@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -135,11 +136,11 @@ func prepareDiscover(
 			return nil, errors.New("no catalog model is named by any profile listing")
 		}
 	}
-	gw, err := discoverGatewayGroup(reg, &in, group)
+	lazy := &lazyVault{acq: auth.NewAcquirer(nil, nil)}
+	gw, err := discoverGatewayGroup(ctx, reg, lazy, &in, group)
 	if err != nil {
 		return nil, err
 	}
-	lazy := &lazyVault{acq: auth.NewAcquirer(nil, nil)}
 	up, err := upstream.NewCaller(upstream.Options{Creds: lazy, Forget: lazy.Forget, Profiles: reg})
 	if err != nil {
 		return nil, err
@@ -152,16 +153,21 @@ func prepareDiscover(
 func discoverRows(
 	ctx context.Context, provider route.ProviderID, profile route.ProfileID, group string, opt discoverOpts,
 ) ([]reach.Check, map[string]*callCounts, error) {
+	provDir := filepath.Join(paths.StateDir(), "providers")
+	if err := os.MkdirAll(provDir, 0o700); err != nil {
+		return nil, nil, err
+	}
+	unlock, err := lockStateFile(ctx, filepath.Join(provDir, "discover.lock"), 5*time.Minute)
+	if err != nil {
+		return nil, nil, fmt.Errorf("another discovery run is in progress: %w", err)
+	}
+	defer unlock()
 	r, err := prepareDiscover(ctx, provider, profile, group, opt)
 	if err != nil {
 		return nil, nil, err
 	}
-	db, err := reachdb.Open(ctx, filepath.Join(paths.StateDir(), "providers", "reach.db"))
-	if err != nil {
-		return nil, nil, err
-	}
-	defer func() { _ = db.Close() }()
-	stored, err := db.List(ctx)
+	dbPath := filepath.Join(provDir, "reach.db")
+	stored, err := readStoredChecks(ctx, dbPath)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -176,14 +182,43 @@ func discoverRows(
 	if err := inventory.Discover(ctx, r.in, r.caller, iopt, put); err != nil {
 		return nil, nil, err
 	}
+	db, err := reachdb.Open(ctx, dbPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = db.Close() }()
 	if err := db.PutAll(ctx, run); err != nil {
 		return nil, nil, err
 	}
+	clearVerifiedCooldowns(provDir, run)
 	all, err := db.List(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 	return slices.DeleteFunc(all, func(c reach.Check) bool { return !coversProfile(r.in, c.Cell) }), counts, nil
+}
+
+// readStoredChecks loads existing rows read-only before probing so reach.db and its WAL stay untouched during probes.
+func readStoredChecks(ctx context.Context, path string) ([]reach.Check, error) {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	db, err := reachdb.OpenReadOnly(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = db.Close() }()
+	return db.List(ctx)
+}
+
+// clearVerifiedCooldowns removes stale model holds in login-state.json for every cell that just passed discovery.
+func clearVerifiedCooldowns(provDir string, run []reach.Check) {
+	stateStore := inventory.NewStateStore(filepath.Join(provDir, "login-state.json"))
+	for _, c := range run {
+		if c.Status == reach.CheckOK {
+			_ = stateStore.ClearModelCooldown(c.Cell.Provider.Login(c.Cell.Profile), c.Cell.Model)
+		}
+	}
 }
 
 // catalogSubset keeps the listed model ids that the catalog names, in the listed order.

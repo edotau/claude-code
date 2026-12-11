@@ -211,6 +211,7 @@ func extensionDirs(home string) []string {
 	return []string{
 		filepath.Join(home, ".vscode", "extensions"),
 		filepath.Join(home, ".vscode-insiders", "extensions"),
+		filepath.Join(home, ".antigravity-ide", "extensions"),
 		filepath.Join(home, ".vscode-server", "extensions"),
 		filepath.Join(home, ".vscode-server-insiders", "extensions"),
 	}

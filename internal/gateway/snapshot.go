@@ -16,13 +16,14 @@ import (
 )
 
 // settingsSnapshot freezes this launch's settings with the caller's --settings on top and the picker limited to
-// available; the returned args no longer carry that flag. A dry run computes the path without writing.
-func settingsSnapshot(args, available []string, dryRun bool) (string, []string, error) {
+// available; disableRemote turns off remoteControlAtStartup when the session does not run on a live claude.ai login.
+func settingsSnapshot(args, available []string, disableRemote, dryRun bool) (string, []string, error) {
 	caller, rest, err := takeSettingsFlag(args)
 	if err != nil {
 		return "", nil, err
 	}
-	path, err := vendorcfg.ClaudeSnapshotModels(caller, available, dryRun)
+	opts := vendorcfg.ClaudeSnapshotOptions{AvailableModels: available, DisableRemoteControl: disableRemote}
+	path, err := vendorcfg.ClaudeSnapshotWith(caller, opts, dryRun)
 	return path, rest, err
 }
 

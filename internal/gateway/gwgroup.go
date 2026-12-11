@@ -16,15 +16,14 @@ import (
 
 // endpoint is the gateway row's endpoint on the cell's own host; a missing part is an error, never a substitute.
 func (g *gatewayGroup) endpoint(host string, wire route.Wire) (route.EndpointSpec, error) {
-	eff := g.spec.EffectiveEndpoint(g.prof)
-	login := route.ProviderDatabricks.Login(g.prof.ID)
+	eff := g.spec.GatewayEndpoint.Clone()
 	switch {
 	case strings.TrimSpace(host) == "":
 		return route.EndpointSpec{}, errors.New("gateway call: the profile has no workspace host")
 	case !strings.Contains(eff.BaseURL, "{host}"):
-		return route.EndpointSpec{}, fmt.Errorf("gateway profile %s: base_url %q has no {host} to fill with the profile's host", login, eff.BaseURL)
+		return route.EndpointSpec{}, fmt.Errorf("databricks gateway_endpoint: base_url %q has no {host}", eff.BaseURL)
 	case eff.WirePaths[wire] == "":
-		return route.EndpointSpec{}, fmt.Errorf("gateway profile %s: no wire_paths entry for wire %q", login, wire)
+		return route.EndpointSpec{}, fmt.Errorf("databricks gateway_endpoint: no wire_paths entry for wire %q", wire)
 	}
 	eff.Host = host
 	return eff, nil
@@ -118,7 +117,7 @@ func stampGateway(reg *registry.Registry, r route.Resolved, spec registry.Provid
 	if !gatewayVerified(v, prof.ID, reach.GroupGateway, plain) || gatewayVerified(v, prof.ID, reach.GroupServing, plain) {
 		return r
 	}
-	gw, err := loadGatewayGroup(reg)
+	gw, err := loadGatewayGroup(context.Background(), reg)
 	if err != nil {
 		return r
 	}

@@ -241,26 +241,11 @@ func newResolveFlagSet(name string, rf *ResolveFlags) *flag.FlagSet {
 
 // loadPickOverlays reads the vault's overlays; only a missing vault file falls back to the shipped tables.
 func loadPickOverlays(ctx context.Context, vaultPath string) (*registry.Registry, *models.Catalog, *table.Table, error) {
-	store, err := openPlanVault(ctx, vaultPath)
+	snap, err := loadOverlaySnapshot(ctx, vaultPath)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("read vault overlays: %w", err)
 	}
-	if store != nil {
-		defer func() { _ = store.Close() }()
-	}
-	reg, err := LoadProviderRegistry(store)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	cat, err := LoadModelCatalog(store)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	tbl, err := LoadRoutingTable(store)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	return reg, cat, tbl, nil
+	return snap.reg, snap.cat, snap.tbl, nil
 }
 
 func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Input, error) {
@@ -277,6 +262,7 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 			rf.Provider = string(prov)
 		}
 	}
+	rf.Model = resolveProviderModelAlias(reg, cat, rf)
 	training := activeTrainingSummary()
 	if training == "" && rf.Tier == "" && strings.TrimSpace(rf.Task) != "" {
 		rf.Tier = string(classifyTaskTier(ctx, tbl, "", rf.Task))
@@ -307,6 +293,23 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 		Training:  training,
 		Now:       now,
 	}, nil
+}
+
+// resolveProviderModelAlias maps a requested canonical model to a provider's explicit alias (e.g. fable on Databricks).
+func resolveProviderModelAlias(reg *registry.Registry, cat *models.Catalog, rf ResolveFlags) string {
+	if rf.Model == "" || (rf.Provider != string(route.ProviderDatabricks) && rf.Pool != string(route.PoolDatabricks)) {
+		return rf.Model
+	}
+	canon := route.ModelID(rf.Model)
+	if c, ok := cat.Canonical(rf.Model); ok {
+		canon = c
+	}
+	if dbx, ok := reg.Provider(route.ProviderDatabricks); ok {
+		if mapped := dbx.ResolveModel(canon); mapped != canon {
+			return string(mapped)
+		}
+	}
+	return rf.Model
 }
 
 // jevClassifyTimeout matches jev.DefaultTimeout (1500ms) while keeping gateway.go within the 25-import cap.
@@ -632,7 +635,7 @@ func buildGatewayInventory(
 	served := make(map[route.LoginID][]reach.ServedModel)
 	var cells []inventory.CellSpec
 	verified := loadVerifiedCells(ctx)
-	gw, _ := loadGatewayGroup(reg) // nil without a gateway profile and cached listing: no gateway cells on serving profiles
+	gw, _ := loadGatewayGroup(ctx, reg) // nil without gateway_endpoint or verified gateway rows
 	for _, spec := range reg.AllProviders() {
 		if spec.Disabled || !spec.ID.Valid() {
 			continue
@@ -660,7 +663,7 @@ func appendProviderCells(
 	gw *gatewayGroup,
 ) []inventory.CellSpec {
 	for _, prof := range profiles {
-		if prof.Disabled || (filter.profile != "" && prof.ID != filter.profile) {
+		if prof.Disabled || prof.Surface == route.SurfaceGateway || (filter.profile != "" && prof.ID != filter.profile) {
 			continue
 		}
 		if !admitProfile(prof, filter) || (filter.noSub && subscriptionBilled(prof)) {
@@ -813,44 +816,6 @@ func speaksWire(agent route.AgentID, runner route.Runner, wire route.Wire) bool 
 type wireGroup struct {
 	wire   route.Wire
 	models []route.ModelID
-}
-
-// groupModelsByWire splits a provider's models by wire; see modelWire for the order of sources.
-func groupModelsByWire(
-	spec registry.ProviderSpec, ids []route.ModelID, listed []reach.ServedModel, cat *models.Catalog,
-) []wireGroup {
-	listedWire := make(map[route.ModelID]route.Wire, len(listed))
-	for _, m := range listed {
-		listedWire[registry.CatalogModel(spec, m.ID)] = m.Wire
-	}
-	order := []route.Wire{}
-	groups := map[route.Wire][]route.ModelID{}
-	for _, id := range ids {
-		w := modelWire(spec, id, listedWire[id], cat)
-		if _, seen := groups[w]; !seen {
-			order = append(order, w)
-		}
-		groups[w] = append(groups[w], id)
-	}
-	out := make([]wireGroup, 0, len(order))
-	for _, w := range order {
-		out = append(out, wireGroup{wire: w, models: groups[w]})
-	}
-	return out
-}
-
-// modelWire: Databricks infers catalog-first; others take the listed wire, then model_wires, then the provider wire.
-func modelWire(spec registry.ProviderSpec, id route.ModelID, listed route.Wire, cat *models.Catalog) route.Wire {
-	if spec.ID == route.ProviderDatabricks {
-		return inferDatabricksWire(id, cat)
-	}
-	if listed.Valid() {
-		return listed
-	}
-	if w, ok := registry.ModelWire(spec, id); ok {
-		return w
-	}
-	return wireForProvider(spec)
 }
 
 func inferDatabricksWire(id route.ModelID, cat *models.Catalog) route.Wire {

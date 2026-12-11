@@ -221,9 +221,7 @@ func validateDefaults(defaults Defaults) error {
 
 func validateEntries(entries []TierEntry) error {
 	for _, entry := range entries {
-		p := Pin{Agent: entry.Agent, Provider: entry.Provider, Profile: entry.Profile, Model: entry.Model,
-			Runner: entry.Runner, Effort: entry.Effort}
-		if err := validatePin(p); err != nil {
+		if err := validatePin(Pin(entry)); err != nil {
 			return err
 		}
 	}

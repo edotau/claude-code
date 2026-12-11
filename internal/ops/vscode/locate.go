@@ -14,6 +14,7 @@ type Edition string
 const (
 	Stable         Edition = "stable"
 	Insiders       Edition = "insiders"
+	Antigravity    Edition = "antigravity"
 	Remote         Edition = "remote"
 	RemoteInsiders Edition = "remote-insiders"
 )
@@ -46,6 +47,7 @@ func Locate(options Locations) ([]Location, error) {
 	out := []Location{
 		{Edition: Stable, Directory: filepath.Join(root, "Code", "User")},
 		{Edition: Insiders, Directory: filepath.Join(root, "Code - Insiders", "User")},
+		{Edition: Antigravity, Directory: filepath.Join(root, "Antigravity IDE", "User")},
 		{Edition: Remote, Directory: filepath.Join(options.Home, ".vscode-server", "data", "Machine")},
 		{Edition: RemoteInsiders, Directory: filepath.Join(options.Home, ".vscode-server-insiders", "data", "Machine")},
 	}

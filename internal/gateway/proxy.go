@@ -84,8 +84,13 @@ func holdProxyBoot(ctx context.Context, stateDir string) (release func()) {
 	return release
 }
 
-// refuseSecondProxy ends a daemon that fell back to a free port beside a healthy proxy: it would overwrite its record.
+// refuseSecondProxy ends a daemon that fell back to a free port or bound another address beside a healthy proxy.
 func refuseSecondProxy(ctx context.Context, bound, want string) error {
+	if st, err := (proxyController{}).lifecycle().Status(ctx); err == nil && st.Healthy && st.Health != nil &&
+		st.Health.PID != os.Getpid() && st.Health.Addr != "" && st.Health.Addr != bound {
+		return fmt.Errorf("a proxy daemon (pid %d) already serves %s; stop it with --stop or replace it with --restart",
+			st.Health.PID, st.Health.Addr)
+	}
 	if bound == want {
 		return nil
 	}
@@ -335,8 +340,8 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 	closeDeps := func() { _ = usageLedger.Close() }
 	walkerCfg := ladder.Config{
 		Codecs: dialect.DefaultRegistry(), Sender: slotSender{inner: caller}, Billing: profileBilling(reg), Ledger: usageSettler(usageLedger),
-		State:  inventory.NewStateStore(filepath.Join(provDir, "login-state.json")),
-		Served: servedModel(reg), Thinking: thinkingMode(store),
+		State: inventory.NewStateStore(filepath.Join(provDir, "login-state.json")), Served: servedModel(reg),
+		Thinking: thinkingMode(store), OnUnserved: markCellUnserved(stateDir, reg),
 	}
 	if tracker, err := quota.NewTracker(filepath.Join(provDir, "quota.json")); err == nil {
 		walkerCfg.Quota = tracker
@@ -391,10 +396,6 @@ func (s slotSender) Do(ctx context.Context, req upstream.Request) (*upstream.Res
 	if req.Target.Provider == route.ProviderDatabricks && req.Target.Login.Valid() {
 		release := HoldLoginSlot(req.Target.Login)
 		defer release()
-		if isSystemAIModel(req.Target) {
-			releaseGW := HoldGatewaySlot(req.Target.Login)
-			defer releaseGW()
-		}
 	}
 	return s.inner.Do(ctx, req)
 }
@@ -474,13 +475,7 @@ func planProxyRoute(
 		return PlanOrWiden(ctx, agent, rf)
 	}
 	if isManualProfile(ctx, route.ProviderID(rf.Provider), route.ProfileID(rf.Profile)) {
-		plan, err := PlanOrWiden(ctx, agent, rf)
-		if err == nil && len(plan.Hops) > 0 && gwEnv != "" { // a pool worker's named workspace; its token admits it
-			if reg, rerr := launchRegistry(ctx, rf.VaultPath); rerr == nil {
-				expandGatewayAutoPlan(reg, filepath.Join(paths.StateDir(), "providers"), &plan, gwEnv)
-			}
-		}
-		return plan, err
+		return PlanOrWiden(ctx, agent, rf)
 	}
 	wideRF := rf
 	wideRF.Profile, wideRF.Session = "", ""
@@ -523,22 +518,23 @@ func appendSiblingHops(base, extra []route.Hop) []route.Hop {
 
 // PlanOrWiden widens a model unserved on the pinned provider (e.g. fable on Databricks) to native or any provider.
 func PlanOrWiden(ctx context.Context, agent route.AgentID, rf ResolveFlags) (route.RoutePlan, error) {
+	// A batch call that names no profile and not the native provider stays off subscription profiles, even on --pool auto.
+	native := nativeProviderFor(agent)
+	rf.noSub = rf.Batch && rf.Profile == "" && route.ProviderID(rf.Provider) != native
 	plan, err := planCall(ctx, agent, rf)
 	if len(plan.Hops) == 0 && shouldRerouteTraining(rf, plan.Skipped) {
 		if wider, werr := rerouteTrainingPlan(ctx, agent, rf, plan.Skipped); werr == nil && len(wider.Hops) > 0 {
 			return wider, nil
 		}
 	}
-	if len(plan.Hops) > 0 || rf.Model == "" || rf.Fallback != "" {
+	// An explicit --profile never widens onto another account or workspace (E12 / strict-set rule).
+	if len(plan.Hops) > 0 || rf.Model == "" || rf.Fallback != "" || rf.Profile != "" {
 		return plan, err
 	}
 	if !errors.Is(err, models.ErrUnserved) && rf.Provider != "" {
 		return plan, err
 	}
 	bestPlan, bestErr := plan, err
-	// A batch call that names no profile and not the native provider never widens onto a subscription profile.
-	native := nativeProviderFor(agent)
-	rf.noSub = rf.Batch && rf.Profile == "" && route.ProviderID(rf.Provider) != native
 	if native != "" {
 		nRF := rf
 		nRF.Provider, nRF.Profile = string(native), ""
@@ -607,9 +603,6 @@ func planCall(ctx context.Context, agent route.AgentID, rf ResolveFlags) (route.
 	if len(plan.Hops) > 0 {
 		if reg, rerr := launchRegistry(ctx, rf.VaultPath); rerr == nil {
 			StampRoutePlan(reg, &plan)
-			if rf.Profile == "ai-gateway" && route.Pool(rf.Pool) == route.PoolAuto {
-				expandGatewayAutoPlan(reg, filepath.Join(paths.StateDir(), "providers"), &plan, "")
-			}
 		}
 	}
 	return plan, err

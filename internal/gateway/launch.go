@@ -245,16 +245,11 @@ func execNativeClaude(native string, args []string, streams verb.IO) int {
 }
 
 func hasAgentPin(ctx context.Context, agent route.AgentID, vaultPath string) bool {
-	store, err := OpenVaultReadOnly(ctx, vaultPath)
+	snap, err := loadOverlaySnapshot(ctx, vaultPath)
 	if err != nil {
 		return false
 	}
-	defer func() { _ = store.Close() }()
-	rec, err := LoadAgentRecords(store)
-	if err != nil {
-		return false
-	}
-	pin, ok := rec.Agents[agent]
+	pin, ok := snap.records.Agents[agent]
 	return ok && (pin.Provider != "" || pin.Profile != "")
 }
 
@@ -430,7 +425,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	var lookErr error
 	target.Bin, lookErr = vendorBinPath(agent, lf.nativeBin)
 	if lf.dryRun {
-		if err := claudeLaunchSetup(ctx, &target, true); err != nil {
+		if err := claudeLaunchSetup(ctx, &target, lf.vaultPath, true); err != nil {
 			return verb.FailRuntime(streams, name, err)
 		}
 		return printLaunchDryRun(ctx, streams, target, lookErr, lf.vaultPath)
@@ -448,7 +443,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	if target.CapEnv, err = capabilityEnv(ctx, agent, route.RunnerCLI, lf.vaultPath); err != nil {
 		return verb.FailRuntime(streams, name, err)
 	}
-	if err := claudeLaunchSetup(ctx, &target, false); err != nil {
+	if err := claudeLaunchSetup(ctx, &target, lf.vaultPath, false); err != nil {
 		return verb.FailRuntime(streams, name, err)
 	}
 	plan, err := launch.Build(target, access, os.Environ())
@@ -485,7 +480,7 @@ func vendorBinPath(agent route.AgentID, native string) (string, error) {
 
 // claudeLaunchSetup prepares every Claude launch: offers mods, syncs the user file, limits the picker, freezes
 // settings and records the session's route. A dry run writes nothing.
-func claudeLaunchSetup(ctx context.Context, t *launch.Target, dryRun bool) error {
+func claudeLaunchSetup(ctx context.Context, t *launch.Target, vaultPath string, dryRun bool) error {
 	if t.Agent != route.AgentClaude {
 		return nil
 	}
@@ -499,7 +494,8 @@ func claudeLaunchSetup(ctx context.Context, t *launch.Target, dryRun bool) error
 	if err != nil {
 		return err
 	}
-	if t.SettingsSnapshot, t.Args, err = settingsSnapshot(t.Args, available, dryRun); err != nil || dryRun {
+	disableRemote := !claudeUsesClaudeAILogin(ctx, t.Route, vaultPath)
+	if t.SettingsSnapshot, t.Args, err = settingsSnapshot(t.Args, available, disableRemote, dryRun); err != nil || dryRun {
 		return err
 	}
 	var id string
@@ -754,15 +750,13 @@ func findProfileProviderIn(reg *registry.Registry, profile route.ProfileID) (rou
 	return prov, err == nil
 }
 
-// launchRegistry reads the provider table; the vault is optional here and closed before routing reopens it.
+// launchRegistry reads the provider table; only a missing vault falls back to shipped defaults.
 func launchRegistry(ctx context.Context, vaultPath string) (*registry.Registry, error) {
-	store, err := OpenVaultReadOnly(ctx, vaultPath)
+	snap, err := loadOverlaySnapshot(ctx, vaultPath)
 	if err != nil {
-		store = nil
-	} else {
-		defer func() { _ = store.Close() }()
+		return nil, err
 	}
-	return LoadProviderRegistry(store)
+	return snap.reg, nil
 }
 
 func firstDbxProfile(ctx context.Context, vaultPath string) (route.ProfileID, error) {
@@ -804,26 +798,49 @@ func launchAccessFor(
 		}
 		proxyAddr = addr
 	}
-	store, err := OpenVaultStore(ctx, vaultPath)
-	if err != nil {
-		return launch.Access{}, fmt.Errorf("open vault: %w", err)
-	}
-	defer func() { _ = store.Close() }()
-	reg, err := LoadProviderRegistry(store)
+	reg, err := launchRegistry(ctx, vaultPath)
 	if err != nil {
 		return launch.Access{}, err
 	}
-	src := launch.Sources{Registry: reg, Acquirer: auth.NewAcquirer(store, nil), Dispatch: dispatch, Try: try}
+	if r.Agent == route.AgentClaude && !r.ViaProxy && claudeUsesClaudeAILogin(ctx, r, vaultPath) {
+		prov, prof, _ := reg.Profile(r.Provider, r.Profile)
+		base, err := registry.Endpoint(r, prov, prof)
+		if err != nil {
+			return launch.Access{}, fmt.Errorf("launch: %w", err)
+		}
+		return launch.Access{BaseURL: base, SignIn: true}, nil
+	}
+	src := launch.Sources{
+		Registry: reg, Acquirer: auth.NewAcquirer(nil, nil).Opening(vaultOpener(vaultPath)),
+		Dispatch: dispatch, Try: try,
+	}
 	if r.ViaProxy && r.Provider == route.ProviderDatabricks {
 		src.Profiles = profiles // exactly the session's admitted cells; empty keeps the route's own profile
 	}
 	if r.ViaProxy {
-		if src.Minter, err = proxyMinter(ctx, store); err != nil {
+		if src.Minter, err = openProxyMinter(ctx, vaultPath); err != nil {
 			return launch.Access{}, err
 		}
 		src.ProxyRoot = proxyAddr
 	}
 	return launch.Resolve(ctx, r, src)
+}
+
+// openProxyMinter reads the router secret under a read-only open when present, falling back to write only to seed it.
+func openProxyMinter(ctx context.Context, vaultPath string) (launch.Minter, error) {
+	if store, err := OpenVaultReadOnly(ctx, vaultPath); err == nil {
+		minter, merr := proxyMinter(ctx, store)
+		_ = store.Close()
+		if merr == nil {
+			return minter, nil
+		}
+	}
+	store, err := OpenVaultStore(ctx, vaultPath)
+	if err != nil {
+		return nil, fmt.Errorf("open vault: %w", err)
+	}
+	defer func() { _ = store.Close() }()
+	return proxyMinter(ctx, store)
 }
 
 // proxyMinter signs with the same router secret the daemon verifies with.
@@ -857,7 +874,7 @@ func ensureProxy(ctx context.Context) (string, error) {
 
 // printLaunchDryRun shows the label, argv and env names; it mints nothing and starts nothing.
 func printLaunchDryRun(ctx context.Context, streams verb.IO, t launch.Target, lookErr error, vaultPath string) int {
-	path, access := dryRunPath(ctx, t.Route, vaultPath)
+	path, access := dryRunPath(ctx, t, vaultPath)
 	plan, err := launch.Build(t, access, os.Environ())
 	if err != nil {
 		return verb.FailRuntime(streams, "launch", err)
@@ -877,7 +894,8 @@ func printLaunchDryRun(ctx context.Context, streams verb.IO, t launch.Target, lo
 }
 
 // dryRunPath describes how the child reaches its model and the access it would get, without minting or starting.
-func dryRunPath(ctx context.Context, r route.Resolved, vaultPath string) (string, launch.Access) {
+func dryRunPath(ctx context.Context, t launch.Target, vaultPath string) (string, launch.Access) {
+	r := t.Route
 	switch {
 	case r.Provider == "":
 		return "own login (no route env)", launch.Access{}
@@ -891,19 +909,26 @@ func dryRunPath(ctx context.Context, r route.Resolved, vaultPath string) (string
 		}
 		if a.SignIn {
 			if r.Provider == route.ProviderAnthropic {
+				if claudeUsesClaudeAILogin(ctx, r, vaultPath) {
+					return "the CLI's own claude.ai sign-in (CLAUDE_CODE_OAUTH_TOKEN unset)", a
+				}
 				return "the CLI's own sign-in (CLAUDE_CODE_OAUTH_TOKEN is set at launch when the vault holds it)", a
 			}
 			return "the CLI's own sign-in", a
 		}
 		return fmt.Sprintf("direct %s (%s; credential acquired at launch)", a.BaseURL, r.Exposure), a
 	}
+	addr, state := DefaultProxyAddr, "not running; started at launch"
 	st, err := proxyController{}.lifecycle().Status(ctx)
 	if err == nil && st.Healthy && st.Health != nil {
-		base := launch.ProxyBase(st.Health.Addr, r.Profile)
-		return "proxy " + base + " (running; token minted at launch)", launch.Access{BaseURL: base}
+		addr, state = st.Health.Addr, "running; token minted at launch"
 	}
-	base := launch.ProxyBase(DefaultProxyAddr, r.Profile)
-	return "proxy " + base + " (not running; started at launch)", launch.Access{BaseURL: base}
+	if len(t.Cells) > 1 {
+		root := "http://" + strings.TrimRight(strings.TrimPrefix(strings.TrimPrefix(addr, "http://"), "https://"), "/")
+		return fmt.Sprintf("proxy %s (%d profiles; %s)", root, len(t.Cells), state), launch.Access{BaseURL: root}
+	}
+	base := launch.ProxyBase(addr, r.Profile)
+	return fmt.Sprintf("proxy %s (%s)", base, state), launch.Access{BaseURL: base}
 }
 
 func namesOrDash(names []string) string {
@@ -1063,15 +1088,13 @@ func cliModelArg(r route.Resolved, lf launchFlags) string {
 	return r.DisplayModel()
 }
 
-// launchCatalog reads the model catalog; the vault overlay is optional here, as in launchRegistry.
+// launchCatalog reads the model catalog; only a missing vault falls back to shipped defaults.
 func launchCatalog(ctx context.Context, vaultPath string) (*models.Catalog, error) {
-	store, err := OpenVaultReadOnly(ctx, vaultPath)
+	snap, err := loadOverlaySnapshot(ctx, vaultPath)
 	if err != nil {
-		store = nil
-	} else {
-		defer func() { _ = store.Close() }()
+		return nil, err
 	}
-	return LoadModelCatalog(store)
+	return snap.cat, nil
 }
 
 // applyCLIAlias swaps one of the agent's own aliases (default, best, opusplan) for the model its row names and keeps

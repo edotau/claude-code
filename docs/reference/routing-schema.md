@@ -419,6 +419,11 @@ Our harness uses the same principle in [endpoint.go](../../internal/provider/reg
    `/models/<id>:streamGenerateContent`).
 4. `model_naming.served_template` and `version_separator` map the plain catalog model ID (`claude-sonnet-5-5`) to the
    upstream spelling (`databricks-claude-sonnet-5-5` or `claude-sonnet-5.5`).
+5. Databricks AI Gateway endpoints live on the provider's `gateway_endpoint` (`https://{host}/ai-gateway`, `wire_paths`,
+   `headers_drop`) and resolve through verified `GroupGateway` (`system.ai.<id>`) rows in `state/providers/reach.db`
+   (`reach.MatrixInput` / `reach.Check`). Databricks routing admits only `ok` rows in `reach.db`, tries each workspace's
+   service principal (`m2m`) before its paired user sign-in (`oauth`), confines multi-profile sessions to their minted
+   `SessionClaims.Profiles` via `admitClaimed`, and labels them `(<n> profiles)`.
 
 **Databricks serving migration guarantee:** if Databricks moves endpoints from `/serving-endpoints` to a new gateway
 path or changes its Anthropic/Gemini sub-paths, changing `endpoint.base_url` or `endpoint.wire_paths` in the schema

@@ -19,12 +19,10 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/httpx"
-	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
-	"github.com/edotau/claude-code/internal/provider/routing/slots"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
@@ -397,113 +395,11 @@ func isManualProfile(ctx context.Context, prov route.ProviderID, prof route.Prof
 		return false
 	}
 	_, p, ok := reg.Profile(prov, prof)
-	return ok && (p.ManualOnly() || p.Surface == route.SurfaceGateway)
+	return ok && p.ManualOnly()
 }
 
 func isSystemAIModel(r route.Resolved) bool {
 	return strings.HasPrefix(string(r.Served), "system.ai.") || r.NamingInfo().Prefix() == "system.ai."
-}
-
-// HoldGatewaySlot records AI Gateway rotation separately from /serving-endpoints so qa -> prod -> dev starts cleanly.
-func HoldGatewaySlot(login route.LoginID) (release func()) {
-	sm, err := slots.NewManager(filepath.Join(paths.StateDir(), "providers", "gateway"), slots.DefaultPerLoginCap)
-	if err != nil {
-		return func() {}
-	}
-	slot, err := sm.Acquire(slots.Slot{Login: login})
-	if err != nil {
-		return func() {}
-	}
-	return func() { _ = sm.Release(slot.ID) }
-}
-
-var gatewayAutoEnvs = []route.ProfileID{"qa", "prod", "dev"}
-
-type gwCandidate struct {
-	env   route.ProfileID
-	idx   int
-	route route.Resolved
-}
-
-// expandGatewayAutoPlan fans an ai-gateway plan across qa -> prod -> dev without creating ai-gateway-{ENV} profiles.
-func expandGatewayAutoPlan(
-	reg *registry.Registry, provStateDir string, plan *route.RoutePlan, pinnedEnv route.ProfileID,
-) {
-	if reg == nil || plan == nil || len(plan.Hops) == 0 {
-		return
-	}
-	h0 := plan.Hops[0]
-	cands := make([]gwCandidate, 0, len(gatewayAutoEnvs))
-	for i, envID := range gatewayAutoEnvs {
-		if r, ok := buildGatewayEnvHop(reg, h0.Route, envID); ok {
-			cands = append(cands, gwCandidate{env: envID, idx: i, route: r})
-		}
-	}
-	if len(cands) == 0 {
-		return
-	}
-	sortGatewayCandidates(cands, provStateDir, pinnedEnv)
-	hops := make([]route.Hop, 0, len(cands))
-	for i, c := range cands {
-		role := route.HopSibling
-		if i == 0 {
-			role = route.HopLead
-		}
-		hops = append(hops, route.Hop{N: i + 1, Role: role, Route: c.route, Reason: h0.Reason})
-	}
-	plan.Hops = hops
-}
-
-func buildGatewayEnvHop(reg *registry.Registry, base route.Resolved, envID route.ProfileID) (route.Resolved, bool) {
-	prov, envProf, ok := reg.Profile(route.ProviderDatabricks, envID)
-	if !ok || envProf.Disabled {
-		return route.Resolved{}, false
-	}
-	host := cmp.Or(envProf.Endpoint.Host, envProf.WorkspaceHost)
-	if host == "" {
-		return route.Resolved{}, false
-	}
-	h := base.Clone()
-	h.Profile = envID
-	h.Login = route.ProviderDatabricks.Login(envID)
-	ep := h.EndpointInfo()
-	ep.Host = host
-	h.EndpointSpec = &ep
-	au := prov.EffectiveAuth(envProf)
-	h.AuthSpec = &au
-	return h, true
-}
-
-func sortGatewayCandidates(cands []gwCandidate, provStateDir string, pinnedEnv route.ProfileID) {
-	var mainSnap, gwSnap slots.Snapshot
-	if sm, err := slots.NewManager(provStateDir, slots.DefaultPerLoginCap); err == nil {
-		mainSnap = sm.Snapshot()
-	}
-	if gm, err := slots.NewManager(filepath.Join(provStateDir, "gateway"), slots.DefaultPerLoginCap); err == nil {
-		gwSnap = gm.Snapshot()
-	}
-	slices.SortStableFunc(cands, func(a, b gwCandidate) int {
-		if pinnedEnv != "" {
-			if a.env == pinnedEnv && b.env != pinnedEnv {
-				return -1
-			}
-			if b.env == pinnedEnv && a.env != pinnedEnv {
-				return 1
-			}
-		}
-		la := mainSnap.InFlight(a.route.Login) + gwSnap.InFlight(a.route.Login)
-		lb := mainSnap.InFlight(b.route.Login) + gwSnap.InFlight(b.route.Login)
-		if la != lb {
-			return la - lb
-		}
-		if sa, sb := gwSnap.Last[a.route.Login], gwSnap.Last[b.route.Login]; sa != sb {
-			if sa < sb {
-				return -1
-			}
-			return 1
-		}
-		return a.idx - b.idx
-	})
 }
 
 // singleFamilyOf returns the locked model family for Group 1 CLIs (claude, codex, gemini); empty means Group 2.

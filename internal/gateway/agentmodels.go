@@ -156,15 +156,42 @@ func codexEntry(v verifiedModel, cat *models.Catalog, bundled []map[string]any, 
 	return e, nil
 }
 
-// bundledTwin finds codex's entry for the same model; codex spells versions with dots where the harness uses dashes.
+// bundledTwin finds codex's entry for the same model, or the nearest bundled GPT series template when unbundled.
 func bundledTwin(bundled []map[string]any, id route.ModelID) map[string]any {
+	want := string(id)
 	for _, b := range bundled {
 		slug, _ := b["slug"].(string)
-		if strings.ReplaceAll(slug, ".", "-") == string(id) {
+		if strings.ReplaceAll(slug, ".", "-") == want {
 			return b
 		}
 	}
-	return nil
+	if !strings.HasPrefix(want, "gpt-") {
+		return nil
+	}
+	wantParts := strings.Split(want, "-")
+	var best map[string]any
+	bestMatch := 1 // require at least "gpt-<major>" (2 shared tokens) before falling back to a series template
+	for _, b := range bundled {
+		slug, _ := b["slug"].(string)
+		norm := strings.ReplaceAll(slug, ".", "-")
+		if !strings.HasPrefix(norm, "gpt-") {
+			continue
+		}
+		if n := sharedPrefixTokens(wantParts, strings.Split(norm, "-")); n > bestMatch {
+			bestMatch, best = n, b
+		}
+	}
+	return best
+}
+
+func sharedPrefixTokens(a, b []string) int {
+	n := min(len(a), len(b))
+	for i := range n {
+		if a[i] != b[i] {
+			return i
+		}
+	}
+	return n
 }
 
 // reasoningLevels keeps the bundled levels on the harness scale at or above minEffort; the bundled default must remain.

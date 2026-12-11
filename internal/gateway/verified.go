@@ -1,13 +1,18 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/provider/registry"
+	"github.com/edotau/claude-code/internal/proxy/upstream"
 	"github.com/edotau/claude-code/internal/store/reachdb"
 )
 
@@ -21,18 +26,28 @@ type reachRows struct {
 // reachCache holds the snapshot of the store as last read; the stamp covers the database and its write-ahead log.
 var reachCache struct {
 	mu    sync.Mutex
+	path  string
 	stamp [2]fileStamp
 	rows  *reachRows
+}
+
+// walFileStamp ignores a zero-byte WAL file so read-only SQLite opens that create an empty -wal do not bust caches.
+func walFileStamp(path string) fileStamp {
+	st := statFileStamp(path)
+	if st.size == 0 {
+		return fileStamp{}
+	}
+	return st
 }
 
 // verifiedRows reads the ok rows once per process and again only when the store's files change, so a plan made
 // inside the proxy does not open the database.
 func verifiedRows(ctx context.Context) (*reachRows, error) {
 	path := filepath.Join(paths.StateDir(), "providers", "reach.db")
-	stamp := [2]fileStamp{statFileStamp(path), statFileStamp(path + "-wal")}
+	stamp := [2]fileStamp{statFileStamp(path), walFileStamp(path + "-wal")}
 	reachCache.mu.Lock()
 	defer reachCache.mu.Unlock()
-	if reachCache.rows != nil && reachCache.stamp == stamp {
+	if reachCache.rows != nil && reachCache.path == path && reachCache.stamp == stamp {
 		return reachCache.rows, nil
 	}
 	db, err := reachdb.OpenReadOnly(ctx, path)
@@ -48,7 +63,7 @@ func verifiedRows(ctx context.Context) (*reachRows, error) {
 	for _, c := range checks {
 		rows.cells[c.Cell.ID()] = true
 	}
-	reachCache.rows, reachCache.stamp = rows, stamp
+	reachCache.path, reachCache.rows, reachCache.stamp = path, rows, stamp
 	return rows, nil
 }
 
@@ -60,4 +75,48 @@ func loadVerifiedCells(ctx context.Context) map[reach.CellID]bool {
 		return map[reach.CellID]bool{}
 	}
 	return rows.cells
+}
+
+// markCellUnserved records a runtime deprecated or unserved failure as CheckFail in reach.db so routing drops it.
+func markCellUnserved(stateDir string, reg *registry.Registry) func(route.Resolved, *upstream.CallError) {
+	dbPath := filepath.Join(stateDir, "providers", "reach.db")
+	return func(t route.Resolved, ce *upstream.CallError) {
+		if t.Provider != route.ProviderDatabricks || t.Profile == "" || t.Model == "" || ce == nil {
+			return
+		}
+		spec, prof, ok := reg.Profile(t.Provider, t.Profile)
+		if !ok {
+			return
+		}
+		group := reach.GroupServing
+		if t.Surface == route.SurfaceGateway {
+			group = reach.GroupGateway
+		}
+		ep, err := registry.Endpoint(t, spec, prof)
+		if err != nil {
+			ep = t.Endpoint
+		}
+		chk := reach.Check{
+			Schema: reach.MatrixSchema,
+			Cell: reach.Cell{
+				Provider: t.Provider, Profile: t.Profile, Group: group, Model: t.Model,
+				Host: cmp.Or(prof.WorkspaceHost, prof.Endpoint.Host),
+				Auth: reach.AuthKind(spec.EffectiveAuth(prof).Kind),
+			},
+			Served: cmp.Or(t.Served, route.ModelID(t.DisplayModel())), Wire: t.Wire, Endpoint: ep,
+			Status: reach.CheckFail, HTTPStatus: ce.StatusCode, ErrorKind: cmp.Or(ce.Reason, string(ce.Kind)),
+			CheckedAt: time.Now().UTC(),
+		}
+		if chk.Complete() != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		db, err := reachdb.Open(ctx, dbPath)
+		if err != nil {
+			return
+		}
+		defer func() { _ = db.Close() }()
+		_ = db.Put(ctx, chk)
+	}
 }

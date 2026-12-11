@@ -13,15 +13,19 @@ func TestExpectedInspectAndRepairEndToEnd(t *testing.T) {
 	stateDir := filepath.Join(root, "state")
 	home := filepath.Join(root, "home")
 	extDir := filepath.Join(home, ".vscode", "extensions")
+	agyExtDir := filepath.Join(home, ".antigravity-ide", "extensions")
 	seedVSCodeFixtures(t, configDir, stateDir, extDir)
+	if err := os.MkdirAll(agyExtDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 
 	expected, err := ExpectedExtensions(configDir, stateDir)
 	if err != nil || len(expected) != 3 {
 		t.Fatalf("ExpectedExtensions = (%+v, %v), want 3 extensions", expected, err)
 	}
 	before, err := InspectExtensions(home, expected)
-	if err != nil || len(before) != 3 {
-		t.Fatalf("InspectExtensions(before) = (%+v, %v), want 3 rows", before, err)
+	if err != nil || len(before) != 6 {
+		t.Fatalf("InspectExtensions(before) = (%+v, %v), want 6 rows across .vscode and .antigravity-ide", before, err)
 	}
 	for _, row := range before {
 		if row.Healthy() {
@@ -30,8 +34,8 @@ func TestExpectedInspectAndRepairEndToEnd(t *testing.T) {
 	}
 
 	repaired, err := RepairExtensions(home, expected)
-	if err != nil || len(repaired) != 3 {
-		t.Fatalf("RepairExtensions = (%+v, %v), want 3 rows", repaired, err)
+	if err != nil || len(repaired) != 6 {
+		t.Fatalf("RepairExtensions = (%+v, %v), want 6 rows", repaired, err)
 	}
 	for _, row := range repaired {
 		if !row.Healthy() || !row.Repaired {
@@ -77,7 +81,7 @@ func seedVSCodeFixtures(t *testing.T, configDir, stateDir, extDir string) {
 func verifyVSCodeIndexAndObsolete(t *testing.T, extDir, home string, expected []ExtensionResult) {
 	t.Helper()
 	after, err := InspectExtensions(home, expected)
-	if err != nil || len(after) != 3 {
+	if err != nil || len(after) != 6 {
 		t.Fatalf("InspectExtensions(after) = (%+v, %v)", after, err)
 	}
 	for _, row := range after {

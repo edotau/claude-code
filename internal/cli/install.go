@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/ops/install"
@@ -124,6 +125,11 @@ func runInstall(ctx context.Context, args []string, streams verb.IO) int {
 		return exit
 	}
 	formatInstallText(streams.Out, steps, a)
+	if !a.linksOnly {
+		if note := install.MatrixNote(ctx, a.opts.ConfigDir, time.Now()); note != "" {
+			fmt.Fprintf(streams.Out, "note: %s\n", note)
+		}
+	}
 	return exit
 }
 

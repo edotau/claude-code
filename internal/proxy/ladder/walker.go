@@ -78,6 +78,8 @@ type Config struct {
 	SchemaDrop func(route.Resolved) []string
 	// ContentParts says a hop's model answers with content as typed parts (ModelMeta.ContentParts); nil relays as sent.
 	ContentParts func(route.Resolved) bool
+	// OnUnserved runs when the upstream classifies a model call as deprecated or unserved; nil skips matrix updates.
+	OnUnserved func(route.Resolved, *upstream.CallError)
 }
 
 // Walker serves calls; it is safe for concurrent use.
@@ -456,6 +458,9 @@ func (w *Walker) noteFailure(t route.Resolved, ce *upstream.CallError) {
 				"hold", hold, "message", textx.Truncate(ce.Message, 300))
 		}
 		w.report(w.cfg.State.MarkModelCooldown(t.Login, t.Model, ce.StatusCode, ce.Reason, now.Add(hold)))
+		if w.cfg.OnUnserved != nil && (ce.Reason != upstream.ReasonDeprecated || namesModel(ce.Message, t)) {
+			w.cfg.OnUnserved(t, ce)
+		}
 	}
 }
 

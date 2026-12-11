@@ -33,20 +33,22 @@ type canonicalDocument struct {
 }
 
 type canonicalProv struct {
-	ID          route.ProviderID                         `json:"id"`
-	Name        string                                   `json:"name,omitempty"`
-	Pools       []route.Pool                             `json:"pools,omitempty"`
-	Surface     route.Surface                            `json:"surface,omitempty"`
-	Wire        route.Wire                               `json:"wire,omitempty"`
-	Endpoint    route.EndpointSpec                       `json:"endpoint,omitzero"`
-	Auth        route.AuthSpec                           `json:"auth,omitzero"`
-	Billing     meter.Billing                            `json:"billing,omitempty"`
-	ModelNaming route.ModelNamingSpec                    `json:"model_naming,omitzero"`
-	LastResort  bool                                     `json:"last_resort,omitempty"`
-	Disabled    bool                                     `json:"disabled,omitempty"`
-	Models      []string                                 `json:"models,omitempty"`
-	Agents      map[route.AgentID]route.AgentBindingSpec `json:"agents,omitempty"`
-	Profiles    map[route.ProfileID]canonicalProfile     `json:"profiles,omitempty"`
+	ID              route.ProviderID                         `json:"id"`
+	Name            string                                   `json:"name,omitempty"`
+	Pools           []route.Pool                             `json:"pools,omitempty"`
+	Surface         route.Surface                            `json:"surface,omitempty"`
+	Wire            route.Wire                               `json:"wire,omitempty"`
+	Endpoint        route.EndpointSpec                       `json:"endpoint,omitzero"`
+	GatewayEndpoint route.EndpointSpec                       `json:"gateway_endpoint,omitzero"`
+	Auth            route.AuthSpec                           `json:"auth,omitzero"`
+	Billing         meter.Billing                            `json:"billing,omitempty"`
+	ModelNaming     route.ModelNamingSpec                    `json:"model_naming,omitzero"`
+	ModelAliases    map[route.ModelID]route.ModelID          `json:"model_aliases,omitempty"`
+	LastResort      bool                                     `json:"last_resort,omitempty"`
+	Disabled        bool                                     `json:"disabled,omitempty"`
+	Models          []string                                 `json:"models,omitempty"`
+	Agents          map[route.AgentID]route.AgentBindingSpec `json:"agents,omitempty"`
+	Profiles        map[route.ProfileID]canonicalProfile     `json:"profiles,omitempty"`
 }
 
 type canonicalProfile struct {
@@ -92,8 +94,8 @@ func toCanonicalProv(s ProviderSpec) canonicalProv {
 	}
 	return canonicalProv{
 		ID: s.ID, Name: s.Name, Pools: slices.Clone(s.Pools), Surface: s.Surface, Wire: s.Wire,
-		Endpoint: s.Endpoint.Clone(), Auth: s.AuthSpec.Clone(), Billing: s.Billing,
-		ModelNaming: s.ModelNaming.Clone(), LastResort: s.LastResort, Disabled: s.Disabled,
+		Endpoint: s.Endpoint.Clone(), GatewayEndpoint: s.GatewayEndpoint.Clone(), Auth: s.AuthSpec.Clone(), Billing: s.Billing,
+		ModelNaming: s.ModelNaming.Clone(), ModelAliases: maps.Clone(s.ModelAliases), LastResort: s.LastResort, Disabled: s.Disabled,
 		Models: slices.Clone(s.Models), Agents: cloneBindings(s.AgentBindings), Profiles: profs,
 	}
 }
@@ -263,27 +265,29 @@ func (w wireAuthSpec) toAuthSpec() route.AuthSpec {
 }
 
 type wireProvider struct {
-	ID             route.ProviderID                         `json:"id"`
-	Name           string                                   `json:"name"`
-	Pools          []route.Pool                             `json:"pools"`
-	Wire           route.Wire                               `json:"wire"`
-	Surface        route.Surface                            `json:"surface"`
-	Endpoint       route.EndpointSpec                       `json:"endpoint"`
-	Auth           json.RawMessage                          `json:"auth"`
-	AuthSpec       wireAuthSpec                             `json:"auth_spec"`
-	ModelNaming    route.ModelNamingSpec                    `json:"model_naming"`
-	Agents         map[route.AgentID]route.AgentBindingSpec `json:"agents"`
-	BaseURL        string                                   `json:"base_url"`
-	AuthCommand    []string                                 `json:"auth_command"`
-	AccountCommand []string                                 `json:"account_command"`
-	Headers        map[string]string                        `json:"headers"`
-	EnvKey         string                                   `json:"env_key"`
-	Billing        meter.Billing                            `json:"billing"`
-	Profiles       map[route.ProfileID]wireProfile          `json:"profiles"`
-	Models         []string                                 `json:"models"`
-	Disabled       bool                                     `json:"disabled"`
-	LastResort     bool                                     `json:"last_resort"`
-	Options        map[string]any                           `json:"options"`
+	ID              route.ProviderID                         `json:"id"`
+	Name            string                                   `json:"name"`
+	Pools           []route.Pool                             `json:"pools"`
+	Wire            route.Wire                               `json:"wire"`
+	Surface         route.Surface                            `json:"surface"`
+	Endpoint        route.EndpointSpec                       `json:"endpoint"`
+	GatewayEndpoint route.EndpointSpec                       `json:"gateway_endpoint"`
+	Auth            json.RawMessage                          `json:"auth"`
+	AuthSpec        wireAuthSpec                             `json:"auth_spec"`
+	ModelNaming     route.ModelNamingSpec                    `json:"model_naming"`
+	ModelAliases    map[route.ModelID]route.ModelID          `json:"model_aliases"`
+	Agents          map[route.AgentID]route.AgentBindingSpec `json:"agents"`
+	BaseURL         string                                   `json:"base_url"`
+	AuthCommand     []string                                 `json:"auth_command"`
+	AccountCommand  []string                                 `json:"account_command"`
+	Headers         map[string]string                        `json:"headers"`
+	EnvKey          string                                   `json:"env_key"`
+	Billing         meter.Billing                            `json:"billing"`
+	Profiles        map[route.ProfileID]wireProfile          `json:"profiles"`
+	Models          []string                                 `json:"models"`
+	Disabled        bool                                     `json:"disabled"`
+	LastResort      bool                                     `json:"last_resort"`
+	Options         map[string]any                           `json:"options"`
 }
 
 type wireProfile struct {
@@ -317,7 +321,8 @@ func (w wireProvider) toSpec() (ProviderSpec, error) {
 	}
 	spec := ProviderSpec{
 		ID: w.ID, Name: w.Name, Pools: w.Pools, Wire: w.Wire, Surface: w.Surface,
-		Endpoint: w.Endpoint, AuthSpec: authSpec, ModelNaming: w.ModelNaming, AgentBindings: w.Agents,
+		Endpoint: w.Endpoint, GatewayEndpoint: w.GatewayEndpoint, AuthSpec: authSpec, ModelNaming: w.ModelNaming,
+		ModelAliases: w.ModelAliases, AgentBindings: w.Agents,
 		BaseURL: w.BaseURL, Auth: authKind, AuthCommand: w.AuthCommand, AccountCommand: w.AccountCommand,
 		Headers: w.Headers, EnvKey: w.EnvKey, Billing: w.Billing, Models: w.Models,
 		Disabled: w.Disabled, LastResort: w.LastResort, Options: w.Options,

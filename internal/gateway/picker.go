@@ -31,7 +31,10 @@ func availableModels(ctx context.Context, t *launch.Target) ([]string, error) {
 			return nil, err
 		}
 	case route.ProviderAnthropic:
-		kept = anthropicPicks(r.Login)
+		var err error
+		if kept, err = anthropicPicks(r.Login); err != nil {
+			return nil, err
+		}
 	default:
 		return nil, nil // no other provider's list is known to Claude Code's picker
 	}
@@ -87,12 +90,12 @@ func servedOf(checks []reach.Check, model route.ModelID) route.ModelID {
 }
 
 // anthropicPicks lists the Claude models in the login's cached listing, two versions per line; a login with no
-// listing has none, since nothing proves what it serves.
-func anthropicPicks(login route.LoginID) []pickModel {
+// listing is refused so launches never proceed without a verified model list (D3).
+func anthropicPicks(login route.LoginID) ([]pickModel, error) {
 	entry, ok := inventory.NewServedCache(filepath.Join(paths.StateDir(), "providers", "served-cache.json"), 0).
 		Entry(string(login))
 	if !ok || len(entry.Models) == 0 {
-		return nil
+		return nil, fmt.Errorf("no cached model listing for %s; run claude-code gateway models --provider anthropic", login)
 	}
 	var picks []pickModel
 	for _, m := range entry.Models {
@@ -100,7 +103,7 @@ func anthropicPicks(login route.LoginID) []pickModel {
 			picks = append(picks, pickModel{m.ID, cmp.Or(m.Served, m.ID)})
 		}
 	}
-	return newestPicks(picks)
+	return newestPicks(picks), nil
 }
 
 // newestPicks keeps two versions of each model line, in the input order.

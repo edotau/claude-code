@@ -474,6 +474,24 @@
           "anthropic-beta:extended-cache-ttl-2025-04-11"
         ]
       },
+      "gateway_endpoint": {
+        "host": "",
+        "base_url": "https://{host}/ai-gateway",
+        "wire_paths": {
+          "anthropic": "/anthropic",
+          "openai": "/mlflow/v1",
+          "responses": "/mlflow/v1",
+          "gemini": "/gemini/v1beta"
+        },
+        "http_version": "auto",
+        "headers_add": {},
+        "headers_drop": [
+          "anthropic-beta:advanced-tool-use-2025-11-20",
+          "anthropic-beta:advisor-tool-2026-03-01",
+          "anthropic-beta:context-1m-*",
+          "anthropic-beta:extended-cache-ttl-2025-04-11"
+        ]
+      },
       "auth": {
         "kind": "oauth",
         "header": "Authorization",
@@ -488,6 +506,9 @@
       "model_naming": {
         "served_template": "databricks-{model}",
         "version_separator": "-"
+      },
+      "model_aliases": {
+        "claude-fable-5-2": "claude-fable-5-2-pre-efs-zdr"
       },
       "last_resort": false,
       "disabled": false,

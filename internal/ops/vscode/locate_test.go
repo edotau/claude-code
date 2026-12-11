@@ -19,12 +19,19 @@ func TestLocateAndBuildPickerInvariants(t *testing.T) {
 
 	home, cfg := t.TempDir(), t.TempDir()
 	stableDir := filepath.Join(cfg, "Code", "User")
+	agyDir := filepath.Join(cfg, "Antigravity IDE", "User")
 	if err := os.MkdirAll(stableDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(agyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	locs, err := Locate(Locations{OS: "linux", Home: home, Config: cfg})
-	if err != nil || len(locs) != 4 || !locs[0].Exists || locs[0].Directory != stableDir {
+	if err != nil || len(locs) != 5 || !locs[0].Exists || locs[0].Directory != stableDir {
 		t.Fatalf("Locate = (%+v, %v)", locs, err)
+	}
+	if locs[2].Edition != Antigravity || !locs[2].Exists || locs[2].Directory != agyDir {
+		t.Fatalf("Locate Antigravity = %+v, want exists at %s", locs[2], agyDir)
 	}
 
 	login := route.ProviderID("prov-a").Login("prof-1")

@@ -17,27 +17,29 @@ const SchemaVersion = 1
 
 // ProviderSpec is one endpoint platform row; profiles inherit its Endpoint, Auth, and Billing when theirs are empty.
 type ProviderSpec struct {
-	ID             route.ProviderID                         `json:"id"`
-	Name           string                                   `json:"name,omitempty"`
-	Pools          []route.Pool                             `json:"pools,omitempty"`
-	Wire           route.Wire                               `json:"wire,omitempty"`
-	Surface        route.Surface                            `json:"surface,omitempty"`
-	Endpoint       route.EndpointSpec                       `json:"endpoint,omitzero"`
-	AuthSpec       route.AuthSpec                           `json:"auth_spec,omitzero"`
-	ModelNaming    route.ModelNamingSpec                    `json:"model_naming,omitzero"`
-	AgentBindings  map[route.AgentID]route.AgentBindingSpec `json:"agents,omitempty"`
-	BaseURL        string                                   `json:"base_url,omitempty"`
-	Auth           reach.AuthKind                           `json:"auth,omitempty"`
-	AuthCommand    []string                                 `json:"auth_command,omitempty"`
-	AccountCommand []string                                 `json:"account_command,omitempty"`
-	Headers        map[string]string                        `json:"headers,omitempty"`
-	EnvKey         string                                   `json:"env_key,omitempty"`
-	Billing        meter.Billing                            `json:"billing,omitempty"`
-	Profiles       map[route.ProfileID]ProfileSpec          `json:"profiles,omitempty"`
-	Models         []string                                 `json:"models,omitempty"`
-	Disabled       bool                                     `json:"disabled,omitempty"`
-	LastResort     bool                                     `json:"last_resort,omitempty"`
-	Options        map[string]any                           `json:"options,omitempty"`
+	ID              route.ProviderID                         `json:"id"`
+	Name            string                                   `json:"name,omitempty"`
+	Pools           []route.Pool                             `json:"pools,omitempty"`
+	Wire            route.Wire                               `json:"wire,omitempty"`
+	Surface         route.Surface                            `json:"surface,omitempty"`
+	Endpoint        route.EndpointSpec                       `json:"endpoint,omitzero"`
+	GatewayEndpoint route.EndpointSpec                       `json:"gateway_endpoint,omitzero"`
+	AuthSpec        route.AuthSpec                           `json:"auth_spec,omitzero"`
+	ModelNaming     route.ModelNamingSpec                    `json:"model_naming,omitzero"`
+	ModelAliases    map[route.ModelID]route.ModelID          `json:"model_aliases,omitempty"`
+	AgentBindings   map[route.AgentID]route.AgentBindingSpec `json:"agents,omitempty"`
+	BaseURL         string                                   `json:"base_url,omitempty"`
+	Auth            reach.AuthKind                           `json:"auth,omitempty"`
+	AuthCommand     []string                                 `json:"auth_command,omitempty"`
+	AccountCommand  []string                                 `json:"account_command,omitempty"`
+	Headers         map[string]string                        `json:"headers,omitempty"`
+	EnvKey          string                                   `json:"env_key,omitempty"`
+	Billing         meter.Billing                            `json:"billing,omitempty"`
+	Profiles        map[route.ProfileID]ProfileSpec          `json:"profiles,omitempty"`
+	Models          []string                                 `json:"models,omitempty"`
+	Disabled        bool                                     `json:"disabled,omitempty"`
+	LastResort      bool                                     `json:"last_resort,omitempty"`
+	Options         map[string]any                           `json:"options,omitempty"`
 }
 
 // ProfileSpec is one account on a provider; secret fields hold vault names, never raw values.
@@ -120,8 +122,10 @@ func (p ProfileSpec) Clone() ProfileSpec {
 func (p ProviderSpec) Clone() ProviderSpec {
 	p.Pools = slices.Clone(p.Pools)
 	p.Endpoint = p.Endpoint.Clone()
+	p.GatewayEndpoint = p.GatewayEndpoint.Clone()
 	p.AuthSpec = p.AuthSpec.Clone()
 	p.ModelNaming = p.ModelNaming.Clone()
+	p.ModelAliases = maps.Clone(p.ModelAliases)
 	p.AgentBindings = cloneBindings(p.AgentBindings)
 	p.AuthCommand = slices.Clone(p.AuthCommand)
 	p.AccountCommand = slices.Clone(p.AccountCommand)
@@ -176,6 +180,14 @@ func (p ProviderSpec) EffectiveAuth(prof ProfileSpec) route.AuthSpec {
 // EffectiveSurface returns the profile's surface when set, otherwise the provider's surface.
 func (p ProviderSpec) EffectiveSurface(prof ProfileSpec) route.Surface {
 	return cmp.Or(prof.Surface, p.Surface)
+}
+
+// ResolveModel maps a canonical model id to this provider's declared alias when one exists, else returns id.
+func (p ProviderSpec) ResolveModel(id route.ModelID) route.ModelID {
+	if mapped, ok := p.ModelAliases[id]; ok && mapped != "" {
+		return mapped
+	}
+	return id
 }
 
 // EffectiveModelNaming returns ModelNaming, lifting legacy Options keys for un-normalized test literals.

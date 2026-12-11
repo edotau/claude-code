@@ -62,7 +62,12 @@ A request is a `route.Overlay` that `pick.Plan` turns into ordered hops; preview
 `claude-code gateway resolve <agent> [--pool P] [--provider P] [--profile P] [--model M] [--tier T]`. Registry,
 cooldowns, pools and the planner's steps: [docs/reference/providers.md](../docs/reference/providers.md).
 
-- **Closed list:** a route exists only for a signed-in login and a served model (`claude-code gateway models`).
+- **Closed list & verified matrix:** a route exists only for a signed-in login and a served model (`claude-code
+  gateway models`); Databricks routes come only from `ok` rows in `state/providers/reach.db` (`claude-code gateway
+  models --discover [--mode subset|full] [--group serving|gateway|all]`).
+- **Workspace rotation & labels:** Databricks workspaces try their service principal (`m2m`) before their paired user
+  sign-in (`oauth`); multi-profile sessions share one proxy credential (`SessionClaims.Profiles`) and print
+  `(<n> profiles)`.
 - **Nothing is substituted:** an explicit model that is not served gives an empty plan with the nearest served ids.
 - **Selectors replace the pin:** `--pool` or `--tier` drops the agent's pin; `--fallback none|pin|agents|all` adds hops.
 - **Model ids carry no route:** no `provider/` prefix, `:`, `@` or `·`; provider and profile are their own flags.

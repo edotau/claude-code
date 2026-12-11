@@ -53,6 +53,7 @@ func Default(o Options) []Check {
 		VSCode(o.ConfigDir, o.StateDir, ""),
 		Vault(o.VaultPath),
 		Credentials(o.LoginStatePath, o.Now),
+		Matrix(filepath.Join(o.StateDir, "providers", "reach.db"), o.Now),
 		Codegraph(o.RepoRoot, o.StateDir, o.Now),
 		Memory(o.MemoryDBPath, o.Now),
 		Prompts(o.SkillsDir),

@@ -123,7 +123,10 @@ The check only reports; a cell that fails keeps its own runner.
 ## Codex, Copilot and OpenCode launch and settings sync
 
 What `claude-code codex` / `claude-code copilot` and `claude-code agents sync` map from `~/.claude` onto each
-vendor's own configuration, and what has no native equivalent.
+vendor's own configuration, and what has no native equivalent. On Databricks, every agent's offered model list comes from
+verified `ok` rows in `state/providers/reach.db` (`availableModels` for Claude, `model_catalog_json` for Codex,
+`AGY_LLM_GATEWAY_MODELS` for Gemini, `OPENCODE_CONFIG_CONTENT` for OpenCode, verified list for Pi, and single-model BYOK
+resolution for Copilot); multi-profile sessions share one proxy credential and print `(<n> profiles)`.
 
 ### Codex
 

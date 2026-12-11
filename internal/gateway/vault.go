@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -804,8 +805,11 @@ func OptionalVault(ctx context.Context) (*vault.Store, func()) {
 
 // capabilityEnv resolves the vault secrets the applicable capabilities declare for a launch of agent on runner.
 func capabilityEnv(ctx context.Context, agent route.AgentID, runner route.Runner, vaultPath string) ([]string, error) {
-	store, err := OpenVaultStore(ctx, vaultPath)
+	store, err := OpenVaultReadOnly(ctx, vaultPath)
 	if err != nil {
+		if !errors.Is(err, vault.ErrNotInitialized) && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("open vault: %w", err)
+		}
 		store = nil
 	} else {
 		defer func() { _ = store.Close() }()

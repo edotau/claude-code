@@ -14,22 +14,32 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// ClaudeSnapshot freezes the settings of one Claude process the harness starts, interactive or dispatched: the
-// embedded template after launchConditions, the machine fragment, then over (a caller's own settings JSON, or nil),
-// written once to state/settings/<sha12>.json. Equal content shares one file and nothing edits it. A dry run computes
-// the path without writing.
-func ClaudeSnapshot(over []byte, dryRun bool) (string, error) {
-	return ClaudeSnapshotModels(over, nil, dryRun)
+// ClaudeSnapshotOptions shapes one frozen Claude settings snapshot; zero values keep the template untouched.
+type ClaudeSnapshotOptions struct {
+	AvailableModels      []string
+	DisableRemoteControl bool
 }
 
-// ClaudeSnapshotModels is ClaudeSnapshot for a launch whose picker is limited to available (settings
+// ClaudeSnapshot freezes the settings of one headless dispatched Claude leaf: the embedded template after
+// launchConditions (disabling remoteControlAtStartup), the machine fragment, then over (a caller's own settings JSON).
+func ClaudeSnapshot(over []byte, dryRun bool) (string, error) {
+	return ClaudeSnapshotWith(over, ClaudeSnapshotOptions{DisableRemoteControl: true}, dryRun)
+}
+
+// ClaudeSnapshotModels is ClaudeSnapshotWith for a launch whose picker is limited to available (settings
 // "availableModels"); none leaves the picker unlimited.
 func ClaudeSnapshotModels(over []byte, available []string, dryRun bool) (string, error) {
+	return ClaudeSnapshotWith(over, ClaudeSnapshotOptions{AvailableModels: available}, dryRun)
+}
+
+// ClaudeSnapshotWith freezes the settings of one Claude process the harness starts, written once to
+// state/settings/<sha12>.json. Equal content shares one file and nothing edits it. A dry run computes the path only.
+func ClaudeSnapshotWith(over []byte, opts ClaudeSnapshotOptions, dryRun bool) (string, error) {
 	var doc map[string]any
 	if err := json.Unmarshal(assets.SettingsTemplate(), &doc); err != nil {
 		return "", fmt.Errorf("settings template: %w", err)
 	}
-	launchConditions(doc, available)
+	launchConditions(doc, opts)
 	raw, err := json.Marshal(doc)
 	if err != nil {
 		return "", err
@@ -77,9 +87,11 @@ func mergeMachineFragment(raw []byte) ([]byte, error) {
 }
 
 // launchConditions adjusts the template for this launch; a per-launch rule goes here as Go, not in template.json.
-// The picker's model list depends on the session's route, so it is set here.
-func launchConditions(doc map[string]any, available []string) {
-	if len(available) > 0 {
-		doc["availableModels"] = available
+func launchConditions(doc map[string]any, opts ClaudeSnapshotOptions) {
+	if len(opts.AvailableModels) > 0 {
+		doc["availableModels"] = opts.AvailableModels
+	}
+	if opts.DisableRemoteControl {
+		doc["remoteControlAtStartup"] = false
 	}
 }

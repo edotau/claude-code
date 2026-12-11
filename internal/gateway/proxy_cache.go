@@ -23,7 +23,7 @@ const (
 )
 
 // loginFiles are the providers/ planner inputs keyed by login; a row there changes only its provider's plans.
-var loginFiles = [...]string{"quota.json", "login-state.json", "pool.json", filepath.Join("gateway", "pool.json")}
+var loginFiles = [...]string{"quota.json", "login-state.json", "pool.json"}
 
 type fileStamp struct {
 	modNS int64
@@ -35,6 +35,7 @@ type proxyPlanStamp struct {
 	bucket   int64
 	vault    fileStamp
 	training fileStamp
+	reach    [2]fileStamp
 	logins   [len(loginFiles)]uint64
 }
 
@@ -50,6 +51,7 @@ type proxyPlanSnapshot struct {
 	bucket   int64
 	vault    fileStamp
 	training fileStamp
+	reach    [2]fileStamp
 	logins   [len(loginFiles)]loginDigest
 }
 
@@ -94,10 +96,12 @@ func statFileStamp(path string) fileStamp {
 
 func (c *proxyPlanCache) snapshot(stateDir, vaultPath string) proxyPlanSnapshot {
 	provDir := filepath.Join(stateDir, "providers")
+	reachPath := filepath.Join(provDir, "reach.db")
 	snap := proxyPlanSnapshot{
 		bucket:   time.Now().UnixNano() / int64(proxyPlanCacheTTL),
 		vault:    statFileStamp(vaultPath),
 		training: statFileStamp(proc.TrainingHoldPath(stateDir)),
+		reach:    [2]fileStamp{statFileStamp(reachPath), walFileStamp(reachPath + "-wal")},
 	}
 	c.digestMu.Lock()
 	defer c.digestMu.Unlock()
@@ -111,11 +115,14 @@ func (c *proxyPlanCache) snapshot(stateDir, vaultPath string) proxyPlanSnapshot 
 	return snap
 }
 
-// stamp drops other providers' rows; training.json only skips magnitude, as the proxy sends no task to classify.
+// stamp drops other providers' rows; training.json only skips magnitude, and reach.db only gates Databricks.
 func (s proxyPlanSnapshot) stamp(scope route.ProviderID) proxyPlanStamp {
 	st := proxyPlanStamp{bucket: s.bucket, vault: s.vault}
 	if scope == "" || scope == route.ProviderMagnitude {
 		st.training = s.training
+	}
+	if scope == "" || scope == route.ProviderDatabricks {
+		st.reach = s.reach
 	}
 	for i, d := range s.logins {
 		if scope == "" {

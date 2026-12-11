@@ -2,8 +2,10 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
@@ -13,6 +15,8 @@ import (
 
 const gatewayServedPrefix = "system.ai."
 
+const gatewayCacheKey = "databricks:gateway"
+
 // Discovery groups a run covers; serving is the default and keeps today's cells only.
 const (
 	discoverServing = "serving"
@@ -20,10 +24,9 @@ const (
 	discoverAll     = "all"
 )
 
-// gatewayGroup is the AI Gateway endpoint recipe (the gateway profile's row) and its cached system.ai listing.
+// gatewayGroup is the Databricks provider's AI Gateway endpoint recipe and its system.ai model list.
 type gatewayGroup struct {
 	spec registry.ProviderSpec
-	prof registry.ProfileSpec
 	list []reach.ServedModel
 }
 
@@ -35,42 +38,88 @@ func checkDiscoverGroup(group string) error {
 	return nil
 }
 
-// discoverGatewayGroup loads the gateway group and adds its ids to in; it returns nil for group serving.
-func discoverGatewayGroup(reg *registry.Registry, in *reach.MatrixInput, group string) (*gatewayGroup, error) {
+// discoverGatewayGroup loads the gateway group from live workspace discovery or cache and adds its ids to in.
+func discoverGatewayGroup(
+	ctx context.Context, reg *registry.Registry, lazy *lazyVault, in *reach.MatrixInput, group string,
+) (*gatewayGroup, error) {
 	if group == discoverServing {
 		return nil, nil
 	}
-	gw, err := loadGatewayGroup(reg)
+	spec, ok := reg.Provider(route.ProviderDatabricks)
+	if !ok || spec.GatewayEndpoint.BaseURL == "" {
+		return nil, errors.New("--group gateway requires databricks gateway_endpoint in the provider registry")
+	}
+	list, err := fetchOrCachedGatewayModels(ctx, reg, lazy, in.Profiles)
 	if err != nil {
 		return nil, err
 	}
+	gw := &gatewayGroup{spec: spec, list: list}
 	gw.addTo(in, group)
 	return gw, nil
 }
 
-// loadGatewayGroup reads the one enabled gateway-surface profile and its cached listing; it errors on none or several.
-func loadGatewayGroup(reg *registry.Registry) (*gatewayGroup, error) {
-	var found []registry.ProfileSpec
-	for _, p := range reg.DatabricksProfiles() {
-		if p.Surface == route.SurfaceGateway {
-			found = append(found, p)
+// fetchOrCachedGatewayModels lists Unity Catalog system.ai model services via the first serving profile, else cache.
+func fetchOrCachedGatewayModels(
+	ctx context.Context, reg *registry.Registry, lazy *lazyVault, profiles []reach.ProfileRef,
+) ([]reach.ServedModel, error) {
+	var lastErr error
+	for _, ref := range profiles {
+		spec, prof, ok := reg.Profile(ref.Provider, ref.Profile)
+		if !ok || ref.Host == "" {
+			continue
+		}
+		tok, err := lazy.Acquire(ctx, spec, prof)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		list, err := inventory.FetchDatabricksGateway(ctx, nil, ref.Host, tok.Value)
+		if err == nil && len(list) > 0 {
+			_ = dbxServedCache().PutHost(gatewayCacheKey, ref.Host, list, time.Now().UTC())
+			return list, nil
+		}
+		if err != nil {
+			lastErr = err
 		}
 	}
-	if len(found) != 1 {
-		return nil, fmt.Errorf("--group gateway needs exactly one enabled databricks profile with surface gateway, found %d", len(found))
+	if entry, ok := dbxServedCache().Entry(gatewayCacheKey); ok && len(entry.Models) > 0 {
+		return entry.Models, nil
 	}
-	spec, prof, _ := reg.Profile(route.ProviderDatabricks, found[0].ID)
-	login := route.ProviderDatabricks.Login(prof.ID)
-	entry, ok := dbxServedCache().Entry(string(login))
-	if !ok || len(entry.Models) == 0 {
-		return nil, fmt.Errorf("no cached served listing for the gateway profile %s", login)
+	return nil, fmt.Errorf("list databricks gateway models: %w", cmpError(lastErr, "no serving profile returned models"))
+}
+
+func cmpError(err error, fallback string) error {
+	if err != nil {
+		return err
 	}
-	for _, m := range entry.Models {
-		if m.Served != route.ModelID(gatewayServedPrefix)+m.ID {
-			return nil, fmt.Errorf("gateway listing %s: model %q is served as %q, not %s<id>", login, m.ID, m.Served, gatewayServedPrefix)
+	return errors.New(fallback)
+}
+
+// loadGatewayGroup builds the plan-time gateway group from ProviderSpec.GatewayEndpoint and verified reach.db rows.
+func loadGatewayGroup(ctx context.Context, reg *registry.Registry) (*gatewayGroup, error) {
+	spec, ok := reg.Provider(route.ProviderDatabricks)
+	if !ok || spec.GatewayEndpoint.BaseURL == "" {
+		return nil, errors.New("databricks provider has no gateway_endpoint")
+	}
+	rows, err := verifiedRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var list []reach.ServedModel
+	seen := map[route.ModelID]bool{}
+	for _, c := range rows.checks {
+		if c.Cell.Provider != route.ProviderDatabricks || c.Cell.Group != reach.GroupGateway || seen[c.Cell.Model] {
+			continue
 		}
+		seen[c.Cell.Model] = true
+		list = append(list, reach.ServedModel{
+			ID: c.Cell.Model, Served: c.Served, Wire: c.Wire, Task: "llm/v1/chat", Ready: true,
+		})
 	}
-	return &gatewayGroup{spec: spec, prof: prof, list: entry.Models}, nil
+	if len(list) == 0 {
+		return nil, errors.New("no verified gateway rows in reach.db")
+	}
+	return &gatewayGroup{spec: spec, list: list}, nil
 }
 
 // addTo puts every system.ai id into the input; group gateway drops the serving ids, so only gateway cells remain.

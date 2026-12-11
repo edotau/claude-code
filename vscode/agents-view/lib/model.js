@@ -30,7 +30,7 @@ function displayRouteModel(route) {
   if (typeof route.served === 'string' && route.served) return route.served;
   const m = String(route.model || '');
   if (!m || route.provider !== 'databricks' || m.startsWith('databricks-') || m.startsWith('system.ai.')) return m;
-  const prefix = route.surface === 'gateway' || route.profile === 'ai-gateway' ? 'system.ai.' : 'databricks-';
+  const prefix = route.surface === 'gateway' ? 'system.ai.' : 'databricks-';
   for (const fam of ['claude-', 'gpt-', 'gemini-', 'kimi-', 'glm-', 'amazon-', 'deepseek-']) {
     if (m.startsWith(fam)) return prefix + m;
   }

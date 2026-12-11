@@ -55,8 +55,10 @@ missing ones in the extension host env and the integrated terminals, in memory o
 
 ## Closed Inventory and Exposure Labels (`internal/core/reach`)
 
-Availability is a closed list (`reach.Inventory`) built from `LoginState` (`state/providers/login-state.json`) and
-`ServedModel` cache (`state/providers/served-cache.json`). Every `ReachEntry` carries an `Exposure` label:
+Availability is a closed list (`reach.Inventory`) built from `LoginState` (`state/providers/login-state.json`),
+`ServedModel` cache (`state/providers/served-cache.json`), and for Databricks the verified profile x model matrix in
+`state/providers/reach.db` (`claude-code gateway models --discover`, covering `serving` and `gateway` groups). Every
+`ReachEntry` carries an `Exposure` label:
 
 - `Exposure: real_credential` (`exposure: "real_credential"`) — the child process receives a direct provider credential
   (such as a direct `SurfaceDirect` route or `--direct`).
@@ -81,9 +83,9 @@ claude-code gateway proxy [--serve] [--addr 127.0.0.1:18765] [--status] [--stop]
 
 | Component | Role |
 | --- | --- |
-| `internal/proxy/daemon` | Loopback listener on `127.0.0.1:18765`, scoped session tokens, graceful stream drain |
+| `internal/proxy/daemon` | Loopback listener on `127.0.0.1:18765`, scoped session tokens (`SessionClaims.Profiles`, confined by `admitClaimed`), graceful stream drain |
 | `internal/proxy/msg` & `dialect` | Neutral message model and wire translation across `anthropic`, `openai`, `responses`, `gemini`, and `invocations` |
 | `internal/proxy/upstream` | Upstream HTTP caller, auth header injection from `provider/auth`, status/error classification |
-| `internal/proxy/ladder` | Ordered hop failover across `RoutePlan.Hops` (`lead`, `pin`, `sibling`, `agent`, `overflow`, `local`) before first response byte |
+| `internal/proxy/ladder` | Ordered hop failover across `RoutePlan.Hops` (`lead`, `pin`, `sibling`, `agent`, `overflow`, `local`) before first response byte; Databricks workspaces try `m2m` service principals before paired `oauth` user sign-ins |
 | `internal/proxy/builtin` | Proxy-executed built-in tools |
-| Databricks serving | Workspace serving endpoints (`wire: "invocations"` / `SurfaceServing`): `/serving-endpoints/anthropic`, `/responses`, and `/chat/completions` |
+| Databricks serving & gateway | Workspace `/serving-endpoints` (`GroupServing`, `databricks-<id>`) and `/ai-gateway` (`GroupGateway`, `system.ai.<id>`, configured via `ProviderSpec.GatewayEndpoint`) |

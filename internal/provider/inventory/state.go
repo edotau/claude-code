@@ -92,6 +92,33 @@ func (s *StateStore) MarkModelCooldown(
 	})
 }
 
+// ClearModelCooldown drops a stored model cooldown on login without touching the file when no hold exists.
+func (s *StateStore) ClearModelCooldown(login route.LoginID, model route.ModelID) error {
+	if !login.Valid() {
+		return fmt.Errorf("clear model cooldown: invalid login %q", login)
+	}
+	if !model.Valid() {
+		return fmt.Errorf("clear model cooldown: invalid model %q", model)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	logins, err := s.load()
+	if err != nil {
+		return err
+	}
+	st, ok := logins[login]
+	if !ok {
+		return nil
+	}
+	if _, held := st.Models[model]; !held {
+		return nil
+	}
+	delete(st.Models, model)
+	st.UpdatedAt = time.Now().UTC()
+	logins[login] = st
+	return s.save(logins)
+}
+
 // MarkRouteCooldown holds one agent-specific route on login; the route must belong to that login.
 func (s *StateStore) MarkRouteCooldown(
 	login route.LoginID, rid route.RouteID, statusCode int, reason string, until time.Time,

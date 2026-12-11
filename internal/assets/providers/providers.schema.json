@@ -66,6 +66,42 @@
             },
             "additionalProperties": false
           },
+          "gateway_endpoint": {
+            "type": "object",
+            "properties": {
+              "host": {
+                "type": "string"
+              },
+              "base_url": {
+                "type": "string"
+              },
+              "wire_paths": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "http_version": {
+                "type": "string"
+              },
+              "headers_add": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "headers_drop": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
           "auth": {
             "type": "object",
             "properties": {
@@ -128,6 +164,12 @@
               }
             },
             "additionalProperties": false
+          },
+          "model_aliases": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
           },
           "last_resort": {
             "type": "boolean"

@@ -117,3 +117,52 @@ func TestCallerErrorsAndRemint(t *testing.T) {
 		t.Fatal("Remint should return false on Forget error")
 	}
 }
+
+func TestCallerRefusesGatewayHopWithoutGatewayEndpoint(t *testing.T) {
+	called := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	login := route.ProviderDatabricks.Login("qa")
+	profiles := stubProfiles{login: {
+		prov: registry.ProviderSpec{ID: route.ProviderDatabricks, BaseURL: srv.URL},
+		prof: registry.ProfileSpec{ID: "qa", Provider: route.ProviderDatabricks},
+	}}
+	caller, err := NewCaller(Options{
+		HTTP: srv.Client(), Profiles: profiles,
+		Creds: stubCreds(func(context.Context, registry.ProviderSpec, registry.ProfileSpec) (auth.Token, error) {
+			return auth.Token{Value: "opaque-fixture-token-98765", Kind: auth.KindBearer}, nil
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewCaller: %v", err)
+	}
+	cases := []struct {
+		name string
+		spec *route.EndpointSpec
+	}{
+		{name: "nil endpoint spec", spec: nil},
+		{name: "empty base url", spec: &route.EndpointSpec{WirePaths: map[route.Wire]string{route.WireAnthropic: "/anthropic"}}},
+		{name: "missing wire path", spec: &route.EndpointSpec{BaseURL: srv.URL, WirePaths: map[route.Wire]string{route.WireOpenAI: "/openai"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := Request{Target: route.Resolved{
+				Provider: route.ProviderDatabricks, Profile: "qa", Login: login,
+				Model: "claude-fable-5-2-pre-efs-zdr", Wire: route.WireAnthropic,
+				Surface: route.SurfaceGateway, EndpointSpec: tc.spec,
+			}}
+			_, err := caller.Do(context.Background(), req)
+			ce := AsCallError(err)
+			if ce == nil || ce.Kind != ErrUsage || ce.Reason != "endpoint" {
+				t.Fatalf("Do(%s) = %v, want ErrUsage/endpoint", tc.name, err)
+			}
+		})
+	}
+	if called {
+		t.Fatal("gateway hop without endpoint reached the HTTP server")
+	}
+}

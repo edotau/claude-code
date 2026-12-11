@@ -62,14 +62,8 @@ func startPooled(
 	if code, bound := codeAbility(spec.Abilities); bound && code == subagents.AbilityCodeMode {
 		codeMode = "on"
 	}
-	poolProf := spec.Route.Profile
-	targetProf := ""
-	if strings.HasPrefix(string(spec.Route.Served), "system.ai.") && poolProf != "ai-gateway" {
-		targetProf = string(poolProf)
-		poolProf = "ai-gateway"
-	}
 	req := PoolRequest{
-		Provider:      PoolProviderName(spec.Route.Wire, poolProf),
+		Provider:      PoolProviderName(spec.Route.Wire, spec.Route.Profile),
 		Model:         string(spec.Route.Model),
 		Effort:        string(spec.Route.Effort),
 		Prompt:        promptFor(spec),
@@ -83,7 +77,7 @@ func startPooled(
 		CodeMode:      codeMode,
 		Session:       spec.SessionID,
 		Depth:         spec.Trace.Depth,
-		TargetProfile: targetProf,
+		TargetProfile: "",
 	}
 	go s.run(runCtx, run, req)
 	return s

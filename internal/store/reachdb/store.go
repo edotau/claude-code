@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
@@ -67,6 +68,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	_ = os.Chmod(path, 0o600) // reach.db stays owner-only like login-state.json and quota.json
 	return &Store{db: db}, nil
 }
 

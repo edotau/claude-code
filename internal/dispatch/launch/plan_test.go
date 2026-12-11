@@ -74,6 +74,34 @@ func TestBuildRoutedAndOwnLogin(t *testing.T) {
 	}
 }
 
+func TestBuildClaudeSignInOAuthTokenHandling(t *testing.T) {
+	parent := []string{"PATH=/usr/bin", "CLAUDE_CODE_OAUTH_TOKEN=stale-oauth", "ANTHROPIC_BASE_URL=http://127.0.0.1:9999"}
+	target := Target{
+		Agent: route.AgentClaude, Bin: "claude",
+		Route: route.Resolved{
+			Agent: route.AgentClaude, Provider: route.ProviderAnthropic, Profile: "ultra",
+			Model: "claude-opus-5-5", Wire: route.WireAnthropic,
+		},
+	}
+	keychainPlan, err := Build(target, Access{SignIn: true}, parent)
+	if err != nil {
+		t.Fatalf("Build(keychain SignIn): %v", err)
+	}
+	if !slices.Contains(keychainPlan.Unset, "CLAUDE_CODE_OAUTH_TOKEN") {
+		t.Fatalf("keychain SignIn did not unset CLAUDE_CODE_OAUTH_TOKEN: unset=%v", keychainPlan.Unset)
+	}
+	if slices.ContainsFunc(keychainPlan.Env, func(kv string) bool { return strings.HasPrefix(kv, "CLAUDE_CODE_OAUTH_TOKEN=") }) {
+		t.Fatalf("keychain SignIn leaked parent CLAUDE_CODE_OAUTH_TOKEN: %v", keychainPlan.Env)
+	}
+	headlessPlan, err := Build(target, Access{SignIn: true, Token: "opaque-headless-token"}, parent)
+	if err != nil {
+		t.Fatalf("Build(headless SignIn): %v", err)
+	}
+	if !slices.Contains(headlessPlan.Env, "CLAUDE_CODE_OAUTH_TOKEN=opaque-headless-token") {
+		t.Fatalf("headless SignIn missing CLAUDE_CODE_OAUTH_TOKEN: %v", headlessPlan.Env)
+	}
+}
+
 func TestFindProfileAndResolve(t *testing.T) {
 	const fixture = `{"schema":1,"providers":[
 		{"id":"anthropic","wire":"anthropic","base_url":"https://devhost/anthropic","auth":"key",

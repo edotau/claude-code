@@ -12,10 +12,14 @@ func TestStageAndLinkDatabricksExtension(t *testing.T) {
 	srcDir := filepath.Join(root, "src")
 	stageDir := filepath.Join(root, "stage")
 	extDir := filepath.Join(root, "home", ".vscode", "extensions")
+	agyExtDir := filepath.Join(root, "home", ".antigravity-ide", "extensions")
 	if err := os.MkdirAll(filepath.Join(srcDir, "lib"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(extDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(agyExtDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	pkg := `{"name":"databricks-models","publisher":"claude-code","version":"0.1.0","contributes":{"languageModelChatProviders":[]}}`
@@ -34,10 +38,12 @@ func TestStageAndLinkDatabricksExtension(t *testing.T) {
 		t.Fatalf("staged package.json missing profile tab labels:\n%s", raw)
 	}
 	linked, err := LinkExtension(filepath.Join(root, "home"), stageDir, res.ID)
-	if err != nil || len(linked) != 1 {
-		t.Fatalf("LinkExtension = (%v, %v)", linked, err)
+	if err != nil || len(linked) != 2 {
+		t.Fatalf("LinkExtension = (%v, %v), want 2 (.vscode and .antigravity-ide)", linked, err)
 	}
-	if target, err := os.Readlink(linked[0]); err != nil || target != stageDir {
-		t.Fatalf("Readlink(%s) = (%q, %v), want %q", linked[0], target, err, stageDir)
+	for _, link := range linked {
+		if target, err := os.Readlink(link); err != nil || target != stageDir {
+			t.Fatalf("Readlink(%s) = (%q, %v), want %q", link, target, err, stageDir)
+		}
 	}
 }

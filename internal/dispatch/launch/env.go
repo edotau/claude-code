@@ -325,19 +325,21 @@ func claudeWiring(r route.Resolved, a Access) wiring {
 	switch {
 	case r.ViaProxy:
 		w.vars = []envVar{{"ANTHROPIC_BASE_URL", base}, {"ANTHROPIC_AUTH_TOKEN", a.Token}}
-		w.unset = append(w.unset, "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
+		w.unset = append(w.unset, "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_ENTRYPOINT")
 	case a.SignIn:
 		// The CLI's own sign-in: its stored headless token when there is one, else the login it already holds.
 		w.unset = append(w.unset, routeEnv[route.AgentClaude]...)
 		if a.Token != "" {
 			w.vars = []envVar{{"CLAUDE_CODE_OAUTH_TOKEN", a.Token}}
+		} else {
+			w.unset = append(w.unset, "CLAUDE_CODE_OAUTH_TOKEN")
 		}
 	case apiKeyHeader:
 		w.vars = []envVar{{"ANTHROPIC_BASE_URL", base}, {"ANTHROPIC_API_KEY", a.Token}}
-		w.unset = append(w.unset, "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
+		w.unset = append(w.unset, "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_ENTRYPOINT")
 	default:
 		w.vars = []envVar{{"ANTHROPIC_BASE_URL", base}, {"ANTHROPIC_AUTH_TOKEN", a.Token}}
-		w.unset = append(w.unset, "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
+		w.unset = append(w.unset, "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_ENTRYPOINT")
 	}
 	return w
 }

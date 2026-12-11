@@ -162,20 +162,17 @@ func loadHarnessEnv(ctx context.Context, vaultPath string) []string {
 	if raw, err := assets.LayeredSettings(paths.ConfigDir()); err == nil {
 		maps.Copy(merged, vendorcfg.ExtractHarnessEnv(raw))
 	}
-	if store, err := OpenVaultReadOnly(ctx, vaultPath); err == nil {
-		if venv, err := store.AllEnv(); err == nil {
-			for k, v := range venv {
-				if strings.TrimSpace(k) != "" && v != "" {
-					merged[k] = v
-				}
-			}
-			for k, v := range corpProxyEnv(ctx, venv) {
-				if _, set := merged[k]; !set { // an explicit proxy variable in settings or the vault wins
-					merged[k] = v
-				}
+	if snap, err := loadOverlaySnapshot(ctx, vaultPath); err == nil && len(snap.env) > 0 {
+		for k, v := range snap.env {
+			if strings.TrimSpace(k) != "" && v != "" {
+				merged[k] = v
 			}
 		}
-		_ = store.Close()
+		for k, v := range corpProxyEnv(ctx, snap.env) {
+			if _, set := merged[k]; !set { // an explicit proxy variable in settings or the vault wins
+				merged[k] = v
+			}
+		}
 	}
 	if len(merged) == 0 {
 		return nil

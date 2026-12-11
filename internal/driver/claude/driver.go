@@ -151,7 +151,13 @@ func buildArgs(spec subagents.LaunchSpec) (args, env []string, err error) {
 	if !spec.Tools {
 		args = append(args, "--tools", "")
 	}
-	env = append([]string{}, spec.Env...)
+	env = make([]string, 0, len(spec.Env)+2)
+	for _, kv := range spec.Env {
+		if strings.HasPrefix(kv, "CLAUDE_CODE_ENTRYPOINT=") {
+			continue // a nested CLI launch from Claude Desktop ignores ANTHROPIC_AUTH_TOKEN when this var stays set
+		}
+		env = append(env, kv)
+	}
 	settingsEnv := map[string]string{}
 	for _, plan := range spec.Abilities {
 		if plan.Agent != route.AgentClaude || !plan.Applied || plan.Switch == nil {
