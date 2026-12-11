@@ -17,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dispatch/lane"
 	drivers "github.com/edotau/claude-code/internal/driver/registry"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -25,8 +26,7 @@ import (
 	"github.com/edotau/claude-code/internal/tools/gitx"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 	"github.com/edotau/claude-code/internal/verb"
-	"github.com/edotau/claude-code/internal/workflow/lane"
-	"github.com/edotau/claude-code/internal/workflow/pattern"
+	"github.com/edotau/claude-code/internal/workflow"
 )
 
 // briefFlag collects one or more --brief paths; two or more run as a fan-out then consolidate.
@@ -44,7 +44,7 @@ func (f *briefFlag) Set(raw string) error {
 
 // fanOutPreview is what --dry-run prints for a multi-brief dispatch.
 type fanOutPreview struct {
-	Policy pattern.Policy     `json:"policy"`
+	Policy workflow.Policy    `json:"policy"`
 	Base   string             `json:"base,omitempty"`
 	Leaves []fanOutLeafReview `json:"leaves"`
 }
@@ -59,7 +59,7 @@ type fanOutLeafReview struct {
 // fanOutReport is the JSON/text result of a multi-brief dispatch.
 type fanOutReport struct {
 	Status        status.ResultStatus      `json:"status"`
-	Policy        pattern.Policy           `json:"policy"`
+	Policy        workflow.Policy          `json:"policy"`
 	Base          string                   `json:"base,omitempty"`
 	Output        subagents.Handback       `json:"output"`
 	Leaves        []subagents.LeafOutcome  `json:"leaves"`
@@ -117,14 +117,14 @@ func runMultiBriefDispatch(ctx context.Context, streams verb.IO, df dispatchFlag
 	return execMultiBrief(ctx, streams, df, mode, policy, provSlots, repoRoot, workdir, base, beforeDirty, waveGroups, flat)
 }
 
-func parseFanOutPolicy(raw string) (pattern.Policy, error) {
-	switch p := pattern.Policy(strings.TrimSpace(raw)); p {
-	case "", pattern.FailFast:
-		return pattern.FailFast, nil
-	case pattern.CollectAll:
-		return pattern.CollectAll, nil
-	case pattern.BestEffort:
-		return pattern.BestEffort, nil
+func parseFanOutPolicy(raw string) (workflow.Policy, error) {
+	switch p := workflow.Policy(strings.TrimSpace(raw)); p {
+	case "", workflow.FailFast:
+		return workflow.FailFast, nil
+	case workflow.CollectAll:
+		return workflow.CollectAll, nil
+	case workflow.BestEffort:
+		return workflow.BestEffort, nil
 	default:
 		return "", fmt.Errorf("invalid --policy %q (want fail-fast|collect-all|best-effort)", raw)
 	}
@@ -404,7 +404,7 @@ func anyWritable(briefs []subagents.Brief) bool {
 }
 
 func renderFanOutDryRun(
-	ctx context.Context, streams verb.IO, df dispatchFlags, policy pattern.Policy, base string, briefs []subagents.Brief,
+	ctx context.Context, streams verb.IO, df dispatchFlags, policy workflow.Policy, base string, briefs []subagents.Brief,
 ) int {
 	prev := fanOutPreview{Policy: policy, Base: base, Leaves: make([]fanOutLeafReview, len(briefs))}
 	code := verb.ExitOK
@@ -430,7 +430,7 @@ func renderFanOutDryRun(
 }
 
 func execMultiBrief(
-	ctx context.Context, streams verb.IO, df dispatchFlags, mode string, policy pattern.Policy,
+	ctx context.Context, streams verb.IO, df dispatchFlags, mode string, policy workflow.Policy,
 	provSlots map[string]int, repoRoot, workdir, base string, beforeDirty []string,
 	waveGroups [][]subagents.Brief, flat []subagents.Brief,
 ) int {
@@ -443,7 +443,7 @@ func execMultiBrief(
 	if err != nil {
 		return verb.FailRuntime(streams, "agents dispatch", err)
 	}
-	runner, err := pattern.New(pattern.Config{
+	runner, err := workflow.New(workflow.Config{
 		Slots:         df.leafTier.MaxWorkers,
 		ProviderSlots: provSlots,
 		Hooks:         selectFanOutHooks(df, streams),
@@ -465,18 +465,18 @@ func execMultiBrief(
 }
 
 func runPatternMode(
-	ctx context.Context, runner *pattern.Runner, mgr *lane.Pool, df dispatchFlags,
-	mode string, policy pattern.Policy, base string,
+	ctx context.Context, runner *workflow.Runner, mgr *lane.Pool, df dispatchFlags,
+	mode string, policy workflow.Policy, base string,
 	waveGroups [][]subagents.Brief, flat []subagents.Brief,
-) (pattern.Result[subagents.Handback], error) {
+) (workflow.Result[subagents.Handback], error) {
 	if mode == "tournament" {
-		step, err := pattern.Tournament(runner, pattern.TournamentOptions[subagents.Handback]{}, leafHandbackSteps(runner, flat)...)
+		step, err := workflow.Tournament(runner, workflow.TournamentOptions[subagents.Handback]{}, leafHandbackSteps(runner, flat)...)
 		if err != nil {
-			return pattern.Result[subagents.Handback]{Status: status.ResultFailed}, err
+			return workflow.Result[subagents.Handback]{Status: status.ResultFailed}, err
 		}
-		return step.Run(ctx, pattern.Brief[subagents.Handback]{Brief: subagents.Brief{Base: base}})
+		return step.Run(ctx, workflow.Brief[subagents.Handback]{Brief: subagents.Brief{Base: base}})
 	}
-	opts := pattern.Options[subagents.Handback]{
+	opts := workflow.Options[subagents.Handback]{
 		Policy: policy, MinSuccess: df.minSuccess, Merge: mergeHandbacks, Timeout: df.fanOutTimeout,
 	}
 	if anyWritable(flat) {
@@ -484,24 +484,24 @@ func runPatternMode(
 	}
 	if len(waveGroups) == 1 {
 		steps := leafHandbackSteps(runner, waveGroups[0])
-		fan, err := pattern.FanOut(runner, opts, steps...)
+		fan, err := workflow.FanOut(runner, opts, steps...)
 		if err != nil {
-			return pattern.Result[subagents.Handback]{Status: status.ResultFailed}, err
+			return workflow.Result[subagents.Handback]{Status: status.ResultFailed}, err
 		}
 		if mode == loopMode {
-			fan = pattern.LoopWith(fan, dispatchLoopOptions(df))
+			fan = workflow.LoopWith(fan, dispatchLoopOptions(df))
 		}
-		return fan.Run(ctx, pattern.Brief[subagents.Handback]{Brief: subagents.Brief{Base: base}})
+		return fan.Run(ctx, workflow.Brief[subagents.Handback]{Brief: subagents.Brief{Base: base}})
 	}
-	waves := make([]pattern.Wave[subagents.Handback], len(waveGroups))
+	waves := make([]workflow.Wave[subagents.Handback], len(waveGroups))
 	for i, g := range waveGroups {
-		waves[i] = pattern.Wave[subagents.Handback]{Name: fmt.Sprintf("wave-%d", i+1), Steps: leafHandbackSteps(runner, g)}
+		waves[i] = workflow.Wave[subagents.Handback]{Name: fmt.Sprintf("wave-%d", i+1), Steps: leafHandbackSteps(runner, g)}
 	}
-	wstep, err := pattern.Waves(runner, pattern.WaveOptions[subagents.Handback]{FanOut: opts, NextBase: consolidatedTip}, waves...)
+	wstep, err := workflow.Waves(runner, workflow.WaveOptions[subagents.Handback]{FanOut: opts, NextBase: consolidatedTip}, waves...)
 	if err != nil {
-		return pattern.Result[subagents.Handback]{Status: status.ResultFailed}, err
+		return workflow.Result[subagents.Handback]{Status: status.ResultFailed}, err
 	}
-	return wstep.Run(ctx, pattern.Brief[subagents.Handback]{Brief: subagents.Brief{Base: base}})
+	return wstep.Run(ctx, workflow.Brief[subagents.Handback]{Brief: subagents.Brief{Base: base}})
 }
 
 // The loop mode of agents dispatch: its --mode value and the rounds it runs when --max-iter is not given.
@@ -532,7 +532,7 @@ func checkLoopFlags(df dispatchFlags, mode string) error {
 
 // consolidatedTip is the next wave's or round's base: the commit the last consolidation ended on, when one ran.
 // The collector is a worktree of its own, so the checkout's HEAD never holds what the leaves before wrote.
-func consolidatedTip(_ context.Context, _ int, prev pattern.Result[subagents.Handback]) (string, error) {
+func consolidatedTip(_ context.Context, _ int, prev workflow.Result[subagents.Handback]) (string, error) {
 	if c := prev.Consolidation; c != nil {
 		return c.Tip, nil
 	}
@@ -540,7 +540,7 @@ func consolidatedTip(_ context.Context, _ int, prev pattern.Result[subagents.Han
 }
 
 // collectorBase is the revision a round's patches were made against; fallback is the run's first base.
-func collectorBase(parts []pattern.Part, fallback string) string {
+func collectorBase(parts []workflow.Part, fallback string) string {
 	for _, p := range parts {
 		if !p.Brief.ReadOnly && p.Brief.Base != "" {
 			return p.Brief.Base
@@ -550,12 +550,12 @@ func collectorBase(parts []pattern.Part, fallback string) string {
 }
 
 // dispatchLoopOptions turns the loop flags into the pattern's options; a round that wrote hands its tip to the next.
-func dispatchLoopOptions(df dispatchFlags) pattern.LoopOptions[subagents.Handback] {
-	opts := pattern.LoopOptions[subagents.Handback]{Bound: df.maxIter, Timeout: df.loopTimeout, NextBase: consolidatedTip}
+func dispatchLoopOptions(df dispatchFlags) workflow.LoopOptions[subagents.Handback] {
+	opts := workflow.LoopOptions[subagents.Handback]{Bound: df.maxIter, Timeout: df.loopTimeout, NextBase: consolidatedTip}
 	until, err := skilldoc.ParseWhen(df.until)
 	hasUntil := err == nil && strings.TrimSpace(df.until) != ""
 	// The typed hand-back's done ends the loop: Result.Done is lost when a leaf writes a status word of its own.
-	opts.Until = func(round int, res pattern.Result[subagents.Handback]) (bool, error) {
+	opts.Until = func(round int, res workflow.Result[subagents.Handback]) (bool, error) {
 		if res.Output.Done || !hasUntil {
 			return res.Output.Done, nil
 		}
@@ -585,10 +585,10 @@ func stepTail(input json.RawMessage, looped bool) string {
 	return tail + "\nPrevious step's hand-back (JSON); continue from it:\n" + string(input) + "\n"
 }
 
-func leafHandbackSteps(runner *pattern.Runner, briefs []subagents.Brief) []pattern.Step[subagents.Handback, subagents.Handback] {
-	steps := make([]pattern.Step[subagents.Handback, subagents.Handback], len(briefs))
+func leafHandbackSteps(runner *workflow.Runner, briefs []subagents.Brief) []workflow.Step[subagents.Handback, subagents.Handback] {
+	steps := make([]workflow.Step[subagents.Handback, subagents.Handback], len(briefs))
 	for i, b := range briefs {
-		steps[i] = pattern.Leaf[subagents.Handback, subagents.Handback](runner, b)
+		steps[i] = workflow.Leaf[subagents.Handback, subagents.Handback](runner, b)
 	}
 	return steps
 }
@@ -597,10 +597,10 @@ func newFanOutPool(repoRoot string, count int) (*lane.Pool, error) {
 	if repoRoot == "" {
 		return nil, nil
 	}
-	return lane.NewPool(repoRoot, lane.PoolOptions{Slots: max(pattern.DefaultSlots+1, count+1)})
+	return lane.NewPool(repoRoot, lane.PoolOptions{Slots: max(workflow.DefaultSlots+1, count+1)})
 }
 
-func fanOutLeaser(mgr *lane.Pool) pattern.LeaseFunc {
+func fanOutLeaser(mgr *lane.Pool) workflow.LeaseFunc {
 	return func(ctx context.Context, base string) (string, func(), error) {
 		if mgr == nil {
 			return "", nil, errors.New("worktree pool unavailable outside a git repo")
@@ -630,7 +630,7 @@ func acquirePoolLease(ctx context.Context, mgr *lane.Pool, rev string) (*lane.Po
 	}
 }
 
-func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string) pattern.LaunchFunc {
+func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string) workflow.LaunchFunc {
 	leaf := df.leafTier.AgentType != ""
 	parent := idsOrEnv(df.parent)
 	cached := completedParentLeaves(parent, parent != "")
@@ -682,8 +682,8 @@ func resolveBriefRoute(ctx context.Context, b subagents.Brief, df dispatchFlags)
 	return gateway.PlanOrWiden(ctx, route.AgentID(agent), gateway.WithProfileProvider(ctx, rf))
 }
 
-func fanOutConsolidator(mgr *lane.Pool, collectorDir, base string) func(context.Context, []pattern.Part) (subagents.Consolidation, error) {
-	return func(ctx context.Context, parts []pattern.Part) (subagents.Consolidation, error) {
+func fanOutConsolidator(mgr *lane.Pool, collectorDir, base string) func(context.Context, []workflow.Part) (subagents.Consolidation, error) {
+	return func(ctx context.Context, parts []workflow.Part) (subagents.Consolidation, error) {
 		dir := collectorDir
 		release := func() {}
 		if dir == "" {
@@ -713,7 +713,7 @@ func fanOutConsolidator(mgr *lane.Pool, collectorDir, base string) func(context.
 	}
 }
 
-func partsToCollectLeaves(parts []pattern.Part) []lane.CollectLeaf {
+func partsToCollectLeaves(parts []workflow.Part) []lane.CollectLeaf {
 	leaves := make([]lane.CollectLeaf, len(parts))
 	for i, p := range parts {
 		leaves[i] = partToCollectLeaf(i, p)
@@ -721,7 +721,7 @@ func partsToCollectLeaves(parts []pattern.Part) []lane.CollectLeaf {
 	return leaves
 }
 
-func partToCollectLeaf(index int, p pattern.Part) lane.CollectLeaf {
+func partToCollectLeaf(index int, p workflow.Part) lane.CollectLeaf {
 	return lane.CollectLeaf{
 		Index: index, ID: p.Outcome.ID, Owns: p.Brief.Owns, ReadOnly: p.Brief.ReadOnly,
 		Base: p.Brief.Base, Patch: p.Patch, Status: p.Outcome.Status,

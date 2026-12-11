@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edotau/claude-code/internal/dispatch/lane"
 	"github.com/edotau/claude-code/internal/platform/proc"
-	"github.com/edotau/claude-code/internal/workflow/lane"
 )
 
 func initSweepRepo(t *testing.T) (string, string, string, string) {

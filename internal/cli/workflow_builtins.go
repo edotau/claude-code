@@ -14,6 +14,8 @@ import (
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/graph"
+	"github.com/edotau/claude-code/internal/dispatch/lane"
+	"github.com/edotau/claude-code/internal/dispatch/plan"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/analyze"
 	"github.com/edotau/claude-code/internal/tools/browser"
@@ -22,8 +24,6 @@ import (
 	"github.com/edotau/claude-code/internal/tools/web"
 	"github.com/edotau/claude-code/internal/verb"
 	"github.com/edotau/claude-code/internal/workflow"
-	"github.com/edotau/claude-code/internal/workflow/lane"
-	"github.com/edotau/claude-code/internal/workflow/plan"
 )
 
 const (

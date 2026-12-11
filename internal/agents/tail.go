@@ -22,7 +22,7 @@ import (
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/verb"
-	"github.com/edotau/claude-code/internal/workflow/pattern"
+	"github.com/edotau/claude-code/internal/workflow"
 )
 
 const agentsTailLine = "claude-code agents tail [--follow|-f] [--text-only] [--tools] [--last N] [--dir D] [--format text|json] <id>"
@@ -251,9 +251,9 @@ func streamedText(path string) (string, error) {
 }
 
 // fanOutStreamHooks emits JSONL lifecycle events as leaves start, finish, or fail when --format stream is set.
-func fanOutStreamHooks(format string, w io.Writer) pattern.Hooks {
+func fanOutStreamHooks(format string, w io.Writer) workflow.Hooks {
 	if format != "stream" {
-		return pattern.Hooks{}
+		return workflow.Hooks{}
 	}
 	var mu sync.Mutex
 	emit := func(ev map[string]any) {
@@ -265,7 +265,7 @@ func fanOutStreamHooks(format string, w io.Writer) pattern.Hooks {
 		_, _ = w.Write(append(raw, '\n'))
 		mu.Unlock()
 	}
-	return pattern.Hooks{
+	return workflow.Hooks{
 		Before: func(_ context.Context, id ids.DispatchID, b subagents.Brief) {
 			emit(map[string]any{"kind": "leaf_start", "id": id, "goal": b.Goal, "agent": b.Route.Agent, "at": time.Now().UTC()})
 		},
@@ -278,24 +278,24 @@ func fanOutStreamHooks(format string, w io.Writer) pattern.Hooks {
 	}
 }
 
-func selectFanOutHooks(df dispatchFlags, streams verb.IO) pattern.Hooks {
+func selectFanOutHooks(df dispatchFlags, streams verb.IO) workflow.Hooks {
 	if df.rf.Format == dispatchStream {
 		return fanOutStreamHooks(df.rf.Format, streams.Out)
 	}
 	if verb.StreamEnabled(df.stream) {
 		return fanOutHumanStreamHooks(streams.Err)
 	}
-	return pattern.Hooks{}
+	return workflow.Hooks{}
 }
 
-func fanOutHumanStreamHooks(w io.Writer) pattern.Hooks {
+func fanOutHumanStreamHooks(w io.Writer) workflow.Hooks {
 	var mu sync.Mutex
 	write := func(tag, detail string) {
 		mu.Lock()
 		writeTaggedTail(w, tag, detail, false)
 		mu.Unlock()
 	}
-	return pattern.Hooks{
+	return workflow.Hooks{
 		Before: func(_ context.Context, id ids.DispatchID, b subagents.Brief) {
 			write("started", fmt.Sprintf("%s %s %s", id, cmp.Or(strings.TrimSpace(b.AgentType), string(b.Route.Agent)), b.Goal))
 		},

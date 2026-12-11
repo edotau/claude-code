@@ -10,7 +10,7 @@ ignore = ["mods/**", "container/**", "plans/**", "memory/**", "state/**"]
 
 [[layer]]
 name     = "platform"
-dirs     = ["internal/platform/**", "internal/assets/**"]
+dirs     = ["internal/platform/*/**", "internal/assets/**"]
 about    = "helpers and embedded data; standard library only; no internal imports"
 external = "std"
   [[layer.sub]]
@@ -113,10 +113,13 @@ about = "persistence primitives: sqlite, statefile, vault, ledger"
   [[layer.sub]]
   dir   = "internal/store/ledger"
   about = "usage rows, holds, import cursors"
+  [[layer.sub]]
+  dir   = "internal/store/reachdb"
+  about = "model reachability, probe history, and login state rows"
 
 [[layer]]
 name  = "observe"
-dirs  = ["internal/observe/**"]
+dirs  = ["internal/observe/*/**"]
 about = "measuring, never deciding: telemetry, price, budget, usageimport, audit"
   [[layer.sub]]
   dir   = "internal/observe/telemetry"
@@ -174,13 +177,22 @@ about = "the model router: msg, dialect, upstream, ladder, builtin, team, sessio
   dir   = "internal/proxy/builtin"
   about = "tools the proxy runs itself"
   [[layer.sub]]
+  dir   = "internal/proxy/session"
+  about = "per-session proxy state and conversation tracking"
+  [[layer.sub]]
+  dir   = "internal/proxy/team"
+  about = "multi-agent team routing and shared proxy context"
+  [[layer.sub]]
   dir   = "internal/proxy/daemon"
   about = "the loopback listener and its lifecycle"
 
 [[layer]]
 name  = "tools"
 dirs  = ["internal/tools/*/**", "internal/bank/**", "internal/dbsqlx/**"]
-about = "what agents and the harness use: codegraph, toolset, vendorcfg, shellwrap, skilldoc, instruction, mcp, web, browser, pki; bank; dbsqlx"
+about = "what agents and the harness use: analyze, codegraph, toolset, vendorcfg, shellwrap, skilldoc, instruction, mcp, web, browser, pki; bank; dbsqlx"
+  [[layer.sub]]
+  dir   = "internal/tools/analyze"
+  about = "static AST, Go, and repository structural analyzers"
   [[layer.sub]]
   dir   = "internal/tools/codegraph"
   about = "index, sync, queries, split, chunks"
@@ -239,9 +251,14 @@ dirs  = ["internal/driver/*/**"]
 about = "unified Driver interface + one per vendor CLI or server"
 
 [[layer]]
+name  = "workflow"
+dirs  = ["internal/workflow/**"]
+about = "typed workflow engine, DAG/loop/fan-out/stream execution, and step pattern runners"
+
+[[layer]]
 name   = "dispatch"
 dirs   = ["internal/dispatch/*/**"]
-about  = "one dispatch: child environment, launch, supervised execution, tree, live socket, contract"
+about  = "one dispatch and its isolated domain packages: launch, exec, tree, live, contract, codemode, coord, lane, plan, review, eval"
 within = "isolated"
   [[layer.sub]]
   dir   = "internal/dispatch/launch"
@@ -261,26 +278,21 @@ within = "isolated"
   [[layer.sub]]
   dir   = "internal/dispatch/codemode"
   about = "CodeMode script execution, progressive-disclosure MCP hub, slice cache, and loopback RPC bridge"
-
-[[layer]]
-name  = "workflow"
-dirs  = ["internal/workflow/**"]
-about = "typed workflow engine, patterns, plans, worktree lanes, coordination, review, and evals"
   [[layer.sub]]
-  dir   = "internal/workflow/pattern"
-  about = "chain, spread, tournament, loop, and stage pattern runners"
-  [[layer.sub]]
-  dir   = "internal/workflow/plan"
-  about = "plan parsing, lint, backlog, ticking, archiving, and ready frontier"
-  [[layer.sub]]
-  dir   = "internal/workflow/lane"
-  about = "worktree lane CRUD, readiness gates, speculative merge train, and sweep"
-  [[layer.sub]]
-  dir   = "internal/workflow/coord"
+  dir   = "internal/dispatch/coord"
   about = "cross-dispatch claims, messages, heartbeats, and failure coordination"
   [[layer.sub]]
-  dir   = "internal/workflow/review"
-  about = "multi-reviewer diff slicing, preflight, Jev triage, finding settlement, and skill scenario evals"
+  dir   = "internal/dispatch/lane"
+  about = "worktree lane CRUD, readiness gates, speculative merge train, and sweep"
+  [[layer.sub]]
+  dir   = "internal/dispatch/plan"
+  about = "plan parsing, lint, backlog, ticking, archiving, and ready frontier"
+  [[layer.sub]]
+  dir   = "internal/dispatch/review"
+  about = "multi-reviewer diff slicing, preflight, Jev triage, and finding settlement"
+  [[layer.sub]]
+  dir   = "internal/dispatch/eval"
+  about = "skill scenario evaluation, baseline diffing, and workflow memory setup"
 
 [[layer]]
 name  = "hooks"
@@ -318,7 +330,7 @@ reach = "any-lower"
 [[surface]]
 name   = "agent-views"
 when   = ["internal/dispatch/**", "internal/core/subagents/**", "internal/core/event/stream.go",
-          "internal/agents/**", "internal/workflow/coord/**"]
+          "internal/agents/**"]
 verify = ["mods/dispatch-spawn/**", "mods/agents-chat/**", "mods/codemode/**", "mods/shared/**", "mods/hooks/**",
           "vscode/agents-view/**"]
 run    = ["tsc -p mods", "claude plugin validate mods", "node --test vscode/agents-view/test",

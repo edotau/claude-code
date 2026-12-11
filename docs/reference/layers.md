@@ -11,19 +11,19 @@ imports a package at rank $> R$.
 
 | Rank | Layer name | Directories (`dirs`) | `within` | `reach` | `external` | Role |
 | --- | --- | --- | --- | --- | --- | --- |
-| `0` | `platform` | `internal/platform/**`, `internal/assets/**` | `isolated` | `any-lower` | `std` | OS/fs/proc/text/redact/shell helpers and embedded data; stdlib only |
+| `0` | `platform` | `internal/platform/*/**`, `internal/assets/**` | `isolated` | `any-lower` | `std` | OS/fs/proc/text/redact/shell helpers and embedded data; stdlib only |
 | `1` | `core` | `internal/core/**` | `free` | `any-lower` | `std` | Pure types and interfaces (`type`, `interface`, `const`, `method` only) |
-| `2` | `store` | `internal/store/**` | `isolated` | `any-lower` | `any` | Persistence primitives: `sqlite`, `statefile`, `vault`, `ledger` |
-| `3` | `observe` | `internal/observe/**` | `isolated` | `any-lower` | `any` | Measuring, never deciding: `telemetry`, `price`, `budget`, `usageimport`, `audit` |
+| `2` | `store` | `internal/store/**` | `isolated` | `any-lower` | `any` | Persistence primitives: `sqlite`, `statefile`, `vault`, `ledger`, `reachdb` |
+| `3` | `observe` | `internal/observe/*/**` | `isolated` | `any-lower` | `any` | Measuring, never deciding: `telemetry`, `price`, `budget`, `usageimport`, `audit` |
 | `4` | `provider` | `internal/provider/**` | `isolated` | `any-lower` | `any` | Provider `registry`, `auth`, `inventory`, and `routing` (`models`, `table`, `quota`, `slots`, `pick`) |
 | `5` | `proxy` | `internal/proxy/**` | `isolated` | `any-lower` | `any` | Loopback model router: `msg`, `dialect`, `upstream`, `ladder`, `builtin`, `team`, `session`, `daemon` |
 | `6` | `tools` | `internal/tools/*/**`, `internal/bank/**`, `internal/dbsqlx/**` | `isolated` | `any-lower` | `any` | Agent and harness tools (`codegraph`, `toolset`, `vendorcfg`, `shellwrap`, `skilldoc`, `instruction`, `mcp`, `web`, `browser`, `pki`, `analyze`), `bank` (`memory/`), and `dbsqlx` memory backends |
 | `7` | `driver` | `internal/driver/*/**` | `isolated` | `any-lower` | `any` | Unified `Driver` interface and one directory per vendor CLI or server |
-| `8` | `workflow` | `internal/workflow/**` | `isolated` | `any-lower` | `any` | Typed workflow engine: stages, orders, gates, loops, fan-out, streaming, and the `pattern` runners |
-| `9` | `dispatch` | `internal/dispatch/**` | `isolated` | `any-lower` | `any` | Child launch environment, live socket, takeover, envelope, contract, tree, `gitx` (plumbing, diff, refs/CAS), `lane` (worktrees, pool, seed, gate, collect, train, sweep); and what runs on a dispatch: `coord`, `plan`, `review` |
-| `10` | `hooks` | `internal/hooks/**` | `isolated` | `any-lower` | `any` | Hook dispatcher and modules (`rewrite`, `guide`, `remember`, `spawn`, `quality`, `claims`, `mask`) |
-| `11` | `ops` | `internal/ops/**` | `isolated` | `any-lower` | `any` | `doctor`, `setup`, `configure`, `install`, usage reports, statusline, editor sync, remote devices |
-| `12` | `cli` | `internal/cli/**` | `isolated` | `any-lower` | `any` | Top-level verb dispatch, flag parsing, and text/JSON formatting |
+| `8` | `workflow` | `internal/workflow/**` | `isolated` | `any-lower` | `any` | Typed workflow engine: stages, orders, gates, loops, fan-out, streaming, and step pattern runners |
+| `9` | `dispatch` | `internal/dispatch/*/**` | `isolated` | `any-lower` | `any` | Child launch environment, supervised execution, tree, live socket, contract, `codemode`, `coord`, `lane` (worktrees, pool, seed, gate, collect, train, sweep), `plan`, `review`, and `eval` |
+| `10` | `hooks` | `internal/hooks/**` | `isolated` | `any-lower` | `any` | Hook dispatcher and modules (`rewrite`, `guide`, `remember`, `spawn`, `quality`, `claims`, `mask`, `scan`) |
+| `11` | `ops` | `internal/ops/*/**` | `isolated` | `any-lower` | `any` | `doctor`, `setup`, `configure`, `install`, `migrate`, usage reports, statusline, paired devices |
+| `12` | `cli` | `internal/cli/**`, `internal/verb/**`, `internal/tui/**`, `internal/gateway/**`, `internal/agents/**` | `free` | `any-lower` | `any` | Top-level verb dispatch, flag parsing, interactive TUI, and gateway/agents verb packages |
 | `13` | `main` | `cmd/claude-code/**` | `isolated` | `next-lower` | `any` | Full CLI `func main` only; imports `internal/cli` (`rank 12`) and nothing below |
 | `13` | `main-slim` | `cmd/hookd/**`, `cmd/rtkwrap/**` | `isolated` | `any-lower` | `any` | Slim standalone binaries (`.hookd <= 27 MiB`, `.rtkwrap < 5 ms`) that never link `cli` or vendor SDKs |
 
@@ -75,12 +75,12 @@ claude-code memory graph [--root <dir>]   # sync per-repo map into memory/codegr
 Generated from [internal/assets/layers.toml](../../internal/assets/layers.toml) and the working tree; regenerate with
 `make docs WHAT=structure FIX=1`, never by hand.
 
-<!-- graph:structure:begin rules=0eb67c45be9a tree=0d179a8ed558 -->
+<!-- graph:structure:begin rules=f19a55ad4d2f tree=0f32be82866a -->
 
 ```text
 layers.toml (lowest rank first; [x] = holds code)
 ├── platform  rank 0  helpers and embedded data; standard library only; no internal imports
-│   ├── [x] internal/platform/**
+│   ├── [x] internal/platform/*/**
 │   │   ├── [x] internal/platform/fsx/  atomic write, canonical path, tree walk
 │   │   ├── [x] internal/platform/paths/  config/state/repo paths, single PLANS_DIR and PLAN_DRAFTS_DIR resolver
 │   │   ├── [x] internal/platform/proc/  processes, process groups, peer uid, start time, env scrub
@@ -115,9 +115,9 @@ layers.toml (lowest rank first; [x] = holds code)
 │       ├── [x] internal/store/statefile/  versioned JSON and JSONL state files, schema registry
 │       ├── [x] internal/store/vault/  sealed secrets, overlays, agent records
 │       ├── [x] internal/store/ledger/  usage rows, holds, import cursors
-│       └── [x] internal/store/reachdb/
+│       └── [x] internal/store/reachdb/  model reachability, probe history, and login state rows
 ├── observe  rank 3  measuring, never deciding: telemetry, price, budget, usageimport, audit
-│   └── [x] internal/observe/**
+│   └── [x] internal/observe/*/**
 │       ├── [x] internal/observe/telemetry/  hook and dispatch timings
 │       ├── [x] internal/observe/price/  price rows, lookup, cost
 │       ├── [x] internal/observe/budget/  reads limits from their homes and evaluates them
@@ -143,16 +143,17 @@ layers.toml (lowest rank first; [x] = holds code)
 │       ├── [x] internal/proxy/upstream/  caller, error classifier
 │       ├── [x] internal/proxy/ladder/  tries across hops
 │       ├── [x] internal/proxy/builtin/  tools the proxy runs itself
+│       ├── [x] internal/proxy/session/  per-session proxy state and conversation tracking
+│       ├── [x] internal/proxy/team/  multi-agent team routing and shared proxy context
 │       ├── [x] internal/proxy/daemon/  the loopback listener and its lifecycle
 │       ├── [x] internal/proxy/dialect/anthropic/
 │       ├── [x] internal/proxy/dialect/gemini/
 │       ├── [x] internal/proxy/dialect/internal/shared/
 │       ├── [x] internal/proxy/dialect/openai/
-│       ├── [x] internal/proxy/dialect/responses/
-│       ├── [x] internal/proxy/session/
-│       └── [x] internal/proxy/team/
-├── tools  rank 6  what agents and the harness use: codegraph, toolset, vendorcfg, shellwrap, skilldoc, instruction, mcp, web, browser, pki; bank; dbsqlx
+│       └── [x] internal/proxy/dialect/responses/
+├── tools  rank 6  what agents and the harness use: analyze, codegraph, toolset, vendorcfg, shellwrap, skilldoc, instruction, mcp, web, browser, pki; bank; dbsqlx
 │   ├── [x] internal/tools/*/**
+│   │   ├── [x] internal/tools/analyze/  static AST, Go, and repository structural analyzers
 │   │   ├── [x] internal/tools/codegraph/  index, sync, queries, split, chunks
 │   │   ├── [x] internal/tools/codegraph/extract/  one extractor per language
 │   │   ├── [x] internal/tools/codegraph/layers/  rule file, check, tree and Mermaid rendering
@@ -168,7 +169,6 @@ layers.toml (lowest rank first; [x] = holds code)
 │   │   ├── [x] internal/tools/web/  search and fetch
 │   │   ├── [x] internal/tools/browser/  browser detection, setup, device hosts, WSL bridge
 │   │   ├── [x] internal/tools/pki/  corporate CA bundle and egress TLS config
-│   │   ├── [x] internal/tools/analyze/
 │   │   ├── [x] internal/tools/shellwrap/rulegen/
 │   │   ├── [x] internal/tools/shellwrap/shim/
 │   │   ├── [x] internal/tools/vendorcfg/desktop/
@@ -186,22 +186,22 @@ layers.toml (lowest rank first; [x] = holds code)
 │       ├── [x] internal/driver/opencode/
 │       ├── [x] internal/driver/pi/
 │       └── [x] internal/driver/registry/
-├── dispatch  rank 8  one dispatch: child environment, launch, supervised execution, tree, live socket, contract
+├── workflow  rank 8  typed workflow engine, DAG/loop/fan-out/stream execution, and step pattern runners
+│   └── [x] internal/workflow/**
+│       └── [x] internal/workflow/
+├── dispatch  rank 9  one dispatch and its isolated domain packages: launch, exec, tree, live, contract, codemode, coord, lane, plan, review, eval
 │   └── [x] internal/dispatch/*/**
 │       ├── [x] internal/dispatch/launch/  child environment and launch target builder
 │       ├── [x] internal/dispatch/exec/  supervised hop execution, retries, answer extraction
 │       ├── [x] internal/dispatch/tree/  dispatch parent-child lineage tree
 │       ├── [x] internal/dispatch/live/  held live agent socket registry and steering
 │       ├── [x] internal/dispatch/contract/  file-ownership contract lifecycle and verification
-│       └── [x] internal/dispatch/codemode/  CodeMode script execution, progressive-disclosure MCP hub, slice cache, and loopback RPC bridge
-├── workflow  rank 9  typed workflow engine, patterns, plans, worktree lanes, coordination, review, and evals
-│   └── [x] internal/workflow/**
-│       ├── [x] internal/workflow/pattern/  chain, spread, tournament, loop, and stage pattern runners
-│       ├── [x] internal/workflow/plan/  plan parsing, lint, backlog, ticking, archiving, and ready frontier
-│       ├── [x] internal/workflow/lane/  worktree lane CRUD, readiness gates, speculative merge train, and sweep
-│       ├── [x] internal/workflow/coord/  cross-dispatch claims, messages, heartbeats, and failure coordination
-│       ├── [x] internal/workflow/review/  multi-reviewer diff slicing, preflight, Jev triage, finding settlement, and skill scenario evals
-│       └── [x] internal/workflow/
+│       ├── [x] internal/dispatch/codemode/  CodeMode script execution, progressive-disclosure MCP hub, slice cache, and loopback RPC bridge
+│       ├── [x] internal/dispatch/coord/  cross-dispatch claims, messages, heartbeats, and failure coordination
+│       ├── [x] internal/dispatch/lane/  worktree lane CRUD, readiness gates, speculative merge train, and sweep
+│       ├── [x] internal/dispatch/plan/  plan parsing, lint, backlog, ticking, archiving, and ready frontier
+│       ├── [x] internal/dispatch/review/  multi-reviewer diff slicing, preflight, Jev triage, and finding settlement
+│       └── [x] internal/dispatch/eval/  skill scenario evaluation, baseline diffing, and workflow memory setup
 ├── hooks  rank 10  hook core, modules (rewrite, guide, remember, spawn, quality, claims, mask) and the scan gate; no new restriction hooks
 │   └── [x] internal/hooks/**
 │       ├── [x] internal/hooks/claims/
@@ -251,8 +251,8 @@ flowchart TB
   L_cli["12 cli ✔<br/>internal/cli · internal/verb · internal/tui · internal/gateway · internal/agents"]
   L_ops["11 ops ✔<br/>internal/ops"]
   L_hooks["10 hooks ✔<br/>internal/hooks"]
-  L_workflow["9 workflow ✔<br/>internal/workflow"]
-  L_dispatch["8 dispatch ✔<br/>internal/dispatch"]
+  L_dispatch["9 dispatch ✔<br/>internal/dispatch"]
+  L_workflow["8 workflow ✔<br/>internal/workflow"]
   L_driver["7 driver ✔<br/>internal/driver"]
   L_tools["6 tools ✔<br/>internal/tools · internal/bank · internal/dbsqlx"]
   L_proxy["5 proxy ✔<br/>internal/proxy"]
@@ -268,16 +268,16 @@ flowchart TB
   L_main_slim -->|2| L_platform
   L_main -->|1| L_cli
   L_cli -->|15| L_ops
-  L_cli -->|23| L_workflow
-  L_cli -->|35| L_dispatch
+  L_cli -->|52| L_dispatch
+  L_cli -->|7| L_workflow
   L_cli -->|14| L_driver
-  L_cli -->|60| L_tools
+  L_cli -->|57| L_tools
   L_cli -->|14| L_proxy
-  L_cli -->|67| L_provider
+  L_cli -->|68| L_provider
   L_cli -->|2| L_observe
   L_cli -->|18| L_store
   L_cli -->|138| L_core
-  L_cli -->|133| L_platform
+  L_cli -->|132| L_platform
   L_ops -->|3| L_hooks
   L_ops -->|1| L_dispatch
   L_ops -->|25| L_tools
@@ -286,32 +286,32 @@ flowchart TB
   L_ops -->|15| L_store
   L_ops -->|47| L_core
   L_ops -->|58| L_platform
-  L_hooks -->|2| L_workflow
+  L_hooks -->|2| L_dispatch
   L_hooks -->|17| L_tools
   L_hooks -->|1| L_provider
   L_hooks -->|1| L_observe
   L_hooks -->|2| L_store
   L_hooks -->|44| L_core
   L_hooks -->|54| L_platform
-  L_workflow -->|40| L_tools
-  L_workflow -->|1| L_provider
-  L_workflow -->|2| L_observe
-  L_workflow -->|8| L_store
-  L_workflow -->|128| L_core
-  L_workflow -->|52| L_platform
-  L_dispatch -->|11| L_tools
+  L_dispatch -->|5| L_workflow
+  L_dispatch -->|43| L_tools
   L_dispatch -->|3| L_proxy
-  L_dispatch -->|2| L_provider
-  L_dispatch -->|2| L_store
-  L_dispatch -->|79| L_core
-  L_dispatch -->|29| L_platform
+  L_dispatch -->|3| L_provider
+  L_dispatch -->|8| L_store
+  L_dispatch -->|158| L_core
+  L_dispatch -->|68| L_platform
+  L_workflow -->|10| L_tools
+  L_workflow -->|2| L_observe
+  L_workflow -->|2| L_store
+  L_workflow -->|53| L_core
+  L_workflow -->|13| L_platform
   L_driver -->|1| L_tools
   L_driver -->|70| L_core
   L_driver -->|20| L_platform
   L_tools -->|5| L_provider
   L_tools -->|15| L_store
   L_tools -->|121| L_core
-  L_tools -->|108| L_platform
+  L_tools -->|109| L_platform
   L_proxy -->|7| L_provider
   L_proxy -->|86| L_core
   L_proxy -->|12| L_platform

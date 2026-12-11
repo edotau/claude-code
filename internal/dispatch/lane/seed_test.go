@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/edotau/claude-code/internal/workflow/lane"
+	"github.com/edotau/claude-code/internal/dispatch/lane"
 )
 
 func initSeedPair(t *testing.T) (string, string) {

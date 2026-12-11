@@ -35,8 +35,8 @@ metadata:
     - "internal/tools/codegraph/**"
     - "internal/core/graph/**"
     - "internal/tools/gitx/**"
-    - "internal/workflow/lane/**"
-    - "internal/workflow/coord/**"
+    - "internal/dispatch/lane/**"
+    - "internal/dispatch/coord/**"
     - "skills/codegraph/**"
   version: "1.0.0"
 ---
@@ -44,7 +44,7 @@ metadata:
 # Codegraph and Wave-Ordered Lanes
 
 Isolate edits inside linked worktrees under `~/worktrees/<repo>/<lane>`, verify readiness with `go build` and `go vet`,
-and land lock-free through `internal/workflow/lane` using atomic git-ref compare-and-swap
+and land lock-free through `internal/dispatch/lane` using atomic git-ref compare-and-swap
 (`refs/lanes/<lane>/{landed,ejected}`)
 and the monthly receipt log (`<StateDir>/lanes/<repo>/landed-YYYYMM.jsonl`).
 
@@ -79,7 +79,7 @@ output:
 
 Create the linked worktree at `~/worktrees/<repo>/<lane>`, record any stacked parent lanes in
 `refs/lanes/<lane>/parent` (`schema: 1`), and seed untracked build caches via copy-on-write reflinks
-(`internal/workflow/lane.Seed`).
+(`internal/dispatch/lane.Seed`).
 
 ```yaml
 key: create
@@ -115,8 +115,8 @@ check: [schema, cites, owns, command]
 
 ### Step lane-gate: Run scoped build and vet readiness gate
 
-Run `internal/workflow/lane.RunGate` (`go build ./... && go vet ./...`) across changed packages and their direct `codegraph`
-importers inside a pooled verification slot (`internal/workflow/lane.Pool`).
+Run `internal/dispatch/lane.RunGate` (`go build ./... && go vet ./...`) across changed packages and their direct `codegraph`
+importers inside a pooled verification slot (`internal/dispatch/lane.Pool`).
 
 ```yaml
 key: lane-gate
@@ -154,7 +154,7 @@ output:
 
 ### Step sweep: Clean merged dead-owner worktrees
 
-Run `internal/workflow/lane.Sweep` to remove merged worktrees whose owning process (`PID` + `Start`) is no longer alive.
+Run `internal/dispatch/lane.Sweep` to remove merged worktrees whose owning process (`PID` + `Start`) is no longer alive.
 
 ```yaml
 key: sweep

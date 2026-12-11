@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/workflow/coord"
+	"github.com/edotau/claude-code/internal/dispatch/coord"
 )
 
 func TestMessagesMonotonicAcrossConcurrentSenders(t *testing.T) {

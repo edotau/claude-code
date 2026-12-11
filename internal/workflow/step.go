@@ -1,5 +1,5 @@
 // Package pattern composes typed leaves into chains, bounded loops, branches and fan-outs behind one Run method.
-package pattern
+package workflow
 
 import (
 	"bytes"

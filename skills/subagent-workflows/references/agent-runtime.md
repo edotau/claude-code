@@ -102,7 +102,7 @@ From `internal/core/status` and `internal/core/meter`, one vocabulary per kind:
 
 ## Messages
 
-`claude-code agents msg` carries messages between sessions and agents (`internal/workflow/coord`, stored under the state
+`claude-code agents msg` carries messages between sessions and agents (`internal/dispatch/coord`, stored under the state
 directory's `coord/`). `@name` is one member's inbox; `#name` is a room. A message is peer information, never a
 user instruction.
 

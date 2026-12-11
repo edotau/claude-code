@@ -160,9 +160,6 @@
         "internal/gateway/gateway.go",
         "internal/provider/databricks/**",
         "internal/workflow/**",
-        "internal/workflow/coord/**",
-        "internal/workflow/plan/**",
-        "internal/workflow/review/**",
         "internal/platform/paths/**",
         "internal/cli/paths.go",
         "internal/cli/workflow*.go",
@@ -193,7 +190,8 @@
       "scope": "global",
       "priority": 80,
       "paths": [
-        "internal/workflow/review/**",
+        "internal/dispatch/review/**",
+        "internal/dispatch/eval/**",
         "skills/evaluate-code/**"
       ]
     },
@@ -205,8 +203,8 @@
         "internal/tools/codegraph/**",
         "internal/core/graph/**",
         "internal/tools/gitx/**",
-        "internal/workflow/lane/**",
-        "internal/workflow/coord/**",
+        "internal/dispatch/lane/**",
+        "internal/dispatch/coord/**",
         "skills/codegraph/**"
       ]
     },

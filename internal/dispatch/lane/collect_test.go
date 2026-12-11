@@ -11,8 +11,8 @@ import (
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dispatch/lane"
 	"github.com/edotau/claude-code/internal/tools/gitx"
-	"github.com/edotau/claude-code/internal/workflow/lane"
 )
 
 func runGit(t *testing.T, dir string, args ...string) string {

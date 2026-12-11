@@ -79,8 +79,8 @@ shared dispatch bounds (`workflow.BoundedExecutor`), working memory, and live st
 
 - **Parallel policies, patterns & early exit:** `ParallelPolicy` (`--parallel-policy` or doc `parallel:`) supports
   `all` (default), `fail_fast` (cancels siblings via `context.WithCancelCause` on first hard failure), and
-  `best_effort` (keeps partial results; `pattern.BestEffort` + `MinSuccess`); `pattern.Options.Timeout` is the wall
-  clock a fan-out's members share. `internal/workflow/pattern` adds typed
+  `best_effort` (keeps partial results; `workflow.BestEffort` + `MinSuccess`); `workflow.Options.Timeout` is the wall
+  clock a fan-out's members share. `internal/workflow` adds typed
   `Waves`, `Tournament`, `LeafWith`, `LoopWith` (`LoopOptions`: bound, timeout, `Until`, `NextBase`; the result's
   `Loop` holds the `status.LoopExit` and round count) and `ProviderSlots` + `Spillover`; `workflow.AsStep` composes
   sub-workflows and

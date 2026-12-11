@@ -1,4 +1,4 @@
-package review
+package eval
 
 import (
 	"context"
@@ -13,7 +13,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/bank"
+	"github.com/edotau/claude-code/internal/core/capability"
+	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dbsqlx"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -24,7 +30,7 @@ import (
 
 const (
 	EvalLedgerPattern = "evals/*/*.json"
-	EvalWriterPackage = "github.com/edotau/claude-code/internal/workflow/review"
+	EvalWriterPackage = "github.com/edotau/claude-code/internal/dispatch/eval"
 )
 
 // EvalCaseReport records one scenario's verdict, duration, assertions, and stage spans.
@@ -521,4 +527,55 @@ func compactStageCounts(stages []workflow.StageReport) string {
 		return fmt.Sprintf(" (%d stages)", ran)
 	}
 	return fmt.Sprintf(" (%d ran, %d skipped)", ran, skipped)
+}
+
+// NewEngine wires a read-only workflow.Engine backed by OpenMemory for scenario evaluation.
+func NewEngine(
+	ctx context.Context, base subagents.LaunchSpec, tools capability.ToolInvoker,
+	resolve func(context.Context, route.Overlay) (route.Resolved, error), builtins map[string]workflow.Handler,
+) (*workflow.Engine, func()) {
+	base.Workdir = workflow.ResolveWorkdir(base.Workdir)
+	sharedMem, closeMem := OpenMemory(ctx, "")
+	eng := &workflow.Engine{
+		Base:        base,
+		Concurrency: 5,
+		Memory:      sharedMem,
+		Tools:       tools,
+		Resolve:     resolve,
+		Builtins:    builtins,
+		Load:        func(_ context.Context, name string) (*skilldoc.Doc, error) { return workflow.LoadDoc(name) },
+	}
+	return eng, closeMem
+}
+
+// OpenMemory opens the read-only memory bank or dbsqlx backend with session working memory.
+func OpenMemory(ctx context.Context, sessionID string) (memo.Store, func()) {
+	if provider := strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_PROVIDER")); provider != "" && provider != string(dbsqlx.ProviderSQLite) {
+		cfg := dbsqlx.BackendConfig{
+			Provider:   dbsqlx.ProviderKind(provider),
+			Connection: strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_CONNECTION")),
+			ReadOnly:   true,
+			Embedding: dbsqlx.EmbeddingConfig{
+				Provider: strings.TrimSpace(os.Getenv("CLAUDE_EMBED_PROVIDER")),
+				Model:    strings.TrimSpace(os.Getenv("CLAUDE_EMBED_MODEL")),
+				BaseURL:  strings.TrimSpace(os.Getenv("CLAUDE_EMBED_BASE_URL")),
+			},
+		}
+		if backend, err := dbsqlx.Open(ctx, cfg); err == nil {
+			return backend, func() { _ = backend.Close() }
+		}
+	}
+	var base memo.Store
+	closeBase := func() {}
+	if memDir, dbPath := bank.DefaultPaths(); dbPath != "" {
+		if store, err := bank.OpenReadOnlyContext(ctx, memDir, dbPath); err == nil {
+			base = store
+			closeBase = func() { _ = store.Close() }
+		}
+	}
+	sessionDir := ""
+	if strings.TrimSpace(sessionID) != "" {
+		sessionDir = filepath.Join(paths.StateDir(), "memory", "sessions")
+	}
+	return bank.NewWorkingMemory(base, sessionDir), closeBase
 }

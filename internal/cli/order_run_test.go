@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/edotau/claude-code/internal/dispatch/plan"
 	"github.com/edotau/claude-code/internal/verb"
-	"github.com/edotau/claude-code/internal/workflow/plan"
 )
 
 func TestPlanReadyOwnershipOverlapAndRunDryRun(t *testing.T) {

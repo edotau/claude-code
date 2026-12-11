@@ -1,4 +1,4 @@
-package pattern
+package workflow
 
 import (
 	"context"

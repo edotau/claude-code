@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/edotau/claude-code/internal/workflow/plan"
+	"github.com/edotau/claude-code/internal/dispatch/plan"
 )
 
 func writePlanDoc(t *testing.T, path, body string) {

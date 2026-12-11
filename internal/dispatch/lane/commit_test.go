@@ -3,7 +3,7 @@ package lane_test
 import (
 	"testing"
 
-	"github.com/edotau/claude-code/internal/workflow/lane"
+	"github.com/edotau/claude-code/internal/dispatch/lane"
 )
 
 func TestAttributionDetection(t *testing.T) {

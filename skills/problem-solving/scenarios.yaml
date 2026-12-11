@@ -9,7 +9,7 @@ scenarios:
       task: "review runner"
       mode: diagnose
       targets:
-        - internal/workflow/review/runner.go
+        - internal/dispatch/review/runner.go
     assertions:
       - type: field
         path: impact.hits

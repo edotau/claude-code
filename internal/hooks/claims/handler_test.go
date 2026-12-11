@@ -10,8 +10,8 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dispatch/coord"
 	"github.com/edotau/claude-code/internal/hooks/claims"
-	"github.com/edotau/claude-code/internal/workflow/coord"
 )
 
 func TestClaimOverlapAndIsolation(t *testing.T) {

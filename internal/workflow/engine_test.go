@@ -100,7 +100,7 @@ func TestEngineAgentAndFanOut(t *testing.T) {
 
 func TestRunLoopConvergenceUntilAndNoProgress(t *testing.T) {
 	// 1. Stops via until expression on iteration 2 when review.converged flips true.
-	doc, handlers := workflow.Sequential("rev", workflow.Step{
+	doc, handlers := workflow.Sequential("rev", workflow.DocStep{
 		Key: "review",
 		Handler: func(_ context.Context, _ skilldoc.Stage, vars workflow.Vars) (any, error) {
 			iter := vars["iteration"].(int)
@@ -113,7 +113,7 @@ func TestRunLoopConvergenceUntilAndNoProgress(t *testing.T) {
 		t.Fatalf("doc loop converged = %+v, %v", rep, err)
 	}
 	// 2. Stops early via until expression on open_count.
-	doc2, h2 := workflow.Sequential("rev-until", workflow.Step{
+	doc2, h2 := workflow.Sequential("rev-until", workflow.DocStep{
 		Key: "review",
 		Handler: func(_ context.Context, _ skilldoc.Stage, vars workflow.Vars) (any, error) {
 			iter := vars["iteration"].(int)
@@ -126,7 +126,7 @@ func TestRunLoopConvergenceUntilAndNoProgress(t *testing.T) {
 		t.Fatalf("doc loop until = %+v, %v", rep2, err)
 	}
 	// 3. Stops early on unchanged when patch_id repeats across rounds.
-	doc3, h3 := workflow.Sequential("rev-stall", workflow.Step{
+	doc3, h3 := workflow.Sequential("rev-stall", workflow.DocStep{
 		Key: "review",
 		Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			return map[string]any{"patch_id": "same", "open_count": 2, "converged": false}, nil
@@ -185,7 +185,7 @@ func verifyLoopStreamAndWorkingMemory(t *testing.T) {
 	t.Helper()
 	ws := &stubWorkingStore{}
 	var seenRound2Memory bool
-	doc, h := workflow.Sequential("stream-mem", workflow.Step{
+	doc, h := workflow.Sequential("stream-mem", workflow.DocStep{
 		Key: "step1", AutoMemory: true,
 		Handler: func(ctx context.Context, _ skilldoc.Stage, vars workflow.Vars) (any, error) {
 			iter := vars["iteration"].(int)
@@ -239,8 +239,8 @@ func verifyHandlersToolsAndSubWorkflowDepth(t *testing.T) {
 		return map[string]any{"ok": name}, nil
 	})
 	doc, _ := workflow.Sequential("h-test",
-		workflow.Step{Key: "one", Use: "combo"},
-		workflow.Step{Key: "two", Use: "ext.tool"},
+		workflow.DocStep{Key: "one", Use: "combo"},
+		workflow.DocStep{Key: "two", Use: "ext.tool"},
 	)
 	eng := &workflow.Engine{Builtins: reg.Handlers(), Tools: inv}
 	rep, err := eng.Run(t.Context(), doc, workflow.Vars{"input": "go"}, nil)
@@ -304,15 +304,15 @@ func verifyReadyQueueEarlyExitAndStreamRollup(t *testing.T) {
 	t.Helper()
 	slowStarted, releaseSlow := make(chan struct{}), make(chan struct{})
 	doc, h := workflow.DAG("ready-dag",
-		workflow.Step{Key: "slow", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+		workflow.DocStep{Key: "slow", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			close(slowStarted)
 			<-releaseSlow
 			return map[string]any{"ok": true}, nil
 		}},
-		workflow.Step{Key: "fast", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+		workflow.DocStep{Key: "fast", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			return map[string]any{"ok": true}, nil
 		}},
-		workflow.Step{Key: "after-fast", Needs: []string{"fast"}, Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+		workflow.DocStep{Key: "after-fast", Needs: []string{"fast"}, Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			<-slowStarted
 			close(releaseSlow)
 			return map[string]any{"ok": true}, nil
@@ -323,10 +323,10 @@ func verifyReadyQueueEarlyExitAndStreamRollup(t *testing.T) {
 		t.Fatalf("ready-queue Engine.Run = (%+v, %v)", rep, err)
 	}
 	earlyDoc, eh := workflow.Sequential("early",
-		workflow.Step{Key: "s1", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+		workflow.DocStep{Key: "s1", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			return map[string]any{"done": true}, workflow.ErrEarlyExit
 		}},
-		workflow.Step{Key: "s2", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+		workflow.DocStep{Key: "s2", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			return nil, errors.New("should not run after ErrEarlyExit")
 		}},
 	)
@@ -375,7 +375,7 @@ func verifyStreamRollupAndStageTimeout(t *testing.T) {
 	if err != nil || rep.Usage.TotalTokens() != 15 || rep.Spend.USDMicros != 42 || deltas != 1 || tools != 1 {
 		t.Fatalf("stream rollup = (%+v, %v) deltas=%d tools=%d", rep, err, deltas, tools)
 	}
-	hangDoc, hh := workflow.Sequential("timeout", workflow.Step{
+	hangDoc, hh := workflow.Sequential("timeout", workflow.DocStep{
 		Key: "hang", Timeout: time.Millisecond,
 		Handler: func(ctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			<-ctx.Done()
@@ -396,13 +396,13 @@ func verifyFailFastForksAndWaitDrain(t *testing.T) {
 	}
 	started, siblingCanceled := make(chan struct{}), make(chan struct{})
 	doc, h := workflow.Parallel("ff", workflow.ParallelFailFast,
-		workflow.Step{Key: "slow", Handler: func(ctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+		workflow.DocStep{Key: "slow", Handler: func(ctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			close(started)
 			<-ctx.Done()
 			close(siblingCanceled)
 			return nil, ctx.Err()
 		}},
-		workflow.Step{Key: "boom", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+		workflow.DocStep{Key: "boom", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			<-started
 			return nil, errors.New("fatal branch error")
 		}},
@@ -415,10 +415,10 @@ func verifyFailFastForksAndWaitDrain(t *testing.T) {
 	<-siblingCanceled
 	// Wait() without draining Chunks() on a tiny buffer=1 must never deadlock.
 	sDoc, sh := workflow.Sequential("drain",
-		workflow.Step{Key: "s1", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+		workflow.DocStep{Key: "s1", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			return map[string]any{"a": 1}, nil
 		}},
-		workflow.Step{Key: "s2", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+		workflow.DocStep{Key: "s2", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			return map[string]any{"b": 2}, nil
 		}},
 	)
@@ -548,10 +548,10 @@ func verifyParallelCanceledFanOut(t *testing.T) {
 func TestRunStreamParentCancelUnblocksFullBuffer(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	doc, h := workflow.Sequential("full-cancel",
-		workflow.Step{Key: "s1", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+		workflow.DocStep{Key: "s1", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			return map[string]any{"ok": true}, nil
 		}},
-		workflow.Step{Key: "s2", Handler: func(sctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+		workflow.DocStep{Key: "s2", Handler: func(sctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			<-sctx.Done()
 			return nil, sctx.Err()
 		}},

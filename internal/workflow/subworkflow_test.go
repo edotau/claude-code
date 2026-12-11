@@ -16,7 +16,6 @@ import (
 	"github.com/edotau/claude-code/internal/observe/telemetry"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 	"github.com/edotau/claude-code/internal/workflow"
-	"github.com/edotau/claude-code/internal/workflow/pattern"
 )
 
 type subIn struct {
@@ -29,7 +28,7 @@ type subOut struct {
 
 func TestAsStepComposesDeclarativeWorkflowIntoPatternChain(t *testing.T) {
 	doc, handlers := workflow.Sequential("summarize",
-		workflow.Step{
+		workflow.DocStep{
 			Key:      "draft",
 			ReadOnly: true,
 			Handler: func(_ context.Context, _ skilldoc.Stage, vars workflow.Vars) (any, error) {
@@ -46,11 +45,11 @@ func TestAsStepComposesDeclarativeWorkflowIntoPatternChain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, ok := step.(pattern.Specer).Spec()
+	spec, ok := step.(workflow.Specer).Spec()
 	if !ok || !spec.ReadOnly {
 		t.Fatalf("Spec = (%+v, %t), want ReadOnly=true", spec, ok)
 	}
-	res, err := step.Run(t.Context(), pattern.Brief[subIn]{Input: subIn{Topic: "codegraph"}})
+	res, err := step.Run(t.Context(), workflow.Brief[subIn]{Input: subIn{Topic: "codegraph"}})
 	if err != nil || res.Status != status.ResultOK || res.Output.Summary != "summary:codegraph" {
 		t.Fatalf("AsStep.Run = (%+v, %v), want summary:codegraph", res, err)
 	}
@@ -121,7 +120,7 @@ func (c *captureTraceExec) RunStep(_ context.Context, spec subagents.LaunchSpec)
 // tracedChildStep wraps a one-stage child workflow as a step that also reports its events to onEvent.
 func tracedChildStep(
 	t *testing.T, exec *captureTraceExec, onEvent func(workflow.StreamEvent),
-) pattern.Step[subIn, subOut] {
+) workflow.Step[subIn, subOut] {
 	t.Helper()
 	childDoc := &skilldoc.Doc{
 		Name: "child-wf",
@@ -157,13 +156,13 @@ func tracedChildStep(
 }
 
 // runParentAround runs step inside a one-stage parent workflow under run-42 and returns the parent's stream events.
-func runParentAround(t *testing.T, step pattern.Step[subIn, subOut]) []workflow.StreamEvent {
+func runParentAround(t *testing.T, step workflow.Step[subIn, subOut]) []workflow.StreamEvent {
 	t.Helper()
-	parentDoc, parentHandlers := workflow.Sequential("parent-wf", workflow.Step{
+	parentDoc, parentHandlers := workflow.Sequential("parent-wf", workflow.DocStep{
 		Key:      "outer",
 		ReadOnly: true,
 		Handler: func(ctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
-			res, runErr := step.Run(ctx, pattern.Brief[subIn]{
+			res, runErr := step.Run(ctx, workflow.Brief[subIn]{
 				Brief: subagents.Brief{ID: ids.DispatchID("d-parent-1")},
 				Input: subIn{Topic: "tracing"},
 			})
@@ -226,7 +225,7 @@ func TestAsStepForwardsStreamEventsPathDepthAndTrace(t *testing.T) {
 }
 
 func TestAsStepEnforcesMaxDepthAndIsConcurrentSafe(t *testing.T) {
-	childDoc, childHandlers := workflow.Sequential("deep", workflow.Step{
+	childDoc, childHandlers := workflow.Sequential("deep", workflow.DocStep{
 		Key:      "leaf",
 		ReadOnly: true,
 		Handler: func(ctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
@@ -246,7 +245,7 @@ func TestAsStepEnforcesMaxDepthAndIsConcurrentSafe(t *testing.T) {
 
 	// Depth 2 already in ctx -> nextDepth 3 exceeds MaxDepth 2.
 	deepCtx := workflow.WithNesting(t.Context(), []string{"root", "mid"}, 2)
-	res, err := step.Run(deepCtx, pattern.Brief[subIn]{Input: subIn{Topic: "x"}})
+	res, err := step.Run(deepCtx, workflow.Brief[subIn]{Input: subIn{Topic: "x"}})
 	if err != nil || res.Status != status.ResultFailed || res.Err == nil || !strings.Contains(res.Err.Message, "max workflow depth 2 exceeded") {
 		t.Fatalf("expected max depth failure, got res=%+v err=%v", res, err)
 	}
@@ -259,7 +258,7 @@ func TestAsStepEnforcesMaxDepthAndIsConcurrentSafe(t *testing.T) {
 			defer wg.Done()
 			var count int
 			ctx := workflow.WithEventEmitter(t.Context(), func(workflow.StreamEvent) { count++ })
-			r, runErr := step.Run(ctx, pattern.Brief[subIn]{Input: subIn{Topic: "ok"}})
+			r, runErr := step.Run(ctx, workflow.Brief[subIn]{Input: subIn{Topic: "ok"}})
 			if runErr != nil || r.Status != status.ResultOK || count == 0 {
 				t.Errorf("concurrent run %d failed: res=%+v err=%v events=%d", idx, r, runErr, count)
 			}
@@ -288,7 +287,7 @@ func (c *countingTracer) Start(ctx context.Context, name string, _ ...telemetry.
 }
 
 func TestBridgeEventsCapturesNestedAsStepSpans(t *testing.T) {
-	childDoc, childHandlers := workflow.Sequential("child", workflow.Step{
+	childDoc, childHandlers := workflow.Sequential("child", workflow.DocStep{
 		Key: "work", ReadOnly: true,
 		Handler: func(context.Context, skilldoc.Stage, workflow.Vars) (any, error) { return "done", nil },
 	})
@@ -300,10 +299,10 @@ func TestBridgeEventsCapturesNestedAsStepSpans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parentDoc, parentHandlers := workflow.Sequential("parent", workflow.Step{
+	parentDoc, parentHandlers := workflow.Sequential("parent", workflow.DocStep{
 		Key: "call", ReadOnly: true,
 		Handler: func(ctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
-			res, runErr := step.Run(ctx, pattern.Brief[subIn]{Input: subIn{Topic: "otel"}})
+			res, runErr := step.Run(ctx, workflow.Brief[subIn]{Input: subIn{Topic: "otel"}})
 			return res.Output.Summary, runErr
 		},
 	})

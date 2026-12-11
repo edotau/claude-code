@@ -16,9 +16,9 @@ func BenchmarkStreamTextOnly(b *testing.B) {
 		return map[string]any{"msg": "payload", "items": []any{1.0, 2.0, 3.0}}, nil
 	}
 	doc, handlers := workflow.Sequential("bench-stream",
-		workflow.Step{Key: "s1", Handler: noop},
-		workflow.Step{Key: "s2", Handler: noop},
-		workflow.Step{Key: "s3", Handler: noop},
+		workflow.DocStep{Key: "s1", Handler: noop},
+		workflow.DocStep{Key: "s2", Handler: noop},
+		workflow.DocStep{Key: "s3", Handler: noop},
 	)
 	eng := &workflow.Engine{Builtins: handlers}
 	ctx := b.Context()

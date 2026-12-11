@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/edotau/claude-code/internal/core/graph"
+	"github.com/edotau/claude-code/internal/dispatch/review"
 	"github.com/edotau/claude-code/internal/tools/gitx"
-	"github.com/edotau/claude-code/internal/workflow/review"
 )
 
 func TestShardGroupingAndSplitting(t *testing.T) {

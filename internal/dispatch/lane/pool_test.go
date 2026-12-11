@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edotau/claude-code/internal/dispatch/lane"
 	"github.com/edotau/claude-code/internal/tools/gitx"
-	"github.com/edotau/claude-code/internal/workflow/lane"
 )
 
 func initPoolRepo(t *testing.T) (string, string) {

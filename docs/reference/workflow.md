@@ -54,9 +54,9 @@ drafts across the CLI, hooks, and agent launchers:
 claude-code paths plans [--plans-dir <dir>] [--drafts-dir <dir>] [--root <dir>] [--format text|json]
 ```
 
-## Writing a Plan (`internal/workflow/plan`)
+## Writing a Plan (`internal/dispatch/plan`)
 
-Three parts: `docs/templates/plan.md` is the shape, `agents/Plan.md` holds the rules, and `internal/workflow/plan`
+Three parts: `docs/templates/plan.md` is the shape, `agents/Plan.md` holds the rules, and `internal/dispatch/plan`
 generates and checks the draft.
 
 ```bash
@@ -70,7 +70,7 @@ claude-code plan check <draft> [--format json]    # stage (context|decide|tasks|
   frontmatter keys, required sections, template lines left in place, task blocks without `owns` or `verify`,
   undeclared gates. A template edit changes the check with no build, and nothing is stored beside the draft.
 
-## Worktree Lanes & Speculative Merge Train (`internal/workflow/lane`)
+## Worktree Lanes & Speculative Merge Train (`internal/dispatch/lane`)
 
 Parallel tasks and isolated edits run in linked git worktrees under `~/worktrees/<repo>/<lane>`:
 
@@ -109,7 +109,7 @@ committing an authorized change:
 4. Write a concise Conventional Commit message (`<type>[scope]: <description>`) with **zero AI-attribution footers**.
 5. Report commit SHA, verified commands, and any untouched files.
 
-## Shared Checkout and Coordination (`internal/workflow/coord`)
+## Shared Checkout and Coordination (`internal/dispatch/coord`)
 
 A change you did not make belongs to the owner or a peer session: never revert, overwrite, or clean it up. Multi-session
 coordination records (`claims.go`, `messages.go`, `asks.go`, `failures.go` under `<StateDir>/coord/`) report active

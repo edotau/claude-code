@@ -12,8 +12,8 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/codemode"
+	"github.com/edotau/claude-code/internal/dispatch/coord"
 	"github.com/edotau/claude-code/internal/verb"
-	"github.com/edotau/claude-code/internal/workflow/coord"
 )
 
 const (

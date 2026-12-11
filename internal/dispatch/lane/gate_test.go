@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/edotau/claude-code/internal/workflow/lane"
+	"github.com/edotau/claude-code/internal/dispatch/lane"
 )
 
 func TestRunShellSuccessAndFailure(t *testing.T) {

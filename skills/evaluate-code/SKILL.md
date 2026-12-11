@@ -36,9 +36,9 @@ uses:
 metadata:
   scope: global
   paths:
-    - "internal/workflow/review/**"
+    - "internal/dispatch/review/**"
     - "internal/tools/gitx/**"
-    - "internal/workflow/lane/**"
+    - "internal/dispatch/lane/**"
     - "internal/tools/skilldoc/**"
     - "skills/evaluate-code/**"
   version: "3.0.0"
@@ -78,7 +78,7 @@ claude-code workflow run evaluate-code --max-iter 5 --until 'review.open_count =
 
 ## Single-pass design
 
-`internal/workflow/review` reviews `base..head`, writes `<StateDir>/reviews/<patch-id>.json`, and stamps `SHIP`.
+`internal/dispatch/review` reviews `base..head`, writes `<StateDir>/reviews/<patch-id>.json`, and stamps `SHIP`.
 
 1. **Static pre-pass (~50ms, \$0):** `review simplify` + `graph check` on changed files (`--no-llm` stops here).
 2. **Reachable pool:** routes resolve per non-author family (`gpt`, `gemini`, `claude`); default `1` reviewer, `2` on
@@ -96,7 +96,7 @@ claude-code workflow run evaluate-code --max-iter 5 --until 'review.open_count =
 
 ### Resolving findings
 
-Resolve each finding once (`internal/workflow/review/settle.go`); severity never changes. Every resolution needs
+Resolve each finding once (`internal/dispatch/review/settle.go`); severity never changes. Every resolution needs
 `--reason`. Missing tests are never techdebt (R39); proposed restrictions are dropped (R40).
 
 | Level | Allowed resolutions |
@@ -224,4 +224,4 @@ output:
   minimal fix, then `UNFIXED: none` or `UNFIXED: <items>`.
 - Gotchas: `not_run` yields `unjudged` (never `SHIP`); `hedged` (cut off 1 min after another reviewer judged its
   shard) does not; never reopen settled items unless cited proof changed; lane
-  gate/train do not read review refs (`internal/workflow/lane/gate.go`).
+  gate/train do not read review refs (`internal/dispatch/lane/gate.go`).

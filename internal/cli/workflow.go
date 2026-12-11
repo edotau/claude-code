@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -19,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dispatch/eval"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 	drivers "github.com/edotau/claude-code/internal/driver/registry"
 	"github.com/edotau/claude-code/internal/gateway"
@@ -202,7 +202,7 @@ func executeWorkflowDoc(
 ) int {
 	doc = workflow.ApplyLoopOverrides(doc, opts)
 	workdir := workflow.ResolveWorkdir(opts.Workdir)
-	sharedMem, closeMem := openWorkflowMemory(ctx, opts.Session)
+	sharedMem, closeMem := eval.OpenMemory(ctx, opts.Session)
 	defer closeMem()
 	tools, closeMCP := mountWorkflowMCPTools(ctx, doc, workdir, sharedToolRegistry())
 	defer closeMCP()
@@ -215,7 +215,10 @@ func executeWorkflowDoc(
 	if err != nil {
 		return verb.FailRuntime(streams, "workflow run", err)
 	}
-	agentsDir := cmp.Or(strings.TrimSpace(opts.AgentsDir), filepath.Join(paths.ConfigDir(), "agents"))
+	agentsDir := strings.TrimSpace(opts.AgentsDir)
+	if agentsDir == "" {
+		agentsDir = filepath.Join(paths.ConfigDir(), "agents")
+	}
 	eng := &workflow.Engine{
 		Base:           subagents.LaunchSpec{Workdir: workdir, Owner: agents.HostSession(), AgentType: strings.TrimSpace(opts.AgentType)},
 		AgentsDir:      agentsDir,
@@ -326,7 +329,11 @@ func cliRouteResolver(ctx context.Context, overlay route.Overlay) (route.Resolve
 	}
 	plan, err := pick.Plan(in)
 	if err != nil || len(plan.Hops) == 0 {
-		return route.Resolved{}, fmt.Errorf("no route: %s", cmp.Or(plan.Reason, "no hop"))
+		reason := plan.Reason
+		if reason == "" {
+			reason = "no hop"
+		}
+		return route.Resolved{}, fmt.Errorf("no route: %s", reason)
 	}
 	return plan.Hops[0].Route, nil
 }
@@ -422,4 +429,66 @@ func kindList(kinds []string) string {
 		return "-"
 	}
 	return strings.Join(kinds, ",")
+}
+
+func runWorkflowEval(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
+	fs := flag.NewFlagSet("workflow eval", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	mode := fs.String("mode", "replay", "scenario mode (replay|live|all)")
+	compare := fs.String("compare", "last", "compare against baseline (last|none)")
+	save := fs.Bool("save", true, "persist eval metrics under <StateDir>/evals/<skill>/")
+	verbose := fs.Bool("verbose", false, "expand passing scenario stage trees")
+	workdir := fs.String("workdir", "", "working directory (default: repo root)")
+	format := fs.String("format", "tree", "output format (tree|text|json|md)")
+	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "<skill|all>"))
+	if code != -1 {
+		return code
+	}
+	if len(pos) != 1 || !eval.ValidEvalFormat(*format) || (*compare != "last" && *compare != "none") {
+		fmt.Fprintln(streams.Err, "usage: claude-code workflow eval <skill|all> [--mode replay|live|all] [--compare last|none] [--format tree|text|json|md]")
+		return verb.ExitUsage
+	}
+	docs, err := eval.ResolveEvalDocs(pos[0])
+	if err != nil {
+		return verb.FailRuntime(streams, "workflow eval", err)
+	}
+	stepExec := &cliStepExecutor{}
+	defer stepExec.Close()
+	eng, closeMem := eval.NewEngine(
+		ctx, subagents.LaunchSpec{Workdir: *workdir, Owner: agents.HostSession()},
+		sharedToolRegistry(), cliRouteResolver, defaultWorkflowBuiltins(gb).Handlers(),
+	)
+	defer closeMem()
+	outputs, allPassed, err := eval.ExecuteEvalDocs(ctx, eng, stepExec, docs, *mode, *compare, *save)
+	if err != nil {
+		return verb.FailRuntime(streams, "workflow eval", err)
+	}
+	if code := writeEvalOutputs(streams, *format, outputs, *verbose); code != verb.ExitOK {
+		return code
+	}
+	if !allPassed {
+		return verb.ExitRuntime
+	}
+	return verb.ExitOK
+}
+
+func writeEvalOutputs(streams verb.IO, format string, outputs []eval.EvalRunOutput, verbose bool) int {
+	switch format {
+	case "json":
+		if len(outputs) == 1 {
+			return verb.WriteJSONExit(streams, outputs[0])
+		}
+		return verb.WriteJSONExit(streams, outputs)
+	case "md":
+		for i, o := range outputs {
+			if i > 0 {
+				fmt.Fprintln(streams.Out)
+			}
+			eval.FormatEvalMarkdown(streams.Out, o.Report, o.Diff)
+		}
+		return verb.ExitOK
+	default:
+		eval.RenderEvalTrees(streams.Out, outputs, verbose)
+		return verb.ExitOK
+	}
 }

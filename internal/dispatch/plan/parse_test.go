@@ -10,8 +10,8 @@ import (
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dispatch/plan"
 	"github.com/edotau/claude-code/internal/workflow"
-	"github.com/edotau/claude-code/internal/workflow/plan"
 )
 
 func taskBlock(yaml string) string { return "```yaml\n" + yaml + "\n```\n" }

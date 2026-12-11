@@ -1,4 +1,4 @@
-package pattern_test
+package workflow_test
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/workflow/pattern"
+	"github.com/edotau/claude-code/internal/workflow"
 )
 
 type boxInput struct {
@@ -42,12 +42,12 @@ func okCompletion(t *testing.T, v any, done bool) subagents.Completion {
 	}
 }
 
-func testRunner(t *testing.T, slots int, launch pattern.LaunchFunc, owns pattern.OwnsFunc, hooks pattern.Hooks) *pattern.Runner {
+func testRunner(t *testing.T, slots int, launch workflow.LaunchFunc, owns workflow.OwnsFunc, hooks workflow.Hooks) *workflow.Runner {
 	t.Helper()
 	if owns == nil {
 		owns = func([]subagents.Brief) error { return nil }
 	}
-	r, err := pattern.New(pattern.Config{
+	r, err := workflow.New(workflow.Config{
 		Slots:     slots,
 		SlotWait:  2 * time.Second,
 		Hooks:     hooks,
@@ -57,7 +57,7 @@ func testRunner(t *testing.T, slots int, launch pattern.LaunchFunc, owns pattern
 		CheckOwns: owns,
 	})
 	if err != nil {
-		t.Fatalf("pattern.New: %v", err)
+		t.Fatalf("workflow.New: %v", err)
 	}
 	return r
 }
@@ -92,17 +92,17 @@ func TestFanOutIsolatedInputCopies(t *testing.T) {
 		in.Values["k"] = b.Goal
 		seen.Store(b.Goal, true)
 		return okCompletion(t, boxOutput{Items: []string{b.Goal}}, true), nil
-	}, nil, pattern.Hooks{})
+	}, nil, workflow.Hooks{})
 
-	s0 := pattern.Leaf[boxInput, boxOutput](r, leafSpec("a"))
-	s1 := pattern.Leaf[boxInput, boxOutput](r, leafSpec("b"))
-	s2 := pattern.Leaf[boxInput, boxOutput](r, leafSpec("c"))
-	fan, err := pattern.FanOut(r, pattern.Options[boxOutput]{Merge: mergeBox}, s0, s1, s2)
+	s0 := workflow.Leaf[boxInput, boxOutput](r, leafSpec("a"))
+	s1 := workflow.Leaf[boxInput, boxOutput](r, leafSpec("b"))
+	s2 := workflow.Leaf[boxInput, boxOutput](r, leafSpec("c"))
+	fan, err := workflow.FanOut(r, workflow.Options[boxOutput]{Merge: mergeBox}, s0, s1, s2)
 	if err != nil {
 		t.Fatalf("FanOut: %v", err)
 	}
 	orig := boxInput{Tags: []string{"orig"}, Values: map[string]string{"k": "v"}}
-	res, err := fan.Run(context.Background(), pattern.Brief[boxInput]{Input: orig})
+	res, err := fan.Run(context.Background(), workflow.Brief[boxInput]{Input: orig})
 	if err != nil || res.Status != status.ResultOK {
 		t.Fatalf("Run: status=%s err=%v", res.Status, err)
 	}
@@ -126,29 +126,29 @@ func TestNestedFanOutBoundedSlotsNoDeadlock(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 		active.Add(-1)
 		return okCompletion(t, boxOutput{Items: []string{b.Goal}}, true), nil
-	}, nil, pattern.Hooks{})
+	}, nil, workflow.Hooks{})
 
-	inner1, err := pattern.FanOut(r, pattern.Options[boxOutput]{Merge: mergeBox},
-		pattern.Leaf[boxInput, boxOutput](r, leafSpec("1a")),
-		pattern.Leaf[boxInput, boxOutput](r, leafSpec("1b")),
+	inner1, err := workflow.FanOut(r, workflow.Options[boxOutput]{Merge: mergeBox},
+		workflow.Leaf[boxInput, boxOutput](r, leafSpec("1a")),
+		workflow.Leaf[boxInput, boxOutput](r, leafSpec("1b")),
 	)
 	if err != nil {
 		t.Fatalf("inner1: %v", err)
 	}
-	inner2, err := pattern.FanOut(r, pattern.Options[boxOutput]{Merge: mergeBox},
-		pattern.Leaf[boxInput, boxOutput](r, leafSpec("2a")),
-		pattern.Leaf[boxInput, boxOutput](r, leafSpec("2b")),
+	inner2, err := workflow.FanOut(r, workflow.Options[boxOutput]{Merge: mergeBox},
+		workflow.Leaf[boxInput, boxOutput](r, leafSpec("2a")),
+		workflow.Leaf[boxInput, boxOutput](r, leafSpec("2b")),
 	)
 	if err != nil {
 		t.Fatalf("inner2: %v", err)
 	}
-	outer, err := pattern.FanOut(r, pattern.Options[boxOutput]{Merge: mergeBox}, inner1, inner2)
+	outer, err := workflow.FanOut(r, workflow.Options[boxOutput]{Merge: mergeBox}, inner1, inner2)
 	if err != nil {
 		t.Fatalf("outer: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	res, err := outer.Run(ctx, pattern.Brief[boxInput]{})
+	res, err := outer.Run(ctx, workflow.Brief[boxInput]{})
 	if err != nil || res.Status != status.ResultOK {
 		t.Fatalf("outer.Run: status=%s err=%v", res.Status, err)
 	}
@@ -167,17 +167,17 @@ func TestFanOutDeterministicMergeOrder(t *testing.T) {
 	r := testRunner(t, 4, func(_ context.Context, b subagents.Brief, _ string, _ []byte) (subagents.Completion, error) {
 		time.Sleep(delays[b.Goal])
 		return okCompletion(t, boxOutput{Items: []string{b.Goal}}, true), nil
-	}, nil, pattern.Hooks{})
+	}, nil, workflow.Hooks{})
 
-	fan, err := pattern.FanOut(r, pattern.Options[boxOutput]{Merge: mergeBox},
-		pattern.Leaf[boxInput, boxOutput](r, leafSpec("first")),
-		pattern.Leaf[boxInput, boxOutput](r, leafSpec("second")),
-		pattern.Leaf[boxInput, boxOutput](r, leafSpec("third")),
+	fan, err := workflow.FanOut(r, workflow.Options[boxOutput]{Merge: mergeBox},
+		workflow.Leaf[boxInput, boxOutput](r, leafSpec("first")),
+		workflow.Leaf[boxInput, boxOutput](r, leafSpec("second")),
+		workflow.Leaf[boxInput, boxOutput](r, leafSpec("third")),
 	)
 	if err != nil {
 		t.Fatalf("FanOut: %v", err)
 	}
-	res, err := fan.Run(context.Background(), pattern.Brief[boxInput]{})
+	res, err := fan.Run(context.Background(), workflow.Brief[boxInput]{})
 	if err != nil || res.Status != status.ResultOK {
 		t.Fatalf("Run: status=%s err=%v", res.Status, err)
 	}
@@ -205,16 +205,16 @@ func TestFanOutPreservesAllFailuresAndFailFastCancels(t *testing.T) {
 		default:
 			return okCompletion(t, boxOutput{Items: []string{"ok"}}, true), nil
 		}
-	}, nil, pattern.Hooks{})
+	}, nil, workflow.Hooks{})
 
-	collectFan, err := pattern.FanOut(r, pattern.Options[boxOutput]{Policy: pattern.CollectAll, Merge: mergeBox},
-		pattern.Leaf[boxInput, boxOutput](r, leafSpec("ok")),
-		pattern.Leaf[boxInput, boxOutput](r, leafSpec("fail")),
+	collectFan, err := workflow.FanOut(r, workflow.Options[boxOutput]{Policy: workflow.CollectAll, Merge: mergeBox},
+		workflow.Leaf[boxInput, boxOutput](r, leafSpec("ok")),
+		workflow.Leaf[boxInput, boxOutput](r, leafSpec("fail")),
 	)
 	if err != nil {
 		t.Fatalf("CollectAll FanOut: %v", err)
 	}
-	res, err := collectFan.Run(context.Background(), pattern.Brief[boxInput]{})
+	res, err := collectFan.Run(context.Background(), workflow.Brief[boxInput]{})
 	if err != nil {
 		t.Fatalf("CollectAll Run err: %v", err)
 	}
@@ -222,14 +222,14 @@ func TestFanOutPreservesAllFailuresAndFailFastCancels(t *testing.T) {
 		t.Fatalf("CollectAll dropped failure: status=%s err=%v leaves=%+v", res.Status, res.Err, res.Leaves)
 	}
 
-	fastFan, err := pattern.FanOut(r, pattern.Options[boxOutput]{Policy: pattern.FailFast, Merge: mergeBox},
-		pattern.Leaf[boxInput, boxOutput](r, leafSpec("fail")),
-		pattern.Leaf[boxInput, boxOutput](r, leafSpec("slow")),
+	fastFan, err := workflow.FanOut(r, workflow.Options[boxOutput]{Policy: workflow.FailFast, Merge: mergeBox},
+		workflow.Leaf[boxInput, boxOutput](r, leafSpec("fail")),
+		workflow.Leaf[boxInput, boxOutput](r, leafSpec("slow")),
 	)
 	if err != nil {
 		t.Fatalf("FailFast FanOut: %v", err)
 	}
-	_, _ = fastFan.Run(context.Background(), pattern.Brief[boxInput]{})
+	_, _ = fastFan.Run(context.Background(), workflow.Brief[boxInput]{})
 	if !canceled.Load() {
 		t.Fatal("FailFast did not cancel slow sibling")
 	}
@@ -248,10 +248,10 @@ func TestLoopCancelsEachLeafContextBeforeNext(t *testing.T) {
 		prevCtx = ctx
 		next := in.Round + 1
 		return okCompletion(t, boxOutput{Round: next}, next >= 3), nil
-	}, nil, pattern.Hooks{})
+	}, nil, workflow.Hooks{})
 
-	lp := pattern.Loop(pattern.Leaf[boxOutput, boxOutput](r, leafSpec("iter")), 5)
-	res, err := lp.Run(context.Background(), pattern.Brief[boxOutput]{Input: boxOutput{Round: 0}})
+	lp := workflow.Loop(workflow.Leaf[boxOutput, boxOutput](r, leafSpec("iter")), 5)
+	res, err := lp.Run(context.Background(), workflow.Brief[boxOutput]{Input: boxOutput{Round: 0}})
 	if err != nil || !res.Done || res.Output.Round != 3 {
 		t.Fatalf("Loop: done=%v round=%d err=%v", res.Done, res.Output.Round, err)
 	}
@@ -264,7 +264,7 @@ func TestLoopCancelsEachLeafContextBeforeNext(t *testing.T) {
 func TestRunnerStopCancelsRunningLeaves(t *testing.T) {
 	started := make(chan struct{})
 	var released atomic.Bool
-	stopRunner, err := pattern.New(pattern.Config{
+	stopRunner, err := workflow.New(workflow.Config{
 		Slots: 2,
 		Lease: func(context.Context, string) (string, func(), error) {
 			return "/tmp/fake-wt", func() { released.Store(true) }, nil
@@ -282,11 +282,11 @@ func TestRunnerStopCancelsRunningLeaves(t *testing.T) {
 	}
 	spec := leafSpec("hang", "a.go")
 	spec.Base = "deadbeef"
-	step := pattern.Leaf[boxInput, boxOutput](stopRunner, spec)
+	step := workflow.Leaf[boxInput, boxOutput](stopRunner, spec)
 	doneCh := make(chan struct{})
 	go func() {
 		defer close(doneCh)
-		_, _ = step.Run(context.Background(), pattern.Brief[boxInput]{})
+		_, _ = step.Run(context.Background(), workflow.Brief[boxInput]{})
 	}()
 	<-started
 	stoppedIDs := stopRunner.Stop()
@@ -309,14 +309,14 @@ func TestBranchUnknownKeyAndFanOutOverlapBuildErrors(t *testing.T) {
 		return okCompletion(t, boxOutput{}, true), nil
 	}, func([]subagents.Brief) error {
 		return errors.New("overlap on pkg/")
-	}, pattern.Hooks{})
+	}, workflow.Hooks{})
 
-	stepA := pattern.Leaf[boxInput, boxOutput](r, leafSpec("a", "pkg/"))
-	stepB := pattern.Leaf[boxInput, boxOutput](r, leafSpec("b", "pkg/"))
-	if _, err := pattern.Branch(func(boxInput) kind { return kA }, []kind{kA, kB}, map[kind]pattern.Step[boxInput, boxOutput]{kA: stepA}); err == nil {
+	stepA := workflow.Leaf[boxInput, boxOutput](r, leafSpec("a", "pkg/"))
+	stepB := workflow.Leaf[boxInput, boxOutput](r, leafSpec("b", "pkg/"))
+	if _, err := workflow.Branch(func(boxInput) kind { return kA }, []kind{kA, kB}, map[kind]workflow.Step[boxInput, boxOutput]{kA: stepA}); err == nil {
 		t.Fatal("Branch with missing key kB should fail at construction")
 	}
-	if _, err := pattern.FanOut(r, pattern.Options[boxOutput]{Merge: mergeBox}, stepA, stepB); err == nil {
+	if _, err := workflow.FanOut(r, workflow.Options[boxOutput]{Merge: mergeBox}, stepA, stepB); err == nil {
 		t.Fatal("FanOut with overlapping owns should fail at construction")
 	}
 	if launched.Load() != 0 {
@@ -329,7 +329,7 @@ func TestLoopTypedDoneBoundAndHooksInvariant(t *testing.T) {
 	var before, after, errHook atomic.Int32
 	var seenIDs []ids.DispatchID
 	var mu sync.Mutex
-	hooks := pattern.Hooks{
+	hooks := workflow.Hooks{
 		Before: func(_ context.Context, id ids.DispatchID, _ subagents.Brief) {
 			before.Add(1)
 			mu.Lock()
@@ -349,14 +349,14 @@ func TestLoopTypedDoneBoundAndHooksInvariant(t *testing.T) {
 	}, nil, hooks)
 
 	// Loop hits bound=2 without Done -> stops at 2 with Done==false.
-	lp := pattern.Loop(pattern.Leaf[boxOutput, boxOutput](r, leafSpec("never-done")), 2)
-	res, err := lp.Run(context.Background(), pattern.Brief[boxOutput]{})
+	lp := workflow.Loop(workflow.Leaf[boxOutput, boxOutput](r, leafSpec("never-done")), 2)
+	res, err := lp.Run(context.Background(), workflow.Brief[boxOutput]{})
 	if err != nil || res.Done || res.Output.Round != 2 || len(res.Leaves) != 2 {
 		t.Fatalf("bound loop: done=%v round=%d leaves=%d err=%v", res.Done, res.Output.Round, len(res.Leaves), err)
 	}
 	// Failed leaf still fires Error and After hooks.
-	failStep := pattern.Leaf[boxOutput, boxOutput](r, leafSpec("fail-once"))
-	fres, _ := failStep.Run(context.Background(), pattern.Brief[boxOutput]{})
+	failStep := workflow.Leaf[boxOutput, boxOutput](r, leafSpec("fail-once"))
+	fres, _ := failStep.Run(context.Background(), workflow.Brief[boxOutput]{})
 	if fres.Status != status.ResultFailed {
 		t.Fatalf("expected failed leaf, got %s", fres.Status)
 	}

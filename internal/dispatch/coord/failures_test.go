@@ -5,7 +5,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/workflow/coord"
+	"github.com/edotau/claude-code/internal/dispatch/coord"
 )
 
 func TestFailureRecordClaimResolve(t *testing.T) {

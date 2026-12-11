@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/edotau/claude-code/internal/platform/ansi"
-	"github.com/edotau/claude-code/internal/platform/textx"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,15 +16,17 @@ import (
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/store/statefile"
 	"github.com/edotau/claude-code/internal/tools/gitx"
 )
 
 const (
 	LedgerPattern = "reviews/*.json"
-	WriterPackage = "github.com/edotau/claude-code/internal/workflow/review"
+	WriterPackage = "github.com/edotau/claude-code/internal/dispatch/review"
 )
 
 // Judgment adds nullable counts absent from core.ReviewerRun; not_run always has a JSON null findings_open.

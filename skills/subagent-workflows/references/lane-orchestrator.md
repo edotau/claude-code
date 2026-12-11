@@ -7,7 +7,7 @@ dispatch: `../SKILL.md` → Leaf types. Keep leaves terminal.
 ## Lane plan
 
 The plan is a dated file in the plans directory (`claude-code paths plans`), in the `docs/templates/plan.md` shape.
-Each task is a checkbox line, `- [ ] <id> — <title>`, followed by a fenced `yaml` block that `internal/workflow/plan`
+Each task is a checkbox line, `- [ ] <id> — <title>`, followed by a fenced `yaml` block that `internal/dispatch/plan`
 decodes strictly:
 
 ```yaml

@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dispatch/review"
 	drivers "github.com/edotau/claude-code/internal/driver/registry"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -26,7 +27,6 @@ import (
 	"github.com/edotau/claude-code/internal/tools/gitx"
 	"github.com/edotau/claude-code/internal/verb"
 	"github.com/edotau/claude-code/internal/workflow"
-	"github.com/edotau/claude-code/internal/workflow/review"
 )
 
 // NewReviewVerb returns the top-level "review" verb: patch assembly, single-pass review, and finding settlement.

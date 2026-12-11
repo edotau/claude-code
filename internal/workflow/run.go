@@ -240,8 +240,8 @@ const (
 	ParallelBestEffort  ParallelPolicy = "best_effort"
 )
 
-// Step describes one Go-authored stage for Sequential, Parallel, or DAG builders.
-type Step struct {
+// DocStep describes one Go-authored stage for Sequential, Parallel, or DAG builders.
+type DocStep struct {
 	Key        string
 	Kind       skilldoc.StageKind
 	Use        string
@@ -262,18 +262,18 @@ type Step struct {
 }
 
 // SubWorkflowStep creates a declarative include step referencing another workflow document.
-func SubWorkflowStep(key, includePath string, needs ...string) Step {
-	return Step{Key: key, Include: includePath, Needs: slices.Clone(needs)}
+func SubWorkflowStep(key, includePath string, needs ...string) DocStep {
+	return DocStep{Key: key, Include: includePath, Needs: slices.Clone(needs)}
 }
 
 // AgentStep creates a declarative agent stage with an inline prompt.
-func AgentStep(key, prose string, needs ...string) Step {
-	return Step{Key: key, Kind: skilldoc.StageAgent, Prose: prose, ReadOnly: true, Needs: slices.Clone(needs)}
+func AgentStep(key, prose string, needs ...string) DocStep {
+	return DocStep{Key: key, Kind: skilldoc.StageAgent, Prose: prose, ReadOnly: true, Needs: slices.Clone(needs)}
 }
 
 // Sequential builds a doc and handler map where each step depends on the previous step.
-func Sequential(name string, steps ...Step) (*skilldoc.Doc, map[string]Handler) {
-	chained := make([]Step, len(steps))
+func Sequential(name string, steps ...DocStep) (*skilldoc.Doc, map[string]Handler) {
+	chained := make([]DocStep, len(steps))
 	copy(chained, steps)
 	for i := 1; i < len(chained); i++ {
 		chained[i].Needs = append(slices.Clone(chained[i].Needs), chained[i-1].Key)
@@ -282,8 +282,8 @@ func Sequential(name string, steps ...Step) (*skilldoc.Doc, map[string]Handler) 
 }
 
 // Parallel builds a doc and handler map whose steps run concurrently under policy.
-func Parallel(name string, policy ParallelPolicy, steps ...Step) (*skilldoc.Doc, map[string]Handler) {
-	items := make([]Step, len(steps))
+func Parallel(name string, policy ParallelPolicy, steps ...DocStep) (*skilldoc.Doc, map[string]Handler) {
+	items := make([]DocStep, len(steps))
 	copy(items, steps)
 	if policy == ParallelBestEffort {
 		for i := range items {
@@ -298,7 +298,7 @@ func Parallel(name string, policy ParallelPolicy, steps ...Step) (*skilldoc.Doc,
 }
 
 // DAG builds a declarative skilldoc.Doc and matching handler map from Go-authored steps.
-func DAG(name string, steps ...Step) (*skilldoc.Doc, map[string]Handler) {
+func DAG(name string, steps ...DocStep) (*skilldoc.Doc, map[string]Handler) {
 	doc := &skilldoc.Doc{Name: name, Stages: make([]skilldoc.Stage, len(steps))}
 	handlers := make(map[string]Handler, len(steps))
 	for i, s := range steps {

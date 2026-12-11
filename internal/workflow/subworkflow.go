@@ -15,7 +15,6 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
-	"github.com/edotau/claude-code/internal/workflow/pattern"
 )
 
 // SubWorkflowOptions adapts typed Go input/output values to a declarative skilldoc workflow.
@@ -40,9 +39,9 @@ type subWorkflowStep[In, Out any] struct {
 	spec subagents.Brief
 }
 
-// AsStep wraps a declarative workflow Engine + Doc as a strongly typed pattern.Step[In, Out] so workflows compose
-// directly inside pattern.Chain, pattern.Loop, pattern.FanOut, pattern.Waves, and pattern.Tournament.
-func AsStep[In, Out any](eng *Engine, doc *skilldoc.Doc, exec Executor, opts SubWorkflowOptions[In, Out]) (pattern.Step[In, Out], error) {
+// AsStep wraps a declarative workflow Engine + Doc as a strongly typed Step[In, Out] so workflows compose
+// directly inside Chain, Loop, FanOut, Waves, and Tournament.
+func AsStep[In, Out any](eng *Engine, doc *skilldoc.Doc, exec Executor, opts SubWorkflowOptions[In, Out]) (Step[In, Out], error) {
 	if doc == nil {
 		return nil, errors.New("workflow: AsStep requires a non-nil document")
 	}
@@ -54,7 +53,7 @@ func AsStep[In, Out any](eng *Engine, doc *skilldoc.Doc, exec Executor, opts Sub
 	}, nil
 }
 
-// Spec exposes the workflow's aggregate ReadOnly/Owns so pattern.FanOut and pattern.Waves can check overlap upfront.
+// Spec exposes the workflow's aggregate ReadOnly/Owns so FanOut and Waves can check overlap upfront.
 func (s *subWorkflowStep[In, Out]) Spec() (subagents.Brief, bool) {
 	out := s.spec
 	out.Owns = slices.Clone(out.Owns)
@@ -62,7 +61,7 @@ func (s *subWorkflowStep[In, Out]) Spec() (subagents.Brief, bool) {
 }
 
 // Run executes the wrapped workflow, propagating depth, path, trace, and live stream events across the step boundary.
-func (s *subWorkflowStep[In, Out]) Run(ctx context.Context, b pattern.Brief[In]) (pattern.Result[Out], error) {
+func (s *subWorkflowStep[In, Out]) Run(ctx context.Context, b Brief[In]) (Result[Out], error) {
 	stepName := s.stepName()
 	parentPath, parentDepth := NestingFromContext(ctx)
 	nextDepth := parentDepth + 1
@@ -74,18 +73,18 @@ func (s *subWorkflowStep[In, Out]) Run(ctx context.Context, b pattern.Brief[In])
 			Depth: nextDepth,
 			Err:   fmt.Errorf("max workflow depth %d exceeded", limit),
 		}
-		return pattern.Result[Out]{
+		return Result[Out]{
 			Status: status.ResultFailed,
 			Err:    &subagents.DispatchError{Kind: status.ErrFatal, Message: subErr.Error()},
 		}, nil
 	}
 	vars, err := s.toVars(b.Input)
 	if err != nil {
-		return pattern.Result[Out]{Status: status.ResultFailed}, fmt.Errorf("workflow: encode subworkflow input: %w", err)
+		return Result[Out]{Status: status.ResultFailed}, fmt.Errorf("workflow: encode subworkflow input: %w", err)
 	}
 	eng, subCtx := s.prepareRun(ctx, b.Brief, stepName, nextPath, nextDepth)
 	rep, err := eng.runNested(subCtx, s.doc, vars, s.exec, nextPath, nextDepth)
-	res := pattern.Result[Out]{Status: mapWorkStatus(rep.Status), Done: rep.Status == status.WorkPassed}
+	res := Result[Out]{Status: mapWorkStatus(rep.Status), Done: rep.Status == status.WorkPassed}
 	if err != nil || rep.Status == status.WorkFailed || rep.Status == status.WorkCanceled {
 		res.Status = status.ResultFailed
 		msg := firstStageError(rep, err)
@@ -279,7 +278,7 @@ func WithSubWorkflowOnEvent[S any](fn func(StreamEvent)) SubWorkflowOption[S] {
 }
 
 // SubWorkflow wraps any Workflow[S] as a composable, depth-guarded, stats-tracking unit implementing both
-// Workflow[S] and pattern.Step[S, S].
+// Workflow[S] and Step[S, S].
 type SubWorkflow[S any] struct {
 	name       string
 	inner      Workflow[S]
@@ -411,15 +410,15 @@ func (sw *SubWorkflow[S]) recordStats(path string, depth int, dur time.Duration)
 	sw.mu.Unlock()
 }
 
-// Run satisfies pattern.Step[S, S] so any SubWorkflow[S] composes directly inside internal/workflow/pattern.
-func (sw *SubWorkflow[S]) Run(ctx context.Context, b pattern.Brief[S]) (pattern.Result[S], error) {
+// Run satisfies Step[S, S] so any SubWorkflow[S] composes directly inside internal/workflow.
+func (sw *SubWorkflow[S]) Run(ctx context.Context, b Brief[S]) (Result[S], error) {
 	out, err := sw.Dispatch(ctx, b.Input)
 	if err != nil {
-		return pattern.Result[S]{
+		return Result[S]{
 			Output: out,
 			Status: status.ResultFailed,
 			Err:    &subagents.DispatchError{Kind: status.ErrFatal, Message: err.Error()},
 		}, nil
 	}
-	return pattern.Result[S]{Output: out, Status: status.ResultOK, Done: true}, nil
+	return Result[S]{Output: out, Status: status.ResultOK, Done: true}, nil
 }
