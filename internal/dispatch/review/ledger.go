@@ -130,25 +130,26 @@ func validLedger(ledger Ledger) error {
 			return err
 		}
 	}
+	settled := settledIDs(ledger.Settled)
 	for i, round := range ledger.Rounds {
 		if round.N != i+1 {
 			return errors.New("review ledger: round numbers must be contiguous")
 		}
-		if err := validRound(round, ledger.Bar); err != nil {
+		if err := validRound(round, ledger.Bar, settled); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func validRound(round subagents.ReviewRound, bar status.Severity) error {
+func validRound(round subagents.ReviewRound, bar status.Severity, settled map[ids.FindingID]bool) error {
 	if !round.Verdict.IsValid() {
 		return errors.New("review ledger: unknown round verdict")
 	}
 	if err := validEvidence(round); err != nil {
 		return err
 	}
-	inferred := judge(round, bar)
+	inferred := judgeRound(round, bar, settled)
 	if inferred == status.ReviewUnjudged && round.Verdict != status.ReviewUnjudged {
 		return errors.New("review ledger: zero judged reviewers require an unjudged round")
 	}
@@ -209,17 +210,6 @@ func openLedger(cfg Config, patchID string) (Ledger, error) {
 	ledger.Repo, ledger.Base, ledger.Head = cfg.Repo, cfg.Base, cfg.Head
 	ledger.Bar, ledger.Cap = cfg.Bar, cfg.Rounds
 	return ledger, nil
-}
-
-// recordReceipt is advisory: its failure is retained in the ledger without changing SHIP or gating landing.
-func recordReceipt(ctx context.Context, cfg Config, ledger *Ledger) {
-	payload, err := json.Marshal(ledger.Review)
-	if err == nil {
-		err = writeReceipt(ctx, cfg.Repo, ledger.PatchID, payload)
-	}
-	if err != nil {
-		ledger.Notes = append(ledger.Notes, "advisory review receipt not recorded: "+err.Error())
-	}
 }
 
 func writeReceipt(ctx context.Context, repo, patchID string, payload []byte) error {

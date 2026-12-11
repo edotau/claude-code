@@ -112,12 +112,16 @@ func verifyFamily(prompt ReviewPrompt, output ReviewOutput) error {
 
 // judge puts open findings first, so a partial round still demands its fix; an incomplete clean round is unjudged.
 func judge(round subagents.ReviewRound, bar status.Severity) status.ReviewVerdict {
+	return judgeRound(round, bar, nil)
+}
+
+func judgeRound(round subagents.ReviewRound, bar status.Severity, settled map[ids.FindingID]bool) status.ReviewVerdict {
 	for _, finding := range round.Findings {
-		if finding.Resolution == status.ResolutionOpen && finding.Severity.AtLeast(bar) {
+		if !settled[finding.ID] && finding.Resolution == status.ResolutionOpen && finding.Severity.AtLeast(bar) {
 			return status.ReviewFixRequired
 		}
 	}
-	judged := make(map[string]bool)
+	judged := make(map[string]bool, len(round.Reviewers))
 	for _, run := range round.Reviewers {
 		judged[run.Shard] = judged[run.Shard] || run.Status == status.ReviewerJudged
 	}
@@ -132,4 +136,17 @@ func judge(round subagents.ReviewRound, bar status.Severity) status.ReviewVerdic
 		return status.ReviewUnjudged
 	}
 	return status.ReviewShip
+}
+
+func settledIDs(settled []subagents.Finding) map[ids.FindingID]bool {
+	if len(settled) == 0 {
+		return nil
+	}
+	out := make(map[ids.FindingID]bool, len(settled))
+	for _, f := range settled {
+		if f.Resolution != status.ResolutionOpen {
+			out[f.ID] = true
+		}
+	}
+	return out
 }

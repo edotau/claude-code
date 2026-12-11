@@ -328,3 +328,48 @@ func BenchmarkReviewerWorkConserving(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkSettleAndSuppressRound(b *testing.B) {
+	stateDir := b.TempDir()
+	patchID := "0123456789abcdef0123456789abcdef01234567"
+	id := ids.RunID("run-20261211T063000.000-012345")
+	stage := id.Order("review").Stage("review")
+	f1 := subagents.Finding{
+		ID: ids.FindingID(string(stage) + "#gpt-correctness-shard-1-1-1"), Key: "gpt-correctness-shard-1-1-1",
+		Severity: status.SeverityHigh, File: "pkg/a.go", Line: 14,
+		Claim: "returned Close() error is ignored on failure path", Resolution: status.ResolutionOpen,
+	}
+	for b.Loop() {
+		seed := Ledger{
+			Review: subagents.Review{
+				Schema: 1, ID: id, Repo: "/repo", Bar: status.SeverityMedium,
+				Trace: subagents.Trace{Run: id, Order: id.Order("review"), Stage: stage},
+				Rounds: []subagents.ReviewRound{{
+					N: 1, Verdict: status.ReviewFixRequired,
+					Reviewers: []subagents.ReviewerRun{{Step: "gpt-correctness-shard-1", Shard: "shard-1", Status: status.ReviewerJudged}},
+					Findings:  []subagents.Finding{f1},
+				}},
+			},
+			PatchID: patchID,
+		}
+		if err := WriteLedger(stateDir, seed); err != nil {
+			b.Fatalf("WriteLedger: %v", err)
+		}
+		if _, err := SettleInLedger(stateDir, patchID, string(f1.ID), status.ResolutionContest, "pkg/a.go:12", "guarded above"); err != nil {
+			b.Fatalf("SettleInLedger: %v", err)
+		}
+		after, ok, err := ReadLedger(stateDir, patchID)
+		if err != nil || !ok || after.Rounds[0].Verdict != status.ReviewShip {
+			b.Fatalf("expected SHIP after settling all findings, got (%+v, %v, %v)", after, ok, err)
+		}
+		rep := subagents.Finding{
+			ID: ids.FindingID(string(stage) + "#gpt-correctness-shard-1-2-1"), Key: "gpt-correctness-shard-1-2-1",
+			Severity: status.SeverityHigh, File: "pkg/a.go", Line: 15,
+			Claim: "returned Close error is ignored: handle failure path", Resolution: status.ResolutionOpen,
+		}
+		kept, sup := suppressSettledFindings([]subagents.Finding{rep}, after.Settled)
+		if len(kept) != 0 || len(sup) != 1 {
+			b.Fatalf("suppressSettledFindings = (%d kept, %d suppressed), want (0, 1)", len(kept), len(sup))
+		}
+	}
+}

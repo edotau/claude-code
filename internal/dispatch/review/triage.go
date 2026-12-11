@@ -60,25 +60,47 @@ func Triage(findings []subagents.Finding, bar status.Severity, maxFindings int) 
 	if len(findings) == 0 {
 		return []subagents.Finding{}
 	}
-	ordered := slices.Clone(findings)
-	slices.SortStableFunc(ordered, func(a, b subagents.Finding) int {
-		if c := cmp.Compare(b.Severity.Rank(), a.Severity.Rank()); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.File, b.File); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.Line, b.Line)
-	})
+	ordered := filterFindingsByBar(findings, bar)
+	if len(ordered) == 0 {
+		return []subagents.Finding{}
+	}
+	slices.SortStableFunc(ordered, compareFindings)
 	capacity := len(ordered)
 	if maxFindings > 0 {
 		capacity = min(capacity, maxFindings)
 	}
+	if capacity <= 16 {
+		return dedupeLinear(ordered, capacity, maxFindings)
+	}
+	return dedupeIndexed(ordered, capacity, maxFindings)
+}
+
+func filterFindingsByBar(findings []subagents.Finding, bar status.Severity) []subagents.Finding {
+	if !bar.IsValid() {
+		return slices.Clone(findings)
+	}
+	out := make([]subagents.Finding, 0, len(findings))
+	for _, f := range findings {
+		if f.Severity.AtLeast(bar) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func compareFindings(a, b subagents.Finding) int {
+	if c := cmp.Compare(b.Severity.Rank(), a.Severity.Rank()); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.File, b.File); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Line, b.Line)
+}
+
+func dedupeLinear(ordered []subagents.Finding, capacity, maxFindings int) []subagents.Finding {
 	deduped := make([]subagents.Finding, 0, capacity)
 	for _, f := range ordered {
-		if bar.IsValid() && !f.Severity.AtLeast(bar) {
-			continue
-		}
 		if duplicateFinding(deduped, f) {
 			continue
 		}
@@ -90,29 +112,197 @@ func Triage(findings []subagents.Finding, bar status.Severity, maxFindings int) 
 	return deduped
 }
 
-func duplicateFinding(kept []subagents.Finding, cand subagents.Finding) bool {
-	for _, prev := range kept {
-		d := prev.Line - cand.Line
-		if prev.File == cand.File && d >= -3 && d <= 3 {
-			if strings.EqualFold(prev.Claim, cand.Claim) || sharedWords(prev.Claim, cand.Claim) >= 3 {
-				return true
-			}
+func dedupeIndexed(ordered []subagents.Finding, capacity, maxFindings int) []subagents.Finding {
+	deduped := make([]subagents.Finding, 0, capacity)
+	byFile := make(map[string][]int, 16)
+	for _, f := range ordered {
+		if duplicateInPositions(deduped, byFile[f.File], f) {
+			continue
+		}
+		byFile[f.File] = append(byFile[f.File], len(deduped))
+		deduped = append(deduped, f)
+		if len(deduped) == maxFindings {
+			break
+		}
+	}
+	return deduped
+}
+
+func duplicateInPositions(kept []subagents.Finding, positions []int, cand subagents.Finding) bool {
+	for _, idx := range positions {
+		if nearbyDuplicate(kept[idx], cand) {
+			return true
 		}
 	}
 	return false
 }
 
-func sharedWords(a, b string) int {
-	set := map[string]bool{}
-	for w := range strings.FieldsSeq(strings.ToLower(a)) {
-		if len(w) >= 4 {
-			set[w] = true
+func duplicateFinding(kept []subagents.Finding, cand subagents.Finding) bool {
+	for _, prev := range kept {
+		if prev.File == cand.File && nearbyDuplicate(prev, cand) {
+			return true
 		}
 	}
+	return false
+}
+
+func nearbyDuplicate(prev, cand subagents.Finding) bool {
+	d := prev.Line - cand.Line
+	if d < -3 || d > 3 {
+		return false
+	}
+	return strings.EqualFold(prev.Claim, cand.Claim) || sharedWords(prev.Claim, cand.Claim) >= 3
+}
+
+type wordSpan struct {
+	hash uint64
+	lo   uint16
+	hi   uint16
+}
+
+// sharedWords counts distinct >=4-byte words shared by a and b after trimming attached punctuation, stopping at 3.
+func sharedWords(a, b string) int {
+	if len(a) > 65535 {
+		return sharedWordsLarge(a, b)
+	}
+	var seen [32]wordSpan
+	nSeen, overflow := collectStackWords(a, &seen)
+	if overflow {
+		return sharedWordsLarge(a, b)
+	}
+	if nSeen < 3 {
+		return 0
+	}
+	return matchStackWords(a, b, seen[:nSeen])
+}
+
+func collectStackWords(a string, seen *[32]wordSpan) (int, bool) {
+	nSeen := 0
+	for i := 0; i < len(a); {
+		lo, hi, next := nextWordBounds(a, i)
+		i = next
+		if hi-lo < 4 {
+			continue
+		}
+		h := foldHash(a[lo:hi])
+		if containsWordSpan(a, seen[:nSeen], h, a[lo:hi]) >= 0 {
+			continue
+		}
+		if nSeen == len(seen) {
+			return 0, true
+		}
+		seen[nSeen] = wordSpan{hash: h, lo: uint16(lo), hi: uint16(hi)}
+		nSeen++
+	}
+	return nSeen, false
+}
+
+func matchStackWords(a, b string, seen []wordSpan) int {
 	n := 0
-	for w := range strings.FieldsSeq(strings.ToLower(b)) {
+	for i := 0; i < len(b); {
+		lo, hi, next := nextWordBounds(b, i)
+		i = next
+		if hi-lo < 4 {
+			continue
+		}
+		tok := b[lo:hi]
+		idx := containsWordSpan(a, seen, foldHash(tok), tok)
+		if idx < 0 {
+			continue
+		}
+		n++
+		if n >= 3 {
+			return n
+		}
+		last := len(seen) - 1
+		seen[idx] = seen[last]
+		seen = seen[:last]
+	}
+	return n
+}
+
+func containsWordSpan(src string, spans []wordSpan, h uint64, tok string) int {
+	for idx, sp := range spans {
+		if sp.hash == h && int(sp.hi-sp.lo) == len(tok) && strings.EqualFold(src[sp.lo:sp.hi], tok) {
+			return idx
+		}
+	}
+	return -1
+}
+
+func nextWordBounds(s string, pos int) (lo, hi, next int) {
+	n := len(s)
+	for pos < n && isSpaceByte(s[pos]) {
+		pos++
+	}
+	if pos >= n {
+		return n, n, n
+	}
+	end := pos
+	for end < n && !isSpaceByte(s[end]) {
+		end++
+	}
+	lo, hi = pos, end
+	for lo < hi && isTrimPunct(s[lo]) {
+		lo++
+	}
+	for hi > lo && isTrimPunct(s[hi-1]) {
+		hi--
+	}
+	return lo, hi, end
+}
+
+func isSpaceByte(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'
+}
+
+func isTrimPunct(c byte) bool {
+	switch c {
+	case '.', ',', ';', ':', '!', '?', '(', ')', '[', ']', '{', '}', '"', '\'', '`':
+		return true
+	}
+	return false
+}
+
+func foldHash(s string) uint64 {
+	const offset64, prime64 = 14695981039346656037, 1099511628211
+	h := uint64(offset64)
+	for i := range len(s) {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		h ^= uint64(c)
+		h *= prime64
+	}
+	return h
+}
+
+func sharedWordsLarge(a, b string) int {
+	set := make(map[string]bool, 16)
+	for i := 0; i < len(a); {
+		lo, hi, next := nextWordBounds(a, i)
+		i = next
+		if hi-lo >= 4 {
+			set[strings.ToLower(a[lo:hi])] = true
+		}
+	}
+	if len(set) < 3 {
+		return 0
+	}
+	n := 0
+	for i := 0; i < len(b); {
+		lo, hi, next := nextWordBounds(b, i)
+		i = next
+		if hi-lo < 4 {
+			continue
+		}
+		w := strings.ToLower(b[lo:hi])
 		if set[w] {
 			n++
+			if n >= 3 {
+				return n
+			}
 			delete(set, w)
 		}
 	}
@@ -149,11 +339,33 @@ func settleLocked(stateDir, patchID, findingID string, res status.Resolution, ci
 		return subagents.Finding{}, err
 	}
 	ledger.Settled = append(ledger.Settled, settled)
+	refreshSettledVerdict(&ledger)
 	ledger.Updated = time.Now().UTC()
 	if err := WriteLedger(stateDir, ledger); err != nil {
 		return subagents.Finding{}, err
 	}
 	return settled, nil
+}
+
+func refreshSettledVerdict(ledger *Ledger) {
+	if len(ledger.Rounds) == 0 {
+		return
+	}
+	last := &ledger.Rounds[len(ledger.Rounds)-1]
+	prefix := fmt.Sprintf("round %d interrupted:", last.N)
+	for _, note := range ledger.Notes {
+		if strings.HasPrefix(note, prefix) {
+			if judgeRound(*last, ledger.Bar, settledIDs(ledger.Settled)) == status.ReviewShip {
+				last.Verdict = status.ReviewUnjudged
+			}
+			return
+		}
+	}
+	verdict := judgeRound(*last, ledger.Bar, settledIDs(ledger.Settled))
+	if verdict == status.ReviewShip && priorOpen(*ledger) {
+		verdict = status.ReviewFixRequired
+	}
+	last.Verdict = verdict
 }
 
 func findOpenFinding(ledger Ledger, findingID string) (subagents.Finding, bool) {

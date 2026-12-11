@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -111,7 +112,7 @@ func startReviewRound(st RunState) RunState {
 	if st.Config.FinalPhase {
 		round.Phase = subagents.ReviewFinal
 	}
-	if len(st.Config.StaticFindings) > 0 {
+	if st.Ordinal == 1 && len(st.Config.StaticFindings) > 0 {
 		round.Findings = append(round.Findings, qualifyStatic(st.Config.StaticFindings, n, st.Ledger.Trace.Stage)...)
 	}
 	st.Current = round
@@ -263,12 +264,37 @@ func runJudgeRoundStep(ctx context.Context, st RunState) (RunState, error) {
 	if err != nil {
 		return st, errors.Join(err, ctx.Err())
 	}
+	if st.Current.Verdict == status.ReviewShip && st.Ordinal == st.Config.Rounds && ctx.Err() == nil {
+		if err := st.publishReceiptOutsideLock(ctx); err != nil {
+			return st, errors.Join(err, ctx.Err())
+		}
+	}
 	emitReviewEvent(st.Config, ReviewEvent{
 		Kind: "round_done", Stage: fmt.Sprintf("round-%d", st.Current.N),
 		Verdict: st.Current.Verdict, Findings: len(st.Current.Findings),
 	})
 	st.Stopped = ctx.Err() != nil || st.Current.Verdict != status.ReviewShip
 	return st, nil
+}
+
+func (st *RunState) publishReceiptOutsideLock(ctx context.Context) error {
+	payload, err := json.Marshal(st.Ledger.Review)
+	if err == nil {
+		err = writeReceipt(ctx, st.Config.Repo, st.Ledger.PatchID, payload)
+	}
+	if err == nil {
+		return nil
+	}
+	note := "advisory review receipt not recorded: " + err.Error()
+	return withLedgerLock(st.Config.StateDir, st.PatchID, func() error {
+		latest, exists, rErr := ReadLedger(st.Config.StateDir, st.PatchID)
+		if rErr != nil || !exists {
+			return rErr
+		}
+		latest.Notes = append(latest.Notes, note)
+		st.Ledger = latest
+		return WriteLedger(st.Config.StateDir, latest)
+	})
 }
 
 func (st *RunState) publishRound(ctx context.Context) error {
@@ -284,18 +310,9 @@ func (st *RunState) publishRound(ctx context.Context) error {
 	} else if len(st.Ledger.Rounds) != 0 {
 		return errors.New("review ledger removed during review")
 	}
-	if number := len(st.Ledger.Rounds) + 1; number != st.Current.N {
-		st.Current.N = number
-		for index := range st.Judgments {
-			st.Judgments[index].Round = number
-		}
-		for index := range st.Current.Findings {
-			finding := &st.Current.Findings[index]
-			finding.Key = ids.FindingKey(fmt.Sprintf("round-%d-%s", number, finding.Key))
-			finding.ID = ids.FindingID(string(st.Ledger.Trace.Stage) + "#" + string(finding.Key))
-		}
-	}
-	st.Current.Verdict = judge(st.Current, st.Config.Bar)
+	st.renumberRoundIfNeeded(len(st.Ledger.Rounds) + 1)
+	st.Current.Findings, st.Current.Suppressed = suppressSettledFindings(st.Current.Findings, st.Ledger.Settled)
+	st.Current.Verdict = judgeRound(st.Current, st.Config.Bar, settledIDs(st.Ledger.Settled))
 	if st.Current.Verdict == status.ReviewShip && priorOpen(st.Ledger) {
 		st.Current.Verdict = status.ReviewFixRequired
 	}
@@ -309,17 +326,54 @@ func (st *RunState) publishRound(ctx context.Context) error {
 	st.Ledger.Rounds = append(st.Ledger.Rounds, st.Current)
 	st.Ledger.Judgments = append(st.Ledger.Judgments, st.Judgments...)
 	st.Ledger.Updated, st.Ledger.Reviewed = time.Now().UTC(), st.Config.Head
-	if err := WriteLedger(st.Config.StateDir, st.Ledger); err != nil {
-		return err
+	return WriteLedger(st.Config.StateDir, st.Ledger)
+}
+
+func (st *RunState) renumberRoundIfNeeded(number int) {
+	if number == st.Current.N {
+		return
 	}
-	if st.Current.Verdict == status.ReviewShip && st.Ordinal == st.Config.Rounds && ctx.Err() == nil {
-		notes := len(st.Ledger.Notes)
-		recordReceipt(ctx, st.Config, &st.Ledger)
-		if len(st.Ledger.Notes) != notes {
-			return WriteLedger(st.Config.StateDir, st.Ledger)
+	st.Current.N = number
+	for index := range st.Judgments {
+		st.Judgments[index].Round = number
+	}
+	for index := range st.Current.Findings {
+		finding := &st.Current.Findings[index]
+		finding.Key = ids.FindingKey(fmt.Sprintf("round-%d-%s", number, finding.Key))
+		finding.ID = ids.FindingID(string(st.Ledger.Trace.Stage) + "#" + string(finding.Key))
+	}
+}
+
+func suppressSettledFindings(
+	findings, settled []subagents.Finding,
+) ([]subagents.Finding, []subagents.SuppressedFinding) {
+	if len(settled) == 0 || len(findings) == 0 {
+		return findings, nil
+	}
+	kept := make([]subagents.Finding, 0, len(findings))
+	var suppressed []subagents.SuppressedFinding
+	for _, f := range findings {
+		if f.Resolution == status.ResolutionOpen {
+			if s, ok := matchSettledFinding(f, settled); ok {
+				suppressed = append(suppressed, subagents.SuppressedFinding{Finding: f, Settled: s.ID, Reason: s.Reason})
+				continue
+			}
+		}
+		kept = append(kept, f)
+	}
+	return kept, suppressed
+}
+
+func matchSettledFinding(cand subagents.Finding, settled []subagents.Finding) (subagents.Finding, bool) {
+	for _, s := range settled {
+		if s.Resolution == status.ResolutionOpen {
+			continue
+		}
+		if s.File == cand.File && nearbyDuplicate(s, cand) {
+			return s, true
 		}
 	}
-	return nil
+	return subagents.Finding{}, false
 }
 
 // runParallelReviewers bridges unit tests directly onto the ParallelOrchestrator-backed reviewer round step.
