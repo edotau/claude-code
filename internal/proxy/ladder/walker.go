@@ -70,6 +70,8 @@ type Config struct {
 	OnError  func(error) // bookkeeping failures (ledger, quota, state); never fails the call
 	// Served maps a hop's catalog model to the id its provider serves (registry.ServedModel); nil sends it as is.
 	Served func(route.Resolved) route.ModelID
+	// Surface resolves a proxied hop's upstream endpoint surface when target.Surface is SurfaceProxy.
+	Surface func(route.Resolved) route.Surface
 	// Thinking names the thinking shapes a hop's model accepts (the catalog's ModelMeta.Thinking); nil changes nothing.
 	Thinking func(route.Resolved) route.ThinkingMode
 	// MaxOutput is a hop model's output-token cap (ModelMeta.MaxOutput); nil or 0 relays the asked limit.
@@ -361,9 +363,11 @@ func (w *Walker) exchange(
 // fitModel applies the hop's surface and catalog facts (thinking shape, output cap, schema keywords).
 func (w *Walker) fitModel(dst dialect.Codec, target route.Resolved, body []byte, rep loss.Report) ([]byte, loss.Report) {
 	var fit loss.Report
-	if f, ok := dst.(dialect.SurfaceFitter); ok && target.Surface != "" {
-		body, fit = f.FitSurface(body, target.Surface)
-		rep = rep.With(fit.Items...)
+	if f, ok := dst.(dialect.SurfaceFitter); ok {
+		if surf := w.targetSurface(target); surf != "" {
+			body, fit = f.FitSurface(body, surf)
+			rep = rep.With(fit.Items...)
+		}
 	}
 	if f, ok := dst.(dialect.ThinkingFitter); ok && w.cfg.Thinking != nil {
 		body, fit = f.FitThinking(body, w.cfg.Thinking(target))
@@ -382,6 +386,24 @@ func (w *Walker) fitModel(dst dialect.Codec, target route.Resolved, body []byte,
 		rep = rep.With(fit.Items...)
 	}
 	return body, rep
+}
+
+func (w *Walker) targetSurface(t route.Resolved) route.Surface {
+	if t.Surface != "" && t.Surface != route.SurfaceProxy {
+		return t.Surface
+	}
+	if w.cfg.Surface != nil {
+		if s := w.cfg.Surface(t); s != "" && s != route.SurfaceProxy {
+			return s
+		}
+	}
+	switch t.Provider {
+	case route.ProviderDatabricks:
+		return route.SurfaceServing
+	case route.ProviderAIGateway:
+		return route.SurfaceGateway
+	}
+	return t.Surface
 }
 
 // requestFor relays same-wire bytes untouched unless the hop names another model; otherwise it translates.

@@ -402,7 +402,7 @@ func buildProxyWalker(
 	walkerCfg := ladder.Config{
 		Codecs: dialect.DefaultRegistry(), Sender: slotSender{inner: caller}, Billing: profileBilling(reg), Ledger: settler,
 		State: inventory.NewStateStore(filepath.Join(provDir, "login-state.json")), Served: servedModel(reg),
-		Thinking: thinkingMode(store), OnUnserved: markCellUnserved(stateDir, reg),
+		Surface: upstreamSurface(reg), Thinking: thinkingMode(store), OnUnserved: markCellUnserved(stateDir, reg),
 	}
 	if tracker, err := quota.NewTracker(filepath.Join(provDir, "quota.json")); err == nil {
 		walkerCfg.Quota = tracker
@@ -435,6 +435,18 @@ func servedModel(reg *registry.Registry) func(route.Resolved) route.ModelID {
 		}
 		prov, prof, _ := reg.Profile(t.Provider, t.Profile)
 		return registry.ServedInProfile(prov, prof, t.Model, listedModels(string(t.Provider.Login(t.Profile))))
+	}
+}
+
+func upstreamSurface(reg *registry.Registry) func(route.Resolved) route.Surface {
+	return func(t route.Resolved) route.Surface {
+		if t.Surface == route.SurfaceGateway {
+			return route.SurfaceGateway
+		}
+		if prov, prof, ok := reg.Profile(t.Provider, t.Profile); ok {
+			return prov.EffectiveSurface(prof)
+		}
+		return t.Surface
 	}
 }
 
