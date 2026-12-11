@@ -131,7 +131,7 @@ func (n *CodexNormalizer) parseLine(
 	}
 	updateCodexState(&rec, state)
 	counts, msgID, ok := extractCodexCounts(&rec, state)
-	if !ok {
+	if !ok || isProxiedWorkspaceModel(state.model) {
 		return meter.UsageRow{}, false, false
 	}
 	u := normalizeCodexUsage(counts)

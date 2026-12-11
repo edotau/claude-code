@@ -218,8 +218,10 @@ func modelKey(model string) string {
 var aliases = map[string]string{
 	"opus": "claude-opus-5-5", "opus-5-5": "claude-opus-5-5",
 	"fable": "claude-fable-5-2", "fable-5-2": "claude-fable-5-2",
+	"claude-fable-5-2-pre-efs-zdr": "claude-fable-5-2", "fable-5-2-pre-efs-zdr": "claude-fable-5-2",
 	"sonnet": "claude-sonnet-5-5", "sonnet-5-5": "claude-sonnet-5-5",
 	"haiku": "claude-haiku-5-5", "haiku-5-5": "claude-haiku-5-5",
 	"astra": "gpt-6-astra", "gpt6-astra": "gpt-6-astra",
+	"sol": "gpt-6-1-sol", "gpt6-1-sol": "gpt-6-1-sol",
 	"argon": "gemini-4-argon", "gemini4-argon": "gemini-4-argon",
 }

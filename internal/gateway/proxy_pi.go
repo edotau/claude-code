@@ -142,12 +142,11 @@ func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 	if err != nil {
 		return nil
 	}
-	allModels := collectPoolModels(store, cat)
+	allModels := collectPoolModelsFor(reg, cat)
 	if len(allModels) == 0 {
 		return nil
 	}
-	dbxModels := verifiedDatabricksModels(context.Background(), reg)
-	gwModels := verifiedAIGatewayModels(context.Background(), reg)
+	dbxModels, gwModels := verifiedWorkspacePoolModels(context.Background(), reg)
 	facts := map[string]pi.PoolModelFacts{}
 	for _, id := range slices.Concat(allModels, dbxModels, gwModels) {
 		if _, ok := cat.Lookup(route.ModelID(id)); ok {
@@ -191,55 +190,46 @@ func piPoolModelsFor(provider route.ProviderID, all, dbx, gw []string) []string 
 	}
 }
 
-// verifiedDatabricksModels lists the plain ids with an ok serving row on an enabled Databricks profile; a missing or
-// empty store gives none, so Pi's Databricks providers are left out of models.json rather than filled from a listing.
-func verifiedDatabricksModels(ctx context.Context, reg *registry.Registry) []string {
+func verifiedWorkspacePoolModels(ctx context.Context, reg *registry.Registry) (dbxModels, gwModels []string) {
 	log := logx.Default().Component("pi.pool")
 	rows, err := verifiedRows(ctx)
 	if err != nil {
 		log.Warn("not verified: run claude-code gateway models --discover", "err", err)
-		return nil
+		return nil, nil
 	}
-	enabled := map[route.ProfileID]bool{}
+	dbxEnabled := map[route.ProfileID]bool{}
 	for _, prof := range reg.Accounts(route.ProviderDatabricks) {
-		enabled[prof.ID] = !prof.Disabled
+		dbxEnabled[prof.ID] = !prof.Disabled
 	}
-	set := map[string]bool{}
+	dbxSet := map[string]bool{}
 	for _, c := range rows.checks {
-		if c.Cell.Provider == route.ProviderDatabricks && enabled[c.Cell.Profile] {
-			set[string(c.Cell.Model)] = true
+		if c.Cell.Provider == route.ProviderDatabricks && dbxEnabled[c.Cell.Profile] {
+			dbxSet[string(c.Cell.Model)] = true
 		}
 	}
-	if len(set) == 0 {
+	if len(dbxSet) == 0 {
 		log.Warn("not verified: run claude-code gateway models --discover")
 	}
-	return slices.Sorted(maps.Keys(set))
-}
-
-func verifiedAIGatewayModels(ctx context.Context, reg *registry.Registry) []string {
-	rows, err := verifiedRows(ctx)
-	if err != nil {
-		return nil
-	}
-	enabled := map[route.ProfileID]bool{}
+	gwSet := map[string]bool{}
 	for _, prof := range reg.AIGatewayProfiles() {
-		enabled[prof.ID] = true
-	}
-	set := map[string]bool{}
-	for _, c := range rows.checks {
-		if prof, ok := aiGatewayCellProfile(c.Cell); ok && enabled[prof] {
-			set[string(c.Cell.Model)] = true
+		for _, c := range rows.byGWProfile[prof.ID] {
+			gwSet[string(c.Cell.Model)] = true
 		}
 	}
-	return slices.Sorted(maps.Keys(set))
+	return slices.Sorted(maps.Keys(dbxSet)), slices.Sorted(maps.Keys(gwSet))
 }
 
 func collectPoolModels(store *vault.Store, cat interface{ IDs() []route.ModelID }) []string {
-	set := map[string]any{}
+	reg, _ := LoadProviderRegistry(store)
+	return collectPoolModelsFor(reg, cat)
+}
+
+func collectPoolModelsFor(reg *registry.Registry, cat interface{ IDs() []route.ModelID }) []string {
+	set := make(map[string]any, 64)
 	for _, id := range cat.IDs() {
 		set[string(id)] = struct{}{}
 	}
-	addServedModels(store, set)
+	addServedModelsFor(reg, set)
 	out := make([]string, 0, len(set))
 	for id := range set {
 		out = append(out, id)

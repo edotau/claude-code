@@ -113,3 +113,30 @@ type TraceReport struct {
 	Groups  []GroupRow     `json:"groups"`
 	Refresh *Refresh       `json:"refresh,omitempty"`
 }
+
+// GroupsFor selects a rollup group dimension from CostReport and evaluates an optional report-only limit.
+func (r CostReport) GroupsFor(dim GroupDimension, limit *meter.Limit) ([]GroupRow, bool) {
+	var groups []GroupRow
+	switch dim {
+	case GroupByDay:
+		groups = slices.Clone(r.ByDay)
+	case GroupByAgent:
+		groups = slices.Clone(r.ByAgent)
+	case GroupByProvider:
+		groups = slices.Clone(r.ByProvider)
+	case GroupByProfile:
+		groups = slices.Clone(r.ByProfile)
+	case GroupByModel:
+		groups = slices.Clone(r.ByModel)
+	default:
+		return nil, false
+	}
+	if limit != nil {
+		for i := range groups {
+			used := budget.Measured(limit.Budget, groups[i].Usage, meter.Spend{USDMicros: groups[i].BilledMicros})
+			eval := limit.Eval(used, time.Time{}, time.Time{})
+			groups[i].Limit = &eval
+		}
+	}
+	return groups, true
+}

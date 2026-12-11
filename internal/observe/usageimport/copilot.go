@@ -113,7 +113,7 @@ func (n *CopilotNormalizer) parseLine(
 	if model != "" {
 		*currentModel = model
 	}
-	if !ok {
+	if !ok || isProxiedWorkspaceModel(model) {
 		return meter.UsageRow{}, false, false
 	}
 	u := normalizeCopilotTokens(toks)

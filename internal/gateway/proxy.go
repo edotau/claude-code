@@ -524,25 +524,48 @@ func resolveProxyProvider(
 
 // planProxyRoute spreads concurrent interactive Databricks calls across dev/qa/prod and adds sibling failover hops.
 func planProxyRoute(
-	ctx context.Context, agent route.AgentID, rf ResolveFlags, interactive bool, gwEnv route.ProfileID,
+	ctx context.Context, agent route.AgentID, rf ResolveFlags, interactive bool, _ route.ProfileID,
 ) (route.RoutePlan, error) {
 	provID := route.ProviderID(rf.Provider)
-	if !provID.IsDatabricksWorkspace() {
-		return PlanOrWiden(ctx, agent, rf)
-	}
-	if rf.Profile != "" && isManualProfile(ctx, provID, route.ProfileID(rf.Profile)) {
+	if !provID.IsDatabricksWorkspace() || (rf.Profile != "" && isManualProfile(ctx, provID, route.ProfileID(rf.Profile))) {
 		return PlanOrWiden(ctx, agent, rf)
 	}
 	leadRF := rf
 	if rf.Profile == "" && interactive {
 		leadRF.Session = ""
 	}
-	wideRF := rf
-	wideRF.Profile, wideRF.Session, wideRF.Fallback = "", "", string(route.FallbackAgents)
-	plan, err := PlanOrWiden(ctx, agent, leadRF)
-	wide, werr := PlanOrWiden(ctx, agent, wideRF)
+	baseRF := leadRF
+	baseRF.noSub = baseRF.Batch && baseRF.Profile == "" && provID != nativeProviderFor(agent)
+	baseRF.keepProviderProfiles = true
+	in, err := LoadPickInput(ctx, string(agent), baseRF)
+	if err != nil {
+		return route.RoutePlan{}, err
+	}
+	plan, err := pick.Plan(in)
+	if len(plan.Hops) == 0 && rf.Profile == "" {
+		return PlanOrWiden(ctx, agent, leadRF)
+	}
+	sibIn := in
+	sibIn.Overlay.Profile, sibIn.Session, sibIn.Overlay.Fallback = "", "", route.FallbackAgents
+	wide, werr := pick.Plan(sibIn)
 	sibs := sameProviderHops(wide.Hops, agent, provID)
 	wideOK := werr == nil && len(sibs) > 0
+	if len(plan.Hops) == 0 && !wideOK {
+		return PlanOrWiden(ctx, agent, leadRF)
+	}
+	out, outErr := mergeWorkspaceHops(rf, provID, interactive, plan, err, wide, sibs, wideOK)
+	if len(out.Hops) > 0 {
+		if reg, rerr := launchRegistry(ctx, rf.VaultPath); rerr == nil {
+			StampRoutePlan(reg, &out)
+		}
+	}
+	return out, outErr
+}
+
+func mergeWorkspaceHops(
+	rf ResolveFlags, provID route.ProviderID, interactive bool,
+	plan route.RoutePlan, err error, wide route.RoutePlan, sibs []route.Hop, wideOK bool,
+) (route.RoutePlan, error) {
 	if rf.Profile == "" {
 		if len(plan.Hops) > 0 && wideOK {
 			plan.Hops = appendSiblingHops(plan.Hops, sibs)

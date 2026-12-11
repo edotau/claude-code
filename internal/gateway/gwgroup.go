@@ -62,26 +62,32 @@ func isAIGatewayVerified(v map[reach.CellID]bool, gwProfile route.ProfileID, pla
 func aiGatewayProfileServed(
 	ctx context.Context, cache *inventory.ServedCache, gwProfile route.ProfileID, verified map[reach.CellID]bool,
 ) []reach.ServedModel {
-	byID := map[route.ModelID]reach.ServedModel{}
+	var gwModels []reach.ServedModel
 	if cache != nil {
 		if entry, ok := cache.Entry(gatewayCacheKey); ok {
-			for _, m := range entry.Models {
-				plain := route.ModelID(strings.TrimPrefix(string(m.ID), gatewayServedPrefix))
-				if !isAIGatewayVerified(verified, gwProfile, plain) {
-					continue
-				}
-				m.ID = plain
-				m.Served = route.ModelID(gatewayServedPrefix) + plain
-				m.Ready = true
-				byID[plain] = m
-			}
+			gwModels = entry.Models
 		}
 	}
-	if rows, err := verifiedRows(ctx); err == nil {
-		for _, c := range rows.checks {
-			if prof, ok := aiGatewayCellProfile(c.Cell); !ok || prof != gwProfile {
-				continue
-			}
+	rows, _ := verifiedRows(ctx)
+	return aiGatewayProfileServedFrom(gwModels, rows, gwProfile, verified)
+}
+
+func aiGatewayProfileServedFrom(
+	gwModels []reach.ServedModel, rows *reachRows, gwProfile route.ProfileID, verified map[reach.CellID]bool,
+) []reach.ServedModel {
+	byID := make(map[route.ModelID]reach.ServedModel, len(gwModels))
+	for _, m := range gwModels {
+		plain := route.ModelID(strings.TrimPrefix(string(m.ID), gatewayServedPrefix))
+		if !isAIGatewayVerified(verified, gwProfile, plain) {
+			continue
+		}
+		m.ID = plain
+		m.Served = route.ModelID(gatewayServedPrefix) + plain
+		m.Ready = true
+		byID[plain] = m
+	}
+	if rows != nil {
+		for _, c := range rows.byGWProfile[gwProfile] {
 			if _, exists := byID[c.Cell.Model]; exists {
 				continue
 			}
@@ -107,42 +113,57 @@ func AIGatewayVSCodeChecks(ctx context.Context, reg *registry.Registry, dbxCheck
 	for _, ch := range dbxChecks {
 		byProfile[ch.Profile] = ch
 	}
-	verified := loadVerifiedCells(ctx)
+	rows, _ := verifiedRows(ctx)
+	var verified map[reach.CellID]bool
+	if rows != nil {
+		verified = rows.cells
+	}
 	cache := dbxServedCache()
+	var gwModels []reach.ServedModel
+	if entry, ok := cache.Entry(gatewayCacheKey); ok {
+		gwModels = entry.Models
+	}
 	now := time.Now().UTC()
 	var out []dbx.ProfileCheck
 	for _, prof := range reg.AIGatewayProfiles() {
-		served := aiGatewayProfileServed(ctx, cache, prof.ID, verified)
+		served := aiGatewayProfileServedFrom(gwModels, rows, prof.ID, verified)
 		if len(served) == 0 {
 			continue
 		}
-		modelsList := make([]reach.ServedModel, 0, len(served))
-		for _, m := range served {
-			m.ID = cmp.Or(m.Served, route.ModelID(gatewayServedPrefix)+m.ID)
-			modelsList = append(modelsList, m)
-		}
-		ch := dbx.ProfileCheck{
-			Profile: prof.ID, Login: route.ProviderAIGateway.Login(prof.ID),
-			Surface: route.SurfaceGateway, Host: cmp.Or(prof.WorkspaceHost, prof.Endpoint.Host),
-			Auth: prof.Auth, Health: reach.HealthOK, Models: modelsList, CheckedAt: now,
-			Account: reach.AccountBinding{
-				Provider: route.ProviderAIGateway, Profile: prof.ID,
-				HostURL: cmp.Or(prof.WorkspaceHost, prof.Endpoint.Host),
-				Auth:    reach.AccountAuth{Kind: prof.Auth, Health: reach.HealthOK},
-			},
-		}
-		if srcID, ok := registry.AIGatewaySourceProfile(prof.ID); ok {
-			if src, found := byProfile[srcID]; found {
-				ch.Host = cmp.Or(src.Host, ch.Host)
-				ch.Health = src.Health
-				ch.SP, ch.UserOAuth = src.SP, src.UserOAuth
-				ch.Account = src.Account
-				ch.Account.Provider, ch.Account.Profile = route.ProviderAIGateway, prof.ID
-			}
-		}
-		out = append(out, ch)
+		out = append(out, buildAIGatewayProfileCheck(prof, served, byProfile, now))
 	}
 	return out
+}
+
+func buildAIGatewayProfileCheck(
+	prof registry.ProfileSpec, served []reach.ServedModel,
+	byProfile map[route.ProfileID]dbx.ProfileCheck, now time.Time,
+) dbx.ProfileCheck {
+	modelsList := make([]reach.ServedModel, 0, len(served))
+	for _, m := range served {
+		m.ID = cmp.Or(m.Served, route.ModelID(gatewayServedPrefix)+m.ID)
+		modelsList = append(modelsList, m)
+	}
+	host := cmp.Or(prof.WorkspaceHost, prof.Endpoint.Host)
+	ch := dbx.ProfileCheck{
+		Profile: prof.ID, Login: route.ProviderAIGateway.Login(prof.ID),
+		Surface: route.SurfaceGateway, Host: host,
+		Auth: prof.Auth, Health: reach.HealthOK, Models: modelsList, CheckedAt: now,
+		Account: reach.AccountBinding{
+			Provider: route.ProviderAIGateway, Profile: prof.ID, HostURL: host,
+			Auth: reach.AccountAuth{Kind: prof.Auth, Health: reach.HealthOK},
+		},
+	}
+	if srcID, ok := registry.AIGatewaySourceProfile(prof.ID); ok {
+		if src, found := byProfile[srcID]; found {
+			ch.Host = cmp.Or(src.Host, ch.Host)
+			ch.Health = src.Health
+			ch.SP, ch.UserOAuth = src.SP, src.UserOAuth
+			ch.Account = src.Account
+			ch.Account.Provider, ch.Account.Profile = route.ProviderAIGateway, prof.ID
+		}
+	}
+	return ch
 }
 
 // gatewayVerified is true when the reach store holds an ok row in group for the plain model on the profile.

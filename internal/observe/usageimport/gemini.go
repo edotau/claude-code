@@ -196,6 +196,9 @@ func (n *GeminiNormalizer) singleGeminiRow(
 		model = rec.Response.ModelVersion
 	}
 	model = firstNonEmpty(model, fallbackModel)
+	if isProxiedWorkspaceModel(model) {
+		return meter.UsageRow{}, false
+	}
 	key := firstNonEmpty(rec.ID, fallbackKey)
 	sid := firstNonEmpty(rec.SessionID, rec.SessionIDAlt, sessionID)
 	micros := meter.MicroUSD(cost)

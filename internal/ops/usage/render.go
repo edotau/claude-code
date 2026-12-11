@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/platform/ansi"
@@ -25,13 +26,16 @@ func FormatReportTableWithTheme(report CostReport, theme ansi.Theme, maxWidth in
 	rows := make([][]string, 0, len(report.Rollups)+1)
 	for _, ru := range report.Rollups {
 		billed, shadow := splitRollupSpend(ru)
+		if ru.Usage.IsZero() && billed == 0 && shadow == 0 {
+			continue
+		}
 		rows = append(rows, []string{
 			nonEmpty(ru.Key.Day, "-"),
 			nonEmpty(ru.Key.Agent, "-"),
-			profileGroupKey(ru.Key),
+			compactMiddle(profileGroupKey(ru.Key), 14),
 			nonEmpty(ru.Key.Model, "-"),
 			formatCompactTokens(ru.Usage.TotalTokens()),
-			formatBilledCell(billed, theme),
+			formatRollupBilledCell(ru, billed, shadow, theme),
 			formatShadowCell(shadow, theme),
 		})
 	}
@@ -139,11 +143,29 @@ func FormatSyncJSON(summary SyncSummary) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
+func formatRollupBilledCell(ru meter.Rollup, billed, shadow meter.MicroUSD, theme ansi.Theme) string {
+	if billed <= 0 && shadow <= 0 && ru.Spend.Estimated && ru.Spend.PriceRef == "" {
+		return theme.Dim("unpriced")
+	}
+	return formatBilledCell(billed, theme)
+}
+
 func formatBilledCell(m meter.MicroUSD, theme ansi.Theme) string {
 	if m <= 0 {
 		return theme.Dim("$0.00")
 	}
 	return theme.OK(m.FormatUSD())
+}
+
+// compactMiddle preserves both ends of long provider·profile keys so workspace suffixes stay readable in 80 cols.
+func compactMiddle(s string, maxRunes int) string {
+	if maxRunes < 5 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	runes := []rune(s)
+	tail := (maxRunes + 1) / 2
+	head := maxRunes - 1 - tail
+	return string(runes[:head]) + "…" + string(runes[len(runes)-tail:])
 }
 
 func formatShadowCell(m meter.MicroUSD, theme ansi.Theme) string {

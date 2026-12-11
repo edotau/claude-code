@@ -152,6 +152,21 @@ func followTx(ctx context.Context, tx *sql.Tx, logPath string, offset int64) (in
 	return nextOffset, indexed, err
 }
 
+// PruneProxiedTranscripts drops vendor transcript rows for proxied workspace models to avoid double-counting.
+func (s *Store) PruneProxiedTranscripts(ctx context.Context) (int, error) {
+	if s == nil || s.db == nil {
+		return 0, errors.New("ledger: nil store")
+	}
+	res, err := s.db.ExecContext(ctx,
+		`DELETE FROM usage_rows WHERE source = ? AND (LOWER(model) LIKE 'system.ai.%' OR LOWER(model) LIKE 'databricks-%')`,
+		string(meter.SourceTranscript))
+	if err != nil {
+		return 0, fmt.Errorf("ledger: prune proxied transcripts: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
 // UpsertRows upserts imported rows (never logged) inside one SQLite transaction and returns the number processed.
 func (s *Store) UpsertRows(ctx context.Context, rows []meter.UsageRow) (int, error) {
 	if s == nil || s.db == nil {

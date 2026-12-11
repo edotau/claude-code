@@ -222,7 +222,7 @@ func flagValue(args []string, name string) string {
 // admitClaimed keeps only the hops on a profile the session's credential admits, so a request never leaves its set,
 // one profile or several, for a sibling, a failover or a widened route alike.
 func admitClaimed(plan route.RoutePlan, profiles []route.ProfileID) (route.RoutePlan, error) {
-	var kept []route.Hop
+	kept := make([]route.Hop, 0, len(plan.Hops))
 	for _, h := range plan.Hops {
 		if slices.Contains(profiles, h.Route.Profile) {
 			h.N = len(kept) + 1

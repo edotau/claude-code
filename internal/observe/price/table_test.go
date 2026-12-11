@@ -51,6 +51,11 @@ func TestLoadJSONLookupAndComputeSpend(t *testing.T) {
 	if !missing.Estimated || missing.PriceRef != "" {
 		t.Fatalf("unpriced ComputeSpend = %+v, want estimated with empty PriceRef", missing)
 	}
+	fable := price.DefaultTable().ComputeSpend("ai-gateway", "system.ai.claude-fable-5-2-pre-efs-zdr", meter.BillingAPI, u,
+		time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC))
+	if fable.USDMicros != 14_000_000 || fable.Estimated || fable.PriceRef == "" {
+		t.Fatalf("ai-gateway fable ComputeSpend = %+v, want 14_000_000 micros", fable)
+	}
 }
 
 func TestLoadJSONRejectsMalformedInput(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/agents"
 	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/tree"
 	"github.com/edotau/claude-code/internal/gateway"
@@ -62,7 +63,7 @@ func runUsageReport(ctx context.Context, args []string, streams verb.IO) int {
 	fs.StringVar(&a.agent, "agent", "", "filter by agent")
 	fs.StringVar(&a.provider, "provider", "", "filter by provider")
 	fs.StringVar(&a.format, "format", "text", "output format (text|json)")
-	fs.StringVar(&a.by, "by", "", "sum by: run, order, stage, dispatch or runner")
+	fs.StringVar(&a.by, "by", "", "sum by: day, agent, provider, profile, model, run, order, stage, dispatch or runner")
 	fs.StringVar(&a.limit, "limit", "", "with --by, report groups against tokens=N, output=N or spend=USD (report only)")
 	fs.BoolVar(&a.noRefresh, "no-refresh", false, "do not import new agent sessions before reporting")
 	pos, code := verb.ParseFlags(fs, args, streams, usageSpec().WithFlags(fs).Help)
@@ -163,15 +164,19 @@ func runUsageBy(ctx context.Context, store *ledger.Store, f ledger.Filter, a usa
 	if dim == usage.GroupByRunner {
 		return runUsageByRunner(ctx, store, f, a, refresh, streams)
 	}
-	switch dim {
-	case usage.GroupByRun, usage.GroupByOrder, usage.GroupByStage, usage.GroupByDispatch:
-	default:
-		fmt.Fprintf(streams.Err, "claude-code usage: invalid --by %q (want run, order, stage, dispatch or runner)\n", a.by)
-		return verb.ExitUsage
-	}
 	limit, err := usage.ParseLimit(a.limit, dim)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code usage: %v\n", err)
+		return verb.ExitUsage
+	}
+	switch dim {
+	case usage.GroupByDay, usage.GroupByAgent, usage.GroupByProvider, usage.GroupByProfile, usage.GroupByModel:
+		return runUsageByReportDim(ctx, store, f, dim, limit, a, refresh, streams)
+	case usage.GroupByRun, usage.GroupByOrder, usage.GroupByStage, usage.GroupByDispatch:
+	default:
+		fmt.Fprintf(streams.Err,
+			"claude-code usage: invalid --by %q (want day, agent, provider, profile, model, run, order, stage, dispatch or runner)\n",
+			a.by)
 		return verb.ExitUsage
 	}
 	rows, err := store.Recent(ctx, f, usage.TraceRowCap)
@@ -182,6 +187,25 @@ func runUsageBy(ctx context.Context, store *ledger.Store, f ledger.Filter, a usa
 		fmt.Fprintf(streams.Err, "claude-code usage: only the newest %d rows were read; narrow the window for full totals\n", usage.TraceRowCap)
 	}
 	groups := usage.RollupByTrace(rows, dim, dispatchTraces(), limit)
+	return writeUsageGroups(f, dim, groups, a, refresh, streams)
+}
+
+func runUsageByReportDim(
+	ctx context.Context, store *ledger.Store, f ledger.Filter, dim usage.GroupDimension, limit *meter.Limit,
+	a usageReportArgs, refresh *usage.Refresh, streams verb.IO,
+) int {
+	report, err := usage.Report(ctx, store, f)
+	if err != nil {
+		return verb.FailRuntime(streams, "usage", err)
+	}
+	groups, _ := report.GroupsFor(dim, limit)
+	return writeUsageGroups(f, dim, groups, a, refresh, streams)
+}
+
+func writeUsageGroups(
+	f ledger.Filter, dim usage.GroupDimension, groups []usage.GroupRow, a usageReportArgs,
+	refresh *usage.Refresh, streams verb.IO,
+) int {
 	zone := usage.ZoneName(f.Zone, time.Now())
 	if a.format == "json" {
 		data, err := usage.FormatTraceJSON(usage.TraceReport{Schema: usage.TraceReportSchemaVersion, By: dim,
@@ -193,7 +217,7 @@ func runUsageBy(ctx context.Context, store *ledger.Store, f ledger.Filter, a usa
 		return verb.ExitOK
 	}
 	usage.WriteRefreshNote(streams.Out, refresh)
-	verb.WriteLine(streams.Out, usage.FormatGroupTable(groups, a.by, 80, ansi.ThemeFor(streams.Out)))
+	verb.WriteLine(streams.Out, usage.FormatGroupTable(groups, string(dim), 80, ansi.ThemeFor(streams.Out)))
 	usage.WriteReached(streams.Out, groups)
 	return verb.ExitOK
 }

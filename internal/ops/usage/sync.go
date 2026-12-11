@@ -48,6 +48,7 @@ func Sync(
 	if err != nil {
 		return SyncSummary{}, err
 	}
+	_, _ = ledgerStore.PruneProxiedTranscripts(ctx)
 	rowsPriced := 0
 	stats, err := usageimport.SyncAll(
 		ctx,
@@ -162,7 +163,7 @@ func resolveRowBilling(row meter.UsageRow) meter.Billing {
 	}
 	prov := strings.ToLower(strings.TrimSpace(row.Provider))
 	switch prov {
-	case "databricks":
+	case "databricks", "ai-gateway":
 		return meter.BillingAPI
 	case "magnitude":
 		return meter.BillingFree

@@ -123,7 +123,7 @@ func extractClaudeUsage(rec *claudeLine) (meter.Usage, string, string, bool) {
 	if model == "" {
 		model = rec.Model
 	}
-	if strings.TrimSpace(model) == "<synthetic>" {
+	if strings.TrimSpace(model) == "<synthetic>" || isProxiedWorkspaceModel(model) {
 		return meter.Usage{}, "", "", false
 	}
 	u := meter.Usage{

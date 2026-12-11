@@ -358,3 +358,9 @@ func cleanModel(model string) string {
 	}
 	return m
 }
+
+// isProxiedWorkspaceModel reports Databricks serving and AI Gateway model ids, which are logged once by the proxy.
+func isProxiedWorkspaceModel(model string) bool {
+	low := strings.ToLower(strings.TrimSpace(model))
+	return strings.HasPrefix(low, "system.ai.") || strings.HasPrefix(low, "databricks-")
+}

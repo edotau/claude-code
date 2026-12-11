@@ -173,6 +173,13 @@ func addServedModels(store *vault.Store, into map[string]any) {
 	if err != nil {
 		return
 	}
+	addServedModelsFor(reg, into)
+}
+
+func addServedModelsFor(reg *registry.Registry, into map[string]any) {
+	if reg == nil {
+		return
+	}
 	cache := dbxServedCache()
 	now := time.Now().UTC()
 	for _, spec := range reg.AllProviders() {

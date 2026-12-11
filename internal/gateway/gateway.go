@@ -85,26 +85,27 @@ func gatewaySpec(proxy ProxyController) verb.Spec {
 }
 
 type ResolveFlags struct {
-	Provider  string
-	Profile   string
-	Account   string
-	Auth      string
-	OAuth     bool
-	APIKey    bool
-	Model     string
-	Runner    string
-	Tier      string
-	Effort    string
-	Pool      string
-	Fallback  string
-	Task      string
-	Session   string // sticks a named model to one of its equally good logins (pick.Input.Session)
-	Format    string
-	VaultPath string
-	Direct    bool
-	Batch     bool // a dispatched call: widening never lands on a subscription-billed profile
-	noSub     bool // set by PlanOrWiden on its widening steps only
-	verbose   bool
+	Provider             string
+	Profile              string
+	Account              string
+	Auth                 string
+	OAuth                bool
+	APIKey               bool
+	Model                string
+	Runner               string
+	Tier                 string
+	Effort               string
+	Pool                 string
+	Fallback             string
+	Task                 string
+	Session              string // sticks a named model to one of its equally good logins (pick.Input.Session)
+	Format               string
+	VaultPath            string
+	Direct               bool
+	Batch                bool // a dispatched call: widening never lands on a subscription-billed profile
+	noSub                bool // set by PlanOrWiden on its widening steps only
+	keepProviderProfiles bool // loads every profile of Provider while preserving asked=Profile
+	verbose              bool
 }
 
 func (rf *ResolveFlags) normalize() error {
@@ -634,7 +635,9 @@ func inventoryFilterFor(agent string, rf ResolveFlags) inventoryFilter {
 	}
 	if rf.Fallback == "" || rf.Fallback == "none" {
 		f.provider = route.ProviderID(rf.Provider)
-		f.profile = route.ProfileID(rf.Profile)
+		if !rf.keepProviderProfiles {
+			f.profile = route.ProfileID(rf.Profile)
+		}
 	}
 	return f
 }
@@ -668,8 +671,21 @@ func buildGatewayInventory(
 
 	served := make(map[route.LoginID][]reach.ServedModel)
 	var cells []inventory.CellSpec
-	verified := loadVerifiedCells(ctx)
-	gw, _ := loadGatewayGroup(ctx, reg) // nil without gateway_endpoint or verified gateway rows
+	rows, _ := verifiedRows(ctx)
+	verified := map[reach.CellID]bool{}
+	if rows != nil {
+		verified = rows.cells
+	}
+	var gw *gatewayGroup
+	if filter.provider == "" || filter.provider == route.ProviderDatabricks {
+		gw, _ = loadGatewayGroupFrom(reg, rows) // nil without gateway_endpoint or verified gateway rows
+	}
+	var gwModels []reach.ServedModel
+	if filter.provider == "" || filter.provider == route.ProviderAIGateway {
+		if entry, ok := cache.Entry(gatewayCacheKey); ok {
+			gwModels = entry.Models
+		}
+	}
 	for _, spec := range reg.AllProviders() {
 		if spec.Disabled || !spec.ID.Valid() {
 			continue
@@ -678,41 +694,24 @@ func buildGatewayInventory(
 			continue
 		}
 		profiles := reg.Accounts(spec.ID)
-		cells = appendProviderCells(ctx, cells, logins, served, spec, profiles, cat, cache, now, filter, verified, gw)
+		cells = appendProviderCells(cells, logins, served, spec, profiles, cat, cache, now, filter, rows, verified, gw, gwModels)
 	}
 	return inventory.Build(now, logins, served, cells), nil
 }
 
 func appendProviderCells(
-	ctx context.Context,
-	cells []inventory.CellSpec,
-	logins map[route.LoginID]reach.LoginState,
-	served map[route.LoginID][]reach.ServedModel,
-	spec registry.ProviderSpec,
-	profiles []registry.ProfileSpec,
-	cat *models.Catalog,
-	cache *inventory.ServedCache,
-	now time.Time,
-	filter inventoryFilter,
-	verified map[reach.CellID]bool,
-	gw *gatewayGroup,
+	cells []inventory.CellSpec, logins map[route.LoginID]reach.LoginState,
+	served map[route.LoginID][]reach.ServedModel, spec registry.ProviderSpec, profiles []registry.ProfileSpec,
+	cat *models.Catalog, cache *inventory.ServedCache, now time.Time, filter inventoryFilter,
+	rows *reachRows, verified map[reach.CellID]bool, gw *gatewayGroup, gwModels []reach.ServedModel,
 ) []inventory.CellSpec {
 	for _, prof := range profiles {
-		if prof.Disabled || (spec.ID == route.ProviderDatabricks && prof.Surface == route.SurfaceGateway) || (filter.profile != "" && prof.ID != filter.profile) {
-			continue
-		}
-		if !admitProfile(prof, filter) || (filter.noSub && subscriptionBilled(prof)) {
-			continue
-		}
-		if filter.auth != "" && !filter.auth.MatchesKind(spec.EffectiveAuth(prof).Kind) {
-			continue
-		}
-		if filter.account != "" && !matchesAccount(prof, filter.account) {
+		if !profileEligibleForInventory(spec, prof, filter) {
 			continue
 		}
 		login := spec.ID.Login(prof.ID)
 		stampLoginHost(logins, login, spec, prof)
-		if list := profileServedModels(ctx, cache, spec.ID, prof.ID, login, now, verified); len(list) > 0 {
+		if list := profileServedModels(cache, spec.ID, prof.ID, login, now, gwModels, rows, verified); len(list) > 0 {
 			served[login] = list
 		}
 		modelIDs := modelsForProfile(spec, prof, served[login], cat)
@@ -734,15 +733,29 @@ func appendProviderCells(
 	return cells
 }
 
+func profileEligibleForInventory(spec registry.ProviderSpec, prof registry.ProfileSpec, filter inventoryFilter) bool {
+	if prof.Disabled || (spec.ID == route.ProviderDatabricks && prof.Surface == route.SurfaceGateway) ||
+		(filter.profile != "" && prof.ID != filter.profile) {
+		return false
+	}
+	if !admitProfile(prof, filter) || (filter.noSub && subscriptionBilled(prof)) {
+		return false
+	}
+	if filter.auth != "" && !filter.auth.MatchesKind(spec.EffectiveAuth(prof).Kind) {
+		return false
+	}
+	return filter.account == "" || matchesAccount(prof, filter.account)
+}
+
 func profileServedModels(
-	ctx context.Context, cache *inventory.ServedCache, provider route.ProviderID, profile route.ProfileID,
-	login route.LoginID, now time.Time, verified map[reach.CellID]bool,
+	cache *inventory.ServedCache, provider route.ProviderID, profile route.ProfileID,
+	login route.LoginID, now time.Time, gwModels []reach.ServedModel, rows *reachRows, verified map[reach.CellID]bool,
 ) []reach.ServedModel {
 	if models, ok, _ := cache.Get(string(login), now); ok {
 		return models
 	}
 	if provider == route.ProviderAIGateway {
-		return aiGatewayProfileServed(ctx, cache, profile, verified)
+		return aiGatewayProfileServedFrom(gwModels, rows, profile, verified)
 	}
 	return nil
 }

@@ -137,8 +137,10 @@ func forwardDiscoverArgs(format, group, mode, provider, profile string, every, s
 func servedRows(reg *registry.Registry, cat *models.Catalog, provider route.ProviderID, profile route.ProfileID) []modelRow {
 	cache := dbxServedCache()
 	now := time.Now().UTC()
-	var gwVerified map[reach.CellID]bool
+	var gwRows *reachRows
 	var gwLatest map[route.ProfileID]time.Time
+	var gwEntry inventory.ServedEntry
+	var hasGWEntry bool
 	rows := []modelRow{}
 	for _, spec := range reg.AllProviders() {
 		if provider != "" && spec.ID != provider {
@@ -150,10 +152,11 @@ func servedRows(reg *registry.Registry, cat *models.Catalog, provider route.Prov
 			}
 			entry, ok := cache.Entry(string(spec.ID.Login(prof.ID)))
 			if !ok && spec.ID == route.ProviderAIGateway {
-				if gwVerified == nil {
-					gwVerified, gwLatest = loadAIGatewayVerified()
+				if gwLatest == nil {
+					gwRows, gwLatest = loadAIGatewayVerifiedRows()
+					gwEntry, hasGWEntry = cache.Entry(gatewayCacheKey)
 				}
-				entry, ok = aiGatewayServedEntry(cache, prof, now, gwVerified, gwLatest)
+				entry, ok = aiGatewayServedEntryFrom(gwEntry, hasGWEntry, prof, now, gwRows, gwLatest)
 			}
 			if !ok {
 				rows = append(rows, manualProfileRows(spec, prof, cat)...)
@@ -180,29 +183,40 @@ func servedRows(reg *registry.Registry, cat *models.Catalog, provider route.Prov
 	return rows
 }
 
-func loadAIGatewayVerified() (map[reach.CellID]bool, map[route.ProfileID]time.Time) {
-	ctx := context.Background()
+func loadAIGatewayVerifiedRows() (*reachRows, map[route.ProfileID]time.Time) {
 	latest := map[route.ProfileID]time.Time{}
-	if rows, err := verifiedRows(ctx); err == nil {
-		for _, c := range rows.checks {
-			if gwProf, ok := aiGatewayCellProfile(c.Cell); ok && c.CheckedAt.After(latest[gwProf]) {
+	rows, err := verifiedRows(context.Background())
+	if err != nil {
+		return nil, latest
+	}
+	for gwProf, checks := range rows.byGWProfile {
+		for _, c := range checks {
+			if c.CheckedAt.After(latest[gwProf]) {
 				latest[gwProf] = c.CheckedAt
 			}
 		}
 	}
-	return loadVerifiedCells(ctx), latest
+	return rows, latest
 }
 
-func aiGatewayServedEntry(
-	cache *inventory.ServedCache, prof registry.ProfileSpec, now time.Time,
-	verified map[reach.CellID]bool, latest map[route.ProfileID]time.Time,
+func aiGatewayServedEntryFrom(
+	gwEntry inventory.ServedEntry, hasGWEntry bool, prof registry.ProfileSpec, now time.Time,
+	rows *reachRows, latest map[route.ProfileID]time.Time,
 ) (inventory.ServedEntry, bool) {
-	gwList := aiGatewayProfileServed(context.Background(), cache, prof.ID, verified)
+	var verified map[reach.CellID]bool
+	if rows != nil {
+		verified = rows.cells
+	}
+	var gwModels []reach.ServedModel
+	if hasGWEntry {
+		gwModels = gwEntry.Models
+	}
+	gwList := aiGatewayProfileServedFrom(gwModels, rows, prof.ID, verified)
 	if len(gwList) == 0 {
 		return inventory.ServedEntry{}, false
 	}
 	fetchedAt, ttl := latest[prof.ID], freshWindow
-	if gwEntry, ok := cache.Entry(gatewayCacheKey); ok && gwEntry.FetchedAt.After(fetchedAt) {
+	if hasGWEntry && gwEntry.FetchedAt.After(fetchedAt) {
 		fetchedAt = gwEntry.FetchedAt
 		if gwEntry.TTL > 0 {
 			ttl = gwEntry.TTL

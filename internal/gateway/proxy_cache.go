@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"hash/fnv"
@@ -135,13 +134,19 @@ func (s proxyPlanSnapshot) stamp(scope route.ProviderID) proxyPlanStamp {
 }
 
 func mixDigest(parts ...uint64) uint64 {
-	h := fnv.New64a()
-	var buf [8]byte
+	const (
+		offset64 = 14695981039346656037
+		prime64  = 1099511628211
+	)
+	h := uint64(offset64)
 	for _, p := range parts {
-		binary.LittleEndian.PutUint64(buf[:], p)
-		_, _ = h.Write(buf[:])
+		for range 8 {
+			h ^= p & 0xff
+			h *= prime64
+			p >>= 8
+		}
 	}
-	return h.Sum64()
+	return h
 }
 
 // loginRows holds the login-keyed fields of quota, login-state and pool files; schema and sequence feed no plan.
@@ -293,7 +298,20 @@ func (c *proxyPlanCache) put(snap proxyPlanSnapshot, key proxyPlanKey, scope rou
 	if len(c.entries) >= proxyPlanCacheCap {
 		c.entries = make(map[proxyPlanKey]proxyPlanEntry, 32)
 	}
-	c.entries[key] = proxyPlanEntry{plan: cloneRoutePlan(plan), scope: scope, stamp: snap.stamp(scope)}
+	c.entries[key] = proxyPlanEntry{plan: trimCachedPlan(plan), scope: scope, stamp: snap.stamp(scope)}
+}
+
+// trimCachedPlan drops non-quota skip reasons: cached callers (admitClaimed, HeldRoutes) inspect only quota holds.
+func trimCachedPlan(p route.RoutePlan) route.RoutePlan {
+	p.Hops = slices.Clone(p.Hops)
+	var quota []route.SkipReason
+	for _, sk := range p.Skipped {
+		if sk.Gate == "quota" {
+			quota = append(quota, sk)
+		}
+	}
+	p.Skipped = quota
+	return p
 }
 
 func cloneRoutePlan(p route.RoutePlan) route.RoutePlan {

@@ -16,7 +16,8 @@ func TestTranscriptNormalizersParseAndReplay(t *testing.T) {
 	claudePath := filepath.Join(dir, "claude.jsonl")
 	claudeData := "{\"timestamp\":\"2026-12-04T12:00:00Z\",\"message\":{\"id\":\"m1\",\"role\":\"assistant\",\"model\":\"c-model\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}\n" +
 		"{\"timestamp\":\"2026-12-04T12:00:01Z\",\"message\":{\"id\":\"m1\",\"role\":\"assistant\",\"model\":\"c-model\",\"usage\":{\"input_tokens\":10,\"output_tokens\":80}}}\n" +
-		"{\"timestamp\":\"2026-12-04T12:00:02Z\",\"message\":{\"id\":\"m2\",\"role\":\"assistant\",\"model\":\"<synthetic>\",\"usage\":{\"input_tokens\":5,\"output_tokens\":5}}}\n"
+		"{\"timestamp\":\"2026-12-04T12:00:02Z\",\"message\":{\"id\":\"m2\",\"role\":\"assistant\",\"model\":\"<synthetic>\",\"usage\":{\"input_tokens\":5,\"output_tokens\":5}}}\n" +
+		"{\"timestamp\":\"2026-12-04T12:00:03Z\",\"message\":{\"id\":\"m3\",\"role\":\"assistant\",\"model\":\"system.ai.claude-fable-5-2-pre-efs-zdr\",\"usage\":{\"input_tokens\":50,\"output_tokens\":50}}}\n"
 	if err := os.WriteFile(claudePath, []byte(claudeData), 0o600); err != nil {
 		t.Fatalf("write claude log: %v", err)
 	}

@@ -19,8 +19,9 @@ import (
 // reachRows is one snapshot of the reach store's ok rows; planning, the session set and the model picker share it,
 // so one launch never acts on two versions of the matrix.
 type reachRows struct {
-	checks []reach.Check
-	cells  map[reach.CellID]bool
+	checks      []reach.Check
+	cells       map[reach.CellID]bool
+	byGWProfile map[route.ProfileID][]reach.Check
 }
 
 // reachCache holds the snapshot of the store as last read; the stamp covers the database and its write-ahead log.
@@ -59,9 +60,16 @@ func verifiedRows(ctx context.Context) (*reachRows, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows := &reachRows{checks: checks, cells: make(map[reach.CellID]bool, len(checks))}
+	rows := &reachRows{
+		checks:      checks,
+		cells:       make(map[reach.CellID]bool, len(checks)),
+		byGWProfile: make(map[route.ProfileID][]reach.Check),
+	}
 	for _, c := range checks {
 		rows.cells[c.Cell.ID()] = true
+		if prof, ok := aiGatewayCellProfile(c.Cell); ok {
+			rows.byGWProfile[prof] = append(rows.byGWProfile[prof], c)
+		}
 	}
 	reachCache.path, reachCache.rows, reachCache.stamp = path, rows, stamp
 	return rows, nil

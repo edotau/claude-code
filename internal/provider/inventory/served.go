@@ -58,6 +58,17 @@ type servedDoc struct {
 	Entries map[string]ServedEntry `json:"entries"`
 }
 
+type cachedServedFile struct {
+	modNS   int64
+	size    int64
+	entries map[string]ServedEntry
+}
+
+var (
+	servedFilesMu sync.Mutex
+	servedFiles   = map[string]cachedServedFile{}
+)
+
 // ServedCache stores served-model listings keyed by host or login; a stale listing is still returned, flagged.
 type ServedCache struct {
 	path string
@@ -89,11 +100,11 @@ func (c *ServedCache) Get(key string, now time.Time) ([]reach.ServedModel, bool,
 func (c *ServedCache) Entry(key string) (ServedEntry, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	doc, err := c.load()
+	entries, err := c.loadReadOnly()
 	if err != nil {
 		return ServedEntry{}, false
 	}
-	entry, ok := doc.Entries[key]
+	entry, ok := entries[key]
 	if ok {
 		entry.Models = slices.Clone(entry.Models)
 	}
@@ -147,27 +158,76 @@ func (c *ServedCache) PutFailure(key, host string, now time.Time) (ServedEntry, 
 	return entry, c.save(doc)
 }
 
+func (c *ServedCache) loadReadOnly() (map[string]ServedEntry, error) {
+	info, err := os.Stat(c.path)
+	if errors.Is(err, os.ErrNotExist) {
+		dropCachedServedFile(c.path)
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("stat served cache %q: %w", c.path, err)
+	}
+	modNS, size := info.ModTime().UnixNano(), info.Size()
+	servedFilesMu.Lock()
+	if hit, ok := servedFiles[c.path]; ok && hit.modNS == modNS && hit.size == size {
+		servedFilesMu.Unlock()
+		return hit.entries, nil
+	}
+	servedFilesMu.Unlock()
+	doc, err := decodeServedFile(c.path)
+	if err != nil {
+		return nil, err
+	}
+	storeCachedServedFile(c.path, modNS, size, doc.Entries)
+	return doc.Entries, nil
+}
+
 func (c *ServedCache) load() (servedDoc, error) {
+	entries, err := c.loadReadOnly()
+	if err != nil {
+		return servedDoc{}, err
+	}
+	cloned := make(map[string]ServedEntry, len(entries))
+	for k, v := range entries {
+		v.Models = slices.Clone(v.Models)
+		cloned[k] = v
+	}
+	return servedDoc{Schema: servedSchema, Entries: cloned}, nil
+}
+
+func decodeServedFile(path string) (servedDoc, error) {
 	empty := servedDoc{Schema: servedSchema, Entries: make(map[string]ServedEntry)}
-	raw, err := os.ReadFile(c.path)
+	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return empty, nil
 	}
 	if err != nil {
-		return servedDoc{}, fmt.Errorf("read served cache %q: %w", c.path, err)
+		return servedDoc{}, fmt.Errorf("read served cache %q: %w", path, err)
 	}
 	var doc servedDoc
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return servedDoc{}, fmt.Errorf("decode served cache %q: %w: %w", c.path, errCorruptCache, err)
+		return servedDoc{}, fmt.Errorf("decode served cache %q: %w: %w", path, errCorruptCache, err)
 	}
 	if doc.Schema > servedSchema {
-		return servedDoc{}, fmt.Errorf("served cache %q schema %d: %w", c.path, doc.Schema, ErrNewerSchema)
+		return servedDoc{}, fmt.Errorf("served cache %q schema %d: %w", path, doc.Schema, ErrNewerSchema)
 	}
 	if doc.Entries == nil {
 		doc.Entries = empty.Entries
 	}
 	doc.Schema = servedSchema
 	return doc, nil
+}
+
+func storeCachedServedFile(path string, modNS, size int64, entries map[string]ServedEntry) {
+	servedFilesMu.Lock()
+	servedFiles[path] = cachedServedFile{modNS: modNS, size: size, entries: entries}
+	servedFilesMu.Unlock()
+}
+
+func dropCachedServedFile(path string) {
+	servedFilesMu.Lock()
+	delete(servedFiles, path)
+	servedFilesMu.Unlock()
 }
 
 func (c *ServedCache) save(doc servedDoc) error {
@@ -177,6 +237,16 @@ func (c *ServedCache) save(doc servedDoc) error {
 	}
 	if err := fsx.WriteAtomic(c.path, append(data, '\n'), 0o600); err != nil {
 		return fmt.Errorf("write served cache: %w", err)
+	}
+	if info, err := os.Stat(c.path); err == nil {
+		cloned := make(map[string]ServedEntry, len(doc.Entries))
+		for k, v := range doc.Entries {
+			v.Models = slices.Clone(v.Models)
+			cloned[k] = v
+		}
+		storeCachedServedFile(c.path, info.ModTime().UnixNano(), info.Size(), cloned)
+	} else {
+		dropCachedServedFile(c.path)
 	}
 	return nil
 }
