@@ -677,7 +677,6 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 		return route.Resolved{}, err
 	}
 	plan, planErr := pick.Plan(in)
-	plan, planErr = planPastCooldown(in, plan, planErr)
 	widened := false
 	if pinDriven && errors.Is(planErr, models.ErrUnserved) {
 		// The pinned provider does not serve the model; `gateway resolve` widens the same way, and no model is swapped.
@@ -693,7 +692,7 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 	hop, ok := plan.Primary()
 	if planErr != nil || !ok {
 		return route.Resolved{}, fmt.Errorf("no route for %s on %s·%s: %s%s",
-			agent, lf.provider, lf.profile, cmp.Or(plan.Reason, errText(planErr), "no hop"), servedElsewhere(ctx, agent, rf, planErr))
+			agent, lf.provider, lf.profile, cmp.Or(launchHold(plan), plan.Reason, errText(planErr), "no hop"), servedElsewhere(ctx, agent, rf, planErr))
 	}
 	if widened && hop.Route.Provider == nativeProviderFor(agent) {
 		// The agent's own provider serves it: run on the CLI's own login, as the native binary does, not on a vault key.
@@ -732,21 +731,14 @@ func settleLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags,
 	return r, r.Complete()
 }
 
-// planPastCooldown re-plans a launch that only an observed cooldown refuses: an interactive session starts anyway,
-// with a note, since the hold is short and the proxy's ladder already handles a 429 on each call.
-func planPastCooldown(in pick.Input, plan route.RoutePlan, planErr error) (route.RoutePlan, error) {
-	held := slices.IndexFunc(plan.Skipped, func(s route.SkipReason) bool { return s.Gate == "quota" })
-	if len(plan.Hops) > 0 || held < 0 {
-		return plan, planErr
+// launchHold names the hold that alone refuses a launch: a session started on a held login gets only refusals
+// from the proxy until the hold ends, so the launch stops and says which login waits and until when.
+func launchHold(plan route.RoutePlan) string {
+	i := slices.IndexFunc(plan.Skipped, func(s route.SkipReason) bool { return s.Gate == "quota" })
+	if len(plan.Hops) > 0 || i < 0 {
+		return ""
 	}
-	in.Quota = nil // a nil tracker holds nothing
-	retry, err := pick.Plan(in)
-	hop, ok := retry.Primary()
-	if err != nil || !ok {
-		return plan, planErr
-	}
-	fmt.Fprintf(os.Stderr, "note: %s has an %s; launching on it anyway\n", hop.Route.Login, plan.Skipped[held].Reason)
-	return retry, nil
+	return fmt.Sprintf("%s has an %s", plan.Skipped[i].Route.Login(), plan.Skipped[i].Reason)
 }
 
 func errText(err error) string {

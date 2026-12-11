@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -193,7 +194,7 @@ func TestPlanOrWidenRespectsExplicitProfile(t *testing.T) {
 	}
 }
 
-func TestPlanPastCooldown(t *testing.T) {
+func TestLaunchHold(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	login := route.ProviderDatabricks.Login("qa")
 	qt, err := quota.NewTracker(filepath.Join(t.TempDir(), "quota.json"))
@@ -213,18 +214,16 @@ func TestPlanPastCooldown(t *testing.T) {
 		}}},
 		Table: tbl, Quota: qt, Now: now,
 	}
-	initial, initErr := pick.Plan(in)
+	initial, _ := pick.Plan(in)
 	if len(initial.Hops) != 0 {
 		t.Fatalf("initial plan should be blocked by quota, got %+v", initial.Hops)
 	}
-	retried, err := planPastCooldown(in, initial, initErr)
-	if err != nil || len(retried.Hops) != 1 || retried.Hops[0].Route.Login != login {
-		t.Fatalf("planPastCooldown(quota) = (%+v, %v), want 1 hop on %s", retried.Hops, err, login)
+	if got := launchHold(initial); !strings.Contains(got, string(login)) || !strings.Contains(got, "cooldown") {
+		t.Fatalf("launchHold(quota) = %q, want the held login %s and its cooldown", got, login)
 	}
 	nonQuota := route.RoutePlan{Skipped: []route.SkipReason{{Gate: "login", Reason: "unconfigured"}}}
-	kept, _ := planPastCooldown(in, nonQuota, nil)
-	if len(kept.Hops) != 0 {
-		t.Fatalf("planPastCooldown(non-quota) should not re-plan, got %+v", kept.Hops)
+	if got := launchHold(nonQuota); got != "" {
+		t.Fatalf("launchHold(non-quota) = %q, want empty", got)
 	}
 }
 

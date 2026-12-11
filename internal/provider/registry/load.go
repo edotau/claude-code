@@ -50,6 +50,7 @@ type canonicalProv struct {
 	Models          []string                                 `json:"models,omitempty"`
 	Agents          map[route.AgentID]route.AgentBindingSpec `json:"agents,omitempty"`
 	Profiles        map[route.ProfileID]canonicalProfile     `json:"profiles,omitempty"`
+	Options         map[string]any                           `json:"options,omitempty"`
 }
 
 type canonicalProfile struct {
@@ -65,6 +66,7 @@ type canonicalProfile struct {
 	Disabled    bool                                     `json:"disabled,omitempty"`
 	Models      []string                                 `json:"models,omitempty"`
 	Agents      map[route.AgentID]route.AgentBindingSpec `json:"agents,omitempty"`
+	Options     map[string]any                           `json:"options,omitempty"`
 }
 
 // Normalize returns a cloned provider row with legacy flat fields synced into typed specs.
@@ -114,6 +116,7 @@ func toCanonicalProv(s ProviderSpec) canonicalProv {
 		Endpoint: s.Endpoint.Clone(), GatewayEndpoint: s.GatewayEndpoint.Clone(), Auth: s.AuthSpec.Clone(), Billing: s.Billing,
 		ModelNaming: s.ModelNaming.Clone(), ModelAliases: maps.Clone(s.ModelAliases), LastResort: s.LastResort, Disabled: s.Disabled,
 		Models: slices.Clone(s.Models), Agents: cloneBindings(s.AgentBindings), Profiles: profs,
+		Options: cloneOptions(s.Options),
 	}
 }
 
@@ -132,7 +135,7 @@ func toCanonicalProfile(p ProfileSpec) canonicalProfile {
 		ID: p.ID, Provider: p.Provider, Account: p.Account, Pools: slices.Clone(p.Pools),
 		Surface: p.Surface, Endpoint: p.Endpoint.Clone(), Auth: p.AuthSpec.Clone(),
 		ModelNaming: p.ModelNaming.Clone(), Billing: p.Billing,
-		Disabled: p.Disabled, Models: slices.Clone(p.Models), Agents: bindings,
+		Disabled: p.Disabled, Models: slices.Clone(p.Models), Agents: bindings, Options: cloneOptions(p.Options),
 	}
 }
 

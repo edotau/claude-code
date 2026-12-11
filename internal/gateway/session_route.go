@@ -74,13 +74,17 @@ func loadSessionRoute(id string) (rec reach.SessionRoute, found bool, err error)
 	return rec, true, nil
 }
 
+// routeGroup is the endpoint group a route's surface reaches: the AI Gateway group, else model serving.
+func routeGroup(r route.Resolved) reach.Group {
+	if r.Surface == route.SurfaceGateway {
+		return reach.GroupGateway
+	}
+	return reach.GroupServing
+}
+
 // routeCell is the cell a route runs on by itself: its own login, its endpoint group and its plain model id.
 func routeCell(r route.Resolved) reach.CellID {
-	group := reach.GroupServing
-	if r.Surface == route.SurfaceGateway {
-		group = reach.GroupGateway
-	}
-	return reach.Cell{Provider: r.Provider, Profile: r.Profile, Group: group, Model: r.Model}.ID()
+	return reach.Cell{Provider: r.Provider, Profile: r.Profile, Group: routeGroup(r), Model: r.Model}.ID()
 }
 
 // cellProfiles lists the profile of each cell id, in order.
@@ -93,8 +97,8 @@ func cellProfiles(cells []reach.CellID) []route.ProfileID {
 	return out
 }
 
-// verifiedCells reads the cells of provider whose discovery row is ok, from the reach database.
-func verifiedCells(ctx context.Context, provider route.ProviderID) ([]reach.Cell, error) {
+// verifiedCells reads the cells of provider in group whose discovery row is ok, from the reach database.
+func verifiedCells(ctx context.Context, provider route.ProviderID, group reach.Group) ([]reach.Cell, error) {
 	rows, err := verifiedRows(ctx)
 	if err != nil {
 		return nil, err
@@ -112,7 +116,7 @@ func verifiedCells(ctx context.Context, provider route.ProviderID) ([]reach.Cell
 			}
 			continue
 		}
-		if c.Cell.Provider == provider && c.Cell.Group == reach.GroupServing {
+		if c.Cell.Provider == provider && c.Cell.Group == group {
 			out = append(out, c.Cell)
 		}
 	}
@@ -120,10 +124,11 @@ func verifiedCells(ctx context.Context, provider route.ProviderID) ([]reach.Cell
 }
 
 // sessionCells names the cells a launch's proxy credential admits. A proxied Databricks/AI Gateway launch with no named
-// profile admits the profiles verified for the model; a named profile keeps that one; a resume admits stored cells.
+// profile admits the profiles verified for the model in its endpoint group (a system.ai. model: the gateway group);
+// a named profile keeps that one; a resume admits stored cells.
 func sessionCells(ctx context.Context, r route.Resolved, lf launchFlags) ([]reach.CellID, error) {
 	own := []reach.CellID{routeCell(r)}
-	if !r.ViaProxy || !r.Provider.IsDatabricksWorkspace() || (r.Provider == route.ProviderDatabricks && isSystemAIModel(r)) {
+	if !r.ViaProxy || !r.Provider.IsDatabricksWorkspace() {
 		return own, nil
 	}
 	stored := lf.resumedCells
@@ -133,7 +138,7 @@ func sessionCells(ctx context.Context, r route.Resolved, lf launchFlags) ([]reac
 	if len(stored) == 0 && lf.profile != "" {
 		return own, nil
 	}
-	verified, err := verifiedCells(ctx, r.Provider)
+	verified, err := verifiedCells(ctx, r.Provider, routeGroup(r))
 	if err != nil {
 		return nil, err
 	}
@@ -202,9 +207,20 @@ func admitClaimed(plan route.RoutePlan, profiles []route.ProfileID) (route.Route
 	}
 	if len(kept) == 0 {
 		return plan, fmt.Errorf("no hop on the profiles this session's credential admits (%s): %s",
-			joinProfileIDs(profiles), cmp.Or(plan.Reason, "the plan names other profiles only"))
+			joinProfileIDs(profiles), cmp.Or(admittedHold(plan, profiles), plan.Reason, "the plan names other profiles only"))
 	}
 	kept[0].Role = route.HopLead
 	plan.Hops = kept
 	return plan, nil
+}
+
+// admittedHold names the hold that dropped an admitted profile's hop, so a pinned session's refusal says when it ends
+// instead of pointing at the other profiles it may not use.
+func admittedHold(plan route.RoutePlan, profiles []route.ProfileID) string {
+	for _, sk := range plan.Skipped {
+		if sk.Gate == "quota" && sk.Route.Valid() && slices.Contains(profiles, sk.Route.Login().Profile()) {
+			return fmt.Sprintf("%s has an %s", sk.Route.Login(), sk.Reason)
+		}
+	}
+	return ""
 }

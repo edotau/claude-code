@@ -490,10 +490,18 @@
                     },
                     "additionalProperties": false
                   }
+                },
+                "options": {
+                  "type": "object",
+                  "additionalProperties": true
                 }
               },
               "additionalProperties": false
             }
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": true
           }
         },
         "required": [
