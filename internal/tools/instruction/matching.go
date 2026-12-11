@@ -41,7 +41,14 @@ func globMatch(pattern, value string) bool {
 
 func globMatchSegments(p, v []string) bool {
 	cols := len(v) + 1
-	dp := make([]bool, (len(p)+1)*cols)
+	size := (len(p) + 1) * cols
+	var stack [128]bool
+	dp := stack[:0]
+	if size <= len(stack) {
+		dp = stack[:size]
+	} else {
+		dp = make([]bool, size)
+	}
 	dp[len(p)*cols+len(v)] = true
 	for i := len(p) - 1; i >= 0; i-- {
 		for j := len(v); j >= 0; j-- {

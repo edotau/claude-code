@@ -518,13 +518,10 @@ func shippedRunnerDefaults(tbl *table.Table) *table.Table {
 
 // HoldLoginSlot counts one running dispatch against login until release, so the next plan picks a less loaded login.
 func HoldLoginSlot(login route.LoginID) (release func()) {
-	sm, err := slots.NewManager(filepath.Join(paths.StateDir(), "providers"), slots.DefaultPerLoginCap)
-	if err != nil {
-		return func() {} // without the slot file the leaf still runs; only the spread is lost
-	}
+	sm := slots.OpenLazy(filepath.Join(paths.StateDir(), "providers"), slots.DefaultPerLoginCap)
 	slot, err := sm.Acquire(slots.Slot{Login: login})
 	if err != nil {
-		return func() {}
+		return func() {} // without the slot file the leaf still runs; only the spread is lost
 	}
 	return func() { _ = sm.Release(slot.ID) }
 }

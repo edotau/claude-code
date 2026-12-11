@@ -21,13 +21,25 @@ func (*Codec) FitThinking(body []byte, mode route.ThinkingMode) ([]byte, loss.Re
 	if !mode.Adaptive() {
 		return body, rep
 	}
-	var doc, think map[string]json.RawMessage
-	if json.Unmarshal(body, &doc) != nil || json.Unmarshal(doc["thinking"], &think) != nil {
+	rawThink, hasThink := shared.TopLevelRaw(body, "thinking")
+	if !hasThink {
+		return body, rep
+	}
+	var think map[string]json.RawMessage
+	if json.Unmarshal(rawThink, &think) != nil {
 		return body, rep
 	}
 	var typ string
 	_ = json.Unmarshal(think["type"], &typ)
 	_, hadBudget := think["budget_tokens"]
+	needsEdit := typ == "enabled" || (typ == "adaptive" && hadBudget) || (typ == "disabled" && mode == route.ThinkingAdaptiveOnly)
+	if !needsEdit {
+		return body, rep
+	}
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(body, &doc) != nil {
+		return body, rep
+	}
 	switch {
 	case typ == "enabled", typ == "adaptive" && hadBudget: // a budget beside adaptive is rejected like enabled
 		think["type"] = json.RawMessage(`"adaptive"`)
@@ -56,8 +68,11 @@ func (*Codec) FitThinking(body []byte, mode route.ThinkingMode) ([]byte, loss.Re
 // FitParams drops sampling fields for adaptive-thinking models and forced tool use for adaptive-only ones; both 400.
 func (*Codec) FitParams(body []byte, mode route.ThinkingMode) ([]byte, loss.Report) {
 	var rep loss.Report
+	if !mode.Adaptive() || !shared.HasAnyTopLevel(body, "temperature", "top_p", "top_k", "tool_choice") {
+		return body, rep
+	}
 	var doc map[string]json.RawMessage
-	if !mode.Adaptive() || json.Unmarshal(body, &doc) != nil {
+	if json.Unmarshal(body, &doc) != nil {
 		return body, rep
 	}
 	for _, key := range []string{"temperature", "top_p", "top_k"} {
@@ -88,8 +103,7 @@ func (*Codec) FitSurface(body []byte, surface route.Surface) ([]byte, loss.Repor
 	if surface != route.SurfaceServing && surface != route.SurfaceGateway {
 		return body, rep
 	}
-	if !bytes.Contains(body, []byte(`"speed"`)) && !bytes.Contains(body, []byte(`"thread"`)) &&
-		!bytes.Contains(body, []byte(`"code_execution`)) && !bytes.Contains(body, []byte(`"allowed_callers"`)) {
+	if !needsSurfaceFit(body) {
 		return body, rep
 	}
 	var doc map[string]json.RawMessage
@@ -113,6 +127,24 @@ func (*Codec) FitSurface(body []byte, surface route.Surface) ([]byte, loss.Repor
 		return body, loss.Report{}
 	}
 	return out, rep
+}
+
+func needsSurfaceFit(body []byte) bool {
+	hit := false
+	ok := shared.ScanTopLevel(body, func(k, v []byte, _, _ int) bool {
+		switch {
+		case shared.KeyEquals(k, "speed"), shared.KeyEquals(k, "thread"):
+			hit = true
+			return false
+		case shared.KeyEquals(k, "tools"):
+			if bytes.Contains(v, []byte(`"code_execution`)) || bytes.Contains(v, []byte(`"allowed_callers"`)) {
+				hit = true
+				return false
+			}
+		}
+		return true
+	})
+	return !ok || hit
 }
 
 func fitSurfaceTools(doc map[string]json.RawMessage, rawTools json.RawMessage, rep *loss.Report) {

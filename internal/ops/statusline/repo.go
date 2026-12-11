@@ -27,14 +27,24 @@ const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 // checkoutRoot is the main checkout holding cwd, so the path stays the same across linked worktrees; else cwd.
 func checkoutRoot(cwd string) string {
-	repo, err := paths.RepoRoot(cwd)
+	_, _, root := resolveCheckout(cwd)
+	return root
+}
+
+func resolveCheckout(cwd string) (repo, commonDir, root string) {
+	probe := cwd
+	if probe == "" {
+		probe = "."
+	}
+	repo, err := paths.RepoRoot(probe)
 	if err != nil {
-		return cwd
+		return "", "", cwd
 	}
-	if common, err := paths.GitCommonDir(repo); err == nil && filepath.Base(common) == ".git" {
-		return filepath.Dir(common)
+	commonDir, _ = paths.GitCommonDir(repo)
+	if commonDir != "" && filepath.Base(commonDir) == ".git" {
+		return repo, commonDir, filepath.Dir(commonDir)
 	}
-	return repo
+	return repo, commonDir, repo
 }
 
 // treeDiffStat counts the branch's lines against its base (committed, uncommitted and untracked) and names the
@@ -43,15 +53,22 @@ func treeDiffStat(cwd string) (adds, dels int, kind string, ok bool) {
 	if cwd == "" {
 		cwd = "."
 	}
-	repo, err := paths.RepoRoot(cwd)
-	if err != nil {
+	repo, commonDir, _ := resolveCheckout(cwd)
+	return treeDiffStatRepo(cwd, repo, commonDir)
+}
+
+func treeDiffStatRepo(cwd, repo, commonDir string) (adds, dels int, kind string, ok bool) {
+	if cwd == "" {
+		cwd = "."
+	}
+	if repo == "" {
 		return 0, 0, "", false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), gitDiffTimeout)
 	defer cancel()
 	untracked := make(chan int, 1)
 	go func() { untracked <- untrackedLines(ctx, cwd) }()
-	base, kind := branchBase(ctx, cwd, repo)
+	base, kind := branchBaseWithCommon(ctx, cwd, repo, commonDir)
 	if base == "" {
 		base = "HEAD"
 	}
@@ -73,15 +90,22 @@ func treeDiffStat(cwd string) (adds, dels int, kind string, ok bool) {
 // branchBase is the diff base: a claudeBase pin, the claudeForkPoint, a non-default upstream, else the merge-base
 // with the default branch (the upstream when on the default branch); "" when unknown.
 func branchBase(ctx context.Context, cwd, repo string) (base, kind string) {
-	gitDir, commonDir := repoGitDirs(repo)
+	commonDir, _ := paths.GitCommonDir(repo)
+	return branchBaseWithCommon(ctx, cwd, repo, commonDir)
+}
+
+func branchBaseWithCommon(ctx context.Context, cwd, repo, commonDir string) (base, kind string) {
+	gitDir := repoGitDir(repo, commonDir)
 	branch := readHeadBranch(gitDir)
+	var up string
 	if branch != "" && commonDir != "" {
-		pin, fork := readBranchClaudeRefs(commonDir, branch)
-		for _, c := range [...]struct{ ref, kind string }{{pin, "pin"}, {fork, "fork"}} {
+		cfg := readBranchConfig(commonDir, branch)
+		for _, c := range [...]struct{ ref, kind string }{{cfg.pin, "pin"}, {cfg.fork, "fork"}} {
 			if sha := resolveCommit(ctx, cwd, c.ref); sha != "" {
 				return sha, c.kind
 			}
 		}
+		up = cfg.upstream()
 	}
 	def := readDefaultBranch(commonDir)
 	if def == "" {
@@ -91,39 +115,45 @@ func branchBase(ctx context.Context, cwd, repo string) (base, kind string) {
 		if sha := readLooseRef(commonDir, "refs/remotes/"+def); sha != "" {
 			return sha, ""
 		}
-		return gitLine(ctx, cwd, "rev-parse", "--verify", "--quiet", "@{upstream}"), ""
+		if up != "" {
+			if sha := resolveRefOrCommit(ctx, cwd, commonDir, up); sha != "" {
+				return sha, ""
+			}
+		}
+		return "", ""
 	}
-	up := gitLine(ctx, cwd, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
 	if up != "" && strings.TrimPrefix(up, "origin/") != strings.TrimPrefix(def, "origin/") {
-		if sha := resolveCommit(ctx, cwd, up); sha != "" {
+		if sha := resolveRefOrCommit(ctx, cwd, commonDir, up); sha != "" {
 			return sha, ""
 		}
+	}
+	if headSHA, defSHA := readBranchSHA(commonDir, branch), resolveDefaultSHA(commonDir, def); headSHA != "" && headSHA == defSHA {
+		return headSHA, ""
 	}
 	return gitLine(ctx, cwd, "merge-base", "HEAD", def), ""
 }
 
-func repoGitDirs(repo string) (gitDir, commonDir string) {
-	commonDir, _ = paths.GitCommonDir(repo)
+func repoGitDir(repo, commonDir string) string {
 	marker := filepath.Join(repo, ".git")
 	fi, err := os.Stat(marker)
 	if err != nil {
-		return commonDir, commonDir
+		return commonDir
 	}
 	if fi.IsDir() {
-		return marker, commonDir
+		return marker
 	}
 	data, err := os.ReadFile(marker)
 	if err != nil {
-		return commonDir, commonDir
+		return commonDir
 	}
 	if val, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:"); ok {
 		dir := strings.TrimSpace(val)
 		if !filepath.IsAbs(dir) {
 			dir = filepath.Join(repo, dir)
 		}
-		return filepath.Clean(dir), commonDir
+		return filepath.Clean(dir)
 	}
-	return commonDir, commonDir
+	return commonDir
 }
 
 func readHeadBranch(gitDir string) string {
@@ -141,10 +171,26 @@ func readHeadBranch(gitDir string) string {
 	return ""
 }
 
-func readBranchClaudeRefs(commonDir, branch string) (pin, fork string) {
+type gitBranchConfig struct {
+	pin, fork, remote, merge string
+}
+
+func (c gitBranchConfig) upstream() string {
+	short, ok := strings.CutPrefix(c.merge, "refs/heads/")
+	if !ok || short == "" || c.remote == "" {
+		return ""
+	}
+	if c.remote == "." {
+		return short
+	}
+	return c.remote + "/" + short
+}
+
+func readBranchConfig(commonDir, branch string) gitBranchConfig {
+	var cfg gitBranchConfig
 	data, err := os.ReadFile(filepath.Join(commonDir, "config"))
 	if err != nil {
-		return "", ""
+		return cfg
 	}
 	header := `[branch "` + branch + `"]`
 	inSection := false
@@ -163,12 +209,41 @@ func readBranchClaudeRefs(commonDir, branch string) (pin, fork string) {
 		}
 		switch strings.ToLower(strings.TrimSpace(k)) {
 		case "claudebase":
-			pin = strings.TrimSpace(v)
+			cfg.pin = strings.TrimSpace(v)
 		case "claudeforkpoint":
-			fork = strings.TrimSpace(v)
+			cfg.fork = strings.TrimSpace(v)
+		case "remote":
+			cfg.remote = strings.TrimSpace(v)
+		case "merge":
+			cfg.merge = strings.TrimSpace(v)
 		}
 	}
-	return pin, fork
+	return cfg
+}
+
+func readBranchSHA(commonDir, branch string) string {
+	if branch == "" {
+		return ""
+	}
+	return readLooseRef(commonDir, "refs/heads/"+branch)
+}
+
+func resolveDefaultSHA(commonDir, def string) string {
+	if strings.Contains(def, "/") {
+		return readLooseRef(commonDir, "refs/remotes/"+def)
+	}
+	return readLooseRef(commonDir, "refs/heads/"+def)
+}
+
+func resolveRefOrCommit(ctx context.Context, cwd, commonDir, ref string) string {
+	if strings.Contains(ref, "/") {
+		if sha := readLooseRef(commonDir, "refs/remotes/"+ref); sha != "" {
+			return sha
+		}
+	} else if sha := readLooseRef(commonDir, "refs/heads/"+ref); sha != "" {
+		return sha
+	}
+	return resolveCommit(ctx, cwd, ref)
 }
 
 func readDefaultBranch(commonDir string) string {

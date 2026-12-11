@@ -27,6 +27,17 @@ type stateDoc struct {
 	Logins map[route.LoginID]reach.LoginState `json:"logins"`
 }
 
+type cachedStateFile struct {
+	modNS  int64
+	size   int64
+	logins map[route.LoginID]reach.LoginState
+}
+
+var (
+	stateFilesMu sync.Mutex
+	stateFiles   = map[string]cachedStateFile{}
+)
+
 // StateStore keeps every login's state in one file; the mutex serializes read-modify-write within this process.
 type StateStore struct {
 	path string
@@ -187,24 +198,71 @@ func checkHold(subject string, row reach.RouteState, now time.Time) (bool, strin
 }
 
 func (s *StateStore) load() (map[route.LoginID]reach.LoginState, error) {
-	raw, err := os.ReadFile(s.path)
+	info, err := os.Stat(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		dropCachedStateFile(s.path)
+		return make(map[route.LoginID]reach.LoginState), nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("stat login state %q: %w", s.path, err)
+	}
+	modNS, size := info.ModTime().UnixNano(), info.Size()
+	stateFilesMu.Lock()
+	if hit, ok := stateFiles[s.path]; ok && hit.modNS == modNS && hit.size == size {
+		cloned := cloneLoginStates(hit.logins)
+		stateFilesMu.Unlock()
+		return cloned, nil
+	}
+	stateFilesMu.Unlock()
+	logins, err := decodeStateFile(s.path)
+	if err != nil {
+		return nil, err
+	}
+	storeCachedStateFile(s.path, modNS, size, logins)
+	return cloneLoginStates(logins), nil
+}
+
+func decodeStateFile(path string) (map[route.LoginID]reach.LoginState, error) {
+	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return make(map[route.LoginID]reach.LoginState), nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read login state %q: %w", s.path, err)
+		return nil, fmt.Errorf("read login state %q: %w", path, err)
 	}
 	var doc stateDoc
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("decode login state %q: %w", s.path, err)
+		return nil, fmt.Errorf("decode login state %q: %w", path, err)
 	}
 	if doc.Schema > stateSchema {
-		return nil, fmt.Errorf("login state %q schema %d: %w", s.path, doc.Schema, ErrNewerSchema)
+		return nil, fmt.Errorf("login state %q schema %d: %w", path, doc.Schema, ErrNewerSchema)
 	}
 	if doc.Logins == nil {
 		doc.Logins = make(map[route.LoginID]reach.LoginState)
 	}
 	return doc.Logins, nil
+}
+
+func cloneLoginStates(src map[route.LoginID]reach.LoginState) map[route.LoginID]reach.LoginState {
+	out := make(map[route.LoginID]reach.LoginState, len(src))
+	for k, st := range src {
+		st.Models = maps.Clone(st.Models)
+		st.Routes = maps.Clone(st.Routes)
+		out[k] = st
+	}
+	return out
+}
+
+func storeCachedStateFile(path string, modNS, size int64, logins map[route.LoginID]reach.LoginState) {
+	stateFilesMu.Lock()
+	stateFiles[path] = cachedStateFile{modNS: modNS, size: size, logins: cloneLoginStates(logins)}
+	stateFilesMu.Unlock()
+}
+
+func dropCachedStateFile(path string) {
+	stateFilesMu.Lock()
+	delete(stateFiles, path)
+	stateFilesMu.Unlock()
 }
 
 func (s *StateStore) save(logins map[route.LoginID]reach.LoginState) error {
@@ -218,6 +276,11 @@ func (s *StateStore) save(logins map[route.LoginID]reach.LoginState) error {
 	}
 	if err := fsx.WriteAtomic(s.path, append(data, '\n'), 0o600); err != nil {
 		return fmt.Errorf("write login state: %w", err)
+	}
+	if info, err := os.Stat(s.path); err == nil {
+		storeCachedStateFile(s.path, info.ModTime().UnixNano(), info.Size(), doc.Logins)
+	} else {
+		dropCachedStateFile(s.path)
 	}
 	return nil
 }

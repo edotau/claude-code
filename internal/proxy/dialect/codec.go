@@ -10,6 +10,16 @@ import (
 	"github.com/edotau/claude-code/internal/proxy/msg"
 )
 
+// PeekModelStream extracts top-level "model" and "stream" fields from a JSON request object.
+func PeekModelStream(body []byte) (string, bool) {
+	return shared.PeekModelStream(body)
+}
+
+// WithTopLevelModel rewrites only the top-level "model" field when it differs, preserving the rest of body untouched.
+func WithTopLevelModel(body []byte, model route.ModelID) []byte {
+	return shared.WithTopLevelModel(body, string(model))
+}
+
 // Stream interfaces are aliases so codec packages need not import the registry that constructs them.
 type StreamDecoder = shared.StreamDecoder
 type StreamEncoder = shared.StreamEncoder

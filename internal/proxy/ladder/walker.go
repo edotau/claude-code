@@ -3,7 +3,6 @@ package ladder
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -425,24 +424,7 @@ func withModel(body []byte, wire route.Wire, model route.ModelID) []byte {
 	if wire == route.WireGemini || model == "" {
 		return body
 	}
-	var doc map[string]json.RawMessage
-	if json.Unmarshal(body, &doc) != nil {
-		return body
-	}
-	var asked string
-	if json.Unmarshal(doc["model"], &asked) == nil && asked == string(model) {
-		return body
-	}
-	enc, err := json.Marshal(string(model))
-	if err != nil {
-		return body
-	}
-	doc["model"] = enc
-	out, err := json.Marshal(doc)
-	if err != nil {
-		return body
-	}
-	return out
+	return dialect.WithTopLevelModel(body, model)
 }
 
 // relayBuffered relays one whole reply; plain writes a same-wire reply again in the wire's plain shape.

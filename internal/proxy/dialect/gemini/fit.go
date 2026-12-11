@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"bytes"
 	"encoding/json"
 
 	"github.com/edotau/claude-code/internal/core/loss"
@@ -18,6 +19,9 @@ const (
 // includeThoughts when a non-level model receives thinkingBudget=0 (which Vertex rejects with 400).
 func (*Codec) FitThinking(body []byte, mode route.ThinkingMode) ([]byte, loss.Report) {
 	var rep loss.Report
+	if !bytes.Contains(body, []byte(`"thinkingBudget"`)) {
+		return body, rep
+	}
 	var doc, gen, think map[string]json.RawMessage
 	if json.Unmarshal(body, &doc) != nil || json.Unmarshal(doc["generationConfig"], &gen) != nil ||
 		json.Unmarshal(gen["thinkingConfig"], &think) != nil {

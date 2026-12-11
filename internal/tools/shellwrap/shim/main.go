@@ -26,12 +26,12 @@ func Main(args []string) int {
 	real, kept := resolve(filepath.SplitList(os.Getenv("PATH")), name, self)
 	env := withPath(os.Environ(), kept)
 	if name == rtkName {
-		return rtkMain(args[1:], kept, self, env)
+		return rtkMain(args[1:], kept, env)
 	}
 	if shellwrap.IsShimTool(name) {
 		verdict, reason, rule := decideCall(name, args[1:])
 		if verdict == shellwrap.VerdictWrapped {
-			runWrapped(name, args[1:], kept, self, env)
+			runWrapped(name, args[1:], kept, env)
 		} else {
 			record(name, args[1:], verdict, reason, rule)
 		}
@@ -40,8 +40,8 @@ func Main(args []string) int {
 }
 
 // runWrapped execs rtk in front of the call; it returns only when rtk is missing or fails to start.
-func runWrapped(name string, args, kept []string, self os.FileInfo, env []string) {
-	rtk, _ := resolve(kept, rtkName, self)
+func runWrapped(name string, args, kept []string, env []string) {
+	rtk := findExec(kept, rtkName)
 	if rtk == "" {
 		record(name, args, shellwrap.VerdictRaw, shellwrap.ReasonEngineMissing, "")
 		return
@@ -52,7 +52,7 @@ func runWrapped(name string, args, kept []string, self os.FileInfo, env []string
 }
 
 // rtkMain stands in for rtk: code mode drops the prefix from a shimmed tool or a bypass; a bypass is always logged.
-func rtkMain(sub, kept []string, self os.FileInfo, env []string) int {
+func rtkMain(sub, kept []string, env []string) int {
 	codemode := shellwrap.EnvCodeModeOn(os.Getenv)
 	bypass := len(sub) > 1 && sub[0] == "bypass"
 	var rule shellwrap.RuleID
@@ -65,8 +65,7 @@ func rtkMain(sub, kept []string, self os.FileInfo, env []string) int {
 			target = sub[1:]
 		}
 		record(target[0], target[1:], shellwrap.VerdictStripped, shellwrap.ReasonCodeMode, rule)
-		path, _ := resolve(kept, target[0], self)
-		return execOrReport(path, target[0], target, env)
+		return execOrReport(findExec(kept, target[0]), target[0], target, env)
 	}
 	switch {
 	case bypass:
@@ -74,8 +73,7 @@ func rtkMain(sub, kept []string, self os.FileInfo, env []string) int {
 	case codemode:
 		record(rtkName, sub, shellwrap.VerdictRaw, shellwrap.ReasonEngineVerb, "")
 	}
-	real, _ := resolve(kept, rtkName, self)
-	return execOrReport(real, rtkName, append([]string{rtkName}, sub...), env)
+	return execOrReport(findExec(kept, rtkName), rtkName, append([]string{rtkName}, sub...), env)
 }
 
 func execOrReport(path, name string, argv, env []string) int {
@@ -137,6 +135,20 @@ func isShim(p string, fi, self os.FileInfo) bool {
 	}
 	target, err := os.Readlink(p)
 	return err == nil && filepath.Base(target) == ".rtkwrap"
+}
+
+// findExec locates name in dirs (already stripped of shim directories), stopping at the first executable match.
+func findExec(dirs []string, name string) string {
+	if strings.ContainsRune(name, '/') {
+		return name
+	}
+	for _, d := range dirs {
+		p := filepath.Join(d, name)
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+			return p
+		}
+	}
+	return ""
 }
 
 // withPath sets PATH to dirs so the command's own children never meet a shim.

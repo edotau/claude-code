@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +22,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/servers"
 	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/provider/auth"
+	"github.com/edotau/claude-code/internal/proxy/dialect"
 	"github.com/edotau/claude-code/internal/proxy/ladder"
 	"github.com/edotau/claude-code/internal/proxy/team"
 	"github.com/edotau/claude-code/internal/proxy/upstream"
@@ -422,14 +422,10 @@ func traceOf(r *http.Request, shape callShape, claims auth.SessionClaims) (ids.D
 }
 
 func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionClaims, body []byte) (ladder.Call, PlanInput) {
-	var peek struct {
-		Model  string `json:"model"`
-		Stream bool   `json:"stream"`
-	}
-	_ = json.Unmarshal(body, &peek)
 	model, stream := shape.model, shape.stream
 	if shape.wire != route.WireGemini {
-		model, stream = route.ModelID(peek.Model), peek.Stream
+		peekModel, peekStream := dialect.PeekModelStream(body)
+		model, stream = route.ModelID(peekModel), peekStream
 	}
 	model = model.Normalize()
 	dispatch, try, agent := traceOf(r, shape, claims)

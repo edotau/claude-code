@@ -13,8 +13,11 @@ import (
 // CapTokens lowers each named top-level token field above limit to limit; other bodies come back as the same bytes.
 func CapTokens(body []byte, limit int, wire route.Wire, keys ...string) ([]byte, loss.Report) {
 	var rep loss.Report
+	if limit <= 0 || !needsTokenCap(body, limit, keys) {
+		return body, rep
+	}
 	var doc map[string]json.RawMessage
-	if limit <= 0 || json.Unmarshal(body, &doc) != nil {
+	if json.Unmarshal(body, &doc) != nil {
 		return body, rep
 	}
 	for _, key := range keys {
@@ -77,6 +80,26 @@ func DropSchemaKeywords(body []byte, drop []string, wire route.Wire) ([]byte, lo
 	slices.Sort(names)
 	Note(&rep, wire, "tools[].function.parameters", loss.Dropped, "schema keywords the model rejects: "+strings.Join(names, ", "))
 	return out, rep
+}
+
+func needsTokenCap(body []byte, limit int, keys []string) bool {
+	exceeds := false
+	remaining := len(keys)
+	ok := ScanTopLevel(body, func(k, v []byte, _, _ int) bool {
+		for _, key := range keys {
+			if KeyEquals(k, key) {
+				remaining--
+				var asked int
+				if json.Unmarshal(v, &asked) == nil && asked > limit {
+					exceeds = true
+					return false
+				}
+				return remaining > 0
+			}
+		}
+		return true
+	})
+	return (!ok && remaining == len(keys)) || exceeds
 }
 
 // schemaMaps hold property names, not keywords: their keys stay and each value is a schema.

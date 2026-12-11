@@ -59,6 +59,15 @@ type Manager struct {
 
 // NewManager loads and reaps a pool. An empty directory creates an explicitly in-memory pool.
 func NewManager(dir string, perLoginCap int) (*Manager, error) {
+	m := OpenLazy(dir, perLoginCap)
+	if err := m.Refresh(); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// OpenLazy binds a Manager to dir without an initial Refresh; Acquire and Release read fresh state under lock.
+func OpenLazy(dir string, perLoginCap int) *Manager {
 	if perLoginCap <= 0 {
 		perLoginCap = DefaultPerLoginCap
 	}
@@ -66,10 +75,7 @@ func NewManager(dir string, perLoginCap int) (*Manager, error) {
 	if dir != "" {
 		m.path = filepath.Join(dir, "pool.json")
 	}
-	if err := m.Refresh(); err != nil {
-		return nil, err
-	}
-	return m, nil
+	return m
 }
 
 func newState() diskState {

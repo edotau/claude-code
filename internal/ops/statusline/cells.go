@@ -7,13 +7,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/provider/inventory"
@@ -84,7 +84,7 @@ type lineFacts struct {
 
 func collectFacts(in Input) lineFacts {
 	cwd := sessionCwd(in)
-	root := checkoutRoot(cwd)
+	repo, commonDir, root := resolveCheckout(cwd)
 	home, _ := os.UserHomeDir()
 	f := lineFacts{user: promptUser(), path: textx.ShortHome(root, home)}
 	if f.path == "" {
@@ -94,11 +94,15 @@ func collectFacts(in Input) lineFacts {
 	f.profile, routed = sessionProfile()
 	prefix := ""
 	if routed {
-		switch {
-		case strings.HasPrefix(f.profile, "gw-") || profileProvider(f.profile) == route.ProviderAIGateway:
+		if strings.HasPrefix(f.profile, "gw-") {
 			prefix = "system.ai."
-		case profileProvider(f.profile) == route.ProviderDatabricks:
-			prefix = databricksPrefix(f.profile)
+		} else {
+			switch profileProvider(f.profile) {
+			case route.ProviderAIGateway:
+				prefix = "system.ai."
+			case route.ProviderDatabricks:
+				prefix = databricksPrefix(f.profile)
+			}
 		}
 	}
 	f.model = modelSegment(in, prefix)
@@ -110,7 +114,7 @@ func collectFacts(in Input) lineFacts {
 	if !routed {
 		f.limits = limitsSegment(in)
 	}
-	f.adds, f.dels, f.baseKind, _ = treeDiffStat(cwd)
+	f.adds, f.dels, f.baseKind, _ = treeDiffStatRepo(cwd, repo, commonDir)
 	return f
 }
 
@@ -339,9 +343,7 @@ func velocityText(f lineFacts, mode colorMode) string {
 	return out
 }
 
-var sgrPattern = regexp.MustCompile("\x1b\\[[0-9;]*m")
-
-func stripSGR(s string) string { return sgrPattern.ReplaceAllString(s, "") }
+func stripSGR(s string) string { return ansi.Strip(s) }
 
 // pushContext pushes "ctx ━━──── N% · used/size [7d:N%]", led by a separator when something precedes it.
 func (b *cellBuf) pushContext(f lineFacts, lead bool) {
