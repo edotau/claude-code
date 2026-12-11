@@ -136,15 +136,19 @@ func storeProviderRow(store *vault.Store, name string, pairs map[string]string) 
 	row.ID = id
 	if _, isProfile := pairs["provider"]; isProfile {
 		delete(pairs, "provider")
-		profile := row.Profiles[route.ProfileID(name)]
-		if profile, err = configure.SetFields(profile, pairs, "id"); err != nil {
-			return false, err
-		}
 		row.Profiles = maps.Clone(row.Profiles)
-		if row.Profiles == nil {
-			row.Profiles = map[route.ProfileID]registry.ProfileSpec{}
+		if len(pairs) == 1 && pairs["delete"] == "true" {
+			delete(row.Profiles, route.ProfileID(name))
+		} else {
+			profile := row.Profiles[route.ProfileID(name)]
+			if profile, err = configure.SetFields(profile, pairs, "id"); err != nil {
+				return false, err
+			}
+			if row.Profiles == nil {
+				row.Profiles = map[route.ProfileID]registry.ProfileSpec{}
+			}
+			row.Profiles[route.ProfileID(name)] = profile
 		}
-		row.Profiles[route.ProfileID(name)] = profile
 	} else if row, err = configure.SetFields(row, pairs, "id", "profiles"); err != nil {
 		return false, err
 	}

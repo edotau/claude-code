@@ -70,7 +70,7 @@ func clientTokenProfiles(store *vault.Store, profile string) ([]route.ProfileID,
 		if spec.Disabled {
 			continue
 		}
-		for _, p := range reg.AllProfiles(spec.ID) {
+		for _, p := range reg.Accounts(spec.ID) {
 			if !p.Disabled {
 				out = append(out, p.ID)
 			}
