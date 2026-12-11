@@ -1,4 +1,15 @@
 {
+  "env": {
+    "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "80",
+    "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1",
+    "CLAUDE_CODE_SCROLL_SPEED": "2",
+    "RTK_SUPPRESS_HOOK_WARNING": "1",
+    "CLAUDE_CODE_NO_FLICKER": "1",
+    "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1",
+    "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "72",
+    "ENABLE_PROMPT_CACHING_1H": "1",
+    "ENABLE_TOOL_SEARCH": "1"
+  },
   "awaySummaryEnabled": false,
   "askUserQuestionTimeout": "5m",
   "tui": "fullscreen",
