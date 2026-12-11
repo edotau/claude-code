@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
@@ -30,6 +31,7 @@ type seenFile struct {
 	Loaded   []SectionID `json:"loaded,omitempty"`  // in files the host loaded itself
 	Prompts  int         `json:"prompts,omitempty"` // prompts of this window that were given a recall block
 	Paths    []string    `json:"paths,omitempty"`   // repo-relative paths already settled by PreToolUse
+	Advice   []string    `json:"advice,omitempty"`  // once-per-window hook advice keys already offered
 }
 
 // SeenPath is the session's seen file under the state directory, or "" when either is unknown.
@@ -50,7 +52,26 @@ func cloneSeenFile(f seenFile) seenFile {
 		Loaded:   slices.Clone(f.Loaded),
 		Prompts:  f.Prompts,
 		Paths:    slices.Clone(f.Paths),
+		Advice:   slices.Clone(f.Advice),
 	}
+}
+
+// SessionKey keys the seen store; a sessionless agent has no id, so its parent process and directory stand in.
+func SessionKey(sessionID, cwd string) string {
+	if id := strings.TrimSpace(sessionID); id != "" {
+		return id
+	}
+	sum := sha256.Sum256([]byte(strings.TrimSpace(cwd)))
+	return "ppid-" + strconv.Itoa(os.Getppid()) + "-" + hex.EncodeToString(sum[:4])
+}
+
+// WindowKey names one context window: the session, and the subagent in it when the call is a subagent's.
+func WindowKey(sessionID, agentID, cwd string) string {
+	base := SessionKey(sessionID, cwd)
+	if agent := strings.TrimSpace(agentID); agent != "" {
+		return base + "-agent-" + agent
+	}
+	return base
 }
 
 // readSeen reads a window's file; a missing or unreadable one reads as empty.
@@ -189,6 +210,33 @@ func NotePrompt(stateDir, window string) error {
 		file.Prompts++
 		return writeSeen(stateDir, window, file)
 	})
+}
+
+// ClaimAdvice records key once per context window and returns true only on the first offer before compaction.
+func ClaimAdvice(stateDir, window, key string) bool {
+	if key == "" {
+		return false
+	}
+	path := SeenPath(stateDir, window)
+	if path == "" {
+		return true
+	}
+	if slices.Contains(readSeen(stateDir, window).Advice, key) {
+		return false
+	}
+	claimed := true
+	if err := withSeenLock(path, func() error {
+		file := readSeen(stateDir, window)
+		if slices.Contains(file.Advice, key) {
+			claimed = false
+			return nil
+		}
+		file.Advice = mergedStrings(file.Advice, []string{key})
+		return writeSeen(stateDir, window, file)
+	}); err != nil {
+		return true
+	}
+	return claimed
 }
 
 // ClearSeen forgets what the session was offered: after a compaction the model no longer has any of it.

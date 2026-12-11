@@ -4,14 +4,11 @@ package guide
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -99,21 +96,12 @@ func (h *handler) Events() []event.HookEvent {
 	return []event.HookEvent{event.UserPromptSubmit, event.PreToolUse, event.InstructionsLoaded, event.SubagentStart}
 }
 
-// sessionKey keys the seen store; a sessionless agent has no id, so its parent process and directory stand in.
 func sessionKey(in event.HookInput) string {
-	if id := strings.TrimSpace(in.SessionID); id != "" {
-		return id
-	}
-	sum := sha256.Sum256([]byte(strings.TrimSpace(in.CWD)))
-	return "ppid-" + strconv.Itoa(os.Getppid()) + "-" + hex.EncodeToString(sum[:4])
+	return instruction.SessionKey(in.SessionID, in.CWD)
 }
 
-// windowKey names one context window: the session, and the subagent in it when the call is a subagent's.
 func windowKey(in event.HookInput) string {
-	if agent := strings.TrimSpace(in.AgentID); agent != "" {
-		return sessionKey(in) + "-agent-" + agent
-	}
-	return sessionKey(in)
+	return instruction.WindowKey(in.SessionID, in.AgentID, in.CWD)
 }
 
 // scope excludes what the window already has (for a subagent, also the files the host loaded) and returns its key.

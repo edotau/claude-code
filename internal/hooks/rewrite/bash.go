@@ -11,6 +11,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/tools/instruction"
 	"github.com/edotau/claude-code/internal/tools/shellwrap"
 )
 
@@ -78,10 +79,8 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	}
 	if ok && in.PermissionMode == "auto" {
 		// An input change voids auto mode's review of this call and its parallel siblings, so the call runs as sent.
-		form := strings.TrimPrefix(note, "rewrite: wrapped ")
-		plan.Advice = strings.TrimSpace("rewrite: not applied, auto mode runs the call as sent; compact form: " + form + "\n" + plan.Advice)
-		ok = false
-		note = ""
+		h.addAutoBashAdvice(in, note, &plan)
+		ok, note = false, ""
 	}
 	dec := event.HookDecision{Action: event.ActionAllow, Module: ModuleName, SystemMessage: note}
 	if ok || plan.Set {
@@ -137,6 +136,22 @@ func formatWrapNote(out shellwrap.Outcome) string {
 		}
 	}
 	return "rewrite: wrapped command with rtk"
+}
+
+func (h *handler) claimAdvice(in event.HookInput, key string) bool {
+	return instruction.ClaimAdvice(h.stateDir, instruction.WindowKey(in.SessionID, in.AgentID, in.CWD), key)
+}
+
+func (h *handler) addAutoBashAdvice(in event.HookInput, note string, plan *timeoutPlan) {
+	key := "rewrite:bash-wrap"
+	if strings.HasPrefix(note, "rewrite: stripped ") {
+		key = "rewrite:bash-strip"
+	}
+	if !h.claimAdvice(in, key) {
+		return
+	}
+	form := strings.TrimPrefix(note, "rewrite: wrapped ")
+	plan.Advice = strings.TrimSpace("rewrite: not applied, auto mode runs the call as sent; compact form: " + form + "\n" + plan.Advice)
 }
 
 func (h *handler) isCodeMode(sessionID string) bool {

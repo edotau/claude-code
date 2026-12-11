@@ -75,13 +75,13 @@ On PreToolUse it rewrites Bash commands through `tools/shellwrap` (`rules/tools.
 It also sets the Bash `timeout` for a foreground `claude-code agents dispatch|wait --timeout D` call to
 `min(sum of D + 10 s, 10 min)` when the call's own value is lower. A background call is left alone; under
 `permission_mode: auto` the input is not changed and the value is given as context. Under that mode the command
-rewrite is likewise given as context only, because an input change voids auto mode's review of the call.
+rewrite is likewise given as context once per window, because an input change voids auto mode's review of the call.
 
 For `Agent` tool calls, it prefixes `description` with the resolved full served model id
 (`<served-model-id>: <short task>`, e.g. `databricks-claude-sonnet-5-5: proxy cooldowns`), reading the session's
 `ANTHROPIC_DEFAULT_{HAIKU,SONNET,OPUS}_MODEL` / `ANTHROPIC_MODEL` plus `agents/<name>.md` frontmatter (or thin-wrapper
 target route defaults), upgrading bare Claude ids on Databricks sessions, and stripping redundant agent/tier prefixes.
-Under `permission_mode: auto` it advises via `additionalContext` instead of mutating `tool_input`; the
+Under `permission_mode: auto` it advises once per window via `additionalContext` instead of mutating `tool_input`; the
 `dispatch-spawn` mod then shows the served id as a row under the subagent, from `.hookd --served-model` (an Agent
 `PreToolUse` payload on stdin; prints the id the description lacks, or nothing).
 

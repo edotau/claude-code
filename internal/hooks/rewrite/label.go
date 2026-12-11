@@ -80,16 +80,19 @@ func (h *handler) handleAgent(ctx context.Context, in event.HookInput) event.Hoo
 		return allow
 	}
 	if in.PermissionMode == "auto" {
-		// An input change voids auto mode's review of this call and its parallel siblings; advise instead.
+		// An input change voids auto mode's review of this call and its parallel siblings; advise once per window instead.
 		var notes []string
-		if subChanged {
+		if subChanged && h.claimAdvice(in, "rewrite:agent-subagent") {
 			notes = append(notes, `rewrite: use subagent_type "claude" from agents/claude.md instead of general-purpose`)
 		}
-		if ok {
+		if ok && h.claimAdvice(in, "rewrite:agent-description") {
 			notes = append(notes, fmt.Sprintf("rewrite: prefix Agent description with served model id: %s", rewritten))
 		}
 		if advisory != "" {
 			notes = append(notes, advisory)
+		}
+		if len(notes) == 0 {
+			return allow
 		}
 		return event.HookDecision{Action: event.ActionContext, Module: ModuleName, AdditionalContext: strings.Join(notes, "\n")}
 	}
