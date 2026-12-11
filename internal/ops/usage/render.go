@@ -26,7 +26,7 @@ func FormatReportTableWithTheme(report CostReport, theme ansi.Theme, maxWidth in
 	rows := make([][]string, 0, len(report.Rollups)+1)
 	for _, ru := range report.Rollups {
 		billed, shadow := splitRollupSpend(ru)
-		if ru.Usage.IsZero() && billed == 0 && shadow == 0 {
+		if ru.Usage.TotalTokens() == 0 && billed == 0 && shadow == 0 {
 			continue
 		}
 		rows = append(rows, []string{

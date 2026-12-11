@@ -318,7 +318,9 @@ func spawnProxyDaemon(ctx context.Context, stateDir string) error {
 		return err
 	}
 	if kickstartProxyAgent(ctx) {
-		return awaitProxyHealthy(ctx, stateDir, 0)
+		if awaitProxyHealthy(ctx, stateDir, 0) == nil {
+			return nil
+		}
 	}
 	logFile, err := os.OpenFile(filepath.Join(stateDir, "proxy.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
