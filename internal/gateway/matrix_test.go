@@ -227,3 +227,35 @@ func TestPlanPastCooldown(t *testing.T) {
 		t.Fatalf("planPastCooldown(non-quota) should not re-plan, got %+v", kept.Hops)
 	}
 }
+
+func TestAIGatewayIsolationAndVerifiedLookup(t *testing.T) {
+	gwCheck := testReachCheck("dev", reach.GroupGateway, "gemini-4-carbon", "system.ai.gemini-4-carbon")
+	gwCheck.Wire = route.WireGemini
+	gwCheck.Endpoint = "https://dev.example/ai-gateway/gemini/v1beta"
+	seedTestReachDB(t, testReachCheck("dev", reach.GroupServing, "claude-sonnet-5-5", "databricks-claude-sonnet-5-5"), gwCheck)
+	verified := loadVerifiedCells(context.Background())
+	if !isAIGatewayVerified(verified, "gw-dev", "gemini-4-carbon") {
+		t.Fatal("expected transitional fallback to verify gw-dev/gemini-4-carbon from databricks gateway row")
+	}
+	if isAIGatewayVerified(verified, "gw-dev", "claude-sonnet-5-5") {
+		t.Fatal("serving-only model should not verify on ai-gateway")
+	}
+	tbl, _ := table.LoadJSON([]byte(`{"schema":1,"pool":"databricks"}`))
+	in := pick.Input{
+		Overlay: route.Overlay{Agent: route.AgentClaude, Pool: route.PoolDatabricks, Model: "gemini-4-carbon"},
+		Inventory: reach.Inventory{Schema: 1, Entries: []reach.ReachEntry{{
+			Agent: route.AgentClaude, Provider: route.ProviderAIGateway, Profile: "gw-dev",
+			Model: "gemini-4-carbon", Wire: route.WireGemini, Runner: route.RunnerPi,
+			Exposure: reach.ExposureProxy, Verified: true,
+		}}},
+		Table: tbl, Now: time.Now().UTC(),
+	}
+	if plan, _ := pick.Plan(in); len(plan.Hops) != 0 {
+		t.Fatalf("PoolDatabricks admitted ai-gateway hop: %+v", plan.Hops)
+	}
+	in.Overlay = route.Overlay{Agent: route.AgentClaude, Provider: route.ProviderAIGateway, Model: "gemini-4-carbon"}
+	plan, err := pick.Plan(in)
+	if err != nil || len(plan.Hops) != 1 || plan.Hops[0].Route.Provider != route.ProviderAIGateway || plan.Hops[0].Route.Profile != "gw-dev" {
+		t.Fatalf("ProviderAIGateway plan = (%+v, %v), want 1 hop on gw-dev", plan.Hops, err)
+	}
+}

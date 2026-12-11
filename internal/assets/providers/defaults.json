@@ -1,6 +1,119 @@
 {
   "schema": 1,
   "providers": {
+    "ai-gateway": {
+      "id": "ai-gateway",
+      "name": "Databricks AI Gateway endpoints (system.ai.*); shares workspace auth, isolated from serving rotation",
+      "pools": ["ai-gateway"],
+      "surface": "gateway",
+      "wire": "anthropic",
+      "endpoint": {
+        "host": "",
+        "base_url": "https://{host}/ai-gateway",
+        "wire_paths": {
+          "anthropic": "/anthropic",
+          "openai": "/mlflow/v1",
+          "responses": "/mlflow/v1",
+          "gemini": "/gemini/v1beta"
+        },
+        "http_version": "auto",
+        "headers_add": {},
+        "headers_drop": [
+          "anthropic-beta:advanced-tool-use-2025-11-20",
+          "anthropic-beta:advisor-tool-2026-03-01",
+          "anthropic-beta:context-1m-*",
+          "anthropic-beta:extended-cache-ttl-2025-04-11"
+        ]
+      },
+      "auth": {
+        "kind": "oauth",
+        "header": "Authorization",
+        "prefix": "Bearer",
+        "secret_ref": "",
+        "client_id_ref": "",
+        "client_secret_ref": "",
+        "auth_command": [],
+        "account_command": []
+      },
+      "billing": "api",
+      "model_naming": {
+        "served_template": "system.ai.{model}",
+        "version_separator": "-"
+      },
+      "model_aliases": {
+        "claude-fable-5-2": "claude-fable-5-2-pre-efs-zdr"
+      },
+      "last_resort": true,
+      "disabled": false,
+      "agents": {
+        "claude": {
+          "agent": "claude",
+          "label": "claude",
+          "group": 1,
+          "pools": ["ai-gateway"],
+          "runners": {"default": "pi", "allowed": ["cli", "pi"]},
+          "via_proxy": true,
+          "env_set": {
+            "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": "{served_prefix}{alias:haiku}",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": "{served_prefix}{alias:sonnet}",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": "{served_prefix}{alias:opus}"
+          },
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        },
+        "codex": {
+          "agent": "codex",
+          "label": "codex",
+          "group": 1,
+          "pools": ["ai-gateway"],
+          "runners": {"default": "pi", "allowed": ["cli", "pi"]},
+          "via_proxy": true,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        },
+        "copilot": {
+          "agent": "copilot",
+          "label": "copilot",
+          "group": 2,
+          "pools": ["ai-gateway"],
+          "runners": {"default": "pi", "allowed": ["pi", "cli", "sdk"]},
+          "via_proxy": true,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        },
+        "gemini": {
+          "agent": "gemini",
+          "label": "gemini",
+          "group": 1,
+          "pools": ["ai-gateway"],
+          "runners": {"default": "pi", "allowed": ["cli", "pi"]},
+          "via_proxy": true,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        },
+        "opencode": {
+          "agent": "opencode",
+          "label": "opencode",
+          "group": 2,
+          "pools": ["ai-gateway"],
+          "runners": {"default": "serve", "allowed": ["serve", "cli", "pi"]},
+          "via_proxy": true,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        }
+      },
+      "profiles": {}
+    },
     "anthropic": {
       "id": "anthropic",
       "name": "Anthropic: the Claude CLI's subscription sign-in (ultra) and the Messages API key (api)",

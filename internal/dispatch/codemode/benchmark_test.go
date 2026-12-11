@@ -1,4 +1,4 @@
-package agents
+package codemode
 
 import (
 	"context"
@@ -26,9 +26,9 @@ func (b benchFuncTool) Call(_ context.Context, args map[string]any) (map[string]
 	return map[string]any{"ok": true, "n": len(args)}, nil
 }
 
-func newBenchHub(nTools int) *codemodeHub {
+func newBenchHub(nTools int) *Hub {
 	cfgs := map[string]toolmcp.ServerConfig{"graph": {Name: "graph", Command: "stub"}}
-	hub := newCodemodeHub(cfgs, nil, toolmcp.ManagerConfig{})
+	hub := NewHub(cfgs, nil, toolmcp.ManagerConfig{}, Options{})
 	tools := make([]capability.FunctionTool, 0, nTools)
 	for i := range nTools {
 		name := fmt.Sprintf("tool_op_%03d", i)
@@ -43,7 +43,7 @@ func newBenchHub(nTools int) *codemodeHub {
 	return hub
 }
 
-func BenchmarkCodemodeSearchTools100(b *testing.B) {
+func BenchmarkSearchTools100(b *testing.B) {
 	hub := newBenchHub(100)
 	defer func() { _ = hub.Close() }()
 	ctx := context.Background()
@@ -56,7 +56,7 @@ func BenchmarkCodemodeSearchTools100(b *testing.B) {
 	}
 }
 
-func BenchmarkCodemodeRPCBridgeCall(b *testing.B) {
+func BenchmarkRPCBridgeCall(b *testing.B) {
 	hub := newBenchHub(10)
 	defer func() { _ = hub.Close() }()
 	if _, err := hub.bridgeEnv(); err != nil {
@@ -78,7 +78,7 @@ func BenchmarkCodemodeRPCBridgeCall(b *testing.B) {
 	}
 }
 
-func BenchmarkCodemodeKVStoreLoad(b *testing.B) {
+func BenchmarkKVStoreLoad(b *testing.B) {
 	hub := newBenchHub(1)
 	defer func() { _ = hub.Close() }()
 	val := json.RawMessage(`{"items":[1,2,3,4,5],"cursor":"abc"}`)
@@ -93,12 +93,12 @@ func BenchmarkCodemodeKVStoreLoad(b *testing.B) {
 	}
 }
 
-func BenchmarkCodemodePythonLoop20Calls(b *testing.B) {
+func BenchmarkPythonLoop20Calls(b *testing.B) {
 	hub := newBenchHub(10)
 	defer func() { _ = hub.Close() }()
 	ctx := context.Background()
 	st, ct := mcp.NewInMemoryTransports()
-	ss, err := newCodemodeMCPServer(hub).Connect(ctx, st, nil)
+	ss, err := NewMCPServer(hub).Connect(ctx, st, nil)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -128,12 +128,12 @@ print(n)
 	}
 }
 
-func BenchmarkCodemodeNodeLoop20Calls(b *testing.B) {
+func BenchmarkNodeLoop20Calls(b *testing.B) {
 	hub := newBenchHub(10)
 	defer func() { _ = hub.Close() }()
 	ctx := context.Background()
 	st, ct := mcp.NewInMemoryTransports()
-	ss, err := newCodemodeMCPServer(hub).Connect(ctx, st, nil)
+	ss, err := NewMCPServer(hub).Connect(ctx, st, nil)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -160,12 +160,12 @@ func BenchmarkCodemodeNodeLoop20Calls(b *testing.B) {
 	}
 }
 
-func BenchmarkCodemodePythonBatch20Calls(b *testing.B) {
+func BenchmarkPythonBatch20Calls(b *testing.B) {
 	hub := newBenchHub(10)
 	defer func() { _ = hub.Close() }()
 	ctx := context.Background()
 	st, ct := mcp.NewInMemoryTransports()
-	ss, err := newCodemodeMCPServer(hub).Connect(ctx, st, nil)
+	ss, err := NewMCPServer(hub).Connect(ctx, st, nil)
 	if err != nil {
 		b.Fatal(err)
 	}

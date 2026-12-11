@@ -268,12 +268,15 @@ test('forProfile lists only its own profile with full model_id and [PROFILE] - D
     profiles: [
       { profile: 'dev', host: 'https://dev.example.com', base: 'http://127.0.0.1:1/p/dev', models: [model('databricks-claude-opus-4-5', 'anthropic', '/v1/messages', { name: 'claude-opus-4-5' })] },
       { profile: 'prod', host: 'https://prod.example.com', base: 'http://127.0.0.1:1/p/prod', models: [model('databricks-claude-haiku-4-5', 'anthropic', '/v1/messages', { name: 'claude-haiku-4-5' })] },
+      { profile: 'gw-dev', host: 'https://dev.example.com', base: 'http://127.0.0.1:1/p/gw-dev', models: [model('system.ai.gemini-4-carbon', 'anthropic', '/v1/messages', { profile: 'gw-dev', name: 'system.ai.gemini-4-carbon' })] },
     ],
   };
   const { provider } = setup([], { listing, state: fakeState() });
   const devInfos = await provider.forProfile('dev').provideLanguageModelChatInformation();
   const prodInfos = await provider.forProfile('prod').provideLanguageModelChatInformation();
+  const gwInfos = await provider.forProfile('gw-dev').provideLanguageModelChatInformation();
   assert.deepEqual(devInfos.map((i) => [i.id, i.name, i.detail]), [['dev/databricks-claude-opus-4-5', 'databricks-claude-opus-4-5', '[dev] - DBX']]);
   assert.deepEqual(prodInfos.map((i) => [i.id, i.name, i.detail]), [['prod/databricks-claude-haiku-4-5', 'databricks-claude-haiku-4-5', '[prod] - DBX']]);
+  assert.deepEqual(gwInfos.map((i) => [i.id, i.name, i.detail]), [['gw-dev/system.ai.gemini-4-carbon', 'system.ai.gemini-4-carbon', '[gw-dev] - AI Gateway']]);
   assert.deepEqual(await provider.forProfile('missing').provideLanguageModelChatInformation(), []);
 });

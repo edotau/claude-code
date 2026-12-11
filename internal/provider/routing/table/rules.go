@@ -60,6 +60,9 @@ func (t *Table) RunnerDefault(agent route.AgentID, provider route.ProviderID, fa
 			return d.Runner, true
 		}
 	}
+	if provider == route.ProviderAIGateway {
+		return t.RunnerDefault(agent, route.ProviderDatabricks, family)
+	}
 	return "", false
 }
 

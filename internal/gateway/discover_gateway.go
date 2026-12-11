@@ -40,14 +40,14 @@ func checkDiscoverGroup(group string) error {
 
 // discoverGatewayGroup loads the gateway group from live workspace discovery or cache and adds its ids to in.
 func discoverGatewayGroup(
-	ctx context.Context, reg *registry.Registry, lazy *lazyVault, in *reach.MatrixInput, group string,
+	ctx context.Context, reg *registry.Registry, lazy *lazyVault, provider route.ProviderID, in *reach.MatrixInput, group string,
 ) (*gatewayGroup, error) {
-	if group == discoverServing {
+	if group == discoverServing && provider != route.ProviderAIGateway {
 		return nil, nil
 	}
-	spec, ok := reg.Provider(route.ProviderDatabricks)
-	if !ok || spec.GatewayEndpoint.BaseURL == "" {
-		return nil, errors.New("--group gateway requires databricks gateway_endpoint in the provider registry")
+	spec, ok := reg.Provider(provider)
+	if !ok || (spec.GatewayEndpoint.BaseURL == "" && spec.Endpoint.BaseURL == "") {
+		return nil, fmt.Errorf("--group gateway requires %s gateway endpoint in the provider registry", provider)
 	}
 	list, err := fetchOrCachedGatewayModels(ctx, reg, lazy, in.Profiles)
 	if err != nil {

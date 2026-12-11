@@ -553,6 +553,7 @@ func providerIssues(spec ProviderSpec) []string {
 // builtinDefaults is the minimal table used when no defaults document is supplied; it names no profile.
 func builtinDefaults() []ProviderSpec {
 	rows := []ProviderSpec{
+		builtinAIGateway(),
 		{
 			ID: route.ProviderAnthropic, Name: "Anthropic", Wire: route.WireAnthropic, Surface: route.SurfaceDirect,
 			BaseURL: "https://api.anthropic.com", Auth: reach.AuthKey,
@@ -588,6 +589,31 @@ func builtinDefaults() []ProviderSpec {
 		rows[i] = normalize(rows[i])
 	}
 	return rows
+}
+
+func builtinAIGateway() ProviderSpec {
+	return ProviderSpec{
+		ID: route.ProviderAIGateway, Name: "Databricks AI Gateway", Wire: route.WireAnthropic, Surface: route.SurfaceGateway,
+		Pools: []route.Pool{route.PoolAIGateway}, Auth: reach.AuthOAuth, Billing: meter.BillingAPI, LastResort: true,
+		AuthSpec: route.AuthSpec{Kind: string(reach.AuthOAuth), Header: "Authorization", Prefix: "Bearer"},
+		Endpoint: route.EndpointSpec{
+			BaseURL: "https://{host}/ai-gateway",
+			WirePaths: map[route.Wire]string{
+				route.WireAnthropic: "/anthropic",
+				route.WireOpenAI:    "/mlflow/v1",
+				route.WireResponses: "/mlflow/v1",
+				route.WireGemini:    "/gemini/v1beta",
+			},
+			HeadersDrop: []string{
+				"anthropic-beta:advanced-tool-use-2025-11-20",
+				"anthropic-beta:advisor-tool-2026-03-01",
+				"anthropic-beta:context-1m-*",
+				"anthropic-beta:extended-cache-ttl-2025-04-11",
+			},
+		},
+		ModelNaming:  route.ModelNamingSpec{ServedTemplate: "system.ai.{model}", VersionSeparator: "-"},
+		ModelAliases: map[route.ModelID]route.ModelID{"claude-fable-5-2": "claude-fable-5-2-pre-efs-zdr"},
+	}
 }
 
 func builtinDatabricks() ProviderSpec {

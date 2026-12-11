@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/driver/pi"
@@ -147,8 +148,9 @@ func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 		return nil
 	}
 	dbxModels := verifiedDatabricksModels(context.Background(), reg)
+	gwModels := verifiedAIGatewayModels(context.Background(), reg)
 	facts := map[string]pi.PoolModelFacts{}
-	for _, id := range slices.Concat(allModels, dbxModels) {
+	for _, id := range slices.Concat(allModels, dbxModels, gwModels) {
 		if _, ok := cat.Lookup(route.ModelID(id)); ok {
 			facts[id] = piModelFacts(cat, route.ModelID(id))
 		}
@@ -159,10 +161,7 @@ func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 		if spec.Disabled {
 			continue
 		}
-		listed := allModels
-		if spec.ID == route.ProviderDatabricks {
-			listed = dbxModels
-		}
+		listed := piPoolModelsFor(spec.ID, allModels, dbxModels, gwModels)
 		for _, prof := range reg.Accounts(spec.ID) {
 			if prof.Disabled {
 				continue
@@ -180,6 +179,17 @@ func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 		}
 	}
 	return out
+}
+
+func piPoolModelsFor(provider route.ProviderID, all, dbx, gw []string) []string {
+	switch provider {
+	case route.ProviderDatabricks:
+		return dbx
+	case route.ProviderAIGateway:
+		return gw
+	default:
+		return all
+	}
 }
 
 // verifiedDatabricksModels lists the plain ids with an ok serving row on an enabled Databricks profile; a missing or
@@ -203,6 +213,27 @@ func verifiedDatabricksModels(ctx context.Context, reg *registry.Registry) []str
 	}
 	if len(set) == 0 {
 		log.Warn("not verified: run claude-code gateway models --discover")
+	}
+	return slices.Sorted(maps.Keys(set))
+}
+
+func verifiedAIGatewayModels(ctx context.Context, reg *registry.Registry) []string {
+	rows, err := verifiedRows(ctx)
+	if err != nil {
+		return nil
+	}
+	enabled := map[route.ProfileID]bool{}
+	for _, prof := range reg.AIGatewayProfiles() {
+		enabled[prof.ID] = true
+	}
+	set := map[string]bool{}
+	for _, c := range rows.checks {
+		if c.Cell.Provider == route.ProviderAIGateway && enabled[c.Cell.Profile] {
+			set[string(c.Cell.Model)] = true
+		} else if c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupGateway &&
+			enabled[registry.AIGatewayProfileID(c.Cell.Profile)] {
+			set[string(c.Cell.Model)] = true
+		}
 	}
 	return slices.Sorted(maps.Keys(set))
 }

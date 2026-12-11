@@ -398,7 +398,7 @@ class ChatProvider {
         name: m.id,
         family: id,
         version: '1.0.0',
-        detail: `[${m.profile}] - DBX`,
+        detail: `[${m.profile}] - ${String(m.profile).startsWith('gw-') ? 'AI Gateway' : 'DBX'}`,
         // the window holds input and the reserved output, so the picker's input limit leaves room for the reply
         maxInputTokens: Math.max(1, (m.contextWindow || DEFAULT_INPUT) - (m.maxOutputTokens || DEFAULT_OUTPUT)),
         maxOutputTokens: m.maxOutputTokens || DEFAULT_OUTPUT,

@@ -18,7 +18,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/store/vault"
 )
@@ -247,7 +246,7 @@ func oauthConfig(provider registry.ProviderSpec, profile registry.ProfileSpec) (
 		}
 		cfg.RedirectPort = n
 	}
-	if host := workspaceHost(profile); profile.Provider == route.ProviderDatabricks && host != "" {
+	if host := workspaceHost(profile); profile.Provider.IsDatabricksWorkspace() && host != "" {
 		cfg = databricksOAuthDefaults(cfg, host)
 	}
 	if cfg.AuthURL == "" || cfg.TokenURL == "" || cfg.ClientID == "" {

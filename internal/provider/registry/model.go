@@ -340,14 +340,44 @@ func (r *Registry) Accounts(provider route.ProviderID) []ProfileSpec {
 	return r.AllProfiles(provider)
 }
 
+// AIGatewayProfilePrefix namespaces mirrored Databricks AI Gateway profiles to preserve global ProfileID uniqueness.
+const AIGatewayProfilePrefix = "gw-"
+
+// AIGatewayProfileID returns the ai-gateway profile ID paired with a Databricks workspace profile.
+func AIGatewayProfileID(dbxProfile route.ProfileID) route.ProfileID {
+	s := strings.TrimSpace(string(dbxProfile))
+	if s == "" || strings.HasPrefix(s, AIGatewayProfilePrefix) {
+		return route.ProfileID(s)
+	}
+	return route.ProfileID(AIGatewayProfilePrefix + s)
+}
+
+// AIGatewaySourceProfile strips AIGatewayProfilePrefix from a mirrored ai-gateway profile ID.
+func AIGatewaySourceProfile(gwProfile route.ProfileID) (route.ProfileID, bool) {
+	src, ok := strings.CutPrefix(string(gwProfile), AIGatewayProfilePrefix)
+	if !ok || src == "" {
+		return "", false
+	}
+	return route.ProfileID(src), true
+}
+
 // DatabricksProfiles returns the enabled Databricks profiles in the registry, whatever they are named.
 func (r *Registry) DatabricksProfiles() []ProfileSpec {
-	spec, ok := r.providers[route.ProviderDatabricks]
+	return r.enabledProfiles(route.ProviderDatabricks)
+}
+
+// AIGatewayProfiles returns the enabled AI Gateway profiles in the registry.
+func (r *Registry) AIGatewayProfiles() []ProfileSpec {
+	return r.enabledProfiles(route.ProviderAIGateway)
+}
+
+func (r *Registry) enabledProfiles(provider route.ProviderID) []ProfileSpec {
+	spec, ok := r.providers[provider]
 	if !ok || spec.Disabled {
 		return nil
 	}
 	var out []ProfileSpec
-	for _, profile := range r.AllProfiles(route.ProviderDatabricks) {
+	for _, profile := range r.AllProfiles(provider) {
 		if !profile.Disabled {
 			out = append(out, profile)
 		}

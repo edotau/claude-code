@@ -293,3 +293,32 @@ func TestEffectiveEndpointPreservesHostTemplateForBareProfileBaseURL(t *testing.
 		t.Fatalf("Endpoint(stamped) = (%q, %v), want %q", got, err, want)
 	}
 }
+
+func TestMirrorAIGatewayProfilesSharesAuth(t *testing.T) {
+	overlay := `{"schema":1,"providers":{"databricks":{"id":"databricks","profiles":{
+		"dev":{"id":"dev","provider":"databricks","endpoint":{"host":"https://dbc-dev.example"},"auth":{"kind":"oauth"}},
+		"sp-dev":{"id":"sp-dev","provider":"databricks","endpoint":{"host":"https://dbc-dev.example"},"auth":{"kind":"m2m"}},
+		"off":{"id":"off","provider":"databricks","endpoint":{"host":"https://dbc-off.example"},"auth":{"kind":"oauth"},"disabled":true}
+	}}}}`
+	reg, err := Load(nil, []byte(overlay))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if issues := reg.Issues(); len(issues) != 0 {
+		t.Fatalf("Issues = %v, want none", issues)
+	}
+	if got, want := profileIDs(reg.AIGatewayProfiles()), []route.ProfileID{"gw-dev", "gw-sp-dev"}; !slices.Equal(got, want) {
+		t.Fatalf("AIGatewayProfiles = %v, want %v", got, want)
+	}
+	spec, gwDev, ok := reg.Profile(route.ProviderAIGateway, "gw-dev")
+	if !ok {
+		t.Fatal("missing mirrored gw-dev profile")
+	}
+	if got := spec.EffectiveAuth(gwDev).SecretRef; got != SecretName(route.ProviderDatabricks, "dev", "OAUTH") {
+		t.Fatalf("gw-dev SecretRef = %q, want databricks OAuth secret", got)
+	}
+	r := route.Resolved{Provider: route.ProviderAIGateway, Profile: "gw-dev", Login: route.ProviderAIGateway.Login("gw-dev"), Wire: route.WireGemini}
+	if ep, err := Endpoint(r, spec, gwDev); err != nil || ep != "https://dbc-dev.example/ai-gateway/gemini/v1beta" {
+		t.Fatalf("Endpoint(gw-dev, gemini) = (%q, %v)", ep, err)
+	}
+}

@@ -32,7 +32,7 @@ type verifiedModel struct {
 // applyAgentModels limits a Codex-on-Databricks session's model list to the verified GPT models on the responses wire.
 // Call it after the session's cells are known: in runLaunch after sessionCells, and in PrepareDispatchHop.
 func applyAgentModels(ctx context.Context, t *launch.Target) error {
-	if t.Route.Provider != route.ProviderDatabricks || t.Agent != route.AgentCodex {
+	if !t.Route.Provider.IsDatabricksWorkspace() || t.Agent != route.AgentCodex {
 		return nil
 	}
 	profiles := cellProfiles(t.Cells)
@@ -40,7 +40,7 @@ func applyAgentModels(ctx context.Context, t *launch.Target) error {
 	if err != nil {
 		return err
 	}
-	verified, err := verifiedFamilyModels(rows.checks, t.Agent, profiles, route.WireResponses)
+	verified, err := verifiedFamilyModels(rows.checks, t.Route.Provider, t.Agent, profiles, route.WireResponses)
 	if err != nil {
 		return err
 	}
@@ -78,7 +78,7 @@ func WriteVerifiedCodexCatalog(ctx context.Context) (string, []route.ModelID, er
 			profiles = append(profiles, c.Cell.Profile)
 		}
 	}
-	verified, err := verifiedFamilyModels(rows.checks, route.AgentCodex, profiles, route.WireResponses)
+	verified, err := verifiedFamilyModels(rows.checks, route.ProviderDatabricks, route.AgentCodex, profiles, route.WireResponses)
 	if err != nil {
 		return "", nil, err
 	}
@@ -132,14 +132,17 @@ func disabledDatabricksProfiles(ctx context.Context) map[route.ProfileID]bool {
 // verifiedFamilyModels lists the ok serving rows on one of profiles, in the agent's family and served on wire, one per
 // plain id. An empty result is an error: a list is never widened to fill it.
 func verifiedFamilyModels(
-	checks []reach.Check, agent route.AgentID, profiles []route.ProfileID, wire route.Wire,
+	checks []reach.Check, provider route.ProviderID, agent route.AgentID, profiles []route.ProfileID, wire route.Wire,
 ) ([]verifiedModel, error) {
 	family := singleFamilyOf(agent, route.RunnerCLI)
 	var out []verifiedModel
 	for _, c := range checks {
 		cell := c.Cell
-		if cell.Provider != route.ProviderDatabricks || cell.Group != reach.GroupServing ||
-			!slices.Contains(profiles, cell.Profile) || modelFamilyOf(cell.Model, nil) != family || c.Wire != wire {
+		okRow := cell.Provider == route.ProviderDatabricks && cell.Group == reach.GroupServing && slices.Contains(profiles, cell.Profile)
+		if provider == route.ProviderAIGateway {
+			okRow = matchesAIGatewayProfile(cell, profiles)
+		}
+		if !okRow || modelFamilyOf(cell.Model, nil) != family || c.Wire != wire {
 			continue
 		}
 		if !slices.ContainsFunc(out, func(v verifiedModel) bool { return v.id == cell.Model }) {
@@ -148,8 +151,8 @@ func verifiedFamilyModels(
 	}
 	slices.SortFunc(out, func(a, b verifiedModel) int { return strings.Compare(string(a.id), string(b.id)) })
 	if len(out) == 0 {
-		return nil, fmt.Errorf("no %s model is verified on databricks for %v; run claude-code gateway models --discover",
-			family, profiles)
+		return nil, fmt.Errorf("no %s model is verified on %s for %v; run claude-code gateway models --discover --provider %s",
+			family, provider, profiles, provider)
 	}
 	return out, nil
 }

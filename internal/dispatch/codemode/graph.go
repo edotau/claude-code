@@ -1,4 +1,4 @@
-package agents
+package codemode
 
 import (
 	"context"
@@ -20,9 +20,9 @@ import (
 )
 
 const (
-	codemodeSliceCacheTTL     = 30 * time.Second
-	codemodeSliceCacheCap     = 128
-	codemodeSliceMaxStampFile = 32
+	sliceCacheTTL          = 30 * time.Second
+	sliceCacheCap          = 128
+	sliceCacheMaxStampFile = 32
 )
 
 type sliceFileStamp struct {
@@ -37,20 +37,20 @@ type sliceCacheEntry struct {
 	res     graph.Result
 }
 
-type codemodeSliceCache struct {
+type sliceCache struct {
 	mu      sync.Mutex
 	ttl     time.Duration
 	cap     int
 	entries map[string]sliceCacheEntry
 }
 
-var defaultCodemodeSliceCache = &codemodeSliceCache{
-	ttl:     codemodeSliceCacheTTL,
-	cap:     codemodeSliceCacheCap,
+var defaultSliceCache = &sliceCache{
+	ttl:     sliceCacheTTL,
+	cap:     sliceCacheCap,
 	entries: make(map[string]sliceCacheEntry, 32),
 }
 
-func (c *codemodeSliceCache) get(key string, now time.Time) (graph.Result, bool) {
+func (c *sliceCache) get(key string, now time.Time) (graph.Result, bool) {
 	c.mu.Lock()
 	entry, ok := c.entries[key]
 	c.mu.Unlock()
@@ -68,7 +68,7 @@ func (c *codemodeSliceCache) get(key string, now time.Time) (graph.Result, bool)
 	return res, true
 }
 
-func (c *codemodeSliceCache) put(key string, now time.Time, stamps []sliceFileStamp, res graph.Result) {
+func (c *sliceCache) put(key string, now time.Time, stamps []sliceFileStamp, res graph.Result) {
 	if len(stamps) == 0 {
 		return
 	}
@@ -111,7 +111,7 @@ func buildSliceStamps(stateDir, root string, res graph.Result) []sliceFileStamp 
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(root, p)
 		}
-		if !add(p) || len(stamps) > codemodeSliceMaxStampFile {
+		if !add(p) || len(stamps) > sliceCacheMaxStampFile {
 			return nil
 		}
 	}
@@ -131,15 +131,15 @@ type mcpGraphSliceArgs struct {
 	Limit        int      `json:"limit,omitempty" jsonschema:"Maximum slices returned (default 200, 12 for grep, -1 unbounded)"`
 }
 
-// registerCodemodeGraphTools mounts direct in-process graph_slice on the harness Meta-MCP server.
-func registerCodemodeGraphTools(s *mcp.Server) {
+// registerGraphTools mounts direct in-process graph_slice on the harness Meta-MCP server.
+func registerGraphTools(s *mcp.Server) {
 	tool := &mcp.Tool{
 		Name:        graphserve.ToolSlice,
 		Description: "Extract complete enclosing Go/Python/TS/Markdown declaration bodies plus direct caller spans in one call.",
-		Annotations: readOnlyToolAnn("Slice Declarations and Callers"),
+		Annotations: ReadOnlyToolAnn("Slice Declarations and Callers"),
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpGraphSliceArgs) (*mcp.CallToolResult, graph.Result, error) {
-		res, err := execCodemodeSlice(ctx, in)
+		res, err := execSlice(ctx, in)
 		if err != nil {
 			return nil, graph.Result{}, err
 		}
@@ -149,7 +149,7 @@ func registerCodemodeGraphTools(s *mcp.Server) {
 	})
 }
 
-func execCodemodeSlice(ctx context.Context, in mcpGraphSliceArgs) (graph.Result, error) {
+func execSlice(ctx context.Context, in mcpGraphSliceArgs) (graph.Result, error) {
 	root := paths.RepoRootOrDir(in.Root)
 	stateDir := paths.StateDir()
 	q := graph.Query{
@@ -170,7 +170,7 @@ func execCodemodeSlice(ctx context.Context, in mcpGraphSliceArgs) (graph.Result,
 	key := stateDir + "\x00" + string(keyBytes)
 	now := time.Now()
 	if kerr == nil {
-		if cached, ok := defaultCodemodeSliceCache.get(key, now); ok {
+		if cached, ok := defaultSliceCache.get(key, now); ok {
 			return cached, nil
 		}
 	}
@@ -180,23 +180,23 @@ func execCodemodeSlice(ctx context.Context, in mcpGraphSliceArgs) (graph.Result,
 	}
 	if kerr == nil && len(res.Slices) > 0 {
 		if stamps := buildSliceStamps(stateDir, root, res); len(stamps) > 0 {
-			defaultCodemodeSliceCache.put(key, now, stamps, res)
+			defaultSliceCache.put(key, now, stamps, res)
 		}
 	}
 	return res, nil
 }
 
-func (h *codemodeHub) handleRPCSlice(w http.ResponseWriter, r *http.Request) {
+func (h *Hub) handleRPCSlice(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	var req mcpGraphSliceArgs
-	if err := json.NewDecoder(io.LimitReader(r.Body, codemodeRPCBodyCap)).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, rpcBodyCap)).Decode(&req); err != nil {
 		writeRPCJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	res, err := execCodemodeSlice(r.Context(), req)
+	res, err := execSlice(r.Context(), req)
 	if err != nil {
 		writeRPCJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
 		return

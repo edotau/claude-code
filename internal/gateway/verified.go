@@ -81,7 +81,7 @@ func loadVerifiedCells(ctx context.Context) map[reach.CellID]bool {
 func markCellUnserved(stateDir string, reg *registry.Registry) func(route.Resolved, *upstream.CallError) {
 	dbPath := filepath.Join(stateDir, "providers", "reach.db")
 	return func(t route.Resolved, ce *upstream.CallError) {
-		if t.Provider != route.ProviderDatabricks || t.Profile == "" || t.Model == "" || ce == nil {
+		if !t.Provider.IsDatabricksWorkspace() || t.Profile == "" || t.Model == "" || ce == nil {
 			return
 		}
 		spec, prof, ok := reg.Profile(t.Provider, t.Profile)

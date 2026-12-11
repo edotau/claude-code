@@ -442,7 +442,7 @@ func servedModel(reg *registry.Registry) func(route.Resolved) route.ModelID {
 type slotSender struct{ inner ladder.Sender }
 
 func (s slotSender) Do(ctx context.Context, req upstream.Request) (*upstream.Response, error) {
-	if req.Target.Provider == route.ProviderDatabricks && req.Target.Login.Valid() {
+	if req.Target.Provider.IsDatabricksWorkspace() && req.Target.Login.Valid() {
 		release := HoldLoginSlot(req.Target.Login)
 		defer release()
 	}
@@ -514,7 +514,8 @@ func resolveProxyProvider(
 func planProxyRoute(
 	ctx context.Context, agent route.AgentID, rf ResolveFlags, interactive bool, gwEnv route.ProfileID,
 ) (route.RoutePlan, error) {
-	if rf.Provider != string(route.ProviderDatabricks) {
+	provID := route.ProviderID(rf.Provider)
+	if !provID.IsDatabricksWorkspace() {
 		return PlanOrWiden(ctx, agent, rf)
 	}
 	if rf.Profile == "" {
@@ -523,12 +524,12 @@ func planProxyRoute(
 		}
 		return PlanOrWiden(ctx, agent, rf)
 	}
-	if isManualProfile(ctx, route.ProviderID(rf.Provider), route.ProfileID(rf.Profile)) {
+	if isManualProfile(ctx, provID, route.ProfileID(rf.Profile)) {
 		return PlanOrWiden(ctx, agent, rf)
 	}
 	wideRF := rf
 	wideRF.Profile, wideRF.Session = "", ""
-	pinnedLogin := route.ProviderDatabricks.Login(route.ProfileID(rf.Profile))
+	pinnedLogin := provID.Login(route.ProfileID(rf.Profile))
 	plan, err := PlanOrWiden(ctx, agent, rf)
 	wide, werr := PlanOrWiden(ctx, agent, wideRF)
 	wideOK := werr == nil && len(wide.Hops) > 0

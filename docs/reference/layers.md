@@ -75,7 +75,7 @@ claude-code memory graph [--root <dir>]   # sync per-repo map into memory/codegr
 Generated from [internal/assets/layers.toml](../../internal/assets/layers.toml) and the working tree; regenerate with
 `make docs WHAT=structure FIX=1`, never by hand.
 
-<!-- graph:structure:begin rules=2b48112cbb50 tree=b397e3cc61b6 -->
+<!-- graph:structure:begin rules=0eb67c45be9a tree=0d179a8ed558 -->
 
 ```text
 layers.toml (lowest rank first; [x] = holds code)
@@ -192,7 +192,8 @@ layers.toml (lowest rank first; [x] = holds code)
 │       ├── [x] internal/dispatch/exec/  supervised hop execution, retries, answer extraction
 │       ├── [x] internal/dispatch/tree/  dispatch parent-child lineage tree
 │       ├── [x] internal/dispatch/live/  held live agent socket registry and steering
-│       └── [x] internal/dispatch/contract/  file-ownership contract lifecycle and verification
+│       ├── [x] internal/dispatch/contract/  file-ownership contract lifecycle and verification
+│       └── [x] internal/dispatch/codemode/  CodeMode script execution, progressive-disclosure MCP hub, slice cache, and loopback RPC bridge
 ├── workflow  rank 9  typed workflow engine, patterns, plans, worktree lanes, coordination, review, and evals
 │   └── [x] internal/workflow/**
 │       ├── [x] internal/workflow/pattern/  chain, spread, tournament, loop, and stage pattern runners
@@ -268,15 +269,15 @@ flowchart TB
   L_main -->|1| L_cli
   L_cli -->|15| L_ops
   L_cli -->|23| L_workflow
-  L_cli -->|33| L_dispatch
-  L_cli -->|15| L_driver
-  L_cli -->|67| L_tools
+  L_cli -->|35| L_dispatch
+  L_cli -->|14| L_driver
+  L_cli -->|60| L_tools
   L_cli -->|14| L_proxy
-  L_cli -->|66| L_provider
+  L_cli -->|67| L_provider
   L_cli -->|2| L_observe
   L_cli -->|18| L_store
-  L_cli -->|142| L_core
-  L_cli -->|142| L_platform
+  L_cli -->|138| L_core
+  L_cli -->|133| L_platform
   L_ops -->|3| L_hooks
   L_ops -->|1| L_dispatch
   L_ops -->|25| L_tools
@@ -298,16 +299,16 @@ flowchart TB
   L_workflow -->|8| L_store
   L_workflow -->|128| L_core
   L_workflow -->|52| L_platform
-  L_dispatch -->|3| L_tools
+  L_dispatch -->|11| L_tools
   L_dispatch -->|3| L_proxy
   L_dispatch -->|2| L_provider
-  L_dispatch -->|1| L_store
-  L_dispatch -->|74| L_core
-  L_dispatch -->|20| L_platform
+  L_dispatch -->|2| L_store
+  L_dispatch -->|79| L_core
+  L_dispatch -->|29| L_platform
   L_driver -->|1| L_tools
   L_driver -->|70| L_core
   L_driver -->|20| L_platform
-  L_tools -->|3| L_provider
+  L_tools -->|5| L_provider
   L_tools -->|15| L_store
   L_tools -->|121| L_core
   L_tools -->|108| L_platform

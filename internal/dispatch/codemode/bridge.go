@@ -1,4 +1,4 @@
-package agents
+package codemode
 
 import (
 	"bytes"
@@ -15,8 +15,10 @@ import (
 	"sync"
 	"time"
 
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/edotau/claude-code/internal/core/capability"
-	"github.com/edotau/claude-code/internal/gateway"
+	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textx"
@@ -25,24 +27,33 @@ import (
 )
 
 const (
-	codemodeRPCURLEnv   = "CODEMODE_RPC_URL"
-	codemodeRPCTokenEnv = "CODEMODE_RPC_TOKEN"
-	codemodeJSEnv       = "CODEMODE_JS"
-	codemodeKVValCap    = 256 << 10 // 256 KiB per stored KV value
-	codemodeKVTotalCap  = 2 << 20   // 2 MiB total KV store per session
-	codemodeRPCBodyCap  = 4 << 20   // 4 MiB max HTTP RPC body
-	codemodeDefaultLim  = 10
+	RPCURLEnv   = "CODEMODE_RPC_URL"
+	RPCTokenEnv = "CODEMODE_RPC_TOKEN"
+	JSEnv       = "CODEMODE_JS"
+	kvValCap    = 256 << 10 // 256 KiB per stored KV value
+	kvTotalCap  = 2 << 20   // 2 MiB total KV store per session
+	rpcBodyCap  = 4 << 20   // 4 MiB max HTTP RPC body
+	defaultLim  = 10
 )
 
-// codemodeToolSummary is one compact row returned by list_tools and search_tools.
-type codemodeToolSummary struct {
+// Options injects higher-layer hooks (capabilities, extra MCP tools, swarm dispatch) without upward imports.
+type Options struct {
+	LoadCapabilities func(context.Context) (capability.Set, error)
+	LoadMCPJSON      func(file string, dst map[string]mcp.ServerConfig)
+	RegisterExtra    func(*sdkmcp.Server)
+	RunSwarm         func(ctx context.Context, raw json.RawMessage) (any, error)
+	ListSwarm        func(parent ids.DispatchID) any
+}
+
+// ToolSummary is one compact row returned by list_tools and search_tools.
+type ToolSummary struct {
 	Server      string `json:"server"`
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 }
 
-// codemodeToolDetail is the full metadata returned by describe_tool for progressive disclosure.
-type codemodeToolDetail struct {
+// ToolDetail is the full metadata returned by describe_tool for progressive disclosure.
+type ToolDetail struct {
 	Server      string         `json:"server"`
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
@@ -52,7 +63,7 @@ type codemodeToolDetail struct {
 }
 
 type cachedTool struct {
-	summary   codemodeToolSummary
+	summary   ToolSummary
 	lowerName string
 	lowerSrv  string
 	lowerDesc string
@@ -64,9 +75,10 @@ type upstreamConn struct {
 	results *toolset.Registry // set when the manager caches: read-only results are kept for its TTL
 }
 
-// codemodeHub lazily connects upstream MCP servers, serves a loopback RPC bridge, and keeps session KV state.
-type codemodeHub struct {
-	mgr *mcp.Manager
+// Hub lazily connects upstream MCP servers, serves a loopback RPC bridge, and keeps session KV state.
+type Hub struct {
+	mgr  *mcp.Manager
+	opts Options
 
 	mu        sync.Mutex
 	conns     map[string]*upstreamConn
@@ -78,11 +90,12 @@ type codemodeHub struct {
 	helperDir string
 }
 
-func newCodemodeHub(cfgs map[string]mcp.ServerConfig, connect mcp.ConnectFunc, cfg mcp.ManagerConfig) *codemodeHub {
+// NewHub builds a Meta-MCP bridge hub from upstream server configs, filtering out recursive self-mounts.
+func NewHub(cfgs map[string]mcp.ServerConfig, connect mcp.ConnectFunc, cfg mcp.ManagerConfig, opts Options) *Hub {
 	clean := map[string]mcp.ServerConfig{}
 	for name, cfg := range cfgs {
 		short := strings.TrimPrefix(strings.TrimSpace(name), "mcp:")
-		if short == "" || isSelfCodemodeServer(short, cfg) || cfg.Validate() != nil {
+		if short == "" || isSelfServer(short, cfg) || cfg.Validate() != nil {
 			continue
 		}
 		cfg.Name = short
@@ -94,22 +107,26 @@ func newCodemodeHub(cfgs map[string]mcp.ServerConfig, connect mcp.ConnectFunc, c
 		clean[short] = cfg
 	}
 	mgr := mcp.NewManager(clean, connect, cfg)
-	return &codemodeHub{mgr: mgr, conns: map[string]*upstreamConn{}, kv: map[string]json.RawMessage{}}
+	return &Hub{mgr: mgr, opts: opts, conns: map[string]*upstreamConn{}, kv: map[string]json.RawMessage{}}
 }
 
-// loadCodemodeServers collects configured MCP servers from capabilities and .mcp.json files, skipping codemode itself.
-func loadCodemodeServers(ctx context.Context, workdir string, only []string) map[string]mcp.ServerConfig {
+// LoadServers collects configured MCP servers from capabilities and .mcp.json files, skipping codemode itself.
+func LoadServers(ctx context.Context, workdir string, only []string, opts Options) map[string]mcp.ServerConfig {
 	byID := map[string]mcp.ServerConfig{}
-	if set, err := gateway.LoadCapabilities(ctx); err == nil {
-		for _, item := range set.Items {
-			if item.Kind == capability.KindMCP && item.Enabled {
-				byID[item.ID] = mcp.FromCapability(item)
+	if opts.LoadCapabilities != nil {
+		if set, err := opts.LoadCapabilities(ctx); err == nil {
+			for _, item := range set.Items {
+				if item.Kind == capability.KindMCP && item.Enabled {
+					byID[item.ID] = mcp.FromCapability(item)
+				}
 			}
 		}
 	}
-	LoadMCPJSONServers(filepath.Join(paths.ConfigDir(), ".mcp.json"), byID)
-	if root, err := paths.RepoRoot(workdir); err == nil && root != "" {
-		LoadMCPJSONServers(filepath.Join(root, ".mcp.json"), byID)
+	if opts.LoadMCPJSON != nil {
+		opts.LoadMCPJSON(filepath.Join(paths.ConfigDir(), ".mcp.json"), byID)
+		if root, err := paths.RepoRoot(workdir); err == nil && root != "" {
+			opts.LoadMCPJSON(filepath.Join(root, ".mcp.json"), byID)
+		}
 	}
 	allow := map[string]bool{}
 	for _, s := range only {
@@ -120,7 +137,7 @@ func loadCodemodeServers(ctx context.Context, workdir string, only []string) map
 	out := map[string]mcp.ServerConfig{}
 	for id, cfg := range byID {
 		short := strings.TrimPrefix(strings.TrimSpace(id), "mcp:")
-		if short == "" || isSelfCodemodeServer(short, cfg) || (len(allow) > 0 && !allow[short]) {
+		if short == "" || isSelfServer(short, cfg) || (len(allow) > 0 && !allow[short]) {
 			continue
 		}
 		out[short] = cfg
@@ -128,16 +145,16 @@ func loadCodemodeServers(ctx context.Context, workdir string, only []string) map
 	return out
 }
 
-// isSelfCodemodeServer prevents agents codemode --mcp from recursively mounting itself.
-func isSelfCodemodeServer(name string, cfg mcp.ServerConfig) bool {
-	if strings.EqualFold(name, "codemode") || strings.EqualFold(name, codemodeMCPName) {
+// isSelfServer prevents agents codemode --mcp from recursively mounting itself.
+func isSelfServer(name string, cfg mcp.ServerConfig) bool {
+	if strings.EqualFold(name, "codemode") || strings.EqualFold(name, MCPName) {
 		return true
 	}
 	return slices.Contains(cfg.Args, "codemode") && (slices.Contains(cfg.Args, "--mcp") || slices.Contains(cfg.Args, "mcp"))
 }
 
 // Close tears down the loopback RPC server, helper files, and every connected upstream MCP session.
-func (h *codemodeHub) Close() error {
+func (h *Hub) Close() error {
 	h.mu.Lock()
 	srv, helperDir := h.rpcSrv, h.helperDir
 	h.rpcSrv, h.helperDir, h.conns = nil, "", map[string]*upstreamConn{}
@@ -155,7 +172,8 @@ func (h *codemodeHub) Close() error {
 	return errors.Join(errs...)
 }
 
-func (h *codemodeHub) serverNames(filter string) []string {
+// ServerNames returns configured upstream server names, optionally filtered to one name.
+func (h *Hub) ServerNames(filter string) []string {
 	if f := strings.TrimPrefix(strings.TrimSpace(filter), "mcp:"); f != "" {
 		if h.mgr.Has(f) {
 			return []string{f}
@@ -166,7 +184,7 @@ func (h *codemodeHub) serverNames(filter string) []string {
 }
 
 // ensureServer returns one upstream server's tool index, built when the manager first connects it.
-func (h *codemodeHub) ensureServer(ctx context.Context, name string) (*upstreamConn, error) {
+func (h *Hub) ensureServer(ctx context.Context, name string) (*upstreamConn, error) {
 	name = strings.TrimPrefix(strings.TrimSpace(name), "mcp:")
 	h.mu.Lock()
 	c, ok := h.conns[name]
@@ -202,7 +220,7 @@ func buildUpstreamConn(server string, tools []capability.FunctionTool, cfg mcp.M
 		desc := t.Spec().Description
 		c.tools[name] = t
 		c.cached = append(c.cached, cachedTool{
-			summary:   codemodeToolSummary{Server: server, Name: name, Description: desc},
+			summary:   ToolSummary{Server: server, Name: name, Description: desc},
 			lowerName: strings.ToLower(name),
 			lowerSrv:  lowerSrv,
 			lowerDesc: strings.ToLower(desc),
@@ -211,7 +229,7 @@ func buildUpstreamConn(server string, tools []capability.FunctionTool, cfg mcp.M
 	return c
 }
 
-func (h *codemodeHub) cachedConns(names []string) ([]*upstreamConn, bool) {
+func (h *Hub) cachedConns(names []string) ([]*upstreamConn, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	cached := make([]*upstreamConn, 0, len(names))
@@ -226,8 +244,8 @@ func (h *codemodeHub) cachedConns(names []string) ([]*upstreamConn, bool) {
 }
 
 // connectedConns resolves the requested servers without spawning goroutines when already cached or single.
-func (h *codemodeHub) connectedConns(ctx context.Context, server string) ([]*upstreamConn, []string) {
-	names := h.serverNames(server)
+func (h *Hub) connectedConns(ctx context.Context, server string) ([]*upstreamConn, []string) {
+	names := h.ServerNames(server)
 	if len(names) == 0 {
 		if strings.TrimSpace(server) != "" {
 			return nil, []string{fmt.Sprintf("unknown upstream mcp server %q", server)}
@@ -266,15 +284,15 @@ func (h *codemodeHub) connectedConns(ctx context.Context, server string) ([]*ups
 }
 
 type scoredTool struct {
-	item  codemodeToolSummary
+	item  ToolSummary
 	score int
 }
 
 // searchTools ranks discovered tools by keyword and substring match using bounded top-K insertion.
-func (h *codemodeHub) searchTools(ctx context.Context, query, server string, limit int) ([]codemodeToolSummary, []string) {
+func (h *Hub) searchTools(ctx context.Context, query, server string, limit int) ([]ToolSummary, []string) {
 	conns, errs := h.connectedConns(ctx, server)
 	if limit <= 0 {
-		limit = codemodeDefaultLim
+		limit = defaultLim
 	}
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
@@ -289,15 +307,15 @@ func (h *codemodeHub) searchTools(ctx context.Context, query, server string, lim
 			}
 		}
 	}
-	out := make([]codemodeToolSummary, len(top))
+	out := make([]ToolSummary, len(top))
 	for i, hit := range top {
 		out[i] = hit.item
 	}
 	return out, errs
 }
 
-func listCachedTools(conns []*upstreamConn, limit int) []codemodeToolSummary {
-	out := make([]codemodeToolSummary, 0, min(limit, 32))
+func listCachedTools(conns []*upstreamConn, limit int) []ToolSummary {
+	out := make([]ToolSummary, 0, min(limit, 32))
 	for _, c := range conns {
 		for i := range c.cached {
 			out = append(out, c.cached[i].summary)
@@ -356,27 +374,27 @@ func scoreCachedTool(t *cachedTool, q string, kws []string) int {
 	return score
 }
 
-func (h *codemodeHub) describeTool(ctx context.Context, server, tool string) (codemodeToolDetail, error) {
+func (h *Hub) describeTool(ctx context.Context, server, tool string) (ToolDetail, error) {
 	c, err := h.ensureServer(ctx, server)
 	if err != nil {
-		return codemodeToolDetail{}, err
+		return ToolDetail{}, err
 	}
 	fn, ok := c.tools[strings.TrimSpace(tool)]
 	if !ok {
-		return codemodeToolDetail{}, fmt.Errorf("tool %q not found on server %q", tool, server)
+		return ToolDetail{}, fmt.Errorf("tool %q not found on server %q", tool, server)
 	}
 	spec := fn.Spec()
 	var schema map[string]any
 	if sp, ok := fn.(interface{ InputSchema() map[string]any }); ok {
 		schema = sp.InputSchema()
 	}
-	return codemodeToolDetail{
+	return ToolDetail{
 		Server: strings.TrimPrefix(strings.TrimSpace(server), "mcp:"), Name: fn.Name(),
 		Description: spec.Description, Access: string(spec.Access), Idempotent: spec.Idempotent, InputSchema: schema,
 	}, nil
 }
 
-func (h *codemodeHub) callTool(ctx context.Context, server, tool string, args map[string]any) (map[string]any, error) {
+func (h *Hub) callTool(ctx context.Context, server, tool string, args map[string]any) (map[string]any, error) {
 	c, err := h.ensureServer(ctx, server)
 	if err != nil {
 		return nil, err
@@ -391,13 +409,13 @@ func (h *codemodeHub) callTool(ctx context.Context, server, tool string, args ma
 	return fn.Call(ctx, args)
 }
 
-func (h *codemodeHub) storeKV(key string, val json.RawMessage) error {
+func (h *Hub) storeKV(key string, val json.RawMessage) error {
 	key = strings.TrimSpace(key)
 	if key == "" {
 		return errors.New("key is required")
 	}
-	if len(val) > codemodeKVValCap {
-		return fmt.Errorf("value exceeds %d byte cap", codemodeKVValCap)
+	if len(val) > kvValCap {
+		return fmt.Errorf("value exceeds %d byte cap", kvValCap)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -407,15 +425,15 @@ func (h *codemodeHub) storeKV(key string, val json.RawMessage) error {
 		return nil
 	}
 	nextTotal := h.kvBytes - len(h.kv[key]) + len(val)
-	if nextTotal > codemodeKVTotalCap {
-		return fmt.Errorf("session kv store exceeds %d byte cap", codemodeKVTotalCap)
+	if nextTotal > kvTotalCap {
+		return fmt.Errorf("session kv store exceeds %d byte cap", kvTotalCap)
 	}
 	h.kv[key] = slices.Clone(val)
 	h.kvBytes = nextTotal
 	return nil
 }
 
-func (h *codemodeHub) loadKV(key string) (json.RawMessage, bool) {
+func (h *Hub) loadKV(key string) (json.RawMessage, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	v, ok := h.kv[strings.TrimSpace(key)]

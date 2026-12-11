@@ -11,6 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dispatch/codemode"
 	"github.com/edotau/claude-code/internal/verb"
 	"github.com/edotau/claude-code/internal/workflow/coord"
 )
@@ -147,7 +148,7 @@ func registerChatroomRoomsTool(s *mcp.Server) {
 	tool := &mcp.Tool{
 		Name:        "chatroom_rooms",
 		Description: "List active #rooms and @agent participants with recent message counts and previews.",
-		Annotations: readOnlyToolAnn("List Chatrooms and Agents"),
+		Annotations: codemode.ReadOnlyToolAnn("List Chatrooms and Agents"),
 	}
 	mcp.AddTool(s, tool, func(_ context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, mcpChatroomRoomsResult, error) {
 		rooms, err := openCoordStore().Rooms()

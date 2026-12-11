@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/provider/registry"
 )
 
 const (
@@ -27,9 +28,13 @@ type ExtensionResult struct {
 	Linked   []string          `json:"linked,omitempty"`
 }
 
-// ProfileTabLabel formats the Copilot Chat model picker tab label for one Databricks profile.
+// ProfileTabLabel formats the Copilot Chat model picker tab label for one Databricks or AI Gateway profile.
 func ProfileTabLabel(profile string) string {
-	return fmt.Sprintf("[%s] - DBX", strings.TrimSpace(profile))
+	p := strings.TrimSpace(profile)
+	if strings.HasPrefix(p, registry.AIGatewayProfilePrefix) {
+		return fmt.Sprintf("[%s] - AI Gateway", p)
+	}
+	return fmt.Sprintf("[%s] - DBX", p)
 }
 
 // ProfileVendorID returns a unique, deterministic VS Code chat provider vendor id for profile.

@@ -36,6 +36,7 @@ type ProviderID string
 
 // Canonical providers; profiles name accounts within these platforms.
 const (
+	ProviderAIGateway  ProviderID = "ai-gateway"
 	ProviderAnthropic  ProviderID = "anthropic"
 	ProviderDatabricks ProviderID = "databricks"
 	ProviderGitHub     ProviderID = "github"
@@ -47,10 +48,15 @@ const (
 // Valid reports a provider from the catalog, not a profile or runner.
 func (id ProviderID) Valid() bool {
 	switch id {
-	case ProviderAnthropic, ProviderDatabricks, ProviderGitHub, ProviderGoogle, ProviderMagnitude, ProviderOpenAI:
+	case ProviderAIGateway, ProviderAnthropic, ProviderDatabricks, ProviderGitHub, ProviderGoogle, ProviderMagnitude, ProviderOpenAI:
 		return true
 	}
 	return false
+}
+
+// IsDatabricksWorkspace reports providers backed by Databricks workspace hosts and OAuth/M2M credentials.
+func (id ProviderID) IsDatabricksWorkspace() bool {
+	return id == ProviderDatabricks || id == ProviderAIGateway
 }
 
 // String preserves the stored spelling, including invalid input.

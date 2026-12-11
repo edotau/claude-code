@@ -54,7 +54,7 @@ func (p *planner) quotaHealth(login route.LoginID, e reach.ReachEntry) (string, 
 	if available, until := p.quota.Available(login, e.Model, p.in.Now); !available {
 		return "quota", "observed cooldown until " + until.Format(time.RFC3339Nano)
 	}
-	if e.Provider == route.ProviderDatabricks &&
+	if e.Provider.IsDatabricksWorkspace() &&
 		!strings.HasPrefix(string(e.Model), "databricks-") &&
 		!strings.HasPrefix(string(e.Model), "system.ai.") {
 		for _, alt := range []route.ModelID{"databricks-" + e.Model, "system.ai." + e.Model} {
@@ -85,7 +85,7 @@ func modelObservedHealth(e reach.ReachEntry, state reach.LoginState, now time.Ti
 	if gate, reason := observedHealth(state.Models[e.Model], now); gate != "" {
 		return gate, reason
 	}
-	if e.Provider == route.ProviderDatabricks &&
+	if e.Provider.IsDatabricksWorkspace() &&
 		!strings.HasPrefix(string(e.Model), "databricks-") &&
 		!strings.HasPrefix(string(e.Model), "system.ai.") {
 		for _, alt := range []route.ModelID{"databricks-" + e.Model, "system.ai." + e.Model} {
@@ -135,7 +135,7 @@ func servedMatches(provider route.ProviderID, servedID, model route.ModelID) boo
 	if servedID == model {
 		return true
 	}
-	if provider != route.ProviderDatabricks {
+	if !provider.IsDatabricksWorkspace() {
 		return false
 	}
 	plain := strings.TrimPrefix(strings.TrimPrefix(string(servedID), "databricks-"), "system.ai.")
@@ -253,9 +253,14 @@ func (p *planner) coordsInPool(
 ) bool {
 	switch p.ask.Pool {
 	case route.PoolAuto:
+		if provider == route.ProviderAIGateway {
+			return p.in.Overlay.Provider == route.ProviderAIGateway || p.in.Overlay.Profile != ""
+		}
 		return true
 	case route.PoolDatabricks:
 		return provider == route.ProviderDatabricks
+	case route.PoolAIGateway:
+		return provider == route.ProviderAIGateway
 	case route.PoolNative:
 		return slices.Contains([]route.ProviderID{route.ProviderAnthropic, route.ProviderOpenAI, route.ProviderGoogle}, provider)
 	case route.PoolHybrid:
@@ -295,6 +300,8 @@ func resolve(c candidate, tier route.Tier) route.Resolved {
 	surface := route.SurfaceDirect
 	if e.Provider == route.ProviderDatabricks {
 		surface = route.SurfaceServing
+	} else if e.Provider == route.ProviderAIGateway {
+		surface = route.SurfaceGateway
 	} else if e.Runner == route.RunnerCLI || e.Runner == route.RunnerServe {
 		surface = route.SurfaceCLI
 	}

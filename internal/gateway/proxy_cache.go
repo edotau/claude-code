@@ -121,7 +121,7 @@ func (s proxyPlanSnapshot) stamp(scope route.ProviderID) proxyPlanStamp {
 	if scope == "" || scope == route.ProviderMagnitude {
 		st.training = s.training
 	}
-	if scope == "" || scope == route.ProviderDatabricks {
+	if scope == "" || scope.IsDatabricksWorkspace() {
 		st.reach = s.reach
 	}
 	for i, d := range s.logins {

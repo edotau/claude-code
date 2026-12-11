@@ -694,7 +694,8 @@ func runConfigureVSCodeModels(ctx context.Context, streams verb.IO) int {
 	if err != nil {
 		fmt.Fprintln(streams.Err, "not verified: run claude-code gateway models --discover")
 	}
-	out := vscode.VSCodeModels(report.Checks, cat, verified, holds, resolveVSCodeProxyAddr(ctx), time.Now().UTC())
+	checks := append(report.Checks, gateway.AIGatewayVSCodeChecks(ctx, env.Reg, report.Checks)...)
+	out := vscode.VSCodeModels(checks, cat, verified, holds, resolveVSCodeProxyAddr(ctx), time.Now().UTC())
 	return verb.WriteJSONExit(streams, out)
 }
 
@@ -782,8 +783,9 @@ func readyDatabricksVSCodeProfiles(ctx context.Context) []string {
 		return nil
 	}
 	cat, _ := gateway.LoadModelCatalog(env.Store)
+	checks := append(report.Checks, gateway.AIGatewayVSCodeChecks(ctx, env.Reg, report.Checks)...)
 	var out []string
-	for _, ch := range vscode.VSCodeTabChecks(report.Checks, cat) {
+	for _, ch := range vscode.VSCodeTabChecks(checks, cat) {
 		out = append(out, string(ch.Profile))
 	}
 	return out

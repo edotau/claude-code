@@ -136,15 +136,22 @@ func prepareDiscover(
 	if err != nil {
 		return nil, err
 	}
-	if opt.mode == discoverSubset {
+	if opt.mode == discoverSubset && provider != route.ProviderAIGateway {
 		if in.Models = catalogSubset(in.Models, cat); len(in.Models) == 0 {
 			return nil, errors.New("no catalog model is named by any profile listing")
 		}
 	}
 	lazy := &lazyVault{acq: auth.NewAcquirer(nil, nil)}
-	gw, err := discoverGatewayGroup(ctx, reg, lazy, &in, group)
+	effGroup := group
+	if provider == route.ProviderAIGateway {
+		effGroup = discoverGateway
+	}
+	gw, err := discoverGatewayGroup(ctx, reg, lazy, provider, &in, effGroup)
 	if err != nil {
 		return nil, err
+	}
+	if opt.mode == discoverSubset && provider == route.ProviderAIGateway && cat != nil {
+		in.Models = gatewayCatalogSubset(in.Models, cat)
 	}
 	up, err := upstream.NewCaller(upstream.Options{Creds: lazy, Forget: lazy.Forget, Profiles: reg})
 	if err != nil {
@@ -323,14 +330,26 @@ func coversProfile(in reach.MatrixInput, c reach.Cell) bool {
 	})
 }
 
-// buildDiscoverInput lists every enabled, non-manual, non-gateway Databricks profile with a cached listing.
+// gatewayCatalogSubset keeps system.ai.<id> models whose plain id is in the catalog.
+func gatewayCatalogSubset(listed []route.ModelID, cat *models.Catalog) []route.ModelID {
+	ids := cat.IDs()
+	return slices.DeleteFunc(slices.Clone(listed), func(id route.ModelID) bool {
+		plain := route.ModelID(strings.TrimPrefix(string(id), gatewayServedPrefix))
+		return !slices.Contains(ids, plain)
+	})
+}
+
+// buildDiscoverInput lists every enabled Databricks or AI Gateway profile ready for matrix discovery.
 func buildDiscoverInput(
 	reg *registry.Registry, provider route.ProviderID, only route.ProfileID,
 ) (reach.MatrixInput, map[route.LoginID][]reach.ServedModel, error) {
 	in := reach.MatrixInput{Schema: reach.MatrixSchema}
 	lists := map[route.LoginID][]reach.ServedModel{}
-	if provider != route.ProviderDatabricks {
-		return in, nil, fmt.Errorf("discovery supports provider databricks, not %q", provider)
+	if !provider.IsDatabricksWorkspace() {
+		return in, nil, fmt.Errorf("discovery supports provider databricks or ai-gateway, not %q", provider)
+	}
+	if provider == route.ProviderAIGateway {
+		return buildAIGatewayDiscoverInput(reg, only)
 	}
 	cache := dbxServedCache()
 	for _, prof := range reg.DatabricksProfiles() {
@@ -357,6 +376,31 @@ func buildDiscoverInput(
 	}
 	if len(in.Profiles) == 0 {
 		return in, nil, errors.New("no enabled profile has a cached served listing")
+	}
+	return in, lists, nil
+}
+
+func buildAIGatewayDiscoverInput(
+	reg *registry.Registry, only route.ProfileID,
+) (reach.MatrixInput, map[route.LoginID][]reach.ServedModel, error) {
+	in := reach.MatrixInput{Schema: reach.MatrixSchema}
+	lists := map[route.LoginID][]reach.ServedModel{}
+	for _, prof := range reg.AIGatewayProfiles() {
+		if only != "" && prof.ID != only {
+			continue
+		}
+		host := cmp.Or(prof.WorkspaceHost, prof.Endpoint.Host)
+		if host == "" {
+			continue
+		}
+		spec, _, _ := reg.Profile(route.ProviderAIGateway, prof.ID)
+		in.Profiles = append(in.Profiles, reach.ProfileRef{
+			Provider: route.ProviderAIGateway, Profile: prof.ID, Host: host,
+			Auth: reach.AuthKind(spec.EffectiveAuth(prof).Kind),
+		})
+	}
+	if len(in.Profiles) == 0 {
+		return in, nil, errors.New("no enabled ai-gateway profile configured")
 	}
 	return in, lists, nil
 }

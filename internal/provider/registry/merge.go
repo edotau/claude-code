@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 )
 
@@ -23,10 +24,83 @@ func mergeProviders(defaults, overlay []ProviderSpec) map[route.ProviderID]Provi
 		}
 		merged[spec.ID] = row
 	}
+	mirrorAIGatewayProfiles(merged)
 	for id, spec := range merged {
 		merged[id] = inherit(spec)
 	}
 	return merged
+}
+
+// mirrorAIGatewayProfiles mirrors each enabled Databricks profile into ai-gateway as gw-<id> sharing auth.
+func mirrorAIGatewayProfiles(merged map[route.ProviderID]ProviderSpec) {
+	dbx, hasDBX := merged[route.ProviderDatabricks]
+	gw, hasGW := merged[route.ProviderAIGateway]
+	if !hasDBX || !hasGW || dbx.Disabled || gw.Disabled || len(dbx.Profiles) == 0 {
+		return
+	}
+	taken := collectProfileIDs(merged)
+	if gw.Profiles == nil {
+		gw.Profiles = make(map[route.ProfileID]ProfileSpec, len(dbx.Profiles))
+	}
+	for _, srcID := range slices.Sorted(maps.Keys(dbx.Profiles)) {
+		src := dbx.Profiles[srcID]
+		host := cmp.Or(src.WorkspaceHost, src.Endpoint.Host, src.BaseURL)
+		if src.Disabled || src.Surface == route.SurfaceGateway || strings.TrimSpace(host) == "" {
+			continue
+		}
+		gwID := AIGatewayProfileID(srcID)
+		if _, exists := gw.Profiles[gwID]; exists || taken[gwID] {
+			continue
+		}
+		gw.Profiles[gwID] = mirroredGatewayProfile(dbx, src, srcID, gwID)
+		taken[gwID] = true
+	}
+	merged[route.ProviderAIGateway] = gw
+}
+
+func collectProfileIDs(merged map[route.ProviderID]ProviderSpec) map[route.ProfileID]bool {
+	taken := map[route.ProfileID]bool{}
+	for _, spec := range merged {
+		for id := range spec.Profiles {
+			taken[id] = true
+		}
+	}
+	return taken
+}
+
+func mirroredGatewayProfile(
+	dbx ProviderSpec, src ProfileSpec, srcID, gwID route.ProfileID,
+) ProfileSpec {
+	authSpec := dbx.EffectiveAuth(src)
+	switch authSpec.Kind {
+	case string(reach.AuthOAuth):
+		authSpec.SecretRef = cmp.Or(authSpec.SecretRef, SecretName(route.ProviderDatabricks, srcID, "OAUTH"))
+	case string(reach.AuthPAT), string(reach.AuthKey):
+		authSpec.SecretRef = cmp.Or(authSpec.SecretRef, SecretName(route.ProviderDatabricks, srcID, "TOKEN"))
+	case string(reach.AuthM2M):
+		authSpec.ClientIDRef = cmp.Or(authSpec.ClientIDRef, src.ClientIDSecret)
+		authSpec.ClientSecretRef = cmp.Or(authSpec.ClientSecretRef, src.ClientSecretName, SecretName(route.ProviderDatabricks, srcID, "M2M"))
+	}
+	opts := cloneOptions(src.Options)
+	if opts == nil {
+		opts = map[string]any{}
+	}
+	if cliProf, _ := opts["cli_profile"].(string); strings.TrimSpace(cliProf) == "" {
+		opts["cli_profile"] = string(srcID)
+	}
+	opts["source_profile"] = string(srcID)
+	host := cmp.Or(src.Endpoint.Host, src.WorkspaceHost)
+	baseURL := ""
+	if host == "" {
+		baseURL = src.BaseURL
+	}
+	return syncProfileFields(ProfileSpec{
+		ID: gwID, Provider: route.ProviderAIGateway, Account: src.Account,
+		Pools: []route.Pool{route.PoolAIGateway}, Surface: route.SurfaceGateway,
+		WorkspaceHost: src.WorkspaceHost, BaseURL: baseURL,
+		Endpoint: route.EndpointSpec{Host: host}, Auth: reach.AuthKind(authSpec.Kind),
+		AuthSpec: authSpec, Billing: src.Billing, Options: opts,
+	})
 }
 
 func mergeOverDefault(base, row ProviderSpec) ProviderSpec {

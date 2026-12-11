@@ -101,6 +101,17 @@ func verifiedCells(ctx context.Context, provider route.ProviderID) ([]reach.Cell
 	}
 	var out []reach.Cell
 	for _, c := range rows.checks {
+		if provider == route.ProviderAIGateway {
+			if c.Cell.Provider == route.ProviderAIGateway {
+				out = append(out, c.Cell)
+			} else if c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupGateway {
+				cell := c.Cell
+				cell.Provider = route.ProviderAIGateway
+				cell.Profile = route.ProfileID("gw-" + string(cell.Profile))
+				out = append(out, cell)
+			}
+			continue
+		}
 		if c.Cell.Provider == provider && c.Cell.Group == reach.GroupServing {
 			out = append(out, c.Cell)
 		}
@@ -108,12 +119,11 @@ func verifiedCells(ctx context.Context, provider route.ProviderID) ([]reach.Cell
 	return out, nil
 }
 
-// sessionCells names the cells a launch's proxy credential admits. A proxied Databricks launch with no named profile
-// admits exactly the profiles verified for the model; a named profile keeps that one; a resume admits its stored
-// cells that are still verified. Any other route runs on its own cell.
+// sessionCells names the cells a launch's proxy credential admits. A proxied Databricks/AI Gateway launch with no named
+// profile admits the profiles verified for the model; a named profile keeps that one; a resume admits stored cells.
 func sessionCells(ctx context.Context, r route.Resolved, lf launchFlags) ([]reach.CellID, error) {
 	own := []reach.CellID{routeCell(r)}
-	if !r.ViaProxy || r.Provider != route.ProviderDatabricks || isSystemAIModel(r) {
+	if !r.ViaProxy || !r.Provider.IsDatabricksWorkspace() || (r.Provider == route.ProviderDatabricks && isSystemAIModel(r)) {
 		return own, nil
 	}
 	stored := lf.resumedCells
@@ -131,12 +141,14 @@ func sessionCells(ctx context.Context, r route.Resolved, lf launchFlags) ([]reac
 	var out []reach.CellID
 	for _, c := range verified {
 		if c.Model == r.Model && (len(allowedProfiles) == 0 || slices.Contains(allowedProfiles, c.Profile)) {
-			out = append(out, c.ID())
+			if id := c.ID(); !slices.Contains(out, id) {
+				out = append(out, id)
+			}
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("no profile is verified for %s on databricks; run claude-code gateway models --discover",
-			r.Model)
+		return nil, fmt.Errorf("no profile is verified for %s on %s; run claude-code gateway models --discover --provider %s",
+			r.Model, r.Provider, r.Provider)
 	}
 	return out, nil
 }

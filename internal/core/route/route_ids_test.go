@@ -27,6 +27,12 @@ func TestIDConstructorsAndValidation(t *testing.T) {
 			t.Errorf("ModelID(%q) should be invalid", badModel)
 		}
 	}
+	if !route.ProviderAIGateway.Valid() || !route.ProviderAIGateway.IsDatabricksWorkspace() || !route.ProviderDatabricks.IsDatabricksWorkspace() {
+		t.Fatal("ProviderAIGateway/ProviderDatabricks workspace helpers failed")
+	}
+	if gwLogin := route.ProviderAIGateway.Login("gw-dev"); !gwLogin.Valid() || gwLogin.Provider() != route.ProviderAIGateway {
+		t.Fatalf("ai-gateway LoginID = %q (valid=%v)", gwLogin, gwLogin.Valid())
+	}
 	if route.AgentID("pi").Valid() || route.ProviderID("custom").Valid() {
 		t.Fatal("non-canonical agent/provider accepted")
 	}

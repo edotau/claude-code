@@ -1,4 +1,4 @@
-package agents
+package codemode
 
 import (
 	"bytes"
@@ -19,13 +19,14 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 )
 
 // bridgeEnv lazily starts the loopback HTTP bridge and returns env vars for run_script children.
-func (h *codemodeHub) bridgeEnv() ([]string, error) {
+func (h *Hub) bridgeEnv() ([]string, error) {
 	h.mu.Lock()
 	if h.rpcURL != "" {
 		env := formatBridgeEnv(h.rpcURL, h.rpcToken, h.helperDir)
@@ -36,7 +37,7 @@ func (h *codemodeHub) bridgeEnv() ([]string, error) {
 	return h.startBridge()
 }
 
-func (h *codemodeHub) startBridge() ([]string, error) {
+func (h *Hub) startBridge() ([]string, error) {
 	var tokBytes [16]byte
 	if _, err := rand.Read(tokBytes[:]); err != nil {
 		return nil, fmt.Errorf("codemode bridge token: %w", err)
@@ -73,14 +74,14 @@ func formatBridgeEnv(url, token, helperDir string) []string {
 		pyPath = helperDir + string(os.PathListSeparator) + cur
 	}
 	return []string{
-		codemodeRPCURLEnv + "=" + url,
-		codemodeRPCTokenEnv + "=" + token,
-		codemodeJSEnv + "=" + filepath.Join(helperDir, "codemode.cjs"),
+		RPCURLEnv + "=" + url,
+		RPCTokenEnv + "=" + token,
+		JSEnv + "=" + filepath.Join(helperDir, "codemode.cjs"),
 		"PYTHONPATH=" + pyPath,
 	}
 }
 
-func (h *codemodeHub) rpcHandler(token string) http.Handler {
+func (h *Hub) rpcHandler(token string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/call", h.handleRPCCall)
 	mux.HandleFunc("/call_batch", h.handleRPCCallBatch)
@@ -99,7 +100,7 @@ func (h *codemodeHub) rpcHandler(token string) http.Handler {
 	})
 }
 
-func (h *codemodeHub) handleRPCCallBatch(w http.ResponseWriter, r *http.Request) {
+func (h *Hub) handleRPCCallBatch(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -116,7 +117,7 @@ func (h *codemodeHub) handleRPCCallBatch(w http.ResponseWriter, r *http.Request)
 	var req struct {
 		Calls []batchCall `json:"calls"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, codemodeRPCBodyCap)).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, rpcBodyCap)).Decode(&req); err != nil {
 		writeRPCJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
@@ -130,7 +131,7 @@ func (h *codemodeHub) handleRPCCallBatch(w http.ResponseWriter, r *http.Request)
 	writeRPCJSON(w, http.StatusOK, map[string]any{"results": results})
 }
 
-func (h *codemodeHub) handleRPCCall(w http.ResponseWriter, r *http.Request) {
+func (h *Hub) handleRPCCall(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -140,7 +141,7 @@ func (h *codemodeHub) handleRPCCall(w http.ResponseWriter, r *http.Request) {
 		Tool   string         `json:"tool"`
 		Args   map[string]any `json:"args"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, codemodeRPCBodyCap)).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, rpcBodyCap)).Decode(&req); err != nil {
 		writeRPCJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
@@ -152,19 +153,19 @@ func (h *codemodeHub) handleRPCCall(w http.ResponseWriter, r *http.Request) {
 	writeRPCJSON(w, http.StatusOK, map[string]any{"result": res})
 }
 
-func (h *codemodeHub) handleRPCTools(w http.ResponseWriter, r *http.Request) {
+func (h *Hub) handleRPCTools(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
 	srv := r.URL.Query().Get("server")
 	tools, errs := h.searchTools(r.Context(), q, srv, 50)
 	writeRPCJSON(w, http.StatusOK, map[string]any{"tools": tools, "errors": errs})
 }
 
-func (h *codemodeHub) handleRPCStore(w http.ResponseWriter, r *http.Request) {
+func (h *Hub) handleRPCStore(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Key   string          `json:"key"`
 		Value json.RawMessage `json:"value"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, codemodeRPCBodyCap)).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, rpcBodyCap)).Decode(&req); err != nil {
 		writeRPCJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
@@ -175,7 +176,7 @@ func (h *codemodeHub) handleRPCStore(w http.ResponseWriter, r *http.Request) {
 	writeRPCJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (h *codemodeHub) handleRPCLoad(w http.ResponseWriter, r *http.Request) {
+func (h *Hub) handleRPCLoad(w http.ResponseWriter, r *http.Request) {
 	val, ok := h.loadKV(r.URL.Query().Get("key"))
 	if !ok {
 		writeRPCJSON(w, http.StatusOK, map[string]any{"found": false})
@@ -184,18 +185,26 @@ func (h *codemodeHub) handleRPCLoad(w http.ResponseWriter, r *http.Request) {
 	writeRPCJSON(w, http.StatusOK, map[string]any{"found": true, "value": val})
 }
 
-func (h *codemodeHub) handleRPCSwarm(w http.ResponseWriter, r *http.Request) {
+func (h *Hub) handleRPCSwarm(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		parent := ids.DispatchID(cmp.Or(strings.TrimSpace(r.URL.Query().Get("parent")), strings.TrimSpace(os.Getenv(DispatchIDEnv))))
-		writeRPCJSON(w, http.StatusOK, ListSwarmChildren(parent))
+		if h.opts.ListSwarm == nil {
+			writeRPCJSON(w, http.StatusNotImplemented, map[string]any{"error": "swarm status is not wired"})
+			return
+		}
+		parent := ids.DispatchID(cmp.Or(strings.TrimSpace(r.URL.Query().Get("parent")), strings.TrimSpace(os.Getenv(subagents.DispatchIDEnv))))
+		writeRPCJSON(w, http.StatusOK, h.opts.ListSwarm(parent))
 	case http.MethodPost:
-		var req SwarmRequest
-		if err := json.NewDecoder(io.LimitReader(r.Body, codemodeRPCBodyCap)).Decode(&req); err != nil {
+		if h.opts.RunSwarm == nil {
+			writeRPCJSON(w, http.StatusNotImplemented, map[string]any{"error": "swarm dispatch is not wired"})
+			return
+		}
+		raw, err := io.ReadAll(io.LimitReader(r.Body, rpcBodyCap))
+		if err != nil {
 			writeRPCJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}
-		rep, err := RunSwarm(r.Context(), req)
+		rep, err := h.opts.RunSwarm(r.Context(), raw)
 		if err != nil {
 			writeRPCJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
@@ -212,10 +221,10 @@ func writeRPCJSON(w http.ResponseWriter, status int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
-// invokeBridgeRPC calls the active CODEMODE_RPC_URL loopback server from CLI helper flags (--call, --store, --load).
-func invokeBridgeRPC(ctx context.Context, method, path string, payload any) ([]byte, error) {
-	base := strings.TrimRight(os.Getenv(codemodeRPCURLEnv), "/")
-	token := os.Getenv(codemodeRPCTokenEnv)
+// InvokeBridgeRPC calls the active CODEMODE_RPC_URL loopback server from CLI helper flags (--call, --store, --load).
+func InvokeBridgeRPC(ctx context.Context, method, path string, payload any) ([]byte, error) {
+	base := strings.TrimRight(os.Getenv(RPCURLEnv), "/")
+	token := os.Getenv(RPCTokenEnv)
 	if base == "" || token == "" {
 		return nil, errors.New("codemode RPC bridge is not active (run inside an agents codemode --mcp run_script)")
 	}
@@ -240,7 +249,7 @@ func invokeBridgeRPC(ctx context.Context, method, path string, payload any) ([]b
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, codemodeRPCBodyCap))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, rpcBodyCap))
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +259,7 @@ func invokeBridgeRPC(ctx context.Context, method, path string, payload any) ([]b
 	return raw, nil
 }
 
-const codemodePyHelper = `import http.client, json, os, threading, urllib.parse
+const pyHelper = `import http.client, json, os, threading, urllib.parse
 
 _parsed = urllib.parse.urlsplit(os.environ["CODEMODE_RPC_URL"])
 _host = _parsed.hostname or "127.0.0.1"
@@ -329,7 +338,7 @@ def slice(targets=None, callers=5, max_lines=160, no_callers=False, tests=False,
     return _req("POST", "/slice", body)
 `
 
-const codemodeJSHelper = `const http = require("http");
+const jsHelper = `const http = require("http");
 const base = new URL(process.env.CODEMODE_RPC_URL);
 const auth = "Bearer " + process.env.CODEMODE_RPC_TOKEN;
 const agent = new http.Agent({ keepAlive: true, maxSockets: 8 });
@@ -375,11 +384,11 @@ func writeBridgeHelpers() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("create codemode helpers dir: %w", err)
 	}
-	if err := fsx.WriteAtomic(filepath.Join(dir, "codemode.py"), []byte(codemodePyHelper), 0o600); err != nil {
+	if err := fsx.WriteAtomic(filepath.Join(dir, "codemode.py"), []byte(pyHelper), 0o600); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", err
 	}
-	if err := fsx.WriteAtomic(filepath.Join(dir, "codemode.cjs"), []byte(codemodeJSHelper), 0o600); err != nil {
+	if err := fsx.WriteAtomic(filepath.Join(dir, "codemode.cjs"), []byte(jsHelper), 0o600); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", err
 	}

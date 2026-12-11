@@ -1,6 +1,7 @@
 package vscode
 
 import (
+	"cmp"
 	"context"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	dbx "github.com/edotau/claude-code/internal/provider/databricks"
 	"github.com/edotau/claude-code/internal/provider/inventory"
+	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/store/reachdb"
 )
@@ -54,7 +56,7 @@ func VSCodeModels(
 	for _, ch := range tabs {
 		prof := string(ch.Profile)
 		rows := buildVSCodeModelsForSurface(ch.Surface, ch.Models, cat, logins[ch.Login], now)
-		if ch.Surface != route.SurfaceGateway { // an unset surface is serving
+		if ch.Account.Provider == route.ProviderAIGateway || ch.Surface != route.SurfaceGateway {
 			rows = onlyVerified(rows, ch.Profile, verified)
 		}
 		out.Profiles = append(out.Profiles, VSCodeProfileModels{
@@ -68,7 +70,7 @@ func VSCodeModels(
 	return out
 }
 
-// LoadVSCodeVerified keys the ok serving rows of the reach store at path; a missing store yields an empty set.
+// LoadVSCodeVerified keys ok serving and AI Gateway rows of reach.db; a missing store yields an empty set.
 func LoadVSCodeVerified(ctx context.Context, path string) (map[string]bool, error) {
 	set := map[string]bool{}
 	db, err := reachdb.OpenReadOnly(ctx, path)
@@ -78,8 +80,13 @@ func LoadVSCodeVerified(ctx context.Context, path string) (map[string]bool, erro
 	defer func() { _ = db.Close() }()
 	checks, err := db.Verified(ctx)
 	for _, c := range checks {
-		if c.Cell.Group == reach.GroupServing {
+		switch {
+		case c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupServing:
 			set[VSCodeVerifiedKey(c.Cell.Profile, c.Cell.Model)] = true
+		case c.Cell.Provider == route.ProviderAIGateway:
+			set[VSCodeVerifiedKey(c.Cell.Profile, c.Cell.Model)] = true
+		case c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupGateway:
+			set[VSCodeVerifiedKey(registry.AIGatewayProfileID(c.Cell.Profile), c.Cell.Model)] = true
 		}
 	}
 	return set, err
@@ -113,7 +120,7 @@ func buildVSCodeModelsForSurface(
 			continue
 		}
 		clientWire := m.Wire
-		if surface == route.SurfaceGateway && clientWire == route.WireGemini {
+		if clientWire == route.WireGemini {
 			// VS Code speaks anthropic/openai/responses to the loopback proxy, which translates onto gemini/v1beta.
 			clientWire = route.WireAnthropic
 		}
@@ -126,9 +133,10 @@ func buildVSCodeModelsForSurface(
 		if inventory.IsModelDeprecated(st, route.ModelID(plain), now) {
 			continue
 		}
+		family := inferModelFamily(m.Family, plain, cat)
 		rec := vscodeModelRecord{
 			ModelID: id, Name: id, Wire: string(clientWire), Path: wirePath, ToolCalling: true,
-			Vision: isVisionFamily(m.Family),
+			Vision: isVisionFamily(family),
 		}
 		if cat != nil {
 			if meta, ok := cat.Lookup(route.ModelID(plain)); ok {
@@ -139,6 +147,28 @@ func buildVSCodeModelsForSurface(
 		rows = append(rows, rec)
 	}
 	return rows
+}
+
+func inferModelFamily(listed, plain string, cat *models.Catalog) string {
+	if s := strings.TrimSpace(listed); s != "" {
+		return s
+	}
+	if cat != nil {
+		if meta, ok := cat.Lookup(route.ModelID(plain)); ok && meta.Family != "" {
+			return meta.Family
+		}
+	}
+	low := strings.ToLower(plain)
+	switch {
+	case strings.HasPrefix(low, "gemini-"):
+		return "gemini"
+	case strings.HasPrefix(low, "claude-"):
+		return "claude"
+	case strings.HasPrefix(low, "gpt-"):
+		return "gpt"
+	default:
+		return ""
+	}
 }
 
 func isVisionFamily(family string) bool {
@@ -186,8 +216,10 @@ func VSCodeTabChecks(checks []dbx.ProfileCheck, cat *models.Catalog) []dbx.Profi
 }
 
 func vscodeTabKey(ch dbx.ProfileCheck) string {
-	if ch.Surface != "" && ch.Surface != route.SurfaceServing {
-		return string(ch.Surface) + ":" + string(ch.Profile)
+	host := strings.TrimRight(strings.ToLower(ch.Host), "/")
+	surf := cmp.Or(ch.Surface, route.SurfaceServing)
+	if host == "" {
+		return string(surf) + ":" + string(ch.Profile)
 	}
-	return strings.TrimRight(strings.ToLower(ch.Host), "/")
+	return string(surf) + ":" + host
 }

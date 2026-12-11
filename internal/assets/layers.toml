@@ -258,6 +258,9 @@ within = "isolated"
   [[layer.sub]]
   dir   = "internal/dispatch/contract"
   about = "file-ownership contract lifecycle and verification"
+  [[layer.sub]]
+  dir   = "internal/dispatch/codemode"
+  about = "CodeMode script execution, progressive-disclosure MCP hub, slice cache, and loopback RPC bridge"
 
 [[layer]]
 name  = "workflow"

@@ -1,14 +1,18 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
+	dbx "github.com/edotau/claude-code/internal/provider/databricks"
 	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
@@ -17,16 +21,123 @@ import (
 // endpoint is the gateway row's endpoint on the cell's own host; a missing part is an error, never a substitute.
 func (g *gatewayGroup) endpoint(host string, wire route.Wire) (route.EndpointSpec, error) {
 	eff := g.spec.GatewayEndpoint.Clone()
+	if eff.BaseURL == "" {
+		eff = g.spec.Endpoint.Clone()
+	}
 	switch {
 	case strings.TrimSpace(host) == "":
 		return route.EndpointSpec{}, errors.New("gateway call: the profile has no workspace host")
 	case !strings.Contains(eff.BaseURL, "{host}"):
-		return route.EndpointSpec{}, fmt.Errorf("databricks gateway_endpoint: base_url %q has no {host}", eff.BaseURL)
+		return route.EndpointSpec{}, fmt.Errorf("gateway endpoint: base_url %q has no {host}", eff.BaseURL)
 	case eff.WirePaths[wire] == "":
-		return route.EndpointSpec{}, fmt.Errorf("databricks gateway_endpoint: no wire_paths entry for wire %q", wire)
+		return route.EndpointSpec{}, fmt.Errorf("gateway endpoint: no wire_paths entry for wire %q", wire)
 	}
 	eff.Host = host
 	return eff, nil
+}
+
+// isAIGatewayVerified reports whether gwProfile has a verified AI Gateway row (with legacy fallback).
+func isAIGatewayVerified(v map[reach.CellID]bool, gwProfile route.ProfileID, plain route.ModelID) bool {
+	if v[reach.Cell{Provider: route.ProviderAIGateway, Profile: gwProfile, Group: reach.GroupGateway, Model: plain}.ID()] {
+		return true
+	}
+	if v[reach.Cell{Provider: route.ProviderAIGateway, Profile: gwProfile, Group: reach.GroupServing, Model: plain}.ID()] {
+		return true
+	}
+	if src, ok := registry.AIGatewaySourceProfile(gwProfile); ok {
+		return v[reach.Cell{Provider: route.ProviderDatabricks, Profile: src, Group: reach.GroupGateway, Model: plain}.ID()]
+	}
+	return false
+}
+
+// aiGatewayProfileServed builds an ai-gateway profile's listing from gateway cache and reach.db rows.
+func aiGatewayProfileServed(
+	ctx context.Context, cache *inventory.ServedCache, gwProfile route.ProfileID, verified map[reach.CellID]bool,
+) []reach.ServedModel {
+	byID := map[route.ModelID]reach.ServedModel{}
+	if cache != nil {
+		if entry, ok := cache.Entry(gatewayCacheKey); ok {
+			for _, m := range entry.Models {
+				plain := route.ModelID(strings.TrimPrefix(string(m.ID), gatewayServedPrefix))
+				if !isAIGatewayVerified(verified, gwProfile, plain) {
+					continue
+				}
+				m.ID = plain
+				m.Served = route.ModelID(gatewayServedPrefix) + plain
+				m.Ready = true
+				byID[plain] = m
+			}
+		}
+	}
+	if rows, err := verifiedRows(ctx); err == nil {
+		src, hasSrc := registry.AIGatewaySourceProfile(gwProfile)
+		for _, c := range rows.checks {
+			matchGW := c.Cell.Provider == route.ProviderAIGateway && c.Cell.Profile == gwProfile
+			matchLegacy := hasSrc && c.Cell.Provider == route.ProviderDatabricks && c.Cell.Profile == src && c.Cell.Group == reach.GroupGateway
+			if !matchGW && !matchLegacy {
+				continue
+			}
+			if _, exists := byID[c.Cell.Model]; exists {
+				continue
+			}
+			byID[c.Cell.Model] = reach.ServedModel{
+				ID: c.Cell.Model, Served: cmp.Or(c.Served, route.ModelID(gatewayServedPrefix)+c.Cell.Model),
+				Wire: c.Wire, Task: "llm/v1/chat", Ready: true,
+			}
+		}
+	}
+	out := make([]reach.ServedModel, 0, len(byID))
+	for _, id := range slices.Sorted(maps.Keys(byID)) {
+		out = append(out, byID[id])
+	}
+	return out
+}
+
+// AIGatewayVSCodeChecks builds VS Code picker ProfileCheck tabs for mirrored ai-gateway profiles using verified rows.
+func AIGatewayVSCodeChecks(ctx context.Context, reg *registry.Registry, dbxChecks []dbx.ProfileCheck) []dbx.ProfileCheck {
+	if reg == nil {
+		return nil
+	}
+	byProfile := make(map[route.ProfileID]dbx.ProfileCheck, len(dbxChecks))
+	for _, ch := range dbxChecks {
+		byProfile[ch.Profile] = ch
+	}
+	verified := loadVerifiedCells(ctx)
+	cache := dbxServedCache()
+	now := time.Now().UTC()
+	var out []dbx.ProfileCheck
+	for _, prof := range reg.AIGatewayProfiles() {
+		served := aiGatewayProfileServed(ctx, cache, prof.ID, verified)
+		if len(served) == 0 {
+			continue
+		}
+		modelsList := make([]reach.ServedModel, 0, len(served))
+		for _, m := range served {
+			m.ID = cmp.Or(m.Served, route.ModelID(gatewayServedPrefix)+m.ID)
+			modelsList = append(modelsList, m)
+		}
+		ch := dbx.ProfileCheck{
+			Profile: prof.ID, Login: route.ProviderAIGateway.Login(prof.ID),
+			Surface: route.SurfaceGateway, Host: cmp.Or(prof.WorkspaceHost, prof.Endpoint.Host),
+			Auth: prof.Auth, Health: reach.HealthOK, Models: modelsList, CheckedAt: now,
+			Account: reach.AccountBinding{
+				Provider: route.ProviderAIGateway, Profile: prof.ID,
+				HostURL: cmp.Or(prof.WorkspaceHost, prof.Endpoint.Host),
+				Auth:    reach.AccountAuth{Kind: prof.Auth, Health: reach.HealthOK},
+			},
+		}
+		if srcID, ok := registry.AIGatewaySourceProfile(prof.ID); ok {
+			if src, found := byProfile[srcID]; found {
+				ch.Host = cmp.Or(src.Host, ch.Host)
+				ch.Health = src.Health
+				ch.SP, ch.UserOAuth = src.SP, src.UserOAuth
+				ch.Account = src.Account
+				ch.Account.Provider, ch.Account.Profile = route.ProviderAIGateway, prof.ID
+			}
+		}
+		out = append(out, ch)
+	}
+	return out
 }
 
 // gatewayVerified is true when the reach store holds an ok row in group for the plain model on the profile.

@@ -229,7 +229,7 @@ func newResolveFlagSet(name string, rf *ResolveFlags) *flag.FlagSet {
 	fs.StringVar(&rf.Runner, "runner", "", "execution runner (cli|pi|serve|sdk|http|auto)")
 	fs.StringVar(&rf.Tier, "tier", "", "routing tier (fast|standard|deep|frontier)")
 	fs.StringVar(&rf.Effort, "effort", "", "reasoning effort (minimal|low|medium|high|xhigh)")
-	fs.StringVar(&rf.Pool, "pool", "", "routing pool (auto|claude|native|hybrid|databricks|manual)")
+	fs.StringVar(&rf.Pool, "pool", "", "routing pool (auto|claude|native|hybrid|databricks|ai-gateway|manual)")
 	fs.StringVar(&rf.Fallback, "fallback", "", "fallback mode (none|pin|agents|all)")
 	fs.StringVar(&rf.Task, "task", "", "task prompt text for tier classification")
 	fs.StringVar(&rf.Format, "format", "text", "output format (text|json)")
@@ -299,15 +299,27 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 
 // resolveProviderModelAlias maps a requested canonical model to a provider's explicit alias (e.g. fable on Databricks).
 func resolveProviderModelAlias(reg *registry.Registry, cat *models.Catalog, rf ResolveFlags) string {
-	if rf.Model == "" || (rf.Provider != string(route.ProviderDatabricks) && rf.Pool != string(route.PoolDatabricks)) {
+	if rf.Model == "" {
+		return rf.Model
+	}
+	provID := route.ProviderID(rf.Provider)
+	if provID == "" {
+		switch route.Pool(rf.Pool) {
+		case route.PoolDatabricks:
+			provID = route.ProviderDatabricks
+		case route.PoolAIGateway:
+			provID = route.ProviderAIGateway
+		}
+	}
+	if !provID.IsDatabricksWorkspace() {
 		return rf.Model
 	}
 	canon := route.ModelID(rf.Model)
 	if c, ok := cat.Canonical(rf.Model); ok {
 		canon = c
 	}
-	if dbx, ok := reg.Provider(route.ProviderDatabricks); ok {
-		if mapped := dbx.ResolveModel(canon); mapped != canon {
+	if spec, ok := reg.Provider(provID); ok {
+		if mapped := spec.ResolveModel(canon); mapped != canon {
 			return string(mapped)
 		}
 	}
@@ -652,12 +664,13 @@ func buildGatewayInventory(
 			continue
 		}
 		profiles := reg.Accounts(spec.ID)
-		cells = appendProviderCells(cells, logins, served, spec, profiles, cat, cache, now, filter, verified, gw)
+		cells = appendProviderCells(ctx, cells, logins, served, spec, profiles, cat, cache, now, filter, verified, gw)
 	}
 	return inventory.Build(now, logins, served, cells), nil
 }
 
 func appendProviderCells(
+	ctx context.Context,
 	cells []inventory.CellSpec,
 	logins map[route.LoginID]reach.LoginState,
 	served map[route.LoginID][]reach.ServedModel,
@@ -671,7 +684,7 @@ func appendProviderCells(
 	gw *gatewayGroup,
 ) []inventory.CellSpec {
 	for _, prof := range profiles {
-		if prof.Disabled || prof.Surface == route.SurfaceGateway || (filter.profile != "" && prof.ID != filter.profile) {
+		if prof.Disabled || (spec.ID == route.ProviderDatabricks && prof.Surface == route.SurfaceGateway) || (filter.profile != "" && prof.ID != filter.profile) {
 			continue
 		}
 		if !admitProfile(prof, filter) || (filter.noSub && subscriptionBilled(prof)) {
@@ -685,8 +698,8 @@ func appendProviderCells(
 		}
 		login := spec.ID.Login(prof.ID)
 		stampLoginHost(logins, login, spec, prof)
-		if models, ok, _ := cache.Get(string(login), now); ok {
-			served[login] = models
+		if list := profileServedModels(ctx, cache, spec.ID, prof.ID, login, now, verified); len(list) > 0 {
+			served[login] = list
 		}
 		modelIDs := modelsForProfile(spec, prof, served[login], cat)
 		byWire := groupModelsByWireFor(spec, prof, modelIDs, served[login], cat)
@@ -699,24 +712,41 @@ func appendProviderCells(
 			}
 			cells = appendAgentCellsWith(cells, spec, prof, login, agent, byWire, cat, requireServed, asked, filter.direct)
 		}
-		if prof.Surface != route.SurfaceGateway { // the gateway group has no rows yet; it is not part of rotation
-			requireVerified(cells[first:], spec.ID, prof.ID, verified)
+		requireVerified(cells[first:], spec.ID, prof.ID, verified)
+		if spec.ID == route.ProviderDatabricks && prof.Surface != route.SurfaceGateway {
 			cells = gw.profileCells(cells, served, spec, prof, login, cat, filter, asked, verified)
 		}
 	}
 	return cells
 }
 
-// requireVerified limits Databricks serving-endpoint cells to models with an ok serving row for the profile.
+func profileServedModels(
+	ctx context.Context, cache *inventory.ServedCache, provider route.ProviderID, profile route.ProfileID,
+	login route.LoginID, now time.Time, verified map[reach.CellID]bool,
+) []reach.ServedModel {
+	if models, ok, _ := cache.Get(string(login), now); ok {
+		return models
+	}
+	if provider == route.ProviderAIGateway {
+		return aiGatewayProfileServed(ctx, cache, profile, verified)
+	}
+	return nil
+}
+
+// requireVerified limits Databricks and AI Gateway cells to models with an ok reach.db row for the profile.
 func requireVerified(cells []inventory.CellSpec, p route.ProviderID, prof route.ProfileID, verified map[reach.CellID]bool) {
-	if p != route.ProviderDatabricks {
+	if !p.IsDatabricksWorkspace() {
 		return
 	}
 	for i := range cells {
 		ok := map[route.ModelID]bool{}
 		for _, m := range cells[i].Models {
-			id := reach.Cell{Provider: p, Profile: prof, Group: reach.GroupServing, Model: m}.ID()
-			ok[m] = verified[id]
+			if p == route.ProviderAIGateway {
+				ok[m] = isAIGatewayVerified(verified, prof, m)
+			} else {
+				id := reach.Cell{Provider: p, Profile: prof, Group: reach.GroupServing, Model: m}.ID()
+				ok[m] = verified[id]
+			}
 		}
 		cells[i].RequireVerified, cells[i].Verified = true, ok
 	}
@@ -868,7 +898,7 @@ func modelsForProvider(spec registry.ProviderSpec, listed []reach.ServedModel, c
 	var out []route.ModelID
 	for _, id := range cat.IDs() {
 		meta, ok := cat.Lookup(id)
-		if ok && (meta.Wire == spec.Wire || spec.ID == route.ProviderDatabricks || spec.ID == route.ProviderGitHub) {
+		if ok && (meta.Wire == spec.Wire || spec.ID.IsDatabricksWorkspace() || spec.ID == route.ProviderGitHub) {
 			out = append(out, id)
 		}
 	}
@@ -922,7 +952,7 @@ func StampResolved(reg *registry.Registry, r route.Resolved) route.Resolved {
 	if !ok {
 		return r
 	}
-	if !r.ViaProxy {
+	if !r.ViaProxy || prov.ID == route.ProviderAIGateway {
 		if surf := prov.EffectiveSurface(prof); surf != "" {
 			r.Surface = surf
 		}

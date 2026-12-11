@@ -29,12 +29,13 @@ func TestStageAndLinkDatabricksExtension(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(srcDir, "extension.js"), []byte("// ext\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res, err := StageExtension(srcDir, stageDir, []string{"dev", "prod", "dev"})
-	if err != nil || res.ID != "claude-code.databricks-models-0.1.0" || len(res.Profiles) != 2 {
+	res, err := StageExtension(srcDir, stageDir, []string{"dev", "prod", "gw-dev", "dev"})
+	if err != nil || res.ID != "claude-code.databricks-models-0.1.0" || len(res.Profiles) != 3 {
 		t.Fatalf("StageExtension = (%+v, %v)", res, err)
 	}
 	raw, err := os.ReadFile(filepath.Join(stageDir, "package.json"))
-	if err != nil || !strings.Contains(string(raw), `"[dev] - DBX"`) || !strings.Contains(string(raw), `"[prod] - DBX"`) {
+	if err != nil || !strings.Contains(string(raw), `"[dev] - DBX"`) || !strings.Contains(string(raw), `"[prod] - DBX"`) ||
+		!strings.Contains(string(raw), `"[gw-dev] - AI Gateway"`) {
 		t.Fatalf("staged package.json missing profile tab labels:\n%s", raw)
 	}
 	linked, err := LinkExtension(filepath.Join(root, "home"), stageDir, res.ID)

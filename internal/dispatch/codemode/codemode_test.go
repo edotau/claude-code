@@ -1,4 +1,4 @@
-package agents
+package codemode
 
 import (
 	"bytes"
@@ -14,7 +14,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	toolmcp "github.com/edotau/claude-code/internal/tools/mcp"
-	"github.com/edotau/claude-code/internal/verb"
 )
 
 func TestExecScriptLanguages(t *testing.T) {
@@ -33,16 +32,16 @@ func TestExecScriptLanguages(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.lang, func(t *testing.T) {
-			res, err := execScript(ctx, scriptRequest{Schema: scriptSchema, Language: tc.lang, Script: tc.script})
+			res, err := ExecScript(ctx, ScriptRequest{Schema: ScriptSchema, Language: tc.lang, Script: tc.script})
 			if err != nil {
-				t.Fatalf("execScript(%s): %v", tc.lang, err)
+				t.Fatalf("ExecScript(%s): %v", tc.lang, err)
 			}
 			if res.ExitCode != 0 || strings.TrimSpace(res.Stdout) != tc.want {
-				t.Fatalf("execScript(%s) = {exit:%d stdout:%q stderr:%q}, want %q", tc.lang, res.ExitCode, res.Stdout, res.Stderr, tc.want)
+				t.Fatalf("ExecScript(%s) = {exit:%d stdout:%q stderr:%q}, want %q", tc.lang, res.ExitCode, res.Stdout, res.Stderr, tc.want)
 			}
 		})
 	}
-	if _, err := execScript(ctx, scriptRequest{Schema: scriptSchema, Language: "ruby", Script: "puts 1"}); err == nil {
+	if _, err := ExecScript(ctx, ScriptRequest{Schema: ScriptSchema, Language: "ruby", Script: "puts 1"}); err == nil {
 		t.Fatal("unsupported language succeeded, want error")
 	}
 }
@@ -55,13 +54,13 @@ func TestCodemodeScriptAutoFormatsAndLintsEdits(t *testing.T) {
 		t.Fatalf("git init: %v (%s)", err, out)
 	}
 	t.Chdir(repo)
-	res, err := execScript(context.Background(), scriptRequest{
-		Schema:   scriptSchema,
+	res, err := ExecScript(context.Background(), ScriptRequest{
+		Schema:   ScriptSchema,
 		Language: "python",
 		Script:   `open("gen.go","w").write("package p\n// " + "x"*125 + "\nfunc   Gen( a int )int{return a+1}\n")`,
 	})
 	if err != nil || res.ExitCode != 0 {
-		t.Fatalf("execScript = (%+v, %v)", res, err)
+		t.Fatalf("ExecScript = (%+v, %v)", res, err)
 	}
 	if !slices.Equal(res.Formatted, []string{"gen.go"}) {
 		t.Fatalf("Formatted = %v, want [gen.go]", res.Formatted)
@@ -104,10 +103,10 @@ func startUpstreamDemoMCP(t *testing.T, ctx context.Context) toolmcp.ConnectFunc
 	}
 }
 
-func connectTestCodemodeMCP(t *testing.T, ctx context.Context, hub *codemodeHub) *mcp.ClientSession {
+func connectTestCodemodeMCP(t *testing.T, ctx context.Context, hub *Hub) *mcp.ClientSession {
 	t.Helper()
 	st, ct := mcp.NewInMemoryTransports()
-	ss, err := newCodemodeMCPServer(hub).Connect(ctx, st, nil)
+	ss, err := NewMCPServer(hub).Connect(ctx, st, nil)
 	if err != nil {
 		t.Fatalf("server connect: %v", err)
 	}
@@ -126,10 +125,10 @@ func TestCodemodeMetaMCPBridgeAndDiscovery(t *testing.T) {
 		"mcp:demo":     {Name: "mcp:demo", Command: "demo-bin"},
 		"mcp:codemode": {Name: "mcp:codemode", Command: "claude-code", Args: []string{"agents", "codemode", "--mcp"}},
 	}
-	hub := newCodemodeHub(cfgs, startUpstreamDemoMCP(t, ctx), toolmcp.ManagerConfig{})
+	hub := NewHub(cfgs, startUpstreamDemoMCP(t, ctx), toolmcp.ManagerConfig{}, Options{})
 	defer func() { _ = hub.Close() }()
-	if names := hub.serverNames(""); !slices.Equal(names, []string{"demo"}) {
-		t.Fatalf("serverNames = %v, want [demo] (self codemode must be filtered)", names)
+	if names := hub.ServerNames(""); !slices.Equal(names, []string{"demo"}) {
+		t.Fatalf("ServerNames = %v, want [demo] (self codemode must be filtered)", names)
 	}
 	cs := connectTestCodemodeMCP(t, ctx, hub)
 	listed, err := cs.ListTools(ctx, nil)
@@ -141,7 +140,7 @@ func TestCodemodeMetaMCPBridgeAndDiscovery(t *testing.T) {
 		gotTools = append(gotTools, tool.Name)
 	}
 	slices.Sort(gotTools)
-	if !slices.Equal(gotTools, []string{"chatroom_read", "chatroom_rooms", "chatroom_send", "describe_tool", "graph_slice", "list_tools", "run_script", "search_tools"}) {
+	if !slices.Equal(gotTools, []string{"describe_tool", "graph_slice", "list_tools", "run_script", "search_tools"}) {
 		t.Fatalf("ListTools = %v", gotTools)
 	}
 	assertCallContains(t, ctx, cs, "search_tools", map[string]any{"query": "integers"}, "demo.add_nums")
@@ -159,9 +158,9 @@ func TestCodemodeMetaMCPBridgeAndDiscovery(t *testing.T) {
 		t.Fatalf("unauthenticated bridge GET = (%v, %v), want 401", resp, err)
 	}
 	_ = resp.Body.Close()
-	var out, errBuf bytes.Buffer
-	if code := runCodemodeMCP(ctx, "none", toolmcp.ManagerConfig{}, verb.IO{In: strings.NewReader(""), Out: &out, Err: &errBuf}); code != verb.ExitOK {
-		t.Fatalf("runCodemodeMCP(EOF) = %d (stderr=%q), want 0", code, errBuf.String())
+	var out bytes.Buffer
+	if err := ServeMCP(ctx, "none", toolmcp.ManagerConfig{}, Options{}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("ServeMCP(EOF) = %v, want nil", err)
 	}
 }
 

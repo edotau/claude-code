@@ -152,13 +152,14 @@ const (
 	PoolNative     Pool = "native"
 	PoolHybrid     Pool = "hybrid"
 	PoolDatabricks Pool = "databricks"
+	PoolAIGateway  Pool = "ai-gateway"
 	PoolManual     Pool = "manual"
 )
 
 // Valid reports a known pool, including auto.
 func (p Pool) Valid() bool {
 	switch p {
-	case PoolAuto, PoolClaude, PoolNative, PoolHybrid, PoolDatabricks, PoolManual:
+	case PoolAuto, PoolClaude, PoolNative, PoolHybrid, PoolDatabricks, PoolAIGateway, PoolManual:
 		return true
 	}
 	return false

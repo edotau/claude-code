@@ -1,4 +1,4 @@
-package agents
+package codemode
 
 import (
 	"context"
@@ -7,51 +7,51 @@ import (
 	"testing"
 )
 
-func BenchmarkCodemodeSliceCold(b *testing.B) {
+func BenchmarkSliceCold(b *testing.B) {
 	root, err := os.Getwd()
 	if err != nil {
 		b.Fatal(err)
 	}
-	root = filepath.Clean(filepath.Join(root, "..", ".."))
+	root = filepath.Clean(filepath.Join(root, "..", "..", ".."))
 	args := mcpGraphSliceArgs{
 		Root:    root,
-		Targets: []string{"internal/agents/codemode_graph.go:1-40"},
+		Targets: []string{"internal/dispatch/codemode/graph.go:1-40"},
 	}
 	ctx := context.Background()
-	if _, err := execCodemodeSlice(ctx, args); err != nil {
+	if _, err := execSlice(ctx, args); err != nil {
 		b.Skipf("codegraph index unavailable: %v", err)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		defaultCodemodeSliceCache.mu.Lock()
-		clear(defaultCodemodeSliceCache.entries)
-		defaultCodemodeSliceCache.mu.Unlock()
-		res, err := execCodemodeSlice(ctx, args)
+		defaultSliceCache.mu.Lock()
+		clear(defaultSliceCache.entries)
+		defaultSliceCache.mu.Unlock()
+		res, err := execSlice(ctx, args)
 		if err != nil || len(res.Slices) == 0 {
 			b.Fatalf("cold slice failed: err=%v slices=%d", err, len(res.Slices))
 		}
 	}
 }
 
-func BenchmarkCodemodeSliceCached(b *testing.B) {
+func BenchmarkSliceCached(b *testing.B) {
 	root, err := os.Getwd()
 	if err != nil {
 		b.Fatal(err)
 	}
-	root = filepath.Clean(filepath.Join(root, "..", ".."))
+	root = filepath.Clean(filepath.Join(root, "..", "..", ".."))
 	args := mcpGraphSliceArgs{
 		Root:    root,
-		Targets: []string{"internal/agents/codemode_graph.go:1-40"},
+		Targets: []string{"internal/dispatch/codemode/graph.go:1-40"},
 	}
 	ctx := context.Background()
-	if _, err := execCodemodeSlice(ctx, args); err != nil {
+	if _, err := execSlice(ctx, args); err != nil {
 		b.Skipf("codegraph index unavailable: %v", err)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		res, err := execCodemodeSlice(ctx, args)
+		res, err := execSlice(ctx, args)
 		if err != nil || len(res.Slices) == 0 {
 			b.Fatalf("cached slice failed: err=%v slices=%d", err, len(res.Slices))
 		}

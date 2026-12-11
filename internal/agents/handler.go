@@ -3,8 +3,14 @@ package agents
 import (
 	"cmp"
 	"context"
+	"fmt"
+	"os"
 	"strings"
+	"time"
 
+	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/meter"
+	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
@@ -13,6 +19,80 @@ import (
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/workflow"
 )
+
+// DispatchRun is one supervised task: the plan's hops in order, in workdir, with this process's environment.
+type DispatchRun struct {
+	Plan         route.RoutePlan
+	abilities    []subagents.AbilityPlan
+	Workdir      string
+	Prompt       string
+	AgentType    string
+	agentsDir    string
+	Role         subagents.BriefRole
+	parent       ids.DispatchID
+	sessionID    string
+	dispatchID   ids.DispatchID
+	taskKey      string
+	timeout      time.Duration
+	tools        bool
+	scanGate     string
+	OutputSchema []byte
+	Owns         []string
+	ContractDir  string
+	Live         bool
+	LiveDir      string
+	HoldWait     bool // when true, wait for a held live session to expire or cancel before returning
+	retry        bool // a failed one-hop dispatch runs once more after a cooldown; callers with their own loop leave it off
+	slotHeld     bool // true when the caller's leafSpreader already acquired the login slot
+}
+
+func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (dispatchexec.Result, error) {
+	hops := make([]route.Resolved, 0, len(run.Plan.Hops))
+	for _, hop := range run.Plan.Hops {
+		hops = append(hops, hop.Route)
+	}
+	if len(hops) == 0 {
+		return dispatchexec.Result{}, fmt.Errorf("no route: %s", cmp.Or(run.Plan.Reason, "no hop"))
+	}
+	if !run.slotHeld && hops[0].Login.Valid() {
+		releaseSlot := gateway.HoldLoginSlot(hops[0].Login)
+		defer releaseSlot()
+	}
+	id := run.dispatchID
+	if id == "" {
+		id = NewDispatchID(hops[0].Agent, time.Now())
+	}
+	parent := run.parent
+	if parent == "" {
+		parent = ids.DispatchID(strings.TrimSpace(os.Getenv(DispatchIDEnv)))
+	}
+	env, depth := ChildEnv(id)
+	env = withScanGateEnv(env, run.scanGate)
+	spec := subagents.LaunchSpec{
+		Trace: subagents.Trace{Dispatch: id, Parent: parent, Depth: depth, TaskKey: run.taskKey}, Route: hops[0],
+		Prompt: run.Prompt, Workdir: run.Workdir, Env: env, Tools: run.tools,
+		Abilities: CapDepth(ctx, run.abilities, depth, os.Stderr), AgentType: cmp.Or(run.AgentType, string(hops[0].Agent)),
+		Role: run.Role, SessionID: run.sessionID,
+		Owner:        HostSession(),
+		OutputSchema: run.OutputSchema,
+		Budget:       meter.BudgetSpec{Deadline: run.timeout},
+	}
+	return runConfiguredDispatch(ctx, reg, run, hops, spec)
+}
+
+// hostSessionEnv is the variable Claude Code gives its tool processes: the session a dispatch is started from.
+const hostSessionEnv = "CLAUDE_CODE_SESSION_ID"
+
+// HostSession is the owner every launch spec built here carries, so a workflow stage is attributed like a dispatch.
+func HostSession() string { return strings.TrimSpace(os.Getenv(hostSessionEnv)) }
+
+// exposureNote labels a route whose child can read the upstream credential; proxy and none add nothing.
+func exposureNote(r route.Resolved) string {
+	if r.Exposure != string(reach.ExposureRealCredential) {
+		return ""
+	}
+	return "  exposure: " + r.Exposure
+}
 
 // runConfiguredDispatch applies the matched roster contract onto spec and supervises dispatch hops.
 func runConfiguredDispatch(

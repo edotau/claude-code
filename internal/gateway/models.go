@@ -147,6 +147,13 @@ func servedRows(reg *registry.Registry, cat *models.Catalog, provider route.Prov
 				continue
 			}
 			entry, ok := cache.Entry(string(spec.ID.Login(prof.ID)))
+			if !ok && spec.ID == route.ProviderAIGateway {
+				if gwList := aiGatewayProfileServed(context.Background(), cache, prof.ID, loadVerifiedCells(context.Background())); len(gwList) > 0 {
+					entry, ok = inventory.ServedEntry{
+						Host: cmp.Or(prof.WorkspaceHost, prof.Endpoint.Host), Models: gwList, FetchedAt: now,
+					}, true
+				}
+			}
 			if !ok {
 				rows = append(rows, manualProfileRows(spec, prof, cat)...)
 				continue
@@ -154,7 +161,7 @@ func servedRows(reg *registry.Registry, cat *models.Catalog, provider route.Prov
 			for _, m := range entry.Models {
 				catalog := registry.CatalogModelFor(spec, prof, m.ID)
 				wire := m.Wire
-				if spec.ID == route.ProviderDatabricks && wire != route.WireInvocations {
+				if spec.ID.IsDatabricksWorkspace() && wire != route.WireInvocations {
 					wire = modelWireFor(spec, prof, catalog, m.Wire, cat)
 				}
 				rows = append(rows, modelRow{
@@ -214,7 +221,7 @@ func formatModelRows(w io.Writer, rows []modelRow) {
 
 // ChatWireEligible drops non-chat endpoints (such as Databricks invocations endpoints) from chat model discovery.
 func ChatWireEligible(provider route.ProviderID, w route.Wire) bool {
-	if provider != route.ProviderDatabricks {
+	if !provider.IsDatabricksWorkspace() {
 		return true
 	}
 	switch w {
@@ -360,7 +367,7 @@ func groupModelsByWireFor(
 func modelWireFor(
 	spec registry.ProviderSpec, prof registry.ProfileSpec, id route.ModelID, listed route.Wire, cat *models.Catalog,
 ) route.Wire {
-	if spec.ID == route.ProviderDatabricks {
+	if spec.ID.IsDatabricksWorkspace() {
 		return inferDatabricksWire(id, cat)
 	}
 	if listed.Valid() {

@@ -33,6 +33,11 @@ func availableModels(ctx context.Context, t *launch.Target) ([]string, error) {
 		if kept, err = databricksPicks(ctx, t.Cells); err != nil {
 			return nil, err
 		}
+	case route.ProviderAIGateway:
+		var err error
+		if kept, err = aiGatewayPicks(ctx, t.Cells); err != nil {
+			return nil, err
+		}
 	case route.ProviderAnthropic:
 		var err error
 		if kept, err = anthropicPicks(r.Login); err != nil {
@@ -103,6 +108,42 @@ func servedOf(checks []reach.Check, profiles []route.ProfileID, model route.Mode
 		}
 	}
 	return cmp.Or(served, fallback, model), gateway
+}
+
+// aiGatewayPicks lists the verified AI Gateway Claude models for the session's gw-* profiles.
+func aiGatewayPicks(ctx context.Context, cells []reach.CellID) ([]pickModel, error) {
+	rows, err := verifiedRows(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("model list: %w", err)
+	}
+	profiles := cellProfiles(cells)
+	var picks []pickModel
+	for _, c := range rows.checks {
+		cell := c.Cell
+		if !isClaudeID(string(cell.Model)) || slices.ContainsFunc(picks, func(m pickModel) bool { return m.plain == cell.Model }) {
+			continue
+		}
+		if matchesAIGatewayProfile(cell, profiles) {
+			picks = append(picks, pickModel{
+				plain: cell.Model, served: cmp.Or(c.Served, route.ModelID(gatewayServedPrefix)+cell.Model), gateway: true,
+			})
+		}
+	}
+	return newestPicks(picks), nil
+}
+
+func matchesAIGatewayProfile(cell reach.Cell, profiles []route.ProfileID) bool {
+	if cell.Provider == route.ProviderAIGateway && slices.Contains(profiles, cell.Profile) {
+		return true
+	}
+	if cell.Provider == route.ProviderDatabricks && cell.Group == reach.GroupGateway {
+		for _, p := range profiles {
+			if strings.TrimPrefix(string(p), "gw-") == string(cell.Profile) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // anthropicPicks lists the Claude models in the login's cached listing, two versions per line; a login with no

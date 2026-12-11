@@ -10,20 +10,19 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/memo"
-	"github.com/edotau/claude-code/internal/core/meter"
-	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
-	drivers "github.com/edotau/claude-code/internal/driver/registry"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/proxy/daemon"
 	"github.com/edotau/claude-code/internal/tools/instruction"
 	"github.com/edotau/claude-code/internal/verb"
 	"go.yaml.in/yaml/v4"
@@ -35,72 +34,6 @@ const (
 	DispatchDepthEnv = subagents.DispatchDepthEnv
 	bgRecordWait     = 2 * time.Second
 )
-
-// DispatchRun is one supervised task: the plan's hops in order, in workdir, with this process's environment.
-type DispatchRun struct {
-	Plan         route.RoutePlan
-	abilities    []subagents.AbilityPlan
-	Workdir      string
-	Prompt       string
-	AgentType    string
-	agentsDir    string
-	Role         subagents.BriefRole
-	parent       ids.DispatchID
-	sessionID    string
-	dispatchID   ids.DispatchID
-	taskKey      string
-	timeout      time.Duration
-	tools        bool
-	scanGate     string
-	OutputSchema []byte
-	Owns         []string
-	ContractDir  string
-	Live         bool
-	LiveDir      string
-	HoldWait     bool // when true, wait for a held live session to expire or cancel before returning
-	retry        bool // a failed one-hop dispatch runs once more after a cooldown; callers with their own loop leave it off
-	slotHeld     bool // true when the caller's leafSpreader already acquired the login slot
-}
-
-func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (dispatchexec.Result, error) {
-	hops := make([]route.Resolved, 0, len(run.Plan.Hops))
-	for _, hop := range run.Plan.Hops {
-		hops = append(hops, hop.Route)
-	}
-	if len(hops) == 0 {
-		return dispatchexec.Result{}, fmt.Errorf("no route: %s", cmp.Or(run.Plan.Reason, "no hop"))
-	}
-	if !run.slotHeld && hops[0].Login.Valid() {
-		releaseSlot := gateway.HoldLoginSlot(hops[0].Login)
-		defer releaseSlot()
-	}
-	id := run.dispatchID
-	if id == "" {
-		id = NewDispatchID(hops[0].Agent, time.Now())
-	}
-	parent := run.parent
-	if parent == "" {
-		parent = ids.DispatchID(strings.TrimSpace(os.Getenv(DispatchIDEnv)))
-	}
-	env, depth := ChildEnv(id)
-	env = withScanGateEnv(env, run.scanGate)
-	spec := subagents.LaunchSpec{
-		Trace: subagents.Trace{Dispatch: id, Parent: parent, Depth: depth, TaskKey: run.taskKey}, Route: hops[0],
-		Prompt: run.Prompt, Workdir: run.Workdir, Env: env, Tools: run.tools,
-		Abilities: CapDepth(ctx, run.abilities, depth, os.Stderr), AgentType: cmp.Or(run.AgentType, string(hops[0].Agent)),
-		Role: run.Role, SessionID: run.sessionID,
-		Owner:        HostSession(),
-		OutputSchema: run.OutputSchema,
-		Budget:       meter.BudgetSpec{Deadline: run.timeout},
-	}
-	return runConfiguredDispatch(ctx, reg, run, hops, spec)
-}
-
-// hostSessionEnv is the variable Claude Code gives its tool processes: the session a dispatch is started from.
-const hostSessionEnv = "CLAUDE_CODE_SESSION_ID"
-
-// HostSession is the owner every launch spec built here carries, so a workflow stage is attributed like a dispatch.
-func HostSession() string { return strings.TrimSpace(os.Getenv(hostSessionEnv)) }
 
 func readDispatchTask(pos []string, in io.Reader) (string, error) {
 	if len(pos) == 1 && pos[0] == "-" {
@@ -469,10 +402,94 @@ func startDispatchStream(
 	}
 }
 
-// exposureNote labels a route whose child can read the upstream credential; proxy and none add nothing.
-func exposureNote(r route.Resolved) string {
-	if r.Exposure != string(reach.ExposureRealCredential) {
-		return ""
+func waitViaDaemon(ctx context.Context, want []string, timeout time.Duration) ([]dispatchRow, bool) {
+	client := gateway.DaemonDispatchClient(ctx)
+	if client == nil {
+		return nil, false
 	}
-	return "  exposure: " + r.Exposure
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	rows := make([]dispatchRow, len(want))
+	var wg sync.WaitGroup
+	fallback := false
+	var mu sync.Mutex
+	for i, raw := range want {
+		wg.Add(1)
+		go func(idx int, id string) {
+			defer wg.Done()
+			snap, err := client.Wait(ctx, ids.DispatchID(id))
+			if err != nil {
+				if errors.Is(err, daemon.ErrDispatchNotFound) {
+					rows[idx] = dispatchRow{ID: id, Status: dispatchNotFound}
+					return
+				}
+				if ctx.Err() != nil {
+					rows[idx] = dispatchRow{ID: id, Status: string(status.DispatchRunning), Note: "still running when the wait ended"}
+					return
+				}
+				mu.Lock()
+				fallback = true
+				mu.Unlock()
+				return
+			}
+			rows[idx] = rowFromSnapshot(id, snap)
+		}(i, raw)
+	}
+	wg.Wait()
+	return rows, !fallback
+}
+
+func rowFromSnapshot(id string, snap daemon.DetachedSnapshot) dispatchRow {
+	st := string(snap.Info.Status)
+	if st == "" {
+		st = dispatchNotFound
+	}
+	return dispatchRow{ID: id, Status: st, Note: snap.Info.Error, Dispatch: snap.Dispatch}
+}
+
+func cancelViaDaemon(ctx context.Context, timeout time.Duration, row *dispatchRow) bool {
+	client := gateway.DaemonDispatchClient(ctx)
+	if client == nil {
+		return false
+	}
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	snap, err := client.Cancel(ctx, ids.DispatchID(row.ID))
+	if err != nil {
+		return false
+	}
+	*row = rowFromSnapshot(row.ID, snap)
+	row.Note = strings.Trim("canceled via daemon; "+row.Note, "; ")
+	return true
+}
+
+func launchViaDaemon(
+	id ids.DispatchID, primary route.Hop, workdir string, df dispatchFlags, childArgs []string,
+) (bgDispatchReport, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	client := gateway.DaemonDispatchClient(ctx)
+	if client == nil {
+		return bgDispatchReport{}, false
+	}
+	info, err := client.Start(ctx, daemon.DetachedStart{
+		ID: id, Agent: primary.Route.Agent, Model: primary.Route.Model,
+		Workdir: workdir, Task: df.rf.Task, Args: childArgs,
+		Owner: HostSession(), Parent: ids.DispatchID(cmp.Or(df.parent, os.Getenv(DispatchIDEnv))),
+		Depth: DispatchDepth(),
+	})
+	if err != nil {
+		return bgDispatchReport{}, false
+	}
+	return bgDispatchReport{
+		ID: info.ID, Agent: primary.Route.Agent, AgentType: cmp.Or(strings.TrimSpace(df.agentType), string(primary.Route.Agent)),
+		Model: route.ModelID(primary.Route.DisplayModel()), Status: cmp.Or(string(info.Status), "running"),
+		PID: info.PID, LogPath: info.LogPath, Detached: true,
+	}, true
 }

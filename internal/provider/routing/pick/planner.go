@@ -134,6 +134,8 @@ func (p *planner) defaultPool() route.Pool {
 		return p.in.Table.DefaultPool()
 	case route.ProviderDatabricks:
 		return route.PoolDatabricks
+	case route.ProviderAIGateway:
+		return route.PoolAIGateway
 	case route.ProviderAnthropic, route.ProviderOpenAI, route.ProviderGoogle:
 		return route.PoolNative
 	default:
@@ -147,7 +149,7 @@ func (p *planner) poolLocked() bool {
 	if o.Pool != "" {
 		return o.Pool != route.PoolAuto
 	}
-	return o.Provider == "" && p.ask.Pool == route.PoolDatabricks
+	return o.Provider == "" && (p.ask.Pool == route.PoolDatabricks || p.ask.Pool == route.PoolAIGateway)
 }
 
 func (p *planner) primaryPin() (table.Pin, bool) {
@@ -282,7 +284,7 @@ func (p *planner) validateRequestedModel() error {
 func (p *planner) notChatTask() string {
 	for _, listing := range p.in.Inventory.Served {
 		for _, m := range listing {
-			if !m.Chat() && servedMatches(route.ProviderDatabricks, m.ID, p.ask.Model) { // also matches the bare id
+			if !m.Chat() && (servedMatches(route.ProviderDatabricks, m.ID, p.ask.Model) || servedMatches(route.ProviderAIGateway, m.ID, p.ask.Model)) { // also matches the bare id
 				return m.Task
 			}
 		}
