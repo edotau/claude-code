@@ -224,8 +224,6 @@ type worker struct {
 	stderr   tail
 	cwd      string
 	tools    bool
-	provider string
-	model    string
 	lastUsed time.Time
 	dead     atomic.Bool
 	stopOnce sync.Once
@@ -516,7 +514,9 @@ func (p *Pool) executeTurn(
 	if err := w.openSession(cctx, id, p.sessionDir, req.Session); err != nil {
 		return false, err
 	}
-	if err := w.ensureModel(cctx, id, req.Provider, req.Model); err != nil {
+	// new_session resets Pi's active model to models[0], so set_model must run after every session reset.
+	sm := map[string]any{"id": fmt.Sprintf("sm-%d", id), "type": "set_model", "provider": req.Provider, "modelId": req.Model}
+	if err := w.control(cctx, sm); err != nil {
 		return false, err
 	}
 	level := req.Effort
@@ -544,26 +544,11 @@ func (p *Pool) executeTurn(
 	return w.streamUntilSettled(ctx, emit)
 }
 
-// ensureModel skips set_model when a warm new_session turn reuses the worker's active (provider, model).
-func (w *worker) ensureModel(ctx context.Context, id int64, provider, model string) error {
-	if w.provider == provider && w.model == model {
-		return nil
-	}
-	sm := map[string]any{"id": fmt.Sprintf("sm-%d", id), "type": "set_model", "provider": provider, "modelId": model}
-	if err := w.control(ctx, sm); err != nil {
-		w.provider, w.model = "", ""
-		return err
-	}
-	w.provider, w.model = provider, model
-	return nil
-}
-
 // openSession starts a fresh session, or loads the file of the session this turn continues.
 func (w *worker) openSession(ctx context.Context, id int64, dir, session string) error {
 	if session == "" {
 		return w.control(ctx, map[string]any{"id": fmt.Sprintf("ns-%d", id), "type": "new_session"})
 	}
-	w.provider, w.model = "", "" // switch_session restores the saved session's model, so set_model must re-apply
 	path := sessionFile(dir, session)
 	if path == "" {
 		return fmt.Errorf("pi pool: no session file for %q", session)
