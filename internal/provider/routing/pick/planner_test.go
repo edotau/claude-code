@@ -686,6 +686,9 @@ func TestCanonicalGeminiDottedAndPreview(t *testing.T) {
 		},
 		Entries: []reach.ReachEntry{
 			{Agent: route.AgentGemini, Provider: route.ProviderAIGateway, Profile: "gw-dev",
+				Model: "gemini-4-carbon", Wire: route.WireGemini, Runner: route.RunnerCLI,
+				Exposure: reach.ExposureProxy, Verified: true},
+			{Agent: route.AgentGemini, Provider: route.ProviderAIGateway, Profile: "gw-dev",
 				Model: "gemini-3-8-flash", Wire: route.WireGemini, Runner: route.RunnerCLI,
 				Exposure: reach.ExposureProxy, Verified: true},
 			{Agent: route.AgentGemini, Provider: route.ProviderAIGateway, Profile: "gw-dev",
@@ -695,6 +698,8 @@ func TestCanonicalGeminiDottedAndPreview(t *testing.T) {
 	}
 	for req, want := range map[route.ModelID]route.ModelID{
 		"gemini-3.8-flash":              "gemini-3-8-flash",
+		"gemini-3.8-flash-high":         "gemini-3-8-flash",
+		"gemini-4-carbon-high":          "gemini-4-carbon",
 		"gemini-3.1-flash-lite-preview": "gemini-3-1-flash-lite",
 	} {
 		ov := route.Overlay{Agent: route.AgentGemini, Provider: route.ProviderAIGateway, Model: req}

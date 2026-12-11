@@ -129,7 +129,8 @@ func TestAgyGatewayModelAndGUIWiring(t *testing.T) {
 	}
 	gwRoute := route.Resolved{
 		Agent: route.AgentGemini, Provider: route.ProviderAIGateway, Profile: "gw-dev",
-		Model: "gemini-4-carbon", Served: "system.ai.gemini-4-carbon", Wire: route.WireGemini, ViaProxy: true,
+		Model: "gemini-4-carbon", Served: "system.ai.gemini-4-carbon", Wire: route.WireGemini,
+		Effort: route.EffortHigh, ViaProxy: true,
 	}
 	plan, err := Build(Target{
 		Agent: route.AgentGemini, GUI: "ide", Bin: "/Applications/Antigravity IDE.app/Contents/MacOS/Electron",
@@ -145,11 +146,29 @@ func TestAgyGatewayModelAndGUIWiring(t *testing.T) {
 	if !slices.Equal(plan.Argv, []string{"/Applications/Antigravity IDE.app/Contents/MacOS/Electron", "/tmp/proj"}) {
 		t.Fatalf("GUI Argv = %v, want no --model or --settings flags", plan.Argv)
 	}
-	wantModels := "gemini-4-carbon,gemini-3.8-flash,gemini-3.1-flash-lite-preview"
+	wantModels := "gemini-4-carbon-high,gemini-3.8-flash-high,gemini-3.1-flash-lite-preview,gemini-4-carbon,gemini-3.8-flash"
 	if got := envLookup(plan.Env, "AGY_LLM_GATEWAY_MODELS"); got != wantModels {
 		t.Fatalf("AGY_LLM_GATEWAY_MODELS = %q, want %q", got, wantModels)
 	}
 	if got := envLookup(plan.Env, "AGY_LLM_GATEWAY_CA_CERT"); got != "" {
 		t.Fatalf("AGY_LLM_GATEWAY_CA_CERT = %q, want unset", got)
+	}
+}
+
+func TestEffortPassthroughAndMedium(t *testing.T) {
+	medRoute := route.Resolved{
+		Agent: route.AgentGemini, Provider: route.ProviderAIGateway, Profile: "gw-dev",
+		Model: "gemini-4-carbon", Served: "system.ai.gemini-4-carbon", Wire: route.WireGemini,
+		Effort: route.EffortMedium, ViaProxy: true,
+	}
+	medPlan, err := Build(Target{Agent: route.AgentGemini, GUI: "ide", Bin: "Electron", Route: medRoute}, Access{BaseURL: "http://127.0.0.1:18765", Token: "cct_test"}, nil)
+	if err != nil || !strings.HasPrefix(envLookup(medPlan.Env, "AGY_LLM_GATEWAY_MODELS"), "gemini-4-carbon,") {
+		t.Fatalf("medium AGY_LLM_GATEWAY_MODELS = %q, err=%v", envLookup(medPlan.Env, "AGY_LLM_GATEWAY_MODELS"), err)
+	}
+	// Passthrough --effort in Args overrides wiring --effort without duplicating it.
+	clRoute := route.Resolved{Agent: route.AgentClaude, Provider: route.ProviderAnthropic, Profile: "ultra", Model: "claude-opus-5-5", Wire: route.WireAnthropic, Effort: route.EffortHigh}
+	clPlan, err := Build(Target{Agent: route.AgentClaude, Bin: "claude", Route: clRoute, Args: []string{"--effort", "low"}}, Access{SignIn: true}, nil)
+	if err != nil || slices.Equal(clPlan.Argv, []string{"claude", "--model", "claude-opus-5-5", "--effort", "high", "--effort", "low"}) || !slices.Contains(clPlan.Argv, "low") {
+		t.Fatalf("claude passthrough effort Argv = %v, err=%v", clPlan.Argv, err)
 	}
 }

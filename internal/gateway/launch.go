@@ -438,18 +438,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	}
 	target := newLaunchTarget(ctx, agent, lf)
 	lf = directForVault(lf, streams.Err)
-	sel, routed, err := launchSelects(ctx, agent, lf)
-	if err == nil && routed {
-		target.Route, err = resolveLaunchRoute(ctx, agent, sel)
-	}
-	if err == nil && routed {
-		target.Cells, err = sessionCells(ctx, target.Route, sel)
-	}
-	if err == nil && routed {
-		target.Models = launchModelList(ctx, target.Route, cellProfiles(target.Cells))
-		err = applyAgentModels(ctx, &target)
-	}
-	if err != nil {
+	if err := populateLaunchRoute(ctx, agent, lf, &target); err != nil {
 		return verb.FailRuntime(streams, name, err)
 	}
 	var lookErr error
@@ -594,9 +583,6 @@ func finishLaunchRoute(r route.Resolved, lf launchFlags) (route.Resolved, error)
 	if lf.ownLogin && r.Provider != nativeProviderFor(r.Agent) {
 		fmt.Fprintf(os.Stderr, "note: %s is not served on %s; running it on %s·%s\n", lf.model, nativeProviderFor(r.Agent), r.Provider, r.Profile)
 	}
-	if lf.ownLogin && lf.effort == "" {
-		r.Effort = "" // as before routing: the model's own default effort unless the caller asks
-	}
 	return r, nil
 }
 
@@ -736,6 +722,7 @@ func settleLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags,
 	if r, err = finishLaunchRoute(r, lf); err != nil {
 		return route.Resolved{}, err
 	}
+	r.Effort = defaultLaunchEffort(ctx, lf, r.Model)
 	if err := alsoServed(ctx, agent, lf, r); err != nil {
 		return route.Resolved{}, err
 	}

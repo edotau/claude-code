@@ -83,8 +83,11 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 
 func applySessionOverlay(w wiring, t Target, parent []string, routed bool) (wiring, error) {
 	switch t.Agent {
+	case route.AgentClaude:
+		w.flags = dropPassedFlags(w.flags, t.Args, "--model", "--effort")
 	case route.AgentGemini:
 		if t.GUI == "" {
+			w.flags = dropPassedFlags(w.flags, t.Args, "--model", "--effort")
 			w.flags = appendAgySettingsFlag(w.flags, t.VendorSettings, t.Args)
 		}
 	case route.AgentCodex:
@@ -194,6 +197,25 @@ func AgyGatewayModel(id string) string {
 	return dotted
 }
 
+// agyHighModels are canonical Gemini ids where Antigravity recognizes "<id>-high" as the (High) effort tier.
+var agyHighModels = map[string]bool{
+	"gemini-4-carbon":   true,
+	"gemini-4-argon":    true,
+	"gemini-4-hydrogen": true,
+	"gemini-3.8-flash":  true,
+	"gemini-3.7-flash":  true,
+	"gemini-3.6-flash":  true,
+}
+
+// AgyGatewayModelForEffort appends -high when effort asks for high/xhigh and Antigravity recognizes that tier.
+func AgyGatewayModelForEffort(id string, effort route.Effort) string {
+	canon := AgyGatewayModel(id)
+	if (effort == route.EffortHigh || effort == route.EffortXHigh) && agyHighModels[canon] {
+		return canon + "-high"
+	}
+	return canon
+}
+
 // geminiWiring uses agy's native sign-in (unsetting gateway vars) when cli auth carries no API key.
 func geminiWiring(r route.Resolved, a Access, models []string, gui bool) wiring {
 	model := string(r.Model)
@@ -215,7 +237,7 @@ func geminiWiring(r route.Resolved, a Access, models []string, gui bool) wiring 
 		base = strings.TrimSuffix(base, "/v1beta")
 		base = strings.TrimSuffix(base, "/v1")
 	}
-	agyModel := AgyGatewayModel(model)
+	agyModel := AgyGatewayModelForEffort(model, r.Effort)
 	var flags []string
 	if !gui {
 		flags = []string{"--model", agyModel}
@@ -230,21 +252,37 @@ func geminiWiring(r route.Resolved, a Access, models []string, gui bool) wiring 
 	return wiring{vars: []envVar{
 		{"AGY_LLM_GATEWAY_URL", base},
 		{"AGY_LLM_GATEWAY_WIRE_PROTOCOL", proto},
-		{"AGY_LLM_GATEWAY_MODELS", agyModelList(agyModel, models)},
+		{"AGY_LLM_GATEWAY_MODELS", agyModelList(model, r.Effort, models)},
 		{"AGY_LLM_GATEWAY_API_KEY", a.Token},
 	}, unset: unset, flags: flags}
 }
 
-// agyModelList puts the launch model first, then other verified agent Gemini models in Antigravity canonical form.
-func agyModelList(first string, models []string) string {
-	ids := []string{first}
-	for _, id := range models {
-		if id == "" || strings.Contains(id, "-image") {
+// agyModelList puts the active launch model+effort first, then (High) tiers of verified models, then (Medium) bases.
+func agyModelList(launchModel string, effort route.Effort, models []string) string {
+	ids := []string{AgyGatewayModelForEffort(launchModel, effort)}
+	add := func(id string) {
+		if id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	all := append([]string{launchModel}, models...)
+	for _, raw := range all {
+		if raw == "" || strings.Contains(raw, "-image") {
 			continue
 		}
-		canon := AgyGatewayModel(id)
-		if canon != "" && !slices.Contains(ids, canon) {
-			ids = append(ids, canon)
+		canon := AgyGatewayModel(raw)
+		if agyHighModels[canon] {
+			add(canon + "-high")
+		} else {
+			add(canon)
+		}
+	}
+	for _, raw := range all {
+		if raw == "" || strings.Contains(raw, "-image") {
+			continue
+		}
+		if canon := AgyGatewayModel(raw); agyHighModels[canon] {
+			add(canon)
 		}
 	}
 	return strings.Join(ids, ",")
@@ -320,6 +358,9 @@ func codexLaunch(w wiring, t Target) wiring {
 		args = append(slices.Clone(args), "-m")
 	}
 	w.flags = dropPassedFlags(w.flags, args, "-m")
+	if slices.ContainsFunc(t.Args, codexSetsReasoningEffort) {
+		w.flags = dropCodexConfigKey(w.flags, "model_reasoning_effort=")
+	}
 	if len(t.HarnessEnv) == 0 || slices.ContainsFunc(t.Args, codexSetsShellEnv) {
 		return w
 	}
@@ -333,6 +374,22 @@ func codexLaunch(w wiring, t Target) wiring {
 
 func codexSetsShellEnv(arg string) bool {
 	return strings.HasPrefix(arg, "shell_environment_policy.inherit=")
+}
+
+func codexSetsReasoningEffort(arg string) bool {
+	return strings.HasPrefix(arg, "model_reasoning_effort=")
+}
+
+func dropCodexConfigKey(flags []string, prefix string) []string {
+	out := make([]string, 0, len(flags))
+	for i := 0; i < len(flags); i++ {
+		if flags[i] == "-c" && i+1 < len(flags) && strings.HasPrefix(flags[i+1], prefix) {
+			i++
+			continue
+		}
+		out = append(out, flags[i])
+	}
+	return out
 }
 
 // dropPassedFlags removes each "name value" pair from flags when args already carries that flag.

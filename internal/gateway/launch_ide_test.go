@@ -83,3 +83,33 @@ func TestLaunchModelListAIGateway(t *testing.T) {
 		t.Fatalf("launchModelList(ai-gateway) = %v, want [gemini-3-8-flash]", got)
 	}
 }
+
+func TestDefaultLaunchEffortIfAvailable(t *testing.T) {
+	cat, err := LoadModelCatalog(nil)
+	if err != nil {
+		t.Fatalf("LoadModelCatalog: %v", err)
+	}
+	for _, id := range []route.ModelID{"claude-opus-5-5", "claude-sonnet-5-5", "gemini-4-carbon", "gpt-6-1-sol", "databricks-gpt-5-4"} {
+		if !supportsHighEffort(cat, id) {
+			t.Errorf("supportsHighEffort(%q) = false, want true", id)
+		}
+	}
+	for _, id := range []route.ModelID{"claude-sonnet-5", "gpt-oss-20b", "gemma-3-12b", "llama-4-maverick", "gemini-3-image"} {
+		if supportsHighEffort(cat, id) {
+			t.Errorf("supportsHighEffort(%q) = true, want false", id)
+		}
+	}
+	ctx := context.Background()
+	if got := defaultLaunchEffort(ctx, launchFlags{effort: route.EffortLow}, "claude-opus-5-5"); got != route.EffortLow {
+		t.Fatalf("explicit --effort low got %q, want low", got)
+	}
+	if got := defaultOwnLoginEffort(ctx, route.AgentCodex, launchFlags{}); got != route.EffortHigh {
+		t.Fatalf("own-login codex effort = %q, want high", got)
+	}
+	if got := defaultOwnLoginEffort(ctx, route.AgentOpencode, launchFlags{}); got != "" {
+		t.Fatalf("own-login opencode effort = %q, want empty", got)
+	}
+	if got := defaultOwnLoginEffort(ctx, route.AgentCopilot, launchFlags{model: "gpt-oss-20b"}); got != "" {
+		t.Fatalf("own-login non-reasoning effort = %q, want empty", got)
+	}
+}

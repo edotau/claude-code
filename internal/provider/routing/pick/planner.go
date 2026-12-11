@@ -221,6 +221,12 @@ func (p *planner) overlayPin(pin table.Pin) table.Pin {
 // canonical maps a catalog alias, or a provider's own spelling of a served model, to the id the inventory uses.
 func (p *planner) canonical(id route.ModelID) route.ModelID {
 	if resolved, ok := p.in.Catalog.Canonical(string(id)); ok {
+		if base, trimmed := strings.CutSuffix(string(resolved), "-high"); trimmed &&
+			strings.HasPrefix(base, "gemini-") && !p.hasInventoryModel(resolved) {
+			if p.hasInventoryModel(route.ModelID(base)) {
+				return route.ModelID(base)
+			}
+		}
 		return resolved
 	}
 	if p.spelled == nil {
@@ -259,8 +265,10 @@ func (p *planner) canonicalGemini(plain string) (route.ModelID, bool) {
 	}
 	dashed := dashGeminiVersion(plain)
 	candidates := []string{dashed}
-	if base, ok := strings.CutSuffix(dashed, "-preview"); ok {
-		candidates = append(candidates, base)
+	for _, suffix := range []string{"-preview", "-high"} {
+		if base, ok := strings.CutSuffix(dashed, suffix); ok {
+			candidates = append(candidates, base)
+		}
 	}
 	for _, name := range candidates {
 		if name == plain {
