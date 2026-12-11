@@ -364,6 +364,9 @@ func buildChildDispatchArgs(df dispatchFlags, id ids.DispatchID, workdir string)
 	if df.rf.Direct {
 		args = append(args, "--direct")
 	}
+	if df.stream {
+		args = append(args, "--stream")
+	}
 	if !df.tools {
 		args = append(args, "--tools=false")
 	}
@@ -405,9 +408,12 @@ type dispatchStreamLine struct {
 
 // startDispatchStream follows the dispatch's own events file while it runs; the returned func drains and ends it.
 func startDispatchStream(
-	ctx context.Context, w io.Writer, df *dispatchFlags, preview dispatchPreview,
+	ctx context.Context, streams verb.IO, df *dispatchFlags, preview dispatchPreview,
 ) func(dispatchexec.Result) error {
 	if df.rf.Format != dispatchStream {
+		if verb.StreamEnabled(df.stream) {
+			return startHumanDispatchStream(ctx, streams.Err, df, preview)
+		}
 		return func(dispatchexec.Result) error { return nil }
 	}
 	if df.dispatchID == "" { // the id names the events file, so it is fixed before the run starts
@@ -415,7 +421,7 @@ func startDispatchStream(
 	}
 	id := ids.DispatchID(df.dispatchID)
 	path := dispatchexec.New(DispatchDir(), nil, nil).EventsPath(id)
-	enc := json.NewEncoder(w)
+	enc := json.NewEncoder(streams.Out)
 	var initDispatch *subagents.Dispatch
 	if len(preview.Plan.Hops) > 0 {
 		initDispatch = &subagents.Dispatch{

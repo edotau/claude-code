@@ -149,6 +149,9 @@ func parseDispatchIDs(name, line string, args []string, streams verb.IO, timeout
 	fs.StringVar(&a.dir, "dir", DispatchDir(), "dispatch record directory")
 	fs.DurationVar(&a.timeout, "timeout", timeout, "how long to wait (0 waits without a limit)")
 	fs.StringVar(&a.format, "format", "text", "output format (text|json)")
+	if name == "agents wait" {
+		fs.BoolVar(&a.stream, "stream", false, "stream live events to stderr while waiting (or set CLAUDE_CODE_STREAM=1)")
+	}
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(line))
 	if code != -1 {
 		return a, code
@@ -164,22 +167,33 @@ func parseDispatchIDs(name, line string, args []string, streams verb.IO, timeout
 type dispatchIDArgs struct {
 	dir, format string
 	timeout     time.Duration
+	stream      bool
 	ids         []string
 }
 
-const agentsWaitLine = "claude-code agents wait [--timeout D] [--dir D] [--format text|json] <id>..."
+const agentsWaitLine = "claude-code agents wait [--stream] [--timeout D] [--dir D] [--format text|json] <id>..."
 
 func runAgentsWait(ctx context.Context, args []string, streams verb.IO) int {
 	a, code := parseDispatchIDs("agents wait", agentsWaitLine, args, streams, 30*time.Minute)
 	if code != -1 {
 		return code
 	}
-	if a.dir == DispatchDir() {
-		if rows, ok := waitViaDaemon(ctx, a.ids, a.timeout); ok {
-			return renderDispatchRows(streams, rows, a.format, dispatchEndedOK)
-		}
+	var stop func()
+	if verb.StreamEnabled(a.stream) {
+		stop = startWaitStream(ctx, streams.Err, a.dir, a.ids)
 	}
-	return renderDispatchRows(streams, waitDispatches(ctx, a.dir, a.ids, a.timeout), a.format, dispatchEndedOK)
+	var rows []dispatchRow
+	var ok bool
+	if a.dir == DispatchDir() {
+		rows, ok = waitViaDaemon(ctx, a.ids, a.timeout)
+	}
+	if !ok {
+		rows = waitDispatches(ctx, a.dir, a.ids, a.timeout)
+	}
+	if stop != nil {
+		stop()
+	}
+	return renderDispatchRows(streams, rows, a.format, dispatchEndedOK)
 }
 
 const agentsCancelLine = "claude-code agents cancel [--timeout D] [--dir D] [--format text|json] <id>..."

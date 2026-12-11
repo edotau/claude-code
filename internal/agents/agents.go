@@ -398,6 +398,7 @@ type dispatchFlags struct {
 	scanGate      string
 	background    bool
 	dryRun        bool
+	stream        bool
 	abilities     abilityFlag
 }
 
@@ -410,7 +411,7 @@ const agentsDispatchLine = "claude-code agents dispatch [--agent A] [--provider 
 	"       [--provider-slots P=N,...] [--pool-role middle|leaf] [--collector D]\n" +
 	"       [--parent ID] [--session ID] [--timeout D] [--background] [--direct]\n" +
 	"       [--scan-gate M] [--tools=true|false] [--workdir D] [--context NAME]... [--ability K[=V]]...\n" +
-	"       [--dry-run] [--format text|json|stream] -- <task|->"
+	"       [--dry-run] [--stream] [--format text|json|stream] -- <task|->"
 
 func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs := flag.NewFlagSet("agents dispatch", flag.ContinueOnError)
@@ -433,6 +434,24 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs.StringVar(&df.rf.VaultPath, "vault", "", "vault database path")
 	fs.BoolVar(&df.rf.Direct, "direct", false, "require direct credential exposure")
 	fs.StringVar(&df.role, "role", "", "dispatch role label (inherits agents/<role>.md defaults when present)")
+	bindMultiBriefFlags(fs, df)
+	fs.StringVar(&df.parent, "parent", "", "parent dispatch ID (default: CLAUDE_CODE_DISPATCH_ID)")
+	fs.StringVar(&df.session, "session", "", "resume an existing vendor session ID")
+	fs.StringVar(&df.dispatchID, "dispatch-id", "", "internal: pre-assigned dispatch ID")
+	fs.DurationVar(&df.timeout, "timeout", 0, "wall-clock deadline for the dispatch")
+	fs.BoolVar(&df.tools, "tools", true, "allow the agent to call tools")
+	fs.StringVar(&df.scanGate, "scan-gate", "", "PreToolUse scan gate mode (auto|on|strict|off)")
+	fs.BoolVar(&df.background, "background", false, "start detached and return the dispatch ID")
+	fs.Var(&df.abilities, "ability", "ability K[=via]; via is harness (default), native or an agent")
+	fs.Var(&df.contexts, "context", "named YAML shell-context pack from contexts/<name>.yaml (repeatable)")
+	fs.StringVar(&df.workdir, "workdir", "", "working directory of the run (default: current directory)")
+	fs.BoolVar(&df.dryRun, "dry-run", false, "print the RoutePlan and every AbilityPlan, run nothing")
+	fs.BoolVar(&df.stream, "stream", false, "stream live human progress to stderr (or set CLAUDE_CODE_STREAM=1)")
+	fs.StringVar(&df.rf.Format, "format", "text", "output format (text|json|stream); stream prints events as JSON lines")
+	return fs
+}
+
+func bindMultiBriefFlags(fs *flag.FlagSet, df *dispatchFlags) {
 	fs.Var(&df.briefs, "brief", "typed brief (YAML or JSON file, or - for stdin); repeat to fan out and consolidate")
 	fs.Var(&df.waves, "wave", "comma-separated brief files for one wave (repeatable; runs waves sequentially)")
 	fs.StringVar(&df.mode, "mode", "fan-out", "brief mode (fan-out|tournament|loop); loop repeats the briefs on their own hand-back")
@@ -446,19 +465,6 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs.StringVar(&df.providerSlots, "provider-slots", "", "per-provider concurrency caps (e.g. databricks=2,anthropic=4)")
 	fs.StringVar(&df.poolRole, "pool-role", "", "run as a tier of the active agent pool (middle|leaf); its route fills unset route flags")
 	fs.StringVar(&df.collector, "collector", "", "clean collector worktree path for multi-brief consolidation")
-	fs.StringVar(&df.parent, "parent", "", "parent dispatch ID (default: CLAUDE_CODE_DISPATCH_ID)")
-	fs.StringVar(&df.session, "session", "", "resume an existing vendor session ID")
-	fs.StringVar(&df.dispatchID, "dispatch-id", "", "internal: pre-assigned dispatch ID")
-	fs.DurationVar(&df.timeout, "timeout", 0, "wall-clock deadline for the dispatch")
-	fs.BoolVar(&df.tools, "tools", true, "allow the agent to call tools")
-	fs.StringVar(&df.scanGate, "scan-gate", "", "PreToolUse scan gate mode (auto|on|strict|off)")
-	fs.BoolVar(&df.background, "background", false, "start detached and return the dispatch ID")
-	fs.Var(&df.abilities, "ability", "ability K[=via]; via is harness (default), native or an agent")
-	fs.Var(&df.contexts, "context", "named YAML shell-context pack from contexts/<name>.yaml (repeatable)")
-	fs.StringVar(&df.workdir, "workdir", "", "working directory of the run (default: current directory)")
-	fs.BoolVar(&df.dryRun, "dry-run", false, "print the RoutePlan and every AbilityPlan, run nothing")
-	fs.StringVar(&df.rf.Format, "format", "text", "output format (text|json|stream); stream prints events as JSON lines")
-	return fs
 }
 
 // dispatchPreview is what --dry-run prints: the route, each binding, and the route of any other-agent via.
@@ -616,7 +622,7 @@ func execDispatch(
 	if err != nil {
 		return verb.FailRuntime(streams, "agents dispatch", err)
 	}
-	finish := startDispatchStream(ctx, streams.Out, &df, preview)
+	finish := startDispatchStream(ctx, streams, &df, preview)
 	res, runErr := RunDispatch(ctx, reg, DispatchRun{
 		Plan: preview.Plan, abilities: preview.Abilities, Workdir: workdir, Prompt: df.rf.Task,
 		AgentType: df.agentType, Role: subagents.BriefRole(df.role), parent: ids.DispatchID(df.parent),
@@ -631,9 +637,10 @@ func execDispatch(
 	if runErr != nil || res.Completion.Status != status.DispatchOK {
 		code = verb.ExitRuntime
 	}
+	finishErr := finish(res)
 	if df.rf.Format == dispatchStream {
-		if err := finish(res); err != nil { // a stream that could not be written is not a successful run
-			return verb.FailRuntime(streams, "agents dispatch", fmt.Errorf("write stream: %w", err))
+		if finishErr != nil { // a stream that could not be written is not a successful run
+			return verb.FailRuntime(streams, "agents dispatch", fmt.Errorf("write stream: %w", finishErr))
 		}
 		return code
 	}
@@ -643,16 +650,6 @@ func execDispatch(
 		}
 		return code
 	}
-	c := res.Completion
-	retried := ""
-	if len(res.Tries) > len(preview.Plan.Hops) {
-		retried = "  retried: same route after a cooldown"
-	}
-	fmt.Fprintf(streams.Out, "dispatch: %s  status: %s  hop: %d of %d%s%s\n", res.Record.ID, c.Status, res.Hop,
-		max(len(preview.Plan.Hops), len(res.Tries)), retried, exposureNote(res.Record.Route))
-	if c.Error != "" {
-		verb.WriteLine(streams.Out, textx.WrapIndent(fmt.Sprintf("error (%s): %s", c.ErrorKind, c.Error), 80, 2))
-	}
-	verb.WriteLine(streams.Out, cmp.Or(c.Answer, c.PartialOutput))
+	writeDispatchTextResult(streams.Out, preview, res)
 	return code
 }

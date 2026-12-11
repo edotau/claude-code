@@ -26,7 +26,7 @@ import (
 	"github.com/edotau/claude-code/internal/verb"
 )
 
-const gatewayDiscoverLine = "claude-code gateway models --discover [--provider P] [--profile P] [--group serving|gateway|all] [--mode subset|full] [--all] [--format text|json]"
+const gatewayDiscoverLine = "claude-code gateway models --discover [--provider P] [--profile P] [--group serving|gateway|all] [--mode subset|full] [--all] [--stream] [--format text|json]"
 
 // Discovery modes: subset calls the catalog's models on every profile; full calls only the cells that need it.
 const (
@@ -67,6 +67,7 @@ func runGatewayDiscover(ctx context.Context, args []string, streams verb.IO) int
 	format := fs.String("format", "text", "output format (text|json)")
 	mode := fs.String("mode", discoverFull, "subset: catalog models, every cell; full: skip cells with a fresh row")
 	every := fs.Bool("all", false, "with --mode full: call every cell, fresh or not")
+	stream := fs.Bool("stream", false, "stream per-cell progress to stderr (or set CLAUDE_CODE_STREAM=1)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(gatewayDiscoverLine))
 	if code != -1 {
 		return code
@@ -87,6 +88,9 @@ func runGatewayDiscover(ctx context.Context, args []string, streams verb.IO) int
 		return code
 	}
 	opt := discoverOpts{mode: *mode, all: *every}
+	if verb.StreamEnabled(*stream) {
+		opt.progress = streams.Err
+	}
 	rows, counts, err := discoverRows(ctx, route.ProviderID(*provider), route.ProfileID(*profile), *group, opt)
 	if err != nil {
 		return verb.FailRuntime(streams, "gateway discover", err)
@@ -98,10 +102,11 @@ func runGatewayDiscover(ctx context.Context, args []string, streams verb.IO) int
 	return verb.ExitOK
 }
 
-// discoverOpts is the run's mode and whether full mode ignores freshness.
+// discoverOpts is the run's mode, whether full mode ignores freshness, and an optional live progress writer.
 type discoverOpts struct {
-	mode string
-	all  bool
+	mode     string
+	all      bool
+	progress io.Writer
 }
 
 // discoverRun is the input and caller one run works on.
@@ -173,14 +178,12 @@ func discoverRows(
 	}
 	counts := map[string]*callCounts{}
 	var run []reach.Check // Discover calls put one row at a time; the run is stored only when all of it succeeded
-	iopt := inventory.Options{AllVersions: opt.mode == discoverSubset, Skip: skipFresh(opt, stored, counts, time.Now())}
-	put := func(c reach.Check) error {
-		run = append(run, c)
-		countsFor(counts, c.Cell).called++
-		return nil
-	}
+	iopt, put := discoverCallbacks(opt, r.in, group, stored, counts, &run)
 	if err := inventory.Discover(ctx, r.in, r.caller, iopt, put); err != nil {
 		return nil, nil, err
+	}
+	if opt.progress != nil {
+		fmt.Fprintf(opt.progress, "[done] discover checked=%d\n", len(run))
 	}
 	db, err := reachdb.Open(ctx, dbPath)
 	if err != nil {
@@ -196,6 +199,50 @@ func discoverRows(
 		return nil, nil, err
 	}
 	return slices.DeleteFunc(all, func(c reach.Check) bool { return !coversProfile(r.in, c.Cell) }), counts, nil
+}
+
+func discoverCallbacks(
+	opt discoverOpts, in reach.MatrixInput, group string, stored []reach.Check,
+	counts map[string]*callCounts, run *[]reach.Check,
+) (inventory.Options, func(reach.Check) error) {
+	total, done := 0, 0
+	iopt := inventory.Options{
+		AllVersions: opt.mode == discoverSubset,
+		Skip:        skipFresh(opt, stored, counts, time.Now()),
+		OnStart: func(n int) {
+			total = n
+			if opt.progress != nil {
+				fmt.Fprintf(opt.progress, "[started] discover cells=%d profiles=%d group=%s mode=%s\n",
+					n, len(in.Profiles), group, opt.mode)
+			}
+		},
+	}
+	put := func(c reach.Check) error {
+		*run = append(*run, c)
+		countsFor(counts, c.Cell).called++
+		done++
+		writeDiscoverProgress(opt.progress, done, total, c)
+		return nil
+	}
+	return iopt, put
+}
+
+func writeDiscoverProgress(w io.Writer, done, total int, c reach.Check) {
+	if w == nil {
+		return
+	}
+	login := c.Cell.Provider.Login(c.Cell.Profile)
+	switch c.Status {
+	case reach.CheckOK:
+		fmt.Fprintf(w, "[%d/%d] %s/%s %s -> %s (%s) ok (%d)\n",
+			done, total, login, c.Cell.Group, c.Cell.Model, c.Served, c.Wire, c.HTTPStatus)
+	case reach.CheckFail:
+		fmt.Fprintf(w, "[%d/%d] %s/%s %s fail (%s, http=%d)\n",
+			done, total, login, c.Cell.Group, c.Cell.Model, c.ErrorKind, c.HTTPStatus)
+	default:
+		fmt.Fprintf(w, "[%d/%d] %s/%s %s untested (%s)\n",
+			done, total, login, c.Cell.Group, c.Cell.Model, c.ErrorKind)
+	}
 }
 
 // readStoredChecks loads existing rows read-only before probing so reach.db and its WAL stay untouched during probes.

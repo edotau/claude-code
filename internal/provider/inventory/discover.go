@@ -70,26 +70,25 @@ func (d *discovery) store(c reach.Check) {
 }
 
 // Options shapes one run: AllVersions keeps every model id of the input, otherwise the newest two per line; Skip,
-// when set, names the cells whose stored row stays as it is.
+// when set, names the cells whose stored row stays as it is; OnStart receives the exact count of cells to probe.
 type Options struct {
 	AllVersions bool
 	Skip        func(reach.Cell) bool
+	OnStart     func(total int)
 }
 
 // Discover calls the cells of the input and hands each complete Check to put; Options picks versions and skips.
 func Discover(ctx context.Context, in reach.MatrixInput, call Caller, opt Options, put func(reach.Check) error) error {
-	if !opt.AllVersions {
-		in.Models = KeepNewest(in.Models, newestPerLine)
+	cells := selectDiscoverCells(in, opt)
+	if opt.OnStart != nil {
+		opt.OnStart(len(cells))
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	run := &discovery{cancel: cancel, put: put}
 	sems := map[string]chan struct{}{}
 	var wg sync.WaitGroup
-	for _, cell := range in.Cells() {
-		if opt.Skip != nil && opt.Skip(cell) {
-			continue
-		}
+	for _, cell := range cells {
 		if sems[cell.Host] == nil {
 			sems[cell.Host] = make(chan struct{}, hostCalls)
 		}
@@ -117,6 +116,20 @@ func Discover(ctx context.Context, in reach.MatrixInput, call Caller, opt Option
 		return run.first
 	}
 	return ctx.Err()
+}
+
+func selectDiscoverCells(in reach.MatrixInput, opt Options) []reach.Cell {
+	if !opt.AllVersions {
+		in.Models = KeepNewest(in.Models, newestPerLine)
+	}
+	var cells []reach.Cell
+	for _, cell := range in.Cells() {
+		if opt.Skip != nil && opt.Skip(cell) {
+			continue
+		}
+		cells = append(cells, cell)
+	}
+	return cells
 }
 
 // buildCheck turns one call outcome into a row; no field is filled in for the caller, so an incomplete result fails

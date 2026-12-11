@@ -2,6 +2,7 @@ package agents
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -201,6 +202,8 @@ func writeTailEvent(w io.Writer, env event.StreamEnvelope, needNL bool) bool {
 		return writeTaggedTail(w, "tool", env.ToolName+" "+textx.Truncate(verb.OneLine(env.Text), 160), needNL)
 	case subagents.StreamToolResult:
 		return writeTaggedTail(w, "tool-result", env.ToolName, needNL)
+	case subagents.StreamStatus:
+		return writeTaggedTail(w, "status", env.Text, needNL)
 	case subagents.StreamError:
 		return writeTaggedTail(w, "error", env.Text, needNL)
 	case subagents.StreamDone:
@@ -273,4 +276,172 @@ func fanOutStreamHooks(format string, w io.Writer) pattern.Hooks {
 			emit(map[string]any{"kind": "leaf_error", "id": id, "err_kind": e.Kind, "error": e.Message, "at": time.Now().UTC()})
 		},
 	}
+}
+
+func selectFanOutHooks(df dispatchFlags, streams verb.IO) pattern.Hooks {
+	if df.rf.Format == dispatchStream {
+		return fanOutStreamHooks(df.rf.Format, streams.Out)
+	}
+	if verb.StreamEnabled(df.stream) {
+		return fanOutHumanStreamHooks(streams.Err)
+	}
+	return pattern.Hooks{}
+}
+
+func fanOutHumanStreamHooks(w io.Writer) pattern.Hooks {
+	var mu sync.Mutex
+	write := func(tag, detail string) {
+		mu.Lock()
+		writeTaggedTail(w, tag, detail, false)
+		mu.Unlock()
+	}
+	return pattern.Hooks{
+		Before: func(_ context.Context, id ids.DispatchID, b subagents.Brief) {
+			write("started", fmt.Sprintf("%s %s %s", id, b.Route.Agent, b.Goal))
+		},
+		After: func(_ context.Context, id ids.DispatchID, o subagents.LeafOutcome) {
+			write("done", fmt.Sprintf("%s %s (%d tokens)", id, o.Status, o.Usage.TotalTokens()))
+		},
+		Error: func(_ context.Context, id ids.DispatchID, e subagents.DispatchError) {
+			write("error", fmt.Sprintf("%s (%s) %s", id, e.Kind, e.Message))
+		},
+	}
+}
+
+// startHumanDispatchStream follows one dispatch's event log and renders tail-formatted progress to w.
+func startHumanDispatchStream(
+	ctx context.Context, w io.Writer, df *dispatchFlags, preview dispatchPreview,
+) func(dispatchexec.Result) error {
+	if df.dispatchID == "" && len(preview.Plan.Hops) > 0 {
+		df.dispatchID = string(NewDispatchID(preview.Plan.Hops[0].Route.Agent, time.Now()))
+	}
+	id := ids.DispatchID(df.dispatchID)
+	if len(preview.Plan.Hops) > 0 {
+		r := preview.Plan.Hops[0].Route
+		writeTaggedTail(w, "started", fmt.Sprintf("%s %s %s", id, r.Agent, r.DisplayModel()), false)
+	}
+	path := dispatchexec.New(DispatchDir(), nil, nil).EventsPath(id)
+	followCtx, cancel := context.WithCancel(ctx)
+	live := dispatchexec.TailEvents(followCtx, path, dispatchexec.TailOptions{Follow: true})
+	printed, needNL, done := 0, false, make(chan struct{})
+	go func() {
+		defer close(done)
+		for env := range live.Chunks() {
+			needNL = writeTailEvent(w, env, needNL)
+			printed++
+		}
+	}()
+	return func(dispatchexec.Result) error {
+		cancel()
+		<-done
+		seen := 0
+		for env := range dispatchexec.TailEvents(ctx, path, dispatchexec.TailOptions{}).Chunks() {
+			if seen++; seen > printed {
+				needNL = writeTailEvent(w, env, needNL)
+			}
+		}
+		if needNL {
+			_, _ = io.WriteString(w, "\n")
+		}
+		return nil
+	}
+}
+
+// startWaitStream follows one or more dispatch event logs to w; the returned stop func drains briefly and cancels.
+func startWaitStream(ctx context.Context, w io.Writer, dir string, rawIDs []string) func() {
+	followCtx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	multi := len(rawIDs) > 1
+	for _, raw := range rawIDs {
+		id := ids.DispatchID(strings.TrimSpace(raw))
+		if !id.IsValid() {
+			continue
+		}
+		path := dispatchexec.New(dir, nil, nil).EventsPath(id)
+		wg.Add(1)
+		go func(id ids.DispatchID, path string) {
+			defer wg.Done()
+			followWaitDispatch(followCtx, w, &mu, id, path, multi)
+		}(id, path)
+	}
+	return func() {
+		time.Sleep(150 * time.Millisecond) // let tailers flush final settled events before canceling
+		cancel()
+		wg.Wait()
+	}
+}
+
+func followWaitDispatch(ctx context.Context, w io.Writer, mu *sync.Mutex, id ids.DispatchID, path string, multi bool) {
+	stream := dispatchexec.TailEvents(ctx, path, dispatchexec.TailOptions{Follow: true})
+	if !multi {
+		needNL := false
+		for env := range stream.Chunks() {
+			needNL = writeTailEvent(w, env, needNL)
+		}
+		if needNL {
+			_, _ = io.WriteString(w, "\n")
+		}
+		return
+	}
+	var pending strings.Builder
+	prefix := fmt.Sprintf("[%s] ", id)
+	for env := range stream.Chunks() {
+		writePrefixedTailEvent(w, mu, prefix, &pending, env)
+	}
+	flushPrefixedLine(w, mu, prefix, &pending)
+}
+
+func writePrefixedTailEvent(w io.Writer, mu *sync.Mutex, prefix string, pending *strings.Builder, env event.StreamEnvelope) {
+	if env.Kind == subagents.StreamText {
+		pending.WriteString(env.Text)
+		if !strings.Contains(pending.String(), "\n") {
+			return
+		}
+		lines := strings.Split(pending.String(), "\n")
+		pending.Reset()
+		pending.WriteString(lines[len(lines)-1])
+		mu.Lock()
+		for _, line := range lines[:len(lines)-1] {
+			fmt.Fprintf(w, "%s%s\n", prefix, line)
+		}
+		mu.Unlock()
+		return
+	}
+	flushPrefixedLine(w, mu, prefix, pending)
+	var buf strings.Builder
+	writeTailEvent(&buf, env, false)
+	if buf.Len() == 0 {
+		return
+	}
+	mu.Lock()
+	for line := range strings.SplitSeq(strings.TrimSuffix(buf.String(), "\n"), "\n") {
+		fmt.Fprintf(w, "%s%s\n", prefix, line)
+	}
+	mu.Unlock()
+}
+
+func flushPrefixedLine(w io.Writer, mu *sync.Mutex, prefix string, pending *strings.Builder) {
+	if pending.Len() == 0 {
+		return
+	}
+	text := pending.String()
+	pending.Reset()
+	mu.Lock()
+	fmt.Fprintf(w, "%s%s\n", prefix, text)
+	mu.Unlock()
+}
+
+func writeDispatchTextResult(w io.Writer, preview dispatchPreview, res dispatchexec.Result) {
+	c := res.Completion
+	retried := ""
+	if len(res.Tries) > len(preview.Plan.Hops) {
+		retried = "  retried: same route after a cooldown"
+	}
+	fmt.Fprintf(w, "dispatch: %s  status: %s  hop: %d of %d%s%s\n", res.Record.ID, c.Status, res.Hop,
+		max(len(preview.Plan.Hops), len(res.Tries)), retried, exposureNote(res.Record.Route))
+	if c.Error != "" {
+		verb.WriteLine(w, textx.WrapIndent(fmt.Sprintf("error (%s): %s", c.ErrorKind, c.Error), 80, 2))
+	}
+	verb.WriteLine(w, cmp.Or(c.Answer, c.PartialOutput))
 }

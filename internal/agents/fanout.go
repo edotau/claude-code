@@ -446,7 +446,7 @@ func execMultiBrief(
 	runner, err := pattern.New(pattern.Config{
 		Slots:         df.leafTier.MaxWorkers,
 		ProviderSlots: provSlots,
-		Hooks:         fanOutStreamHooks(df.rf.Format, streams.Out),
+		Hooks:         selectFanOutHooks(df, streams),
 		Launch:        fanOutLauncher(reg, df, workdir),
 		Lease:         fanOutLeaser(mgr),
 		Diff:          gitx.DiffSince,

@@ -30,7 +30,7 @@ func TestDispatchStreamReportsWriteFailure(t *testing.T) {
 	preview := dispatchPreview{Plan: route.RoutePlan{Hops: []route.Hop{{Route: route.Resolved{Agent: route.AgentClaude}}}}}
 	df := dispatchFlags{}
 	df.rf.Format = dispatchStream
-	finish := startDispatchStream(context.Background(), failingWriter{}, &df, preview)
+	finish := startDispatchStream(context.Background(), verb.IO{Out: failingWriter{}, Err: failingWriter{}}, &df, preview)
 	if df.dispatchID == "" {
 		t.Fatal("stream did not fix the dispatch id before the run")
 	}
@@ -38,7 +38,7 @@ func TestDispatchStreamReportsWriteFailure(t *testing.T) {
 		t.Error("finish returned nil after every write failed")
 	}
 	df.rf.Format = "json"
-	if err := startDispatchStream(context.Background(), failingWriter{}, &df, preview)(dispatchexec.Result{}); err != nil {
+	if err := startDispatchStream(context.Background(), verb.IO{Out: failingWriter{}, Err: failingWriter{}}, &df, preview)(dispatchexec.Result{}); err != nil {
 		t.Errorf("a non-stream format wrote to the stream: %v", err)
 	}
 }

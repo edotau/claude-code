@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 
@@ -212,4 +213,19 @@ func NonNilSlice[T any](s []T) []T {
 
 func OneLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
+}
+
+// StreamEnv opts long-running verbs into live human progress on stderr when set to 1, on or true.
+const StreamEnv = "CLAUDE_CODE_STREAM"
+
+// StreamEnabled reports whether --stream was passed or CLAUDE_CODE_STREAM enables live progress.
+func StreamEnabled(flagOn bool) bool {
+	if flagOn {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(StreamEnv))) {
+	case "1", "on", "true":
+		return true
+	}
+	return false
 }

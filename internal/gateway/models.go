@@ -75,7 +75,7 @@ type modelRows struct {
 	Rows   []modelRow `json:"rows"`
 }
 
-const gatewayModelsLine = "claude-code gateway models [--discover [--mode subset|full] [--all] [--group serving|gateway|all]] [--provider P] [--profile P] [--format text|json]"
+const gatewayModelsLine = "claude-code gateway models [--discover [--mode subset|full] [--all] [--group serving|gateway|all] [--stream]] [--provider P] [--profile P] [--format text|json]"
 
 func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("gateway models", flag.ContinueOnError)
@@ -87,6 +87,7 @@ func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 	group := fs.String("group", "serving", "with --discover: endpoint group to check (serving|gateway|all)")
 	mode := fs.String("mode", discoverFull, "with --discover: subset (catalog models, every cell) or full (skip fresh cells)")
 	every := fs.Bool("all", false, "with --discover --mode full: call every cell, fresh or not")
+	stream := fs.Bool("stream", false, "with --discover: stream per-cell progress to stderr (or set CLAUDE_CODE_STREAM=1)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(gatewayModelsLine))
 	if code != -1 {
 		return code
@@ -95,17 +96,7 @@ func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 		return code
 	}
 	if *discover {
-		forward := []string{"--format", *format, "--group", *group, "--mode", *mode}
-		if *every {
-			forward = append(forward, "--all")
-		}
-		if *provider != "" {
-			forward = append(forward, "--provider", *provider)
-		}
-		if *profile != "" {
-			forward = append(forward, "--profile", *profile)
-		}
-		return runGatewayDiscover(ctx, forward, streams)
+		return runGatewayDiscover(ctx, forwardDiscoverArgs(*format, *group, *mode, *provider, *profile, *every, *stream), streams)
 	}
 	store, err := OpenVaultStore(ctx, "")
 	if err != nil {
@@ -123,6 +114,23 @@ func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 	}
 	formatModelRows(streams.Out, doc.Rows)
 	return verb.ExitOK
+}
+
+func forwardDiscoverArgs(format, group, mode, provider, profile string, every, stream bool) []string {
+	forward := []string{"--format", format, "--group", group, "--mode", mode}
+	if every {
+		forward = append(forward, "--all")
+	}
+	if stream {
+		forward = append(forward, "--stream")
+	}
+	if provider != "" {
+		forward = append(forward, "--provider", provider)
+	}
+	if profile != "" {
+		forward = append(forward, "--profile", profile)
+	}
+	return forward
 }
 
 // servedRows reads each login's cached listing; a login with no listing has no rows, since nothing proves its models.
