@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 
@@ -417,8 +418,11 @@ func unmarshalStrict(raw []byte, dst any) error {
 		return err
 	}
 	var trailing any
-	if err := dec.Decode(&trailing); err == nil {
-		return errors.New("unexpected trailing JSON content")
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return errors.New("unexpected trailing JSON content")
+		}
+		return fmt.Errorf("unexpected trailing JSON content: %w", err)
 	}
 	return nil
 }

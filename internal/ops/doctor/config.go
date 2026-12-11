@@ -97,3 +97,70 @@ func checkRosterDir(agentsDir string) []Finding {
 	}
 	return append([]Finding{finding(st, fmt.Sprintf("%d agent roster definitions checked", len(entries)), "", "")}, out...)
 }
+
+// CABundle reports when state/certs has PEM/CRT files but lacks a usable corp-ca-bundle.pem and no CA env is set.
+func CABundle(stateDir string, vaultEnv map[string]string) Check {
+	return NewCheck("ca-bundle", "config", func(_ context.Context) []Finding {
+		if hasCAEnv(stateDir, vaultEnv) {
+			return nil
+		}
+		certsDir := filepath.Join(stateDir, "certs")
+		entries, err := os.ReadDir(certsDir)
+		if err != nil {
+			return nil
+		}
+		expected := filepath.Join(certsDir, "corp-ca-bundle.pem")
+		if info, err := os.Stat(expected); err == nil {
+			if info.IsDir() || info.Size() == 0 {
+				return []Finding{finding(StatusWarn, "corp-ca-bundle.pem is empty or a directory", expected,
+					"replace with a non-empty PEM bundle")}
+			}
+			return []Finding{finding(StatusOK, "corp-ca-bundle.pem present", expected, "")}
+		}
+		var drifted []string
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			ext := strings.ToLower(filepath.Ext(e.Name()))
+			if ext == ".pem" || ext == ".crt" {
+				drifted = append(drifted, e.Name())
+			}
+		}
+		if len(drifted) == 0 {
+			return nil
+		}
+		slices.Sort(drifted)
+		return []Finding{finding(
+			StatusWarn,
+			"state/certs/ has "+strings.Join(drifted, ", ")+" but no corp-ca-bundle.pem",
+			certsDir,
+			fmt.Sprintf("mv %s %s", filepath.Join(certsDir, drifted[0]), expected),
+		)}
+	})
+}
+
+func hasCAEnv(stateDir string, vaultEnv map[string]string) bool {
+	vars := []string{"HARNESS_CA_BUNDLE", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"}
+	for _, k := range vars {
+		if strings.TrimSpace(os.Getenv(k)) != "" || strings.TrimSpace(vaultEnv[k]) != "" {
+			return true
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(stateDir), "settings.json"))
+	if err != nil {
+		return false
+	}
+	var doc struct {
+		Env map[string]string `json:"env"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return false
+	}
+	for _, k := range vars {
+		if strings.TrimSpace(doc.Env[k]) != "" {
+			return true
+		}
+	}
+	return false
+}

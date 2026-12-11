@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/capability"
@@ -14,7 +16,6 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/provider/registry"
-	"github.com/edotau/claude-code/internal/store/vault"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
 
@@ -96,8 +97,9 @@ func profileLoginProblem(
 func noStoredCredential(
 	ctx context.Context, acq *auth.Acquirer, spec registry.ProviderSpec, prof registry.ProfileSpec,
 ) bool {
-	kind := cmp.Or(prof.Auth, spec.Auth)
-	if (kind != reach.AuthKey && kind != reach.AuthPAT) || len(spec.AuthCommand) > 0 {
+	eff := spec.EffectiveAuth(prof)
+	kind := reach.AuthKind(cmp.Or(eff.Kind, string(prof.Auth), string(spec.Auth)))
+	if (kind != reach.AuthKey && kind != reach.AuthPAT) || len(eff.AuthCommand) > 0 {
 		return false
 	}
 	pctx, cancel := context.WithTimeout(ctx, loginProbeTimeout)
@@ -106,32 +108,21 @@ func noStoredCredential(
 	return errors.Is(err, auth.ErrNoCredential)
 }
 
-// openPlanVault opens the vault read-only for a plan; a missing file is a nil store, any other failure an error.
-func openPlanVault(ctx context.Context, vaultPath string) (*vault.Store, error) {
-	store, err := OpenVaultReadOnly(ctx, vaultPath)
-	if errors.Is(err, vault.ErrNotInitialized) {
-		return nil, nil
-	}
-	return store, err
-}
-
 // markUnconfigured sets key and PAT logins with no stored value to unconfigured, in memory, so a plan leaves them out.
-// A vault that will not open is an error: a plan built without it would admit or drop logins on no evidence.
+// Uses the cached overlay snapshot's secret name index so planning never reopens the vault or decrypts secrets.
 func markUnconfigured(
 	ctx context.Context, vaultPath string, reg *registry.Registry, logins map[route.LoginID]reach.LoginState,
 ) error {
-	store, err := openPlanVault(ctx, vaultPath)
+	snap, err := loadOverlaySnapshot(ctx, vaultPath)
 	if err != nil {
 		return fmt.Errorf("read stored credentials: %w", err)
 	}
-	if store == nil {
+	if !snap.hasVault {
 		return nil // no vault file yet: each login keeps the health its state file records
 	}
-	defer func() { _ = store.Close() }()
-	acq := auth.NewAcquirer(store, nil)
 	for _, spec := range reg.AllProviders() {
 		for _, prof := range reg.Accounts(spec.ID) {
-			if !noStoredCredential(ctx, acq, spec, prof) {
+			if hasStaticCredential(snap.secretNames, spec, prof) {
 				continue
 			}
 			login := spec.ID.Login(prof.ID)
@@ -141,6 +132,26 @@ func markUnconfigured(
 		}
 	}
 	return nil
+}
+
+// hasStaticCredential reports true for non-key/PAT logins, auth-command logins, or logins with a named vault/env key.
+func hasStaticCredential(secretNames map[string]bool, spec registry.ProviderSpec, prof registry.ProfileSpec) bool {
+	eff := spec.EffectiveAuth(prof)
+	kind := reach.AuthKind(cmp.Or(eff.Kind, string(prof.Auth), string(spec.Auth)))
+	if (kind != reach.AuthKey && kind != reach.AuthPAT) || len(eff.AuthCommand) > 0 {
+		return true
+	}
+	candidates := []string{
+		eff.SecretRef,
+		prof.SecretName,
+		registry.SecretName(prof.Provider, prof.ID, strings.ToUpper(string(kind))),
+	}
+	for _, name := range candidates {
+		if name != "" && (secretNames[name] || os.Getenv(name) != "") {
+			return true
+		}
+	}
+	return false
 }
 
 // ReadOnlyNotes names each read_only stage that uses a capability able to write (D9); it informs and never stops a run.

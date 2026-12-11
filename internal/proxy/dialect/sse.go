@@ -3,6 +3,8 @@ package dialect
 import (
 	"errors"
 	"io"
+	"net/http"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/core/loss"
 	"github.com/edotau/claude-code/internal/core/route"
@@ -66,13 +68,17 @@ func recodeStream(src, dst Codec, r io.Reader, w io.Writer) (rep loss.Report, er
 	}
 }
 
+var relayBufPool = sync.Pool{New: func() any { b := make([]byte, 32*1024); return &b }}
+
 // The tap validates termination without re-encoding or dropping any same-wire bytes.
 func relaySameWire(c Codec, r io.Reader, w io.Writer) error {
 	tap, ok := r.(*StreamTap)
 	if !ok || tap.wire != c.Wire() {
 		tap = NewStreamTap(c, r, nil)
 	}
-	_, err := io.Copy(relayWriter{w}, tap)
+	bp := relayBufPool.Get().(*[]byte)
+	defer relayBufPool.Put(bp)
+	_, err := io.CopyBuffer(newRelayWriter(w), tap, *bp)
 	return errors.Join(err, tap.Finish())
 }
 
@@ -152,15 +158,29 @@ func portableEvent(ev *msg.StreamEvent, src, dst route.Wire, rep *loss.Report) b
 	return true
 }
 
-type relayWriter struct{ target io.Writer }
+type relayWriter struct {
+	target io.Writer
+	flush  func() error
+}
+
+func newRelayWriter(w io.Writer) relayWriter {
+	switch f := w.(type) {
+	case interface{ Flush() error }:
+		return relayWriter{target: w, flush: f.Flush}
+	case http.Flusher:
+		return relayWriter{target: w, flush: func() error { f.Flush(); return nil }}
+	default:
+		return relayWriter{target: w}
+	}
+}
 
 func (w relayWriter) Write(p []byte) (int, error) {
 	n, err := w.target.Write(p)
 	if err == nil && n != len(p) {
 		err = io.ErrShortWrite
 	}
-	if err != nil {
+	if err != nil || w.flush == nil {
 		return n, err
 	}
-	return n, shared.NewWriter(w.target).Flush()
+	return n, w.flush()
 }

@@ -143,9 +143,10 @@ func execNative(bin, native string, args []string, streams verb.IO) int {
 }
 
 // ownLoginOpencodeFlags refuses --model and --effort on opencode's own login: its root command takes neither.
-func ownLoginOpencodeFlags(agent route.AgentID, lf launchFlags) error {
+func ownLoginOpencodeFlags(ctx context.Context, agent route.AgentID, lf launchFlags) error {
 	routed := lf.provider != "" || lf.profile != "" || lf.auth != "" || lf.account != "" || lf.oauth || lf.apiKey
-	if agent != route.AgentOpencode || routed || (lf.model == "" && lf.effort == "") {
+	if agent != route.AgentOpencode || routed || (lf.model == "" && lf.effort == "") ||
+		hasDatabricksPin(ctx, agent, lf.vaultPath) {
 		return nil
 	}
 	return errors.New("--model and --effort need a route on opencode: add --provider or --profile, " +

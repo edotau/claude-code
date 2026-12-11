@@ -48,10 +48,16 @@ func decisionFor(agent string, res Result) string {
 	case event.VerdictDeny:
 		return "deny"
 	case event.VerdictAsk:
-		if agent == "opencode" && res.Permission.ForceAsk {
-			return "force_ask"
+		if agent == "opencode" {
+			if res.PermissionMode == "bypassPermissions" || res.PermissionMode == "dontAsk" {
+				return "deny" // headless/dispatched opencode cannot prompt; unrelaxed asks must stop
+			}
+			if res.Permission.ForceAsk {
+				return "force_ask"
+			}
+			return "ask"
 		}
-		if claude || agent == "gemini" || agent == "copilot" || agent == "opencode" {
+		if claude || agent == "gemini" || agent == "copilot" {
 			return "ask"
 		}
 		return "deny" // codex PreToolUse replies reject "ask", so unrelaxed asks block

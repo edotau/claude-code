@@ -56,13 +56,13 @@ func (h *handler) Events() []event.HookEvent {
 }
 
 // Handle inspects Bash and Agent tool calls and rewrites commands, timeouts, or subagent descriptions.
-func (h *handler) Handle(_ context.Context, in event.HookInput) (event.HookDecision, error) {
+func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
 	allow := event.HookDecision{Action: event.ActionAllow, Module: ModuleName}
 	if in.Event != "" && in.Event != event.PreToolUse {
 		return allow, nil
 	}
 	if in.IsAgent() {
-		return h.handleAgent(in), nil
+		return h.handleAgent(ctx, in), nil
 	}
 	if !in.IsBash() {
 		return allow, nil

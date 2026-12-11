@@ -37,3 +37,38 @@ func TestFormatSettings(t *testing.T) {
 		t.Fatal("Format(invalid JSON) = nil, want error")
 	}
 }
+
+func TestFormatSettingsDedupTemplate(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	raw := `{"$schema":"https://json.schemastore.org/claude-code-settings.json","feedbackDrafts":"off","outputStyle":"Custom","spinnerTipsEnabled":false,"customKey":1}`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := configure.FormatWithOptions(path, configure.FormatOptions{DedupTemplate: true})
+	if err != nil || !res.Changed {
+		t.Fatalf("FormatWithOptions(dedup) = (%+v, %v)", res, err)
+	}
+	if len(res.Deduped) != 2 || res.Deduped[0] != "feedbackDrafts" || res.Deduped[1] != "spinnerTipsEnabled" {
+		t.Fatalf("Deduped = %v, want [feedbackDrafts spinnerTipsEnabled]", res.Deduped)
+	}
+	got, _ := os.ReadFile(path)
+	for _, keep := range []string{`"$schema"`, `"outputStyle": "Custom"`, `"customKey": 1`} {
+		if !contains(string(got), keep) {
+			t.Fatalf("dedup dropped %s:\n%s", keep, got)
+		}
+	}
+}
+
+func contains(s, sub string) bool {
+	return len(s) >= len(sub) && (s == sub || len(sub) == 0 || indexOf(s, sub) >= 0)
+}
+
+func indexOf(s, sub string) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
+}

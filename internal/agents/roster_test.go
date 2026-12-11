@@ -22,6 +22,15 @@ func writeTestRosterDir(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(dir, "gemini.md"), []byte(gemini), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	for _, pair := range [][2]string{
+		{"codex.md", "---\nname: codex\ndescription: Reviewer\nmodel: haiku\nomitClaudeMd: true\n---\nbody\n"},
+		{"opencode.md", "---\nname: opencode\ndescription: Implementer\nmodel: haiku\nomitClaudeMd: true\n---\nbody\n"},
+		{"Plan.md", "---\nname: Plan\ndescription: Architect\nmodel: inherit\n---\nbody\n"},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, pair[0]), []byte(pair[1]), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return dir
 }
 
@@ -33,6 +42,13 @@ func TestLookupRosterRole(t *testing.T) {
 	}
 	if gotLower := lookupRosterRole(agentsDir, "explore"); gotLower == nil || gotLower.Name != "Explore" {
 		t.Fatalf("lookupRosterRole(explore) = %+v", gotLower)
+	}
+	for role, want := range map[string]string{
+		"reviewer": "codex", "researcher": "gemini", "implementer": "opencode", "architect": "Plan",
+	} {
+		if entry := lookupRosterRole(agentsDir, role); entry == nil || entry.Name != want {
+			t.Fatalf("lookupRosterRole(%q) = %+v, want %q", role, entry, want)
+		}
 	}
 	if missing := lookupRosterRole(agentsDir, "unknown"); missing != nil {
 		t.Fatalf("lookupRosterRole(unknown) = %+v, want nil", missing)

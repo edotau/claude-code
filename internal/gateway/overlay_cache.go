@@ -16,25 +16,27 @@ import (
 // overlaySnapshot holds the immutable read-only tables decoded from one vault state so a single launch or plan does
 // not reopen vault-v1.db and re-decode shipped JSON defaults repeatedly.
 type overlaySnapshot struct {
-	reg     *registry.Registry
-	cat     *models.Catalog
-	tbl     *table.Table
-	records AgentRecords
-	env     map[string]string
+	reg         *registry.Registry
+	cat         *models.Catalog
+	tbl         *table.Table
+	records     AgentRecords
+	env         map[string]string
+	hasVault    bool
+	secretNames map[string]bool
 }
 
 var overlayCache struct {
 	mu    sync.Mutex
 	path  string
-	stamp [2]fileStamp
+	stamp fileStamp
 	snap  *overlaySnapshot
 }
 
-// loadOverlaySnapshot opens vaultPath read-only at most once per (path, db+wal file stamp) and decodes the provider
-// registry, model catalog, routing table, agent records, and non-secret env bucket together.
+// loadOverlaySnapshot opens vaultPath read-only at most once per (path, db file stamp) and decodes the provider
+// registry, model catalog, routing table, agent records, non-secret env bucket, and secret names together.
 func loadOverlaySnapshot(ctx context.Context, vaultPath string) (*overlaySnapshot, error) {
 	dbPath := DefaultVaultPath(vaultPath)
-	stamp := [2]fileStamp{statFileStamp(dbPath), walFileStamp(dbPath + "-wal")}
+	stamp := statFileStamp(dbPath)
 	overlayCache.mu.Lock()
 	defer overlayCache.mu.Unlock()
 	if overlayCache.snap != nil && overlayCache.path == dbPath && overlayCache.stamp == stamp {
@@ -71,9 +73,16 @@ func decodeOverlaySnapshot(store *vault.Store) (*overlaySnapshot, error) {
 		return nil, err
 	}
 	rec, _ := LoadAgentRecords(store)
-	var env map[string]string
+	snap := &overlaySnapshot{reg: reg, cat: cat, tbl: tbl, records: rec}
 	if store != nil {
-		env, _ = store.AllEnv()
+		snap.hasVault = true
+		snap.env, _ = store.AllEnv()
+		if names, lErr := store.ListSecrets(); lErr == nil {
+			snap.secretNames = make(map[string]bool, len(names))
+			for _, n := range names {
+				snap.secretNames[n] = true
+			}
+		}
 	}
-	return &overlaySnapshot{reg: reg, cat: cat, tbl: tbl, records: rec, env: env}, nil
+	return snap, nil
 }

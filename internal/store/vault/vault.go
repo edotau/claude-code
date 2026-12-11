@@ -61,8 +61,10 @@ func openDB(path string, timeout time.Duration, readOnly bool) (*bolt.DB, error)
 	if readOnly {
 		return db, nil
 	}
-	if err := os.Chmod(path, filePerm); err != nil {
-		return nil, errors.Join(fmt.Errorf("vault: chmod %s: %w", path, err), db.Close())
+	if info, statErr := os.Stat(path); statErr != nil || info.Mode().Perm() != filePerm {
+		if err := os.Chmod(path, filePerm); err != nil {
+			return nil, errors.Join(fmt.Errorf("vault: chmod %s: %w", path, err), db.Close())
+		}
 	}
 	return db, nil
 }

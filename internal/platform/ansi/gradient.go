@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-
-	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
 // RGB is one 24-bit colour.
@@ -73,8 +71,10 @@ var configuredGradient = sync.OnceValue(func() []RGB {
 	var cfg struct {
 		Gradient string `json:"gradient"`
 	}
-	if raw, err := os.ReadFile(filepath.Join(paths.ConfigDir(), "theme", "statusline.json")); err == nil {
-		_ = json.Unmarshal(raw, &cfg) // an unreadable file falls back to the default ramp
+	if dir := ansiConfigDir(); dir != "" {
+		if raw, err := os.ReadFile(filepath.Join(dir, "theme", "statusline.json")); err == nil {
+			_ = json.Unmarshal(raw, &cfg) // an unreadable file falls back to the default ramp
+		}
 	}
 	if stops, ok := GradientStops(cfg.Gradient); ok {
 		return stops
@@ -82,6 +82,17 @@ var configuredGradient = sync.OnceValue(func() []RGB {
 	stops, _ := GradientStops(DefaultGradient)
 	return stops
 })
+
+func ansiConfigDir() string {
+	if env := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); env != "" {
+		return env
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude")
+}
 
 // DetectDepth reads COLORTERM and TERM; a terminal that names neither capability gets the basic palette.
 func DetectDepth() Depth {

@@ -50,6 +50,7 @@ func Default(o Options) []Check {
 	return []Check{
 		configuredPaths(o),
 		Config(o.ConfigDir),
+		CABundle(o.StateDir, o.VaultEnv),
 		VSCode(o.ConfigDir, o.StateDir, ""),
 		Vault(o.VaultPath),
 		Credentials(o.LoginStatePath, o.Now),

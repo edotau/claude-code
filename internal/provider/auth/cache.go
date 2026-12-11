@@ -155,6 +155,12 @@ func (c *Cache) settle(
 	if err != nil && ctx.Err() != nil {
 		return Token{}, err // a cancelled caller says nothing about the source
 	}
+	hadFail := len(entry.fails) > 0
+	if err == nil && slot.SecretName == "" && !hadFail {
+		slog.Info("auth: credential source ran", "login", login, "bind", bindLabel(slot.Bind))
+		entry.set, entry.bind, entry.token = true, slot.Bind, token
+		return token, nil
+	}
 	wctx := context.WithoutCancel(ctx) // the source already ran: its result is recorded even if the caller has left
 	v, verr := c.vault.get(wctx, true)
 	if verr != nil {
@@ -203,10 +209,13 @@ func (c *Cache) Forget(ctx context.Context, login route.LoginID, slot Slot) erro
 		if slot.SecretName == "" {
 			return nil
 		}
-		if err := v.DeleteCache(metaName(login)); err != nil {
+		if err := v.DeleteCache(metaName(login)); err != nil && !errors.Is(err, vault.ErrNotFound) {
 			return err
 		}
-		return v.DeleteSecret(ctx, slot.SecretName)
+		if err := v.DeleteSecret(ctx, slot.SecretName); err != nil && !errors.Is(err, vault.ErrNotFound) {
+			return err
+		}
+		return nil
 	})
 }
 

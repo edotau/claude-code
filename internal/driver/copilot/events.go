@@ -171,13 +171,12 @@ func (h *handle) idle(d *sdk.SessionIdleData) {
 func (h *handle) emit(m subagents.StreamMsg) {
 	m.Timestamp = time.Now()
 	h.mu.Lock()
-	closed := h.finished
+	defer h.mu.Unlock()
+	if h.finished {
+		return
+	}
 	if h.session != nil {
 		m.SessionID = h.session.SessionID
-	}
-	h.mu.Unlock()
-	if closed {
-		return
 	}
 	select {
 	case h.events <- m:
@@ -199,10 +198,10 @@ func (h *handle) finish(st status.DispatchStatus, kind status.ErrorKind, msg str
 		sid = h.session.SessionID
 	}
 	u := h.usage
-	h.mu.Unlock()
 	h.sendDone(subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamDone, SessionID: sid, Usage: &u, Text: string(st)})
 	close(h.events)
 	close(h.done)
+	h.mu.Unlock()
 }
 
 // sendDone drops the oldest message to make room so the terminal message always arrives.

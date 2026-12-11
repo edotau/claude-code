@@ -22,6 +22,8 @@ import (
 	drivers "github.com/edotau/claude-code/internal/driver/registry"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/provider/routing/classify"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 	"github.com/edotau/claude-code/internal/verb"
 	"github.com/edotau/claude-code/internal/workflow/pattern"
@@ -181,7 +183,14 @@ func applyPoolRole(ctx context.Context, df *dispatchFlags) error {
 	return nil
 }
 
-func applyDispatchRoster(df *dispatchFlags) {
+func applyDispatchRoster(df *dispatchFlags, errw io.Writer) {
+	explicitAuto := strings.EqualFold(strings.TrimSpace(df.agent), "auto")
+	if explicitAuto {
+		df.agent = ""
+	}
+	if df.agent == "" && df.agentType == "" && df.role == "" && df.poolRole == "" && strings.TrimSpace(df.rf.Task) != "" {
+		applyJevAgentSelect(df, explicitAuto, errw)
+	}
 	if entry := rosterEntry(*df, defaultAgentsDir(df.agentsDir)); entry != nil {
 		df.agentType = strings.TrimSpace(entry.Name)
 		if df.agent == "" {
@@ -200,6 +209,34 @@ func applyDispatchRoster(df *dispatchFlags) {
 		}
 	}
 	df.agent = cmp.Or(strings.TrimSpace(df.agent), string(route.AgentClaude))
+}
+
+// applyJevAgentSelect runs the opt-in System One agent_select classifier and fails open to the default agent.
+func applyJevAgentSelect(df *dispatchFlags, explicitAuto bool, errw io.Writer) {
+	stateDir := paths.StateDir()
+	ep, active, _ := proc.JevGuard(stateDir, "agent-routing")
+	if !active {
+		if !explicitAuto {
+			return
+		}
+		if _, held := proc.ActiveTrainingHold(proc.TrainingHoldPath(stateDir)); held {
+			return
+		}
+		if opt, ok := proc.ReadJevOptIn(stateDir); ok && opt.Endpoint != "" {
+			ep = opt.Endpoint
+		}
+	}
+	v, err := classify.ClassifyAgent(context.Background(), ep, classify.DefaultAgentTimeout, classify.AgentRequest{
+		Prompt: df.rf.Task, Role: df.role,
+	})
+	if err != nil || !v.Accepted {
+		return
+	}
+	df.agentType = v.AgentType
+	df.agent = string(v.Agent)
+	if errw != nil {
+		fmt.Fprintf(errw, "claude-code agents dispatch: jev agent_select -> %s (p=%.2f)\n", v.AgentType, v.TopProb)
+	}
 }
 
 func loadMultiBriefGroups(df dispatchFlags, agentsDir, workdir string, streams verb.IO) ([][]subagents.Brief, []subagents.Brief, error) {
@@ -245,11 +282,34 @@ func lookupRosterRole(agentsDir, role string) *subagents.RosterEntry {
 		return nil
 	}
 	entries, _ := skilldoc.LoadRoster(strings.TrimSpace(agentsDir))
-	entry, ok := subagents.Roster(entries).Lookup(role)
-	if !ok {
-		return nil
+	roster := subagents.Roster(entries)
+	if entry, ok := roster.Lookup(role); ok {
+		return &entry
 	}
-	return &entry
+	if fb := roleRosterFallback(role); fb != "" {
+		if entry, ok := roster.Lookup(fb); ok {
+			return &entry
+		}
+	}
+	return nil
+}
+
+// roleRosterFallback maps canonical BriefRole values onto the default roster agent when no <role>.md exists.
+func roleRosterFallback(role string) string {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "reviewer":
+		return "codex"
+	case "researcher":
+		return "gemini"
+	case "implementer":
+		return "opencode"
+	case "architect":
+		return "Plan"
+	case "author":
+		return "claude"
+	default:
+		return ""
+	}
 }
 
 func applyRosterGroup(agentsDir string, fallback *subagents.RosterEntry, flagAgentType string, briefs []subagents.Brief) {
@@ -594,7 +654,7 @@ func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string)
 			return subagents.Completion{}, fmt.Errorf("no route: %s", cmp.Or(plan.Reason, errString(err)))
 		}
 		res, runErr := RunDispatch(ctx, reg, DispatchRun{
-			Plan: plan, Workdir: dir, Prompt: prompt, agentType: b.AgentType, role: b.Role,
+			Plan: plan, Workdir: dir, Prompt: prompt, AgentType: b.AgentType, Role: b.Role,
 			parent: parent, dispatchID: b.ID, taskKey: tKey,
 			timeout: cmp.Or(b.Budget.Deadline, df.timeout), tools: df.tools,
 			OutputSchema: schema, retry: leaf || plan.Request.Overlay.Fallback != route.FallbackNone, slotHeld: true,

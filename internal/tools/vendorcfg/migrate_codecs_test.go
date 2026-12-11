@@ -107,3 +107,28 @@ func TestCursorVSCodeOpencodePlaceholderConversion(t *testing.T) {
 		t.Fatalf("expected vscode servers with ${env:LINEAR_TOKEN}, got:\n%s", vsOut)
 	}
 }
+
+func TestCopilotCodecEffortAndEnvRoundTrip(t *testing.T) {
+	in := []byte(`{"model":"gpt-5.4","effortLevel":"high","env":{"FOO":"bar"},"customKey":true}`)
+	c := NewCopilot()
+	cfg, rep, err := c.Decode(in)
+	if err != nil || rep.Count(loss.Unsupported) > 0 {
+		t.Fatalf("Decode failed: err=%v rep=%+v", err, rep)
+	}
+	if cfg.Model != "gpt-5.4" || cfg.Effort != "high" || cfg.Env["FOO"] != "bar" {
+		t.Fatalf("decoded = %+v", cfg)
+	}
+	cfg.Effort = "medium"
+	cfg.Env["BAZ"] = "qux"
+	out, rep, err := c.Encode(cfg, in)
+	if err != nil || rep.Count(loss.Unsupported) > 0 {
+		t.Fatalf("Encode failed: err=%v rep=%+v", err, rep)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(out, &parsed); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if parsed["effortLevel"] != "medium" || obj(parsed, "env")["BAZ"] != "qux" || parsed["customKey"] != true {
+		t.Fatalf("round-trip lost fields: %s", out)
+	}
+}

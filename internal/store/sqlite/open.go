@@ -31,15 +31,11 @@ func Open(path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: open %s: %w", path, err)
 	}
-	// One connection keeps PRAGMA state uniform and serializes in-process writes.
+	// One connection keeps PRAGMA state uniform and serializes in-process writes; DSN sets the pragmas once.
 	db.SetMaxOpenConns(1)
-	pragmas := []string{
-		"PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL",
-		"PRAGMA foreign_keys=ON", "PRAGMA busy_timeout=5000",
-	}
-	if err := execAll(db, pragmas); err != nil {
+	if err := db.PingContext(context.Background()); err != nil {
 		_ = db.Close()
-		return nil, err
+		return nil, fmt.Errorf("sqlite: ping %s: %w", path, err)
 	}
 	return db, nil
 }

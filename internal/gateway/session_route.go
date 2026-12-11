@@ -127,10 +127,11 @@ func sessionCells(ctx context.Context, r route.Resolved, lf launchFlags) ([]reac
 	if err != nil {
 		return nil, err
 	}
+	allowedProfiles := cellProfiles(stored)
 	var out []reach.CellID
 	for _, c := range verified {
-		if id := c.ID(); c.Model == r.Model && (len(stored) == 0 || slices.Contains(stored, id)) {
-			out = append(out, id)
+		if c.Model == r.Model && (len(allowedProfiles) == 0 || slices.Contains(allowedProfiles, c.Profile)) {
+			out = append(out, c.ID())
 		}
 	}
 	if len(out) == 0 {

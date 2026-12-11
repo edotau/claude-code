@@ -72,8 +72,10 @@ func TestHookInputInvalidAndNull(t *testing.T) {
 }
 
 func TestToolWriteAndIsAgentDialects(t *testing.T) {
-	if !(event.HookInput{ToolName: "invoke_subagent"}).IsAgent() {
-		t.Fatal("expected invoke_subagent to satisfy IsAgent")
+	for _, name := range []string{"invoke_subagent", "spawn_agent"} {
+		if !(event.HookInput{ToolName: name}).IsAgent() {
+			t.Fatalf("expected %s to satisfy IsAgent", name)
+		}
 	}
 	cases := []struct {
 		name  string

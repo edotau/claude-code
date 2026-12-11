@@ -84,12 +84,13 @@ func (m *DetachedManager) Start(ctx context.Context, req daemon.DetachedStart) (
 		cmd:  cmd,
 		done: make(chan struct{}),
 	}
+	initial := entry.info
 	m.mu.Lock()
 	m.entries[req.ID] = entry
 	m.mu.Unlock()
 	go m.watch(entry, logFile)
 	m.waitForRecord(ctx, entry)
-	return m.entryInfo(req.ID, entry.info), nil
+	return m.entryInfo(req.ID, initial), nil
 }
 
 func detachedChildEnv(req daemon.DetachedStart) []string {

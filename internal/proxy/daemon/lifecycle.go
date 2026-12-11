@@ -173,6 +173,10 @@ func (l *Lifecycle) Stop(ctx context.Context) error {
 			return err
 		}
 	}
+	// Re-read proxy.json before removing so we never delete a record written by a newly started replacement daemon.
+	if cur, rerr := ReadState(l.StateDir); rerr == nil && cur.PID != st.State.PID {
+		return nil
+	}
 	err = os.Remove(StatePath(l.StateDir))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

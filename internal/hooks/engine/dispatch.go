@@ -65,6 +65,7 @@ type Run struct {
 // Result is the composed effect of every handler that ran; only Permission, from the scanner, can stop a call.
 type Result struct {
 	Event             event.HookEvent
+	PermissionMode    string
 	Permission        event.PermissionDecision // zero when no scanner answered
 	UpdatedInput      map[string]any           // full tool input after rewrites; nil when no handler rewrote it
 	AdditionalContext string
@@ -106,7 +107,7 @@ type stepResult struct {
 
 // Run executes every handler registered for in.Event; a failed, panicking or late handler is skipped, never fatal.
 func (r *Runner) Run(ctx context.Context, in event.HookInput) Result {
-	res := Result{Event: in.Event}
+	res := Result{Event: in.Event, PermissionMode: in.PermissionMode}
 	var timings []telemetry.HookTiming
 	if in.Event == event.PreToolUse && r.scanner != nil {
 		var sr stepResult
@@ -265,7 +266,7 @@ func (r *Runner) fold(
 		res, sr.run.Bytes = mergeDecision(res, sr.out.decision, in.ToolInput, r.promptBudgetBytes)
 		sr.run.Items = sr.out.decision.Items
 	}
-	res.Runs = append(slices.Clone(res.Runs), sr.run)
+	res.Runs = append(res.Runs, sr.run)
 	if r.telemetry != nil {
 		timings = append(timings, telemetry.HookTiming{
 			Module:     sr.run.Module,

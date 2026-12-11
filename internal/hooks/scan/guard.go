@@ -50,13 +50,22 @@ func (s *source) guardCheck(in event.HookInput, c call) (event.PermissionVerdict
 	return "", ""
 }
 
-// samePath compares two file paths with the directory's symlinks resolved, as the config dir is often a link.
+// samePath compares two file paths with symlinks resolved on both sides, as config dirs are often symlinked.
 func samePath(a, b string) bool {
 	if a == b {
 		return true
 	}
-	dir, err := filepath.EvalSymlinks(filepath.Dir(a))
-	return err == nil && filepath.Join(dir, filepath.Base(a)) == b
+	return resolvePolicyPath(a) == resolvePolicyPath(b)
+}
+
+func resolvePolicyPath(p string) string {
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		return resolved
+	}
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
+		return filepath.Join(dir, filepath.Base(p))
+	}
+	return filepath.Clean(p)
 }
 
 // unreadable stands for a write whose result cannot be worked out, so what it adds is unknown.

@@ -81,12 +81,12 @@ func openBank(ctx context.Context, bankFlag, dbFlag string) (*bank.Store, error)
 	if err != nil {
 		return nil, err
 	}
-	holdPath := proc.TrainingHoldPath(paths.StateDir())
-	if _, active := proc.ActiveTrainingHold(holdPath); !active {
-		if jc, jErr := jev.NewClient("", 1200*time.Millisecond); jErr == nil {
+	stateDir := paths.StateDir()
+	if ep, active, _ := proc.JevGuard(stateDir, "remember"); active {
+		if jc, jErr := jev.NewClient(ep, 1200*time.Millisecond); jErr == nil {
 			store.SetJev(jc.WithSkip(func() error {
-				if hold, held := proc.ActiveTrainingHold(holdPath); held {
-					return fmt.Errorf("jev: paused for active training (%s)", hold.Summary())
+				if _, ok, reason := proc.JevGuard(stateDir, "remember"); !ok {
+					return fmt.Errorf("jev: %s", reason)
 				}
 				return nil
 			}))
@@ -812,6 +812,7 @@ type meditateReport struct {
 	IndexCap   int                `json:"index_cap"`
 	Overflow   []memo.IndexRow    `json:"overflow"` // rows rendered past the line cap
 	Feedback   bank.FeedbackAudit `json:"feedback,omitzero"`
+	Rotation   bank.RotateReport  `json:"rotation,omitzero"`
 }
 
 // duplicateGroup is two or more notes sharing a name or a description, case-insensitively.
@@ -820,13 +821,14 @@ type duplicateGroup struct {
 	Paths []string `json:"paths"`
 }
 
-const memoryMeditateLine = "claude-code memory meditate [--dry-run] [--root <repo>] [--bank <dir>] [--db <path>]\n" +
+const memoryMeditateLine = "claude-code memory meditate [--apply] [--dry-run] [--root <repo>] [--bank <dir>] [--db <path>]\n" +
 	"       [--format text|json]"
 
-// runMemoryMeditate reindexes and re-marks stale citations first; --dry-run reads the stored index and marks only.
+// runMemoryMeditate reindexes and re-marks stale citations first; --apply rotates aged handoffs and history overflow.
 func runMemoryMeditate(ctx context.Context, args []string, streams verb.IO) int {
 	var bf bankFlags
 	fs := newBankFlagSet("memory meditate", &bf)
+	apply := fs.Bool("apply", false, "rotate aged handoffs (>14d) and sessionHistory.md overflow into memory/archive/")
 	dryRun := fs.Bool("dry-run", false, "read the stored index without reindexing or re-marking")
 	rootFlag := fs.String("root", "", "repository root directory")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(memoryMeditateLine))
@@ -835,6 +837,11 @@ func runMemoryMeditate(ctx context.Context, args []string, streams verb.IO) int 
 	}
 	if code := verb.CheckTextJSON(streams, "memory meditate", pos, bf.format); code != -1 {
 		return code
+	}
+	dir, _ := resolveBankPaths(bf.bankDir, bf.dbPath)
+	rot, err := bank.RotateBank(dir, time.Now().UTC(), bank.RotateOptions{DryRun: !*apply || *dryRun})
+	if err != nil {
+		return verb.FailRuntime(streams, "memory meditate", err)
 	}
 	store, err := openBank(ctx, bf.bankDir, bf.dbPath)
 	if err != nil {
@@ -845,6 +852,7 @@ func runMemoryMeditate(ctx context.Context, args []string, streams verb.IO) int 
 	if err != nil {
 		return verb.FailRuntime(streams, "memory meditate", err)
 	}
+	report.Rotation = rot
 	if bf.format == "json" {
 		return verb.WriteJSONExit(streams, report)
 	}
@@ -937,6 +945,17 @@ func formatMeditateText(w io.Writer, r meditateReport) {
 	}
 	for _, o := range r.Feedback.Overlaps {
 		fmt.Fprintln(w, textx.Truncate(fmt.Sprintf("  feedback-overlap %.1f %s <-> %s (%s)", o.Score, o.Left, o.Right, o.Category), 80))
+	}
+	if rot := r.Rotation; rot.HandoffsRotated > 0 || rot.HistorySectionsRotated > 0 || len(rot.MisplacedRootNotes) > 0 {
+		tag := "rotated"
+		if rot.DryRun {
+			tag = "rotate-candidate"
+		}
+		fmt.Fprintf(w, "  %s handoffs: %d (%d bytes)  history sections: %d\n",
+			tag, rot.HandoffsRotated, rot.HandoffsBytes, rot.HistorySectionsRotated)
+		for _, p := range rot.MisplacedRootNotes {
+			fmt.Fprintln(w, textx.Truncate("  misplaced-root "+p, 80))
+		}
 	}
 }
 
@@ -1072,103 +1091,3 @@ func execMemoryInit(ctx context.Context, bankFlag, dbFlag, root string) (memoryI
 const memoryArchiveLine = "claude-code memory archive [--list | --restore <name>] [--dry-run] [--min-age D]\n" +
 	"       [--bundle] [--keep-local] [--force] [--remote R] [--cache-remote R] [--env-file P]\n" +
 	"       [--bank <dir>] [--db <path>] [--format text|json]"
-
-func runMemoryArchive(ctx context.Context, args []string, streams verb.IO) int {
-	var bf bankFlags
-	fs := newBankFlagSet("memory archive", &bf)
-	envFile := fs.String("env-file", "", "archive .env config file (default: <state>/memory/.env)")
-	remote := fs.String("remote", "", "primary rclone remote override")
-	cacheRemote := fs.String("cache-remote", "", "optional cache rclone remote override")
-	minAge := fs.String("min-age", "", "minimum file age to offload (e.g. 14d, 24h, 0)")
-	bundle := fs.Bool("bundle", true, "pack archive files into one .tar.zst bundle before upload")
-	dryRun := fs.Bool("dry-run", false, "report candidates and targets without uploading or deleting")
-	keepLocal := fs.Bool("keep-local", false, "upload without deleting local files in memory/archive")
-	listMode := fs.Bool("list", false, "list archived bundles on the configured remote")
-	restoreName := fs.String("restore", "", "restore one archived bundle or file into memory/archive")
-	force := fs.Bool("force", false, "overwrite existing files when restoring an archive")
-	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(memoryArchiveLine))
-	if code != -1 {
-		return code
-	}
-	if code := verb.CheckTextJSON(streams, "memory archive", pos, bf.format); code != -1 {
-		return code
-	}
-	if *listMode && strings.TrimSpace(*restoreName) != "" {
-		fmt.Fprintln(streams.Err, "claude-code memory archive: --list and --restore cannot be used together")
-		return verb.ExitUsage
-	}
-	var bundleOverride *bool
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "bundle" {
-			b := *bundle
-			bundleOverride = &b
-		}
-	})
-	dir, dbPath := resolveBankPaths(bf.bankDir, bf.dbPath)
-	opts := bank.ArchiveOptions{
-		BankDir: dir, DBPath: dbPath, EnvPath: *envFile, Remote: *remote, CacheRemote: *cacheRemote,
-		MinAge: *minAge, Bundle: bundleOverride, DryRun: *dryRun, KeepLocal: *keepLocal, Force: *force,
-	}
-	return execMemoryArchive(ctx, opts, *listMode, strings.TrimSpace(*restoreName), bf.format, streams)
-}
-
-func execMemoryArchive(
-	ctx context.Context,
-	opts bank.ArchiveOptions,
-	listMode bool,
-	restoreName string,
-	format string,
-	streams verb.IO,
-) int {
-	switch {
-	case listMode:
-		rep, err := bank.ListArchives(ctx, opts)
-		if err != nil {
-			return verb.FailRuntime(streams, "memory archive", err)
-		}
-		if format == "json" {
-			return verb.WriteJSONExit(streams, rep)
-		}
-		formatArchiveListText(streams.Out, rep)
-	case restoreName != "":
-		rep, err := bank.RestoreArchive(ctx, opts, restoreName)
-		if err != nil {
-			return verb.FailRuntime(streams, "memory archive", err)
-		}
-		if format == "json" {
-			return verb.WriteJSONExit(streams, rep)
-		}
-		fmt.Fprintf(streams.Out, "restored %s from %s -> %s (extracted=%d skipped=%d)\n",
-			rep.Name, rep.Source, rep.ArchiveDir, rep.Extracted, rep.Skipped)
-	default:
-		rep, err := bank.OffloadArchive(ctx, opts)
-		if err != nil {
-			return verb.FailRuntime(streams, "memory archive", err)
-		}
-		if format == "json" {
-			return verb.WriteJSONExit(streams, rep)
-		}
-		formatArchiveOffloadText(streams.Out, rep)
-	}
-	return verb.ExitOK
-}
-
-func formatArchiveListText(w io.Writer, rep bank.ArchiveListReport) {
-	fmt.Fprintf(w, "remote: %s  items: %d\n", rep.Remote, len(rep.Items))
-	for _, it := range rep.Items {
-		fmt.Fprintf(w, "  %s  %d bytes  %s\n", it.Name, it.Size, it.ModTime)
-	}
-}
-
-func formatArchiveOffloadText(w io.Writer, rep bank.ArchiveReport) {
-	mode := "offload"
-	if rep.DryRun {
-		mode = "dry-run"
-	}
-	fmt.Fprintf(w, "%s %s -> %s (min-age=%s bundle=%t candidates=%d bytes=%d uploaded=%d removed=%d)\n",
-		mode, rep.ArchiveDir, rep.Remote, rep.MinAge, rep.Bundle,
-		rep.CandidateFiles, rep.CandidateBytes, rep.UploadedFiles, rep.RemovedLocal)
-	if rep.BundleName != "" {
-		fmt.Fprintf(w, "  bundle: %s (%d bytes)\n", rep.BundleName, rep.BundleBytes)
-	}
-}

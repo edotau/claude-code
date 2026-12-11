@@ -29,14 +29,18 @@ type Session struct {
 	done   chan struct{}
 	stop   chan struct{}
 
-	mu        sync.Mutex
-	parser    *Parser
-	isReady   bool
-	canceled  bool
-	stalled   bool
-	stopOnce  sync.Once
-	comp      subagents.Completion
-	startedAt time.Time
+	mu           sync.Mutex
+	parser       *Parser
+	isReady      bool
+	canceled     bool
+	stalled      bool
+	stallTimer   *time.Timer
+	killTimer    *time.Timer
+	eventsMu     sync.Mutex
+	eventsClosed bool
+	stopOnce     sync.Once
+	comp         subagents.Completion
+	startedAt    time.Time
 }
 
 func startSession(ctx context.Context, cmd *exec.Cmd, spec subagents.LaunchSpec) (*Session, error) {
@@ -53,7 +57,9 @@ func startSession(ctx context.Context, cmd *exec.Cmd, spec subagents.LaunchSpec)
 		return nil, fmt.Errorf("gemini: start %s: %w", cmd.Path, err)
 	}
 	if spec.Budget.Stall > 0 {
-		time.AfterFunc(spec.Budget.Stall, s.onStall)
+		s.mu.Lock()
+		s.stallTimer = time.AfterFunc(spec.Budget.Stall, s.onStall)
+		s.mu.Unlock()
 	}
 	go s.watch(ctx)
 	go s.supervise(stdout, stderr)
@@ -138,7 +144,7 @@ func (s *Session) terminate(force bool) error {
 	if force {
 		return signalGroup(s.cmd, true)
 	}
-	time.AfterFunc(killGrace, func() {
+	t := time.AfterFunc(killGrace, func() {
 		select {
 		case <-s.done:
 		default:
@@ -147,6 +153,12 @@ func (s *Session) terminate(force bool) error {
 			}
 		}
 	})
+	s.mu.Lock()
+	if s.killTimer != nil {
+		s.killTimer.Stop()
+	}
+	s.killTimer = t
+	s.mu.Unlock()
 	return signalGroup(s.cmd, false)
 }
 
@@ -169,8 +181,13 @@ func (s *Session) onStderr(line []byte) {
 	s.send(msgs...)
 }
 
-// send blocks on a slow reader so no event is dropped; Close releases it.
+// send blocks on a slow reader so no event is dropped; Close or supervise releases it safely without closing races.
 func (s *Session) send(msgs ...subagents.StreamMsg) {
+	s.eventsMu.Lock()
+	defer s.eventsMu.Unlock()
+	if s.eventsClosed {
+		return
+	}
 	for _, m := range msgs {
 		select {
 		case s.events <- m:
@@ -187,6 +204,12 @@ func (s *Session) supervise(stdout, stderr *lineWriter) {
 	// The run is over: anything left in the group (agy's language server) is reaped with it.
 	reapErr := signalGroup(s.cmd, true)
 	s.mu.Lock()
+	if s.stallTimer != nil {
+		s.stallTimer.Stop()
+	}
+	if s.killTimer != nil {
+		s.killTimer.Stop()
+	}
 	c := s.outcome(waitErr, reapErr)
 	sawResult := s.parser.sawResult
 	s.mu.Unlock()
@@ -194,7 +217,10 @@ func (s *Session) supervise(stdout, stderr *lineWriter) {
 		s.send(subagents.StreamMsg{Timestamp: c.At, Kind: subagents.StreamDone, Text: string(c.Status)})
 	}
 	s.comp = c
+	s.eventsMu.Lock()
+	s.eventsClosed = true
 	close(s.events)
+	s.eventsMu.Unlock()
 	close(s.done)
 }
 

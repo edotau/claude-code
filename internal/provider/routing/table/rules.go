@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -170,7 +171,7 @@ func decodeStrictTable(raw []byte, dst any) error {
 		return err
 	}
 	var trailing any
-	if err := dec.Decode(&trailing); err == nil {
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return errors.New("unexpected trailing JSON content")
 	}
 	return nil

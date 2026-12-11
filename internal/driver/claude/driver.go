@@ -89,6 +89,8 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 			if err := ctrl.SendMessage(ctx, spec.Prompt); err != nil {
 				_ = ctrl.Close(err)
 				_ = signalGroup(cmd, true)
+				_ = out.Close()
+				_ = cmd.Wait()
 				return nil, fmt.Errorf("send initial prompt: %w", err)
 			}
 		}

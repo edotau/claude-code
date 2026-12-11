@@ -114,19 +114,24 @@ func withSlotBaseURL(env []string, slotTag string) []string {
 		if json.Unmarshal([]byte(raw), &doc) != nil {
 			continue
 		}
-		providers, _ := doc["provider"].(map[string]any)
-		for _, entry := range providers {
-			pm, _ := entry.(map[string]any)
-			opts, _ := pm["options"].(map[string]any)
-			if base, ok := opts["baseURL"].(string); ok && strings.HasSuffix(base, "/v1") && !strings.Contains(base, "/s/") {
-				opts["baseURL"] = strings.TrimSuffix(base, "/v1") + "/s/" + slotTag + "/v1"
-			}
-		}
+		tagProviderBaseURL(doc, "providers", "settings", slotTag)
+		tagProviderBaseURL(doc, "provider", "options", slotTag)
 		if updated, err := json.Marshal(doc); err == nil {
 			out[i] = "OPENCODE_CONFIG_CONTENT=" + string(updated)
 		}
 	}
 	return out
+}
+
+func tagProviderBaseURL(doc map[string]any, mapKey, cfgKey, slotTag string) {
+	providers, _ := doc[mapKey].(map[string]any)
+	for _, entry := range providers {
+		pm, _ := entry.(map[string]any)
+		cfg, _ := pm[cfgKey].(map[string]any)
+		if base, ok := cfg["baseURL"].(string); ok && strings.HasSuffix(base, "/v1") && !strings.Contains(base, "/s/") {
+			cfg["baseURL"] = strings.TrimSuffix(base, "/v1") + "/s/" + slotTag + "/v1"
+		}
+	}
 }
 
 // watchExit removes a warm server the moment its process ends and starts its replacement.

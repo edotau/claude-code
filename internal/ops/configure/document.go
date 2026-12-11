@@ -9,7 +9,6 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
-	"github.com/edotau/claude-code/internal/provider/routing/table"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -47,21 +46,15 @@ func overlayJSON(kind Kind, node *yaml.Node) (json.RawMessage, error) {
 
 func modelFields() map[string]reflect.Type {
 	return map[string]reflect.Type{
-		"schema":  reflect.TypeFor[int](),
-		"models":  reflect.TypeFor[[]models.ModelMeta](),
-		"aliases": reflect.TypeFor[map[string]route.ModelID](),
+		"schema":      reflect.TypeFor[int](),
+		"models":      reflect.TypeFor[[]models.ModelMeta](),
+		"aliases":     reflect.TypeFor[map[string]route.ModelID](),
+		"cli_aliases": reflect.TypeFor[[]models.CLIAlias](),
 	}
 }
 
 func routingFields() map[string]reflect.Type {
-	return map[string]reflect.Type{
-		"schema":    reflect.TypeFor[int](),
-		"pool":      reflect.TypeFor[route.Pool](),
-		"tiers":     reflect.TypeFor[table.Defaults](),
-		"pins":      reflect.TypeFor[map[route.AgentID]table.Pin](),
-		"fallbacks": reflect.TypeFor[map[route.AgentID][]table.Pin](),
-		"cursor":    reflect.TypeFor[uint64](),
-	}
+	return jsonFields(reflect.TypeFor[routingDoc]())
 }
 
 func member(node *yaml.Node, name string) *yaml.Node {

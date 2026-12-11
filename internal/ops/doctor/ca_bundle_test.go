@@ -1,0 +1,40 @@
+package doctor_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/edotau/claude-code/internal/ops/doctor"
+)
+
+func TestCABundleDrift(t *testing.T) {
+	t.Setenv("HARNESS_CA_BUNDLE", "")
+	stateDir := t.TempDir()
+	certsDir := filepath.Join(stateDir, "certs")
+	if err := os.MkdirAll(certsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	drifted := filepath.Join(certsDir, "work-root.crt")
+	if err := os.WriteFile(drifted, []byte("cert"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	findings := doctor.CABundle(stateDir, nil).Run(context.Background())
+	if len(findings) != 1 || findings[0].Status != doctor.StatusWarn || !strings.Contains(findings[0].FixCommand, "corp-ca-bundle.pem") {
+		t.Fatalf("CABundle(drift) = %+v, want warn with mv fix", findings)
+	}
+	// Explicit vault HARNESS_CA_BUNDLE silences filename drift warning.
+	if got := doctor.CABundle(stateDir, map[string]string{"HARNESS_CA_BUNDLE": drifted}).Run(context.Background()); len(got) != 0 {
+		t.Fatalf("CABundle(vault override) = %+v, want empty", got)
+	}
+	// Renaming to corp-ca-bundle.pem turns it OK.
+	if err := os.Rename(drifted, filepath.Join(certsDir, "corp-ca-bundle.pem")); err != nil {
+		t.Fatal(err)
+	}
+	findings = doctor.CABundle(stateDir, nil).Run(context.Background())
+	if len(findings) != 1 || findings[0].Status != doctor.StatusOK {
+		t.Fatalf("CABundle(ok) = %+v, want ok", findings)
+	}
+}

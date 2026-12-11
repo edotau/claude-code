@@ -570,7 +570,7 @@ const subagentTracker = (host: Host, redraw: () => void) => {
       return taskId !== '' ? () => dropBg(taskId) : undefined
     }
     if (call.name === 'Agent' && isObject(call.input)) {
-      const key = agentKey(str(call.input['subagent_type']) || 'general-purpose', str(call.input['description']))
+      const key = agentKey(str(call.input['subagent_type']) || 'claude', str(call.input['description']))
       void readServedModel(host, call.input).then(model => {
         if (model !== '') served.set(key, model)
       })

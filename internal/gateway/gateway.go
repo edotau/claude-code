@@ -264,8 +264,9 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 	}
 	rf.Model = resolveProviderModelAlias(reg, cat, rf)
 	training := activeTrainingSummary()
-	if training == "" && rf.Tier == "" && strings.TrimSpace(rf.Task) != "" {
-		rf.Tier = string(classifyTaskTier(ctx, tbl, "", rf.Task))
+	var classifiedTier route.Tier
+	if training == "" && rf.Tier == "" && rf.Model == "" && strings.TrimSpace(rf.Task) != "" {
+		classifiedTier = classifyTaskTier(ctx, tbl, "", rf.Task)
 	}
 	provStateDir := filepath.Join(paths.StateDir(), "providers")
 	qt, _ := quota.NewTracker(filepath.Join(provStateDir, "quota.json"))
@@ -282,16 +283,17 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 	}
 
 	return pick.Input{
-		Overlay:   overlayFromFlags(agent, rf),
-		Session:   rf.Session,
-		Task:      rf.Task,
-		Inventory: inv,
-		Catalog:   cat,
-		Table:     tbl,
-		Quota:     qt,
-		Slots:     sm,
-		Training:  training,
-		Now:       now,
+		Overlay:        overlayFromFlags(agent, rf),
+		ClassifiedTier: classifiedTier,
+		Session:        rf.Session,
+		Task:           rf.Task,
+		Inventory:      inv,
+		Catalog:        cat,
+		Table:          tbl,
+		Quota:          qt,
+		Slots:          sm,
+		Training:       training,
+		Now:            now,
 	}, nil
 }
 
@@ -319,6 +321,12 @@ const jevClassifyTimeout = 1500 * time.Millisecond
 func classifyTaskTier(ctx context.Context, tbl *table.Table, endpoint, task string) route.Tier {
 	if tbl == nil || !slices.Contains(tbl.Classifier(), "jev") || strings.TrimSpace(task) == "" {
 		return ""
+	}
+	if strings.TrimSpace(endpoint) == "" {
+		var ok bool
+		if endpoint, ok = jevRoutingEndpoint(); !ok {
+			return ""
+		}
 	}
 	jc, err := classify.NewJevClientWithTimeout(endpoint, jevClassifyTimeout)
 	if err != nil {
@@ -682,7 +690,7 @@ func appendProviderCells(
 		}
 		modelIDs := modelsForProfile(spec, prof, served[login], cat)
 		byWire := groupModelsByWireFor(spec, prof, modelIDs, served[login], cat)
-		requireServed := len(served[login]) > 0
+		requireServed := len(served[login]) > 0 || spec.ID == route.ProviderMagnitude
 		asked := filter.asked == prof.ID || filter.auth != "" || filter.account != ""
 		first := len(cells)
 		for _, agent := range agentsForProvider(spec.ID) {
@@ -853,6 +861,9 @@ func modelsForProvider(spec registry.ProviderSpec, listed []reach.ServedModel, c
 			out = append(out, registry.CatalogModel(spec, m.ID))
 		}
 		return out
+	}
+	if spec.ID == route.ProviderMagnitude {
+		return nil // local inference serves only models loaded by the running daemon
 	}
 	var out []route.ModelID
 	for _, id := range cat.IDs() {

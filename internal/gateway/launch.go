@@ -106,7 +106,7 @@ func runLaunchVerb(ctx context.Context, s launchSpec, args []string, streams ver
 	if s.provider != "" && lf.provider == "" && (lf.profile != "" || lf.auth != "" || lf.oauth || lf.apiKey || lf.account != "") {
 		lf.provider = s.provider
 	}
-	if err := ownLoginOpencodeFlags(s.agent, lf); err != nil {
+	if err := ownLoginOpencodeFlags(ctx, s.agent, lf); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code %s: %v\n", s.verb, err)
 		return verb.ExitUsage
 	}
@@ -251,6 +251,20 @@ func hasAgentPin(ctx context.Context, agent route.AgentID, vaultPath string) boo
 	}
 	pin, ok := snap.records.Agents[agent]
 	return ok && (pin.Provider != "" || pin.Profile != "")
+}
+
+// HasDatabricksPin reports whether agent is explicitly pinned to Databricks in the vault's agent-records overlay.
+func HasDatabricksPin(ctx context.Context, agent route.AgentID) bool {
+	return hasDatabricksPin(ctx, agent, "")
+}
+
+func hasDatabricksPin(ctx context.Context, agent route.AgentID, vaultPath string) bool {
+	snap, err := loadOverlaySnapshot(ctx, vaultPath)
+	if err != nil {
+		return false
+	}
+	pin, ok := snap.records.Agents[agent]
+	return ok && pin.Provider == route.ProviderDatabricks
 }
 
 // launchFlags are the launcher's own flags; rest goes to the vendor CLI untouched.
@@ -529,7 +543,7 @@ func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (la
 	if selects(lf) {
 		return lf, true, nil
 	}
-	if lf.usePin && hasAgentPin(ctx, agent, lf.vaultPath) {
+	if (lf.usePin && hasAgentPin(ctx, agent, lf.vaultPath)) || hasDatabricksPin(ctx, agent, lf.vaultPath) {
 		return lf, true, nil
 	}
 	if agent != route.AgentClaude {

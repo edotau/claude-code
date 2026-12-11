@@ -19,7 +19,7 @@ endif
 GO_LOCAL_ROOT   ?= $(HOME)/.local/go
 GO              ?= $(shell command -v go 2>/dev/null || echo $(GO_LOCAL_ROOT)/bin/go)
 GO_VERSION      := $(shell awk '/^go /{print $$2; exit}' go.mod)
-export PATH     := $(GO_LOCAL_ROOT)/bin:$(PATH):$(HOME)/go/bin
+export PATH     := $(GO_LOCAL_ROOT)/bin:$(HOME)/.local/bin:$(PATH):$(HOME)/go/bin
 
 BINARY          := claude-code
 BIN             := bin/$(BINARY)
@@ -38,6 +38,7 @@ RUN              = CLAUDE_CONFIG_DIR="$(CONFIG_DIR)" $(BIN)
 DEV_TOOLS       ?= 1
 DEV_TOOLS_ON    := $(findstring $(DEV_TOOLS),1)
 FORCE_ON        := $(filter 1,$(FORCE))
+REPLACE_ON      := $(if $(filter 1 true yes,$(REPLACE)),--replace,)
 GOVULN_VERSION  ?= v1.8.0
 RTK_VERSION     ?= 1.1.0
 TS_VERSION      ?= 7.0.2
@@ -94,7 +95,7 @@ help-check:  # (lint-help) help rows fit 80 columns and continuations align
 # stops notifying on every install; without the cert (`make codesign-cert`) the linker's ad-hoc signature stays.
 CODESIGN_ID     ?= claude-code-local
 sign = { [ "$$(uname)" != Darwin ] || ! security find-identity -p codesigning 2>/dev/null | grep -q '"$(CODESIGN_ID)"' || \
-	codesign -f -s "$(CODESIGN_ID)" -i $(BINARY) "$(1)" 2>/dev/null || echo -e "$(C_NOTE)codesign $(1) failed; kept ad-hoc"; }
+	codesign -f -s "$(CODESIGN_ID)" -i "$(2)" "$(1)" 2>/dev/null || echo -e "$(C_NOTE)codesign $(1) failed; kept ad-hoc"; }
 
 .PHONY: compile generate build install codesign-cert clean tools-sync rtk
 # The version is the VCS stamp go embeds, so these flags and `claude-code install` yield the same bytes.
@@ -111,7 +112,9 @@ compile:  ## Build the bin/ binaries; no install
 	size=$$(wc -c < "$(HOOK_BIN)$$tmp" | tr -d ' '); \
 	[ "$$size" -le $(HOOK_BIN_MAX) ] || { \
 	  echo "compile: $(HOOK_BIN) is $$size bytes, over HOOK_BIN_MAX=$(HOOK_BIN_MAX): an import pulled heavy code into it" >&2; exit 1; }; \
-	$(call sign,$(BIN)$$tmp); \
+	$(call sign,$(BIN)$$tmp,$(BINARY)); \
+	$(call sign,$(HOOK_BIN)$$tmp,hookd); \
+	$(call sign,$(RTKWRAP_BIN)$$tmp,rtkwrap); \
 	mv -f "$(HOOK_BIN)$$tmp" "$(HOOK_BIN)"; \
 	mv -f "$(BIN)$$tmp" "$(BIN)"; \
 	mv -f "$(RTKWRAP_BIN)$$tmp" "$(RTKWRAP_BIN)"
@@ -132,8 +135,7 @@ build: install  # (dev) install + format + audit; SKIP_AUDIT=1 skips the audit
 # Optional steps after `claude-code install` only warn: install itself has already succeeded.
 install:  ## Build, install, seed settings if absent (INSTALL_DIR, CONFIG_DIR); FORCE=1 wipes and reinstalls all, settings too (backup kept)
 	@$(MAKE) --no-print-directory $(if $(FORCE_ON),clean) compile rtk
-	@$(RUN) install $(if $(FORCE_ON),--force) --root "$(CURDIR)" --bin-dir "$(INSTALL_DIR)" --config-dir "$(CONFIG_DIR)" \
-		$$( [ "$$(uname)" = Darwin ] && security find-identity -p codesigning 2>/dev/null | grep -q '"$(CODESIGN_ID)"' && printf '%s %s' --codesign "$(CODESIGN_ID)" || true )
+	@$(RUN) install --skip-build $(if $(FORCE_ON),--force) $(REPLACE_ON) --root "$(CURDIR)" --bin-dir "$(INSTALL_DIR)" --config-dir "$(CONFIG_DIR)"
 	@$(if $(DEV_TOOLS_ON),install_dev_tool() { \
 		local tool="$$1" pkg="$$2" version="$$3" installed; \
 		if [ -z "$(FORCE_ON)" ] && installed="$$(command -v "$$tool")" && $(GO) version -m "$$installed" 2>/dev/null | \
@@ -144,7 +146,6 @@ install:  ## Build, install, seed settings if absent (INSTALL_DIR, CONFIG_DIR); 
 		install_dev_tool govulncheck golang.org/x/vuln/cmd/govulncheck $(GOVULN_VERSION) || \
 		echo -e "$(C_NOTE)a dev tool failed to install (install itself succeeded)")
 	@$(if $(DEV_TOOLS_ON),$(MAKE) --no-print-directory tools-sync)
-	@$(RUN) index build >/dev/null || echo -e "$(C_NOTE)instruction index not rebuilt (install itself succeeded)"
 	@$(RUN) gateway proxy --autostart || echo -e "$(C_NOTE)proxy LaunchAgent not installed (install itself succeeded)"
 	@st="$$($(RUN) gateway proxy --status 2>&1)" || :; case "$$st" in *"not running"*) ;; *) \
 		out="$$($(RUN) gateway proxy --restart --if-changed 2>&1)" || :; case "$$out" in \
@@ -197,27 +198,28 @@ rtk:  # (install) pinned rtk release in bin/, checked against its checksums.txt;
 # =============================================================================
 # SETUP
 # =============================================================================
-.PHONY: bootstrap toolchain setup-env setup-vscode setup-codex
+.PHONY: bootstrap toolchain setup-env setup-vscode setup-codex setup-databricks
 bootstrap:  ## Full setup: toolchain, PATH, install, sync, themes, vscode, codex, proxy, doctor
 	@$(MAKE) --no-print-directory toolchain
 	@$(MAKE) --no-print-directory setup-env
 	@$(MAKE) --no-print-directory codesign-cert
-	@$(MAKE) --no-print-directory install
-	@$(RUN) agents sync --replace
+	@$(MAKE) --no-print-directory install REPLACE=1
 	@$(RUN) configure theme --apply
 	@$(MAKE) --no-print-directory setup-vscode
 	@$(MAKE) --no-print-directory setup-codex
-	@st="$$($(RUN) gateway proxy --status 2>&1)" || :; case "$$st" in *"not running"*) \
-		$(RUN) gateway proxy --start || echo -e "$(C_NOTE)proxy did not start (run: claude-code gateway proxy --start)" ;; esac
+	@$(RUN) gateway proxy --start || echo -e "$(C_NOTE)proxy did not start (run: claude-code gateway proxy --start)"
 	@$(RUN) doctor
 	@$(RUN) configure models --check || echo -e "$(C_NOTE)models check incomplete (sign in to providers, then re-run)"
 
 setup-vscode:  ## Stage per-profile databricks-models tabs and link into existing VS Code extensions dirs
 	@if [ -x "$(CURDIR)/bin/claude-code" ]; then \
-		"$(CURDIR)/bin/claude-code" configure vscode; \
+		"$(CURDIR)/bin/claude-code" configure vscode --apply; \
 	else \
-		echo -e "$(C_NOTE)vscode skipped: build bin/claude-code first (make install), then run claude-code configure vscode"; \
+		echo -e "$(C_NOTE)vscode skipped: build bin/claude-code first (make install), then run claude-code configure vscode --apply"; \
 	fi
+
+setup-databricks:  ## Pin routing and all 5 agents to Databricks only
+	@$(RUN) configure databricks --only
 
 setup-codex:  ## Install the Codex app-server daemon package if missing and ensure it is running
 	@if ! command -v codex >/dev/null 2>&1; then echo -e "$(C_NOTE)codex skipped: codex not on PATH"; exit 0; fi; \
@@ -235,8 +237,13 @@ setup-codex:  ## Install the Codex app-server daemon package if missing and ensu
 		echo -e "$(C_NOTE)codex daemon did not start (run: codex app-server daemon start)"; \
 	fi
 
-toolchain:  ## Install go.mod's Go and pinned tsc to ~/.local if missing
-	@if command -v go >/dev/null 2>&1; then echo -e "$(C_OK)go found: $$(go version) ($$(command -v go))"; else \
+toolchain:  ## Install go.mod's Go and pinned tsc to ~/.local if missing or older
+	@ver_ge() { awk -v a="$$1" -v b="$$2" 'BEGIN{na=split(a,pa,"."); nb=split(b,pb,"."); n=(na>nb?na:nb); for(i=1;i<=n;i++){va=pa[i]+0; vb=pb[i]+0; if(va!=vb) exit(va<vb?1:0)} exit 0}'; }; \
+	if command -v go >/dev/null 2>&1; then \
+		cur="$$(go version | awk '{sub(/^go/,"",$$3); print $$3}')"; \
+		if ver_ge "$$cur" "$(GO_VERSION)"; then echo -e "$(C_OK)go found: $$(go version) ($$(command -v go))"; \
+		else echo -e "$(C_NOTE)go $$cur < go.mod $(GO_VERSION) ($$(command -v go)); upgrade Go or remove $(GO_LOCAL_ROOT) and re-run"; fi; \
+	else \
 	os=$$(uname -s | tr '[:upper:]' '[:lower:]'); arch=$$(uname -m); \
 	case "$$arch" in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; esac; \
 	command -v curl >/dev/null 2>&1 || { echo "toolchain: curl not found; install curl and re-run" >&2; exit 1; }; \
@@ -254,7 +261,13 @@ toolchain:  ## Install go.mod's Go and pinned tsc to ~/.local if missing
 	"$(GO_LOCAL_ROOT)/bin/go" version >/dev/null 2>&1 || { echo "toolchain: $(GO_LOCAL_ROOT)/bin/go does not run" >&2; exit 1; }; \
 	echo -e "$(C_OK)installed $$($(GO_LOCAL_ROOT)/bin/go version) -> $(GO_LOCAL_ROOT)"; \
 	echo -e "$(C_NOTE)add it to your shell: make setup-env"; fi; \
-	if command -v tsc >/dev/null 2>&1; then echo -e "$(C_OK)tsc found: $$(tsc --version) ($$(command -v tsc))"; \
+	if command -v tsc >/dev/null 2>&1; then \
+		tcur="$$(tsc --version 2>/dev/null | awk '{print $$NF}')"; \
+		if ver_ge "$$tcur" "$(TS_VERSION)"; then echo -e "$(C_OK)tsc found: $$(tsc --version) ($$(command -v tsc))"; \
+		elif command -v npm >/dev/null 2>&1 && [ "$$(command -v tsc)" = "$(TS_LOCAL_PREFIX)/bin/tsc" ]; then \
+			npm install --global --prefix "$(TS_LOCAL_PREFIX)" --no-fund --no-audit "typescript@$(TS_VERSION)" && \
+			echo -e "$(C_OK)upgraded $$($(TS_LOCAL_PREFIX)/bin/tsc --version) -> $(TS_LOCAL_PREFIX)/bin/tsc"; \
+		else echo -e "$(C_NOTE)tsc $$tcur < $(TS_VERSION) ($$(command -v tsc)); run npm i -g typescript@$(TS_VERSION)"; fi; \
 	elif ! command -v npm >/dev/null 2>&1; then echo -e "$(C_NOTE)tsc skipped: npm not found (it ships as an npm package)"; \
 	else npm install --global --prefix "$(TS_LOCAL_PREFIX)" --no-fund --no-audit "typescript@$(TS_VERSION)" && \
 	echo -e "$(C_OK)installed $$($(TS_LOCAL_PREFIX)/bin/tsc --version) -> $(TS_LOCAL_PREFIX)/bin/tsc"; fi
@@ -291,7 +304,7 @@ format: BIN := $(LINT_BIN)
 format: compile  ## Refresh go, settings, memory, docs, index, graph, skills (no gate)
 	@for kind in $(FMT_KINDS); do case "$$kind" in \
 	go) $(GO) fmt $(PKGS) >/dev/null && gofmt -w cmd internal || echo -e "$(C_NOTE)format go skipped" ;; \
-	settings) [ ! -f "$(CONFIG_DIR)/settings.json" ] || $(RUN) configure fmt || echo -e "$(C_NOTE)format settings skipped" ;; \
+	settings) [ ! -f "$(CONFIG_DIR)/settings.json" ] || $(RUN) configure fmt --dedup || echo -e "$(C_NOTE)format settings skipped" ;; \
 	memory) $(RUN) memory reindex || echo -e "$(C_NOTE)format memory skipped" ;; \
 	docs) $(RUN) graph readme --write || echo -e "$(C_NOTE)format docs skipped" ;; \
 	index) $(RUN) index build >/dev/null && echo "index: rebuilt" || echo -e "$(C_NOTE)format index skipped" ;; \
@@ -313,6 +326,8 @@ lint-%: $(LINT_PRE)  # (lint, format) one kind of $(LINT_WHAT); CHECK=1 reports,
 	go) if [ "$(CHECK)" = 1 ]; then u="$$(gofmt -l cmd internal)"; \
 			[ -z "$$u" ] || { echo "gofmt: needs formatting:"; echo "$$u"; exit 1; }; \
 			$(GO) vet $(PKGS); \
+			cross=linux; [ "$$(uname -s)" = Linux ] && cross=darwin; \
+			CGO_ENABLED=0 GOOS="$$cross" $(GO) vet $(PKGS); \
 		else gofmt -w cmd internal; fi ;; \
 	quality) $(RUN) graph check --exit-code ;; \
 	shell) for f in $$(git ls-files '*.sh'); do bash -n "$$f"; done ;; \

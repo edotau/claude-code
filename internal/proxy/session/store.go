@@ -80,30 +80,41 @@ func (s *Store) Validate(token string) (auth.SessionClaims, error) {
 		return auth.SessionClaims{}, err
 	}
 	s.mu.Lock()
-	_, revoked := s.revoked[claims.Nonce]
-	due := s.now().Sub(s.checked[claims.Nonce]) >= aliveRecheck
-	s.mu.Unlock()
-	if revoked {
+	if _, revoked := s.revoked[claims.Nonce]; revoked {
+		s.mu.Unlock()
 		return auth.SessionClaims{}, ErrRevoked
 	}
-	if s.alive != nil && claims.PID > 0 && due {
-		if !s.alive(claims.PID, claims.Start) {
-			s.Revoke(claims.Nonce)
-			return auth.SessionClaims{}, ErrRevoked
-		}
-		s.mu.Lock()
-		s.checked[claims.Nonce] = s.now()
+	now := s.now()
+	due := s.alive != nil && claims.PID > 0 && now.Sub(s.checked[claims.Nonce]) >= aliveRecheck
+	if !due {
+		s.touchLocked(claims, now)
 		s.mu.Unlock()
+		return claims, nil
+	}
+	s.mu.Unlock()
+	if !s.alive(claims.PID, claims.Start) {
+		s.Revoke(claims.Nonce)
+		return auth.SessionClaims{}, ErrRevoked
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Re-check revocation after releasing mu for the ps probe so a concurrent Revoke is never undone.
+	if _, revoked := s.revoked[claims.Nonce]; revoked {
+		return auth.SessionClaims{}, ErrRevoked
+	}
+	now = s.now()
+	s.checked[claims.Nonce] = now
+	s.touchLocked(claims, now)
+	return claims, nil
+}
+
+func (s *Store) touchLocked(claims auth.SessionClaims, now time.Time) {
 	e, ok := s.live[claims.Nonce]
 	if !ok {
 		e = entryOf(claims)
 	}
-	e.LastSeen = s.now().UTC()
+	e.LastSeen = now.UTC()
 	s.live[claims.Nonce] = e
-	return claims, nil
 }
 
 // Revoke ends a session by nonce; it reports whether the nonce was live.

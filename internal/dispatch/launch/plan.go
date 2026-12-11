@@ -125,12 +125,10 @@ func Build(t Target, a Access, parent []string) (Plan, error) {
 			w.vars = append(w.vars, envVar{"HARNESS_COPILOT_DENY_FLAGS", string(raw)})
 		}
 	}
-	w.vars = prependHarnessEnv(t.HarnessEnv, parent, w.vars, w.unset)
+	w.vars = dedupEnvVars(prependHarnessEnv(t.HarnessEnv, parent, w.vars, w.unset))
 	set := make([]string, 0, len(w.vars))
 	for _, v := range w.vars {
-		if !slices.Contains(set, v.name) {
-			set = append(set, v.name)
-		}
+		set = append(set, v.name)
 	}
 	env := proc.ScrubEnv(parent, proc.EnvRules{DropNames: append(slices.Clone(set), w.unset...)})
 	for _, v := range w.vars {
@@ -143,6 +141,24 @@ func Build(t Target, a Access, parent []string) (Plan, error) {
 		t.Model = model // the label names the model the launch runs on: the default, or the caller's own
 	}
 	return Plan{Label: Label(t), Bin: t.Bin, Argv: argv, Env: env, Set: set, Unset: w.unset}, nil
+}
+
+// dedupEnvVars collapses duplicate names last-write-wins so child env never carries two values for one key.
+func dedupEnvVars(vars []envVar) []envVar {
+	if len(vars) < 2 {
+		return vars
+	}
+	idx := make(map[string]int, len(vars))
+	out := make([]envVar, 0, len(vars))
+	for _, v := range vars {
+		if pos, ok := idx[v.name]; ok {
+			out[pos].value = v.value
+			continue
+		}
+		idx[v.name] = len(out)
+		out = append(out, v)
+	}
+	return out
 }
 
 // prependHarnessEnv adds default harness env vars that are unset in parent and untouched by route/CapEnv wiring.

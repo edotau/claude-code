@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"cmp"
 	"maps"
 	"reflect"
 	"slices"
@@ -88,6 +89,12 @@ func inherit(spec ProviderSpec) ProviderSpec {
 		}
 		if len(profile.Pools) == 0 {
 			profile.Pools = slices.Clone(spec.Pools)
+		}
+		provBase := cmp.Or(spec.Endpoint.BaseURL, spec.BaseURL)
+		profBase := cmp.Or(profile.Endpoint.BaseURL, profile.BaseURL)
+		if profBase != "" && bareHost(profBase) && strings.Contains(provBase, "{host}") {
+			profile.Endpoint.Host = cmp.Or(profile.Endpoint.Host, profile.WorkspaceHost, stripScheme(strings.TrimRight(profBase, "/")))
+			profile.Endpoint.BaseURL, profile.BaseURL = "", ""
 		}
 		profile.Endpoint = spec.Endpoint.Merge(profile.Endpoint)
 		profile.AuthSpec = spec.AuthSpec.Merge(profile.AuthSpec)

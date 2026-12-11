@@ -97,20 +97,21 @@ type ArchivedItem struct {
 
 // ArchiveReport summarizes one OffloadArchive run.
 type ArchiveReport struct {
-	ArchiveDir     string `json:"archive_dir"`
-	EnvPath        string `json:"env_path"`
-	Remote         string `json:"remote"`
-	CacheRemote    string `json:"cache_remote,omitempty"`
-	MinAge         string `json:"min_age"`
-	Bundle         bool   `json:"bundle"`
-	DryRun         bool   `json:"dry_run"`
-	KeepLocal      bool   `json:"keep_local,omitempty"`
-	CandidateFiles int    `json:"candidate_files"`
-	CandidateBytes int64  `json:"candidate_bytes"`
-	BundleName     string `json:"bundle_name,omitempty"`
-	BundleBytes    int64  `json:"bundle_bytes,omitempty"`
-	UploadedFiles  int    `json:"uploaded_files"`
-	RemovedLocal   int    `json:"removed_local"`
+	ArchiveDir     string       `json:"archive_dir"`
+	EnvPath        string       `json:"env_path"`
+	Remote         string       `json:"remote"`
+	CacheRemote    string       `json:"cache_remote,omitempty"`
+	MinAge         string       `json:"min_age"`
+	Bundle         bool         `json:"bundle"`
+	DryRun         bool         `json:"dry_run"`
+	KeepLocal      bool         `json:"keep_local,omitempty"`
+	CandidateFiles int          `json:"candidate_files"`
+	CandidateBytes int64        `json:"candidate_bytes"`
+	BundleName     string       `json:"bundle_name,omitempty"`
+	BundleBytes    int64        `json:"bundle_bytes,omitempty"`
+	UploadedFiles  int          `json:"uploaded_files"`
+	RemovedLocal   int          `json:"removed_local"`
+	Rotation       RotateReport `json:"rotation,omitzero"`
 }
 
 // ArchiveListReport holds remote archive items discovered on the configured remote.
@@ -130,6 +131,7 @@ type ArchiveRestoreReport struct {
 }
 
 type archiveSetup struct {
+	bankDir    string
 	archiveDir string
 	lockPath   string
 	vaultPath  string
@@ -322,6 +324,7 @@ func resolveArchiveSetup(opts ArchiveOptions) (archiveSetup, error) {
 		nowFn = time.Now
 	}
 	return archiveSetup{
+		bankDir:    bankDir,
 		archiveDir: filepath.Join(bankDir, "archive"),
 		lockPath:   filepath.Join(filepath.Dir(dbPath), "archive.lock"),
 		vaultPath:  cmp.Or(opts.VaultPath, filepath.Join(paths.StateDir(), "vault-v1.db")),
@@ -452,16 +455,9 @@ func OffloadArchive(ctx context.Context, opts ArchiveOptions) (ArchiveReport, er
 		}
 		defer unlock()
 	}
-	files, totalBytes, err := collectArchiveCandidates(s.archiveDir, s.now.Add(-s.minAge), s.minAge > 0)
-	if err != nil {
+	files, err := prepareArchiveCandidates(s, opts.DryRun, &rep)
+	if err != nil || len(files) == 0 || opts.DryRun {
 		return rep, err
-	}
-	rep.CandidateFiles, rep.CandidateBytes = len(files), totalBytes
-	if len(files) == 0 || opts.DryRun {
-		if s.cfg.Bundle && len(files) > 0 {
-			rep.BundleName = plannedBundleName(s.now, s.zstdBin)
-		}
-		return rep, nil
 	}
 	env, err := rcloneEnv(ctx, s.cfg, s.vaultPath)
 	if err != nil {
@@ -473,6 +469,30 @@ func OffloadArchive(ctx context.Context, opts ArchiveOptions) (ArchiveReport, er
 		err = offloadUnbundled(ctx, s, env, files, opts.KeepLocal, &rep)
 	}
 	return rep, err
+}
+
+func prepareArchiveCandidates(s archiveSetup, dryRun bool, rep *ArchiveReport) ([]archiveCandidate, error) {
+	rotAge := s.minAge
+	if rotAge <= 0 {
+		rotAge = DefaultHandoffMaxAge
+	}
+	var err error
+	if rep.Rotation, err = RotateBank(s.bankDir, s.now, RotateOptions{HandoffMaxAge: rotAge, DryRun: dryRun}); err != nil {
+		return nil, err
+	}
+	files, totalBytes, err := collectArchiveCandidates(s.archiveDir, s.now.Add(-s.minAge), s.minAge > 0)
+	if err != nil {
+		return nil, err
+	}
+	rep.CandidateFiles, rep.CandidateBytes = len(files), totalBytes
+	if dryRun && rep.Rotation.HandoffsRotated > 0 {
+		rep.CandidateFiles += rep.Rotation.HandoffsRotated
+		rep.CandidateBytes += rep.Rotation.HandoffsBytes
+	}
+	if (len(files) == 0 || dryRun) && s.cfg.Bundle && rep.CandidateFiles > 0 {
+		rep.BundleName = plannedBundleName(s.now, s.zstdBin)
+	}
+	return files, nil
 }
 
 func plannedBundleName(now time.Time, zstdBin string) string {

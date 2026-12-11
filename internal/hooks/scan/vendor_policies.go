@@ -204,9 +204,14 @@ func mergeOpencodeJSON(raw []byte, explicitAsk bool, out *VendorPolicy) {
 			if !ok {
 				continue
 			}
-			act := cmp.Or(strField(m, "action"), strField(m, "permission"))
+			var act, eff string
+			if perm := strField(m, "permission"); perm != "" {
+				// OpenCode v1 rules use {permission, pattern, action}; legacy rules use {action, resource, effect}.
+				act, eff = perm, cmp.Or(strField(m, "action"), strField(m, "effect"))
+			} else {
+				act, eff = strField(m, "action"), strField(m, "effect")
+			}
 			res := cmp.Or(strField(m, "resource"), strField(m, "pattern"), "*")
-			eff := cmp.Or(strField(m, "effect"), strField(m, "action"))
 			addOpencodeRule(act, res, eff, explicitAsk, out)
 		}
 	}

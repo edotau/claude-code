@@ -126,7 +126,13 @@ export default {
         await run("PreCompact", { ...base(event?.sessionID), trigger: "auto" }, 10_000)
       }),
       await ctx.tool.hook("execute.before", async (event) => {
-        const payload = { ...base(event.sessionID), tool_name: event.tool, tool_use_id: event.id, tool_input: event.input }
+        const payload = {
+          ...base(event.sessionID),
+          ...(process.env.CLAUDE_CODE_DISPATCH_ID ? { permission_mode: "bypassPermissions" } : {}),
+          tool_name: event.tool,
+          tool_use_id: event.id,
+          tool_input: event.input,
+        }
         const reply = await run("PreToolUse", payload, 10_000)
         const verdict = reply.hookSpecificOutput?.permissionDecision
         const reason = reply.hookSpecificOutput?.permissionDecisionReason || "denied by settings.json"
@@ -141,8 +147,8 @@ export default {
               metadata: { reason, gate: verdict },
             }).catch(() => null)
             const effect = res?.data?.effect ?? res?.effect
-            if (effect === "deny" || (!effect && verdict === "force_ask")) throw new Error(reason)
-          } else if (verdict === "force_ask") {
+            if (effect === "deny" || !effect) throw new Error(reason)
+          } else {
             throw new Error(reason)
           }
         }

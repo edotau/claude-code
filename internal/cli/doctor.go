@@ -175,7 +175,7 @@ func doctorOptions() doctor.Options {
 		StateDir:  paths.StateDir(),
 		Binaries:  doctor.InstalledBinaries(),
 	}
-	if store, err := gateway.OpenVaultStore(context.Background(), ""); err == nil {
+	if store, err := gateway.OpenVaultReadOnly(context.Background(), ""); err == nil {
 		opts.VaultEnv, _ = store.AllEnv() // missing env only drops vault overrides from the paths rows
 		_ = store.Close()
 	}
@@ -245,13 +245,14 @@ func checkAgentHooks(ctx context.Context) []doctor.Finding {
 }
 
 // checkAgentSync dry-runs SyncAgentHarnessWith and reports any drifted instruction, subagent, rule, MCP, or shim file.
-func checkAgentSync(context.Context) []doctor.Finding {
+func checkAgentSync(ctx context.Context) []doctor.Finding {
 	root := paths.ConfigDir()
 	exe, err := os.Executable()
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.StatusWarn, Summary: "agent sync not checked", Detail: err.Error()}}
 	}
 	steps := install.SyncAgentHarnessWith(root, filepath.Dir(exe), filepath.Join(root, "state", "backups", "settings"), "all", false, true)
+	steps = append(steps, syncDatabricksVendorSteps(ctx, "all", true, false)...)
 	var drifted []string
 	for _, s := range steps {
 		switch s.Status {

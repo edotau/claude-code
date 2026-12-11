@@ -259,10 +259,37 @@ func TestRenderForCodexCopilotOpencode(t *testing.T) {
 	if decisionFor("opencode", strict) != "force_ask" {
 		t.Fatalf("opencode strict decision = %q, want force_ask", decisionFor("opencode", strict))
 	}
+	headlessAsk := Result{
+		Event:          event.PreToolUse,
+		PermissionMode: "bypassPermissions",
+		Permission:     event.PermissionDecision{Verdict: event.VerdictAsk, Reason: "guard"},
+	}
+	if decisionFor("opencode", headlessAsk) != "deny" {
+		t.Fatalf("opencode bypassPermissions ask = %q, want deny", decisionFor("opencode", headlessAsk))
+	}
 	rewrite := Result{Event: event.PreToolUse, Permission: event.PermissionDecision{Verdict: event.VerdictAllow}, UpdatedInput: map[string]any{"command": "rtk ls"}}
 	raw, err := RenderFor("codex", rewrite)
 	if err != nil || !reflect.DeepEqual(decodeJSONMap(t, raw)["hookSpecificOutput"].(map[string]any)["permissionDecision"], "allow") {
 		t.Fatalf("codex rewrite reply = %s, err=%v", raw, err)
+	}
+}
+
+func TestRenderForCopilotWireShape(t *testing.T) {
+	if raw, err := RenderFor("copilot", Result{Event: event.PreToolUse, Permission: event.PermissionDecision{Verdict: event.VerdictAllow}}); err != nil || len(raw) != 0 {
+		t.Fatalf("copilot fallthrough allow = (%s, %v), want silent", raw, err)
+	}
+	raw, err := RenderFor("copilot", Result{
+		Event:             event.PreToolUse,
+		Permission:        event.PermissionDecision{Verdict: event.VerdictAsk, Reason: "guard"},
+		AdditionalContext: "hint",
+	})
+	if err != nil {
+		t.Fatalf("RenderFor(copilot): %v", err)
+	}
+	got := decodeJSONMap(t, raw)
+	want := map[string]any{"permissionDecision": "ask", "permissionDecisionReason": "guard", "additionalContext": "hint"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("copilot wire = %#v, want %#v", got, want)
 	}
 }
 

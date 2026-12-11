@@ -31,7 +31,7 @@ func execute(ctx context.Context, o Options, steps []Step) []Step {
 
 func run(ctx context.Context, o Options, s *Step, prior []Step) {
 	switch s.Status {
-	case Absent, Skipped:
+	case Absent, Skipped, Unchanged:
 		return
 	case Keep:
 		s.Status = Kept
@@ -41,8 +41,8 @@ func run(ctx context.Context, o Options, s *Step, prior []Step) {
 		return
 	}
 	if s.Kind == KindCodesign {
-		// planBuild always puts a codesign step directly after its build step.
-		if bin := prior[len(prior)-1].Status; bin != Installed && bin != Replaced {
+		// planBuild always puts a codesign step directly after its build step; SkipBuild still signs prebuilt binaries.
+		if bin := prior[len(prior)-1].Status; bin != Installed && bin != Replaced && !(o.SkipBuild && bin == Unchanged) {
 			s.Status, s.Reason = Skipped, "binary "+string(bin)
 			return
 		}
@@ -84,6 +84,9 @@ func build(ctx context.Context, o Options, s *Step) error {
 	if err := os.MkdirAll(o.BinDir, 0o755); err != nil {
 		return err
 	}
+	if o.SkipBuild {
+		return installPrebuilt(o, s)
+	}
 	goCmd := o.GoCommand
 	if goCmd == "" {
 		goCmd = "go"
@@ -115,6 +118,35 @@ func build(ctx context.Context, o Options, s *Step) error {
 		}
 		if same {
 			// Leaving the file in place keeps its inode and signature, so macOS does not re-notify.
+			s.Status = Unchanged
+			return nil
+		}
+	}
+	return os.Rename(staging, s.Path)
+}
+
+func installPrebuilt(o Options, s *Step) error {
+	src := filepath.Join(o.Root, "bin", filepath.Base(s.Path))
+	if filepath.Clean(src) == filepath.Clean(s.Path) {
+		info, err := os.Stat(s.Path)
+		if err != nil {
+			return err
+		}
+		s.Bytes, s.Status = info.Size(), Unchanged
+		return nil
+	}
+	staging := filepath.Join(o.BinDir, "."+s.Name+".staging")
+	defer func() { _ = os.Remove(staging) }()
+	if err := copyFile(src, staging); err != nil {
+		return fmt.Errorf("prebuilt %s: %w", src, err)
+	}
+	info, err := os.Stat(staging)
+	if err != nil {
+		return err
+	}
+	s.Bytes = info.Size()
+	if s.Status == Replace && !o.Force {
+		if same, err := sameContent(staging, s.Path); err == nil && same {
 			s.Status = Unchanged
 			return nil
 		}

@@ -1,7 +1,9 @@
 package vendorcfg
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -187,6 +189,42 @@ func OpencodeRouteConfig(r OpencodeRoute) map[string]any {
 		doc["agents"] = map[string]any{"build": withEffort, "plan": withEffort}
 	}
 	return doc
+}
+
+// SpliceOpencodeProxyProvider splices a secret-free V2 loopback provider into opencode.jsonc in place.
+func SpliceOpencodeProxyProvider(have []byte, r OpencodeRoute) ([]byte, error) {
+	r.Provider = strings.TrimSpace(r.Provider)
+	r.Base = strings.TrimSpace(r.Base)
+	r.KeyEnv = strings.TrimSpace(r.KeyEnv)
+	r.Model = strings.TrimSpace(r.Model)
+	if r.Provider == "" || r.Base == "" || r.KeyEnv == "" {
+		return nil, errors.New("opencode proxy config requires non-empty provider, base and key_env")
+	}
+	doc := bytes.TrimPrefix(slices.Clone(have), []byte{0xEF, 0xBB, 0xBF})
+	if len(bytes.TrimSpace(StripJSONC(doc))) == 0 {
+		doc = []byte("{}\n")
+	}
+	models := map[string]any{}
+	for _, id := range append(slices.Clone(r.Models), r.Model) {
+		if id != "" {
+			models[id] = map[string]any{"variants": OpencodeVariants()}
+		}
+	}
+	entry := map[string]any{
+		"name":     r.Provider,
+		"package":  "@opencode/ai/providers/openai-compatible",
+		"env":      []string{r.KeyEnv},
+		"settings": map[string]any{"baseURL": strings.TrimRight(r.Base, "/")},
+		"models":   models,
+	}
+	want, err := SpliceJSON(doc, []string{"providers", r.Provider}, entry)
+	if err != nil {
+		return nil, err
+	}
+	if r.Model != "" {
+		want, err = SpliceJSON(want, []string{"model"}, r.Provider+"/"+r.Model)
+	}
+	return want, err
 }
 
 // OpencodeVariants lists one variant per harness effort level, selected as provider/model#<effort>.

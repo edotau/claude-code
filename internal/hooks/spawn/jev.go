@@ -32,7 +32,7 @@ var loadHandbackContract = sync.OnceValues(func() (jev.Contract, error) {
 })
 
 // verifyHandback runs an advisory-only System One check on SubagentStop handbacks and fails open on any error.
-func verifyHandback(ctx context.Context, client *jev.Client, prompt, message string) string {
+func verifyHandback(ctx context.Context, client *jev.Client, agentType, prompt, message string) string {
 	if client == nil || strings.TrimSpace(message) == "" {
 		return ""
 	}
@@ -42,17 +42,21 @@ func verifyHandback(ctx context.Context, client *jev.Client, prompt, message str
 	}
 	trimmedPrompt := truncateRunes(prompt, handbackPromptRunes)
 	trimmedMsg := truncateRunes(message, handbackMessageRunes)
+	briefState := map[string]any{"requirements": trimmedPrompt}
+	handbackState := map[string]any{
+		"summary":  trimmedMsg,
+		"claims":   trimmedMsg,
+		"evidence": trimmedMsg,
+		"status":   "stop",
+	}
+	if at := strings.TrimSpace(agentType); at != "" {
+		briefState["agent_type"] = at
+		handbackState["agent_type"] = at
+	}
 	req := jev.Request{
 		State: map[string]any{
-			"brief": map[string]any{
-				"requirements": trimmedPrompt,
-			},
-			"handback": map[string]any{
-				"summary":  trimmedMsg,
-				"claims":   trimmedMsg,
-				"evidence": trimmedMsg,
-				"status":   "stop",
-			},
+			"brief":    briefState,
+			"handback": handbackState,
 		},
 		Questions: contract.Questions,
 	}

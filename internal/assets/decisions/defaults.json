@@ -792,6 +792,160 @@
       "thresholds": {
         "same_topic_min": 0.65
       }
+    },
+    "agent_select": {
+      "questions": {
+        "agent_type": {
+          "type": "choice",
+          "instructions": {
+            "question": "Which roster agent type from `agents/` best fits the task in `prompt`?",
+            "inspect": "Check `prompt`, `files`, `role`, and `host_agent` for whether the task is general authoring, cross-family review, fast read-only scouting, planning, deep research, mechanical repair, or multi-file coding.",
+            "focus": "Pick the single best-fit roster type rather than defaulting to `claude` when a specialist fits cleanly."
+          },
+          "criteria": {
+            "claude": {
+              "what": "General-purpose scoped implementation, bug fix, or single-lane authoring task on the main worker.",
+              "not_for": "Cross-family code/plan review, pure read-only symbol scouting, deep web/scientific research, or standalone architecture planning.",
+              "examples": [
+                "Implement the new CLI flag and wire its options in internal/cli",
+                "Fix the nil-map panic in internal/proxy/session/store.go"
+              ]
+            },
+            "codex": {
+              "what": "Cross-family code review, plan vetting, adversarial audit, or second-pass root-cause debugging.",
+              "not_for": "Quick single-file grep lookups, routine doc formatting, or web literature surveys.",
+              "examples": [
+                "Review the diff between main and feature branch for concurrency and lock ordering bugs",
+                "Audit this plan for missing edge cases and second-pass debug the intermittent 401"
+              ]
+            },
+            "copilot": {
+              "what": "Mechanical edits, repetitive refactors, lint/vet repairs, or focused worktree lane fixes.",
+              "not_for": "Open-ended architecture design, deep external research, or cross-family security reviews.",
+              "examples": [
+                "Fix all golangci-lint unused parameter warnings across internal/ops",
+                "Apply the renamed helper signature across twelve caller files"
+              ]
+            },
+            "gemini": {
+              "what": "Deep multi-source codebase sweeps, external documentation or GitHub prior-art research, web synthesis, or scientific/genomics queries.",
+              "not_for": "Small localized code edits, mechanical lint fixes, or single-symbol lookups.",
+              "examples": [
+                "Survey recent upstream Databricks Unity Catalog API pagination patterns and summarize prior art",
+                "Research scientific literature and external docs comparing SSE keepalive strategies"
+              ]
+            },
+            "opencode": {
+              "what": "Delegated coding, documentation authoring, or isolated worktree lane implementation tasks.",
+              "not_for": "Cross-family adversarial review or external web/scientific research.",
+              "examples": [
+                "Update docs/reference/agents.md and implement the matching vendor projection helper",
+                "Implement the lane changes for internal/tools/vendorcfg in an isolated worktree"
+              ]
+            },
+            "Explore": {
+              "what": "Fast, strictly read-only symbol lookup, caller trace, file search, or quick codebase question.",
+              "not_for": "Any task that edits files, runs full reviews, writes plans, or requires deep multi-source synthesis.",
+              "examples": [
+                "Find all callers of LoadPickInput and list which packages import it",
+                "Locate where proxy.json is read and written in internal/proxy"
+              ]
+            },
+            "Plan": {
+              "what": "Writing a structured, dated implementation plan with waves, ownership, and design decisions.",
+              "not_for": "Direct code edits, bug fixes, quick lookups, or diff reviews.",
+              "examples": [
+                "Draft a phased implementation plan with waves and task YAML blocks for migrating storage",
+                "Architect the multi-package refactor and list open design decisions"
+              ]
+            }
+          }
+        },
+        "needs_specialist": {
+          "type": "noul",
+          "instructions": {
+            "question": "Does `prompt` clearly call for a specialist roster agent (`codex`, `copilot`, `gemini`, `opencode`, `Explore`, `Plan`) rather than the default `claude` worker?",
+            "inspect": "Check `prompt` and `role` for strong signals of review, deep research, read-only scouting, planning, or mechanical repair.",
+            "focus": "High-signal specialization where routing off `claude` improves quality, cost, or family diversity."
+          },
+          "criteria": {
+            "true": {
+              "what": "Prompt explicitly asks for code/plan review, deep external research, read-only exploration, planning, or bulk mechanical repair.",
+              "not_for": "General feature authoring or ambiguous tasks where `claude` is the right default.",
+              "examples": [
+                "Review the internal/gateway diff for race conditions",
+                "Find where LaunchSpec.AgentType is set across the repo without editing anything"
+              ]
+            },
+            "false": {
+              "what": "Standard scoped coding or mixed implementation task suited to the general `claude` worker.",
+              "not_for": "Clear review, pure read-only scouting, external web research, or standalone planning tasks.",
+              "examples": [
+                "Add a timeout option to Client and update its caller",
+                "Reply with ok"
+              ]
+            }
+          }
+        },
+        "cross_family_review": {
+          "type": "noul",
+          "instructions": {
+            "question": "Is `prompt` asking for a code review, diff audit, plan critique, or adversarial second opinion?",
+            "inspect": "Read `prompt` and `role` for review, audit, critique, or second-pass debugging intent.",
+            "focus": "Tasks that benefit from a model family distinct from the author."
+          },
+          "criteria": {
+            "true": {
+              "what": "Task inspects existing code, a diff, or a plan to find bugs, regressions, or design flaws.",
+              "not_for": "Implementing new features or simple file lookups.",
+              "examples": [
+                "Audit the proxy session store for lock-ordering bugs",
+                "Review the new plan for missing edge cases"
+              ]
+            },
+            "false": {
+              "what": "Task writes new code, answers a lookup, or gathers documentation.",
+              "not_for": "Diff reviews or bug audits.",
+              "examples": [
+                "Implement the new rotate helper",
+                "Find the definition of PoolTopology"
+              ]
+            }
+          }
+        },
+        "read_only_scout": {
+          "type": "noul",
+          "instructions": {
+            "question": "Is `prompt` a strictly read-only lookup, caller trace, or codebase exploration with no edits?",
+            "inspect": "Check `prompt` for search, locate, trace, list, or explain verbs without any edit or write ask.",
+            "focus": "Pure read-only discovery that should not edit disk."
+          },
+          "criteria": {
+            "true": {
+              "what": "Prompt asks only to search, read, trace callers, or inspect code without modifying files.",
+              "not_for": "Tasks that edit, fix, implement, or refactor code.",
+              "examples": [
+                "List all callers of OpenVaultStore in internal/cli",
+                "Check which files reference HARNESS_CA_BUNDLE"
+              ]
+            },
+            "false": {
+              "what": "Prompt asks to create, edit, fix, refactor, or run state-changing commands.",
+              "not_for": "Pure read-only code searches.",
+              "examples": [
+                "Fix the deadlock in configure_databricks.go",
+                "Add unit tests for RotateBank"
+              ]
+            }
+          }
+        }
+      },
+      "thresholds": {
+        "needs_specialist_min": 0.7,
+        "choice_min_prob": 0.75,
+        "advisory_min_prob": 0.8,
+        "margin_min": 1.5
+      }
     }
   }
 }

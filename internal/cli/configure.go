@@ -51,7 +51,7 @@ func configureSpec() verb.Spec {
 			{Name: "theme", Group: "EDITORS", Summary: "plan, apply or revert theme files", Run: runConfigureTheme},
 			{Name: "vscode", Group: "EDITORS", Summary: "locate VS Code settings; plan or write the picker", Run: runConfigureVSCode},
 			{Name: "agents", Group: "ROUTING", Args: "[<agent> k=v...]", Summary: "show or set per-agent routing and model pins", Run: runConfigureAgents},
-			{Name: "databricks", Group: "ROUTING", Summary: "Databricks profiles and sign-in state", Run: runConfigureDatabricks},
+			{Name: "databricks", Group: "ROUTING", Summary: "Databricks profiles, sign-in state, or --only preset", Run: runConfigureDatabricks},
 			{Name: "models", Group: "ROUTING", Summary: "list pinned models and the model catalog", Run: runConfigureModels},
 			{Name: "provider", Group: "ROUTING", Args: "[<profile>] [<name> provider=<p> k=v...]", Summary: "list or edit provider and profile rows", Run: runConfigureProvider},
 			{Name: "remote", Group: "ROUTING", Summary: "tailnet machines and ssh reachability (read-only)", Run: runConfigureRemote},
@@ -104,8 +104,11 @@ type configureArgs struct {
 	apply     bool
 	all       bool
 	check     bool
+	dedup     bool
 	dryRun    bool
 	models    bool
+	only      bool
+	revert    bool
 	snapshot  bool
 	diff      bool
 }
@@ -124,8 +127,11 @@ func parseConfigure(name string, args []string, streams verb.IO) (configureArgs,
 	fs.BoolVar(&a.apply, "apply", false, "write the planned VS Code edits")
 	fs.BoolVar(&a.all, "all", false, "include disabled rows")
 	fs.BoolVar(&a.check, "check", false, "verify without writing")
+	fs.BoolVar(&a.dedup, "dedup", false, "fmt: drop top-level keys identical to template.json")
 	fs.BoolVar(&a.dryRun, "dry-run", false, "preview without writing")
 	fs.BoolVar(&a.models, "models", false, "print Databricks VS Code chat models JSON")
+	fs.BoolVar(&a.only, "only", false, "databricks: pin all agents and pool to Databricks only")
+	fs.BoolVar(&a.revert, "revert", false, "databricks: restore pre-Databricks-only state")
 	fs.BoolVar(&a.snapshot, "snapshot", false, "history: save a settings snapshot")
 	fs.BoolVar(&a.diff, "diff", false, "history: diff settings.json against the latest snapshot")
 	pos, code := verb.ParseFlags(fs, args, streams, configureUsage(name, fs))
@@ -141,8 +147,8 @@ func parseConfigure(name string, args []string, streams verb.IO) (configureArgs,
 
 // configurePageFlags names the shared flags each page reads: -h lists only these, the parser accepts them all.
 var configurePageFlags = map[string][]string{
-	"agents": {"agent", "dry-run"}, "backup": {"out", "path"}, "databricks": {"all"},
-	"fmt": {"check", "out", "path"}, "history": {"diff", "out", "path", "snapshot"}, "models": {"all", "check"},
+	"agents": {"agent", "dry-run"}, "backup": {"out", "path"}, "databricks": {"all", "dry-run", "only", "revert"},
+	"fmt": {"check", "dedup", "out", "path"}, "history": {"diff", "out", "path", "snapshot"}, "models": {"all", "check"},
 	"provider": {"all", "check"}, "restore": {"out", "path"}, "revert": {"dry-run"}, "routing": {"dry-run"},
 	"vscode": {"apply", "models", "picker-key"},
 }
@@ -208,7 +214,7 @@ func runConfigureFmt(_ context.Context, args []string, streams verb.IO) int {
 		defer func() { _ = os.Remove(scratch) }()
 		target, label = scratch, "would change"
 	}
-	res, err := configure.Format(target)
+	res, err := configure.FormatWithOptions(target, configure.FormatOptions{DedupTemplate: a.dedup})
 	if err != nil {
 		return verb.FailRuntime(streams, "configure fmt", err)
 	}
@@ -220,6 +226,9 @@ func runConfigureFmt(_ context.Context, args []string, streams verb.IO) int {
 		return max(exit, verb.WriteJSONExit(streams, res))
 	}
 	fmt.Fprintf(streams.Out, "%s: %t  bytes: %d -> %d  %s\n", label, res.Changed, res.BeforeBytes, res.AfterBytes, a.path)
+	if len(res.Deduped) > 0 {
+		fmt.Fprintf(streams.Out, "deduped template keys: %s\n", strings.Join(res.Deduped, ", "))
+	}
 	return exit
 }
 

@@ -94,8 +94,8 @@ func TestRequireVerifiedAndLoadVerifiedCells(t *testing.T) {
 	}
 }
 
-func TestAvailableModelsAndPicks(t *testing.T) {
-	dir := seedTestReachDB(t,
+func TestAvailableModelsDatabricks(t *testing.T) {
+	seedTestReachDB(t,
 		testReachCheck("qa", reach.GroupGateway, "claude-sonnet-5-5", "system.ai.claude-sonnet-5-5"),
 		testReachCheck("qa", reach.GroupServing, "claude-sonnet-5-5", "databricks-claude-sonnet-5-5"),
 		testReachCheck("qa", reach.GroupGateway, "claude-fable-5-2-pre-efs-zdr", "system.ai.claude-fable-5-2-pre-efs-zdr"),
@@ -128,7 +128,10 @@ func TestAvailableModelsAndPicks(t *testing.T) {
 	if _, err := availableModels(context.Background(), target); err == nil {
 		t.Fatal("availableModels(unlisted claude model) = nil, want refusal")
 	}
+}
 
+func TestAnthropicPicks(t *testing.T) {
+	dir := seedTestReachDB(t)
 	login := route.ProviderAnthropic.Login("ultra")
 	if _, err := anthropicPicks(login); err == nil {
 		t.Fatal("anthropicPicks(no cache) = nil, want D3 refusal")

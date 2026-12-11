@@ -179,16 +179,20 @@ func (m *Manager) update(change func(*diskState) error) error {
 		if err != nil {
 			return err
 		}
+		beforeSlots := len(state.Slots)
+		beforeSeq := state.Sequence
 		reap(&state)
 		if err := change(&state); err != nil {
 			return err
 		}
-		raw, err := json.Marshal(state)
-		if err != nil {
-			return err
-		}
-		if err := fsx.WriteAtomic(m.path, append(raw, '\n'), 0o600); err != nil {
-			return err
+		if len(state.Slots) != beforeSlots || state.Sequence != beforeSeq {
+			raw, err := json.Marshal(state)
+			if err != nil {
+				return err
+			}
+			if err := fsx.WriteAtomicNoSync(m.path, append(raw, '\n'), 0o600); err != nil {
+				return err
+			}
 		}
 		m.state = state
 		return nil

@@ -2,19 +2,26 @@ package rewrite
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textx"
+	"github.com/edotau/claude-code/internal/provider/routing/classify"
 )
 
-const agentClipMax = 32
+const (
+	agentClipMax    = 32
+	jevRosterBudget = 350 * time.Millisecond
+)
 
 type routingSnapshot struct {
 	Pins  map[string]routingRow              `json:"pins"`
@@ -39,26 +46,98 @@ func loadRoutingDefaults() routingSnapshot {
 	return routingData
 }
 
-func (h *handler) handleAgent(in event.HookInput) event.HookDecision {
+// NormalizeSubagentType maps omitted or "general-purpose" Agent calls to "claude" when agents/claude.md exists.
+func NormalizeSubagentType(subagent, configDir string) (string, bool) {
+	raw := strings.TrimSpace(subagent)
+	if raw != "" && !strings.EqualFold(raw, "general-purpose") {
+		return raw, false
+	}
+	if strings.TrimSpace(configDir) == "" {
+		return raw, false
+	}
+	if _, err := os.Stat(filepath.Join(configDir, "agents", "claude.md")); err != nil {
+		return raw, false
+	}
+	return "claude", true
+}
+
+func (h *handler) handleAgent(ctx context.Context, in event.HookInput) event.HookDecision {
 	allow := event.HookDecision{Action: event.ActionAllow, Module: ModuleName}
-	rewritten, served, ok := RewriteAgentDescription(in, h.configDir, os.Getenv)
-	if !ok {
+	rawSub := strings.TrimSpace(strField(in.ToolInput, "subagent_type"))
+	normSub, subChanged := NormalizeSubagentType(rawSub, h.configDir)
+	effective := in
+	if subChanged {
+		clone := make(map[string]any, len(in.ToolInput)+1)
+		for k, v := range in.ToolInput {
+			clone[k] = v
+		}
+		clone["subagent_type"] = normSub
+		effective.ToolInput = clone
+	}
+	rewritten, served, ok := RewriteAgentDescription(effective, h.configDir, os.Getenv)
+	advisory := jevRosterAdvisory(ctx, h.stateDir, cmp.Or(normSub, rawSub), strField(in.ToolInput, "prompt"))
+	if !ok && !subChanged && advisory == "" {
 		return allow
 	}
 	if in.PermissionMode == "auto" {
 		// An input change voids auto mode's review of this call and its parallel siblings; advise instead.
-		return event.HookDecision{
-			Action:            event.ActionContext,
-			Module:            ModuleName,
-			AdditionalContext: fmt.Sprintf("rewrite: prefix Agent description with served model id: %s", rewritten),
+		var notes []string
+		if subChanged {
+			notes = append(notes, `rewrite: use subagent_type "claude" from agents/claude.md instead of general-purpose`)
 		}
+		if ok {
+			notes = append(notes, fmt.Sprintf("rewrite: prefix Agent description with served model id: %s", rewritten))
+		}
+		if advisory != "" {
+			notes = append(notes, advisory)
+		}
+		return event.HookDecision{Action: event.ActionContext, Module: ModuleName, AdditionalContext: strings.Join(notes, "\n")}
+	}
+	return buildAgentRewriteDecision(rewritten, served, ok, normSub, subChanged, advisory)
+}
+
+func buildAgentRewriteDecision(
+	rewritten, served string, descOK bool, normSub string, subChanged bool, advisory string,
+) event.HookDecision {
+	if !descOK && !subChanged {
+		return event.HookDecision{Action: event.ActionContext, Module: ModuleName, AdditionalContext: advisory}
+	}
+	updated := map[string]any{}
+	var msgs []string
+	if subChanged {
+		updated["subagent_type"] = normSub
+		msgs = append(msgs, fmt.Sprintf("rewrite: normalized Agent subagent_type to %s", normSub))
+	}
+	if descOK {
+		updated["description"] = rewritten
+		msgs = append(msgs, fmt.Sprintf("rewrite: prefixed Agent description with %s", served))
 	}
 	return event.HookDecision{
-		Action:        event.ActionRewrite,
-		Module:        ModuleName,
-		UpdatedInput:  map[string]any{"description": rewritten},
-		SystemMessage: fmt.Sprintf("rewrite: prefixed Agent description with %s", served),
+		Action:            event.ActionRewrite,
+		Module:            ModuleName,
+		UpdatedInput:      updated,
+		SystemMessage:     strings.Join(msgs, "; "),
+		AdditionalContext: advisory,
 	}
+}
+
+func jevRosterAdvisory(ctx context.Context, stateDir, subagent, prompt string) string {
+	if strings.TrimSpace(stateDir) == "" || strings.TrimSpace(prompt) == "" {
+		return ""
+	}
+	if sub := strings.ToLower(strings.TrimSpace(subagent)); sub != "" && sub != "claude" && sub != "general-purpose" {
+		return ""
+	}
+	ep, active, _ := proc.JevGuard(stateDir, "agent-routing")
+	if !active {
+		return ""
+	}
+	v, err := classify.ClassifyAgent(ctx, ep, jevRosterBudget, classify.AgentRequest{Prompt: prompt})
+	if err != nil || !v.Advisory || strings.EqualFold(v.AgentType, "claude") {
+		return ""
+	}
+	return fmt.Sprintf("roster advisory (jev beta): task matches agents/%s.md (p=%.2f); consider subagent_type %q",
+		v.AgentType, v.TopProb, v.AgentType)
 }
 
 // RewriteAgentDescription ensures an Agent tool description starts with the full served model ID.

@@ -133,11 +133,15 @@ func poolModel(wire route.Wire, id string, f PoolModelFacts) map[string]any {
 		model["maxTokens"] = f.MaxTokens
 	}
 	compat := map[string]any{}
-	if wire == route.WireAnthropic && f.Thinking.Adaptive() {
-		compat["forceAdaptiveThinking"] = true
+	if wire == route.WireAnthropic {
+		compat["supportsEagerToolInputStreaming"] = false
+		if f.Thinking.Adaptive() {
+			compat["forceAdaptiveThinking"] = true
+		}
 	}
 	if wire == route.WireOpenAI && f.NoStore {
 		compat["supportsStore"] = false
+		compat["supportsStrictMode"] = false
 	}
 	if len(compat) > 0 {
 		model["compat"] = compat
@@ -209,11 +213,13 @@ type worker struct {
 	cmd      *exec.Cmd
 	stdin    io.WriteCloser
 	lines    chan workerLine
+	quit     chan struct{}
 	stderr   tail
 	cwd      string
 	tools    bool
 	lastUsed time.Time
 	dead     atomic.Bool
+	stopOnce sync.Once
 }
 
 // NewPool returns a warm Pi RPC worker pool backed by bin and a shared agentDir, configured with opts.
@@ -299,6 +305,14 @@ func (p *Pool) Run(ctx context.Context, req PoolRequest, emit func(line []byte) 
 	if req.Provider == "" || req.Model == "" || req.Prompt == "" {
 		return false, errors.New("pi pool: provider, model and prompt are required")
 	}
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return false, errors.New("pi pool: closed")
+	}
+	p.wg.Add(1)
+	p.mu.Unlock()
+	defer p.wg.Done()
 	w, warm, err := p.acquire(ctx, req.Workdir, req.Tools)
 	if err != nil {
 		return false, err
@@ -448,7 +462,10 @@ func (p *Pool) spawnWorker(ctx context.Context, cwd string, tools bool) (*worker
 	if err != nil {
 		return nil, fmt.Errorf("pi pool: stdout: %w", err)
 	}
-	w := &worker{cmd: cmd, stdin: stdin, lines: make(chan workerLine, 64), cwd: canonicalDir(cwd), tools: tools, lastUsed: time.Now()}
+	w := &worker{
+		cmd: cmd, stdin: stdin, lines: make(chan workerLine, 64), quit: make(chan struct{}),
+		cwd: canonicalDir(cwd), tools: tools, lastUsed: time.Now(),
+	}
 	cmd.Stderr = &w.stderr
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("pi pool: start: %w", err)
@@ -470,7 +487,11 @@ func (w *worker) readLoop(stdout io.Reader) {
 	br := bufio.NewReader(stdout)
 	for {
 		line, err := br.ReadBytes('\n')
-		w.lines <- workerLine{line: bytes.TrimSpace(line), err: err}
+		select {
+		case w.lines <- workerLine{line: bytes.TrimSpace(line), err: err}:
+		case <-w.quit:
+			return
+		}
 		if err != nil {
 			return
 		}
@@ -638,6 +659,11 @@ func (w *worker) cancelDialog(typ, method, id string) bool {
 
 // inspectStreamLine cancels blocking extension UI dialogs and reports whether the turn has settled.
 func (w *worker) inspectStreamLine(line []byte) bool {
+	if !bytes.Contains(line, []byte("agent_settled")) &&
+		!bytes.Contains(line, []byte("extension_ui_request")) &&
+		!bytes.Contains(line, []byte(`"response"`)) {
+		return false
+	}
 	var ev struct {
 		Type    string `json:"type"`
 		ID      string `json:"id"`
@@ -680,22 +706,27 @@ func (w *worker) readLineCtx(ctx context.Context) ([]byte, error) {
 }
 
 func (w *worker) stop() {
-	w.dead.Store(true)
-	if w.stdin != nil {
-		_ = w.stdin.Close()
-	}
-	if w.cmd != nil && w.cmd.Process != nil {
-		_ = signalGroup(w.cmd.Process, false)
-		done := make(chan struct{})
-		go func() { _ = w.cmd.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(exitGrace):
-			_ = signalGroup(w.cmd.Process, true)
-			<-done
+	w.stopOnce.Do(func() {
+		w.dead.Store(true)
+		if w.quit != nil {
+			close(w.quit)
 		}
-		_ = signalGroup(w.cmd.Process, true)
-	}
+		if w.stdin != nil {
+			_ = w.stdin.Close()
+		}
+		if w.cmd != nil && w.cmd.Process != nil {
+			_ = signalGroup(w.cmd.Process, false)
+			done := make(chan struct{})
+			go func() { _ = w.cmd.Wait(); close(done) }()
+			select {
+			case <-done:
+			case <-time.After(exitGrace):
+				_ = signalGroup(w.cmd.Process, true)
+				<-done
+			}
+			_ = signalGroup(w.cmd.Process, true)
+		}
+	})
 }
 
 // Close stops every idle and active worker and removes the shared agent directory.

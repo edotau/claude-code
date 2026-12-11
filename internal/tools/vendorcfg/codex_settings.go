@@ -1,6 +1,7 @@
 package vendorcfg
 
 import (
+	"errors"
 	"maps"
 	"slices"
 	"strconv"
@@ -135,6 +136,55 @@ func SpliceCodexBaseline(have []byte, o CodexOverlay) ([]byte, error) {
 		var err error
 		want, err = SpliceTOML(want, strings.Split(key, "."), o.Keys[key])
 		if err != nil {
+			return nil, err
+		}
+	}
+	return want, nil
+}
+
+// CodexProxyConfig names the secret-free local proxy provider spliced into $CODEX_HOME/config.toml.
+type CodexProxyConfig struct {
+	Provider    string
+	BaseURL     string
+	Model       string
+	CatalogPath string
+}
+
+// SpliceCodexProxyProvider splices the secret-free loopback proxy provider into Codex config.toml in place.
+func SpliceCodexProxyProvider(have []byte, cfg CodexProxyConfig) ([]byte, error) {
+	cfg.Provider = strings.TrimSpace(cfg.Provider)
+	cfg.BaseURL = strings.TrimSpace(cfg.BaseURL)
+	cfg.Model = strings.TrimSpace(cfg.Model)
+	cfg.CatalogPath = strings.TrimSpace(cfg.CatalogPath)
+	if cfg.Provider == "" || cfg.BaseURL == "" {
+		return nil, errors.New("codex proxy config requires non-empty provider and base_url")
+	}
+	edits := []struct {
+		path []string
+		val  any
+	}{
+		{[]string{"model_provider"}, cfg.Provider},
+		{[]string{"model_providers", cfg.Provider, "name"}, cfg.Provider},
+		{[]string{"model_providers", cfg.Provider, "base_url"}, strings.TrimRight(cfg.BaseURL, "/")},
+		{[]string{"model_providers", cfg.Provider, "wire_api"}, "responses"},
+		{[]string{"model_providers", cfg.Provider, "env_key"}, "OPENAI_API_KEY"},
+	}
+	if cfg.Model != "" {
+		edits = append(edits, struct {
+			path []string
+			val  any
+		}{[]string{"model"}, cfg.Model})
+	}
+	if cfg.CatalogPath != "" {
+		edits = append(edits, struct {
+			path []string
+			val  any
+		}{[]string{"model_catalog_json"}, cfg.CatalogPath})
+	}
+	want := slices.Clone(have)
+	for _, e := range edits {
+		var err error
+		if want, err = SpliceTOML(want, e.path, e.val); err != nil {
 			return nil, err
 		}
 	}

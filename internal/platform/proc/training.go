@@ -172,13 +172,13 @@ type JevOptIn struct {
 
 // RecommendedJevModules returns the default opted-in System One modules (guide stays lexical-only).
 func RecommendedJevModules() []string {
-	return []string{"remember", "review", "spawn"}
+	return []string{"agent-routing", "remember", "review", "routing", "spawn"}
 }
 
 // ValidJevModule reports whether name is a recognized opt-in System One module.
 func ValidJevModule(name string) bool {
 	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "remember", "spawn", "review", "guide":
+	case "remember", "spawn", "review", "routing", "agent-routing", "guide":
 		return true
 	default:
 		return false
@@ -275,7 +275,7 @@ func validateJevModules(modules []string) ([]string, error) {
 			continue
 		}
 		if !ValidJevModule(m) {
-			return nil, fmt.Errorf("proc: unknown jev module %q (want remember|spawn|review|guide)", raw)
+			return nil, fmt.Errorf("proc: unknown jev module %q (want remember|spawn|review|routing|agent-routing|guide)", raw)
 		}
 		out = append(out, m)
 	}

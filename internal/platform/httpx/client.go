@@ -34,6 +34,7 @@ func NewClient(opts Options) *http.Client {
 		IdleConnTimeout:       90 * time.Second,
 		ExpectContinueTimeout: time.Second,
 		MaxIdleConns:          opts.MaxIdleConns,
+		MaxIdleConnsPerHost:   32,
 	}
 	if transport.MaxIdleConns <= 0 {
 		transport.MaxIdleConns = 100

@@ -310,7 +310,8 @@
         "claude-code agents dispatch"
       ],
       "sections": [
-        "docs/templates/brief.md#Brief template"
+        "docs/templates/brief.md#Brief template",
+        "rules/agents-providers.md#Agents, dispatch and work order"
       ]
     },
     {

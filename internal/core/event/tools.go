@@ -40,7 +40,7 @@ func (in HookInput) IsRead() bool {
 // IsAgent reports whether the tool call spawns a subagent in any supported agent dialect.
 func (in HookInput) IsAgent() bool {
 	switch strings.ToLower(strings.TrimSpace(in.ToolName)) {
-	case "agent", "task", "invoke_subagent", "subagent":
+	case "agent", "task", "invoke_subagent", "subagent", "spawn_agent":
 		return true
 	default:
 		return false

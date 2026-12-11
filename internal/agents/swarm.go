@@ -191,10 +191,10 @@ func runSwarmLeaf(
 			Error: fmt.Sprintf("no route: %s", cmp.Or(plan.Reason, errString(err))),
 		}
 	}
-	id := NewDispatchID("leaf", time.Now())
+	id := NewDispatchID(plan.Hops[0].Route.Agent, time.Now())
 	res, runErr := RunDispatch(ctx, reg, DispatchRun{
 		Plan: plan, Workdir: item.workdir, Prompt: item.task.Brief,
-		agentType: cmp.Or(leaf.AgentType, string(route.AgentClaude)),
+		AgentType: cmp.Or(leaf.AgentType, string(route.AgentClaude)),
 		parent:    parent, dispatchID: id, taskKey: item.taskKey,
 		tools: item.tools, OutputSchema: item.schema, retry: true, slotHeld: spreader.spread,
 	})

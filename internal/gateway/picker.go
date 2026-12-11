@@ -15,7 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/provider/inventory"
 )
 
-// pickModel is one model the picker may list: its catalog id, the id the route serves it as, and whether gateway serves it.
+// pickModel is one model the picker may list: catalog id, route-served id, and whether AI Gateway serves it.
 type pickModel struct {
 	plain, served route.ModelID
 	gateway       bool
@@ -88,7 +88,7 @@ func databricksPicks(ctx context.Context, cells []reach.CellID) ([]pickModel, er
 func servedOf(checks []reach.Check, profiles []route.ProfileID, model route.ModelID) (served route.ModelID, gateway bool) {
 	var fallback route.ModelID
 	for _, c := range checks {
-		if c.Cell.Model != model || c.Served == "" || !slices.Contains(profiles, c.Cell.Profile) {
+		if c.Cell.Provider != route.ProviderDatabricks || c.Cell.Model != model || c.Served == "" || !slices.Contains(profiles, c.Cell.Profile) {
 			continue
 		}
 		if c.Cell.Group == reach.GroupGateway {

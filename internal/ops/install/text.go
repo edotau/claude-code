@@ -290,14 +290,14 @@ func applyHarnessConfigStep(
 }
 
 func retireCoworkerFiles(o Options, home string, dryRun bool) []Step {
-	paths := []string{
-		filepath.Join(home, ".codex", "agents", "coworker.toml"),
+	targets := []string{
+		filepath.Join(paths.CodexHome(), "agents", "coworker.toml"),
 		filepath.Join(paths.CopilotHome(), "agents", "coworker.md"),
 		filepath.Join(home, ".gemini", "agents", "coworker.md"),
 		filepath.Join(paths.OpencodeConfigDir(), "agents", "coworker.md"),
 	}
 	var steps []Step
-	for _, p := range paths {
+	for _, p := range targets {
 		if _, err := os.Lstat(p); err != nil {
 			continue
 		}

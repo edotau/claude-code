@@ -28,7 +28,7 @@ How the harness starts work on a vendor CLI. Design: `plans/claude-code/archive/
   `~/.config/opencode/agents/*.md`, omitting self-relays), universal `harness` MCP across all five configs,
   `~/.gemini/antigravity-cli/settings.json` baseline, Copilot path-scoped instructions
   (`$COPILOT_HOME/instructions/*.instructions.md`), the Codex (`$CODEX_HOME/config.toml`) and Copilot
-  (`$COPILOT_HOME/settings.json`) settings baselines, and the `~/.claude/bin/{agy,codex,copilot}` launcher shims
+  (`$COPILOT_HOME/settings.json`) settings baselines, and the `~/.claude/bin/{agy,codex,copilot,opencode}` launcher shims
   (a binary found at a shim's path is moved to `state/backups/bin/` first). Codex and Copilot paths come from
   `paths.CodexHome()` and `paths.CopilotHome()`. Check drift with `claude-code doctor agent-sync`.
 - **Launcher shims (`<verb> --launcher`):** `internal/gateway/launcher.go` `vendorLaunchers` lists, per vendor,

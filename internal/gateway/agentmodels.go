@@ -64,6 +64,71 @@ func applyAgentModels(ctx context.Context, t *launch.Target) error {
 	return nil
 }
 
+// WriteVerifiedCodexCatalog writes a model_catalog_json covering every verified Databricks GPT responses model.
+func WriteVerifiedCodexCatalog(ctx context.Context) (string, []route.ModelID, error) {
+	rows, err := verifiedRows(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	disabled := disabledDatabricksProfiles(ctx)
+	var profiles []route.ProfileID
+	for _, c := range rows.checks {
+		if c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupServing &&
+			!disabled[c.Cell.Profile] && !slices.Contains(profiles, c.Cell.Profile) {
+			profiles = append(profiles, c.Cell.Profile)
+		}
+	}
+	verified, err := verifiedFamilyModels(rows.checks, route.AgentCodex, profiles, route.WireResponses)
+	if err != nil {
+		return "", nil, err
+	}
+	cat, err := LoadModelCatalog(nil)
+	if err != nil {
+		return "", nil, err
+	}
+	bin, err := vendorBinPath(route.AgentCodex, "")
+	if err != nil {
+		return "", nil, err
+	}
+	return writeCodexCatalog(bin, cat, verified)
+}
+
+// VerifiedDatabricksModels returns sorted unique verified Databricks serving model IDs usable by OpenCode.
+func VerifiedDatabricksModels(ctx context.Context) ([]string, error) {
+	rows, err := verifiedRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	disabled := disabledDatabricksProfiles(ctx)
+	var ids []route.ModelID
+	for _, c := range rows.checks {
+		if c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupServing &&
+			!disabled[c.Cell.Profile] && !slices.Contains(ids, c.Cell.Model) {
+			ids = append(ids, c.Cell.Model)
+		}
+	}
+	slices.Sort(ids)
+	out := make([]string, 0, len(ids))
+	for _, id := range filterModelsForAgent(route.AgentOpencode, route.RunnerCLI, ids, nil) {
+		out = append(out, string(id))
+	}
+	return out, nil
+}
+
+func disabledDatabricksProfiles(ctx context.Context) map[route.ProfileID]bool {
+	snap, err := loadOverlaySnapshot(ctx, "")
+	if err != nil || snap == nil || snap.reg == nil {
+		return nil
+	}
+	out := map[route.ProfileID]bool{}
+	for _, prof := range snap.reg.Accounts(route.ProviderDatabricks) {
+		if prof.Disabled {
+			out[prof.ID] = true
+		}
+	}
+	return out
+}
+
 // verifiedFamilyModels lists the ok serving rows on one of profiles, in the agent's family and served on wire, one per
 // plain id. An empty result is an error: a list is never widened to fill it.
 func verifiedFamilyModels(

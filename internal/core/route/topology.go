@@ -1,6 +1,7 @@
 package route
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"strings"
@@ -79,34 +80,20 @@ func (s TierPoolSpec) EffectiveOverlay(delta Overlay) Overlay {
 			out.Agent = ag
 		}
 	}
-	if delta.Agent != "" {
-		out.Agent = delta.Agent
-	}
-	// Provider and profile are one unit: a tier's provider must never pair with another provider's profile.
+	out.Agent = cmp.Or(delta.Agent, out.Agent)
+	// Provider, profile, account, and auth travel together: changing provider/profile clears stale identity selectors.
 	if delta.Provider != "" || delta.Profile != "" {
-		out.Provider, out.Profile = delta.Provider, delta.Profile
+		out.Provider, out.Profile, out.Account, out.Auth = delta.Provider, delta.Profile, "", ""
 	}
-	if delta.Model != "" {
-		out.Model = delta.Model
-	}
-	if delta.Runner != "" {
-		out.Runner = delta.Runner
-	}
-	if delta.Tier != "" {
-		out.Tier = delta.Tier
-	}
-	if delta.Effort != "" {
-		out.Effort = delta.Effort
-	}
-	if delta.Pool != "" {
-		out.Pool = delta.Pool
-	}
-	if delta.Fallback != "" {
-		out.Fallback = delta.Fallback
-	}
-	if delta.Direct {
-		out.Direct = true
-	}
+	out.Account = cmp.Or(delta.Account, out.Account)
+	out.Auth = cmp.Or(delta.Auth, out.Auth)
+	out.Model = cmp.Or(delta.Model, out.Model)
+	out.Runner = cmp.Or(delta.Runner, out.Runner)
+	out.Tier = cmp.Or(delta.Tier, out.Tier)
+	out.Effort = cmp.Or(delta.Effort, out.Effort)
+	out.Pool = cmp.Or(delta.Pool, out.Pool)
+	out.Fallback = cmp.Or(delta.Fallback, out.Fallback)
+	out.Direct = out.Direct || delta.Direct
 	if len(delta.Env) > 0 {
 		if out.Env == nil {
 			out.Env = make(map[string]string, len(delta.Env))

@@ -104,6 +104,28 @@
         },
         "max_depth": 3,
         "cooldown_ms": 2000
+      },
+      "local-qwen4": {
+        "name": "local-qwen4",
+        "middle": {
+          "agent_type": "opencode",
+          "route": {"agent": "opencode", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "serve", "tier": "standard", "effort": "medium"},
+          "warm_workers": 1,
+          "max_workers": 4,
+          "idle_ttl_seconds": 900,
+          "capabilities": ["code_mode", "fan_out"]
+        },
+        "leaf": {
+          "agent_type": "claude",
+          "route": {"agent": "claude", "provider": "magnitude", "model": "qwen4-35b-a3b", "runner": "pi", "effort": "low", "fallback": "agents"},
+          "warm_workers": 1,
+          "max_workers": 4,
+          "idle_ttl_seconds": 600,
+          "spread_profiles": false,
+          "capabilities": ["code_mode"]
+        },
+        "max_depth": 3,
+        "cooldown_ms": 1000
       }
     }
   },

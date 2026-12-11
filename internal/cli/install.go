@@ -58,6 +58,7 @@ func newInstallFlagSet(a *installArgs) *flag.FlagSet {
 	fs.StringVar(&a.opts.BinDir, "bin-dir", "", "directory receiving the binaries (default ~/.local/bin)")
 	fs.BoolVar(&a.opts.Replace, "replace", false, "replace targets that belong to another install")
 	fs.BoolVar(&a.opts.Force, "force", false, "rebuild and rewrite everything, settings.json too (backup kept)")
+	fs.BoolVar(&a.opts.SkipBuild, "skip-build", false, "install prebuilt binaries from <root>/bin without rebuilding")
 	fs.StringVar(&a.opts.Root, "root", "", "repository to install (default: the current checkout)")
 	fs.StringVar(&a.opts.ConfigDir, "config-dir", "", "directory receiving a starter settings.json")
 	fs.StringVar(&a.opts.CodesignID, "codesign", "", "macOS signing identity (empty skips signing)")
@@ -151,6 +152,7 @@ func installSteps(ctx context.Context, a installArgs) []install.Step {
 	}
 	if liveSync {
 		steps = append(steps, install.SyncAgentHarnessWith(a.opts.Root, a.opts.BinDir, a.opts.BackupDir, "all", a.opts.Replace, a.dryRun)...)
+		steps = append(steps, syncDatabricksVendorSteps(ctx, "all", a.dryRun, false)...)
 	}
 	return steps
 }
@@ -249,6 +251,7 @@ func runAgentsSync(ctx context.Context, args []string, streams verb.IO) int {
 		return verb.FailRuntime(streams, "agents sync", err)
 	}
 	steps = append(steps, install.SyncAgentHarnessWith(root, filepath.Dir(exe), filepath.Join(root, "state", "backups", "settings"), *agent, *replace, *dryRun)...)
+	steps = append(steps, syncDatabricksVendorSteps(ctx, *agent, *dryRun, false)...)
 	hooks, err := agentHookSteps(ctx, root, *agent, *dryRun)
 	if err != nil {
 		return verb.FailRuntime(streams, "agents sync", err)

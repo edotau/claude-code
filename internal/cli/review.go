@@ -422,8 +422,14 @@ func (d reviewDispatcher) RunReview(ctx context.Context, p review.ReviewPrompt) 
 	prompt := p.Instructions + "\n\n" + p.Context
 	ctx, cancel := context.WithTimeout(ctx, review.ReviewerTime(hoisted.Plan))
 	defer cancel()
+	agentType := ""
+	if len(hoisted.Plan.Hops) > 0 {
+		agentType = string(hoisted.Plan.Hops[0].Route.Agent)
+	}
 	res, err := agents.RunDispatch(ctx, d.reg, agents.DispatchRun{
-		Plan: hoisted.Plan, Workdir: p.Repo, Prompt: prompt, OutputSchema: review.ReviewOutputSchema(),
+		Plan: hoisted.Plan, Workdir: p.Repo, Prompt: prompt,
+		AgentType: agentType, Role: subagents.RoleReviewer,
+		OutputSchema: review.ReviewOutputSchema(),
 	})
 	if err != nil {
 		return review.ReviewOutput{}, err

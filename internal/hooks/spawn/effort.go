@@ -88,7 +88,7 @@ func (h *handler) handback(ctx context.Context, in event.HookInput) string {
 		"agent", in.AgentName, "message_chars", utf8.RuneCountInString(message), "format", issue, "schema", schema)
 	advisory := formatHandbackAdvisory(issue, schema, detail)
 	if in.Event == event.SubagentStop {
-		if adv := verifyHandback(ctx, h.jev, in.Prompt, message); adv != "" {
+		if adv := verifyHandback(ctx, h.jev, in.AgentName, in.Prompt, message); adv != "" {
 			if advisory == "" {
 				advisory = adv
 			} else {

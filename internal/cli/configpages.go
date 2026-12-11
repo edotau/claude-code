@@ -388,6 +388,9 @@ func runConfigureDatabricks(ctx context.Context, args []string, streams verb.IO)
 	if code := verb.CheckTextJSON(streams, "configure databricks", pos, a.format); code != -1 {
 		return code
 	}
+	if a.only || a.revert {
+		return runConfigureDatabricksOnly(ctx, a, streams)
+	}
 	env, err := gateway.OpenDbxEnv(ctx, "", false)
 	if err != nil {
 		return verb.FailRuntime(streams, "configure databricks", err)

@@ -30,7 +30,7 @@ func (s *Server) writeUnserved(ctx context.Context, w http.ResponseWriter, shape
 
 // servingLogins plans the same model with no profile scope and lists the logins of its hops, the first one apart.
 func (s *Server) servingLogins(ctx context.Context, in PlanInput) ([]string, route.Resolved) {
-	in.Profile, in.TargetProfile = "", ""
+	in.Profile, in.TargetProfile, in.Claims.Profiles = "", "", nil
 	plan, err := s.cfg.Planner.Plan(ctx, in)
 	if err != nil || len(plan.Hops) == 0 {
 		return nil, route.Resolved{}

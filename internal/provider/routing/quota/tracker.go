@@ -58,10 +58,26 @@ type Snapshot struct {
 	Holds  map[route.LoginID]map[route.ModelID]Hold `json:"holds"`
 }
 
+type fileStamp struct {
+	set    bool
+	exists bool
+	modNS  int64
+	size   int64
+}
+
+func statStamp(path string) fileStamp {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fileStamp{set: true, exists: false}
+	}
+	return fileStamp{set: true, exists: true, modNS: info.ModTime().UnixNano(), size: info.Size()}
+}
+
 // Tracker reads an in-memory snapshot; Refresh and Record methods are the only persistence operations.
 type Tracker struct {
 	mu    sync.RWMutex
 	path  string
+	stamp fileStamp
 	state Snapshot
 }
 
@@ -78,16 +94,21 @@ func emptyState() Snapshot {
 	return Snapshot{Schema: 1, Holds: make(map[route.LoginID]map[route.ModelID]Hold)}
 }
 
-// Refresh reloads the atomic file without changing it. Missing files mean no observed cooldowns.
+// Refresh reloads the atomic file when its stat stamp changed. Missing files mean no observed cooldowns.
 func (t *Tracker) Refresh() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.path == "" {
 		return nil
 	}
+	stamp := statStamp(t.path)
+	if t.stamp.set && t.stamp == stamp {
+		return nil
+	}
 	state, err := readState(t.path)
 	if err == nil {
 		t.state = state
+		t.stamp = stamp
 	}
 	return err
 }
@@ -301,16 +322,18 @@ func (t *Tracker) mutate(login route.LoginID, model route.ModelID, seen time.Tim
 		}
 		if !fn(&state) {
 			t.state = state
+			t.stamp = statStamp(t.path)
 			return nil
 		}
 		raw, err := json.Marshal(state)
 		if err != nil {
 			return err
 		}
-		if err := fsx.WriteAtomic(t.path, append(raw, '\n'), 0o600); err != nil {
+		if err := fsx.WriteAtomicNoSync(t.path, append(raw, '\n'), 0o600); err != nil {
 			return err
 		}
 		t.state = state
+		t.stamp = statStamp(t.path)
 		return nil
 	})
 }

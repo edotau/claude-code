@@ -42,8 +42,8 @@ type DispatchRun struct {
 	abilities    []subagents.AbilityPlan
 	Workdir      string
 	Prompt       string
-	agentType    string
-	role         subagents.BriefRole
+	AgentType    string
+	Role         subagents.BriefRole
 	parent       ids.DispatchID
 	sessionID    string
 	dispatchID   ids.DispatchID
@@ -81,8 +81,8 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 	spec := subagents.LaunchSpec{
 		Trace: subagents.Trace{Dispatch: id, Parent: parent, Depth: depth, TaskKey: run.taskKey}, Route: hops[0],
 		Prompt: run.Prompt, Workdir: run.Workdir, Env: env, Tools: run.tools,
-		Abilities: CapDepth(ctx, run.abilities, depth, os.Stderr), AgentType: cmp.Or(run.agentType, string(hops[0].Agent)),
-		Role: run.role, SessionID: run.sessionID,
+		Abilities: CapDepth(ctx, run.abilities, depth, os.Stderr), AgentType: cmp.Or(run.AgentType, string(hops[0].Agent)),
+		Role: run.Role, SessionID: run.sessionID,
 		Owner:        HostSession(),
 		OutputSchema: run.OutputSchema,
 		Budget:       meter.BudgetSpec{Deadline: run.timeout},
@@ -132,7 +132,6 @@ func resolveDispatchTask(df *dispatchFlags, pos []string, streams verb.IO) int {
 			fmt.Fprintf(streams.Err, "claude-code agents dispatch: brief is missing: %s (notice only)\n", strings.Join(miss, ", "))
 		}
 	}
-	applyDispatchRoster(df)
 	packNames = append(packNames, df.contexts...)
 	task, err := readDispatchTask(pos, streams.In)
 	if err != nil {
@@ -143,6 +142,7 @@ func resolveDispatchTask(df *dispatchFlags, pos []string, streams verb.IO) int {
 		verb.UsageLine(agentsDispatchLine)(streams.Err)
 		return verb.ExitUsage
 	}
+	applyDispatchRoster(df, streams.Err)
 	if block := renderShellContexts(context.Background(), df.workdir, packNames, streams.Err); block != "" {
 		df.rf.Task += "\n\n" + block
 	}

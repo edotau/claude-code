@@ -28,11 +28,20 @@ func OpenLocked(path string) (file *os.File, ok bool, err error) {
 	if err != nil {
 		return nil, true, err
 	}
-	if lockErr := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); lockErr != nil {
+	for {
+		lockErr := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if lockErr == nil {
+			return file, true, nil
+		}
+		if errors.Is(lockErr, syscall.EINTR) {
+			continue
+		}
 		_ = file.Close()
-		return nil, false, nil
+		if errors.Is(lockErr, syscall.EWOULDBLOCK) || errors.Is(lockErr, syscall.EAGAIN) {
+			return nil, false, nil
+		}
+		return nil, false, lockErr
 	}
-	return file, true, nil
 }
 
 // TryLock takes an exclusive advisory lock on an existing file without waiting; ok is false when another holder has it.

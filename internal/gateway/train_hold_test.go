@@ -108,7 +108,7 @@ func TestGatewayJevCLIAndTrainingPause(t *testing.T) {
 	if code != verb.ExitOK || json.Unmarshal([]byte(out), &doc) != nil || !doc.Enabled || !doc.Active {
 		t.Fatalf("on = (%d, %q, %q)", code, out, errOut)
 	}
-	if want := []string{"remember", "review", "spawn"}; !slices.Equal(doc.Modules, want) {
+	if want := []string{"agent-routing", "remember", "review", "routing", "spawn"}; !slices.Equal(doc.Modules, want) {
 		t.Fatalf("modules = %v, want %v", doc.Modules, want)
 	}
 

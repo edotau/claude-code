@@ -86,3 +86,21 @@ func TestClassifyTaskTierFailOpenOn503(t *testing.T) {
 		t.Fatalf("classifyTaskTier(503) = (%q, calls=%d), want (%q, 1)", got, calls.Load(), want)
 	}
 }
+
+func TestClassifyTaskTierRespectsRoutingOptIn(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	tbl, err := table.LoadJSON([]byte(`{"schema":1,"classifier":["jev","fast"]}`))
+	if err != nil {
+		t.Fatalf("table.LoadJSON: %v", err)
+	}
+	if got := classifyTaskTier(context.Background(), tbl, "", "implement helper"); got != "" {
+		t.Fatalf("classifyTaskTier(no opt-in) = %q, want empty", got)
+	}
+}
+
+func TestNormalizeMagnitudeQwen4(t *testing.T) {
+	id, fam := normalizeMagnitudeModel("hf:unsloth/Qwen4-35B-A3B-GGUF/UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf")
+	if id != "qwen4-35b-a3b" || fam != "qwen" {
+		t.Fatalf("normalizeMagnitudeModel(qwen4) = (%q, %q), want (qwen4-35b-a3b, qwen)", id, fam)
+	}
+}

@@ -74,6 +74,7 @@ type Options struct {
 	Links       []Link
 	Replace     bool   // replace targets that belong to another install
 	Force       bool   // rewrite every target this install owns, settings.json included (backed up first)
+	SkipBuild   bool   // skip go build and install prebuilt binaries from <Root>/bin
 	BackupDir   string // receives the previous settings.json before Force rewrites it
 	GoCommand   string
 	SeedContent []byte       // default is generated: hook bindings from the hook binary plus the status line
@@ -116,7 +117,19 @@ func planBuild(o Options, b Binary) []Step {
 		return []Step{{Kind: KindBuild, Name: name, Path: path, Status: Absent, Reason: "no cmd/" + name + " directory"}}
 	}
 	build := Step{Kind: KindBuild, Name: name, Path: path}
-	build.Status, build.Reason = buildAction(classify(o.Root, path), o.Replace)
+	if o.SkipBuild {
+		src := filepath.Join(o.Root, "bin", b.Name)
+		if _, err := os.Stat(src); err != nil {
+			return []Step{{Kind: KindBuild, Name: name, Path: path, Status: Absent, Reason: "prebuilt binary missing: " + src}}
+		}
+		if filepath.Clean(src) == filepath.Clean(path) {
+			build.Status, build.Reason = Unchanged, "prebuilt"
+		} else {
+			build.Status, build.Reason = buildAction(classify(o.Root, path), o.Replace)
+		}
+	} else {
+		build.Status, build.Reason = buildAction(classify(o.Root, path), o.Replace)
+	}
 	steps := []Step{build}
 	if o.CodesignID != "" {
 		sign := Step{Kind: KindCodesign, Name: name, Path: path, Status: Install}

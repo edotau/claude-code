@@ -205,7 +205,7 @@ func desktopClaudeModels(prov registry.ProviderSpec, prof registry.ProfileSpec, 
 			continue
 		}
 		cell := reach.Cell{Provider: prov.ID, Profile: prof.ID, Group: reach.GroupServing, Model: id}
-		if prof.Surface != route.SurfaceGateway && !verified[cell.ID()] {
+		if prov.ID == route.ProviderDatabricks && prof.Surface != route.SurfaceGateway && !verified[cell.ID()] {
 			continue // Desktop is offered only what the proxy will route: a verified row for this profile
 		}
 		seen[id] = true

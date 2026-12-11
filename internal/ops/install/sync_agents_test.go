@@ -107,3 +107,26 @@ func TestSyncAgentHarnessMCPAllFiveConfigs(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncAgentHarnessRespectsCodexHome(t *testing.T) {
+	home, root, binDir, backupDir := seedSyncTestHome(t)
+	custom := filepath.Join(home, "custom-codex")
+	t.Setenv("CODEX_HOME", custom)
+	coworker := filepath.Join(custom, "agents", "coworker.toml")
+	if err := os.MkdirAll(filepath.Dir(coworker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, coworker, "name = \"coworker\"\n")
+	steps := SyncAgentHarnessWith(root, binDir, backupDir, "codex", true, false)
+	for _, s := range steps {
+		if s.Status == Failed {
+			t.Fatalf("step %s (%s) failed: %s", s.Name, s.Path, s.Reason)
+		}
+	}
+	if _, err := os.Stat(coworker); !os.IsNotExist(err) {
+		t.Fatalf("coworker.toml under CODEX_HOME was not retired")
+	}
+	if _, err := os.Stat(filepath.Join(custom, "config.toml")); err != nil {
+		t.Fatalf("missing config.toml under CODEX_HOME: %v", err)
+	}
+}

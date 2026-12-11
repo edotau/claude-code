@@ -90,7 +90,7 @@ func TestJevOptInAndTrainingGuard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WriteJevOptIn: %v", err)
 	}
-	wantMods := []string{"remember", "review", "spawn"}
+	wantMods := []string{"agent-routing", "remember", "review", "routing", "spawn"}
 	if !opt.Enabled || !slices.Equal(opt.Modules, wantMods) {
 		t.Fatalf("opt = %+v, want enabled with %v", opt, wantMods)
 	}

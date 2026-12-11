@@ -21,13 +21,22 @@ import (
 // clientWriter defers the status line until the first body byte, so a try that fails silently can still move on.
 type clientWriter struct {
 	rw       http.ResponseWriter
+	flusher  http.Flusher
+	ctrl     *http.ResponseController
 	status   int
 	wrote    bool
 	sentHead bool
 	err      error
 }
 
-func newClientWriter(rw http.ResponseWriter) *clientWriter { return &clientWriter{rw: rw} }
+func newClientWriter(rw http.ResponseWriter) *clientWriter {
+	f, _ := rw.(http.Flusher)
+	var ctrl *http.ResponseController
+	if f == nil {
+		ctrl = http.NewResponseController(rw)
+	}
+	return &clientWriter{rw: rw, flusher: f, ctrl: ctrl}
+}
 
 func (c *clientWriter) Header() http.Header { return c.rw.Header() }
 
@@ -68,7 +77,11 @@ func (c *clientWriter) Flush() error {
 	if c.err != nil || !c.sentHead {
 		return c.err
 	}
-	if err := http.NewResponseController(c.rw).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+	if c.flusher != nil {
+		c.flusher.Flush()
+		return nil
+	}
+	if err := c.ctrl.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		c.err = err
 	}
 	return c.err

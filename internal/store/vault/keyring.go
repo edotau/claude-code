@@ -11,9 +11,31 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
+
+var (
+	keyringCacheMu sync.Mutex
+	keyringCache   = map[string][]byte{}
+)
+
+func cachedKeyringGet(vaultID, kid string) ([]byte, bool) {
+	keyringCacheMu.Lock()
+	defer keyringCacheMu.Unlock()
+	k, ok := keyringCache[vaultID+"\x00"+kid]
+	if !ok {
+		return nil, false
+	}
+	return bytes.Clone(k), true
+}
+
+func cachedKeyringSet(vaultID, kid string, key []byte) {
+	keyringCacheMu.Lock()
+	keyringCache[vaultID+"\x00"+kid] = bytes.Clone(key)
+	keyringCacheMu.Unlock()
+}
 
 // KeySource says where a root key came from.
 type KeySource string
@@ -80,12 +102,16 @@ func (p *defaultKeyProvider) Get(ctx context.Context, vaultID, kid string) ([]by
 		}
 		return key, KeyEnv, nil
 	}
+	if key, ok := cachedKeyringGet(vaultID, kid); ok {
+		return key, KeyKeyring, nil
+	}
 	key, err := keyringLookup(ctx, KeyringAccount(vaultID, kid))
 	// Any kid may sit under the legacy name: rotation used to overwrite that one item in place.
 	if errors.Is(err, ErrKeyNotFound) {
 		key, err = keyringLookup(ctx, legacyAccount(vaultID))
 	}
 	if err == nil {
+		cachedKeyringSet(vaultID, kid, key)
 		return key, KeyKeyring, nil
 	}
 	if ctx.Err() != nil {
@@ -112,14 +138,19 @@ func (p *defaultKeyProvider) Put(ctx context.Context, vaultID, kid string, key [
 	if len(key) != RootKeySize {
 		return fmt.Errorf("vault: root key is %d bytes, want %d", len(key), RootKeySize)
 	}
+	var err error
 	switch runtime.GOOS {
 	case "darwin":
-		return keychainStore(ctx, vaultID, kid, key)
+		err = keychainStore(ctx, vaultID, kid, key)
 	case "linux":
-		return secretToolStore(ctx, vaultID, kid, key)
+		err = secretToolStore(ctx, vaultID, kid, key)
 	default:
 		return fmt.Errorf("%w: no keyring support on %s", ErrKeyringUnavailable, runtime.GOOS)
 	}
+	if err == nil {
+		cachedKeyringSet(vaultID, kid, key)
+	}
+	return err
 }
 
 // checkKeyID guards every keyring boundary: anything but lowercase hex and k<n> could reshape a keyring command.

@@ -40,7 +40,12 @@ func withProxyExtras(
 	vaultPath := paths.VaultPath()
 	cfg.ReloadWatchPath = vaultPath
 	cfg.ReloadTeams = func() (*team.Teams, error) {
-		ov, _, err := store.GetOverlay("proxy-teams")
+		ro, err := OpenVaultReadOnly(context.Background(), vaultPath)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = ro.Close() }()
+		ov, _, err := ro.GetOverlay("proxy-teams")
 		if err != nil {
 			return nil, err
 		}

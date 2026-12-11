@@ -182,12 +182,16 @@ func buildTokenBinding(profile registry.ProfileSpec, tok Token) reach.AccountBin
 	if host == "" {
 		host = strings.TrimSpace(profile.BaseURL)
 	}
+	kind := profile.Auth
+	if kind == reach.AuthOAuth && tok.Identity == IdentitySP {
+		kind = reach.AuthM2M
+	}
 	return reach.AccountBinding{
 		Provider: profile.Provider,
 		Profile:  profile.ID,
 		HostURL:  host,
 		Auth: reach.AccountAuth{
-			Kind:      profile.Auth,
+			Kind:      kind,
 			Health:    reach.HealthOK,
 			Source:    tok.Source,
 			Identity:  tok.Identity,
@@ -276,7 +280,6 @@ func staticNames(provider registry.ProviderSpec, profile registry.ProfileSpec) [
 	}
 	add(eff.SecretRef)
 	add(profile.SecretName)
-	add(provider.EnvKey)
 	add(registry.SecretName(profile.Provider, profile.ID, strings.ToUpper(cmp.Or(eff.Kind, string(profile.Auth)))))
 	return names
 }

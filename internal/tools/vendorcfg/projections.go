@@ -183,10 +183,20 @@ func renderCopilotSubagent(name, desc, body string, meta map[string]any) (string
 // copilotToolAliases are Copilot's custom-agent tool aliases; a list without "agent" cannot hand off tasks.
 var copilotToolAliases = []string{"execute", "read", "edit", "search", "agent", "web", "todo"}
 
-// copilotSubagentTools keeps a source tools list as written (Copilot reads Claude's names); nil allows every tool.
+// copilotSubagentTools maps Claude tool names onto Copilot aliases; nil allows every tool.
 func copilotSubagentTools(meta map[string]any) []string {
 	if tools := stringList(meta["tools"]); len(tools) > 0 {
-		return tools
+		var out []string
+		for _, t := range tools {
+			mapped := copilotToolAlias(t)
+			if mapped == "" {
+				mapped = strings.TrimSpace(t)
+			}
+			if mapped != "" && !slices.Contains(out, mapped) {
+				out = append(out, mapped)
+			}
+		}
+		return out
 	}
 	var denied []string
 	for _, t := range stringList(meta["disallowedTools"]) {
@@ -237,7 +247,7 @@ func renderOpencodeSubagent(name, desc, body string, meta map[string]any) (strin
 	if steps, ok := meta["maxTurns"].(int); ok && steps > 0 {
 		fm["steps"] = steps
 	}
-	if perms := opencodeSubagentPermissions(stringList(meta["tools"])); len(perms) > 0 {
+	if perms := opencodeSubagentPermissions(stringList(meta["tools"]), stringList(meta["disallowedTools"])); len(perms) > 0 {
 		fm["permissions"] = perms
 	}
 	if hex := claudeColorHex[strings.ToLower(str(meta, "color"))]; hex != "" {
@@ -254,13 +264,24 @@ var claudeColorHex = map[string]string{
 	"purple": "#a855f7", "orange": "#f97316", "pink": "#ec4899", "cyan": "#06b6d4",
 }
 
-// opencodeSubagentPermissions turns an exclusive tools list into ordered rules: deny everything, then allow each.
-func opencodeSubagentPermissions(tools []string) []map[string]string {
-	if len(tools) == 0 {
+// opencodeSubagentPermissions converts exclusive tools or disallowedTools lists into ordered OpenCode v2 rules.
+func opencodeSubagentPermissions(tools, disallowed []string) []map[string]string {
+	if len(tools) > 0 {
+		rules := []map[string]string{{"action": "*", "resource": "*", "effect": "deny"}}
+		return appendOpencodeRules(rules, tools, "allow")
+	}
+	if len(disallowed) == 0 {
 		return nil
 	}
-	rules := []map[string]string{{"action": "*", "resource": "*", "effect": "deny"}}
-	for _, t := range tools {
+	rules := appendOpencodeRules(nil, disallowed, "deny")
+	if len(rules) == 0 {
+		return nil
+	}
+	return append([]map[string]string{{"action": "*", "resource": "*", "effect": "allow"}}, rules...)
+}
+
+func appendOpencodeRules(rules []map[string]string, names []string, effect string) []map[string]string {
+	for _, t := range names {
 		var action string
 		switch strings.ToLower(strings.TrimSpace(t)) {
 		case "bash":
@@ -271,12 +292,13 @@ func opencodeSubagentPermissions(tools []string) []map[string]string {
 			action = "edit"
 		case "webfetch":
 			action = "webfetch"
+		case "agent", "task":
+			action = "task"
 		default:
 			continue
 		}
-		rule := map[string]string{"action": action, "resource": "*", "effect": "allow"}
 		if !slices.ContainsFunc(rules, func(r map[string]string) bool { return r["action"] == action }) {
-			rules = append(rules, rule)
+			rules = append(rules, map[string]string{"action": action, "resource": "*", "effect": effect})
 		}
 	}
 	return rules
@@ -286,10 +308,13 @@ func opencodeSubagentPermissions(tools []string) []map[string]string {
 func selectAgySubagentTools(name string, meta map[string]any) []string {
 	low := strings.ToLower(strings.TrimSpace(name))
 	switch low {
-	case "plan":
-		return []string{"read_file", "search_web"}
+	case "plan", "explore":
+		return []string{"read_file", "run_command", "search_web"}
 	case "codex", "copilot", "opencode", "gemini":
 		return []string{"read_file", "run_command"}
+	}
+	if isReadOnlyAgentMeta(meta) {
+		return []string{"read_file", "run_command", "search_web"}
 	}
 	rawTools := stringList(meta["tools"])
 	if len(rawTools) == 0 {
@@ -307,6 +332,22 @@ func selectAgySubagentTools(name string, meta map[string]any) []string {
 		return []string{"read_file", "run_command"}
 	}
 	return out
+}
+
+func isReadOnlyAgentMeta(meta map[string]any) bool {
+	if ro, ok := meta["readOnly"].(bool); ok && ro {
+		return true
+	}
+	var noWrite, noEdit bool
+	for _, t := range stringList(meta["disallowedTools"]) {
+		switch strings.ToLower(strings.TrimSpace(t)) {
+		case "write":
+			noWrite = true
+		case "edit":
+			noEdit = true
+		}
+	}
+	return noWrite && noEdit
 }
 
 func mapClaudeToolToAgy(tool string) []string {

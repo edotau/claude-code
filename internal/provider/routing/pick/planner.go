@@ -2,6 +2,7 @@
 package pick
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -20,18 +21,19 @@ import (
 	"github.com/edotau/claude-code/internal/provider/routing/table"
 )
 
-// Input contains frozen planning facts; optional Jev runs first into Overlay.Tier, and Refresh runs before Plan.
+// Input contains frozen planning facts; optional Jev runs first into ClassifiedTier, and Refresh runs before Plan.
 type Input struct {
-	Overlay   route.Overlay
-	Session   string // the caller's session; equally good logins of a named model are then picked by it, not by load
-	Task      string
-	Inventory reach.Inventory
-	Catalog   *models.Catalog
-	Table     *table.Table
-	Quota     *quota.Tracker
-	Slots     *slots.Manager
-	Training  string // non-empty description of active local GPU/MPS training; skips local magnitude routes
-	Now       time.Time
+	Overlay        route.Overlay
+	ClassifiedTier route.Tier // optional classifier tier; unlike Overlay.Tier it never drops an agent pin
+	Session        string     // the caller's session; equally good logins of a named model are then picked by it, not by load
+	Task           string
+	Inventory      reach.Inventory
+	Catalog        *models.Catalog
+	Table          *table.Table
+	Quota          *quota.Tracker
+	Slots          *slots.Manager
+	Training       string // non-empty description of active local GPU/MPS training; skips local magnitude routes
+	Now            time.Time
 }
 
 type planner struct {
@@ -113,7 +115,7 @@ func (p *planner) prepare() error {
 		p.ask.Pool = p.defaultPool()
 	}
 	if p.ask.Tier == "" {
-		p.ask.Tier = classify.FastHeuristic(p.in.Task)
+		p.ask.Tier = cmp.Or(p.in.ClassifiedTier, classify.FastHeuristic(p.in.Task))
 	}
 	p.primary, p.pinned = p.primaryPin()
 	p.entries = p.poolEntries()
@@ -627,17 +629,27 @@ func (p *planner) pickTied(tied []candidate, following bool) int {
 		logins = append(logins, c.entry.Provider.Login(c.entry.Profile))
 	}
 	logins, heads := p.orderDatabricksLogins(logins, tied)
-	logins = p.preferSurfaceLogin(logins, tied)
+	if heads > 0 && heads <= len(logins) {
+		rotated := p.preferSurfaceLogin(logins[:heads], tied)
+		copy(logins[:heads], rotated)
+	} else {
+		logins = p.preferSurfaceLogin(logins, tied)
+	}
 	best := p.slots.PickLeastLoaded(logins)
 	if heads > 0 && heads <= len(logins) {
 		// a service principal leads its workspace unless another profile carries strictly less load
-		h, sp := p.slots.PickLeastLoaded(logins[:heads]), p.in.Inventory.Logins[logins[0]].Auth == reach.AuthM2M
+		h := p.slots.PickLeastLoaded(logins[:heads])
+		sp := p.in.Inventory.Logins[h].Auth == reach.AuthM2M
 		if following || sp && p.slots.InFlight(h) <= p.slots.InFlight(best) {
 			best = h
 		}
 	}
 	if p.in.Session != "" && p.in.Overlay.Model != "" && len(logins) > 0 {
-		best = stickyLogin(p.in.Session, logins) // one session keeps one login, so its prompt cache stays warm
+		pool := logins
+		if heads > 0 && heads <= len(logins) {
+			pool = logins[:heads]
+		}
+		best = stickyLogin(p.in.Session, pool) // one session keeps one login, so its prompt cache stays warm
 	}
 	for i, c := range tied {
 		if c.entry.Provider.Login(c.entry.Profile) == best {

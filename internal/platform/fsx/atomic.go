@@ -60,10 +60,13 @@ func writeFile(file *os.File, data []byte, sync bool) error {
 
 // AppendLine holds the advisory lock through the complete write, including lines larger than a pipe buffer.
 func AppendLine(path string, line []byte, perm os.FileMode) (err error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("create parent of %q: %w", path, err)
-	}
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, perm)
+	if errors.Is(err, os.ErrNotExist) {
+		if mkErr := os.MkdirAll(filepath.Dir(path), 0o755); mkErr != nil {
+			return fmt.Errorf("create parent of %q: %w", path, mkErr)
+		}
+		file, err = os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, perm)
+	}
 	if err != nil {
 		return fmt.Errorf("open append %q: %w", path, err)
 	}
@@ -72,9 +75,9 @@ func AppendLine(path string, line []byte, perm os.FileMode) (err error) {
 		return fmt.Errorf("lock %q: %w", path, err)
 	}
 	defer func() { err = errors.Join(err, flock(file, false)) }()
-	data := bytes.Clone(line)
+	data := line
 	if len(data) == 0 || data[len(data)-1] != '\n' {
-		data = append(data, '\n')
+		data = append(bytes.Clone(line), '\n')
 	}
 	if _, err = file.Write(data); err != nil {
 		return fmt.Errorf("append %q: %w", path, err)

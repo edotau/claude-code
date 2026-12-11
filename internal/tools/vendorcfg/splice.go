@@ -53,6 +53,7 @@ func newSplicer(format string, doc []byte) (splicer, error) {
 
 // ParseTree decodes a document into a generic tree; JSON numbers stay json.Number so 1 and 1.0 stay apart.
 func ParseTree(format string, raw []byte) (map[string]any, error) {
+	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
 	tree := map[string]any{}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return tree, nil
@@ -60,7 +61,11 @@ func ParseTree(format string, raw []byte) (map[string]any, error) {
 	var err error
 	switch format {
 	case FormatJSON, FormatJSONC:
-		dec := json.NewDecoder(bytes.NewReader(StripJSONC(raw)))
+		clean := StripJSONC(raw)
+		if len(bytes.TrimSpace(clean)) == 0 {
+			return tree, nil
+		}
+		dec := json.NewDecoder(bytes.NewReader(clean))
 		dec.UseNumber()
 		err = dec.Decode(&tree)
 	case FormatTOML:

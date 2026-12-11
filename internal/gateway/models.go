@@ -491,6 +491,8 @@ func refreshGitHubServed(
 const magnitudeListTimeout = 500 * time.Millisecond
 
 // refreshMagnitudeServed queries local Magnitude /models on loopback (500ms cap, fail-open) and caches served IDs.
+const magnitudeCacheTTL = 5 * time.Second
+
 func refreshMagnitudeServed(
 	ctx context.Context, reg *registry.Registry, filter inventoryFilter, provStateDir string, now time.Time,
 ) {
@@ -498,13 +500,13 @@ func refreshMagnitudeServed(
 	if !ok || spec.Disabled || !filter.reaches(spec.ID) {
 		return
 	}
-	cache := inventory.NewServedCache(filepath.Join(provStateDir, "served-cache.json"), 0)
+	cache := inventory.NewServedCache(filepath.Join(provStateDir, "served-cache.json"), magnitudeCacheTTL)
 	for _, prof := range reg.Accounts(spec.ID) {
 		if prof.Disabled {
 			continue
 		}
 		login := string(prof.Login())
-		if entry, found := cache.Entry(login); found && entry.Fresh(now) && spelled(entry.Models) {
+		if entry, found := cache.Entry(login); found && entry.Fresh(now) && entry.TTL <= magnitudeCacheTTL && spelled(entry.Models) {
 			continue
 		}
 		base, err := registry.Endpoint(route.Resolved{Provider: spec.ID, Profile: prof.ID, Login: prof.Login(), Wire: route.WireOpenAI}, spec, prof)
@@ -513,6 +515,8 @@ func refreshMagnitudeServed(
 		}
 		listed, err := fetchMagnitudeModels(ctx, base)
 		if err != nil || len(listed) == 0 {
+			// Evict stale loopback models immediately when Magnitude unloads or stops.
+			_ = cache.PutHost(login, base, nil, now)
 			continue
 		}
 		_ = cache.PutHost(login, base, listed, now)
@@ -567,6 +571,8 @@ func fetchMagnitudeModels(ctx context.Context, base string) ([]reach.ServedModel
 func normalizeMagnitudeModel(raw string) (route.ModelID, string) {
 	low := strings.ToLower(strings.TrimSpace(raw))
 	switch {
+	case strings.Contains(low, "qwen4-35b-a3b"), strings.Contains(low, "qwen4-35b"):
+		return "qwen4-35b-a3b", "qwen"
 	case strings.Contains(low, "qwen3.8-27b"):
 		return "qwen3-8-27b", "qwen"
 	case strings.Contains(low, "gemma-4-12b"):

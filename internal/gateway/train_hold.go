@@ -2,17 +2,21 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -217,22 +221,28 @@ func runWrappedTraining(ctx context.Context, holdPath, label string, argv []stri
 }
 
 type jevStatusDoc struct {
-	Schema     int                `json:"schema"`
-	Configured bool               `json:"configured"`
-	Enabled    bool               `json:"enabled"`
-	Active     bool               `json:"active"`
-	Reason     string             `json:"reason,omitempty"`
-	Endpoint   string             `json:"endpoint,omitempty"`
-	Modules    []string           `json:"modules,omitempty"`
-	Hold       *proc.TrainingHold `json:"hold,omitempty"`
-	Path       string             `json:"path"`
+	Schema       int                `json:"schema"`
+	Configured   bool               `json:"configured"`
+	Enabled      bool               `json:"enabled"`
+	Active       bool               `json:"active"`
+	Reason       string             `json:"reason,omitempty"`
+	Endpoint     string             `json:"endpoint,omitempty"`
+	Modules      []string           `json:"modules,omitempty"`
+	ServedModels []string           `json:"served_models,omitempty"`
+	Hold         *proc.TrainingHold `json:"hold,omitempty"`
+	Path         string             `json:"path"`
+}
+
+func jevRoutingEndpoint() (string, bool) {
+	ep, active, _ := proc.JevGuard(paths.StateDir(), "routing")
+	return ep, active
 }
 
 func runGatewayJev(_ context.Context, args []string, streams verb.IO) int {
 	var modulesCSV, endpoint, format string
 	fs := flag.NewFlagSet("gateway jev", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.StringVar(&modulesCSV, "modules", "", "comma-separated modules (remember,spawn,review,guide)")
+	fs.StringVar(&modulesCSV, "modules", "", "comma-separated modules (remember,spawn,review,routing,guide)")
 	fs.StringVar(&endpoint, "endpoint", "", "loopback /v1/systemone endpoint override")
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 	usage := verb.SubUsage(fs, "[on|off|status]")
@@ -297,13 +307,14 @@ func renderJevStatus(stateDir, format string, streams verb.IO) int {
 	opt, configured := proc.ReadJevOptIn(stateDir)
 	hold, held := proc.ActiveTrainingHold(proc.TrainingHoldPath(stateDir))
 	doc := jevStatusDoc{
-		Schema:     1,
-		Configured: configured,
-		Enabled:    opt.Enabled,
-		Active:     opt.Enabled && !held,
-		Endpoint:   opt.Endpoint,
-		Modules:    opt.Modules,
-		Path:       proc.JevOptInPath(stateDir),
+		Schema:       1,
+		Configured:   configured,
+		Enabled:      opt.Enabled,
+		Active:       opt.Enabled && !held,
+		Endpoint:     opt.Endpoint,
+		Modules:      opt.Modules,
+		ServedModels: probeJevModels(opt.Endpoint),
+		Path:         proc.JevOptInPath(stateDir),
 	}
 	if held {
 		doc.Hold = &hold
@@ -317,15 +328,57 @@ func renderJevStatus(stateDir, format string, streams verb.IO) int {
 	if format == "json" {
 		return verb.WriteJSONExit(streams, doc)
 	}
+	served := ""
+	if len(doc.ServedModels) > 0 {
+		served = "; served: " + strings.Join(doc.ServedModels, ", ")
+	}
 	if !doc.Enabled {
-		fmt.Fprintf(streams.Out, "jev opt-in: disabled (%s)\n", doc.Path)
+		fmt.Fprintf(streams.Out, "jev opt-in: disabled (%s%s)\n", doc.Path, served)
 		return verb.ExitOK
 	}
 	mods := strings.Join(doc.Modules, ",")
 	if doc.Reason != "" {
-		fmt.Fprintf(streams.Out, "jev opt-in: enabled (modules: %s; %s)\n", mods, doc.Reason)
+		fmt.Fprintf(streams.Out, "jev opt-in: enabled (modules: %s; %s%s)\n", mods, doc.Reason, served)
 		return verb.ExitOK
 	}
-	fmt.Fprintf(streams.Out, "jev opt-in: active (modules: %s)\n", mods)
+	fmt.Fprintf(streams.Out, "jev opt-in: active (modules: %s%s)\n", mods, served)
 	return verb.ExitOK
+}
+
+// probeJevModels asks loopback Open-Jev /v1/models (250ms fail-open) so gateway jev status shows the active backend.
+func probeJevModels(endpoint string) []string {
+	target := strings.TrimSpace(endpoint)
+	if target == "" {
+		target = jev.DefaultEndpoint
+	}
+	target = strings.TrimSuffix(strings.TrimRight(target, "/"), "/v1/systemone") + "/v1/models"
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil
+	}
+	resp, err := httpx.NewLoopbackClient(250 * time.Millisecond).Do(req)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	var doc struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&doc) != nil {
+		return nil
+	}
+	var out []string
+	for _, item := range doc.Data {
+		if id := strings.TrimSpace(item.ID); id != "" {
+			out = append(out, id)
+		}
+	}
+	return out
 }

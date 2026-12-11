@@ -26,6 +26,16 @@ Current status: Features 0–11 built and live-verified across all 14 layers and
   `<config dir>/plans/<repo name>/` and `state/drafts/<repo name>/` (origin's repository name, else the checkout
   folder's name; `claude-code paths plans` prints both).
 
+## Agent Roster (`agents/`)
+
+Dispatch with the roster types in `agents/` rather than generic built-ins (`rules/agents-providers.md`):
+
+- `claude` — general worker (use `subagent_type: "claude"`, never `general-purpose`); `Explore` — fast read-only scout;
+  `Plan` — dated plan architect.
+- `codex` — cross-family review and second-pass debug; `copilot` — mechanical edits and repairs; `gemini` — deep/web
+  research; `opencode` — coding and docs (warm `serve` or `--runner pi`).
+- Fan-out leaves and Databricks dispatches pass `--pool databricks` (`--agent auto` uses beta Jev `agent_select`).
+
 ## Hard rules
 
 1. **Greenfield code only:** never copy or port Go code from `/Users/edotau/.claude`; treat it as reference only.
