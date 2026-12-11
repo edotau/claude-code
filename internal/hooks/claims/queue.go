@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	"github.com/edotau/claude-code/internal/core/event"
-	"github.com/edotau/claude-code/internal/dispatch/gitx"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/tools/gitx"
 )
 
 // Lanes queue under the JSON lane queue or as typed land-queue commit refs; both count.

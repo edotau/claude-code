@@ -12,8 +12,8 @@ import (
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/dispatch/review"
 	"github.com/edotau/claude-code/internal/verb"
+	"github.com/edotau/claude-code/internal/workflow/review"
 )
 
 func initReviewFixRepo(t *testing.T) (string, string) {

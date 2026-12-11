@@ -12,13 +12,13 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
-	"github.com/edotau/claude-code/internal/dispatch/plan"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/analyze"
 	"github.com/edotau/claude-code/internal/verb"
+	"github.com/edotau/claude-code/internal/workflow/plan"
 )
 
 // NewPlanVerb returns the top-level "plan" verb: new drafts, the stage check, ready tasks, lint and task ticks.
@@ -107,7 +107,7 @@ func runPlanLint(ctx context.Context, args []string, streams verb.IO) int {
 		return verb.FailRuntime(streams, "plan lint", err)
 	}
 	resolved := resolvePlanPaths(ctx, repoRoot, *plansDir, "")
-	findings, err := analyze.CheckPlans(repoRoot, resolved.Plans)
+	findings, err := plan.CheckPlans(repoRoot, resolved.Plans)
 	if err != nil {
 		return verb.FailRuntime(streams, "plan lint", err)
 	}

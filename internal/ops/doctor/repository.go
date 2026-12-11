@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/dispatch/gitx"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/tools/gitx"
 )
 
 // Repository reads git plumbing with optional locks disabled; stale means no non-prunable linked checkout.

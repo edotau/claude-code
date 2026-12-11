@@ -10,8 +10,6 @@ import (
 const (
 	// ToolNameCheckMarkdown runs report-only Markdown link and frontmatter checks.
 	ToolNameCheckMarkdown = "analyze.check_markdown"
-	// ToolNameCheckPlans runs report-only plan naming, index, and DAG task checks.
-	ToolNameCheckPlans = "analyze.check_plans"
 )
 
 // CheckMarkdownTool adapts CheckMarkdown to capability.FunctionTool.
@@ -56,48 +54,6 @@ func (CheckMarkdownTool) Call(ctx context.Context, args map[string]any) (map[str
 		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: ToolNameCheckMarkdown, Message: err.Error(), Inner: err}
 	}
 	return encodeAnalyzeFindings(ToolNameCheckMarkdown, findings)
-}
-
-// CheckPlansTool adapts CheckPlans to capability.FunctionTool.
-type CheckPlansTool struct{}
-
-// NewCheckPlansTool constructs the analyze.check_plans FunctionTool.
-func NewCheckPlansTool() CheckPlansTool { return CheckPlansTool{} }
-
-func (CheckPlansTool) Name() string { return ToolNameCheckPlans }
-
-func (CheckPlansTool) Spec() capability.ToolSpec {
-	return capability.ToolSpec{
-		Name:        ToolNameCheckPlans,
-		Description: "run report-only plan naming, README index, and task DAG checks",
-		Access:      capability.AccessRead,
-		Idempotent:  true,
-	}
-}
-
-func (CheckPlansTool) InputSchema() map[string]any {
-	return map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"root":      map[string]any{"type": "string", "description": "repository root directory"},
-			"plans_dir": map[string]any{"type": "string", "description": "plans directory (default: plans)"},
-		},
-	}
-}
-
-func (CheckPlansTool) Call(_ context.Context, args map[string]any) (map[string]any, error) {
-	var in struct {
-		Root     string `json:"root"`
-		PlansDir string `json:"plans_dir"`
-	}
-	if err := decodeAnalyzeArgs(ToolNameCheckPlans, args, &in); err != nil {
-		return nil, err
-	}
-	findings, err := CheckPlans(in.Root, in.PlansDir)
-	if err != nil {
-		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: ToolNameCheckPlans, Message: err.Error(), Inner: err}
-	}
-	return encodeAnalyzeFindings(ToolNameCheckPlans, findings)
 }
 
 func decodeAnalyzeArgs(tool string, args map[string]any, dst any) error {

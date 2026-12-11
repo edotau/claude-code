@@ -203,6 +203,9 @@ about = "what agents and the harness use: codegraph, toolset, vendorcfg, shellwr
   dir   = "internal/tools/remote"
   about = "tailscale discovery, ssh runner, egress tunnel, remote machine table"
   [[layer.sub]]
+  dir   = "internal/tools/gitx"
+  about = "git plumbing, worktrees, hunks, patches, CAS, queues, receipts"
+  [[layer.sub]]
   dir   = "internal/tools/shellwrap"
   about = "rewrite rules, decisions, the PATH shim"
   [[layer.sub]]
@@ -236,14 +239,48 @@ dirs  = ["internal/driver/*/**"]
 about = "unified Driver interface + one per vendor CLI or server"
 
 [[layer]]
-name  = "workflow"
-dirs  = ["internal/workflow/**"]
-about = "typed workflow engine: stages, orders, gates, loops, fan-out, streaming, and the pattern runners"
+name   = "dispatch"
+dirs   = ["internal/dispatch/*/**"]
+about  = "one dispatch: child environment, launch, supervised execution, tree, live socket, contract"
+within = "isolated"
+  [[layer.sub]]
+  dir   = "internal/dispatch/launch"
+  about = "child environment and launch target builder"
+  [[layer.sub]]
+  dir   = "internal/dispatch/exec"
+  about = "supervised hop execution, retries, answer extraction"
+  [[layer.sub]]
+  dir   = "internal/dispatch/tree"
+  about = "dispatch parent-child lineage tree"
+  [[layer.sub]]
+  dir   = "internal/dispatch/live"
+  about = "held live agent socket registry and steering"
+  [[layer.sub]]
+  dir   = "internal/dispatch/contract"
+  about = "file-ownership contract lifecycle and verification"
 
 [[layer]]
-name  = "dispatch"
-dirs  = ["internal/dispatch/**"]
-about = "one dispatch (child environment, launch, live socket, contract, tree, gitx, lane) and what runs on it: coord, plan, review"
+name  = "workflow"
+dirs  = ["internal/workflow/**"]
+about = "typed workflow engine, patterns, evals, plans, worktree lanes, coordination, and review"
+  [[layer.sub]]
+  dir   = "internal/workflow/pattern"
+  about = "chain, spread, tournament, loop, and stage pattern runners"
+  [[layer.sub]]
+  dir   = "internal/workflow/eval"
+  about = "skill scenario eval runner, baseline diff, and scorecards"
+  [[layer.sub]]
+  dir   = "internal/workflow/plan"
+  about = "plan parsing, lint, backlog, ticking, archiving, and ready frontier"
+  [[layer.sub]]
+  dir   = "internal/workflow/lane"
+  about = "worktree lane CRUD, readiness gates, speculative merge train, and sweep"
+  [[layer.sub]]
+  dir   = "internal/workflow/coord"
+  about = "cross-dispatch claims, messages, heartbeats, and failure coordination"
+  [[layer.sub]]
+  dir   = "internal/workflow/review"
+  about = "multi-reviewer diff slicing, preflight, Jev triage, and finding settlement"
 
 [[layer]]
 name  = "hooks"
@@ -251,9 +288,10 @@ dirs  = ["internal/hooks/**"]
 about = "hook core, modules (rewrite, guide, remember, spawn, quality, claims, mask) and the scan gate; no new restriction hooks"
 
 [[layer]]
-name  = "ops"
-dirs  = ["internal/ops/**"]
-about = "doctor, setup, configure, install, usage reports, statusline, editor sync; remote devices (nice to have)"
+name   = "ops"
+dirs   = ["internal/ops/*/**"]
+about  = "doctor, setup, configure, install, migrate, usage reports, statusline, and paired devices"
+within = "isolated"
 
 [[layer]]
 name   = "cli"
@@ -280,7 +318,7 @@ reach = "any-lower"
 [[surface]]
 name   = "agent-views"
 when   = ["internal/dispatch/**", "internal/core/subagents/**", "internal/core/event/stream.go",
-          "internal/agents/**", "internal/dispatch/coord/**"]
+          "internal/agents/**", "internal/workflow/coord/**"]
 verify = ["mods/dispatch-spawn/**", "mods/agents-chat/**", "mods/codemode/**", "mods/shared/**", "mods/hooks/**",
           "vscode/agents-view/**"]
 run    = ["tsc -p mods", "claude plugin validate mods", "node --test vscode/agents-view/test",

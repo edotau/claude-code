@@ -13,11 +13,11 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/dispatch/gitx"
-	"github.com/edotau/claude-code/internal/dispatch/lane"
-	"github.com/edotau/claude-code/internal/dispatch/review"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/tools/gitx"
 	"github.com/edotau/claude-code/internal/verb"
+	"github.com/edotau/claude-code/internal/workflow/lane"
+	"github.com/edotau/claude-code/internal/workflow/review"
 )
 
 // NewWorktreeVerb returns the top-level "worktree" verb: lane create, status, commit, enqueue, land, remove, sweep.

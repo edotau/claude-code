@@ -11,9 +11,9 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/dispatch/coord"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/workflow/coord"
 )
 
 // Options lets hosted callers supply their shared store and long-lived session owner, not a short-lived hook PID.

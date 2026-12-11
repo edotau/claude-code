@@ -7,10 +7,10 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/event"
-	"github.com/edotau/claude-code/internal/dispatch/plan"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/analyze"
+	"github.com/edotau/claude-code/internal/workflow/plan"
 )
 
 const findingLimit = 6
@@ -73,7 +73,7 @@ func (h *handler) check(file string) (string, string) {
 			file = dest
 		}
 	}
-	findings, err := analyze.CheckPlans(h.root, h.plans.Plans)
+	findings, err := plan.CheckPlans(h.root, h.plans.Plans)
 	if lint := planNote(findings, err); lint != "" {
 		notes = append(notes, lint)
 	}

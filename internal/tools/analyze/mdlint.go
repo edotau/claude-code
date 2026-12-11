@@ -369,3 +369,17 @@ func relativeLinkPath(target string) (string, bool, error) {
 	}
 	return filepath.FromSlash(u.Path), true, nil
 }
+
+// CheckMarkdownText runs built-in frontmatter and relative-link checks on one Markdown document.
+func CheckMarkdownText(file, text string) ([]Finding, error) { return checkMarkdownText(file, text) }
+
+// MarkdownLinks returns link destinations in line outside inline code spans.
+func MarkdownLinks(line string) []string { return markdownLinks(withoutInlineCode(line)) }
+
+// RelativeLinkPath parses target and reports whether it is a repo-relative filesystem path.
+func RelativeLinkPath(target string) (string, bool, error) { return relativeLinkPath(target) }
+
+// Diagnostic constructs a report-only medium-severity Finding at file:line.
+func Diagnostic(file string, line int, rule, message string) Finding {
+	return diagnostic(file, line, rule, message)
+}

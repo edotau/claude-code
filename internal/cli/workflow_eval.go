@@ -14,11 +14,11 @@ import (
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dbsqlx"
-	"github.com/edotau/claude-code/internal/dispatch/review"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 	"github.com/edotau/claude-code/internal/verb"
 	"github.com/edotau/claude-code/internal/workflow"
+	"github.com/edotau/claude-code/internal/workflow/eval"
 )
 
 func runWorkflowEval(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
@@ -34,17 +34,17 @@ func runWorkflowEval(ctx context.Context, gb GraphBackend, args []string, stream
 	if code != -1 {
 		return code
 	}
-	if len(pos) != 1 || !review.ValidEvalFormat(*format) || (*compare != "last" && *compare != "none") {
+	if len(pos) != 1 || !eval.ValidEvalFormat(*format) || (*compare != "last" && *compare != "none") {
 		fmt.Fprintln(streams.Err, "usage: claude-code workflow eval <skill|all> [--mode replay|live|all] [--compare last|none] [--format tree|text|json|md]")
 		return verb.ExitUsage
 	}
-	docs, err := review.ResolveEvalDocs(pos[0])
+	docs, err := eval.ResolveEvalDocs(pos[0])
 	if err != nil {
 		return verb.FailRuntime(streams, "workflow eval", err)
 	}
 	eng, stepExec, closeEval := newWorkflowEvalEngine(ctx, gb, *workdir)
 	defer closeEval()
-	outputs, allPassed, err := review.ExecuteEvalDocs(ctx, eng, stepExec, docs, *mode, *compare, *save)
+	outputs, allPassed, err := eval.ExecuteEvalDocs(ctx, eng, stepExec, docs, *mode, *compare, *save)
 	if err != nil {
 		return verb.FailRuntime(streams, "workflow eval", err)
 	}
@@ -73,7 +73,7 @@ func newWorkflowEvalEngine(ctx context.Context, gb GraphBackend, workdir string)
 	return eng, stepExec, func() { stepExec.Close(); closeMem() }
 }
 
-func writeEvalOutputs(streams verb.IO, format string, outputs []review.EvalRunOutput, verbose bool) int {
+func writeEvalOutputs(streams verb.IO, format string, outputs []eval.EvalRunOutput, verbose bool) int {
 	switch format {
 	case "json":
 		if len(outputs) == 1 {
@@ -85,11 +85,11 @@ func writeEvalOutputs(streams verb.IO, format string, outputs []review.EvalRunOu
 			if i > 0 {
 				fmt.Fprintln(streams.Out)
 			}
-			review.FormatEvalMarkdown(streams.Out, o.Report, o.Diff)
+			eval.FormatEvalMarkdown(streams.Out, o.Report, o.Diff)
 		}
 		return verb.ExitOK
 	default:
-		review.RenderEvalTrees(streams.Out, outputs, verbose)
+		eval.RenderEvalTrees(streams.Out, outputs, verbose)
 		return verb.ExitOK
 	}
 }

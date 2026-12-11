@@ -14,16 +14,16 @@ import (
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/graph"
-	"github.com/edotau/claude-code/internal/dispatch/gitx"
-	"github.com/edotau/claude-code/internal/dispatch/lane"
-	"github.com/edotau/claude-code/internal/dispatch/plan"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/analyze"
 	"github.com/edotau/claude-code/internal/tools/browser"
+	"github.com/edotau/claude-code/internal/tools/gitx"
 	"github.com/edotau/claude-code/internal/tools/toolset"
 	"github.com/edotau/claude-code/internal/tools/web"
 	"github.com/edotau/claude-code/internal/verb"
 	"github.com/edotau/claude-code/internal/workflow"
+	"github.com/edotau/claude-code/internal/workflow/lane"
+	"github.com/edotau/claude-code/internal/workflow/plan"
 )
 
 const (
@@ -93,8 +93,8 @@ func registerSharedMemoryAndAnalyzeTools(reg *toolset.Registry) {
 	registerLazyFuncTool(reg, analyze.NewCheckMarkdownTool().Spec(), func() (capability.FunctionTool, error) {
 		return analyze.NewCheckMarkdownTool(), nil
 	})
-	registerLazyFuncTool(reg, analyze.NewCheckPlansTool().Spec(), func() (capability.FunctionTool, error) {
-		return analyze.NewCheckPlansTool(), nil
+	registerLazyFuncTool(reg, plan.NewCheckPlansTool().Spec(), func() (capability.FunctionTool, error) {
+		return plan.NewCheckPlansTool(), nil
 	})
 }
 
