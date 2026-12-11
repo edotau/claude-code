@@ -290,6 +290,7 @@ type launchFlags struct {
 	dryRun        bool
 	desktop       bool
 	ide           bool
+	vscode        bool
 	aiGateway     bool
 	databricks    bool
 	nativeBin     string
@@ -314,7 +315,7 @@ func parseLaunchArgs(args []string) (lf launchFlags, help bool, err error) {
 			return lf, false, lf.validate()
 		case "-h", "--help":
 			return lf, true, nil
-		case "--dry-run", "--direct", "--proxy", "--desktop", "--ide", "--ai-gateway", "--databricks", "--oauth", "--apikey":
+		case "--dry-run", "--direct", "--proxy", "--desktop", "--ide", "--vscode", "--ai-gateway", "--databricks", "--oauth", "--apikey":
 			on, err := launchBool(name, value, hasValue)
 			if err != nil {
 				return lf, false, err
@@ -347,6 +348,8 @@ func (lf *launchFlags) setBool(name string, on bool) {
 		lf.desktop = on
 	case "--ide":
 		lf.ide = on
+	case "--vscode":
+		lf.vscode = on
 	case "--ai-gateway":
 		lf.aiGateway = on
 	case "--databricks":
@@ -469,7 +472,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	if err != nil {
 		return verb.FailRuntime(streams, name, err)
 	}
-	return execLaunchPlan(ctx, name, target.GUI, plan, streams)
+	return execLaunchPlan(ctx, name, target, plan, streams)
 }
 
 // newLaunchTarget is the launch's target before routing: the flags' own fields with the overlays applied.
@@ -980,6 +983,7 @@ func launchFlagRows(desktop bool) []verb.HelpRow {
 		{Name: "--dry-run", Summary: "print the label, argv and env var names it would set; never values"},
 		{Name: "--effort", Summary: "reasoning effort (minimal|low|medium|high|xhigh)"},
 		{Name: "--ide", Summary: "gemini/agy: one-time Antigravity IDE launch; closing reverts to default sign-in"},
+		{Name: "--vscode", Summary: "gemini/agy: one-time VS Code window with Antigravity extension (works in WSL/SSH)"},
 		{Name: "--model", Summary: "plain model id or alias"},
 		{Name: "--oauth", Summary: "select a user/subscription OAuth profile (cli|oauth)"},
 		{Name: "--proxy", Summary: "send an own-login launch or a resumed session through the proxy"},

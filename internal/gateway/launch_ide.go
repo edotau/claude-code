@@ -19,18 +19,28 @@ import (
 )
 
 func (lf launchFlags) guiKind() string {
-	if lf.ide {
-		return "ide"
-	}
-	if lf.desktop {
+	switch {
+	case lf.vscode:
+		return "vscode"
+	case lf.desktop:
 		return "desktop"
+	case lf.ide:
+		// On Linux/WSL without Antigravity IDE installed, --ide launches VS Code with the Antigravity extension.
+		if runtime.GOOS == "linux" {
+			if _, err := lookVendor("antigravity-ide"); err != nil {
+				if _, _, cerr := resolveVSCodeCLI(); cerr == nil {
+					return "vscode"
+				}
+			}
+		}
+		return "ide"
 	}
 	return ""
 }
 
 func (lf *launchFlags) validateGUIAndProvider() error {
-	if lf.ide && lf.desktop {
-		return errors.New("--ide and --desktop exclude each other")
+	if countTrue(lf.ide, lf.vscode, lf.desktop) > 1 {
+		return errors.New("--ide, --vscode and --desktop exclude each other")
 	}
 	if lf.aiGateway && lf.databricks {
 		return errors.New("--ai-gateway and --databricks exclude each other")
@@ -54,6 +64,9 @@ func checkLaunchGUI(agent route.AgentID, lf launchFlags) error {
 	if lf.ide && agent != route.AgentGemini {
 		return errors.New("--ide is supported only on claude-code gemini / agy")
 	}
+	if lf.vscode && agent != route.AgentGemini {
+		return errors.New("--vscode is supported only on claude-code gemini / agy")
+	}
 	if lf.desktop && agent != route.AgentGemini {
 		return errors.New("--desktop is supported only on claude-code databricks or claude-code gemini / agy")
 	}
@@ -62,14 +75,20 @@ func checkLaunchGUI(agent route.AgentID, lf launchFlags) error {
 
 func launchBinPath(agent route.AgentID, lf launchFlags) (string, error) {
 	if gui := lf.guiKind(); gui != "" && agent == route.AgentGemini {
+		if gui == "vscode" {
+			return vscodeGUIBinPath()
+		}
 		return geminiGUIBinPath(gui)
 	}
 	return vendorBinPath(agent, lf.nativeBin)
 }
 
-func execLaunchPlan(ctx context.Context, name, gui string, plan launch.Plan, streams verb.IO) int {
-	if gui != "" {
-		return runGeminiGUISession(ctx, name, gui, plan, streams)
+func execLaunchPlan(ctx context.Context, name string, target launch.Target, plan launch.Plan, streams verb.IO) int {
+	switch target.GUI {
+	case "vscode":
+		return runGeminiVSCodeSession(ctx, name, target.Routed(), plan, streams)
+	case "ide", "desktop":
+		return runGeminiGUISession(ctx, name, target.GUI, plan, streams)
 	}
 	return verb.FailRuntime(streams, name, syscall.Exec(plan.Bin, plan.Argv, plan.Env))
 }
@@ -121,24 +140,28 @@ func defaultGeminiGUIDataDir(gui string) string {
 	return filepath.Join(home, ".config", name)
 }
 
-// electronLocked reports whether an Electron instance currently holds SingletonLock in dataDir.
+// electronLocked reports whether an Electron or VS Code instance holds a live lock in dataDir.
 func electronLocked(dataDir string) bool {
 	if dataDir == "" {
 		return false
 	}
-	target, err := os.Readlink(filepath.Join(dataDir, "SingletonLock"))
-	if err != nil {
-		return false
+	if target, err := os.Readlink(filepath.Join(dataDir, "SingletonLock")); err == nil {
+		if idx := strings.LastIndexByte(target, '-'); idx >= 0 && idx+1 < len(target) {
+			if pid, err := strconv.Atoi(target[idx+1:]); err == nil && pidAlive(pid) {
+				return true
+			}
+		}
 	}
-	idx := strings.LastIndexByte(target, '-')
-	if idx < 0 || idx+1 >= len(target) {
-		return false
+	if raw, err := os.ReadFile(filepath.Join(dataDir, "code.lock")); err == nil {
+		if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pidAlive(pid) {
+			return true
+		}
 	}
-	pid, err := strconv.Atoi(target[idx+1:])
-	if err != nil || pid <= 0 {
-		return false
-	}
-	return syscall.Kill(pid, 0) == nil
+	return false
+}
+
+func pidAlive(pid int) bool {
+	return pid > 0 && syscall.Kill(pid, 0) == nil
 }
 
 // prepareIsolatedGUIDir creates a temp user-data-dir seeding non-secret UI prefs so a live window stays untouched.

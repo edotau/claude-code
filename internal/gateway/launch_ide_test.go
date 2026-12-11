@@ -2,10 +2,15 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/core/reach"
@@ -24,8 +29,14 @@ func TestLaunchIDEFlags(t *testing.T) {
 	if err != nil || lf2.provider != route.ProviderDatabricks {
 		t.Fatalf("parse --ide --databricks = (%+v, err=%v)", lf2, err)
 	}
+	lf3, _, err := parseLaunchArgs([]string{"--vscode", "--ai-gateway"})
+	if err != nil || !lf3.vscode || lf3.provider != route.ProviderAIGateway {
+		t.Fatalf("parse --vscode --ai-gateway = (%+v, err=%v)", lf3, err)
+	}
 	for _, bad := range [][]string{
 		{"--ide", "--desktop"},
+		{"--vscode", "--ide"},
+		{"--vscode", "--desktop"},
 		{"--ai-gateway", "--databricks"},
 		{"--ai-gateway", "--provider", "anthropic"},
 		{"--databricks", "--provider", "ai-gateway"},
@@ -37,8 +48,11 @@ func TestLaunchIDEFlags(t *testing.T) {
 	if err := checkLaunchGUI(route.AgentClaude, launchFlags{ide: true}); err == nil {
 		t.Fatal("checkLaunchGUI(claude, --ide) succeeded, want error")
 	}
-	if err := checkLaunchGUI(route.AgentGemini, launchFlags{ide: true}); err != nil {
-		t.Fatalf("checkLaunchGUI(gemini, --ide) = %v, want nil", err)
+	if err := checkLaunchGUI(route.AgentClaude, launchFlags{vscode: true}); err == nil {
+		t.Fatal("checkLaunchGUI(claude, --vscode) succeeded, want error")
+	}
+	if err := checkLaunchGUI(route.AgentGemini, launchFlags{vscode: true}); err != nil {
+		t.Fatalf("checkLaunchGUI(gemini, --vscode) = %v, want nil", err)
 	}
 }
 
@@ -60,6 +74,78 @@ func TestElectronLocked(t *testing.T) {
 	}
 	if electronLocked(dir) {
 		t.Fatal("dead PID SingletonLock reported locked")
+	}
+	_ = os.Remove(lockPath)
+	codeLock := filepath.Join(dir, "code.lock")
+	if err := os.WriteFile(codeLock, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !electronLocked(dir) {
+		t.Fatal("live PID code.lock reported unlocked")
+	}
+	if err := os.WriteFile(codeLock, []byte("99999999\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if electronLocked(dir) {
+		t.Fatal("dead PID code.lock reported locked")
+	}
+}
+
+func TestAgyHubBridge(t *testing.T) {
+	const hubSecret = "hub-secret-csrf"
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("x-codeium-csrf-token"); got != hubSecret {
+			http.Error(w, "bad csrf: "+got, http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer hub.Close()
+	hubURL, _ := url.Parse(hub.URL)
+	act := &hubActivity{}
+	bridge := httptest.NewServer(newAgyHubBridge(hubURL, hubSecret, act))
+	defer bridge.Close()
+
+	req, _ := http.NewRequest(http.MethodPost, bridge.URL+"/rpc", nil)
+	req.Header.Set("x-codeium-csrf-token", "vscode-random-uuid")
+	req.Header.Set("Origin", "vscode-webview://antigravity-panel")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("bridge webview call = (%v, err=%v), want 200", resp, err)
+	}
+	_ = resp.Body.Close()
+	if !act.seen.Load() || act.inflight.Load() != 0 {
+		t.Fatalf("activity = seen:%v inflight:%d, want seen:true inflight:0", act.seen.Load(), act.inflight.Load())
+	}
+
+	badReq, _ := http.NewRequest(http.MethodPost, bridge.URL+"/rpc", nil)
+	badReq.Header.Set("Origin", "https://evil.example")
+	badResp, err := http.DefaultClient.Do(badReq)
+	if err != nil || badResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("bridge cross-origin = (%v, err=%v), want 403", badResp, err)
+	}
+	_ = badResp.Body.Close()
+}
+
+func TestTempVSCodeWorkspace(t *testing.T) {
+	tmpDir, wsPath, err := writeTempVSCodeWorkspace([]string{"/tmp/myrepo"}, "http://127.0.0.1:43210")
+	if err != nil {
+		t.Fatalf("writeTempVSCodeWorkspace: %v", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+	raw, err := os.ReadFile(wsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Folders []struct {
+			Path string `json:"path"`
+		} `json:"folders"`
+		Settings map[string]string `json:"settings"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Folders) != 1 || doc.Folders[0].Path != "/tmp/myrepo" ||
+		doc.Settings["antigravity.serverUrl"] != "http://127.0.0.1:43210" {
+		t.Fatalf("workspace JSON = %s, err=%v", raw, err)
 	}
 }
 
