@@ -149,7 +149,9 @@ func (p *planner) poolLocked() bool {
 	if o.Pool != "" {
 		return o.Pool != route.PoolAuto
 	}
-	return o.Provider == "" && (p.ask.Pool == route.PoolDatabricks || p.ask.Pool == route.PoolAIGateway)
+	// An auth or account selector names its own route, as --provider does, so the default pool does not lock it out.
+	return o.Provider == "" && o.Auth == "" && o.Account == "" &&
+		(p.ask.Pool == route.PoolDatabricks || p.ask.Pool == route.PoolAIGateway)
 }
 
 func (p *planner) primaryPin() (table.Pin, bool) {
