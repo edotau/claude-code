@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/provider/routing/pick"
+	"github.com/edotau/claude-code/internal/store/vault"
 )
 
 const (
@@ -265,7 +266,7 @@ func widenGeminiLaunchToAIGateway(ctx context.Context, lf launchFlags, rf Resolv
 }
 
 // GoogleVSCodeChecks exposes configured Google API-key accounts as VS Code picker tabs via the loopback proxy.
-func GoogleVSCodeChecks(ctx context.Context, vaultPath string, reg *registry.Registry, cat *models.Catalog) []dbx.ProfileCheck {
+func GoogleVSCodeChecks(ctx context.Context, store *vault.Store, reg *registry.Registry, cat *models.Catalog) []dbx.ProfileCheck {
 	if reg == nil {
 		return nil
 	}
@@ -273,7 +274,7 @@ func GoogleVSCodeChecks(ctx context.Context, vaultPath string, reg *registry.Reg
 	if !ok || spec.Disabled {
 		return nil
 	}
-	snap, err := loadOverlaySnapshot(ctx, vaultPath)
+	secrets, err := googleSecretNames(ctx, store)
 	if err != nil {
 		return nil
 	}
@@ -285,7 +286,7 @@ func GoogleVSCodeChecks(ctx context.Context, vaultPath string, reg *registry.Reg
 	slices.SortFunc(profiles, func(a, b registry.ProfileSpec) int { return strings.Compare(string(a.ID), string(b.ID)) })
 	for _, prof := range profiles {
 		kind := reach.AuthKind(cmp.Or(spec.EffectiveAuth(prof).Kind, string(prof.Auth)))
-		if prof.Disabled || kind != reach.AuthKey || !hasStaticCredential(snap.secretNames, spec, prof) {
+		if prof.Disabled || kind != reach.AuthKey || !hasStaticCredential(secrets, spec, prof) {
 			continue
 		}
 		out = append(out, dbx.ProfileCheck{
@@ -299,4 +300,23 @@ func GoogleVSCodeChecks(ctx context.Context, vaultPath string, reg *registry.Reg
 		})
 	}
 	return out
+}
+
+func googleSecretNames(ctx context.Context, store *vault.Store) (map[string]bool, error) {
+	if store != nil {
+		names, err := store.ListSecrets()
+		if err != nil {
+			return nil, err
+		}
+		set := make(map[string]bool, len(names))
+		for _, n := range names {
+			set[n] = true
+		}
+		return set, nil
+	}
+	snap, err := loadOverlaySnapshot(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	return snap.secretNames, nil
 }

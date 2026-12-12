@@ -98,7 +98,13 @@ func TestNaturalGeminiCascadeAcrossAgyGoogleAccountsAndAIGateway(t *testing.T) {
 	}
 	reg, _ := launchRegistry(ctx, vaultPath)
 	cat, _ := launchCatalog(ctx, vaultPath)
-	if gTabs := GoogleVSCodeChecks(ctx, vaultPath, reg, cat); len(gTabs) != 2 || gTabs[0].Profile != "gemini-api" || gTabs[1].Profile != "work" {
+	lockedStore, err := vault.Open(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gTabs := GoogleVSCodeChecks(ctx, lockedStore, reg, cat)
+	_ = lockedStore.Close()
+	if len(gTabs) != 2 || gTabs[0].Profile != "gemini-api" || gTabs[1].Profile != "work" {
 		t.Fatalf("GoogleVSCodeChecks = %+v, want [gemini-api, work]", gTabs)
 	}
 
