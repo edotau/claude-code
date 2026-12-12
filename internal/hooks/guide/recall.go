@@ -10,11 +10,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/store/statefile"
 	"github.com/edotau/claude-code/internal/tools/instruction"
@@ -32,6 +34,9 @@ const promptFloor = 7
 
 // pointerChars is how much of a word-matched section a prompt recall shows; the file holds the rest.
 const pointerChars = 160
+
+// guideJevTimeout bounds two-stage System One disclosure on interactive UserPromptSubmit calls.
+const guideJevTimeout = 400 * time.Millisecond
 
 const (
 	blockOpen      = "<system-guidance>\n"
@@ -72,6 +77,14 @@ func New(opts Options) event.HookHandler {
 	if configDir == "" {
 		configDir = paths.ConfigDir()
 	}
+	floor := cmp.Or(opts.Floor, promptFloor)
+	if opts.Floor < 0 {
+		floor = 0
+	}
+	jc := opts.Jev
+	if jc == nil {
+		jc = openGuideJev(stateDir)
+	}
 	return &handler{
 		stateDir:     stateDir,
 		configDir:    configDir,
@@ -79,9 +92,26 @@ func New(opts Options) event.HookHandler {
 		manifestPath: strings.TrimSpace(opts.ManifestPath),
 		manifest:     opts.Manifest,
 		maxBytes:     max(opts.MaxBytes, 0),
-		floor:        max(cmp.Or(opts.Floor, promptFloor), 0),
-		jev:          opts.Jev,
+		floor:        floor,
+		jev:          jc,
 	}
+}
+
+func openGuideJev(stateDir string) *jev.Client {
+	opt, ok := proc.ReadJevOptIn(stateDir)
+	if !ok || !opt.HasModule(ModuleName) {
+		return nil
+	}
+	client, err := jev.NewClient(opt.Endpoint, guideJevTimeout)
+	if err != nil {
+		return nil
+	}
+	return client.WithSkip(func() error {
+		if _, active, reason := proc.JevGuard(stateDir, ModuleName); !active {
+			return errors.New("jev: " + reason)
+		}
+		return nil
+	})
 }
 
 func (h *handler) Name() string {
@@ -116,7 +146,7 @@ func (h *handler) scope(in event.HookInput, req *instruction.Request) string {
 			req.Floor = max(req.Floor, h.floor)
 		}
 	}
-	if in.Event == event.UserPromptSubmit && h.jev == nil {
+	if in.Event == event.UserPromptSubmit {
 		req.Floor = h.floor
 	}
 	return window
@@ -194,13 +224,14 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 		}
 		return allow, err
 	}
-	if in.Event == event.UserPromptSubmit && h.jev != nil && len(res.Hits) > 1 {
-		res.Hits = rerankHits(ctx, h.jev, req.Text, res.Hits)
+	promoted := false
+	if in.Event == event.UserPromptSubmit && h.jev != nil {
+		res.Hits, promoted = filterPromptLexicalHits(ctx, h.jev, req.Text, res.Hits)
 		if len(res.Hits) == 0 {
 			return allow, nil
 		}
 	}
-	return h.renderDecision(in, window, unseenPaths, res), nil
+	return h.renderDecision(in, window, unseenPaths, res, promoted), nil
 }
 
 func (h *handler) resolveWindow(in event.HookInput, manifest instruction.Manifest, req *instruction.Request) (string, []string, bool) {
@@ -211,11 +242,11 @@ func (h *handler) resolveWindow(in event.HookInput, manifest instruction.Manifes
 }
 
 func (h *handler) renderDecision(
-	in event.HookInput, window string, unseenPaths []string, res instruction.Result,
+	in event.HookInput, window string, unseenPaths []string, res instruction.Result, promoted bool,
 ) event.HookDecision {
 	allow := event.HookDecision{Action: event.ActionAllow, Module: ModuleName}
 	more := moreLines(res.Capped) // reserved inside the budget, so the pointer lines never push a block past it
-	block, injected := formatBlockWithScores(res.Hits, res.Budget.Bytes-len(more), in.Event == event.UserPromptSubmit && h.jev == nil)
+	block, injected := formatBlockWithScores(res.Hits, res.Budget.Bytes-len(more), in.Event == event.UserPromptSubmit && !promoted)
 	if block == "" || len(injected) == 0 {
 		return allow
 	}

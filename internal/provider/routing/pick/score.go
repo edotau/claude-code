@@ -265,7 +265,8 @@ func (p *planner) coordsInPool(
 		return slices.Contains([]route.ProviderID{route.ProviderAnthropic, route.ProviderOpenAI, route.ProviderGoogle}, provider)
 	case route.PoolHybrid:
 		okAgent := slices.Contains([]route.AgentID{route.AgentOpencode, route.AgentCopilot}, agent)
-		okProv := provider == "" || provider == route.ProviderDatabricks || provider == route.ProviderGitHub
+		okProv := provider == "" || provider == route.ProviderDatabricks ||
+			provider == route.ProviderGitHub || provider == route.ProviderMagnitude
 		return okAgent && okProv
 	case route.PoolClaude:
 		ok := slices.Contains([]route.ProviderID{route.ProviderAnthropic, route.ProviderDatabricks}, provider)

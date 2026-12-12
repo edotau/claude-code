@@ -90,10 +90,10 @@ Under `permission_mode: auto` it advises once per window via `additionalContext`
 `guide` offers a section at most once per context window (the session, or one subagent in it) and never one the host
 loaded itself (`InstructionsLoaded`, resolving linked-worktree paths and recording the manifest `core` set at
 `session_start` and `compact` without duplicating host-loaded rules at `SessionStart`). Every prompt keeps path and
-trigger matches in full. Unless a Jev client judges the hits, a word-only match is recalled only from a `rules/`
-file, only when it scores 7 or more, and as a pointer: the header, the section's first 160 characters and the file
-to open. `claude-code index replay` compares these policies on recorded prompts. A worker subagent gets one recall on
-its brief at `SubagentStart`, with section bodies; the vendor wrappers and `Explore` get none.
+trigger matches in full. Word-only matches are pre-filtered at score 7 or more; when `guide` is opted into Jev
+(`claude-code gateway jev`), multi-hit lexical rows pass two-stage progressive disclosure (400 ms budget, failing open
+to 160-character pointers). `claude-code index replay` compares these policies on recorded prompts. A worker subagent
+gets one recall on its brief at `SubagentStart`, with section bodies; the vendor wrappers and `Explore` get none.
 
 ## `remember` module (`internal/hooks/remember`)
 

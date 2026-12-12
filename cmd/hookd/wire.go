@@ -36,8 +36,7 @@ func telemetryPath(stateDir string, now time.Time) string {
 	return filepath.Join(stateDir, "telemetry", "telemetry-"+now.UTC().Format("20060102")+".jsonl")
 }
 
-// handlersForEvent constructs only the approved hook modules active on ev, preserving registration order.
-// Options.Jev on guide, remember, and spawn stays nil by default; opt in via loopback jev.NewClient.
+// handlersForEvent constructs the hook modules active on ev; guide, remember, and spawn open Jev when opted in.
 func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHandler {
 	switch ev {
 	case event.PreToolUse:

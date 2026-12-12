@@ -771,7 +771,7 @@
     "magnitude": {
       "id": "magnitude",
       "name": "Local OpenAI-compatible server, the last-resort hop",
-      "pools": ["auto"],
+      "pools": ["auto", "hybrid"],
       "surface": "serving",
       "wire": "openai",
       "endpoint": {
@@ -836,7 +836,7 @@
           "agent": "copilot",
           "label": "copilot",
           "group": 2,
-          "pools": ["auto"],
+          "pools": ["auto", "hybrid"],
           "runners": {"default": "pi", "allowed": ["pi"]},
           "via_proxy": true,
           "env_set": {},
@@ -860,7 +860,7 @@
           "agent": "opencode",
           "label": "opencode",
           "group": 2,
-          "pools": ["auto"],
+          "pools": ["auto", "hybrid"],
           "runners": {"default": "pi", "allowed": ["pi"]},
           "via_proxy": true,
           "env_set": {},

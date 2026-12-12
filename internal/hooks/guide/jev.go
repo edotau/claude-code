@@ -45,27 +45,49 @@ var loadSkillContract = sync.OnceValues(func() (jev.Contract, error) {
 	return contract, nil
 })
 
-// rerankHits runs two-stage Jev progressive disclosure on prompt hits and fails open to hits on error.
-func rerankHits(ctx context.Context, client *jev.Client, prompt string, hits []instruction.Hit) []instruction.Hit {
+// filterPromptLexicalHits keeps path/trigger hits intact and runs two-stage Jev on multi-hit lexical rows.
+func filterPromptLexicalHits(
+	ctx context.Context, client *jev.Client, prompt string, hits []instruction.Hit,
+) ([]instruction.Hit, bool) {
+	if client == nil || strings.TrimSpace(prompt) == "" {
+		return hits, false
+	}
+	var keptMapped, lexical []instruction.Hit
+	for _, h := range hits {
+		if h.Reason == "lexical" {
+			lexical = append(lexical, h)
+		} else {
+			keptMapped = append(keptMapped, h)
+		}
+	}
+	if len(lexical) <= 1 {
+		return hits, false
+	}
+	verified, promoted := rerankHits(ctx, client, prompt, lexical)
+	return append(keptMapped, verified...), promoted
+}
+
+// rerankHits runs two-stage Jev progressive disclosure on lexical hits and fails open to hits on error.
+func rerankHits(ctx context.Context, client *jev.Client, prompt string, hits []instruction.Hit) ([]instruction.Hit, bool) {
 	if client == nil || len(hits) <= 1 || strings.TrimSpace(prompt) == "" {
-		return hits
+		return hits, false
 	}
 	contract, err := loadSkillContract()
 	if err != nil {
-		return hits
+		return hits, false
 	}
 	shortlisted, needed, err := stage1Skim(ctx, client, contract, prompt, hits)
 	if err != nil {
-		return hits
+		return hits, false
 	}
 	if !needed || len(shortlisted) == 0 {
-		return nil
+		return nil, false
 	}
 	verified, err := stage2Verify(ctx, client, contract, prompt, shortlisted)
 	if err != nil {
-		return hits
+		return hits, false
 	}
-	return verified
+	return verified, len(verified) > 0
 }
 
 func stage1Skim(

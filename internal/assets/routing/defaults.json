@@ -143,7 +143,8 @@
       "hybrid": [
         {"agent": "opencode", "provider": "databricks", "model": "claude-haiku-5-5", "runner": "serve", "effort": "low"},
         {"agent": "copilot", "provider": "databricks", "model": "claude-haiku-5-5", "runner": "pi", "effort": "low"},
-        {"agent": "copilot", "provider": "github", "model": "claude-haiku-5-5", "runner": "pi", "effort": "low"}
+        {"agent": "copilot", "provider": "github", "model": "claude-haiku-5-5", "runner": "pi", "effort": "low"},
+        {"agent": "opencode", "provider": "magnitude", "model": "qwen4-35b-a3b", "runner": "pi", "effort": "low"}
       ],
       "databricks": [
         {"agent": "claude", "provider": "databricks", "model": "claude-haiku-5-5", "runner": "pi", "effort": "low"},
@@ -162,7 +163,8 @@
       ],
       "auto": [
         {"agent": "claude", "provider": "databricks", "model": "claude-haiku-5-5", "runner": "pi", "effort": "low"},
-        {"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-haiku-5-5", "runner": "cli", "effort": "low"}
+        {"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-haiku-5-5", "runner": "cli", "effort": "low"},
+        {"agent": "claude", "provider": "magnitude", "model": "qwen4-35b-a3b", "runner": "pi", "effort": "low"}
       ]
     },
     "standard": {
@@ -178,7 +180,8 @@
       "hybrid": [
         {"agent": "opencode", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "serve", "effort": "medium"},
         {"agent": "copilot", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "pi", "effort": "medium"},
-        {"agent": "copilot", "provider": "github", "model": "claude-sonnet-5-5", "runner": "pi", "effort": "medium"}
+        {"agent": "copilot", "provider": "github", "model": "claude-sonnet-5-5", "runner": "pi", "effort": "medium"},
+        {"agent": "opencode", "provider": "magnitude", "model": "qwen4-35b-a3b", "runner": "pi", "effort": "medium"}
       ],
       "databricks": [
         {"agent": "claude", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "pi", "effort": "medium"},
@@ -196,7 +199,8 @@
       ],
       "auto": [
         {"agent": "claude", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "pi", "effort": "medium"},
-        {"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-sonnet-5-5", "runner": "cli", "effort": "medium"}
+        {"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-sonnet-5-5", "runner": "cli", "effort": "medium"},
+        {"agent": "claude", "provider": "magnitude", "model": "qwen4-35b-a3b", "runner": "pi", "effort": "medium"}
       ]
     },
     "deep": {
