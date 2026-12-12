@@ -11,7 +11,9 @@ import (
 )
 
 func TestCABundleDrift(t *testing.T) {
-	t.Setenv("HARNESS_CA_BUNDLE", "")
+	for _, k := range []string{"HARNESS_CA_BUNDLE", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"} {
+		t.Setenv(k, "") // the check reads all three; a machine with a corporate CA sets the last two
+	}
 	stateDir := t.TempDir()
 	certsDir := filepath.Join(stateDir, "certs")
 	if err := os.MkdirAll(certsDir, 0o755); err != nil {
