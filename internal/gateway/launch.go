@@ -546,6 +546,8 @@ func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (la
 			lf.ownLogin = rec.Provider == nativeProviderFor(agent) // own-login defaults, such as the model's effort
 			return lf, true, nil                                   // a recorded session returns to its provider and profile
 		}
+		// Every provider's interactive Claude launch defaults to Opus; the pin's model is for dispatched leaves.
+		lf.model = cmp.Or(lf.model, launch.DefaultClaudeModel)
 	}
 	lf.modelProvider = prefixProvider(ctx, lf.vaultPath, lf.model)
 	if resumed && lf.modelProvider != "" && lf.modelProvider != nativeProviderFor(agent) && !selects(lf) {
@@ -570,7 +572,6 @@ func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (la
 	lf.provider, lf.ownLogin = nativeProviderFor(agent), true
 	lf.directDefault = !lf.direct && !lf.proxy
 	lf.direct = !lf.proxy
-	lf.model = cmp.Or(lf.model, launch.DefaultClaudeModel)
 	return lf, true, nil
 }
 

@@ -22,7 +22,7 @@ const ProxyProvider = "claude-code"
 // (OPENCODE_API_KEY would switch on opencode's own hosted provider with the harness token).
 const DispatchTokenEnv = "CLAUDE_CODE_DISPATCH_TOKEN"
 
-// DefaultClaudeModel is the main model an own-login Claude launch gets when no --model is given.
+// DefaultClaudeModel is the main model an interactive Claude launch gets on any provider when no --model is given.
 const DefaultClaudeModel = "opus"
 
 type envVar struct{ name, value string }
