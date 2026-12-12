@@ -211,7 +211,7 @@ func mergeUsage(a, b meter.Usage) meter.Usage {
 	}
 }
 
-// writeError answers in the client's wire with the kind and reason only, never upstream error text.
+// writeError answers in the client's wire with kind, reason and the scrubbed, bounded upstream message.
 func writeError(out *clientWriter, wire route.Wire, ce *upstream.CallError) {
 	code := ce.StatusCode
 	if code == 0 {
@@ -222,6 +222,9 @@ func writeError(out *clientWriter, wire route.Wire, ce *upstream.CallError) {
 	message := string(ce.Kind)
 	if ce.Reason != "" {
 		message += ": " + ce.Reason
+	}
+	if ce.Message != "" {
+		message += ": " + ce.Message
 	}
 	_, _ = out.Write(errorBody(wire, string(ce.Kind), message))
 }

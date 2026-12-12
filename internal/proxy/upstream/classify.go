@@ -2,6 +2,7 @@ package upstream
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/platform/redact"
+	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/provider/inventory"
 )
 
@@ -137,11 +140,41 @@ func Classify(statusCode int, body []byte, hdr http.Header, now time.Time) *Call
 	if src := inventory.NewHTTPError(statusCode, body, retryHeader, now); src != nil {
 		e.Message = src.Message
 	}
+	if msg := upstreamMessage(body); msg != "" {
+		e.Message = msg
+	}
 	refine(e, bytes.ToLower(body))
 	if strings.EqualFold(strings.TrimSpace(hdr.Get("x-should-retry")), "false") {
 		e.Reason = ReasonShouldNotRetry
 	}
 	return e
+}
+
+// maxUpstreamMessage bounds the provider text kept on an error; some bodies echo the request back.
+const maxUpstreamMessage = 500
+
+// upstreamMessage reads the provider's own error text (error.message, a string error, or message), token-scrubbed.
+func upstreamMessage(body []byte) string {
+	var doc struct {
+		Message string          `json:"message"`
+		Error   json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
+		return ""
+	}
+	msg := doc.Message
+	var nested struct {
+		Message string `json:"message"`
+	}
+	var flat string
+	switch {
+	case json.Unmarshal(doc.Error, &nested) == nil && nested.Message != "":
+		msg = nested.Message
+	case json.Unmarshal(doc.Error, &flat) == nil && flat != "":
+		msg = flat
+	}
+	msg = strings.Join(strings.Fields(msg), " ")
+	return textx.Truncate(redact.NewScrubber().String(msg), maxUpstreamMessage)
 }
 
 // refineRule sets kind and reason when status and lower-cased body text both match.
