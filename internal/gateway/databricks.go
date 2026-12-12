@@ -55,8 +55,8 @@ func dbxSpec() verb.Spec {
 		ValueFlags: dbxValueFlags,
 		Commands: []verb.Command{
 			{Name: "api", Group: "WORKSPACE", Args: "/api/<path>", Summary: "GET a workspace /api/ path as JSON", Run: runDbxAPI},
-			{Name: "check", Group: "AUTH", Summary: "probe credentials and serving endpoints", Run: runDbxCheck},
-			{Name: "login", Group: "AUTH", Summary: "sign in: user OAuth or service-principal check", Run: runDbxLogin},
+			{Name: "check", Group: "AUTH", Summary: "probe credentials, serving and AI Gateway endpoints", Run: runDbxCheck},
+			{Name: "login", Group: "AUTH", Summary: "sign in all workspaces (or --profile) with U2M OAuth + M2M", Run: runDbxLogin},
 			{Name: "open-url", Group: "AUTH", Args: "<url>", Summary: "open an https sign-in URL in this machine's browser", Run: runDbxOpenURL},
 			{Name: "token", Group: "AUTH", Summary: "fetch a token, print its fingerprint and expiry", Run: runDbxToken},
 			{Name: "export", Group: "PROFILES", Summary: "write known profiles as .databrickscfg text", Run: runDbxExport},
@@ -186,22 +186,17 @@ func runDbxCheck(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("databricks check", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var profile string
-	fs.StringVar(&profile, "profile", "", "check only this profile")
+	fs.StringVar(&profile, "profile", "", "profile to check (omit to check all accounts)")
 	fs.StringVar(&profile, "p", "", "shorthand for --profile")
-	all := fs.Bool("all", false, "check every configured profile (default)")
 	vaultPath := fs.String("vault", "", "vault database path")
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(
-		"claude-code databricks check [-p|--profile P | --all] [--format text|json]"))
+		"claude-code databricks check [-p|--profile P] [--format text|json]"))
 	if code != -1 {
 		return code
 	}
 	if code := verb.CheckTextJSON(streams, "databricks check", pos, *format); code != -1 {
 		return code
-	}
-	if *all && profile != "" {
-		fmt.Fprintln(streams.Err, "claude-code databricks check: --profile and --all are mutually exclusive")
-		return verb.ExitUsage
 	}
 	env, err := OpenDbxEnv(ctx, *vaultPath, false)
 	if err != nil {
@@ -241,7 +236,7 @@ func runDbxLogin(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("databricks login", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var opts dbx.LoginOpts
-	fs.StringVar(&opts.Profile, "profile", "", "profile to sign in (required when several exist)")
+	fs.StringVar(&opts.Profile, "profile", "", "profile to sign in (omit to sign in all workspaces)")
 	fs.StringVar(&opts.Profile, "p", "", "shorthand for --profile")
 	fs.BoolVar(&opts.User, "user", false, "force the user OAuth (PKCE) flow")
 	fs.BoolVar(&opts.NoBrowser, "no-browser", false, "print the sign-in URL instead of opening a browser")
@@ -280,31 +275,43 @@ func runDbxLogin(ctx context.Context, args []string, streams verb.IO) int {
 		return verb.FailRuntime(streams, "databricks login", err)
 	}
 	defer env.Close()
-	res, err := dbx.Login(ctx, env.Reg, auth.NewAcquirer(env.Store, nil), opts)
+	results, err := dbx.LoginAll(ctx, env.Reg, auth.NewAcquirer(env.Store, nil), opts)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks login", err)
 	}
-	return renderDbxLogin(streams, res, *format)
+	return renderDbxLoginResults(streams, results, *format)
 }
 
-func renderDbxLogin(streams verb.IO, res dbx.LoginResult, format string) int {
+func renderDbxLoginResults(streams verb.IO, results []dbx.LoginResult, format string) int {
 	if format == "json" {
-		data, err := dbx.FormatLoginJSON(res)
+		data, err := dbx.FormatLoginResultsJSON(results)
 		if err != nil {
 			return verb.FailRuntime(streams, "databricks login", err)
 		}
 		_, _ = streams.Out.Write(data)
 		return verb.ExitOK
 	}
-	fmt.Fprintf(streams.Out, "signed in: %s (%s)  auth: %s\n", res.Profile, DbxOrDash(res.Host), res.Auth)
-	fmt.Fprintf(streams.Out, "identity: %s  source: %s\n", DbxOrDash(res.Identity), DbxOrDash(res.Source))
-	if !res.ExpiresAt.IsZero() {
-		fmt.Fprintf(streams.Out, "expires: %s\n", res.ExpiresAt.Local().Format("2006-01-02 15:04"))
-	}
-	if res.Fingerprint != "" {
-		fmt.Fprintf(streams.Out, "fingerprint: %s\n", res.Fingerprint)
+	for i, res := range results {
+		if i > 0 {
+			fmt.Fprintln(streams.Out)
+		}
+		renderOneDbxLogin(streams.Out, res)
 	}
 	return verb.ExitOK
+}
+
+func renderOneDbxLogin(w io.Writer, res dbx.LoginResult) {
+	fmt.Fprintf(w, "signed in: %s (%s)  u2m: %s (%s)\n",
+		res.Profile, DbxOrDash(res.Host), DbxOrDash(res.Identity), DbxOrDash(res.Source))
+	if !res.ExpiresAt.IsZero() {
+		fmt.Fprintf(w, "u2m expires: %s  fingerprint: %s\n",
+			res.ExpiresAt.Local().Format("2006-01-02 15:04"), DbxOrDash(res.Fingerprint))
+	} else if res.Fingerprint != "" {
+		fmt.Fprintf(w, "u2m fingerprint: %s\n", res.Fingerprint)
+	}
+	if res.M2MStatus == "ok" {
+		fmt.Fprintf(w, "m2m: ok (%s)  fingerprint: %s\n", res.M2MProfile, DbxOrDash(res.M2MFingerprint))
+	}
 }
 
 // dbxLoginMode is how the sign-in URL reaches a browser besides this machine's own.

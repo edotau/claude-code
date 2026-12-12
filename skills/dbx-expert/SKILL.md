@@ -95,8 +95,8 @@ The vendor's serving-endpoint listing is available in [cli](references/cli.md). 
 comparing a gateway preview. A listed endpoint, even one marked ready, has not yet answered an inference request.
 
 `claude-code databricks profiles` lists profiles from `~/.databrickscfg` and the registry,
-`claude-code databricks check --profile <profile>` (or `--all`) probes one, and
-`claude-code databricks login --profile <profile> [--user]` signs in.
+`claude-code databricks check [--profile <profile>]` probes every configured account (or one profile), and
+`claude-code databricks login [--profile <profile>]` signs in every configured workspace with U2M OAuth + M2M (or one profile).
 The check (`internal/provider/databricks/check.go:CheckProfile`) probes SP/user OAuth and lists serving endpoints;
 it does not send a tiny streamed inference request. It can return cached models after a failed check,
 flagged by `cached: true` and a

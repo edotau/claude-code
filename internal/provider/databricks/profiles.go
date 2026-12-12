@@ -23,12 +23,37 @@ func ResolveProfiles(reg *registry.Registry) ([]registry.ProfileSpec, error) {
 	return mergeProfilesWithConfig(reg, cfg), nil
 }
 
-// ResolveProfile looks up one Databricks profile by ID across the registry and ~/.databrickscfg.
+// ResolveGatewayProfiles returns enabled AI Gateway profiles enriched from ~/.databrickscfg.
+func ResolveGatewayProfiles(reg *registry.Registry) ([]registry.ProfileSpec, error) {
+	if reg == nil {
+		return nil, nil
+	}
+	gwProfiles := reg.AIGatewayProfiles()
+	if len(gwProfiles) == 0 {
+		return nil, nil
+	}
+	cfg, err := loadDBXConfig()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]registry.ProfileSpec, 0, len(gwProfiles))
+	for _, prof := range gwProfiles {
+		sec, _ := cfg.Section(CLIProfileName(prof))
+		out = append(out, enrichProfile(prof, sec))
+	}
+	return out, nil
+}
+
+// ResolveProfile looks up one Databricks or AI Gateway profile by ID across the registry and ~/.databrickscfg.
 func ResolveProfile(
 	reg *registry.Registry, id route.ProfileID,
 ) (registry.ProviderSpec, registry.ProfileSpec, error) {
 	prov := databricksProvider(reg)
 	profiles, err := ResolveProfiles(reg)
+	if err != nil {
+		return registry.ProviderSpec{}, registry.ProfileSpec{}, err
+	}
+	gwProfiles, err := ResolveGatewayProfiles(reg)
 	if err != nil {
 		return registry.ProviderSpec{}, registry.ProfileSpec{}, err
 	}
@@ -43,8 +68,15 @@ func ResolveProfile(
 			return prov, prof, nil
 		}
 	}
+	gwProv := aiGatewayProvider(reg)
+	for _, prof := range gwProfiles {
+		if prof.ID == id {
+			return gwProv, prof, nil
+		}
+	}
+	all := append(slices.Clone(profiles), gwProfiles...)
 	return registry.ProviderSpec{}, registry.ProfileSpec{}, fmt.Errorf(
-		"databricks: profile %q not found (%s)", id, availableProfileNames(profiles),
+		"databricks: profile %q not found (%s)", id, availableProfileNames(all),
 	)
 }
 
@@ -80,6 +112,22 @@ func databricksProvider(reg *registry.Registry) registry.ProviderSpec {
 		Name:    "Databricks",
 		Wire:    route.WireAnthropic,
 		Surface: route.SurfaceServing,
+		Auth:    reach.AuthOAuth,
+		Billing: meter.BillingAPI,
+	}
+}
+
+func aiGatewayProvider(reg *registry.Registry) registry.ProviderSpec {
+	if reg != nil {
+		if spec, ok := reg.Provider(route.ProviderAIGateway); ok {
+			return spec
+		}
+	}
+	return registry.ProviderSpec{
+		ID:      route.ProviderAIGateway,
+		Name:    "Databricks AI Gateway",
+		Wire:    route.WireAnthropic,
+		Surface: route.SurfaceGateway,
 		Auth:    reach.AuthOAuth,
 		Billing: meter.BillingAPI,
 	}

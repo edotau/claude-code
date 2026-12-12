@@ -1,6 +1,7 @@
 package databricks
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,7 +20,7 @@ import (
 // LoginSchemaVersion is the JSON schema version of LoginResult.
 const LoginSchemaVersion = 1
 
-// LoginOpts configures a Databricks profile sign-in or SP credential verification run.
+// LoginOpts configures a Databricks U2M OAuth + M2M credential sign-in run.
 type LoginOpts struct {
 	Profile   string
 	User      bool
@@ -30,46 +31,186 @@ type LoginOpts struct {
 	OpenURL func(authURL string) error
 }
 
-// LoginResult reports the outcome of a Databricks login without exposing any secret values.
+// LoginResult reports the outcome of a workspace U2M + optional M2M login without exposing secret values.
 type LoginResult struct {
-	Schema      int             `json:"schema"`
-	Profile     route.ProfileID `json:"profile"`
-	Login       route.LoginID   `json:"login"`
-	Host        string          `json:"host"`
-	Auth        reach.AuthKind  `json:"auth"`
-	Identity    string          `json:"identity"`
-	Source      string          `json:"source"`
-	ExpiresAt   time.Time       `json:"expires_at,omitzero"`
-	Fingerprint string          `json:"fingerprint,omitempty"`
-	AuthURL     string          `json:"auth_url,omitempty"`
+	Schema         int             `json:"schema"`
+	Profile        route.ProfileID `json:"profile"`
+	Login          route.LoginID   `json:"login"`
+	Host           string          `json:"host"`
+	Auth           reach.AuthKind  `json:"auth"`
+	Identity       string          `json:"identity"`
+	Source         string          `json:"source"`
+	ExpiresAt      time.Time       `json:"expires_at,omitzero"`
+	Fingerprint    string          `json:"fingerprint,omitempty"`
+	AuthURL        string          `json:"auth_url,omitempty"`
+	M2MProfile     route.ProfileID `json:"m2m_profile,omitempty"`
+	M2MStatus      string          `json:"m2m_status,omitempty"`
+	M2MExpiresAt   time.Time       `json:"m2m_expires_at,omitzero"`
+	M2MFingerprint string          `json:"m2m_fingerprint,omitempty"`
 }
 
-// Login runs the PKCE OAuth flow or SP credential verification for a Databricks profile and persists the token.
+type workspaceGroup struct {
+	host     string
+	primary  registry.ProfileSpec
+	profiles []registry.ProfileSpec
+}
+
+// Login signs in one profile (or the first configured workspace) with one-shot U2M OAuth + M2M if configured.
 func Login(
-	ctx context.Context,
-	reg *registry.Registry,
-	acq *auth.Acquirer,
-	opts LoginOpts,
+	ctx context.Context, reg *registry.Registry, acq *auth.Acquirer, opts LoginOpts,
 ) (LoginResult, error) {
-	if acq == nil {
-		return LoginResult{}, errors.New("databricks: login requires a non-nil auth acquirer")
-	}
-	prov, prof, err := ResolveProfile(reg, route.ProfileID(strings.TrimSpace(opts.Profile)))
+	results, err := LoginAll(ctx, reg, acq, opts)
 	if err != nil {
 		return LoginResult{}, err
 	}
-	host := WorkspaceHost(prof, auth.DBXSection{})
-	if host == "" {
-		return LoginResult{}, fmt.Errorf("databricks: %s: workspace host is not configured", prof.Login())
+	return results[0], nil
+}
+
+// LoginAll signs in the requested --profile, or every configured workspace host when opts.Profile is empty.
+func LoginAll(
+	ctx context.Context, reg *registry.Registry, acq *auth.Acquirer, opts LoginOpts,
+) ([]LoginResult, error) {
+	if acq == nil {
+		return nil, errors.New("databricks: login requires a non-nil auth acquirer")
 	}
-	prof.WorkspaceHost = host
-	if prof.BaseURL == "" {
-		prof.BaseURL = host
+	groups, prov, err := resolveLoginGroups(reg, strings.TrimSpace(opts.Profile))
+	if err != nil {
+		return nil, err
 	}
-	if opts.User || prof.Auth == reach.AuthOAuth {
-		return runOAuthLogin(ctx, prov, prof, acq, opts, host)
+	out := make([]LoginResult, 0, len(groups))
+	for _, g := range groups {
+		res, err := loginWorkspace(ctx, reg, prov, g, acq, opts)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, res)
 	}
-	return runSPVerify(ctx, prov, prof, acq, host)
+	return out, nil
+}
+
+func resolveLoginGroups(
+	reg *registry.Registry, rawProfile string,
+) ([]workspaceGroup, registry.ProviderSpec, error) {
+	dbxProv := databricksProvider(reg)
+	allProfiles, err := ResolveProfiles(reg)
+	if err != nil {
+		return nil, registry.ProviderSpec{}, err
+	}
+	id := route.ProfileID(rawProfile)
+	if src, ok := registry.AIGatewaySourceProfile(id); ok {
+		id = src
+	}
+	if id != "" {
+		_, prof, err := ResolveProfile(reg, id)
+		if err != nil {
+			return nil, registry.ProviderSpec{}, err
+		}
+		host := WorkspaceHost(prof, auth.DBXSection{})
+		if host == "" {
+			return nil, registry.ProviderSpec{}, fmt.Errorf("databricks: %s: workspace host is not configured", prof.Login())
+		}
+		return []workspaceGroup{{
+			host:     host,
+			primary:  withHost(prof, host),
+			profiles: siblingsForHost(allProfiles, prof, host),
+		}}, dbxProv, nil
+	}
+	if len(allProfiles) == 0 {
+		return nil, registry.ProviderSpec{}, missingProfileError(nil)
+	}
+	groups := groupWorkspacesByHost(allProfiles)
+	if len(groups) == 0 {
+		return nil, registry.ProviderSpec{}, errors.New("databricks: no profiles have a workspace host configured")
+	}
+	return groups, dbxProv, nil
+}
+
+func groupWorkspacesByHost(profiles []registry.ProfileSpec) []workspaceGroup {
+	byHost := make(map[string]int)
+	var groups []workspaceGroup
+	for _, prof := range profiles {
+		host := WorkspaceHost(prof, auth.DBXSection{})
+		if host == "" {
+			continue
+		}
+		p := withHost(prof, host)
+		idx, ok := byHost[host]
+		if !ok {
+			byHost[host] = len(groups)
+			groups = append(groups, workspaceGroup{host: host, primary: p, profiles: []registry.ProfileSpec{p}})
+			continue
+		}
+		groups[idx].profiles = append(groups[idx].profiles, p)
+		if groups[idx].primary.Auth != reach.AuthOAuth && p.Auth == reach.AuthOAuth {
+			groups[idx].primary = p
+		}
+	}
+	return groups
+}
+
+func siblingsForHost(all []registry.ProfileSpec, target registry.ProfileSpec, host string) []registry.ProfileSpec {
+	out := []registry.ProfileSpec{withHost(target, host)}
+	for _, p := range all {
+		if p.ID != target.ID && WorkspaceHost(p, auth.DBXSection{}) == host {
+			out = append(out, withHost(p, host))
+		}
+	}
+	return out
+}
+
+func withHost(prof registry.ProfileSpec, host string) registry.ProfileSpec {
+	p := prof.Clone()
+	p.WorkspaceHost = host
+	p.BaseURL = cmp.Or(p.BaseURL, host)
+	p.Provider = route.ProviderDatabricks
+	return p
+}
+
+func loginWorkspace(
+	ctx context.Context,
+	reg *registry.Registry,
+	prov registry.ProviderSpec,
+	g workspaceGroup,
+	acq *auth.Acquirer,
+	opts LoginOpts,
+) (LoginResult, error) {
+	u2mTarget := pickU2MTarget(g)
+	res, err := acquireOrLoginU2M(ctx, prov, u2mTarget, acq, opts, g.host)
+	if err != nil {
+		return LoginResult{}, err
+	}
+	if err := refreshWorkspaceM2M(ctx, reg, prov, g.profiles, acq, &res); err != nil {
+		return LoginResult{}, err
+	}
+	return res, nil
+}
+
+func pickU2MTarget(g workspaceGroup) registry.ProfileSpec {
+	for _, p := range g.profiles {
+		if p.Auth == reach.AuthOAuth {
+			return p
+		}
+	}
+	p := g.primary.Clone()
+	p.Auth = reach.AuthOAuth
+	return p
+}
+
+func acquireOrLoginU2M(
+	ctx context.Context,
+	prov registry.ProviderSpec,
+	prof registry.ProfileSpec,
+	acq *auth.Acquirer,
+	opts LoginOpts,
+	host string,
+) (LoginResult, error) {
+	target := prof.Clone()
+	target.Auth = reach.AuthOAuth
+	_ = acq.ForgetOAuth(ctx, target)
+	if tok, err := acq.AcquireExact(ctx, prov, target); err == nil && tok.Value != "" {
+		return buildLoginResult(target, host, tok, ""), nil
+	}
+	return runOAuthLogin(ctx, prov, target, acq, opts, host)
 }
 
 func runOAuthLogin(
@@ -110,41 +251,70 @@ func runOAuthLogin(
 	return buildLoginResult(target, host, tok, capturedURL), nil
 }
 
-func runSPVerify(
+func refreshWorkspaceM2M(
 	ctx context.Context,
+	reg *registry.Registry,
 	prov registry.ProviderSpec,
-	prof registry.ProfileSpec,
+	profiles []registry.ProfileSpec,
 	acq *auth.Acquirer,
-	host string,
-) (LoginResult, error) {
+	res *LoginResult,
+) error {
+	gwProv := aiGatewayProvider(reg)
+	for _, prof := range profiles {
+		tok, configured, err := mintOneM2M(ctx, prov, prof, acq)
+		if err != nil {
+			return err
+		}
+		if !configured {
+			continue
+		}
+		if res.M2MStatus == "" {
+			res.M2MProfile = prof.ID
+			res.M2MStatus = "ok"
+			res.M2MExpiresAt = tok.ExpiresAt
+			res.M2MFingerprint = auth.Fingerprint(tok.Value)
+		}
+		if reg != nil {
+			gwID := registry.AIGatewayProfileID(prof.ID)
+			if _, gwProf, ok := reg.Profile(route.ProviderAIGateway, gwID); ok {
+				_, _, _ = mintOneM2M(ctx, gwProv, withGatewayHost(gwProf, res.Host), acq)
+			}
+		}
+	}
+	return nil
+}
+
+func withGatewayHost(prof registry.ProfileSpec, host string) registry.ProfileSpec {
+	p := prof.Clone()
+	p.WorkspaceHost = host
+	p.BaseURL = cmp.Or(p.BaseURL, host)
+	return p
+}
+
+func mintOneM2M(
+	ctx context.Context, prov registry.ProviderSpec, prof registry.ProfileSpec, acq *auth.Acquirer,
+) (auth.Token, bool, error) {
 	target := prof.Clone()
-	if target.Auth == "" {
-		target.Auth = reach.AuthM2M
-	}
-	slot := auth.Slot{
-		SecretName: registry.SecretName(target.Provider, target.ID, "M2M_ACCESS"),
-	}
+	target.Auth = reach.AuthM2M
+	slot := auth.Slot{SecretName: registry.SecretName(target.Provider, target.ID, "M2M_ACCESS")}
 	if err := acq.Cache().Forget(ctx, target.Login(), slot); err != nil {
-		return LoginResult{}, err
+		return auth.Token{}, false, err
 	}
-	tok, err := acq.Acquire(ctx, prov, target)
+	tok, err := acq.AcquireExact(ctx, prov, target)
+	if errors.Is(err, auth.ErrNoCredential) {
+		return auth.Token{}, false, nil
+	}
 	if err != nil {
-		return LoginResult{}, err
+		return auth.Token{}, true, err
 	}
 	if tok.Value == "" {
-		return LoginResult{}, fmt.Errorf("databricks: %s: credential verification returned an empty token", target.Login())
+		return auth.Token{}, true, fmt.Errorf("databricks: %s: empty M2M token", target.Login())
 	}
-	if persistErr := acq.Cache().PersistErr(); persistErr != nil {
-		return LoginResult{}, persistErr
-	}
-	return buildLoginResult(target, host, tok, ""), nil
+	return tok, true, acq.Cache().PersistErr()
 }
 
 func buildLoginResult(
-	prof registry.ProfileSpec,
-	host string,
-	tok auth.Token,
-	authURL string,
+	prof registry.ProfileSpec, host string, tok auth.Token, authURL string,
 ) LoginResult {
 	return LoginResult{
 		Schema:      LoginSchemaVersion,
@@ -160,7 +330,7 @@ func buildLoginResult(
 	}
 }
 
-// FormatLoginJSON encodes a LoginResult as indented JSON with a trailing newline.
+// FormatLoginJSON encodes a single LoginResult as indented JSON with a trailing newline.
 func FormatLoginJSON(res LoginResult) ([]byte, error) {
 	if res.Schema == 0 {
 		res.Schema = LoginSchemaVersion
@@ -168,6 +338,27 @@ func FormatLoginJSON(res LoginResult) ([]byte, error) {
 	data, err := json.MarshalIndent(res, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("databricks: marshal login result: %w", err)
+	}
+	return append(data, '\n'), nil
+}
+
+// FormatLoginResultsJSON encodes one LoginResult as an object and multiple workspace results as an envelope.
+func FormatLoginResultsJSON(results []LoginResult) ([]byte, error) {
+	if len(results) == 1 {
+		return FormatLoginJSON(results[0])
+	}
+	for i := range results {
+		if results[i].Schema == 0 {
+			results[i].Schema = LoginSchemaVersion
+		}
+	}
+	doc := struct {
+		Schema     int           `json:"schema"`
+		Workspaces []LoginResult `json:"workspaces"`
+	}{Schema: LoginSchemaVersion, Workspaces: results}
+	data, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("databricks: marshal login results: %w", err)
 	}
 	return append(data, '\n'), nil
 }

@@ -170,6 +170,19 @@ func (a *Acquirer) bound() (*Acquirer, func()) {
 func (a *Acquirer) Acquire(
 	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
 ) (Token, error) {
+	return a.acquire(ctx, provider, profile, true)
+}
+
+// AcquireExact acquires strictly for profile.Auth without substituting M2M when user OAuth fails.
+func (a *Acquirer) AcquireExact(
+	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
+) (Token, error) {
+	return a.acquire(ctx, provider, profile, false)
+}
+
+func (a *Acquirer) acquire(
+	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec, allowFallback bool,
+) (Token, error) {
 	a, done := a.bound()
 	defer done()
 	profile = withParent(provider, profile)
@@ -183,7 +196,11 @@ func (a *Acquirer) Acquire(
 	case reach.AuthM2M:
 		tok, err = a.m2m(ctx, provider, profile)
 	case reach.AuthOAuth:
-		tok, err = a.oauthOrM2M(ctx, provider, profile)
+		if allowFallback {
+			tok, err = a.oauthOrM2M(ctx, provider, profile)
+		} else {
+			tok, err = a.oauth(ctx, provider, profile)
+		}
 	case reach.AuthCLI:
 		tok, err = a.cli(ctx, provider, profile)
 	default:

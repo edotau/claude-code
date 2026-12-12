@@ -351,7 +351,7 @@ when   = ["internal/provider/databricks/**", "internal/provider/**", "internal/a
           "internal/tools/vendorcfg/vscode/**"]
 verify = ["internal/tools/vendorcfg/vscode/**", "internal/cli/configure.go", "internal/ops/configure/models.go",
           "vscode/databricks-models/**"]
-run    = ["claude-code configure vscode", "claude-code databricks check --all", "node --test vscode/databricks-models/test"]
+run    = ["claude-code configure vscode", "claude-code databricks check", "node --test vscode/databricks-models/test"]
 why    = "the VS Code Copilot chat model picker is built from the Databricks profiles and served models"
 
 [[surface]]

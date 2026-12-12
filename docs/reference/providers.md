@@ -205,6 +205,6 @@ claude-code gateway models [--provider P] [--profile P] [--format text|json]
 claude-code gateway resolve <agent> [--provider P] [--profile P] [--model M] [--runner R] [--tier T]
   [--effort E] [--pool P] [--fallback none|pin|agents|all] [--direct] [--task "..."] [--format text|json]
 claude-code vault overlay <--get|--set|--rm> <providers|models|routing> [JSON]
-claude-code databricks profiles | check [--profile P | --all] | login [--profile P] [--user]
+claude-code databricks profiles | check [--profile P] | login [--profile P]
 claude-code doctor credentials                             # read-only credential health
 ```

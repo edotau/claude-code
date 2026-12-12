@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/store/vault"
 )
@@ -94,10 +95,34 @@ func (a *Acquirer) LoginPaste(
 	if err := a.sealOAuth(ctx, profile, sealed); err != nil {
 		return Token{}, err
 	}
-	if err := a.cache.Forget(ctx, profile.Login(), Slot{}); err != nil {
+	if err := a.ForgetOAuth(ctx, profile); err != nil {
 		return Token{}, err
 	}
 	return oauthToken(provider, profile, sealed), nil
+}
+
+// ForgetOAuth clears cached OAuth tokens and sign-in holds for profile so preflight can try one fresh refresh.
+func (a *Acquirer) ForgetOAuth(ctx context.Context, profile registry.ProfileSpec) error {
+	a, done := a.bound()
+	defer done()
+	cacheLogin := oauthCacheLogin(profile)
+	err := a.cache.Forget(ctx, cacheLogin, Slot{})
+	if other := profile.Login(); other != cacheLogin {
+		err = errors.Join(err, a.cache.Forget(ctx, other, Slot{}))
+	}
+	return err
+}
+
+// oauthCacheLogin shares one cache gate and failure record when a mirrored gw-* profile uses Databricks' OAuth secret.
+func oauthCacheLogin(profile registry.ProfileSpec) route.LoginID {
+	if profile.Provider == route.ProviderAIGateway {
+		if srcID, ok := registry.AIGatewaySourceProfile(profile.ID); ok {
+			if oauthSecretName(profile) == registry.SecretName(route.ProviderDatabricks, srcID, "OAUTH") {
+				return route.ProviderDatabricks.Login(srcID)
+			}
+		}
+	}
+	return profile.Login()
 }
 
 // signInRest: a refused refresh token stays refused, so the endpoint is not asked again for this long (or a sign-in).
@@ -107,7 +132,7 @@ const signInRest = time.Hour
 func (a *Acquirer) oauth(
 	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
 ) (Token, error) {
-	login := profile.Login()
+	login := oauthCacheLogin(profile)
 	return a.cache.Do(ctx, login, Slot{Bind: "oauth", LoginHold: signInRest}, func(ctx context.Context) (Token, error) {
 		sealed, err := a.readOAuth(ctx, profile, false)
 		if err != nil {

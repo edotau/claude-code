@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,7 +58,7 @@ type CheckReport struct {
 	Profiles  []ProfileCheck `json:"profiles"`
 }
 
-// CheckAll checks every configured Databricks profile dynamically and caches ready endpoints.
+// CheckAll checks every configured Databricks serving and AI Gateway profile and caches ready endpoints.
 func CheckAll(
 	ctx context.Context,
 	reg *registry.Registry,
@@ -72,12 +73,23 @@ func CheckAll(
 	if err != nil {
 		return nil, err
 	}
-	out := make([]ProfileCheck, 0, len(profiles))
+	gwProfiles, err := ResolveGatewayProfiles(reg)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ProfileCheck, 0, len(profiles)+len(gwProfiles))
 	for _, prof := range profiles {
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
 		out = append(out, CheckProfile(ctx, prov, prof, acq, servedCache))
+	}
+	gwProv := aiGatewayProvider(reg)
+	for _, prof := range gwProfiles {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		out = append(out, CheckProfile(ctx, gwProv, prof, acq, servedCache))
 	}
 	return out, nil
 }
@@ -154,7 +166,12 @@ func probeAuthKind(
 ) (auth.Token, AuthStatus) {
 	probe := prof.Clone()
 	probe.Auth = kind
-	tok, err := acq.Acquire(ctx, prov, probe)
+	tok, err := acq.AcquireExact(ctx, prov, probe)
+	if err != nil && kind == reach.AuthOAuth && strings.Contains(err.Error(), "cooling down") {
+		// One-shot preflight refresh fallback: clear a cached sign-in hold and try one live refresh before giving up.
+		_ = acq.ForgetOAuth(ctx, probe)
+		tok, err = acq.AcquireExact(ctx, prov, probe)
+	}
 	if err == nil && tok.Value != "" {
 		return tok, AuthStatus{
 			Configured: true,
@@ -213,8 +230,13 @@ func selectBearer(
 	oauthTok auth.Token,
 	oauthStatus AuthStatus,
 ) (string, AuthStatus) {
-	if prof.Auth == reach.AuthOAuth && oauthTok.Value != "" {
-		return oauthTok.Value, oauthStatus
+	if prof.Auth == reach.AuthOAuth {
+		if oauthTok.Value != "" {
+			return oauthTok.Value, oauthStatus
+		}
+		if prov.EffectiveSurface(prof) == route.SurfaceGateway {
+			return "", oauthStatus
+		}
 	}
 	if spTok.Value != "" {
 		return spTok.Value, spStatus
@@ -302,7 +324,13 @@ func selectGatewayModels(
 	prov registry.ProviderSpec, prof registry.ProfileSpec, listed []reach.ServedModel,
 ) []reach.ServedModel {
 	if len(prof.Models) == 0 {
-		return listed
+		out := slices.Clone(listed)
+		for i := range out {
+			out[i].Served = cmp.Or(out[i].Served, registry.ServedModelFor(prov, prof, out[i].ID))
+			out[i].Ready = true
+			out[i].State = cmp.Or(out[i].State, "READY")
+		}
+		return out
 	}
 	byID := make(map[route.ModelID]reach.ServedModel, len(listed))
 	for _, m := range listed {
@@ -385,13 +413,28 @@ func FormatCheckTableWithTheme(checks []ProfileCheck, theme ansi.Theme) string {
 	return tbl.Render() + signInHints(checks)
 }
 
-// signInHints prints one sign-in command per profile whose active login needs one.
+// signInHints prints one deduplicated sign-in command per workspace whose OAuth login needs renewal.
 func signInHints(checks []ProfileCheck) string {
 	var b strings.Builder
+	seen := make(map[route.ProfileID]bool)
 	for _, c := range checks {
-		if c.Health == reach.HealthNeedsLogin {
-			fmt.Fprintf(&b, "sign in: claude-code databricks login --profile %s\n", c.Profile)
+		needs := c.Health == reach.HealthNeedsLogin ||
+			(c.Auth == reach.AuthOAuth && c.UserOAuth.Health == reach.HealthNeedsLogin)
+		if !needs {
+			continue
 		}
+		target := c.Profile
+		if src, ok := registry.AIGatewaySourceProfile(target); ok {
+			target = src
+		}
+		if seen[target] {
+			continue
+		}
+		seen[target] = true
+		fmt.Fprintf(&b, "sign in: claude-code databricks login --profile %s\n", target)
+	}
+	if len(seen) > 1 {
+		b.WriteString("sign in all: claude-code databricks login\n")
 	}
 	return b.String()
 }
