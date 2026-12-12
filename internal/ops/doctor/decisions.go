@@ -58,7 +58,8 @@ func CheckDecisionsInState(ctx context.Context, endpoint, stateDir string) []Fin
 		"",
 	)}
 
-	client, err := jev.NewClient(endpoint, 2*time.Second)
+	// Stability check probes 14 candidate sequences per pass; allow 4s for M3-class MPS laptops.
+	client, err := jev.NewClient(endpoint, 4*time.Second)
 	if err != nil {
 		return append(findings, finding(StatusFail, "invalid System One endpoint", err.Error(), ""))
 	}

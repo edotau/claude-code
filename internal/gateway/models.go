@@ -634,7 +634,8 @@ func fetchMagnitudeModels(ctx context.Context, base string) ([]reach.ServedModel
 	return mergeSharedIDs(out), nil
 }
 
-// mergeSharedIDs prefers a local: raw id over hf: stock so Magnitude auto-loads custom builds; ties fold to m.ID.
+// mergeSharedIDs prefers a local: raw id over hf: stock so Magnitude auto-loads custom builds; ties among local:
+// variants keep the highest -<N>gb capacity build instead of folding to an unroutable bare family ID.
 func mergeSharedIDs(listed []reach.ServedModel) []reach.ServedModel {
 	at := make(map[route.ModelID]int, len(listed))
 	out := make([]reach.ServedModel, 0, len(listed))
@@ -651,11 +652,37 @@ func mergeSharedIDs(listed []reach.ServedModel) []reach.ServedModel {
 		case wantLocal && !haveLocal:
 			out[i] = m
 		case haveLocal && !wantLocal:
+		case haveLocal && wantLocal:
+			if localBuildGB(string(m.Served)) > localBuildGB(string(out[i].Served)) {
+				out[i] = m
+			}
 		default:
 			out[i].Served = m.ID
 		}
 	}
 	return out
+}
+
+func localBuildGB(raw string) int {
+	low := strings.ToLower(raw)
+	for _, part := range strings.Split(low, "-") {
+		num, ok := strings.CutSuffix(part, "gb")
+		if !ok || num == "" {
+			continue
+		}
+		n := 0
+		for j := 0; j < len(num); j++ {
+			if num[j] < '0' || num[j] > '9' {
+				n = -1
+				break
+			}
+			n = n*10 + int(num[j]-'0')
+		}
+		if n > 0 {
+			return n
+		}
+	}
+	return 0
 }
 
 func normalizeMagnitudeModel(raw string) (route.ModelID, string) {
