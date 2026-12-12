@@ -44,9 +44,11 @@ type ReachError struct {
 func (e *ReachError) Error() string {
 	var b strings.Builder
 	b.WriteString(string(e.Kind))
-	if e.Provider != "" || e.Profile != "" {
-		b.WriteString(" ")
-		b.WriteString(string(e.Provider.Login(e.Profile)))
+	switch {
+	case e.Profile != "":
+		b.WriteString(" " + string(e.Provider.Login(e.Profile)))
+	case e.Provider != "": // a listing error knows no profile; Login would print a dangling "provider·"
+		b.WriteString(" " + string(e.Provider))
 	}
 	if e.Model != "" {
 		b.WriteString("/")
