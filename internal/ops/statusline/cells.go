@@ -17,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/provider/inventory"
+	"github.com/edotau/claude-code/internal/provider/routing/quota"
 )
 
 // The gradient line as the old harness drew it: user:path | model · profile · ctx bar | +adds -dels.
@@ -111,7 +112,9 @@ func collectFacts(in Input) lineFacts {
 		ctx := in.Context()
 		f.hasCtx, f.size, f.tokens, f.ctxPct = true, cw.ContextWindowSize, ctx.UsedTokens, ctx.Pct
 	}
-	if !routed {
+	if routed {
+		f.limits = billingSegment(f.profile, time.Now())
+	} else {
 		f.limits = limitsSegment(in)
 	}
 	f.adds, f.dels, f.baseKind, _ = treeDiffStatRepo(cwd, repo, commonDir)
@@ -148,6 +151,27 @@ func sessionProfile() (string, bool) {
 	}
 	name, _, _ := strings.Cut(rest, "/")
 	return name, name != ""
+}
+
+// billingSegment shows a proxied subscription session's billing route: the login and its last-seen utilization, or,
+// while the subscription is held, the rule behind the hold and when it ends. "" for a login with no reading.
+func billingSegment(profile string, now time.Time) string {
+	tracker, err := quota.NewTracker(filepath.Join(paths.StateDir(), "providers", "quota.json"))
+	if err != nil {
+		return ""
+	}
+	state := tracker.Snapshot()
+	for login, sub := range state.Subscriptions { // the readings name their own login; no registry lookup is needed
+		if string(login.Profile()) != profile {
+			continue
+		}
+		pct := int(math.Round(sub.Limits.Peak() * 100))
+		if free, until := state.Available(login, "", now); !free {
+			return fmt.Sprintf("bill failover r%d · %s %d%% until %s", sub.Rule, profile, pct, until.Local().Format("15:04"))
+		}
+		return fmt.Sprintf("bill %s %d%%", profile, pct)
+	}
+	return ""
 }
 
 // profileProvider is the provider of a profile per login-state.json; "" when the profile is not listed.
