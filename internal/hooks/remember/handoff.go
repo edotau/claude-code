@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textx"
@@ -36,6 +38,7 @@ type handoffFacts struct {
 	commits                        []string // made since the session began, oldest first
 	recalled, guidance             []string
 	branch, head, trigger, repo    string
+	agent                          route.AgentID // the CLI whose next session loads this handoff
 	dirty                          int
 	at                             time.Time
 }
@@ -73,7 +76,7 @@ func (h *handler) writeHandoff(ctx context.Context, in event.HookInput) (string,
 
 func (h *handler) collectHandoff(ctx context.Context, in event.HookInput) handoffFacts {
 	_, repo := repoOf(in.CWD)
-	f := handoffFacts{session: in.SessionID, at: h.opts.Now(), trigger: in.Trigger, repo: repo}
+	f := handoffFacts{session: in.SessionID, at: h.opts.Now(), trigger: in.Trigger, repo: repo, agent: h.sessionAgent()}
 	scrub := func(s string) string { return textx.Truncate(h.opts.Scrubber.String(oneLine(s)), handoffText) }
 	head := transcriptRows(headText(in.TranscriptPath, handoffHead))
 	if first := typedPrompts(head); len(first) > 0 {
@@ -135,7 +138,7 @@ func HandoffExample() string {
 		session: "<session id>", repo: "<repo>", task: "<first prompt>", latest: "<latest prompt>",
 		files: []string{"<edited file>"}, discoveries: []string{"<NOTE or BUG line>"},
 		done: []string{"<DECISION line>"}, next: []string{"<NEXT line>"}, commits: []string{"<sha> <subject>"},
-		branch: "<branch>", head: "<sha>", trigger: "<auto|manual>",
+		agent: "<claude|codex|copilot|gemini|opencode>", branch: "<branch>", head: "<sha>", trigger: "<auto|manual>",
 		recalled: []string{"<recalled note path>"}, guidance: []string{"<guidance section id>"},
 		at: time.Date(2006, 1, 2, 15, 4, 5, 0, time.UTC), // fixed, so the generated template never drifts by date
 	})
@@ -143,10 +146,8 @@ func HandoffExample() string {
 
 func renderHandoff(f handoffFacts) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "<!-- session: %s -->\n", f.session)
-	if f.repo != "" { // a comment, not frontmatter, so the handoff stays a record and out of recall
-		fmt.Fprintf(&b, "<!-- repo: %s -->\n", f.repo)
-	}
+	// Comments, not frontmatter, so the handoff stays a record and out of recall.
+	b.WriteString(memo.HandoffHeader{Agent: f.agent, Session: f.session, Repo: f.repo}.Render())
 	fmt.Fprintf(&b, "# Session %s handoff\n", f.session)
 	section := func(title string, rows []string) {
 		fmt.Fprintf(&b, "\n## %s\n", title)

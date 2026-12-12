@@ -117,6 +117,12 @@ to invoke a command:
    `state/memory/candidates.jsonl` for reflection and notifies `/_graph/sync`. `PreCompact` also writes the session's
    handoff to `memory/handoffs/<date>-session-<id8>.md`, and the session's next `SessionStart` names that file.
    Its `Recalled` section lists note and guidance pointers shown in the session (at most 20 each, newest last).
+   Every handoff carries `<!-- agent: <claude|codex|copilot|gemini|opencode> -->` (the CLI that loads it) and
+   `<!-- repo: <name> -->`, in a frontmatter note or a PreCompact one (`memo.HandoffHeader`). PreCompact writes the
+   writing session's own agent; a hand-written handoff "for gemini" names `gemini`. A new session's `SessionStart`
+   injects the newest unclaimed handoff addressed to its agent and repo, tells it to begin the `Next` items, and
+   inserts `<!-- claimed: <session> <time> -->` so no later session loads it; other agents and handoffs without an
+   agent or repo load nothing. A dispatched child loads none. Attempts are logged in `state/memory/handoff-autoload.jsonl`.
    After the handoff is written, both seen stores reset so the compacted session may receive those pointers again.
 5. **Periodic consolidation (`meditate`):** checks stale citations against `codegraph`, merges exact duplicates, and
    rotates `sessionHistory.md` overflow to `archive/` without ever splitting notes by length.

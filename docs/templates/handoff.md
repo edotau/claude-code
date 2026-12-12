@@ -2,11 +2,13 @@
 
 # Handoff template
 
-Written by PreCompact; read by the successor session.
+Written by PreCompact or by hand; the next session of the `agent` CLI in this repo loads it once.
 
 ```markdown
+<!-- schema: 1 -->
 <!-- session: <session id> -->
 <!-- repo: <repo> -->
+<!-- agent: <claude|codex|copilot|gemini|opencode> -->
 # Session <session id> handoff
 
 ## Task

@@ -60,11 +60,11 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 		// A dispatch sets its id in the child's environment; hookd runs inside that child, so it sees it here.
 		dispatched := os.Getenv(subagents.DispatchIDEnv) != ""
 		return []event.HookHandler{
-			remember.New(remember.Options{StateDir: stateDir, Dispatched: dispatched}),
+			remember.New(remember.Options{StateDir: stateDir, Agent: agent, Dispatched: dispatched}),
 			quality.New(quality.Options{StateDir: stateDir}),
 		}
 	case event.PreCompact:
-		return []event.HookHandler{remember.New(remember.Options{StateDir: stateDir})}
+		return []event.HookHandler{remember.New(remember.Options{StateDir: stateDir, Agent: agent})}
 	case event.InstructionsLoaded:
 		return []event.HookHandler{guide.New(guide.Options{StateDir: stateDir})}
 	case event.SubagentStart:

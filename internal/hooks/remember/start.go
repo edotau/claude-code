@@ -44,8 +44,9 @@ func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.Ho
 			}
 		}
 	}
-	active := ""
+	active, loaded := "", ""
 	if !h.opts.Dispatched {
+		loaded = h.autoloadHandoff(in, repo)
 		if err := h.hostStatus(ctx, in, repo, &b); err != nil {
 			return allow(), err
 		}
@@ -58,8 +59,8 @@ func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.Ho
 	if active != "" {
 		out = strings.TrimLeft(out+"\n\n<active-context>\n"+active+"\n</active-context>", "\n")
 	}
-	if out == "" {
-		return allow(), nil
+	if loaded != "" {
+		out = strings.TrimLeft(out+"\n\n"+loaded, "\n")
 	}
 	return withContext(out), nil
 }
