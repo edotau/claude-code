@@ -217,7 +217,7 @@ returns when the limit ends. The model never changes. Each decision logs `billin
   `subscriptions` in `state/providers/quota.json`; a reading is written only when it moves by 0.01 or its status
   changes.
 - **Bars and switch:** the routing overlay's `"subscription": {"hold_at": 0.95, "leaf_below": 0.80, "leaves": false}`
-  (`table.Subscription()`); the proxy reads `hold_at` when it starts.
+  (`table.Subscription()`); the proxy reads `hold_at` per answer, so a changed overlay needs no restart.
 - **Credit:** `claude-code usage credit [--set <usd> | --rm] --provider P --profile P [--expires YYYY-MM-DD]` keeps
   `meter.Credit` grants in the vault overlay `credit`; `budget.CreditLeft` is the grant minus charged spend since it
   was set. No grant, or an unreadable ledger, counts as credit left.

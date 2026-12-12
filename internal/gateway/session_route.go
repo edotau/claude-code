@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/reach"
@@ -22,6 +23,8 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/registry"
+	"github.com/edotau/claude-code/internal/provider/routing/quota"
+	"github.com/edotau/claude-code/internal/provider/routing/table"
 )
 
 // sessionIDPattern is Claude's session id shape; anything else never becomes a file name.
@@ -254,19 +257,38 @@ func admittedHold(plan route.RoutePlan, profiles []route.ProfileID) string {
 // sessionFailover names the profile a proxied session may fall to when its own login is limited: the routing record's
 // first fallback on the same provider. A launch that named its route gets none and stays one hop (billing rule 1).
 func sessionFailover(ctx context.Context, r route.Resolved, lf launchFlags) route.ProfileID {
-	if !r.ViaProxy || lf.profile != "" || (lf.provider != "" && !lf.ownLogin) {
+	named := lf.profile != "" || (lf.provider != "" && !lf.ownLogin) || lf.auth != "" || lf.account != "" ||
+		lf.oauth || lf.apiKey
+	if !r.ViaProxy || named {
 		return ""
 	}
 	snap, err := loadOverlaySnapshot(ctx, lf.vaultPath)
 	if err != nil {
 		return ""
 	}
-	for _, pin := range snap.tbl.Fallbacks(r.Agent) {
-		if pin.Provider == r.Provider && pin.Profile != "" && pin.Profile != r.Profile {
+	if _, prof, ok := snap.reg.Profile(r.Provider, r.Profile); !ok || !subscriptionBilled(prof) {
+		return "" // only a subscription login has a billing failover; a Databricks session keeps its own cells
+	}
+	return failoverProfile(snap.tbl, r.Agent, r.Provider, r.Profile)
+}
+
+// failoverProfile is the routing record's first fallback for agent on the same provider under another profile.
+func failoverProfile(tbl *table.Table, agent route.AgentID, provider route.ProviderID, own route.ProfileID) route.ProfileID {
+	for _, pin := range tbl.Fallbacks(agent) {
+		if pin.Provider == provider && pin.Profile != "" && pin.Profile != own {
 			return pin.Profile
 		}
 	}
 	return ""
+}
+
+// quotaState reads the observed holds and subscription readings; an unreadable file reads as none.
+func quotaState() quota.Snapshot {
+	tracker, err := quota.NewTracker(filepath.Join(paths.StateDir(), "providers", "quota.json"))
+	if err != nil {
+		return quota.Snapshot{}
+	}
+	return tracker.Snapshot()
 }
 
 // claimFailover returns a session's failover profile and the profiles its credential admits with it; a session on
@@ -310,7 +332,12 @@ func withFailover(
 	if hop.Route.Model != plan.Hops[0].Route.Model {
 		return plan, planErr
 	}
-	hop.Role, hop.N = route.HopSibling, len(plan.Hops)+1
+	hop.Role = route.HopSibling
+	if lead := plan.Hops[0].Route.Login; quotaState().Subscriptions[lead].Yield.After(time.Now()) {
+		slog.Info("gateway: billing rule", "rule", meter.BillingRuleHeld, "to", hop.Route.Login, "why", "utilization at the bar")
+		plan.Hops = append([]route.Hop{hop}, plan.Hops...) // the subscription stays a hop behind its failover
+		return plan, planErr
+	}
 	plan.Hops = append(plan.Hops, hop)
 	return plan, planErr
 }

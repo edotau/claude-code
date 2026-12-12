@@ -66,8 +66,9 @@ type Config struct {
 	Quota   QuotaRecorder
 	State   StateRecorder
 	Billing func(route.LoginID) meter.Billing
-	// Subscription holds the utilization bars of the billing rules; zero fields take the defaults.
-	Subscription meter.SubscriptionPolicy
+	// Subscription reads the billing rules' utilization bars per answer, so a changed overlay needs no restart;
+	// nil takes the defaults.
+	Subscription func() meter.SubscriptionPolicy
 	MaxTries     int
 	Now          func() time.Time
 	OnError      func(error) // bookkeeping failures (ledger, quota, state); never fails the call
@@ -508,7 +509,11 @@ func (w *Walker) subscription(t route.Resolved) bool {
 
 // noteSubscription applies the subscription billing rules to one answer and logs the rule that fired.
 func (w *Walker) noteSubscription(t route.Resolved, a meter.SubscriptionAnswer) int {
-	rule, err := w.cfg.Quota.RecordSubscription(t.Login, a, w.cfg.Subscription, w.cfg.Now())
+	var policy meter.SubscriptionPolicy
+	if w.cfg.Subscription != nil {
+		policy = w.cfg.Subscription()
+	}
+	rule, err := w.cfg.Quota.RecordSubscription(t.Login, a, policy, w.cfg.Now())
 	w.report(err)
 	if rule != 0 {
 		slog.Info("ladder: billing rule", "rule", rule, "login", t.Login, "model", t.DisplayModel(),

@@ -165,8 +165,15 @@ func billingSegment(profile string, now time.Time) string {
 		if string(login.Profile()) != profile {
 			continue
 		}
-		pct := int(math.Round(sub.Limits.Peak() * 100))
-		if free, until := state.Available(login, "", now); !free {
+		pct := int(math.Round(sub.Limits.PeakAt(now) * 100))
+		free, until := state.Available(login, "", now)
+		if free && sub.Yield.After(now) {
+			free, until = false, sub.Yield
+		}
+		if !free && sub.Rule == 0 { // held for something other than a billing rule, such as a refused sign-in
+			return fmt.Sprintf("bill failover · %s %d%% until %s", profile, pct, until.Local().Format("15:04"))
+		}
+		if !free {
 			return fmt.Sprintf("bill failover r%d · %s %d%% until %s", sub.Rule, profile, pct, until.Local().Format("15:04"))
 		}
 		return fmt.Sprintf("bill %s %d%%", profile, pct)

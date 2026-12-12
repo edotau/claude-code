@@ -61,12 +61,25 @@ func (l SubscriptionLimits) Peak() float64 {
 	return max(l.FiveHour.Utilization, l.SevenDay.Utilization)
 }
 
-// Limited reports rule 4's header trigger: a status other than allowed, or a window at or past holdAt.
+// PeakAt is Peak as of now: a window whose reset has passed reads as empty, so a stale reading does not linger.
+func (l SubscriptionLimits) PeakAt(now time.Time) float64 {
+	peak := 0.0
+	for _, w := range []SubscriptionWindow{l.FiveHour, l.SevenDay} {
+		if w.ResetAt.IsZero() || w.ResetAt.After(now) {
+			peak = max(peak, w.Utilization)
+		}
+	}
+	return peak
+}
+
+// Limited reports rule 4's header trigger: a refusing status, or a window at or past holdAt. The warning status is
+// still served, so it counts only through its utilization.
 func (l SubscriptionLimits) Limited(holdAt float64) bool {
 	if !l.Seen() {
 		return false
 	}
-	return l.Status != SubscriptionAllowed || (holdAt > 0 && l.Peak() >= holdAt)
+	refused := l.Status != SubscriptionAllowed && l.Status != SubscriptionAllowedWarning
+	return refused || (holdAt > 0 && l.Peak() >= holdAt)
 }
 
 // Subscription routing bars (rules 4 and 8); Go defaults the routing overlay may override.

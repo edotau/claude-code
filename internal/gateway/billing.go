@@ -3,16 +3,12 @@ package gateway
 import (
 	"context"
 	"log/slog"
-	"path/filepath"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/observe/budget"
 	"github.com/edotau/claude-code/internal/ops/usage"
-	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/provider/routing/quota"
-	"github.com/edotau/claude-code/internal/provider/routing/table"
 )
 
 // LeafBilling applies billing rule 8 to a dispatch that named no pool, provider or profile: with the routing
@@ -20,8 +16,8 @@ import (
 // under leaf_below, then its failover login while credit is left; otherwise the flags are returned unchanged and the
 // standing pool serves. It advises the route only: any lookup that fails leaves the flags as they were.
 func LeafBilling(ctx context.Context, agent route.AgentID, rf ResolveFlags, now time.Time) ResolveFlags {
-	if rf.Pool != "" || rf.Provider != "" || rf.Profile != "" {
-		return rf
+	if rf.Pool != "" || rf.Provider != "" || rf.Profile != "" || rf.Session != "" {
+		return rf // a named route stands, and a continued dispatch keeps the login it started on
 	}
 	snap, err := loadOverlaySnapshot(ctx, rf.VaultPath)
 	if err != nil || !snap.tbl.Subscription().Leaves {
@@ -31,8 +27,12 @@ func LeafBilling(ctx context.Context, agent route.AgentID, rf ResolveFlags, now 
 	if _, prof, found := snap.reg.Profile(pin.Provider, pin.Profile); !ok || !found || !subscriptionBilled(prof) {
 		return rf
 	}
+	failover := failoverProfile(snap.tbl, agent, pin.Provider, pin.Profile)
+	if failover == "" {
+		return rf // the rule is for a subscription with a failover login; other agents keep their route
+	}
 	login := pin.Provider.Login(pin.Profile)
-	choice := leafLogin(ctx, snap.tbl, pin, rf.VaultPath, now)
+	choice := leafLogin(ctx, snap.tbl.Subscription(), login, pin.Provider.Login(failover), rf.VaultPath, now)
 	slog.Info("gateway: billing rule", "rule", meter.BillingRuleLeaf, "agent", agent, "subscription", login,
 		"to", cmpLogin(choice))
 	if choice == "" {
@@ -42,25 +42,28 @@ func LeafBilling(ctx context.Context, agent route.AgentID, rf ResolveFlags, now 
 	return rf
 }
 
-// leafLogin picks rule 8's login: the subscription under the leaf bar, its failover with credit left, else none.
-func leafLogin(ctx context.Context, tbl *table.Table, pin table.Pin, vaultPath string, now time.Time) route.LoginID {
-	login := pin.Provider.Login(pin.Profile)
-	state := quota.Snapshot{}
-	if tracker, err := quota.NewTracker(filepath.Join(paths.StateDir(), "providers", "quota.json")); err == nil {
-		state = tracker.Snapshot()
+// subscriptionPolicy reads the routing overlay's bars through the stamp-cached snapshot, so the proxy follows a
+// changed overlay without a restart; an unreadable vault gives the defaults.
+func subscriptionPolicy() meter.SubscriptionPolicy {
+	snap, err := loadOverlaySnapshot(context.Background(), "")
+	if err != nil {
+		return meter.SubscriptionPolicy{}
 	}
+	return snap.tbl.Subscription()
+}
+
+// leafLogin picks rule 8's login: the subscription under the leaf bar, its failover with credit left, else none.
+func leafLogin(
+	ctx context.Context, policy meter.SubscriptionPolicy, login, failover route.LoginID, vaultPath string, now time.Time,
+) route.LoginID {
+	state := quotaState()
+	sub := state.Subscriptions[login]
 	free, _ := state.Available(login, "", now)
-	if free && state.Subscriptions[login].Limits.Peak() < tbl.Subscription().Resolved().LeafBelow {
+	if free && !sub.Yield.After(now) && sub.Limits.PeakAt(now) < policy.Resolved().LeafBelow {
 		return login
 	}
-	for _, fb := range tbl.Fallbacks(pin.Agent) {
-		if fb.Provider != pin.Provider || fb.Profile == "" || fb.Profile == pin.Profile {
-			continue
-		}
-		if creditLeft(ctx, fb.Provider.Login(fb.Profile), vaultPath, now) {
-			return fb.Provider.Login(fb.Profile)
-		}
-		break
+	if creditLeft(ctx, failover, vaultPath, now) {
+		return failover
 	}
 	return ""
 }
