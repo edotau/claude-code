@@ -449,7 +449,7 @@ func (p *planner) fallbackCandidate(entry reach.ReachEntry) (candidate, bool) {
 	if c, ok := p.pinFallback(entry); ok {
 		return c, true
 	}
-	if p.ask.Fallback == route.FallbackPin || !p.fallbackScope(entry) {
+	if p.ask.Fallback == route.FallbackPin || !p.fallbackScope(entry, false) {
 		return candidate{}, false
 	}
 	if (p.ask.Fallback != route.FallbackAll || p.poolLocked()) && !p.inPool(entry) {
@@ -485,22 +485,32 @@ func (p *planner) pinFallback(entry reach.ReachEntry) (candidate, bool) {
 	if pin, ok := p.in.Table.Pin(agent); ok {
 		pins = append(pins, pin)
 	}
+	recordFrom := len(pins)
 	pins = append(pins, p.in.Table.Fallbacks(agent)...)
+	recordTo := len(pins)
 	if p.ask.Fallback != route.FallbackPin {
 		pins = append(pins, p.in.Table.Pins()...)
 	}
 	for i, pin := range pins {
+		record := i >= recordFrom && i < recordTo
 		pin.Model = p.canonical(pin.Model)
-		if !matches(entry, pin) || !p.fallbackScope(entry) {
+		if !matches(entry, pin) || !p.fallbackScope(entry, record) {
 			continue
+		}
+		sameModel := len(p.plan.Hops) > 0 && entry.Model == p.plan.Hops[0].Route.Model
+		if record && !sameModel {
+			continue // a record fallback serves the lead's model only, so the billing route changes and the model does not
 		}
 		effort := pin.Effort
 		if p.ask.Effort != "" {
 			effort = p.ask.Effort
 		}
 		role := route.HopPin
-		if pin.Agent != agent {
+		switch {
+		case pin.Agent != agent:
 			role = route.HopAgent
+		case record:
+			role = route.HopSibling
 		}
 		return candidate{entry: entry, effort: effort, role: role, group: p.pinGroup(pin.Agent), rank: i,
 			source: "agent pin or record fallback"}, true
@@ -525,7 +535,9 @@ func (p *planner) leadAgent() route.AgentID {
 	return p.ask.Agent
 }
 
-func (p *planner) fallbackScope(entry reach.ReachEntry) bool {
+// fallbackScope keeps a fallback inside the asked route; a routing-record fallback is owner-named, so the pool lock
+// does not drop it (subscription-first billing, rule 4's api hop).
+func (p *planner) fallbackScope(entry reach.ReachEntry, record bool) bool {
 	o := p.in.Overlay
 	if !matchesRunner(entry.Runner, o.Runner) {
 		return false
@@ -533,7 +545,7 @@ func (p *planner) fallbackScope(entry reach.ReachEntry) bool {
 	if o.Provider != "" && entry.Provider != o.Provider {
 		return false
 	}
-	if (p.poolLocked() || entry.Provider == route.ProviderAIGateway) && !p.inPool(entry) {
+	if ((!record && p.poolLocked()) || entry.Provider == route.ProviderAIGateway) && !p.inPool(entry) {
 		return false
 	}
 	if p.ask.Fallback == route.FallbackAll {

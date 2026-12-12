@@ -269,6 +269,7 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 	qt, _ := quota.NewTracker(filepath.Join(provStateDir, "quota.json"))
 	sm, _ := slots.NewManager(provStateDir, slots.DefaultPerLoginCap)
 	filter := inventoryFilterFor(agent, rf)
+	filter.fallbacks = recordFallbacks(tbl, route.AgentID(agent))
 	refreshGitHubServed(ctx, rf.VaultPath, reg, filter, provStateDir, now)
 	refreshAnthropicServed(ctx, rf.VaultPath, reg, filter, provStateDir, now)
 	if training == "" {
@@ -612,6 +613,25 @@ type inventoryFilter struct {
 	direct   bool
 	noSub    bool            // drops subscription-billed profiles (a batch call's widening)
 	asked    route.ProfileID // the profile the request names; it is reachable past its own agents and runners lists
+	// fallbacks are agent-on-login pairs the routing record names as fallbacks; each is reachable like asked.
+	fallbacks map[fallbackCell]bool
+}
+
+// fallbackCell is one agent on one login, as a routing-record fallback pin names it.
+type fallbackCell struct {
+	agent route.AgentID
+	login route.LoginID
+}
+
+// recordFallbacks lists the agent-on-login pairs the routing record names as the agent's fallbacks.
+func recordFallbacks(tbl *table.Table, agent route.AgentID) map[fallbackCell]bool {
+	out := map[fallbackCell]bool{}
+	for _, pin := range tbl.Fallbacks(agent) {
+		if pin.Provider != "" && pin.Profile != "" {
+			out[fallbackCell{agent: pin.Agent, login: pin.Provider.Login(pin.Profile)}] = true
+		}
+	}
+	return out
 }
 
 func inventoryFilterFor(agent string, rf ResolveFlags) inventoryFilter {
@@ -720,7 +740,8 @@ func appendProviderCells(
 			if filter.agent != "" && agent != filter.agent {
 				continue
 			}
-			cells = appendAgentCellsWith(cells, spec, prof, login, agent, byWire, cat, requireServed, asked, filter.direct)
+			named := asked || filter.fallbacks[fallbackCell{agent: agent, login: login}]
+			cells = appendAgentCellsWith(cells, spec, prof, login, agent, byWire, cat, requireServed, named, filter.direct)
 		}
 		requireVerified(cells[first:], spec.ID, prof.ID, verified)
 		if spec.ID == route.ProviderDatabricks && prof.Surface != route.SurfaceGateway {
