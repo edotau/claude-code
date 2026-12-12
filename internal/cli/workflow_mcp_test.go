@@ -9,6 +9,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/agents"
 	"github.com/edotau/claude-code/internal/core/capability"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/tools/mcp"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -20,7 +21,7 @@ func TestWorkflowLazyMCPMounting(t *testing.T) {
 		t.Fatalf("collectRequestedMCPServers(noMCP) = %v, want empty", got)
 	}
 	base := sharedToolRegistry()
-	inv, closeNoop := mountWorkflowMCPTools(t.Context(), noMCP, "", base)
+	inv, closeNoop := mountWorkflowMCPTools(t.Context(), noMCP, "", nil, "", base)
 	closeNoop()
 	if inv != base {
 		t.Fatal("mountWorkflowMCPTools wrapped base when no mcp:* was requested")
@@ -48,6 +49,11 @@ func TestWorkflowLazyMCPMounting(t *testing.T) {
 	want := []string{"mcp:graph", "mcp:custom"}
 	if got := agents.RequestedMCPServers(withMCP); !reflect.DeepEqual(got, want) {
 		t.Fatalf("collectRequestedMCPServers = %v, want %v", got, want)
+	}
+	roster := subagents.Roster{{Name: "claude", Uses: []string{"cli:graph", "mcp:codemode"}}}
+	agentDoc := &skilldoc.Doc{Name: "ag", Stages: []skilldoc.Stage{{Key: "s1", Kind: skilldoc.StageAgent, AgentType: "claude"}}}
+	if got := agents.RequestedMCPServersWithRoster(agentDoc, roster, ""); !reflect.DeepEqual(got, []string{"mcp:codemode"}) {
+		t.Fatalf("RequestedMCPServersWithRoster = %v, want [mcp:codemode]", got)
 	}
 	verifyInMemoryMCPMount(t, base)
 }

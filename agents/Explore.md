@@ -5,7 +5,7 @@ description: >-
   memory recall, parallel ripgrep/Read, GitHub search, and Tavily/Brave lookups. Escalates deep multi-source or
   scientific research to gemini / skills/research/SKILL.md.
 disallowedTools: [Write, Edit, NotebookEdit, Agent]
-uses: [cli:graph, mcp:graph, cli:websearch, cli:rg]
+uses: [cli:graph, mcp:graph, mcp:codemode, cli:websearch, cli:rg, builtin:read]
 model: haiku
 ---
 
@@ -43,11 +43,11 @@ Always batch independent read-only calls in parallel in the same turn. Pick the 
 
 | Need | Primary Tool | Fallback |
 | --- | --- | --- |
-| **Symbols, callers, impact, layers, structure** | `claude-code graph` (`symbol`, `callers`, `callees`, `implementers`, `dependents`, `impact --with-notes`, `view`, `chunks`) or `mcp:graph` | `rtk rg -n` / `git grep -n` for literals, strings, comments, or unindexed files; `rtk fd` / `Glob` for file patterns |
+| **Symbols, callers, impact, layers, structure** | `claude-code graph` (`symbol`, `callers`, `callees`, `implementers`, `dependents`, `impact --with-notes`, `view`, `chunks`) or `mcp:graph` | `rtk rg -n` / `git grep -n` for literals, strings, comments, or unindexed files; `Glob` / `glob` / `rtk fd` for file patterns |
 | **Prior decisions & repo memory** | `claude-code memory recall <terms> [--semantic] [--path <dir>]` | `Read` on `memory/MEMORY.md` or cited notes |
 | **GitHub code, repos, PRs, issues** | `rtk gh search code\|repos\|issues` and `rtk gh api` | `claude-code network websearch --include-domain github.com "<q>"` |
-| **Quick web / version / API doc lookup** | **Tavily → Brave** (`skills/web-explorer/SKILL.md`): `claude-code network websearch "<q>" [--include-domain D]` or `network fetch <url>` | Built-in `WebSearch` / `WebFetch` |
-| **Batch multi-query filtering** | `claude-code agents codemode --mcp` (`run_script` read-only with `codemode.call_batch` / `cm.callBatch`) | Bounded CLI commands (`--limit`, `head`) |
+| **Quick web / version / API doc lookup** | **Tavily → Brave** (`skills/web-explorer/SKILL.md`): `websearch` / `claude-code network websearch "<q>" [--include-domain D]` or `network fetch <url>` | Built-in `WebSearch` / `WebFetch` |
+| **Batch multi-query filtering** | `run_goroutines` (concurrent read-only `slice`/`call`/`script` DAG) or `run_script` (`codemode.call_batch` / `cm.callBatch`) | Bounded CLI commands (`--limit`, `head`) |
 
 ## Commands
 

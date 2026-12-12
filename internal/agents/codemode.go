@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/dispatch/codemode"
 	"github.com/edotau/claude-code/internal/gateway"
 	toolmcp "github.com/edotau/claude-code/internal/tools/mcp"
@@ -23,6 +25,7 @@ import (
 
 const agentsCodemodeLn = "claude-code agents codemode [on|off|only|status] [--format text|json]\n" +
 	"       claude-code agents codemode --exec < request.json\n" +
+	"       claude-code agents codemode --goroutines <json|@file|->\n" +
 	"       claude-code agents codemode --mcp [--servers a,b] [--cache D]\n" +
 	"       claude-code agents codemode --call <server>.<tool> ['{\"k\":\"v\"}']\n" +
 	"       claude-code agents codemode --store <key> <json> | --load <key>\n" +
@@ -33,6 +36,7 @@ func codemodeOptions() codemode.Options {
 		LoadCapabilities: gateway.LoadCapabilities,
 		LoadMCPJSON:      LoadMCPJSONServers,
 		RegisterExtra:    registerChatroomMCPTools,
+		Prompt:           codemodePromptCaller{},
 		ListSwarm:        func(parent ids.DispatchID) any { return ListSwarmChildren(parent) },
 		RunSwarm: func(ctx context.Context, raw json.RawMessage) (any, error) {
 			var req SwarmRequest
@@ -55,11 +59,15 @@ func runAgentsCodemode(ctx context.Context, args []string, streams verb.IO) int 
 	callTarget := fs.String("call", "", "call <server>.<tool> through the active CODEMODE_RPC_URL bridge")
 	storeKey := fs.String("store", "", "store a JSON value in the active codemode session KV")
 	loadKey := fs.String("load", "", "load a JSON value from the active codemode session KV")
+	goroutinesSpec := fs.String("goroutines", "", "run a single-agent concurrent goroutines DAG from JSON, @path, or -")
 	swarmSpec := fs.String("swarm", "", "run a batch Pi swarm from JSON, @path, or - (stdin)")
 	swarmStatus := fs.Bool("swarm-status", false, "list persisted child leaves for the current or named parent dispatch")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(agentsCodemodeLn))
 	if code != -1 {
 		return code
+	}
+	if *goroutinesSpec != "" {
+		return runCodemodeGoroutines(ctx, *goroutinesSpec, streams)
 	}
 	if *swarmSpec != "" || *swarmStatus {
 		return runCodemodeSwarm(ctx, *swarmSpec, *swarmStatus, pos, streams)
@@ -218,4 +226,72 @@ func runCodemodePin(ctx context.Context, pos []string, format string, streams ve
 		report.Active, cmp.Or(report.Pin, "-"), cmp.Or(report.Env, "-"))
 	verb.WriteLine(streams.Out, report.Note)
 	return verb.ExitOK
+}
+
+func runCodemodeGoroutines(ctx context.Context, spec string, streams verb.IO) int {
+	const name = "agents codemode --goroutines"
+	raw, err := codemode.ReadSpecInput(spec, streams.In)
+	if err != nil {
+		return verb.FailRuntime(streams, name, err)
+	}
+	var req codemode.GoroutinesRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return verb.FailRuntime(streams, name, fmt.Errorf("parse goroutines request: %w", err))
+	}
+	if os.Getenv(codemode.RPCURLEnv) != "" && os.Getenv(codemode.RPCTokenEnv) != "" {
+		resRaw, err := codemode.InvokeBridgeRPC(ctx, http.MethodPost, "/goroutines", req)
+		if err != nil {
+			return verb.FailRuntime(streams, name, err)
+		}
+		fmt.Fprintln(streams.Out, strings.TrimSpace(string(resRaw)))
+		return verb.ExitOK
+	}
+	cwd, _ := os.Getwd()
+	opts := codemodeOptions()
+	hub := codemode.NewHub(codemode.LoadServers(ctx, cwd, nil, opts), nil, toolmcp.ManagerConfig{}, opts)
+	defer func() { _ = hub.Close() }()
+	rep, err := hub.ExecGoroutines(ctx, req)
+	if err != nil {
+		return verb.FailRuntime(streams, name, err)
+	}
+	if jc := verb.WriteJSONExit(streams, rep); jc != verb.ExitOK {
+		return jc
+	}
+	if rep.Status == status.WorkFailed {
+		return verb.ExitRuntime
+	}
+	return verb.ExitOK
+}
+
+type codemodePromptCaller struct{}
+
+func (codemodePromptCaller) Prompt(ctx context.Context, systemPrompt, input string) (string, error) {
+	prompt := input
+	if strings.TrimSpace(systemPrompt) != "" {
+		prompt = strings.TrimSpace(systemPrompt) + "\n\n" + input
+	}
+	rf := gateway.ResolveFlags{
+		Runner: string(route.RunnerPi),
+		Tier:   string(route.TierFast),
+		Batch:  true,
+		Task:   prompt,
+	}
+	plan, err := gateway.PlanOrWiden(ctx, route.AgentClaude, gateway.WithProfileProvider(ctx, rf))
+	if err != nil || len(plan.Hops) == 0 {
+		return "", fmt.Errorf("no route for prompt task: %s", cmp.Or(plan.Reason, errString(err)))
+	}
+	reg, closeReg, err := NewDriverRegistry()
+	if err != nil {
+		return "", err
+	}
+	defer closeReg()
+	cwd, _ := os.Getwd()
+	res, runErr := RunDispatch(ctx, reg, DispatchRun{Plan: plan, Workdir: cwd, Prompt: prompt, tools: false})
+	if runErr != nil {
+		return "", runErr
+	}
+	if res.Completion.Status != status.DispatchOK {
+		return "", fmt.Errorf("prompt failed (%s): %s", res.Completion.Status, res.Completion.Error)
+	}
+	return res.Completion.Answer, nil
 }

@@ -120,6 +120,7 @@ func buildSliceStamps(stateDir, root string, res graph.Result) []sliceFileStamp 
 
 type mcpGraphSliceArgs struct {
 	Targets      []string `json:"targets,omitempty" jsonschema:"file:line, file:start-end, file#Lline, file#Symbol, file, symbol names, or path scopes with grep"`
+	Target       string   `json:"target,omitempty" jsonschema:"Single target shorthand when slicing one symbol or file"`
 	Grep         string   `json:"grep,omitempty" jsonschema:"Search pattern whose matching enclosing declarations are sliced in one call"`
 	FixedStrings bool     `json:"fixed_strings,omitempty" jsonschema:"Treat grep pattern as a literal string"`
 	Root         string   `json:"root,omitempty" jsonschema:"Optional repository root directory (default: current repo)"`
@@ -150,12 +151,16 @@ func registerGraphTools(s *mcp.Server) {
 }
 
 func execSlice(ctx context.Context, in mcpGraphSliceArgs) (graph.Result, error) {
+	targets := slices.Clone(in.Targets)
+	if len(targets) == 0 && in.Target != "" {
+		targets = []string{in.Target}
+	}
 	root := paths.RepoRootOrDir(in.Root)
 	stateDir := paths.StateDir()
 	q := graph.Query{
 		Op:           graph.OpSlice,
 		Root:         root,
-		Targets:      in.Targets,
+		Targets:      targets,
 		Grep:         in.Grep,
 		FixedStrings: in.FixedStrings,
 		Callers:      in.Callers,

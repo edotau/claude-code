@@ -24,6 +24,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/mcp"
 	"github.com/edotau/claude-code/internal/tools/toolset"
+	"github.com/edotau/claude-code/internal/workflow"
 )
 
 const (
@@ -36,13 +37,14 @@ const (
 	defaultLim  = 10
 )
 
-// Options injects higher-layer hooks (capabilities, extra MCP tools, swarm dispatch) without upward imports.
+// Options injects higher-layer hooks (capabilities, extra MCP tools, swarm dispatch, prompt caller) downward.
 type Options struct {
 	LoadCapabilities func(context.Context) (capability.Set, error)
 	LoadMCPJSON      func(file string, dst map[string]mcp.ServerConfig)
 	RegisterExtra    func(*sdkmcp.Server)
 	RunSwarm         func(ctx context.Context, raw json.RawMessage) (any, error)
 	ListSwarm        func(parent ids.DispatchID) any
+	Prompt           workflow.PromptCaller
 }
 
 // ToolSummary is one compact row returned by list_tools and search_tools.

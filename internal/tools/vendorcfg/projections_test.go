@@ -54,11 +54,14 @@ func TestProjectSubagentTargets(t *testing.T) {
 
 	exploreRaw := []byte("---\nname: Explore\ndescription: Scout\ndisallowedTools: [Write, Edit, Agent]\n---\n\n# Explore\n")
 	if _, agyExplore, err := ProjectSubagent("antigravity", "Explore", exploreRaw); err != nil ||
-		strings.Contains(string(agyExplore), "edit_file") || strings.Contains(string(agyExplore), "write_file") || !strings.Contains(string(agyExplore), "run_command") {
+		strings.Contains(string(agyExplore), "edit_file") || strings.Contains(string(agyExplore), "write_file") ||
+		!strings.Contains(string(agyExplore), "run_command") || !strings.Contains(string(agyExplore), "manage_task") ||
+		!strings.Contains(string(agyExplore), "search_web") {
 		t.Fatalf("antigravity Explore tools = %v\n%s", err, string(agyExplore))
 	}
 	planRaw := []byte("---\nname: Plan\ndescription: Architect\ndisallowedTools: [Agent]\n---\n\n# Plan\n")
-	if _, agyPlan, err := ProjectSubagent("antigravity", "Plan", planRaw); err != nil || !strings.Contains(string(agyPlan), "run_command") {
+	if _, agyPlan, err := ProjectSubagent("antigravity", "Plan", planRaw); err != nil ||
+		!strings.Contains(string(agyPlan), "run_command") || !strings.Contains(string(agyPlan), "manage_task") {
 		t.Fatalf("antigravity Plan tools = %v\n%s", err, string(agyPlan))
 	}
 	if _, ocClaude, err := ProjectSubagent("opencode", "claude", planRaw); err != nil || !strings.Contains(string(ocClaude), "action: task") {

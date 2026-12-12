@@ -179,7 +179,11 @@ func EventEmitterFromContext(ctx context.Context) func(StreamEvent) {
 
 // WithNesting attaches hierarchical workflow path and nesting depth to ctx across pattern/subworkflow boundaries.
 func WithNesting(ctx context.Context, path []string, depth int) context.Context {
-	return context.WithValue(ctx, nestCtxKey{}, nestState{path: slices.Clone(path), depth: depth})
+	return withOwnedNesting(ctx, slices.Clone(path), depth)
+}
+
+func withOwnedNesting(ctx context.Context, path []string, depth int) context.Context {
+	return context.WithValue(ctx, nestCtxKey{}, nestState{path: path, depth: depth})
 }
 
 // NestingFromContext returns a copy of the hierarchical path and depth attached to ctx, or (nil, 0) when unset.

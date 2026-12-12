@@ -12,10 +12,12 @@
 import {
   arr,
   bool,
+  cliBinary,
   disposeAll,
   errorText,
   isObject,
   num,
+  parseDocument,
   runDocument,
   str,
   type Disposable,
@@ -30,6 +32,7 @@ import {
 const REQUEST_SCHEMA = 1
 const RESULT_SCHEMAS = [1] as const
 const TOOL_NAME = 'run_script'
+export const GOROUTINES_TOOL_NAME = 'run_goroutines'
 export const SLICE_TOOL_NAME = 'graph_slice'
 const DEFAULT_SCRIPT_TIMEOUT_MS = 120_000
 const MAX_SCRIPT_TIMEOUT_MS = 600_000
@@ -135,11 +138,112 @@ export const execute = async (host: Host, request: ScriptRequest): Promise<Resul
   return doc.ok ? { ok: true, value: resultOf(doc.value) } : doc
 }
 
-// code_only lets exactly one tool through; code_mode never refuses.
+// code_only lets run_script and run_goroutines through; code_mode never refuses.
 export const verdictFor = (ability: Ability, call: ToolCall): ToolVerdict =>
-  ability === 'code_mode' || call.name === TOOL_NAME
+  ability === 'code_mode' || call.name === TOOL_NAME || call.name === GOROUTINES_TOOL_NAME
     ? { allow: true }
-    : { allow: false, reason: `code_only: call ${call.name} from a ${TOOL_NAME} script instead` }
+    : { allow: false, reason: `code_only: call ${call.name} from ${TOOL_NAME} or ${GOROUTINES_TOOL_NAME} instead` }
+
+export const GOROUTINES_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['tasks'],
+  properties: {
+    concurrency: { type: 'integer', minimum: 1, maximum: 64, description: 'Max concurrent goroutines (default 8)' },
+    policy: {
+      type: 'string',
+      enum: ['all', 'fail_fast', 'best_effort'],
+      description: 'Failure policy across tasks (default all)',
+    },
+    timeout_ms: { type: 'integer', minimum: 1, maximum: MAX_SCRIPT_TIMEOUT_MS, description: 'Wall-clock limit' },
+    tasks: {
+      type: 'array',
+      description: 'Non-empty DAG of concurrent tasks (script, call, slice, or prompt)',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['key'],
+        properties: {
+          key: { type: 'string', description: 'Unique task key referenced by downstream after lists' },
+          after: { type: 'array', items: { type: 'string' }, description: 'Upstream task keys to wait for' },
+          owns: { type: 'array', items: { type: 'string' }, description: 'Write paths; conflicting tasks serialize' },
+          read_only: { type: 'boolean', description: 'True when the task makes no file edits' },
+          language: { type: 'string', enum: LANGUAGES, description: 'Script interpreter (default bash)' },
+          script: { type: 'string', description: 'Inline script; upstream outputs arrive as JSON in CODEMODE_DEPS' },
+          call: { type: 'string', description: 'Upstream MCP tool target as <server>.<tool>' },
+          args: { type: 'object', description: 'JSON arguments passed to call' },
+          slice: {
+            type: 'object',
+            description: 'In-process codegraph slice query ({ targets: [...], grep, max_lines, no_callers })',
+            properties: {
+              targets: { type: 'array', items: { type: 'string' } },
+              target: { type: 'string' },
+              grep: { type: 'string' },
+              max_lines: { type: 'integer' },
+              no_callers: { type: 'boolean' },
+            },
+          },
+          prompt: { type: 'string', description: 'Direct single-agent model prompt without spawning a CLI subagent' },
+          system_prompt: { type: 'string', description: 'Optional system prompt paired with prompt' },
+          timeout_ms: { type: 'integer', minimum: 1, maximum: MAX_SCRIPT_TIMEOUT_MS },
+        },
+      },
+    },
+  },
+}
+
+export const goroutinesRequestOf = (input: unknown): Result<{ readonly body: JsonObject; readonly timeoutMs: number }> => {
+  if (!isObject(input)) return { ok: false, error: `${GOROUTINES_TOOL_NAME}: input must be an object` }
+  const tasks = arr(input['tasks']).filter(isObject)
+  if (tasks.length === 0) return { ok: false, error: `${GOROUTINES_TOOL_NAME}: tasks must be a non-empty array` }
+  const asked = num(input['timeout_ms'], DEFAULT_SCRIPT_TIMEOUT_MS)
+  const timeoutMs = Math.min(Math.max(1, Math.floor(asked)), MAX_SCRIPT_TIMEOUT_MS)
+  return { ok: true, value: { body: input, timeoutMs } }
+}
+
+const formatGoroutinesDoc = (doc: JsonObject): string => {
+  const tasks = arr(doc['tasks']).filter(isObject)
+  const formatted = strList(doc['formatted'])
+  const lint = strList(doc['lint'])
+  const head = [`goroutines: status=${str(doc['status'], 'unknown')} tasks=${tasks.length} duration_ms=${num(doc['duration_ms'])}`]
+  if (formatted.length > 0) head.push(`formatted=${formatted.join(',')}`)
+  const lines: string[] = [head.join(' ')]
+  for (const t of tasks) {
+    lines.push(`--- [${str(t['key'])}] status=${str(t['status'])} (${num(t['duration_ms'])}ms) ---`)
+    const err = str(t['error'])
+    if (err !== '') lines.push(`error: ${err}`)
+    const out = t['output']
+    if (isObject(out) && typeof out['stdout'] === 'string') {
+      const stdout = str(out['stdout']).trimEnd()
+      const stderr = str(out['stderr']).trimEnd()
+      if (stdout !== '') lines.push(stdout)
+      if (stderr !== '') lines.push(`[stderr] ${stderr}`)
+    } else if (out !== undefined && out !== null) {
+      lines.push(JSON.stringify(out))
+    }
+  }
+  if (lint.length > 0) lines.push(`[lint]\n${lint.join('\n')}`)
+  return lines.join('\n')
+}
+
+export const executeGoroutines = async (
+  host: Host,
+  body: JsonObject,
+  timeoutMs: number,
+): Promise<Result<string>> => {
+  const argv = [await cliBinary(host), 'agents', 'codemode', '--goroutines', '-']
+  const ran = await host.process.run(argv, { stdin: JSON.stringify(body), timeoutMs: timeoutMs + 10_000 })
+  if (ran.stdout.trim().startsWith('{')) {
+    const parsed = parseDocument(ran.stdout, RESULT_SCHEMAS)
+    if (parsed.ok) return { ok: true, value: formatGoroutinesDoc(parsed.value) }
+  }
+  if (ran.exitCode !== 0) {
+    const why = ran.stderr.trim().split('\n')[0] || ran.stdout.trim().split('\n')[0] || `exit ${ran.exitCode}`
+    return { ok: false, error: why }
+  }
+  const parsed = parseDocument(ran.stdout, RESULT_SCHEMAS)
+  return parsed.ok ? { ok: true, value: formatGoroutinesDoc(parsed.value) } : parsed
+}
 
 export const SLICE_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
   type: 'object',
@@ -236,10 +340,10 @@ const formatSliceDoc = (doc: JsonObject): string => {
 
 const describeMode = (ability: Ability | null): string =>
   ability === null
-    ? `codemode: off (CODEMODE unset); ${SLICE_TOOL_NAME} is available`
+    ? `codemode: off (CODEMODE unset); ${GOROUTINES_TOOL_NAME} and ${SLICE_TOOL_NAME} are available`
     : ability === 'code_only'
-      ? `codemode: code_only — every tool goes through ${TOOL_NAME}`
-      : `codemode: code_mode — ${TOOL_NAME} and ${SLICE_TOOL_NAME} are available beside the usual tools`
+      ? `codemode: code_only — every tool goes through ${TOOL_NAME} or ${GOROUTINES_TOOL_NAME}`
+      : `codemode: code_mode — ${TOOL_NAME}, ${GOROUTINES_TOOL_NAME}, and ${SLICE_TOOL_NAME} are available beside the usual tools`
 
 const codemode: Mod = async host => {
   const ability = abilityOf(await host.env.get('CODEMODE'))
@@ -247,6 +351,25 @@ const codemode: Mod = async host => {
     host.commands.register(
       { name: 'codemode', description: 'Show the code-mode ability for this session' },
       async () => ({ text: describeMode(ability) }),
+    ),
+    host.tools.register(
+      {
+        name: GOROUTINES_TOOL_NAME,
+        description:
+          'Run non-sequential tasks concurrently in Go goroutines as a barrier-free DAG inside this single agent ' +
+          '(no subagent overhead). Tasks declare key, optional after/owns, and script (reading CODEMODE_DEPS), call, slice, or prompt.',
+        inputSchema: GOROUTINES_TOOL_SCHEMA,
+      },
+      async input => {
+        const req = goroutinesRequestOf(input)
+        if (!req.ok) return { text: req.error }
+        try {
+          const res = await executeGoroutines(host, req.value.body, req.value.timeoutMs)
+          return { text: res.ok ? res.value : `${GOROUTINES_TOOL_NAME}: ${res.error}` }
+        } catch (err) {
+          return { text: `${GOROUTINES_TOOL_NAME}: ${errorText(err)}` }
+        }
+      },
     ),
   ]
   if (ability !== 'code_only') {

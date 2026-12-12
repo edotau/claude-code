@@ -240,7 +240,7 @@ const (
 	ParallelBestEffort  ParallelPolicy = "best_effort"
 )
 
-// DocStep describes one Go-authored stage for Sequential, Parallel, or DAG builders.
+// DocStep describes one Go-authored stage for Parallel or DAG builders.
 type DocStep struct {
 	Key        string
 	Kind       skilldoc.StageKind
@@ -269,16 +269,6 @@ func SubWorkflowStep(key, includePath string, needs ...string) DocStep {
 // AgentStep creates a declarative agent stage with an inline prompt.
 func AgentStep(key, prose string, needs ...string) DocStep {
 	return DocStep{Key: key, Kind: skilldoc.StageAgent, Prose: prose, ReadOnly: true, Needs: slices.Clone(needs)}
-}
-
-// Sequential builds a doc and handler map where each step depends on the previous step.
-func Sequential(name string, steps ...DocStep) (*skilldoc.Doc, map[string]Handler) {
-	chained := make([]DocStep, len(steps))
-	copy(chained, steps)
-	for i := 1; i < len(chained); i++ {
-		chained[i].Needs = append(slices.Clone(chained[i].Needs), chained[i-1].Key)
-	}
-	return DAG(name, chained...)
 }
 
 // Parallel builds a doc and handler map whose steps run concurrently under policy.

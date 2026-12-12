@@ -37,7 +37,7 @@ Related references: [core-concepts.md](core-concepts.md), [providers.md](provide
 | --- | --- | --- | --- |
 | **TypeSafe / System One** | [How to Build with System One](https://docs.typesafe.ai/concepts/how-to-build-with-system-one), [Advanced Structure](https://docs.typesafe.ai/primitives/advanced) | Go owns deterministic control flow, validation, and concurrency; models answer narrow, schema-constrained atomic questions (`Choice`, `Score`, `Noul`) over decomposed JSON state | `internal/platform/jev`, `internal/assets/decisions/defaults.json`, [system-one.md](system-one.md) |
 | **Noodle Routing & Pipelines** | [Model Routing](https://poteto.github.io/noodle/cookbook/model-routing.html), [Multi-Stage Pipeline](https://poteto.github.io/noodle/cookbook/multi-stage-pipeline.html), [noodle repo](https://github.com/poteto/noodle/tree/main) | Baseline default route plus per-stage overrides; sequential stages (`execute -> gate -> review -> land`) share one worktree while independent orders run concurrently | `internal/tools/skilldoc`, `internal/workflow`, `internal/dispatch/lane`, [workflow.md](workflow.md) |
-| **AgenticGoKit Concurrency** | [v1beta/workflow.go](https://github.com/AgenticGoKit/AgenticGoKit/blob/master/v1beta/workflow.go), [agents/parallel.go](https://github.com/AgenticGoKit/AgenticGoKit/blob/master/internal/agents/parallel.go), [agents/sequential.go](https://github.com/AgenticGoKit/AgenticGoKit/blob/master/internal/agents/sequential.go) | Unified `Sequential`, `Parallel`, `DAG`, and `Loop` modes with explicit exit reasons, non-blocking streams, and clone-on-handoff state isolation | `internal/workflow`, `internal/platform/parallel`, `internal/bank` |
+| **AgenticGoKit Concurrency** | [v1beta/workflow.go](https://github.com/AgenticGoKit/AgenticGoKit/blob/master/v1beta/workflow.go), [agents/parallel.go](https://github.com/AgenticGoKit/AgenticGoKit/blob/master/internal/agents/parallel.go) | Unified `Goroutines`, `ConcurrentAgent`, `Parallel`, `DAG`, and `Loop` modes with explicit exit reasons, non-blocking streams, and clone-on-handoff state isolation | `internal/workflow`, `internal/platform/parallel`, `internal/bank` |
 
 ### Pillar 1 — TypeSafe / System One (Code Owns Control Flow)
 
@@ -80,11 +80,12 @@ Noodle separates **what a stage does** (skill + worktree) from **which model row
 
 AgenticGoKit provides the Go struct and concurrency model adapted into `internal/workflow`:
 
-- **Four execution modes behind one engine:** `Sequential`, `Parallel` (`ParallelAll`, `ParallelFailFast`,
-  `ParallelBestEffort`), `DAG`, and `Loop` share `workflow.Engine` ([engine.go](../../internal/workflow/engine.go))
+- **Execution modes behind one engine:** `Goroutines` (`GoroutinesOrchestrator`, `ConcurrentAgent`), `Parallel`
+  (`ParallelAll`, `ParallelFailFast`, `ParallelBestEffort`), `DAG`, and `Loop` share `workflow.Engine`
+  ([engine.go](../../internal/workflow/engine.go))
   and return `RunReport` / `StageReport` with explicit loop termination (`status.LoopExit`: `max_iter`, `until`,
   `unchanged`, `stage_failed`, `error`, `canceled`, mirroring `IterationExitReason`).
-- **Clone-on-handoff state isolation:** mirroring `SequentialAgent` (`nextState.Clone()`) and `ParallelAgent`
+- **Clone-on-handoff state isolation:** mirroring `ParallelAgent`
   (`initialState.Clone()` per goroutine under `sync.WaitGroup` + `context.WithTimeout` with mutex-guarded merges):
   - Registry lookups return deep clones (`ProviderSpec.Clone`, `ProfileSpec.Clone` in
     [model.go](../../internal/provider/registry/model.go)).
@@ -524,7 +525,7 @@ flowchart TD
     ([fanout.go](../../internal/agents/fanout.go)) spreads leaves across logins (`routing/slots`), retries failed
     leaves once after `cooldown_ms` (`2000ms`), and attaches each leaf's `handback` to the consolidated report.
   - Batch codemode swarm: `claude-code agents codemode --swarm @tasks.json` / `--swarm-status <parent-id>`
-    ([swarm.go](../../internal/agents/swarm.go), `/swarm` RPC in [codemode_rpc.go](../../internal/agents/codemode_rpc.go))
+    ([swarm.go](../../internal/agents/swarm.go), `/swarm` RPC in [rpc.go](../../internal/dispatch/codemode/rpc.go))
     fans out up to `EffectiveMaxWorkers(12)` warm Pi leaves and keys completed records in `state/dispatch/` by
     `(trace.parent, trace.task_key)` so a restarted middle coordinator reuses finished leaves (`reused = N`) with zero
     duplicate spawns.
@@ -576,10 +577,10 @@ schema layer maps to its owning Go package and types:
 | `5 provider` | [model.go](../../internal/provider/registry/model.go), [endpoint.go](../../internal/provider/registry/endpoint.go), [rules.go](../../internal/provider/routing/table/rules.go), [planner.go](../../internal/provider/routing/pick/planner.go) | `registry.ProviderSpec`, `registry.ProfileSpec`, `registry.Endpoint`, `table.Table`, `pick.Plan` | Merge defaults + vault overlays, resolve endpoint templates, apply `runner_defaults`, build `RoutePlan` |
 | `6 proxy` | [server.go](../../internal/proxy/daemon/server.go), [caller.go](../../internal/proxy/upstream/caller.go), `internal/proxy/ladder`, `internal/proxy/msg` | `daemon.Server`, `leaseForSlot`, `upstream.Caller.Do`, `ladder.Walker`, neutral `msg` wire codecs | Loopback `/p/<profile>/d/<dispatch>/s/<slot>` routing, `VerifyBinding`, beta/thinking/schema fitting, wire translation |
 | `7 driver` | `internal/driver/{claude,codex,copilot,gemini,opencode,pi}` ([config.go](../../internal/driver/pi/config.go), `internal/driver/pi/pool.go`, `internal/driver/opencode/upkeep.go`, [driver.go](../../internal/driver/copilot/driver.go)) | Per-agent `subagents.Driver` adapters, `pi.Pool`, `opencode.Pool`, `withSlotBaseURL` | Project `LaunchSpec` onto vendor CLI/RPC configs, host warm Pi/OpenCode pools, emit trace headers & `/s/<slot>` |
-| `8 workflow` | [engine.go](../../internal/workflow/engine.go), [launch_input.go](../../internal/workflow/launch_input.go), [roles.go](../../internal/workflow/roles.go), [logins.go](../../internal/gateway/logins.go), `internal/dispatch/lane` | `workflow.Engine`, `workflow.PoolFromTopology`, `workflow.RoleConfig`, `workflow.BoundedExecutor`, `lane/train` | Noodle stage overrides + worktree pipelines; AgenticGoKit `Sequential`/`Parallel`/`DAG`/`Loop` + clone isolation |
+| `8 workflow` | [engine.go](../../internal/workflow/engine.go), [launch_input.go](../../internal/workflow/launch_input.go), [roles.go](../../internal/workflow/roles.go), [logins.go](../../internal/gateway/logins.go), `internal/dispatch/lane` | `workflow.Engine`, `workflow.PoolFromTopology`, `workflow.RoleConfig`, `workflow.BoundedExecutor`, `lane/train` | Noodle stage overrides + worktree pipelines; `Goroutines`/`ConcurrentAgent`/`Parallel`/`DAG`/`Loop` + clone isolation |
 | `9 dispatch` | [env.go](../../internal/dispatch/launch/env.go), `internal/dispatch/exec` | `launch.routeWiring`, `launch.claudeWiring`, `launch.AgentEndpoint` | Scrub inherited host vars (`servingEnv`), bind proxy endpoint + `cct_` token, enforce env isolation |
 | `11 gateway` | `internal/gateway/gateway.go`, `internal/gateway/proxy_leases.go`, `internal/gateway/proxy_pi.go` | `gateway.Resolve`, `ResolvePoolTopology`, `appendAgentCells`, `mintDaemonPoolToken` | Assemble closed inventory cells and wire daemon `opencode` + `pi` warm pools with agent-scoped tokens |
-| `12 agents` | [fanout.go](../../internal/agents/fanout.go), [swarm.go](../../internal/agents/swarm.go), [codemode_rpc.go](../../internal/agents/codemode_rpc.go) | `runMultiBriefDispatch`, `RunSwarm`, `ListSwarmChildren`, `/swarm` RPC | Multi-brief `--pool-role leaf` fan-out and parent-keyed `codemode --swarm` recovery over `state/dispatch/` |
+| `12 agents` | [fanout.go](../../internal/agents/fanout.go), [swarm.go](../../internal/agents/swarm.go), [codemode.go](../../internal/agents/codemode.go) | `runMultiBriefDispatch`, `RunSwarm`, `ListSwarmChildren`, `/swarm` RPC | Multi-brief `--pool-role leaf` fan-out and parent-keyed `codemode --swarm` recovery over `state/dispatch/` |
 
 ---
 

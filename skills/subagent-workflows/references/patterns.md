@@ -18,10 +18,11 @@ The sections below describe task shapes. Every leaf gets a brief per `../SKILL.m
 scope: find -> merge findings -> re-derive blind -> fix -> cheap checks
 ```
 
-A workflow skill's typed stages or Go builders (`workflow.Sequential`, `workflow.Parallel`, `workflow.DAG` in
-`internal/workflow`) run this in one engine. Each stage names what it needs, what it owns, and how its output is
-checked. Handlers may return `workflow.ErrEarlyExit` to skip remaining stages cleanly; `when:` guards and pure-Go
-pre-passes (`review run --no-llm`) short-circuit unnecessary LLM work. Worked example: `skills/evaluate-code/SKILL.md`.
+A workflow skill's typed stages or Go builders (`workflow.NewGoroutinesOrchestrator`, `workflow.NewConcurrentAgent`,
+`workflow.Parallel`, `workflow.DAG` in `internal/workflow`) run this in one engine. Each stage names what it needs,
+what it owns, and how its output is checked. Handlers may return `workflow.ErrEarlyExit` to skip remaining stages
+cleanly; `when:` guards and pure-Go pre-passes (`review run --no-llm`) short-circuit unnecessary LLM work. Worked
+example: `skills/evaluate-code/SKILL.md`.
 
 ### Fan-out / fan-in
 
@@ -62,9 +63,15 @@ main -> explore -> plan -> parallel leaves -> review -> land
 - Ownership: `../SKILL.md` → Handoff contract. Run state: `claude-code agents dashboard --tree` and
   `agents status`; proof an agent ran is its dispatch record (`route`, `plan.hops`, `status`).
 
-### Sequential plan and tournament
+### Goroutines DAG, plan, and tournament
 
-- Sequential plan: dispatch each dependent task when `claude-code plan ready <plan>` lists it.
+- Single-agent goroutines (`run_goroutines` MCP tool or `claude-code agents codemode --goroutines`): run independent
+  scripts, MCP tool calls, codegraph slices, or direct prompts concurrently in Go goroutines with `after` dependencies
+  and live `owns` file locks inside one agent without subagent cold-start or worktree overhead.
+- Multi-brief goroutines (`claude-code agents dispatch --mode goroutines --brief <file>...`): schedule briefs
+  barrier-free across bounded slots by critical-path depth as `after` dependencies and live `owns` locks clear, landing
+  completed writable patches incrementally so downstream briefs start from the updated collector tip.
+- Ordered plan: dispatch each dependent task when `claude-code plan ready <plan>` lists it.
 - Tournament: measure a baseline, send the same brief to each candidate route in its own lane, then measure the
   results. A tie is not a win. Keep the losing lanes for the owner's decision; land the winner's lane.
 

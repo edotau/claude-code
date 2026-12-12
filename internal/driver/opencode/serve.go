@@ -500,11 +500,11 @@ func opencodeAction(tool string) string {
 	switch strings.ToLower(strings.TrimSpace(tool)) {
 	case "bash", "shell":
 		return "shell"
-	case "read":
+	case "read", "glob", "grep":
 		return "read"
 	case "edit", "write", "multiedit", "notebookedit":
 		return "edit"
-	case "webfetch":
+	case "webfetch", "websearch":
 		return "webfetch"
 	case "agent", "task", "subagent":
 		return "task"

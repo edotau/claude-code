@@ -79,6 +79,7 @@ func cliRcloneCapability() capability.Capability {
 func codemodeTools() []capability.ToolSpec {
 	return []capability.ToolSpec{
 		{Name: "run_script", Access: capability.AccessWrite},
+		{Name: "run_goroutines", Access: capability.AccessWrite},
 		{Name: "list_tools", Access: capability.AccessRead, Idempotent: true},
 		{Name: "search_tools", Access: capability.AccessRead, Idempotent: true},
 		{Name: "describe_tool", Access: capability.AccessRead, Idempotent: true},

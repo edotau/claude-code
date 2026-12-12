@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/capability"
@@ -33,8 +34,9 @@ type Vars map[string]any
 type Handler func(context.Context, skilldoc.Stage, Vars) (any, error)
 
 var (
-	ErrWaiting   = errors.New("workflow: explicit decision is waiting for its owner")
-	ErrEarlyExit = errors.New("workflow: early exit requested")
+	ErrWaiting            = errors.New("workflow: explicit decision is waiting for its owner")
+	ErrEarlyExit          = errors.New("workflow: early exit requested")
+	defaultWorkflowLogger = sync.OnceValue(func() *logx.Logger { return logx.Default().Component("workflow") })
 )
 
 // Engine dependencies are explicit. PostOrder computes directory hooks; Load resolves includes.
@@ -157,7 +159,7 @@ func (e *Engine) runNested(
 	configured := *e
 	configured.Concurrency = cap
 	if configured.Logger == nil {
-		configured.Logger = logx.Default().Component("workflow")
+		configured.Logger = defaultWorkflowLogger()
 	}
 	if configured.Pool != nil && configured.RetryBackoff == 0 {
 		configured.RetryBackoff = configured.Pool.Cooldown()
@@ -346,28 +348,27 @@ func workflowInputs(doc *skilldoc.Doc, vars Vars) (Vars, error) {
 	return inputs, nil
 }
 
-type stageDone struct {
-	idx int
-	rep StageReport
-}
+const (
+	stageStatePending uint8 = iota
+	stageStateRunning
+	stageStateDone
+	stageStateBlocked
+)
 
 func (r *execution) run(ctx context.Context) (RunReport, error) {
 	started := time.Now()
 	if len(r.doc.Stages) == 1 {
 		return r.runSingleStage(ctx, started, r.doc.Stages[0])
 	}
-	out := RunReport{Name: r.doc.Name, Status: status.WorkPassed, Outputs: map[string]any{}, Stages: make([]StageReport, len(r.doc.Stages))}
-	deps, err := stageDependencies(r.doc.Stages)
+	out := RunReport{Name: r.doc.Name, Status: status.WorkPassed, Outputs: make(map[string]any, len(r.doc.Stages)), Stages: make([]StageReport, len(r.doc.Stages))}
+	parents, critDepth, err := indexStageDAG(r.doc.Stages)
 	if err != nil {
 		return out, err
 	}
-	remaining := make(map[string]bool, len(r.doc.Stages))
-	for _, st := range r.doc.Stages {
-		remaining[st.Key] = true
-	}
-	earlyExit, failedFast, failedStage := r.runReadyQueue(ctx, deps, remaining, &out)
+	states := make([]uint8, len(r.doc.Stages))
+	earlyExit, failedFast, failedStage := r.runReadyQueue(ctx, parents, critDepth, states, &out)
 	for i, stage := range r.doc.Stages {
-		if remaining[stage.Key] {
+		if states[i] == stageStatePending {
 			switch {
 			case failedFast:
 				out.Stages[i] = StageReport{
@@ -456,55 +457,58 @@ func (r *execution) parallelPolicy() ParallelPolicy {
 }
 
 func (r *execution) runReadyQueue(
-	ctx context.Context, deps map[string][]string, remaining map[string]bool, out *RunReport,
+	ctx context.Context, parents [][]int, critDepth []int, states []uint8, out *RunReport,
 ) (earlyExit bool, failedFast bool, failedStage string) {
 	runCtx, cancelBranch := context.WithCancelCause(ctx)
 	defer cancelBranch(nil)
-	inFlight := make(map[string]bool, len(r.doc.Stages))
-	critDepth := computeCriticalDepths(deps)
-	var doneCh chan stageDone
+	var doneCh chan int
+	inFlight, unresolved := 0, len(r.doc.Stages)
 	ready := make([]int, 0, len(r.doc.Stages))
 	limit := max(1, r.engine.Concurrency)
-	for len(remaining) > 0 {
+	for unresolved > 0 {
 		if !earlyExit && !failedFast && runCtx.Err() == nil {
-			ready = orderReadyByDepth(runnable(ready[:0], r.doc.Stages, deps, remaining, inFlight, r.reports), r.doc.Stages, critDepth, limit-len(inFlight))
-			if len(inFlight) == 0 && len(ready) == 1 {
+			ready = orderIndexedReady(runnableIndexed(ready[:0], parents, states), critDepth, limit-inFlight)
+			if inFlight == 0 && len(ready) == 1 {
 				idx := ready[0]
 				rep := r.runStage(runCtx, r.doc.Stages[idx])
-				earlyExit, failedFast, failedStage = r.settleStage(
-					out, idx, rep, remaining, earlyExit, failedFast, failedStage, cancelBranch,
-				)
+				unresolved--
+				earlyExit, failedFast, failedStage = r.settleStage(out, idx, rep, states, earlyExit, failedFast, failedStage, cancelBranch)
 				continue
 			}
 			for _, idx := range ready {
-				if len(inFlight) >= limit {
+				if inFlight >= limit {
 					break
 				}
 				if doneCh == nil {
-					doneCh = make(chan stageDone, max(1, len(r.doc.Stages)))
+					doneCh = make(chan int, min(limit, len(r.doc.Stages)))
 				}
-				st := r.doc.Stages[idx]
-				inFlight[st.Key] = true
-				snap := r.snapshotForStage()
-				go func(i int, stage skilldoc.Stage, view *execution) {
-					doneCh <- stageDone{idx: i, rep: view.runStage(runCtx, stage)}
-				}(idx, st, snap)
+				states[idx] = stageStateRunning
+				inFlight++
+				r.launchStageAsync(runCtx, idx, out, doneCh)
 			}
 		}
-		if len(inFlight) == 0 {
+		if inFlight == 0 {
 			break
 		}
-		ev := <-doneCh
-		delete(inFlight, ev.rep.Key)
-		earlyExit, failedFast, failedStage = r.settleStage(
-			out, ev.idx, ev.rep, remaining, earlyExit, failedFast, failedStage, cancelBranch,
-		)
+		idx := <-doneCh
+		inFlight--
+		unresolved--
+		earlyExit, failedFast, failedStage = r.settleStage(out, idx, out.Stages[idx], states, earlyExit, failedFast, failedStage, cancelBranch)
 	}
 	return earlyExit, failedFast, failedStage
 }
 
+func (r *execution) launchStageAsync(ctx context.Context, idx int, out *RunReport, doneCh chan<- int) {
+	st := r.doc.Stages[idx]
+	snap := r.snapshotForStage(st)
+	go func() {
+		out.Stages[idx] = snap.runStage(ctx, st)
+		doneCh <- idx
+	}()
+}
+
 func (r *execution) settleStage(
-	out *RunReport, idx int, rep StageReport, remaining map[string]bool,
+	out *RunReport, idx int, rep StageReport, states []uint8,
 	earlyExit, failedFast bool, failedStage string, cancelBranch context.CancelCauseFunc,
 ) (bool, bool, string) {
 	if errors.Is(rep.Cause, ErrEarlyExit) {
@@ -517,7 +521,7 @@ func (r *execution) settleStage(
 		}
 		cancelBranch(rep.Cause)
 	}
-	r.recordStage(out, idx, rep, remaining)
+	r.recordStage(out, idx, rep, states)
 	return earlyExit, failedFast, failedStage
 }
 
@@ -528,20 +532,37 @@ func isHardStageFailure(rep StageReport) bool {
 	return true
 }
 
-func (r *execution) snapshotForStage() *execution {
+func (r *execution) snapshotForStage(st skilldoc.Stage) *execution {
 	cp := *r
-	cp.scope = maps.Clone(r.scope)
-	cp.reports = maps.Clone(r.reports)
+	if stageReadsScope(st) {
+		cp.scope = maps.Clone(r.scope)
+	} else {
+		cp.scope = nil
+	}
+	if len(r.reports) > 0 && (len(st.Needs) > 0 || st.Kind == skilldoc.StageFanOut || st.Order == "post_order") {
+		cp.reports = maps.Clone(r.reports)
+	} else {
+		cp.reports = nil
+	}
 	return &cp
 }
 
-func (r *execution) recordStage(out *RunReport, idx int, result StageReport, remaining map[string]bool) {
+func stageReadsScope(st skilldoc.Stage) bool {
+	return st.Cond != nil || st.When != "" || len(st.InputFrom) > 0 || st.Over != "" ||
+		st.Include != "" || st.Kind == skilldoc.StageAgent || st.Kind == skilldoc.StageFanOut || st.Order == "post_order"
+}
+
+func (r *execution) recordStage(out *RunReport, idx int, result StageReport, states []uint8) {
 	out.Stages[idx] = result
 	r.reports[result.Key] = result
 	if result.Placeholder != "" {
 		out.Outputs[result.Key] = map[string]any{"placeholder": result.Placeholder, "not_run": true}
 	}
-	delete(remaining, result.Key)
+	if result.Status == status.WorkBlocked {
+		states[idx] = stageStateBlocked
+	} else {
+		states[idx] = stageStateDone
+	}
 	if result.Status == status.WorkPassed && !result.NotRun {
 		out.Outputs[result.Key], r.scope[result.Key] = result.Output, result.Output
 	}
@@ -704,7 +725,13 @@ func (r *execution) invoke(ctx context.Context, st skilldoc.Stage) StageReport {
 }
 
 func (r *execution) withStageNesting(ctx context.Context, st skilldoc.Stage) context.Context {
-	ctx = WithNesting(ctx, append(slices.Clone(r.path), st.Key), r.depth)
+	nextPath := make([]string, len(r.path)+1)
+	copy(nextPath, r.path)
+	nextPath[len(r.path)] = st.Key
+	ctx = withOwnedNesting(ctx, nextPath, r.depth)
+	if r.base.Trace == (subagents.Trace{}) && ctx.Value(traceCtxKey{}) == nil {
+		return ctx
+	}
 	return WithTrace(ctx, childTrace(r.base.Trace, st.Key))
 }
 
@@ -810,31 +837,75 @@ func reportStatus(stages []StageReport, dropSiblingCancels bool) (status.WorkSta
 	return result, errors.Join(append(realErrs, cancelErrs...)...)
 }
 
-func stageDependencies(stages []skilldoc.Stage) (map[string][]string, error) {
-	deps := map[string][]string{}
-	for _, st := range stages {
-		if _, ok := deps[st.Key]; ok || !ids.StageKey(st.Key).IsValid() || st.Key == "inputs" {
-			return nil, fmt.Errorf("invalid or duplicate stage %q", st.Key)
+func indexStageDAG(stages []skilldoc.Stage) ([][]int, []int, error) {
+	keyIdx := make(map[string]int, len(stages))
+	for i, st := range stages {
+		if _, ok := keyIdx[st.Key]; ok || !ids.StageKey(st.Key).IsValid() || st.Key == "inputs" {
+			return nil, nil, fmt.Errorf("invalid or duplicate stage %q", st.Key)
 		}
 		if err := stagePolicy(st); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		deps[st.Key] = append([]string(nil), st.Needs...)
+		keyIdx[st.Key] = i
 	}
-	for _, st := range stages {
+	parents, children, err := linkStageDAG(stages, keyIdx)
+	if err != nil {
+		return nil, nil, err
+	}
+	depths, err := computeIndexedDepths("workflow", children)
+	if err != nil {
+		return nil, nil, errors.New("workflow has unknown dependencies or a stage cycle")
+	}
+	return parents, depths, nil
+}
+
+func linkStageDAG(stages []skilldoc.Stage, keyIdx map[string]int) ([][]int, [][]int, error) {
+	parents := make([][]int, len(stages))
+	children := make([][]int, len(stages))
+	addEdge := func(from, to int) error {
+		if from == to {
+			return errors.New("workflow has unknown dependencies or a stage cycle")
+		}
+		if !slices.Contains(parents[to], from) {
+			parents[to] = append(parents[to], from)
+			children[from] = append(children[from], to)
+		}
+		return nil
+	}
+	for i, st := range stages {
+		for _, dep := range st.Needs {
+			pIdx, ok := keyIdx[dep]
+			if !ok {
+				return nil, nil, errors.New("workflow has unknown dependencies or a stage cycle")
+			}
+			if err := addEdge(pIdx, i); err != nil {
+				return nil, nil, err
+			}
+		}
 		refs, err := stageRefs(st)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		deps[st.Key] = append(deps[st.Key], refs...)
-		for _, target := range st.Holds {
-			if _, ok := deps[target]; !ok {
-				return nil, fmt.Errorf("unknown held stage %q", target)
+		for _, ref := range refs {
+			pIdx, ok := keyIdx[ref]
+			if !ok {
+				return nil, nil, errors.New("workflow has unknown dependencies or a stage cycle")
 			}
-			deps[target] = append(deps[target], st.Key)
+			if err := addEdge(pIdx, i); err != nil {
+				return nil, nil, err
+			}
+		}
+		for _, target := range st.Holds {
+			tIdx, ok := keyIdx[target]
+			if !ok {
+				return nil, nil, fmt.Errorf("unknown held stage %q", target)
+			}
+			if err := addEdge(i, tIdx); err != nil {
+				return nil, nil, err
+			}
 		}
 	}
-	return deps, validateStageDAG(deps)
+	return parents, children, nil
 }
 
 func stagePolicy(st skilldoc.Stage) error {
@@ -854,7 +925,13 @@ func stagePolicy(st skilldoc.Stage) error {
 }
 
 func stageRefs(st skilldoc.Stage) ([]string, error) {
-	refs := []string{st.Over}
+	if st.Over == "" && len(st.InputFrom) == 0 && st.Cond == nil && st.When == "" {
+		return nil, nil
+	}
+	refs := make([]string, 0, 1+len(st.InputFrom))
+	if st.Over != "" {
+		refs = append(refs, st.Over)
+	}
 	for _, ref := range st.InputFrom {
 		if !strings.HasPrefix(ref, "file(") {
 			refs = append(refs, ref)
@@ -883,51 +960,24 @@ func stageRefs(st skilldoc.Stage) ([]string, error) {
 	return out, nil
 }
 
-func validateStageDAG(deps map[string][]string) error {
-	done := map[string]bool{}
-	for len(done) < len(deps) {
-		changed := false
-		for key, parents := range deps {
-			if done[key] {
-				continue
-			}
-			ready := true
-			for _, parent := range parents {
-				if !done[parent] {
-					ready = false
-				}
-			}
-			if ready {
-				done[key], changed = true, true
-			}
-		}
-		if !changed {
-			return errors.New("workflow has unknown dependencies or a stage cycle")
-		}
-	}
-	return nil
-}
-
-func orderReadyByDepth(ready []int, stages []skilldoc.Stage, critDepth map[string]int, free int) []int {
+func orderIndexedReady(ready []int, critDepth []int, free int) []int {
 	if len(ready) > 1 && len(ready) > free {
 		slices.SortStableFunc(ready, func(a, b int) int {
-			return cmp.Compare(critDepth[stages[b].Key], critDepth[stages[a].Key])
+			return cmp.Compare(critDepth[b], critDepth[a])
 		})
 	}
 	return ready
 }
 
-func runnable(
-	dst []int, stages []skilldoc.Stage, deps map[string][]string, remaining, inFlight map[string]bool, reports map[string]StageReport,
-) []int {
+func runnableIndexed(dst []int, parents [][]int, states []uint8) []int {
 	out := dst
-	for i, st := range stages {
-		if !remaining[st.Key] || inFlight[st.Key] {
+	for i := range states {
+		if states[i] != stageStatePending {
 			continue
 		}
 		ready := true
-		for _, dep := range deps[st.Key] {
-			if remaining[dep] || reports[dep].Status == status.WorkBlocked {
+		for _, dep := range parents[i] {
+			if states[dep] != stageStateDone {
 				ready = false
 				break
 			}
@@ -976,33 +1026,4 @@ func (r *execution) cooldown(ctx context.Context, key string, attempt int) bool 
 	case <-t.C:
 		return true
 	}
-}
-
-// computeCriticalDepths returns each node's longest downstream chain length (1 for sinks) on an acyclic graph.
-func computeCriticalDepths(deps map[string][]string) map[string]int {
-	children := make(map[string][]string, len(deps))
-	for node, parents := range deps {
-		for _, p := range parents {
-			children[p] = append(children[p], node)
-		}
-	}
-	depths := make(map[string]int, len(deps))
-	var visit func(string) int
-	visit = func(node string) int {
-		if d, ok := depths[node]; ok {
-			return d
-		}
-		best := 1
-		for _, ch := range children[node] {
-			if cand := 1 + visit(ch); cand > best {
-				best = cand
-			}
-		}
-		depths[node] = best
-		return best
-	}
-	for node := range deps {
-		visit(node)
-	}
-	return depths
 }

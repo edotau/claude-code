@@ -239,10 +239,12 @@ Abilities: `fan_out`, `code_mode`, `code_only`. `Registry.Bind(ability, via, rou
   `code_mode` and `code_only` need runner `pi` (using Pi's `builtin:codemode` QuickJS sandbox, or a custom `CodeModeExt`).
 - `native`: the route agent's own row (`opencode` enables QuickJS codemode via `OPENCODE_FLAGS=full_codemode`); a named
   agent id binds that agent's row.
-- Multi-language codemode (`bash`, `sh`, `python`, `javascript`, `go`) and Meta-MCP tool composition are available to
-  any agent via `claude-code agents codemode --mcp` (`run_script`, `list_tools`, `search_tools`, `describe_tool`,
+- Multi-language codemode (`bash`, `sh`, `python`, `javascript`, `go`), single-agent barrier-free goroutines DAGs
+  (`run_goroutines`, `--goroutines`, `/goroutines`), and Meta-MCP tool composition are available to
+  any agent via `claude-code agents codemode --mcp` (`run_script`, `run_goroutines`, `list_tools`, `search_tools`,
+  `describe_tool`,
   plus a loopback RPC bridge for `import codemode`, `CODEMODE_JS`, and
-  `--call`/`--store`/`--load`/`--swarm`) or `--exec` (`mods/codemode`).
+  `--call`/`--store`/`--load`/`--goroutines`/`--swarm`) or `--exec` (`mods/codemode`).
   Batch Pi leaf fan-out (`agents codemode --swarm` / `/swarm`) reads `agent_pools.leaf`, runs with
   cooldown retry and profile spread, and reuses completed parent-keyed leaves from `state/dispatch/` when
   `resume` is enabled (`--swarm-status [parent]` reads child leaf outcomes).
@@ -365,6 +367,10 @@ reads `applied: false` with the reason.
 
 `agents dashboard` is the one agents view (dispatch tree, sessions, lanes, proxy and vault, usage); `--tree` prints the
 dispatch tree alone (`--status` or `--owner` imply it), and a row matching both keeps its subtree and ancestors.
+
+`agents dispatch --mode goroutines --brief <file>...` schedules briefs (`key`, `after`, `owns`) barrier-free across
+bounded worker slots ordered by critical-path depth, holding briefs whose `owns` overlap an in-flight writer and
+landing each completed writable patch incrementally so downstream briefs start from the advanced collector tip.
 
 `agents dispatch --mode loop --brief <file>...` sends the briefs again on their own hand-back until it carries
 `done: true`, `--until <When>` holds (`round`, `status`, `done`, `summary`, `unfixed_count`, `files_count`), or

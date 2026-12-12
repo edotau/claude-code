@@ -281,7 +281,11 @@ func matchRoute(overlay route.Overlay, resolved route.Resolved) error {
 }
 
 func (r *execution) stageInput(st skilldoc.Stage) (Vars, error) {
-	input := maps.Clone(r.inputs)
+	var input Vars
+	if len(r.inputs) > 0 || len(st.InputFrom) > 0 {
+		input = make(Vars, len(r.inputs)+len(st.InputFrom))
+		maps.Copy(input, r.inputs)
+	}
 	for name, ref := range st.InputFrom {
 		if strings.HasPrefix(ref, "file(") && strings.HasSuffix(ref, ")") {
 			path, err := expand(strings.TrimSuffix(strings.TrimPrefix(ref, "file("), ")"), r.inputs)

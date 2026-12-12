@@ -15,10 +15,10 @@ func BenchmarkStreamTextOnly(b *testing.B) {
 	noop := func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 		return map[string]any{"msg": "payload", "items": []any{1.0, 2.0, 3.0}}, nil
 	}
-	doc, handlers := workflow.Sequential("bench-stream",
+	doc, handlers := workflow.DAG("bench-stream",
 		workflow.DocStep{Key: "s1", Handler: noop},
-		workflow.DocStep{Key: "s2", Handler: noop},
-		workflow.DocStep{Key: "s3", Handler: noop},
+		workflow.DocStep{Key: "s2", Needs: []string{"s1"}, Handler: noop},
+		workflow.DocStep{Key: "s3", Needs: []string{"s2"}, Handler: noop},
 	)
 	eng := &workflow.Engine{Builtins: handlers}
 	ctx := b.Context()
@@ -62,7 +62,7 @@ func BenchmarkStreamSink(b *testing.B) {
 			Wire: route.WireAnthropic, Runner: route.RunnerPi, Surface: route.SurfaceDirect, Direct: true,
 		},
 	}
-	doc, _ := workflow.Sequential("bench-sink", workflow.AgentStep("a1", "prompt"))
+	doc, _ := workflow.DAG("bench-sink", workflow.AgentStep("a1", "prompt"))
 	eng := &workflow.Engine{Base: base}
 	exec := benchDeltaExec{chunks: 64}
 	b.Run("DeltaCoalescing", func(b *testing.B) {

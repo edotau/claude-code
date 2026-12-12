@@ -1,12 +1,14 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/capability"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/tools/mcp"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
@@ -15,6 +17,11 @@ import (
 )
 
 func RequestedMCPServers(doc *skilldoc.Doc) []string {
+	return RequestedMCPServersWithRoster(doc, nil, "")
+}
+
+// RequestedMCPServersWithRoster collects mcp:* capabilities from doc stages and matched roster entries.
+func RequestedMCPServersWithRoster(doc *skilldoc.Doc, roster subagents.Roster, defaultAgentType string) []string {
 	if doc == nil {
 		return nil
 	}
@@ -29,11 +36,23 @@ func RequestedMCPServers(doc *skilldoc.Doc) []string {
 			}
 		}
 	}
+	addAgent := func(agentType string) {
+		if len(roster) == 0 || strings.TrimSpace(agentType) == "" {
+			return
+		}
+		if entry, ok := roster.Lookup(strings.TrimSpace(agentType)); ok {
+			addList(entry.Uses)
+		}
+	}
 	addList(doc.Front.Uses)
+	addAgent(defaultAgentType)
 	var walkStages func([]skilldoc.Stage)
 	walkStages = func(stages []skilldoc.Stage) {
 		for _, st := range stages {
 			addList(st.Uses)
+			if st.Kind == skilldoc.StageAgent || st.Kind == skilldoc.StageFanOut {
+				addAgent(cmp.Or(st.AgentType, defaultAgentType, string(st.Route.Agent), string(doc.Front.Route.Agent)))
+			}
 			if len(st.Steps) > 0 {
 				walkStages(st.Steps)
 			}

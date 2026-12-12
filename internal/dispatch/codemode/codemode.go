@@ -79,6 +79,10 @@ func ExecScript(ctx context.Context, req ScriptRequest) (ScriptResult, error) {
 
 // execScriptWithEnv runs one script with CODEMODE=on plus optional bridge env vars from the Meta-MCP hub.
 func execScriptWithEnv(ctx context.Context, req ScriptRequest, extraEnv []string) (ScriptResult, error) {
+	return execScriptRaw(ctx, req, extraEnv, true)
+}
+
+func execScriptRaw(ctx context.Context, req ScriptRequest, extraEnv []string, polish bool) (ScriptResult, error) {
 	lang := strings.ToLower(strings.TrimSpace(cmp.Or(req.Language, "bash")))
 	interp, hasInterp := scriptInterpreters[lang]
 	if (!hasInterp && lang != "go") || strings.TrimSpace(req.Script) == "" {
@@ -106,31 +110,33 @@ func execScriptWithEnv(ctx context.Context, req ScriptRequest, extraEnv []string
 		res, err = proc.Run(runCtx, proc.Spec{Name: interp[0], Args: []string{interp[1], req.Script}, Env: env})
 	}
 	out := buildScriptResult(runCtx, res, err, timeout, time.Since(started))
-	if out.ExitCode == 0 && cwd != "" {
-		applyPolish(ctx, cwd, started, &out)
+	if polish && out.ExitCode == 0 && cwd != "" {
+		out.Formatted, out.Lint = polishTouched(ctx, cwd, started)
 	}
 	return out, nil
 }
 
-// applyPolish formats and lints any repo files created or modified by a codemode script.
-func applyPolish(ctx context.Context, cwd string, since time.Time, out *ScriptResult) {
+// polishTouched formats and lints any repo files created or modified since started.
+func polishTouched(ctx context.Context, cwd string, since time.Time) ([]string, []string) {
 	root, touched := analyze.TouchedSince(ctx, cwd, since)
 	if len(touched) == 0 {
-		return
+		return nil, nil
 	}
 	pctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	polish := analyze.PolishFiles(pctx, touched)
+	var formatted, lint []string
 	for _, abs := range polish.Format.Formatted {
-		out.Formatted = append(out.Formatted, analyze.RelPath(root, abs))
+		formatted = append(formatted, analyze.RelPath(root, abs))
 	}
 	for _, f := range polish.Findings {
 		f.File = analyze.RelPath(root, f.File)
-		out.Lint = append(out.Lint, analyze.FormatFindingLine(f))
-		if len(out.Lint) >= 10 {
+		lint = append(lint, analyze.FormatFindingLine(f))
+		if len(lint) >= 10 {
 			break
 		}
 	}
+	return formatted, lint
 }
 
 // buildScriptResult packs stdout/stderr caps and timeout/start errors into one typed ScriptResult.
@@ -256,13 +262,14 @@ func ReadOnlyToolAnn(title string) *mcp.ToolAnnotations {
 	return &mcp.ToolAnnotations{Title: title, ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &no}
 }
 
-// NewMCPServer exposes run_script, progressive MCP discovery/bridging, graph_slice, and caller-registered tools.
+// NewMCPServer exposes run_script, run_goroutines, MCP discovery/bridging, graph_slice, and caller-registered tools.
 func NewMCPServer(hub *Hub) *mcp.Server {
 	if hub == nil {
 		hub = NewHub(nil, nil, toolmcp.ManagerConfig{}, Options{})
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: MCPName, Version: MCPVersion}, nil)
 	registerRunTool(s, hub)
+	registerGoroutinesTool(s, hub)
 	registerDiscoveryTools(s, hub)
 	if hub.opts.RegisterExtra != nil {
 		hub.opts.RegisterExtra(s)

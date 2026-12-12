@@ -59,9 +59,9 @@ Every request that reaches dispatch runs these four in order. Go computes what i
 | --- | --- | --- |
 | Subagent / skill | the main session, turn by turn | the next step depends on what the last one found |
 | Plan waves | plan task lines (`claude-code plan ready <plan>`) | steps are known up front |
-| Typed workflow | `SKILL.md` stages or `internal/workflow` | `Sequential`/`Parallel`/`DAG` + `loop:` + `fan_out` |
+| Typed workflow | `SKILL.md` stages or `internal/workflow` | `Goroutines`/`Parallel`/`DAG`/`ConcurrentAgent` + `loop:` |
 
-Use `claude-code agents dispatch` (`--brief`, `--wave`, `--mode fan-out|tournament|loop`, `--max-iter`, `--until`,
+Use `claude-code agents dispatch` (`--brief`, `--wave`, `--mode fan-out|goroutines|tournament|loop`, `--max-iter`, `--until`,
 `--loop-timeout`, `--fanout-timeout`, `--policy`, `--min-success`, `--provider-slots`, `--role`,
 `--ability code_mode|code_only`, `--format text|json|stream`) for typed Go runs (auto-format/lint on finish),
 `claude-code workflow builtins|inspect|run|eval <skill>` (builtins `graph.*`, `lane.*`, `plan.*`, `review.*`, `web.*`,
@@ -92,7 +92,7 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
 | Single leaf · parallel fan-out | One dispatch per disjoint part ([prompts.md](references/prompts.md)) |
 | Which agent, model, route | [Agent selection and dispatch flags](references/agent-verbs.md#choose-an-agent) |
 | Same question, many angles · other route | Separate leaves; choose each [route](references/agent-verbs.md#overlay) |
-| Sequential plan · tournament | [patterns.md](references/patterns.md) |
+| Goroutines DAG · plan · tournament | [patterns.md](references/patterns.md) |
 | A plan's waves | `plan ready` per wave; [lane-orchestrator.md](references/lane-orchestrator.md) |
 | Records, events, messages, live sessions | [agent-runtime.md](references/agent-runtime.md) |
 | Route keys, fallback, abilities, efficiency | [agent-verbs.md](references/agent-verbs.md#overlay) |

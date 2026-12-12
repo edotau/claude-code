@@ -413,7 +413,7 @@ type dispatchFlags struct {
 const agentsDispatchLine = "claude-code agents dispatch [--agent A] [--provider P] [--profile P] [--model M]\n" +
 	"       [--runner R] [--tier T] [--effort E] [--pool P] [--fallback M]\n" +
 	"       [--role R] [--agent-type T] [--agents-dir D]\n" +
-	"       [--brief <file|->]... [--wave <a,b>]... [--mode fan-out|tournament|loop]\n" +
+	"       [--brief <file|->]... [--wave <a,b>]... [--mode fan-out|goroutines|tournament|loop]\n" +
 	"       [--max-iter N] [--until EXPR] [--loop-timeout D] [--fanout-timeout D]\n" +
 	"       [--policy fail-fast|collect-all|best-effort] [--min-success N]\n" +
 	"       [--provider-slots P=N,...] [--pool-role middle|leaf] [--collector D]\n" +
@@ -464,7 +464,7 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 func bindMultiBriefFlags(fs *flag.FlagSet, df *dispatchFlags) {
 	fs.Var(&df.briefs, "brief", "typed brief (YAML or JSON file, or - for stdin); repeat to fan out and consolidate")
 	fs.Var(&df.waves, "wave", "comma-separated brief files for one wave (repeatable; runs waves sequentially)")
-	fs.StringVar(&df.mode, "mode", "fan-out", "brief mode (fan-out|tournament|loop); loop repeats the briefs on their own hand-back")
+	fs.StringVar(&df.mode, "mode", "fan-out", "brief mode (fan-out|goroutines|tournament|loop); goroutines schedules on after/owns")
 	fs.IntVar(&df.maxIter, "max-iter", defaultLoopRounds, "most rounds under --mode loop")
 	fs.StringVar(&df.until, "until", "", "end --mode loop when this holds on a round's hand-back (e.g. 'unfixed_count == 0')")
 	fs.DurationVar(&df.loopTimeout, "loop-timeout", 0, "wall-clock limit for all rounds under --mode loop (0 = none)")
@@ -504,7 +504,7 @@ func runAgentsDispatch(ctx context.Context, args []string, streams verb.IO) int 
 		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
 		return verb.ExitUsage
 	}
-	if len(df.briefs) >= 2 || len(df.waves) > 0 || strings.TrimSpace(df.mode) == loopMode {
+	if isMultiBriefDispatch(df) {
 		return runMultiBriefDispatch(ctx, streams, df)
 	}
 	if code := resolveDispatchTask(&df, pos, streams); code != -1 {
@@ -533,6 +533,11 @@ func runAgentsDispatch(ctx context.Context, args []string, streams verb.IO) int 
 		return launchBackgroundDispatch(streams, preview, df)
 	}
 	return execDispatch(ctx, streams, reg, preview, df)
+}
+
+func isMultiBriefDispatch(df dispatchFlags) bool {
+	m := strings.TrimSpace(df.mode)
+	return len(df.briefs) >= 2 || len(df.waves) > 0 || m == loopMode || m == goroutinesMode
 }
 
 // renderDryRun adds the rendered brief to the text preview so it can be read without starting a driver.

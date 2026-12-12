@@ -39,8 +39,7 @@ type subWorkflowStep[In, Out any] struct {
 	spec subagents.Brief
 }
 
-// AsStep wraps a declarative workflow Engine + Doc as a strongly typed Step[In, Out] so workflows compose
-// directly inside Chain, Loop, FanOut, Waves, and Tournament.
+// AsStep wraps an Engine + Doc as a Step[In, Out] composing inside Loop, FanOut, GoroutinesPool, Waves, or Tournament.
 func AsStep[In, Out any](eng *Engine, doc *skilldoc.Doc, exec Executor, opts SubWorkflowOptions[In, Out]) (Step[In, Out], error) {
 	if doc == nil {
 		return nil, errors.New("workflow: AsStep requires a non-nil document")
@@ -313,12 +312,12 @@ func NewSubWorkflow[S any](name string, inner Workflow[S], opts ...SubWorkflowOp
 	return sw
 }
 
-// NewSequentialSubWorkflow creates an in-process sequential workflow wrapped as a reusable SubWorkflow[S].
-func NewSequentialSubWorkflow[S any](name string, steps ...SequentialStep[S]) *SubWorkflow[S] {
-	return NewSubWorkflow(name, NewSequentialOrchestrator(name, steps...))
+// NewGoroutinesSubWorkflow creates an in-process barrier-free goroutines workflow wrapped as a SubWorkflow[S].
+func NewGoroutinesSubWorkflow[S any](name string, cfg GoroutinesConfig[S], tasks ...GoroutineTask[S]) *SubWorkflow[S] {
+	return NewSubWorkflow(name, NewGoroutinesOrchestrator(name, cfg, tasks...))
 }
 
-// NewParallelSubWorkflow creates a parallel workflow (single jobs or sequential lanes) wrapped as a SubWorkflow[S].
+// NewParallelSubWorkflow creates a parallel workflow (single jobs or goroutines lanes) wrapped as a SubWorkflow[S].
 func NewParallelSubWorkflow[S any](name string, cfg ParallelConfig[S], branches ...ParallelBranch[S]) *SubWorkflow[S] {
 	return NewSubWorkflow(name, NewParallelOrchestrator(name, cfg, branches...))
 }

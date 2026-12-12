@@ -286,11 +286,11 @@ func appendOpencodeRules(rules []map[string]string, names []string, effect strin
 		switch strings.ToLower(strings.TrimSpace(t)) {
 		case "bash":
 			action = "shell"
-		case "read":
+		case "read", "glob", "grep":
 			action = "read"
 		case "edit", "write", "multiedit", "notebookedit":
 			action = "edit"
-		case "webfetch":
+		case "webfetch", "websearch":
 			action = "webfetch"
 		case "agent", "task":
 			action = "task"
@@ -309,16 +309,16 @@ func selectAgySubagentTools(name string, meta map[string]any) []string {
 	low := strings.ToLower(strings.TrimSpace(name))
 	switch low {
 	case "plan", "explore":
-		return []string{"read_file", "run_command", "search_web"}
+		return []string{"read_file", "run_command", "manage_task", "search_web"}
 	case "codex", "copilot", "opencode", "gemini":
-		return []string{"read_file", "run_command"}
+		return []string{"read_file", "run_command", "manage_task"}
 	}
 	if isReadOnlyAgentMeta(meta) {
-		return []string{"read_file", "run_command", "search_web"}
+		return []string{"read_file", "run_command", "manage_task", "search_web"}
 	}
 	rawTools := stringList(meta["tools"])
 	if len(rawTools) == 0 {
-		return []string{"read_file", "edit_file", "write_file", "run_command", "search_web"}
+		return []string{"read_file", "edit_file", "write_file", "run_command", "manage_task", "search_web"}
 	}
 	var out []string
 	for _, t := range rawTools {
@@ -359,7 +359,9 @@ func mapClaudeToolToAgy(tool string) []string {
 	case "write", "write_file":
 		return []string{"write_file"}
 	case "bash", "run_command":
-		return []string{"run_command"}
+		return []string{"run_command", "manage_task"}
+	case "manage_task":
+		return []string{"manage_task"}
 	case "websearch", "webfetch", "search_web":
 		return []string{"search_web"}
 	default:

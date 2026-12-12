@@ -32,6 +32,8 @@ const (
 type Brief struct {
 	Schema int            `json:"schema" yaml:"schema"`
 	ID     ids.DispatchID `json:"id,omitempty" yaml:"id"` // stamped before launch
+	Key    ids.OrderKey   `json:"key,omitempty" yaml:"key,omitempty"`
+	After  []ids.OrderKey `json:"after,omitempty" yaml:"after,omitempty"`
 	Route  route.Overlay  `json:"route,omitzero" yaml:"route"`
 	// Base is the git revision the leaf starts from; its edits are collected as a patch against it.
 	Base          string    `json:"base,omitempty" yaml:"base"`

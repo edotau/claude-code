@@ -17,8 +17,7 @@ import (
 // StageFunc executes one typed workflow step on state S and returns the updated state.
 type StageFunc[S any] func(ctx context.Context, state S) (S, error)
 
-// Workflow is the uniform orchestration interface implemented by Loop, Sequential, Parallel, SubWorkflow,
-// Route, Goroutines, AgentWorkflow, and adapted skilldoc Engines.
+// Workflow is implemented by Loop, Goroutines, Parallel, ConcurrentAgent, SubWorkflow, and adapted skilldoc Engines.
 type Workflow[S any] interface {
 	Name() string
 	Dispatch(ctx context.Context, state S) (S, error)
@@ -71,153 +70,533 @@ func emitStageEvent(
 	emit(ev)
 }
 
-// SequentialStep is one ordered step inside a SequentialOrchestrator; When skips the step when returning false.
-type SequentialStep[S any] struct {
-	Name string
-	Run  StageFunc[S]
-	When func(S) bool
+// GoroutineTask is one keyed node in GoroutinesOrchestrator; After orders deps and Owns serializes conflicting writes.
+type GoroutineTask[S any] struct {
+	Key      string
+	After    []string
+	Owns     []string
+	ReadOnly bool
+	When     func(S) bool
+	Workflow Workflow[S]
 }
 
-// StepFunc builds a named SequentialStep from a StageFunc.
-func StepFunc[S any](name string, fn StageFunc[S]) SequentialStep[S] {
-	return SequentialStep[S]{Name: strings.TrimSpace(name), Run: fn}
+// TaskFunc builds a keyed GoroutineTask from a StageFunc and optional upstream After keys.
+func TaskFunc[S any](key string, fn StageFunc[S], after ...string) GoroutineTask[S] {
+	k := strings.TrimSpace(key)
+	return GoroutineTask[S]{Key: k, After: slices.Clone(after), Workflow: FuncWorkflow(k, fn)}
 }
 
-// StepWorkflow adapts any Workflow[S] as one step inside a SequentialOrchestrator.
-func StepWorkflow[S any](wf Workflow[S]) SequentialStep[S] {
-	if wf == nil {
-		return SequentialStep[S]{}
+// TaskWorkflow adapts any Workflow[S] as a keyed node in a GoroutinesOrchestrator.
+func TaskWorkflow[S any](key string, wf Workflow[S], after ...string) GoroutineTask[S] {
+	k := strings.TrimSpace(key)
+	if k == "" && wf != nil {
+		k = strings.TrimSpace(wf.Name())
 	}
-	return SequentialStep[S]{Name: wf.Name(), Run: wf.Dispatch}
+	return GoroutineTask[S]{Key: k, After: slices.Clone(after), Workflow: wf}
 }
 
-// SequentialHooks observes step boundaries and optionally adjusts state before each sequential step runs.
-type SequentialHooks[S any] struct {
-	BeforeStep func(ctx context.Context, step string, index int, state S) S
-	AfterStep  func(ctx context.Context, step string, index int, state S, elapsed time.Duration, err error)
+// GoroutineTaskResult records one GoroutineTask's outcome, duration, and terminal work status.
+type GoroutineTaskResult[S any] struct {
+	Index    int
+	Key      string
+	Status   status.WorkStatus
+	State    S
+	Duration time.Duration
+	Err      error
 }
 
-// SequentialOrchestrator executes registered steps strictly one after another in-process without subagent fan-out.
-type SequentialOrchestrator[S any] struct {
+// GoroutinesConfig controls failure policy, bounded slot concurrency, state isolation, incremental folding, and hooks.
+type GoroutinesConfig[S any] struct {
+	Policy            ParallelPolicy
+	Concurrency       int
+	Timeout           time.Duration
+	UseContextLimiter bool
+	Clone             func(S) S
+	Fold              func(live S, done GoroutineTaskResult[S]) (S, error)
+	AfterTask         func(ctx context.Context, res GoroutineTaskResult[S])
+}
+
+// GoroutinesOrchestrator schedules tasks concurrently without wave barriers once After deps and Owns locks clear.
+type GoroutinesOrchestrator[S any] struct {
 	name  string
-	steps []SequentialStep[S]
-	hooks SequentialHooks[S]
+	cfg   GoroutinesConfig[S]
+	tasks []GoroutineTask[S]
+	topo  *dagTopology
 	mu    sync.RWMutex
 }
 
-// NewSequentialOrchestrator creates a reusable in-process state-chaining sequential workflow.
-func NewSequentialOrchestrator[S any](name string, steps ...SequentialStep[S]) *SequentialOrchestrator[S] {
-	return &SequentialOrchestrator[S]{
-		name:  cmp.Or(strings.TrimSpace(name), "sequential"),
-		steps: slices.Clone(steps),
+// NewGoroutinesOrchestrator creates a reusable in-process barrier-free slot-filling goroutines workflow.
+func NewGoroutinesOrchestrator[S any](
+	name string, cfg GoroutinesConfig[S], tasks ...GoroutineTask[S],
+) *GoroutinesOrchestrator[S] {
+	if cfg.Policy == "" {
+		cfg.Policy = ParallelAllMustPass
+	}
+	n := cmp.Or(strings.TrimSpace(name), "goroutines")
+	cloned := slices.Clone(tasks)
+	topo, _ := buildDAGTopology(n, cloned)
+	return &GoroutinesOrchestrator[S]{
+		name:  n,
+		cfg:   cfg,
+		tasks: cloned,
+		topo:  topo,
 	}
 }
 
 // Name returns the orchestrator's identifier, implementing Workflow[S].
-func (o *SequentialOrchestrator[S]) Name() string {
+func (o *GoroutinesOrchestrator[S]) Name() string {
 	o.mu.RLock()
 	defer o.mu.RUnlock()
 	return o.name
 }
 
-// WithHooks attaches optional before/after lifecycle hooks to o and returns o for fluent wiring.
-func (o *SequentialOrchestrator[S]) WithHooks(h SequentialHooks[S]) *SequentialOrchestrator[S] {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.hooks = h
-	return o
-}
-
-// RegisterStep appends a named step handler to the sequential pipeline.
-func (o *SequentialOrchestrator[S]) RegisterStep(name string, fn StageFunc[S]) error {
-	if fn == nil {
-		return fmt.Errorf("sequential orchestrator: nil handler for step %q", name)
+// RegisterTask appends one keyed task node to o.
+func (o *GoroutinesOrchestrator[S]) RegisterTask(t GoroutineTask[S]) error {
+	if t.Workflow == nil {
+		return fmt.Errorf("goroutines orchestrator: nil workflow for task %q", t.Key)
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.steps = append(o.steps, StepFunc(name, fn))
+	o.tasks = append(o.tasks, t)
+	o.topo = nil
 	return nil
 }
 
-// RegisterWorkflow appends any Workflow[S] (loop, parallel, subworkflow, or agent) as the next sequential step.
-func (o *SequentialOrchestrator[S]) RegisterWorkflow(wf Workflow[S]) error {
-	if wf == nil {
-		return errors.New("sequential orchestrator: nil workflow")
-	}
-	return o.RegisterStep(wf.Name(), wf.Dispatch)
-}
-
-// Stop clears registered steps so the orchestrator can be disposed or repopulated cleanly.
-func (o *SequentialOrchestrator[S]) Stop() {
+// Stop clears registered tasks so the orchestrator can be disposed or repopulated cleanly.
+func (o *GoroutinesOrchestrator[S]) Stop() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.steps = nil
+	o.tasks = nil
+	o.topo = nil
 }
 
-// Dispatch runs every step sequentially in the caller's goroutine, chaining state S -> S without fan-out.
-func (o *SequentialOrchestrator[S]) Dispatch(ctx context.Context, initial S) (S, error) {
+// Dispatch runs ready tasks concurrently across bounded goroutines, prioritizing longest critical-path depth.
+func (o *GoroutinesOrchestrator[S]) Dispatch(ctx context.Context, initial S) (S, error) {
+	out, _, err := o.dispatchResults(ctx, initial, false)
+	return out, err
+}
+
+func (o *GoroutinesOrchestrator[S]) dispatchResults(
+	ctx context.Context, initial S, keepResults bool,
+) (S, []GoroutineTaskResult[S], error) {
+	topo, name, cfg, tasks, err := o.snapshot()
+	if err != nil {
+		return initial, nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return initial, nil, err
+	}
+	runCtx, cancel := parallelContext(ctx, cfg.Timeout)
+	defer cancel()
+	fanCtx, cancelFail := context.WithCancelCause(runCtx)
+	defer cancelFail(nil)
+	limit := cfg.Concurrency
+	if limit <= 0 {
+		limit = len(tasks)
+	}
+	ex := &dagExec[S]{
+		name: name, cfg: cfg, tasks: tasks, topo: topo, live: initial, limit: limit,
+		states: make([]uint8, len(tasks)), readyBuf: make([]int, 0, min(limit, len(tasks))),
+		doneCh: make(chan dagTaskDone[S], min(limit, len(tasks))), fanCtx: fanCtx, cancelFail: cancelFail,
+	}
+	if keepResults {
+		ex.settled = make([]GoroutineTaskResult[S], 0, len(tasks))
+	}
+	for {
+		if done, inline := ex.schedule(); inline {
+			ex.settle(done)
+			continue
+		}
+		if ex.running == 0 {
+			break
+		}
+		ex.settle(<-ex.doneCh)
+	}
+	out, runErr := ex.finish()
+	return out, ex.settled, runErr
+}
+
+func (o *GoroutinesOrchestrator[S]) snapshot() (*dagTopology, string, GoroutinesConfig[S], []GoroutineTask[S], error) {
 	o.mu.RLock()
-	name := o.name
-	steps := slices.Clone(o.steps)
-	hooks := o.hooks
+	name, cfg, tasks, topo := o.name, o.cfg, o.tasks, o.topo
 	o.mu.RUnlock()
-	if len(steps) == 0 {
-		return initial, fmt.Errorf("sequential orchestrator %q: no steps defined", name)
+	if topo != nil {
+		return topo, name, cfg, tasks, nil
 	}
-	state := initial
-	for i, step := range steps {
-		if err := ctx.Err(); err != nil {
-			return state, err
-		}
-		next, stop, err := runSequentialStep(ctx, name, i, step, state, hooks)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.topo == nil {
+		built, err := buildDAGTopology(o.name, o.tasks)
 		if err != nil {
-			return state, err
+			return nil, o.name, o.cfg, nil, err
 		}
-		state = next
-		if stop {
-			return state, nil
-		}
+		o.topo = built
 	}
-	return state, nil
+	return o.topo, o.name, o.cfg, slices.Clone(o.tasks), nil
 }
 
-func runSequentialStep[S any](
-	ctx context.Context, wfName string, idx int, step SequentialStep[S], state S, hooks SequentialHooks[S],
-) (S, bool, error) {
-	stepName := cmp.Or(strings.TrimSpace(step.Name), fmt.Sprintf("step-%d", idx+1))
-	if step.Run == nil {
-		return state, false, fmt.Errorf("sequential step %s: nil handler", stepName)
+type dagTopology struct {
+	keys     []string
+	parents  [][]int
+	children [][]int
+	depths   []int
+	order    []int
+}
+
+func buildDAGTopology[S any](name string, tasks []GoroutineTask[S]) (*dagTopology, error) {
+	if len(tasks) == 0 {
+		return nil, fmt.Errorf("goroutines orchestrator %q: no tasks defined", name)
 	}
-	if step.When != nil && !step.When(state) {
-		emitStageEvent(ctx, wfName, stepName, "", "", "", EventStageComplete, status.WorkSkipped, 0, nil)
-		return state, false, nil
+	keys := make([]string, len(tasks))
+	byKey := make(map[string]int, len(tasks))
+	for i, t := range tasks {
+		if t.Workflow == nil {
+			return nil, fmt.Errorf("goroutines orchestrator %q: nil workflow at task %d", name, i)
+		}
+		k := cmp.Or(strings.TrimSpace(t.Key), strings.TrimSpace(t.Workflow.Name()), fmt.Sprintf("task-%d", i+1))
+		if _, dup := byKey[k]; dup {
+			return nil, fmt.Errorf("goroutines orchestrator %q: duplicate task key %q", name, k)
+		}
+		keys[i], byKey[k] = k, i
 	}
-	if hooks.BeforeStep != nil {
-		state = hooks.BeforeStep(ctx, stepName, idx, state)
+	label := fmt.Sprintf("goroutines orchestrator %q", name)
+	parents, children, err := linkDAGIndices(label, keys, byKey, func(i int) []string { return tasks[i].After })
+	if err != nil {
+		return nil, err
+	}
+	depths, err := computeIndexedDepths(label, children)
+	if err != nil {
+		return nil, err
+	}
+	return &dagTopology{keys: keys, parents: parents, children: children, depths: depths, order: orderByDepth(depths)}, nil
+}
+
+func linkDAGIndices(
+	label string, keys []string, byKey map[string]int, afterOf func(int) []string,
+) ([][]int, [][]int, error) {
+	parents := make([][]int, len(keys))
+	children := make([][]int, len(keys))
+	for i, k := range keys {
+		for _, raw := range afterOf(i) {
+			dep := strings.TrimSpace(raw)
+			if dep == "" {
+				continue
+			}
+			pIdx, ok := byKey[dep]
+			if !ok || pIdx == i {
+				return nil, nil, fmt.Errorf("%s: task %s references invalid dependency %q", label, k, dep)
+			}
+			if !slices.Contains(parents[i], pIdx) {
+				parents[i] = append(parents[i], pIdx)
+				children[pIdx] = append(children[pIdx], i)
+			}
+		}
+	}
+	return parents, children, nil
+}
+
+// computeIndexedDepths validates acyclicity and returns longest downstream path length (1 for sinks) per node.
+func computeIndexedDepths(label string, children [][]int) ([]int, error) {
+	depths := make([]int, len(children))
+	color := make([]uint8, len(children))
+	var visit func(int) (int, error)
+	visit = func(u int) (int, error) {
+		if color[u] == 1 {
+			return 0, fmt.Errorf("%s: dependency cycle detected", label)
+		}
+		if color[u] == 2 {
+			return depths[u], nil
+		}
+		color[u] = 1
+		best := 1
+		for _, v := range children[u] {
+			d, err := visit(v)
+			if err != nil {
+				return 0, err
+			}
+			best = max(best, 1+d)
+		}
+		color[u] = 2
+		depths[u] = best
+		return best, nil
+	}
+	for i := range children {
+		if _, err := visit(i); err != nil {
+			return nil, err
+		}
+	}
+	return depths, nil
+}
+
+func orderByDepth(depths []int) []int {
+	order := make([]int, len(depths))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		return cmp.Or(cmp.Compare(depths[b], depths[a]), cmp.Compare(a, b))
+	})
+	return order
+}
+
+const (
+	nodePending uint8 = iota
+	nodeRunning
+	nodePassed
+	nodeSkipped
+	nodeFailed
+	nodeBlocked
+	nodeCanceled
+)
+
+type dagTaskDone[S any] struct {
+	res   GoroutineTaskResult[S]
+	early bool
+}
+
+type dagExec[S any] struct {
+	name       string
+	cfg        GoroutinesConfig[S]
+	tasks      []GoroutineTask[S]
+	topo       *dagTopology
+	live       S
+	states     []uint8
+	readyBuf   []int
+	settled    []GoroutineTaskResult[S]
+	running    int
+	limit      int
+	halted     bool
+	succeeded  int
+	errs       []error
+	doneCh     chan dagTaskDone[S]
+	fanCtx     context.Context
+	cancelFail context.CancelCauseFunc
+}
+
+func (e *dagExec[S]) schedule() (dagTaskDone[S], bool) {
+	for {
+		progressed := false
+		e.readyBuf = e.readyBuf[:0]
+		for _, idx := range e.topo.order {
+			if e.states[idx] != nodePending || !e.depsReady(idx) || e.ownsLocked(idx, e.readyBuf) {
+				continue
+			}
+			if e.halted || e.fanCtx.Err() != nil {
+				e.states[idx] = nodeCanceled
+				progressed = true
+				continue
+			}
+			if t := e.tasks[idx]; t.When != nil && !t.When(e.live) {
+				e.skipTask(idx)
+				progressed = true
+				continue
+			}
+			if e.running+len(e.readyBuf) < e.limit {
+				e.readyBuf = append(e.readyBuf, idx)
+			}
+		}
+		if progressed {
+			continue
+		}
+		if e.running == 0 && len(e.readyBuf) == 1 {
+			return e.runInline(e.readyBuf[0]), true
+		}
+		for _, idx := range e.readyBuf {
+			e.launchTask(idx)
+		}
+		return dagTaskDone[S]{}, false
+	}
+}
+
+func (e *dagExec[S]) depsReady(idx int) bool {
+	for _, p := range e.topo.parents[idx] {
+		if st := e.states[p]; st != nodePassed && st != nodeSkipped {
+			return false
+		}
+	}
+	return true
+}
+
+func (e *dagExec[S]) ownsLocked(idx int, staged []int) bool {
+	cand := e.tasks[idx]
+	if cand.ReadOnly || len(cand.Owns) == 0 {
+		return false
+	}
+	return hasActiveConflict(e.states, staged, func(otherIdx int) bool {
+		return e.conflicts(otherIdx, cand)
+	})
+}
+
+func hasActiveConflict(states []uint8, staged []int, conflict func(int) bool) bool {
+	for i, st := range states {
+		if st == nodeRunning && conflict(i) {
+			return true
+		}
+	}
+	for _, sIdx := range staged {
+		if conflict(sIdx) {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *dagExec[S]) conflicts(otherIdx int, cand GoroutineTask[S]) bool {
+	other := e.tasks[otherIdx]
+	return !other.ReadOnly && len(other.Owns) > 0 && len(overlapEvidence(other.Owns, cand.Owns)) > 0
+}
+
+func (e *dagExec[S]) skipTask(idx int) {
+	key := e.topo.keys[idx]
+	e.states[idx] = nodeSkipped
+	emitStageEvent(e.fanCtx, e.name, key, "", "", "", EventStageComplete, status.WorkSkipped, 0, nil)
+	res := GoroutineTaskResult[S]{Index: idx, Key: key, Status: status.WorkSkipped, State: e.live}
+	if e.settled != nil {
+		e.settled = append(e.settled, res)
+	}
+	if e.cfg.AfterTask != nil {
+		e.cfg.AfterTask(e.fanCtx, res)
+	}
+}
+
+func (e *dagExec[S]) runInline(idx int) dagTaskDone[S] {
+	in := e.live
+	if e.cfg.Clone != nil {
+		in = e.cfg.Clone(e.live)
+	}
+	e.states[idx] = nodeRunning
+	e.running++
+	return runDAGTask(e.fanCtx, e.name, e.cfg.UseContextLimiter, idx, e.topo.keys[idx], e.tasks[idx].Workflow, in)
+}
+
+func (e *dagExec[S]) launchTask(idx int) {
+	in := e.live
+	if e.cfg.Clone != nil {
+		in = e.cfg.Clone(e.live)
+	}
+	e.states[idx] = nodeRunning
+	e.running++
+	key := e.topo.keys[idx]
+	wf := e.tasks[idx].Workflow
+	go func() {
+		e.doneCh <- runDAGTask(e.fanCtx, e.name, e.cfg.UseContextLimiter, idx, key, wf, in)
+	}()
+}
+
+func runDAGTask[S any](
+	ctx context.Context, wfName string, useLimiter bool, idx int, key string, wf Workflow[S], in S,
+) dagTaskDone[S] {
+	res := GoroutineTaskResult[S]{Index: idx, Key: key, State: in}
+	if err := ctx.Err(); err != nil {
+		res.Status, res.Err = status.WorkCanceled, err
+		return dagTaskDone[S]{res: res}
+	}
+	if useLimiter {
+		if acquire := LimiterFromContext(ctx); acquire != nil {
+			release, err := acquire(ctx)
+			if err != nil {
+				res.Status, res.Err = status.WorkCanceled, err
+				return dagTaskDone[S]{res: res}
+			}
+			defer release()
+		}
 	}
 	started := time.Now()
-	emitStageEvent(ctx, wfName, stepName, "", "", "", EventStageStart, "", 0, nil)
-	next, err := step.Run(ctx, state)
-	elapsed := time.Since(started)
+	emitStageEvent(ctx, wfName, key, "", "", "", EventStageStart, "", 0, nil)
+	out, err := wf.Dispatch(ctx, in)
+	res.State, res.Duration = out, time.Since(started)
 	early := errors.Is(err, ErrEarlyExit)
 	if early {
 		err = nil
 	}
-	if hooks.AfterStep != nil {
-		hooks.AfterStep(ctx, stepName, idx, next, elapsed, err)
-	}
-	st := status.WorkPassed
+	res.Err = err
+	res.Status = status.WorkPassed
 	if err != nil {
-		st = status.WorkFailed
+		res.Status = status.WorkFailed
 	}
-	emitStageEvent(ctx, wfName, stepName, "", "", "", EventStageComplete, st, float64(elapsed)/float64(time.Millisecond), err)
-	if err != nil {
-		return state, false, fmt.Errorf("sequential step %s failed: %w", stepName, err)
-	}
-	return next, early, nil
+	emitStageEvent(ctx, wfName, key, "", "", "", EventStageComplete, res.Status, float64(res.Duration)/float64(time.Millisecond), err)
+	return dagTaskDone[S]{res: res, early: early}
 }
 
-// ParallelBranch is one concurrent lane inside ParallelOrchestrator: either a single job or a sequential sub-pipeline.
+func (e *dagExec[S]) settle(done dagTaskDone[S]) {
+	e.running--
+	res := done.res
+	if res.Err == nil {
+		if e.cfg.Fold != nil {
+			folded, fErr := e.cfg.Fold(e.live, res)
+			if fErr != nil {
+				res.Err = fmt.Errorf("fold: %w", fErr)
+				res.Status = status.WorkFailed
+			} else {
+				e.live = folded
+			}
+		} else {
+			e.live = res.State
+		}
+	}
+	if res.Err == nil {
+		e.states[res.Index] = nodePassed
+		e.succeeded++
+		if done.early {
+			e.halted = true
+			e.markPending(nodeSkipped)
+		}
+	} else {
+		e.states[res.Index] = nodeFailed
+		e.errs = append(e.errs, fmt.Errorf("goroutines task %s: %w", res.Key, res.Err))
+		if e.cfg.Policy == ParallelFailFast {
+			e.halted = true
+			e.cancelFail(res.Err)
+			e.markPending(nodeCanceled)
+		} else {
+			e.blockSubtree(res.Index)
+		}
+	}
+	if e.settled != nil {
+		e.settled = append(e.settled, res)
+	}
+	if e.cfg.AfterTask != nil {
+		e.cfg.AfterTask(e.fanCtx, res)
+	}
+}
+
+func (e *dagExec[S]) markPending(st uint8) {
+	for i, cur := range e.states {
+		if cur == nodePending {
+			e.states[i] = st
+		}
+	}
+}
+
+func (e *dagExec[S]) blockSubtree(idx int) {
+	walkPendingSubtree(e.topo.children, e.states, idx, func(child int) {
+		e.states[child] = nodeBlocked
+	})
+}
+
+func walkPendingSubtree(children [][]int, states []uint8, root int, visit func(int)) {
+	for _, child := range children[root] {
+		if states[child] == nodePending {
+			visit(child)
+			walkPendingSubtree(children, states, child, visit)
+		}
+	}
+}
+
+func (e *dagExec[S]) finish() (S, error) {
+	if len(e.errs) == 0 {
+		return e.live, nil
+	}
+	if e.cfg.Policy == ParallelBestEffort && e.succeeded > 0 {
+		return e.live, nil
+	}
+	if err := e.fanCtx.Err(); len(e.errs) == 0 && err != nil {
+		return e.live, err
+	}
+	return e.live, errors.Join(e.errs...)
+}
+
+// ParallelBranch is one concurrent lane inside ParallelOrchestrator: either a single job or a nested Workflow[S].
 type ParallelBranch[S any] struct {
 	Name     string
 	Workflow Workflow[S]
@@ -228,12 +607,12 @@ func BranchFunc[S any](name string, fn StageFunc[S]) ParallelBranch[S] {
 	return ParallelBranch[S]{Name: strings.TrimSpace(name), Workflow: FuncWorkflow(name, fn)}
 }
 
-// BranchSequential builds a parallel lane whose own work is a sequential chain of steps completed one after another.
-func BranchSequential[S any](name string, steps ...SequentialStep[S]) ParallelBranch[S] {
-	return ParallelBranch[S]{Name: strings.TrimSpace(name), Workflow: NewSequentialOrchestrator(name, steps...)}
+// BranchGoroutines builds a parallel lane whose own work is an in-process barrier-free goroutines DAG.
+func BranchGoroutines[S any](name string, cfg GoroutinesConfig[S], tasks ...GoroutineTask[S]) ParallelBranch[S] {
+	return ParallelBranch[S]{Name: strings.TrimSpace(name), Workflow: NewGoroutinesOrchestrator(name, cfg, tasks...)}
 }
 
-// BranchWorkflow adapts any Workflow[S] (SubWorkflow, Loop, Sequential, Goroutines, or AgentWorkflow) as a branch.
+// BranchWorkflow adapts any Workflow[S] (SubWorkflow, Loop, Goroutines, Parallel, or ConcurrentAgent) as a branch.
 func BranchWorkflow[S any](wf Workflow[S]) ParallelBranch[S] {
 	if wf == nil {
 		return ParallelBranch[S]{}
@@ -260,7 +639,7 @@ type ParallelConfig[S any] struct {
 	Merge             func(base S, results []ParallelBranchResult[S]) (S, error)
 }
 
-// ParallelOrchestrator runs single jobs or sequential sub-pipelines concurrently and folds results in plan order.
+// ParallelOrchestrator runs single jobs or nested workflows concurrently and folds results in plan order.
 type ParallelOrchestrator[S any] struct {
 	name     string
 	cfg      ParallelConfig[S]
@@ -268,7 +647,7 @@ type ParallelOrchestrator[S any] struct {
 	mu       sync.RWMutex
 }
 
-// NewParallelOrchestrator creates a reusable parallel workflow supporting single jobs and sequential lane branches.
+// NewParallelOrchestrator creates a reusable parallel workflow supporting single jobs and nested workflow branches.
 func NewParallelOrchestrator[S any](
 	name string, cfg ParallelConfig[S], branches ...ParallelBranch[S],
 ) *ParallelOrchestrator[S] {

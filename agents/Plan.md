@@ -4,7 +4,7 @@ description: >-
   Planning on the session model: an architect that gathers codegraph evidence, decides between approaches, and returns
   a dated plan in docs/templates/plan.md shape with a tickable Tasks checklist of YAML task blocks.
 disallowedTools: [Agent]
-uses: [cli:graph, mcp:graph, cli:rg]
+uses: [cli:graph, mcp:graph, mcp:codemode, cli:rg]
 model: inherit
 ---
 

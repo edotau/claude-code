@@ -202,9 +202,14 @@ func executeWorkflowDoc(
 ) int {
 	doc = workflow.ApplyLoopOverrides(doc, opts)
 	workdir := workflow.ResolveWorkdir(opts.Workdir)
+	agentsDir := strings.TrimSpace(opts.AgentsDir)
+	if agentsDir == "" {
+		agentsDir = filepath.Join(paths.ConfigDir(), "agents")
+	}
+	roster := workflow.LoadRosterDir(agentsDir)
 	sharedMem, closeMem := eval.OpenMemory(ctx, opts.Session)
 	defer closeMem()
-	tools, closeMCP := mountWorkflowMCPTools(ctx, doc, workdir, sharedToolRegistry())
+	tools, closeMCP := mountWorkflowMCPTools(ctx, doc, workdir, roster, opts.AgentType, sharedToolRegistry())
 	defer closeMCP()
 	stepExec := &cliStepExecutor{}
 	defer stepExec.Close()
@@ -215,12 +220,9 @@ func executeWorkflowDoc(
 	if err != nil {
 		return verb.FailRuntime(streams, "workflow run", err)
 	}
-	agentsDir := strings.TrimSpace(opts.AgentsDir)
-	if agentsDir == "" {
-		agentsDir = filepath.Join(paths.ConfigDir(), "agents")
-	}
 	eng := &workflow.Engine{
 		Base:           subagents.LaunchSpec{Workdir: workdir, Owner: agents.HostSession(), AgentType: strings.TrimSpace(opts.AgentType)},
+		Roster:         roster,
 		AgentsDir:      agentsDir,
 		Concurrency:    opts.Concurrency,
 		MaxDepth:       opts.MaxDepth,

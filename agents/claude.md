@@ -7,7 +7,7 @@ description: >-
   belongs to the Plan agent.
 color: blue
 disallowedTools: [Agent]
-uses: [cli:graph, mcp:graph, cli:rg]
+uses: [cli:graph, mcp:graph, mcp:codemode, cli:rg]
 model: sonnet
 maxTurns: 500
 ---
@@ -75,6 +75,8 @@ runs simplify in report-only form, then review.
 - Read a file before you Write or Edit it; edit source with Edit or Write, never `sed -i`.
 - Pick the simplest working solution; every changed line traces to the task (`rules/principles.md`).
 - Never wait with a foreground `sleep`; never print a credential; delete only files the brief owns or scratch files.
+- For independent non-sequential checks, slices, or scripts inside your task, run them concurrently in Go goroutines
+  via `run_goroutines` (`claude-code agents codemode --goroutines`) with `after` and `owns` rather than spawning subagents.
 
 ### Implement
 

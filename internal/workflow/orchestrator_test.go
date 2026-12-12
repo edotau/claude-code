@@ -3,41 +3,44 @@ package workflow_test
 import (
 	"context"
 	"errors"
+	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/workflow"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
-	"time"
-
-	"github.com/edotau/claude-code/internal/workflow"
 )
 
-func TestSequentialOrchestratorStateChainingSkipAndEarlyExit(t *testing.T) {
-	var hooks []string
-	seq := workflow.NewSequentialOrchestrator("seq-test",
-		workflow.StepFunc("a", func(_ context.Context, s string) (string, error) { return s + "->a", nil }),
-		workflow.SequentialStep[string]{
-			Name: "skip-me",
-			When: func(string) bool { return false },
-			Run:  func(_ context.Context, s string) (string, error) { return s + "->bad", nil },
+func TestGoroutinesOrchestratorChainingSkipOwnsAndEarlyExit(t *testing.T) {
+	var seen []string
+	orch := workflow.NewGoroutinesOrchestrator("gor-test", workflow.GoroutinesConfig[string]{
+		Concurrency: 2,
+		AfterTask: func(_ context.Context, res workflow.GoroutineTaskResult[string]) {
+			if res.Status == status.WorkPassed {
+				seen = append(seen, res.Key)
+			}
 		},
-		workflow.StepFunc("b", func(_ context.Context, s string) (string, error) { return s + "->b", workflow.ErrEarlyExit }),
-		workflow.StepFunc("c", func(_ context.Context, s string) (string, error) { return s + "->c", nil }),
-	).WithHooks(workflow.SequentialHooks[string]{
-		AfterStep: func(_ context.Context, step string, _ int, _ string, _ time.Duration, _ error) {
-			hooks = append(hooks, step)
+	},
+		workflow.TaskFunc("a", func(_ context.Context, s string) (string, error) { return s + "->a", nil }),
+		workflow.GoroutineTask[string]{
+			Key:      "skip-me",
+			After:    []string{"a"},
+			When:     func(string) bool { return false },
+			Workflow: workflow.FuncWorkflow("skip-me", func(_ context.Context, s string) (string, error) { return s + "->bad", nil }),
 		},
-	})
-	got, err := seq.Dispatch(t.Context(), "start")
+		workflow.TaskFunc("b", func(_ context.Context, s string) (string, error) { return s + "->b", workflow.ErrEarlyExit }, "skip-me"),
+		workflow.TaskFunc("c", func(_ context.Context, s string) (string, error) { return s + "->c", nil }, "b"),
+	)
+	got, err := orch.Dispatch(t.Context(), "start")
 	if err != nil || got != "start->a->b" {
-		t.Fatalf("Sequential.Dispatch = (%q, %v), want start->a->b", got, err)
+		t.Fatalf("GoroutinesOrchestrator.Dispatch = (%q, %v), want start->a->b", got, err)
 	}
-	if !slices.Equal(hooks, []string{"a", "b"}) {
-		t.Fatalf("AfterStep hooks = %v, want [a b]", hooks)
+	if !slices.Equal(seen, []string{"a", "b"}) {
+		t.Fatalf("AfterTask passed keys = %v, want [a b]", seen)
 	}
 }
 
-func TestParallelOrchestratorSingleAndSequentialLanes(t *testing.T) {
+func TestParallelOrchestratorSingleAndGoroutinesLanes(t *testing.T) {
 	par := workflow.NewParallelOrchestrator("par-lanes", workflow.ParallelConfig[string]{
 		Policy:      workflow.ParallelBestEffort,
 		Concurrency: 3,
@@ -52,14 +55,14 @@ func TestParallelOrchestratorSingleAndSequentialLanes(t *testing.T) {
 		},
 	},
 		workflow.BranchFunc("single", func(_ context.Context, s string) (string, error) { return s + "+1", nil }),
-		workflow.BranchSequential("lane-seq",
-			workflow.StepFunc("s1", func(_ context.Context, s string) (string, error) { return s + "+a", nil }),
-			workflow.StepFunc("s2", func(_ context.Context, s string) (string, error) { return s + "+b", nil }),
+		workflow.BranchGoroutines("lane-gor", workflow.GoroutinesConfig[string]{Concurrency: 2},
+			workflow.TaskFunc("s1", func(_ context.Context, s string) (string, error) { return s + "+a", nil }),
+			workflow.TaskFunc("s2", func(_ context.Context, s string) (string, error) { return s + "+b", nil }, "s1"),
 		),
 		workflow.BranchFunc("fail-branch", func(_ context.Context, _ string) (string, error) { return "", errors.New("boom") }),
 	)
 	got, err := par.Dispatch(t.Context(), "in")
-	if err != nil || got != "in|single:in+1,lane-seq:in+a+b" {
+	if err != nil || got != "in|single:in+1,lane-gor:in+a+b" {
 		t.Fatalf("Parallel.Dispatch = (%q, %v)", got, err)
 	}
 	failFast := workflow.NewParallelOrchestrator("par-ff", workflow.ParallelConfig[string]{Policy: workflow.ParallelFailFast},
@@ -77,8 +80,8 @@ func TestParallelOrchestratorSingleAndSequentialLanes(t *testing.T) {
 func TestSubWorkflowNestingDepthStatsAndEvents(t *testing.T) {
 	var events []workflow.StreamEvent
 	var mu sync.Mutex
-	leaf := workflow.NewSequentialSubWorkflow("leaf",
-		workflow.StepFunc("work", func(_ context.Context, n int) (int, error) { return n + 1, nil }),
+	leaf := workflow.NewGoroutinesSubWorkflow("leaf", workflow.GoroutinesConfig[int]{},
+		workflow.TaskFunc("work", func(_ context.Context, n int) (int, error) { return n + 1, nil }),
 	)
 	parent := workflow.NewSubWorkflow("parent", leaf, workflow.WithSubWorkflowOnEvent[int](func(ev workflow.StreamEvent) {
 		mu.Lock()

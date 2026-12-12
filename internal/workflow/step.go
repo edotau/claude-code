@@ -79,6 +79,7 @@ func union(specs ...subagents.Brief) subagents.Brief {
 
 // copyBrief deep-copies every non-empty slice and map of a brief, so no two leaves share backing storage.
 func copyBrief(b subagents.Brief) subagents.Brief {
+	b.After = slices.Clone(b.After)
 	b.Owns = slices.Clone(b.Owns)
 	b.Context = slices.Clone(b.Context)
 	b.RuledOut = slices.Clone(b.RuledOut)
@@ -101,14 +102,6 @@ func clone[T any](v T) (T, error) {
 		return out, fmt.Errorf("pattern: copy input: %w", err)
 	}
 	return out, nil
-}
-
-// recast carries a result across a type change; the output is dropped because it has the wrong type.
-func recast[Out, X any](r Result[X]) Result[Out] {
-	return Result[Out]{
-		ID: r.ID, Status: r.Status, Done: r.Done, Patch: r.Patch, Touched: r.Touched, Err: r.Err,
-		Leaves: r.Leaves, Consolidation: r.Consolidation, Loop: r.Loop,
-	}
 }
 
 // concatLeaves joins leaf lists in plan order and numbers them by position.
@@ -201,40 +194,6 @@ func (br branch[K, In, Out]) Spec() (subagents.Brief, bool) {
 		ok = ok && has
 	}
 	return union(specs...), ok
-}
-
-// chain runs first, then second on first's output.
-type chain[A, B, C any] struct {
-	first  Step[A, B]
-	second Step[B, C]
-}
-
-// Chain runs first, then second on its output; the types meet at B, so a mismatched chain does not compile.
-// A failed first step ends the chain; Patch and Touched are the last step's, Leaves lists both steps' leaves.
-func Chain[A, B, C any](first Step[A, B], second Step[B, C]) Step[A, C] {
-	return chain[A, B, C]{first: first, second: second}
-}
-
-// Run runs both steps in order; each mints its own dispatch ids.
-func (c chain[A, B, C]) Run(ctx context.Context, b Brief[A]) (Result[C], error) {
-	run := b.Brief
-	run.ID = ""
-	r1, err := c.first.Run(ctx, Brief[A]{Brief: run, Input: b.Input})
-	if err != nil || r1.Status == status.ResultFailed {
-		return recast[C](r1), err
-	}
-	r2, err := c.second.Run(ctx, Brief[B]{Brief: run, Input: r1.Output})
-	r2.Leaves = concatLeaves(r1.Leaves, r2.Leaves)
-	r2.Status = worse(r1.Status, r2.Status)
-	r2.ID = ""
-	return r2, err
-}
-
-// Spec is what either step may write.
-func (c chain[A, B, C]) Spec() (subagents.Brief, bool) {
-	s1, ok1 := specOf(c.first)
-	s2, ok2 := specOf(c.second)
-	return union(s1, s2), ok1 && ok2
 }
 
 // LoopOptions bounds a loop and says when it may end before the bound.

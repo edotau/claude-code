@@ -74,13 +74,14 @@ type FunctionTool interface {
 
 ## Workflows, Streaming, Memory & Exit Loops
 
-`internal/workflow` executes typed `SKILL.md` stages or Go-authored graphs (`Sequential`, `Parallel`, `DAG`) with
+`internal/workflow` executes typed `SKILL.md` stages or Go-authored graphs (`GoroutinesOrchestrator`, `ConcurrentAgent`,
+`Parallel`, `DAG`) with
 shared dispatch bounds (`workflow.BoundedExecutor`), working memory, and live streaming (`Engine.RunStream`):
 
 - **Parallel policies, patterns & early exit:** `ParallelPolicy` (`--parallel-policy` or doc `parallel:`) supports
   `all` (default), `fail_fast` (cancels siblings via `context.WithCancelCause` on first hard failure), and
   `best_effort` (keeps partial results; `workflow.BestEffort` + `MinSuccess`); `workflow.Options.Timeout` is the wall
-  clock a fan-out's members share. `internal/workflow` adds typed
+  clock a fan-out's members share. `internal/workflow` adds typed `GoroutinesPool`,
   `Waves`, `Tournament`, `LeafWith`, `LoopWith` (`LoopOptions`: bound, timeout, `Until`, `NextBase`; the result's
   `Loop` holds the `status.LoopExit` and round count) and `ProviderSlots` + `Spillover`; `workflow.AsStep` composes
   sub-workflows and

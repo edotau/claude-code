@@ -16,7 +16,7 @@ import (
 	"github.com/edotau/claude-code/internal/workflow"
 )
 
-// RunState holds the chained state passed through the review workflow's sequential, parallel, and loop stages.
+// RunState holds the chained state passed through the review workflow's prepare, parallel, and loop stages.
 type RunState struct {
 	Config    Config
 	Assembled ReviewContext
@@ -29,13 +29,12 @@ type RunState struct {
 	Stopped   bool
 }
 
-// NewWorkflow composes review as a reusable workflow.SubWorkflow: an in-process SequentialOrchestrator for
-// setup/diff/sharding/ledger, followed by a LoopOrchestrator whose rounds run reviewers via ParallelOrchestrator.
+// NewWorkflow composes review as a reusable workflow.SubWorkflow: synchronous diff/sharding/ledger preparation
+// followed by a LoopOrchestrator whose rounds run reviewers via ParallelOrchestrator.
 func NewWorkflow(cfg Config) *workflow.SubWorkflow[RunState] {
-	prep := newReviewPrepareWorkflow()
 	rounds := newReviewRoundsWorkflow(cfg.Rounds)
 	return workflow.NewSubWorkflow("review", workflow.FuncWorkflow("review", func(ctx context.Context, st RunState) (RunState, error) {
-		st, err := prep.Dispatch(ctx, st)
+		st, err := prepareReviewState(ctx, st)
 		if err != nil {
 			return st, err
 		}
@@ -44,28 +43,26 @@ func NewWorkflow(cfg Config) *workflow.SubWorkflow[RunState] {
 	}))
 }
 
-func newReviewPrepareWorkflow() *workflow.SequentialOrchestrator[RunState] {
-	return workflow.NewSequentialOrchestrator("review-prepare",
-		workflow.StepFunc("prepare", func(ctx context.Context, st RunState) (RunState, error) {
-			cfg, err := prepare(ctx, st.Config)
-			st.Config = cfg
-			return st, err
-		}),
-		workflow.StepFunc("context", contextStep),
-		workflow.StepFunc("shards", func(ctx context.Context, st RunState) (RunState, error) {
-			shards, err := contexts(ctx, st.Config, st.Assembled)
-			if err != nil {
-				return st, err
-			}
-			st.Shards = shards
-			return st, nil
-		}),
-		workflow.StepFunc("ledger", func(_ context.Context, st RunState) (RunState, error) {
-			ledger, err := openLedger(st.Config, st.PatchID)
-			st.Ledger = ledger
-			return st, err
-		}),
-	)
+func prepareReviewState(ctx context.Context, st RunState) (RunState, error) {
+	if err := ctx.Err(); err != nil {
+		return st, err
+	}
+	cfg, err := prepare(ctx, st.Config)
+	st.Config = cfg
+	if err != nil {
+		return st, err
+	}
+	if st, err = contextStep(ctx, st); err != nil {
+		return st, err
+	}
+	shards, err := contexts(ctx, st.Config, st.Assembled)
+	if err != nil {
+		return st, err
+	}
+	st.Shards = shards
+	ledger, err := openLedger(st.Config, st.PatchID)
+	st.Ledger = ledger
+	return st, err
 }
 
 // contextStep reads base..head once and derives the parsed diffs, the graph context and the patch id from that text.

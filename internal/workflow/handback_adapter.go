@@ -169,10 +169,14 @@ func judgedStatus(c subagents.Completion, requiresHandback bool) status.WorkStat
 func (r *execution) checkOutput(ctx context.Context, st skilldoc.Stage, result StageReport) StageReport {
 	var err error
 	if !isJSONNormalized(result.Output) {
-		var raw []byte
-		raw, err = json.Marshal(result.Output)
-		if err == nil {
-			err = json.Unmarshal(raw, &result.Output)
+		raw, marshalErr := json.Marshal(result.Output)
+		if marshalErr != nil {
+			err = marshalErr
+		} else {
+			var norm any
+			if err = json.Unmarshal(raw, &norm); err == nil {
+				result.Output = norm
+			}
 		}
 	}
 	if err == nil {
@@ -285,7 +289,7 @@ type schemaCache struct {
 }
 
 func newSchemaCache() *schemaCache {
-	return &schemaCache{items: make(map[string]compiledSchema)}
+	return &schemaCache{}
 }
 
 func (r *execution) compileSchema(dir string, ref skilldoc.SchemaRef) (compiledSchema, error) {
@@ -319,6 +323,9 @@ func (r *execution) compileSchema(dir string, ref skilldoc.SchemaRef) (compiledS
 	ent := compiledSchema{raw: raw, validate: resolved.Validate}
 	if r.schemas != nil {
 		r.schemas.mu.Lock()
+		if r.schemas.items == nil {
+			r.schemas.items = make(map[string]compiledSchema)
+		}
 		r.schemas.items[key] = ent
 		r.schemas.mu.Unlock()
 	}

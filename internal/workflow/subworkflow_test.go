@@ -27,7 +27,7 @@ type subOut struct {
 }
 
 func TestAsStepComposesDeclarativeWorkflowIntoPatternChain(t *testing.T) {
-	doc, handlers := workflow.Sequential("summarize",
+	doc, handlers := workflow.DAG("summarize",
 		workflow.DocStep{
 			Key:      "draft",
 			ReadOnly: true,
@@ -158,7 +158,7 @@ func tracedChildStep(
 // runParentAround runs step inside a one-stage parent workflow under run-42 and returns the parent's stream events.
 func runParentAround(t *testing.T, step workflow.Step[subIn, subOut]) []workflow.StreamEvent {
 	t.Helper()
-	parentDoc, parentHandlers := workflow.Sequential("parent-wf", workflow.DocStep{
+	parentDoc, parentHandlers := workflow.DAG("parent-wf", workflow.DocStep{
 		Key:      "outer",
 		ReadOnly: true,
 		Handler: func(ctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
@@ -225,7 +225,7 @@ func TestAsStepForwardsStreamEventsPathDepthAndTrace(t *testing.T) {
 }
 
 func TestAsStepEnforcesMaxDepthAndIsConcurrentSafe(t *testing.T) {
-	childDoc, childHandlers := workflow.Sequential("deep", workflow.DocStep{
+	childDoc, childHandlers := workflow.DAG("deep", workflow.DocStep{
 		Key:      "leaf",
 		ReadOnly: true,
 		Handler: func(ctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
@@ -287,7 +287,7 @@ func (c *countingTracer) Start(ctx context.Context, name string, _ ...telemetry.
 }
 
 func TestBridgeEventsCapturesNestedAsStepSpans(t *testing.T) {
-	childDoc, childHandlers := workflow.Sequential("child", workflow.DocStep{
+	childDoc, childHandlers := workflow.DAG("child", workflow.DocStep{
 		Key: "work", ReadOnly: true,
 		Handler: func(context.Context, skilldoc.Stage, workflow.Vars) (any, error) { return "done", nil },
 	})
@@ -299,7 +299,7 @@ func TestBridgeEventsCapturesNestedAsStepSpans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parentDoc, parentHandlers := workflow.Sequential("parent", workflow.DocStep{
+	parentDoc, parentHandlers := workflow.DAG("parent", workflow.DocStep{
 		Key: "call", ReadOnly: true,
 		Handler: func(ctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			res, runErr := step.Run(ctx, workflow.Brief[subIn]{Input: subIn{Topic: "otel"}})

@@ -190,3 +190,30 @@ print(sum(1 for r in res if r.get("result", {}).get("ok")))
 		}
 	}
 }
+
+func BenchmarkGoroutines20Calls(b *testing.B) {
+	hub := newBenchHub(10)
+	defer func() { _ = hub.Close() }()
+	tasks := make([]GoroutinesTaskSpec, 20)
+	for i := range tasks {
+		var after []string
+		if i >= 4 {
+			after = []string{fmt.Sprintf("t%02d", i-4)}
+		}
+		tasks[i] = GoroutinesTaskSpec{
+			Key:   fmt.Sprintf("t%02d", i),
+			After: after,
+			Call:  "graph.graph_callers",
+			Args:  map[string]any{"i": i},
+		}
+	}
+	req := GoroutinesRequest{Concurrency: 8, Tasks: tasks}
+	ctx := context.Background()
+	b.ReportAllocs()
+	for b.Loop() {
+		res, err := hub.ExecGoroutines(ctx, req)
+		if err != nil || len(res.Tasks) != 20 {
+			b.Fatalf("ExecGoroutines = (%+v, %v)", res, err)
+		}
+	}
+}

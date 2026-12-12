@@ -89,6 +89,7 @@ func (h *Hub) rpcHandler(token string) http.Handler {
 	mux.HandleFunc("/store", h.handleRPCStore)
 	mux.HandleFunc("/load", h.handleRPCLoad)
 	mux.HandleFunc("/swarm", h.handleRPCSwarm)
+	mux.HandleFunc("/goroutines", h.handleRPCGoroutines)
 	mux.HandleFunc("/slice", h.handleRPCSlice)
 	want := []byte("Bearer " + token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -326,6 +327,16 @@ def swarm(tasks, schema=None, workdir="", parent="", resume=True):
 def swarm_results(parent=""):
     return _req("GET", "/swarm?" + urllib.parse.urlencode({"parent": parent}))
 
+def goroutines(tasks, concurrency=0, policy="", timeout_ms=0):
+    body = {"tasks": tasks}
+    if concurrency > 0:
+        body["concurrency"] = concurrency
+    if policy:
+        body["policy"] = policy
+    if timeout_ms > 0:
+        body["timeout_ms"] = timeout_ms
+    return _req("POST", "/goroutines", body)
+
 def slice(targets=None, callers=5, max_lines=160, no_callers=False, tests=False, root="", grep="", fixed_strings=False):
     if isinstance(targets, str):
         targets = [targets]
@@ -375,6 +386,7 @@ module.exports = {
   },
   swarm: (tasks, opts = {}) => req("POST", "/swarm", { tasks, ...opts }),
   swarmResults: (parent = "") => req("GET", "/swarm?" + new URLSearchParams({ parent })),
+  goroutines: (tasks, opts = {}) => req("POST", "/goroutines", { tasks, ...opts }),
   slice: (targets = [], opts = {}) => req("POST", "/slice", { targets: Array.isArray(targets) ? targets : [targets], ...opts }),
 };
 `

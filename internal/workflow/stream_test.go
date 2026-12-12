@@ -41,7 +41,7 @@ func TestStreamDeltaCoalescesNonBlockingUnderBackpressure(t *testing.T) {
 		},
 	}
 	exec := nonBlockingDeltaExec{deltasDone: make(chan struct{}), count: 100}
-	doc, _ := workflow.Sequential("bp", workflow.AgentStep("a", "burst"))
+	doc, _ := workflow.DAG("bp", workflow.AgentStep("a", "burst"))
 	stream := (&workflow.Engine{Base: base}).RunStream(t.Context(), doc, nil, exec, workflow.WithBufferSize(1))
 	// Producer must finish all 100 deltas before consumer reads a single event from Chunks().
 	<-exec.deltasDone

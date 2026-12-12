@@ -6,17 +6,19 @@ import (
 
 	"github.com/edotau/claude-code/internal/agents"
 	"github.com/edotau/claude-code/internal/core/capability"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/mcp"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
 
-// mountWorkflowMCPTools lazily mounts MCP servers only when doc declares uses: [mcp:...].
+// mountWorkflowMCPTools lazily mounts MCP servers declared by doc or matched roster entries.
 func mountWorkflowMCPTools(
-	ctx context.Context, doc *skilldoc.Doc, workdir string, base capability.ToolInvoker,
+	ctx context.Context, doc *skilldoc.Doc, workdir string,
+	roster subagents.Roster, defaultAgentType string, base capability.ToolInvoker,
 ) (capability.ToolInvoker, func()) {
-	requested := agents.RequestedMCPServers(doc)
+	requested := agents.RequestedMCPServersWithRoster(doc, roster, defaultAgentType)
 	if len(requested) == 0 {
 		return base, func() {}
 	}

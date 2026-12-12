@@ -140,9 +140,12 @@ func TestCodemodeMetaMCPBridgeAndDiscovery(t *testing.T) {
 		gotTools = append(gotTools, tool.Name)
 	}
 	slices.Sort(gotTools)
-	if !slices.Equal(gotTools, []string{"describe_tool", "graph_slice", "list_tools", "run_script", "search_tools"}) {
+	if !slices.Equal(gotTools, []string{"describe_tool", "graph_slice", "list_tools", "run_goroutines", "run_script", "search_tools"}) {
 		t.Fatalf("ListTools = %v", gotTools)
 	}
+	assertCallContains(t, ctx, cs, "run_goroutines", map[string]any{
+		"tasks": []map[string]any{{"key": "t1", "call": "demo.add_nums", "args": map[string]any{"a": 7, "b": 8}}},
+	}, `"sum":15`)
 	assertCallContains(t, ctx, cs, "search_tools", map[string]any{"query": "integers"}, "demo.add_nums")
 	assertCallContains(t, ctx, cs, "describe_tool", map[string]any{"server": "demo", "tool": "add_nums"}, `"first addend"`)
 	assertCallContains(t, ctx, cs, "run_script", map[string]any{

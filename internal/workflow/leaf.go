@@ -383,3 +383,13 @@ func WithDeadline(d time.Duration) LeafOption {
 func WithRoster(entry subagents.RosterEntry) LeafOption {
 	return func(b *subagents.Brief) { entry.ApplyDefaults(b) }
 }
+
+// WithKey assigns the leaf's DAG order key so downstream nodes can reference it in After.
+func WithKey(key ids.OrderKey) LeafOption {
+	return func(b *subagents.Brief) { b.Key = key }
+}
+
+// WithAfter declares upstream DAG node keys that must pass before this leaf starts.
+func WithAfter(keys ...ids.OrderKey) LeafOption {
+	return func(b *subagents.Brief) { b.After = append(slices.Clone(b.After), keys...) }
+}

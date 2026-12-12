@@ -100,7 +100,7 @@ func TestEngineAgentAndFanOut(t *testing.T) {
 
 func TestRunLoopConvergenceUntilAndNoProgress(t *testing.T) {
 	// 1. Stops via until expression on iteration 2 when review.converged flips true.
-	doc, handlers := workflow.Sequential("rev", workflow.DocStep{
+	doc, handlers := workflow.DAG("rev", workflow.DocStep{
 		Key: "review",
 		Handler: func(_ context.Context, _ skilldoc.Stage, vars workflow.Vars) (any, error) {
 			iter := vars["iteration"].(int)
@@ -113,7 +113,7 @@ func TestRunLoopConvergenceUntilAndNoProgress(t *testing.T) {
 		t.Fatalf("doc loop converged = %+v, %v", rep, err)
 	}
 	// 2. Stops early via until expression on open_count.
-	doc2, h2 := workflow.Sequential("rev-until", workflow.DocStep{
+	doc2, h2 := workflow.DAG("rev-until", workflow.DocStep{
 		Key: "review",
 		Handler: func(_ context.Context, _ skilldoc.Stage, vars workflow.Vars) (any, error) {
 			iter := vars["iteration"].(int)
@@ -126,7 +126,7 @@ func TestRunLoopConvergenceUntilAndNoProgress(t *testing.T) {
 		t.Fatalf("doc loop until = %+v, %v", rep2, err)
 	}
 	// 3. Stops early on unchanged when patch_id repeats across rounds.
-	doc3, h3 := workflow.Sequential("rev-stall", workflow.DocStep{
+	doc3, h3 := workflow.DAG("rev-stall", workflow.DocStep{
 		Key: "review",
 		Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			return map[string]any{"patch_id": "same", "open_count": 2, "converged": false}, nil
@@ -185,7 +185,7 @@ func verifyLoopStreamAndWorkingMemory(t *testing.T) {
 	t.Helper()
 	ws := &stubWorkingStore{}
 	var seenRound2Memory bool
-	doc, h := workflow.Sequential("stream-mem", workflow.DocStep{
+	doc, h := workflow.DAG("stream-mem", workflow.DocStep{
 		Key: "step1", AutoMemory: true,
 		Handler: func(ctx context.Context, _ skilldoc.Stage, vars workflow.Vars) (any, error) {
 			iter := vars["iteration"].(int)
@@ -238,9 +238,9 @@ func verifyHandlersToolsAndSubWorkflowDepth(t *testing.T) {
 		}
 		return map[string]any{"ok": name}, nil
 	})
-	doc, _ := workflow.Sequential("h-test",
+	doc, _ := workflow.DAG("h-test",
 		workflow.DocStep{Key: "one", Use: "combo"},
-		workflow.DocStep{Key: "two", Use: "ext.tool"},
+		workflow.DocStep{Key: "two", Use: "ext.tool", Needs: []string{"one"}},
 	)
 	eng := &workflow.Engine{Builtins: reg.Handlers(), Tools: inv}
 	rep, err := eng.Run(t.Context(), doc, workflow.Vars{"input": "go"}, nil)
@@ -322,11 +322,11 @@ func verifyReadyQueueEarlyExitAndStreamRollup(t *testing.T) {
 	if err != nil || rep.Status != status.WorkPassed {
 		t.Fatalf("ready-queue Engine.Run = (%+v, %v)", rep, err)
 	}
-	earlyDoc, eh := workflow.Sequential("early",
+	earlyDoc, eh := workflow.DAG("early",
 		workflow.DocStep{Key: "s1", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			return map[string]any{"done": true}, workflow.ErrEarlyExit
 		}},
-		workflow.DocStep{Key: "s2", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+		workflow.DocStep{Key: "s2", Needs: []string{"s1"}, Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			return nil, errors.New("should not run after ErrEarlyExit")
 		}},
 	)
@@ -360,7 +360,7 @@ func verifyStreamRollupAndStageTimeout(t *testing.T) {
 			Spend:  meter.Spend{USDMicros: 42},
 		},
 	}
-	doc, _ := workflow.Sequential("stream-rollup", workflow.AgentStep("a", "say hi"))
+	doc, _ := workflow.DAG("stream-rollup", workflow.AgentStep("a", "say hi"))
 	stream := (&workflow.Engine{Base: base}).RunStream(t.Context(), doc, nil, exec, workflow.WithFlushInterval(time.Hour))
 	var deltas, tools int
 	for ev := range stream.Chunks() {
@@ -375,7 +375,7 @@ func verifyStreamRollupAndStageTimeout(t *testing.T) {
 	if err != nil || rep.Usage.TotalTokens() != 15 || rep.Spend.USDMicros != 42 || deltas != 1 || tools != 1 {
 		t.Fatalf("stream rollup = (%+v, %v) deltas=%d tools=%d", rep, err, deltas, tools)
 	}
-	hangDoc, hh := workflow.Sequential("timeout", workflow.DocStep{
+	hangDoc, hh := workflow.DAG("timeout", workflow.DocStep{
 		Key: "hang", Timeout: time.Millisecond,
 		Handler: func(ctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			<-ctx.Done()
@@ -414,11 +414,11 @@ func verifyFailFastForksAndWaitDrain(t *testing.T) {
 	}
 	<-siblingCanceled
 	// Wait() without draining Chunks() on a tiny buffer=1 must never deadlock.
-	sDoc, sh := workflow.Sequential("drain",
+	sDoc, sh := workflow.DAG("drain",
 		workflow.DocStep{Key: "s1", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			return map[string]any{"a": 1}, nil
 		}},
-		workflow.DocStep{Key: "s2", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+		workflow.DocStep{Key: "s2", Needs: []string{"s1"}, Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			return map[string]any{"b": 2}, nil
 		}},
 	)
@@ -547,11 +547,11 @@ func verifyParallelCanceledFanOut(t *testing.T) {
 
 func TestRunStreamParentCancelUnblocksFullBuffer(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
-	doc, h := workflow.Sequential("full-cancel",
+	doc, h := workflow.DAG("full-cancel",
 		workflow.DocStep{Key: "s1", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			return map[string]any{"ok": true}, nil
 		}},
-		workflow.DocStep{Key: "s2", Handler: func(sctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+		workflow.DocStep{Key: "s2", Needs: []string{"s1"}, Handler: func(sctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			<-sctx.Done()
 			return nil, sctx.Err()
 		}},

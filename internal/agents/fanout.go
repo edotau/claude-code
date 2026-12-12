@@ -44,8 +44,10 @@ func (f *briefFlag) Set(raw string) error {
 
 // fanOutPreview is what --dry-run prints for a multi-brief dispatch.
 type fanOutPreview struct {
+	Mode   string             `json:"mode,omitempty"`
 	Policy workflow.Policy    `json:"policy"`
 	Base   string             `json:"base,omitempty"`
+	Order  []ids.OrderKey     `json:"order,omitempty"`
 	Leaves []fanOutLeafReview `json:"leaves"`
 }
 
@@ -76,11 +78,11 @@ func runMultiBriefDispatch(ctx context.Context, streams verb.IO, df dispatchFlag
 		return verb.ExitUsage
 	}
 	mode := cmp.Or(strings.TrimSpace(df.mode), "fan-out")
-	if mode != "fan-out" && mode != "tournament" && mode != loopMode {
-		fmt.Fprintf(streams.Err, "claude-code agents dispatch: invalid --mode %q (want fan-out|tournament|loop)\n", mode)
+	if mode != "fan-out" && mode != goroutinesMode && mode != "tournament" && mode != loopMode {
+		fmt.Fprintf(streams.Err, "claude-code agents dispatch: invalid --mode %q (want fan-out|goroutines|tournament|loop)\n", mode)
 		return verb.ExitUsage
 	}
-	if err := checkLoopFlags(df, mode); err != nil {
+	if err := checkModeFlags(df, mode); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
 		return verb.ExitUsage
 	}
@@ -99,22 +101,42 @@ func runMultiBriefDispatch(ctx context.Context, streams verb.IO, df dispatchFlag
 		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
 		return verb.ExitUsage
 	}
-	if mode != "tournament" {
-		for i, group := range waveGroups {
-			if err := checkBriefOwns(group); err != nil {
-				fmt.Fprintf(streams.Err, "claude-code agents dispatch: wave %d: %v\n", i, err)
-				return verb.ExitUsage
-			}
-		}
+	orderKeys, err := validateModeBriefs(mode, waveGroups, flat)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
+		return verb.ExitUsage
 	}
 	repoRoot, base, beforeDirty, err := resolveFanOutBase(ctx, workdir, flat, streams.Err)
 	if err != nil {
 		return verb.FailRuntime(streams, "agents dispatch", err)
 	}
 	if df.dryRun {
-		return renderFanOutDryRun(ctx, streams, df, policy, base, flat)
+		return renderFanOutDryRun(ctx, streams, df, mode, policy, base, orderKeys, flat)
 	}
 	return execMultiBrief(ctx, streams, df, mode, policy, provSlots, repoRoot, workdir, base, beforeDirty, waveGroups, flat)
+}
+
+func validateModeBriefs(mode string, waveGroups [][]subagents.Brief, flat []subagents.Brief) ([]ids.OrderKey, error) {
+	if mode == goroutinesMode {
+		orderKeys, err := workflow.ValidateGoroutineBriefs(flat)
+		if err != nil {
+			return nil, err
+		}
+		for i, b := range flat {
+			if err := checkBriefOwns([]subagents.Brief{b}); err != nil {
+				return nil, fmt.Errorf("brief %d: %w", i, err)
+			}
+		}
+		return orderKeys, nil
+	}
+	if mode != "tournament" {
+		for i, group := range waveGroups {
+			if err := checkBriefOwns(group); err != nil {
+				return nil, fmt.Errorf("wave %d: %w", i, err)
+			}
+		}
+	}
+	return nil, nil
 }
 
 func parseFanOutPolicy(raw string) (workflow.Policy, error) {
@@ -404,9 +426,13 @@ func anyWritable(briefs []subagents.Brief) bool {
 }
 
 func renderFanOutDryRun(
-	ctx context.Context, streams verb.IO, df dispatchFlags, policy workflow.Policy, base string, briefs []subagents.Brief,
+	ctx context.Context, streams verb.IO, df dispatchFlags, mode string,
+	policy workflow.Policy, base string, orderKeys []ids.OrderKey, briefs []subagents.Brief,
 ) int {
-	prev := fanOutPreview{Policy: policy, Base: base, Leaves: make([]fanOutLeafReview, len(briefs))}
+	prev := fanOutPreview{Policy: policy, Base: base, Order: orderKeys, Leaves: make([]fanOutLeafReview, len(briefs))}
+	if mode == goroutinesMode {
+		prev.Mode = mode
+	}
 	code := verb.ExitOK
 	for i, b := range briefs {
 		plan, err := resolveBriefRoute(ctx, b, df)
@@ -419,6 +445,19 @@ func renderFanOutDryRun(
 	if df.rf.Format == "json" {
 		if jc := verb.WriteJSONExit(streams, prev); jc != verb.ExitOK {
 			return jc
+		}
+		return code
+	}
+	if mode == goroutinesMode {
+		orderStrs := make([]string, len(orderKeys))
+		for i, k := range orderKeys {
+			orderStrs[i] = string(k)
+		}
+		fmt.Fprintf(streams.Out, "goroutines: leaves=%d  policy=%s  base=%s  order=%s\n",
+			len(briefs), policy, shortSHA(base), strings.Join(orderStrs, ","))
+		for _, l := range prev.Leaves {
+			key := cmp.Or(string(l.Brief.Key), fmt.Sprintf("node-%d", l.Index+1))
+			formatDispatchRouteText(streams.Out, fmt.Sprintf("leaf %d (%s)", l.Index, key), l.Plan)
 		}
 		return code
 	}
@@ -479,6 +518,9 @@ func runPatternMode(
 	opts := workflow.Options[subagents.Handback]{
 		Policy: policy, MinSuccess: df.minSuccess, Merge: mergeHandbacks, Timeout: df.fanOutTimeout,
 	}
+	if mode == goroutinesMode {
+		return runGoroutinesMode(ctx, runner, mgr, df, opts, base, flat)
+	}
 	if anyWritable(flat) {
 		opts.Consolidate = fanOutConsolidator(mgr, df.collector, base)
 	}
@@ -504,14 +546,21 @@ func runPatternMode(
 	return wstep.Run(ctx, workflow.Brief[subagents.Handback]{Brief: subagents.Brief{Base: base}})
 }
 
-// The loop mode of agents dispatch: its --mode value and the rounds it runs when --max-iter is not given.
+// Multi-brief --mode constants and default loop round bound.
 const (
+	goroutinesMode    = "goroutines"
 	loopMode          = "loop"
 	defaultLoopRounds = 3
 )
 
-// checkLoopFlags reports what --mode loop cannot run with, before any brief is launched.
-func checkLoopFlags(df dispatchFlags, mode string) error {
+// checkModeFlags reports incompatible flag combinations for --mode goroutines or --mode loop before launching briefs.
+func checkModeFlags(df dispatchFlags, mode string) error {
+	if mode == goroutinesMode {
+		if len(df.waves) > 0 || len(df.briefs) == 0 {
+			return errors.New("--mode goroutines takes one or more --brief and no --wave")
+		}
+		return nil
+	}
 	if mode != loopMode {
 		return nil
 	}
@@ -528,6 +577,155 @@ func checkLoopFlags(df dispatchFlags, mode string) error {
 		return fmt.Errorf("--until %q: %w", df.until, err)
 	}
 	return nil
+}
+
+func runGoroutinesMode(
+	ctx context.Context, runner *workflow.Runner, mgr *lane.Pool, df dispatchFlags,
+	opts workflow.Options[subagents.Handback], base string, briefs []subagents.Brief,
+) (workflow.Result[subagents.Handback], error) {
+	nodes := make([]workflow.GoroutineNode[subagents.Handback], len(briefs))
+	for i, b := range briefs {
+		nodes[i] = workflow.GoroutineNode[subagents.Handback]{
+			Key:   b.Key,
+			After: b.After,
+			Step:  workflow.Leaf[subagents.Handback, subagents.Handback](runner, b),
+		}
+	}
+	poolOpts := workflow.GoroutinesPoolOptions[subagents.Handback]{FanOut: opts}
+	var inc *incrementalConsolidator
+	if anyWritable(briefs) {
+		inc = newIncrementalConsolidator(mgr, df.collector, base)
+		defer inc.close()
+		poolOpts.Land = inc.land
+		poolOpts.Finalize = inc.finalize
+	}
+	step, err := workflow.GoroutinesPool(runner, poolOpts, nodes...)
+	if err != nil {
+		return workflow.Result[subagents.Handback]{Status: status.ResultFailed}, err
+	}
+	return step.Run(ctx, workflow.Brief[subagents.Handback]{Brief: subagents.Brief{Base: base}})
+}
+
+type incrementalConsolidator struct {
+	mgr         *lane.Pool
+	dir         string
+	initialBase string
+	release     func()
+	landed      map[int]subagents.LeafOutcome
+	applied     int
+}
+
+func newIncrementalConsolidator(mgr *lane.Pool, collectorDir, base string) *incrementalConsolidator {
+	return &incrementalConsolidator{
+		mgr:         mgr,
+		dir:         collectorDir,
+		initialBase: base,
+		release:     func() {},
+		landed:      map[int]subagents.LeafOutcome{},
+	}
+}
+
+func (c *incrementalConsolidator) close() { c.release() }
+
+func (c *incrementalConsolidator) ensureDir(ctx context.Context, startBase string) error {
+	if c.dir != "" {
+		if c.initialBase == "" {
+			if rev, err := gitx.RevParse(ctx, c.dir, "HEAD^{commit}"); err == nil {
+				c.initialBase = rev
+			}
+		}
+		return nil
+	}
+	if c.mgr == nil {
+		return errors.New("collector worktree requires a git repo")
+	}
+	lease, err := acquirePoolLease(ctx, c.mgr, cmp.Or(startBase, c.initialBase))
+	if err != nil {
+		return fmt.Errorf("lease collector: %w", err)
+	}
+	c.dir = lease.Path
+	c.release = func() { _ = lease.Release(context.Background()) }
+	return nil
+}
+
+func (c *incrementalConsolidator) land(
+	ctx context.Context, index int, part workflow.Part,
+) (string, subagents.LeafOutcome, error) {
+	if err := c.ensureDir(ctx, part.Brief.Base); err != nil {
+		return "", part.Outcome, err
+	}
+	opts := lane.CollectOptions{
+		Dir: c.dir,
+		Redispatch: func(rctx context.Context, _ int, _ subagents.MergeConflict, newBase string) (lane.CollectLeaf, error) {
+			p, err := part.Rerun(rctx, newBase)
+			if err != nil {
+				return lane.CollectLeaf{}, err
+			}
+			return partToCollectLeaf(index, p), nil
+		},
+	}
+	rep, err := lane.Consolidate(ctx, opts, []lane.CollectLeaf{partToCollectLeaf(index, part)})
+	out := part.Outcome
+	if len(rep.Leaves) == 1 {
+		out = rep.Leaves[0]
+	}
+	out.Index = index
+	c.landed[index] = out
+	if out.Apply == status.ApplyApplied {
+		c.applied++
+	}
+	return rep.Tip, out, err
+}
+
+func (c *incrementalConsolidator) finalize(ctx context.Context, parts []workflow.Part) (subagents.Consolidation, error) {
+	outcomes := make([]subagents.LeafOutcome, len(parts))
+	for i, p := range parts {
+		if out, ok := c.landed[i]; ok {
+			outcomes[i] = out
+			continue
+		}
+		o := p.Outcome
+		o.Index = i
+		if o.Apply == "" {
+			o.Apply = status.ApplyEmpty
+		}
+		outcomes[i] = o
+	}
+	st := consolidationStatus(outcomes)
+	if c.applied == 0 || c.dir == "" {
+		return subagents.Consolidation{
+			Schema: subagents.ConsolidationSchema, Status: st,
+			Base: c.initialBase, Tip: c.initialBase, Leaves: outcomes,
+		}, nil
+	}
+	gateRep, err := lane.Consolidate(ctx, lane.CollectOptions{
+		Dir: c.dir, Format: "make format", Lint: "go vet ./...", Test: "go build ./...",
+	}, nil)
+	return subagents.Consolidation{
+		Schema: subagents.ConsolidationSchema, Status: st,
+		Base: c.initialBase, Tip: gateRep.Tip, Leaves: outcomes,
+		Formatted: gateRep.Formatted, Gate: gateRep.Gate,
+	}, err
+}
+
+func consolidationStatus(outs []subagents.LeafOutcome) status.ResultStatus {
+	ok, applied := true, 0
+	for _, out := range outs {
+		if out.Apply == status.ApplyApplied {
+			applied++
+		}
+		if out.Status != status.ResultOK || (out.Apply != status.ApplyApplied && out.Apply != status.ApplyEmpty) {
+			ok = false
+		}
+	}
+	switch {
+	case ok:
+		return status.ResultOK
+	case applied == 0:
+		return status.ResultFailed
+	default:
+		return status.ResultPartial
+	}
 }
 
 // consolidatedTip is the next wave's or round's base: the commit the last consolidation ended on, when one ran.
