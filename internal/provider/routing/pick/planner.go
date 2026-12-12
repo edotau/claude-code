@@ -449,6 +449,9 @@ func (p *planner) fallbackCandidate(entry reach.ReachEntry) (candidate, bool) {
 	if c, ok := p.pinFallback(entry); ok {
 		return c, true
 	}
+	if p.recordNamed(entry) {
+		return candidate{}, false // a record fallback's cell is admitted only through its own pin
+	}
 	if p.ask.Fallback == route.FallbackPin || !p.fallbackScope(entry, false) {
 		return candidate{}, false
 	}
@@ -516,6 +519,16 @@ func (p *planner) pinFallback(entry reach.ReachEntry) (candidate, bool) {
 			source: "agent pin or record fallback"}, true
 	}
 	return candidate{}, false
+}
+
+// recordNamed reports whether a routing-record fallback names entry's agent on entry's login.
+func (p *planner) recordNamed(entry reach.ReachEntry) bool {
+	for _, pin := range p.in.Table.Fallbacks(p.leadAgent()) {
+		if pin.Agent == entry.Agent && pin.Provider == entry.Provider && pin.Profile == entry.Profile {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *planner) pinGroup(agent route.AgentID) int {
