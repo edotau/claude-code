@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"unicode"
 
@@ -96,13 +97,25 @@ func buildOpenSpec(plat, targetURL, browserPath string) proc.Spec {
 		if browserPath != "" {
 			return proc.Spec{Name: browserPath, Args: []string{targetURL}}
 		}
-		return proc.Spec{Name: "cmd.exe", Args: []string{"/c", "start", "", escapeCmdStartURL(targetURL)}}
+		return proc.Spec{Name: wslCmdExe(), Args: []string{"/c", "start", "", escapeCmdStartURL(targetURL)}}
 	default:
 		if browserPath != "" {
 			return proc.Spec{Name: browserPath, Args: []string{targetURL}}
 		}
 		return proc.Spec{Name: "xdg-open", Args: []string{targetURL}}
 	}
+}
+
+// wslSystem32CmdExe is cmd.exe's interop path; non-login shells (ssh -c, Tailscale SSH) lack System32 on PATH.
+const wslSystem32CmdExe = "/mnt/c/Windows/System32/cmd.exe"
+
+func wslCmdExe() string {
+	if _, err := exec.LookPath("cmd.exe"); err != nil {
+		if _, statErr := os.Stat(wslSystem32CmdExe); statErr == nil {
+			return wslSystem32CmdExe
+		}
+	}
+	return "cmd.exe"
 }
 
 func escapeCmdStartURL(u string) string {
