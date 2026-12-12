@@ -10,6 +10,7 @@ import (
 	"github.com/edotau/claude-code/internal/agents"
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/meter"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/tree"
 	"github.com/edotau/claude-code/internal/gateway"
@@ -37,10 +38,11 @@ func runUsage(ctx context.Context, args []string, streams verb.IO) int {
 func usageSpec() verb.Spec {
 	return verb.Spec{
 		Name:       "usage",
-		Synopsis:   []string{"[flags]", "sync [flags]"},
+		Synopsis:   []string{"[flags]", "sync [flags]", "credit [flags]"},
 		ValueFlags: usageValueFlags,
 		Commands: []verb.Command{
 			{Name: "sync", Group: "LEDGER", Summary: "index the ledger log and import agent session usage", Run: runUsageSync},
+			{Name: "credit", Group: "LEDGER", Summary: "show, set or remove a login's prepaid credit grant", Run: runUsageCredit},
 		},
 		Notes:    []string{"Bare, reports tokens by agent; --cost shows the per-day cost table."},
 		Fallback: runUsageReport,
@@ -273,4 +275,96 @@ func dispatchTraces() usage.TraceLookup {
 		t, ok := byID[id]
 		return t, ok
 	}
+}
+
+const usageCreditUsage = "claude-code usage credit [--set <usd> | --rm] [--provider P --profile P] [--expires YYYY-MM-DD] " +
+	"[--format text|json]"
+
+type usageCreditArgs struct {
+	set, provider, profile, expires, format string
+	rm                                      bool
+}
+
+// runUsageCredit shows each grant and what is left of it; --set and --rm change one login's grant in the vault.
+func runUsageCredit(ctx context.Context, args []string, streams verb.IO) int {
+	fs := flag.NewFlagSet("usage credit", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var a usageCreditArgs
+	fs.StringVar(&a.set, "set", "", "grant this many US dollars from now")
+	fs.BoolVar(&a.rm, "rm", false, "remove the login's grant")
+	fs.StringVar(&a.provider, "provider", "", "provider of the login")
+	fs.StringVar(&a.profile, "profile", "", "profile of the login")
+	fs.StringVar(&a.expires, "expires", "", "last day of the grant (YYYY-MM-DD, local time)")
+	fs.StringVar(&a.format, "format", "text", "output format (text|json)")
+	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(usageCreditUsage))
+	if code != -1 {
+		return code
+	}
+	if code := verb.CheckTextJSON(streams, "usage credit", pos, a.format); code != -1 {
+		return code
+	}
+	if a.set != "" || a.rm {
+		if err := changeUsageCredit(ctx, a, time.Now()); err != nil {
+			return verb.FailRuntime(streams, "usage credit", err)
+		}
+	}
+	return showUsageCredit(ctx, a, streams)
+}
+
+// changeUsageCredit writes one login's grant to the vault's credit overlay, or removes it.
+func changeUsageCredit(ctx context.Context, a usageCreditArgs, now time.Time) error {
+	login := route.ProviderID(a.provider).Login(route.ProfileID(a.profile))
+	if a.provider == "" || a.profile == "" || !login.Valid() || (a.set != "" && a.rm) {
+		return fmt.Errorf("--set or --rm needs --provider and --profile, and only one of the two")
+	}
+	store, err := gateway.OpenVaultStore(ctx, "")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = store.Close() }()
+	book, err := usage.LoadCredits(store)
+	if err != nil {
+		return err
+	}
+	if a.rm {
+		return usage.SaveCredits(store, book.Without(string(login)))
+	}
+	grant := meter.Credit{Login: string(login), SetAt: now}
+	if grant.Granted, err = usage.ParseUSD(a.set); err != nil {
+		return err
+	}
+	if a.expires != "" {
+		day, err := time.ParseInLocation("2006-01-02", a.expires, time.Local)
+		if err != nil {
+			return fmt.Errorf("--expires: %w", err)
+		}
+		grant.Expires = day.AddDate(0, 0, 1) // the named day is the last one the grant covers
+	}
+	return usage.SaveCredits(store, book.With(grant))
+}
+
+func showUsageCredit(ctx context.Context, a usageCreditArgs, streams verb.IO) int {
+	vaultStore, err := gateway.OpenVaultReadOnly(ctx, "")
+	if err != nil {
+		return verb.FailRuntime(streams, "usage credit", err)
+	}
+	book, err := usage.LoadCredits(vaultStore)
+	_ = vaultStore.Close()
+	if err != nil {
+		return verb.FailRuntime(streams, "usage credit", err)
+	}
+	store, err := gateway.OpenUsageLedger(ctx)
+	if err != nil {
+		return verb.FailRuntime(streams, "usage credit", err)
+	}
+	defer func() { _ = store.Close() }()
+	rows, err := usage.CreditReport(ctx, usage.CreditSource{Ledger: store, Book: book}, time.Now())
+	if err != nil {
+		return verb.FailRuntime(streams, "usage credit", err)
+	}
+	if a.format == "json" {
+		return verb.WriteJSONExit(streams, rows)
+	}
+	verb.WriteLine(streams.Out, usage.FormatCredits(rows))
+	return verb.ExitOK
 }
