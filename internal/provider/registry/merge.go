@@ -157,6 +157,9 @@ func inherit(spec ProviderSpec) ProviderSpec {
 		}
 		if profile.Auth == "" {
 			profile.Auth = spec.Auth
+			if profile.Auth == "" && spec.ID == route.ProviderGoogle && profile.AuthSpec.Kind == "" {
+				profile.Auth = reach.AuthKey
+			}
 		}
 		if profile.Billing == "" {
 			profile.Billing = spec.Billing

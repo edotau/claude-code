@@ -49,9 +49,56 @@ func TestVSCodeModelsVerifiedFilter(t *testing.T) {
 		t.Fatalf("serving models = %+v, want only verified sonnet", got)
 	}
 	gotGW := resp.Profiles[1].Models
-	if len(gotGW) != 2 || gotGW[0].ModelID != "system.ai.claude-fable-5-2-pre-efs-zdr" ||
-		gotGW[1].ModelID != "system.ai.gemini-4-carbon" || gotGW[1].Wire != "anthropic" || gotGW[1].Path != "/v1/messages" || !gotGW[1].Vision {
-		t.Fatalf("gateway models = %+v, want verified fable + gemini translated to anthropic with vision", gotGW)
+	if len(gotGW) != 1 || gotGW[0].ModelID != "system.ai.gemini-4-carbon" ||
+		gotGW[0].Wire != "anthropic" || gotGW[0].Path != "/v1/messages" || !gotGW[0].Vision {
+		t.Fatalf("gateway models = %+v, want only verified gemini translated to anthropic with vision", gotGW)
+	}
+}
+
+func multiAccountVSCodeFixture() []dbx.ProfileCheck {
+	return []dbx.ProfileCheck{
+		{
+			Profile: "slot-m2m", Login: route.ProviderDatabricks.Login("slot-m2m"), Host: "https://ws.example/ai-gateway", Health: reach.HealthOK,
+			Account: reach.AccountBinding{Provider: route.ProviderDatabricks, Profile: "slot-m2m", HostURL: "https://ws.example/ai-gateway", Auth: reach.AccountAuth{Kind: reach.AuthM2M, Health: reach.HealthOK, Identity: "sp"}},
+			Models: []reach.ServedModel{
+				{ID: "system.ai.gpt-6-astra", Wire: route.WireResponses, Ready: true, Family: "gpt"},
+				{ID: "system.ai.gemini-4-argon", Wire: route.WireGemini, Ready: true, Family: "gemini"},
+			},
+		},
+		{
+			Profile: "slot-oauth-broken", Login: route.ProviderDatabricks.Login("slot-oauth-broken"), Host: "https://ws.example/ai-gateway", Health: reach.HealthOK,
+			Account: reach.AccountBinding{Provider: route.ProviderDatabricks, Profile: "slot-oauth-broken", HostURL: "https://ws.example/ai-gateway", Auth: reach.AccountAuth{Kind: reach.AuthOAuth, Health: reach.HealthOK, Identity: "sp"}},
+			Models:  []reach.ServedModel{{ID: "system.ai.gemini-4-argon", Wire: route.WireGemini, Ready: true, Family: "gemini"}},
+		},
+		{
+			Profile: "gemini-api", Login: route.ProviderGoogle.Login("gemini-api"), Surface: route.SurfaceDirect, Host: "https://generativelanguage.googleapis.com/v1beta", Health: reach.HealthOK,
+			Account: reach.AccountBinding{Provider: route.ProviderGoogle, Profile: "gemini-api", Auth: reach.AccountAuth{Kind: reach.AuthKey, Health: reach.HealthOK}},
+			Models:  []reach.ServedModel{{ID: "gemini-4-carbon", Wire: route.WireGemini, Ready: true, Family: "gemini"}},
+		},
+		{
+			Profile: "work", Login: route.ProviderGoogle.Login("work"), Surface: route.SurfaceDirect, Host: "https://generativelanguage.googleapis.com/v1beta", Health: reach.HealthOK,
+			Account: reach.AccountBinding{Provider: route.ProviderGoogle, Profile: "work", Auth: reach.AccountAuth{Kind: reach.AuthKey, Health: reach.HealthOK, Identity: "@corp"}},
+			Models:  []reach.ServedModel{{ID: "gemini-4-argon", Wire: route.WireGemini, Ready: true, Family: "gemini"}},
+		},
+	}
+}
+
+func TestVSCodeTabsPreferHealthyAuthAndSupportGoogleAccounts(t *testing.T) {
+	now := time.Date(2026, 12, 12, 16, 0, 0, 0, time.UTC)
+	checks := multiAccountVSCodeFixture()
+	tabs := VSCodeTabChecks(checks, nil)
+	if len(tabs) != 3 || tabs[0].Profile != "slot-m2m" || tabs[1].Profile != "gemini-api" || tabs[2].Profile != "work" {
+		t.Fatalf("VSCodeTabChecks = %+v, want [slot-m2m, gemini-api, work]", tabs)
+	}
+	if ProfileCheckTabLabel(tabs[0]) != "[slot-m2m] - AI Gateway" || ProfileCheckTabLabel(tabs[1]) != "[gemini-api] - Google" || ProfileCheckTabLabel(tabs[2]) != "[work (@corp)] - Google" {
+		t.Fatalf("unexpected tab labels: %q, %q, %q", ProfileCheckTabLabel(tabs[0]), ProfileCheckTabLabel(tabs[1]), ProfileCheckTabLabel(tabs[2]))
+	}
+	resp := VSCodeModels(checks, nil, map[string]bool{}, filepath.Join(t.TempDir(), "state.json"), "127.0.0.1:18765", now)
+	if len(resp.Profiles) != 3 || len(resp.Profiles[0].Models) != 1 || resp.Profiles[0].Models[0].ModelID != "system.ai.gemini-4-argon" {
+		t.Fatalf("endpoint-detected AI Gateway models = %+v, want only gemini-4-argon", resp.Profiles[0].Models)
+	}
+	if len(resp.Profiles[1].Models) != 1 || len(resp.Profiles[2].Models) != 1 {
+		t.Fatalf("Google account models = (%+v, %+v), want 1 model each without reach.db filter", resp.Profiles[1].Models, resp.Profiles[2].Models)
 	}
 }
 

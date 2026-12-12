@@ -554,6 +554,10 @@ func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (la
 	if lf.provider == "" && lf.profile == "" && lf.modelProvider != "" {
 		lf.provider = lf.modelProvider // a prefixed --model (system.ai.* or databricks-*) selects its provider unless overridden
 	}
+	if agent == route.AgentGemini {
+		lf, ok := selectGeminiLaunch(ctx, lf)
+		return lf, ok, nil
+	}
 	if selects(lf) {
 		return lf, true, nil
 	}
@@ -586,7 +590,11 @@ func finishLaunchRoute(r route.Resolved, lf launchFlags) (route.Resolved, error)
 		fmt.Fprintf(os.Stderr, "note: %s names %s; running %s on %s·%s\n", lf.model, lf.modelProvider, r.DisplayModel(), r.Provider, r.Profile)
 	}
 	if lf.ownLogin && r.Provider != nativeProviderFor(r.Agent) {
-		fmt.Fprintf(os.Stderr, "note: %s is not served on %s; running it on %s·%s\n", lf.model, nativeProviderFor(r.Agent), r.Provider, r.Profile)
+		if lf.model == "" {
+			fmt.Fprintf(os.Stderr, "note: %s unavailable; running %s on %s·%s\n", nativeProviderFor(r.Agent), r.DisplayModel(), r.Provider, r.Profile)
+		} else {
+			fmt.Fprintf(os.Stderr, "note: %s is not served on %s; running it on %s·%s\n", lf.model, nativeProviderFor(r.Agent), r.Provider, r.Profile)
+		}
 	}
 	return r, nil
 }
@@ -679,13 +687,7 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 		return route.Resolved{}, err
 	}
 	plan, planErr := pick.Plan(in)
-	widened := false
-	if pinDriven && errors.Is(planErr, models.ErrUnserved) {
-		// The pinned provider does not serve the model; `gateway resolve` widens the same way, and no model is swapped.
-		if wider, werr := PlanOrWiden(ctx, agent, rf); werr == nil {
-			plan, planErr, widened = wider, nil, true
-		}
-	}
+	plan, planErr, widened := maybeWidenLaunchPlan(ctx, agent, lf, rf, pinDriven, plan, planErr)
 	if !widened && len(plan.Hops) > 0 {
 		if reg, rerr := launchRegistry(ctx, lf.vaultPath); rerr == nil {
 			StampRoutePlan(reg, &plan)
@@ -701,6 +703,23 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 		return route.Resolved{}, nil
 	}
 	return settleLaunchRoute(ctx, agent, lf, hop.Route)
+}
+
+func maybeWidenLaunchPlan(
+	ctx context.Context, agent route.AgentID, lf launchFlags, rf ResolveFlags, pinDriven bool,
+	plan route.RoutePlan, planErr error,
+) (route.RoutePlan, error, bool) {
+	if pinDriven && errors.Is(planErr, models.ErrUnserved) {
+		if wider, werr := PlanOrWiden(ctx, agent, rf); werr == nil {
+			return wider, nil, true
+		}
+	}
+	if agent == route.AgentGemini && (planErr != nil || len(plan.Hops) == 0) {
+		if wider, ok := widenGeminiLaunchToAIGateway(ctx, lf, rf); ok {
+			return wider, nil, true
+		}
+	}
+	return plan, planErr, false
 }
 
 // settleLaunchRoute turns the planned hop into the route a launch runs on: its concrete endpoint, the launch's own
@@ -1031,10 +1050,21 @@ func PrepareDispatchHop(ctx context.Context, spec subagents.LaunchSpec) (subagen
 // launchModelList is the verified Databricks/AI Gateway models gemini or opencode may run on the session's profiles;
 // the launch model is not repeated here. Another agent or provider lists only its launch model (nil).
 func launchModelList(ctx context.Context, r route.Resolved, profiles []route.ProfileID) []string {
-	if !r.Provider.IsDatabricksWorkspace() || !r.ViaProxy ||
-		(r.Provider == route.ProviderDatabricks && isSystemAIModel(r)) ||
-		(r.Agent != route.AgentGemini && r.Agent != route.AgentOpencode) ||
+	if !r.ViaProxy || (r.Agent != route.AgentGemini && r.Agent != route.AgentOpencode) ||
 		(r.Agent == route.AgentGemini && r.Wire != route.WireGemini) {
+		return nil
+	}
+	if r.Provider == route.ProviderGoogle {
+		cat, _ := launchCatalog(ctx, "")
+		var out []string
+		for _, m := range catalogGeminiModels(cat) {
+			if m.ID != r.Model {
+				out = append(out, string(m.ID))
+			}
+		}
+		return out
+	}
+	if !r.Provider.IsDatabricksWorkspace() || (r.Provider == route.ProviderDatabricks && isSystemAIModel(r)) {
 		return nil
 	}
 	rows, err := verifiedRows(ctx)

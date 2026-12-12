@@ -1,0 +1,302 @@
+package gateway
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/reach"
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/proc"
+	dbx "github.com/edotau/claude-code/internal/provider/databricks"
+	"github.com/edotau/claude-code/internal/provider/registry"
+	"github.com/edotau/claude-code/internal/provider/routing/models"
+	"github.com/edotau/claude-code/internal/provider/routing/pick"
+)
+
+const (
+	agyUsageTimeout      = 2500 * time.Millisecond
+	agyQuotaCacheTTL     = 60 * time.Second
+	defaultAgyMinQuota   = 0.005 // <0.5% displays as 0% in agy usage and refuses turns
+	defaultAgyHoldWindow = 15 * time.Minute
+)
+
+type agyQuotaSnapshot struct {
+	probedAt   time.Time
+	signedOut  bool
+	exhausted  bool
+	remaining  float64
+	resetUntil time.Time
+}
+
+// probeAgyUsage executes `agy usage --json`; tests swap it for deterministic quota and sign-in simulation.
+var probeAgyUsage = defaultProbeAgyUsage
+
+var agyQuotaCache struct {
+	mu   sync.Mutex
+	snap agyQuotaSnapshot
+}
+
+func defaultProbeAgyUsage(ctx context.Context) ([]byte, bool, error) {
+	bin, err := agyHubBinPath()
+	if err != nil || bin == "" {
+		return nil, false, nil // fail open when agy is not installed (e.g. headless CI)
+	}
+	pctx, cancel := context.WithTimeout(ctx, agyUsageTimeout)
+	defer cancel()
+	res, runErr := proc.Run(pctx, proc.Spec{Name: bin, Args: []string{"usage", "--json"}, Grace: 500 * time.Millisecond})
+	if runErr != nil || res.ExitCode != 0 {
+		return nil, true, cmp.Or(runErr, os.ErrPermission)
+	}
+	return res.Stdout, true, nil
+}
+
+func cachedAgyQuota(ctx context.Context, now time.Time) agyQuotaSnapshot {
+	agyQuotaCache.mu.Lock()
+	if !agyQuotaCache.snap.probedAt.IsZero() && now.Sub(agyQuotaCache.snap.probedAt) < agyQuotaCacheTTL {
+		snap := agyQuotaCache.snap
+		agyQuotaCache.mu.Unlock()
+		return snap
+	}
+	agyQuotaCache.mu.Unlock()
+
+	raw, ran, err := probeAgyUsage(ctx)
+	snap := agyQuotaSnapshot{probedAt: now}
+	if ran && err != nil {
+		snap.signedOut = true
+	} else if ran && len(raw) > 0 {
+		snap = parseAgyUsageQuota(raw, now, minAgyGeminiQuota())
+	}
+
+	agyQuotaCache.mu.Lock()
+	agyQuotaCache.snap = snap
+	agyQuotaCache.mu.Unlock()
+	return snap
+}
+
+func minAgyGeminiQuota() float64 {
+	if raw := strings.TrimSpace(os.Getenv("AGY_GEMINI_MIN_QUOTA")); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v >= 0 && v <= 1 {
+			return v
+		}
+	}
+	return defaultAgyMinQuota
+}
+
+type agyUsageDoc struct {
+	Command struct {
+		Data struct {
+			Groups []struct {
+				Name    string `json:"name"`
+				Buckets []struct {
+					ID                string   `json:"id"`
+					RemainingFraction *float64 `json:"remaining_fraction"`
+					ResetTime         string   `json:"reset_time"`
+				} `json:"buckets"`
+			} `json:"groups"`
+		} `json:"data"`
+	} `json:"command"`
+}
+
+func parseAgyUsageQuota(raw []byte, now time.Time, threshold float64) agyQuotaSnapshot {
+	snap := agyQuotaSnapshot{probedAt: now, remaining: 1}
+	var doc agyUsageDoc
+	if json.Unmarshal(raw, &doc) != nil {
+		return snap
+	}
+	for _, g := range doc.Command.Data.Groups {
+		isGeminiGroup := strings.Contains(strings.ToLower(g.Name), "gemini")
+		for _, b := range g.Buckets {
+			if (!isGeminiGroup && !strings.HasPrefix(strings.ToLower(b.ID), "gemini-")) || b.RemainingFraction == nil {
+				continue
+			}
+			if *b.RemainingFraction < snap.remaining {
+				snap.remaining = *b.RemainingFraction
+			}
+			if *b.RemainingFraction <= threshold {
+				snap.exhausted = true
+				if ts, err := time.Parse(time.RFC3339, strings.TrimSpace(b.ResetTime)); err == nil && ts.After(snap.resetUntil) {
+					snap.resetUntil = ts
+				}
+			}
+		}
+	}
+	if snap.exhausted && !snap.resetUntil.After(now) {
+		snap.resetUntil = now.Add(defaultAgyHoldWindow)
+	}
+	return snap
+}
+
+// maybeApplyAgyGeminiQuota probes `agy usage --json` only when a Gemini or Google inventory is being built.
+func maybeApplyAgyGeminiQuota(
+	ctx context.Context, reg *registry.Registry, cat *models.Catalog,
+	logins map[route.LoginID]reach.LoginState, now time.Time, filter inventoryFilter,
+) {
+	if filter.reaches(route.ProviderGoogle) && (filter.agent == route.AgentGemini || filter.provider == route.ProviderGoogle) {
+		applyAgyGeminiQuota(ctx, reg, cat, logins, now)
+	}
+}
+
+// applyAgyGeminiQuota stamps in-memory sign-in or quota holds onto Google agy CLI profiles from `agy usage --json`.
+func applyAgyGeminiQuota(
+	ctx context.Context, reg *registry.Registry, cat *models.Catalog,
+	logins map[route.LoginID]reach.LoginState, now time.Time,
+) {
+	spec, ok := reg.Provider(route.ProviderGoogle)
+	if !ok || spec.Disabled {
+		return
+	}
+	var targets []registry.ProfileSpec
+	for _, prof := range reg.Accounts(route.ProviderGoogle) {
+		eff := spec.EffectiveAuth(prof)
+		if !prof.Disabled && statusOnlyCLI(spec, prof) && len(eff.AuthCommand) > 0 && eff.AuthCommand[0] == "agy" {
+			targets = append(targets, prof)
+		}
+	}
+	if len(targets) == 0 {
+		return
+	}
+	snap := cachedAgyQuota(ctx, now)
+	if !snap.signedOut && !snap.exhausted {
+		return
+	}
+	geminiModels := catalogGeminiModels(cat)
+	for _, prof := range targets {
+		login := route.ProviderGoogle.Login(prof.ID)
+		st := logins[login]
+		st.Login, st.Provider, st.Profile = login, route.ProviderGoogle, prof.ID
+		if snap.signedOut {
+			st.Health = reach.HealthUnconfigured
+			logins[login] = st
+			continue
+		}
+		if st.Models == nil {
+			st.Models = make(map[route.ModelID]reach.RouteState, len(geminiModels))
+		}
+		hold := reach.RouteState{
+			Healthy: false, StatusCode: 429, CooldownUntil: snap.resetUntil.UTC(), UpdatedAt: now.UTC(),
+			Reason: "agy Gemini quota exhausted",
+		}
+		for _, m := range geminiModels {
+			st.Models[m.ID] = hold
+		}
+		logins[login] = st
+	}
+}
+
+func catalogGeminiModels(cat *models.Catalog) []reach.ServedModel {
+	var out []reach.ServedModel
+	if cat != nil {
+		for _, id := range cat.IDs() {
+			if meta, ok := cat.Lookup(id); ok && meta.Family == "gemini" {
+				out = append(out, reach.ServedModel{
+					ID: meta.ID, Served: meta.ID, Family: "gemini", Wire: route.WireGemini,
+					Task: "llm/v1/chat", Ready: true,
+				})
+			}
+		}
+	}
+	if len(out) == 0 {
+		for _, id := range []route.ModelID{"gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon", "gemini-3-8-flash"} {
+			out = append(out, reach.ServedModel{ID: id, Served: id, Family: "gemini", Wire: route.WireGemini, Task: "llm/v1/chat", Ready: true})
+		}
+	}
+	return out
+}
+
+// selectGeminiLaunch scopes bare `claude-code gemini` (and `--apikey`/`--oauth`/matching `--account`) to Google first.
+func selectGeminiLaunch(ctx context.Context, lf launchFlags) (launchFlags, bool) {
+	if lf.provider == "" && lf.profile == "" {
+		if lf.apiKey || lf.oauth {
+			lf.provider = route.ProviderGoogle
+			return lf, true
+		}
+		if lf.account != "" && googleHasAccount(ctx, lf.vaultPath, lf.account) {
+			lf.provider = route.ProviderGoogle
+			return lf, true
+		}
+	}
+	if selects(lf) {
+		return lf, true
+	}
+	lf.provider, lf.ownLogin = route.ProviderGoogle, true
+	return lf, true
+}
+
+func googleHasAccount(ctx context.Context, vaultPath, want string) bool {
+	reg, err := launchRegistry(ctx, vaultPath)
+	if err != nil {
+		return false
+	}
+	for _, prof := range reg.Accounts(route.ProviderGoogle) {
+		if !prof.Disabled && matchesAccount(prof, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// widenGeminiLaunchToAIGateway provides the natural final fallback to AI Gateway Gemini endpoints when bare
+// `claude-code gemini` (no `--provider` flag) has no healthy Google route.
+func widenGeminiLaunchToAIGateway(ctx context.Context, lf launchFlags, rf ResolveFlags) (route.RoutePlan, bool) {
+	if !lf.ownLogin || lf.profile != "" || lf.auth != "" || lf.account != "" {
+		return route.RoutePlan{}, false
+	}
+	gwRF := rf
+	gwRF.Provider, gwRF.Profile = string(route.ProviderAIGateway), ""
+	in, err := LoadPickInput(ctx, string(route.AgentGemini), gwRF)
+	if err != nil {
+		return route.RoutePlan{}, false
+	}
+	plan, planErr := pick.Plan(in)
+	if planErr != nil || len(plan.Hops) == 0 {
+		return route.RoutePlan{}, false
+	}
+	if reg, rerr := launchRegistry(ctx, lf.vaultPath); rerr == nil {
+		StampRoutePlan(reg, &plan)
+	}
+	return plan, true
+}
+
+// GoogleVSCodeChecks exposes configured Google API-key accounts as VS Code picker tabs via the loopback proxy.
+func GoogleVSCodeChecks(ctx context.Context, vaultPath string, reg *registry.Registry, cat *models.Catalog) []dbx.ProfileCheck {
+	if reg == nil {
+		return nil
+	}
+	spec, ok := reg.Provider(route.ProviderGoogle)
+	if !ok || spec.Disabled {
+		return nil
+	}
+	snap, err := loadOverlaySnapshot(ctx, vaultPath)
+	if err != nil {
+		return nil
+	}
+	served := catalogGeminiModels(cat)
+	host := cmp.Or(spec.Endpoint.BaseURL, spec.BaseURL, "https://generativelanguage.googleapis.com")
+	now := time.Now().UTC()
+	var out []dbx.ProfileCheck
+	profiles := reg.Accounts(route.ProviderGoogle)
+	slices.SortFunc(profiles, func(a, b registry.ProfileSpec) int { return strings.Compare(string(a.ID), string(b.ID)) })
+	for _, prof := range profiles {
+		kind := reach.AuthKind(cmp.Or(spec.EffectiveAuth(prof).Kind, string(prof.Auth)))
+		if prof.Disabled || kind != reach.AuthKey || !hasStaticCredential(snap.secretNames, spec, prof) {
+			continue
+		}
+		out = append(out, dbx.ProfileCheck{
+			Profile: prof.ID, Login: route.ProviderGoogle.Login(prof.ID),
+			Surface: route.SurfaceDirect, Host: host,
+			Auth: reach.AuthKey, Health: reach.HealthOK, Models: served, CheckedAt: now,
+			Account: reach.AccountBinding{
+				Provider: route.ProviderGoogle, Profile: prof.ID, HostURL: host,
+				Auth: reach.AccountAuth{Kind: reach.AuthKey, Health: reach.HealthOK, Identity: strings.TrimSpace(prof.Account)},
+			},
+		})
+	}
+	return out
+}

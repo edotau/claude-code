@@ -695,6 +695,7 @@ func runConfigureVSCodeModels(ctx context.Context, streams verb.IO) int {
 		fmt.Fprintln(streams.Err, "not verified: run claude-code gateway models --discover")
 	}
 	checks := append(report.Checks, gateway.AIGatewayVSCodeChecks(ctx, env.Reg, report.Checks)...)
+	checks = append(checks, gateway.GoogleVSCodeChecks(ctx, "", env.Reg, cat)...)
 	out := vscode.VSCodeModels(checks, cat, verified, holds, resolveVSCodeProxyAddr(ctx), time.Now().UTC())
 	return verb.WriteJSONExit(streams, out)
 }
@@ -736,7 +737,7 @@ func previewDatabricksExtension(ctx context.Context, expected []vscode.Extension
 	for _, exp := range expected {
 		if strings.Contains(exp.ID, "databricks-models") {
 			res := exp
-			res.Profiles = readyDatabricksVSCodeProfiles(ctx)
+			res.Profiles, res.Labels = readyDatabricksVSCodeProfiles(ctx)
 			return &res
 		}
 	}
@@ -747,9 +748,9 @@ func applyVSCodeExtensions(ctx context.Context, home string) (*vscode.ExtensionR
 	srcDir := filepath.Join(paths.ConfigDir(), "vscode", "databricks-models")
 	var out *vscode.ExtensionResult
 	if _, err := os.Stat(filepath.Join(srcDir, "package.json")); err == nil {
-		profiles := readyDatabricksVSCodeProfiles(ctx)
+		profiles, labels := readyDatabricksVSCodeProfiles(ctx)
 		stageDir := filepath.Join(paths.StateDir(), "harness", "vscode", "databricks-models")
-		res, err := vscode.StageExtension(srcDir, stageDir, profiles)
+		res, err := vscode.StageExtensionWithLabels(srcDir, stageDir, profiles, labels)
 		if err != nil {
 			return nil, err
 		}
@@ -772,21 +773,25 @@ func applyVSCodeExtensions(ctx context.Context, home string) (*vscode.ExtensionR
 	return out, nil
 }
 
-func readyDatabricksVSCodeProfiles(ctx context.Context) []string {
+func readyDatabricksVSCodeProfiles(ctx context.Context) ([]string, map[string]string) {
 	env, err := gateway.OpenDbxEnv(ctx, "", false)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	defer env.Close()
 	report, err := buildDatabricksReport(ctx, env, false)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	cat, _ := gateway.LoadModelCatalog(env.Store)
 	checks := append(report.Checks, gateway.AIGatewayVSCodeChecks(ctx, env.Reg, report.Checks)...)
+	checks = append(checks, gateway.GoogleVSCodeChecks(ctx, "", env.Reg, cat)...)
 	var out []string
+	labels := map[string]string{}
 	for _, ch := range vscode.VSCodeTabChecks(checks, cat) {
-		out = append(out, string(ch.Profile))
+		p := string(ch.Profile)
+		out = append(out, p)
+		labels[p] = vscode.ProfileCheckTabLabel(ch)
 	}
-	return out
+	return out, labels
 }

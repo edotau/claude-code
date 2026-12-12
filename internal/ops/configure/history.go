@@ -275,7 +275,11 @@ func FormatVSCodeText(w io.Writer, targets []VSCodeTarget, ext *vscode.Extension
 	if ext != nil {
 		fmt.Fprintf(w, "extension %-36s profiles=%d stage=%s\n", ext.ID, len(ext.Profiles), ext.StageDir)
 		for _, p := range ext.Profiles {
-			fmt.Fprintf(w, "  tab: %s\n", vscode.ProfileTabLabel(p))
+			label := ext.Labels[p]
+			if label == "" {
+				label = vscode.ProfileTabLabel(p)
+			}
+			fmt.Fprintf(w, "  tab: %s\n", label)
 		}
 		for _, link := range ext.Linked {
 			fmt.Fprintf(w, "  linked: %s\n", link)

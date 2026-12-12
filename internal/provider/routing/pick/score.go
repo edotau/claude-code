@@ -254,10 +254,14 @@ func (p *planner) coordsInPool(
 	switch p.ask.Pool {
 	case route.PoolAuto:
 		if provider == route.ProviderAIGateway {
-			return p.in.Overlay.Provider == route.ProviderAIGateway || p.in.Overlay.Profile != ""
+			return p.in.Overlay.Provider == route.ProviderAIGateway || p.in.Overlay.Profile != "" ||
+				(agent == route.AgentGemini && p.modelFamily(provider, profile, model) == "gemini")
 		}
 		return true
 	case route.PoolDatabricks:
+		if provider == route.ProviderAIGateway {
+			return agent == route.AgentGemini && p.modelFamily(provider, profile, model) == "gemini"
+		}
 		return provider == route.ProviderDatabricks
 	case route.PoolAIGateway:
 		return provider == route.ProviderAIGateway
@@ -288,12 +292,41 @@ func (p *planner) modelFamily(provider route.ProviderID, profile route.ProfileID
 			}
 		}
 	}
-	if strings.HasPrefix(string(model), "claude-") ||
-		strings.HasPrefix(string(model), "databricks-claude-") ||
-		strings.HasPrefix(string(model), "system.ai.claude-") {
+	plain := strings.TrimPrefix(strings.TrimPrefix(string(model), "databricks-"), "system.ai.")
+	switch {
+	case strings.HasPrefix(plain, "claude-"):
 		return "claude"
+	case strings.HasPrefix(plain, "gemini-"):
+		return "gemini"
 	}
 	return ""
+}
+
+// isAIGatewayEndpoint identifies AI Gateway routes by endpoint or listing shape, independent of profile naming.
+func (p *planner) isAIGatewayEndpoint(e reach.ReachEntry) bool {
+	if e.Provider == route.ProviderAIGateway {
+		return true
+	}
+	login := e.Provider.Login(e.Profile)
+	if strings.Contains(strings.ToLower(p.in.Inventory.Logins[login].HostURL), "/ai-gateway") {
+		return true
+	}
+	return e.Provider == route.ProviderDatabricks && isGatewayListing(p.in.Inventory.Served[login])
+}
+
+// endpointOrder places Google CLI sign-in ahead of Google API keys, non-gateway providers next, and AI Gateway last.
+func (p *planner) endpointOrder(e reach.ReachEntry) int {
+	if p.isAIGatewayEndpoint(e) {
+		return 3
+	}
+	if e.Provider == route.ProviderGoogle {
+		st := p.in.Inventory.Logins[e.Provider.Login(e.Profile)]
+		if st.Auth == reach.AuthCLI || (st.Auth == "" && e.Exposure != reach.ExposureProxy) {
+			return 0
+		}
+		return 1
+	}
+	return 2
 }
 
 func resolve(c candidate, tier route.Tier) route.Resolved {

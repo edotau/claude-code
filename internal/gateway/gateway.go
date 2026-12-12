@@ -664,8 +664,8 @@ func buildGatewayInventory(
 	if err := markUnconfigured(ctx, vaultPath, reg, logins); err != nil {
 		return reach.Inventory{}, err
 	}
+	maybeApplyAgyGeminiQuota(ctx, reg, cat, logins, now, filter)
 	cache := inventory.NewServedCache(filepath.Join(provStateDir, "served-cache.json"), 0)
-
 	served := make(map[route.LoginID][]reach.ServedModel)
 	var cells []inventory.CellSpec
 	rows, _ := verifiedRows(ctx)

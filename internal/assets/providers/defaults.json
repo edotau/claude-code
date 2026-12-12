@@ -94,7 +94,7 @@
           "agent": "gemini",
           "label": "gemini",
           "group": 1,
-          "pools": ["ai-gateway"],
+          "pools": ["auto", "databricks", "ai-gateway"],
           "runners": {"default": "pi", "allowed": ["cli", "pi"]},
           "via_proxy": true,
           "env_set": {},

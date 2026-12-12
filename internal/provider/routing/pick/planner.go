@@ -50,14 +50,15 @@ type planner struct {
 }
 
 type candidate struct {
-	entry     reach.ReachEntry
-	effort    route.Effort
-	rank      int
-	group     int
-	readiness int
-	offRunner int // 1 when the cell has a default runner and this is another one; it then sorts after its twin
-	role      route.HopRole
-	source    string
+	entry         reach.ReachEntry
+	effort        route.Effort
+	rank          int
+	group         int
+	readiness     int
+	endpointOrder int
+	offRunner     int // 1 when the cell has a default runner and this is another one; it then sorts after its twin
+	role          route.HopRole
+	source        string
 }
 
 // Plan does no I/O, clock reads, slot acquisition or rotation writes. Dispatch walks Hops without re-resolving.
@@ -171,6 +172,11 @@ func (p *planner) primaryPin() (table.Pin, bool) {
 	// Auth or account filters can switch to a sibling profile on the pinned provider (e.g. ultra -> api).
 	if pinned && (o.Auth != "" || o.Account != "") && o.Profile == "" && pin.Profile != "" &&
 		!p.hasProfileCell(pin.Agent, pin.Provider, pin.Profile) {
+		pin.Profile = ""
+	}
+	// Google falls back from agy CLI sign-in to configured Google API accounts when agy is held or unconfigured.
+	if pinned && pin.Provider == route.ProviderGoogle && o.Profile == "" && pin.Profile != "" &&
+		!p.hasHealthyProfileCell(pin.Agent, pin.Provider, pin.Profile) {
 		pin.Profile = ""
 	}
 	if pinned && p.poolLocked() && !p.pinInPool(pin) {
@@ -319,7 +325,7 @@ func (p *planner) validateRequestedModel() error {
 		scope.Profile = ""
 	}
 	for _, entry := range p.in.Inventory.Entries {
-		if !validEntry(entry) || !matches(entry, scope) || (p.poolLocked() && !p.inPool(entry)) {
+		if !validEntry(entry) || !matches(entry, scope) || ((p.poolLocked() || entry.Provider == route.ProviderAIGateway) && !p.inPool(entry)) {
 			continue
 		}
 		served = append(served, entry.Model)
@@ -399,7 +405,7 @@ func (p *planner) primaryCandidate(entry reach.ReachEntry) (candidate, bool) {
 	if !matches(entry, p.primary) {
 		return candidate{}, false
 	}
-	if p.poolLocked() && !p.inPool(entry) {
+	if (p.poolLocked() || entry.Provider == route.ProviderAIGateway) && !p.inPool(entry) {
 		return candidate{}, false
 	}
 	c := candidate{entry: entry, effort: p.primary.Effort, role: route.HopLead, source: "explicit request"}
@@ -527,7 +533,7 @@ func (p *planner) fallbackScope(entry reach.ReachEntry) bool {
 	if o.Provider != "" && entry.Provider != o.Provider {
 		return false
 	}
-	if p.poolLocked() && !p.inPool(entry) {
+	if (p.poolLocked() || entry.Provider == route.ProviderAIGateway) && !p.inPool(entry) {
 		return false
 	}
 	if p.ask.Fallback == route.FallbackAll {
@@ -594,6 +600,17 @@ func (p *planner) hasProfileCell(agent route.AgentID, provider route.ProviderID,
 	return false
 }
 
+func (p *planner) hasHealthyProfileCell(agent route.AgentID, provider route.ProviderID, profile route.ProfileID) bool {
+	for _, entry := range p.in.Inventory.Entries {
+		if (agent == "" || entry.Agent == agent) && entry.Provider == provider && entry.Profile == profile {
+			if gate, _ := p.health(entry); gate == "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (p *planner) emptyReason() string {
 	if len(p.plan.Skipped) != 0 {
 		skip := p.bestSkip()
@@ -623,6 +640,7 @@ func (p *planner) order(candidates []candidate) []candidate {
 	for i := range pending {
 		e := pending[i].entry
 		pending[i].readiness = p.readiness(e)
+		pending[i].endpointOrder = p.endpointOrder(e)
 		if d, ok := p.defaultRunner(e.Agent, e.Provider, e.Model); ok && d != e.Runner {
 			pending[i].offRunner = 1
 		}
@@ -653,6 +671,9 @@ func compareCandidates(a, b candidate) int {
 	if a.rank != b.rank {
 		return a.rank - b.rank
 	}
+	if a.endpointOrder != b.endpointOrder {
+		return a.endpointOrder - b.endpointOrder
+	}
 	return a.offRunner - b.offRunner
 }
 
@@ -662,6 +683,7 @@ func tieEnd(pending []candidate) int {
 		pending[end].group == pending[0].group &&
 		pending[end].readiness == pending[0].readiness &&
 		pending[end].rank == pending[0].rank &&
+		pending[end].endpointOrder == pending[0].endpointOrder &&
 		pending[end].offRunner == pending[0].offRunner {
 		end++
 	}

@@ -55,9 +55,12 @@ func VSCodeModels(
 	out := VSCodeModelsResponse{Profiles: make([]VSCodeProfileModels, 0, len(tabs))}
 	for _, ch := range tabs {
 		prof := string(ch.Profile)
-		rows := buildVSCodeModelsForSurface(ch.Surface, ch.Models, cat, logins[ch.Login], now)
-		if ch.Account.Provider == route.ProviderAIGateway || ch.Surface != route.SurfaceGateway {
-			rows = onlyVerified(rows, ch.Profile, verified)
+		surf := effectiveVSCodeSurface(ch)
+		rows := buildVSCodeModelsForSurface(surf, ch.Models, cat, logins[ch.Login], now)
+		if ch.Account.Provider == "" || ch.Account.Provider.IsDatabricksWorkspace() {
+			if ch.Account.Provider == route.ProviderAIGateway || surf != route.SurfaceGateway {
+				rows = onlyVerified(rows, ch.Profile, verified)
+			}
 		}
 		out.Profiles = append(out.Profiles, VSCodeProfileModels{
 			Account: ch.Account,
@@ -134,6 +137,9 @@ func buildVSCodeModelsForSurface(
 			continue
 		}
 		family := inferModelFamily(m.Family, plain, cat)
+		if surface == route.SurfaceGateway && family != "gemini" {
+			continue // AI Gateway endpoints expose only Gemini models
+		}
 		rec := vscodeModelRecord{
 			ModelID: id, Name: id, Wire: string(clientWire), Path: wirePath, ToolCalling: true,
 			Vision: isVisionFamily(family),
@@ -199,7 +205,8 @@ func VSCodeTabChecks(checks []dbx.ProfileCheck, cat *models.Catalog) []dbx.Profi
 	out := make([]dbx.ProfileCheck, 0, len(checks))
 	at := map[string]int{}
 	for _, ch := range checks {
-		if len(buildVSCodeModelsForSurface(ch.Surface, ch.Models, cat, reach.LoginState{}, time.Time{})) == 0 {
+		surf := effectiveVSCodeSurface(ch)
+		if len(buildVSCodeModelsForSurface(surf, ch.Models, cat, reach.LoginState{}, time.Time{})) == 0 {
 			continue
 		}
 		key := vscodeTabKey(ch)
@@ -208,16 +215,49 @@ func VSCodeTabChecks(checks []dbx.ProfileCheck, cat *models.Catalog) []dbx.Profi
 		case !seen || key == "":
 			at[key] = len(out)
 			out = append(out, ch)
-		case string(out[i].Account.Auth.Kind) == "m2m" && string(ch.Account.Auth.Kind) != "m2m":
+		case betterVSCodeTab(out[i], ch):
 			out[i] = ch
 		}
 	}
 	return out
 }
 
+func effectiveVSCodeSurface(ch dbx.ProfileCheck) route.Surface {
+	if ch.Surface == route.SurfaceGateway || ch.Account.Provider == route.ProviderAIGateway ||
+		strings.Contains(strings.ToLower(ch.Host), "/ai-gateway") {
+		return route.SurfaceGateway
+	}
+	return cmp.Or(ch.Surface, route.SurfaceServing)
+}
+
+// betterVSCodeTab prefers accounts whose own declared auth is healthy before preferring user OAuth over M2M.
+func betterVSCodeTab(cur, next dbx.ProfileCheck) bool {
+	curOK, nextOK := isOwnAuthHealthy(cur), isOwnAuthHealthy(next)
+	if curOK != nextOK {
+		return nextOK
+	}
+	return string(cur.Account.Auth.Kind) == "m2m" && string(next.Account.Auth.Kind) != "m2m"
+}
+
+func isOwnAuthHealthy(ch dbx.ProfileCheck) bool {
+	if ch.Health != "" && ch.Health != reach.HealthOK {
+		return false
+	}
+	if ch.Account.Auth.Health != "" && ch.Account.Auth.Health != reach.HealthOK {
+		return false
+	}
+	if ch.Account.Auth.Kind == reach.AuthOAuth && ch.Account.Auth.Identity == "sp" {
+		return false // user OAuth failed and fell back to service-principal minting
+	}
+	return true
+}
+
 func vscodeTabKey(ch dbx.ProfileCheck) string {
+	if ch.Account.Provider == route.ProviderGoogle {
+		return "google:" + string(ch.Profile)
+	}
 	host := strings.TrimRight(strings.ToLower(ch.Host), "/")
-	surf := cmp.Or(ch.Surface, route.SurfaceServing)
+	surf := effectiveVSCodeSurface(ch)
 	if host == "" {
 		return string(surf) + ":" + string(ch.Profile)
 	}

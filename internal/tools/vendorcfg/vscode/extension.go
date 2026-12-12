@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	dbx "github.com/edotau/claude-code/internal/provider/databricks"
 	"github.com/edotau/claude-code/internal/provider/registry"
 )
 
@@ -24,17 +26,34 @@ type ExtensionResult struct {
 	ID       string            `json:"id"`
 	StageDir string            `json:"stage_dir"`
 	Profiles []string          `json:"profiles,omitempty"`
+	Labels   map[string]string `json:"labels,omitempty"`
 	Vendors  map[string]string `json:"vendors,omitempty"`
 	Linked   []string          `json:"linked,omitempty"`
 }
 
-// ProfileTabLabel formats the Copilot Chat model picker tab label for one Databricks or AI Gateway profile.
+// ProfileTabLabel formats the Copilot Chat model picker tab label for one Databricks, AI Gateway, or Google profile.
 func ProfileTabLabel(profile string) string {
 	p := strings.TrimSpace(profile)
 	if strings.HasPrefix(p, registry.AIGatewayProfilePrefix) {
 		return fmt.Sprintf("[%s] - AI Gateway", p)
 	}
 	return fmt.Sprintf("[%s] - DBX", p)
+}
+
+// ProfileCheckTabLabel formats the VS Code tab label from endpoint surface and provider rather than profile prefix.
+func ProfileCheckTabLabel(ch dbx.ProfileCheck) string {
+	p := strings.TrimSpace(string(ch.Profile))
+	if ch.Account.Provider == route.ProviderGoogle {
+		acct := strings.TrimSpace(ch.Account.Auth.Identity)
+		if acct != "" && acct != "user" && acct != "sp" && !strings.EqualFold(strings.TrimPrefix(acct, "@"), p) {
+			return fmt.Sprintf("[%s (%s)] - Google", p, acct)
+		}
+		return fmt.Sprintf("[%s] - Google", p)
+	}
+	if effectiveVSCodeSurface(ch) == route.SurfaceGateway {
+		return fmt.Sprintf("[%s] - AI Gateway", p)
+	}
+	return ProfileTabLabel(p)
 }
 
 // ProfileVendorID returns a unique, deterministic VS Code chat provider vendor id for profile.
@@ -70,8 +89,8 @@ func slugifyProfile(profile string) string {
 	return out
 }
 
-// StageExtension builds a staged copy of the databricks-models extension with one chat vendor tab per profile.
-func StageExtension(srcDir, stageDir string, profiles []string) (ExtensionResult, error) {
+// StageExtensionWithLabels builds a staged copy of databricks-models using optional per-profile display labels.
+func StageExtensionWithLabels(srcDir, stageDir string, profiles []string, labels map[string]string) (ExtensionResult, error) {
 	if strings.TrimSpace(srcDir) == "" || strings.TrimSpace(stageDir) == "" {
 		return ExtensionResult{}, errors.New("vscode: source and stage directories are required")
 	}
@@ -79,7 +98,7 @@ func StageExtension(srcDir, stageDir string, profiles []string) (ExtensionResult
 	if err != nil {
 		return ExtensionResult{}, err
 	}
-	cleaned, vendors := applyProfileVendors(manifest, profiles)
+	cleaned, vendors := applyProfileVendors(manifest, profiles, labels)
 	if err := os.MkdirAll(stageDir, 0o755); err != nil {
 		return ExtensionResult{}, fmt.Errorf("vscode: create stage dir: %w", err)
 	}
@@ -94,7 +113,12 @@ func StageExtension(srcDir, stageDir string, profiles []string) (ExtensionResult
 	if err := linkStageAssets(srcDir, stageDir); err != nil {
 		return ExtensionResult{}, err
 	}
-	return ExtensionResult{ID: id, StageDir: stageDir, Profiles: cleaned, Vendors: vendors}, nil
+	return ExtensionResult{ID: id, StageDir: stageDir, Profiles: cleaned, Labels: labels, Vendors: vendors}, nil
+}
+
+// StageExtension builds a staged copy of the databricks-models extension with one chat vendor tab per profile.
+func StageExtension(srcDir, stageDir string, profiles []string) (ExtensionResult, error) {
+	return StageExtensionWithLabels(srcDir, stageDir, profiles, nil)
 }
 
 func readExtensionManifest(pkgPath string) (map[string]any, string, error) {
@@ -115,7 +139,7 @@ func readExtensionManifest(pkgPath string) (map[string]any, string, error) {
 	return manifest, fmt.Sprintf("%s.%s-%s", pub, name, ver), nil
 }
 
-func applyProfileVendors(manifest map[string]any, profiles []string) ([]string, map[string]string) {
+func applyProfileVendors(manifest map[string]any, profiles []string, labels map[string]string) ([]string, map[string]string) {
 	contributes, _ := manifest["contributes"].(map[string]any)
 	if contributes == nil {
 		contributes = map[string]any{}
@@ -135,9 +159,13 @@ func applyProfileVendors(manifest map[string]any, profiles []string) ([]string, 
 		vendor := ProfileVendorID(p, usedVendors)
 		cleaned = append(cleaned, p)
 		byVendor[vendor] = p
+		label := labels[p]
+		if label == "" {
+			label = ProfileTabLabel(p)
+		}
 		providers = append(providers, map[string]string{
 			"vendor":      vendor,
-			"displayName": ProfileTabLabel(p),
+			"displayName": label,
 		})
 	}
 	if len(providers) == 0 {

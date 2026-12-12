@@ -784,3 +784,50 @@ func TestAIGatewayWorkspaceRotationAcrossDevQAProd(t *testing.T) {
 		_ = sm.Release(slot.ID)
 	}
 }
+
+func geminiFailoverFixture() reach.Inventory {
+	return reach.Inventory{
+		Schema: 1,
+		Logins: map[route.LoginID]reach.LoginState{
+			"google·agy":        {Login: "google·agy", Provider: route.ProviderGoogle, Profile: "agy", Auth: reach.AuthCLI, Health: reach.HealthOK},
+			"google·gemini-api": {Login: "google·gemini-api", Provider: route.ProviderGoogle, Profile: "gemini-api", Auth: reach.AuthKey, Health: reach.HealthOK},
+			"ai-gateway·slot-a": {Login: "ai-gateway·slot-a", Provider: route.ProviderAIGateway, Profile: "slot-a", HostURL: "https://dev.example/ai-gateway", Auth: reach.AuthM2M, Health: reach.HealthOK},
+		},
+		Entries: []reach.ReachEntry{
+			{Agent: route.AgentGemini, Provider: route.ProviderGoogle, Profile: "gemini-api", Model: "gemini-4-argon", Wire: route.WireGemini, Runner: route.RunnerCLI, Exposure: reach.ExposureProxy, Verified: true},
+			{Agent: route.AgentGemini, Provider: route.ProviderGoogle, Profile: "agy", Model: "gemini-4-argon", Wire: route.WireGemini, Runner: route.RunnerCLI, Exposure: reach.ExposureRealCredential, Verified: true},
+			{Agent: route.AgentGemini, Provider: route.ProviderAIGateway, Profile: "slot-a", Model: "gemini-4-argon", Wire: route.WireGemini, Runner: route.RunnerCLI, Exposure: reach.ExposureProxy, Verified: true},
+			{Agent: route.AgentClaude, Provider: route.ProviderAIGateway, Profile: "slot-a", Model: "claude-sonnet-5-5", Wire: route.WireAnthropic, Runner: route.RunnerCLI, Exposure: reach.ExposureProxy, Verified: true},
+		},
+	}
+}
+
+func TestGeminiGoogleFailoverAndEndpointScopedAIGateway(t *testing.T) {
+	now := time.Date(2026, 12, 12, 16, 0, 0, 0, time.UTC)
+	tbl, err := table.LoadJSON([]byte(`{"schema":1,"pool":"auto","pins":{
+		"gemini":{"agent":"gemini","provider":"google","profile":"agy","model":"gemini-4-argon","runner":"cli","effort":"high"},
+		"claude":{"agent":"claude","provider":"anthropic","profile":"ultra","model":"claude-sonnet-5-5","runner":"cli","effort":"high"}
+	}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv := geminiFailoverFixture()
+	p1, err := Plan(Input{Overlay: route.Overlay{Agent: route.AgentGemini, Provider: route.ProviderGoogle}, Inventory: inv, Table: tbl, Now: now})
+	if err != nil || len(p1.Hops) != 1 || p1.Hops[0].Route.Profile != "agy" {
+		t.Fatalf("healthy google Plan = (%+v, %v), want google·agy", p1.Hops, err)
+	}
+	qt, _ := quota.NewTracker("")
+	_ = qt.RecordQuotaExhausted("google·agy", "gemini-4-argon", now.Add(time.Hour), now)
+	p2, err := Plan(Input{Overlay: route.Overlay{Agent: route.AgentGemini, Provider: route.ProviderGoogle}, Inventory: inv, Table: tbl, Quota: qt, Now: now})
+	if err != nil || len(p2.Hops) != 1 || p2.Hops[0].Route.Profile != "gemini-api" {
+		t.Fatalf("agy-held google Plan = (%+v, %v), want google·gemini-api", p2.Hops, err)
+	}
+	_ = qt.RecordQuotaExhausted("google·gemini-api", "gemini-4-argon", now.Add(time.Hour), now)
+	p3, err := Plan(Input{Overlay: route.Overlay{Agent: route.AgentGemini, Model: "gemini-4-argon", Pool: route.PoolDatabricks}, Inventory: inv, Table: tbl, Quota: qt, Now: now})
+	if err != nil || len(p3.Hops) != 1 || p3.Hops[0].Route.Login != "ai-gateway·slot-a" {
+		t.Fatalf("gemini AI Gateway fallback = (%+v, %v), want ai-gateway·slot-a", p3.Hops, err)
+	}
+	if pClaude, _ := Plan(Input{Overlay: route.Overlay{Agent: route.AgentClaude, Model: "claude-sonnet-5-5", Pool: route.PoolAuto}, Inventory: inv, Table: tbl, Now: now}); len(pClaude.Hops) != 0 {
+		t.Fatalf("claude leaked onto AI Gateway in PoolAuto: %+v", pClaude.Hops)
+	}
+}
