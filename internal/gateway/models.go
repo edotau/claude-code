@@ -631,7 +631,31 @@ func fetchMagnitudeModels(ctx context.Context, base string) ([]reach.ServedModel
 			ContextWindow: item.ContextLength, MaxOutput: maxOut, Reasoning: true, Ready: true,
 		})
 	}
-	return out, nil
+	return mergeSharedIDs(out), nil
+}
+
+// mergeSharedIDs prefers a local: raw id over hf: stock so Magnitude auto-loads custom builds; ties fold to m.ID.
+func mergeSharedIDs(listed []reach.ServedModel) []reach.ServedModel {
+	at := make(map[route.ModelID]int, len(listed))
+	out := make([]reach.ServedModel, 0, len(listed))
+	for _, m := range listed {
+		i, shared := at[m.ID]
+		if !shared {
+			at[m.ID] = len(out)
+			out = append(out, m)
+			continue
+		}
+		haveLocal := strings.HasPrefix(string(out[i].Served), "local:")
+		wantLocal := strings.HasPrefix(string(m.Served), "local:")
+		switch {
+		case wantLocal && !haveLocal:
+			out[i] = m
+		case haveLocal && !wantLocal:
+		default:
+			out[i].Served = m.ID
+		}
+	}
+	return out
 }
 
 func normalizeMagnitudeModel(raw string) (route.ModelID, string) {
