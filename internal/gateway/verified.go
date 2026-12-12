@@ -3,11 +3,15 @@ package gateway
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
+	"log/slog"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -86,6 +90,39 @@ func loadVerifiedCells(ctx context.Context) map[reach.CellID]bool {
 }
 
 // markCellUnserved records a runtime deprecated or unserved failure as CheckFail in reach.db so routing drops it.
+// recordLimitHit appends each 429 or quota answer to providers/limit-hits.jsonl (report-only) for tuning hold_at.
+func recordLimitHit(provDir string) func(route.Resolved, *upstream.CallError) {
+	path := filepath.Join(provDir, "limit-hits.jsonl")
+	var mu sync.Mutex
+	return func(t route.Resolved, ce *upstream.CallError) {
+		now := time.Now().UTC()
+		hit := meter.SubscriptionLimitHit{
+			Schema: meter.SubscriptionSchema, At: now, Provider: string(t.Provider), Profile: string(t.Profile),
+			Model: string(t.Model), StatusCode: ce.StatusCode, Kind: string(ce.Kind), Reason: ce.Reason,
+			RetryAfterS: int64(ce.RetryAfter / time.Second), Message: ce.Message,
+			HeaderNames: upstream.HeaderNames(ce.Header), Limits: upstream.ReadSubscription(ce.Header, now),
+		}
+		slog.Info("proxy: limit answer recorded", "login", t.Login, "status", ce.StatusCode,
+			"unified_status", hit.Limits.Status, "peak", hit.Limits.Peak(), "retry_after_s", hit.RetryAfterS)
+		line, err := json.Marshal(hit)
+		if err != nil {
+			slog.Warn("proxy: limit hit not encoded", "error", err)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			slog.Warn("proxy: limit hit not recorded", "path", path, "error", err)
+			return
+		}
+		defer func() { _ = f.Close() }()
+		if _, err := f.Write(append(line, '\n')); err != nil {
+			slog.Warn("proxy: limit hit not recorded", "path", path, "error", err)
+		}
+	}
+}
+
 func markCellUnserved(stateDir string, reg *registry.Registry) func(route.Resolved, *upstream.CallError) {
 	dbPath := filepath.Join(stateDir, "providers", "reach.db")
 	return func(t route.Resolved, ce *upstream.CallError) {

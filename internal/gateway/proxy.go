@@ -403,6 +403,7 @@ func buildProxyWalker(
 		Codecs: dialect.DefaultRegistry(), Sender: slotSender{inner: caller}, Billing: profileBilling(reg), Ledger: settler,
 		State: inventory.NewStateStore(filepath.Join(provDir, "login-state.json")), Served: servedModel(reg),
 		Surface: upstreamSurface(reg), Thinking: thinkingMode(store), OnUnserved: markCellUnserved(stateDir, reg),
+		OnLimitHit: recordLimitHit(provDir),
 	}
 	if tracker, err := quota.NewTracker(filepath.Join(provDir, "quota.json")); err == nil {
 		walkerCfg.Quota = tracker

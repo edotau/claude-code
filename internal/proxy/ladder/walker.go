@@ -81,6 +81,8 @@ type Config struct {
 	ContentParts func(route.Resolved) bool
 	// OnUnserved runs when the upstream classifies a model call as deprecated or unserved; nil skips matrix updates.
 	OnUnserved func(route.Resolved, *upstream.CallError)
+	// OnLimitHit runs on every 429 or quota answer, report-only, so real limit shapes get recorded; nil skips it.
+	OnLimitHit func(route.Resolved, *upstream.CallError)
 }
 
 // Walker serves calls; it is safe for concurrent use.
@@ -464,6 +466,9 @@ func (w *Walker) noteFailure(t route.Resolved, ce *upstream.CallError) {
 	now := w.cfg.Now()
 	if w.cfg.Quota != nil {
 		w.noteQuota(t, ce, now)
+	}
+	if w.cfg.OnLimitHit != nil && (ce.StatusCode == http.StatusTooManyRequests || ce.Kind == upstream.ErrQuota) {
+		w.cfg.OnLimitHit(t, ce)
 	}
 	if w.cfg.State == nil || ce.StatusCode == 0 {
 		return
