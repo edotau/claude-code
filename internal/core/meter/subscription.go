@@ -107,3 +107,20 @@ type SubscriptionLimitHit struct {
 	HeaderNames []string           `json:"header_names"`
 	Limits      SubscriptionLimits `json:"limits,omitzero"`
 }
+
+// Billing rule numbers a subscription-first routing decision logs.
+const (
+	BillingRuleHeld  = 2 // the subscription login is held: the failover login leads
+	BillingRuleProbe = 3 // the hold ended and the subscription answered: its counters clear
+	BillingRuleHold  = 4 // a stated limit or utilization at the bar: hold the subscription login
+	BillingRuleRetry = 5 // a short 429: wait, replay once
+	BillingRuleAuth  = 6 // the subscription login was refused: the failover login serves
+)
+
+// SubscriptionAnswer is what the proxy saw of one answer from a subscription login.
+type SubscriptionAnswer struct {
+	Limits     SubscriptionLimits
+	Limited    bool          // a 429 or a quota refusal
+	Quota      bool          // the refusal classified as quota, not rate limit
+	RetryAfter time.Duration // zero when the answer stated none
+}

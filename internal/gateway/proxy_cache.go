@@ -60,6 +60,7 @@ type proxyPlanKey struct {
 	profile       string
 	targetProfile string
 	claimProfiles string
+	failover      string
 	session       string
 	multiProfile  bool
 	interactive   bool

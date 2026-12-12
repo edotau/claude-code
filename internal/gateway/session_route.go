@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/fsx"
@@ -247,4 +249,68 @@ func admittedHold(plan route.RoutePlan, profiles []route.ProfileID) string {
 		}
 	}
 	return ""
+}
+
+// sessionFailover names the profile a proxied session may fall to when its own login is limited: the routing record's
+// first fallback on the same provider. A launch that named its route gets none and stays one hop (billing rule 1).
+func sessionFailover(ctx context.Context, r route.Resolved, lf launchFlags) route.ProfileID {
+	if !r.ViaProxy || lf.profile != "" || (lf.provider != "" && !lf.ownLogin) {
+		return ""
+	}
+	snap, err := loadOverlaySnapshot(ctx, lf.vaultPath)
+	if err != nil {
+		return ""
+	}
+	for _, pin := range snap.tbl.Fallbacks(r.Agent) {
+		if pin.Provider == r.Provider && pin.Profile != "" && pin.Profile != r.Profile {
+			return pin.Profile
+		}
+	}
+	return ""
+}
+
+// claimFailover returns a session's failover profile and the profiles its credential admits with it; a session on
+// several profiles, or one that already holds the failover, has none.
+func claimFailover(profiles []route.ProfileID, failover route.ProfileID, multi bool) (route.ProfileID, []route.ProfileID) {
+	if failover == "" || multi || slices.Contains(profiles, failover) {
+		return "", profiles
+	}
+	return failover, append(slices.Clone(profiles), failover)
+}
+
+// withFailover adds the session's failover login as a same-model sibling hop, and leads with it while the session's
+// own login is held (billing rule 2). The plan comes back unchanged when the failover serves nothing for the model.
+func withFailover(
+	ctx context.Context, agent route.AgentID, rf ResolveFlags, claims []route.ProfileID, failover route.ProfileID,
+	plan route.RoutePlan, planErr error,
+) (route.RoutePlan, error) {
+	alt := rf
+	alt.Profile = string(failover)
+	if prov, ok := findProfileProvider(ctx, failover); ok {
+		alt.Provider = string(prov)
+	}
+	sib, err := PlanOrWiden(ctx, agent, alt)
+	idx := slices.IndexFunc(sib.Hops, func(h route.Hop) bool {
+		return h.Route.Profile == failover && (rf.Model == "" || string(h.Route.Model) == rf.Model)
+	})
+	if err != nil || idx < 0 {
+		return plan, planErr
+	}
+	hop := sib.Hops[idx]
+	if len(plan.Hops) == 0 {
+		held := admittedHold(plan, claims)
+		if held == "" {
+			return plan, planErr // only a hold moves the session; an unserved model stays an error
+		}
+		slog.Info("gateway: billing rule", "rule", meter.BillingRuleHeld, "to", hop.Route.Login, "why", held)
+		hop.Role, hop.N = route.HopLead, 1
+		plan.Hops, plan.Reason = []route.Hop{hop}, ""
+		return plan, nil
+	}
+	if hop.Route.Model != plan.Hops[0].Route.Model {
+		return plan, planErr
+	}
+	hop.Role, hop.N = route.HopSibling, len(plan.Hops)+1
+	plan.Hops = append(plan.Hops, hop)
+	return plan, planErr
 }

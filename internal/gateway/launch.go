@@ -461,7 +461,8 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	if target.Route.Provider.IsDatabricksWorkspace() && lf.profile == "" && lf.resumed.Login == "" {
 		HoldLoginSlot(target.Route.Login)() // advance workspace LRU rotation across consecutive launches
 	}
-	access, err := launchAccessFor(ctx, target.Route, lf.vaultPath, "", 0, cellProfiles(target.Cells))
+	access, err := launchAccessFor(ctx, target.Route, lf.vaultPath, "", 0, cellProfiles(target.Cells),
+		sessionFailover(ctx, target.Route, lf))
 	if err != nil {
 		return verb.FailRuntime(streams, name, err)
 	}
@@ -814,11 +815,12 @@ func firstDbxProfile(ctx context.Context, vaultPath string) (route.ProfileID, er
 
 // launchAccess mints a proxy session token or acquires a direct credential; an own-login launch needs neither.
 func launchAccess(ctx context.Context, r route.Resolved, vaultPath, dispatch string, try int) (launch.Access, error) {
-	return launchAccessFor(ctx, r, vaultPath, dispatch, try, nil)
+	return launchAccessFor(ctx, r, vaultPath, dispatch, try, nil, "")
 }
 
 func launchAccessFor(
 	ctx context.Context, r route.Resolved, vaultPath, dispatch string, try int, profiles []route.ProfileID,
+	failover route.ProfileID,
 ) (launch.Access, error) {
 	if r.Provider == "" {
 		return launch.Access{}, nil
@@ -846,7 +848,7 @@ func launchAccessFor(
 	}
 	src := launch.Sources{
 		Registry: reg, Acquirer: auth.NewAcquirer(nil, nil).Opening(vaultOpener(vaultPath)),
-		Dispatch: dispatch, Try: try,
+		Dispatch: dispatch, Try: try, Failover: failover,
 	}
 	if r.ViaProxy && r.Provider.IsDatabricksWorkspace() {
 		src.Profiles = profiles // exactly the session's admitted cells; empty keeps the route's own profile

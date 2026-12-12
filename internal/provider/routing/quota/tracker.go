@@ -56,6 +56,8 @@ func (h Hold) end() time.Time {
 type Snapshot struct {
 	Schema int                                      `json:"schema"`
 	Holds  map[route.LoginID]map[route.ModelID]Hold `json:"holds"`
+	// Subscriptions holds each subscription login's last limit reading and counters; absent for other logins.
+	Subscriptions map[route.LoginID]Subscription `json:"subscriptions,omitempty"`
 }
 
 type fileStamp struct {
@@ -160,6 +162,7 @@ func (t *Tracker) Snapshot() Snapshot {
 	for login, models := range t.state.Holds {
 		out.Holds[login] = maps.Clone(models)
 	}
+	out.Subscriptions = maps.Clone(t.state.Subscriptions)
 	return out
 }
 

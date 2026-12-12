@@ -201,6 +201,8 @@ type Sources struct {
 	Try       int    // the dispatch's 1-based try, stamped beside Dispatch; 0 for a plain launch
 	// Profiles overrides the token's admitted profiles when an unpinned multi-profile session rotates across logins.
 	Profiles []route.ProfileID
+	// Failover is the one profile the session may fall to when its own login is limited; empty for a named route.
+	Failover route.ProfileID
 	Registry *registry.Registry
 	Minter   Minter
 	Acquirer Acquirer
@@ -241,7 +243,7 @@ func mintAccess(r route.Resolved, src Sources) (Access, error) {
 		profiles = []route.ProfileID{r.Profile}
 	}
 	token, err := src.Minter.Mint(auth.SessionClaims{
-		Profiles: profiles, PID: pid, Start: start, Agent: r.Agent, Dispatch: src.Dispatch,
+		Profiles: profiles, Failover: src.Failover, PID: pid, Start: start, Agent: r.Agent, Dispatch: src.Dispatch,
 		Try: src.Try,
 	})
 	if err != nil {

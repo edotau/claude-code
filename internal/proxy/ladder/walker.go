@@ -24,6 +24,7 @@ const (
 	defaultMaxTries = 8
 	maxBufferedBody = 64 << 20
 	unservedHold    = 24 * time.Hour
+	shortLimitWait  = 10 * time.Second    // the longest a short subscription limit is waited out before its replay
 	deprecatedHold  = 30 * 24 * time.Hour // listings hide a deprecated model, so no call would renew a shorter mark
 	reasonRefused   = "refused"
 	reasonCooldown  = "cooldown"
@@ -49,6 +50,7 @@ type QuotaRecorder interface {
 	RecordFailure(login route.LoginID, model route.ModelID, retryAfter time.Duration, now time.Time) error
 	RecordAuthFailure(login route.LoginID, now time.Time) error
 	RecordSuccess(login route.LoginID, model route.ModelID, now time.Time) error
+	RecordSubscription(login route.LoginID, a meter.SubscriptionAnswer, p meter.SubscriptionPolicy, now time.Time) (int, error)
 }
 
 // StateRecorder is the subset of *inventory.StateStore the walker writes.
@@ -58,15 +60,17 @@ type StateRecorder interface {
 
 // Config wires a Walker; Codecs and Sender are required, the recorders are optional.
 type Config struct {
-	Codecs   *dialect.Registry
-	Sender   Sender
-	Ledger   UsageSink
-	Quota    QuotaRecorder
-	State    StateRecorder
-	Billing  func(route.LoginID) meter.Billing
-	MaxTries int
-	Now      func() time.Time
-	OnError  func(error) // bookkeeping failures (ledger, quota, state); never fails the call
+	Codecs  *dialect.Registry
+	Sender  Sender
+	Ledger  UsageSink
+	Quota   QuotaRecorder
+	State   StateRecorder
+	Billing func(route.LoginID) meter.Billing
+	// Subscription holds the utilization bars of the billing rules; zero fields take the defaults.
+	Subscription meter.SubscriptionPolicy
+	MaxTries     int
+	Now          func() time.Time
+	OnError      func(error) // bookkeeping failures (ledger, quota, state); never fails the call
 	// Served maps a hop's catalog model to the id its provider serves (registry.ServedModel); nil sends it as is.
 	Served func(route.Resolved) route.ModelID
 	// Surface resolves a proxied hop's upstream endpoint surface when target.Surface is SurfaceProxy.
@@ -174,7 +178,7 @@ func (w *Walker) walk(ctx context.Context, call Call, src dialect.Codec, out *cl
 	if len(hops) == 0 {
 		return &upstream.CallError{Kind: upstream.ErrUnserved, Reason: "no_target", Message: call.Plan.Reason}
 	}
-	reminted := map[route.LoginID]bool{}
+	reminted, waited := map[route.LoginID]bool{}, map[route.LoginID]bool{}
 	var last *upstream.CallError
 	sent := 0
 	for i := 0; i < len(hops) && sent < w.cfg.MaxTries; i++ {
@@ -192,7 +196,7 @@ func (w *Walker) walk(ctx context.Context, call Call, src dialect.Codec, out *cl
 			}
 			return nil
 		}
-		switch w.after(ctx, hop.Route, last, out, reminted) {
+		switch w.after(ctx, hop.Route, last, out, reminted, waited) {
 		case stepReplay:
 			i--
 			sent--
@@ -268,9 +272,9 @@ const (
 	stepStop
 )
 
-// after decides what follows a failed try: replay once after a re-mint, move on, or stop.
+// after decides what follows a failed try: replay once after a re-mint or a short subscription limit, move on, or stop.
 func (w *Walker) after(
-	ctx context.Context, t route.Resolved, ce *upstream.CallError, out *clientWriter, reminted map[route.LoginID]bool,
+	ctx context.Context, t route.Resolved, ce *upstream.CallError, out *clientWriter, reminted, waited map[route.LoginID]bool,
 ) step {
 	if out.wrote || ctx.Err() != nil {
 		return stepStop
@@ -279,7 +283,10 @@ func (w *Walker) after(
 		reminted[t.Login] = true
 		return stepReplay
 	}
-	w.noteFailure(t, ce)
+	if w.noteFailure(t, ce) == meter.BillingRuleRetry && !waited[t.Login] && pause(ctx, ce.RetryAfter) {
+		waited[t.Login] = true
+		return stepReplay
+	}
 	if ce.MovesOn() || ce.Reason == reasonRefused {
 		return stepNext
 	}
@@ -354,6 +361,9 @@ func (w *Walker) exchange(
 		usage, relayed, firstAt, ce = relayBuffered(src, dst, resp, out, plain, w.cfg.Now)
 	}
 	res.Usage = mergeUsage(res.Usage, usage)
+	if ce == nil && w.subscription(target) { // after the relay, so a stored reading never delays the first byte
+		w.noteSubscription(target, meter.SubscriptionAnswer{Limits: upstream.ReadSubscription(resp.Header, w.cfg.Now())})
+	}
 	var firstMS int64
 	if !firstAt.IsZero() {
 		firstMS = max(int64(0), firstAt.Sub(began).Milliseconds())
@@ -461,17 +471,18 @@ func relayBuffered(
 	return usage, rep, firstAt, nil
 }
 
-// noteFailure writes the hold or mark one failed try earns; the non-tripping class writes nothing.
-func (w *Walker) noteFailure(t route.Resolved, ce *upstream.CallError) {
+// noteFailure writes the hold or mark one failed try earns and returns the billing rule that fired, 0 for none.
+func (w *Walker) noteFailure(t route.Resolved, ce *upstream.CallError) int {
 	now := w.cfg.Now()
+	rule := 0
 	if w.cfg.Quota != nil {
-		w.noteQuota(t, ce, now)
+		rule = w.noteQuota(t, ce, now)
 	}
 	if w.cfg.OnLimitHit != nil && (ce.StatusCode == http.StatusTooManyRequests || ce.Kind == upstream.ErrQuota) {
 		w.cfg.OnLimitHit(t, ce)
 	}
 	if w.cfg.State == nil || ce.StatusCode == 0 {
-		return
+		return rule
 	}
 	if ce.Kind == upstream.ErrUnserved {
 		hold := unservedHold
@@ -487,6 +498,33 @@ func (w *Walker) noteFailure(t route.Resolved, ce *upstream.CallError) {
 			w.cfg.OnUnserved(t, ce)
 		}
 	}
+	return rule
+}
+
+// subscription reports whether the hop bills a subscription login, whose answers carry the unified limit headers.
+func (w *Walker) subscription(t route.Resolved) bool {
+	return w.cfg.Quota != nil && w.cfg.Billing != nil && w.cfg.Billing(t.Login) == meter.BillingSubscription
+}
+
+// noteSubscription applies the subscription billing rules to one answer and logs the rule that fired.
+func (w *Walker) noteSubscription(t route.Resolved, a meter.SubscriptionAnswer) int {
+	rule, err := w.cfg.Quota.RecordSubscription(t.Login, a, w.cfg.Subscription, w.cfg.Now())
+	w.report(err)
+	if rule != 0 {
+		slog.Info("ladder: billing rule", "rule", rule, "login", t.Login, "model", t.DisplayModel(),
+			"status", a.Limits.Status, "utilization", a.Limits.Peak(), "retry_after", a.RetryAfter)
+	}
+	return rule
+}
+
+// pause waits out a short subscription limit before its one replay, ten seconds at most; false when the call ended.
+func pause(ctx context.Context, wait time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(min(max(wait, time.Second), shortLimitWait)):
+		return true
+	}
 }
 
 // namesModel reports whether a provider message names the called model by its plain or served id.
@@ -496,7 +534,14 @@ func namesModel(message string, t route.Resolved) bool {
 }
 
 // noteQuota holds the login on a plain 429, a transport failure or a 401/403; the model on the rest of the hold class.
-func (w *Walker) noteQuota(t route.Resolved, ce *upstream.CallError, now time.Time) {
+// A subscription login's limits go through the billing rules instead; the rule that fired is returned.
+func (w *Walker) noteQuota(t route.Resolved, ce *upstream.CallError, now time.Time) int {
+	if w.subscription(t) && ce.Holds() {
+		return w.noteSubscription(t, meter.SubscriptionAnswer{
+			Limits: upstream.ReadSubscription(ce.Header, now), Limited: true,
+			Quota: ce.Kind == upstream.ErrQuota, RetryAfter: ce.RetryAfter,
+		})
+	}
 	switch ce.Kind {
 	case upstream.ErrRateLimit:
 		model := route.ModelID("")
@@ -509,7 +554,7 @@ func (w *Walker) noteQuota(t route.Resolved, ce *upstream.CallError, now time.Ti
 	case upstream.ErrUpstream, upstream.ErrTimeout:
 		// A codec or size failure is ours, not the upstream's; it earns no hold.
 		if ce.Kind == upstream.ErrUpstream && ce.StatusCode < 500 && ce.Reason != upstream.ReasonTransport {
-			return
+			return 0
 		}
 		// A refused dial or TLS failure is the login's host; an answered 5xx or a slow reply is the model's.
 		model := t.Model
@@ -522,8 +567,14 @@ func (w *Walker) noteQuota(t route.Resolved, ce *upstream.CallError, now time.Ti
 			w.report(w.cfg.Quota.RecordFailure(t.Login, t.Model, max(ce.RetryAfter, 5*time.Minute), now))
 		} else if ce.StatusCode == http.StatusUnauthorized || ce.StatusCode == http.StatusForbidden {
 			w.report(w.cfg.Quota.RecordAuthFailure(t.Login, now))
+			if w.subscription(t) {
+				slog.Info("ladder: billing rule", "rule", meter.BillingRuleAuth, "login", t.Login, "status", ce.StatusCode,
+					"reason", ce.Reason)
+				return meter.BillingRuleAuth
+			}
 		}
 	}
+	return 0
 }
 
 func (w *Walker) report(err error) {

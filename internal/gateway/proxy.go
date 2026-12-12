@@ -483,17 +483,22 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	if rf.Profile == "" && len(in.Claims.Profiles) == 1 {
 		rf.Profile = string(in.Claims.Profiles[0])
 	}
+	failover, admitted := claimFailover(in.Claims.Profiles, in.Claims.Failover, multiProfile)
 	key := buildProxyPlanKey(agent, rf, in, multiProfile, gwEnv)
+	key.failover = string(failover)
 	var snap proxyPlanSnapshot
 	if p.cache != nil {
 		snap = p.cache.snapshot(paths.StateDir(), paths.VaultPath())
 		if cached, ok := p.cache.get(snap, key); ok {
-			return admitClaimed(cached, in.Claims.Profiles)
+			return admitClaimed(cached, admitted)
 		}
 	}
 	// No vault mutex: the plan path opens read-only, and an Acquire holds the write lock only to record a mint.
 	rf = resolveProxyProvider(ctx, rf, in.Claims.Profiles, multiProfile)
 	plan, err := planProxyRoute(ctx, agent, rf, in.Claims.Dispatch == "", gwEnv)
+	if failover != "" {
+		plan, err = withFailover(ctx, agent, rf, in.Claims.Profiles, failover, plan, err)
+	}
 	if err != nil {
 		return plan, err
 	}
@@ -503,7 +508,7 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	if p.cache != nil {
 		p.cache.put(snap, key, planScope(route.ProviderID(rf.Provider), plan), plan)
 	}
-	return admitClaimed(plan, in.Claims.Profiles)
+	return admitClaimed(plan, admitted)
 }
 
 func resolveProxyProvider(
