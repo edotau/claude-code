@@ -149,12 +149,28 @@ func runVaultSet(ctx context.Context, args []string, streams verb.IO) int {
 		fmt.Fprintln(streams.Err, "claude-code vault set: require <NAME> [VALUE]")
 		return verb.ExitUsage
 	}
-	val, err := resolveValueArg(pos, streams.In)
+	val, err := resolveSecretArg(pos, streams)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code vault set: %v\n", err)
 		return verb.ExitRuntime
 	}
 	return execVaultSet(ctx, dbPath, pos[0], val, envBucket, streams)
+}
+
+// resolveSecretArg takes the VALUE argument, else a hidden one-line prompt on a terminal, else stdin to EOF.
+func resolveSecretArg(pos []string, streams verb.IO) (string, error) {
+	f, ok := streams.In.(*os.File)
+	if len(pos) == 2 || !ok || !textx.IsTerminal(f.Fd()) {
+		return resolveValueArg(pos, streams.In)
+	}
+	val, err := textx.ReadSecretLine(f, streams.Err, fmt.Sprintf("value for %s (input hidden): ", pos[0]))
+	if err != nil {
+		return "", err
+	}
+	if val == "" {
+		return "", errors.New("no value entered")
+	}
+	return val, nil
 }
 
 func resolveValueArg(pos []string, in io.Reader) (string, error) {
@@ -771,7 +787,7 @@ func runVaultRotateSecret(ctx context.Context, args []string, streams verb.IO) i
 		fmt.Fprintln(streams.Err, "claude-code vault rotate-secret: require <NAME> [VALUE]")
 		return verb.ExitUsage
 	}
-	val, err := resolveValueArg(pos, streams.In)
+	val, err := resolveSecretArg(pos, streams)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code vault rotate-secret: %v\n", err)
 		return verb.ExitRuntime
