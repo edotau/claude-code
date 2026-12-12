@@ -75,10 +75,11 @@ const (
 	DefaultSubscriptionLeafBelow = 0.80 // rule 8: leaves may use the subscription below this utilization
 )
 
-// SubscriptionPolicy holds the two utilization bars; zero fields take the defaults.
+// SubscriptionPolicy holds the two utilization bars and the leaf switch; zero bars take the defaults.
 type SubscriptionPolicy struct {
 	HoldAt    float64 `json:"hold_at,omitempty"`
 	LeafBelow float64 `json:"leaf_below,omitempty"`
+	Leaves    bool    `json:"leaves,omitempty"` // rule 8: dispatched leaves may bill the subscription and its failover
 }
 
 // Resolved fills zero bars with the defaults.
@@ -115,6 +116,7 @@ const (
 	BillingRuleHold  = 4 // a stated limit or utilization at the bar: hold the subscription login
 	BillingRuleRetry = 5 // a short 429: wait, replay once
 	BillingRuleAuth  = 6 // the subscription login was refused: the failover login serves
+	BillingRuleLeaf  = 8 // a dispatched leaf: subscription below the leaf bar, else credit, else the standing pool
 )
 
 // SubscriptionAnswer is what the proxy saw of one answer from a subscription login.

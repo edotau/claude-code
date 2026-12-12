@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
 )
 
@@ -37,6 +38,16 @@ type Table struct {
 	runners    []RunnerDefault
 	pools      route.PoolCatalog
 	cursor     uint64
+	// subscription holds the subscription-first billing bars and the leaf switch.
+	subscription meter.SubscriptionPolicy
+}
+
+// Subscription returns the subscription-first billing policy; zero bars mean the defaults.
+func (t *Table) Subscription() meter.SubscriptionPolicy {
+	if t == nil {
+		return meter.SubscriptionPolicy{}
+	}
+	return t.subscription
 }
 
 // RunnerDefault makes one runner the default for a verified cell (agent, provider, model family) when a request
@@ -107,6 +118,8 @@ type tableDocument struct {
 	Runners    []RunnerDefault         `json:"runner_defaults,omitempty"`
 	Pools      route.PoolCatalog       `json:"agent_pools,omitzero"`
 	Cursor     uint64                  `json:"cursor,omitempty"`
+	// Subscription tunes subscription-first billing: hold_at, leaf_below and the leaves switch.
+	Subscription meter.SubscriptionPolicy `json:"subscription,omitzero"`
 }
 
 // SchemaJSON renders the JSON Schema for routing table documents via google/jsonschema-go.
@@ -150,6 +163,7 @@ func LoadJSON(raw []byte) (*Table, error) {
 	t := &Table{
 		pool: doc.Pool, classifier: slices.Clone(doc.Classifier),
 		tiers: doc.Tiers, cursor: doc.Cursor, fallbacks: doc.Fallbacks, runners: doc.Runners, pools: doc.Pools.Clone(),
+		subscription: doc.Subscription,
 	}
 	return t.WithPins(doc.Pins)
 }

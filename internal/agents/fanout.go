@@ -877,6 +877,7 @@ func resolveBriefRoute(ctx context.Context, b subagents.Brief, df dispatchFlags)
 	rf.Fallback = cmp.Or(string(b.Route.Fallback), rf.Fallback)
 	rf.Task = b.Goal
 	rf.Batch = true // a dispatch never widens onto a subscription-billed profile
+	rf = gateway.LeafBilling(ctx, route.AgentID(agent), rf, time.Now())
 	return gateway.PlanOrWiden(ctx, route.AgentID(agent), gateway.WithProfileProvider(ctx, rf))
 }
 
