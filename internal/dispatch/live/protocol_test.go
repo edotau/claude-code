@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -114,7 +115,8 @@ func roundTrip(t *testing.T, path, request string) []event.StreamEnvelope {
 	if _, err := conn.Write([]byte(request)); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	if err := conn.CloseWrite(); err != nil {
+	// The server may answer a whole line and hang up before this half-close; darwin then reports ENOTCONN.
+	if err := conn.CloseWrite(); err != nil && !errors.Is(err, syscall.ENOTCONN) {
 		t.Fatalf("close write: %v", err)
 	}
 	var lines []event.StreamEnvelope
