@@ -408,6 +408,9 @@ func buildProxyWalker(
 	if tracker, err := quota.NewTracker(filepath.Join(provDir, "quota.json")); err == nil {
 		walkerCfg.Quota = tracker
 	}
+	if tbl, err := LoadRoutingTable(store); err == nil { // read once: a changed bar needs gateway proxy --restart
+		walkerCfg.Subscription = tbl.Subscription()
+	}
 	return ladder.NewWalker(withModelFacts(walkerCfg, store))
 }
 

@@ -366,6 +366,21 @@
     "cursor": {
       "type": "integer",
       "minimum": 0
+    },
+    "subscription": {
+      "type": "object",
+      "properties": {
+        "hold_at": {
+          "type": "number"
+        },
+        "leaf_below": {
+          "type": "number"
+        },
+        "leaves": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
     }
   },
   "required": [

@@ -194,6 +194,36 @@ The `RoutePlan` explains itself: `hops` in dispatch order (each with `route`, `r
 `inventory`, `health`, `selection` checks), `skipped` with gate and reason, `reason` when no hop is left, and
 `decided_at`. Dispatch walks `hops` without resolving again.
 
+## Subscription-first billing
+
+A proxied session on a subscription login (`billing: subscription`, such as `anthropic·ultra`) moves to the routing
+record's same-provider fallback login (`fallbacks`, such as `anthropic·api`) when the subscription is limited, and
+returns when the limit ends. The model never changes. Each decision logs `billing rule rule=N`.
+
+| # | If | Then |
+| --- | --- | --- |
+| 1 | the launch named `--profile` or `--provider` | that route only; no failover is minted |
+| 2 | the subscription login is held | the failover login leads the plan |
+| 3 | the hold ended and the subscription answers | its counters clear |
+| 4 | quota refusal, 429 with `Retry-After >= 60s`, `unified-status` not `allowed`, or utilization `>= hold_at` | hold until `unified-reset`, else `Retry-After`, else 30 m doubling to 5 h |
+| 5 | 429 with `Retry-After < 60s` or none, before the first byte | wait it (10 s at most), replay once; a second inside 5 min is a 15 m hold |
+| 6 | the subscription login answers 401/403 | the failover login serves |
+| 8 | a dispatch that names no pool, provider or profile, with `subscription.leaves` on | subscription while utilization `< leaf_below`, else failover while credit is left, else the standing pool |
+
+- **Claim:** a launch that names no route mints `SessionClaims.Failover` (`sessionFailover`,
+  `internal/gateway/session_route.go`); `withFailover` adds that login as a sibling hop and `admitClaimed` admits it.
+- **State:** `quota.Tracker.RecordSubscription` (`internal/provider/routing/quota/subscription.go`) keeps each
+  login's last `anthropic-ratelimit-unified-*` reading, the rule behind its hold and its counters under
+  `subscriptions` in `state/providers/quota.json`; a reading is written only when it moves by 0.01 or its status
+  changes.
+- **Bars and switch:** the routing overlay's `"subscription": {"hold_at": 0.95, "leaf_below": 0.80, "leaves": false}`
+  (`table.Subscription()`); the proxy reads `hold_at` when it starts.
+- **Credit:** `claude-code usage credit [--set <usd> | --rm] --provider P --profile P [--expires YYYY-MM-DD]` keeps
+  `meter.Credit` grants in the vault overlay `credit`; `budget.CreditLeft` is the grant minus charged spend since it
+  was set. No grant, or an unreadable ledger, counts as credit left.
+- **Statusline:** a proxied subscription session shows `bill <profile> N%`, or `bill failover rN · <profile> N% until
+  HH:MM` while held.
+
 ## Model ids carry no route
 
 `route.ModelID.Valid` rejects `:`, `@`, `·`, `[`, `]`, `\`, empty or dot path segments, and a leading provider name
