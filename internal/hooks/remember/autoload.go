@@ -160,7 +160,7 @@ func (h *handler) settleOffer(session string) string {
 }
 
 // claimOffered replaces this session's offer with its claim under the handoff's lock; done is false when the lock is
-// busy or the claim could not be written, so the next prompt tries again.
+// busy (with a note to hold the work) or the claim could not be written, so the next prompt tries again.
 func (h *handler) claimOffered(path, session string) (note string, done bool) {
 	unlock, free := fsx.TryLock(path)
 	for try := 0; !free && try < claimLockTries; try++ { // a header write holds the lock for milliseconds
@@ -169,7 +169,9 @@ func (h *handler) claimOffered(path, session string) (note string, done bool) {
 	}
 	if !free {
 		h.autoloadNote("skip", path, session, "another session is writing its header; the next prompt claims it")
-		return "", false
+		return fmt.Sprintf("The handoff loaded at this session's start (%s) is not claimed yet: another session is "+
+			"writing its header. Hold its Next items; it is this session's if the next prompt brings no note that "+
+			"it was taken.", path), false
 	}
 	defer unlock()
 	raw, err := os.ReadFile(path)
