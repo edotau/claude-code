@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
@@ -134,4 +135,23 @@ func runConfiguredDispatch(
 		}
 	}
 	return res, runErr
+}
+
+// dispatchIssued holds every id this process has given out, so a burst of dispatches cannot share one.
+var dispatchIssued = struct {
+	sync.Mutex
+	ids map[ids.DispatchID]struct{}
+}{ids: map[ids.DispatchID]struct{}{}}
+
+// NewDispatchID stamps now to the millisecond; an id this process already gave out moves to the next free stamp.
+func NewDispatchID(agent route.AgentID, now time.Time) ids.DispatchID {
+	dispatchIssued.Lock()
+	defer dispatchIssued.Unlock()
+	for ms := now.UnixMilli(); ; ms++ {
+		id := ids.DispatchID(time.UnixMilli(ms).UTC().Format(dispatchStampLayout) + "-" + string(agent))
+		if _, taken := dispatchIssued.ids[id]; !taken {
+			dispatchIssued.ids[id] = struct{}{}
+			return id
+		}
+	}
 }

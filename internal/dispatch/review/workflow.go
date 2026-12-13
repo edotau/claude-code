@@ -106,7 +106,7 @@ func startReviewRound(st RunState) RunState {
 	n := len(st.Ledger.Rounds) + 1
 	round := subagents.ReviewRound{
 		N: n, Phase: subagents.ReviewOther, ReviewedSHA: st.Config.Head,
-		ReviewedPatchID: st.Ledger.PatchID, Findings: []subagents.Finding{},
+		ReviewedPatchID: st.Ledger.PatchID, Findings: []subagents.Finding{}, StartedAt: time.Now().UTC(),
 	}
 	if st.Config.FinalPhase {
 		round.Phase = subagents.ReviewFinal
@@ -479,6 +479,7 @@ func (st *RunState) publishRound(ctx context.Context) error {
 		}
 	}
 	st.Ledger.Base, st.Ledger.Head, st.Ledger.Cap = st.Config.Base, st.Config.Head, st.Config.Rounds
+	st.Current.EndedAt = time.Now().UTC()
 	st.Ledger.Rounds = append(st.Ledger.Rounds, st.Current)
 	st.Ledger.Judgments = append(st.Ledger.Judgments, st.Judgments...)
 	st.Ledger.Updated, st.Ledger.Reviewed = time.Now().UTC(), st.Config.Head

@@ -432,7 +432,12 @@ func (d reviewDispatcher) RunReview(ctx context.Context, p review.ReviewPrompt) 
 		AgentType: agentType, Role: subagents.RoleReviewer,
 		OutputSchema: review.ReviewOutputSchema(),
 	})
+	// The reviewer's own deadline goes into every error below, so the runner can tell a timeout from a bad reply.
+	cause := ctx.Err()
 	if err != nil {
+		if cause != nil {
+			err = fmt.Errorf("%w: %w", err, cause)
+		}
 		return review.ReviewOutput{}, err
 	}
 	out := review.ReviewOutput{
@@ -444,10 +449,9 @@ func (d reviewDispatcher) RunReview(ctx context.Context, p review.ReviewPrompt) 
 			out.Family = meta.Family
 		}
 	}
-	if out.Partial && res.Completion.Error != "" {
-		err = fmt.Errorf("review dispatch %s: %s", res.Record.ID, res.Completion.Error)
-		// The reviewer's own deadline stays visible in the error chain, so the runner can tell a timeout from a bad reply.
-		if cause := ctx.Err(); cause != nil {
+	if out.Partial && (res.Completion.Error != "" || cause != nil) {
+		err = fmt.Errorf("review dispatch %s: %s", res.Record.ID, cmp.Or(res.Completion.Error, "cut short"))
+		if cause != nil {
 			err = fmt.Errorf("%w: %w", err, cause)
 		}
 		return out, err
