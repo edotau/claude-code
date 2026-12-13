@@ -176,11 +176,20 @@ func runScheduledOrder(
 	return res.Completion, err
 }
 
+// orderPrompt renders the task's brief, filling what a plan's scalar brief leaves out from the order itself.
 func orderPrompt(ord subagents.Order) string {
+	title := strings.TrimSpace(fmt.Sprintf("Order %s: %s", ord.Key, ord.Title))
+	b := subagents.Brief{Schema: subagents.BriefSchema}
 	if ord.Brief != nil {
-		if rendered, err := ord.Brief.Render(); err == nil && strings.TrimSpace(rendered) != "" {
-			return rendered
-		}
+		b = *ord.Brief
 	}
-	return strings.TrimSpace(fmt.Sprintf("Order %s: %s", ord.Key, ord.Title))
+	b.Goal = cmp.Or(strings.TrimSpace(b.Goal), title)
+	if len(b.Owns) == 0 {
+		b.Owns, b.ReadOnly = ord.Owns, b.ReadOnly || len(ord.Owns) == 0
+	}
+	b.DoneCheck = cmp.Or(strings.TrimSpace(b.DoneCheck), strings.TrimSpace(ord.Verify), "hand back status done")
+	if rendered, err := b.Render(); err == nil && strings.TrimSpace(rendered) != "" {
+		return rendered
+	}
+	return title
 }

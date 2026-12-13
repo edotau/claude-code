@@ -230,7 +230,7 @@ func (r *scheduling) runOrder(ctx context.Context, o subagents.Order) (status.Wo
 		return status.WorkCanceled, errors.Join(err, r.record(t, "order", status.WorkCanceled, nil, ""))
 	}
 	c, err := r.scheduler.RunOrder(ctx, o, t)
-	c = failedCompletion(c, t, err)
+	c = answerHandback(failedCompletion(c, t, err))
 	state := CompletionStatus(c, err)
 	return state, errors.Join(err, r.record(t, "order", state, nil, ""))
 }
