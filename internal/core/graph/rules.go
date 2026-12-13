@@ -1,5 +1,7 @@
 package graph
 
+import "errors"
+
 // DirNote is a README line for a sub-directory of a layer.
 type DirNote struct {
 	Dir   string `toml:"dir" json:"dir"`
@@ -69,6 +71,9 @@ type TargetCount struct {
 	To    NodeID `json:"to"`
 	Sites int    `json:"sites"`
 }
+
+// ErrNoRules means the repository has no layer rule file, so no layer check can run.
+var ErrNoRules = errors.New("no rule file")
 
 // CheckReport is the layer check result; Clean is true only when Complete and nothing unwaived remains.
 type CheckReport struct {

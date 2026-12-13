@@ -727,24 +727,14 @@ func buildReviewRunOut(
 	return out
 }
 
-// hasLayerRules mirrors the graph check's default rule-file lookup (tools/codegraph defaultRulesCandidates).
-func hasLayerRules(repo string) bool {
-	for _, cand := range []string{"layers.toml", "internal/assets/layers.toml"} {
-		if _, err := os.Stat(filepath.Join(repo, cand)); err == nil {
-			return true
-		}
-	}
-	return false
-}
-
 func collectLayerViolations(ctx context.Context, repo string, files []string, gb GraphBackend) ([]subagents.Finding, *graph.CheckReport) {
 	if gb == nil || len(files) == 0 {
 		return nil, nil
 	}
-	if !hasLayerRules(repo) {
-		return nil, nil // layer check skipped: no layers.toml (ReviewEvent has no note field)
-	}
 	res, err := gb.Query(ctx, graph.Query{Op: graph.OpCheck, Root: repo}.Normalized())
+	if errors.Is(err, graph.ErrNoRules) {
+		return nil, nil // the review context notes the skipped layer check
+	}
 	if err != nil {
 		return []subagents.Finding{{
 			Severity: status.SeverityMedium, File: repo, Line: 1,

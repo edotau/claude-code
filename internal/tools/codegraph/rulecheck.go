@@ -101,7 +101,7 @@ func (idx *Index) opCheck(ctx context.Context, q graph.Query, res *graph.Result)
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("no rule file: add %s at %s or pass rules", defaultRulesFile, idx.root)
+		return fmt.Errorf("%w: add %s at %s or pass rules", graph.ErrNoRules, defaultRulesFile, idx.root)
 	}
 	scanned, err := scanImports(ctx, idx.root, rules, rules.Tests != graph.TestsExempt || q.Tests)
 	if err != nil {
