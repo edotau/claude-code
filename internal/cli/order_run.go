@@ -149,11 +149,12 @@ func executePlanRun(
 	}
 	out, err := sched.Run(ctx, subagents.Run{Schema: 1, ID: runID, Plan: doc.ID, Orders: orders})
 	err = errors.Join(err, lanes.finish(ctx, streams.Err))
+	notPassed := out.Nodes[string(runID)] != status.WorkPassed
 	if format == "json" {
 		if code := verb.WriteJSONExit(streams, out); code != verb.ExitOK {
 			return code
 		}
-		if err != nil {
+		if err != nil || notPassed {
 			return verb.ExitRuntime
 		}
 		return verb.ExitOK
@@ -161,6 +162,9 @@ func executePlanRun(
 	fmt.Fprintf(streams.Out, "run %s (%s): %s (%d nodes)\n", out.Run, doc.ID, out.Nodes[string(runID)], len(out.Nodes))
 	if err != nil {
 		return verb.FailRuntime(streams, "plan run", err)
+	}
+	if notPassed {
+		return verb.ExitRuntime
 	}
 	return verb.ExitOK
 }
