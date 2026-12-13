@@ -28,6 +28,7 @@ type LoopState struct {
 	Base          string              `json:"base,omitempty"`
 	Head          string              `json:"head,omitempty"`
 	Lane          string              `json:"lane"`
+	Target        string              `json:"target,omitempty"` // branch the fix lane lands on; a hold ends on a land there
 	WorktreeDir   string              `json:"worktree_dir"`
 	Level         string              `json:"level,omitempty"`
 	Pool          string              `json:"pool,omitempty"` // routing pool of the fixer, kept for a later release

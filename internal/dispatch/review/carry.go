@@ -35,11 +35,11 @@ func (st RunState) withCarry(ctx context.Context) RunState {
 		if prev, found = predecessorLedger(ctx, st.Config, st.PatchID); found {
 			st.Ledger.Supersedes = prev.PatchID
 			st.Ledger.Notes = append(st.Ledger.Notes,
-				fmt.Sprintf("carried %d open findings from %s", len(openAtBar(prev)), prev.PatchID))
+				fmt.Sprintf("carried %d open findings from %s", len(unsettledOpen(prev)), prev.PatchID))
 		}
 	}
 	if found {
-		st.CarryNote = carryNote(openAtBar(prev))
+		st.CarryNote = carryNote(unsettledOpen(prev))
 	}
 	return st
 }
@@ -59,7 +59,7 @@ func predecessorLedger(ctx context.Context, cfg Config, patchID string) (Ledger,
 		if err != nil || !ok || prev.Repo != cfg.Repo || prev.Base != cfg.Base || prev.Head == cfg.Head {
 			continue
 		}
-		if prev.SupersededBy != "" || len(openAtBar(prev)) == 0 || (found && !prev.Updated.After(best.Updated)) {
+		if prev.SupersededBy != "" || len(unsettledOpen(prev)) == 0 || (found && !prev.Updated.After(best.Updated)) {
 			continue
 		}
 		if older, err := gitx.IsAncestor(ctx, cfg.Repo, prev.Head, cfg.Head); err == nil && older {
@@ -69,14 +69,15 @@ func predecessorLedger(ctx context.Context, cfg Config, patchID string) (Ledger,
 	return best, found
 }
 
-// openAtBar lists a ledger's unsettled findings at or above its bar, once each, in the order they were raised.
-func openAtBar(ledger Ledger) []subagents.Finding {
+// unsettledOpen lists a ledger's open findings, once each, in the order they were raised. Findings below the bar
+// are included: the ledger is superseded as a whole, so one left behind could no longer be fixed from it.
+func unsettledOpen(ledger Ledger) []subagents.Finding {
 	done := settledIDs(ledger.Settled)
 	seen := map[ids.FindingID]bool{}
 	var out []subagents.Finding
 	for _, round := range ledger.Rounds {
 		for _, f := range round.Findings {
-			if done[f.ID] || seen[f.ID] || f.Resolution != status.ResolutionOpen || !f.Severity.AtLeast(ledger.Bar) {
+			if done[f.ID] || seen[f.ID] || f.Resolution != status.ResolutionOpen {
 				continue
 			}
 			seen[f.ID] = true

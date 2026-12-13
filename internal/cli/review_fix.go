@@ -293,7 +293,7 @@ func startOrRunFixLoop(
 		Schema: 1, PatchID: rep.PatchID, Repo: a.repo, Base: ledger.Base, Head: ledger.Head,
 		Lane: rep.Lane, WorktreeDir: rep.WorktreeDir, Level: a.level, MaxFindings: a.maxFindings,
 		MaxIterations: a.maxIter, Open: rep.Actionable, Deferred: rep.DeferredTechdebt, Status: "queued",
-		Held: rep.Held, HeldFor: verb.SplitCSV(a.nextFilesCSV), Pool: a.pool,
+		Held: rep.Held, HeldFor: verb.SplitCSV(a.nextFilesCSV), Pool: a.pool, Target: ln.Target,
 	}
 	if len(rep.Held) == 0 {
 		initial.HeldFor = nil
@@ -532,7 +532,9 @@ func releaseHeldFixes(ctx context.Context, repo, before, after string, w io.Writ
 		return
 	}
 	for _, st := range held {
-		if !review.TouchesAny(st.HeldFor, landed) {
+		// Only a land on the branch the fixes go to ends the hold; the same files reaching another branch do not.
+		tip, err := gitx.RevParse(ctx, repo, "refs/heads/"+st.Target+"^{commit}")
+		if err != nil || tip != after || !review.TouchesAny(st.HeldFor, landed) {
 			continue
 		}
 		a := reviewFixArgs{
