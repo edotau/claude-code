@@ -17,6 +17,7 @@ import type {
   CallWatcher,
   ChatroomPane,
   CommandResult,
+  CommandUsage,
   DispatchBand,
   DispatchDetail,
   DispatchItem,
@@ -67,6 +68,8 @@ type Tools = {
   readonly dimmers: Set<ToolDimmer>
   readonly dimmedCalls: Map<string, ToolCall>
   readonly promptWatchers: Set<(change: PromptChange) => void>
+  // Each command as the typeahead last listed it (`command.describe`), by name without the slash.
+  readonly described: Map<string, CommandUsage>
   readonly inputRewrites: Set<TextRewrite>
   readonly submitRewrites: Set<TextRewrite>
   readonly view: View
@@ -74,6 +77,8 @@ type Tools = {
   readonly dispatches: DispatchView
   // Where the band's lines are drawn: under the status line while it has a row to spare, else above the prompt.
   readonly band: { underStatus: boolean }
+  // Band keys set with place `prompt`: always drawn above the prompt, never under the status line.
+  readonly promptBands: Set<string>
 }
 
 // The one picture a mod shows: `docked` while the pane draws it, `dismissed` once the person closed that pane.
@@ -494,9 +499,10 @@ const pictureTree = (
   )
 }
 
-// Every band's lines, in key order.
-const bandLinesOf = (all: Bands): readonly string[] =>
+// The lines of the bands `keep` accepts, in key order.
+const bandLinesOf = (all: Bands, keep: (key: string) => boolean): readonly string[] =>
   Object.keys(all)
+    .filter(keep)
     .sort()
     .flatMap(key => all[key] ?? [])
 
@@ -723,6 +729,14 @@ const handleDispatchKey = ($: EngineInterface, view: DispatchView, e: UiKeyInput
   return false
 }
 
+// A command the typeahead has not listed yet still has its description from `$.command.list()`, without a hint.
+const describeCommand = async ($: EngineInterface, tools: Tools, name: string): Promise<CommandUsage | null> => {
+  const seen = tools.described.get(name)
+  if (seen !== undefined) return seen
+  const listed = (await $.command.list()).find(c => c.name === name)
+  return listed === undefined ? null : { name, description: listed.description }
+}
+
 const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools): Host => {
   const env = envOf($)
   return {
@@ -772,6 +786,7 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
           },
         }
       },
+      describe: name => describeCommand($, tools, name),
     },
     tools: {
       register: (spec, runner) => {
@@ -819,7 +834,11 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
         })),
     },
     ui: {
-      setBand: (key, lines) => void update($, bands, all => withKey(all, key, lines)).catch(() => undefined),
+      setBand: (key, lines, place) => {
+        if (place === 'prompt') tools.promptBands.add(key)
+        else tools.promptBands.delete(key)
+        void update($, bands, all => withKey(all, key, lines)).catch(() => undefined)
+      },
       setDispatches: band => setDispatches($, tools.dispatches, band),
       setAgentRows: (key, rows) =>
         void update($, agentRows, all => withKey(all, key, rows === null ? null : { ...rows })).catch(() => undefined),
@@ -861,12 +880,14 @@ export const register: Register = on => {
     dimmers: new Set(),
     dimmedCalls: new Map(),
     promptWatchers: new Set(),
+    described: new Map(),
     inputRewrites: new Set(),
     submitRewrites: new Set(),
     view: { picture: null, docked: false, dismissed: null, queue: Promise.resolve() },
     chatroom: { pane: null, open: false, focusReq: 0, focusDone: 0, draftSeq: 0, title: '', queue: Promise.resolve() },
     dispatches: { band: null, selectedId: null, promptEmpty: true, engineHasManage: false, footerColumns: 0 },
     band: { underStatus: true },
+    promptBands: new Set(),
   }
   const loaded: Disposable[] = []
 
@@ -890,6 +911,14 @@ export const register: Register = on => {
     if (KEEP_ON_END.has(e.reason)) return next(e)
     for (const item of loaded.splice(0).reverse()) item.dispose()
     return next(e)
+  })
+
+  // Records what the typeahead shows for each command, so a mod can show its usage once the typeahead closes.
+  on('command.describe', async (_$, e, next) => {
+    const out = await next(e)
+    const hint = out.argumentHint !== undefined && out.argumentHint !== '' ? { argumentHint: out.argumentHint } : {}
+    tools.described.set(e.command, { name: e.command, description: out.description, ...hint })
+    return out
   })
 
   on('command.run', async (_$, e, next) => {
@@ -924,7 +953,7 @@ export const register: Register = on => {
   // The band's lines go under the status line, beside the engine's own agent rows, while a row is to spare there.
   on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
     tools.dispatches.footerColumns = e.props.columns
-    const lines = bandLinesOf(await read($, bands))
+    const lines = bandLinesOf(await read($, bands), key => !tools.promptBands.has(key))
     const own = e.props.text === null ? 0 : e.props.text.split('\n').length
     const room = Math.max(0, e.props.maxRows - own)
     if (room > 0 !== tools.band.underStatus) {
@@ -974,12 +1003,13 @@ export const register: Register = on => {
 
   on('ui.key', { component: 'Prompt' }, ($, e, next) => (handleDispatchKey($, tools.dispatches, e) ? {} : next(e)))
 
-  // The band's lines where the status line has no row for them (and on a surface with no status line), then a
+  // Bands placed `prompt`, and the rest where the status line has no row for them (or there is none), then a
   // picture no pane holds: drawn on a terminal, its text line on any other surface.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const all = bandLinesOf(await read($, bands))
+    const statusDrawn = e.surface === 'terminal' && tools.band.underStatus
+    const all = bandLinesOf(await read($, bands), key => !statusDrawn || tools.promptBands.has(key))
     const fallback = e.surface === 'terminal' ? [] : dispatchFallbackLines(tools.dispatches.band)
-    const lines = [...(e.surface === 'terminal' && tools.band.underStatus ? [] : all), ...fallback]
+    const lines = [...all, ...fallback]
     const view = tools.view
     const picture = !view.docked && view.picture !== view.dismissed ? view.picture : null
     if (e.props.hasSurvey || (lines.length === 0 && picture === null)) return next(e)

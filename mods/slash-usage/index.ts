@@ -1,4 +1,5 @@
-// slash-usage: the `/usage` command, rendered from `claude-code usage --cost --format json`.
+// slash-usage: the `/route-usage` command, rendered from `claude-code usage --cost --format json`, and a usage panel
+// that shows a slash command's argument hint and description while the prompt starts with its name.
 //
 // Expected document (schema 1): `{schema, usage, spend, rollups: [{key: {agent, provider, model, ...}, usage, spend}]}`
 // where `usage` uses meter.Usage field names and `spend` uses meter.Spend (`usd_micros`, `shadow_micros`,
@@ -13,6 +14,8 @@ import {
   num,
   runDocument,
   str,
+  type CommandUsage,
+  type Disposable,
   type Host,
   type JsonObject,
   type Mod,
@@ -263,16 +266,54 @@ export const isHelpBashCall = (call: ToolCall): boolean => {
   return rest.slice(0, -1).every(arg => SUBCOMMAND_WORD.test(arg))
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// Usage panel
+
+const USAGE_BAND = 'slash-usage'
+const DESCRIPTION_CELLS = 120
+const COMMAND_HEAD = /^\/([A-Za-z0-9][\w:.-]*)(?=\s|$)/
+
+// The command a draft starts with (`/name` or `/name args`); '' when the draft is not a slash command.
+export const commandOf = (text: string): string => COMMAND_HEAD.exec(text)?.[1] ?? ''
+
+// The hint line, then the description's first line clipped so the band stays one row per line.
+export const usageLines = (usage: CommandUsage): readonly string[] => {
+  const head = `/${usage.name} ${usage.argumentHint ?? '(no arguments declared)'}`
+  const about = usage.description.trim().split('\n')[0] ?? ''
+  const clipped = about.length > DESCRIPTION_CELLS ? `${about.slice(0, DESCRIPTION_CELLS - 1)}…` : about
+  return clipped === '' ? [head] : [head, `  ${clipped}`]
+}
+
+// Redraws only when the leading command changes; a lookup that a later edit overtook is dropped.
+const usagePanel = (host: Host): Disposable => {
+  let shown = ''
+  let seq = 0
+  const show = async (name: string): Promise<void> => {
+    if (name === shown) return
+    shown = name
+    const mine = ++seq
+    const usage = name === '' ? null : await host.commands.describe(name).catch(() => null)
+    if (mine === seq) host.ui.setBand(USAGE_BAND, usage === null ? null : usageLines(usage), 'prompt')
+  }
+  const watch = host.prompt.watch(change => void show(commandOf(change.text)))
+  return {
+    dispose() {
+      watch.dispose()
+      host.ui.setBand(USAGE_BAND, null, 'prompt')
+    },
+  }
+}
+
 const slashUsage: Mod = host => {
   const command = host.commands.register(
-    { name: 'usage', description: 'Token usage and cost by route', argumentHint: '[--since <dur>]' },
+    { name: 'route-usage', description: 'Token usage and cost by route', argumentHint: '[--since <dur>]' },
     async args => {
       const report = await readUsage(host, forwardedArgs(args))
       return { text: report.ok ? render(report.value) : `usage: ${report.error}` }
     },
   )
   const dimmer = host.ui.dimToolOutputs(isHelpBashCall)
-  return disposeAll([command, dimmer])
+  return disposeAll([command, dimmer, usagePanel(host)])
 }
 
 export default slashUsage
