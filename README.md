@@ -41,9 +41,9 @@ make bootstrap
    (`make setup-env`).
 2. Creates a local `claude-code-local` signing identity once per Mac (`make codesign-cert`) so LaunchAgents stay stable
    across rebuilds.
-3. Builds and installs `bin/claude-code`, `bin/.hookd`, `bin/.rtkwrap`, and `bin/rtk`, seeds `settings.json` only if
-   absent, syncs Gemini hooks, rebuilds the instruction index, and restarts the proxy if the binary changed
-   (`make install`).
+3. Builds committed `HEAD` and installs `bin/claude-code`, `bin/.hookd`, `bin/.rtkwrap`, and `bin/rtk`, seeds
+   `settings.json` only if absent, syncs Gemini hooks, rebuilds the instruction index, and restarts the proxy if the
+   binary changed (`make install`).
 4. Links skills into `~/.agents/skills/`, generates `~/.gemini/GEMINI.md` and syncs the codex, copilot, gemini and
    opencode hook files (`claude-code agents sync --replace`).
 5. Applies themes across OpenCode, Copilot, Gemini, and Ghostty (`claude-code configure theme --apply`), links the VS
@@ -51,8 +51,10 @@ make bootstrap
    starts the loopback proxy (`claude-code gateway proxy --start`).
 6. Runs `claude-code doctor` and `claude-code configure models --check` to report overall health and routing readiness.
 
-For day-to-day rebuilds after pulling or editing Go code, run `make install` instead of a full bootstrap. Preview what
-install will touch with `claude-code install --dry-run`.
+For day-to-day rebuilds after pulling or committing Go code, run `make install` instead of a full bootstrap. Install
+builds committed `HEAD` from a private clone, so uncommitted edits are left out and the version carries no `-dirty`;
+`make compile` builds the working tree into `bin/`. Preview what install will touch with
+`claude-code install --dry-run`.
 
 ### Credentials and personal settings
 
@@ -139,8 +141,8 @@ The full 14-layer package tree and the layer dependency graph are generated into
 ## Development
 
 ```bash
-make compile                        # build the three binaries under bin/ (no install)
-make install                        # compile, install into INSTALL_DIR, seed settings.json if absent
+make compile                        # build the working tree's three binaries under bin/ (no install)
+make install                        # build committed HEAD, install into INSTALL_DIR, seed settings.json if absent
 make test                           # go test -race -count=1 ./... (PKGS=... TEST_FLAGS=...)
 make bench                          # go test -bench=. -benchmem on workflow, toolset, and bank
 make lint                           # read-only checks: gofmt, vet, graph check, shell, help width, plans
