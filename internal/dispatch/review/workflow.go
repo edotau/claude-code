@@ -522,7 +522,7 @@ func suppressSettledFindings(
 
 func matchSettledFinding(cand subagents.Finding, settled []subagents.Finding) (subagents.Finding, bool) {
 	for _, s := range settled {
-		if s.Resolution == status.ResolutionOpen {
+		if !keepsCode(s.Resolution) || cand.Severity.Rank() > s.Severity.Rank() {
 			continue
 		}
 		if s.File == cand.File && nearbyDuplicate(s, cand) {
@@ -530,6 +530,11 @@ func matchSettledFinding(cand subagents.Finding, settled []subagents.Finding) (s
 		}
 	}
 	return subagents.Finding{}, false
+}
+
+// keepsCode reports a settlement where the owner chose not to change the code; a re-raised fix or escalate stays open.
+func keepsCode(r status.Resolution) bool {
+	return r == status.ResolutionContest || r == status.ResolutionDropped || r == status.ResolutionTechdebt
 }
 
 // runParallelReviewers bridges unit tests directly onto the bulkhead-scheduled reviewer round step.

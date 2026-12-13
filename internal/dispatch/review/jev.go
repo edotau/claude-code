@@ -184,7 +184,8 @@ func collectUniqueVerifyRels(repo string, findings []subagents.Finding) []string
 	seen := make(map[string]bool, len(findings))
 	rels := make([]string, 0, len(findings))
 	for _, f := range findings {
-		if rel, ok := safeRepoRelSlash(repo, f.File); ok && !seen[rel] {
+		// An embedded line break would add a cat-file output line and void the line-count check for every finding.
+		if rel, ok := safeRepoRelSlash(repo, f.File); ok && !seen[rel] && !strings.ContainsAny(rel, "\r\n") {
 			seen[rel] = true
 			rels = append(rels, rel)
 		}
@@ -267,6 +268,11 @@ func decodeBatchBlobStream(raw []byte, blobs []batchBlobMeta) map[string][]strin
 			break
 		}
 		fields := strings.Fields(string(raw[pos:nl]))
+		// A "<oid> missing" header has no body; skip it so the blobs after it still decode.
+		if len(fields) == 2 && fields[1] == "missing" {
+			pos = nl + 1
+			continue
+		}
 		if len(fields) != 3 || fields[1] != "blob" {
 			break
 		}

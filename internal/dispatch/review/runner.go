@@ -159,7 +159,7 @@ func runOneReviewer(
 			res := reviewResult{judgment: Judgment{
 				Round: p.Round, Family: p.Family, Lens: p.Lens, Verdict: status.ReviewUnjudged, Error: err.Error(),
 				ReviewerRun: subagents.ReviewerRun{Step: p.Step, Shard: p.Shard, Status: status.ReviewerNotRun},
-			}}
+			}, canceledByCtx: errors.Is(err, context.Canceled)}
 			emit(ReviewEvent{Kind: "reviewer_done", Family: p.Family, Lens: p.Lens, Shard: p.Shard, Verdict: res.judgment.Verdict, Error: res.judgment.Error})
 			return res
 		}
@@ -230,11 +230,12 @@ func runReviewer(ctx context.Context, exec ReviewerExec, prompt ReviewPrompt, st
 		if err == nil {
 			findings, verdict, err = Parse(output.Text)
 		}
-		if ctxErr := ctx.Err(); err != nil || ctxErr != nil {
+		// A parse that succeeded is kept even if ctx ended just after; those findings are finished and paid for.
+		if err != nil {
+			ctxErr := ctx.Err()
 			joined := errors.Join(err, ctxErr)
 			result.judgment.Error = joined.Error()
-			result.canceledByCtx = err == nil && errors.Is(ctxErr, context.Canceled) ||
-				errors.Is(err, context.Canceled) && errors.Is(ctxErr, context.Canceled)
+			result.canceledByCtx = errors.Is(ctxErr, context.Canceled)
 			// A reviewer that ran out its time is not asked again; the second attempt only doubled the wait.
 			if errors.Is(joined, context.DeadlineExceeded) || errors.Is(joined, context.Canceled) {
 				break

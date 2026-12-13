@@ -288,7 +288,8 @@ func normalizeRepoRel(cleanRoot, slashRoot, file string) string {
 	if filepath.IsAbs(file) {
 		if filepath.Separator == '/' && strings.HasPrefix(file, slashRoot+"/") {
 			sub := file[len(slashRoot)+1:]
-			if sub != "" && !strings.Contains(sub, "//") && !strings.Contains(sub, "/.") && !strings.HasPrefix(sub, "./") {
+			if sub != "" && !strings.Contains(sub, "//") && !strings.Contains(sub, "/.") &&
+				!strings.HasPrefix(sub, "./") && !strings.HasSuffix(sub, "/") {
 				return sub
 			}
 		}
