@@ -122,7 +122,13 @@ to invoke a command:
    writing session's own agent; a hand-written handoff "for gemini" names `gemini`. A new session's `SessionStart`
    injects the newest unclaimed handoff addressed to its agent and repo, tells it to begin the `Next` items, and
    inserts `<!-- claimed: <session> <time> -->` so no later session loads it; other agents and handoffs without an
-   agent or repo load nothing. A dispatched child loads none. Attempts are logged in `state/memory/handoff-autoload.jsonl`.
+   agent or repo load nothing. A dispatched child loads none, and so does a start whose `source` is `resume` or
+   `compact`. The claim is written under a lock taken without waiting (`fsx.TryLock`) after a second read, so of
+   several sessions starting at once one loads the handoff and the rest move on to the next unclaimed one. Newest is
+   by modification time, the name breaking ties. The header is the comments before the handoff's own text (after any
+   frontmatter); a start with no session id loads none. The handoff leads the `SessionStart` context, instruction
+   and `Next` section first, so the shared 8192-byte budget cuts the memory index and active context before it.
+   Attempts are logged in `state/memory/handoff-autoload.jsonl`.
    After the handoff is written, both seen stores reset so the compacted session may receive those pointers again.
 5. **Periodic consolidation (`meditate`):** checks stale citations against `codegraph`, merges exact duplicates, and
    rotates `sessionHistory.md` overflow to `archive/` without ever splitting notes by length.

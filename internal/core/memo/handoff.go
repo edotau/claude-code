@@ -46,17 +46,30 @@ func (a HookAgent) ID() route.AgentID {
 }
 
 // Parse reads the header comments of text; unknown comments are ignored, and a malformed value is left unset.
+// The header is the comments before the handoff's own text, after any frontmatter: a comment quoted further down,
+// in a fenced block for one, addresses nothing.
 func (h *HandoffHeader) Parse(text string) {
+	inFront, started := false, false
 	for line := range strings.SplitSeq(text, "\n") {
-		body, ok := strings.CutPrefix(strings.TrimSpace(line), "<!--")
-		if !ok {
-			continue
+		line = strings.TrimSpace(line)
+		switch {
+		case line == "---" && (inFront || !started):
+			inFront, started = !inFront, true
+		case inFront || line == "":
+		case strings.HasPrefix(line, "<!--"):
+			started = true
+			h.comment(line)
+		default:
+			return
 		}
-		body, ok = strings.CutSuffix(body, "-->")
-		key, val, found := strings.Cut(strings.TrimSpace(body), ":")
-		if !ok || !found {
-			continue
-		}
+	}
+}
+
+// comment reads one "<!-- key: value -->" line.
+func (h *HandoffHeader) comment(line string) {
+	body, ok := strings.CutSuffix(strings.TrimPrefix(line, "<!--"), "-->")
+	key, val, found := strings.Cut(strings.TrimSpace(body), ":")
+	if ok && found {
 		h.set(strings.TrimSpace(key), strings.TrimSpace(val))
 	}
 }
@@ -67,6 +80,9 @@ func (h *HandoffHeader) set(key, val string) {
 		h.Schema, _ = strconv.Atoi(val)
 	case "agent":
 		h.Agent = route.AgentID(strings.ToLower(val))
+		if id := HookAgent(val).ID(); val != "" && id != "" {
+			h.Agent = id // a header may name the dialect (agy) as a session does
+		}
 	case "session":
 		h.Session = val
 	case "repo":

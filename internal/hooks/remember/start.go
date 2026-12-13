@@ -52,15 +52,12 @@ func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.Ho
 		}
 		active = h.activeContext(repo)
 	}
-	out := ""
+	out := loaded // first: SessionStart modules share one budget that cuts the end, and the claim is already written
 	if b.Len() > 0 {
-		out = "<memory-index>\n" + strings.TrimRight(b.String(), "\n") + "\n</memory-index>"
+		out = strings.TrimLeft(out+"\n\n<memory-index>\n"+strings.TrimRight(b.String(), "\n")+"\n</memory-index>", "\n")
 	}
 	if active != "" {
 		out = strings.TrimLeft(out+"\n\n<active-context>\n"+active+"\n</active-context>", "\n")
-	}
-	if loaded != "" {
-		out = strings.TrimLeft(out+"\n\n"+loaded, "\n")
 	}
 	return withContext(out), nil
 }

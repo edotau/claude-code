@@ -20,12 +20,27 @@ type HookInput struct {
 	AgentTranscriptPath  string `json:"agent_transcript_path,omitempty"`
 	LastAssistantMessage string `json:"last_assistant_message,omitempty"`
 	Trigger              string `json:"trigger,omitempty"` // PreCompact: manual or auto
+	// Source is SessionStart's reason; an agent that sends none reads as a new session.
+	Source StartSource `json:"source,omitempty"`
 	// FilePath and LoadReason are InstructionsLoaded fields: the file the host loaded and session_start, compact, ...
 	FilePath      string `json:"file_path,omitempty"`
 	LoadReason    string `json:"load_reason,omitempty"`
 	Model         string `json:"model,omitempty"`
 	InvocationNum *int   `json:"invocation_num,omitempty"`
 	Raw           []byte `json:"-"`
+}
+
+// StartSource is why a SessionStart fired: startup, resume, clear or compact.
+type StartSource string
+
+const (
+	StartResume  StartSource = "resume"
+	StartCompact StartSource = "compact"
+)
+
+// Continues reports a start that carries on an existing conversation, which has its own context and is not new.
+func (s StartSource) Continues() bool {
+	return s == StartResume || s == StartCompact
 }
 
 // UnmarshalJSON accepts agent key aliases; invalid JSON leaves in unchanged, while null decodes to an empty input.
@@ -47,6 +62,7 @@ func (in *HookInput) UnmarshalJSON(data []byte) error {
 		AgentTranscriptPath:  fields.text("agent_transcript_path", "agentTranscriptPath"),
 		LastAssistantMessage: fields.text("last_assistant_message", "lastAssistantMessage"),
 		Trigger:              fields.text("trigger"),
+		Source:               StartSource(fields.text("source")),
 		FilePath:             fields.text("file_path"),
 		LoadReason:           fields.text("load_reason"),
 		Error:                fields.text("error"),
