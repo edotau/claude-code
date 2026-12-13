@@ -47,14 +47,15 @@ func Default(o Options) []Check {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	reachDB := filepath.Join(o.StateDir, "providers", "reach.db")
 	return []Check{
 		configuredPaths(o),
 		Config(o.ConfigDir),
 		CABundle(o.StateDir, o.VaultEnv),
 		VSCode(o.ConfigDir, o.StateDir, ""),
 		Vault(o.VaultPath),
-		Credentials(o.LoginStatePath, o.Now),
-		Matrix(filepath.Join(o.StateDir, "providers", "reach.db"), o.Now),
+		Credentials(o.LoginStatePath, reachDB, o.Now),
+		Matrix(reachDB, o.Now),
 		Codegraph(o.RepoRoot, o.StateDir, o.Now),
 		Memory(o.MemoryDBPath, o.Now),
 		Prompts(o.SkillsDir),

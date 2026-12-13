@@ -49,13 +49,18 @@ func checkTemplateRepeats(path string) []Finding {
 	if err != nil {
 		return nil
 	}
-	var user, tmpl map[string]json.RawMessage
+	var user, tmpl, seeded map[string]json.RawMessage
 	if json.Unmarshal(raw, &user) != nil || json.Unmarshal(assets.SettingsTemplate(), &tmpl) != nil {
+		return nil
+	}
+	// assets.UserSettings is what install and every launch seed into the user file, so its keys are no repeat.
+	if json.Unmarshal(assets.UserSettings(), &seeded) != nil {
 		return nil
 	}
 	var repeats []string
 	for k := range user {
-		if _, ok := tmpl[k]; ok && k != "$schema" {
+		_, inTmpl := tmpl[k]
+		if _, isSeeded := seeded[k]; inTmpl && !isSeeded && k != "$schema" {
 			repeats = append(repeats, k)
 		}
 	}
