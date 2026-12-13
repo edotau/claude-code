@@ -59,12 +59,13 @@ func (t *Tracker) RecordSubscription(
 			sub.Rule, sub.Strikes, sub.Yield = 0, 0, time.Time{}
 		case !a.Limited: // an answer that was served never holds the login; the failover only goes first
 			rule, sub.Rule = meter.BillingRuleHold, meter.BillingRuleHold
-			sub.Yield = holdEnd(a, &sub, now)
+			sub.Yield = yieldEnd(a, now)
 		case shortAnswer(a) && now.Sub(sub.Short) >= shortWindow:
 			sub.Short, rule = now, meter.BillingRuleRetry
 		default:
 			rule, sub.Rule = meter.BillingRuleHold, meter.BillingRuleHold
-			applyHold(state, login, "", Hold{Until: holdEnd(a, &sub, now), Seen: now, Reason: reasonSubscription})
+			until := holdEnd(a, &sub, state.Holds[login][""].Until, now)
+			applyHold(state, login, "", Hold{Until: until, Seen: now, Reason: reasonSubscription})
 		}
 		if state.Subscriptions == nil {
 			state.Subscriptions = make(map[route.LoginID]Subscription)
@@ -96,18 +97,37 @@ func shortAnswer(a meter.SubscriptionAnswer) bool {
 	return a.Limited && !a.Quota && allowed && a.RetryAfter < shortLimit
 }
 
-// holdEnd is when a held subscription is tried again: the stated reset, else Retry-After, else a doubling default.
-func holdEnd(a meter.SubscriptionAnswer, sub *Subscription, now time.Time) time.Time {
+// statedEnd is the end the answer states: its reset, else a Retry-After of at least a minute.
+func statedEnd(a meter.SubscriptionAnswer, now time.Time) (time.Time, bool) {
 	stated := a.Limits.Limited(0) || (a.Limits.Seen() && !a.Limited)
 	switch {
 	case stated && a.Limits.ResetAt.After(now):
-		sub.Strikes = 0
-		return minTime(a.Limits.ResetAt, now.Add(statedMax)) // a malformed reset header must not hold forever
+		return minTime(a.Limits.ResetAt, now.Add(statedMax)), true // a malformed reset header must not hold forever
 	case a.RetryAfter >= shortLimit:
+		return now.Add(a.RetryAfter), true
+	}
+	return time.Time{}, false
+}
+
+// yieldEnd is a served answer's Yield: no strike is counted, since the provider still allowed the request.
+func yieldEnd(a meter.SubscriptionAnswer, now time.Time) time.Time {
+	if end, ok := statedEnd(a, now); ok {
+		return end
+	}
+	return now.Add(unstatedHold)
+}
+
+// holdEnd is when a held subscription is tried again: the stated end, else a default that doubles per episode.
+func holdEnd(a meter.SubscriptionAnswer, sub *Subscription, held, now time.Time) time.Time {
+	if end, ok := statedEnd(a, now); ok {
 		sub.Strikes = 0
-		return now.Add(a.RetryAfter)
-	case shortAnswer(a):
+		return end
+	}
+	if shortAnswer(a) {
 		return now.Add(shortHold)
+	}
+	if held.After(now) {
+		return held // parallel requests limited inside one running hold are one episode, so one strike
 	}
 	wait := min(unstatedHold<<min(sub.Strikes, 4), unstatedMax)
 	sub.Strikes++

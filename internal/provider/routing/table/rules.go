@@ -178,7 +178,29 @@ func validateTableDoc(doc tableDocument) error {
 	if err := validateFallbacks(doc.Fallbacks); err != nil {
 		return err
 	}
+	if err := validateSubscription(doc.Subscription); err != nil {
+		return err
+	}
 	return validateRunnerDefaults(doc.Runners)
+}
+
+// validateSubscription bounds the utilization bars to (0,1]; zero stays "unset" so Resolved supplies the default.
+func validateSubscription(p meter.SubscriptionPolicy) error {
+	bars := []struct {
+		name string
+		v    float64
+	}{{"hold_at", p.HoldAt}, {"leaf_below", p.LeafBelow}}
+	for _, b := range bars {
+		if b.v < 0 || b.v > 1 {
+			return fmt.Errorf("routing table: subscription.%s %g is outside (0,1]; write a utilization fraction such "+
+				"as 0.95, or omit it for the default", b.name, b.v)
+		}
+	}
+	if p.HoldAt > 0 && p.LeafBelow > 0 && p.HoldAt < p.LeafBelow {
+		return fmt.Errorf("routing table: subscription.hold_at %g is below subscription.leaf_below %g; leaves must "+
+			"leave the subscription before it is held", p.HoldAt, p.LeafBelow)
+	}
+	return nil
 }
 
 func decodeStrictTable(raw []byte, dst any) error {

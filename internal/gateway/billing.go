@@ -16,8 +16,8 @@ import (
 // under leaf_below, then its failover login while credit is left; otherwise the flags are returned unchanged and the
 // standing pool serves. It advises the route only: any lookup that fails leaves the flags as they were.
 func LeafBilling(ctx context.Context, agent route.AgentID, rf ResolveFlags, now time.Time) ResolveFlags {
-	if rf.Pool != "" || rf.Provider != "" || rf.Profile != "" || rf.Session != "" {
-		return rf // a named route stands, and a continued dispatch keeps the login it started on
+	if namesRoute(rf) {
+		return rf // rule 1: a named route stands, and a continued dispatch keeps the login it started on
 	}
 	snap, err := loadOverlaySnapshot(ctx, rf.VaultPath)
 	if err != nil || !snap.tbl.Subscription().Leaves {
@@ -26,6 +26,9 @@ func LeafBilling(ctx context.Context, agent route.AgentID, rf ResolveFlags, now 
 	pin, ok := snap.tbl.Pin(agent)
 	if _, prof, found := snap.reg.Profile(pin.Provider, pin.Profile); !ok || !found || !subscriptionBilled(prof) {
 		return rf
+	}
+	if p := prefixProviderIn(snap.reg, rf.Model); p != "" && p != pin.Provider {
+		return rf // a provider-prefixed model is not served on the pin's subscription
 	}
 	failover := failoverProfile(snap.tbl, agent, pin.Provider, pin.Profile)
 	if failover == "" {
@@ -40,6 +43,12 @@ func LeafBilling(ctx context.Context, agent route.AgentID, rf ResolveFlags, now 
 	}
 	rf.Provider, rf.Profile = string(choice.Provider()), string(choice.Profile())
 	return rf
+}
+
+// namesRoute mirrors sessionFailover's named-launch test on ResolveFlags; --tier drops the agent's pin by repo rule.
+func namesRoute(rf ResolveFlags) bool {
+	return rf.Pool != "" || rf.Provider != "" || rf.Profile != "" || rf.Session != "" || rf.Tier != "" ||
+		rf.Account != "" || rf.Auth != "" || rf.OAuth || rf.APIKey
 }
 
 // subscriptionPolicy reads the routing overlay's bars through the stamp-cached snapshot, so the proxy follows a
