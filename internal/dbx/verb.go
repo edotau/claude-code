@@ -65,7 +65,7 @@ func verbSpec() verb.Spec {
 			{Name: "check", Group: "AUTH", Summary: "auto-import config, probe credentials/listings, and verify models", Run: runDbxCheck},
 			{Name: "credential", Group: "AUTH", Summary: "mint a Bearer JSON credential for a workspace host or profile", Run: runDbxCredential},
 			{Name: "env", Group: "AUTH", Summary: "resolve or exec with in-memory DATABRICKS_HOST and DATABRICKS_TOKEN", Run: runDbxEnv},
-			{Name: "login", Group: "AUTH", Summary: "sign in all workspaces (or --profile) with U2M OAuth + M2M", Run: runDbxLogin},
+			{Name: "login", Group: "AUTH", Summary: "sign in workspaces with M2M; --user requests U2M OAuth", Run: runDbxLogin},
 			{Name: "open-url", Group: "AUTH", Args: "<url>", Summary: "open an https sign-in URL in this machine's browser", Run: runDbxOpenURL},
 			{Name: "token", Group: "AUTH", Summary: "fetch a token, print its fingerprint and expiry", Run: runDbxToken},
 			{Name: "export", Group: "PROFILES", Summary: "write known profiles as .databrickscfg text", Run: runDbxExport},

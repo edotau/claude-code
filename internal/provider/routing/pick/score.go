@@ -325,11 +325,7 @@ func (p *planner) pinInPool(pin table.Pin) bool {
 	case route.PoolAuto, route.PoolManual:
 		return true
 	case route.PoolDatabricks:
-		if pin.Provider == route.ProviderAIGateway {
-			return p.gatewayExplicit() ||
-				(pin.Agent == route.AgentGemini && p.modelFamily(pin.Provider, pin.Profile, pin.Model) == "gemini")
-		}
-		return pin.Provider == route.ProviderDatabricks
+		return pin.Provider.IsDatabricksWorkspace()
 	case route.PoolAIGateway:
 		return pin.Provider == route.ProviderAIGateway || pin.Provider == route.ProviderDatabricks
 	case route.PoolNative:
@@ -359,11 +355,7 @@ func (p *planner) inPool(e reach.ReachEntry) bool {
 		}
 		return true
 	case route.PoolDatabricks:
-		if isGW {
-			return p.gatewayExplicit() ||
-				(e.Agent == route.AgentGemini && p.modelFamily(e.Provider, e.Profile, e.Model) == "gemini")
-		}
-		return e.Provider == route.ProviderDatabricks
+		return e.Provider.IsDatabricksWorkspace()
 	case route.PoolAIGateway:
 		return isGW && (e.Provider == route.ProviderAIGateway ||
 			(e.Provider == route.ProviderDatabricks && surf == route.SurfaceGateway))
@@ -484,7 +476,7 @@ func (p *planner) explainMissing() {
 			p.missing(pin, "tier/pool table entry")
 		}
 	}
-	if p.ask.Fallback != route.FallbackNone {
+	if p.ask.Fallback != route.FallbackNone && p.ask.Fallback != route.FallbackPool {
 		p.explainMissingFallbacks()
 	}
 	for _, unavailable := range p.in.Inventory.Unavailable {

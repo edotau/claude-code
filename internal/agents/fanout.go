@@ -205,10 +205,12 @@ func applyPoolRole(ctx context.Context, df *dispatchFlags) error {
 		Agent: route.AgentID(df.agent), Provider: route.ProviderID(rf.Provider), Profile: route.ProfileID(rf.Profile),
 		Model: route.ModelID(rf.Model), Runner: route.Runner(rf.Runner), Tier: route.Tier(rf.Tier),
 		Effort: route.Effort(rf.Effort), Pool: route.Pool(rf.Pool), Fallback: route.FallbackMode(rf.Fallback),
+		Surface: rf.Surface,
 	})
 	df.agent, df.agentType = string(ov.Agent), cmp.Or(df.agentType, tier.AgentType)
 	rf.Provider, rf.Profile, rf.Model, rf.Runner = string(ov.Provider), string(ov.Profile), string(ov.Model), string(ov.Runner)
 	rf.Tier, rf.Effort, rf.Pool, rf.Fallback = string(ov.Tier), string(ov.Effort), string(ov.Pool), string(ov.Fallback)
+	rf.Surface = ov.Surface
 	if role == route.PoolRoleLeaf {
 		df.leafTier = tier
 	}
@@ -885,6 +887,7 @@ func resolveBriefRoute(ctx context.Context, b subagents.Brief, df dispatchFlags)
 	rf.Effort = cmp.Or(string(b.Route.Effort), rf.Effort)
 	rf.Pool = cmp.Or(string(b.Route.Pool), rf.Pool)
 	rf.Fallback = cmp.Or(string(b.Route.Fallback), rf.Fallback)
+	rf.Surface = cmp.Or(b.Route.Surface, rf.Surface)
 	rf.Task = b.Goal
 	rf.Batch = true // a dispatch never widens onto a subscription-billed profile
 	rf = gateway.LeafBilling(ctx, route.AgentID(agent), rf, time.Now())

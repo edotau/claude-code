@@ -358,10 +358,10 @@ func (r *Registry) AllProfiles(provider route.ProviderID) []ProfileSpec {
 	return out
 }
 
-// Accounts is AllProfiles, or the provider's own implicit account when it has no profile rows.
+// Accounts is AllProfiles, or the provider's implicit account; AI Gateway uses Databricks workspace principals.
 func (r *Registry) Accounts(provider route.ProviderID) []ProfileSpec {
 	spec, ok := r.providers[provider]
-	if ok && len(spec.Profiles) == 0 {
+	if ok && len(spec.Profiles) == 0 && provider != route.ProviderAIGateway {
 		return []ProfileSpec{spec.SelfProfile()}
 	}
 	return r.AllProfiles(provider)

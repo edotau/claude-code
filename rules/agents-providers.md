@@ -73,7 +73,8 @@ cooldowns, pools and the planner's steps: [docs/reference/providers.md](../docs/
   sign-in (`oauth`) on the same workspace profile (`token/<login>:<auth>` in the vault cache); multi-profile sessions
   share one proxy credential (`SessionClaims.Profiles`) and print `(<n> profiles)`.
 - **Nothing is substituted:** an explicit model that is not served gives an empty plan with the nearest served ids.
-- **Selectors replace the pin:** `--pool` or `--tier` drops the agent's pin; `--fallback none|pin|agents|all` adds hops.
+- **Selectors replace the pin:** `--pool` or `--tier` drops the agent's pin;
+  `--fallback none|pin|pool|agents|all` controls hops.
 - **Model ids carry no route:** no `provider/` prefix, `:`, `@` or `·`; provider and profile are their own flags.
 - **Defaults change by overlay:** `claude-code vault overlay --set providers|models|routing '<json>'`.
 - Skills: `skills/dbx-expert/SKILL.md` (Databricks errors, profiles), `skills/magnitude/SKILL.md` (local models).

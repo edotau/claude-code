@@ -45,7 +45,7 @@ func NewVerb(sync verb.Handler, tools ...verb.Verb) verb.Verb {
 }
 
 var agentsValueFlags = []string{
-	"agent", "agent-type", "agents-dir", "provider", "profile", "model", "runner", "tier", "effort", "pool", "fallback",
+	"agent", "agent-type", "agents-dir", "provider", "profile", "model", "runner", "tier", "effort", "pool", "fallback", "surface",
 	"scan-gate", "ability", "format", "dir", "workdir", "timeout", "max-turns", "retries", "role", "brief", "policy", "collector",
 	"role", "brief", "context", "wave", "mode", "policy", "min-success", "provider-slots", "collector",
 	"parent", "session", "takeover", "vault",
@@ -441,7 +441,8 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs.StringVar(&df.rf.Tier, "tier", "", "routing tier (fast|standard|deep|frontier)")
 	fs.StringVar(&df.rf.Effort, "effort", "", "reasoning effort (minimal|low|medium|high|xhigh)")
 	fs.StringVar(&df.rf.Pool, "pool", "", "routing pool (auto|claude|native|hybrid|databricks)")
-	fs.StringVar(&df.rf.Fallback, "fallback", "", "fallback mode (none|pin|agents|all)")
+	fs.StringVar(&df.rf.Fallback, "fallback", "", "fallback mode (none|pin|pool|agents|all)")
+	fs.StringVar((*string)(&df.rf.Surface), "surface", "", "endpoint surface (serving|gateway|direct|proxy|cli)")
 	fs.StringVar(&df.rf.VaultPath, "vault", "", "vault database path")
 	fs.BoolVar(&df.rf.Direct, "direct", false, "require direct credential exposure")
 	fs.StringVar(&df.role, "role", "", "dispatch role label (inherits agents/<role>.md defaults when present)")

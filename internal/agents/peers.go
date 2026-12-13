@@ -365,6 +365,7 @@ func buildPeerDispatchParams(fs *flag.FlagSet, df dispatchFlags, task string) di
 		Effort:    df.rf.Effort,
 		Pool:      df.rf.Pool,
 		Fallback:  df.rf.Fallback,
+		Surface:   string(df.rf.Surface),
 		Role:      df.role,
 		Direct:    df.rf.Direct,
 		DryRun:    df.dryRun,

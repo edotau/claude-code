@@ -36,6 +36,7 @@ type modelRow struct {
 	Profile  route.ProfileID  `json:"profile"`
 	Host     string           `json:"host,omitempty"`
 	ModelID  route.ModelID    `json:"model_id"`
+	Tier     route.Tier       `json:"tier,omitempty"`
 	Served   route.ModelID    `json:"served"`
 	Wire     route.Wire       `json:"wire"`
 	Ready    bool             `json:"ready"`
@@ -76,7 +77,7 @@ type modelRows struct {
 	Rows   []modelRow `json:"rows"`
 }
 
-const gatewayModelsLine = "claude-code gateway models [--discover [--full] [--all] [--group serving|gateway|all] [--mode subset|full] [--stream]] [--provider P] [--profile P] [--format text|json]"
+const gatewayModelsLine = "claude-code gateway models [--group serving|gateway|all|tier] [--discover [--full] [--all] [--mode subset|full] [--stream]] [--provider P] [--profile P] [--format text|json]"
 
 func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("gateway models", flag.ContinueOnError)
@@ -85,7 +86,7 @@ func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 	profile := fs.String("profile", "", "only this profile")
 	format := fs.String("format", "text", "output format (text|json)")
 	discover := fs.Bool("discover", false, "verify catalog models across serving and gateway (skips fresh reach.db rows)")
-	group := fs.String("group", discoverAll, "with --discover: endpoint group to check (serving|gateway|all)")
+	group := fs.String("group", discoverAll, "endpoint group (serving|gateway|all); tier lists ready chat models across profiles")
 	mode := fs.String("mode", discoverSubset, "with --discover: subset (catalog models) or full (all workspace endpoints)")
 	full := fs.Bool("full", false, "with --discover: shorthand for --mode full (verify all workspace endpoints)")
 	every := fs.Bool("all", false, "with --discover: re-probe every cell even when reach.db is fresh")
@@ -97,6 +98,10 @@ func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 	if code := verb.CheckTextJSON(streams, "gateway models", pos, *format); code != -1 {
 		return code
 	}
+	if err := validateModelGroup(*group, *discover); err != nil {
+		fmt.Fprintf(streams.Err, "claude-code gateway models: %v\n", err)
+		return verb.ExitUsage
+	}
 	if *discover {
 		effMode, err := resolveDiscoverMode(fs, *mode, *full)
 		if err != nil {
@@ -105,6 +110,10 @@ func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 		}
 		return runGatewayDiscover(ctx, forwardDiscoverArgs(*format, *group, effMode, *provider, *profile, *every, *stream), streams)
 	}
+	return listGatewayModels(ctx, *provider, *profile, *group, *format, streams)
+}
+
+func listGatewayModels(ctx context.Context, provider, profile, group, format string, streams verb.IO) int {
 	store, err := OpenVaultStore(ctx, "")
 	if err != nil {
 		return verb.FailRuntime(streams, "gateway models", err)
@@ -115,11 +124,16 @@ func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 	if err != nil {
 		return verb.FailRuntime(streams, "gateway models", err)
 	}
-	doc := modelRows{Schema: modelRowsSchema, Rows: servedRows(reg, cat, route.ProviderID(*provider), route.ProfileID(*profile))}
-	if *format == "json" {
+	doc := modelRows{Schema: modelRowsSchema, Rows: servedRows(reg, cat, route.ProviderID(provider), route.ProfileID(profile))}
+	doc.Rows = groupModelRows(doc.Rows, cat, group)
+	if format == "json" {
 		return verb.WriteJSONExit(streams, doc)
 	}
-	formatModelRows(streams.Out, doc.Rows)
+	if group == "tier" {
+		formatModelTiers(streams.Out, doc.Rows)
+	} else {
+		formatModelRows(streams.Out, doc.Rows)
+	}
 	return verb.ExitOK
 }
 
