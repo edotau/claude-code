@@ -258,7 +258,7 @@ func (h *handler) renderDecision(
 ) event.HookDecision {
 	allow := event.HookDecision{Action: event.ActionAllow, Module: ModuleName}
 	more := moreLines(res.Capped) // reserved inside the budget, so the pointer lines never push a block past it
-	block, injected := formatBlockWithScores(res.Hits, res.Budget.Bytes-len(more), in.Event == event.UserPromptSubmit && !promoted)
+	block, injected := formatBlockWithScores(res.Hits, res.Budget.Bytes-len(more), pointerRule(in, promoted))
 	if block == "" || len(injected) == 0 {
 		return allow
 	}
@@ -507,10 +507,23 @@ func (h *handler) manifestCandidates(cwd string) []string {
 	return out
 }
 
+// pointerRule picks the hits sent as one line naming their file. On a prompt that is a word-only match: the words
+// suggest the section, they do not prove it is needed. Before a tool call that is a path match unless the call
+// writes a file in the section's scope: a command or read that names a path rarely needs the rule's body.
+func pointerRule(in event.HookInput, promoted bool) func(instruction.Hit) bool {
+	switch {
+	case in.Event == event.UserPromptSubmit && !promoted:
+		return func(hit instruction.Hit) bool { return hit.Reason == "lexical" }
+	case in.Event == event.PreToolUse && !in.IsWrite():
+		return func(hit instruction.Hit) bool { return strings.HasPrefix(hit.Reason, "path") }
+	}
+	return func(instruction.Hit) bool { return false }
+}
+
 // formatBlockWithScores renders matched sections with their match scores within maxBytes; a section is written
-// whole or not at all, except the first, which is cut when it alone exceeds the budget. With pointers set, a
-// word-match-only hit is one line naming its file: the words suggest the section, they do not prove it is needed.
-func formatBlockWithScores(hits []instruction.Hit, maxBytes int, pointers bool) (string, []instruction.SectionID) {
+// whole or not at all, except the first, which is cut when it alone exceeds the budget. A hit pointer picks is
+// one line naming its file.
+func formatBlockWithScores(hits []instruction.Hit, maxBytes int, pointer func(instruction.Hit) bool) (string, []instruction.SectionID) {
 	remaining := maxBytes - len(blockOpen) - len(blockClose)
 	if remaining <= 0 {
 		return "", nil
@@ -526,7 +539,7 @@ func formatBlockWithScores(hits []instruction.Hit, maxBytes int, pointers bool) 
 		}
 		room := remaining - sepBytes - len(header)
 		body := hit.Section.Body
-		if pointers && hit.Reason == "lexical" {
+		if pointer(hit) {
 			body = textx.Truncate(strings.Join(strings.Fields(body), " "), pointerChars) +
 				"\nPointer only: open " + string(hit.Section.Source) + " when the task needs this section."
 			hit.Cut = false

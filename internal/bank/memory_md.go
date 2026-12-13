@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -20,6 +21,8 @@ const (
 	maxIndexReports = 5
 	// maxIndexBytes keeps MEMORY.md under the host's 24.4 KB load limit; past it the host cuts the file's tail.
 	maxIndexBytes = 24000
+	// hostIndexBytes is the folded MEMORY.md target: the host loads it into every session of every repo.
+	hostIndexBytes = 12000
 )
 
 // indexDescCaps are the description widths tried widest first until the rendered index fits maxIndexBytes.
@@ -148,17 +151,22 @@ func orderSections(sections map[string]*memo.IndexSection) []memo.IndexSection {
 // RenderIndex writes the index as Markdown. maxRows > 0 keeps each section's share of that many rows, pinned and
 // newest first, and ends a cut section with a count of what was left out; 0 keeps every row.
 func RenderIndex(idx memo.NoteIndex, maxRows int) string {
-	return fitIndex(idx, maxRows, 0)
+	return fitIndex(idx, maxRows, 0, false)
 }
 
 // fitIndex renders with the widest description cap whose output fits maxIndexBytes, else the narrowest cap.
-func fitIndex(idx memo.NoteIndex, maxRows, sizeHint int) string {
+// With fold set, every section but Global is one count line: the host loads this one file for every repo.
+func fitIndex(idx memo.NoteIndex, maxRows, sizeHint int, fold bool) string {
+	limit := maxIndexBytes
+	if fold {
+		limit = hostIndexBytes
+	}
 	var b strings.Builder
 	for _, descCap := range indexDescCaps {
 		b.Reset()
 		b.Grow(sizeHint)
-		renderIndex(&b, idx, maxRows, descCap)
-		if b.Len() <= maxIndexBytes {
+		renderIndex(&b, idx, maxRows, descCap, fold)
+		if b.Len() <= limit {
 			break
 		}
 	}
@@ -166,27 +174,70 @@ func fitIndex(idx memo.NoteIndex, maxRows, sizeHint int) string {
 }
 
 // renderIndex accepts a sized builder so repeated writes can reuse the previous output size estimate.
-func renderIndex(b *strings.Builder, idx memo.NoteIndex, maxRows, descCap int) {
+func renderIndex(b *strings.Builder, idx memo.NoteIndex, maxRows, descCap int, fold bool) {
 	total := 0
 	for _, sec := range idx.Sections {
-		total += len(sec.Rows)
+		if !fold || sec.Title == globalTitle {
+			total += len(sec.Rows)
+		}
 	}
 	b.WriteString("# Memory\n")
 	for _, sec := range idx.Sections {
+		b.WriteString("\n## ")
+		b.WriteString(sec.Title)
+		b.WriteString("\n\n")
+		if fold && sec.Title != globalTitle {
+			fmt.Fprintf(b, "- %d notes: listed at session start in %s; `claude-code memory recall <terms>`\n",
+				len(sec.Rows), sec.Title)
+			continue
+		}
 		keep := len(sec.Rows)
 		if maxRows > 0 && total > maxRows {
 			keep = max(1, len(sec.Rows)*maxRows/total)
 		}
-		b.WriteString("\n## ")
-		b.WriteString(sec.Title)
-		b.WriteString("\n\n")
-		for _, row := range sec.Rows[:keep] {
-			renderIndexRow(b, row, descCap)
-		}
-		if left := len(sec.Rows) - keep; left > 0 {
-			fmt.Fprintf(b, "- %d more: `claude-code memory recall <terms>`\n", left)
-		}
+		renderSectionRows(b, sec.Rows, keep, descCap)
 	}
+}
+
+// renderSectionRows writes the first keep rows and a count line for the rest.
+func renderSectionRows(b *strings.Builder, rows []memo.IndexRow, keep, descCap int) {
+	for _, row := range rows[:keep] {
+		renderIndexRow(b, row, descCap)
+	}
+	if left := len(rows) - keep; left > 0 {
+		fmt.Fprintf(b, "- %d more: `claude-code memory recall <terms>`\n", left)
+	}
+}
+
+// RepoIndex renders one repo or project section's rows within budget bytes, for the session start in that repo;
+// it returns "" when the index has no such section.
+func RepoIndex(idx memo.NoteIndex, title string, budget int) string {
+	for _, sec := range idx.Sections {
+		if sec.Title != title || title == globalTitle {
+			continue
+		}
+		var b strings.Builder
+		render := func(keep, descCap int) bool {
+			b.Reset()
+			b.WriteString("## ")
+			b.WriteString(title)
+			b.WriteString("\n\n")
+			renderSectionRows(&b, sec.Rows, keep, descCap)
+			return b.Len() <= budget
+		}
+		for _, descCap := range indexDescCaps { // every row at the widest cap that fits, then fewer rows
+			if render(len(sec.Rows), descCap) {
+				return b.String()
+			}
+		}
+		for keep := range slices.Backward(sec.Rows) {
+			if render(keep, indexDescCaps[len(indexDescCaps)-1]) {
+				break
+			}
+		}
+		return b.String()
+	}
+	return ""
 }
 
 // renderIndexRow avoids format argument allocations for the common pointer rows.
@@ -253,7 +304,7 @@ func (s *Store) writeIndexHeld(ctx context.Context, maxRows int) (bool, error) {
 	}
 	target := filepath.Join(s.dir, IndexFile)
 	have, readErr := os.ReadFile(target)
-	want := fitIndex(idx, maxRows, len(have))
+	want := fitIndex(idx, maxRows, len(have), true)
 	if readErr == nil {
 		want = preserveManualTail(want, string(have))
 		if string(have) == want {

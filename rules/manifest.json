@@ -266,11 +266,18 @@
       "commands": [
         "git commit",
         "git push",
-        "git worktree",
-        "claude-code paths plans"
+        "git worktree"
       ],
       "sections": [
-        "docs/reference/workflow.md#LAST-MILE",
+        "docs/reference/workflow.md#LAST-MILE"
+      ]
+    },
+    {
+      "commands": [
+        "claude-code paths plans",
+        "claude-code plan new"
+      ],
+      "sections": [
         "docs/templates/plan.md#Tasks"
       ]
     },

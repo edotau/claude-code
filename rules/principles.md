@@ -6,16 +6,8 @@ scope: global
 
 Core engineering and communication principles for the `claude-code` harness.
 
-## Vocabulary
-
-- `agent` — a vendor CLI (`claude`, `codex`, `copilot`, `gemini`, `opencode`); `pi` is a runner, never an agent.
-- `provider` — endpoint platform (`anthropic`, `openai`, `google`, `github`, `databricks`).
-- `profile` — account identity under a provider.
-- `model` — plain model identifier with no route or provider prefix.
-- `vault` — the single store for sealed credentials, environment values, and JSON overlays (`internal/store/vault`,
-  `claude-code vault`).
-- `abilities` — typed capabilities (`cli:`, `mcp:`, `skill:`, `api:`, `plugin:`, `source:`) declared in
-  `internal/core/capability` and resolved through `internal/tools/toolset`.
+Vocabulary (`agent`, `provider`, `profile`, `model`, `vault`, `abilities`) is defined once, in `CLAUDE.md` →
+Vocabulary.
 
 ## Communication
 
@@ -26,9 +18,8 @@ Core engineering and communication principles for the `claude-code` harness.
   names, commands, and observed outputs (`rules/quality.md` -> Writing).
 - **Decisions carry evidence** — state current behaviour with `file:line` citations, the proposed change, and concrete
   tradeoffs; never present bare picks.
-- **Report-only checks (R40)** — checks report findings and exit zero unless an explicit `--exit-code` flag is passed;
-  no check blocks, refuses, or waits unless the owner explicitly approves that exception. No new restriction hooks:
-  the `scan` gate (`docs/reference/scan.md`) is the one that denies or asks. Loosening a restriction is auto-approved.
+- **Report-only checks (R40)** — checks exit zero unless `--exit-code` is passed (`rules/standing-requirements.md`
+  5-6). Loosening a restriction is auto-approved.
 - **Re-derive from current code** — treat old plans and notes as hypotheses; verify symbols and callers with
   `claude-code graph` and `rtk rg` before acting.
 - **Repository-relative or full paths** — cite exact paths and line numbers (`internal/core/route/overlay.go:18`) so

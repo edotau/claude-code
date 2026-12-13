@@ -149,7 +149,9 @@ the path (`{"schema":1,"path":...}`, written whole, so a later edit replaces it)
 ## `claims` module (`internal/hooks/claims`)
 
 On PreToolUse, PostToolUse and UserPromptSubmit it reports file ownership overlaps and queued lanes as context
-(`docs/reference/workflow.md` → Shared Checkout and Coordination).
+(`docs/reference/workflow.md` → Shared Checkout and Coordination), and unread peer messages for the agent. A room's
+`note` and `done` messages stay in the chatroom (owner, 2026-12-13); questions, answers and messages addressed to
+the agent are sent.
 
 ## `mask` module (`internal/hooks/mask`)
 

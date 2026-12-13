@@ -89,6 +89,7 @@ func runDoctorChecks(ctx context.Context, args []string, streams verb.IO) int {
 	timeout := fs.Duration("timeout", 5*time.Second, "time limit of each check")
 	format := fs.String("format", "text", "output format (text|json)")
 	failures := fs.Bool("failures", false, "list open shared failures")
+	all := fs.Bool("all", false, "print ok rows too when stdout is not a terminal")
 	sample := liveSampleFlags(fs)
 	pos, code := verb.ParseFlags(fs, args, streams, doctorSpec().WithFlags(fs).Help)
 	if code != -1 {
@@ -129,7 +130,7 @@ func runDoctorChecks(ctx context.Context, args []string, streams verb.IO) int {
 		}
 		out.Telemetry = &stats
 	}
-	return writeDoctorOutput(streams, out, *format)
+	return writeDoctorOutput(streams, out, *format, *all || ansi.IsTTY(streams.Out))
 }
 
 // checkTimeout gives the live matrix its own limit unless --timeout was passed: its dispatches outlast 5 s.
@@ -142,7 +143,8 @@ func checkTimeout(fs *flag.FlagSet, pos []string, given time.Duration) time.Dura
 	return given
 }
 
-func writeDoctorOutput(streams verb.IO, out doctor.Output, format string) int {
+// writeDoctorOutput prints ok rows only when showOK is set; a pipe gets the rows to act on and the totals line.
+func writeDoctorOutput(streams verb.IO, out doctor.Output, format string, showOK bool) int {
 	exit := verb.ExitOK
 	if out.Totals[doctor.StatusFail] > 0 {
 		exit = verb.ExitRuntime
@@ -153,7 +155,7 @@ func writeDoctorOutput(streams verb.IO, out doctor.Output, format string) int {
 		}
 		return exit
 	}
-	formatDoctorText(streams.Out, out.Report)
+	formatDoctorText(streams.Out, out.Report, showOK)
 	if out.Telemetry != nil {
 		fmt.Fprintln(streams.Out)
 		formatHooksText(streams.Out, *out.Telemetry)
@@ -301,9 +303,12 @@ func listDoctorChecks(streams verb.IO, checks []doctor.Check, defaults int, form
 	return verb.ExitOK
 }
 
-func formatDoctorText(w io.Writer, report doctor.Report) {
+func formatDoctorText(w io.Writer, report doctor.Report, showOK bool) {
 	theme := ansi.ThemeFor(w)
 	for _, f := range report.Findings {
+		if f.Status == doctor.StatusOK && !showOK {
+			continue
+		}
 		fmt.Fprintf(w, "%s %s\n", doctor.Badge(theme, f.Status), textx.Truncate(fmt.Sprintf("%-11s %s", f.Check, f.Summary), 75))
 		if f.Detail != "" {
 			verb.WriteLine(w, textx.WrapIndent(f.Detail, 80, 17))

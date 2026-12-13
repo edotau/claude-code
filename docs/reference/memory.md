@@ -17,7 +17,7 @@ All notes across workspaces live in one shared `memory/` bank (`internal/platfor
 
 ```text
 memory/
-├── MEMORY.md                  # generated pointer index (## Global, ## <repo>) with 1-hop `→` links
+├── MEMORY.md                  # generated: ## Global rows with 1-hop `→` links, one count line per ## <repo>
 ├── codegraph/                 # auto-synced per-repo architecture maps (`codegraph/<repo>.md`)
 ├── principles/                # standing engineering principles
 ├── codebase/                  # package and symbol gotchas linked via pkg:, file:, sym:
@@ -88,7 +88,7 @@ metadata:
   (`permissions-settings`, `code-design`, `routing-providers`, `agents-dispatch`, `worktrees-git`,
   `testing-verification`, `review-release`, `plans-memory`, `owner-workflow`, `project-specific`).
 
-`doc_scopes` and `links` drive both the repo-sectioned `memory/MEMORY.md` index (`## Global`, `## <repo>`, ordered
+`doc_scopes` and `links` drive both the repo-sectioned index (`## Global`, `## <repo>`, ordered
 `pinned` → `codegraph/<repo>.md` → `feedback/` → `notes/`/`techdebt/` → curated `reports/` capped at 5, with 1-hop `→`
 links) and Reciprocal Rank Fusion (`internal/bank/recall_rrf.go`, `graph.go`) combining lexical BM25, active
 `file:`/`pkg:`/`sym:` code links, 1-hop graph neighbors, repo/project/category scope boosts, and `feedback` priority
@@ -102,9 +102,11 @@ matching topics append a new section to the existing file instead of creating du
 Memory upkeep is automated by `internal/hooks` (`remember` module) so nothing depends on a person or agent remembering
 to invoke a command:
 
-1. **SessionStart:** loads `memory/MEMORY.md` and `activeContext.md`, reports `RepoStaleCount`, and triggers a
-   debounced background `/_graph/sync` on the loopback proxy to keep `memory/codegraph/<repo>.md` current. Injected
-   index pointers count as seen for the session, so prompt recall does not repeat them.
+1. **SessionStart:** the host loads `memory/MEMORY.md` itself (every project's memory folder links to the bank), so
+   the file keeps `## Global` rows within 12 KB and folds each `## <repo>` to a count; the hook sends only the session
+   repo's rows (`bank.RepoIndex`) and `activeContext.md` cut at whole sections (skipped when a handoff autoloads),
+   reports `RepoStaleCount`, and triggers a debounced background `/_graph/sync` to keep `memory/codegraph/<repo>.md`
+   current. Sent rows and the host-loaded Global rows count as seen, so prompt recall does not repeat them.
 2. **UserPromptSubmit & SubagentStart:** runs read-only RRF recall (`OpenReadOnly`) with 1-hop graph neighbor
    expansion (at most 2 active neighbors, only when at least one direct hit is relevant; `archive/` excluded),
    deduplicated per session across prompt, tool, and subagent recall. Prompt recall uses only typed text; background

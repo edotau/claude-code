@@ -23,34 +23,31 @@ const (
 	dispatchedIndexBytes = 1000
 )
 
-// onStart injects the repo-scoped MEMORY.md excerpt and a report-only stale count, and marks the excerpt's notes seen.
+// onStart injects the repo's MEMORY.md section and a report-only stale count, and marks the shown notes seen.
 // A dispatched child starts from a brief, so it gets a short excerpt and none of the host session's status or notes.
 func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.HookDecision, err error) {
 	root, repo := repoOf(in.CWD)
 	if root != "" {
 		h.triggerGraphSync(ctx, root)
 	}
-	budget := h.opts.IndexBytes
-	if h.opts.Dispatched {
-		budget = min(budget, dispatchedIndexBytes)
+	store, err := h.openRead() // one read-only open serves the index and the host status
+	if err != nil {
+		return allow(), err
 	}
+	defer closeStore(store, &err)
 	var b strings.Builder
-	if raw, readErr := os.ReadFile(filepath.Join(h.opts.MemoryDir, bank.IndexFile)); readErr == nil {
-		if excerpt := strings.TrimRight(indexExcerpt(string(raw), repo, budget), "\n"); excerpt != "" {
-			b.WriteString(excerpt)
-			b.WriteString("\n")
-			if err := h.markSeen(in.SessionID, excerptHits(excerpt)); err != nil {
-				return allow(), err
-			}
-		}
+	if err := h.startIndex(ctx, store, in.SessionID, repo, &b); err != nil {
+		return allow(), err
 	}
 	active, loaded, notice := "", "", ""
 	if !h.opts.Dispatched {
 		loaded, notice = h.autoloadHandoff(in, repo)
-		if err := h.hostStatus(ctx, in, repo, &b); err != nil {
+		if err := h.hostStatus(ctx, store, in, repo, &b); err != nil {
 			return allow(), err
 		}
-		active = h.activeContext(repo)
+		if loaded == "" { // a loaded handoff is newer than the rolling note and covers the same ground
+			active = h.activeContext(repo)
+		}
 	}
 	out := loaded // first: SessionStart modules share one budget that cuts the end, and the offer is already written
 	if b.Len() > 0 {
@@ -70,12 +67,7 @@ func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.Ho
 }
 
 // hostStatus adds what only a host session acts on: the stale count, the meditate status and its own handoff.
-func (h *handler) hostStatus(ctx context.Context, in event.HookInput, repo string, b *strings.Builder) (err error) {
-	store, err := h.openRead()
-	if err != nil {
-		return err
-	}
-	defer closeStore(store, &err)
+func (h *handler) hostStatus(ctx context.Context, store *bank.Store, in event.HookInput, repo string, b *strings.Builder) error {
 	if store != nil && repo != "" {
 		if n, staleErr := store.RepoStaleCount(ctx, repo); staleErr == nil && n > 0 {
 			fmt.Fprintf(b, "\n%d %s notes cite links that no longer resolve (report only): "+
@@ -110,15 +102,73 @@ func (h *handler) activeContext(repo string) string {
 	}
 	repos, _ := paths.PlanRepos(filepath.Dir(h.opts.MemoryDir)) // no plans folders: every section is shared
 	text := repoSections(strings.TrimSpace(h.opts.Scrubber.String(string(raw))), repo, repos)
-	var b strings.Builder
-	for line := range strings.SplitSeq(text, "\n") {
-		if b.Len()+len(line)+1 > activeContextBytes {
-			break
+	return wholeSections(text, activeContextBytes)
+}
+
+// wholeSections keeps the leading "##"/"###" sections that fit budget whole, so a note is never cut mid-paragraph.
+func wholeSections(text string, budget int) string {
+	var b, sec strings.Builder
+	body := false // a heading with no body yet stays attached to the block below it
+	for line := range strings.SplitSeq(text+"\n## ", "\n") {
+		heading := strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### ")
+		if heading && body {
+			if b.Len()+sec.Len() > budget {
+				break
+			}
+			b.WriteString(sec.String())
+			sec.Reset()
+			body = false
 		}
-		b.WriteString(line)
-		b.WriteString("\n")
+		body = body || (!heading && strings.TrimSpace(line) != "")
+		sec.WriteString(line)
+		sec.WriteByte('\n')
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// startIndex writes the repo's index section into b and marks its rows, plus the host-loaded Global rows, seen.
+func (h *handler) startIndex(ctx context.Context, store *bank.Store, session, repo string, b *strings.Builder) error {
+	budget := h.opts.IndexBytes
+	if h.opts.Dispatched {
+		budget = min(budget, dispatchedIndexBytes)
+	}
+	excerpt, err := repoIndex(ctx, store, repo, budget)
+	if err != nil {
+		return err
+	}
+	if excerpt = strings.TrimRight(excerpt, "\n"); excerpt != "" {
+		b.WriteString(excerpt)
+		b.WriteString("\n")
+	}
+	shown := excerptHits(excerpt)
+	if !h.opts.Dispatched {
+		shown = append(shown, h.hostLoadedHits()...)
+	}
+	return h.markSeen(session, shown)
+}
+
+// hostLoadedHits are MEMORY.md's Global rows: the host loads that file itself, so its rows count as shown.
+func (h *handler) hostLoadedHits() []memo.RecallHit {
+	raw, err := os.ReadFile(filepath.Join(h.opts.MemoryDir, bank.IndexFile))
+	if err != nil {
+		return nil
+	}
+	_, global, _ := strings.Cut(string(raw), "\n## Global\n")
+	global, _, _ = strings.Cut(global, "\n## ")
+	return excerptHits(global)
+}
+
+// repoIndex renders the session repo's MEMORY.md section from the bank within budget; the host already loaded the
+// file's Global section, so it is not repeated here.
+func repoIndex(ctx context.Context, store *bank.Store, repo string, budget int) (string, error) {
+	if repo == "" || store == nil {
+		return "", nil
+	}
+	idx, err := store.Index(ctx)
+	if err != nil {
+		return "", err
+	}
+	return bank.RepoIndex(idx, repo, budget), nil
 }
 
 // repoSections keeps the text before the first "## " heading and every section except those headed by another
@@ -137,39 +187,6 @@ func repoSections(text, repo string, repos []string) string {
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")
-}
-
-// indexExcerpt keeps the MEMORY.md header, the repo's section, then the Global section, cut on a line within budget.
-// The repo's section goes first so a long Global section cannot crowd it out of the budget.
-func indexExcerpt(raw, repo string, budget int) string {
-	var head, own, global []string
-	dst := &head
-	for line := range strings.SplitSeq(raw, "\n") {
-		if title, ok := strings.CutPrefix(line, "## "); ok {
-			switch title = strings.TrimSpace(title); {
-			case repo != "" && title == repo:
-				dst = &own
-			case title == "Global":
-				dst = &global
-			default:
-				dst = nil
-			}
-		}
-		if dst != nil {
-			*dst = append(*dst, line)
-		}
-	}
-	kept := append(append(head, own...), global...)
-	var b strings.Builder
-	for i, line := range kept {
-		if b.Len()+len(line)+1 > budget {
-			fmt.Fprintf(&b, "- %d more index lines: read MEMORY.md or `claude-code memory recall <terms>`\n", len(kept)-i)
-			break
-		}
-		b.WriteString(line)
-		b.WriteByte('\n')
-	}
-	return b.String()
 }
 
 // meditateStatus reports the last meditate pass's stale-link count and whether a pass is due at the next Stop.

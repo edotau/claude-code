@@ -14,8 +14,9 @@ func TestSessionStartCarriesIndexPointersAndActiveContext(t *testing.T) {
 	})
 	dec := handle(t, opts, event.HookInput{Event: event.SessionStart, SessionID: "s1", CWD: t.TempDir()})
 	got := dec.AdditionalContext
-	if dec.Action != event.ActionContext || !strings.Contains(got, "<memory-index>") || !strings.Contains(got, "widget-cache") {
-		t.Fatalf("SessionStart = %s %q, want the index with a pointer to the note", dec.Action, got)
+	// The note is Global and outside any repo: the host loads MEMORY.md's Global rows itself, so none is repeated.
+	if dec.Action != event.ActionContext || !strings.Contains(got, "<memory-index>") || strings.Contains(got, "widget-cache") {
+		t.Fatalf("SessionStart = %s %q, want the index block without the host-loaded Global row", dec.Action, got)
 	}
 	if strings.Contains(got, "Flush the widget cache first") {
 		t.Fatal("SessionStart injected a note body; the index carries pointers only")

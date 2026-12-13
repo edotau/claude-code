@@ -168,7 +168,12 @@ func TestReindexMovePreservesRowAndMetadata(t *testing.T) {
 		bankInt(t, s, "SELECT count(*) FROM docs WHERE path = 'cache.md'") != 0 {
 		t.Fatal("move lost links or retained the old path")
 	}
-	text := indexText(t, s, true)
+	indexText(t, s, true) // MEMORY.md folds repo rows to a count; the full render still lists each one
+	idx, err := s.Index(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := RenderIndex(idx, 0)
 	if !strings.Contains(text, "[Cache](moved.md) — Cache contracts") || strings.Contains(text, "(cache.md)") {
 		t.Fatalf("moved index = %s", text)
 	}
@@ -182,7 +187,12 @@ func TestReindexDeletesBothEqualContentNotes(t *testing.T) {
 	}
 	putNote(t, s, "keep.md", "---\nname: Keep\ndescription: survives\n---\nUnrelated.\n")
 	reindexBank(t, s, 3, 3, 0, 0)
-	before := indexText(t, s, true)
+	indexText(t, s, true) // MEMORY.md folds repo rows to a count; the full render still lists each one
+	idx, err := s.Index(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := RenderIndex(idx, 0)
 	for _, name := range []string{"first.md", "second.md"} {
 		if !strings.Contains(before, "("+name+")") {
 			t.Fatalf("initial index omitted %s: %s", name, before)
@@ -262,7 +272,8 @@ func TestWriteIndexRepoSectionsAndNoRewrite(t *testing.T) {
 	}
 	reindexBank(t, s, 3, 3, 0, 0)
 	want := "# Memory\n\n## Global\n\n- [Cache](global.md) — Cache guidance\n" +
-		"\n## alpha\n\n- [Cache](alpha.md) — Cache guidance\n\n## zeta\n\n- [Cache](zeta.md) — Cache guidance\n"
+		"\n## alpha\n\n- 1 notes: listed at session start in alpha; `claude-code memory recall <terms>`\n" +
+		"\n## zeta\n\n- 1 notes: listed at session start in zeta; `claude-code memory recall <terms>`\n"
 	if got := indexText(t, s, true); got != want {
 		t.Fatalf("repo-sectioned index = %q, want %q", got, want)
 	}

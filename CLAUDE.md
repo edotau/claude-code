@@ -17,7 +17,10 @@ Current status: Features 0–11 built and live-verified across all 14 layers and
 ## Vocabulary
 
 - `agent` = vendor CLI (`claude`, `codex`, `copilot`, `gemini`, `opencode`); `pi` is a runner, never an agent.
-- `provider` = endpoint platform; `profile` = account; `model` = plain id with no route prefix.
+- `provider` = endpoint platform (`anthropic`, `openai`, `google`, `github`, `databricks`); `profile` = account under a
+  provider; `model` = plain id with no route prefix.
+- `abilities` = typed capabilities (`cli:`, `mcp:`, `skill:`, `api:`, `plugin:`, `source:`) declared in
+  `internal/core/capability` and resolved through `internal/tools/toolset`.
 - `vault` = the single name for credential, env, and overlay storage (`store/vault`, `claude-code vault`); output
   masking is `hooks/mask` on `platform/redact` and `doctor mask`.
 - `jev` = local Open-Jev System One decision primitive (`127.0.0.1:11401`, `/v1/systemone`: `choice`, `score`, `noul`);

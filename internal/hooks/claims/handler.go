@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -122,10 +123,16 @@ func (h *handler) inbox(in event.HookInput) string {
 		return ""
 	}
 	msgs, err := h.store.UnreadFor(h.agent, in.SessionID)
-	if err != nil || len(msgs) == 0 {
+	if msgs = slices.DeleteFunc(msgs, roomFYI); err != nil || len(msgs) == 0 {
 		return ""
 	}
 	return formatPeerMessages(h.agent, msgs)
+}
+
+// roomFYI is a room-wide note or done message: owner 2026-12-13 keeps those in the chatroom, out of the prompt.
+func roomFYI(m subagents.Message) bool {
+	room := m.To == "" || strings.HasPrefix(m.To, "#")
+	return room && (m.Type == subagents.MessageNote || m.Type == subagents.MessageDone)
 }
 
 func formatPeerMessages(agent string, msgs []subagents.Message) string {
