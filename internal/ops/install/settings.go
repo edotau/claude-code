@@ -8,11 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
-	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
 // seedSettings creates settings.json when absent (O_EXCL keeps an owner file safe against a race); Force replaces it.
@@ -92,7 +93,11 @@ func generateSeed(ctx context.Context, o Options, s *Step) ([]byte, error) {
 	} else {
 		events = strings.Fields(string(bytes.TrimSpace(out)))
 	}
-	return SeedDocument(hook, harness, home, modsDir(o), events)
+	layers, err := vendorcfg.ClaudeLayers()
+	if err != nil {
+		return nil, err
+	}
+	return SeedDocument(Seed{Layers: layers, HookBin: hook, HarnessBin: harness, Home: home, ModsDir: modsDir(o), Events: events})
 }
 
 // modsDir is <config dir>/mods when it holds the mods plugin, else "": a session the launcher does not start
@@ -108,16 +113,109 @@ func modsDir(o Options) string {
 	return dir
 }
 
-// noteMods reports an existing settings.json without the mods plugin folder; install adds it to a new file only.
-func noteMods(o Options, s *Step) {
-	var doc struct {
-		Env map[string]any `json:"env"`
+// layerSettings is raw with each top-level key and env entry the seed has and raw lacks, keys in the schema's order.
+// A value the owner set stays, and the hooks block is left to reconcileHooks.
+func layerSettings(raw, seed []byte) ([]byte, []string, error) {
+	d, err := openHooks(raw)
+	if err != nil {
+		return raw, nil, err
 	}
-	raw, err := os.ReadFile(s.Path)
-	if modsDir(o) == "" || err != nil || json.Unmarshal(raw, &doc) != nil || doc.Env[paths.PluginDirsEnv] != nil {
+	want, err := members(bytes.TrimSpace(seed))
+	if err != nil {
+		return raw, nil, err
+	}
+	top, added := slices.Clone(d.top), []string(nil)
+	for _, w := range want {
+		i := slices.IndexFunc(top, func(m member) bool { return m.key == w.key })
+		switch {
+		case w.key == "hooks":
+		case i < 0:
+			var val bytes.Buffer
+			if err := json.Indent(&val, w.val, d.unit, d.unit); err != nil {
+				return raw, nil, err
+			}
+			top, added = append(top, member{w.key, val.Bytes()}), append(added, w.key)
+		case w.key == "env":
+			val, names, err := layerEnv(top[i].val, w.val, d.unit)
+			if err != nil {
+				return raw, nil, err
+			}
+			top[i].val, added = val, append(added, names...)
+		}
+	}
+	return append(writeObject(ordered(top), d.unit, 0), d.tail...), added, nil
+}
+
+// layerEnv is the env block have with each entry of want it lacks.
+func layerEnv(have, want json.RawMessage, unit string) (json.RawMessage, []string, error) {
+	hs, err := members(have)
+	if err != nil || !bytes.Equal(writeObject(hs, unit, 1), have) {
+		return have, nil, errLayout
+	}
+	ws, err := members(want)
+	if err != nil {
+		return have, nil, err
+	}
+	var added []string
+	for _, w := range ws {
+		if !slices.ContainsFunc(hs, func(m member) bool { return m.key == w.key }) {
+			hs, added = append(hs, w), append(added, "env."+w.key)
+		}
+	}
+	return writeObject(hs, unit, 1), added, nil
+}
+
+// reconcileLayers gives an existing settings.json the seed's keys it lacks and the schema's key order.
+func reconcileLayers(ctx context.Context, o Options, s *Step, apply bool) {
+	target, err := filepath.EvalSymlinks(s.Path) // a linked settings.json stays a link
+	if err != nil {
 		return
 	}
-	note := "no env." + paths.PluginDirsEnv + ": a session the launcher does not start loads no mods; set it to the " +
-		"absolute path of the mods folder"
-	s.Open, s.Reason = append(s.Open, note), s.Reason+"; "+note
+	raw, err := os.ReadFile(target)
+	if err != nil {
+		return
+	}
+	seed, err := generateSeed(ctx, o, &Step{})
+	if err != nil {
+		s.Open, s.Reason = append(s.Open, "settings not layered"), s.Reason+"; settings not layered ("+err.Error()+")"
+		return
+	}
+	edited, added, err := layerSettings(raw, seed)
+	note := "keys put in schema order"
+	if len(added) > 0 {
+		note = "settings added: " + strings.Join(added, ", ")
+	}
+	switch {
+	case err != nil:
+		s.Open, s.Reason = append(s.Open, "settings not layered"), s.Reason+"; settings not layered ("+err.Error()+")"
+	case bytes.Equal(edited, raw):
+	case !apply:
+		s.Open, s.Reason = append(s.Open, note), s.Reason+"; will fix: "+note
+	default:
+		writeLayers(o, s, target, edited, note)
+	}
+}
+
+// writeLayers replaces the file with the layered bytes; the backup is the hook edit's when this run made one, since
+// backups are named to the second and a later one would replace the owner's original.
+func writeLayers(o Options, s *Step, target string, edited []byte, note string) {
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(target); err == nil {
+		mode = info.Mode().Perm()
+	}
+	var err error
+	if s.Status != Replaced {
+		var backup string
+		backup, err = backupSettings(o, target)
+		s.Reason, note = "", note+"; backup: "+backup
+	}
+	if err == nil {
+		err = fsx.WriteAtomic(target, edited, mode)
+	}
+	if err != nil {
+		s.Open, s.Reason = append(s.Open, note), strings.TrimPrefix(s.Reason+"; settings not layered ("+err.Error()+")", "; ")
+		return
+	}
+	s.Status, s.Bytes = Replaced, int64(len(edited))
+	s.Reason = strings.TrimPrefix(s.Reason+"; "+note, "; ")
 }

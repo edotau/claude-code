@@ -5,11 +5,14 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/edotau/claude-code/internal/assets"
 )
 
 func TestConfigCheckValidatesSettingsAndRoster(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"theme":"dark"}`), 0o600); err != nil {
+	t.Setenv("CLAUDE_CONFIG_DIR", dir) // no machine fragment: the frozen settings are the template alone
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), assets.SettingsTemplate(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	agentsDir := filepath.Join(dir, "agents")

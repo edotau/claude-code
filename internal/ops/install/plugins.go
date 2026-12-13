@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
-	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
 // claudePlugin is one row of `claude plugin list --json`.
@@ -115,24 +114,20 @@ func planPlugins(o Options) []Step {
 		if scope, ok := installed[id]; ok {
 			s.Status, s.Reason = Unchanged, "installed ("+scope+")"
 		}
-		if s.Status == Unchanged && userRepeatsPlugin(o, id) {
-			s.Status, s.Reason = Keep, s.Reason+repeatNote
-		}
 		s.Open = missingLSPCommands(ctx, o, id)
 		steps = append(steps, s)
 	}
 	return steps
 }
 
-// installPlugin installs a missing plugin at user scope, then drops the enabledPlugins entry it adds to settings.json.
+// installPlugin installs a missing plugin at user scope; the enabledPlugins entry that adds to settings.json stays.
 func installPlugin(ctx context.Context, o Options, s *Step) error {
-	if s.Status == Install {
-		if out, err := claudeCLI(ctx, o, pluginInstallLimit, "plugin", "install", s.Name, "--scope", "user"); err != nil {
-			return errors.New("claude plugin install " + s.Name + ": " + cliError(out, err))
-		}
-		s.Reason = "installed (user)"
+	out, err := claudeCLI(ctx, o, pluginInstallLimit, "plugin", "install", s.Name, "--scope", "user")
+	if err != nil {
+		return errors.New("claude plugin install " + s.Name + ": " + cliError(out, err))
 	}
-	return dropUserPlugin(o, s)
+	s.Reason = "installed (user)"
+	return nil
 }
 
 // cliError is the CLI's own message when it printed one, else the exit error.
@@ -145,82 +140,6 @@ func cliError(out []byte, err error) string {
 		return msg
 	}
 	return err.Error()
-}
-
-// userRepeatsPlugin reports settings.json enabling id, which the template already enables for every launch.
-func userRepeatsPlugin(o Options, id string) bool {
-	var doc struct {
-		EnabledPlugins map[string]bool `json:"enabledPlugins"`
-	}
-	raw, err := os.ReadFile(filepath.Join(o.ConfigDir, "settings.json"))
-	return err == nil && json.Unmarshal(raw, &doc) == nil && doc.EnabledPlugins[id]
-}
-
-// repeatNote marks a plan reason whose plugin settings.json also enables; the edit replaces it with what it removed.
-const repeatNote = "; settings.json repeats it"
-
-// dropUserPlugin removes every template plugin settings.json also enables in one edit and one backup (the key too
-// when left empty), every other byte kept; later plugin steps then find nothing to remove.
-func dropUserPlugin(o Options, s *Step) error {
-	s.Reason = strings.TrimSuffix(s.Reason, repeatNote)
-	repeated := slices.DeleteFunc(slices.Clone(o.Plugins), func(id string) bool { return !userRepeatsPlugin(o, id) })
-	if !slices.Contains(repeated, s.Name) {
-		return nil
-	}
-	target, err := filepath.EvalSymlinks(filepath.Join(o.ConfigDir, "settings.json"))
-	if err != nil {
-		return err
-	}
-	raw, err := os.ReadFile(target)
-	if err != nil {
-		return err
-	}
-	edited, err := withoutPlugins(raw, repeated)
-	if err != nil {
-		s.Open = append(s.Open, "settings.json repeats "+s.Name+"; its layout cannot be edited, remove it by hand")
-		return nil
-	}
-	mode := os.FileMode(0o644)
-	if info, err := os.Stat(target); err == nil {
-		mode = info.Mode().Perm()
-	}
-	backup, err := backupSettings(o, target)
-	if err == nil {
-		err = fsx.WriteAtomic(target, edited, mode)
-	}
-	if err != nil { // like the hook edit: the file stays as it was and the repeat is reported, not failed
-		s.Open = append(s.Open, "settings.json repeats "+strings.Join(repeated, ", ")+" ("+err.Error()+")")
-		return nil
-	}
-	s.Reason += "; removed from settings.json, the template enables them: " + strings.Join(repeated, ", ") +
-		"; backup: " + backup
-	return nil
-}
-
-// withoutPlugins is raw without the enabledPlugins entries ids, or errLayout when the bytes cannot be reproduced.
-func withoutPlugins(raw []byte, ids []string) ([]byte, error) {
-	body := bytes.TrimRight(raw, " \t\r\n")
-	unit, tail := indentUnit(raw), raw[len(body):]
-	top, err := members(body)
-	if err != nil || unit == "" || !bytes.Equal(writeObject(top, unit, 0), body) {
-		return nil, errLayout
-	}
-	out := make([]member, 0, len(top))
-	for _, m := range top {
-		if m.key != "enabledPlugins" {
-			out = append(out, m)
-			continue
-		}
-		inner, err := members(m.val)
-		if err != nil || !bytes.Equal(writeObject(inner, unit, 1), m.val) {
-			return nil, errLayout
-		}
-		inner = slices.DeleteFunc(inner, func(p member) bool { return slices.Contains(ids, p.key) })
-		if len(inner) > 0 {
-			out = append(out, member{m.key, writeObject(inner, unit, 1)})
-		}
-	}
-	return append(writeObject(out, unit, 0), tail...), nil
 }
 
 // missingLSPCommands names each LSP server command of id's marketplace entry that is not on PATH; a lookup that

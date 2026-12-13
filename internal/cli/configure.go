@@ -104,7 +104,6 @@ type configureArgs struct {
 	apply     bool
 	all       bool
 	check     bool
-	dedup     bool
 	dryRun    bool
 	models    bool
 	only      bool
@@ -127,7 +126,6 @@ func parseConfigure(name string, args []string, streams verb.IO) (configureArgs,
 	fs.BoolVar(&a.apply, "apply", false, "write the planned VS Code edits")
 	fs.BoolVar(&a.all, "all", false, "include disabled rows")
 	fs.BoolVar(&a.check, "check", false, "verify without writing")
-	fs.BoolVar(&a.dedup, "dedup", false, "fmt: drop top-level keys identical to template.json")
 	fs.BoolVar(&a.dryRun, "dry-run", false, "preview without writing")
 	fs.BoolVar(&a.models, "models", false, "print Databricks VS Code chat models JSON")
 	fs.BoolVar(&a.only, "only", false, "databricks: pin all agents and pool to Databricks only")
@@ -148,7 +146,7 @@ func parseConfigure(name string, args []string, streams verb.IO) (configureArgs,
 // configurePageFlags names the shared flags each page reads: -h lists only these, the parser accepts them all.
 var configurePageFlags = map[string][]string{
 	"agents": {"agent", "dry-run"}, "backup": {"out", "path"}, "databricks": {"all", "dry-run", "only", "revert"},
-	"fmt": {"check", "dedup", "out", "path"}, "history": {"diff", "out", "path", "snapshot"}, "models": {"all", "check"},
+	"fmt": {"check", "out", "path"}, "history": {"diff", "out", "path", "snapshot"}, "models": {"all", "check"},
 	"provider": {"all", "check"}, "restore": {"out", "path"}, "revert": {"dry-run"}, "routing": {"dry-run"},
 	"vscode": {"apply", "models", "picker-key"},
 }
@@ -214,7 +212,7 @@ func runConfigureFmt(_ context.Context, args []string, streams verb.IO) int {
 		defer func() { _ = os.Remove(scratch) }()
 		target, label = scratch, "would change"
 	}
-	res, err := configure.FormatWithOptions(target, configure.FormatOptions{DedupTemplate: a.dedup})
+	res, err := configure.Format(target)
 	if err != nil {
 		return verb.FailRuntime(streams, "configure fmt", err)
 	}
@@ -226,9 +224,6 @@ func runConfigureFmt(_ context.Context, args []string, streams verb.IO) int {
 		return max(exit, verb.WriteJSONExit(streams, res))
 	}
 	fmt.Fprintf(streams.Out, "%s: %t  bytes: %d -> %d  %s\n", label, res.Changed, res.BeforeBytes, res.AfterBytes, a.path)
-	if len(res.Deduped) > 0 {
-		fmt.Fprintf(streams.Out, "deduped template keys: %s\n", strings.Join(res.Deduped, ", "))
-	}
 	return exit
 }
 

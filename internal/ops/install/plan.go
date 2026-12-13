@@ -160,8 +160,8 @@ func buildAction(own owner, replace bool) (Status, string) {
 	return Keep, own.reason
 }
 
-// ownerFile is why an existing settings.json stays: install manages only the hook binary's own entries in it.
-const ownerFile = "settings.json exists; only its hook entries are managed"
+// ownerFile is why an existing settings.json stays: install adds what it lacks and never changes a value set in it.
+const ownerFile = "settings.json exists; its set values stay"
 
 func planSettings(o Options) Step {
 	path := filepath.Join(o.ConfigDir, "settings.json")
@@ -169,7 +169,7 @@ func planSettings(o Options) Step {
 	if _, err := os.Lstat(path); err == nil {
 		step.Status = Keep
 		reconcileHooks(context.Background(), o, &step, false)
-		noteMods(o, &step)
+		reconcileLayers(context.Background(), o, &step, false)
 		if o.Force {
 			step.Status, step.Reason = Replace, "previous file is backed up first"
 		}

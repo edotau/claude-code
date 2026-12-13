@@ -67,6 +67,10 @@ func ClaudeSnapshotWith(over []byte, opts ClaudeSnapshotOptions, dryRun bool) (s
 	return path, nil
 }
 
+// ClaudeLayers is every frozen setting before any launch condition: the embedded template with the machine fragment
+// over it. Install writes it into the user settings file, so a session the launcher does not start has it too.
+func ClaudeLayers() ([]byte, error) { return mergeMachineFragment(assets.SettingsTemplate()) }
+
 // machineFragment is this machine's settings that belong in every snapshot but never in the public repo, such as
 // autoMode.environment naming internal hosts; it lives in state, beside the snapshots.
 func machineFragment() string { return filepath.Join(paths.StateDir(), "settings", "auto-mode.json") }

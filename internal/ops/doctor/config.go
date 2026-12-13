@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
+	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
 // Config validates settings.json and agents/*.md typed roster frontmatter without mutating disk.
@@ -18,7 +20,7 @@ func Config(configDir string) Check {
 	return NewCheck("config", "config", func(_ context.Context) []Finding {
 		var out []Finding
 		out = append(out, checkJSONFile(filepath.Join(configDir, "settings.json"), "settings.json", false)...)
-		out = append(out, checkTemplateRepeats(filepath.Join(configDir, "settings.json"))...)
+		out = append(out, checkTemplateDrift(filepath.Join(configDir, "settings.json"))...)
 		out = append(out, checkRosterDir(filepath.Join(configDir, "agents"))...)
 		return out
 	})
@@ -42,34 +44,53 @@ func checkJSONFile(path, label string, optional bool) []Finding {
 	return []Finding{finding(StatusOK, label+" valid JSON", "", "")}
 }
 
-// checkTemplateRepeats reports user settings keys the template also sets: each launch's snapshot holds the template's
-// value above the user file, so a repeat only shows a value no new session gets.
-func checkTemplateRepeats(path string) []Finding {
+// checkTemplateDrift reports the frozen settings the user file lacks or holds with another value: a session the
+// launcher starts gets the template's value from its snapshot, any other session gets the file's.
+func checkTemplateDrift(path string) []Finding {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil
 	}
-	var user, tmpl, seeded map[string]json.RawMessage
-	if json.Unmarshal(raw, &user) != nil || json.Unmarshal(assets.SettingsTemplate(), &tmpl) != nil {
+	layers, err := vendorcfg.ClaudeLayers()
+	var user, want map[string]json.RawMessage
+	if err != nil || json.Unmarshal(raw, &user) != nil || json.Unmarshal(layers, &want) != nil {
 		return nil
 	}
-	// assets.UserSettings is what install and every launch seed into the user file, so its keys are no repeat.
-	if json.Unmarshal(assets.UserSettings(), &seeded) != nil {
-		return nil
-	}
-	var repeats []string
-	for k := range user {
-		_, inTmpl := tmpl[k]
-		if _, isSeeded := seeded[k]; inTmpl && !isSeeded && k != "$schema" {
-			repeats = append(repeats, k)
+	var missing, differs []string
+	for k, v := range want {
+		have, ok := user[k]
+		switch {
+		case k == "model" || k == "$schema": // install never writes "model": the /model picker saves there
+		case !ok:
+			missing = append(missing, k)
+		case !covers(k, have, v):
+			differs = append(differs, k)
 		}
 	}
-	if len(repeats) == 0 {
-		return []Finding{finding(StatusOK, "settings.json repeats no template key", "", "")}
+	slices.Sort(missing)
+	slices.Sort(differs)
+	var out []Finding
+	if len(missing) > 0 {
+		out = append(out, finding(StatusWarn, "settings.json lacks frozen settings: "+strings.Join(missing, ", "), path,
+			"run make install to add them"))
 	}
-	slices.Sort(repeats)
-	return []Finding{finding(StatusWarn, "settings.json repeats template keys: "+strings.Join(repeats, ", "), path,
-		"edit internal/assets/settings/template.json for these, then remove them from settings.json")}
+	if len(differs) > 0 {
+		out = append(out, finding(StatusWarn, "settings.json differs from the template: "+strings.Join(differs, ", "), path,
+			"a launcher session gets the template's value; make internal/assets/settings/template.json and the file agree"))
+	}
+	if len(out) == 0 {
+		out = []Finding{finding(StatusOK, "settings.json holds every frozen setting", "", "")}
+	}
+	return out
+}
+
+// covers reports that layering want over have changes nothing: have already holds every value of want.
+func covers(key string, have, want json.RawMessage) bool {
+	lower, _ := json.Marshal(map[string]json.RawMessage{key: have})
+	upper, _ := json.Marshal(map[string]json.RawMessage{key: want})
+	merged, err := assets.MergeSettings(lower, upper)
+	var a, b any
+	return err == nil && json.Unmarshal(merged, &a) == nil && json.Unmarshal(lower, &b) == nil && reflect.DeepEqual(a, b)
 }
 
 func checkRosterDir(agentsDir string) []Finding {

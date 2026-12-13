@@ -325,7 +325,7 @@ format: BIN := $(LINT_BIN)
 format: compile  ## Refresh go, settings, memory, docs, index, graph, skills (no gate)
 	@for kind in $(FMT_KINDS); do case "$$kind" in \
 	go) $(GO) fmt $(PKGS) >/dev/null && gofmt -w cmd internal || echo -e "$(C_NOTE)format go skipped" ;; \
-	settings) [ ! -f "$(CONFIG_DIR)/settings.json" ] || $(RUN) configure fmt --dedup || echo -e "$(C_NOTE)format settings skipped" ;; \
+	settings) [ ! -f "$(CONFIG_DIR)/settings.json" ] || $(RUN) configure fmt || echo -e "$(C_NOTE)format settings skipped" ;; \
 	memory) $(RUN) memory reindex || echo -e "$(C_NOTE)format memory skipped" ;; \
 	docs) $(RUN) graph readme --write || echo -e "$(C_NOTE)format docs skipped" ;; \
 	index) $(RUN) index build >/dev/null && echo "index: rebuilt" || echo -e "$(C_NOTE)format index skipped" ;; \

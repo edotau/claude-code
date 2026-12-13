@@ -12,9 +12,10 @@ paths:
 
 # Settings Management
 
-`settings.json` belongs to the owner. The harness creates it once, may reformat or back it up when asked, and on
-its own changes only the hook binary's own entries (owner ruling, 2026-12-07). Editor and desktop configs are changed
-only as a plan the caller applies and can revert. Overlays for harness defaults live in the vault, not in
+`settings.json` belongs to the owner. The harness creates it, may reformat or back it up when asked, and on its own
+adds only what the file lacks (the hook binary's entries, the frozen settings, the user keys) in the schema's key
+order; it never changes a value set there (owner rulings, 2026-12-07 and 2026-12-13). Editor and desktop configs are
+changed only as a plan the caller applies and can revert. Overlays for harness defaults live in the vault, not in
 `settings.json`.
 
 ## Seeding (`claude-code install`, `internal/ops/install`)
@@ -30,24 +31,31 @@ claude-code install [--dry-run] [--bin-dir D] [--replace] [--root R] [--config-d
   run and removed after it, never the working tree, so uncommitted edits in a checkout several sessions share
   neither reach the installed binaries nor fail the build. The version carries no `-dirty`; a root without git is
   built as it is. `make compile` still builds the working tree into `bin/`.
-- **A new `settings.json` is seeded with one hook entry per event** that the installed `.hookd --events` prints
-  (each runs `.hookd <Event>`), plus the status line (`claude-code statusline`) and the user keys
-  (`settings/user.json`); paths under home are written as `$HOME/...` (`SeedDocument`). Where `<config dir>/mods`
-  holds the plugin, the seed's `env.CLAUDE_CODE_PLUGIN_DIRS` is its absolute path, so a session the launcher does
-  not start (desktop app, ssh, cloud) loads the mods; an existing file without the key is reported, never edited
-  (`noteMods`; `docs/reference/setup.md` → Other Claude Code Surfaces).
-- **In an existing file install manages only the `.hookd` entries** (`reconcileHooks`): an event `.hookd --events`
-  lists and the file lacks gets a seed-form entry, and a `.hookd` entry for an event no module declares is removed
-  with any group or event key it leaves empty. Every other byte stays, foreign commands in the same group included.
-  The old file is copied to `state/backups/settings/` first and the step reads `replaced  hook entries added: ...`.
+- **A new `settings.json` holds everything a session needs (owner, 2026-12-13):** the frozen settings
+  (`vendorcfg.ClaudeLayers`: `settings/template.json` with the machine fragment over it), the user keys
+  (`settings/user.json`), one hook entry per event the installed `.hookd --events` prints (each runs
+  `.hookd <Event>`), the status line (`claude-code statusline`) and, where `<config dir>/mods` holds the plugin,
+  its absolute path in `env.CLAUDE_CODE_PLUGIN_DIRS` (`SeedDocument`). A session the launcher does not start
+  (desktop app, ssh, cloud) then has the same settings, hooks and mods (`docs/reference/setup.md` → Other Claude Code
+  Surfaces). Paths under home are written as `$HOME/...`.
+- **Key order:** top-level keys follow the order the settings schema lists them
+  (`internal/assets/settings/order.json`, the `properties` of `json.schemastore.org/claude-code-settings.json`); a
+  key the schema lacks comes after them.
+- **`model` is never written:** the `/model` picker saves its pick in the user file, for every session on the
+  machine, so the default model stays in the launch snapshot alone.
+- **An existing file gets what it lacks** (`reconcileHooks`, `reconcileLayers`): a missing top-level key or `env`
+  entry is added with the seed's value and the keys are put in schema order; a value set there stays, differing
+  from the template or not. An event `.hookd --events` lists and the file lacks gets a seed-form entry, and a
+  `.hookd` entry for an event no module declares is removed with any group or event key it leaves empty; foreign
+  commands in the same group stay. The old file is copied to `state/backups/settings/` first and the step reads
+  `replaced  hook entries added: ...; settings added: ...`.
 - **Already configured is a skip:** with nothing to add or remove the step is `kept` and no backup is written.
   `--dry-run` shows `keep ... will fix: ...`. A file whose layout the writer cannot reproduce byte for byte (one
   line, CRLF) is left alone and the findings are listed; `claude-code configure fmt` gives it a layout that works.
   Entries under a wrong key, matchers and timeouts are reported by `doctor hooks`, never edited.
 - **Plugins:** after settings, one step per plugin the template's `enabledPlugins` turns on (`gopls-lsp`,
-  `clangd-lsp`): a plugin native `claude plugin list` lacks is installed at user scope, else `unchanged`. The
-  `enabledPlugins` entry that adds to `settings.json`, or one already there for a template plugin, is removed in one
-  backed-up edit, since the launch snapshot enables it. A language server command missing from `PATH` (`gopls`,
+  `clangd-lsp`): a plugin native `claude plugin list` lacks is installed at user scope, else `unchanged`; the
+  `enabledPlugins` entry stays in `settings.json`. A language server command missing from `PATH` (`gopls`,
   `clangd`) is listed as open. clangd runs `--background-index` and indexes only files in a project's
   `compile_commands.json` (`cmake -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`, or `bear -- make`), writing
   `.cache/clangd/index/` under the project root.
@@ -56,14 +64,15 @@ claude-code install [--dry-run] [--bin-dir D] [--replace] [--root R] [--config-d
 - **Other agents' hook files** (codex, copilot, gemini, opencode) are synced after the indexes when the agent's
   config directory exists; `claude-code agents sync --agent <name>` runs one alone (`docs/reference/hooks.md`).
 - `make install` compiles, then runs `claude-code install` with `INSTALL_DIR` and `CONFIG_DIR` (both default to
-  the checkout), so it seeds `settings.json` there when none exists and keeps an existing one's hook entries current.
+  the checkout), so it seeds `settings.json` there when none exists and adds to an existing one what it lacks.
 
 ## Launch snapshot (`internal/gateway/snapshot.go`)
 
-- **Two files, no key in both:** `internal/assets/settings/template.json` holds every frozen setting;
-  `<config dir>/settings.json` holds only what the template does not set (`statusLine`, `hooks` and the user keys in
-  `internal/assets/settings/user.json`) and stays live.
-  `claude-code doctor` warns on a repeated key.
+- **The template is the source, the user file a copy (owner, 2026-12-13):** `internal/assets/settings/template.json`
+  holds every frozen setting and install writes them into `<config dir>/settings.json` beside `statusLine`, `hooks`
+  and the user keys, so sessions the launcher does not start get them too. A launcher session still takes the
+  template's value from its snapshot, which sits above the user file. `claude-code doctor config` reports a frozen
+  setting the file lacks or holds with another value; `claude-code configure fmt` changes whitespace only.
 - **Every Claude launch** (the `bin/claude` shim, VS Code's `claudeProcessWrapper`) writes the template, after
   `launchConditions` and a caller's own `--settings`, to `state/settings/<sha12>.json` and passes it as `--settings`,
   which Claude Code layers above the user file. `HARNESS_SETTINGS` names it for the session's hooks and commands.

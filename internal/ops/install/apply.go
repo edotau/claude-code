@@ -38,14 +38,9 @@ func run(ctx context.Context, o Options, s *Step, prior []Step) {
 		return
 	case Keep:
 		s.Status = Kept
-		switch s.Kind {
-		case KindSettings:
+		if s.Kind == KindSettings {
 			reconcileHooks(ctx, o, s, true)
-			noteMods(o, s)
-		case KindPlugin:
-			if err := dropUserPlugin(o, s); err != nil {
-				s.Status, s.Reason = Failed, err.Error()
-			}
+			reconcileLayers(ctx, o, s, true)
 		}
 		return
 	}
