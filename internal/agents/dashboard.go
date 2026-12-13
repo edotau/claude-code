@@ -80,7 +80,7 @@ func runAgentsDashboard(ctx context.Context, args []string, streams verb.IO) int
 		return code
 	}
 	if f.tree {
-		return renderDashboardTree(streams, tree.Build(tree.NewReader(f.dir).Read()), f)
+		return renderDashboardTree(streams, tree.Build(readSettled(f.dir)), f)
 	}
 	fetch := func(ctx context.Context) (tui.Snapshot, error) { return dashboardSnapshot(ctx, f.dir), nil }
 	if f.format == "json" {
@@ -103,11 +103,25 @@ func runAgentsDashboard(ctx context.Context, args []string, streams verb.IO) int
 	return verb.ExitOK
 }
 
+// readSettled reads the dispatch records; when a running one's process is gone it reaps (writes lost) and rereads,
+// as agents jobs does, so the board never shows a dead dispatch as running.
+func readSettled(dir string) tree.ReadResult {
+	read := tree.NewReader(dir).Read()
+	for _, record := range read.Records {
+		d := record.Dispatch
+		if d != nil && d.Status == status.DispatchRunning && d.PID > 0 && d.PIDStart != "" && !proc.Alive(d.PID, d.PIDStart) {
+			tree.NewReaper(dir).Reap()
+			return tree.NewReader(dir).Read()
+		}
+	}
+	return read
+}
+
 // dashboardSnapshot reads dispatch trees, live sessions, lanes, proxy/vault health, and today's usage.
 func dashboardSnapshot(ctx context.Context, dir string) tui.Snapshot {
 	now := time.Now()
 	snap := tui.Snapshot{UpdatedAt: now}
-	read := tree.NewReader(dir).Read()
+	read := readSettled(dir)
 	snap.Dispatches = dashboardDispatches(read, now)
 	selected := dashboardTree(tree.Build(read))
 	snap.DispatchTree = &selected

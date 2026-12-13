@@ -541,7 +541,7 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	key.failover = string(failover)
 	var snap proxyPlanSnapshot
 	if p.cache != nil {
-		snap = p.cache.snapshot(paths.StateDir(), paths.VaultPath())
+		snap = p.cache.snapshot(ctx, paths.StateDir(), paths.VaultPath())
 		if cached, ok := p.cache.get(snap, key); ok {
 			return admitClaimed(cached, admitted)
 		}

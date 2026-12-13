@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"hash/fnv"
@@ -32,7 +33,8 @@ type fileStamp struct {
 // proxyPlanStamp is what one cached plan was built from; logins holds one digest per loginFiles entry.
 type proxyPlanStamp struct {
 	bucket   int64
-	vault    fileStamp
+	overlay  string    // overlayDigest; a token mint or backoff moves the vault file but not this
+	vault    fileStamp // only when the digest could not be read
 	training fileStamp
 	reach    [2]fileStamp
 	logins   [len(loginFiles)]uint64
@@ -48,6 +50,7 @@ type loginDigest struct {
 // proxyPlanSnapshot is the state of every planner input at one moment, read before a plan is built.
 type proxyPlanSnapshot struct {
 	bucket   int64
+	overlay  string
 	vault    fileStamp
 	training fileStamp
 	reach    [2]fileStamp
@@ -86,6 +89,15 @@ func newProxyPlanCache() *proxyPlanCache {
 	return &proxyPlanCache{entries: make(map[proxyPlanKey]proxyPlanEntry, 32)}
 }
 
+// planOverlayDigest is the overlay rows' digest, decoded at most once per vault file stamp; "" when unreadable.
+func planOverlayDigest(ctx context.Context, vaultPath string) string {
+	snap, err := loadOverlaySnapshot(ctx, vaultPath)
+	if err != nil || snap == nil {
+		return ""
+	}
+	return snap.digest
+}
+
 func statFileStamp(path string) fileStamp {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -94,14 +106,17 @@ func statFileStamp(path string) fileStamp {
 	return fileStamp{modNS: info.ModTime().UnixNano(), size: info.Size()}
 }
 
-func (c *proxyPlanCache) snapshot(stateDir, vaultPath string) proxyPlanSnapshot {
+func (c *proxyPlanCache) snapshot(ctx context.Context, stateDir, vaultPath string) proxyPlanSnapshot {
 	provDir := filepath.Join(stateDir, "providers")
 	reachPath := filepath.Join(provDir, "reach.db")
 	snap := proxyPlanSnapshot{
 		bucket:   time.Now().UnixNano() / int64(proxyPlanCacheTTL),
-		vault:    statFileStamp(vaultPath),
+		overlay:  planOverlayDigest(ctx, vaultPath),
 		training: statFileStamp(proc.TrainingHoldPath(stateDir)),
 		reach:    [2]fileStamp{statFileStamp(reachPath), walFileStamp(reachPath + "-wal")},
+	}
+	if snap.overlay == "" {
+		snap.vault = statFileStamp(vaultPath)
 	}
 	c.digestMu.Lock()
 	defer c.digestMu.Unlock()
@@ -117,7 +132,7 @@ func (c *proxyPlanCache) snapshot(stateDir, vaultPath string) proxyPlanSnapshot 
 
 // stamp drops other providers' rows; training.json only skips magnitude, and reach.db only gates Databricks.
 func (s proxyPlanSnapshot) stamp(scope route.ProviderID) proxyPlanStamp {
-	st := proxyPlanStamp{bucket: s.bucket, vault: s.vault}
+	st := proxyPlanStamp{bucket: s.bucket, overlay: s.overlay, vault: s.vault}
 	if scope == "" || scope == route.ProviderMagnitude {
 		st.training = s.training
 	}
@@ -156,6 +171,8 @@ type loginRows struct {
 	Last   map[route.LoginID]json.RawMessage `json:"last"`
 	Holds  map[route.LoginID]json.RawMessage `json:"holds"`
 	Logins map[route.LoginID]json.RawMessage `json:"logins"`
+	// Subscription holds and Yields (quota.json) reorder hops like holds do.
+	Subscriptions map[route.LoginID]json.RawMessage `json:"subscriptions"`
 }
 
 // digestLoginFile hashes each provider's rows apart; a missing file is empty, an unparsable one changes every scope.
@@ -187,6 +204,7 @@ func digestLoginFile(path string, st fileStamp) loginDigest {
 	acc.addMap("last", rows.Last)
 	acc.addMap("hold", rows.Holds)
 	acc.addMap("login", rows.Logins)
+	acc.addMap("subscription", rows.Subscriptions)
 	d.shared, d.byProv = acc.sums()
 	return d
 }

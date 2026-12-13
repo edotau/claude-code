@@ -21,7 +21,6 @@ func ReadSubscription(h http.Header, now time.Time) meter.SubscriptionLimits {
 		FallbackPercentage:  floatHeader(h, meter.HeaderUnifiedFallbackPct),
 		OverageStatus:       meter.SubscriptionStatus(h.Get(meter.HeaderUnifiedOverageStatus)),
 		OverageReason:       h.Get(meter.HeaderUnifiedOverageReason),
-		FiveHour:            readWindow(h, meter.HeaderUnified5hStatus, meter.HeaderUnified5hUtilization, meter.HeaderUnified5hReset),
 		SevenDay:            readWindow(h, meter.HeaderUnified7dStatus, meter.HeaderUnified7dUtilization, meter.HeaderUnified7dReset),
 	}
 }
