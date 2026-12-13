@@ -203,6 +203,10 @@ func (r *dispatchRun) take(m subagents.StreamMsg, st *stream) {
 		r.saveUsage(st.usage, m.Timestamp)
 	}
 	if m.SessionID != "" {
+		if st.session == "" && r.rec.SessionID != m.SessionID { // saved now, so a run lost mid-way keeps it for a takeover
+			r.rec.SessionID = m.SessionID
+			r.save()
+		}
 		st.session = m.SessionID
 	}
 	r.appendEvent(m)

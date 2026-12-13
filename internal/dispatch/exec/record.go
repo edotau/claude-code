@@ -273,7 +273,7 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 	}
 	if out.session != "" {
 		rec.SessionID = out.session
-	} else if rec.SessionID != "" {
+	} else if rec.SessionID = r.spec.SessionID; rec.SessionID != "" { // the launch's id; a live one was another hop's
 		r.recordSession(rec.SessionID, t.N)
 	}
 	rec.Plan = hopPlan(tries, start)
