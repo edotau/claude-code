@@ -52,7 +52,7 @@ type transcriptLine struct {
 func (h *handler) onCapture(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
 	n, err := h.capture(in)
 	if err == nil && n == 0 && h.opts.Jev != nil {
-		n, err = captureWithJev(ctx, h, in)
+		n, err = h.captureSemantic(ctx, in)
 	}
 	var msgs []string
 	if n > 0 {
@@ -77,6 +77,29 @@ func (h *handler) onCapture(ctx context.Context, in event.HookInput) (event.Hook
 		}
 	}
 	return notify(strings.Join(msgs, "; ")), err
+}
+
+// captureSemantic asks Jev whether the turn holds a lasting fact. On Stop the call goes to a detached process when
+// one is wired: the reply does not depend on the answer, and the model's half second would hold every stop.
+func (h *handler) captureSemantic(ctx context.Context, in event.HookInput) (int, error) {
+	if in.Event == event.Stop && h.opts.DetachCapture != nil && h.opts.DetachCapture(in) == nil {
+		return 0, nil
+	}
+	return captureWithJev(ctx, h, in)
+}
+
+// CaptureDetached runs the semantic capture for one Stop payload outside the hook, with time for a busy model.
+func CaptureDetached(ctx context.Context, opts Options, in event.HookInput) (int, error) {
+	if dir := strings.TrimSpace(opts.StateDir); opts.Jev == nil && dir != "" {
+		opts.Jev = openRememberJev(dir, detachedJevTimeout)
+	}
+	h, ok := New(opts).(*handler)
+	if !ok || h.opts.Jev == nil {
+		return 0, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, detachedJevTimeout)
+	defer cancel()
+	return captureWithJev(ctx, h, in)
 }
 
 // clearRecall resets both windows only after a handoff exists because compaction discards the offered context.

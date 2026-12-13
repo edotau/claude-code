@@ -64,15 +64,26 @@ func TestFilterPromptHitsClassificationAndBatch(t *testing.T) {
 		{DocID: "decisions/conflict.md", Path: "decisions/conflict.md", Name: "conflict", Description: "R40 forbids blocking"},
 	}
 	origDesc := hits[4].Description
+	contract, ok := loadContract(memoryFilterContract)
+	if !ok {
+		t.Fatal("memory_filter contract not found")
+	}
+	// The batch cap is below this case's five outcomes, so the request and the ranking are checked on all five;
+	// the cap itself is pinned in TestFilterPromptHitsBatchCapAndFailOpen.
+	built, ok := buildFilterRequest(contract, "add safety block", "/repo", hits)
+	if !ok {
+		t.Fatal("buildFilterRequest failed")
+	}
+	raw, err := json.Marshal(built)
+	if err != nil {
+		t.Fatalf("encode request: %v", err)
+	}
 	var gotReq jev.Request
-	client := newTestJevClient(t, 0, func(w http.ResponseWriter, r *http.Request) {
-		if err := json.NewDecoder(r.Body).Decode(&gotReq); err != nil {
-			t.Fatalf("decode request: %v", err)
-		}
-		writeJevAnswers(t, w, classificationAnswers())
-	})
+	if err := json.Unmarshal(raw, &gotReq); err != nil {
+		t.Fatalf("decode request: %v", err)
+	}
 
-	got := filterPromptHits(context.Background(), client, "add safety block", "/repo", hits)
+	got := rankFilteredHits(contract, hits, classificationAnswers())
 	assertFilteredOrder(t, got, hits[4].Description, origDesc)
 	assertFilterRequestShape(t, gotReq)
 }
@@ -138,7 +149,7 @@ func TestFilterPromptHitsBatchCapAndFailOpen(t *testing.T) {
 		hits[i] = memo.RecallHit{DocID: memo.DocID(string(rune('a'+i)) + ".md"), Path: "notes/" + string(rune('a'+i)) + ".md", Name: "n"}
 	}
 
-	t.Run("caps batch at 6", func(t *testing.T) {
+	t.Run("caps batch at maxFilterCandidates", func(t *testing.T) {
 		var qCount int
 		client := newTestJevClient(t, 0, func(w http.ResponseWriter, r *http.Request) {
 			var req jev.Request
@@ -149,8 +160,8 @@ func TestFilterPromptHitsBatchCapAndFailOpen(t *testing.T) {
 			})
 		})
 		got := filterPromptHits(context.Background(), client, "query", "/tmp", hits)
-		if qCount != 24 {
-			t.Fatalf("questions = %d, want 24 (6*4)", qCount)
+		if want := maxFilterCandidates * len(filterQuestionNames); qCount != want {
+			t.Fatalf("questions = %d, want %d", qCount, want)
 		}
 		if len(got) != 1 || got[0].Path != "notes/a.md" {
 			t.Fatalf("got = %+v, want only notes/a.md", got)

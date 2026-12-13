@@ -110,12 +110,18 @@ to invoke a command:
    deduplicated per session across prompt, tool, and subagent recall. Prompt recall uses only typed text; background
    notifications add nothing. Prompt hits need two keywords (one for a single-keyword prompt) in their name,
    description or snippet, or a code link to the task; a repo scope alone is no match. A subagent prompt already
-   carrying a recall index adds nothing. Recall injects pointers only.
+   carrying a recall index adds nothing. Recall injects pointers only. With Open-Jev opted in, the top 3 hits are
+   screened in one request (relevant, actionable, contradicts the premise, prompt injection) and only screened hits
+   are offered; the model answers one request at a time, so the batch is kept small (6 hits took 449 ms idle, 3
+   take 268 ms) and a timeout offers the unscreened hits.
 3. **PostToolUse (`Edit|Write`):** incrementally reindexes changed `memory/**` notes into `state/memory/memory.db` and
    atomically rewrites `memory/MEMORY.md`; edits to repo code files trigger a debounced background `/_graph/sync`.
 4. **Stop / PreCompact (capture):** appends the turn's lines tagged `DECISION`, `BUG`, `NEXT` or `NOTE` to
-   `state/memory/candidates.jsonl` for reflection and notifies `/_graph/sync`. `PreCompact` also writes the session's
-   handoff to `memory/handoffs/<date>-session-<id8>.md`, and the session's next `SessionStart` names that file.
+   `state/memory/candidates.jsonl` for reflection and notifies `/_graph/sync`. A turn with no tagged line is put to
+   Open-Jev when it is opted in; on `Stop` that question runs in a detached `.hookd Stop --capture` child (5 s
+   limit), so the hook replies without waiting for the model and prints no notice for a row the child adds.
+   `PreCompact` also writes the session's handoff to `memory/handoffs/<date>-session-<id8>.md`, and the session's
+   next `SessionStart` names that file.
    Its `Recalled` section lists note and guidance pointers shown in the session (at most 20 each, newest last).
    Every handoff carries `<!-- agent: <claude|codex|copilot|gemini|opencode> -->` (the CLI that loads it) and
    `<!-- repo: <name> -->`, in a frontmatter note or a PreCompact one (`memo.HandoffHeader`). PreCompact writes the

@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -17,6 +20,8 @@ import (
 	"github.com/edotau/claude-code/internal/hooks/scan"
 	"github.com/edotau/claude-code/internal/hooks/spawn"
 	"github.com/edotau/claude-code/internal/observe/telemetry"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 // wireRunnerForEvent builds only the handlers registered for ev, avoiding unused init work per invocation.
@@ -77,7 +82,7 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 		return []event.HookHandler{spawn.New(spawn.Options{})}
 	case event.Stop:
 		return []event.HookHandler{
-			remember.New(remember.Options{StateDir: stateDir}),
+			remember.New(remember.Options{StateDir: stateDir, DetachCapture: detachCapture}),
 			spawn.New(spawn.Options{}),
 			quality.New(quality.Options{StateDir: stateDir}),
 			mask.New(mask.Options{StateDir: stateDir}),
@@ -109,5 +114,55 @@ func defaultHandlers(stateDir string) []event.HookHandler {
 		quality.New(quality.Options{StateDir: stateDir}),
 		claims.New(claims.Options{StateDir: stateDir}),
 		mask.New(mask.Options{StateDir: stateDir}),
+	}
+}
+
+// captureFlag marks the detached child that finishes a Stop's semantic memory capture after the hook has replied.
+const captureFlag = "--capture"
+
+// detachCapture re-runs this binary for the capture alone; the payload reaches it through an unlinked temp file,
+// so the hook neither waits on a pipe reader nor leaves the turn's text on disk.
+func detachCapture(in event.HookInput) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	payload, err := os.CreateTemp("", "hookd-capture-*.json")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = payload.Close()
+		_ = os.Remove(payload.Name())
+	}()
+	if _, err := payload.Write(in.Raw); err != nil {
+		return err
+	}
+	if _, err := payload.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	cmd := exec.Command(exe, string(in.Event), captureFlag)
+	cmd.Stdin = payload
+	proc.PrepareDetached(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
+}
+
+// runDetachedCapture is the child side of detachCapture: it reads the Stop payload and runs the capture alone.
+func runDetachedCapture(eventName string, stdin io.Reader, stderr io.Writer) {
+	raw, err := io.ReadAll(stdin)
+	if err != nil {
+		warn(stderr, "read stdin: %v", err)
+		return
+	}
+	in, err := engine.ParseInput(eventName, raw)
+	if err != nil {
+		warn(stderr, "%v", err)
+		return
+	}
+	if _, err := remember.CaptureDetached(context.Background(), remember.Options{StateDir: paths.StateDir()}, in); err != nil {
+		warn(stderr, "capture: %v", err)
 	}
 }

@@ -30,6 +30,7 @@ const (
 	defaultMeditateEvery   = 24 * time.Hour
 	defaultMeditateTimeout = 3 * time.Second
 	rememberJevTimeout     = 1000 * time.Millisecond
+	detachedJevTimeout     = 5 * time.Second // outside the hook a queued model can be waited for
 	subagentBytes          = 1024
 	subagentLimit          = 3
 )
@@ -50,7 +51,9 @@ type Options struct {
 	Resolver        graph.Resolver   // optional codegraph resolver for stale code citations; nil checks note links only
 	Scrubber        *redact.Scrubber // optional vault-aware scrubber for captured text; default masks built-in tokens
 	Jev             *jev.Client      // optional Open-Jev client for recall filtering and semantic capture; nil disables
-	Now             func() time.Time
+	// DetachCapture starts the Stop-time semantic capture outside the hook; nil, or an error, runs it inline.
+	DetachCapture func(event.HookInput) error
+	Now           func() time.Time
 }
 
 // handler is the remember module; it holds only resolved options, so one value serves every event.
@@ -63,7 +66,7 @@ func New(opts Options) event.HookHandler {
 	explicitDir := strings.TrimSpace(opts.StateDir)
 	o := withDefaults(opts)
 	if o.Jev == nil && explicitDir != "" {
-		o.Jev = openRememberJev(explicitDir)
+		o.Jev = openRememberJev(explicitDir, rememberJevTimeout)
 	}
 	if o.Scrubber == nil {
 		o.Scrubber = redact.NewScrubber()
@@ -71,12 +74,12 @@ func New(opts Options) event.HookHandler {
 	return &handler{opts: o}
 }
 
-func openRememberJev(stateDir string) *jev.Client {
+func openRememberJev(stateDir string, timeout time.Duration) *jev.Client {
 	opt, ok := proc.ReadJevOptIn(stateDir)
 	if !ok || !opt.HasModule(moduleName) {
 		return nil
 	}
-	client, err := jev.NewClient(opt.Endpoint, rememberJevTimeout)
+	client, err := jev.NewClient(opt.Endpoint, timeout)
 	if err != nil {
 		return nil
 	}

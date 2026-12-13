@@ -19,7 +19,7 @@ import (
 const (
 	memoryFilterContract     = "memory_filter"
 	memoryCaptureContract    = "memory_capture"
-	maxFilterCandidates      = 6
+	maxFilterCandidates      = 3 // the model answers one request at a time: 6 took 449 ms idle, 3 takes 268 ms
 	maxCandidateBodyRunes    = 500
 	maxCaptureUserRunes      = 500
 	maxCaptureAssistantRunes = 2000
@@ -46,7 +46,8 @@ func loadContract(name string) (jev.Contract, bool) {
 	return c, ok
 }
 
-// filterPromptHits screens up to 6 recall hits in one prefix-cached Jev batch, failing open on errors.
+// filterPromptHits screens the top maxFilterCandidates recall hits in one prefix-cached Jev batch, failing open
+// on errors; hits past the batch are not offered, since none of them was screened.
 func filterPromptHits(
 	ctx context.Context, client *jev.Client, prompt, cwd string, hits []memo.RecallHit,
 ) []memo.RecallHit {

@@ -40,11 +40,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
 			emit(stdout, stderr, emptyFor(agent, eventName))
 		}
 	}()
-	if listed(eventName, agent, stdout, stderr) {
-		return
-	}
-	if eventName == "--served-model" {
-		printServedModel(stdin, stdout, stderr)
+	if listed(eventName, agent, stdout, stderr) || ranAside(args, stdin, stdout, stderr) {
 		return
 	}
 	// Legacy settings/hooks invoke --safety-scan or --async beside the primary event; no-op avoids double runs.
@@ -106,6 +102,19 @@ func emitFollowupInbox(agent, eventName string, in event.HookInput, stdout, stde
 		doc = emptyFor(agent, eventName)
 	}
 	emit(stdout, stderr, doc)
+}
+
+// ranAside runs the two invocations that are not a hook reply: the served-model lookup and the detached capture.
+func ranAside(args []string, stdin io.Reader, stdout, stderr io.Writer) bool {
+	switch {
+	case len(args) > 0 && args[0] == "--served-model":
+		printServedModel(stdin, stdout, stderr)
+	case len(args) > 1 && args[1] == captureFlag:
+		runDetachedCapture(args[0], stdin, stderr)
+	default:
+		return false
+	}
+	return true
 }
 
 // listed answers the two flags that describe the binary instead of running an event.
