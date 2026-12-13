@@ -150,7 +150,7 @@ func TestZeroDowntimeListenerHandoffAndBackgroundDrain(t *testing.T) {
 func assertFailedHandoffRecoversEndpoints(t *testing.T, dir, addr string) {
 	t.Helper()
 	life := &Lifecycle{StateDir: dir}
-	_, err := life.Handoff(context.Background())
+	_, err := life.Handoff(context.Background(), HandoffRequest{})
 	if err == nil || errors.Is(err, ErrHandoffUnsupported) || !strings.Contains(err.Error(), "simulated child boot failure") {
 		t.Fatalf("failed handoff error = %v, want exact JSON spawn error", err)
 	}

@@ -42,7 +42,7 @@ type MaskServer struct {
 	ln        net.Listener
 	http      *http.Server
 	boundInfo os.FileInfo
-	handoff   func(context.Context) (int, error)
+	handoff   func(context.Context, HandoffRequest) (int, error)
 	onRetire  func()
 	onFail    func()
 	mu        sync.Mutex
@@ -64,7 +64,7 @@ func NewMaskServer(path string, secrets SecretSource) (*MaskServer, error) {
 func (m *MaskServer) Path() string { return m.path }
 
 // SetHandoff registers the same-UID listener handoff callback and retirement/recovery hooks served on POST /handoff.
-func (m *MaskServer) SetHandoff(fn func(context.Context) (int, error), onRetire, onFail func()) {
+func (m *MaskServer) SetHandoff(fn func(context.Context, HandoffRequest) (int, error), onRetire, onFail func()) {
 	m.mu.Lock()
 	m.handoff, m.onRetire, m.onFail = fn, onRetire, onFail
 	m.mu.Unlock()
@@ -305,7 +305,17 @@ func (m *MaskServer) serveHandoff(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": ErrHandoffUnsupported.Error()})
 		return
 	}
-	pid, err := fn(r.Context())
+	var req HandoffRequest // an empty body is a plain handoff, as sent by callers that predate the field
+	if data, rerr := io.ReadAll(io.LimitReader(r.Body, maxMaskBody)); rerr == nil && len(data) > 0 {
+		_ = json.Unmarshal(data, &req)
+	}
+	pid, err := fn(r.Context(), req)
+	var busy *BusyError
+	if errors.As(err, &busy) {
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(handoffReply{Error: busy.Error(), Busy: &busy.Busy})
+		return // nothing was spawned or clobbered, so the endpoints need no recovery
+	}
 	if err != nil {
 		code := http.StatusServiceUnavailable
 		if errors.Is(err, ErrHandoffUnsupported) {

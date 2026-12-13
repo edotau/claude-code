@@ -298,14 +298,30 @@ func (s *Server) shutdown(timeout time.Duration, retired bool) error {
 	return err
 }
 
-// gatedHandoff holds new lease and dispatch starts while a successor boots, so a retiring daemon grants none.
-func (s *Server) gatedHandoff(ctx context.Context) (int, error) {
+// gatedHandoff holds new lease and dispatch starts while a successor boots, so a retiring daemon grants none; an
+// if-idle request counts work only after the hold, so no lease or dispatch can start between the count and the handoff.
+func (s *Server) gatedHandoff(ctx context.Context, req HandoffRequest) (int, error) {
 	s.admit.hold()
+	if req.IfIdle {
+		if busy := s.handoffBusy(ctx); !busy.Idle() {
+			s.admit.release(false)
+			return 0, &BusyError{Busy: busy}
+		}
+	}
 	pid, err := s.Handoff(ctx)
 	if err != nil {
 		s.admit.release(false)
 	}
 	return pid, err // on success shutdown releases the hold once this daemon stops accepting
+}
+
+// handoffBusy counts the calls, leases and dispatches a handoff would cut off right now.
+func (s *Server) handoffBusy(ctx context.Context) HandoffBusy {
+	b := HandoffBusy{Inflight: s.inflight.Load(), Leases: max(0, s.leaseCount(ctx))} // a failed probe (-1) is not busy
+	if s.cfg.Dispatches != nil {
+		b.Dispatches = s.cfg.Dispatches.Active()
+	}
+	return b
 }
 
 // isAdmission names the requests that create daemon-owned state a retiring daemon would take with it.
