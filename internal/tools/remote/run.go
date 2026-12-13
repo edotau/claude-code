@@ -7,6 +7,7 @@ import (
 	"io"
 	"os/exec"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/shell"
@@ -46,9 +47,78 @@ func (c *Client) run(ctx context.Context, m Machine, extra, argv []string, s Str
 	if len(argv) == 0 {
 		return Result{Machine: m.DNSName, ExitCode: -1}, errors.New("remote run: empty argv")
 	}
-	far := append([]string{"sh", "-c", orphanGuard, "sh"}, argv...)
-	args := append(append(c.batchArgs(), extra...), "--", m.DNSName, shell.Join(far))
+	var remoteCmd string
+	if m.IsWindows() {
+		remoteCmd = windowsCommand(argv)
+	} else {
+		far := append([]string{"sh", "-c", orphanGuard, "sh"}, argv...)
+		remoteCmd = shell.Join(far)
+	}
+	args := append(append(c.batchArgs(), extra...), "--", m.DNSName, remoteCmd)
 	return c.runSSH(ctx, m, args, s)
+}
+
+// windowsCommand quotes argv for Windows OpenSSH without wrapping in a POSIX shell.
+func windowsCommand(argv []string) string {
+	if len(argv) == 1 && argv[0] == "true" {
+		return `cmd.exe /c "exit 0"`
+	}
+	return windowsJoin(argv)
+}
+
+func windowsJoin(words []string) string {
+	quoted := make([]string, len(words))
+	for i, w := range words {
+		quoted[i] = windowsQuote(w)
+	}
+	return strings.Join(quoted, " ")
+}
+
+func windowsQuote(s string) string {
+	if s == "" {
+		return `""`
+	}
+	if isWindowsBareWord(s) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 2)
+	b.WriteByte('"')
+	slashes := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			slashes++
+		case '"':
+			for range slashes*2 + 1 {
+				b.WriteByte('\\')
+			}
+			b.WriteByte('"')
+			slashes = 0
+		default:
+			for range slashes {
+				b.WriteByte('\\')
+			}
+			slashes = 0
+			b.WriteByte(s[i])
+		}
+	}
+	for range slashes * 2 {
+		b.WriteByte('\\')
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+func isWindowsBareWord(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '_' && c != '-' && c != '.' && c != '/' && c != '\\' && c != ':' {
+			return false
+		}
+	}
+	return true
 }
 
 // orphanGuard ends the far command within a second of its ssh session closing; with no tty nothing else would.

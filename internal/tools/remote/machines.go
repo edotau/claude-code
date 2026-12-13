@@ -57,6 +57,31 @@ type Machine struct {
 	TailscaleSSH bool   `json:"tailscale_ssh"` // the node advertises Tailscale SSH host keys
 }
 
+// IsWindows reports whether Tailscale tagged this node's OS as Windows.
+func (m Machine) IsWindows() bool {
+	return strings.EqualFold(strings.TrimSpace(m.OS), "windows")
+}
+
+// IsDarwin reports whether Tailscale tagged this node's OS as macOS/Darwin.
+func (m Machine) IsDarwin() bool {
+	osName := strings.TrimSpace(m.OS)
+	return strings.EqualFold(osName, "macos") || strings.EqualFold(osName, "darwin")
+}
+
+func (m Machine) isDesktopOS() bool {
+	return m.IsWindows() || m.IsDarwin()
+}
+
+// IsLocalHost reports whether host targets loopback/local directly rather than a tailnet peer.
+func IsLocalHost(host string) bool {
+	switch strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), ".")) {
+	case "local", "localhost", "127.0.0.1", "::1", "[::1]":
+		return true
+	default:
+		return false
+	}
+}
+
 type statusNode struct {
 	DNSName     string   `json:"DNSName"`
 	TailscaleIP []string `json:"TailscaleIPs"`
@@ -127,22 +152,85 @@ func MachineNotes(m Machine) string {
 	return strings.Join(notes, ",")
 }
 
-// findMachine matches host against a machine's short or MagicDNS name.
+// findMachine matches host against a machine's exact short or MagicDNS name.
 func findMachine(machines []Machine, host string) (Machine, error) {
-	for _, m := range machines {
-		if strings.EqualFold(m.Name, host) || strings.EqualFold(m.DNSName, host) {
-			return m, nil
+	target := strings.TrimSuffix(strings.TrimSpace(host), ".")
+	if target != "" {
+		for _, m := range machines {
+			if strings.EqualFold(m.Name, target) || strings.EqualFold(m.DNSName, target) {
+				return m, nil
+			}
 		}
 	}
 	return Machine{}, fmt.Errorf("no tailnet machine named %q (see 'claude-code remote machines')", host)
 }
 
+// LookupMachine prefers an exact short/MagicDNS match, then tries >=3-char prefix nicknames.
 func LookupMachine(ctx context.Context, c *Client, host string) (Machine, error) {
 	machines, err := c.Machines(ctx)
 	if err != nil {
 		return Machine{}, err
 	}
-	return findMachine(machines, host)
+	m, exactErr := findMachine(machines, host)
+	if exactErr == nil {
+		return m, nil
+	}
+	matches := prefixMachines(machines, host)
+	if len(matches) == 0 {
+		return Machine{}, exactErr
+	}
+	return pickPrefixMachine(ctx, c, matches)
+}
+
+func prefixMachines(machines []Machine, host string) []Machine {
+	prefix := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if len(prefix) < 3 {
+		return nil
+	}
+	var out []Machine
+	for _, m := range machines {
+		if strings.HasPrefix(strings.ToLower(m.Name), prefix) {
+			out = append(out, m)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return rankPrefixMatch(out[i], out[j]) })
+	return out
+}
+
+func rankPrefixMatch(a, b Machine) bool {
+	if a.Online != b.Online {
+		return a.Online
+	}
+	if a.isDesktopOS() != b.isDesktopOS() {
+		return a.isDesktopOS()
+	}
+	if a.Self != b.Self {
+		return !a.Self
+	}
+	if len(a.Name) != len(b.Name) {
+		return len(a.Name) < len(b.Name)
+	}
+	return a.DNSName < b.DNSName
+}
+
+// pickPrefixMachine probes competing online candidates so an unready Windows sshd falls back cleanly.
+func pickPrefixMachine(ctx context.Context, c *Client, matches []Machine) (Machine, error) {
+	online := 0
+	for online < len(matches) && matches[online].Online {
+		online++
+	}
+	if online <= 1 {
+		return matches[0], nil
+	}
+	for i := 0; i < online-1; i++ {
+		if matches[i].Self || c.Probe(ctx, matches[i]).OK {
+			return matches[i], nil
+		}
+		if err := ctx.Err(); err != nil {
+			return Machine{}, err
+		}
+	}
+	return matches[online-1], nil
 }
 
 // ProbeTargets returns the named machines, or every online peer when none is named.
@@ -202,19 +290,4 @@ func PeelRoute(args []string) (route, host string, rest []string, ok bool) {
 		return name, args[1], args[2:], true
 	}
 	return "", "", nil, false
-}
-
-// ProxyThrough points this process and its children at the tunnel; a tailnet exit node opened no endpoint.
-func ProxyThrough(tunnel *Tunnel) error {
-	if len(tunnel.Runtime.Endpoints) == 0 {
-		return nil
-	}
-	// socks5h resolves names on the far side, so lookups leave through the machine too.
-	proxy := "socks5h://" + tunnel.Runtime.Endpoints[0].Addr
-	for _, name := range []string{"ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"} {
-		if err := os.Setenv(name, proxy); err != nil {
-			return fmt.Errorf("set %s: %w", name, err)
-		}
-	}
-	return nil
 }
