@@ -33,32 +33,27 @@ func FetchToken(
 	if acq == nil {
 		acq = auth.NewAcquirer(nil, nil)
 	}
-	prov, candidates, err := candidateEnvProfiles(reg, strings.TrimSpace(profile))
+	prov, prof, err := resolveEnvProfile(reg, strings.TrimSpace(profile))
 	if err != nil {
 		return TokenReport{}, "", err
 	}
-	var bestErr error
-	for _, prof := range candidates {
-		if err := forgetCachedM2M(ctx, acq, prov, prof, authKind); err != nil {
-			bestErr = preferAuthError(bestErr, err)
-			continue
-		}
-		tok, usedKind, err := acquireWorkspaceToken(ctx, acq, prov, prof, authKind)
-		if err != nil {
-			bestErr = preferAuthError(bestErr, err)
-			continue
-		}
-		rep := TokenReport{
-			Profile:     prof.ID,
-			Host:        WorkspaceHost(prof, auth.DBXSection{}),
-			Auth:        usedKind,
-			ExpiresAt:   tok.ExpiresAt,
-			Fingerprint: auth.Fingerprint(tok.Value),
-			Length:      len(tok.Value),
-		}
-		return rep, tok.Value, nil
+
+	if err := forgetCachedM2M(ctx, acq, prov, prof, authKind); err != nil {
+		return TokenReport{}, "", err
 	}
-	return TokenReport{}, "", bestErr
+	tok, usedKind, err := acquireWorkspaceToken(ctx, acq, prov, prof, authKind)
+	if err != nil {
+		return TokenReport{}, "", err
+	}
+	rep := TokenReport{
+		Profile:     prof.ID,
+		Host:        WorkspaceHost(prof, auth.DBXSection{}),
+		Auth:        usedKind,
+		ExpiresAt:   tok.ExpiresAt,
+		Fingerprint: auth.Fingerprint(tok.Value),
+		Length:      len(tok.Value),
+	}
+	return rep, tok.Value, nil
 }
 
 func forgetCachedM2M(

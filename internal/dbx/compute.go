@@ -70,7 +70,7 @@ func parseDbxRun(args []string, streams verb.IO) (runFlags, int) {
 	fs.SetOutput(io.Discard)
 	var f runFlags
 	var deps repeatFlag
-	fs.StringVar(&f.opts.Profile, "profile", "", "Databricks workspace profile (default: the only one, else dev)")
+	fs.StringVar(&f.opts.Profile, "profile", "", "Databricks workspace profile (uses default when omitted)")
 	fs.StringVar(&f.opts.Profile, "p", "", "shorthand for --profile")
 	fs.Var(&deps, "dep", "pip dependency for the serverless environment (repeatable)")
 	fs.StringVar(&f.opts.Name, "name", "", "run slug (default: the file's base name)")
@@ -258,7 +258,7 @@ type airCommon struct {
 
 func addAirCommon(fs *flag.FlagSet, withFormat bool) *airCommon {
 	c := &airCommon{format: "text"}
-	fs.StringVar(&c.profile, "profile", "", "Databricks workspace profile (default: the only one, else dev)")
+	fs.StringVar(&c.profile, "profile", "", "Databricks workspace profile (uses default when omitted)")
 	fs.StringVar(&c.profile, "p", "", "shorthand for --profile")
 	fs.StringVar(&c.auth, "auth", "", "credential kind: m2m|oauth|pat (default: m2m then oauth)")
 	fs.StringVar(&c.vaultPath, "vault", "", "vault database path")
