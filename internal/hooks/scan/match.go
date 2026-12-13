@@ -25,19 +25,20 @@ const maxShellDepth = 3
 
 // call is one tool call in the form rows are matched against.
 type call struct {
-	kind      string   // a tool family, or "" for a tool matched by name
-	tool      string   // the tool name as the agent sent it
-	commands  []string // Bash: every command the line runs, with wrappers peeled
-	paths     []string // file tools: absolute, cleaned paths
-	urls      []string // web/URL tools: target URLs or domains
-	mcpTarget string   // MCP tools: normalized "<server>/<tool>"
+	kind      string         // a tool family, or "" for a tool matched by name
+	tool      string         // the tool name as the agent sent it
+	commands  []string       // Bash: every command the line runs, with wrappers peeled
+	paths     []string       // file tools: absolute, cleaned paths
+	urls      []string       // web/URL tools: target URLs or domains
+	mcpTarget string         // MCP tools: normalized "<server>/<tool>"
+	input     map[string]any // the call's input as sent, for `key:value` rows on a tool matched by name
 	cwd       string
 	home      string
 	configDir string
 }
 
 func callOf(in event.HookInput, home, configDir string) call {
-	c := call{tool: in.ToolName, cwd: in.CWD, home: home, configDir: configDir}
+	c := call{tool: in.ToolName, input: in.ToolInput, cwd: in.CWD, home: home, configDir: configDir}
 	switch {
 	case in.IsBash():
 		c.kind = kindBash
@@ -125,7 +126,8 @@ func (c call) coveredFor(v event.PermissionVerdict, r Rule) bool {
 		if c.kind == kindMCP && r.Tool != "" {
 			return mcpServerRuleMatches(r.Tool, r.Arg, c.mcpTarget)
 		}
-		return r.Arg == "" && strings.EqualFold(r.Tool, c.tool) // an argument of an unknown tool cannot be judged
+		// Of an unknown tool's arguments only `key:value` can be judged, against the call's own input field.
+		return strings.EqualFold(r.Tool, c.tool) && (r.Arg == "" || c.inputMatches(r.Arg))
 	}
 	if !kindMatches(v, kind, c.kind, r.Tool) {
 		return false
@@ -134,6 +136,13 @@ func (c call) coveredFor(v event.PermissionVerdict, r Rule) bool {
 		return true
 	}
 	return c.argMatches(kind, r)
+}
+
+// inputMatches judges a `key:value` argument against the call's input field key; `key:*` is any string value.
+func (c call) inputMatches(arg string) bool {
+	key, want, ok := strings.Cut(arg, ":")
+	have, isString := c.input[key].(string)
+	return ok && isString && (want == "*" || want == have)
 }
 
 func kindMatches(v event.PermissionVerdict, ruleK, callK, ruleTool string) bool {

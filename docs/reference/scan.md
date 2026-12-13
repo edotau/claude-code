@@ -42,6 +42,7 @@ asks block there while `SCAN_GATE=auto` relaxes non-explicit asks under `approva
 
 | Entry | Asks before | Source | From | Built |
 | --- | --- | --- | --- | --- |
+| `Agent(isolation:remote)` | The call the row names | `settings.json` | owner | yes |
 | `Edit(**/.credentials.json)` | The call the row names | `settings.json` | owner | yes |
 | `Edit(~/.claude/state/vault.db)` | The call the row names | `settings.json` | owner | yes |
 | `Edit(~/.ssh/**)` | The call the row names | `settings.json` | owner | yes |

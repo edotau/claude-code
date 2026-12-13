@@ -40,6 +40,7 @@
       "Bash(sudo:*)"
     ],
     "ask": [
+      "Agent(isolation:remote)",
       "Edit(**/.credentials.json)",
       "Edit(~/.claude/state/vault.db)",
       "Edit(~/.ssh/**)",
