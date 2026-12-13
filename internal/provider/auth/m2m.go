@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/provider/registry"
 )
@@ -44,7 +44,7 @@ type tokenReply struct {
 	Error        string `json:"error"`
 }
 
-// m2m mints a service-principal token once per login and serves it until expiry minus skew.
+// m2m mints a service-principal token once per (login, m2m) lane and serves it until expiry minus skew.
 func (a *Acquirer) m2m(
 	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
 ) (Token, error) {
@@ -52,7 +52,11 @@ func (a *Acquirer) m2m(
 	if err != nil {
 		return Token{}, fmt.Errorf("auth: %s: %w", profile.Login(), err)
 	}
-	slot := Slot{Bind: in.bind(), SecretName: registry.SecretName(profile.Provider, profile.ID, "M2M_ACCESS")}
+	slot := Slot{
+		Auth:       reach.AuthM2M,
+		Bind:       in.bind(),
+		SecretName: registry.SecretName(profile.Provider, profile.ID, "M2M_ACCESS"),
+	}
 	return a.cache.Do(ctx, profile.Login(), slot, func(ctx context.Context) (Token, error) {
 		form := url.Values{"grant_type": {"client_credentials"}, "scope": {"all-apis"}}
 		reply, err := a.postToken(ctx, in.host+tokenPath, form, in.clientID, in.secret)
@@ -66,35 +70,64 @@ func (a *Acquirer) m2m(
 	})
 }
 
-// m2mInputs reads host, client id and secret from the registry and vault, then from ~/.databrickscfg.
-func (a *Acquirer) m2mInputs(ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec) (m2mInputs, error) {
+// m2mInputs resolves host, client id and secret from typed AuthSpec.M2M and vault before touching ~/.databrickscfg.
+func (a *Acquirer) m2mInputs(
+	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
+) (m2mInputs, error) {
 	eff := provider.EffectiveAuth(profile)
-	in := m2mInputs{host: workspaceHost(profile)}
-	id, _, err := a.vaultFirst(ctx, eff.ClientIDRef, profile.ClientIDSecret)
-	if err != nil {
-		return m2mInputs{}, err
+	m2mSpec := profile.AuthSpec.M2M
+	if m2mSpec == nil {
+		m2mSpec = provider.AuthSpec.M2M
+	} else if provider.AuthSpec.M2M != nil {
+		merged := provider.AuthSpec.M2M.Merge(*m2mSpec)
+		m2mSpec = &merged
 	}
-	in.clientID = firstNonEmpty(id, optionString("client_id", profile.Options))
-	secretNames := []string{eff.ClientSecretRef, profile.ClientSecretName, registry.SecretName(profile.Provider, profile.ID, "M2M")}
-	in.secret, _, err = a.vaultFirst(ctx, secretNames...)
-	if err != nil {
+	if m2mSpec != nil && m2mSpec.Disabled {
+		return m2mInputs{}, fmt.Errorf("m2m disabled: %w", ErrNoCredential)
+	}
+	in := m2mInputs{host: workspaceHost(profile)}
+	var specSecretRef, sourceSection string
+	if m2mSpec != nil {
+		in.clientID = strings.TrimSpace(m2mSpec.ClientID)
+		specSecretRef = cleanSecretRef(m2mSpec.ClientSecretRef)
+		sourceSection = strings.TrimSpace(m2mSpec.SourceSection)
+	}
+	if in.clientID == "" {
+		id, _, err := a.vaultFirst(ctx, cleanSecretRef(eff.ClientIDRef), cleanSecretRef(profile.ClientIDSecret))
+		if err != nil {
+			return m2mInputs{}, err
+		}
+		in.clientID = firstNonEmpty(id, optionString("client_id", profile.Options))
+	}
+	secretNames := []string{
+		specSecretRef,
+		cleanSecretRef(eff.ClientSecretRef),
+		cleanSecretRef(profile.ClientSecretName),
+		registry.SecretName(profile.Provider, profile.ID, "M2M"),
+	}
+	var err error
+	if in.secret, _, err = a.vaultFirst(ctx, secretNames...); err != nil {
 		return m2mInputs{}, err
 	}
 	if in.complete() == nil {
 		return in, nil
 	}
+	return a.m2mFromConfig(profile, sourceSection, in)
+}
+
+func (a *Acquirer) m2mFromConfig(
+	profile registry.ProfileSpec, sourceSection string, in m2mInputs,
+) (m2mInputs, error) {
 	cfg, err := a.databricksConfig()
 	if err != nil {
 		return m2mInputs{}, err
 	}
-	section, _ := cfg.Section(firstNonEmpty(optionString("cli_profile", profile.Options), string(profile.ID)))
-	in.secret = firstNonEmpty(in.secret, section.ClientSecret)
+	name := firstNonEmpty(sourceSection, optionString("cli_profile", profile.Options), string(profile.ID))
+	section, _ := cfg.Section(name)
 	in.host = firstNonEmpty(in.host, normalizeHost(section.Host))
-	in.clientID = firstNonEmpty(in.clientID, section.ClientID)
-	if (in.clientID == "" || in.secret == "") && in.host != "" {
-		if in, err = a.siblingClient(ctx, profile, cfg, in); err != nil {
-			return m2mInputs{}, err
-		}
+	if in.clientID == "" || section.ClientID == "" || section.ClientID == in.clientID {
+		in.clientID = firstNonEmpty(in.clientID, section.ClientID)
+		in.secret = firstNonEmpty(in.secret, section.ClientSecret)
 	}
 	return in, in.complete()
 }
@@ -108,26 +141,6 @@ func (in m2mInputs) complete() error {
 		}
 	}
 	return nil
-}
-
-// siblingClient borrows a same-workspace service principal whose secret resolves; a configured client id must match.
-func (a *Acquirer) siblingClient(
-	ctx context.Context, profile registry.ProfileSpec, cfg DBXConfig, in m2mInputs,
-) (m2mInputs, error) {
-	for _, sibling := range cfg.ClientsOnHost(in.host) {
-		if in.clientID != "" && sibling.ClientID != in.clientID {
-			continue
-		}
-		secret, _, err := a.vaultFirst(ctx, registry.SecretName(profile.Provider, route.ProfileID(sibling.Name), "M2M"))
-		if err != nil {
-			return in, err
-		}
-		if secret = firstNonEmpty(secret, sibling.ClientSecret); secret != "" {
-			in.clientID, in.secret = sibling.ClientID, secret
-			return in, nil
-		}
-	}
-	return in, nil
 }
 
 // databricksConfig reads the config file; a missing file is an empty config.
@@ -207,9 +220,14 @@ func (a *Acquirer) expiry(reply tokenReply) time.Time {
 	return a.now().Add(time.Duration(reply.ExpiresIn) * time.Second)
 }
 
-// workspaceHost prefers the explicit host, else the scheme and host of the profile's base URL.
+// workspaceHost prefers the explicit workspace host, else the profile endpoint host or base URL.
 func workspaceHost(profile registry.ProfileSpec) string {
-	return firstNonEmpty(normalizeHost(profile.WorkspaceHost), normalizeHost(profile.BaseURL))
+	return firstNonEmpty(
+		normalizeHost(profile.WorkspaceHost),
+		normalizeHost(profile.Endpoint.Host),
+		normalizeHost(profile.BaseURL),
+		normalizeHost(profile.Endpoint.BaseURL),
+	)
 }
 
 // normalizeHost returns "https://host[:port]" with no path; a bare host gains the https scheme.
@@ -225,7 +243,7 @@ func normalizeHost(raw string) string {
 	if err != nil || parsed.Host == "" {
 		return ""
 	}
-	return parsed.Scheme + "://" + parsed.Host
+	return strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
 }
 
 func firstNonEmpty(values ...string) string {
