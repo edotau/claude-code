@@ -21,7 +21,7 @@ make bootstrap
    codex, copilot, gemini and opencode hook files; rebuilds the instruction index; restarts the
    proxy if the binary changed.
 5. `claude-code agents sync --replace` — links all harness skills into `~/.agents/skills/`, generates compact
-   `~/.gemini/GEMINI.md` from [CLAUDE.md](../../CLAUDE.md) and syncs the same hook files (`--agent <name>` for one).
+   `~/.gemini/config/GEMINI.md` from [CLAUDE.md](../../CLAUDE.md) and syncs the same hook files (`--agent <name>` for one).
 6. `claude-code configure theme --apply` — applies [theme/](../../theme/README.md) across OpenCode, Copilot, Gemini,
    and Ghostty (with automatic backups for `configure theme --revert`).
 7. `make setup-vscode` — stages per-profile `[PROFILE] - DBX` tabs for
@@ -96,7 +96,7 @@ It checks the repository out into the config directory (a file the repository al
 | --- | --- | --- | --- | --- |
 | `claude` | 1 | `~/.claude/settings.json` | `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_DEFAULT_*_MODEL` | Native Anthropic widening for unserved models |
 | `codex` | 1 | `~/.codex/config.toml`, `~/.codex/hooks.json` | `-c model_provider=claude-code ...`, `OPENAI_API_KEY` | Requires app-server daemon (`make setup-codex`) |
-| `gemini` | 1 | `~/.gemini/GEMINI.md`, `~/.gemini/config/hooks.json`, `~/.gemini/settings.json` | `AGY_LLM_GATEWAY_URL`, `AGY_LLM_GATEWAY_WIRE_PROTOCOL`, `AGY_LLM_GATEWAY_MODELS`, `AGY_LLM_GATEWAY_API_KEY` | Runs `agy`; rules synced by `agents sync`, hooks by `make install` |
+| `gemini` | 1 | `~/.gemini/config/GEMINI.md`, `~/.gemini/config/hooks.json`, `~/.gemini/settings.json` | `AGY_LLM_GATEWAY_URL`, `AGY_LLM_GATEWAY_WIRE_PROTOCOL`, `AGY_LLM_GATEWAY_MODELS`, `AGY_LLM_GATEWAY_API_KEY` | Runs `agy`; rules synced by `agents sync`, hooks by `make install` |
 | `copilot` | 2 | `~/.copilot/settings.json`, `~/.copilot/hooks/claude-code-harness.json` | `COPILOT_PROVIDER_*`, `COPILOT_MODEL` | Open Databricks catalog; distinct workspace slot |
 | `opencode` | 2 | `~/.config/opencode/cli.json`, `~/.config/opencode/themes/gemini-plum.json`, `~/.config/opencode/plugins/claude-code-harness.js` | `OPENCODE_CONFIG_CONTENT`, `OPENCODE_API_KEY` | `OPENCODE_CLI_CONFIG_CONTENT` fallback seeds theme only if `cli.json` omits it, keeping `/theme` editable |
 | `pi` (runner) | 2 | `bin/pi` (standalone symlink) | RPC runner via `internal/driver/pi` | Reports the requested agent, never `pi` |
@@ -158,7 +158,7 @@ claude-code gateway resolve opencode --pool databricks
 | Repair missing Codex app-server daemon | `make setup-codex` |
 | Repair broken VS Code extension links, `.obsolete` flags, or `extensions.json` | `claude-code configure vscode --apply` |
 | Re-apply OpenCode (`cli.json`), Copilot, Gemini, Ghostty themes | `claude-code configure theme --apply` |
-| Resync skills, compact `~/.gemini/GEMINI.md` and agent hook files | `claude-code agents sync --replace` |
+| Resync skills, compact `~/.gemini/config/GEMINI.md` and agent hook files | `claude-code agents sync --replace` |
 | Resync one agent's hook file | `claude-code agents sync --agent codex\|copilot\|gemini\|opencode` |
 | Check agent hook files | `claude-code doctor agent-hooks` |
 | Check Markdown against repo rules | `bin/mdsmith check <path>` |

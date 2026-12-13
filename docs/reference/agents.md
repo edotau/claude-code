@@ -21,9 +21,11 @@ How the harness starts work on a vendor CLI. Design: `plans/claude-code/archive/
   inherit MCP tools, `Skill`, `ToolSearch`, and `TodoWrite`. Each thin wrapper keeps `tools: [Bash]`, `model: haiku`,
   and `omitClaudeMd: true` because it only runs the forwarding `Bash` turn.
 - **Cross-agent sync (`claude-code agents sync`):** projects `~/.claude` in Go (`internal/ops/install/sync_agents.go`,
-  using `internal/tools/vendorcfg`) across global instructions (`~/.gemini/GEMINI.md`, `~/.codex/AGENTS.md`,
+  using `internal/tools/vendorcfg`) across global instructions (`~/.gemini/config/GEMINI.md`, `~/.codex/AGENTS.md`,
   `~/.config/opencode/AGENTS.md`, `~/.copilot/copilot-instructions.md`, `~/.pi/agent/AGENTS.md`), skills
-  (`~/.agents/skills/*` and `~/.gemini/config/skills.json`), Antigravity scoped rules (`~/.gemini/config/rules/*.md`),
+  (`~/.agents/skills/*` and `~/.gemini/config/skills.json`), Antigravity scoped rules
+  (`~/.gemini/config/rules/*.md`; a generated rule the sync no longer writes is removed, `~/.gemini/GEMINI.md`, which
+  agy loaded twice, is retired when the sync wrote it, and dead `~/.agents/skills` links into `skills/` are removed),
   idiomatic subagents (`~/.gemini/config/agents/*.md`, `~/.codex/agents/*.toml`, `~/.copilot/agents/*.md`,
   `~/.config/opencode/agents/*.md`, omitting self-relays), universal `harness` MCP across all five configs,
   `~/.gemini/antigravity-cli/settings.json` baseline, Copilot path-scoped instructions

@@ -41,6 +41,7 @@ func SyncAgentHarnessWith(root, binDir, backupDir, agentFilter string, replace, 
 	}
 	if matchAgent(filter, "gemini") {
 		steps = append(steps, syncAntigravityContext(o, root, home, rules, replace, dryRun)...)
+		steps = append(steps, retireDeadSkillLinks(root, home, dryRun)...)
 	}
 	steps = append(steps, syncSubagents(o, root, home, filter, replace, dryRun)...)
 	steps = append(steps, syncHarnessMCPs(o, home, bin, filter, dryRun)...)
@@ -109,7 +110,8 @@ func syncInstructions(o Options, root, home, filter string, replace, dryRun bool
 		path   string
 		render func() []byte
 	}{
-		{"gemini", filepath.Join(home, ".gemini"), filepath.Join(home, ".gemini", "GEMINI.md"),
+		// agy reads ~/.gemini/GEMINI.md as the global rule and again as a parent-folder rule; config/ loads once.
+		{"gemini", filepath.Join(home, ".gemini", "config"), filepath.Join(home, ".gemini", "config", "GEMINI.md"),
 			func() []byte { return vendorcfg.ProjectInstruction("gemini", src) }},
 		{"codex", paths.CodexHome(), filepath.Join(paths.CodexHome(), "AGENTS.md"),
 			func() []byte { return vendorcfg.ProjectInstruction("codex", src) }},
@@ -126,8 +128,24 @@ func syncInstructions(o Options, root, home, filter string, replace, dryRun bool
 			continue
 		}
 		steps = append(steps, writeProjectedFile(o, t.agent+"-rules", t.path, t.render(), replace, dryRun))
+		if t.agent == "gemini" {
+			steps = append(steps, retireGenerated(o, "retire-gemini-rules", filepath.Join(home, ".gemini", "GEMINI.md"),
+				"loaded twice by agy; now ~/.gemini/config/GEMINI.md", dryRun)...)
+		}
 	}
 	return steps
+}
+
+// retireGenerated retires path only when agents sync wrote it; a hand-written file is never touched.
+func retireGenerated(o Options, name, path, reason string, dryRun bool) []Step {
+	raw, err := os.ReadFile(path)
+	if err != nil || !vendorcfg.HasSyncProvenance(raw) {
+		return nil
+	}
+	if s := retireFile(o, name, path, reason, dryRun); s != nil {
+		return []Step{*s}
+	}
+	return nil
 }
 
 func syncAntigravitySkillsManifest(o Options, home string, dryRun bool) *Step {
@@ -243,6 +261,41 @@ func syncAntigravityRules(o Options, rules []ruleSource, home string, replace, d
 		steps = append(steps, writeProjectedFile(o, "antigravity-rule", path, doc, replace, dryRun))
 	}
 	return append(steps, retireStaleProjections(o, "retire-antigravity-rule", dstDir, ".md", wanted, dryRun)...)
+}
+
+// retireDeadSkillLinks removes ~/.agents/skills links into root/skills whose skill was deleted or moved, so agents
+// stop listing a skill that no longer exists.
+func retireDeadSkillLinks(root, home string, dryRun bool) []Step {
+	dir := filepath.Join(home, ".agents", "skills")
+	have, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var steps []Step
+	for _, e := range have {
+		path := filepath.Join(dir, e.Name())
+		target, err := os.Readlink(path)
+		if err != nil || !linkInside(dir, target, []string{filepath.Join(root, "skills")}) {
+			continue
+		}
+		if _, err := os.Stat(path); err == nil {
+			continue // the link resolves: the skill is still there
+		}
+		steps = append(steps, removeLink("retire-dead-skill-link", path, "target "+target+" is gone", dryRun))
+	}
+	return steps
+}
+
+// removeLink deletes a symlink without a backup: a link holds no content, and retireFile would copy its target.
+func removeLink(name, path, reason string, dryRun bool) Step {
+	step := Step{Name: name, Path: path, Status: Replace, Reason: reason}
+	if !dryRun {
+		step.Status = Replaced
+		if err := os.Remove(path); err != nil {
+			step.Status, step.Reason = Failed, err.Error()
+		}
+	}
+	return step
 }
 
 func syncSubagents(o Options, root, home, filter string, replace, dryRun bool) []Step {
@@ -676,15 +729,7 @@ func retireRedundantAntigravitySkillLinks(o Options, root, home string, dryRun b
 		if err != nil || !linkInside(dir, target, served) {
 			continue
 		}
-		// A link holds no content to back up, and its target is a directory retireFile would try to copy.
-		step := Step{Name: "retire-agy-skill-link", Path: path, Status: Replace, Reason: "served from ~/.agents/skills"}
-		if !dryRun {
-			step.Status = Replaced
-			if err := os.Remove(path); err != nil {
-				step.Status, step.Reason = Failed, err.Error()
-			}
-		}
-		steps = append(steps, step)
+		steps = append(steps, removeLink("retire-agy-skill-link", path, "served from ~/.agents/skills", dryRun))
 	}
 	return steps
 }

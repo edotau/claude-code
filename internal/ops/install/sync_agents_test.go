@@ -213,7 +213,7 @@ func TestSyncInstructionsDropClaudeHostBlock(t *testing.T) {
 	mustWrite(t, filepath.Join(root, "CLAUDE.md"), "# CLAUDE.md\n\nShared.\n\n<!-- host:claude -->\nUse subagent_type.\n<!-- /host -->\n")
 	SyncAgentHarnessWith(root, binDir, backupDir, "all", true, false)
 	for _, p := range []string{
-		filepath.Join(home, ".gemini", "GEMINI.md"), filepath.Join(home, ".codex", "AGENTS.md"),
+		filepath.Join(home, ".gemini", "config", "GEMINI.md"), filepath.Join(home, ".codex", "AGENTS.md"),
 		filepath.Join(home, ".copilot", "copilot-instructions.md"), filepath.Join(home, ".config", "opencode", "AGENTS.md"),
 	} {
 		raw, err := os.ReadFile(p)

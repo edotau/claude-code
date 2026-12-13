@@ -44,7 +44,7 @@ make bootstrap
 3. Builds committed `HEAD` and installs `bin/claude-code`, `bin/.hookd`, `bin/.rtkwrap`, and `bin/rtk`, seeds
    `settings.json` only if absent, syncs Gemini hooks, rebuilds the instruction index, and restarts the proxy if the
    binary changed (`make install`).
-4. Links skills into `~/.agents/skills/`, generates `~/.gemini/GEMINI.md` and syncs the codex, copilot, gemini and
+4. Links skills into `~/.agents/skills/`, generates `~/.gemini/config/GEMINI.md` and syncs the codex, copilot, gemini and
    opencode hook files (`claude-code agents sync --replace`).
 5. Applies themes across OpenCode, Copilot, Gemini, and Ghostty (`claude-code configure theme --apply`), links the VS
    Code extensions (`make setup-vscode`), ensures the Codex app-server daemon is running (`make setup-codex`), and
