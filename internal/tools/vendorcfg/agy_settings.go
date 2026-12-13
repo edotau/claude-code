@@ -204,6 +204,9 @@ func CompactAgyOverlay(mapped map[string]any) {
 	if mode, ok := mapped["agentMode"].(string); ok && mode == "auto" {
 		delete(mapped, "agentMode")
 	}
+	if cs, ok := mapped["colorScheme"].(string); ok && (cs == "" || cs == "terminal") {
+		delete(mapped, "colorScheme")
+	}
 	for _, key := range []string{"allowNonWorkspaceAccess", "enableTerminalSandbox"} {
 		if b, ok := mapped[key].(bool); ok && !b {
 			delete(mapped, key)
@@ -270,6 +273,9 @@ func applyAgyMergeFields(doc, mapped map[string]any) {
 			continue
 		}
 		if _, exists := doc[key]; !exists {
+			if key == "colorScheme" && val == "terminal" {
+				continue
+			}
 			doc[key] = val
 		} else if key == "title" {
 			doc[key] = agyScriptFromMap(obj(doc, "title"))
@@ -331,7 +337,7 @@ func mapAgyAgentMode(mode string) string {
 func mapAgyColorScheme(theme string) string {
 	low := strings.ToLower(strings.TrimSpace(theme))
 	if low == "auto" {
-		return "adaptive"
+		return "terminal"
 	}
 	if validAgyColorSchemes[low] {
 		return low

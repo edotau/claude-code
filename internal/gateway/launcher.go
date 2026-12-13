@@ -89,7 +89,7 @@ func runVendorLauncher(ctx context.Context, name string, v vendorLauncher, args 
 	}
 	lf.nativeBin = native
 	lf.usePin = v.usePin
-	return runLaunch(ctx, name, v.agent, lf, streams)
+	return runLaunchOrDetach(ctx, name, v.agent, lf, args, streams)
 }
 
 // takeNative splits off a leading absolute path to the vendor binary, as a process wrapper passes it.

@@ -8,13 +8,16 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/dispatch/launch"
 )
 
 func TestLaunchIDEFlags(t *testing.T) {
@@ -33,26 +36,26 @@ func TestLaunchIDEFlags(t *testing.T) {
 	if err != nil || !lf3.vscode || lf3.provider != route.ProviderAIGateway {
 		t.Fatalf("parse --vscode --ai-gateway = (%+v, err=%v)", lf3, err)
 	}
+	lf4, _, err := parseLaunchArgs([]string{"--ghostty", "--ai-gateway"})
+	if err != nil || !lf4.ghostty || lf4.guiKind() != "ghostty" || lf4.provider != route.ProviderAIGateway {
+		t.Fatalf("parse --ghostty --ai-gateway = (%+v, err=%v)", lf4, err)
+	}
 	for _, bad := range [][]string{
-		{"--ide", "--desktop"},
-		{"--vscode", "--ide"},
-		{"--vscode", "--desktop"},
-		{"--ai-gateway", "--databricks"},
-		{"--ai-gateway", "--provider", "anthropic"},
-		{"--databricks", "--provider", "ai-gateway"},
+		{"--ide", "--desktop"}, {"--vscode", "--ide"}, {"--vscode", "--desktop"},
+		{"--ghostty", "--ide"}, {"--ghostty", "--desktop"}, {"--ghostty", "--vscode"},
+		{"--ai-gateway", "--databricks"}, {"--ai-gateway", "--provider", "anthropic"}, {"--databricks", "--provider", "ai-gateway"},
 	} {
 		if _, _, err := parseLaunchArgs(bad); err == nil {
 			t.Errorf("parseLaunchArgs(%v) succeeded, want conflict error", bad)
 		}
 	}
-	if err := checkLaunchGUI(route.AgentClaude, launchFlags{ide: true}); err == nil {
-		t.Fatal("checkLaunchGUI(claude, --ide) succeeded, want error")
-	}
-	if err := checkLaunchGUI(route.AgentClaude, launchFlags{vscode: true}); err == nil {
-		t.Fatal("checkLaunchGUI(claude, --vscode) succeeded, want error")
-	}
-	if err := checkLaunchGUI(route.AgentGemini, launchFlags{vscode: true}); err != nil {
-		t.Fatalf("checkLaunchGUI(gemini, --vscode) = %v, want nil", err)
+	for _, lf := range []launchFlags{{ide: true}, {vscode: true}, {ghostty: true}} {
+		if err := checkLaunchGUI(route.AgentClaude, lf); err == nil {
+			t.Fatalf("checkLaunchGUI(claude, %+v) succeeded, want error", lf)
+		}
+		if err := checkLaunchGUI(route.AgentGemini, lf); err != nil {
+			t.Fatalf("checkLaunchGUI(gemini, %+v) = %v, want nil", lf, err)
+		}
 	}
 }
 
@@ -141,11 +144,18 @@ func TestTempVSCodeWorkspace(t *testing.T) {
 		Folders []struct {
 			Path string `json:"path"`
 		} `json:"folders"`
-		Settings map[string]string `json:"settings"`
+		Settings map[string]any `json:"settings"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Folders) != 1 || doc.Folders[0].Path != "/tmp/myrepo" ||
 		doc.Settings["antigravity.serverUrl"] != "http://127.0.0.1:43210" {
 		t.Fatalf("workspace JSON = %s, err=%v", raw, err)
+	}
+	colors, _ := doc.Settings["workbench.colorCustomizations"].(map[string]any)
+	if doc.Settings["terminal.external.osxExec"] != "Ghostty.app" ||
+		doc.Settings["terminal.integrated.defaultProfile.osx"] != "bash" ||
+		doc.Settings["terminal.integrated.shellIntegration.enabled"] != false ||
+		colors["terminal.background"] != "#300a24" {
+		t.Fatalf("workspace terminal settings mismatch: %s", raw)
 	}
 }
 
@@ -316,5 +326,45 @@ func TestSeedDesktopAppStorage(t *testing.T) {
 	}
 	if err := seedDesktopAppStorage(dataDir, fx.projectsDir, fx.subDir); err != nil {
 		t.Fatalf("second seedDesktopAppStorage: %v", err)
+	}
+}
+
+func TestGeminiShellSetupAndGhosttyArgs(t *testing.T) {
+	bashBin := resolveAgyBash()
+	if bashBin == "" {
+		t.Skip("no bash binary on this platform")
+	}
+	envPath, rcPath, err := ensureAgyBashScripts(t.TempDir())
+	if err != nil {
+		t.Fatalf("ensureAgyBashScripts: %v", err)
+	}
+	cmd := exec.Command(bashBin, "-c", `echo "$AGY_BASH_ENV_LOADED"`)
+	cmd.Env = []string{"HOME=" + t.TempDir(), "PATH=/usr/bin:/bin", "BASH_ENV=" + envPath}
+	out, err := cmd.Output()
+	if err != nil || strings.TrimSpace(string(out)) != "1" {
+		t.Fatalf("BASH_ENV check = (%q, err=%v), want 1", out, err)
+	}
+	gt := launch.Target{Agent: route.AgentGemini}
+	geminiLaunchSetup(&gt, []string{"SHELL=/bin/zsh"}, true)
+	if lookupEnvValue(gt.CapEnv, "SHELL") != bashBin || lookupEnvValue(gt.CapEnv, "BASH_ENV") == "" {
+		t.Fatalf("geminiLaunchSetup(gemini) CapEnv = %v", gt.CapEnv)
+	}
+	gtCustom := launch.Target{Agent: route.AgentGemini}
+	geminiLaunchSetup(&gtCustom, []string{"SHELL=/bin/zsh", "BASH_ENV=/custom.sh"}, true)
+	if lookupEnvValue(gtCustom.CapEnv, "BASH_ENV") != "" {
+		t.Fatalf("geminiLaunchSetup overrode caller BASH_ENV: %v", gtCustom.CapEnv)
+	}
+	ct := launch.Target{Agent: route.AgentClaude}
+	geminiLaunchSetup(&ct, []string{"SHELL=/bin/zsh"}, true)
+	if len(ct.CapEnv) != 0 {
+		t.Fatalf("geminiLaunchSetup touched non-gemini agent: %v", ct.CapEnv)
+	}
+	stripped := stripGhosttyFlag([]string{"--ghostty", "--databricks", "--ghostty=true", "--", "--ghostty"})
+	if !slices.Equal(stripped, []string{"--databricks", "--", "--ghostty"}) {
+		t.Fatalf("stripGhosttyFlag = %v", stripped)
+	}
+	openArgs := ghosttyOpenArgs("/Applications/Ghostty.app", "/tmp/work", bashBin, rcPath, "exec 'claude-code' 'gemini'")
+	if !slices.Contains(openArgs, "--window-save-state=never") || !slices.Contains(openArgs, "--working-directory=/tmp/work") {
+		t.Fatalf("ghosttyOpenArgs = %v", openArgs)
 	}
 }

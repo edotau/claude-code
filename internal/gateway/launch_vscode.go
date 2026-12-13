@@ -349,6 +349,76 @@ func splitVSCodeArgs(args []string) (flags, folders []string, err error) {
 	return flags, folders, nil
 }
 
+func agyVSCodeBashPath(goos string) string {
+	if goos == runtime.GOOS {
+		if p := resolveAgyBash(); p != "" {
+			return p
+		}
+	}
+	if goos == "darwin" {
+		return "/opt/homebrew/bin/bash"
+	}
+	return "/bin/bash"
+}
+
+func agyTerminalColorCustomizations() map[string]string {
+	return map[string]string{
+		"terminal.ansiBlack":           "#2e3436",
+		"terminal.ansiBlue":            "#0b61e2",
+		"terminal.ansiBrightBlack":     "#808080",
+		"terminal.ansiBrightBlue":      "#0b61e2",
+		"terminal.ansiBrightCyan":      "#72e1fa",
+		"terminal.ansiBrightGreen":     "#15f306",
+		"terminal.ansiBrightMagenta":   "#72e1fa",
+		"terminal.ansiBrightRed":       "#ef2929",
+		"terminal.ansiBrightWhite":     "#FFFFFF",
+		"terminal.ansiBrightYellow":    "#FBF305",
+		"terminal.ansiCyan":            "#02ABEA",
+		"terminal.ansiGreen":           "#15f306",
+		"terminal.ansiMagenta":         "#00d0ff",
+		"terminal.ansiRed":             "#15f306",
+		"terminal.ansiWhite":           "#C0C0C0",
+		"terminal.ansiYellow":          "#FBF305",
+		"terminal.background":          "#300a24",
+		"terminal.foreground":          "#C0C0C0",
+		"terminal.selectionBackground": "#5f5961",
+		"terminal.selectionForeground": "#FFFFFF",
+		"terminalCursor.background":    "#C0C0C0",
+		"terminalCursor.foreground":    "#C0C0C0",
+	}
+}
+
+func agyVSCodeWorkspaceSettings(bridgeURL string) map[string]any {
+	osxBash, linuxBash := agyVSCodeBashPath("darwin"), agyVSCodeBashPath("linux")
+	return map[string]any{
+		"antigravity.serverUrl":                        bridgeURL,
+		"terminal.explorerKind":                        "external",
+		"terminal.external.linuxExec":                  "ghostty",
+		"terminal.external.osxExec":                    "Ghostty.app",
+		"terminal.integrated.automationProfile.linux":  map[string]any{"path": linuxBash, "icon": "terminal-bash"},
+		"terminal.integrated.automationProfile.osx":    map[string]any{"path": osxBash, "icon": "terminal-bash"},
+		"terminal.integrated.copyOnSelection":          true,
+		"terminal.integrated.cursorBlinking":           true,
+		"terminal.integrated.cursorStyle":              "block",
+		"terminal.integrated.defaultProfile.linux":     "bash",
+		"terminal.integrated.defaultProfile.osx":       "bash",
+		"terminal.integrated.fontFamily":               "Menlo",
+		"terminal.integrated.fontSize":                 12.5,
+		"terminal.integrated.macOptionIsMeta":          true,
+		"terminal.integrated.profiles.linux":           map[string]any{"bash": map[string]any{"path": linuxBash, "args": []string{"-l"}, "icon": "terminal-bash"}},
+		"terminal.integrated.profiles.osx":             map[string]any{"bash": map[string]any{"path": osxBash, "args": []string{"-l"}, "icon": "terminal-bash"}},
+		"terminal.integrated.rightClickBehavior":       "copyPaste",
+		"terminal.integrated.scrollback":               2000,
+		"terminal.integrated.sendKeybindingsToShell":   false,
+		"terminal.integrated.shellIntegration.enabled": false,
+		"terminal.integrated.showLinkHover":            false,
+		"terminal.integrated.stickyScroll.enabled":     false,
+		"terminal.integrated.tabs.description":         "${cwdFolder}",
+		"terminal.integrated.tabs.title":               "${shellType}",
+		"workbench.colorCustomizations":                agyTerminalColorCustomizations(),
+	}
+}
+
 func writeTempVSCodeWorkspace(folders []string, bridgeURL string) (tmpDir, wsPath string, err error) {
 	tmpDir, err = os.MkdirTemp("", "claude-code-agy-vscode-*")
 	if err != nil {
@@ -358,11 +428,11 @@ func writeTempVSCodeWorkspace(folders []string, bridgeURL string) (tmpDir, wsPat
 		Path string `json:"path"`
 	}
 	doc := struct {
-		Folders  []wsFolder        `json:"folders"`
-		Settings map[string]string `json:"settings"`
+		Folders  []wsFolder     `json:"folders"`
+		Settings map[string]any `json:"settings"`
 	}{
 		Folders:  make([]wsFolder, 0, len(folders)),
-		Settings: map[string]string{"antigravity.serverUrl": bridgeURL},
+		Settings: agyVSCodeWorkspaceSettings(bridgeURL),
 	}
 	for _, f := range folders {
 		doc.Folders = append(doc.Folders, wsFolder{Path: f})

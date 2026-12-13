@@ -272,6 +272,7 @@ type launchFlags struct {
 	desktop       bool
 	ide           bool
 	vscode        bool
+	ghostty       bool
 	foreground    bool // --foreground: keep an --ide/--desktop launch attached instead of detaching
 	aiGateway     bool
 	databricks    bool
@@ -299,7 +300,7 @@ func parseLaunchArgs(args []string) (lf launchFlags, help bool, err error) {
 			return lf, false, lf.validate()
 		case "-h", "--help":
 			return lf, true, nil
-		case "--dry-run", "--direct", "--proxy", "--desktop", "--ide", "--vscode", "--foreground", "--ai-gateway", "--databricks", "--oauth", "--apikey":
+		case "--dry-run", "--direct", "--proxy", "--desktop", "--ide", "--vscode", "--ghostty", "--foreground", "--ai-gateway", "--databricks", "--oauth", "--apikey":
 			on, err := launchBool(name, value, hasValue)
 			if err != nil {
 				return lf, false, err
@@ -334,6 +335,8 @@ func (lf *launchFlags) setBool(name string, on bool) {
 		lf.ide = on
 	case "--vscode":
 		lf.vscode = on
+	case "--ghostty":
+		lf.ghostty = on
 	case "--foreground":
 		lf.foreground = on
 	case "--ai-gateway":
@@ -436,6 +439,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 		if err := claudeLaunchSetup(ctx, &target, lf.vaultPath, true); err != nil {
 			return verb.FailRuntime(streams, name, err)
 		}
+		geminiLaunchSetup(&target, os.Environ(), true)
 		return printLaunchDryRun(ctx, streams, target, lookErr, lf.vaultPath)
 	}
 	if lookErr != nil {
@@ -458,6 +462,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	if err := claudeLaunchSetup(ctx, &target, lf.vaultPath, false); err != nil {
 		return verb.FailRuntime(streams, name, err)
 	}
+	geminiLaunchSetup(&target, os.Environ(), false)
 	plan, err := launch.Build(target, access, os.Environ())
 	if err != nil {
 		return verb.FailRuntime(streams, name, err)
@@ -1002,6 +1007,7 @@ func LaunchFlagRows(desktop bool) []verb.HelpRow {
 		{Name: "--dry-run", Summary: "print the label, argv and env var names it would set; never values"},
 		{Name: "--effort", Summary: "reasoning effort (minimal|low|medium|high|xhigh)"},
 		{Name: "--foreground", Summary: "gemini/agy --ide/--desktop: keep the terminal attached until the window ends"},
+		{Name: "--ghostty", Summary: "gemini/agy: open the CLI session in a dedicated Ghostty window"},
 		{Name: "--ide", Summary: "gemini/agy: one-time Antigravity IDE launch; closing reverts to default sign-in"},
 		{Name: "--vscode", Summary: "gemini/agy: one-time VS Code window with Antigravity extension (works in WSL/SSH)"},
 		{Name: "--model", Summary: "plain model id or alias"},
@@ -1042,6 +1048,7 @@ func PrepareDispatchHop(ctx context.Context, spec subagents.LaunchSpec) (subagen
 		slog.Warn("dispatch: capability secrets not delivered", "error", err)
 		target.CapEnv = nil
 	}
+	geminiLaunchSetup(&target, spec.Env, false)
 	plan, err := launch.Build(target, access, spec.Env)
 	if err != nil {
 		return spec, err
@@ -1052,53 +1059,6 @@ func PrepareDispatchHop(ctx context.Context, spec subagents.LaunchSpec) (subagen
 	}
 	spec.Route.Endpoint = launch.AgentEndpoint(r, access)
 	return spec, nil
-}
-
-// launchModelList is the verified Databricks/AI Gateway models gemini or opencode may run on the session's profiles;
-// the launch model is not repeated here. Another agent or provider lists only its launch model (nil).
-func launchModelList(ctx context.Context, r route.Resolved, profiles []route.ProfileID) []string {
-	if !r.ViaProxy || (r.Agent != route.AgentGemini && r.Agent != route.AgentOpencode) ||
-		(r.Agent == route.AgentGemini && r.Wire != route.WireGemini) {
-		return nil
-	}
-	if r.Provider == route.ProviderGoogle {
-		cat, _ := launchCatalog(ctx, "")
-		var out []string
-		for _, m := range catalogGeminiModels(cat) {
-			if m.ID != r.Model {
-				out = append(out, string(m.ID))
-			}
-		}
-		return out
-	}
-	if !r.Provider.IsDatabricksWorkspace() || (r.Provider == route.ProviderDatabricks && isSystemAIModel(r)) {
-		return nil
-	}
-	rows, err := verifiedRows(ctx)
-	if err != nil {
-		return nil
-	}
-	var ids []route.ModelID
-	for _, c := range rows.checks {
-		cell := c.Cell
-		okRow := cell.Provider == route.ProviderDatabricks && cell.Group == reach.GroupServing && slices.Contains(profiles, cell.Profile)
-		if r.Provider == route.ProviderAIGateway {
-			okRow = matchesAIGatewayProfile(cell, profiles)
-		}
-		if !okRow || cell.Model == r.Model || slices.Contains(ids, cell.Model) {
-			continue
-		}
-		if r.Agent == route.AgentGemini && c.Wire != route.WireGemini {
-			continue
-		}
-		ids = append(ids, cell.Model)
-	}
-	slices.Sort(ids)
-	var out []string
-	for _, id := range filterModelsForAgent(r.Agent, r.Runner, ids, nil) {
-		out = append(out, string(id))
-	}
-	return out
 }
 
 // WithProfileProvider fills the provider a bare --profile belongs to, the same lookup the launchers make.

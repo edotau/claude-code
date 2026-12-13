@@ -41,7 +41,7 @@ func TestMapClaudeToAgySettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MapClaudeToAgySettings: %v", err)
 	}
-	if _, hasAuto := mapped["agentMode"]; hasAuto || mapped["altScreenMode"] != "always" || mapped["colorScheme"] != "adaptive" {
+	if _, hasAuto := mapped["agentMode"]; hasAuto || mapped["altScreenMode"] != "always" || mapped["colorScheme"] != "terminal" {
 		t.Fatalf("mapped top-level = %+v", mapped)
 	}
 	if mapped["showTips"] != false || mapped["showFeedbackSurvey"] != false || mapped["notifications"] != true {
@@ -117,6 +117,9 @@ func TestReadAndApplyAgyAppPreset(t *testing.T) {
 	}
 	if _, has := mapped["enableTerminalSandbox"]; has {
 		t.Fatalf("default false enableTerminalSandbox should be compacted: %+v", mapped)
+	}
+	if _, hasCS := mapped["colorScheme"]; hasCS {
+		t.Fatalf("default terminal colorScheme should be compacted: %+v", mapped)
 	}
 	perms := mapped["permissions"].(map[string]any)
 	allow := perms["allow"].([]string)

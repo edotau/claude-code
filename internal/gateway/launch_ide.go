@@ -84,6 +84,8 @@ func (lf launchFlags) guiKind() string {
 		return "vscode"
 	case lf.desktop:
 		return "desktop"
+	case lf.ghostty:
+		return "ghostty"
 	case lf.ide:
 		// On Linux/WSL without Antigravity IDE installed, --ide launches VS Code with the Antigravity extension.
 		if runtime.GOOS == "linux" {
@@ -99,8 +101,8 @@ func (lf launchFlags) guiKind() string {
 }
 
 func (lf *launchFlags) validateGUIAndProvider() error {
-	if countTrue(lf.ide, lf.vscode, lf.desktop) > 1 {
-		return errors.New("--ide, --vscode and --desktop exclude each other")
+	if countTrue(lf.ide, lf.vscode, lf.desktop, lf.ghostty) > 1 {
+		return errors.New("--ide, --vscode, --desktop and --ghostty exclude each other")
 	}
 	if lf.aiGateway && lf.databricks {
 		return errors.New("--ai-gateway and --databricks exclude each other")
@@ -130,6 +132,9 @@ func checkLaunchGUI(agent route.AgentID, lf launchFlags) error {
 	if lf.desktop && agent != route.AgentGemini {
 		return errors.New("--desktop is supported only on claude-code databricks or claude-code gemini / agy")
 	}
+	if lf.ghostty && agent != route.AgentGemini {
+		return errors.New("--ghostty is supported only on claude-code gemini / agy")
+	}
 	return nil
 }
 
@@ -137,6 +142,9 @@ func launchBinPath(agent route.AgentID, lf launchFlags) (string, error) {
 	if gui := lf.guiKind(); gui != "" && agent == route.AgentGemini {
 		if gui == "vscode" {
 			return vscodeGUIBinPath()
+		}
+		if gui == "ghostty" {
+			return ghosttyGUIBinPath()
 		}
 		return geminiGUIBinPath(gui)
 	}
@@ -183,6 +191,26 @@ func macAppBinCandidates(appName, relBin string) []string {
 		out = append(out, filepath.Join(home, "Applications", appName, relBin))
 	}
 	return out
+}
+
+func ghosttyGUIBinPath() (string, error) {
+	if runtime.GOOS == "darwin" {
+		apps := []string{"/Applications/Ghostty.app"}
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			apps = append(apps, filepath.Join(home, "Applications", "Ghostty.app"))
+		}
+		for _, app := range apps {
+			if info, err := os.Stat(app); err == nil && info.IsDir() &&
+				isExecutableFile(filepath.Join(app, "Contents", "MacOS", "ghostty")) {
+				return app, nil
+			}
+		}
+	}
+	path, err := lookVendor("ghostty")
+	if err != nil {
+		return "ghostty", err
+	}
+	return path, nil
 }
 
 func defaultGeminiGUIDataDir(gui string) string {
@@ -682,6 +710,9 @@ const guiDetachWait = 20 * time.Second
 func runLaunchOrDetach(ctx context.Context, name string, agent route.AgentID, lf launchFlags, args []string,
 	streams verb.IO) int {
 	gui := lf.guiKind()
+	if agent == route.AgentGemini && gui == "ghostty" && !lf.dryRun {
+		return runGeminiGhosttyLaunch(ctx, name, lf, args, streams)
+	}
 	if agent != route.AgentGemini || lf.foreground || lf.dryRun || (gui != "ide" && gui != "desktop") {
 		return runLaunch(ctx, name, agent, lf, streams)
 	}
@@ -748,4 +779,91 @@ func detachedLogTail(logPath string, offset int64) string {
 		return ""
 	}
 	return string(raw[offset:])
+}
+
+// runGeminiGhosttyLaunch opens a Ghostty window that re-execs claude-code so tokens stay PID-bound and off argv.
+func runGeminiGhosttyLaunch(ctx context.Context, name string, lf launchFlags, args []string, streams verb.IO) int {
+	target := newLaunchTarget(ctx, route.AgentGemini, lf)
+	lf = directForVault(lf, streams.Err)
+	if err := populateLaunchRoute(ctx, route.AgentGemini, lf, &target); err != nil {
+		return verb.FailRuntime(streams, name, err)
+	}
+	binPath, err := ghosttyGUIBinPath()
+	if err != nil {
+		return verb.FailRuntime(streams, name, fmt.Errorf("vendor binary %q not found", binPath))
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return verb.FailRuntime(streams, name, fmt.Errorf("resolve executable: %w", err))
+	}
+	_, rcPath, err := ensureAgyBashScripts(paths.StateDir())
+	if err != nil {
+		return verb.FailRuntime(streams, name, fmt.Errorf("prepare antigravity bash loader: %w", err))
+	}
+	bashBin := resolveAgyBash()
+	if bashBin == "" {
+		bashBin = "bash"
+	}
+	workDir := desktopTargetFolder(lf.rest)
+	innerCmd := buildExecShellCmd(exe, name, stripGhosttyFlag(args))
+	if runtime.GOOS == "darwin" && strings.HasSuffix(binPath, ".app") {
+		cmd := exec.CommandContext(ctx, "open", ghosttyOpenArgs(binPath, workDir, bashBin, rcPath, innerCmd)...)
+		cmd.Stderr = streams.Err
+		if err := cmd.Run(); err != nil {
+			return verb.FailRuntime(streams, name, fmt.Errorf("open Ghostty: %w", err))
+		}
+	} else {
+		cmd := exec.Command(binPath, ghosttyDirectArgs(workDir, bashBin, rcPath, innerCmd)...)
+		proc.PrepareDetached(cmd)
+		if err := cmd.Start(); err != nil {
+			return verb.FailRuntime(streams, name, fmt.Errorf("start Ghostty: %w", err))
+		}
+	}
+	fmt.Fprintf(streams.Out, "%s — opened in Ghostty\n", launch.Label(target))
+	return verb.ExitOK
+}
+
+func stripGhosttyFlag(args []string) []string {
+	out := make([]string, 0, len(args))
+	passthrough := false
+	for _, a := range args {
+		if !passthrough && a == "--" {
+			passthrough = true
+			out = append(out, a)
+			continue
+		}
+		if !passthrough {
+			flagName, _, _ := strings.Cut(a, "=")
+			if flagName == "--ghostty" {
+				continue
+			}
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+func buildExecShellCmd(exe, verbName string, args []string) string {
+	parts := make([]string, 0, len(args)+3)
+	parts = append(parts, "exec", shellSingleQuote(exe), shellSingleQuote(verbName))
+	for _, a := range args {
+		parts = append(parts, shellSingleQuote(a))
+	}
+	return strings.Join(parts, " ")
+}
+
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func ghosttyDirectArgs(workDir, bashBin, rcPath, innerCmd string) []string {
+	args := []string{"--window-save-state=never"}
+	if workDir != "" {
+		args = append(args, "--working-directory="+workDir)
+	}
+	return append(args, "-e", bashBin, "--rcfile", rcPath, "-ic", innerCmd)
+}
+
+func ghosttyOpenArgs(appPath, workDir, bashBin, rcPath, innerCmd string) []string {
+	return append([]string{"-na", appPath, "--args"}, ghosttyDirectArgs(workDir, bashBin, rcPath, innerCmd)...)
 }

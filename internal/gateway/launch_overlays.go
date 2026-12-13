@@ -1,15 +1,22 @@
 package gateway
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
@@ -128,4 +135,161 @@ func OpencodeProvider(r route.Resolved) string {
 		return launch.ProxyProvider
 	}
 	return string(r.Provider)
+}
+
+// launchModelList is the verified Databricks/AI Gateway models gemini or opencode may run on the session's profiles;
+// the launch model is not repeated here. Another agent or provider lists only its launch model (nil).
+func launchModelList(ctx context.Context, r route.Resolved, profiles []route.ProfileID) []string {
+	if !r.ViaProxy || (r.Agent != route.AgentGemini && r.Agent != route.AgentOpencode) ||
+		(r.Agent == route.AgentGemini && r.Wire != route.WireGemini) {
+		return nil
+	}
+	if r.Provider == route.ProviderGoogle {
+		cat, _ := launchCatalog(ctx, "")
+		var out []string
+		for _, m := range catalogGeminiModels(cat) {
+			if m.ID != r.Model {
+				out = append(out, string(m.ID))
+			}
+		}
+		return out
+	}
+	if !r.Provider.IsDatabricksWorkspace() || (r.Provider == route.ProviderDatabricks && isSystemAIModel(r)) {
+		return nil
+	}
+	rows, err := verifiedRows(ctx)
+	if err != nil {
+		return nil
+	}
+	var ids []route.ModelID
+	for _, c := range rows.checks {
+		cell := c.Cell
+		okRow := cell.Provider == route.ProviderDatabricks && cell.Group == reach.GroupServing && slices.Contains(profiles, cell.Profile)
+		if r.Provider == route.ProviderAIGateway {
+			okRow = matchesAIGatewayProfile(cell, profiles)
+		}
+		if !okRow || cell.Model == r.Model || slices.Contains(ids, cell.Model) {
+			continue
+		}
+		if r.Agent == route.AgentGemini && c.Wire != route.WireGemini {
+			continue
+		}
+		ids = append(ids, cell.Model)
+	}
+	slices.Sort(ids)
+	var out []string
+	for _, id := range filterModelsForAgent(r.Agent, r.Runner, ids, nil) {
+		out = append(out, string(id))
+	}
+	return out
+}
+
+const agyBashEnvScript = `# Managed by claude-code: Antigravity non-interactive bash loader.
+if [ -z "${AGY_BASH_ENV_LOADED:-}" ]; then
+  export AGY_BASH_ENV_LOADED=1
+  shopt -u progcomp 2>/dev/null || true
+  if [ "$(uname -s)" = Darwin ]; then
+    if [ -r "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"
+    elif [ -r "$HOME/.profile" ]; then . "$HOME/.profile"
+    elif [ -r "$HOME/.bashrc" ]; then . "$HOME/.bashrc"
+    fi
+  else
+    if [ -r "$HOME/.bashrc" ]; then . "$HOME/.bashrc"
+    elif [ -r "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"
+    elif [ -r "$HOME/.profile" ]; then . "$HOME/.profile"
+    fi
+  fi
+fi
+`
+
+const agyBashRCScript = `# Managed by claude-code: Antigravity interactive bash loader.
+if [ "$(uname -s)" = Darwin ]; then
+  [ -r /etc/profile ] && . /etc/profile
+  if [ -r "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"
+  elif [ -r "$HOME/.profile" ]; then . "$HOME/.profile"
+  fi
+  if [ -z "${BASH_PROFILE_LOADED:-}" ] && [ -r "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi
+else
+  [ -r /etc/profile ] && . /etc/profile
+  if [ -r "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi
+  if [ -z "${BASH_PROFILE_LOADED:-}" ]; then
+    if [ -r "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"
+    elif [ -r "$HOME/.profile" ]; then . "$HOME/.profile"
+    fi
+  fi
+fi
+`
+
+// resolveAgyBash picks the preferred /etc/shells bash binary for Antigravity sessions on macOS and Linux.
+func resolveAgyBash() string {
+	if runtime.GOOS == "windows" {
+		return ""
+	}
+	var candidates []string
+	if runtime.GOOS == "darwin" {
+		candidates = []string{"/opt/homebrew/bin/bash", "/usr/local/bin/bash"}
+	} else {
+		candidates = []string{"/bin/bash", "/usr/bin/bash"}
+	}
+	for _, p := range candidates {
+		if isExecutableFile(p) {
+			return p
+		}
+	}
+	if p, err := exec.LookPath("bash"); err == nil && isExecutableFile(p) {
+		return p
+	}
+	if isExecutableFile("/bin/bash") {
+		return "/bin/bash"
+	}
+	return ""
+}
+
+func agyBashScriptPaths(stateDir string) (envPath, rcPath string) {
+	dir := filepath.Join(stateDir, "launch")
+	return filepath.Join(dir, "agy-bashenv.sh"), filepath.Join(dir, "agy-bashrc.sh")
+}
+
+func writeScriptIfChanged(path string, want []byte) error {
+	if have, err := os.ReadFile(path); err == nil && bytes.Equal(have, want) {
+		return nil
+	}
+	return fsx.WriteAtomicNoSync(path, want, 0o600)
+}
+
+func ensureAgyBashScripts(stateDir string) (string, string, error) {
+	envPath, rcPath := agyBashScriptPaths(stateDir)
+	if err := os.MkdirAll(filepath.Dir(envPath), 0o700); err != nil {
+		return "", "", err
+	}
+	if err := writeScriptIfChanged(envPath, []byte(agyBashEnvScript)); err != nil {
+		return "", "", err
+	}
+	if err := writeScriptIfChanged(rcPath, []byte(agyBashRCScript)); err != nil {
+		return "", "", err
+	}
+	return envPath, rcPath, nil
+}
+
+// geminiLaunchSetup wires SHELL and BASH_ENV exclusively on Antigravity sessions so bash loads OS rc/profile files.
+func geminiLaunchSetup(t *launch.Target, parentEnv []string, dryRun bool) {
+	if t.Agent != route.AgentGemini {
+		return
+	}
+	bashBin := resolveAgyBash()
+	if bashBin == "" {
+		return
+	}
+	t.CapEnv = append(t.CapEnv, "SHELL="+bashBin)
+	if lookupEnvValue(parentEnv, "BASH_ENV") != "" {
+		return
+	}
+	if dryRun {
+		envPath, _ := agyBashScriptPaths(paths.StateDir())
+		t.CapEnv = append(t.CapEnv, "BASH_ENV="+envPath)
+		return
+	}
+	if envPath, _, err := ensureAgyBashScripts(paths.StateDir()); err == nil {
+		t.CapEnv = append(t.CapEnv, "BASH_ENV="+envPath)
+	}
 }
