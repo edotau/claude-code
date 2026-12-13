@@ -218,12 +218,12 @@ func (c *Cache) settle(
 	return token, nil
 }
 
-// logSourceRan reports a mint that reached a source; serving an already-valid sealed vault token stays quiet.
+// logSourceRan reports a mint that reached a source at debug level so interactive CLI verbs stay clean.
 func logSourceRan(key cacheKey, slot Slot, token Token) {
 	if token.Source == SourceVault {
 		return
 	}
-	slog.Info("auth: credential source ran", "login", key.login, "bind", bindLabel(slot.Bind))
+	slog.Debug("auth: credential source ran", "login", key.login, "bind", bindLabel(slot.Bind))
 }
 
 // lock takes the lane's gate; before blocking it runs wait, so a waiter holds no vault open that the holder needs.
@@ -421,7 +421,7 @@ func (e *cacheEntry) fail(login route.LoginID, slot Slot, err error, now time.Ti
 	count := e.fails[bind].count + 1
 	if slot.LoginHold > 0 && errors.Is(err, ErrNeedsLogin) { // retrying cannot help; a sign-in clears the hold at once
 		e.fails[bind] = failure{err: err, count: count, retryAt: now.Add(slot.LoginHold)}
-		slog.Info("auth: sign-in needed, source rests until one is stored", "login", login, "bind", bindLabel(bind),
+		slog.Debug("auth: sign-in needed, source rests until one is stored", "login", login, "bind", bindLabel(bind),
 			"rest", slot.LoginHold, "error", failText(err))
 		return e.fails[bind]
 	}

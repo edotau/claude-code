@@ -165,9 +165,9 @@ func FormatProfiles(infos []provdbx.ProfileInfo, theme ansi.Theme) string {
 	}
 	rows := make([][]string, 0, len(infos))
 	for _, p := range infos {
-		state := "on"
+		state := theme.OK("on")
 		if p.Disabled {
-			state = "off"
+			state = theme.Dim("off")
 		}
 		rows = append(rows, []string{
 			p.Name, OrDash(p.Host), OrDash(string(p.Auth)), OrDash(string(p.Billing)),
@@ -282,27 +282,8 @@ func renderDbxLoginResults(streams verb.IO, results []provdbx.LoginResult, forma
 		_, _ = streams.Out.Write(data)
 		return verb.ExitOK
 	}
-	for i, res := range results {
-		if i > 0 {
-			fmt.Fprintln(streams.Out)
-		}
-		renderOneDbxLogin(streams.Out, res)
-	}
+	verb.WriteLine(streams.Out, provdbx.FormatLoginTableWithTheme(results, ansi.ThemeFor(streams.Out)))
 	return verb.ExitOK
-}
-
-func renderOneDbxLogin(w io.Writer, res provdbx.LoginResult) {
-	fmt.Fprintf(w, "signed in: %s (%s)  u2m: %s (%s)\n",
-		res.Profile, OrDash(res.Host), OrDash(res.Identity), OrDash(res.Source))
-	if !res.ExpiresAt.IsZero() {
-		fmt.Fprintf(w, "u2m expires: %s  fingerprint: %s\n",
-			res.ExpiresAt.Local().Format("2006-01-02 15:04"), OrDash(res.Fingerprint))
-	} else if res.Fingerprint != "" {
-		fmt.Fprintf(w, "u2m fingerprint: %s\n", res.Fingerprint)
-	}
-	if res.M2MStatus == "ok" {
-		fmt.Fprintf(w, "m2m: ok (%s)  fingerprint: %s\n", res.M2MProfile, OrDash(res.M2MFingerprint))
-	}
 }
 
 // runDbxOpenURL opens an https sign-in URL in this machine's browser; it is what login --remote runs on the host.
@@ -410,11 +391,13 @@ func runDbxToken(ctx context.Context, args []string, streams verb.IO) int {
 	if *format == "json" {
 		return verb.WriteJSONExit(streams, rep)
 	}
-	fmt.Fprintf(streams.Out, "profile: %s (%s)  auth: %s\n", rep.Profile, OrDash(rep.Host), rep.Auth)
+	theme := ansi.ThemeFor(streams.Out)
+	fmt.Fprintf(streams.Out, "profile: %s (%s)  auth: %s  status: %s\n",
+		rep.Profile, OrDash(rep.Host), rep.Auth, theme.OK("ok"))
 	if !rep.ExpiresAt.IsZero() {
-		fmt.Fprintf(streams.Out, "expires: %s\n", rep.ExpiresAt.Local().Format("2006-01-02 15:04"))
+		fmt.Fprintf(streams.Out, "expires: %s\n", theme.Dim(rep.ExpiresAt.Local().Format("2006-01-02 15:04")))
 	}
-	fmt.Fprintf(streams.Out, "fingerprint: %s  length: %d\n", rep.Fingerprint, rep.Length)
+	fmt.Fprintf(streams.Out, "fingerprint: %s  length: %d\n", theme.Dim(rep.Fingerprint), rep.Length)
 	if *doCopy {
 		fmt.Fprintln(streams.Out, "copied to the clipboard")
 	}

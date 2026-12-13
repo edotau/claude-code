@@ -13,6 +13,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/provider/registry"
 )
@@ -175,13 +176,25 @@ func loginWorkspace(
 	opts LoginOpts,
 ) (LoginResult, error) {
 	u2mTarget := pickU2MTarget(g)
+	m2mRes := LoginResult{
+		Schema:  LoginSchemaVersion,
+		Profile: u2mTarget.ID,
+		Login:   u2mTarget.Login(),
+		Host:    g.host,
+		Auth:    reach.AuthM2M,
+	}
+	if err := refreshWorkspaceM2M(ctx, reg, prov, g.profiles, acq, &m2mRes); err != nil {
+		return LoginResult{}, err
+	}
 	res, err := acquireOrLoginU2M(ctx, prov, u2mTarget, acq, opts, g.host)
 	if err != nil {
+		if !opts.User && m2mRes.M2MStatus == "ok" && errors.Is(err, auth.ErrNoCredential) {
+			return m2mRes, nil
+		}
 		return LoginResult{}, err
 	}
-	if err := refreshWorkspaceM2M(ctx, reg, prov, g.profiles, acq, &res); err != nil {
-		return LoginResult{}, err
-	}
+	res.M2MProfile, res.M2MStatus = m2mRes.M2MProfile, m2mRes.M2MStatus
+	res.M2MExpiresAt, res.M2MFingerprint = m2mRes.M2MExpiresAt, m2mRes.M2MFingerprint
 	return res, nil
 }
 
@@ -377,4 +390,61 @@ func FormatLoginResultsJSON(results []LoginResult) ([]byte, error) {
 		return nil, fmt.Errorf("databricks: marshal login results: %w", err)
 	}
 	return append(data, '\n'), nil
+}
+
+// FormatLoginTableWithTheme renders login results with primary SP (M2M) first and status colors.
+func FormatLoginTableWithTheme(results []LoginResult, theme ansi.Theme) string {
+	rows := make([][]string, 0, len(results))
+	for _, res := range results {
+		m2mOK := res.M2MStatus == "ok"
+		u2mOK := res.Fingerprint != "" || res.Source != ""
+		exp := res.M2MExpiresAt
+		if !m2mOK || exp.IsZero() {
+			exp = res.ExpiresAt
+		}
+		expCell := "-"
+		if !exp.IsZero() {
+			expCell = theme.Dim(exp.Local().Format("01-02 15:04"))
+		}
+		statusCell := theme.Warn("sign in")
+		if m2mOK || u2mOK {
+			statusCell = theme.OK("ok")
+		}
+		rows = append(rows, []string{
+			string(res.Profile),
+			shortHost(res.Host),
+			formatLoginLane(m2mOK, res.M2MFingerprint, "none", theme),
+			formatLoginLane(u2mOK, res.Fingerprint, loginIdleWord(m2mOK), theme),
+			expCell,
+			statusCell,
+		})
+	}
+	tbl := ansi.Table{
+		Columns:  []string{"PROFILE", "HOST", "SP", "OAUTH", "EXPIRES", "STATUS"},
+		Rows:     rows,
+		MaxWidth: 80,
+		Keep:     []int{0, 2, 3, 4, 5},
+		Theme:    theme,
+	}
+	return tbl.Render()
+}
+
+func formatLoginLane(ok bool, fp, empty string, theme ansi.Theme) string {
+	if !ok {
+		if empty == "login" {
+			return theme.Warn(empty)
+		}
+		return theme.Dim(empty)
+	}
+	if fp == "" {
+		return theme.OK("ok")
+	}
+	return theme.OK("ok") + " " + theme.Dim(fp)
+}
+
+func loginIdleWord(m2mOK bool) string {
+	if m2mOK {
+		return "idle"
+	}
+	return "login"
 }
