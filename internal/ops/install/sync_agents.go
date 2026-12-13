@@ -22,8 +22,7 @@ import (
 // agyRuleBudgetBytes caps total synced Antigravity rules under its 20k-token aggregate budget.
 const agyRuleBudgetBytes = 80 * 1024
 
-// SyncAgentHarnessWith reconciles instructions, skills.json, Antigravity rules, subagents, MCP,
-// Antigravity CLI settings, bin/agy shim, and retired files for agentFilter ("all" or one agent).
+// SyncAgentHarnessWith reconciles instructions, rules, subagents, MCP configs, and launcher shims for agentFilter.
 func SyncAgentHarnessWith(root, binDir, backupDir, agentFilter string, replace, dryRun bool) []Step {
 	filter := normalizeAgentFilter(agentFilter)
 	home, err := os.UserHomeDir()
@@ -64,9 +63,7 @@ func SyncAgentHarnessWith(root, binDir, backupDir, agentFilter string, replace, 
 	}
 	steps = append(steps, retireCoworkerFiles(o, home, dryRun)...)
 	if filter == "all" {
-		if s := repairLocalBinLink(home, bin, dryRun); s != nil {
-			steps = append(steps, *s)
-		}
+		steps = append(steps, syncGlobalShims(o, home, binDir, bin, dryRun)...)
 	}
 	return steps
 }
