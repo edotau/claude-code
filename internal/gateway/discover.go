@@ -114,10 +114,7 @@ type discoverTarget struct {
 // discoverTargets expands group=all into serving + gateway runs on the workspace provider.
 func discoverTargets(provider route.ProviderID, profile route.ProfileID, group string) []discoverTarget {
 	if provider == route.ProviderAIGateway {
-		if src, ok := registry.AIGatewaySourceProfile(profile); ok {
-			profile = src
-		}
-		return []discoverTarget{{route.ProviderDatabricks, profile, discoverGateway}}
+		return []discoverTarget{{provider, profile, discoverGateway}}
 	}
 	if provider == route.ProviderDatabricks && group == discoverAll {
 		return []discoverTarget{

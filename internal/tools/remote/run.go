@@ -2,6 +2,8 @@ package remote
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/edotau/claude-code/internal/platform/shell"
 )
@@ -58,56 +61,37 @@ func (c *Client) run(ctx context.Context, m Machine, extra, argv []string, s Str
 	return c.runSSH(ctx, m, args, s)
 }
 
-// windowsCommand quotes argv for Windows OpenSSH without wrapping in a POSIX shell.
+// windowsCommand executes argv safely across Windows OpenSSH shells (cmd.exe or PowerShell) with zero injection.
 func windowsCommand(argv []string) string {
 	if len(argv) == 1 && argv[0] == "true" {
 		return `cmd.exe /c "exit 0"`
 	}
-	return windowsJoin(argv)
-}
-
-func windowsJoin(words []string) string {
-	quoted := make([]string, len(words))
-	for i, w := range words {
-		quoted[i] = windowsQuote(w)
-	}
-	return strings.Join(quoted, " ")
-}
-
-func windowsQuote(s string) string {
-	if s == "" {
-		return `""`
-	}
-	if isWindowsBareWord(s) {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s) + 2)
-	b.WriteByte('"')
-	slashes := 0
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '\\':
-			slashes++
-		case '"':
-			for range slashes*2 + 1 {
-				b.WriteByte('\\')
-			}
-			b.WriteByte('"')
-			slashes = 0
-		default:
-			for range slashes {
-				b.WriteByte('\\')
-			}
-			slashes = 0
-			b.WriteByte(s[i])
+	allBare := true
+	for _, w := range argv {
+		if w == "" || !isWindowsBareWord(w) {
+			allBare = false
+			break
 		}
 	}
-	for range slashes * 2 {
-		b.WriteByte('\\')
+	if allBare {
+		return strings.Join(argv, " ")
 	}
-	b.WriteByte('"')
-	return b.String()
+	quoted := make([]string, len(argv))
+	for i, w := range argv {
+		quoted[i] = "'" + strings.ReplaceAll(w, "'", "''") + "'"
+	}
+	script := "& " + strings.Join(quoted, " ") + "; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }"
+	return powershellEncodedCommand(script)
+}
+
+// powershellEncodedCommand encodes script as UTF-16LE base64 so cmd.exe never parses quotes, &, |, or %VAR%.
+func powershellEncodedCommand(script string) string {
+	u16 := utf16.Encode([]rune(script))
+	buf := make([]byte, len(u16)*2)
+	for i, v := range u16 {
+		binary.LittleEndian.PutUint16(buf[i*2:], v)
+	}
+	return "powershell.exe -NoProfile -NonInteractive -EncodedCommand " + base64.StdEncoding.EncodeToString(buf)
 }
 
 func isWindowsBareWord(s string) bool {

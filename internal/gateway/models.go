@@ -164,7 +164,7 @@ func servedRows(reg *registry.Registry, cat *models.Catalog, provider route.Prov
 			rows = appendServedEntryRows(rows, spec, prof, entry, cat, now)
 		}
 	}
-	if (provider == "" || provider == route.ProviderAIGateway) && len(reg.Accounts(route.ProviderAIGateway)) == 0 {
+	if (provider == "" || provider.IsDatabricksWorkspace()) && len(reg.Accounts(route.ProviderAIGateway)) == 0 {
 		rows = appendWorkspaceGatewayModelRows(rows, reg, cat, cache, now, provider, profile)
 	}
 	slices.SortFunc(rows, func(a, b modelRow) int {

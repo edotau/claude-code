@@ -280,8 +280,8 @@ What the proxy learns from limits (rules 4-6) is recorded for the next launch. E
 - **Credit:** `claude-code usage credit [--set <usd> | --rm] --provider P --profile P [--expires YYYY-MM-DD]` keeps
   `meter.Credit` grants in the vault overlay `credit`; `budget.CreditLeft` is the grant minus charged spend since it
   was set. No grant, or an unreadable ledger, counts as credit left.
-- **Statusline:** a proxied subscription session shows `bill N%`, or `bill failover rN · N% until HH:MM` while held
-  (without profile or provider names).
+- **Statusline:** a subscription session shows weekly remaining quota as `7d:N%`, or `7d:N% · failover rN until HH:MM`
+  while held (without profile or provider names).
 
 ## What the running proxy reads live
 

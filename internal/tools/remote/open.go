@@ -82,8 +82,9 @@ func validateOpenURL(raw string) error {
 // openURLRemoteCommand builds an OS-native browser launch command that waits on stdin EOF without claude-code.
 func openURLRemoteCommand(m Machine, authURL string) string {
 	if m.IsWindows() {
-		psCmd := fmt.Sprintf("Start-Process '%s'; [Console]::In.ReadLine() | Out-Null", authURL)
-		return windowsJoin([]string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", psCmd})
+		escaped := strings.ReplaceAll(authURL, "'", "''")
+		psCmd := fmt.Sprintf("Start-Process -FilePath '%s'; [Console]::In.ReadLine() | Out-Null", escaped)
+		return powershellEncodedCommand(psCmd)
 	}
 	var script string
 	if m.IsDarwin() {

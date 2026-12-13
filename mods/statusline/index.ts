@@ -166,13 +166,16 @@ export const formatTokens = (n: number): string => {
 }
 
 const liveLimitsText = (st: StatusLineState): string => {
-  if (st.routedProfile !== '' && st.probedLimits !== '') return st.probedLimits
+  if (st.probedLimits !== '' && (st.probedLimits.includes('failover') || st.probedLimits.includes('held'))) {
+    return st.probedLimits
+  }
   if (st.sevenDayPct !== undefined) {
     if (st.sevenDayResetsAt !== undefined) {
       const resetMs = Date.parse(st.sevenDayResetsAt)
       if (Number.isFinite(resetMs) && resetMs <= Date.now()) return ''
     }
-    return `7d:${clampPct(Math.round(st.sevenDayPct))}%`
+    const used = clampPct(Math.round(st.sevenDayPct))
+    return `7d:${clampPct(100 - used)}%`
   }
   return st.probedLimits
 }

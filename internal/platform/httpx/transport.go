@@ -80,13 +80,22 @@ func rootCertPool(cfg *tls.Config) *x509.CertPool {
 
 func configureProxy(transport *http.Transport, proxyURL, noProxy string) {
 	raw := strings.TrimSpace(proxyURL)
+	rules := parseNoProxy(noProxy)
 	if raw != "" {
 		parsed, err := parseProxyURL(raw)
-		transport.Proxy = proxySelector(parsed, err, parseNoProxy(noProxy))
+		transport.Proxy = proxySelector(parsed, err, rules)
 		if err == nil && strings.EqualFold(parsed.Scheme, "https") {
 			disableHTTP2(transport)
 		}
 		return
+	}
+	if len(rules) > 0 {
+		transport.Proxy = func(req *http.Request) (*url.URL, error) {
+			if req == nil || req.URL == nil || bypassProxy(req.URL, rules) {
+				return nil, nil
+			}
+			return http.ProxyFromEnvironment(req)
+		}
 	}
 	envProxy := strings.TrimSpace(cmp.Or(os.Getenv("HTTPS_PROXY"), os.Getenv("https_proxy")))
 	if envProxy == "" {
@@ -110,12 +119,33 @@ func parseProxyURL(raw string) (*url.URL, error) {
 	}
 	u, err := url.Parse(candidate)
 	if err != nil {
-		return nil, fmt.Errorf("invalid proxy URL %q: %w", raw, err)
+		return nil, fmt.Errorf("invalid proxy URL %q", redactProxyRaw(raw))
 	}
 	if u.Scheme == "" || u.Hostname() == "" {
-		return nil, fmt.Errorf("invalid proxy URL %q: missing host", raw)
+		return nil, fmt.Errorf("invalid proxy URL %q: missing host", redactProxyRaw(raw))
 	}
 	return u, nil
+}
+
+func redactProxyRaw(raw string) string {
+	schemeIdx := strings.Index(raw, "://")
+	rest := raw
+	prefix := ""
+	if schemeIdx >= 0 {
+		prefix = raw[:schemeIdx+3]
+		rest = raw[schemeIdx+3:]
+	}
+	slashIdx := strings.IndexAny(rest, "/?#")
+	authority := rest
+	suffix := ""
+	if slashIdx >= 0 {
+		authority = rest[:slashIdx]
+		suffix = rest[slashIdx:]
+	}
+	if atIdx := strings.LastIndex(authority, "@"); atIdx >= 0 {
+		return prefix + "[REDACTED]@" + authority[atIdx+1:] + suffix
+	}
+	return raw
 }
 
 func proxySelector(proxy *url.URL, parseErr error, rules []noProxyRule) func(*http.Request) (*url.URL, error) {

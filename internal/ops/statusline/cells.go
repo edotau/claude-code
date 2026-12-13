@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -112,7 +113,8 @@ func CollectSnapshot(in Input, includeGit bool) Snapshot {
 	}
 	if routed {
 		s.Limits = billingSegment(rawProfile, time.Now())
-	} else {
+	}
+	if s.Limits == "" {
 		s.Limits = limitsSegment(in)
 	}
 	if includeGit {
@@ -224,7 +226,7 @@ func routedModelPrefix(profile string, routed bool) string {
 	}
 }
 
-// billingSegment shows subscription utilization or failover/hold windows without exposing profile or provider names.
+// billingSegment shows weekly remaining subscription quota as 7d:N% (plus failover/hold windows when active).
 func billingSegment(profile string, now time.Time) string {
 	tracker, err := quota.NewTracker(filepath.Join(paths.StateDir(), "providers", "quota.json"))
 	if err != nil {
@@ -235,40 +237,74 @@ func billingSegment(profile string, now time.Time) string {
 		if string(login.Profile()) != profile {
 			continue
 		}
-		pct := int(math.Round(sub.Limits.PeakAt(now) * 100))
 		free, until := state.Available(login, "", now)
 		if free && sub.Yield.After(now) {
 			free, until = false, sub.Yield
 		}
+		w := sub.Limits.SevenDay
+		if free && (!sub.Limits.Seen() || (!w.ResetAt.IsZero() && !w.ResetAt.After(now))) {
+			return ""
+		}
+		usedPct := clampPct(int(math.Round(sub.Limits.PeakAt(now) * 100)))
+		remPct := clampPct(100 - usedPct)
 		if !free && sub.Rule == 0 {
-			return fmt.Sprintf("bill failover · %d%% until %s", pct, until.Local().Format("15:04"))
+			return fmt.Sprintf("7d:%d%% · failover until %s", remPct, until.Local().Format("15:04"))
 		}
 		if !free {
-			return fmt.Sprintf("bill failover r%d · %d%% until %s", sub.Rule, pct, until.Local().Format("15:04"))
+			return fmt.Sprintf("7d:%d%% · failover r%d until %s", remPct, sub.Rule, until.Local().Format("15:04"))
 		}
-		return fmt.Sprintf("bill %d%%", pct)
+		return fmt.Sprintf("7d:%d%%", remPct)
 	}
 	return gatewaySegment(state, profile, now)
 }
 
 // gatewaySegment shows a held gateway window without rendering login, provider, or profile identifiers.
 func gatewaySegment(state quota.Snapshot, profile string, now time.Time) string {
+	for scope, g := range state.SurfaceGateways {
+		parts := strings.SplitN(scope, "|", 3)
+		login := route.LoginID(parts[0])
+		var authKind reach.AuthKind
+		var surf route.Surface
+		if len(parts) > 1 {
+			authKind = reach.AuthKind(parts[1])
+		}
+		if len(parts) > 2 {
+			surf = route.Surface(parts[2])
+		}
+		if !gatewayProfileMatches(login.Profile(), profile) {
+			continue
+		}
+		free, until := state.AvailableSurface(login, authKind, surf, g.Model, now)
+		if !free {
+			return formatGatewayHoldSegment(g, until)
+		}
+	}
 	for login, g := range state.Gateways {
-		if string(login.Profile()) != profile {
+		if !gatewayProfileMatches(login.Profile(), profile) {
 			continue
 		}
 		free, until := state.Available(login, g.Model, now)
-		if free {
-			return ""
+		if !free {
+			return formatGatewayHoldSegment(g, until)
 		}
-		names := "none"
-		if len(g.Limits.HeaderNames) > 0 {
-			names = strings.Join(g.Limits.HeaderNames, ",")
-		}
-		return fmt.Sprintf("gw held until %s · refused %s retry %s · hdrs %s", until.Local().Format("15:04"),
-			g.Limits.ObservedAt.Local().Format("15:04"), g.Limits.RetryAfter, names)
 	}
 	return ""
+}
+
+func gatewayProfileMatches(loginProf route.ProfileID, activeProfile string) bool {
+	if string(loginProf) == activeProfile {
+		return true
+	}
+	return strings.TrimPrefix(string(loginProf), "gw-") == strings.TrimPrefix(activeProfile, "gw-")
+}
+
+func formatGatewayHoldSegment(g quota.Gateway, until time.Time) string {
+	names := "none"
+	if len(g.Limits.HeaderNames) > 0 {
+		names = strings.Join(g.Limits.HeaderNames, ",")
+	}
+	return fmt.Sprintf("gw held until %s · refused %s retry %s · hdrs %s", until.Local().Format("15:04"),
+		g.Limits.ObservedAt.Local().Format("15:04"), g.Limits.RetryAfter, names)
 }
 
 // profileProvider resolves a custom profile's provider from login-state.json when naming conventions do not settle it.
@@ -374,16 +410,22 @@ func cachedServedModel(profile, prefix, id string) (string, bool) {
 	return "", false
 }
 
-// limitsSegment is "7d:N%" from the payload's seven-day window; "" when absent or its reset has passed.
+// limitsSegment formats weekly remaining quota as "7d:N%" from the seven-day rate-limit window; "" when absent/expired.
 func limitsSegment(in Input) string {
-	w := in.RateLimits.SevenDay
-	if w == nil || w.UsedPercentage == nil {
-		return ""
+	if w := in.RateLimits.SevenDay; w != nil && w.UsedPercentage != nil {
+		if w.ResetsAt != 0 && w.ResetsAt <= time.Now().Unix() {
+			return ""
+		}
+		usedPct := clampPct(int(math.Round(*w.UsedPercentage)))
+		return fmt.Sprintf("7d:%d%%", clampPct(100-usedPct))
 	}
-	if w.ResetsAt != 0 && w.ResetsAt <= time.Now().Unix() {
-		return ""
+	for name, b := range in.Quota {
+		low := strings.ToLower(name)
+		if b.RemainingFraction != nil && (strings.Contains(low, "weekly") || strings.Contains(low, "7d")) {
+			return fmt.Sprintf("7d:%d%%", clampPct(int(math.Round(*b.RemainingFraction*100))))
+		}
 	}
-	return fmt.Sprintf("7d:%d%%", clampPct(int(*w.UsedPercentage+0.5)))
+	return ""
 }
 
 func clampPct(n int) int { return min(max(n, 0), 100) }

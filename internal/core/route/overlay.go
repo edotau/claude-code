@@ -25,9 +25,7 @@ type Overlay struct {
 
 // Clone returns a copy of o that shares no env map with the receiver.
 func (o Overlay) Clone() Overlay {
-	if len(o.Env) > 0 {
-		o.Env = maps.Clone(o.Env)
-	}
+	o.Env = maps.Clone(o.Env)
 	return o
 }
 

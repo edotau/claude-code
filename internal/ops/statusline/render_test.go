@@ -1,10 +1,15 @@
 package statusline
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/edotau/claude-code/internal/core/meter"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/ansi"
+	"github.com/edotau/claude-code/internal/provider/routing/quota"
 )
 
 func TestResolveColumnsAndRenderWidthBudget(t *testing.T) {
@@ -80,5 +85,52 @@ func TestGradientEndpointLabels(t *testing.T) {
 		if got != tc.want || strings.Contains(got, "..") {
 			t.Fatalf("ShortPath(%q, %q) = %q, want %q", tc.path, tc.home, got, tc.want)
 		}
+	}
+}
+
+func TestSevenDayWeeklyRemainingFormat(t *testing.T) {
+	used := 53.0
+	got := limitsSegment(Input{
+		RateLimits: RateLimitsInput{
+			SevenDay: &RateWindowInput{UsedPercentage: &used, ResetsAt: time.Now().Add(24 * time.Hour).Unix()},
+		},
+	})
+	if got != "7d:47%" {
+		t.Fatalf("limitsSegment(used=53%%) = %q, want 7d:47%%", got)
+	}
+
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	t.Setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:18765/p/ultra")
+	qt, err := quota.NewTracker(filepath.Join(dir, "state", "providers", "quota.json"))
+	if err != nil {
+		t.Fatalf("quota.NewTracker: %v", err)
+	}
+	now := time.Now().UTC()
+	_, err = qt.RecordSubscription(
+		route.ProviderAnthropic.Login("ultra"),
+		"claude-opus-4-7",
+		meter.SubscriptionAnswer{
+			Limits: meter.SubscriptionLimits{
+				Schema:     1,
+				ObservedAt: now,
+				Status:     meter.SubscriptionAllowed,
+				SevenDay: meter.SubscriptionWindow{
+					Seen: true, Status: meter.SubscriptionAllowed, Utilization: 0.47, ResetAt: now.Add(48 * time.Hour),
+				},
+			},
+		},
+		meter.SubscriptionPolicy{},
+		now,
+	)
+	if err != nil {
+		t.Fatalf("RecordSubscription: %v", err)
+	}
+	snap := CollectSnapshot(Input{
+		Model:         ModelInput{ID: "claude-opus-4-7"},
+		ContextWindow: ContextWindowInput{ContextWindowSize: 200000, TotalInputTokens: 20000},
+	}, false)
+	if snap.Limits != "7d:53%" || strings.Contains(snap.Limits, "bill") {
+		t.Fatalf("CollectSnapshot(routed ultra 47%% used).Limits = %q, want 7d:53%%", snap.Limits)
 	}
 }

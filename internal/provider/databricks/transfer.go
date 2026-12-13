@@ -179,7 +179,7 @@ func ImportAndSeal(
 	for _, g := range groups {
 		wsID := chooseWorkspaceID(g, reg, used)
 		used[wsID] = true
-		ws, wsSeals := buildImportWorkspace(wsID, g, reg)
+		ws, wsSeals := buildImportWorkspace(ctx, store, wsID, g, reg)
 		workspaces = append(workspaces, ws)
 		seals = append(seals, wsSeals...)
 	}
@@ -189,12 +189,12 @@ func ImportAndSeal(
 		Workspaces: workspaces,
 		Skipped:    skipped,
 	}
-	doc, keptIDs, purgedProfiles, err := planWorkspaceOverlay(store, reg, workspaces)
+	doc, retained, purgedProfiles, err := planWorkspaceOverlay(store, reg, workspaces)
 	if err != nil {
 		return ImportReport{}, err
 	}
 	report.PurgedProfiles = purgedProfiles
-	purgedSecrets, err := collectObsoleteSecrets(store, workspaces, keptIDs, purgedProfiles)
+	purgedSecrets, err := collectObsoleteSecrets(store, workspaces, retained, purgedProfiles)
 	if err != nil {
 		return ImportReport{}, err
 	}
@@ -304,7 +304,7 @@ func shortestProfileID(ids []route.ProfileID) route.ProfileID {
 }
 
 func buildImportWorkspace(
-	wsID route.ProfileID, g hostImportGroup, reg *registry.Registry,
+	ctx context.Context, store *vault.Store, wsID route.ProfileID, g hostImportGroup, reg *registry.Registry,
 ) (ImportWorkspace, []pendingSeal) {
 	existing, hasByID := findExistingWorkspace(reg, wsID, g.host)
 	secNames := make([]string, 0, len(g.sections))
@@ -315,7 +315,7 @@ func buildImportWorkspace(
 			hasOAuthSection = true
 		}
 	}
-	authSpec, clientID, refs, seals := mergeGroupCredentials(wsID, g.sections, existing)
+	authSpec, clientID, refs, seals := mergeGroupCredentials(ctx, store, wsID, g.sections, existing)
 	primaryAuth := selectPrimaryImportAuth(hasOAuthSection, authSpec)
 	authSpec.Kind = string(primaryAuth)
 	action := ActionAdd
@@ -367,7 +367,8 @@ func findExistingWorkspace(
 }
 
 func mergeGroupCredentials(
-	wsID route.ProfileID, sections []auth.DBXSection, existing registry.ProfileSpec,
+	ctx context.Context, store *vault.Store, wsID route.ProfileID,
+	sections []auth.DBXSection, existing registry.ProfileSpec,
 ) (route.AuthSpec, string, []string, []pendingSeal) {
 	var spec route.AuthSpec
 	var refs []string
@@ -378,18 +379,41 @@ func mergeGroupCredentials(
 		m2mName := registry.SecretName(route.ProviderDatabricks, wsID, suffixSecret)
 		m2mRef := "@secret:" + m2mName
 		spec.M2M = &route.M2MCredentialSpec{
-			ClientID:        clientID,
-			ClientSecretRef: m2mRef,
-			SourceSection:   sourceSec,
-			Disabled:        existing.AuthSpec.M2M != nil && existing.AuthSpec.M2M.Disabled,
+			ClientID: clientID, ClientSecretRef: m2mRef, SourceSection: sourceSec,
+			Disabled: existing.AuthSpec.M2M != nil && existing.AuthSpec.M2M.Disabled,
 		}
 		refs = append(refs, m2mRef)
+		if clientSecret == "" {
+			clientSecret = migrateStoredSecret(ctx, store, m2mName, legacySecretCandidates(sections, existing, suffixSecret))
+		}
 		if clientSecret != "" {
 			seals = append(seals, pendingSeal{name: m2mName, value: clientSecret})
 		}
 	}
 
-	u2mRef := "@secret:" + registry.SecretName(route.ProviderDatabricks, wsID, "OAUTH")
+	u2m, u2mRef, u2mSeal := buildU2MCredential(ctx, store, wsID, sections, existing)
+	spec.U2M = &u2m
+	refs = append(refs, u2mRef)
+	if u2mSeal.value != "" {
+		seals = append(seals, u2mSeal)
+	}
+
+	if patSpec, patRef, patSeal := pickPATSection(ctx, store, wsID, sections, existing); patSpec != nil {
+		spec.PAT = patSpec
+		refs = append(refs, patRef)
+		if patSeal.value != "" {
+			seals = append(seals, patSeal)
+		}
+	}
+	return spec, clientID, refs, seals
+}
+
+func buildU2MCredential(
+	ctx context.Context, store *vault.Store, wsID route.ProfileID,
+	sections []auth.DBXSection, existing registry.ProfileSpec,
+) (route.U2MCredentialSpec, string, pendingSeal) {
+	u2mName := registry.SecretName(route.ProviderDatabricks, wsID, "OAUTH")
+	u2mRef := "@secret:" + u2mName
 	u2m := route.U2MCredentialSpec{ClientID: "databricks-cli", SecretRef: u2mRef}
 	if existing.AuthSpec.U2M != nil {
 		u2m.ClientID = cmp.Or(strings.TrimSpace(existing.AuthSpec.U2M.ClientID), u2m.ClientID)
@@ -398,17 +422,61 @@ func mergeGroupCredentials(
 		u2m.Scopes = slices.Clone(existing.AuthSpec.U2M.Scopes)
 		u2m.Disabled = existing.AuthSpec.U2M.Disabled
 	}
-	spec.U2M = &u2m
-	refs = append(refs, u2mRef)
+	migrated := migrateStoredSecret(ctx, store, u2mName, legacySecretCandidates(sections, existing, "OAUTH"))
+	return u2m, u2mRef, pendingSeal{name: u2mName, value: migrated}
+}
 
-	if patSpec, patRef, patSeal := pickPATSection(wsID, sections, existing); patSpec != nil {
-		spec.PAT = patSpec
-		refs = append(refs, patRef)
-		if patSeal.value != "" {
-			seals = append(seals, patSeal)
+func legacySecretCandidates(sections []auth.DBXSection, existing registry.ProfileSpec, suffix string) []string {
+	var out []string
+	switch suffix {
+	case suffixSecret:
+		if existing.AuthSpec.M2M != nil {
+			out = append(out, existing.AuthSpec.M2M.ClientSecretRef)
+		}
+		out = append(out, existing.AuthSpec.ClientSecretRef, existing.ClientSecretName)
+	case "OAUTH":
+		if existing.AuthSpec.U2M != nil {
+			out = append(out, existing.AuthSpec.U2M.SecretRef)
+		}
+		out = append(out, existing.AuthSpec.SecretRef, existing.SecretName)
+	case "PAT":
+		if existing.AuthSpec.PAT != nil {
+			out = append(out, existing.AuthSpec.PAT.SecretRef)
+		}
+		out = append(out, existing.AuthSpec.SecretRef, existing.SecretName)
+	}
+	if existing.ID != "" {
+		out = append(out, registry.SecretName(route.ProviderDatabricks, existing.ID, suffix))
+	}
+	for _, sec := range sections {
+		if id := route.ProfileID(sec.Name); id.Valid() {
+			out = append(out, registry.SecretName(route.ProviderDatabricks, id, suffix))
 		}
 	}
-	return spec, clientID, refs, seals
+	return out
+}
+
+func migrateStoredSecret(ctx context.Context, store *vault.Store, dstName string, candidates []string) string {
+	if store == nil || dstName == "" {
+		return ""
+	}
+	if existingVal, err := store.GetSecret(ctx, dstName); err == nil && existingVal != "" {
+		return ""
+	}
+	for _, raw := range candidates {
+		name := cleanRefName(raw)
+		if name == "" || name == dstName {
+			continue
+		}
+		if val, err := store.GetSecret(ctx, name); err == nil && val != "" {
+			return val
+		}
+	}
+	return ""
+}
+
+func cleanRefName(ref string) string {
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(ref), "@secret:"))
 }
 
 func pickM2MSection(sections []auth.DBXSection, existing registry.ProfileSpec) (clientID, sourceSec, secret string) {
@@ -430,18 +498,23 @@ func pickM2MSection(sections []auth.DBXSection, existing registry.ProfileSpec) (
 }
 
 func pickPATSection(
-	wsID route.ProfileID, sections []auth.DBXSection, existing registry.ProfileSpec,
+	ctx context.Context, store *vault.Store, wsID route.ProfileID,
+	sections []auth.DBXSection, existing registry.ProfileSpec,
 ) (*route.PATCredentialSpec, string, pendingSeal) {
+	patName := registry.SecretName(route.ProviderDatabricks, wsID, "PAT")
+	patRef := "@secret:" + patName
+	disabled := existing.AuthSpec.PAT != nil && existing.AuthSpec.PAT.Disabled
 	for _, sec := range sections {
 		if tok := strings.TrimSpace(sec.Token); tok != "" {
-			patName := registry.SecretName(route.ProviderDatabricks, wsID, "PAT")
-			patRef := "@secret:" + patName
-			disabled := existing.AuthSpec.PAT != nil && existing.AuthSpec.PAT.Disabled
 			return &route.PATCredentialSpec{SecretRef: patRef, Disabled: disabled},
 				patRef, pendingSeal{name: patName, value: tok}
 		}
 	}
 	if existing.AuthSpec.PAT != nil && strings.TrimSpace(existing.AuthSpec.PAT.SecretRef) != "" {
+		if migrated := migrateStoredSecret(ctx, store, patName, legacySecretCandidates(sections, existing, "PAT")); migrated != "" {
+			return &route.PATCredentialSpec{SecretRef: patRef, Disabled: disabled},
+				patRef, pendingSeal{name: patName, value: migrated}
+		}
 		cp := existing.AuthSpec.PAT.Clone()
 		if !strings.HasPrefix(cp.SecretRef, "@secret:") {
 			cp.SecretRef = "@secret:" + strings.TrimSpace(cp.SecretRef)
@@ -466,20 +539,20 @@ func selectPrimaryImportAuth(hasOAuthSection bool, spec route.AuthSpec) reach.Au
 
 func planWorkspaceOverlay(
 	store *vault.Store, reg *registry.Registry, workspaces []ImportWorkspace,
-) ([]byte, map[route.ProfileID]bool, []route.ProfileID, error) {
+) ([]byte, map[route.ProfileID]registry.ProfileSpec, []route.ProfileID, error) {
 	rows, err := loadOverlayRows(store)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	importedIDs, importedHosts, absorbedIDs := indexImportTargets(workspaces)
 	purgedSet := map[route.ProfileID]bool{}
-	keptIDs := rewriteDatabricksOverlay(rows, workspaces, importedIDs, importedHosts, absorbedIDs, purgedSet)
+	retained := rewriteDatabricksOverlay(rows, workspaces, importedIDs, importedHosts, absorbedIDs, purgedSet)
 	collectRegistryPurgedProfiles(reg, importedIDs, importedHosts, absorbedIDs, purgedSet)
 	doc, err := registry.MarshalOverlay(rows)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("databricks: encode providers overlay: %w", err)
 	}
-	return doc, keptIDs, slices.Sorted(maps.Keys(purgedSet)), nil
+	return doc, retained, slices.Sorted(maps.Keys(purgedSet)), nil
 }
 
 func loadOverlayRows(store *vault.Store) (map[route.ProviderID]registry.ProviderSpec, error) {
@@ -504,7 +577,7 @@ func rewriteDatabricksOverlay(
 	importedHosts map[string]bool,
 	absorbedIDs map[route.ProfileID]bool,
 	purgedSet map[route.ProfileID]bool,
-) map[route.ProfileID]bool {
+) map[route.ProfileID]registry.ProfileSpec {
 	row, ok := rows[route.ProviderDatabricks]
 	if !ok {
 		row = registry.ProviderSpec{ID: route.ProviderDatabricks}
@@ -524,17 +597,22 @@ func rewriteDatabricksOverlay(
 	}
 	row.Profiles = profiles
 	rows[route.ProviderDatabricks] = row
-	if gwRow, hasGW := rows[route.ProviderAIGateway]; hasGW {
-		for id := range gwRow.Profiles {
-			purgedSet[id] = true
+	if gwRow, hasGW := rows[route.ProviderAIGateway]; hasGW && len(workspaces) > 0 {
+		gwProfs := maps.Clone(gwRow.Profiles)
+		for id, prof := range gwProfs {
+			if shouldPurgeProfile(id, prof, importedIDs, importedHosts, absorbedIDs) {
+				delete(gwProfs, id)
+				purgedSet[id] = true
+			}
 		}
-		delete(rows, route.ProviderAIGateway)
+		if len(gwProfs) == 0 {
+			delete(rows, route.ProviderAIGateway)
+		} else {
+			gwRow.Profiles = gwProfs
+			rows[route.ProviderAIGateway] = gwRow
+		}
 	}
-	keptIDs := make(map[route.ProfileID]bool, len(profiles))
-	for id := range profiles {
-		keptIDs[id] = true
-	}
-	return keptIDs
+	return maps.Clone(profiles)
 }
 
 func indexImportTargets(
@@ -559,14 +637,17 @@ func shouldPurgeProfile(
 	id route.ProfileID, prof registry.ProfileSpec,
 	importedIDs map[route.ProfileID]bool, importedHosts map[string]bool, absorbedIDs map[route.ProfileID]bool,
 ) bool {
-	if importedIDs[id] {
+	if len(importedIDs) == 0 || importedIDs[id] {
 		return false
 	}
-	low := strings.ToLower(string(id))
-	if absorbedIDs[id] || strings.HasPrefix(low, "digitalbtd-") || strings.HasPrefix(low, registry.AIGatewayProfilePrefix) {
+	if absorbedIDs[id] {
 		return true
 	}
 	host := WorkspaceHost(prof, auth.DBXSection{})
+	if strings.HasPrefix(strings.ToLower(string(id)), registry.AIGatewayProfilePrefix) {
+		src, ok := registry.AIGatewaySourceProfile(id)
+		return (ok && importedIDs[src]) || (host != "" && importedHosts[host])
+	}
 	return host != "" && importedHosts[host]
 }
 
@@ -574,7 +655,7 @@ func collectRegistryPurgedProfiles(
 	reg *registry.Registry, importedIDs map[route.ProfileID]bool,
 	importedHosts map[string]bool, absorbedIDs map[route.ProfileID]bool, purgedSet map[route.ProfileID]bool,
 ) {
-	if reg == nil {
+	if reg == nil || len(importedIDs) == 0 {
 		return
 	}
 	for _, prof := range reg.AllProfiles(route.ProviderDatabricks) {
@@ -583,31 +664,28 @@ func collectRegistryPurgedProfiles(
 		}
 	}
 	for _, prof := range reg.AllProfiles(route.ProviderAIGateway) {
-		purgedSet[prof.ID] = true
+		if shouldPurgeProfile(prof.ID, prof, importedIDs, importedHosts, absorbedIDs) {
+			purgedSet[prof.ID] = true
+		}
 	}
 }
 
 func collectObsoleteSecrets(
 	store *vault.Store, workspaces []ImportWorkspace,
-	keptIDs map[route.ProfileID]bool, purgedProfiles []route.ProfileID,
+	retained map[route.ProfileID]registry.ProfileSpec, purgedProfiles []route.ProfileID,
 ) ([]string, error) {
-	if store == nil {
+	if store == nil || len(workspaces) == 0 {
 		return nil, nil
 	}
 	names, err := store.ListSecrets()
 	if err != nil {
 		return nil, fmt.Errorf("databricks: list vault secrets: %w", err)
 	}
-	keep := activeWorkspaceSecrets(keptIDs)
-	prefixes := absorbedSecretPrefixes(workspaces, keptIDs, purgedProfiles)
+	keep := activeWorkspaceSecrets(retained)
+	prefixes := absorbedSecretPrefixes(workspaces, retained, purgedProfiles)
 	var obsolete []string
 	for _, name := range names {
-		if keep[name] {
-			continue
-		}
-		if strings.HasPrefix(name, "AI_GATEWAY_GW_") ||
-			strings.HasPrefix(name, "DATABRICKS_DIGITALBTD_") ||
-			hasAnyPrefix(name, prefixes) {
+		if !keep[name] && hasAnyPrefix(name, prefixes) {
 			obsolete = append(obsolete, name)
 		}
 	}
@@ -615,22 +693,44 @@ func collectObsoleteSecrets(
 	return obsolete, nil
 }
 
-func activeWorkspaceSecrets(keptIDs map[route.ProfileID]bool) map[string]bool {
-	keep := make(map[string]bool, len(keptIDs)*5)
-	for id := range keptIDs {
+func activeWorkspaceSecrets(retained map[route.ProfileID]registry.ProfileSpec) map[string]bool {
+	keep := make(map[string]bool, len(retained)*6)
+	addRef := func(ref string) {
+		if name := cleanRefName(ref); name != "" {
+			keep[name] = true
+		}
+	}
+	for id, prof := range retained {
 		for _, suffix := range []string{suffixSecret, suffixAccess, suffixClientID, "OAUTH", "PAT"} {
 			keep[registry.SecretName(route.ProviderDatabricks, id, suffix)] = true
+		}
+		addRef(prof.SecretName)
+		addRef(prof.ClientSecretName)
+		addRef(prof.AuthSpec.SecretRef)
+		addRef(prof.AuthSpec.ClientIDRef)
+		addRef(prof.AuthSpec.ClientSecretRef)
+		if prof.AuthSpec.M2M != nil {
+			addRef(prof.AuthSpec.M2M.ClientSecretRef)
+		}
+		if prof.AuthSpec.U2M != nil {
+			addRef(prof.AuthSpec.U2M.SecretRef)
+		}
+		if prof.AuthSpec.PAT != nil {
+			addRef(prof.AuthSpec.PAT.SecretRef)
 		}
 	}
 	return keep
 }
 
 func absorbedSecretPrefixes(
-	workspaces []ImportWorkspace, keptIDs map[route.ProfileID]bool, purgedProfiles []route.ProfileID,
+	workspaces []ImportWorkspace,
+	retained map[route.ProfileID]registry.ProfileSpec,
+	purgedProfiles []route.ProfileID,
 ) []string {
 	seen := map[string]bool{}
-	add := func(id route.ProfileID) {
-		if id == "" || keptIDs[id] || strings.HasPrefix(strings.ToLower(string(id)), registry.AIGatewayProfilePrefix) {
+	addDBX := func(id route.ProfileID) {
+		if _, kept := retained[id]; id == "" || kept ||
+			strings.HasPrefix(strings.ToLower(string(id)), registry.AIGatewayProfilePrefix) {
 			return
 		}
 		prefix := strings.TrimSuffix(registry.SecretName(route.ProviderDatabricks, id, "X"), "X")
@@ -638,15 +738,27 @@ func absorbedSecretPrefixes(
 			seen[prefix] = true
 		}
 	}
+	addGW := func(gwID route.ProfileID) {
+		prefix := strings.TrimSuffix(registry.SecretName(route.ProviderAIGateway, gwID, "X"), "X")
+		if prefix != "" && prefix != "AI_GATEWAY_" {
+			seen[prefix] = true
+		}
+	}
 	for _, ws := range workspaces {
+		addGW(registry.AIGatewayProfileID(ws.Profile))
 		for _, sec := range ws.Sections {
 			if !strings.EqualFold(sec, string(ws.Profile)) {
-				add(route.ProfileID(sec))
+				addDBX(route.ProfileID(sec))
 			}
 		}
 	}
 	for _, id := range purgedProfiles {
-		add(id)
+		if strings.HasPrefix(strings.ToLower(string(id)), registry.AIGatewayProfilePrefix) {
+			addGW(id)
+			continue
+		}
+		addDBX(id)
+		addGW(registry.AIGatewayProfileID(id))
 	}
 	return slices.Sorted(maps.Keys(seen))
 }
