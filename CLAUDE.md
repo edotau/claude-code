@@ -66,6 +66,10 @@ Dispatch with the roster types in `agents/` rather than generic built-ins (`rule
   explaining why, invariants, or gotchas.
 - Edit in disjoint worktrees when running parallel lanes; root-shared files (`go.mod`, `go.sum`, `internal/assets/layers.toml`,
   `README.md`, `Makefile`, `CLAUDE.md`, `internal/cli/root.go`) are owned by the root coordinator.
+- Unless told otherwise, after verifying a change, automatically commit it (or land the lane) and run `make install`
+  when no active or in-flight processes are using it (`claude-code gateway proxy --status` shows `inflight=0 leases=0`
+  and `claude-code agents dashboard --tree --status running` reports no running dispatches; if busy, commit/land first
+  and hold `make install` until idle). Do not push unless asked.
 - Every plan file in `plans/<repo name>/` uses `YYYY-MM-DD-<slug>.md` (drafts go under `state/drafts/<repo name>/`).
 - For Jev / System One integrations, keep control flow and deterministic checks in Go, send lean structured JSON
   (`what`/`not_for`/`examples` criteria) in one prefix-cached batch, and threshold calibrated probabilities rather than
