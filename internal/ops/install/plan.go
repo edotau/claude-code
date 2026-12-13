@@ -37,6 +37,7 @@ const (
 	KindIndex    Kind = "index"
 	KindHooks    Kind = "hooks"
 	KindLink     Kind = "link"
+	KindPlugin   Kind = "plugin"
 )
 
 // Step is one planned action and, after Apply, its result.
@@ -79,6 +80,7 @@ type Options struct {
 	GoCommand   string
 	SeedContent []byte       // default is generated: hook bindings from the hook binary plus the status line
 	AgentHooks  []AgentHooks // other agents' hook files; each is synced when its agent's directory exists
+	Plugins     []string     // Claude Code plugin ids to install (TemplatePlugins); none plans no plugin step
 }
 
 func (o Options) binaries() []Binary {
@@ -106,6 +108,7 @@ func Plan(o Options) []Step {
 		steps = append(steps, planBuild(o, b)...)
 	}
 	steps = append(steps, planSettings(o))
+	steps = append(steps, planPlugins(o)...)
 	steps = append(steps, planIndexes(o)...)
 	steps = append(steps, planAgentHooks(context.Background(), o)...)
 	return append(steps, PlanLinks(o.Root, o.Links, o.Replace)...)

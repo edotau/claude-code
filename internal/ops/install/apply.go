@@ -35,8 +35,13 @@ func run(ctx context.Context, o Options, s *Step, prior []Step) {
 		return
 	case Keep:
 		s.Status = Kept
-		if s.Kind == KindSettings {
+		switch s.Kind {
+		case KindSettings:
 			reconcileHooks(ctx, o, s, true)
+		case KindPlugin:
+			if err := dropUserPlugin(o, s); err != nil {
+				s.Status, s.Reason = Failed, err.Error()
+			}
 		}
 		return
 	}
@@ -61,6 +66,8 @@ func run(ctx context.Context, o Options, s *Step, prior []Step) {
 		err = syncAgentHooks(ctx, o, s)
 	case KindLink:
 		err = link(s)
+	case KindPlugin:
+		err = installPlugin(ctx, o, s)
 	}
 	finish(s, err)
 }

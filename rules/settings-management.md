@@ -37,6 +37,13 @@ claude-code install [--dry-run] [--bin-dir D] [--replace] [--root R] [--config-d
   `--dry-run` shows `keep ... will fix: ...`. A file whose layout the writer cannot reproduce byte for byte (one
   line, CRLF) is left alone and the findings are listed; `claude-code configure fmt` gives it a layout that works.
   Entries under a wrong key, matchers and timeouts are reported by `doctor hooks`, never edited.
+- **Plugins:** after settings, one step per plugin the template's `enabledPlugins` turns on (`gopls-lsp`,
+  `clangd-lsp`): a plugin native `claude plugin list` lacks is installed at user scope, else `unchanged`. The
+  `enabledPlugins` entry that adds to `settings.json`, or one already there for a template plugin, is removed in one
+  backed-up edit, since the launch snapshot enables it. A language server command missing from `PATH` (`gopls`,
+  `clangd`) is listed as open. clangd runs `--background-index` and indexes only files in a project's
+  `compile_commands.json` (`cmake -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`, or `bear -- make`), writing
+  `.cache/clangd/index/` under the project root.
 - After settings, two index steps run: `memory` (`memory.db` and `MEMORY.md`; a missing `memory/` is created empty)
   and `guidance` (`guidance.db`). Each reports `unchanged` when current; a failure is reported and the links still run.
 - **Other agents' hook files** (codex, copilot, gemini, opencode) are synced after the indexes when the agent's

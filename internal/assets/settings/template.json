@@ -55,6 +55,7 @@
   "outputStyle": "Concise",
   "disableClaudeAiConnectors": true,
   "enabledPlugins": {
+    "clangd-lsp@claude-plugins-official": true,
     "gopls-lsp@claude-plugins-official": true
   },
   "spinnerTipsEnabled": false,

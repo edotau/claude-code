@@ -105,7 +105,7 @@ func Rows(steps []Step, base string) []installRow {
 }
 
 func sameOutcome(a, b Step) bool {
-	return a.Kind == b.Kind && a.Kind != KindLink && a.Status == b.Status && a.Status != Failed &&
+	return a.Kind == b.Kind && a.Kind != KindLink && a.Kind != KindPlugin && a.Status == b.Status && a.Status != Failed &&
 		a.Reason == b.Reason && filepath.Dir(a.Path) == filepath.Dir(b.Path)
 }
 
@@ -144,6 +144,8 @@ func installLabel(s Step, base string) string {
 		return label + " -> " + s.Target
 	case KindIndex:
 		return s.Name + " index"
+	case KindPlugin:
+		return s.Name + " plugin"
 	}
 	if label == "" {
 		return s.Name
