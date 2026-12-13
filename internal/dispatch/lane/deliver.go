@@ -50,12 +50,28 @@ func Deliver(ctx context.Context, o DeliverOpts) (Delivery, error) {
 		return d, err
 	}
 	if d.Landed, err = gitx.IsAncestor(ctx, o.Repo, tip, "refs/heads/"+o.Lane.Target); err != nil || d.Landed {
+		if err == nil && len(files) == 0 && strings.TrimSpace(o.Gate) != "" {
+			return gateUnedited(ctx, o, d)
+		}
 		return d, err
 	}
 	if _, err := Enqueue(ctx, o.Repo, string(o.Lane.Name)); err != nil {
 		return d, err
 	}
 	return awaitLanding(ctx, o, d, tip)
+}
+
+// gateUnedited runs the gate in a lane that edited nothing, so a read-only task's verify still decides its outcome.
+func gateUnedited(ctx context.Context, o DeliverOpts, d Delivery) (Delivery, error) {
+	res, err := RunGate(ctx, o.Lane.Path, o.Gate)
+	if err != nil {
+		return d, err
+	}
+	if !res.Passed {
+		d.Landed = false
+		d.Reason = fmt.Sprintf("gate %q failed (exit %d): %s", o.Gate, res.ExitCode, strings.TrimSpace(res.Output))
+	}
+	return d, nil
 }
 
 // awaitLanding runs the train, or waits on the leader running it, until sha is on the target or was ejected.
