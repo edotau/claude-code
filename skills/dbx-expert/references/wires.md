@@ -32,9 +32,11 @@ Vendor SDK clients pointed at the gateway directly take these base URLs on `<wor
 the SDK appends it, and it has no Responses API), Gemini `/ai-gateway/gemini/v1beta/models/<model>:generateContent`.
 
 **Antigravity 60 s header cutoff:** `agy` drops and retries a request when no response headers arrive within 60 s.
-Upstream `ug agy` answers `200 text/event-stream` itself at 30 s, then sends keepalives. Our `ladder/stream.go` writes
-headers only after the upstream responds and then keeps alive every 15 s, so a turn whose first upstream byte takes
-over 60 s is retried by `agy`.
+For a Gemini-wire stream still waiting on its upstream (or in a retry pause) at 30 s, the walker sends `200
+text/event-stream` and a `: keepalive` comment every 15 s (`earlyHeadersAfter`, `clientWriter.whileWaiting` in
+`ladder/stream.go`). Failover still runs, since a comment is no answer; a failure after that arrives as a final
+`data: {"error": ...}` event, and the ledger row keeps the error status. Other wires keep headers until the upstream
+answers.
 
 ## Loopback proxy path tags: `/p/<profile>` vs `/p/<profile>/g`
 

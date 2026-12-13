@@ -28,6 +28,10 @@ type clientWriter struct {
 	wrote    bool
 	sentHead bool
 	err      error
+	// early is when a stream still waiting on an upstream gets 200 headers; zero turns early headers off.
+	early time.Time
+	// lastComment is the last early keepalive, so the next wait keeps the 15 s spacing.
+	lastComment time.Time
 }
 
 func newClientWriter(rw http.ResponseWriter) *clientWriter {
@@ -90,6 +94,70 @@ func (c *clientWriter) Flush() error {
 
 // sseKeepaliveInterval bounds silent reasoning pauses before an SSE comment frame keeps proxies and clients alive.
 var sseKeepaliveInterval = 15 * time.Second
+
+// earlyHeadersAfter is when a waiting Gemini-wire stream gets 200 headers: agy retries after 60 s without headers.
+var earlyHeadersAfter = 30 * time.Second
+
+// writeComment sends an SSE keepalive, putting 200 stream headers out first; it is no answer, so the walk may move on.
+func (c *clientWriter) writeComment() error {
+	if c.err != nil {
+		return c.err
+	}
+	if !c.sentHead {
+		c.rw.Header().Set("Content-Type", "text/event-stream")
+		c.rw.Header().Set("Cache-Control", "no-cache")
+		c.rw.WriteHeader(http.StatusOK)
+		c.status, c.sentHead = http.StatusOK, true
+	}
+	if _, err := io.WriteString(c.rw, ": keepalive\n\n"); err != nil {
+		c.err = err
+		return err
+	}
+	c.lastComment = time.Now()
+	return c.Flush()
+}
+
+// whileWaiting runs wait while a goroutine sends early headers and keepalives; wait must not touch c meanwhile.
+func (c *clientWriter) whileWaiting(ctx context.Context, wait func()) {
+	if c.early.IsZero() || c.wrote {
+		wait()
+		return
+	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	go c.earlyLoop(ctx, stop, done)
+	wait()
+	close(stop)
+	<-done
+}
+
+// pause is the walker's retry pause, kept alive for the client like an upstream wait.
+func (c *clientWriter) pause(ctx context.Context, wait time.Duration) (ok bool) {
+	c.whileWaiting(ctx, func() { ok = pause(ctx, wait) })
+	return ok
+}
+
+func (c *clientWriter) earlyLoop(ctx context.Context, stop, done chan struct{}) {
+	defer close(done)
+	next := c.early
+	if c.sentHead {
+		next = c.lastComment.Add(sseKeepaliveInterval)
+	}
+	timer := time.NewTimer(max(time.Until(next), 0))
+	defer timer.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			if c.writeComment() != nil {
+				return
+			}
+			timer.Reset(sseKeepaliveInterval)
+		}
+	}
+}
 
 // keepaliveWriter serializes SSE frames with periodic ": keepalive" comments during long reasoning pauses.
 type keepaliveWriter struct {
@@ -226,7 +294,19 @@ func writeError(out *clientWriter, wire route.Wire, ce *upstream.CallError) {
 	if ce.Message != "" {
 		message += ": " + ce.Message
 	}
-	_, _ = out.Write(errorBody(wire, string(ce.Kind), message))
+	body := errorBody(wire, string(ce.Kind), message)
+	if out.sentHead { // early headers opened an SSE stream: the error is its last event, and the ledger keeps the code
+		body = append(append([]byte(sseErrorPrefix(wire)), body...), "\n\n"...)
+		out.status = code
+	}
+	_, _ = out.Write(body)
+}
+
+func sseErrorPrefix(wire route.Wire) string {
+	if wire == route.WireAnthropic {
+		return "event: error\ndata: "
+	}
+	return "data: "
 }
 
 // setRetryAfter paces client retries in whole seconds, at least 1; zero leaves the header off.

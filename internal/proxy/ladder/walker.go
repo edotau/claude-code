@@ -180,6 +180,9 @@ func (w *Walker) Serve(ctx context.Context, call Call, rw http.ResponseWriter) R
 	}
 	start := w.cfg.Now()
 	out := newClientWriter(rw)
+	if call.Stream && call.Wire == route.WireGemini && earlyHeadersAfter > 0 {
+		out.early = time.Now().Add(earlyHeadersAfter)
+	}
 	res := Result{}
 	src, err := w.cfg.Codecs.For(call.Wire)
 	if err != nil {
@@ -360,7 +363,7 @@ func (w *Walker) after(
 		return stepReplay
 	}
 	rule := w.noteFailure(t, ce)
-	if rule == meter.BillingRuleRetry && !waited[key] && pause(ctx, ce.RetryAfter) {
+	if rule == meter.BillingRuleRetry && !waited[key] && out.pause(ctx, ce.RetryAfter) {
 		waited[key] = true
 		return stepReplay
 	}
@@ -423,7 +426,8 @@ func (w *Walker) exchange(
 	wireTarget := target
 	wireTarget.Model = wireModel
 	req := upstream.Request{Target: wireTarget, Body: body, Header: call.Header, Stream: call.Stream, Profiles: w.cfg.Profiles}
-	resp, err := w.cfg.Sender.Do(ctx, req)
+	var resp *upstream.Response
+	out.whileWaiting(ctx, func() { resp, err = w.cfg.Sender.Do(ctx, req) })
 	if err != nil {
 		return upstream.AsCallError(err), 0, 0, rep
 	}
