@@ -81,7 +81,7 @@ func (h *handler) handback(ctx context.Context, in event.HookInput) string {
 	issue := footerIssue(message)
 	schema, detail := "absent", ""
 	if in.Event == event.SubagentStop { // a session's own Stop is not a hand-back
-		schema, detail = schemaIssue(message)
+		schema, detail = schemaIssue(message, subagents.BriefText(in.Prompt).Brief().DoneCheck != "")
 	}
 	// Log shape, not answer text: handbacks may contain private task material.
 	h.logger.InfoContext(ctx, "spawn handback summary", "event", in.Event, "session", in.SessionID,
@@ -100,6 +100,9 @@ func (h *handler) handback(ctx context.Context, in event.HookInput) string {
 }
 
 func formatHandbackAdvisory(issue, schema, detail string) string {
+	if issue == "ok" && schema == "unverified" {
+		return "Handback advisory: edits reported without verification. Check the changed revision independently."
+	}
 	if issue == "ok" && (schema == "ok" || schema == "absent") {
 		return ""
 	}
@@ -161,7 +164,7 @@ func transcriptHandback(tail string) string {
 
 // schemaIssue checks a hand-back's final JSON object against subagents.Handback. The code is a closed word that is
 // safe to log; the detail quotes the reply and goes only into the advisory.
-func schemaIssue(message string) (code, detail string) {
+func schemaIssue(message string, checkRequested bool) (code, detail string) {
 	object, found := finalObject(message)
 	if !found {
 		return "absent", ""
@@ -174,6 +177,9 @@ func schemaIssue(message string) (code, detail string) {
 	}
 	if !hb.Status.IsValid() {
 		return "bad_status", fmt.Sprintf("status %q is not DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED", hb.Status)
+	}
+	if checkRequested && hb.Status.Done() && len(hb.Changes) > 0 && strings.TrimSpace(strings.Join(hb.Verify, "")) == "" {
+		return "unverified", "missing verification"
 	}
 	return "ok", ""
 }

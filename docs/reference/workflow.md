@@ -7,6 +7,26 @@ scope: global
 Scope tiers, `graph split`, where plans live, worktree lanes, the commit steps and coordination records. The short
 form is the rule: [rules/agents-providers.md](../../rules/agents-providers.md).
 
+## Delegation evidence
+
+`claude-code plan run` gives a successor the checked predecessor revision, check, reported summary and unresolved
+items when available. Reports are not independent proof. A checkpoint under `runs/deliveries` identifies the
+repository, collector and order definition. On restart a matching landed receipt and collector ancestry repair a
+missed tick. An ambiguous delivery is reported for inspection, not replayed. A confirmed ejection can be retried.
+The run's `integration` result distinguishes a retained collector from `landed` or `already_integrated`; `partial`
+describes the task run independently. The finish log records the integration outcome.
+
+Dispatch `evidence.workspace` compares Git-visible state around tool-enabled work. `changed` includes HEAD-only
+movement, so `delta` can be empty. The older `changed` field lists dirty files, not attribution. Unavailable or
+incomplete observations are unknown. Bounds are 2 MiB of status output, 2048 dirty paths and 16 MiB of content.
+An absent `terminal` means no driver observation; `confirmed` refers to an end signal, not a successful answer.
+
+`claude-code review run --reviewers 2 --require-all` requires both requested families to judge each shard.
+`--quorum 2` asks for at least two distinct judgments per shard. These alternatives require model reviewers.
+By default a slower reviewer can be hedged once a peer judged the shard, but a genuine error still counts.
+Open findings above the selected bar and interruptions take precedence over a clean vote. Round `coverage` lists
+families, lenses, failures and hedges. Test-change advisories identify candidates for inspection, not findings.
+
 ## Workflow
 
 Classify -> review -> intel -> research + plan -> refine -> dispatch -> lane gate -> land -> clean/push.

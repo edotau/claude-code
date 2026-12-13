@@ -126,7 +126,8 @@ the brief fields a prompt of 40 characters or more lacks (`subagents.BriefText.B
 read-only, done check) as context. At `SubagentStop` it checks the hand-back's footer and JSON object, reading the
 payload's `last_assistant_message` or, when the report went through the `SubagentHandback` tool, the subagent's own
 transcript (`agent_transcript_path`); that event has no context channel, so its advisory is shown as a
-`systemMessage`.
+`systemMessage`. When the supplied brief requests a done check, a completed hand-back listing `changes` without
+verification also gets an advisory. A `files` list alone can describe inspection and does not trigger this notice.
 
 ## `quality` module (`internal/hooks/quality`)
 
@@ -138,6 +139,8 @@ the path (`{"schema":1,"path":...}`, written whole, so a later edit replaces it)
   `.py` (`ruff`/`black`), `.sh`/`.bash` (`shfmt`), `.rs` (`rustfmt`), and config-gated `.ts`/`.js`/`.css`/`.html`
   (`biome`/`prettier`) and `.toml` (`taplo`). It then reports up to 10 repo lint findings (Go quality caps, `bash -n`,
   `json.Valid`, `mdsmith`, `ruff`). Any file locked or past the 1.5 s budget is queued in `state/quality/<session>.q/`.
+- For Go and TypeScript test replacements, the first 128 KiB of complete edits are compared for fewer checks or
+  additional skips. This is a prompt to inspect coverage, not a verdict. Whole-file writes have no before image.
 - The same pass reports plan filing: a draft saved under the drafts directory, a misnamed plan, an index row with no
   file, and a finished plan it moved to the archive (`plans.go`; the one module that reports on a file after an edit).
 - At `Stop` (deadline 10 s, formatters end 3 s earlier) it claims any queued rows by renaming each to `.taken-<pid>`,

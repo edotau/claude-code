@@ -40,6 +40,14 @@ func FormatText(w io.Writer, review subagents.Review) {
 	for _, round := range review.Rounds {
 		fmt.Fprintf(w, "round %d: %s  reviewers: %d  findings: %d\n",
 			round.N, round.Verdict, len(round.Reviewers), len(round.Findings))
+		for _, shard := range round.Coverage {
+			fmt.Fprintf(w, "  %s: %d/%d families required, %d scheduled, %d hedged, %d failed; families=%s lenses=%s\n",
+				shard.Shard, len(shard.Families), shard.Required, shard.Scheduled, shard.Hedged, shard.Failed,
+				strings.Join(shard.Families, ","), strings.Join(shard.Lenses, ","))
+		}
+		for _, note := range round.Advisories {
+			fmt.Fprintf(w, "  advisory: %s\n", note)
+		}
 		for _, rr := range round.Reviewers {
 			line := fmt.Sprintf("  reviewer %-12s %-8s %s", rr.Step, rr.Status, rr.Route.DisplayModel())
 			fmt.Fprintln(w, textx.Truncate(line, 80))

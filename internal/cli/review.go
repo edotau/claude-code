@@ -36,7 +36,7 @@ func NewReviewVerb() verb.Verb {
 
 var reviewValueFlags = []string{
 	"base", "head", "author-family", "rounds", "bar", "level", "max-findings",
-	"reviewers", "families", "focus", "repo", "format", "shard-bytes",
+	"reviewers", "quorum", "families", "focus", "repo", "format", "shard-bytes",
 	"resolution", "cite", "reason", "lane", "fix-lane", "pool", "max-iter", "next-files",
 	"features", "max-lines", "max-bytes",
 }
@@ -201,6 +201,8 @@ func newReviewLoopFlagSet(a *reviewLoopArgs) *flag.FlagSet {
 	fs.StringVar(&a.level, "level", "", "alias for --bar (default HIGH+ inline; MEDIUM+ with --async-fix)")
 	fs.IntVar(&a.cfg.MaxFindings, "max-findings", review.DefaultMaxFindings, "cap triaged findings (0 = uncapped)")
 	fs.IntVar(&a.reviewers, "reviewers", 0, "number of other-family reviewers (default 1, 2 on security paths)")
+	fs.IntVar(&a.cfg.Quorum, "quorum", 0, "minimum distinct judged families per shard")
+	fs.BoolVar(&a.cfg.RequireAll, "require-all", false, "require every requested family to judge every shard")
 	fs.StringVar(&a.familiesCSV, "families", "", "comma-separated reviewer families (e.g. gpt,gemini)")
 	fs.StringVar(&a.focusCSV, "focus", "", "comma-separated lenses (correctness,bugs,security,perf,simplify,robustness)")
 	fs.BoolVar(&a.cfg.NoLLM, "no-llm", false, "run pure-Go static pre-pass only without LLM reviewers")
@@ -313,7 +315,8 @@ func execReviewLoopWith(
 		return subagents.Review{}, err
 	}
 	defer closeReg()
-	want := review.ResolveReviewerCount(wantReviewers, cfg.Families, files)
+	want := max(cfg.Quorum, review.ResolveReviewerCount(wantReviewers, cfg.Families, files))
+	cfg.Requested = want
 	disp, reachable, err := newReviewDispatcher(ctx, reg, cfg.AuthorFamily, cfg.Families, want)
 	if err != nil {
 		return subagents.Review{}, err
@@ -385,7 +388,7 @@ func newReviewDispatcher(
 	normAuthor := review.NormalizeFamily(author)
 	for _, fam := range candidates {
 		norm := review.NormalizeFamily(fam)
-		if norm == "" || norm == normAuthor {
+		if _, selected := plans[norm]; selected || norm == "" || norm == normAuthor {
 			continue
 		}
 		agent, ok := review.FamilyAgents[norm]
@@ -525,6 +528,8 @@ type reviewScopeIn struct {
 }
 
 type reviewRunIn struct {
+	Quorum       int        `json:"quorum"`
+	RequireAll   bool       `json:"require_all"`
 	Repo         string     `json:"repo"`
 	Base         string     `json:"base"`
 	Head         string     `json:"head"`
@@ -678,6 +683,7 @@ func runReviewRunBuiltin(
 	cfg := review.Config{
 		Repo: in.Repo, Base: in.Base, Head: in.Head, AuthorFamily: in.AuthorFamily,
 		Bar: bar, MaxFindings: maxF, Families: in.Families, Focus: in.Focus,
+		Quorum: in.Quorum, RequireAll: in.RequireAll,
 		Rounds: in.Rounds, NoLLM: in.NoLLM, FinalPhase: in.Final,
 		ReviewerTimeout: review.ReviewerTimeSlow, // the longest typed reviewer time; RunReview applies each agent's own
 		Limiter:         workflow.LimiterFromContext(ctx),

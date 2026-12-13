@@ -16,8 +16,30 @@ import (
 // owner's main session is told to finish the run (owner, 2026-12-13, D3).
 const TakeoverFailedSuffix = ".takeover-failed"
 
+type ExecutionEvidence struct {
+	ToolsRequested bool      `json:"tools_requested"`
+	ReadOnly       bool      `json:"read_only"`
+	ToolsObserved  bool      `json:"tools_observed"`
+	Schema         int       `json:"schema"`
+	Workspace      string    `json:"workspace,omitempty"`
+	Delta          []string  `json:"delta,omitempty"`
+	Terminal       string    `json:"terminal,omitempty"`
+	LastActivity   time.Time `json:"last_activity,omitzero"`
+	LastProgress   time.Time `json:"last_progress,omitzero"`
+	ActiveTools    int       `json:"active_tools,omitempty"`
+	NoEdit         bool      `json:"no_edit,omitempty"`
+}
+
+func (evidence *ExecutionEvidence) SetTerminal(observed bool) {
+	evidence.Schema, evidence.Terminal = 1, "missing"
+	if observed {
+		evidence.Terminal = "confirmed"
+	}
+}
+
 // Dispatch records one attempt, not the verdict of its owning step; Limit identifies a reached cap (C8).
 type Dispatch struct {
+	Evidence        ExecutionEvidence     `json:"evidence,omitzero"`
 	Schema          int                   `json:"schema"`
 	ID              ids.DispatchID        `json:"id"`
 	Trace           Trace                 `json:"trace"`
@@ -69,6 +91,7 @@ type LaunchReceipt struct {
 
 // Completion is the terminal result delivered by one attempt, not a judgment of the owning step.
 type Completion struct {
+	Evidence        ExecutionEvidence     `json:"evidence,omitzero"`
 	Trace           Trace                 `json:"trace"`
 	Status          status.DispatchStatus `json:"status"`
 	ErrorKind       status.ErrorKind      `json:"error_kind,omitempty"`
@@ -97,6 +120,7 @@ type Completion struct {
 
 // Envelope is the versioned dispatch JSON result; partial output never implies success.
 type Envelope struct {
+	Evidence        ExecutionEvidence     `json:"evidence,omitzero"`
 	Schema          int                   `json:"schema"`
 	Trace           Trace                 `json:"trace"`
 	Status          status.DispatchStatus `json:"status"`

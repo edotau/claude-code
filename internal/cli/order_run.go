@@ -158,7 +158,8 @@ func executePlanRun(
 	}
 	lanes.store = store
 	sched := &workflow.Scheduler{
-		Store: store, Concurrency: concurrency, Gates: doc.Gates, Land: lanes.land,
+		PrepareOrder: lanes.prepareOrder,
+		Store:        store, Concurrency: concurrency, Gates: doc.Gates, Land: lanes.land,
 		RunOrder: func(octx context.Context, ord subagents.Order, _ subagents.Trace) (subagents.Completion, error) {
 			ln, err := lanes.open(octx, ord)
 			if err != nil {
@@ -168,8 +169,24 @@ func executePlanRun(
 		},
 	}
 	out, err := sched.Run(ctx, subagents.Run{Schema: 1, ID: runID, Plan: doc.ID, Orders: orders})
-	err = errors.Join(err, lanes.finish(ctx, streams.Err))
 	notPassed := out.Nodes[string(runID)] != status.WorkPassed
+	err = errors.Join(err, lanes.integrate(ctx, streams.Err, notPassed, &out))
+	return renderPlanResult(streams, format, doc.ID, out, err)
+}
+
+func (p *planLanes) integrate(ctx context.Context, output io.Writer, partial bool, out *workflow.RunStatus) error {
+	p.integration = subagents.Integration{Status: "retained", Partial: partial, Collector: p.collector.Branch}
+	started := time.Now()
+	err := p.finish(ctx, output)
+	out.Integration = &p.integration
+	if logErr := p.store.AppendFinish(started, workflow.FinishEvent{Phase: "integration", Integration: out.Integration}); logErr != nil {
+		fmt.Fprintf(output, "record integration: %v\n", logErr)
+	}
+	return err
+}
+
+func renderPlanResult(streams verb.IO, format string, id ids.PlanID, out workflow.RunStatus, err error) int {
+	notPassed := out.Integration.Partial
 	if format == "json" {
 		if code := verb.WriteJSONExit(streams, out); code != verb.ExitOK {
 			return code
@@ -179,7 +196,9 @@ func executePlanRun(
 		}
 		return verb.ExitOK
 	}
-	fmt.Fprintf(streams.Out, "run %s (%s): %s (%d nodes)\n", out.Run, doc.ID, out.Nodes[string(runID)], len(out.Nodes))
+	fmt.Fprintf(streams.Out, "run %s (%s): %s (%d nodes)\n", out.Run, id, out.Nodes[string(out.Run)], len(out.Nodes))
+	fmt.Fprintf(streams.Out, "collector %s: %s partial=%t reviewed=%s landed=%s\n", out.Integration.Collector,
+		out.Integration.Status, notPassed, out.Integration.Reviewed, out.Integration.Landed)
 	if err != nil {
 		return verb.FailRuntime(streams, "plan run", err)
 	}
@@ -192,8 +211,8 @@ func executePlanRun(
 func runScheduledOrder(
 	ctx context.Context, reg *agents.DriverRegistry, workdir string, ord subagents.Order,
 ) (subagents.Completion, error) {
-	rf := orderFlags(ord)
-	rp, err := gateway.PlanOrWiden(ctx, ord.Route.Agent, gateway.WithProfileProvider(ctx, rf))
+	task := orderPrompt(ord)
+	rp, err := planOrderRoute(ctx, ord, task)
 	if err != nil {
 		return subagents.Completion{Status: status.DispatchFailed, Error: err.Error()}, err
 	}
@@ -206,20 +225,37 @@ func runScheduledOrder(
 		return subagents.Completion{Status: status.DispatchFailed, Error: err.Error()}, err
 	}
 	res, err := agents.RunDispatch(ctx, reg, agents.DispatchRun{
-		Plan: rp, Workdir: workdir, Prompt: rf.Task, Owns: ord.Owns, Role: role, Tools: true, OutputSchema: schema,
+		Plan: rp, Workdir: workdir, Prompt: task, Owns: ord.Owns, Role: role, Tools: role != subagents.RoleReviewer, OutputSchema: schema,
 	})
 	return res.Completion, err
 }
 
-// orderFlags is the gateway request an order's route block makes, shared by the preflight and the run.
-func orderFlags(ord subagents.Order) gateway.ResolveFlags {
-	return gateway.ResolveFlags{
+func planOrderRoute(ctx context.Context, ord subagents.Order, task string) (route.RoutePlan, error) {
+	runner := ord.Route.Runner
+	reviewer := ord.Brief != nil && ord.Brief.Role == subagents.RoleReviewer
+	if reviewer {
+		if runner != "" && runner != subagents.ReviewerRunner {
+			return route.RoutePlan{}, fmt.Errorf("read-only reviewer requires the %s runner; got %q", subagents.ReviewerRunner, runner)
+		}
+		runner = subagents.ReviewerRunner
+	}
+	flags := gateway.ResolveFlags{
 		Provider: string(ord.Route.Provider), Profile: string(ord.Route.Profile),
-		Model: string(ord.Route.Model), Runner: string(ord.Route.Runner),
+		Model: string(ord.Route.Model), Runner: string(runner),
 		Tier: string(ord.Route.Tier), Effort: string(ord.Route.Effort),
 		Pool: string(ord.Route.Pool), Fallback: string(ord.Route.Fallback),
-		Direct: ord.Route.Direct, Batch: true, Task: orderPrompt(ord),
+		Direct: ord.Route.Direct, Batch: true, Task: task,
 	}
+	resolved, err := gateway.PlanOrWiden(ctx, ord.Route.Agent, gateway.WithProfileProvider(ctx, flags))
+	if err != nil || !reviewer {
+		return resolved, err
+	}
+	for _, hop := range resolved.Hops {
+		if hop.Route.Runner != subagents.ReviewerRunner {
+			return route.RoutePlan{}, fmt.Errorf("read-only reviewer requires the %s runner; got %q", subagents.ReviewerRunner, hop.Route.Runner)
+		}
+	}
+	return resolved, nil
 }
 
 // preflightOrders plans every order not yet passed the way runScheduledOrder will, widening as it does, so a
@@ -231,7 +267,7 @@ func preflightOrders(ctx context.Context, orders []subagents.Order, states map[i
 			continue
 		}
 		row := preflightRow{Order: ord.Key, Agent: ord.Route.Agent}
-		rp, err := gateway.PlanOrWiden(ctx, ord.Route.Agent, gateway.WithProfileProvider(ctx, orderFlags(ord)))
+		rp, err := planOrderRoute(ctx, ord, orderPrompt(ord))
 		hop, ok := rp.Primary()
 		switch {
 		case err != nil:
@@ -304,6 +340,13 @@ func orderPrompt(ord subagents.Order) string {
 		b.Owns, b.ReadOnly = ord.Owns, b.ReadOnly || len(ord.Owns) == 0
 	}
 	b.DoneCheck = cmp.Or(strings.TrimSpace(b.DoneCheck), strings.TrimSpace(ord.Verify), "hand back status done")
+	if len(ord.Predecessors) > 0 {
+		b.Context = append([]string(nil), b.Context...)
+		for _, prior := range ord.Predecessors {
+			b.Context = append(b.Context, fmt.Sprintf("Predecessor %s at %s; check: %s; reported: %s; unresolved: %s",
+				prior.Key, prior.Commit, prior.Check, prior.Summary, strings.Join(prior.Unfixed, "; ")))
+		}
+	}
 	if rendered, err := b.Render(); err == nil && strings.TrimSpace(rendered) != "" {
 		return rendered
 	}
@@ -313,14 +356,16 @@ func orderPrompt(ord subagents.Order) string {
 // planLanes gives each order of one plan run its own lane cut from the run's collector, lands a passed order on
 // the collector and ticks its task, and once the run ends lands the reviewed collector on the target (D1, D3).
 type planLanes struct {
-	repo      string
-	doc       plan.PlanDoc
-	collector subagents.Lane
-	store     *workflow.RunStore // end-phase steps go to its finish.jsonl; nil records nothing
-	mu        sync.Mutex
-	lanes     map[ids.OrderKey]subagents.Lane
-	poolSeen  map[string]bool // pool trees that existed before this run; the run never removes them
-	poolKnown bool            // poolSeen is complete; without it the run removes no pool tree
+	tasks       map[ids.OrderKey]plan.Task
+	integration subagents.Integration
+	repo        string
+	doc         plan.PlanDoc
+	collector   subagents.Lane
+	store       *workflow.RunStore // end-phase steps go to its finish.jsonl; nil records nothing
+	mu          sync.Mutex
+	lanes       map[ids.OrderKey]subagents.Lane
+	poolSeen    map[string]bool // pool trees that existed before this run; the run never removes them
+	poolKnown   bool            // poolSeen is complete; without it the run removes no pool tree
 }
 
 func newPlanLanes(ctx context.Context, repo string, doc plan.PlanDoc) (*planLanes, error) {
@@ -332,6 +377,10 @@ func newPlanLanes(ctx context.Context, repo string, doc plan.PlanDoc) (*planLane
 	}
 	p := &planLanes{repo: repo, doc: doc, collector: collector, lanes: map[ids.OrderKey]subagents.Lane{},
 		poolSeen: map[string]bool{}}
+	p.tasks = make(map[ids.OrderKey]plan.Task, len(doc.Tasks))
+	for _, task := range doc.Tasks {
+		p.tasks[task.ID] = task
+	}
 	if pool, err := lane.NewPool(repo, lane.PoolOptions{}); err == nil {
 		slots, err := pool.List(ctx)
 		for _, slot := range slots {
@@ -383,7 +432,7 @@ func (p *planLanes) open(ctx context.Context, ord subagents.Order) (subagents.La
 
 // land commits the passed order's owned edits, lands them on the collector through the train with the task's
 // verify as its gate, ticks the task with the commit and removes the lane; a lane that did not land is kept.
-func (p *planLanes) land(ctx context.Context, ord subagents.Order, _ subagents.Completion) error {
+func (p *planLanes) land(ctx context.Context, ord subagents.Order, completion subagents.Completion) error {
 	p.mu.Lock()
 	ln, ok := p.lanes[ord.Key]
 	p.mu.Unlock()
@@ -391,18 +440,26 @@ func (p *planLanes) land(ctx context.Context, ord subagents.Order, _ subagents.C
 		return fmt.Errorf("order %s has no lane", ord.Key)
 	}
 	msg := textx.Truncate(fmt.Sprintf("chore(plan): %s %s %s", p.doc.ID.Slug(), ord.Key, ord.Title), 72)
-	d, err := lane.Deliver(ctx, lane.DeliverOpts{Repo: p.repo, Lane: ln, Message: msg, Gate: ord.Verify})
+	item, err := p.evidence(ord)
+	if err != nil {
+		return err
+	}
+	deliverySummary(&item, ord, completion)
+	d, err := lane.Deliver(ctx, lane.DeliverOpts{Repo: p.repo, Lane: ln, Message: msg, Gate: ord.Verify,
+		BeforeEnqueue: func(tip string) error {
+			item.Tip = tip
+			return p.saveEvidence(item)
+		}})
+	if d.Ejected {
+		item.Pending = false
+		err = errors.Join(err, p.saveEvidence(item))
+	}
 	if err != nil || !d.Landed {
 		return errors.Join(err, fmt.Errorf("order %s not landed (%s); its lane stays at %s", ord.Key, d.Reason, ln.Path))
 	}
-	sha := d.Commit
-	if sha == "" {
-		if sha, err = gitx.RevParse(ctx, p.repo, "refs/heads/"+p.collector.Branch+"^{commit}"); err != nil {
-			return err
-		}
-	}
-	if err := plan.Tick(p.doc.Path, string(ord.Key), sha, ""); err != nil {
-		return fmt.Errorf("tick %s: %w", ord.Key, err)
+	item.Commit = d.Tip
+	if err := p.completeOrder(item); err != nil {
+		return err
 	}
 	return lane.Remove(ctx, p.repo, string(ln.Name), false)
 }
@@ -417,9 +474,13 @@ func (p *planLanes) finish(ctx context.Context, w io.Writer) error {
 		return err
 	}
 	if done, err := gitx.IsAncestor(ctx, p.repo, tip, "refs/heads/"+p.collector.Target); err != nil || done {
+		if done {
+			p.integration.Status, p.integration.Landed = "already_integrated", tip
+		}
 		return err
 	}
 	rev, err := p.reviewAndFix(ctx, w)
+	p.integration.Reviewed = rev.Reviewed
 	if err != nil {
 		return err
 	}
@@ -432,15 +493,21 @@ func (p *planLanes) finish(ctx context.Context, w io.Writer) error {
 	msg := textx.Truncate("chore(plan): land "+p.doc.ID.Slug(), 72)
 	start := time.Now()
 	targetRef := "refs/heads/" + p.collector.Target + "^{commit}"
-	before, _ := gitx.RevParse(ctx, p.repo, targetRef)
-	d, err := lane.Deliver(ctx, lane.DeliverOpts{Repo: p.repo, Lane: p.collector, Message: msg})
+	before, err := gitx.RevParse(ctx, p.repo, targetRef)
+	if err != nil {
+		return err
+	}
+	d, err := lane.Deliver(ctx, lane.DeliverOpts{Repo: p.repo, Lane: p.collector, Message: msg, Reviewed: rev.Reviewed})
 	p.note(start, workflow.FinishEvent{Phase: "land", Changed: d.Landed, Error: errText(err, d.Reason)})
 	if err != nil || !d.Landed {
 		return errors.Join(err, fmt.Errorf("collector not landed on %s (%s)", p.collector.Target, d.Reason))
 	}
-	if after, err := gitx.RevParse(ctx, p.repo, targetRef); err == nil && before != "" {
-		releaseHeldFixes(ctx, p.repo, before, after, w) // the plan's tasks are the ones held fixes waited for
+	p.integration.Status, p.integration.Landed = "landed", d.Tip
+	after, err := gitx.RevParse(ctx, p.repo, targetRef)
+	if err != nil {
+		return err
 	}
+	releaseHeldFixes(ctx, p.repo, before, after, w)
 	fmt.Fprintf(w, "plan run: landed %s on %s\n", p.collector.Branch, p.collector.Target)
 	return lane.Remove(ctx, p.repo, string(p.collector.Name), false)
 }

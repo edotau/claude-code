@@ -1,9 +1,16 @@
 package analyze
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -15,12 +22,18 @@ const dirtyGitWait = 3 * time.Second
 type fileStamp struct {
 	modTime time.Time
 	size    int64
+	mode    os.FileMode
+	index   string
+	digest  [sha256.Size]byte
 }
 
 // DirtySnapshot records the git root and (mtime, size) of already-dirty files before an edit pass.
 type DirtySnapshot struct {
-	Root   string
-	before map[string]fileStamp
+	Root     string
+	before   map[string]fileStamp
+	head     string
+	complete bool
+	Files    []string
 }
 
 // SnapshotDirty captures currently dirty git paths under workdir so Touched returns only newly edited files.
@@ -29,17 +42,117 @@ func SnapshotDirty(ctx context.Context, workdir string) DirtySnapshot {
 	if err != nil || root == "" {
 		return DirtySnapshot{}
 	}
-	gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dirtyGitWait)
+	gctx, cancel := context.WithTimeout(ctx, dirtyGitWait)
 	defer cancel()
-	files := gitDirtyRelPaths(gctx, root)
-	stamps := make(map[string]fileStamp, len(files))
-	for _, rel := range files {
-		abs := filepath.Join(root, rel)
-		if info, err := os.Stat(abs); err == nil && !info.IsDir() {
-			stamps[abs] = fileStamp{modTime: info.ModTime(), size: info.Size()}
+	snapshot := DirtySnapshot{Root: root, before: make(map[string]fileStamp)}
+	cmd := exec.CommandContext(gctx, "git", "--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch",
+		"--no-renames", "--untracked-files=all", "--no-ahead-behind")
+	cmd.Dir, cmd.WaitDelay = root, dirtyGitWait
+	var output statusBuffer
+	cmd.Stdout = &output
+	if err := cmd.Run(); err != nil {
+		return snapshot
+	}
+	remaining := int64(16 << 20)
+	for record := range strings.SplitSeq(output.data.String(), "\x00") {
+		if strings.HasPrefix(record, "# branch.oid ") {
+			snapshot.head = strings.TrimPrefix(record, "# branch.oid ")
+		}
+		if record == "" || strings.HasPrefix(record, "# ") {
+			continue
+		}
+		if len(snapshot.Files) >= 2048 || gctx.Err() != nil || !snapshot.capture(record, &remaining) {
+			return snapshot
 		}
 	}
-	return DirtySnapshot{Root: root, before: stamps}
+	snapshot.complete = snapshot.head != ""
+	return snapshot
+}
+
+type statusBuffer struct{ data bytes.Buffer }
+
+func (buf *statusBuffer) Write(data []byte) (int, error) {
+	if buf.data.Len()+len(data) > 2<<20 {
+		return 0, errors.New("workspace status exceeds snapshot budget")
+	}
+	return buf.data.Write(data)
+}
+
+func (snapshot *DirtySnapshot) capture(record string, remaining *int64) bool {
+	rel, untracked := strings.CutPrefix(record, "? ")
+	if !untracked {
+		fields := strings.SplitN(record, " ", 9)
+		if len(fields) != 9 || fields[0] != "1" || fields[2] != "N..." {
+			return false
+		}
+		rel = fields[8]
+	}
+	if !filepath.IsLocal(rel) {
+		return false
+	}
+	abs := filepath.Join(snapshot.Root, rel)
+	stamp := fileStamp{index: record[:len(record)-len(rel)]}
+	info, err := os.Lstat(abs)
+	switch {
+	case errors.Is(err, os.ErrNotExist) && !untracked:
+	case err != nil:
+		return false
+	default:
+		stamp.mode, stamp.size, stamp.modTime = info.Mode(), info.Size(), info.ModTime()
+		if !stamp.fingerprint(abs, remaining) {
+			return false
+		}
+	}
+	snapshot.before[abs] = stamp
+	snapshot.Files = append(snapshot.Files, rel)
+	return true
+}
+
+func (stamp *fileStamp) fingerprint(path string, remaining *int64) bool {
+	if stamp.size > *remaining {
+		return false
+	}
+	*remaining -= stamp.size
+	if stamp.mode&os.ModeSymlink != 0 {
+		target, err := os.Readlink(path)
+		stamp.digest = sha256.Sum256([]byte(target))
+		return err == nil
+	}
+	if !stamp.mode.IsRegular() {
+		return false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	hash := sha256.New()
+	count, err := io.Copy(hash, io.LimitReader(file, stamp.size+1))
+	closeErr := file.Close()
+	copy(stamp.digest[:], hash.Sum(nil))
+	return err == nil && closeErr == nil && count == stamp.size
+}
+
+func (s DirtySnapshot) Delta(after DirtySnapshot) (string, []string) {
+	if !s.complete || !after.complete || s.Root != after.Root {
+		return "unknown", nil
+	}
+	var delta []string
+	for path, previous := range s.before {
+		current, exists := after.before[path]
+		if !exists || current.digest != previous.digest || current.mode != previous.mode || current.index != previous.index {
+			delta = append(delta, RelPath(s.Root, path))
+		}
+	}
+	for path := range after.before {
+		if _, exists := s.before[path]; !exists {
+			delta = append(delta, RelPath(s.Root, path))
+		}
+	}
+	if len(delta) == 0 && s.head == after.head {
+		return "unchanged", nil
+	}
+	slices.Sort(delta)
+	return "changed", delta
 }
 
 // TouchedSince returns the git root and dirty files modified at or after since using a single git status call.
@@ -67,7 +180,7 @@ func TouchedSince(ctx context.Context, workdir string, since time.Time) (string,
 
 // Touched returns absolute paths created or modified in the git tree since SnapshotDirty was taken.
 func (s DirtySnapshot) Touched(ctx context.Context) []string {
-	if s.Root == "" {
+	if !s.complete {
 		return nil
 	}
 	gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dirtyGitWait)
@@ -77,14 +190,14 @@ func (s DirtySnapshot) Touched(ctx context.Context) []string {
 
 // TouchedFromRel filters a git-relative dirty list to only files created or modified since SnapshotDirty.
 func (s DirtySnapshot) TouchedFromRel(relFiles []string) []string {
-	if s.Root == "" || len(relFiles) == 0 {
+	if !s.complete || len(relFiles) == 0 {
 		return nil
 	}
 	var touched []string
 	for _, rel := range relFiles {
 		abs := filepath.Join(s.Root, rel)
-		info, err := os.Stat(abs)
-		if err != nil || info.IsDir() {
+		info, err := os.Lstat(abs)
+		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		prev, existed := s.before[abs]

@@ -295,6 +295,7 @@ func (p *Parser) Failure() (status.ErrorKind, string) { return p.errKind, p.errT
 // Outcome is the completion a finished child earns from its stream alone; exit is the child's exit code.
 func (p *Parser) Outcome(exit int) subagents.Completion {
 	c := subagents.Completion{Usage: p.usage}
+	c.Evidence.SetTerminal(p.sawResult)
 	if p.sawResult && p.resultOK && exit == 0 {
 		c.Status, c.Answer = status.DispatchOK, p.response
 		if c.Answer == "" {

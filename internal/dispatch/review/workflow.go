@@ -18,16 +18,17 @@ import (
 
 // RunState holds the chained state passed through the review workflow's prepare, parallel, and loop stages.
 type RunState struct {
-	Config    Config
-	Assembled ReviewContext
-	PatchID   string
-	Shards    []string
-	Ledger    Ledger
-	Ordinal   int
-	Current   subagents.ReviewRound
-	Judgments []Judgment
-	Stopped   bool
-	CarryNote string // open findings of the ledger this one supersedes, appended to each reviewer's instructions
+	Advisories []string
+	Config     Config
+	Assembled  ReviewContext
+	PatchID    string
+	Shards     []string
+	Ledger     Ledger
+	Ordinal    int
+	Current    subagents.ReviewRound
+	Judgments  []Judgment
+	Stopped    bool
+	CarryNote  string // open findings of the ledger this one supersedes, appended to each reviewer's instructions
 }
 
 // NewWorkflow composes review as a reusable workflow.SubWorkflow: synchronous diff/sharding/ledger preparation
@@ -80,6 +81,7 @@ func contextStep(ctx context.Context, st RunState) (RunState, error) {
 	if err != nil {
 		return st, fmt.Errorf("review diff: %w", err)
 	}
+	st.Advisories = testAdvisories(diffs)
 	seed := ReviewContext{Repo: cfg.Repo, Base: cfg.Base, Head: cfg.Head, Check: cfg.Check}
 	if st.Assembled, err = seed.annotate(ctx, cfg.Querier, diffs); err != nil {
 		return st, err
@@ -138,13 +140,12 @@ func runReviewersParallelStep(ctx context.Context, st RunState) (RunState, error
 	if len(prompts) == 1 {
 		return runSingleReviewerFast(ctx, st, prompts[0]), nil
 	}
-	results := dispatchBulkheadReviewers(ctx, st, prompts)
-	st.Current.Reviewers = make([]subagents.ReviewerRun, len(results))
-	st.Judgments = make([]Judgment, len(results))
-	for i, result := range results {
-		st.Current.Reviewers[i] = result.judgment.ReviewerRun
-		st.Current.Findings = append(st.Current.Findings, result.findings...)
-		st.Judgments[i] = result.judgment
+	st.Judgments = make([]Judgment, len(prompts))
+	findings := dispatchBulkheadReviewers(ctx, st, prompts)
+	st.Current.Reviewers = make([]subagents.ReviewerRun, len(prompts))
+	for index := range prompts {
+		st.Current.Reviewers[index] = st.Judgments[index].ReviewerRun
+		st.Current.Findings = append(st.Current.Findings, findings[index]...)
 	}
 	return st, nil
 }
@@ -183,7 +184,7 @@ func runPromptWithStageEvents(
 	return res
 }
 
-func dispatchBulkheadReviewers(ctx context.Context, st RunState, prompts []ReviewPrompt) []reviewResult {
+func dispatchBulkheadReviewers(ctx context.Context, st RunState, prompts []ReviewPrompt) [][]subagents.Finding {
 	conc := st.Config.Concurrency
 	if conc <= 0 {
 		conc = 6
@@ -200,25 +201,25 @@ func dispatchBulkheadReviewers(ctx context.Context, st RunState, prompts []Revie
 			emitMu.Unlock()
 		}
 	}
-	hedged, stop := newHedge(ctx, shards, reviewers > 1, st.Config.HedgeGrace)
+	hedged, stop := newHedge(ctx, shards, reviewers > 1 && !st.Config.RequireAll && st.Config.Quorum <= 1, st.Config.HedgeGrace)
 	defer stop()
 	sched := newReviewerScheduler(len(prompts), reviewers, shards, workers)
-	results := make([]reviewResult, len(prompts))
+	findings := make([][]subagents.Finding, len(prompts))
 	var wg sync.WaitGroup
 	wg.Add(workers)
 	for range workers {
 		go func() {
 			defer wg.Done()
-			runBulkheadWorker(hedged, sched, st.Config, st.Ledger.Trace.Stage, prompts, emitSafe, results)
+			runBulkheadWorker(hedged, sched, st.Config, st.Ledger.Trace.Stage, prompts, emitSafe, st.Judgments, findings)
 		}()
 	}
 	wg.Wait()
-	return results
+	return findings
 }
 
 func runBulkheadWorker(
 	hedged *hedge, sched *reviewerScheduler, cfg Config, stage ids.StageID,
-	prompts []ReviewPrompt, emit func(ReviewEvent), results []reviewResult,
+	prompts []ReviewPrompt, emit func(ReviewEvent), judgments []Judgment, findings [][]subagents.Finding,
 ) {
 	for {
 		idx, rev, shard, ok := sched.acquire(hedged)
@@ -231,7 +232,7 @@ func runBulkheadWorker(
 		} else {
 			res = hedged.settle(shard, runPromptWithStageEvents(hedged.ctx, cfg, stage, prompts[idx], emit))
 		}
-		results[idx] = res
+		judgments[idx], findings[idx] = res.judgment, res.findings
 		sched.release(rev)
 	}
 }
@@ -420,6 +421,8 @@ func buildRoundPrompts(cfg Config, ledger Ledger, ordinal, n int, shards []strin
 }
 
 func runJudgeRoundStep(ctx context.Context, st RunState) (RunState, error) {
+	st.Current.Coverage = shardCoverage(st.Config, st.Judgments)
+	st.Current.Advisories = st.Advisories
 	st.Current.Findings = TriageAndVerifyInRepo(
 		ctx, st.Config.Jev, st.Config.Repo, st.Config.Head, st.Current.Findings, "", st.Config.MaxFindings,
 	)
@@ -430,11 +433,6 @@ func runJudgeRoundStep(ctx context.Context, st RunState) (RunState, error) {
 	if err := st.handOn(); err != nil {
 		st.Ledger.Notes = append(st.Ledger.Notes, "earlier ledger not marked superseded: "+err.Error())
 	}
-	if st.Current.Verdict == status.ReviewShip && st.Ordinal == st.Config.Rounds && ctx.Err() == nil {
-		if err := st.publishReceiptOutsideLock(ctx); err != nil {
-			return st, errors.Join(err, ctx.Err())
-		}
-	}
 	emitReviewEvent(st.Config, ReviewEvent{
 		Kind: "round_done", Stage: fmt.Sprintf("round-%d", st.Current.N),
 		Verdict: st.Current.Verdict, Findings: len(st.Current.Findings),
@@ -443,7 +441,7 @@ func runJudgeRoundStep(ctx context.Context, st RunState) (RunState, error) {
 	return st, nil
 }
 
-func (st *RunState) publishReceiptOutsideLock(ctx context.Context) error {
+func (st *RunState) publishReceiptLocked(ctx context.Context) error {
 	payload, err := json.Marshal(st.Ledger.Review)
 	if err == nil {
 		err = writeReceipt(ctx, st.Config.Repo, st.Ledger.PatchID, payload)
@@ -451,16 +449,8 @@ func (st *RunState) publishReceiptOutsideLock(ctx context.Context) error {
 	if err == nil {
 		return nil
 	}
-	note := "advisory review receipt not recorded: " + err.Error()
-	return withLedgerLock(st.Config.StateDir, st.PatchID, func() error {
-		latest, exists, rErr := ReadLedger(st.Config.StateDir, st.PatchID)
-		if rErr != nil || !exists {
-			return rErr
-		}
-		latest.Notes = append(latest.Notes, note)
-		st.Ledger = latest
-		return WriteLedger(st.Config.StateDir, latest)
-	})
+	st.Ledger.Notes = append(st.Ledger.Notes, "advisory review receipt not recorded: "+err.Error())
+	return WriteLedger(st.Config.StateDir, st.Ledger)
 }
 
 func (st *RunState) publishRound(ctx context.Context) error {
@@ -493,7 +483,13 @@ func (st *RunState) publishRound(ctx context.Context) error {
 	st.Ledger.Rounds = append(st.Ledger.Rounds, st.Current)
 	st.Ledger.Judgments = append(st.Ledger.Judgments, st.Judgments...)
 	st.Ledger.Updated, st.Ledger.Reviewed = time.Now().UTC(), st.Config.Head
-	return WriteLedger(st.Config.StateDir, st.Ledger)
+	if err := WriteLedger(st.Config.StateDir, st.Ledger); err != nil {
+		return err
+	}
+	if st.Current.Verdict == status.ReviewShip && st.Ordinal == st.Config.Rounds && ctx.Err() == nil {
+		return st.publishReceiptLocked(ctx)
+	}
+	return nil
 }
 
 func (st *RunState) renumberRoundIfNeeded(number int) {

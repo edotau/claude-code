@@ -11,6 +11,7 @@ import (
 
 // LaunchSpec is the fully resolved input to a driver; no ambient route lookup is needed.
 type LaunchSpec struct {
+	ExpectEdit      bool             `json:"expect_edit,omitempty"`
 	Trace           Trace            `json:"trace"`
 	Route           route.Resolved   `json:"route"`
 	Workdir         string           `json:"workdir"`

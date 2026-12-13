@@ -36,6 +36,7 @@ type Transition struct {
 
 // RunStatus is a rebuildable fold, with owner identity carried by the same log as work transitions.
 type RunStatus struct {
+	Integration *subagents.Integration          `json:"integration,omitempty"`
 	Schema      int                             `json:"schema"`
 	Run         ids.RunID                       `json:"run"`
 	Seq         int64                           `json:"seq"`
@@ -64,16 +65,17 @@ func (s *RunStore) Dir() string { return s.dir }
 // FinishEvent is one step of a run's end phase (review, fix round, land); the transition log holds only node
 // statuses, so these go to finish.jsonl beside it and never take part in replay.
 type FinishEvent struct {
-	Schema   int       `json:"schema"`
-	At       time.Time `json:"at"`
-	Phase    string    `json:"phase"` // review | fix | land
-	Round    int       `json:"round,omitempty"`
-	Seconds  float64   `json:"seconds"`
-	Verdict  string    `json:"verdict,omitempty"`
-	Findings int       `json:"findings,omitempty"`
-	PatchID  string    `json:"patch_id,omitempty"`
-	Changed  bool      `json:"changed,omitempty"`
-	Error    string    `json:"error,omitempty"`
+	Integration *subagents.Integration `json:"integration,omitempty"`
+	Schema      int                    `json:"schema"`
+	At          time.Time              `json:"at"`
+	Phase       string                 `json:"phase"` // review | fix | land
+	Round       int                    `json:"round,omitempty"`
+	Seconds     float64                `json:"seconds"`
+	Verdict     string                 `json:"verdict,omitempty"`
+	Findings    int                    `json:"findings,omitempty"`
+	PatchID     string                 `json:"patch_id,omitempty"`
+	Changed     bool                   `json:"changed,omitempty"`
+	Error       string                 `json:"error,omitempty"`
 }
 
 // AppendFinish stamps and appends one end-phase step, timed from start.

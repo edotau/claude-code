@@ -21,10 +21,11 @@ type RunOrder func(context.Context, subagents.Order, subagents.Trace) (subagents
 
 // Scheduler executes ready orders concurrently, bounding every active order globally.
 type Scheduler struct {
-	Store       *RunStore
-	RunOrder    RunOrder
-	Concurrency int
-	Gates       map[ids.GateKey]status.GateStatus
+	Store        *RunStore
+	RunOrder     RunOrder
+	PrepareOrder func(context.Context, subagents.Order, []ids.OrderKey) (subagents.Order, bool, error)
+	Concurrency  int
+	Gates        map[ids.GateKey]status.GateStatus
 	// Land runs after an order passes and before it is recorded; an error records the order failed. Nil skips it.
 	Land func(context.Context, subagents.Order, subagents.Completion) error
 }
@@ -33,7 +34,6 @@ type scheduling struct {
 	scheduler *Scheduler
 	run       subagents.Run
 	graph     *OrderDAG
-	slots     chan struct{}
 	snapshot  RunStatus
 }
 
@@ -67,7 +67,7 @@ func (s *Scheduler) Run(ctx context.Context, run subagents.Run) (out RunStatus, 
 	if err := s.Store.SaveDefinition(run); err != nil {
 		return out, err
 	}
-	rt := &scheduling{scheduler: s, run: run, graph: d, slots: make(chan struct{}, max(1, s.Concurrency)), snapshot: out}
+	rt := &scheduling{scheduler: s, run: run, graph: d, snapshot: out}
 	err = rt.execute(ctx)
 	return out, err
 }
@@ -115,12 +115,16 @@ func (r *scheduling) execute(ctx context.Context) error {
 func (r *scheduling) dispatchReadyQueue(ctx context.Context) []error {
 	states := r.orderStates()
 	inFlight := map[ids.OrderKey]bool{}
-	doneCh := make(chan orderDone, max(1, len(r.run.Orders)))
+	limit := max(1, min(r.scheduler.Concurrency, len(r.run.Orders)))
+	doneCh := make(chan orderDone, limit)
 	var errs []error
 	for {
 		// A failed order stops only its dependents (ReadyOrders needs passed deps); skipDependents marks them after.
-		if ctx.Err() == nil {
+		if ctx.Err() == nil && len(inFlight) < limit {
 			for _, o := range r.readyOrdersFor(states, inFlight) {
+				if len(inFlight) == limit {
+					break
+				}
 				inFlight[o.Key] = true
 				states[o.Key] = status.WorkRunning
 				go func(ord subagents.Order) {
@@ -222,12 +226,20 @@ func (r *scheduling) runOrder(ctx context.Context, o subagents.Order) (status.Wo
 	if err := r.start(t, "order"); err != nil {
 		return status.WorkStopped, err
 	}
-	select {
-	case r.slots <- struct{}{}:
-	case <-ctx.Done():
-		return status.WorkCanceled, errors.Join(ctx.Err(), r.record(t, "order", status.WorkCanceled, nil, ""))
+	if prepare := r.scheduler.PrepareOrder; prepare != nil && ctx.Err() == nil {
+		prepared, recovered, err := prepare(ctx, o, r.graph.deps[o.Key])
+		if err != nil {
+			state := status.WorkFailed
+			if ctx.Err() != nil {
+				state = status.WorkCanceled
+			}
+			return state, errors.Join(err, r.record(t, "order", state, nil, err.Error()))
+		}
+		if recovered {
+			return status.WorkPassed, r.record(t, "order", status.WorkPassed, nil, "reconciled delivery")
+		}
+		o = prepared
 	}
-	defer func() { <-r.slots }()
 	if err := ctx.Err(); err != nil {
 		return status.WorkCanceled, errors.Join(err, r.record(t, "order", status.WorkCanceled, nil, ""))
 	}

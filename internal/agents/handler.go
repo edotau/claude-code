@@ -110,6 +110,7 @@ func runConfiguredDispatch(
 		entry.ApplyToSpec(&spec, roster, wantContract)
 	}
 	if spec.Tools && spec.Workdir != "" && len(run.Owns) > 0 {
+		spec.ExpectEdit = !spec.ReadOnly && (run.Role == subagents.RoleAuthor || run.Role == subagents.RoleRepair)
 		spec.Prompt = workflow.AppendOwnedContext(ctx, "", paths.RepoRootOrDir(spec.Workdir), spec.Prompt, run.Owns)
 	}
 	cStore, cid, err := openDispatchContract(run, spec.Trace.Dispatch, hops[0])

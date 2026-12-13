@@ -24,6 +24,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/redact"
+	"github.com/edotau/claude-code/internal/tools/analyze"
 )
 
 // gitWait bounds the end-of-dispatch git status so a canceled caller still gets its changed list.
@@ -299,12 +300,24 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 		r.recordSession(rec.SessionID, t.N)
 	}
 	rec.Plan = hopPlan(tries, start)
-	rec.Changed = r.changed(ctx)
+	rec.Evidence.Terminal = out.comp.Evidence.Terminal
+	if r.dirtySnap.Root != "" {
+		after := analyze.SnapshotDirty(context.WithoutCancel(ctx), r.dirtySnap.Root)
+		rec.Evidence.Workspace, rec.Evidence.Delta = r.dirtySnap.Delta(after)
+		rec.Evidence.NoEdit = r.spec.ExpectEdit && rec.Status == status.DispatchOK && rec.Evidence.Workspace == "unchanged"
+		rec.Changed = after.Files
+		if rec.Evidence.Workspace == "unknown" {
+			rec.Changed = r.changed(ctx)
+		}
+	} else {
+		rec.Changed = r.changed(ctx)
+	}
 	r.formatTouched(ctx, rec.Route.Agent, rec.Changed)
 	r.flushLog()
 	r.rec = rec
 	r.save()
 	c := out.comp
+	c.Evidence = rec.Evidence
 	c.Trace, c.Status, c.ErrorKind, c.Error, c.Route = rec.Trace, rec.Status, rec.ErrorKind, rec.Error, rec.Route
 	c.Budget, c.Limit, c.Usage, c.Abilities = rec.Budget, rec.Limit, rec.Usage, rec.Abilities
 	c.PartialOutput, c.Answer, c.Changed, c.At = rec.PartialOutput, out.answer, rec.Changed, time.Now()
