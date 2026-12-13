@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -21,6 +22,8 @@ func ApplyLinks(ctx context.Context, root string, links []Link, replace bool) []
 }
 
 func execute(ctx context.Context, o Options, steps []Step) []Step {
+	o.tree = &headTree{}
+	defer o.tree.remove()
 	for i := range steps {
 		start := time.Now()
 		run(ctx, o, &steps[i], steps[:i])
@@ -107,11 +110,10 @@ func build(ctx context.Context, o Options, s *Step) error {
 			return err
 		}
 	}
-	src, cleanup, err := committedTree(ctx, o.Root)
+	src, err := o.tree.at(ctx, o.Root)
 	if err != nil {
 		return err
 	}
-	defer cleanup()
 	// The same flags and tree as the Makefile, so make install and this install produce identical files.
 	cmd := exec.CommandContext(ctx, goCmd, "build", "-trimpath", "-ldflags=-s -w", "-o", staging, "./cmd/"+s.Name)
 	cmd.Dir = src
@@ -137,9 +139,32 @@ func build(ctx context.Context, o Options, s *Step) error {
 	return os.Rename(staging, s.Path)
 }
 
+// headTree is the one tree an install run builds every binary from, resolved on the first build step: HEAD is
+// read once, so a commit landing mid-install cannot give the three binaries different revisions.
+type headTree struct {
+	once    sync.Once
+	dir     string
+	cleanup func()
+	err     error
+}
+
+func (t *headTree) at(ctx context.Context, root string) (string, error) {
+	if t == nil {
+		return root, nil
+	}
+	t.once.Do(func() { t.dir, t.cleanup, t.err = committedTree(ctx, root) })
+	return t.dir, t.err
+}
+
+func (t *headTree) remove() {
+	if t.cleanup != nil {
+		t.cleanup()
+	}
+}
+
 // committedTree returns the tree to build and its cleanup: a private clone checked out at the root's HEAD.
 // Install ships committed code only (owner, 2026-12-13), so an uncommitted edit of this or another session in a
-// shared checkout neither reaches the binaries nor fails the build. A clone per build means two installs never
+// shared checkout neither reaches the binaries nor fails the build. A clone per run means two installs never
 // swap files under each other; it shares the root's objects, keeps go's VCS stamp and adds no worktree. A root
 // that is not a git checkout (an unpacked release) is built as it is.
 func committedTree(ctx context.Context, root string) (string, func(), error) {

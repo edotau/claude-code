@@ -73,10 +73,11 @@ type Options struct {
 	CodesignID  string   // macOS only; empty skips signing
 	Binaries    []Binary // default is the three harness binaries under their installed names
 	Links       []Link
-	Replace     bool   // replace targets that belong to another install
-	Force       bool   // rewrite every target this install owns, settings.json included (backed up first)
-	SkipBuild   bool   // skip go build and install prebuilt binaries from <Root>/bin
-	BackupDir   string // receives the previous settings.json before Force rewrites it
+	Replace     bool      // replace targets that belong to another install
+	Force       bool      // rewrite every target this install owns, settings.json included (backed up first)
+	SkipBuild   bool      // skip go build and install prebuilt binaries from <Root>/bin
+	tree        *headTree // the committed tree this run builds from; set by execute
+	BackupDir   string    // receives the previous settings.json before Force rewrites it
 	GoCommand   string
 	SeedContent []byte       // default is generated: hook bindings from the hook binary plus the status line
 	AgentHooks  []AgentHooks // other agents' hook files; each is synced when its agent's directory exists
