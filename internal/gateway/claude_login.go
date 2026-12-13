@@ -83,25 +83,44 @@ func hasClaudeAILogin(ctx context.Context, configDir string) bool {
 
 // hasClaudeCredentialsFile reports whether <configDir>/.credentials.json holds a live claude.ai OAuth record.
 func hasClaudeCredentialsFile(configDir string, now time.Time) bool {
+	rec, ok := readClaudeOAuth(configDir)
+	if !ok {
+		return false
+	}
+	return strings.TrimSpace(rec.RefreshToken) != "" || rec.live(now)
+}
+
+// claudeAccessToken is the CLI's unexpired claude.ai access token from <configDir>/.credentials.json, else "".
+func claudeAccessToken(configDir string, now time.Time) string {
+	if rec, ok := readClaudeOAuth(configDir); ok && rec.live(now) {
+		return strings.TrimSpace(rec.AccessToken)
+	}
+	return ""
+}
+
+// claudeOAuth is the claudeAiOauth record Claude Code writes to .credentials.json (ExpiresAt in unix ms).
+type claudeOAuth struct {
+	AccessToken  string `json:"accessToken"`
+	RefreshToken string `json:"refreshToken"`
+	ExpiresAt    int64  `json:"expiresAt"`
+}
+
+func (c claudeOAuth) live(now time.Time) bool {
+	return strings.TrimSpace(c.AccessToken) != "" && (c.ExpiresAt == 0 || c.ExpiresAt > now.UnixMilli())
+}
+
+func readClaudeOAuth(configDir string) (claudeOAuth, bool) {
 	raw, err := os.ReadFile(filepath.Join(configDir, ".credentials.json"))
 	if err != nil {
-		return false
+		return claudeOAuth{}, false
 	}
 	var doc struct {
-		ClaudeAiOauth struct {
-			AccessToken  string `json:"accessToken"`
-			RefreshToken string `json:"refreshToken"`
-			ExpiresAt    int64  `json:"expiresAt"`
-		} `json:"claudeAiOauth"`
+		ClaudeAiOauth claudeOAuth `json:"claudeAiOauth"`
 	}
 	if json.Unmarshal(raw, &doc) != nil {
-		return false
+		return claudeOAuth{}, false
 	}
-	if strings.TrimSpace(doc.ClaudeAiOauth.RefreshToken) != "" {
-		return true
-	}
-	return strings.TrimSpace(doc.ClaudeAiOauth.AccessToken) != "" &&
-		(doc.ClaudeAiOauth.ExpiresAt == 0 || doc.ClaudeAiOauth.ExpiresAt > now.UnixMilli())
+	return doc.ClaudeAiOauth, true
 }
 
 // claudeKeychainService matches Claude Code's macOS Keychain naming: default ~/.claude has no suffix, custom dirs add

@@ -19,6 +19,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/httpx"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/registry"
@@ -811,8 +812,39 @@ func refreshAnthropicServed(
 		base := spec.EffectiveEndpoint(prof).BaseURL
 		if listed, ok := byHost[base]; ok {
 			_ = cache.PutHost(string(prof.Login()), base, listed, now)
+			continue
 		}
+		signInListing(ctx, cache, spec, prof, base, now)
 	}
+}
+
+// signInListing lists a sign-in login with the CLI's own claude.ai access token when no API-key login on its host
+// could (an org key without anthropic-workspace-id answers 400); the token is read per call and never stored.
+func signInListing(
+	ctx context.Context, cache *inventory.ServedCache, spec registry.ProviderSpec, prof registry.ProfileSpec,
+	base string, now time.Time,
+) {
+	login := string(prof.Login())
+	entry, found := cache.Entry(login)
+	if found && entry.Fresh(now) && len(entry.Models) > 0 && spelled(entry.Models) || entry.CoolingDown(now) {
+		return
+	}
+	tok := claudeAccessToken(paths.ConfigDir(), now)
+	if tok == "" || ctx.Err() != nil {
+		return
+	}
+	eff := spec.EffectiveAuth(prof)
+	listed, err := inventory.FetchAnthropicModels(ctx, nil, base, inventory.AnthropicAuth{
+		Header: cmp.Or(eff.Header, "Authorization"), Prefix: cmp.Or(eff.Prefix, "Bearer"), Token: tok,
+		Extra: spec.EffectiveEndpoint(prof).HeadersAdd,
+	})
+	if err != nil {
+		failed, _ := cache.PutFailure(login, base, now)
+		slog.Info("gateway: anthropic sign-in model listing failed, cooling down", "login", login, "error", err,
+			"failures", failed.Failures, "retry_at", failed.RetryAt)
+		return
+	}
+	_ = cache.PutHost(login, base, listed, now)
 }
 
 // anthropicListing returns one API-key login's fresh listing from the cache, or lists it now; a failure cools it down.
