@@ -217,36 +217,54 @@ The `RoutePlan` explains itself: `hops` in dispatch order (each with `route`, `r
 
 ## Subscription-first billing
 
-A proxied session on a subscription login (`billing: subscription`, such as `anthropic·ultra`) moves to the routing
-record's same-provider fallback login (`fallbacks`, such as `anthropic·api`) when the subscription is limited, and
-returns when the limit ends. The model never changes. Each decision logs `billing rule rule=N`.
+Billing is chosen at launch. Each login bills as `subscription` (`anthropic·ultra`, `openai·chatgpt`, `google·agy`,
+`github`), `api` (metered: `anthropic·api`, Databricks, AI Gateway) or free (`magnitude`, the local qwen4). A session
+that starts on a subscription never moves to a metered login mid-session; its last hop is the local Magnitude model.
+What the proxy learns from limits (rules 4-6) is recorded for the next launch. Each decision logs
+`billing rule rule=N`.
 
 | # | If | Then |
 | --- | --- | --- |
 | 1 | the launch named `--profile` or `--provider` | that route only; no failover is minted |
-| 2 | the subscription login is held | the failover login leads the plan |
+| 2 | the session's failover claim is held or leads | the claimed login leads the plan: Magnitude for a subscription session, Databricks for a metered one |
 | 3 | the hold ended and the subscription answers | its counters clear |
 | 4 | quota refusal, 429 with `Retry-After >= 60s`, `unified-status` not `allowed`, or utilization `>= hold_at` | hold until `unified-reset`, else `Retry-After`, else 30 m doubling to 5 h |
 | 5 | 429 with `Retry-After < 60s` or none, before the first byte | wait it (10 s at most), replay once; a second inside 5 min is a 15 m hold |
-| 6 | the subscription login answers 401/403 | the failover login serves |
+| 6 | the subscription login answers 401/403 | the local failover serves |
 | 7 | a metered Anthropic login (`billing: api`) answers 401, 403, or a 400 classified auth or quota, before the first byte | a Databricks hop serving the same model; the client reads Anthropic's message when no hop serves |
 | 8 | a dispatch that names no pool, provider or profile, with `subscription.leaves` on | subscription while utilization `< leaf_below`, else failover while credit is left, else the standing pool |
 
+- **Per-model holds:** a hold covers the called model when the answer names it or is a per-minute token limit
+  (`limitModel`, `internal/proxy/ladder/walker.go`), else the whole login; the reading's `model` field in
+  `quota.json` says which.
+- **Tier step-down:** a launch on the default model whose model is held on its subscription starts one tier lower
+  while that tier is served and free (frontier, deep, standard, fast; `stepDownLaunch`,
+  `internal/gateway/billing.go`) and notes `<model> is held on <login>; starting on <next>`. An explicit `--model`
+  is kept and noted `running it as asked`.
+- **Launch chain:** when the subscription is still held after the step-down, the launch tries the same provider's
+  metered login (`fallbacks`, such as `anthropic·ultra` to `anthropic·api`), then the Databricks pool, and starts on
+  the first that serves the model (`chainLaunchPlan`).
 - **Claim:** a launch that names no route mints `SessionClaims.Failover` (`sessionFailover`,
-  `internal/gateway/session_route.go`); `withFailover` adds that login as a sibling hop and `admitClaimed` admits it.
+  `internal/gateway/session_route.go`): a subscription login gets a local Magnitude profile (`localFailover`),
+  planned for Magnitude's own model; a metered Anthropic login gets the first Databricks hop for its model
+  (`databricksFailover`). `withFailover` adds that login as a sibling hop and `admitClaimed` admits it.
+- **Metered hops skipped:** in a session whose lead hop bills as a subscription, the walker skips every metered hop
+  (`Walker.skipMetered`) and records `skipped: metered login in a subscription session` as the try; Magnitude is
+  never metered.
+- **Resume:** `--resume` or `--continue` with no route flags inherits the session's recorded route; route flags plan
+  anew. Either may land on another login, noted `this session ran on <a>; resuming on <b>`, and the session record
+  takes the new route.
+- **Static keys:** a 401 from a login whose credential is a static key (vault or environment) is not replayed after a
+  remint (`staticCredential`, `internal/proxy/upstream/caller.go`); only minted tokens are refreshed and retried.
 - **Rule 7 class:** `Walker.apiRefused` (`internal/proxy/ladder/walker.go`) fires on status 400, 401 or 403 whose
   `upstream.Classify` kind is `auth` or `quota`, on a hop with provider `anthropic` and `billing: api`. A 400 counts
   only when `inventory.ClassifyHTTP` matches a quota phrase (`insufficient_quota`, `quota exceeded`, `billing`,
   `credit balance`, `usage limit`) or an invalid-key phrase; an ordinary invalid-request 400 and a 403 that names the
   AI Gateway reach the client unchanged. The log line carries the scrubbed upstream message.
-- **Rule 7 failover:** a launch that names no route and runs on a metered Anthropic login mints a Databricks profile
-  as its failover: the first Databricks hop the planner gives for the session's model (`databricksFailover`). While
-  the metered login is held (5 m after a 401/403; its model for `Retry-After`, else 30 m, after a quota answer), that
-  hop leads and logs `rule=7`. When
-  the Databricks hop also fails, the client gets Anthropic's answer, not Databricks'. A launch that named
-  `--profile` or `--provider` stays one hop (rule 1) and gets the 400/401/403 itself.
-- **Not chained:** a subscription session has one failover claim, so it does not go subscription, then metered
-  login, then Databricks; its metered hop's refusal logs `rule=7` and reaches the client.
+- **Rule 7 failover:** while the metered login is held (5 m after a 401/403; its model for `Retry-After`, else 30 m,
+  after a quota answer), the Databricks hop leads and logs `rule=7`. When it also fails, the client gets Anthropic's
+  answer, not Databricks'. A launch that named `--profile` or `--provider` stays one hop (rule 1) and gets the
+  400/401/403 itself.
 - **State:** `quota.Tracker.RecordSubscription` (`internal/provider/routing/quota/subscription.go`) keeps each
   login's last `anthropic-ratelimit-unified-*` reading, the rule behind its hold and its counters under
   `subscriptions` in `state/providers/quota.json`; a reading is written only when it moves by 0.01 or its status
