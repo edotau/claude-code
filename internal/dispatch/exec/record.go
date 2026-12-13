@@ -301,18 +301,7 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 	}
 	rec.Plan = hopPlan(tries, start)
 	rec.Evidence.Terminal = out.comp.Evidence.Terminal
-	if r.dirtySnap.Root != "" {
-		after := analyze.SnapshotDirty(context.WithoutCancel(ctx), r.dirtySnap.Root)
-		rec.Evidence.Workspace, rec.Evidence.Delta = r.dirtySnap.Delta(after)
-		rec.Evidence.NoEdit = r.spec.ExpectEdit && rec.Status == status.DispatchOK && rec.Evidence.Workspace == "unchanged"
-		if rec.Evidence.Workspace == "unknown" {
-			rec.Changed = r.changed(ctx)
-		} else {
-			rec.Changed = rec.Evidence.Delta
-		}
-	} else {
-		rec.Changed = r.changed(ctx)
-	}
+	r.captureWorkspace(ctx, &rec)
 	r.formatTouched(ctx, rec.Route.Agent, rec.Changed)
 	r.flushLog()
 	r.rec = rec
@@ -325,6 +314,21 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 	c.Structured, c.Handback = out.structured, out.handback
 	c.SessionID, c.FirstTokenMS, c.ChildrenRunning = rec.SessionID, rec.FirstTokenMS, r.childrenRunning()
 	return Result{Record: rec, Completion: c, Hop: t.N, Tries: tries}
+}
+
+func (r *dispatchRun) captureWorkspace(ctx context.Context, rec *subagents.Dispatch) {
+	if r.dirtySnap.Root == "" {
+		rec.Changed = r.changed(ctx)
+		return
+	}
+	after := analyze.SnapshotDirty(context.WithoutCancel(ctx), r.dirtySnap.Root)
+	rec.Evidence.Workspace, rec.Evidence.Delta = r.dirtySnap.Delta(after)
+	rec.Evidence.NoEdit = r.spec.ExpectEdit && rec.Status == status.DispatchOK && rec.Evidence.Workspace == "unchanged"
+	if rec.Evidence.Workspace == "unknown" {
+		rec.Changed = r.changed(ctx)
+		return
+	}
+	rec.Changed = rec.Evidence.Delta
 }
 
 // clipAnswer keeps at most limit bytes on a UTF-8 rune boundary; non-positive limit stores the full answer.
