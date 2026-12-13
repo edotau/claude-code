@@ -101,6 +101,9 @@ func (p *planner) prepare() error {
 		if err := models.ValidatePlainModelID(string(p.ask.Model)); err != nil {
 			return err
 		}
+		if p.ask.Surface == "" && strings.HasPrefix(string(p.ask.Model), "system.ai.") {
+			p.ask.Surface = route.SurfaceGateway
+		}
 		p.ask.Model = p.canonical(p.ask.Model)
 	}
 	if !p.ask.Valid() {
@@ -162,16 +165,13 @@ func (p *planner) primaryPin() (table.Pin, bool) {
 	if o.Tier != "" || o.Pool != "" {
 		pin, pinned = table.Pin{}, false
 	}
-	// Switching providers or running under a locked pool drops an incompatible agent pin.
-	if pinned && o.Provider != "" && o.Provider != pin.Provider {
+	// Switching providers or surfaces drops an incompatible or serving-only agent pin.
+	if pinned && !p.pinCompatibleWithOverlay(pin) {
 		pin, pinned = table.Pin{}, false
 	}
-	if pinned && (o.Auth != "" || o.Account != "") && o.Provider == "" && o.Profile == "" && !p.hasProviderCell(pin.Agent, pin.Provider) {
-		pin, pinned = table.Pin{}, false
-	}
-	// Auth or account filters can switch to a sibling profile on the pinned provider (e.g. ultra -> api).
-	if pinned && (o.Auth != "" || o.Account != "") && o.Profile == "" && pin.Profile != "" &&
-		!p.hasProfileCell(pin.Agent, pin.Provider, pin.Profile) {
+	// Auth, account or gateway filters can switch to a sibling profile on the pinned provider (e.g. ultra -> api).
+	if pinned && (o.Auth != "" || o.Account != "" || p.ask.Surface != "" || o.Provider == route.ProviderAIGateway) &&
+		o.Profile == "" && pin.Profile != "" && !p.hasProfileCell(pin.Agent, cmp.Or(o.Provider, pin.Provider), pin.Profile) {
 		pin.Profile = ""
 	}
 	// Google falls back from agy CLI sign-in to configured Google API accounts when agy is held or unconfigured.
@@ -191,6 +191,38 @@ func (p *planner) primaryPin() (table.Pin, bool) {
 		pin.Runner = d // a verified cell's default stands in for the pin's runner when the request names none
 	}
 	return pin, pinned
+}
+
+func (p *planner) pinCompatibleWithOverlay(pin table.Pin) bool {
+	o := p.in.Overlay
+	effSurf := p.ask.Surface
+	if o.Provider == route.ProviderAIGateway && effSurf == "" {
+		effSurf = route.SurfaceGateway
+	}
+	if o.Provider != "" && !matchesProvider(pin.Provider, effSurf, o.Provider) {
+		return false
+	}
+	if (o.Auth != "" || o.Account != "" || p.ask.Surface != "") && o.Provider == "" && o.Profile == "" &&
+		!p.hasProviderCell(pin.Agent, pin.Provider) {
+		return false
+	}
+	if effSurf == route.SurfaceGateway || p.ask.Pool == route.PoolAIGateway {
+		check := table.Pin{Agent: pin.Agent, Provider: pin.Provider, Model: p.canonical(pin.Model)}
+		if p.ask.Model != "" {
+			check.Model = p.ask.Model
+		}
+		return p.hasGatewayCell(check)
+	}
+	return true
+}
+
+func (p *planner) hasGatewayCell(pin table.Pin) bool {
+	for _, entry := range p.in.Inventory.Entries {
+		if p.isAIGatewayEndpoint(entry) && p.matches(entry, pin) {
+			return true
+		}
+	}
+	return false
 }
 
 // defaultRunner is the cell's verified default runner; none when the request names a runner or the cell has no row.
@@ -325,7 +357,8 @@ func (p *planner) validateRequestedModel() error {
 		scope.Profile = ""
 	}
 	for _, entry := range p.in.Inventory.Entries {
-		if !validEntry(entry) || !matches(entry, scope) || ((p.poolLocked() || entry.Provider == route.ProviderAIGateway) && !p.inPool(entry)) {
+		if !validEntry(entry) || !p.matches(entry, scope) ||
+			((p.poolLocked() || p.isAIGatewayEndpoint(entry)) && !p.inPool(entry)) {
 			continue
 		}
 		served = append(served, entry.Model)
@@ -402,10 +435,10 @@ func (p *planner) collect() ([]candidate, []candidate) {
 }
 
 func (p *planner) primaryCandidate(entry reach.ReachEntry) (candidate, bool) {
-	if !matches(entry, p.primary) {
+	if !p.matches(entry, p.primary) {
 		return candidate{}, false
 	}
-	if (p.poolLocked() || entry.Provider == route.ProviderAIGateway) && !p.inPool(entry) {
+	if (p.poolLocked() || p.isAIGatewayEndpoint(entry)) && !p.inPool(entry) {
 		return candidate{}, false
 	}
 	c := candidate{entry: entry, effort: p.primary.Effort, role: route.HopLead, source: "explicit request"}
@@ -497,7 +530,7 @@ func (p *planner) pinFallback(entry reach.ReachEntry) (candidate, bool) {
 	for i, pin := range pins {
 		record := i >= recordFrom && i < recordTo
 		pin.Model = p.canonical(pin.Model)
-		if !matches(entry, pin) || !p.fallbackScope(entry, record) {
+		if !p.matches(entry, pin) || !p.fallbackScope(entry, record) {
 			continue
 		}
 		sameModel := len(p.plan.Hops) > 0 && entry.Model == p.plan.Hops[0].Route.Model
@@ -524,7 +557,9 @@ func (p *planner) pinFallback(entry reach.ReachEntry) (candidate, bool) {
 // recordNamed reports whether a routing-record fallback names entry's agent on entry's login.
 func (p *planner) recordNamed(entry reach.ReachEntry) bool {
 	for _, pin := range p.in.Table.Fallbacks(p.leadAgent()) {
-		if pin.Agent == entry.Agent && pin.Provider == entry.Provider && pin.Profile == entry.Profile {
+		if pin.Agent == entry.Agent &&
+			matchesProvider(entry.Provider, p.entrySurface(entry), pin.Provider) &&
+			pin.Profile == entry.Profile {
 			return true
 		}
 	}
@@ -552,13 +587,13 @@ func (p *planner) leadAgent() route.AgentID {
 // does not drop it (subscription-first billing, rule 4's api hop).
 func (p *planner) fallbackScope(entry reach.ReachEntry, record bool) bool {
 	o := p.in.Overlay
-	if !matchesRunner(entry.Runner, o.Runner) {
+	if !matchesRunner(entry.Runner, o.Runner) || !p.matchesOverlayFilters(entry) {
 		return false
 	}
-	if o.Provider != "" && entry.Provider != o.Provider {
+	if o.Provider != "" && !matchesProvider(entry.Provider, p.entrySurface(entry), o.Provider) {
 		return false
 	}
-	if ((!record && p.poolLocked()) || entry.Provider == route.ProviderAIGateway) && !p.inPool(entry) {
+	if ((!record && p.poolLocked()) || p.isAIGatewayEndpoint(entry)) && !p.inPool(entry) {
 		return false
 	}
 	if p.ask.Fallback == route.FallbackAll {
@@ -568,13 +603,18 @@ func (p *planner) fallbackScope(entry reach.ReachEntry, record bool) bool {
 }
 
 func (p *planner) admit(c candidate) {
-	r := resolve(c, p.ask.Tier)
+	r := p.resolve(c, p.ask.Tier)
 	if p.ask.Direct {
 		r.Direct = true
 	}
 	for _, hop := range p.plan.Hops {
-		if hop.Route.ID() == r.ID() && hop.Route.Runner == r.Runner && hop.Route.Wire == r.Wire && hop.Route.Effort == r.Effort {
-			p.skip(c.entry, "duplicate", "the same route, wire, runner and effort is already planned")
+		if hop.Route.ID() == r.ID() &&
+			hop.Route.PrincipalAuth() == r.PrincipalAuth() &&
+			hop.Route.Surface == r.Surface &&
+			hop.Route.Runner == r.Runner &&
+			hop.Route.Wire == r.Wire &&
+			hop.Route.Effort == r.Effort {
+			p.skip(c.entry, "duplicate", "the same route, principal, surface, wire, runner and effort is already planned")
 			return
 		}
 	}
@@ -609,7 +649,9 @@ func (p *planner) noFallbackReason() string {
 
 func (p *planner) hasProviderCell(agent route.AgentID, provider route.ProviderID) bool {
 	for _, entry := range p.in.Inventory.Entries {
-		if (agent == "" || entry.Agent == agent) && entry.Provider == provider {
+		if (agent == "" || entry.Agent == agent) &&
+			matchesProvider(entry.Provider, p.entrySurface(entry), provider) &&
+			p.matchesOverlayFilters(entry) {
 			return true
 		}
 	}
@@ -618,7 +660,10 @@ func (p *planner) hasProviderCell(agent route.AgentID, provider route.ProviderID
 
 func (p *planner) hasProfileCell(agent route.AgentID, provider route.ProviderID, profile route.ProfileID) bool {
 	for _, entry := range p.in.Inventory.Entries {
-		if (agent == "" || entry.Agent == agent) && entry.Provider == provider && entry.Profile == profile {
+		if (agent == "" || entry.Agent == agent) &&
+			matchesProvider(entry.Provider, p.entrySurface(entry), provider) &&
+			entry.Profile == profile &&
+			p.matchesOverlayFilters(entry) {
 			return true
 		}
 	}
@@ -627,7 +672,10 @@ func (p *planner) hasProfileCell(agent route.AgentID, provider route.ProviderID,
 
 func (p *planner) hasHealthyProfileCell(agent route.AgentID, provider route.ProviderID, profile route.ProfileID) bool {
 	for _, entry := range p.in.Inventory.Entries {
-		if (agent == "" || entry.Agent == agent) && entry.Provider == provider && entry.Profile == profile {
+		if (agent == "" || entry.Agent == agent) &&
+			matchesProvider(entry.Provider, p.entrySurface(entry), provider) &&
+			entry.Profile == profile &&
+			p.matchesOverlayFilters(entry) {
 			if gate, _ := p.health(entry); gate == "" {
 				return true
 			}
@@ -647,7 +695,7 @@ func (p *planner) emptyReason() string {
 func (p *planner) bestSkip() route.SkipReason {
 	for _, s := range p.plan.Skipped {
 		if s.Route != "" && (p.ask.Agent == "" || s.Agent == p.ask.Agent) &&
-			(p.ask.Provider == "" || s.Route.Login().Provider() == p.ask.Provider) {
+			matchesProvider(s.Route.Login().Provider(), route.SurfaceGateway, p.ask.Provider) {
 			return s
 		}
 	}
@@ -715,17 +763,22 @@ func tieEnd(pending []candidate) int {
 	return end
 }
 
-// hostPartner returns the tied candidate on the same Databricks/AI Gateway host as the last ordered hop, so a
-// workspace's service-principal hop is followed by its other profile before the next workspace takes its turn.
+// hostPartner pairs a workspace's non-oauth lead hop with its same-surface secondary principal before rotating hosts.
 func (p *planner) hostPartner(last reach.ReachEntry, tied []candidate) (int, bool) {
-	key := hostKey(p.in.Inventory.Logins[last.Provider.Login(last.Profile)].HostURL)
-	if !last.Provider.IsDatabricksWorkspace() || key == "" {
+	if !last.Provider.IsDatabricksWorkspace() || p.entryAuth(last) == reach.AuthOAuth {
 		return 0, false
 	}
+	lastSurf, lastAuth := p.entrySurface(last), p.entryAuth(last)
+	key := hostKey(p.in.Inventory.Logins[last.Provider.Login(last.Profile)].HostURL)
 	for i, c := range tied {
 		e := c.entry
-		if e.Provider == last.Provider && e.Profile != last.Profile &&
-			hostKey(p.in.Inventory.Logins[e.Provider.Login(e.Profile)].HostURL) == key {
+		if e.Provider != last.Provider || p.entrySurface(e) != lastSurf {
+			continue
+		}
+		sameHost := (e.Profile == last.Profile && p.entryAuth(e) != lastAuth) ||
+			(e.Profile != last.Profile && key != "" &&
+				hostKey(p.in.Inventory.Logins[e.Provider.Login(e.Profile)].HostURL) == key)
+		if sameHost {
 			return i, true
 		}
 	}
@@ -748,7 +801,7 @@ func (p *planner) pickTied(tied []candidate, following bool) int {
 	if heads > 0 && heads <= len(logins) {
 		// a service principal leads its workspace unless another profile carries strictly less load
 		h := p.slots.PickLeastLoaded(logins[:heads])
-		sp := p.in.Inventory.Logins[h].Auth == reach.AuthM2M
+		sp := p.loginHasAuth(h, tied, reach.AuthM2M)
 		if following || sp && p.slots.InFlight(h) <= p.slots.InFlight(best) {
 			best = h
 		}
@@ -760,12 +813,42 @@ func (p *planner) pickTied(tied []candidate, following bool) int {
 		}
 		best = stickyLogin(p.in.Session, pool) // one session keeps one login, so its prompt cache stays warm
 	}
-	for i, c := range tied {
-		if c.entry.Provider.Login(c.entry.Profile) == best {
-			return i
+	return p.bestCandidateIndex(tied, best)
+}
+
+func (p *planner) loginHasAuth(login route.LoginID, tied []candidate, want reach.AuthKind) bool {
+	for _, c := range tied {
+		if c.entry.Provider.Login(c.entry.Profile) == login && p.entryAuth(c.entry) == want {
+			return true
 		}
 	}
-	return 0
+	return false
+}
+
+func (p *planner) bestCandidateIndex(tied []candidate, best route.LoginID) int {
+	bestIdx, bestRank := 0, 100
+	for i, c := range tied {
+		if c.entry.Provider.Login(c.entry.Profile) != best {
+			continue
+		}
+		if r := authOrder(p.entryAuth(c.entry)); r < bestRank {
+			bestIdx, bestRank = i, r
+		}
+	}
+	return bestIdx
+}
+
+func authOrder(kind reach.AuthKind) int {
+	switch kind {
+	case reach.AuthM2M:
+		return 0
+	case reach.AuthPAT, reach.AuthKey:
+		return 1
+	case reach.AuthOAuth, reach.AuthCLI:
+		return 2
+	default:
+		return 3
+	}
 }
 
 func workspaceProvider(tied []candidate) route.ProviderID {
@@ -787,15 +870,21 @@ func (p *planner) orderDatabricksLogins(logins []route.LoginID, tied []candidate
 	if len(dbxProfiles) < 2 {
 		return logins, 0
 	}
+	hasM2M := hasM2MProfile(dbxProfiles, auth)
 	primary := map[route.LoginID]bool{}
 	for _, prof := range primaryPerHost(dbxProfiles, hosts, auth) {
-		primary[prov.Login(prof)] = true
+		if !hasM2M || auth[prof] == reach.AuthM2M {
+			primary[prov.Login(prof)] = true
+		}
 	}
-	var head, secondary, gateway, other []route.LoginID
+	seen := map[route.LoginID]bool{}
+	var head, secondary, other []route.LoginID
 	for _, login := range logins {
+		if seen[login] {
+			continue
+		}
+		seen[login] = true
 		switch {
-		case login.Provider() == route.ProviderDatabricks && isGatewayListing(p.in.Inventory.Served[login]):
-			gateway = append(gateway, login)
 		case primary[login]:
 			head = append(head, login)
 		case login.Provider() == prov:
@@ -806,29 +895,43 @@ func (p *planner) orderDatabricksLogins(logins []route.LoginID, tied []candidate
 	}
 	slices.SortStableFunc(head, compareCanonicalDBXLogin)
 	slices.SortStableFunc(secondary, compareCanonicalDBXLogin)
-	slices.SortStableFunc(gateway, compareCanonicalDBXLogin)
-	out := make([]route.LoginID, 0, len(logins))
+	out := make([]route.LoginID, 0, len(head)+len(secondary)+len(other))
 	out = append(out, head...)
 	out = append(out, secondary...)
-	out = append(out, gateway...)
 	return append(out, other...), len(head)
 }
 
-// databricksProfiles lists the tied workspace profiles of prov with each one's host URL and auth kind.
+func hasM2MProfile(profiles []route.ProfileID, auth map[route.ProfileID]reach.AuthKind) bool {
+	for _, prof := range profiles {
+		if auth[prof] == reach.AuthM2M {
+			return true
+		}
+	}
+	return false
+}
+
+// databricksProfiles lists the unique tied workspace profiles of prov with each one's host URL and top auth kind.
 func (p *planner) databricksProfiles(
 	tied []candidate, prov route.ProviderID,
 ) ([]route.ProfileID, map[route.ProfileID]string, map[route.ProfileID]reach.AuthKind) {
 	var profiles []route.ProfileID
 	hosts := map[route.ProfileID]string{}
 	auth := map[route.ProfileID]reach.AuthKind{}
+	seen := map[route.ProfileID]bool{}
 	for _, c := range tied {
-		if c.entry.Provider != prov {
+		e := c.entry
+		if e.Provider != prov {
 			continue
 		}
-		profiles = append(profiles, c.entry.Profile)
-		if st, ok := p.in.Inventory.Logins[c.entry.Provider.Login(c.entry.Profile)]; ok {
-			hosts[c.entry.Profile] = st.HostURL
-			auth[c.entry.Profile] = st.Auth
+		if !seen[e.Profile] {
+			seen[e.Profile] = true
+			profiles = append(profiles, e.Profile)
+			if st, ok := p.in.Inventory.Logins[e.Provider.Login(e.Profile)]; ok {
+				hosts[e.Profile] = st.HostURL
+			}
+		}
+		if ea := p.entryAuth(e); ea != "" && (auth[e.Profile] == "" || authOrder(ea) < authOrder(auth[e.Profile])) {
+			auth[e.Profile] = ea
 		}
 	}
 	return profiles, hosts, auth
