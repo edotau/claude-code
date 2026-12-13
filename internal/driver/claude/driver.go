@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,12 +39,12 @@ func (d *Driver) Agent() route.AgentID { return route.AgentClaude }
 // Runners reports the one-shot CLI runner.
 func (d *Driver) Runners() []route.Runner { return []route.Runner{route.RunnerCLI} }
 
-// Abilities lists the native rows of the catalog; fan_out is unverified.
+// Abilities lists the native rows of the catalog; fan_out verified live 2026-12-12 (one leaf, two subagents).
 func (d *Driver) Abilities() []subagents.AbilityRow {
 	cli := []route.Runner{route.RunnerCLI}
 	return []subagents.AbilityRow{
 		{
-			Ability: subagents.AbilityFanOut, Runners: cli, Verified: false,
+			Ability: subagents.AbilityFanOut, Runners: cli, Verified: true,
 			Switch: subagents.Switch{Kind: subagents.SwitchTool, Name: "allowedTools", Value: "Agent"},
 		},
 		{
@@ -175,10 +176,20 @@ func appendClaudeToolFlags(args []string, spec subagents.LaunchSpec) []string {
 	if len(spec.AllowedTools) > 0 {
 		args = append(args, "--allowed-tools", strings.Join(spec.AllowedTools, ","))
 	}
-	if len(spec.DisallowedTools) > 0 {
-		args = append(args, "--disallowed-tools", strings.Join(spec.DisallowedTools, ","))
+	if denied := withoutFanOutTool(spec.DisallowedTools, spec.Abilities); len(denied) > 0 {
+		args = append(args, "--disallowed-tools", strings.Join(denied, ","))
 	}
 	return args
+}
+
+// withoutFanOutTool lifts the roster's Agent disallow when native fan_out applied; --allowedTools alone cannot.
+func withoutFanOutTool(denied []string, plans []subagents.AbilityPlan) []string {
+	for _, plan := range plans {
+		if plan.Agent == route.AgentClaude && plan.Applied && plan.Ability == subagents.AbilityFanOut && plan.Switch != nil {
+			return slices.DeleteFunc(slices.Clone(denied), func(t string) bool { return t == plan.Switch.Value })
+		}
+	}
+	return denied
 }
 
 func applyClaudeAbilities(args, env []string, settingsEnv map[string]string, plans []subagents.AbilityPlan) ([]string, []string) {
