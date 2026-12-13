@@ -50,6 +50,12 @@ and routing table), `capabilities/` (read by `internal/tools/toolset`) and `pric
 2. The embedded asset.
 3. The built-in Go table (`registry.builtinDefaults`, `defaultModelRows` and `defaultRoutingTable` in `internal/gateway`).
 
+`claude-code vault overlay --set <providers|models|routing>` runs the same loader the reader uses (`checkOverlay`,
+`internal/gateway/overlay_cache.go`) and stores nothing when it fails: it prints `overlay "<name>" not stored:
+<loader error>` and exits 2. Other overlay names take any valid JSON. A `models` or `routing` overlay already in the
+vault that its loader rejects is skipped for the embedded asset, and the read logs `gateway: stored overlay rejected;
+shipped defaults are in use overlay=<name> error=<loader error>` once per vault file state.
+
 A catalog row may carry `thinking` (`route.ThinkingMode`): which Anthropic `thinking` shapes the model accepts, as
 measured against the serving endpoint.
 
@@ -223,10 +229,24 @@ returns when the limit ends. The model never changes. Each decision logs `billin
 | 4 | quota refusal, 429 with `Retry-After >= 60s`, `unified-status` not `allowed`, or utilization `>= hold_at` | hold until `unified-reset`, else `Retry-After`, else 30 m doubling to 5 h |
 | 5 | 429 with `Retry-After < 60s` or none, before the first byte | wait it (10 s at most), replay once; a second inside 5 min is a 15 m hold |
 | 6 | the subscription login answers 401/403 | the failover login serves |
+| 7 | a metered Anthropic login (`billing: api`) answers 401, 403, or a 400 classified auth or quota, before the first byte | a Databricks hop serving the same model; the client reads Anthropic's message when no hop serves |
 | 8 | a dispatch that names no pool, provider or profile, with `subscription.leaves` on | subscription while utilization `< leaf_below`, else failover while credit is left, else the standing pool |
 
 - **Claim:** a launch that names no route mints `SessionClaims.Failover` (`sessionFailover`,
   `internal/gateway/session_route.go`); `withFailover` adds that login as a sibling hop and `admitClaimed` admits it.
+- **Rule 7 class:** `Walker.apiRefused` (`internal/proxy/ladder/walker.go`) fires on status 400, 401 or 403 whose
+  `upstream.Classify` kind is `auth` or `quota`, on a hop with provider `anthropic` and `billing: api`. A 400 counts
+  only when `inventory.ClassifyHTTP` matches a quota phrase (`insufficient_quota`, `quota exceeded`, `billing`,
+  `credit balance`, `usage limit`) or an invalid-key phrase; an ordinary invalid-request 400 and a 403 that names the
+  AI Gateway reach the client unchanged. The log line carries the scrubbed upstream message.
+- **Rule 7 failover:** a launch that names no route and runs on a metered Anthropic login mints a Databricks profile
+  as its failover: the first Databricks hop the planner gives for the session's model (`databricksFailover`). While
+  the metered login is held (5 m after a 401/403; its model for `Retry-After`, else 30 m, after a quota answer), that
+  hop leads and logs `rule=7`. When
+  the Databricks hop also fails, the client gets Anthropic's answer, not Databricks'. A launch that named
+  `--profile` or `--provider` stays one hop (rule 1) and gets the 400/401/403 itself.
+- **Not chained:** a subscription session has one failover claim, so it does not go subscription, then metered
+  login, then Databricks; its metered hop's refusal logs `rule=7` and reaches the client.
 - **State:** `quota.Tracker.RecordSubscription` (`internal/provider/routing/quota/subscription.go`) keeps each
   login's last `anthropic-ratelimit-unified-*` reading, the rule behind its hold and its counters under
   `subscriptions` in `state/providers/quota.json`; a reading is written only when it moves by 0.01 or its status

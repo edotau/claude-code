@@ -542,6 +542,11 @@ func execOverlaySet(store *vault.Store, pos []string, streams verb.IO) int {
 		fmt.Fprintf(streams.Err, "claude-code vault overlay set: overlay %q is not valid JSON\n", pos[0])
 		return verb.ExitUsage
 	}
+	// The reader falls back to shipped defaults on a document its loader rejects, so refuse it before the write.
+	if err := checkOverlay(pos[0], raw); err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault overlay set: overlay %q not stored: %v\n", pos[0], err)
+		return verb.ExitUsage
+	}
 	if err := store.SetOverlay(pos[0], raw); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code vault overlay set: %v\n", err)
 		return verb.ExitRuntime

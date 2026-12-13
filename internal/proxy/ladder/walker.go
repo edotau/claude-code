@@ -185,7 +185,8 @@ func (w *Walker) walk(ctx context.Context, call Call, src dialect.Codec, out *cl
 		return &upstream.CallError{Kind: upstream.ErrUnserved, Reason: "no_target", Message: call.Plan.Reason}
 	}
 	reminted, waited := map[route.LoginID]bool{}, map[route.LoginID]bool{}
-	var last *upstream.CallError
+	var last, refused *upstream.CallError
+	var tried route.ProviderID
 	sent := 0
 	for i := 0; i < len(hops) && sent < w.cfg.MaxTries; i++ {
 		hop := hops[i]
@@ -193,6 +194,7 @@ func (w *Walker) walk(ctx context.Context, call Call, src dialect.Codec, out *cl
 			continue
 		}
 		sent++
+		tried = hop.Route.Provider
 		last = w.attempt(ctx, call, src, hop.Route, out, res)
 		if last == nil {
 			served := hop.Route
@@ -201,6 +203,9 @@ func (w *Walker) walk(ctx context.Context, call Call, src dialect.Codec, out *cl
 				w.report(w.cfg.Quota.RecordSuccess(served.Login, served.Model, w.cfg.Now()))
 			}
 			return nil
+		}
+		if w.apiRefused(hop.Route, last) {
+			refused = last // billing rule 7: the client reads Anthropic's own message when no later hop serves
 		}
 		switch w.after(ctx, hop.Route, last, out, reminted, waited) {
 		case stepReplay:
@@ -213,7 +218,22 @@ func (w *Walker) walk(ctx context.Context, call Call, src dialect.Codec, out *cl
 	if sent == 0 {
 		return &upstream.CallError{Kind: upstream.ErrUpstream, Reason: reasonCooldown, StatusCode: http.StatusServiceUnavailable}
 	}
+	if refused != nil && tried != route.ProviderAnthropic {
+		return refused // rules 2-6 keep the last Anthropic answer; only another provider's failure yields to it
+	}
 	return last
+}
+
+// apiRefused is billing rule 7's trigger: a metered Anthropic login answered 400, 401 or 403 as auth or quota class.
+func (w *Walker) apiRefused(t route.Resolved, ce *upstream.CallError) bool {
+	if ce == nil || w.cfg.Billing == nil || t.Provider != route.ProviderAnthropic || w.cfg.Billing(t.Login) != meter.BillingAPI {
+		return false
+	}
+	switch ce.StatusCode {
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden:
+		return ce.Kind == upstream.ErrAuth || ce.Kind == upstream.ErrQuota
+	}
+	return false
 }
 
 // skipHeld records a hop held since the plan was made (often by an earlier hop of this call) as skipped, unsent.
@@ -289,12 +309,17 @@ func (w *Walker) after(
 		reminted[t.Login] = true
 		return stepReplay
 	}
-	if w.noteFailure(t, ce) == meter.BillingRuleRetry && !waited[t.Login] && pause(ctx, ce.RetryAfter) {
+	rule := w.noteFailure(t, ce)
+	if rule == meter.BillingRuleRetry && !waited[t.Login] && pause(ctx, ce.RetryAfter) {
 		waited[t.Login] = true
 		return stepReplay
 	}
 	if ce.MovesOn() || ce.Reason == reasonRefused {
 		return stepNext
+	}
+	switch rule {
+	case meter.BillingRuleHold, meter.BillingRuleAuth, meter.BillingRuleAPI:
+		return stepNext // the rule moved the login's traffic; x-should-retry: false must not strand this request
 	}
 	return stepStop
 }
@@ -483,6 +508,11 @@ func (w *Walker) noteFailure(t route.Resolved, ce *upstream.CallError) int {
 	rule := 0
 	if w.cfg.Quota != nil {
 		rule = w.noteQuota(t, ce, now)
+	}
+	if rule == 0 && w.apiRefused(t, ce) {
+		rule = meter.BillingRuleAPI
+		slog.Info("ladder: billing rule", "rule", rule, "login", t.Login, "status", ce.StatusCode, "kind", ce.Kind,
+			"message", textx.Truncate(ce.Message, 300))
 	}
 	if w.cfg.OnLimitHit != nil && (ce.StatusCode == http.StatusTooManyRequests || ce.Kind == upstream.ErrQuota) {
 		w.cfg.OnLimitHit(t, ce)

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/provider/registry"
@@ -136,6 +137,37 @@ func overlayDigest(store *vault.Store) string {
 	return string(h.Sum(nil))
 }
 
+// overlayLoaders are the readers' own decoders, so vault overlay --set stores only a document its reader accepts.
+var overlayLoaders = map[string]func(raw []byte) error{
+	"routing": func(raw []byte) error { _, err := table.LoadJSON(raw); return err },
+	"models":  func(raw []byte) error { _, err := models.LoadJSON(raw); return err },
+	registry.OverlayName: func(raw []byte) error {
+		_, err := registry.Load(assets.ProviderDefaults(), raw)
+		return err
+	},
+}
+
+// checkOverlay runs the reader's loader on one named overlay; a name without a typed reader takes any JSON.
+func checkOverlay(name string, raw []byte) error {
+	if load, ok := overlayLoaders[name]; ok {
+		return load(raw)
+	}
+	return nil
+}
+
+// warnRejectedOverlays names each stored overlay its reader falls back from; it runs once per vault file stamp.
+func warnRejectedOverlays(store *vault.Store) {
+	for _, name := range []string{"models", "routing"} {
+		raw, ok, err := store.GetOverlay(name)
+		if err != nil || !ok {
+			continue
+		}
+		if err := checkOverlay(name, raw); err != nil {
+			slog.Warn("gateway: stored overlay rejected; shipped defaults are in use", "overlay", name, "error", err)
+		}
+	}
+}
+
 func decodeOverlaySnapshot(store *vault.Store) (*overlaySnapshot, error) {
 	reg, err := LoadProviderRegistry(store)
 	if err != nil {
@@ -152,6 +184,7 @@ func decodeOverlaySnapshot(store *vault.Store) (*overlaySnapshot, error) {
 	rec, _ := LoadAgentRecords(store)
 	snap := &overlaySnapshot{reg: reg, cat: cat, tbl: tbl, records: rec}
 	if store != nil {
+		warnRejectedOverlays(store)
 		snap.hasVault = true
 		snap.env, _ = store.AllEnv()
 		if names, lErr := store.ListSecrets(); lErr == nil {

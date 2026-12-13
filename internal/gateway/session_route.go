@@ -255,7 +255,8 @@ func admittedHold(plan route.RoutePlan, profiles []route.ProfileID) string {
 }
 
 // sessionFailover names the profile a proxied session may fall to when its own login is limited: the routing record's
-// first fallback on the same provider. A launch that named its route gets none and stays one hop (billing rule 1).
+// first fallback on the same provider, or for a metered Anthropic login a Databricks profile serving its model
+// (billing rule 7). A launch that named its route gets none and stays one hop (billing rule 1).
 func sessionFailover(ctx context.Context, r route.Resolved, lf launchFlags) route.ProfileID {
 	named := lf.profile != "" || (lf.provider != "" && !lf.ownLogin) || lf.auth != "" || lf.account != "" ||
 		lf.oauth || lf.apiKey
@@ -266,10 +267,32 @@ func sessionFailover(ctx context.Context, r route.Resolved, lf launchFlags) rout
 	if err != nil {
 		return ""
 	}
-	if _, prof, ok := snap.reg.Profile(r.Provider, r.Profile); !ok || !subscriptionBilled(prof) {
-		return "" // only a subscription login has a billing failover; a Databricks session keeps its own cells
+	_, prof, ok := snap.reg.Profile(r.Provider, r.Profile)
+	switch {
+	case !ok:
+		return ""
+	case subscriptionBilled(prof):
+		return failoverProfile(snap.tbl, r.Agent, r.Provider, r.Profile)
+	case r.Provider == route.ProviderAnthropic && prof.Billing == meter.BillingAPI:
+		return databricksFailover(ctx, r, lf.vaultPath) // billing rule 7: a refused metered login falls to Databricks
 	}
-	return failoverProfile(snap.tbl, r.Agent, r.Provider, r.Profile)
+	return "" // a Databricks session keeps its own cells
+}
+
+// databricksFailover names the Databricks profile the planner leads with for the session's model, "" when none serves.
+func databricksFailover(ctx context.Context, r route.Resolved, vaultPath string) route.ProfileID {
+	plan, err := PlanOrWiden(ctx, r.Agent, ResolveFlags{
+		Model: string(r.Model), Pool: string(route.PoolDatabricks), VaultPath: vaultPath,
+	})
+	if err != nil {
+		return ""
+	}
+	for _, h := range plan.Hops {
+		if h.Route.Provider.IsDatabricksWorkspace() && h.Route.Model == r.Model {
+			return h.Route.Profile
+		}
+	}
+	return ""
 }
 
 // failoverProfile is the routing record's first fallback for agent on the same provider under another profile.
@@ -324,7 +347,11 @@ func withFailover(
 		if held == "" {
 			return plan, planErr // only a hold moves the session; an unserved model stays an error
 		}
-		slog.Info("gateway: billing rule", "rule", meter.BillingRuleHeld, "to", hop.Route.Login, "why", held)
+		rule := meter.BillingRuleHeld
+		if hop.Route.Provider.IsDatabricksWorkspace() {
+			rule = meter.BillingRuleAPI // a held metered login moving to Databricks continues rule 7, not rule 2
+		}
+		slog.Info("gateway: billing rule", "rule", rule, "to", hop.Route.Login, "why", held)
 		hop.Role, hop.N = route.HopLead, 1
 		plan.Hops, plan.Reason = []route.Hop{hop}, ""
 		return plan, nil
