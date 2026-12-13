@@ -191,9 +191,10 @@ func tierEntries(tbl *table.Table, tier route.Tier) []table.TierEntry {
 }
 
 // chainLaunchPlan starts a launch whose login is held on the routing record's same-provider fallback login, else on
-// the Databricks pool, for the same model (D10), with a note; false when neither serves it.
+// the Databricks pool, for the same model (D10), with a note unless quiet (a re-resolve of a launch already noted);
+// false when neither serves it.
 func chainLaunchPlan(
-	ctx context.Context, agent route.AgentID, rf ResolveFlags, plan route.RoutePlan, held string,
+	ctx context.Context, agent route.AgentID, rf ResolveFlags, plan route.RoutePlan, held string, quiet bool,
 ) (route.RoutePlan, bool) {
 	steps := []ResolveFlags{}
 	if login, ok := skippedLogin(plan); ok {
@@ -211,7 +212,9 @@ func chainLaunchPlan(
 		next, err := PlanOrWiden(ctx, agent, alt)
 		hop, ok := next.Primary()
 		if err == nil && ok && (hop.Route.Provider == route.ProviderID(alt.Provider) || hop.Route.Provider.IsDatabricksWorkspace()) {
-			fmt.Fprintf(os.Stderr, "note: %s; starting on %s\n", held, hop.Route.Login)
+			if !quiet {
+				fmt.Fprintf(os.Stderr, "note: %s; starting on %s\n", held, hop.Route.Login)
+			}
 			return next, true
 		}
 	}
