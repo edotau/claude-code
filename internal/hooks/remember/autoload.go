@@ -153,8 +153,8 @@ func (h *handler) settleOffer(session string) string {
 	return note
 }
 
-// claimOffered replaces this session's offer with its claim under the handoff's lock; done is false only when the lock
-// is busy, so the next prompt tries again.
+// claimOffered replaces this session's offer with its claim under the handoff's lock; done is false when the lock is
+// busy or the claim could not be written, so the next prompt tries again.
 func (h *handler) claimOffered(path, session string) (note string, done bool) {
 	unlock, free := fsx.TryLock(path)
 	if !free {
@@ -178,9 +178,10 @@ func (h *handler) claimOffered(path, session string) (note string, done bool) {
 		return "", true
 	}
 	claim := memo.HandoffClaim{Session: session, At: h.opts.Now()}
-	if h.rewriteHeader(path, string(raw), session, claim.Line()) {
-		h.autoloadNote("claimed", path, session, string(h.sessionAgent()))
+	if !h.rewriteHeader(path, string(raw), session, claim.Line()) {
+		return "", false // the marker stays, so the next prompt writes the claim before a newer start takes the offer
 	}
+	h.autoloadNote("claimed", path, session, string(h.sessionAgent()))
 	return "", true
 }
 
