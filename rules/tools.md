@@ -37,7 +37,8 @@ apply it. Rule table, evaluation order, shimmed tools and the decision log:
 ## Off-context indexing & search (`ctx_search`, `ctx_execute`, `ctx_batch`)
 
 Served across every agent via the `harness` MCP server (`claude-code agents codemode --mcp`), the Pi `codemode` mod,
-and `claude-code agents ctx` (`internal/tools/ctxstore`, `<StateDir>/ctxstore/context.db`):
+and `claude-code agents ctx` (`internal/tools/ctxstore`, `<StateDir>/ctxstore/context.db`). Store, retention and
+settings: [docs/reference/ctxstore.md](../docs/reference/ctxstore.md).
 
 - **Logs, large configs, URLs & spilled outputs (`ctx_search`):** queries local external-content SQLite FTS5 using
   Porter BM25 + Trigram Reciprocal Rank Fusion (RRF) over format-aware chunks (Go AST, brace/indent code, Markdown

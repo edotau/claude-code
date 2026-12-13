@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,6 +47,7 @@ func (s *Store) Execute(ctx context.Context, req memo.CtxExecRequest) (memo.CtxE
 	sid := cmp.Or(strings.TrimSpace(req.SessionID), FallbackSessionID(wt))
 	previewCap := cmp.Or(req.MaxOutputBytes, s.config(wt).MaxPreviewBytes)
 	timeout := resolveExecTimeout(req.TimeoutMS)
+	_ = s.Prune(ctx, wt) // retention runs here and in Search and Batch; the hook's spill has no time for it
 	started := time.Now()
 	procRes, runErr, timedOut, err := s.runLanguage(ctx, lang, req.Code, req.File, req.Args, filepath.FromSlash(wt), timeout)
 	if err != nil {
@@ -125,6 +128,9 @@ func buildInterpreterArgs(interp [2]string, code, file string, args []string, di
 	if interp[0] == "node" {
 		return append([]string{interp[1], code, "--"}, args...), nil
 	}
+	if interp[0] == "bash" || interp[0] == "sh" {
+		return append([]string{interp[1], code, interp[0]}, args...), nil // the word after the code is $0
+	}
 	return append([]string{interp[1], code}, args...), nil
 }
 
@@ -149,15 +155,8 @@ func runGoSnippet(ctx context.Context, code, file string, args []string, dir str
 }
 
 func wrapGoSnippet(src string) string {
-	for line := range strings.SplitSeq(src, "\n") {
-		trim := strings.TrimSpace(line)
-		if trim == "" || strings.HasPrefix(trim, "//") {
-			continue
-		}
-		if strings.HasPrefix(trim, "package ") {
-			return src
-		}
-		break
+	if _, err := parser.ParseFile(token.NewFileSet(), "", src, parser.PackageClauseOnly); err == nil {
+		return src
 	}
 	if strings.Contains(src, "func main(") {
 		return "package main\n\n" + src + "\n"
@@ -217,6 +216,7 @@ func (s *Store) Batch(ctx context.Context, req memo.CtxBatchRequest) (memo.CtxBa
 	cfg := s.config(wt)
 	previewCap := cmp.Or(req.MaxOutputBytes, cfg.MaxPreviewBytes)
 	timeout := resolveExecTimeout(req.TimeoutMS)
+	_ = s.Prune(ctx, wt)
 	started := time.Now()
 	workers := min(len(cmds), maxBatchWorkers)
 	if req.Serial {

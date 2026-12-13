@@ -333,7 +333,6 @@ func chunkLogs(text, filePath string) []memo.CtxChunk {
 		if isEntry && !isTrace && len(cur) > 0 && curBytes >= 2048 {
 			flush(lineNum - 1)
 			ctxLabel = shortDeclHeader(strings.TrimSpace(line))
-			inTrace = false
 		} else if len(cur) == 0 && isEntry {
 			ctxLabel = shortDeclHeader(strings.TrimSpace(line))
 		} else if !inTrace && curBytes+len(line)+1 > defaultHardChunkBytes && len(cur) > 0 {

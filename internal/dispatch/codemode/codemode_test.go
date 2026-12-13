@@ -140,10 +140,8 @@ func TestCodemodeMetaMCPBridgeAndDiscovery(t *testing.T) {
 		gotTools = append(gotTools, tool.Name)
 	}
 	slices.Sort(gotTools)
-	wantTools := []string{
-		"ctx_batch", "ctx_execute", "ctx_search",
-		"describe_tool", "graph_slice", "list_tools", "run_goroutines", "run_script", "search_tools",
-	}
+	wantTools := []string{"ctx_batch", "ctx_execute", "ctx_search", "describe_tool", "graph_slice", "list_tools",
+		"run_goroutines", "run_script", "search_tools"}
 	if !slices.Equal(gotTools, wantTools) {
 		t.Fatalf("ListTools = %v, want %v", gotTools, wantTools)
 	}

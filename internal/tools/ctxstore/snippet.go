@@ -32,11 +32,28 @@ func GenerateSnippet(body string, queries []string, contextLabel string, startLi
 	if lo > 0 {
 		parts = append(parts, fmt.Sprintf("... [%d lines above omitted; L%d-L%d%s]", lo, fromLine, toLine, ctxTag))
 	}
-	parts = append(parts, strings.Join(lines[lo:hi+1], "\n"))
+	window := strings.Join(lines[lo:hi+1], "\n")
+	if len(window) > maxBytes {
+		window = cutAround(window, lowerQueryTerms(queries), maxBytes)
+	}
+	parts = append(parts, window)
 	if hi < len(lines)-1 {
 		parts = append(parts, fmt.Sprintf("... [%d lines below omitted]", len(lines)-1-hi))
 	}
 	return strings.Join(parts, "\n")
+}
+
+// cutAround keeps limit bytes of one over-long line, starting a quarter of the way before its first matching term.
+func cutAround(line string, terms []string, limit int) string {
+	at, low := 0, strings.ToLower(line)
+	for _, t := range terms {
+		if i := strings.Index(low, t); i >= 0 {
+			at = i
+			break
+		}
+	}
+	start := max(0, min(at-limit/4, len(line)-limit))
+	return "..." + strings.ToValidUTF8(line[start:min(len(line), start+limit)], "") + "..."
 }
 
 func densestMatchLine(lines, queries []string) int {

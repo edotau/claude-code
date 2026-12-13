@@ -76,6 +76,7 @@ func (s *Store) Search(ctx context.Context, req memo.CtxSearchRequest) (memo.Ctx
 	limit := min(max(1, cmp.Or(req.Limit, 5)), maxSearchLimit)
 	offset := max(0, req.Offset)
 	snippetCap := cmp.Or(req.MaxSnippetBytes, cfg.MaxSnippetBytes)
+	_ = s.Prune(ctx, wt)
 	targets, skipped, idxFiles, idxBytes, err := s.ensureTargetsIndexed(ctx, req.Paths, wt, sid, req.Agent, req.Depth)
 	if err != nil {
 		return memo.CtxSearchResult{}, err
@@ -112,18 +113,22 @@ func (s *Store) runFusedQueries(
 	ctx context.Context, queries []string, whereSQL string, whereArgs []any, reverse bool,
 ) ([]scoredChunk, error) {
 	byID := make(map[int64]*scoredChunk, 32)
+	porter := ftsQuery{"chunks_porter", "bm25(chunks_porter, 2.0, 1.0)", whereSQL, whereArgs, reverse}
+	tri := ftsQuery{"chunks_tri", "bm25(chunks_tri)", whereSQL, whereArgs, reverse}
 	for _, rawQ := range queries {
 		q := strings.TrimSpace(rawQ)
 		if q == "" {
 			continue
 		}
-		porterAND, porterOR := sanitizePorterExprs(q)
-		if porterAND != "" {
-			s.collectPorterRanks(ctx, porterAND, porterOR, whereSQL, whereArgs, byID)
+		if and, or := sanitizePorterExprs(q); and != "" {
+			if err := s.collectRanks(ctx, porter, and, or, byID); err != nil {
+				return nil, err
+			}
 		}
-		triAND, triOR := sanitizeTrigramExprs(q)
-		if triAND != "" {
-			s.collectTrigramRanks(ctx, triAND, triOR, whereSQL, whereArgs, byID)
+		if and, or := sanitizeTrigramExprs(q); and != "" {
+			if err := s.collectRanks(ctx, tri, and, or, byID); err != nil {
+				return nil, err
+			}
 		}
 	}
 	all := make([]scoredChunk, 0, len(byID))
@@ -142,50 +147,51 @@ func (s *Store) runFusedQueries(
 	return all, nil
 }
 
-func (s *Store) collectPorterRanks(
-	ctx context.Context, exprAND, exprOR, whereSQL string, whereArgs []any, byID map[int64]*scoredChunk,
-) {
-	sqlText := `
-		SELECT c.id, s.worktree, s.path, c.ord, c.start_line, c.end_line, c.context, c.title, c.body
-		FROM chunks_porter
-		JOIN chunks_doc c ON c.id = chunks_porter.rowid
-		JOIN sources s ON s.id = c.source_id
-		WHERE chunks_porter MATCH ?` + whereSQL + `
-		ORDER BY bm25(chunks_porter, 2.0, 1.0)
-		LIMIT ?`
-	found := s.queryRankedChunks(ctx, sqlText, exprAND, whereArgs, byID)
-	if found == 0 && exprOR != "" && exprOR != exprAND {
-		s.queryRankedChunks(ctx, sqlText, exprOR, whereArgs, byID)
-	}
+// ftsQuery is one FTS5 table's ranked select; reverse takes the latest matching chunks, not the best ranked.
+type ftsQuery struct {
+	table, bm25 string
+	whereSQL    string
+	whereArgs   []any
+	reverse     bool
 }
 
-func (s *Store) collectTrigramRanks(
-	ctx context.Context, exprAND, exprOR, whereSQL string, whereArgs []any, byID map[int64]*scoredChunk,
-) {
-	sqlText := `
-		SELECT c.id, s.worktree, s.path, c.ord, c.start_line, c.end_line, c.context, c.title, c.body
-		FROM chunks_tri
-		JOIN chunks_doc c ON c.id = chunks_tri.rowid
-		JOIN sources s ON s.id = c.source_id
-		WHERE chunks_tri MATCH ?` + whereSQL + `
-		ORDER BY bm25(chunks_tri)
-		LIMIT ?`
-	found := s.queryRankedChunks(ctx, sqlText, exprAND, whereArgs, byID)
-	if found == 0 && exprOR != "" && exprOR != exprAND {
-		s.queryRankedChunks(ctx, sqlText, exprOR, whereArgs, byID)
+func (q ftsQuery) sql() string {
+	order := q.bm25
+	if q.reverse {
+		order = "c.ord DESC"
 	}
+	return `
+		SELECT c.id, s.worktree, s.path, c.ord, c.start_line, c.end_line, c.context, c.title, c.body
+		FROM ` + q.table + `
+		JOIN chunks_doc c ON c.id = ` + q.table + `.rowid
+		JOIN sources s ON s.id = c.source_id
+		WHERE ` + q.table + ` MATCH ?` + q.whereSQL + `
+		ORDER BY ` + order + `
+		LIMIT ?`
+}
+
+// collectRanks runs the AND expression and falls back to the OR expression when it matches nothing.
+func (s *Store) collectRanks(
+	ctx context.Context, q ftsQuery, exprAND, exprOR string, byID map[int64]*scoredChunk,
+) error {
+	found, err := s.queryRankedChunks(ctx, q, exprAND, byID)
+	if err != nil || found > 0 || exprOR == "" || exprOR == exprAND {
+		return err
+	}
+	_, err = s.queryRankedChunks(ctx, q, exprOR, byID)
+	return err
 }
 
 func (s *Store) queryRankedChunks(
-	ctx context.Context, sqlText, matchExpr string, whereArgs []any, byID map[int64]*scoredChunk,
-) int {
-	args := make([]any, 0, len(whereArgs)+2)
+	ctx context.Context, q ftsQuery, matchExpr string, byID map[int64]*scoredChunk,
+) (int, error) {
+	args := make([]any, 0, len(q.whereArgs)+2)
 	args = append(args, matchExpr)
-	args = append(args, whereArgs...)
+	args = append(args, q.whereArgs...)
 	args = append(args, perQueryLimit)
-	rows, err := s.db.QueryContext(ctx, sqlText, args...)
+	rows, err := s.db.QueryContext(ctx, q.sql(), args...)
 	if err != nil {
-		return 0
+		return 0, fmt.Errorf("ctxstore: search %s: %w", q.table, err)
 	}
 	defer func() { _ = rows.Close() }()
 	rankIdx := 0
@@ -195,7 +201,7 @@ func (s *Store) queryRankedChunks(
 			&item.id, &item.worktree, &item.path, &item.ord, &item.startLine, &item.endLine,
 			&item.context, &item.title, &item.body,
 		); err != nil {
-			continue
+			return rankIdx, fmt.Errorf("ctxstore: search %s: %w", q.table, err)
 		}
 		rrf := 1.0 / (rrfK + float64(rankIdx+1))
 		rankIdx++
@@ -208,10 +214,7 @@ func (s *Store) queryRankedChunks(
 			byID[item.id] = &item
 		}
 	}
-	if rows.Err() != nil {
-		return rankIdx
-	}
-	return rankIdx
+	return rankIdx, rows.Err()
 }
 
 func sanitizePorterExprs(query string) (andExpr, orExpr string) {
@@ -289,8 +292,8 @@ func buildFilterSQL(targets []resolvedTarget, scope memo.CtxScope, sessionID, no
 				branches = append(branches, `(s.worktree = ? AND s.path NOT LIKE 'http://%' AND s.path NOT LIKE 'https://%' AND s.path NOT LIKE 'exec:%' AND s.path NOT LIKE 'batch:%' AND s.path NOT LIKE 'spill:%')`)
 				args = append(args, t.worktree)
 			} else if t.isDir {
-				branches = append(branches, `(s.worktree = ? AND s.path LIKE ?)`)
-				args = append(args, t.worktree, t.path+"%")
+				branches = append(branches, `(s.worktree = ? AND substr(s.path, 1, length(?)) = ?)`)
+				args = append(args, t.worktree, t.path, t.path)
 			} else {
 				branches = append(branches, `(s.worktree = ? AND s.path = ?)`)
 				args = append(args, t.worktree, t.path)
@@ -520,11 +523,6 @@ func (s *Store) Purge(ctx context.Context, scope memo.CtxScope, sessionID, workt
 		return memo.CtxPurgeResult{}, fmt.Errorf("ctxstore: database is read-only")
 	}
 	eff := scope.Effective()
-	if scope == memo.CtxScopeAll {
-		eff = memo.CtxScopeAll
-	} else if scope == memo.CtxScopeSession {
-		eff = memo.CtxScopeSession
-	}
 	wt := NormalizeWorktree(cmp.Or(worktree, s.workdir))
 	sid := cmp.Or(strings.TrimSpace(sessionID), FallbackSessionID(wt))
 	out := memo.CtxPurgeResult{Schema: memo.CtxSchema, OK: true, Scope: eff, SessionID: sid, Worktree: wt}

@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/core/memo"
 )
@@ -166,6 +167,13 @@ func splitOversized(chunk memo.CtxChunk, limit int) []memo.CtxChunk {
 		part++
 	}
 	for _, line := range lines {
+		for len(line)+1 > limit && limit > utf8.UTFMax {
+			flush()
+			head := cutUTF8(line, limit-1)
+			cur, line = []string{head}, line[len(head):]
+			flush()
+			startLine-- // the rest is still the same source line
+		}
 		lb := len(line) + 1
 		if curBytes+lb > limit && len(cur) > 0 {
 			flush()
@@ -193,8 +201,11 @@ func chunkGoAST(text, filePath string) []memo.CtxChunk {
 		if kind == "import" {
 			continue
 		}
+		if end < cursor {
+			continue // it shares its line with the previous declaration, whose chunk holds the whole line
+		}
 		start = max(cursor, min(start, len(lines)))
-		end = max(start, min(end, len(lines)))
+		end = min(max(start, end), len(lines))
 		if start > cursor {
 			gap := strings.Join(lines[cursor-1:start-1], "\n")
 			if strings.TrimSpace(gap) != "" {

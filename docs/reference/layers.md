@@ -75,7 +75,7 @@ claude-code memory graph [--root <dir>]   # sync per-repo map into memory/codegr
 Generated from [internal/assets/layers.toml](../../internal/assets/layers.toml) and the working tree; regenerate with
 `make docs WHAT=structure FIX=1`, never by hand.
 
-<!-- graph:structure:begin rules=434091fd9853 tree=0f32be82866a -->
+<!-- graph:structure:begin rules=4005d1f40d53 tree=e5d2b6c430ad -->
 
 ```text
 layers.toml (lowest rank first; [x] = holds code)
@@ -151,10 +151,11 @@ layers.toml (lowest rank first; [x] = holds code)
 │       ├── [x] internal/proxy/dialect/internal/shared/
 │       ├── [x] internal/proxy/dialect/openai/
 │       └── [x] internal/proxy/dialect/responses/
-├── tools  rank 6  what agents and the harness use: analyze, codegraph, toolset, vendorcfg, shellwrap, skilldoc, instruction, mcp, web, browser, pki; bank; dbsqlx
+├── tools  rank 6  what agents and the harness use: analyze, codegraph, ctxstore, toolset, vendorcfg, shellwrap, skilldoc, instruction, mcp, web, browser, pki; bank; dbsqlx
 │   ├── [x] internal/tools/*/**
 │   │   ├── [x] internal/tools/analyze/  static AST, Go, and repository structural analyzers
 │   │   ├── [x] internal/tools/codegraph/  index, sync, queries, split, chunks
+│   │   ├── [x] internal/tools/ctxstore/  off-context external-content FTS5 (Porter + Trigram RRF) chunker, JIT indexer, and bounded runner
 │   │   ├── [x] internal/tools/codegraph/extract/  one extractor per language
 │   │   ├── [x] internal/tools/codegraph/layers/  rule file, check, tree and Mermaid rendering
 │   │   ├── [x] internal/tools/codegraph/serve/  MCP server over the query type
@@ -271,13 +272,13 @@ flowchart TB
   L_cli -->|55| L_dispatch
   L_cli -->|7| L_workflow
   L_cli -->|14| L_driver
-  L_cli -->|60| L_tools
+  L_cli -->|63| L_tools
   L_cli -->|16| L_proxy
   L_cli -->|92| L_provider
   L_cli -->|3| L_observe
   L_cli -->|21| L_store
-  L_cli -->|158| L_core
-  L_cli -->|149| L_platform
+  L_cli -->|159| L_core
+  L_cli -->|150| L_platform
   L_ops -->|3| L_hooks
   L_ops -->|1| L_dispatch
   L_ops -->|25| L_tools
@@ -287,19 +288,19 @@ flowchart TB
   L_ops -->|50| L_core
   L_ops -->|60| L_platform
   L_hooks -->|2| L_dispatch
-  L_hooks -->|18| L_tools
+  L_hooks -->|20| L_tools
   L_hooks -->|1| L_provider
   L_hooks -->|1| L_observe
   L_hooks -->|2| L_store
-  L_hooks -->|49| L_core
+  L_hooks -->|50| L_core
   L_hooks -->|56| L_platform
   L_dispatch -->|7| L_workflow
-  L_dispatch -->|41| L_tools
+  L_dispatch -->|43| L_tools
   L_dispatch -->|3| L_proxy
   L_dispatch -->|3| L_provider
   L_dispatch -->|8| L_store
-  L_dispatch -->|162| L_core
-  L_dispatch -->|70| L_platform
+  L_dispatch -->|163| L_core
+  L_dispatch -->|71| L_platform
   L_workflow -->|11| L_tools
   L_workflow -->|2| L_observe
   L_workflow -->|2| L_store
@@ -309,9 +310,9 @@ flowchart TB
   L_driver -->|70| L_core
   L_driver -->|29| L_platform
   L_tools -->|6| L_provider
-  L_tools -->|15| L_store
-  L_tools -->|122| L_core
-  L_tools -->|112| L_platform
+  L_tools -->|18| L_store
+  L_tools -->|130| L_core
+  L_tools -->|121| L_platform
   L_proxy -->|7| L_provider
   L_proxy -->|93| L_core
   L_proxy -->|16| L_platform

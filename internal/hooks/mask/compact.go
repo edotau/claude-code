@@ -81,10 +81,6 @@ func compactMapWithSpill(
 	return cloned, true
 }
 
-func compactText(text string, maxLines, maxBytes int) (string, bool) {
-	return compactTextWithSpill(text, maxLines, maxBytes, nil)
-}
-
 func compactTextWithSpill(
 	text string, maxLines, maxBytes int, spill func(raw string, keptBytes int) string,
 ) (string, bool) {

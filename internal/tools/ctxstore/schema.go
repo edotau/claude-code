@@ -4,15 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/memo"
-	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/platform/redact"
 	"github.com/edotau/claude-code/internal/store/sqlite"
 )
@@ -116,7 +113,7 @@ CREATE INDEX IF NOT EXISTS idx_events_worktree ON events(worktree, seq DESC);
 CREATE INDEX IF NOT EXISTS idx_events_created ON events(created_ts ASC);
 `
 
-// URLFetcher downloads and normalizes HTTP/HTTPS content when injected from a higher composition layer.
+// URLFetcher downloads and normalizes HTTP/HTTPS content; a Store opened without one indexes no URL.
 type URLFetcher func(ctx context.Context, rawURL string, maxBytes int64) (string, error)
 
 // Options configures a Store over SQLite external-content FTS5 tables.
@@ -188,10 +185,6 @@ func newStoreHandle(db *sql.DB, dbPath string, opts Options, readOnly bool) *Sto
 	if scrubber == nil {
 		scrubber = redact.NewScrubber()
 	}
-	fetcher := opts.FetchURL
-	if fetcher == nil {
-		fetcher = defaultFetchURL
-	}
 	return &Store{
 		db:       db,
 		dbPath:   dbPath,
@@ -199,7 +192,7 @@ func newStoreHandle(db *sql.DB, dbPath string, opts Options, readOnly bool) *Sto
 		workdir:  opts.Workdir,
 		readOnly: readOnly,
 		scrubber: scrubber,
-		fetchURL: fetcher,
+		fetchURL: opts.FetchURL,
 		extraEnv: append([]string(nil), opts.ExtraEnv...),
 	}
 }
@@ -338,28 +331,4 @@ func deleteSourcesWhere(ctx context.Context, tx *sql.Tx, where string, args ...a
 	}
 	_, err := tx.ExecContext(ctx, `DELETE FROM sources WHERE `+where, args...)
 	return err
-}
-
-func defaultFetchURL(ctx context.Context, rawURL string, maxBytes int64) (string, error) {
-	if maxBytes <= 0 {
-		maxBytes = 2 << 20
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return "", err
-	}
-	client := httpx.WithSameOriginRedirects(httpx.NewClient(httpx.Options{Timeout: 20 * time.Second}))
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", httpx.SafeError(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return "", fmt.Errorf("ctxstore: fetch status %d", resp.StatusCode)
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes))
-	if err != nil {
-		return "", httpx.SafeError(err)
-	}
-	return string(raw), nil
 }

@@ -27,7 +27,6 @@ type resolvedTarget struct {
 
 type sourceStamp struct {
 	mtimeNS int64
-	size    int64
 	sha256  string
 }
 
@@ -154,6 +153,9 @@ func (s *Store) ensureURLIndexed(
 	if s.db.QueryRowContext(ctx, `SELECT 1 FROM sources WHERE worktree = ? AND path = ?`, normWT, rawURL).Scan(&exists) == nil {
 		return 0, 0, nil
 	}
+	if s.fetchURL == nil {
+		return 0, 0, fmt.Errorf("ctxstore: fetch %s: this caller has no URL fetcher", rawURL)
+	}
 	body, err := s.fetchURL(ctx, rawURL, max(cfg.MaxAutoIndexBytes, 2<<20))
 	if err != nil {
 		return 0, 0, fmt.Errorf("ctxstore: fetch %s: %w", rawURL, err)
@@ -174,13 +176,13 @@ func (s *Store) ensureFileIndexed(
 	if s.readOnly || !info.Mode().IsRegular() || IsBinaryFile(absPath) {
 		return 0, 0, nil
 	}
-	mtimeNS, size := info.ModTime().UnixNano(), info.Size()
-	var curMtime, curSize int64
+	mtimeNS := info.ModTime().UnixNano()
+	var curMtime int64
 	var curHash string
 	err := s.db.QueryRowContext(ctx,
-		`SELECT mtime_ns, bytes_total, sha256 FROM sources WHERE worktree = ? AND path = ?`, srcWT, relPath,
-	).Scan(&curMtime, &curSize, &curHash)
-	if err == nil && curMtime == mtimeNS && curSize == size {
+		`SELECT mtime_ns, sha256 FROM sources WHERE worktree = ? AND path = ?`, srcWT, relPath,
+	).Scan(&curMtime, &curHash)
+	if err == nil && curMtime == mtimeNS { // not the size: bytes_total is the scrubbed length
 		_, _ = s.db.ExecContext(ctx, `UPDATE sources SET accessed_ts = ? WHERE worktree = ? AND path = ?`,
 			time.Now().UnixMilli(), srcWT, relPath)
 		return 0, 0, nil
@@ -240,7 +242,7 @@ func (s *Store) ensureDirIndexed(
 }
 
 func (s *Store) loadWorktreeStamps(ctx context.Context, srcWT string) (map[string]sourceStamp, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT path, mtime_ns, bytes_total, sha256 FROM sources WHERE worktree = ?`, srcWT)
+	rows, err := s.db.QueryContext(ctx, `SELECT path, mtime_ns, sha256 FROM sources WHERE worktree = ?`, srcWT)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +251,7 @@ func (s *Store) loadWorktreeStamps(ctx context.Context, srcWT string) (map[strin
 	for rows.Next() {
 		var p string
 		var st sourceStamp
-		if err := rows.Scan(&p, &st.mtimeNS, &st.size, &st.sha256); err != nil {
+		if err := rows.Scan(&p, &st.mtimeNS, &st.sha256); err != nil {
 			return nil, err
 		}
 		out[p] = st
@@ -262,7 +264,7 @@ func diffCandidates(cands []fileCandidate, stamps map[string]sourceStamp) ([]fil
 	var fresh []string
 	var pendingBytes int64
 	for _, c := range cands {
-		if st, ok := stamps[c.relPath]; ok && st.mtimeNS == c.mtimeNS && st.size == c.size {
+		if st, ok := stamps[c.relPath]; ok && st.mtimeNS == c.mtimeNS {
 			fresh = append(fresh, c.relPath)
 			continue
 		}
@@ -432,6 +434,7 @@ func scanDirCandidates(absDir, normWT string, maxDepth int, cfg memo.CtxConfig) 
 	var rootRules []gitignoreRule
 	if cfg.RespectGitignore {
 		rootRules = loadGitignoreRules(filepath.Join(gitRoot, ".gitignore"), "")
+		rootRules = ancestorGitignore(rootRules, gitRoot, absDir)
 	}
 	ds := &dirScanner{
 		absDir: absDir, normWT: normWT, gitRoot: gitRoot,
@@ -518,6 +521,20 @@ func extendDirGitignore(dir, gitRoot string, enabled bool, base []gitignoreRule)
 	return append(out, local...)
 }
 
+// ancestorGitignore adds the .gitignore of each directory strictly between gitRoot and absDir.
+func ancestorGitignore(rules []gitignoreRule, gitRoot, absDir string) []gitignoreRule {
+	rel, err := filepath.Rel(gitRoot, filepath.Dir(absDir))
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return rules
+	}
+	dir := gitRoot
+	for seg := range strings.SplitSeq(filepath.ToSlash(rel), "/") {
+		dir = filepath.Join(dir, seg)
+		rules = extendDirGitignore(dir, gitRoot, true, rules)
+	}
+	return rules
+}
+
 func loadGitignoreRules(file, baseRel string) []gitignoreRule {
 	raw, err := os.ReadFile(file)
 	if err != nil {
@@ -578,10 +595,7 @@ func ruleMatchesPath(r gitignoreRule, relPath string) bool {
 		cand = strings.TrimPrefix(strings.TrimPrefix(cand, r.prefix), "/")
 	}
 	if r.rooted {
-		if ok, _ := path.Match(r.pattern, cand); ok {
-			return true
-		}
-		return strings.HasPrefix(cand, strings.TrimSuffix(r.pattern, "/**")+"/")
+		return matchSegs(strings.Split(r.pattern, "/"), strings.Split(cand, "/"))
 	}
 	for seg := range strings.SplitSeq(cand, "/") {
 		if ok, _ := path.Match(r.pattern, seg); ok {
@@ -589,4 +603,24 @@ func ruleMatchesPath(r gitignoreRule, relPath string) bool {
 		}
 	}
 	return false
+}
+
+// matchSegs matches glob segments to leading path segments; ** spans any depth; a matched directory covers its files.
+func matchSegs(pat, segs []string) bool {
+	if len(pat) == 0 {
+		return true
+	}
+	if pat[0] == "**" {
+		for i := range len(segs) + 1 {
+			if matchSegs(pat[1:], segs[i:]) {
+				return true
+			}
+		}
+		return false
+	}
+	if len(segs) == 0 {
+		return false
+	}
+	ok, _ := path.Match(pat[0], segs[0])
+	return ok && matchSegs(pat[1:], segs[1:])
 }

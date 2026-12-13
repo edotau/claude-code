@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -86,7 +88,7 @@ func spillTruncatedScript(ctx context.Context, lang string, stdout, stderr []byt
 		Schema:  memo.CtxSchema,
 		Kind:    "execution",
 		Label:   "run_script (" + lang + ")",
-		Path:    "exec:run_script-" + lang,
+		Path:    fmt.Sprintf("exec:run_script-%s-%d", lang, time.Now().UnixMilli()),
 		Content: full,
 	})
 	if err != nil {
