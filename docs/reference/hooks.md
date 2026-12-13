@@ -95,6 +95,12 @@ trigger matches in full. Word-only matches are pre-filtered at score 7 or more; 
 to 160-character pointers). `claude-code index replay` compares these policies on recorded prompts. A worker subagent
 gets one recall on its brief at `SubagentStart`, with section bodies; the vendor wrappers and `Explore` get none.
 
+On `UserPromptSubmit`, when an interactive prompt describes a multi-step command list or parallelizable actions, `guide`
+also emits a once-per-window `<dag-execution>` advisory (`harness/dag#barrier-free`, `internal/hooks/guide/dag.go`)
+pointing single-agent work to `run_goroutines` and multi-brief dispatches to `agents dispatch --mode goroutines`. In
+interactive Claude Code sessions, the always-on `mods/dag-flow` mod watches `run_goroutines` and `ctx_batch` to draw an
+in-flight DAG band above the prompt and registers `/dag` and `/ultra-rotate`.
+
 ## `remember` module (`internal/hooks/remember`)
 
 `remember` injects the memory index and recall, reindexes, captures and meditates (`docs/reference/memory.md`).

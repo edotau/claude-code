@@ -6,6 +6,7 @@ import type { EngineInterface, Register, RenderInput, UiKeyInput } from 'claude-
 
 import agentsChat from '../agents-chat/index'
 import codemode from '../codemode/index'
+import dagFlow from '../dag-flow/index'
 import dispatchSpawn from '../dispatch-spawn/index'
 import imagePeek from '../image-peek/index'
 import slashUsage from '../slash-usage/index'
@@ -65,6 +66,7 @@ const MODS: readonly (readonly [string, Mod])[] = [
   ['dispatch-spawn', dispatchSpawn],
   ['agents-chat', agentsChat],
   ['codemode', codemode],
+  ['dag-flow', dagFlow],
   ['slash-usage', slashUsage],
   ['image-peek', imagePeek],
 ]

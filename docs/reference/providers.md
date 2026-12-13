@@ -35,7 +35,9 @@ How a model request becomes an ordered list of routes. Credentials, exposure lab
   is signed with the vault's `CLAUDE_CODE_OAUTH_TOKEN` as a bearer token plus the `oauth-2025-04-20` beta
   (`upstream.addBeta`); a direct launch sets that token for the CLI, or leaves the CLI's own login when none is stored.
 - **Google and OpenAI profiles:** `google` separates `agy` (`auth: cli`, `auth_command: ["agy","usage","--json"]`,
-  `billing: subscription`, `via_proxy: false`, `gemini`/`cli` only) from `gemini-api` (`auth: key`,
+  `billing: subscription`, `via_proxy: false`, `gemini`/`cli` only; serves both Gemini 4 and Google AI Ultra's
+  `claude-opus-5-5` / `claude-sonnet-5-5` `3p` quota bucket, tracking `gemini-*` and `3p-*` quota holds independently)
+  from `gemini-api` (`auth: key`,
   `header: "x-goog-api-key"`, `secret_ref: "GEMINI_API_KEY"`, `via_proxy: true`). `openai` separates `chatgpt`
   (`auth: cli`, `auth_command: ["codex","login","status"]`, `billing: subscription`, `via_proxy: false`,
   `codex`/`cli` only) from `openai-api` (`auth: key`, `Authorization: Bearer`, `secret_ref: "OPENAI_API_KEY"`,
@@ -171,9 +173,11 @@ so a model row is keyed by provider, profile, host and model id. `claude-code ga
 row's `limits` holds both observations of the token limits, `listed` (the provider's listing) and `catalog` (the
 catalog fact the proxy caps by); neither replaces the other.
 
-`claude-code databricks check` (auto-importing `~/.databrickscfg` when needed, probing auth/listings, and verifying
-missing/stale catalog models) and `claude-code gateway models --discover` (defaulting to `--group all --mode subset`,
-skipping fresh `<7d` non-failed cells unless `--all`, with `--full` for non-catalog endpoints) store one `reach.db` row
+`claude-code databricks check` (`internal/dbx`, auto-importing `~/.databrickscfg` when needed, probing workspace auth
+and listings concurrently with a 5-minute `served-cache.json` fast path and one shared lazy vault `auth.Acquirer`
+unless `--refresh` or `--all` is passed, and verifying missing/stale catalog models) and
+`claude-code gateway models --discover` (defaulting to `--group all --mode subset`, skipping fresh `<7d` non-failed
+and `<24h` deterministic-4xx cells unless `--all`, with `--full` for non-catalog endpoints) store one `reach.db` row
 per `(Profile, Auth, Group, Model)` on provider `databricks`, caching Unity Catalog `system.ai.*` listings per workspace
 host (`databricks:gateway:<host>`). `--provider ai-gateway` is accepted as a selector for `--provider databricks --group
 gateway`, and `internal/gateway/verified.go` normalizes legacy `ai-gateway·gw-<profile>` and SP section rows onto their
@@ -330,8 +334,10 @@ claude-code gateway resolve <agent> [--provider P] [--profile P] [--model M] [--
   [--effort E] [--pool P] [--fallback none|pin|agents|all] [--direct] [--task "..."] [--format text|json]
 claude-code gateway probe --provider ai-gateway --model M [--profile P] [--wire W] [--timeout 30s]
   [--format text|json]
+claude-code gateway ultra-rotate [--tier standard|deep|frontier] [--include-databricks=true|false]
+  [--offset-gemini=true|false] [--peek] [--format text|json]
 claude-code vault overlay <--get|--set|--rm> <providers|models|routing> [JSON]
-claude-code databricks profiles | check [-p P] | login [-p P] [--remote H] | import [<file>] [--apply]
+claude-code databricks profiles | check [-p P] [--refresh] | login [-p P] [--remote H] | import [<file>] [--apply]
 claude-code databricks env [-p P] [--auth m2m|oauth] [--exec -- <args...>] | credential --host <url>
 claude-code doctor credentials                             # read-only credential health
 ```

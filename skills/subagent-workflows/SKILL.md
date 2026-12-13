@@ -61,10 +61,13 @@ Every request that reaches dispatch runs these four in order. Go computes what i
 | Plan waves | plan task lines (`claude-code plan run <plan>`) | steps are known up front |
 | Typed workflow | `SKILL.md` stages or `internal/workflow` | `Goroutines`/`Parallel`/`DAG`/`ConcurrentAgent` + `loop:` |
 
-Use `claude-code agents dispatch` (`--brief`, `--wave`, `--mode fan-out|goroutines|tournament|loop`, `--max-iter`, `--until`,
+Use `claude-code agents dispatch` (`--brief`, `--wave`, `--mode goroutines|fan-out|tournament|loop`, `--max-iter`, `--until`,
 `--loop-timeout`, `--fanout-timeout`, `--policy`, `--min-success`, `--provider-slots`, `--role`,
-`--ability code_mode|code_only`, `--format text|json|stream`) for typed Go runs (auto-format/lint on finish),
-`claude-code workflow builtins|inspect|run|eval <skill>` (builtins `graph.*`, `lane.*`, `plan.*`, `review.*`, `web.*`,
+`--ability code_mode|code_only`, `--format text|json|stream`) for typed Go runs (auto-format/lint on finish). Multiple
+`--brief` flags without `--wave` default to `--mode goroutines` (barrier-free slot scheduling on `after` and `owns`; pass
+`--mode fan-out` or `--wave` for explicit wave barriers). Single-agent series of independent shell/tool steps execute
+in-process via `run_goroutines` (`mods/dag-flow` + `<dag-execution>` prompt hint) without subagent spawn overhead. Also
+use `claude-code workflow builtins|inspect|run|eval <skill>` (builtins `graph.*`, `lane.*`, `plan.*`, `review.*`, `web.*`,
 `memory.*`, `browser.*`, `analyze.*`, shared `memo.Store` + COW `WorkingMemory`), and `claude-code agents tail [-f]`.
 
 ## Leaf types
