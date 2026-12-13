@@ -114,9 +114,8 @@ const installPi = (pi: ExtensionAPI): void => {
     busy = true
     if (ctx.hasUI) ctx.ui.notify(`autocompact: ${reason}`, 'info')
     const onComplete = (): void => {
-      busy = false
+      reset()
       lastRun = Date.now()
-      milestone = false
     }
     const onError = (err: { readonly message: string }): void => {
       busy = false
