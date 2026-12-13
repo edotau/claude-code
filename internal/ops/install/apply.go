@@ -1,6 +1,7 @@
 package install
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -107,9 +108,13 @@ func build(ctx context.Context, o Options, s *Step) error {
 			return err
 		}
 	}
-	// The same flags as the Makefile, so make compile and this install produce identical files.
+	src, err := committedTree(ctx, o)
+	if err != nil {
+		return err
+	}
+	// The same flags and tree as the Makefile, so make install and this install produce identical files.
 	cmd := exec.CommandContext(ctx, goCmd, "build", "-trimpath", "-ldflags=-s -w", "-o", staging, "./cmd/"+s.Name)
-	cmd.Dir = o.Root
+	cmd.Dir = src
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("go build: %w: %s", err, tail(out))
 	}
@@ -130,6 +135,28 @@ func build(ctx context.Context, o Options, s *Step) error {
 		}
 	}
 	return os.Rename(staging, s.Path)
+}
+
+// committedTree returns the tree to build: a shared clone under the state cache, checked out at the root's HEAD.
+// Install ships committed code only (owner, 2026-12-13), so an uncommitted edit of this or another session in a
+// shared checkout neither reaches the binaries nor fails the build. The clone keeps go's VCS stamp and adds no
+// worktree to the repository; a root that is not a git checkout (an unpacked release) is built as it is.
+func committedTree(ctx context.Context, o Options) (string, error) {
+	head, err := exec.CommandContext(ctx, "git", "-C", o.Root, "rev-parse", "--verify", "-q", "HEAD").Output()
+	if err != nil {
+		return o.Root, nil
+	}
+	dir := filepath.Join(cmp.Or(o.ConfigDir, o.Root), "state", "cache", "install", "src")
+	steps := [][]string{{"-C", dir, "checkout", "-q", "-f", "--detach", strings.TrimSpace(string(head))}}
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		steps = append([][]string{{"clone", "-q", "--shared", "--no-checkout", o.Root, dir}}, steps...)
+	}
+	for _, args := range steps {
+		if out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput(); err != nil {
+			return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, tail(out))
+		}
+	}
+	return dir, nil
 }
 
 func installPrebuilt(o Options, s *Step) error {

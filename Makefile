@@ -27,6 +27,8 @@ LINT_BIN        := bin/.lint/$(BINARY)# working-tree build for gates; never the 
 HOOK_BIN         = $(dir $(BIN)).hookd
 HOOK_BIN_MAX     = 28311552# 27 MiB: SQLite in the hook; an import that pulls heavy code in fails the build
 RTKWRAP_BIN      = $(dir $(BIN)).rtkwrap
+SRC             ?= .# tree compile builds: the working tree, or for install HEAD_SRC
+HEAD_SRC         = $(CONFIG_DIR)/state/cache/install/src# clean checkout of committed HEAD, kept between installs
 PKGS            := ./...
 
 # Before cutover the build installs into its own checkout and reads its own state, never the live harness.
@@ -105,9 +107,9 @@ compile:  ## Build the bin/ binaries; no install
 	@tmp=".new.$$$$"; \
 	trap 'rm -f "$(BIN)$$tmp" "$(HOOK_BIN)$$tmp" "$(RTKWRAP_BIN)$$tmp"' EXIT; \
 	ldflags="-s -w"; pids=(); \
-	$(GO) build -trimpath -ldflags="$$ldflags" -o "$(BIN)$$tmp" ./cmd/claude-code & pids+=($$!); \
-	$(GO) build -trimpath -ldflags="$$ldflags" -o "$(HOOK_BIN)$$tmp" ./cmd/hookd & pids+=($$!); \
-	$(GO) build -trimpath -ldflags="$$ldflags" -o "$(RTKWRAP_BIN)$$tmp" ./cmd/rtkwrap & pids+=($$!); \
+	$(GO) build -C "$(SRC)" -trimpath -ldflags="$$ldflags" -o "$(abspath $(BIN))$$tmp" ./cmd/claude-code & pids+=($$!); \
+	$(GO) build -C "$(SRC)" -trimpath -ldflags="$$ldflags" -o "$(abspath $(HOOK_BIN))$$tmp" ./cmd/hookd & pids+=($$!); \
+	$(GO) build -C "$(SRC)" -trimpath -ldflags="$$ldflags" -o "$(abspath $(RTKWRAP_BIN))$$tmp" ./cmd/rtkwrap & pids+=($$!); \
 	rc=0; for pid in "$${pids[@]}"; do wait "$$pid" || rc=$$?; done; [ "$$rc" = 0 ] || exit "$$rc"; \
 	size=$$(wc -c < "$(HOOK_BIN)$$tmp" | tr -d ' '); \
 	[ "$$size" -le $(HOOK_BIN_MAX) ] || { \
@@ -132,9 +134,17 @@ build: install  # (dev) install + format + audit; SKIP_AUDIT=1 skips the audit
 	@$(if $(SKIP_AUDIT),echo -e "$(C_NOTE)audit skipped (SKIP_AUDIT)")
 	@$(if $(SKIP_AUDIT),,$(MAKE) audit)
 
+# install ships committed code only (owner, 2026-12-13): it builds HEAD_SRC, a shared clone checked out at HEAD, so
+# uncommitted edits in a checkout several sessions share neither reach the live binaries nor fail the build. The
+# clone keeps go's VCS stamp and adds no worktree; a tree without git is built as it is. `make compile` builds the tree.
 # Optional steps after `claude-code install` only warn: install itself has already succeeded.
-install:  ## Build, install, seed settings if absent (INSTALL_DIR, CONFIG_DIR); FORCE=1 wipes and reinstalls all, settings too (backup kept)
-	@$(MAKE) --no-print-directory $(if $(FORCE_ON),clean) compile rtk
+install:  ## Build committed HEAD, install, seed settings if absent (INSTALL_DIR, CONFIG_DIR); FORCE=1 wipes and reinstalls all, settings too (backup kept)
+	@src=.; if head="$$(git rev-parse --verify -q HEAD)"; then src="$(HEAD_SRC)"; \
+		[ -d "$$src/.git" ] || git clone -q --shared --no-checkout . "$$src"; \
+		git -C "$$src" checkout -q -f --detach "$$head"; \
+		[ -z "$$(git status --porcelain --untracked-files=no)" ] || \
+			echo -e "$(C_NOTE)install builds committed HEAD $${head:0:12}; uncommitted changes are left out"; fi; \
+	$(MAKE) --no-print-directory $(if $(FORCE_ON),clean) compile rtk SRC="$$src"
 	@$(RUN) install --skip-build $(if $(FORCE_ON),--force) $(REPLACE_ON) --root "$(CURDIR)" --bin-dir "$(INSTALL_DIR)" --config-dir "$(CONFIG_DIR)"
 	@$(if $(DEV_TOOLS_ON),install_dev_tool() { \
 		local tool="$$1" pkg="$$2" version="$$3" installed; \
