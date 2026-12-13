@@ -33,7 +33,8 @@ func (h *handler) sessionAgent() route.AgentID {
 }
 
 // autoloadHandoff returns the newest unclaimed handoff addressed to this session's agent and repo, as context that
-// tells the session to begin its Next items, and records the claim first so no later session loads it again.
+// tells the session to begin its Next items, and offers it to this session. The claim waits for the first prompt
+// (settleOffer), so a start that never prompts holds the handoff only until a newer start replaces its offer.
 // Anything unreadable or unwritable is logged and skipped: the hook never blocks a session start.
 func (h *handler) autoloadHandoff(in event.HookInput, repo string) string {
 	if in.AgentID != "" { // a subagent payload names its agent id; only the owner's own session loads a handoff
@@ -42,7 +43,7 @@ func (h *handler) autoloadHandoff(in event.HookInput, repo string) string {
 	if in.Source.Continues() { // a resumed or compacted session carries its own work; it is not the next session
 		return ""
 	}
-	if in.SessionID == "" { // a claim with no session does not parse as one, so the handoff would load at every start
+	if in.SessionID == "" { // an offer with no session does not parse as one, so the handoff would load at every start
 		return ""
 	}
 	agent := h.sessionAgent()
@@ -51,7 +52,7 @@ func (h *handler) autoloadHandoff(in event.HookInput, repo string) string {
 		if _, ok := h.loadableHandoff(path, agent, repo, in.SessionID); !ok {
 			continue
 		}
-		if body, ok := h.claimHandoff(path, agent, repo, in.SessionID); ok {
+		if body, ok := h.offerHandoff(path, agent, repo, in.SessionID); ok {
 			return h.handoffContext(path, agent, body)
 		}
 	}
@@ -85,32 +86,32 @@ func (h *handler) loadableHandoff(path string, agent route.AgentID, repo, sessio
 	}
 	var hdr memo.HandoffHeader
 	hdr.Parse(headOf(string(raw), autoloadHeadBytes))
-	return string(raw), hdr.LoadableBy(agent, repo, session) && !h.loggedClaimed(path)
+	return string(raw), hdr.LoadableBy(agent, repo, session) && h.loggedClaim(path) == ""
 }
 
-// loggedClaimed reports whether the autoload log has a "claimed" row for this handoff. A rewrite of the note by
-// something outside the hook can drop its claim line; the log still remembers, so the handoff loads once.
-func (h *handler) loggedClaimed(path string) bool {
+// loggedClaim is the session of the autoload log's first "claimed" row for this handoff, or "". A rewrite of the note
+// by something outside the hook can drop its claim line; the log still remembers, so the handoff loads once.
+func (h *handler) loggedClaim(path string) string {
 	raw, err := os.ReadFile(h.memState(autoloadLog))
 	if err != nil {
-		return false
+		return ""
 	}
 	name := filepath.Base(path)
 	for line := range strings.SplitSeq(string(raw), "\n") {
-		var row struct{ What, Handoff string }
+		var row struct{ What, Handoff, Session string }
 		if json.Unmarshal([]byte(line), &row) == nil && row.What == "claimed" && row.Handoff == name {
-			return true
+			return row.Session
 		}
 	}
-	return false
+	return ""
 }
 
-// claimHandoff writes this session's claim and returns the text before it. The lock is not waited for, and the file
-// is read again under it, so of several simultaneous starts one claims and the rest move on to the next handoff.
-func (h *handler) claimHandoff(path string, agent route.AgentID, repo, session string) (string, bool) {
+// offerHandoff writes this session's offer in place of any earlier one and returns the text before it. The lock is not
+// waited for, and the file is read again under it, so of several simultaneous starts one offers and the rest move on.
+func (h *handler) offerHandoff(path string, agent route.AgentID, repo, session string) (string, bool) {
 	unlock, free := fsx.TryLock(path)
 	if !free {
-		h.autoloadNote("skip", path, session, "another session start is claiming it")
+		h.autoloadNote("skip", path, session, "another session is writing its header")
 		return "", false
 	}
 	defer unlock()
@@ -118,21 +119,102 @@ func (h *handler) claimHandoff(path string, agent route.AgentID, repo, session s
 	if !ok { // claimed between the first read and the lock
 		return "", false
 	}
-	updated, ok := withClaim(body, memo.HandoffClaim{Session: session, At: h.opts.Now()})
-	if !ok {
-		h.autoloadNote("skip", path, session, "no agent header line to claim under")
+	offer := memo.HandoffClaim{Session: session, At: h.opts.Now()}
+	if !h.rewriteHeader(path, body, session, offer.OfferLine()) {
 		return "", false
+	}
+	h.autoloadNote("offered", path, session, string(agent))
+	if err := fsx.WriteAtomic(h.offerFile(session), []byte(path+"\n"), 0o600); err != nil {
+		h.autoloadNote("skip", path, session, "offer marker: "+err.Error()) // loaded, but its first prompt claims nothing
+	}
+	return body, true
+}
+
+// offerFile names the handoff this session was offered at its start, until its first prompt settles the offer.
+func (h *handler) offerFile(session string) string {
+	return h.memState(filepath.Join("handoff-offers", safeName(session)))
+}
+
+// settleOffer acts once per offered session, at its first prompt: the offer becomes the claim, or, when a newer start
+// replaced the offer or another session claimed the handoff, it returns one context line naming that session.
+func (h *handler) settleOffer(session string) string {
+	if session == "" {
+		return ""
+	}
+	marker := h.offerFile(session)
+	raw, err := os.ReadFile(marker)
+	if err != nil {
+		return ""
+	}
+	note, done := h.claimOffered(strings.TrimSpace(string(raw)), session)
+	if done {
+		_ = os.Remove(marker) // a failed remove settles again at the next prompt, which then finds its own claim
+	}
+	return note
+}
+
+// claimOffered replaces this session's offer with its claim under the handoff's lock; done is false only when the lock
+// is busy, so the next prompt tries again.
+func (h *handler) claimOffered(path, session string) (note string, done bool) {
+	unlock, free := fsx.TryLock(path)
+	if !free {
+		h.autoloadNote("skip", path, session, "another session is writing its header; the next prompt claims it")
+		return "", false
+	}
+	defer unlock()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		h.autoloadNote("skip", path, session, err.Error())
+		return "", true
+	}
+	var hdr memo.HandoffHeader
+	hdr.Parse(headOf(string(raw), autoloadHeadBytes))
+	if taker := h.takenBy(hdr, path, session); taker != "" {
+		h.autoloadNote("skip", path, session, "taken by "+taker)
+		return fmt.Sprintf("The handoff loaded at this session's start (%s) was taken by session %s; leave its Next "+
+			"items to that session.", path, taker), true
+	}
+	if hdr.Claim != nil { // this session's own claim, from a settle whose marker removal failed
+		return "", true
+	}
+	claim := memo.HandoffClaim{Session: session, At: h.opts.Now()}
+	if h.rewriteHeader(path, string(raw), session, claim.Line()) {
+		h.autoloadNote("claimed", path, session, string(h.sessionAgent()))
+	}
+	return "", true
+}
+
+// takenBy names the session holding the handoff instead of this one: its claimant, the logged claimant, or the session
+// whose newer start replaced this one's offer; "" when this session may claim it.
+func (h *handler) takenBy(hdr memo.HandoffHeader, path, session string) string {
+	switch {
+	case hdr.Claim != nil && hdr.Claim.Session != session:
+		return hdr.Claim.Session
+	case hdr.Offer != nil && hdr.Offer.Session != session:
+		return hdr.Offer.Session
+	}
+	if logged := h.loggedClaim(path); logged != session {
+		return logged
+	}
+	return ""
+}
+
+// rewriteHeader replaces any offer line in body's header with line and writes the file, keeping its mode.
+func (h *handler) rewriteHeader(path, body, session, line string) bool {
+	updated, ok := withHeaderLine(body, line)
+	if !ok {
+		h.autoloadNote("skip", path, session, "no agent header line to write under")
+		return false
 	}
 	perm := os.FileMode(0o600)
 	if info, err := os.Stat(path); err == nil {
-		perm = info.Mode().Perm() // the claim is one added line; the file keeps the mode its writer gave it
+		perm = info.Mode().Perm() // the header changes by a line; the file keeps the mode its writer gave it
 	}
 	if err := fsx.WriteAtomic(path, []byte(updated), perm); err != nil {
 		h.autoloadNote("skip", path, session, err.Error())
-		return "", false
+		return false
 	}
-	h.autoloadNote("claimed", path, session, string(agent))
-	return body, true
+	return true
 }
 
 func (h *handler) handoffContext(path string, agent route.AgentID, body string) string {
@@ -167,17 +249,31 @@ func nextFirst(text string) string {
 	return strings.TrimSpace(next + "\n\n" + rest)
 }
 
-// withClaim inserts the claim comment after the agent comment; false when the text has no agent comment line.
-func withClaim(text string, claim memo.HandoffClaim) (string, bool) {
+// withHeaderLine drops the offer comment from the header and inserts line after the agent comment; false when the
+// text has no agent comment line. Only the comments right after the agent's are searched: the hook writes there.
+func withHeaderLine(text, line string) (string, bool) {
 	lines := strings.Split(text, "\n")
-	for i, line := range lines {
+	for i, l := range lines {
 		var hdr memo.HandoffHeader
-		hdr.Parse(line)
-		if hdr.Agent != "" {
-			return strings.Join(slices.Insert(lines, i+1, claim.Line()), "\n"), true
+		hdr.Parse(l)
+		if hdr.Agent == "" {
+			continue
 		}
+		end := i + 1
+		for end < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[end]), "<!--") {
+			end++
+		}
+		kept := slices.DeleteFunc(slices.Clone(lines[i+1:end]), isOfferLine)
+		return strings.Join(slices.Concat(lines[:i+1], []string{line}, kept, lines[end:]), "\n"), true
 	}
 	return text, false
+}
+
+// isOfferLine reports whether line is an offer comment.
+func isOfferLine(line string) bool {
+	var hdr memo.HandoffHeader
+	hdr.Parse(line)
+	return hdr.Offer != nil
 }
 
 // headOf is at most n leading bytes of text, for header parsing.

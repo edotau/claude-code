@@ -101,7 +101,8 @@ gets one recall on its brief at `SubagentStart`, with section bodies; the vendor
 On `PreCompact` it also writes `memory/handoffs/<date>-session-<id8>.md` (first prompt, edited files, the session's
 commits, branch state, latest prompt) and appends a row to `state/memory/compactions.jsonl`; the next `SessionStart` of
 that session names the file. `SessionStart` also loads the newest unclaimed handoff addressed to the session's agent
-(`HARNESS_HOOK_AGENT`, empty is Claude) and repo, and marks it claimed (`docs/reference/memory.md`). After a write
+(`HARNESS_HOOK_AGENT`, empty is Claude) and repo and marks it offered; the session's first `UserPromptSubmit` turns
+the offer into the claim (`docs/reference/memory.md`). After a write
 under `memory/reports/` it names the report sections the file lacks (`memo.Report.MissingIn`) as a notice.
 
 ## `spawn` module (`internal/hooks/spawn`)

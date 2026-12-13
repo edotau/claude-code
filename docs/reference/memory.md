@@ -121,10 +121,14 @@ to invoke a command:
    `<!-- repo: <name> -->`, in a frontmatter note or a PreCompact one (`memo.HandoffHeader`). PreCompact writes the
    writing session's own agent; a hand-written handoff "for gemini" names `gemini`. A new session's `SessionStart`
    injects the newest unclaimed handoff addressed to its agent and repo, tells it to begin the `Next` items, and
-   inserts `<!-- claimed: <session> <time> -->` so no later session loads it; other agents and handoffs without an
-   agent or repo load nothing. A dispatched child loads none, and so does a start whose `source` is `resume` or
-   `compact`. The claim is written under a lock taken without waiting (`fsx.TryLock`) after a second read, so of
-   several sessions starting at once one loads the handoff and the rest move on to the next unclaimed one. Newest is
+   inserts `<!-- offered: <session> <time> -->`; other agents and handoffs without an agent or repo load nothing. A
+   dispatched child loads none, and so does a start whose `source` is `resume` or `compact`. The session's first
+   `UserPromptSubmit` replaces the offer with `<!-- claimed: <session> <time> -->`, after which no session loads it.
+   Until then a newer start still loads the handoff and replaces the offer with its own, so a start that never
+   prompts holds nothing; a session whose offer was replaced, or whose handoff another session claimed, writes no
+   claim and gets one context line naming that session. Each write is under a lock taken without waiting
+   (`fsx.TryLock`) after a second read, so of several sessions starting at once one loads the handoff and the rest
+   move on to the next unclaimed one. Newest is
    by modification time, the name breaking ties. The header is the comments before the handoff's own text (after any
    frontmatter); a start with no session id loads none. The handoff leads the `SessionStart` context, instruction
    and `Next` section first, so the shared 8192-byte budget cuts the memory index and active context before it.
