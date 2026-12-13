@@ -53,6 +53,11 @@ type QuotaRecorder interface {
 	RecordSubscription(login route.LoginID, a meter.SubscriptionAnswer, p meter.SubscriptionPolicy, now time.Time) (int, error)
 }
 
+// gatewayRecorder is optional on a QuotaRecorder: *quota.Tracker has it, and a recorder without it keeps Record429.
+type gatewayRecorder interface {
+	RecordGateway(login route.LoginID, model route.ModelID, a meter.GatewayAnswer, now time.Time) error
+}
+
 // StateRecorder is the subset of *inventory.StateStore the walker writes.
 type StateRecorder interface {
 	MarkModelCooldown(login route.LoginID, model route.ModelID, statusCode int, reason string, until time.Time) error
@@ -546,6 +551,11 @@ func (w *Walker) noteQuota(t route.Resolved, ce *upstream.CallError, now time.Ti
 			Limits: upstream.ReadSubscription(ce.Header, now), Limited: true,
 			Quota: ce.Kind == upstream.ErrQuota, RetryAfter: ce.RetryAfter,
 		})
+	}
+	if g, ok := w.cfg.Quota.(gatewayRecorder); ok && ce.Gateway.Seen() && ce.Holds() {
+		w.report(g.RecordGateway(t.Login, t.Model, meter.GatewayAnswer{Limits: ce.Gateway,
+			Quota: ce.Kind == upstream.ErrQuota, PerModel: ce.Reason == upstream.ReasonTPM}, now))
+		return 0
 	}
 	switch ce.Kind {
 	case upstream.ErrRateLimit:

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/platform/redact"
@@ -50,6 +51,7 @@ type CallError struct {
 	Model      route.ModelID
 	Message    string
 	Header     http.Header
+	Gateway    meter.GatewayLimits // set only on a route.ProviderAIGateway hop
 	Cause      error
 }
 
@@ -148,6 +150,23 @@ func Classify(statusCode int, body []byte, hdr http.Header, now time.Time) *Call
 		e.Reason = ReasonShouldNotRetry
 	}
 	return e
+}
+
+// ReadGateway reads the AI Gateway limit headers; a hop of any other provider reads as unseen, whatever it carries.
+func ReadGateway(provider route.ProviderID, h http.Header, now time.Time) meter.GatewayLimits {
+	if provider != route.ProviderAIGateway {
+		return meter.GatewayLimits{}
+	}
+	limits := meter.GatewayLimits{
+		Schema: meter.GatewaySchema, ObservedAt: now,
+		RetryAfter: inventory.ParseRetryAfter(h.Get(meter.HeaderGatewayRetryAfter), now),
+	}
+	for _, name := range HeaderNames(h) {
+		if strings.HasPrefix(name, meter.HeaderGatewayPrefix) {
+			limits.HeaderNames = append(limits.HeaderNames, name)
+		}
+	}
+	return limits
 }
 
 // maxUpstreamMessage bounds the provider text kept on an error; some bodies echo the request back.

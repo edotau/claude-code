@@ -58,6 +58,8 @@ type Snapshot struct {
 	Holds  map[route.LoginID]map[route.ModelID]Hold `json:"holds"`
 	// Subscriptions holds each subscription login's last limit reading and counters; absent for other logins.
 	Subscriptions map[route.LoginID]Subscription `json:"subscriptions,omitempty"`
+	// Gateways holds each AI Gateway login's last refused reading; absent for every other provider's logins.
+	Gateways map[route.LoginID]Gateway `json:"gateways,omitempty"`
 }
 
 type fileStamp struct {
@@ -163,6 +165,7 @@ func (t *Tracker) Snapshot() Snapshot {
 		out.Holds[login] = maps.Clone(models)
 	}
 	out.Subscriptions = maps.Clone(t.state.Subscriptions)
+	out.Gateways = maps.Clone(t.state.Gateways)
 	return out
 }
 

@@ -178,6 +178,27 @@ func billingSegment(profile string, now time.Time) string {
 		}
 		return fmt.Sprintf("bill %s %d%%", profile, pct)
 	}
+	return gatewaySegment(state, profile, now)
+}
+
+// gatewaySegment shows a held ai-gateway login's last refusal: hold end, when it was seen, the stated wait and the
+// gateway header names it carried (never values). "" when the profile has no reading or its hold has ended.
+func gatewaySegment(state quota.Snapshot, profile string, now time.Time) string {
+	for login, g := range state.Gateways {
+		if string(login.Profile()) != profile {
+			continue
+		}
+		free, until := state.Available(login, g.Model, now)
+		if free {
+			return ""
+		}
+		names := "none"
+		if len(g.Limits.HeaderNames) > 0 {
+			names = strings.Join(g.Limits.HeaderNames, ",")
+		}
+		return fmt.Sprintf("gw held · %s until %s · refused %s retry %s · hdrs %s", login, until.Local().Format("15:04"),
+			g.Limits.ObservedAt.Local().Format("15:04"), g.Limits.RetryAfter, names)
+	}
 	return ""
 }
 

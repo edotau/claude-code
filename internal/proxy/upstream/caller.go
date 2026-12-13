@@ -192,8 +192,10 @@ func (c *Caller) send(client *http.Client, hreq *http.Request, t route.Resolved)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-	ce := Classify(resp.StatusCode, body, resp.Header, c.now())
+	now := c.now()
+	ce := Classify(resp.StatusCode, body, resp.Header, now)
 	ce.Login, ce.Model = t.Login, t.Model
+	ce.Gateway = ReadGateway(t.Provider, resp.Header, now)
 	return nil, ce
 }
 

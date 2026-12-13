@@ -133,6 +133,12 @@ keeps only those backed by login state (`state/providers/login-state.json`) and 
 Retry-After value, else 1 min; login-wide, model for a per-minute-token 429), `quota` (the provider's reset, else
 30 min; model), `failure` (5xx, timeout or transport error: 2 s doubling per consecutive failure up to 2 min, jittered,
 or longer when Retry-After says so; model, login-wide for a refused dial), and `auth` (401/403: 5 min, login-wide).
+A 429 or quota refusal from an `ai-gateway` login is written by `quota.Tracker.RecordGateway` with the reason
+`gateway` (same lengths and scope as `rate_limit` and `quota`). It is keyed by the `ai-gateway` login alone, so the
+`databricks` login of the same workspace is never held by it, and the reverse. Its reading (`meter.GatewayLimits`,
+schema 1: observation time, Retry-After, and the lower-cased names of any `x-databricks-gateway-*` headers, never
+their values) is kept under `gateways` in `quota.json`, for `ai-gateway` logins only; the status line shows it while
+the hold runs. No `x-databricks-gateway-*` member is typed or parsed until a real refusal records its names there.
 The provider's own hold (`until`, `reason`) and the harness's backoff (`own_until`, `own_reason`, `strikes`) are
 separate fields of one row and the later of the two decides; a success clears only the harness's part. Retry-After
 is clamped to 24 h. The walker checks holds again
