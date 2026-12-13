@@ -21,6 +21,15 @@ import (
 // LoginSchemaVersion is the JSON schema version of LoginResult.
 const LoginSchemaVersion = 1
 
+// LoginProgress describes a live per-workspace milestone during LoginAll.
+type LoginProgress struct {
+	Index   int
+	Total   int
+	Profile route.ProfileID
+	Stage   string // "start" | "browser" | "ok" | "failed"
+	Err     error
+}
+
 // LoginOpts configures a Databricks U2M OAuth + M2M credential sign-in run.
 type LoginOpts struct {
 	Profile   string
@@ -28,8 +37,9 @@ type LoginOpts struct {
 	NoBrowser bool
 	Port      int
 	// Paste, when set, is read for the redirected URL or code beside the callback listener.
-	Paste   io.Reader
-	OpenURL func(authURL string) error
+	Paste      io.Reader
+	OpenURL    func(authURL string) error
+	OnProgress func(LoginProgress)
 }
 
 // LoginResult reports the outcome of a workspace U2M + optional M2M login without exposing secret values.
@@ -48,6 +58,7 @@ type LoginResult struct {
 	M2MStatus      string          `json:"m2m_status,omitempty"`
 	M2MExpiresAt   time.Time       `json:"m2m_expires_at,omitzero"`
 	M2MFingerprint string          `json:"m2m_fingerprint,omitempty"`
+	Error          string          `json:"error,omitempty"`
 }
 
 type workspaceGroup struct {
@@ -79,14 +90,51 @@ func LoginAll(
 		return nil, err
 	}
 	out := make([]LoginResult, 0, len(groups))
-	for _, g := range groups {
-		res, err := loginWorkspace(ctx, reg, prov, g, acq, opts)
+	var errs []error
+	for i, g := range groups {
+		if err := ctx.Err(); err != nil {
+			errs = append(errs, err)
+			break
+		}
+		profID := pickU2MTarget(g).ID
+		emitLoginProgress(opts.OnProgress, i+1, len(groups), profID, "start", nil)
+		res, err := loginWorkspace(ctx, reg, prov, g, acq, stepLoginOpts(opts, i+1, len(groups), profID))
 		if err != nil {
-			return out, err
+			res.Error = checkError(err)
+			out = append(out, res)
+			errs = append(errs, fmt.Errorf("%s: %w", profID, err))
+			emitLoginProgress(opts.OnProgress, i+1, len(groups), profID, "failed", err)
+			continue
 		}
 		out = append(out, res)
+		emitLoginProgress(opts.OnProgress, i+1, len(groups), profID, "ok", nil)
 	}
-	return out, nil
+	return out, errors.Join(errs...)
+}
+
+func stepLoginOpts(opts LoginOpts, idx, total int, prof route.ProfileID) LoginOpts {
+	if opts.OnProgress == nil {
+		return opts
+	}
+	step := opts
+	step.OpenURL = func(authURL string) error {
+		if opts.OpenURL != nil {
+			if err := opts.OpenURL(authURL); err != nil {
+				return err
+			}
+		}
+		if opts.Paste == nil {
+			emitLoginProgress(opts.OnProgress, idx, total, prof, "browser", nil)
+		}
+		return nil
+	}
+	return step
+}
+
+func emitLoginProgress(fn func(LoginProgress), idx, total int, prof route.ProfileID, stage string, err error) {
+	if fn != nil {
+		fn(LoginProgress{Index: idx, Total: total, Profile: prof, Stage: stage, Err: err})
+	}
 }
 
 func resolveLoginGroups(
@@ -184,14 +232,15 @@ func loginWorkspace(
 		Auth:    reach.AuthM2M,
 	}
 	if err := refreshWorkspaceM2M(ctx, reg, prov, g.profiles, acq, &m2mRes); err != nil {
-		return LoginResult{}, err
+		m2mRes.M2MStatus = "err"
+		return m2mRes, err
 	}
 	res, err := acquireOrLoginU2M(ctx, prov, u2mTarget, acq, opts, g.host)
 	if err != nil {
 		if !opts.User && m2mRes.M2MStatus == "ok" && errors.Is(err, auth.ErrNoCredential) {
 			return m2mRes, nil
 		}
-		return LoginResult{}, err
+		return m2mRes, err
 	}
 	res.M2MProfile, res.M2MStatus = m2mRes.M2MProfile, m2mRes.M2MStatus
 	res.M2MExpiresAt, res.M2MFingerprint = m2mRes.M2MExpiresAt, m2mRes.M2MFingerprint
@@ -392,32 +441,15 @@ func FormatLoginResultsJSON(results []LoginResult) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
-// FormatLoginTableWithTheme renders login results with primary SP (M2M) first and status colors.
-func FormatLoginTableWithTheme(results []LoginResult, theme ansi.Theme) string {
+// FormatLoginReportWithTheme prepends a one-line status summary above the login table and appends any row errors.
+func FormatLoginReportWithTheme(results []LoginResult, elapsed time.Duration, theme ansi.Theme) string {
 	rows := make([][]string, 0, len(results))
+	var errs []string
 	for _, res := range results {
-		m2mOK := res.M2MStatus == "ok"
-		u2mOK := res.Fingerprint != "" || res.Source != ""
-		exp := res.M2MExpiresAt
-		if !m2mOK || exp.IsZero() {
-			exp = res.ExpiresAt
+		rows = append(rows, formatLoginRow(res, theme))
+		if res.Error != "" {
+			errs = append(errs, fmt.Sprintf("  %s: %s", theme.Err(string(res.Profile)), res.Error))
 		}
-		expCell := "-"
-		if !exp.IsZero() {
-			expCell = theme.Dim(exp.Local().Format("01-02 15:04"))
-		}
-		statusCell := theme.Warn("sign in")
-		if m2mOK || u2mOK {
-			statusCell = theme.OK("ok")
-		}
-		rows = append(rows, []string{
-			string(res.Profile),
-			shortHost(res.Host),
-			formatLoginLane(m2mOK, res.M2MFingerprint, "none", theme),
-			formatLoginLane(u2mOK, res.Fingerprint, loginIdleWord(m2mOK), theme),
-			expCell,
-			statusCell,
-		})
 	}
 	tbl := ansi.Table{
 		Columns:  []string{"PROFILE", "HOST", "SP", "OAUTH", "EXPIRES", "STATUS"},
@@ -426,7 +458,63 @@ func FormatLoginTableWithTheme(results []LoginResult, theme ansi.Theme) string {
 		Keep:     []int{0, 2, 3, 4, 5},
 		Theme:    theme,
 	}
-	return tbl.Render()
+	out := formatLoginSummaryLine(results, elapsed, theme) + "\n" + tbl.Render()
+	if len(errs) > 0 {
+		out += "\n" + strings.Join(errs, "\n")
+	}
+	return out
+}
+
+func formatLoginSummaryLine(results []LoginResult, elapsed time.Duration, theme ansi.Theme) string {
+	okNames := make([]string, 0, len(results))
+	failNames := make([]string, 0, len(results))
+	for _, r := range results {
+		if r.Error != "" {
+			failNames = append(failNames, string(r.Profile))
+		} else {
+			okNames = append(okNames, string(r.Profile))
+		}
+	}
+	dur := ""
+	if elapsed > 0 {
+		dur = "  " + theme.Dim(fmt.Sprintf("%.2fs", elapsed.Seconds()))
+	}
+	if len(failNames) == 0 {
+		return fmt.Sprintf("login: %s (%s)%s",
+			theme.OK(fmt.Sprintf("%d/%d ok", len(okNames), len(results))),
+			strings.Join(okNames, ", "), dur)
+	}
+	return fmt.Sprintf("login: %s, %s%s",
+		theme.OK(fmt.Sprintf("%d/%d ok", len(okNames), len(results))),
+		theme.Err(fmt.Sprintf("%d failed (%s)", len(failNames), strings.Join(failNames, ", "))), dur)
+}
+
+func formatLoginRow(res LoginResult, theme ansi.Theme) []string {
+	m2mOK := res.M2MStatus == "ok"
+	u2mOK := res.Fingerprint != "" || res.Source != ""
+	exp := res.M2MExpiresAt
+	if !m2mOK || exp.IsZero() {
+		exp = res.ExpiresAt
+	}
+	expCell := "-"
+	if !exp.IsZero() {
+		expCell = theme.Dim(exp.Local().Format("01-02 15:04"))
+	}
+	spCell := formatLoginLane(m2mOK, res.M2MFingerprint, "none", theme)
+	if res.M2MStatus == "err" {
+		spCell = theme.Err("err")
+	}
+	oauthCell := formatLoginLane(u2mOK, res.Fingerprint, loginIdleWord(m2mOK), theme)
+	if res.Error != "" && res.M2MStatus != "err" && !u2mOK {
+		oauthCell = theme.Err("err")
+	}
+	statusCell := theme.Warn("sign in")
+	if res.Error != "" {
+		statusCell = theme.Err("error")
+	} else if m2mOK || u2mOK {
+		statusCell = theme.OK("ok")
+	}
+	return []string{string(res.Profile), shortHost(res.Host), spCell, oauthCell, expCell, statusCell}
 }
 
 func formatLoginLane(ok bool, fp, empty string, theme ansi.Theme) string {

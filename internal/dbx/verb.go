@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
@@ -266,14 +267,21 @@ func runDbxLogin(ctx context.Context, args []string, streams verb.IO) int {
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks login", err)
 	}
+	clearProgress := attachDbxLoginProgress(&opts, *format, streams.Err)
+	started := time.Now()
 	results, err := provdbx.LoginAll(ctx, reg, acq, opts)
-	if err != nil {
+	clearProgress()
+	if err != nil && len(results) == 0 {
 		return verb.FailRuntime(streams, "databricks login", err)
 	}
-	return renderDbxLoginResults(streams, results, *format)
+	code = renderDbxLoginResults(streams, results, time.Since(started), *format)
+	if err != nil {
+		return verb.ExitRuntime
+	}
+	return code
 }
 
-func renderDbxLoginResults(streams verb.IO, results []provdbx.LoginResult, format string) int {
+func renderDbxLoginResults(streams verb.IO, results []provdbx.LoginResult, elapsed time.Duration, format string) int {
 	if format == "json" {
 		data, err := provdbx.FormatLoginResultsJSON(results)
 		if err != nil {
@@ -282,8 +290,72 @@ func renderDbxLoginResults(streams verb.IO, results []provdbx.LoginResult, forma
 		_, _ = streams.Out.Write(data)
 		return verb.ExitOK
 	}
-	verb.WriteLine(streams.Out, provdbx.FormatLoginTableWithTheme(results, ansi.ThemeFor(streams.Out)))
+	verb.WriteLine(streams.Out, provdbx.FormatLoginReportWithTheme(results, elapsed, ansi.ThemeFor(streams.Out)))
 	return verb.ExitOK
+}
+
+// attachDbxLoginProgress paints an in-place progress line on TTY stderr (or milestone notes on non-TTY stderr).
+func attachDbxLoginProgress(opts *provdbx.LoginOpts, format string, errW io.Writer) func() {
+	if format == "json" || errW == nil {
+		return func() {}
+	}
+	tty := ansi.IsTTY(errW)
+	theme := ansi.ThemeFor(errW)
+	okCount, failCount, dirty := 0, 0, false
+	clearLine := func() {
+		if tty && dirty {
+			_, _ = io.WriteString(errW, "\r\033[K")
+			dirty = false
+		}
+	}
+	prevOpen := opts.OpenURL
+	if prevOpen != nil {
+		opts.OpenURL = func(authURL string) error {
+			clearLine()
+			return prevOpen(authURL)
+		}
+	}
+	opts.OnProgress = func(p provdbx.LoginProgress) {
+		switch p.Stage {
+		case "ok":
+			okCount++
+		case "failed":
+			failCount++
+			if !tty {
+				fmt.Fprintf(errW, "[%d/%d] %s: failed\n", p.Index, p.Total, p.Profile)
+			}
+		case "start", "browser":
+			writeLoginStepProgress(errW, theme, tty, &dirty, p, okCount, failCount)
+		}
+	}
+	return clearLine
+}
+
+func writeLoginStepProgress(
+	errW io.Writer, theme ansi.Theme, tty bool, dirty *bool, p provdbx.LoginProgress, okCount, failCount int,
+) {
+	note := fmt.Sprintf("signing in [%d/%d] %s", p.Index, p.Total, p.Profile)
+	if p.Stage == "browser" {
+		note += " (waiting for browser)"
+	}
+	if tty {
+		line := theme.Dim(note + "...")
+		if okCount > 0 || failCount > 0 {
+			counts := theme.Dim(fmt.Sprintf(" · %d ok", okCount))
+			if failCount > 0 {
+				counts += theme.Dim(", ") + theme.Err(fmt.Sprintf("%d failed", failCount))
+			}
+			line = theme.Dim(note) + counts + theme.Dim("...")
+		}
+		_, _ = io.WriteString(errW, "\r\033[K"+line)
+		*dirty = true
+		return
+	}
+	if p.Index == 1 && p.Stage == "start" && p.Total > 1 {
+		fmt.Fprintf(errW, "signing in %d workspaces...\n", p.Total)
+	} else if p.Stage == "browser" {
+		fmt.Fprintf(errW, "%s...\n", note)
+	}
 }
 
 // runDbxOpenURL opens an https sign-in URL in this machine's browser; it is what login --remote runs on the host.
