@@ -47,18 +47,14 @@ func (proxyController) lifecycle() *daemon.Lifecycle {
 // Serve runs the daemon in the foreground until ctx ends, SIGINT/SIGTERM arrives, or a successor takes over :18765.
 func (proxyController) Serve(ctx context.Context, addr string) error {
 	// Claim any inherited listener FD before spawning warm worker pools so children never inherit FD 3 or its env var.
-	inheritedLn, err := daemon.ClaimInheritedListener()
-	if err != nil {
-		return err
-	}
+	inheritedLn := daemon.AdoptInheritedListener(addr, func(format string, args ...any) {
+		fmt.Fprintf(os.Stderr, "proxy: "+format+"\n", args...)
+	})
 	defer func() {
 		if inheritedLn != nil {
 			_ = inheritedLn.Close()
 		}
 	}()
-	if inheritedLn != nil {
-		addr = inheritedLn.Addr().String()
-	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	defer holdProxyBoot(ctx, paths.StateDir())() // a starter that sees the mark waits; it does not kill this daemon
