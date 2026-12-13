@@ -86,8 +86,8 @@ func TestLoginAllOneShotU2MPlusM2MAndSingleProfile(t *testing.T) {
 	}
 	acq := auth.NewAcquirer(store, srvDev.Client())
 
-	// 1. Single --profile dev performs U2M OAuth + M2M (since M2M is set on dev).
-	one, err := databricks.Login(ctx, reg, acq, databricks.LoginOpts{Profile: "dev"})
+	// An explicit user login refreshes U2M alongside the configured M2M principal.
+	one, err := databricks.Login(ctx, reg, acq, databricks.LoginOpts{Profile: "dev", User: true})
 	if err != nil {
 		t.Fatalf("Login(--profile dev): %v", err)
 	}
@@ -95,7 +95,7 @@ func TestLoginAllOneShotU2MPlusM2MAndSingleProfile(t *testing.T) {
 		t.Fatalf("Login(--profile dev) = %+v, want dev with M2MStatus=ok", one)
 	}
 
-	// 2. Bare LoginAll (no --profile) signs in both dev (U2M+M2M) and qa (U2M only, no M2M set).
+	// Bare LoginAll uses M2M on dev and U2M on qa, where no M2M principal is configured.
 	all, err := databricks.LoginAll(ctx, reg, acq, databricks.LoginOpts{})
 	if err != nil || len(all) != 2 {
 		t.Fatalf("LoginAll() = (%d, %v), want 2 workspaces", len(all), err)

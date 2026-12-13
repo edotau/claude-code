@@ -113,7 +113,7 @@ func (p *planner) prepare() error {
 		return errors.New("routing requires an explicit snapshot time (Input.Now)")
 	}
 	if p.ask.Fallback == "" {
-		p.ask.Fallback = route.FallbackNone
+		p.ask.Fallback = p.in.Table.DefaultFallback()
 	}
 	if p.ask.Pool == "" {
 		p.ask.Pool = p.defaultPool()
@@ -479,6 +479,9 @@ func (p *planner) fallbacks(candidates []candidate) {
 }
 
 func (p *planner) fallbackCandidate(entry reach.ReachEntry) (candidate, bool) {
+	if p.ask.Fallback == route.FallbackPool {
+		return p.poolFallback(entry)
+	}
 	if c, ok := p.pinFallback(entry); ok {
 		return c, true
 	}
@@ -500,6 +503,24 @@ func (p *planner) fallbackCandidate(entry reach.ReachEntry) (candidate, bool) {
 	}
 	role, group, ok := p.fallbackRole(entry)
 	return candidate{entry: entry, effort: effort, role: role, group: group, rank: rank, source: "enabled fallback"}, ok
+}
+
+// poolFallback rotates available cells within the selected agent and tier without importing unrelated agent pins.
+func (p *planner) poolFallback(entry reach.ReachEntry) (candidate, bool) {
+	if (p.leadAgent() != "" && entry.Agent != p.leadAgent()) ||
+		!p.fallbackScope(entry, false) || !p.inPool(entry) {
+		return candidate{}, false
+	}
+	rank, effort, ok := p.fallbackTierRank(entry)
+	if p.ask.Model == "" && !ok {
+		return candidate{}, false
+	}
+	c := candidate{entry: entry, rank: rank, effort: cmp.Or(p.ask.Effort, effort),
+		role: route.HopOverflow, group: 2, source: "pool fallback"}
+	if len(p.plan.Hops) > 0 && entry.Model == p.plan.Hops[0].Route.Model {
+		c.role, c.group = route.HopSibling, 1
+	}
+	return c, true
 }
 
 func (p *planner) fallbackRole(entry reach.ReachEntry) (route.HopRole, int, bool) {
@@ -623,7 +644,7 @@ func (p *planner) admit(c candidate) {
 		role = route.HopLead
 	}
 	var after []status.ErrorKind
-	if role == route.HopOverflow {
+	if role == route.HopOverflow && p.ask.Fallback != route.FallbackPool {
 		after = []status.ErrorKind{status.ErrQuota}
 	}
 	p.last = c.entry

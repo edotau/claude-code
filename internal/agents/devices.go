@@ -319,6 +319,7 @@ type dispatchesStartParams struct {
 	Effort    string   `json:"effort,omitempty"`
 	Pool      string   `json:"pool,omitempty"`
 	Fallback  string   `json:"fallback,omitempty"`
+	Surface   string   `json:"surface,omitempty"`
 	Role      string   `json:"role,omitempty"`
 	Timeout   string   `json:"timeout,omitempty"`
 	Direct    bool     `json:"direct,omitempty"`
@@ -352,6 +353,7 @@ func buildRPCDispatchArgs(p dispatchesStartParams) []string {
 		{"--agent", p.Agent}, {"--provider", p.Provider}, {"--profile", p.Profile},
 		{"--model", p.Model}, {"--runner", p.Runner}, {"--tier", p.Tier},
 		{"--effort", p.Effort}, {"--pool", p.Pool}, {"--fallback", p.Fallback},
+		{"--surface", p.Surface},
 		{"--role", p.Role}, {"--timeout", p.Timeout}, {"--workdir", p.Workdir},
 	}
 	for _, f := range pairs {

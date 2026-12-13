@@ -297,6 +297,7 @@ func buildChildDispatchArgs(df dispatchFlags, id ids.DispatchID, workdir string)
 		{"--provider", df.rf.Provider}, {"--profile", df.rf.Profile}, {"--model", df.rf.Model},
 		{"--runner", df.rf.Runner}, {"--tier", df.rf.Tier}, {"--effort", df.rf.Effort},
 		{"--pool", df.rf.Pool}, {"--fallback", df.rf.Fallback}, {"--vault", df.rf.VaultPath},
+		{"--surface", string(df.rf.Surface)},
 		{"--role", df.role}, {"--agent-type", df.agentType}, {"--agents-dir", df.agentsDir},
 		{"--parent", cmp.Or(df.parent, os.Getenv(DispatchIDEnv))},
 		{"--session", df.session},

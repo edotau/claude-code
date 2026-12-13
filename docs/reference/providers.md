@@ -188,14 +188,37 @@ workspace profile automatically.
 `pick.Plan` is the one planner for both `gateway resolve` previews and dispatch; it does no I/O and reads no clock.
 
 1. The request is a `route.Overlay` (agent, provider, profile, model, runner, tier, effort, pool, fallback, direct).
-2. Defaults: `fallback` = `none`, `pool` from the routing table, `tier` from `classify.FastHeuristic` on the task.
+2. Defaults: `fallback` and `pool` from the routing table (`none` when fallback is absent), `tier` from
+   `classify.FastHeuristic` on the task. An explicit `--fallback` overrides the table.
 3. The agent's pin from the routing table seeds the primary target; an explicit tier or pool drops the pin, and every
    selector given in the overlay replaces the pin's value. Catalog aliases (`opus`, `sonnet`, `fable`) canonicalize.
 4. An explicit model must be served in the requested scope, else the plan is empty with `requested model is not
    served` and up to three nearest served ids. No model is substituted.
 5. Every inventory cell is checked; failures go to `skipped` with a gate (`row`, `surface`, `login`, `held`, `quota`,
    `slots`, `unserved`, `model`, `mode`, `duplicate`). The best primary becomes the `lead` hop; `fallback`
-   (`none|pin|agents|all`) decides which other cells follow as `pin`, `sibling`, `agent`, `overflow` or `local` hops.
+   (`none|pin|pool|agents|all`) decides which other cells follow as `pin`, `sibling`, `agent`, `overflow` or `local` hops.
+
+`--fallback pool` keeps the selected agent and pool, tries the same model on other available principals/profiles,
+then other available models in the selected tier. It respects explicit profile, auth, surface, runner and model
+selectors; an explicit model never changes. It does not import other agents' pins. Missing models and current
+holds are skipped using the existing inventory and quota observations. `--fallback none` retains a single hop.
+
+For one Databricks entry point across workspaces, use `--pool databricks --tier fast|standard|deep|frontier` and
+configure `claude-code configure routing pool=databricks fallback=pool`. Each workspace already contains both
+M2M and U2M credentials, with M2M preferred; credentials, grants and quota remain isolated by principal/workspace.
+`databricks login` completes without user reauthentication when M2M succeeds; use `--user` to request U2M explicitly.
+`claude-code gateway models --provider databricks --group tier` shows the union of listed ready chat models by
+catalog tier and surface, with the profiles listing each model. Listings are not proof of successful inference.
+The Databricks pool includes both verified serving and AI Gateway cells as endpoint options. Serving wins when
+otherwise equally ranked; an unavailable or held cell can fall through to the other surface. Each keeps its
+existing API path and principal/surface quota tracking. Use `--surface serving` or `--surface gateway` to select
+one endpoint explicitly; `--pool ai-gateway` remains a gateway-only selector. AI Gateway has no implicit standalone
+account: it uses the workspace profiles' credentials.
+
+[Databricks unified authentication](https://docs.databricks.com/aws/en/dev-tools/auth/unified-auth) shares credential
+configuration across tools; the [Go SDK](https://github.com/databricks/databricks-sdk-go) selects a working auth
+strategy for a workspace. The harness pool adds routing across workspaces and endpoint surfaces while retaining
+their separate identities and permissions.
 
 Equally good logins of one hop are picked by least load. When the request names a model and the caller has a
 session (`pick.Input.Session`: the proxy client's token, or a continued dispatch's `--session`), the pick is a
@@ -331,7 +354,7 @@ provider id stays valid.
 ```bash
 claude-code gateway models [--provider P] [--profile P] [--format text|json]
 claude-code gateway resolve <agent> [--provider P] [--profile P] [--model M] [--runner R] [--tier T]
-  [--effort E] [--pool P] [--fallback none|pin|agents|all] [--direct] [--task "..."] [--format text|json]
+  [--effort E] [--pool P] [--fallback none|pin|pool|agents|all] [--direct] [--task "..."] [--format text|json]
 claude-code gateway probe --provider ai-gateway --model M [--profile P] [--wire W] [--timeout 30s]
   [--format text|json]
 claude-code gateway ultra-rotate [--tier standard|deep|frontier] [--include-databricks=true|false]

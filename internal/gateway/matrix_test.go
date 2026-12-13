@@ -232,7 +232,7 @@ func TestLaunchHold(t *testing.T) {
 	}
 }
 
-func TestAIGatewayIsolationAndVerifiedLookup(t *testing.T) {
+func TestAIGatewayPoolAndVerifiedLookup(t *testing.T) {
 	gwCheck := testReachCheck("dev", reach.GroupGateway, "gemini-4-carbon", "system.ai.gemini-4-carbon")
 	gwCheck.Wire = route.WireGemini
 	gwCheck.Endpoint = "https://dev.example/ai-gateway/gemini/v1beta"
@@ -254,8 +254,8 @@ func TestAIGatewayIsolationAndVerifiedLookup(t *testing.T) {
 		}}},
 		Table: tbl, Now: time.Now().UTC(),
 	}
-	if plan, _ := pick.Plan(in); len(plan.Hops) != 0 {
-		t.Fatalf("PoolDatabricks admitted ai-gateway hop: %+v", plan.Hops)
+	if plan, err := pick.Plan(in); err != nil || len(plan.Hops) != 1 || plan.Hops[0].Route.Surface != route.SurfaceGateway {
+		t.Fatalf("PoolDatabricks plan = (%+v, %v), want an available gateway hop", plan.Hops, err)
 	}
 	in.Overlay = route.Overlay{Agent: route.AgentClaude, Provider: route.ProviderAIGateway, Model: "gemini-4-carbon"}
 	plan, err := pick.Plan(in)

@@ -67,7 +67,7 @@ type workspaceGroup struct {
 	profiles []registry.ProfileSpec
 }
 
-// Login signs in one profile (or the first configured workspace) with one-shot U2M OAuth + M2M if configured.
+// Login signs in one profile, preferring headless M2M unless User explicitly requests U2M.
 func Login(
 	ctx context.Context, reg *registry.Registry, acq *auth.Acquirer, opts LoginOpts,
 ) (LoginResult, error) {
@@ -235,11 +235,12 @@ func loginWorkspace(
 		m2mRes.M2MStatus = "err"
 		return m2mRes, err
 	}
+	if !opts.User && m2mRes.M2MStatus == "ok" {
+		m2mRes.ExpiresAt, m2mRes.Fingerprint = m2mRes.M2MExpiresAt, m2mRes.M2MFingerprint
+		return m2mRes, nil
+	}
 	res, err := acquireOrLoginU2M(ctx, prov, u2mTarget, acq, opts, g.host)
 	if err != nil {
-		if !opts.User && m2mRes.M2MStatus == "ok" && errors.Is(err, auth.ErrNoCredential) {
-			return m2mRes, nil
-		}
 		return m2mRes, err
 	}
 	res.M2MProfile, res.M2MStatus = m2mRes.M2MProfile, m2mRes.M2MStatus
@@ -344,6 +345,7 @@ func refreshWorkspaceM2M(
 			continue
 		}
 		if res.M2MStatus == "" {
+			res.Source = tok.Source
 			res.M2MProfile = prof.ID
 			res.M2MStatus = "ok"
 			res.M2MExpiresAt = tok.ExpiresAt

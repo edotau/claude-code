@@ -31,6 +31,7 @@ type Defaults map[route.Tier]map[route.Pool][]TierEntry
 // Table is a snapshot. Rotation is advanced by the dispatch owner, never by a planning read.
 type Table struct {
 	pool       route.Pool
+	fallback   route.FallbackMode
 	classifier []string
 	tiers      Defaults
 	pins       map[route.AgentID]Pin
@@ -161,7 +162,7 @@ func LoadJSON(raw []byte) (*Table, error) {
 		return nil, err
 	}
 	t := &Table{
-		pool: doc.Pool, classifier: slices.Clone(doc.Classifier),
+		pool: doc.Pool, fallback: doc.Fallback, classifier: slices.Clone(doc.Classifier),
 		tiers: doc.Tiers, cursor: doc.Cursor, fallbacks: doc.Fallbacks, runners: doc.Runners, pools: doc.Pools.Clone(),
 		subscription: doc.Subscription,
 	}
@@ -307,6 +308,14 @@ func (t *Table) DefaultPool() route.Pool {
 		return route.PoolAuto
 	}
 	return t.pool
+}
+
+// DefaultFallback supplies the configured policy when the request does not override it.
+func (t *Table) DefaultFallback() route.FallbackMode {
+	if t == nil || t.fallback == "" {
+		return route.FallbackNone
+	}
+	return t.fallback
 }
 
 // Classifier returns a copy of the configured classifier chain (e.g. ["jev", "fast"]).

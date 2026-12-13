@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/provider/auth"
 	dbx "github.com/edotau/claude-code/internal/provider/databricks"
@@ -223,16 +224,17 @@ func EditAgentPin(base table.Pin, agent route.AgentID, pairs map[string]string) 
 
 // routingDoc is the routing overlay document; its fields are the ones table.LoadJSON reads.
 type routingDoc struct {
-	Schema     int                           `json:"schema"`
-	Pool       route.Pool                    `json:"pool,omitempty"`
-	Classifier []string                      `json:"classifier,omitempty"`
-	Fallback   route.FallbackMode            `json:"fallback,omitempty"`
-	Tiers      table.Defaults                `json:"tiers,omitempty"`
-	Pins       map[route.AgentID]table.Pin   `json:"pins,omitempty"`
-	Fallbacks  map[route.AgentID][]table.Pin `json:"fallbacks,omitempty"`
-	Runners    []table.RunnerDefault         `json:"runner_defaults,omitempty"`
-	Pools      route.PoolCatalog             `json:"agent_pools,omitzero"`
-	Cursor     uint64                        `json:"cursor"`
+	Schema       int                           `json:"schema"`
+	Pool         route.Pool                    `json:"pool,omitempty"`
+	Classifier   []string                      `json:"classifier,omitempty"`
+	Fallback     route.FallbackMode            `json:"fallback,omitempty"`
+	Tiers        table.Defaults                `json:"tiers,omitempty"`
+	Pins         map[route.AgentID]table.Pin   `json:"pins,omitempty"`
+	Fallbacks    map[route.AgentID][]table.Pin `json:"fallbacks,omitempty"`
+	Runners      []table.RunnerDefault         `json:"runner_defaults,omitempty"`
+	Pools        route.PoolCatalog             `json:"agent_pools,omitzero"`
+	Cursor       uint64                        `json:"cursor"`
+	Subscription meter.SubscriptionPolicy      `json:"subscription,omitzero"`
 }
 
 type RoutingReport struct {

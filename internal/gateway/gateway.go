@@ -57,7 +57,7 @@ func NewGatewayVerb(proxy ProxyController) verb.Verb {
 
 var gatewayValueFlags = []string{
 	"provider", "profile", "account", "auth", "model", "runner", "tier", "effort",
-	"pool", "fallback", "task", "format", "addr", "vault", "agent", "client-token",
+	"pool", "fallback", "surface", "task", "format", "addr", "vault", "agent", "client-token",
 	"pid", "label", "modules", "endpoint",
 }
 
@@ -234,7 +234,8 @@ func newResolveFlagSet(name string, rf *ResolveFlags) *flag.FlagSet {
 	fs.StringVar(&rf.Tier, "tier", "", "routing tier (fast|standard|deep|frontier)")
 	fs.StringVar(&rf.Effort, "effort", "", "reasoning effort (minimal|low|medium|high|xhigh)")
 	fs.StringVar(&rf.Pool, "pool", "", "routing pool (auto|claude|native|hybrid|databricks|ai-gateway|manual)")
-	fs.StringVar(&rf.Fallback, "fallback", "", "fallback mode (none|pin|agents|all)")
+	fs.StringVar(&rf.Fallback, "fallback", "", "fallback mode (none|pin|pool|agents|all)")
+	fs.StringVar((*string)(&rf.Surface), "surface", "", "endpoint surface (serving|gateway|direct|proxy|cli)")
 	fs.StringVar(&rf.Task, "task", "", "task prompt text for tier classification")
 	fs.StringVar(&rf.Format, "format", "text", "output format (text|json)")
 	fs.StringVar(&rf.VaultPath, "vault", "", "vault database path")

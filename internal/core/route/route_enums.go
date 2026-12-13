@@ -133,13 +133,14 @@ type FallbackMode string
 const (
 	FallbackNone   FallbackMode = "none"
 	FallbackPin    FallbackMode = "pin"
+	FallbackPool   FallbackMode = "pool"
 	FallbackAgents FallbackMode = "agents"
 	FallbackAll    FallbackMode = "all"
 )
 
 // Valid reports a concrete fallback mode.
 func (f FallbackMode) Valid() bool {
-	return f == FallbackNone || f == FallbackPin || f == FallbackAgents || f == FallbackAll
+	return f == FallbackNone || f == FallbackPin || f == FallbackPool || f == FallbackAgents || f == FallbackAll
 }
 
 // Pool is the set of model slots a planner considers before ranking candidates.
