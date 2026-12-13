@@ -74,7 +74,9 @@ func writeOrderedObject(path string, keys []string, vals []json.RawMessage) erro
 			b.WriteString(",")
 		}
 		name, _ := json.Marshal(k)
-		b.WriteString(string(name) + ":" + string(vals[i]))
+		b.Write(name)
+		b.WriteByte(':')
+		b.Write(vals[i])
 	}
 	b.WriteString("}")
 	var out bytes.Buffer
