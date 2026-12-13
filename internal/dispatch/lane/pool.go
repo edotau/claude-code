@@ -330,31 +330,44 @@ func (m *Pool) Discard(ctx context.Context, keep map[string]bool) (removed []str
 	}
 	m.reap(&state)
 	var slots []PoolSlot
+	var drop []string
 	for _, slot := range state.Slots {
+		reason := ""
 		switch {
 		case keep[slot.Path]:
 			slots = append(slots, slot)
+			continue
 		case slot.State != "idle":
-			slots = append(slots, slot)
-			skipped = append(skipped, SweepSkipped{Path: slot.Path, Reason: "owner is alive"})
+			reason = "owner is alive"
 		default:
-			if reason := m.discard(ctx, slot.Path); reason != "" {
-				slots = append(slots, slot)
-				skipped = append(skipped, SweepSkipped{Path: slot.Path, Reason: reason})
-				continue
-			}
-			removed = append(removed, slot.Path)
+			reason = m.mustStay(ctx, slot.Path)
 		}
+		if reason != "" {
+			slots = append(slots, slot)
+			skipped = append(skipped, SweepSkipped{Path: slot.Path, Reason: reason})
+			continue
+		}
+		drop = append(drop, slot.Path)
 	}
 	state.Slots = slots
+	// The slots leave the state before any tree is deleted, so no acquirer can claim a tree that is going away.
 	if _, err := gitx.WriteJSON(ctx, m.repo, poolStateRef, state, old); err != nil {
-		return removed, skipped, err
+		return nil, skipped, err
+	}
+	for _, path := range drop {
+		if _, statErr := os.Lstat(path); !errors.Is(statErr, os.ErrNotExist) {
+			if rmErr := gitx.WorktreeRemove(ctx, m.repo, path, false); rmErr != nil {
+				skipped = append(skipped, SweepSkipped{Path: path, Reason: "slot dropped, tree left: " + rmErr.Error()})
+				continue
+			}
+		}
+		removed = append(removed, path)
 	}
 	return removed, skipped, nil
 }
 
-// discard removes one idle tree and returns why it stayed, or "" once it is gone.
-func (m *Pool) discard(ctx context.Context, path string) string {
+// mustStay returns why an idle tree is not discarded, or "" when it is clean or already gone.
+func (m *Pool) mustStay(ctx context.Context, path string) string {
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return ""
 	}
@@ -364,9 +377,6 @@ func (m *Pool) discard(ctx context.Context, path string) string {
 	}
 	if !clean {
 		return "dirty or locked worktree"
-	}
-	if err := gitx.WorktreeRemove(ctx, m.repo, path, false); err != nil {
-		return err.Error()
 	}
 	return ""
 }

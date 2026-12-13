@@ -306,8 +306,12 @@ func (m *MaskServer) serveHandoff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req HandoffRequest // an empty body is a plain handoff, as sent by callers that predate the field
-	if data, rerr := io.ReadAll(io.LimitReader(r.Body, maxMaskBody)); rerr == nil && len(data) > 0 {
-		_ = json.Unmarshal(data, &req)
+	data, rerr := io.ReadAll(io.LimitReader(r.Body, maxMaskBody))
+	if rerr != nil || (len(data) > 0 && json.Unmarshal(data, &req) != nil) {
+		// A cut-off {"if_idle":true must not turn into an unconditional handoff of a busy daemon.
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "handoff request unreadable"})
+		return
 	}
 	pid, err := fn(r.Context(), req)
 	var busy *BusyError

@@ -225,6 +225,7 @@ type planLanes struct {
 	mu        sync.Mutex
 	lanes     map[ids.OrderKey]subagents.Lane
 	poolSeen  map[string]bool // pool trees that existed before this run; the run never removes them
+	poolKnown bool            // poolSeen is complete; without it the run removes no pool tree
 }
 
 func newPlanLanes(ctx context.Context, repo string, doc plan.PlanDoc) (*planLanes, error) {
@@ -237,16 +238,21 @@ func newPlanLanes(ctx context.Context, repo string, doc plan.PlanDoc) (*planLane
 	p := &planLanes{repo: repo, doc: doc, collector: collector, lanes: map[ids.OrderKey]subagents.Lane{},
 		poolSeen: map[string]bool{}}
 	if pool, err := lane.NewPool(repo, lane.PoolOptions{}); err == nil {
-		slots, _ := pool.List(ctx)
+		slots, err := pool.List(ctx)
 		for _, slot := range slots {
 			p.poolSeen[slot.Path] = true
 		}
+		p.poolKnown = err == nil
 	}
 	return p, nil
 }
 
 // sweepPool removes the pool trees the train created during this run; failures are reported, never returned (R40).
 func (p *planLanes) sweepPool(ctx context.Context, w io.Writer) {
+	if !p.poolKnown {
+		fmt.Fprintln(w, "plan run: pool cleanup skipped: the pool could not be listed when the run began")
+		return
+	}
 	pool, err := lane.NewPool(p.repo, lane.PoolOptions{})
 	if err == nil {
 		var removed []string
