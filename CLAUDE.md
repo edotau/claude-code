@@ -68,8 +68,8 @@ Dispatch with the roster types in `agents/` rather than generic built-ins (`rule
 
 | Task | Command |
 | --- | --- |
-| Build binaries (no install) | `make compile` |
-| Install into the checkout, seed settings | `make install` |
+| Build the working tree's binaries (no install) | `make compile` |
+| Install committed `HEAD` into the checkout, seed settings | `make install` |
 | Check before a push | `make lint` · `make audit` |
 | Vet packages | `make vet` |
 | Run Go tests (`-race`) | `make test` (`PKGS=... TEST_FLAGS=...`) |
