@@ -585,6 +585,7 @@ func planProxyRoute(
 	ctx context.Context, agent route.AgentID, rf ResolveFlags, interactive bool, _ route.ProfileID,
 ) (route.RoutePlan, error) {
 	provID := route.ProviderID(rf.Provider)
+	rf.widen = true // the provider is the session's route, not a caller's ask
 	if !provID.IsDatabricksWorkspace() || (rf.Profile != "" && isManualProfile(ctx, provID, route.ProfileID(rf.Profile))) {
 		return PlanOrWiden(ctx, agent, rf)
 	}
@@ -678,7 +679,8 @@ func appendSiblingHops(base, extra []route.Hop) []route.Hop {
 	return out
 }
 
-// PlanOrWiden widens a model unserved on the pinned provider (e.g. fable on Databricks) to native or any provider.
+// PlanOrWiden widens a model unserved on the agent pin (e.g. fable on Databricks) to native or any provider; a
+// provider the caller named is returned as planned, and only a launch or proxied call (rf.widen) may leave its own.
 func PlanOrWiden(ctx context.Context, agent route.AgentID, rf ResolveFlags) (route.RoutePlan, error) {
 	// A batch call that names no profile and not the native provider stays off subscription profiles, even on --pool auto.
 	native := nativeProviderFor(agent)
@@ -693,7 +695,8 @@ func PlanOrWiden(ctx context.Context, agent route.AgentID, rf ResolveFlags) (rou
 	if len(plan.Hops) > 0 || rf.Model == "" || rf.Fallback != "" || rf.Profile != "" {
 		return plan, err
 	}
-	if !errors.Is(err, models.ErrUnserved) && rf.Provider != "" {
+	// A caller-given provider is never replaced (rules/agents-providers.md, "Nothing is substituted").
+	if rf.Provider != "" && (!rf.widen || !errors.Is(err, models.ErrUnserved)) {
 		return plan, err
 	}
 	bestPlan, bestErr := plan, err

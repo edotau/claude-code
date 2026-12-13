@@ -104,6 +104,7 @@ type ResolveFlags struct {
 	Direct               bool
 	Batch                bool // a dispatched call: widening never lands on a subscription-billed profile
 	noSub                bool // set by PlanOrWiden on its widening steps only
+	widen                bool // Provider is a launch's or session's own, not a caller's ask: an unserved model may leave it
 	keepProviderProfiles bool // loads every profile of Provider while preserving asked=Profile
 	verbose              bool
 }
