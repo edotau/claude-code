@@ -58,20 +58,7 @@ func isAIGatewayVerified(v map[reach.CellID]bool, gwProfile route.ProfileID, pla
 	return false
 }
 
-// aiGatewayProfileServed builds an ai-gateway profile's listing from gateway cache and reach.db rows.
-func aiGatewayProfileServed(
-	ctx context.Context, cache *inventory.ServedCache, gwProfile route.ProfileID, verified map[reach.CellID]bool,
-) []reach.ServedModel {
-	var gwModels []reach.ServedModel
-	if cache != nil {
-		if entry, ok := cache.Entry(gatewayCacheKey); ok {
-			gwModels = entry.Models
-		}
-	}
-	rows, _ := verifiedRows(ctx)
-	return aiGatewayProfileServedFrom(gwModels, rows, gwProfile, verified)
-}
-
+// aiGatewayProfileServedFrom builds an ai-gateway profile's listing from gateway cache models and reach.db rows.
 func aiGatewayProfileServedFrom(
 	gwModels []reach.ServedModel, rows *reachRows, gwProfile route.ProfileID, verified map[reach.CellID]bool,
 ) []reach.ServedModel {

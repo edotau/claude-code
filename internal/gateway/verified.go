@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -64,6 +65,7 @@ func verifiedRows(ctx context.Context) (*reachRows, error) {
 	if err != nil {
 		return nil, err
 	}
+	checks = dropSupersededGateway(checks)
 	rows := &reachRows{
 		checks:      checks,
 		cells:       make(map[reach.CellID]bool, len(checks)),
@@ -77,6 +79,24 @@ func verifiedRows(ctx context.Context) (*reachRows, error) {
 	}
 	reachCache.path, reachCache.rows, reachCache.stamp = path, rows, stamp
 	return rows, nil
+}
+
+// dropSupersededGateway drops legacy databricks gateway rows of a profile whose ai-gateway mirror has rows of its own.
+// Deprecated fallback (plan 2026-12-10 D2=a): the legacy group is read only until the mirror is discovered.
+func dropSupersededGateway(checks []reach.Check) []reach.Check {
+	native := map[route.ProfileID]bool{}
+	for _, c := range checks {
+		if c.Cell.Provider == route.ProviderAIGateway {
+			native[c.Cell.Profile] = true
+		}
+	}
+	if len(native) == 0 {
+		return checks
+	}
+	return slices.DeleteFunc(checks, func(c reach.Check) bool {
+		return c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupGateway &&
+			native[registry.AIGatewayProfileID(c.Cell.Profile)]
+	})
 }
 
 // loadVerifiedCells is the planner's view of the snapshot; a missing or unreadable store yields an empty set, which

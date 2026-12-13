@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -92,7 +93,7 @@ func runGatewayDiscover(ctx context.Context, args []string, streams verb.IO) int
 	if verb.StreamEnabled(*stream) {
 		opt.progress = streams.Err
 	}
-	rows, counts, err := discoverRows(ctx, route.ProviderID(*provider), route.ProfileID(*profile), *group, opt)
+	rows, counts, err := discoverTargetRows(ctx, streams.Err, route.ProviderID(*provider), route.ProfileID(*profile), *group, opt)
 	if err != nil {
 		return verb.FailRuntime(streams, "gateway discover", err)
 	}
@@ -101,6 +102,47 @@ func runGatewayDiscover(ctx context.Context, args []string, streams verb.IO) int
 	}
 	writeDiscoverSummary(streams.Out, rows, counts)
 	return verb.ExitOK
+}
+
+// discoverTarget is one provider run of a discover invocation.
+type discoverTarget struct {
+	provider route.ProviderID
+	profile  route.ProfileID
+	group    string
+}
+
+// discoverTargets sends a databricks gateway run to the ai-gateway mirror, so legacy gateway rows are never rewritten.
+func discoverTargets(provider route.ProviderID, profile route.ProfileID, group string) []discoverTarget {
+	if provider != route.ProviderDatabricks || group == discoverServing {
+		return []discoverTarget{{provider, profile, group}}
+	}
+	gw := discoverTarget{route.ProviderAIGateway, registry.AIGatewayProfileID(profile), discoverGateway}
+	if group == discoverGateway {
+		return []discoverTarget{gw}
+	}
+	return []discoverTarget{{provider, profile, discoverServing}, gw}
+}
+
+// discoverTargetRows runs each target in turn and joins their rows and per-login counts; note is the stderr writer.
+func discoverTargetRows(
+	ctx context.Context, note io.Writer, provider route.ProviderID, profile route.ProfileID, group string, opt discoverOpts,
+) ([]reach.Check, map[string]*callCounts, error) {
+	targets := discoverTargets(provider, profile, group)
+	if targets[len(targets)-1].provider != provider {
+		fmt.Fprintln(note, "claude-code gateway discover: --provider databricks --group gateway|all is deprecated; "+
+			"gateway cells are discovered and stored as --provider ai-gateway")
+	}
+	var rows []reach.Check
+	counts := map[string]*callCounts{}
+	for _, t := range targets {
+		got, n, err := discoverRows(ctx, t.provider, t.profile, t.group, opt)
+		if err != nil {
+			return nil, nil, err
+		}
+		rows = append(rows, got...)
+		maps.Copy(counts, n)
+	}
+	return rows, counts, nil
 }
 
 // discoverOpts is the run's mode, whether full mode ignores freshness, and an optional live progress writer.

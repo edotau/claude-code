@@ -168,14 +168,6 @@ type noCatalog struct{}
 
 func (noCatalog) IDs() []route.ModelID { return nil }
 
-func addServedModels(store *vault.Store, into map[string]any) {
-	reg, err := LoadProviderRegistry(store)
-	if err != nil {
-		return
-	}
-	addServedModelsFor(reg, into)
-}
-
 func addServedModelsFor(reg *registry.Registry, into map[string]any) {
 	if reg == nil {
 		return

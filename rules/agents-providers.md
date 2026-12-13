@@ -61,7 +61,9 @@ cooldowns, pools and the planner's steps: [docs/reference/providers.md](../docs/
 
 - **Closed list & verified matrix:** a route exists only for a signed-in login and a served model (`claude-code
   gateway models`); Databricks routes come only from `ok` rows in `state/providers/reach.db` (`claude-code gateway
-  models --discover [--mode subset|full] [--group serving|gateway|all]`).
+  models --discover [--mode subset|full] [--group serving|gateway|all]`). Gateway cells are stored as provider
+  `ai-gateway` on the `gw-<profile>` mirror; `--provider databricks --group gateway|all` is deprecated and discovers
+  them there. Legacy `databricks` gateway rows are read only as a fallback until the mirror has `ok` rows of its own.
 - **Workspace rotation & labels:** Databricks workspaces try their service principal (`m2m`) before their paired user
   sign-in (`oauth`); multi-profile sessions share one proxy credential (`SessionClaims.Profiles`) and print
   `(<n> profiles)`.

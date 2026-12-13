@@ -153,6 +153,15 @@ so a model row is keyed by provider, profile, host and model id. `claude-code ga
 row's `limits` holds both observations of the token limits, `listed` (the provider's listing) and `catalog` (the
 catalog fact the proxy caps by); neither replaces the other.
 
+`claude-code gateway models --discover` stores one `reach.db` row per profile, group and model. AI Gateway cells are
+stored as provider `ai-gateway` on the mirrored `gw-<profile>` profile (`--provider ai-gateway`), so they stay out
+of the `databricks` rotation. `--provider databricks --group gateway` is deprecated: it prints a note on stderr and
+runs as `--provider ai-gateway`; `--group all` runs the serving group on `databricks`, then the gateway group on
+`ai-gateway` (`discoverTargets` in `internal/gateway/discover.go`). No run writes a `databricks` gateway row.
+Existing `databricks` gateway rows are a read-only fallback: `dropSupersededGateway` (`internal/gateway/verified.go`)
+leaves a profile's legacy rows out of the snapshot once its mirror has an `ok` row of its own, and the planner reads
+them only for a profile whose mirror has none.
+
 ## Resolving a request (`internal/provider/routing/pick`)
 
 `pick.Plan` is the one planner for both `gateway resolve` previews and dispatch; it does no I/O and reads no clock.
