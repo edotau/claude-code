@@ -234,10 +234,10 @@ func runDbxAir(ctx context.Context, args []string, streams verb.IO) int {
 	return verb.Dispatch(ctx, args, streams, airSpec())
 }
 
+// airSpec sits one level below databricks, so its actions are mode flags (--submit, --status, ...), not words.
 func airSpec() verb.Spec {
 	return verb.Spec{
-		Name:       "databricks air",
-		Synopsis:   []string{"<subcommand> [flags]", "<subcommand> -h"},
+		Name:       "air",
 		ValueFlags: airValueFlags,
 		Commands: []verb.Command{
 			{Name: "submit", Group: "RUNS", Summary: "dry-run then submit an AI Runtime workload YAML", Run: runAirSubmit},
@@ -248,7 +248,7 @@ func airSpec() verb.Spec {
 				Run: runAirPull},
 		},
 		Notes: []string{"Credentials come from the vault in memory; no local training hold is taken."},
-	}
+	}.Under("databricks")
 }
 
 // airCommon is the flags every air subcommand shares.
@@ -286,7 +286,7 @@ func parseAir(fs *flag.FlagSet, c *airCommon, args []string, streams verb.IO, us
 	return pos, -1
 }
 
-// airSubmitFlags is the parsed command line of databricks air submit.
+// airSubmitFlags is the parsed command line of databricks air --submit.
 type airSubmitFlags struct {
 	common            *airCommon
 	file, key         string
@@ -296,7 +296,7 @@ type airSubmitFlags struct {
 }
 
 func parseAirSubmit(args []string, streams verb.IO) (airSubmitFlags, int) {
-	fs := flag.NewFlagSet("databricks air submit", flag.ContinueOnError)
+	fs := flag.NewFlagSet("databricks air --submit", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	f := airSubmitFlags{common: addAirCommon(fs, true)}
 	fs.StringVar(&f.file, "file", "", "workload YAML config")
@@ -306,13 +306,13 @@ func parseAirSubmit(args []string, streams verb.IO) (airSubmitFlags, int) {
 	fs.BoolVar(&f.skipDryRun, "skip-dry-run", false, "submit without the --dry-run preflight")
 	fs.Var(&f.overrides, "override", "override a YAML field k=v (repeatable)")
 	_, code := parseAir(fs, f.common, args, streams,
-		"claude-code databricks air submit --file <workload.yaml> [-p P] [--idempotency-key K] [--retries N]\n"+
+		"claude-code databricks air --submit --file <workload.yaml> [-p P] [--idempotency-key K] [--retries N]\n"+
 			"       [--watch] [--skip-dry-run] [--override k=v]... [--format text|json]", 0, 0)
 	if code != -1 {
 		return f, code
 	}
 	if strings.TrimSpace(f.file) == "" {
-		fmt.Fprintln(streams.Err, "claude-code databricks air submit: --file <workload.yaml> is required")
+		fmt.Fprintln(streams.Err, "claude-code databricks air --submit: --file <workload.yaml> is required")
 		return f, verb.ExitUsage
 	}
 	if f.key == "" {
@@ -361,7 +361,7 @@ func airRunArgs(f airSubmitFlags) []string {
 }
 
 func runAirSubmit(ctx context.Context, args []string, streams verb.IO) int {
-	const name = "databricks air submit"
+	const name = "databricks air --submit"
 	f, code := parseAirSubmit(args, streams)
 	if code != -1 {
 		return code
@@ -404,13 +404,13 @@ func (n nativeCLI) captureJSON(ctx context.Context, argv []string, cmdName, form
 }
 
 func runAirStatus(ctx context.Context, args []string, streams verb.IO) int {
-	const name = "databricks air status"
+	const name = "databricks air --status"
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	c := addAirCommon(fs, true)
 	all := fs.Bool("all", false, "list runs in all states (default: active only)")
 	pos, code := parseAir(fs, c, args, streams,
-		"claude-code databricks air status [<run-id>] [-p P] [--all] [--format text|json]", 0, 1)
+		"claude-code databricks air --status [<run-id>] [-p P] [--all] [--format text|json]", 0, 1)
 	if code != -1 {
 		return code
 	}
@@ -431,7 +431,7 @@ func runAirStatus(ctx context.Context, args []string, streams verb.IO) int {
 const airLogsWindow = 20 * time.Second
 
 func runAirLogs(ctx context.Context, args []string, streams verb.IO) int {
-	const name = "databricks air logs"
+	const name = "databricks air --logs"
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	c := addAirCommon(fs, false)
@@ -440,7 +440,7 @@ func runAirLogs(ctx context.Context, args []string, streams verb.IO) int {
 	node := fs.Int("node", -1, "node to read (-1 = vendor default)")
 	follow := fs.Bool("follow", false, "keep streaming an active run until it completes")
 	pos, code := parseAir(fs, c, args, streams,
-		"claude-code databricks air logs <run-id> [-p P] [--tail N] [--retry N] [--node N] [--follow]", 1, 1)
+		"claude-code databricks air --logs <run-id> [-p P] [--tail N] [--retry N] [--node N] [--follow]", 1, 1)
 	if code != -1 {
 		return code
 	}
@@ -473,11 +473,11 @@ func (n nativeCLI) streamWindow(ctx context.Context, argv []string, cmdName stri
 }
 
 func runAirCancel(ctx context.Context, args []string, streams verb.IO) int {
-	const name = "databricks air cancel"
+	const name = "databricks air --cancel"
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	c := addAirCommon(fs, true)
-	pos, code := parseAir(fs, c, args, streams, "claude-code databricks air cancel <run-id> [-p P] [--format text|json]", 1, 1)
+	pos, code := parseAir(fs, c, args, streams, "claude-code databricks air --cancel <run-id> [-p P] [--format text|json]", 1, 1)
 	if code != -1 {
 		return code
 	}
@@ -489,11 +489,11 @@ func runAirCancel(ctx context.Context, args []string, streams verb.IO) int {
 }
 
 func runAirPull(ctx context.Context, args []string, streams verb.IO) int {
-	const name = "databricks air pull"
+	const name = "databricks air --pull"
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	c := addAirCommon(fs, false)
-	pos, code := parseAir(fs, c, args, streams, "claude-code databricks air pull <volume-path> <local-dest> [-p P]", 2, 2)
+	pos, code := parseAir(fs, c, args, streams, "claude-code databricks air --pull <volume-path> <local-dest> [-p P]", 2, 2)
 	if code != -1 {
 		return code
 	}

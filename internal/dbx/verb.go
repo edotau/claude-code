@@ -60,7 +60,7 @@ func verbSpec() verb.Spec {
 		Commands: []verb.Command{
 			{Name: "api", Group: "WORKSPACE", Args: "/api/<path>", Summary: "GET a workspace /api/ path as JSON", Run: runDbxAPI},
 			{Name: "sql", Group: "WORKSPACE", Args: "[<query>]", Summary: "run SQL on a warehouse via Statement Execution", Run: runDbxSQL},
-			{Name: "air", Group: "COMPUTE", Args: "<subcommand>", Summary: "submit, watch, cancel and pull AI Runtime GPU runs", Run: runDbxAir},
+			{Name: "air", Group: "COMPUTE", Args: "<mode flag>", Summary: "submit, watch, cancel and pull AI Runtime GPU runs", Run: runDbxAir},
 			{Name: "run", Group: "COMPUTE", Args: "<file.py|file.sql>", Summary: "run a script once on serverless compute", Run: runDbxRun},
 			{Name: "check", Group: "AUTH", Summary: "auto-import config, probe credentials/listings, and verify models", Run: runDbxCheck},
 			{Name: "credential", Group: "AUTH", Summary: "mint a Bearer JSON credential for a workspace host or profile", Run: runDbxCredential},
