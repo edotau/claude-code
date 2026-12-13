@@ -17,6 +17,7 @@ workspace hostnames and never echo response tokens; use `<workspace host>` and `
 | `403` `/serving-endpoints` | `PERMISSION_DENIED`: principal lacks `CAN_QUERY` on endpoint ACL | Check endpoint ACLs for the active `m2m` SP or `oauth` user. |
 | `403` naming `ai gateway` | `fatal/gateway_only`: endpoint requires Unity AI Gateway surface | Route via `--pool ai-gateway` or `/p/<profile>/g` (`system.ai.<id>`). |
 | `403` `/ai-gateway` | Missing Unity Catalog `USE CATALOG`, `USE SCHEMA`, or `EXECUTE` grant | Inspect UC grants on `system`, `system.ai`, and `system.ai.<model>`. |
+| `403` `/ai-gateway` `BUDGET_EXCEEDED` | `quota/budget_exceeded`: Unity AI Gateway budget cap (`$100` limit) | Holds `(databricks·<ws>, <auth>, gateway)` 30m; `/serving-endpoints` stays live; raise/reset budget. |
 | `404` / `410` upstream | `unserved`: endpoint absent or deleted in that workspace | Compare `databricks check -p <profile>` and `gateway models`. |
 | `400` `is deprecated` | `unserved/deprecated`: retired model endpoint (24h model cooldown) | Switch to a current plain model id in the catalog. |
 | `400` context length | `context`: prompt + `max_tokens` exceeds model context window | Shrink prompt/history or pick a model with a larger verified window. |

@@ -37,6 +37,7 @@ const (
 	ReasonGatewayOnly     = "gateway_only"
 	ReasonEndpointACL     = "endpoint_acl"
 	ReasonUnityCatalogACL = "uc_execute_acl"
+	ReasonBudgetExceeded  = "budget_exceeded"
 	ReasonDeprecated      = inventory.ReasonDeprecated
 	ReasonShouldNotRetry  = "should_not_retry"
 	ReasonTransport       = "transport"
@@ -264,6 +265,10 @@ func refine(e *CallError, text []byte, surface route.Surface) {
 
 func refineForbidden(e *CallError, text []byte, surface route.Surface) bool {
 	switch {
+	case e.Kind == ErrQuota || bytes.Contains(text, []byte("budget_exceeded")) ||
+		bytes.Contains(text, []byte("reached its limit")):
+		e.Kind, e.Reason = ErrQuota, ReasonBudgetExceeded
+		return true
 	case isUnityCatalogACL(text):
 		e.Kind, e.Reason = ErrAuth, ReasonUnityCatalogACL
 		return true

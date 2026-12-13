@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
@@ -40,6 +41,31 @@ const columns = `provider, profile, grp, model, schema_version, host, auth, serv
 	http_status, error_kind, checked_at`
 
 const putSQL = `INSERT OR REPLACE INTO reach_checks (` + columns + `) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+
+const deleteLegacyGWSQL = `DELETE FROM reach_checks WHERE provider = 'ai-gateway' AND model = ? AND (` +
+	`profile = ? OR LOWER(RTRIM(REPLACE(REPLACE(TRIM(host), 'https://', ''), 'http://', ''), '/')) = ?)`
+
+func normReachHost(raw string) string {
+	h := strings.ToLower(strings.TrimSpace(raw))
+	h = strings.TrimPrefix(strings.TrimPrefix(h, "https://"), "http://")
+	return strings.TrimRight(h, "/")
+}
+
+type sqlExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func purgeLegacyGW(ctx context.Context, exec sqlExecer, c reach.Check) error {
+	if c.Cell.Provider != route.ProviderDatabricks || c.Cell.Group != reach.GroupGateway {
+		return nil
+	}
+	hostKey := normReachHost(c.Cell.Host)
+	if hostKey == "" {
+		hostKey = "\x00"
+	}
+	_, err := exec.ExecContext(ctx, deleteLegacyGWSQL, string(c.Cell.Model), "gw-"+string(c.Cell.Profile), hostKey)
+	return err
+}
 
 // putArgs lists a check's values in the order of columns.
 func putArgs(c reach.Check) []any {
@@ -97,9 +123,11 @@ func (s *Store) Put(ctx context.Context, c reach.Check) error {
 	if err := c.Complete(); err != nil {
 		return fmt.Errorf("reachdb: put: %w", err)
 	}
-	_, err := s.db.ExecContext(ctx, putSQL, putArgs(c)...)
-	if err != nil {
+	if _, err := s.db.ExecContext(ctx, putSQL, putArgs(c)...); err != nil {
 		return fmt.Errorf("reachdb: put %s: %w", c.Cell.ID(), err)
+	}
+	if err := purgeLegacyGW(ctx, s.db, c); err != nil {
+		return fmt.Errorf("reachdb: purge legacy gateway %s: %w", c.Cell.ID(), err)
 	}
 	return nil
 }
@@ -121,6 +149,9 @@ func (s *Store) PutAll(ctx context.Context, checks []reach.Check) error {
 		if _, err := tx.ExecContext(ctx, putSQL, putArgs(c)...); err != nil {
 			return fmt.Errorf("reachdb: put %s: %w", c.Cell.ID(), err)
 		}
+		if err := purgeLegacyGW(ctx, tx, c); err != nil {
+			return fmt.Errorf("reachdb: purge legacy gateway %s: %w", c.Cell.ID(), err)
+		}
 	}
 	return tx.Commit()
 }
@@ -130,9 +161,57 @@ func (s *Store) List(ctx context.Context) ([]reach.Check, error) {
 	return s.query(ctx, "")
 }
 
-// Verified returns only the checks whose status is ok.
+// Verified returns only ok checks, dropping legacy ai-gateway rows superseded by databricks gateway checks.
 func (s *Store) Verified(ctx context.Context) ([]reach.Check, error) {
-	return s.query(ctx, "WHERE status = '"+string(reach.CheckOK)+"'")
+	all, err := s.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return filterVerifiedChecks(all), nil
+}
+
+func filterVerifiedChecks(all []reach.Check) []reach.Check {
+	byProf := map[[2]string]time.Time{}
+	byHost := map[[2]string]time.Time{}
+	for _, c := range all {
+		if c.Cell.Provider != route.ProviderDatabricks || c.Cell.Group != reach.GroupGateway {
+			continue
+		}
+		recordMaxCheckTime(byProf, [2]string{string(c.Cell.Profile), string(c.Cell.Model)}, c.CheckedAt)
+		if h := normReachHost(c.Cell.Host); h != "" {
+			recordMaxCheckTime(byHost, [2]string{h, string(c.Cell.Model)}, c.CheckedAt)
+		}
+	}
+	out := make([]reach.Check, 0, len(all))
+	for _, c := range all {
+		if c.Status == reach.CheckOK && !supersededLegacyGW(c, byProf, byHost) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func recordMaxCheckTime(m map[[2]string]time.Time, key [2]string, at time.Time) {
+	if at.After(m[key]) {
+		m[key] = at
+	}
+}
+
+func supersededLegacyGW(c reach.Check, byProf, byHost map[[2]string]time.Time) bool {
+	if c.Cell.Provider != route.ProviderAIGateway || (c.Cell.Group != "" && c.Cell.Group != reach.GroupGateway) {
+		return false
+	}
+	if src, ok := strings.CutPrefix(string(c.Cell.Profile), "gw-"); ok {
+		if ts := byProf[[2]string{src, string(c.Cell.Model)}]; !ts.IsZero() && !ts.Before(c.CheckedAt) {
+			return true
+		}
+	}
+	if h := normReachHost(c.Cell.Host); h != "" {
+		if ts := byHost[[2]string{h, string(c.Cell.Model)}]; !ts.IsZero() && !ts.Before(c.CheckedAt) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Store) query(ctx context.Context, where string) ([]reach.Check, error) {

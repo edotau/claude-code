@@ -157,7 +157,7 @@ var bodyRules = []bodyRule{
 		applies: func(code int) bool { return code != http.StatusUnauthorized },
 		phrases: []string{
 			"insufficient_quota", "quota exceeded", "exceeded your current quota", "quota_exceeded",
-			"billing", "credit balance", "usage limit",
+			"billing", "credit balance", "usage limit", "budget_exceeded", "reached its limit",
 		},
 		kind: status.ErrQuota,
 	},

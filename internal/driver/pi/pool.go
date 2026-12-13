@@ -68,10 +68,11 @@ func (r PoolRequest) logValue() logx.Dispatch {
 	}
 }
 
-// PoolProviderSpec declares one (wire, profile) provider block inside the pool's shared models.json.
+// PoolProviderSpec declares one (wire, profile[, surface]) provider block inside the pool's shared models.json.
 type PoolProviderSpec struct {
 	Wire    route.Wire
 	Profile route.ProfileID
+	Surface route.Surface
 	BaseURL string
 	Models  []string
 	Facts   map[string]PoolModelFacts // catalog facts by model id; a model without an entry gets Pi's defaults
@@ -99,6 +100,14 @@ func PoolProviderName(wire route.Wire, profile route.ProfileID) string {
 	return string(wire) + "-" + string(profile)
 }
 
+// PoolProviderNameForSurface names a (wire, profile[, surface]) provider inside the shared warm Pi models.json.
+func PoolProviderNameForSurface(wire route.Wire, profile route.ProfileID, surface route.Surface) string {
+	if surface == route.SurfaceGateway {
+		return string(wire) + "-" + string(profile) + "-g"
+	}
+	return PoolProviderName(wire, profile)
+}
+
 // BuildPoolModelsJSON builds a multi-provider models.json for warm Pi RPC workers.
 func BuildPoolModelsJSON(keyEnv string, specs []PoolProviderSpec) ([]byte, error) {
 	providers := map[string]any{}
@@ -116,7 +125,7 @@ func BuildPoolModelsJSON(keyEnv string, specs []PoolProviderSpec) ([]byte, error
 		for _, id := range sp.Models {
 			models = append(models, poolModel(sp.Wire, id, sp.Facts[id]))
 		}
-		providers[PoolProviderName(sp.Wire, sp.Profile)] = map[string]any{
+		providers[PoolProviderNameForSurface(sp.Wire, sp.Profile, sp.Surface)] = map[string]any{
 			"baseUrl": base, "api": api, "apiKey": key, "models": models,
 		}
 	}

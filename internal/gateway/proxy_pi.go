@@ -164,16 +164,38 @@ func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 			if prof.Disabled {
 				continue
 			}
-			for _, w := range wires {
-				base := launch.ProxyBase(addr, prof.ID)
-				switch w {
-				case route.WireOpenAI:
-					base += "/v1"
-				case route.WireResponses:
-					base += "/codex/v1"
-				}
-				out = append(out, pi.PoolProviderSpec{Wire: w, Profile: prof.ID, BaseURL: base, Models: listed, Facts: facts})
-			}
+			out = appendProfilePiSpecs(out, addr, spec.ID, prof.ID, wires, listed, allModels, facts)
+		}
+	}
+	return out
+}
+
+func piWireBaseURL(base string, w route.Wire) string {
+	switch w {
+	case route.WireOpenAI:
+		return base + "/v1"
+	case route.WireResponses:
+		return base + "/codex/v1"
+	default:
+		return base
+	}
+}
+
+func appendProfilePiSpecs(
+	out []pi.PoolProviderSpec, addr string, provID route.ProviderID, profID route.ProfileID,
+	wires []route.Wire, listed, allModels []string, facts map[string]pi.PoolModelFacts,
+) []pi.PoolProviderSpec {
+	for _, w := range wires {
+		out = append(out, pi.PoolProviderSpec{
+			Wire: w, Profile: profID, BaseURL: piWireBaseURL(launch.ProxyBase(addr, profID), w),
+			Models: listed, Facts: facts,
+		})
+		if provID == route.ProviderDatabricks {
+			gwBase := launch.ProxyBaseForSurface(addr, profID, route.SurfaceGateway)
+			out = append(out, pi.PoolProviderSpec{
+				Wire: w, Profile: profID, Surface: route.SurfaceGateway,
+				BaseURL: piWireBaseURL(gwBase, w), Models: allModels, Facts: facts,
+			})
 		}
 	}
 	return out

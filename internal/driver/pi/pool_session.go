@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 )
@@ -49,6 +50,13 @@ func canUsePool(d *Driver, spec subagents.LaunchSpec) bool {
 	return d.opts.CodeModeExt == "" && code == subagents.AbilityCodeMode && spec.Tools
 }
 
+func poolRouteSurface(r route.Resolved) route.Surface {
+	if r.Provider == route.ProviderDatabricks && r.Surface == route.SurfaceGateway {
+		return route.SurfaceGateway
+	}
+	return ""
+}
+
 func startPooled(
 	ctx context.Context, spec subagents.LaunchSpec, run PoolRunFunc, plans []subagents.AbilityPlan,
 ) *poolSession {
@@ -63,7 +71,7 @@ func startPooled(
 		codeMode = "on"
 	}
 	req := PoolRequest{
-		Provider:        PoolProviderName(spec.Route.Wire, spec.Route.Profile),
+		Provider:        PoolProviderNameForSurface(spec.Route.Wire, spec.Route.Profile, poolRouteSurface(spec.Route)),
 		Model:           string(spec.Route.Model),
 		Effort:          string(spec.Route.Effort),
 		Prompt:          promptFor(spec),

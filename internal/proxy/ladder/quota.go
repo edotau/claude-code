@@ -107,12 +107,12 @@ func (w *Walker) record429(t route.Resolved, model route.ModelID, headers http.H
 	return w.cfg.Quota.Record429(t.Login, model, headers, now)
 }
 
-func (w *Walker) recordQuotaExhausted(t route.Resolved, reset, now time.Time) error {
+func (w *Walker) recordQuotaExhausted(t route.Resolved, model route.ModelID, reset, now time.Time) error {
 	if sq, ok := w.cfg.Quota.(surfaceQuotaRecorder); ok {
 		auth, surf := w.hopScope(t)
-		return sq.RecordSurfaceQuotaExhausted(t.Login, auth, surf, t.Model, reset, now)
+		return sq.RecordSurfaceQuotaExhausted(t.Login, auth, surf, model, reset, now)
 	}
-	return w.cfg.Quota.RecordQuotaExhausted(t.Login, t.Model, reset, now)
+	return w.cfg.Quota.RecordQuotaExhausted(t.Login, model, reset, now)
 }
 
 func (w *Walker) recordFailure(t route.Resolved, model route.ModelID, retryAfter time.Duration, now time.Time) error {

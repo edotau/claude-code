@@ -665,7 +665,11 @@ func (w *Walker) noteQuota(t route.Resolved, ce *upstream.CallError, now time.Ti
 		}
 		w.report(w.record429(t, model, ce.Header, now))
 	case upstream.ErrQuota:
-		w.report(w.recordQuotaExhausted(t, now.Add(ce.RetryAfter), now))
+		model := t.Model
+		if ce.Reason == upstream.ReasonBudgetExceeded {
+			model = ""
+		}
+		w.report(w.recordQuotaExhausted(t, model, now.Add(ce.RetryAfter), now))
 	case upstream.ErrUpstream, upstream.ErrTimeout:
 		// A codec or size failure is ours, not the upstream's; it earns no hold.
 		if ce.Kind == upstream.ErrUpstream && ce.StatusCode < 500 && ce.Reason != upstream.ReasonTransport {
