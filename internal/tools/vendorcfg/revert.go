@@ -23,6 +23,9 @@ func RevertCodexProxyProvider(cur, orig []byte, proxyProvider string) ([]byte, b
 		if want, err = revertTOMLKey(want, origTree, "model"); err != nil {
 			return nil, false
 		}
+		if want, err = revertTOMLKey(want, origTree, "model_reasoning_effort"); err != nil {
+			return nil, false
+		}
 	}
 	return revertTOMLProviderBlock(want, curTree, origTree, proxyProvider)
 }

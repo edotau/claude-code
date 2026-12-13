@@ -369,9 +369,18 @@ func syncCodexDatabricksStep(ctx context.Context, addr string, dryRun bool) inst
 		return install.Step{Name: "codex-dbx-provider", Path: path, Status: install.Failed, Reason: err.Error()}
 	}
 	cfg := vendorcfg.CodexProxyConfig{
-		Provider: launch.ProxyProvider,
-		BaseURL:  "http://" + addr,
-		Model:    "gpt-6-1-sol",
+		Provider:            launch.ProxyProvider,
+		BaseURL:             "http://" + addr + "/v1",
+		Model:               "gpt-6-1-sol",
+		StreamIdleTimeoutMS: 240000,
+	}
+	if bin := codexAuthHelperBin(); bin != "" {
+		cfg.Auth = &vendorcfg.CodexProxyAuth{
+			Command:           bin,
+			Args:              []string{"gateway", "proxy", "--client-token", "codex", "--agent", "codex", "--secret"},
+			TimeoutMS:         100000,
+			RefreshIntervalMS: 300000,
+		}
 	}
 	if !dryRun {
 		if catPath, listed, catErr := gateway.WriteVerifiedCodexCatalog(ctx); catErr == nil {
@@ -386,6 +395,17 @@ func syncCodexDatabricksStep(ctx context.Context, addr string, dryRun bool) inst
 		return install.Step{Name: "codex-dbx-provider", Path: path, Status: install.Failed, Reason: err.Error()}
 	}
 	return applyVendorSpliceStep("codex-dbx-provider", path, have, want, created, dryRun)
+}
+
+func codexAuthHelperBin() string {
+	bin := filepath.Join(paths.ConfigDir(), "bin", "claude-code")
+	if fi, err := os.Stat(bin); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+		return bin
+	}
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		return exe
+	}
+	return ""
 }
 
 func syncOpencodeDatabricksStep(ctx context.Context, addr string, dryRun bool) install.Step {

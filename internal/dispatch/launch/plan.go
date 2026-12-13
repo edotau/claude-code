@@ -40,7 +40,7 @@ type Target struct {
 	Cells               []reach.CellID     // the verified cells the session's proxy credential admits; one per profile
 	Models              []string           // verified model ids gemini and opencode are handed beside Route.Model; nil lists only it
 	SettingsSnapshot    string             // claude: frozen settings file passed as --settings and named by assets.SettingsEnv
-	GUI                 string             // gemini: "ide" (Antigravity IDE) or "desktop" (Antigravity.app); empty for CLI
+	GUI                 string             // gemini/codex: "ide", "vscode", "desktop", or "ghostty"; empty for CLI
 }
 
 // Routed reports whether the launch runs on a resolved provider route rather than the vendor's own login.

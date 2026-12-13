@@ -25,7 +25,15 @@ import (
 const clientTokenTTL = 30 * time.Minute
 
 // runGatewayClientToken mints a short-lived proxy cct_ token for Desktop's credential helper.
-func runGatewayClientToken(ctx context.Context, name, profile string, secret bool, streams verb.IO) int {
+func runGatewayClientToken(ctx context.Context, name, profile, agentName string, secret bool, streams verb.IO) int {
+	ag := route.AgentClaude
+	if trimmed := strings.ToLower(strings.TrimSpace(agentName)); trimmed != "" {
+		ag = route.AgentID(trimmed)
+		if !ag.Valid() {
+			fmt.Fprintf(streams.Err, "claude-code gateway proxy: invalid --agent %q\n", agentName)
+			return verb.ExitUsage
+		}
+	}
 	store, err := OpenVaultStore(ctx, "")
 	if err != nil {
 		return verb.FailRuntime(streams, "gateway proxy", fmt.Errorf("open vault: %w", err))
@@ -43,7 +51,7 @@ func runGatewayClientToken(ctx context.Context, name, profile string, secret boo
 	tok, err := minter.Mint(auth.SessionClaims{
 		Profiles:  profiles,
 		ExpiresAt: exp.Unix(),
-		Agent:     route.AgentClaude,
+		Agent:     ag,
 	})
 	if err != nil {
 		return verb.FailRuntime(streams, "gateway proxy", fmt.Errorf("mint client token: %w", err))

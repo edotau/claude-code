@@ -368,3 +368,147 @@ func TestGeminiShellSetupAndGhosttyArgs(t *testing.T) {
 		t.Fatalf("ghosttyOpenArgs = %v", openArgs)
 	}
 }
+
+func TestCodexGUIFlagsAndDatabricksShorthand(t *testing.T) {
+	for _, lf := range []launchFlags{{desktop: true}, {ide: true}, {vscode: true}, {ghostty: true}} {
+		if err := checkLaunchGUI(route.AgentCodex, lf); err != nil {
+			t.Fatalf("checkLaunchGUI(codex, %+v) = %v, want nil", lf, err)
+		}
+		if err := checkLaunchGUI(route.AgentOpencode, lf); err == nil {
+			t.Fatalf("checkLaunchGUI(opencode, %+v) succeeded, want error", lf)
+		}
+	}
+	lf, _, err := parseLaunchArgs([]string{"--databricks", "dev", "--desktop"})
+	if err != nil || lf.provider != route.ProviderDatabricks || lf.profile != "dev" || !lf.desktop || len(lf.rest) != 0 {
+		t.Fatalf("parse --databricks dev --desktop = (%+v, err=%v)", lf, err)
+	}
+	lfEq, _, err := parseLaunchArgs([]string{"--databricks=qa", "--vscode"})
+	if err != nil || lfEq.provider != route.ProviderDatabricks || lfEq.profile != "qa" || !lfEq.vscode {
+		t.Fatalf("parse --databricks=qa --vscode = (%+v, err=%v)", lfEq, err)
+	}
+	lfP, _, err := parseLaunchArgs([]string{"--databricks", "-p", "dev", "--ide"})
+	if err != nil || lfP.provider != route.ProviderDatabricks || lfP.profile != "dev" || !lfP.ide {
+		t.Fatalf("parse --databricks -p dev --ide = (%+v, err=%v)", lfP, err)
+	}
+	known := func(p route.ProviderID, prof route.ProfileID) bool {
+		return p == route.ProviderDatabricks && prof == "dev"
+	}
+	lfBare, _, err := parseLaunchArgsWith([]string{"--databricks", "dev"}, known)
+	if err != nil || lfBare.provider != route.ProviderDatabricks || lfBare.profile != "dev" || len(lfBare.rest) != 0 {
+		t.Fatalf("parse --databricks dev (known) = (%+v, err=%v)", lfBare, err)
+	}
+	lfPath, _, err := parseLaunchArgsWith([]string{"--databricks", "/tmp/work"}, known)
+	if err != nil || lfPath.profile != "" || !slices.Equal(lfPath.rest, []string{"/tmp/work"}) {
+		t.Fatalf("parse --databricks /tmp/work = (%+v, err=%v)", lfPath, err)
+	}
+	lfPrompt, _, err := parseLaunchArgsWith([]string{"--databricks", "fix bug"}, known)
+	if err != nil || lfPrompt.profile != "" || !slices.Equal(lfPrompt.rest, []string{"fix bug"}) {
+		t.Fatalf("parse --databricks prompt = (%+v, err=%v)", lfPrompt, err)
+	}
+}
+
+func TestCodexDesktopBundle(t *testing.T) {
+	root := t.TempDir()
+	codexApp := filepath.Join(root, "CodexChatGPT.app")
+	otherApp := filepath.Join(root, "ConsumerChatGPT.app")
+	for _, d := range []string{filepath.Join(codexApp, "Contents"), filepath.Join(otherApp, "Contents")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.WriteFile(filepath.Join(codexApp, "Contents", "Info.plist"), []byte("<string>com.openai.codex</string>"), 0o600)
+	_ = os.WriteFile(filepath.Join(otherApp, "Contents", "Info.plist"), []byte("<string>com.openai.chat</string>"), 0o600)
+	if !isCodexDesktopBundle(codexApp) || isCodexDesktopBundle(otherApp) {
+		t.Fatalf("isCodexDesktopBundle mismatch: codex=%v other=%v", isCodexDesktopBundle(codexApp), isCodexDesktopBundle(otherApp))
+	}
+}
+
+func TestCodexGUIHome(t *testing.T) {
+	srcHome := filepath.Join(t.TempDir(), "src-codex")
+	_ = os.MkdirAll(filepath.Join(srcHome, "skills"), 0o755)
+	_ = os.WriteFile(filepath.Join(srcHome, "AGENTS.md"), []byte("# agents\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(srcHome, ".codex-global-state.json"), []byte(`{"desktop-first-seen-at-ms":1}`), 0o600)
+	origCfg := "profile = \"old\"\n# keep\n[tui]\nanimations = false\n"
+	_ = os.WriteFile(filepath.Join(srcHome, "config.toml"), []byte(origCfg), 0o600)
+	t.Setenv("CODEX_HOME", srcHome)
+
+	target := launch.Target{
+		Agent: route.AgentCodex, GUI: "desktop", CodexCatalog: "/tmp/cat.json",
+		Route: route.Resolved{
+			Agent: route.AgentCodex, Provider: route.ProviderDatabricks, Profile: "dev",
+			Model: "gpt-6-1-sol", Wire: route.WireResponses, Effort: route.EffortHigh, ViaProxy: true,
+		},
+	}
+	tmpHome, cleanup, err := prepareCodexGUIHome(target, launch.Access{BaseURL: "http://127.0.0.1:18765/p/dev", Token: "cct_x"}, []string{"SCAN_GATE=auto"})
+	if err != nil {
+		t.Fatalf("prepareCodexGUIHome: %v", err)
+	}
+	defer cleanup()
+	raw, err := os.ReadFile(filepath.Join(tmpHome, "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	for _, want := range []string{
+		`model_provider = "claude-code"`, `model = "gpt-6-1-sol"`, `model_reasoning_effort = "high"`,
+		`model_catalog_json = "/tmp/cat.json"`, `base_url = "http://127.0.0.1:18765/p/dev/v1"`,
+		`stream_idle_timeout_ms = 240000`, `OPENAI_API_KEY = "exclude"`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("isolated config.toml missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, `profile = "old"`) {
+		t.Fatalf("stale profile key not stripped:\n%s", text)
+	}
+	if srcAfter, _ := os.ReadFile(filepath.Join(srcHome, "config.toml")); string(srcAfter) != origCfg {
+		t.Fatalf("source config.toml was mutated")
+	}
+	if _, err := os.Lstat(filepath.Join(tmpHome, "AGENTS.md")); err != nil {
+		t.Fatalf("AGENTS.md not linked: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tmpHome, ".codex-global-state.json")); err != nil {
+		t.Fatalf(".codex-global-state.json not copied: %v", err)
+	}
+}
+
+func TestCodexIDEExtensionsAndUserDir(t *testing.T) {
+	root := t.TempDir()
+	primaryExt := filepath.Join(root, "agy-ext")
+	donorExt := filepath.Join(root, "vscode-ext")
+	_ = os.MkdirAll(filepath.Join(primaryExt, "golang.go-1.0.0"), 0o755)
+	_ = os.MkdirAll(filepath.Join(donorExt, "openai.chatgpt-26.1209.0-darwin-arm64"), 0o755)
+	_ = os.WriteFile(filepath.Join(primaryExt, "extensions.json"), []byte(`[{"identifier":{"id":"golang.go"}}]`), 0o600)
+	_ = os.WriteFile(filepath.Join(donorExt, "extensions.json"),
+		[]byte(`[{"identifier":{"id":"openai.chatgpt"},"relativeLocation":"openai.chatgpt-26.1209.0-darwin-arm64"}]`), 0o600)
+
+	// Direct reuse when primary already contains openai.chatgpt.
+	gotDirect, err := ensureCodexIDEExtensions(t.TempDir(), donorExt, []string{primaryExt})
+	if err != nil || gotDirect != donorExt {
+		t.Fatalf("direct ensureCodexIDEExtensions = (%q, %v), want %q", gotDirect, err, donorExt)
+	}
+	// Merged directory when bridging from donor into primary IDE.
+	merged, err := ensureCodexIDEExtensions(t.TempDir(), primaryExt, []string{donorExt})
+	if err != nil {
+		t.Fatalf("merged ensureCodexIDEExtensions: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(merged, "openai.chatgpt-26.1209.0-darwin-arm64")); err != nil {
+		t.Fatalf("merged dir missing codex extension link: %v", err)
+	}
+	manifest, err := os.ReadFile(filepath.Join(merged, "extensions.json"))
+	if err != nil || !strings.Contains(string(manifest), `"openai.chatgpt"`) || !strings.Contains(string(manifest), `"golang.go"`) {
+		t.Fatalf("merged extensions.json mismatch: err=%v body=%s", err, manifest)
+	}
+	// User dir splices chatgpt.openOnStartup while keeping existing settings.
+	srcData := filepath.Join(root, "Code")
+	_ = os.MkdirAll(filepath.Join(srcData, "User"), 0o755)
+	_ = os.WriteFile(filepath.Join(srcData, "User", "settings.json"), []byte("{\n  // keep\n  \"editor.fontSize\": 13\n}\n"), 0o600)
+	outData, err := prepareCodexIDEUserDir(t.TempDir(), srcData)
+	if err != nil {
+		t.Fatalf("prepareCodexIDEUserDir: %v", err)
+	}
+	settingsRaw, err := os.ReadFile(filepath.Join(outData, "User", "settings.json"))
+	if err != nil || !strings.Contains(string(settingsRaw), `"chatgpt.openOnStartup": true`) || !strings.Contains(string(settingsRaw), `"editor.fontSize": 13`) {
+		t.Fatalf("prepared settings.json mismatch: err=%v body=%s", err, settingsRaw)
+	}
+}

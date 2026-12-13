@@ -1053,7 +1053,7 @@ func runGatewayProxy(ctx context.Context, proxy ProxyController, args []string, 
 	fs := flag.NewFlagSet("gateway proxy", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var serve, status, start, stop, restart, ifChanged, autostart, secret bool
-	var addr, clientToken, profile string
+	var addr, clientToken, profile, agentName string
 	fs.BoolVar(&serve, "serve", false, "run loopback proxy listener")
 	fs.StringVar(&addr, "addr", DefaultProxyAddr, "loopback listen address")
 	fs.BoolVar(&status, "status", false, "check proxy daemon status")
@@ -1064,6 +1064,7 @@ func runGatewayProxy(ctx context.Context, proxy ProxyController, args []string, 
 	fs.BoolVar(&autostart, "autostart", false, "install the macOS LaunchAgent that runs the proxy in the login session")
 	fs.StringVar(&clientToken, "client-token", "", "mint a short-lived proxy token for a named client")
 	fs.StringVar(&profile, "profile", "", "scope --client-token to this profile")
+	fs.StringVar(&agentName, "agent", "", "agent identity stamped on --client-token (default claude)")
 	fs.BoolVar(&secret, "secret", false, "print the raw token (with --client-token)")
 
 	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, ""))
@@ -1075,7 +1076,7 @@ func runGatewayProxy(ctx context.Context, proxy ProxyController, args []string, 
 		return verb.ExitUsage
 	}
 	if clientToken != "" {
-		return runGatewayClientToken(ctx, clientToken, profile, secret, streams)
+		return runGatewayClientToken(ctx, clientToken, profile, agentName, secret, streams)
 	}
 	if proxy == nil {
 		fmt.Fprintln(streams.Err, "claude-code gateway proxy: proxy daemon not wired yet")

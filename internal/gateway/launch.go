@@ -73,7 +73,7 @@ func runLaunchVerb(ctx context.Context, s launchSpec, args []string, streams ver
 	if s.verb == "anthropic" && len(args) > 0 && args[0] == "science" {
 		return runScience(ctx, args[1:], streams)
 	}
-	lf, help, err := parseLaunchArgs(args)
+	lf, help, err := parseLaunchArgsWith(args, knownProviderProfile(ctx))
 	if help {
 		verb.PaintUsage(streams.Out, func(w io.Writer) { printLaunchUsage(w, s) })
 		return verb.ExitOK
@@ -143,7 +143,7 @@ func runClaudeLauncher(ctx context.Context, args []string, streams verb.IO) int 
 	if isNativeClaudeSubcommand(args) {
 		return execNativeClaude(native, args, streams)
 	}
-	lf, help, err := parseLaunchArgs(args)
+	lf, help, err := parseLaunchArgsWith(args, knownProviderProfile(ctx))
 	if help {
 		return execNativeClaude(native, args, streams)
 	}
@@ -292,6 +292,10 @@ type launchFlags struct {
 
 // parseLaunchArgs reads launcher flags up to "--" or the first argument it does not own, which starts the passthrough.
 func parseLaunchArgs(args []string) (lf launchFlags, help bool, err error) {
+	return parseLaunchArgsWith(args, nil)
+}
+
+func parseLaunchArgsWith(args []string, isProfile profileMatcher) (lf launchFlags, help bool, err error) {
 	for i := 0; i < len(args); i++ {
 		name, value, hasValue := strings.Cut(args[i], "=")
 		switch name {
@@ -300,7 +304,13 @@ func parseLaunchArgs(args []string) (lf launchFlags, help bool, err error) {
 			return lf, false, lf.validate()
 		case "-h", "--help":
 			return lf, true, nil
-		case "--dry-run", "--direct", "--proxy", "--desktop", "--ide", "--vscode", "--ghostty", "--foreground", "--ai-gateway", "--databricks", "--oauth", "--apikey":
+		case "--databricks", "--ai-gateway":
+			nextIdx, err := lf.parseProviderShorthand(name, value, hasValue, args, i, isProfile)
+			if err != nil {
+				return lf, false, err
+			}
+			i = nextIdx
+		case "--dry-run", "--direct", "--proxy", "--desktop", "--ide", "--vscode", "--ghostty", "--foreground", "--oauth", "--apikey":
 			on, err := launchBool(name, value, hasValue)
 			if err != nil {
 				return lf, false, err
@@ -467,7 +477,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	if err != nil {
 		return verb.FailRuntime(streams, name, err)
 	}
-	return execLaunchPlan(ctx, name, target, plan, streams)
+	return execLaunchPlan(ctx, name, target, access, plan, streams)
 }
 
 // newLaunchTarget is the launch's target before routing: the flags' own fields with the overlays applied.
@@ -1017,6 +1027,9 @@ func LaunchFlagRows(agent route.AgentID, claudeDesktop bool) []verb.HelpRow {
 	}
 	if claudeDesktop {
 		rows = append(rows, verb.HelpRow{Name: "--desktop", Summary: "start Claude Desktop on the profile instead of Claude Code"})
+	}
+	if agent == route.AgentCodex {
+		rows = append(rows, codexGUIFlagRows()...)
 	}
 	if agent == route.AgentGemini {
 		rows = append(rows,

@@ -61,7 +61,7 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 	case route.AgentClaude:
 		w = claudeWiring(r, a)
 	case route.AgentCodex:
-		w = codexLaunch(codexWiring(r, a), t)
+		w = codexLaunch(codexWiring(r, a, t.GUI != ""), t)
 	case route.AgentCopilot:
 		w = copilotLaunch(copilotWiring(r, a), t)
 	case route.AgentGemini:
@@ -91,7 +91,9 @@ func applySessionOverlay(w wiring, t Target, parent []string, routed bool) (wiri
 			w.flags = appendAgySettingsFlag(w.flags, t.VendorSettings, t.Args)
 		}
 	case route.AgentCodex:
-		w.flags = append(w.flags, codexOverlayFlags(t, parent)...)
+		if t.GUI == "" {
+			w.flags = append(w.flags, codexOverlayFlags(t, parent)...)
+		}
 	case route.AgentCopilot:
 		w.flags = append(w.flags, t.CopilotFlags...)
 	case route.AgentOpencode:
@@ -271,17 +273,23 @@ func agyModelList(launchModel string, effort route.Effort, models []string) stri
 }
 
 // codexWiring keeps Codex's native ChatGPT login when cli auth has no token; otherwise routes via model_provider.
-func codexWiring(r route.Resolved, a Access) wiring {
+func codexWiring(r route.Resolved, a Access, gui bool) wiring {
 	model := string(r.Model)
 	if !r.ViaProxy {
 		model = r.DisplayModel()
 	}
 	if !r.ViaProxy && a.SignIn && a.Token == "" {
+		if gui {
+			return wiring{unset: slices.Clone(routeEnv[route.AgentCodex])}
+		}
 		flags := []string{codexTrustHooks, "-m", model}
 		if r.Effort != "" {
 			flags = append(flags, "-c", "model_reasoning_effort="+strconv.Quote(codexEffort(r.Effort)))
 		}
 		return wiring{unset: slices.Clone(routeEnv[route.AgentCodex]), flags: flags}
+	}
+	if gui {
+		return wiring{vars: []envVar{{"OPENAI_API_KEY", a.Token}}}
 	}
 	return wiring{
 		vars:  []envVar{{"OPENAI_API_KEY", a.Token}},
@@ -335,6 +343,9 @@ func copilotLaunch(w wiring, t Target) wiring {
 // codexLaunch drops the wiring's -m when the caller names a model (codex refuses the flag twice) and opens the
 // tool-shell environment to the harness env: codex's "core" policy passes spawned commands a trimmed set.
 func codexLaunch(w wiring, t Target) wiring {
+	if t.GUI != "" {
+		return w
+	}
 	args := t.Args
 	if hasFlag(args, "--model") {
 		args = append(slices.Clone(args), "-m")

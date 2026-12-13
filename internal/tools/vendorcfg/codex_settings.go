@@ -150,12 +150,28 @@ func SpliceCodexBaseline(have []byte, o CodexOverlay) ([]byte, error) {
 	return want, nil
 }
 
+// CodexProxyAuth names a token-refresh command table under [model_providers.<Provider>.auth].
+type CodexProxyAuth struct {
+	Command           string
+	Args              []string
+	TimeoutMS         int
+	RefreshIntervalMS int
+}
+
 // CodexProxyConfig names the secret-free local proxy provider spliced into $CODEX_HOME/config.toml.
 type CodexProxyConfig struct {
-	Provider    string
-	BaseURL     string
-	Model       string
-	CatalogPath string
+	Provider            string
+	BaseURL             string
+	Model               string
+	Effort              string
+	CatalogPath         string
+	StreamIdleTimeoutMS int
+	Auth                *CodexProxyAuth // non-nil writes auth table and drops env_key; nil writes env_key and drops auth
+}
+
+type tomlEdit struct {
+	path []string
+	val  any
 }
 
 // SpliceCodexProxyProvider splices the secret-free loopback proxy provider into Codex config.toml in place.
@@ -163,38 +179,76 @@ func SpliceCodexProxyProvider(have []byte, cfg CodexProxyConfig) ([]byte, error)
 	cfg.Provider = strings.TrimSpace(cfg.Provider)
 	cfg.BaseURL = strings.TrimSpace(cfg.BaseURL)
 	cfg.Model = strings.TrimSpace(cfg.Model)
+	cfg.Effort = strings.TrimSpace(cfg.Effort)
 	cfg.CatalogPath = strings.TrimSpace(cfg.CatalogPath)
 	if cfg.Provider == "" || cfg.BaseURL == "" {
 		return nil, errors.New("codex proxy config requires non-empty provider and base_url")
 	}
-	edits := []struct {
-		path []string
-		val  any
-	}{
-		{[]string{"model_provider"}, cfg.Provider},
-		{[]string{"model_providers", cfg.Provider, "name"}, cfg.Provider},
-		{[]string{"model_providers", cfg.Provider, "base_url"}, strings.TrimRight(cfg.BaseURL, "/")},
-		{[]string{"model_providers", cfg.Provider, "wire_api"}, "responses"},
-		{[]string{"model_providers", cfg.Provider, "env_key"}, "OPENAI_API_KEY"},
-	}
-	if cfg.Model != "" {
-		edits = append(edits, struct {
-			path []string
-			val  any
-		}{[]string{"model"}, cfg.Model})
-	}
-	if cfg.CatalogPath != "" {
-		edits = append(edits, struct {
-			path []string
-			val  any
-		}{[]string{"model_catalog_json"}, cfg.CatalogPath})
+	edits, err := codexProxyEdits(cfg)
+	if err != nil {
+		return nil, err
 	}
 	want := slices.Clone(have)
 	for _, e := range edits {
-		var err error
 		if want, err = SpliceTOML(want, e.path, e.val); err != nil {
 			return nil, err
 		}
 	}
 	return want, nil
+}
+
+func codexProxyEdits(cfg CodexProxyConfig) ([]tomlEdit, error) {
+	prov := []string{"model_providers", cfg.Provider}
+	edits := []tomlEdit{
+		{[]string{"model_provider"}, cfg.Provider},
+		{append(slices.Clone(prov), "name"), cfg.Provider},
+		{append(slices.Clone(prov), "base_url"), strings.TrimRight(cfg.BaseURL, "/")},
+		{append(slices.Clone(prov), "wire_api"), "responses"},
+	}
+	authEdits, err := codexProxyAuthEdits(prov, cfg.Auth)
+	if err != nil {
+		return nil, err
+	}
+	edits = append(edits, authEdits...)
+	if cfg.StreamIdleTimeoutMS > 0 {
+		edits = append(edits, tomlEdit{append(slices.Clone(prov), "stream_idle_timeout_ms"), cfg.StreamIdleTimeoutMS})
+	}
+	if cfg.Model != "" {
+		edits = append(edits, tomlEdit{[]string{"model"}, cfg.Model})
+	}
+	if cfg.Effort != "" {
+		edits = append(edits, tomlEdit{[]string{"model_reasoning_effort"}, cfg.Effort})
+	}
+	if cfg.CatalogPath != "" {
+		edits = append(edits, tomlEdit{[]string{"model_catalog_json"}, cfg.CatalogPath})
+	}
+	return edits, nil
+}
+
+func codexProxyAuthEdits(prov []string, auth *CodexProxyAuth) ([]tomlEdit, error) {
+	if auth == nil {
+		return []tomlEdit{
+			{append(slices.Clone(prov), "auth"), Remove{}},
+			{append(slices.Clone(prov), "env_key"), "OPENAI_API_KEY"},
+		}, nil
+	}
+	cmd := strings.TrimSpace(auth.Command)
+	if cmd == "" {
+		return nil, errors.New("codex proxy auth requires a non-empty command")
+	}
+	args := make([]any, len(auth.Args))
+	for i, a := range auth.Args {
+		args[i] = a
+	}
+	table := map[string]any{"command": cmd, "args": args}
+	if auth.TimeoutMS > 0 {
+		table["timeout_ms"] = auth.TimeoutMS
+	}
+	if auth.RefreshIntervalMS > 0 {
+		table["refresh_interval_ms"] = auth.RefreshIntervalMS
+	}
+	return []tomlEdit{
+		{append(slices.Clone(prov), "env_key"), Remove{}},
+		{append(slices.Clone(prov), "auth"), table},
+	}, nil
 }

@@ -134,7 +134,13 @@ resolution for Copilot); multi-profile sessions share one proxy credential and p
 
 `claude-code codex` reads `<ConfigDir>/settings.json` and appends native `-c key=value` UI overrides after the
 permission overlay. An explicit passthrough `-c` or `--config` for the same key takes precedence without a second
-harness override. `--effort minimal` becomes Codex's `low` in both interactive and driver launches.
+harness override. `--effort minimal` becomes Codex's `low` in both interactive and driver launches. `--databricks <profile>`
+(or `--databricks=<profile>`) selects a Databricks workspace profile inline alongside `--desktop` (Codex Desktop /
+`com.openai.codex`), `--ide` (Antigravity IDE / Cursor / VS Code with `openai.chatgpt`), `--vscode`, and `--ghostty`
+one-time launches: routed GUI sessions run on an isolated temporary `CODEX_HOME` and `--user-data-dir` (detached by
+default; `--foreground` stays attached), leaving `$CODEX_HOME/config.toml` and existing windows untouched and revoking
+the PID-bound proxy token on close. Persistent Databricks-only sync writes a `[model_providers.claude-code.auth]`
+command table calling `claude-code gateway proxy --client-token codex --agent codex --secret`.
 
 | Claude setting | Codex setting |
 | --- | --- |

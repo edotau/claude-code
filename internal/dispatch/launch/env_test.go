@@ -172,3 +172,40 @@ func TestEffortPassthroughAndMedium(t *testing.T) {
 		t.Fatalf("claude passthrough effort Argv = %v, err=%v", clPlan.Argv, err)
 	}
 }
+
+func TestCodexGUIWiringOmitsCLIFlags(t *testing.T) {
+	dbxRoute := route.Resolved{
+		Agent: route.AgentCodex, Provider: route.ProviderDatabricks, Profile: "dev",
+		Model: "gpt-6-1-sol", Served: "databricks-gpt-6-1-sol", Wire: route.WireResponses,
+		Effort: route.EffortHigh, ViaProxy: true,
+	}
+	for _, gui := range []string{"desktop", "ide", "vscode"} {
+		plan, err := Build(Target{
+			Agent: route.AgentCodex, GUI: gui, Bin: "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT",
+			Route: dbxRoute, CodexFlags: []string{"-c", "tui.animations=false"},
+			CodexCatalog: "/tmp/catalog.json", HarnessEnv: []string{"RTK_WRAP=1"},
+			ScanGate: event.ScanGateAuto, Args: []string{"/tmp/proj"},
+		}, Access{BaseURL: "http://127.0.0.1:18765/p/dev", Token: "cct_codex"}, nil)
+		if err != nil {
+			t.Fatalf("Build codex %s: %v", gui, err)
+		}
+		if !strings.HasPrefix(plan.Label, "codex ("+gui+") → ") {
+			t.Fatalf("Label = %q, want codex (%s) prefix", plan.Label, gui)
+		}
+		wantArgv := []string{"/Applications/ChatGPT.app/Contents/MacOS/ChatGPT", "/tmp/proj"}
+		if !slices.Equal(plan.Argv, wantArgv) {
+			t.Fatalf("%s Argv = %v, want %v", gui, plan.Argv, wantArgv)
+		}
+		if envLookup(plan.Env, "OPENAI_API_KEY") != "cct_codex" || envLookup(plan.Env, "HARNESS_CODEX_MODEL_CATALOG") != "/tmp/catalog.json" {
+			t.Fatalf("%s Env missing token or catalog: %v", gui, plan.Env)
+		}
+	}
+	// Own-login GUI launch clears stale OPENAI_API_KEY and emits no CLI flags.
+	ownPlan, err := Build(Target{
+		Agent: route.AgentCodex, GUI: "desktop", Bin: "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT",
+		CodexFlags: []string{"-c", "tui.animations=false"}, HarnessEnv: []string{"RTK_WRAP=1"},
+	}, Access{}, []string{"OPENAI_API_KEY=stale"})
+	if err != nil || envLookup(ownPlan.Env, "OPENAI_API_KEY") != "" || len(ownPlan.Argv) != 1 {
+		t.Fatalf("own-login codex desktop plan = argv %v env %v err %v", ownPlan.Argv, ownPlan.Env, err)
+	}
+}
