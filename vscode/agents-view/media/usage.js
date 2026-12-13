@@ -21,6 +21,46 @@
     return n;
   }
 
+  const NS = 'http://www.w3.org/2000/svg';
+  function svg(paths, stroke, fill) {
+    const s = document.createElementNS(NS, 'svg');
+    s.setAttribute('viewBox', '0 0 24 24');
+    for (const d of paths) {
+      const p = document.createElementNS(NS, 'path');
+      p.setAttribute('d', d);
+      p.setAttribute('fill', fill || 'none');
+      if (stroke) { p.setAttribute('stroke', stroke); p.setAttribute('stroke-width', '2.1'); p.setAttribute('stroke-linejoin', 'round'); p.setAttribute('stroke-linecap', 'round'); }
+      s.append(p);
+    }
+    return s;
+  }
+  function providerBadge(label, isKeySection) {
+    const low = String(label || '').toLowerCase();
+    const wrap = el('span', 'p-ico');
+    if (low.includes('databricks') || low.includes('ai-gateway') || low.includes('gw-') || low.includes('dbx')) {
+      wrap.append(svg(['M12 3l9 4.5-9 4.5-9-4.5z', 'M3 12l9 4.5 9-4.5', 'M3 16.5L12 21l9-4.5'], '#FF3621'));
+    } else if (low.includes('google') || low.includes('gemini') || low.includes('agy')) {
+      wrap.append(svg(['M12 2C12.7 7.4 16.6 11.3 22 12C16.6 12.7 12.7 16.6 12 22C11.3 16.6 7.4 12.7 2 12C7.4 11.3 11.3 7.4 12 2Z'], null, '#4285F4'));
+    } else if (low.includes('anthropic') || low.includes('claude')) {
+      wrap.append(svg(['M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9'], '#D97757'));
+    } else if (low.includes('openai') || low.includes('codex') || low.includes('chatgpt') || low.includes('gpt')) {
+      wrap.append(svg(['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9z'], '#10A37F'));
+    } else if (low.includes('magnitude') || low.includes('local') || low.includes('qwen')) {
+      wrap.append(svg(['M7 7h10v10H7z', 'M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4'], '#22C55E'));
+    }
+    if (isKeySection && (low.includes('api') || low.includes('key')) && !low.includes('ai-gateway')) {
+      wrap.append(svg(['M15 7a4 4 0 1 0-3.4 3.9L5 17.5V20h3v-2h2v-2h1.6A4 4 0 0 0 15 7z'], '#EAB308'));
+    }
+    return wrap.childNodes.length ? wrap : null;
+  }
+  function namedCell(cls, text, isKeySection, attrs) {
+    const cell = el('span', cls, null, attrs);
+    const ico = providerBadge(text, isKeySection);
+    if (ico) cell.append(ico);
+    cell.append(document.createTextNode(String(text || '')));
+    return cell;
+  }
+
   function countdown(q) {
     if (!q.resetsAt) return el('span', null, q.resets ? 'resets ' + q.resets : '');
     const n = el('span', 'countdown', 'resets in ' + U.formatCountdown(q.resetsAt, Date.now()), { title: q.resets });
@@ -38,7 +78,7 @@
   function quotaRow(q) {
     const r = el('div', 'q-row');
     const pct = show === 'left' ? Math.max(0, FULL - q.used) : q.used;
-    r.append(el('span', 'name', q.title || '(provider)', { title: [q.sub, q.credits, q.note].filter(Boolean).join(' · ') }));
+    r.append(namedCell('name', q.title || '(provider)', false, { title: [q.sub, q.credits, q.note].filter(Boolean).join(' · ') }));
     r.append(el('span', 'num tone-' + (q.state || 'ok'), pct + '% ' + (show === 'left' ? 'left' : 'used')));
     r.append(countdown(q));
     const track = el('div', 'bar', null, { role: 'meter', 'aria-valuenow': String(q.used), 'aria-valuemin': '0', 'aria-valuemax': String(FULL) });
@@ -119,8 +159,8 @@
     header(t, ['Provider', 'Spend', 'Today', '30d', 'All']);
     const nums = (r) => [el('span', 'num', U.fmtTok(r.today)), el('span', 'num', U.fmtTok(r.last30d)), el('span', 'num muted', U.fmtTok(r.allTime))];
     for (const g of list) {
-      if (g.rows.length === 1) { t.append(el('span', 'name strong', g.title), el('span', 'num muted', g.rows[0].model), ...nums(g.rows[0])); continue; }
-      t.append(el('span', 'span strong', g.title));
+      if (g.rows.length === 1) { t.append(namedCell('name strong', g.title, true), el('span', 'num muted', g.rows[0].model), ...nums(g.rows[0])); continue; }
+      t.append(namedCell('span strong', g.title, true));
       for (const r of g.rows) t.append(el('span', 'name sub', r.model), el('span', 'num'), ...nums(r));
     }
     return t;

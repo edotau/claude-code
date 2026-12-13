@@ -115,7 +115,17 @@
     head.append(el('span', 'desc', t.description));
     const meta = [t.agent, t.model].filter(Boolean).join(' · ');
     const sub = el('div', 'meta');
-    if (meta) sub.append(el('span', null, meta));
+    if (meta) {
+      const tag = String(t.route || t.model || '');
+      const low = tag.toLowerCase();
+      const glyph = (low.includes('databricks') || low.includes('ai-gateway') || low.includes('gw-')) ? '◆ ' :
+        (low.includes('gemini-api')) ? '✦⚿ ' :
+        (low.includes('google') || low.includes('gemini')) ? '✦ ' :
+        (low.includes('anthropic') && low.includes('api')) ? '✳⚿ ' :
+        (low.includes('anthropic') || low.includes('claude')) ? '✳ ' :
+        (low.includes('magnitude') || low.includes('qwen')) ? '◈ ' : '';
+      sub.append(el('span', null, glyph + meta));
+    }
     const el1 = el('span', 'elapsed', elapsed(t.started, t.ended));
     if (t.status === 'running') { el1.dataset.start = String(t.started || ''); }
     sub.append(el1);

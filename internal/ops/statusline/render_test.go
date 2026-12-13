@@ -38,3 +38,22 @@ func TestResolveColumnsAndRenderWidthBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestGradientEndpointLabels(t *testing.T) {
+	t.Setenv("ANTHROPIC_BASE_URL", "")
+	t.Setenv("AGY_LLM_GATEWAY_URL", "")
+	native := RenderGradient(Input{Model: ModelInput{DisplayName: "Orchestrator (Argon)"}}, false)
+	if !strings.Contains(native, "✦ agy (google)") {
+		t.Fatalf("native agy statusline = %q, want ✦ agy (google)", native)
+	}
+	t.Setenv("AGY_LLM_GATEWAY_URL", "http://127.0.0.1:18765/p/gemini-api")
+	gapi := RenderGradient(Input{Model: ModelInput{ID: "gemini-4-argon-high"}}, false)
+	if !strings.Contains(gapi, "✦⚿ gemini-api (google)") {
+		t.Fatalf("google gemini-api statusline = %q, want ✦⚿ gemini-api (google)", gapi)
+	}
+	t.Setenv("AGY_LLM_GATEWAY_URL", "http://127.0.0.1:18765/p/gw-dev")
+	dbxGW := RenderGradient(Input{Model: ModelInput{ID: "gemini-4-carbon"}}, false)
+	if !strings.Contains(dbxGW, "◆ gw-dev (databricks)") {
+		t.Fatalf("databricks ai-gateway statusline = %q, want ◆ gw-dev (databricks)", dbxGW)
+	}
+}

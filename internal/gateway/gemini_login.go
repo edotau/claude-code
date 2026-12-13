@@ -134,12 +134,18 @@ func parseAgyUsageQuota(raw []byte, now time.Time, threshold float64) agyQuotaSn
 	return snap
 }
 
+func agyQuotaCached() bool {
+	agyQuotaCache.mu.Lock()
+	defer agyQuotaCache.mu.Unlock()
+	return !agyQuotaCache.snap.probedAt.IsZero()
+}
+
 // maybeApplyAgyGeminiQuota probes `agy usage --json` only when a Gemini or Google inventory is being built.
 func maybeApplyAgyGeminiQuota(
 	ctx context.Context, reg *registry.Registry, cat *models.Catalog,
 	logins map[route.LoginID]reach.LoginState, now time.Time, filter inventoryFilter,
 ) {
-	if filter.reaches(route.ProviderGoogle) && (filter.agent == route.AgentGemini || filter.provider == route.ProviderGoogle) {
+	if filter.reaches(route.ProviderGoogle) && (filter.agent == route.AgentGemini || filter.provider == route.ProviderGoogle || agyQuotaCached()) {
 		applyAgyGeminiQuota(ctx, reg, cat, logins, now)
 	}
 }
@@ -241,6 +247,31 @@ func googleHasAccount(ctx context.Context, vaultPath, want string) bool {
 		}
 	}
 	return false
+}
+
+// widenGeminiLaunchOnGoogle steps from a held or deprecated pinned model (e.g. agy/gemini-4-argon) to the additional
+// Google tier-table routes (gemini-4-carbon, gemini-4-neon) before leaving Google for AI Gateway.
+func widenGeminiLaunchOnGoogle(ctx context.Context, lf launchFlags, rf ResolveFlags) (route.RoutePlan, bool) {
+	if lf.model != "" || rf.Provider != string(route.ProviderGoogle) {
+		return route.RoutePlan{}, false
+	}
+	gRF := rf
+	if gRF.Tier == "" {
+		gRF.Tier = string(route.TierFrontier)
+	}
+	gRF.Fallback = string(route.FallbackAgents)
+	in, err := LoadPickInput(ctx, string(route.AgentGemini), gRF)
+	if err != nil {
+		return route.RoutePlan{}, false
+	}
+	plan, planErr := pick.Plan(in)
+	if planErr != nil || len(plan.Hops) == 0 || plan.Hops[0].Route.Provider != route.ProviderGoogle {
+		return route.RoutePlan{}, false
+	}
+	if reg, rerr := launchRegistry(ctx, lf.vaultPath); rerr == nil {
+		StampRoutePlan(reg, &plan)
+	}
+	return plan, true
 }
 
 // widenGeminiLaunchToAIGateway provides the natural final fallback to AI Gateway Gemini endpoints when bare

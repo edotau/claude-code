@@ -190,7 +190,7 @@ test('every profile is enabled by default and listed at once, with unique profil
   const { provider } = setup([], { listing: THREE, state: fakeState() });
   const infos = await infosOf(provider);
   assert.deepEqual(infos.map((i) => i.id), ['dev/m-dev', 'qa/m-qa', 'prod/m-prod']);
-  assert.ok(infos.every((i) => i.name === i.id.split('/')[1] && i.detail.includes(i.id.split('/')[0])));
+  assert.ok(infos.every((i) => i.name === `◆ ${i.id.split('/')[1]}` && i.detail.includes(i.id.split('/')[0])));
 });
 
 test('the same model id in two profiles stays distinct and each request goes to its own base', async () => {
@@ -263,20 +263,23 @@ test('models tab data groups every profile, sorted, with no base URL or path', a
   assert.ok(!JSON.stringify(d).includes(BASE));
 });
 
-test('forProfile lists only its own profile with full model_id and [PROFILE] - DBX detail', async () => {
+test('forProfile lists only its own profile with provider/auth glyph and detail', async () => {
   const listing = {
     profiles: [
       { profile: 'dev', host: 'https://dev.example.com', base: 'http://127.0.0.1:1/p/dev', models: [model('databricks-claude-opus-4-5', 'anthropic', '/v1/messages', { name: 'claude-opus-4-5' })] },
       { profile: 'prod', host: 'https://prod.example.com', base: 'http://127.0.0.1:1/p/prod', models: [model('databricks-claude-haiku-4-5', 'anthropic', '/v1/messages', { name: 'claude-haiku-4-5' })] },
       { profile: 'gw-dev', host: 'https://dev.example.com', base: 'http://127.0.0.1:1/p/gw-dev', models: [model('system.ai.gemini-4-carbon', 'anthropic', '/v1/messages', { profile: 'gw-dev', name: 'system.ai.gemini-4-carbon' })] },
+      { profile: 'gemini-api', account: { provider: 'google', auth: { kind: 'key' } }, host: 'https://generativelanguage.googleapis.com/v1beta', base: 'http://127.0.0.1:1/p/gemini-api', models: [model('gemini-4-carbon', 'anthropic', '/v1/messages', { provider: 'google', profile: 'gemini-api', name: 'gemini-4-carbon (google)' })] },
     ],
   };
   const { provider } = setup([], { listing, state: fakeState() });
   const devInfos = await provider.forProfile('dev').provideLanguageModelChatInformation();
   const prodInfos = await provider.forProfile('prod').provideLanguageModelChatInformation();
   const gwInfos = await provider.forProfile('gw-dev').provideLanguageModelChatInformation();
-  assert.deepEqual(devInfos.map((i) => [i.id, i.name, i.detail]), [['dev/databricks-claude-opus-4-5', 'databricks-claude-opus-4-5', '[dev] - DBX']]);
-  assert.deepEqual(prodInfos.map((i) => [i.id, i.name, i.detail]), [['prod/databricks-claude-haiku-4-5', 'databricks-claude-haiku-4-5', '[prod] - DBX']]);
-  assert.deepEqual(gwInfos.map((i) => [i.id, i.name, i.detail]), [['gw-dev/system.ai.gemini-4-carbon', 'system.ai.gemini-4-carbon', '[gw-dev] - AI Gateway']]);
+  const googleInfos = await provider.forProfile('gemini-api').provideLanguageModelChatInformation();
+  assert.deepEqual(devInfos.map((i) => [i.id, i.name, i.detail]), [['dev/databricks-claude-opus-4-5', '◆ claude-opus-4-5', '◆ [dev] - DBX']]);
+  assert.deepEqual(prodInfos.map((i) => [i.id, i.name, i.detail]), [['prod/databricks-claude-haiku-4-5', '◆ claude-haiku-4-5', '◆ [prod] - DBX']]);
+  assert.deepEqual(gwInfos.map((i) => [i.id, i.name, i.detail]), [['gw-dev/system.ai.gemini-4-carbon', '◆ system.ai.gemini-4-carbon', '◆ [gw-dev] - AI Gateway']]);
+  assert.deepEqual(googleInfos.map((i) => [i.id, i.name, i.detail]), [['gemini-api/gemini-4-carbon', '✦⚿ gemini-4-carbon (google)', '✦⚿ [gemini-api] - Google']]);
   assert.deepEqual(await provider.forProfile('missing').provideLanguageModelChatInformation(), []);
 });

@@ -342,3 +342,59 @@ func repairLocalBinLink(home, bin string, dryRun bool) *Step {
 	}
 	return &Step{Kind: KindLink, Name: "local-bin-link", Path: linkPath, Target: bin, Status: Replaced, Reason: "repointed broken symlink"}
 }
+
+// syncAgyHubLink points ~/.local/bin/agy at ~/.gemini/bin/agy while preserving custom symlinks pointing elsewhere.
+func syncAgyHubLink(home string, dryRun bool) *Step {
+	hub := filepath.Join(home, ".gemini", "bin", "agy")
+	hubInfo, err := os.Stat(hub)
+	if err != nil || hubInfo.IsDir() || hubInfo.Mode()&0o111 == 0 {
+		return nil
+	}
+	localBin := filepath.Join(home, ".local", "bin")
+	if !dirExists(localBin) {
+		return nil
+	}
+	linkPath := filepath.Join(localBin, "agy")
+	relTarget := filepath.Join("..", "..", ".gemini", "bin", "agy")
+	info, lerr := os.Lstat(linkPath)
+	if lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+		if dstInfo, serr := os.Stat(linkPath); serr == nil {
+			if os.SameFile(hubInfo, dstInfo) {
+				return &Step{Kind: KindLink, Name: "agy-local-link", Path: linkPath, Target: hub, Status: Unchanged}
+			}
+			return &Step{Kind: KindLink, Name: "agy-local-link", Path: linkPath, Target: hub, Status: Kept, Reason: "custom agy symlink preserved"}
+		}
+	} else if lerr == nil && !info.Mode().IsRegular() {
+		return nil
+	}
+	created := os.IsNotExist(lerr)
+	reason := "symlinked ~/.local/bin/agy to auto-managed ~/.gemini/bin/agy"
+	if !created && lerr == nil && info.Mode().IsRegular() {
+		reason = fmt.Sprintf("deduplicated %d MiB copy to auto-managed ~/.gemini/bin/agy", info.Size()>>20)
+	}
+	if dryRun {
+		st := Replace
+		if created {
+			st = Install
+		}
+		return &Step{Kind: KindLink, Name: "agy-local-link", Path: linkPath, Target: hub, Status: st, Reason: reason}
+	}
+	return replaceWithSymlink("agy-local-link", linkPath, relTarget, hub, reason, created)
+}
+
+func replaceWithSymlink(name, linkPath, relTarget, displayTarget, reason string, created bool) *Step {
+	tmp := linkPath + ".tmp-link"
+	_ = os.Remove(tmp)
+	if err := os.Symlink(relTarget, tmp); err != nil {
+		return &Step{Kind: KindLink, Name: name, Path: linkPath, Target: displayTarget, Status: Failed, Reason: err.Error()}
+	}
+	if err := os.Rename(tmp, linkPath); err != nil {
+		_ = os.Remove(tmp)
+		return &Step{Kind: KindLink, Name: name, Path: linkPath, Target: displayTarget, Status: Failed, Reason: err.Error()}
+	}
+	done := Replaced
+	if created {
+		done = Installed
+	}
+	return &Step{Kind: KindLink, Name: name, Path: linkPath, Target: displayTarget, Status: done, Reason: reason}
+}

@@ -47,7 +47,9 @@ function activate(context) {
   item.tooltip = 'Open the Databricks models page: toggle profiles and see their models';
   const showProfile = async () => {
     const { enabled, profiles } = await provider.summary().catch(() => ({ enabled: [], profiles: [] }));
-    item.text = `$(cloud) Databricks: ${enabled.length} profile${enabled.length === 1 ? '' : 's'}`;
+    const hasGoogle = enabled.some((p) => p === 'gemini-api' || String(p).includes('google'));
+    const prefix = hasGoogle ? '◆/✦⚿ Models' : '◆ Databricks';
+    item.text = `$(layers) ${prefix}: ${enabled.length} profile${enabled.length === 1 ? '' : 's'}`;
     if (profiles.length) item.show();
     else item.hide();
   };

@@ -104,7 +104,7 @@ func agyEffortFlag(effort route.Effort) string {
 func agyModelFlag(spec subagents.LaunchSpec) string {
 	m := string(spec.Route.Model)
 	if spec.Route.Provider != route.ProviderGoogle || spec.Route.ViaProxy || hasGatewayURL(spec.Env) {
-		return m
+		return dottedVersion(m)
 	}
 	switch m {
 	case "gemini-4-argon":
@@ -122,6 +122,16 @@ func agyModelFlag(spec subagents.LaunchSpec) string {
 	default:
 		return m
 	}
+}
+
+func dottedVersion(id string) string {
+	b := []byte(strings.TrimSpace(id))
+	for i := 1; i+1 < len(b); i++ {
+		if b[i] == '-' && b[i-1] >= '0' && b[i-1] <= '9' && b[i+1] >= '0' && b[i+1] <= '9' {
+			b[i] = '.'
+		}
+	}
+	return string(b)
 }
 
 func hasGatewayURL(env []string) bool {

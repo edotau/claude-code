@@ -10,10 +10,10 @@ function panelData(listing, enabled) {
   const byProfile = Object.fromEntries(listing.profiles.map((p) => [p, []]));
   for (const m of listing.models.values()) {
     const id = m.model_id || m.id;
-    byProfile[m.profile]?.push({ id, name: id, wire: m.wire, contextWindow: m.contextWindow || 0, maxOutputTokens: m.maxOutputTokens || 0, toolCalling: m.toolCalling !== false, vision: m.vision === true });
+    byProfile[m.profile]?.push({ id, name: m.name || id, wire: m.wire, contextWindow: m.contextWindow || 0, maxOutputTokens: m.maxOutputTokens || 0, toolCalling: m.toolCalling !== false, vision: m.vision === true });
   }
   for (const rows of Object.values(byProfile)) rows.sort((a, b) => a.name.localeCompare(b.name));
-  return { enabled, profiles: listing.profiles, hosts: listing.hosts || {}, byProfile };
+  return { enabled, profiles: listing.profiles, hosts: listing.hosts || {}, providers: listing.providers || {}, byProfile };
 }
 
 const STYLE = `
@@ -24,6 +24,8 @@ input[type=search]{flex:1;min-width:160px;padding:4px 8px;background:var(--vscod
 .icon{border:0;background:none;color:var(--vscode-textLink-foreground);cursor:pointer;font:inherit}
 details{margin-top:12px}
 summary{cursor:pointer;font-weight:bold}
+summary .p-ico,label.sw .p-ico,td .p-ico{display:inline-flex;align-items:center;gap:2px;vertical-align:-2px;margin-right:5px}
+.p-ico svg{width:14px;height:14px;flex:none}
 table{border-collapse:collapse;width:100%;margin-top:8px}
 th,td{text-align:left;padding:4px 8px;border-bottom:1px solid var(--vscode-panel-border)}
 th{color:var(--vscode-descriptionForeground);font-weight:normal}
@@ -37,24 +39,56 @@ details.menu .list{position:absolute;z-index:1;display:flex;flex-direction:colum
 
 const SCRIPT = `
 const api = acquireVsCodeApi();
-let data = { enabled: [], profiles: [], hosts: {}, byProfile: {} };
+let data = { enabled: [], profiles: [], hosts: {}, providers: {}, byProfile: {} };
 const closed = new Set();
 const $ = (id) => document.getElementById(id);
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
 const k = (n) => n ? (n >= 1e6 ? (n / 1e6).toFixed(n % 1e6 ? 2 : 0) + 'M' : Math.round(n / 1e3) + 'k') : '—';
+const NS = 'http://www.w3.org/2000/svg';
+function svgIcon(paths, stroke, fill) {
+  const s = document.createElementNS(NS, 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  for (const d of paths) {
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', d);
+    if (fill) p.setAttribute('fill', fill); else p.setAttribute('fill', 'none');
+    if (stroke) { p.setAttribute('stroke', stroke); p.setAttribute('stroke-width', '2.1'); p.setAttribute('stroke-linejoin', 'round'); p.setAttribute('stroke-linecap', 'round'); }
+    s.append(p);
+  }
+  return s;
+}
+function profileMeta(p) {
+  const info = (data.providers && data.providers[p]) || {};
+  const prov = String(info.provider || '').toLowerCase();
+  const isKey = info.authKind === 'key' || info.authKind === 'pat' || p === 'gemini-api' || String(p).endsWith('-api');
+  if (prov === 'google' || p === 'gemini-api') return { kind: 'google', suffix: 'Google', apiKey: isKey };
+  if (prov === 'ai-gateway' || String(p).startsWith('gw-')) return { kind: 'databricks', suffix: 'AI Gateway', apiKey: false };
+  if (prov === 'magnitude' || p === 'magnitude') return { kind: 'local', suffix: 'Local', apiKey: false };
+  return { kind: 'databricks', suffix: 'DBX', apiKey: isKey };
+}
+function brandBadge(p) {
+  const meta = profileMeta(p);
+  const wrap = el('span', undefined, 'p-ico');
+  if (meta.kind === 'google') wrap.append(svgIcon(['M12 2C12.7 7.4 16.6 11.3 22 12C16.6 12.7 12.7 16.6 12 22C11.3 16.6 7.4 12.7 2 12C7.4 11.3 11.3 7.4 12 2Z'], null, '#4285F4'));
+  else if (meta.kind === 'local') wrap.append(svgIcon(['M7 7h10v10H7z', 'M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4'], '#22C55E', null));
+  else wrap.append(svgIcon(['M12 3l9 4.5-9 4.5-9-4.5z', 'M3 12l9 4.5 9-4.5', 'M3 16.5L12 21l9-4.5'], '#FF3621', null));
+  if (meta.apiKey) wrap.append(svgIcon(['M15 7a4 4 0 1 0-3.4 3.9L5 17.5V20h3v-2h2v-2h1.6A4 4 0 0 0 15 7z'], '#EAB308', null));
+  return wrap;
+}
 function toggle(p) {
   const label = el('label', undefined, 'sw'), box = el('input');
   box.type = 'checkbox';
   box.checked = data.enabled.includes(p);
   box.onchange = () => api.postMessage({ type: 'toggle', profile: p, on: box.checked });
-  label.append(box, document.createTextNode(p + ' (' + (data.byProfile[p] || []).length + ')'));
+  label.append(box, brandBadge(p), document.createTextNode(p + ' (' + (data.byProfile[p] || []).length + ')'));
   return label;
 }
 function section(p, q) {
   const rows = (data.byProfile[p] || []).filter((m) => !q || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q) || m.wire.includes(q));
   const host = (data.hosts && data.hosts[p]) ? ' (' + data.hosts[p] + ')' : '';
-  const suffix = String(p).startsWith('gw-') ? 'AI Gateway' : 'DBX';
-  const d = el('details'), s = el('summary', '[' + p + '] - ' + suffix + host + ' — ' + rows.length + ' model' + (rows.length === 1 ? '' : 's'));
+  const suffix = profileMeta(p).suffix;
+  const d = el('details'), s = el('summary');
+  s.append(brandBadge(p), document.createTextNode('[' + p + '] - ' + suffix + host + ' — ' + rows.length + ' model' + (rows.length === 1 ? '' : 's')));
   d.open = !closed.has(p);
   d.ontoggle = () => { if (d.open) closed.delete(p); else closed.add(p); };
   const table = el('table'), head = el('tr');

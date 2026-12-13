@@ -444,7 +444,10 @@
       "billing": "api",
       "model_naming": {
         "served_template": "{model}",
-        "version_separator": "-"
+        "version_separator": "."
+      },
+      "model_aliases": {
+        "gemini-4-carbon-high": "gemini-4-carbon"
       },
       "last_resort": false,
       "disabled": false,

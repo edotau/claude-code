@@ -307,6 +307,16 @@ const isGateway = (m) => GATEWAY_SUFFIX.test(String(m.name || '')) || m.gateway 
 /** The picker/route id of a model: unique across profiles even when two profiles serve the same model id. */
 const modelKey = (profile, id) => `${profile}/${id}`;
 
+function providerBadge(profile, provider, authKind) {
+  const p = String(profile || '');
+  const prov = String(provider || '').toLowerCase();
+  const isKey = authKind === 'key' || authKind === 'pat' || p === 'gemini-api' || p.endsWith('-api');
+  if (prov === 'google' || p === 'gemini-api') return { glyph: isKey ? '✦⚿' : '✦', suffix: 'Google', kind: 'google', apiKey: isKey };
+  if (prov === 'ai-gateway' || p.startsWith('gw-')) return { glyph: '◆', suffix: 'AI Gateway', kind: 'databricks', apiKey: false };
+  if (prov === 'magnitude' || p === 'magnitude') return { glyph: '◈', suffix: 'Local', kind: 'local', apiKey: false };
+  return { glyph: '◆', suffix: 'DBX', kind: 'databricks', apiKey: false };
+}
+
 class ChatProvider {
   /** deps: run(argv) -> stdout of the claude-code binary, fetch, log(line), state (globalState-like get/update). */
   constructor({ run, fetch: fetchFn = globalThis.fetch, log = () => {}, state }) {
@@ -330,15 +340,19 @@ class ChatProvider {
     const raw = JSON.parse(await this.run(['configure', 'vscode', '--models'])).profiles || [];
     const models = new Map();
     const hosts = {};
+    const providers = {};
     for (const p of raw) {
+      const prov = (p.account && p.account.provider) || '';
+      const authKind = (p.account && p.account.auth && p.account.auth.kind) || '';
       hosts[p.profile] = p.host || '';
+      providers[p.profile] = { provider: prov, authKind };
       for (const m of p.models || []) {
         const id = m.model_id;
-        if (id && !isGateway(m)) models.set(modelKey(p.profile, id), { ...m, id, profile: p.profile, host: p.host || m.host || '', base: p.base });
+        if (id && !isGateway(m)) models.set(modelKey(p.profile, id), { ...m, id, profile: p.profile, provider: prov || m.provider || '', authKind, host: p.host || m.host || '', base: p.base });
       }
     }
     this.log(`models: ${models.size} across ${raw.length} profile(s)`);
-    return { profiles: raw.map((p) => p.profile), hosts, models };
+    return { profiles: raw.map((p) => p.profile), hosts, providers, models };
   }
 
   /** The cached list, loading it once; a failed load is not cached. */
@@ -393,17 +407,21 @@ class ChatProvider {
     const enabled = new Set(this.enabledOf(listing.profiles));
     return [...listing.models]
       .filter(([, m]) => enabled.has(m.profile) && (!profileFilter || m.profile === profileFilter))
-      .map(([id, m]) => ({
-        id,
-        name: m.id,
-        family: id,
-        version: '1.0.0',
-        detail: `[${m.profile}] - ${String(m.profile).startsWith('gw-') ? 'AI Gateway' : 'DBX'}`,
-        // the window holds input and the reserved output, so the picker's input limit leaves room for the reply
-        maxInputTokens: Math.max(1, (m.contextWindow || DEFAULT_INPUT) - (m.maxOutputTokens || DEFAULT_OUTPUT)),
-        maxOutputTokens: m.maxOutputTokens || DEFAULT_OUTPUT,
-        capabilities: { toolCalling: m.toolCalling !== false, imageInput: m.vision === true },
-      }));
+      .map(([id, m]) => {
+        const b = providerBadge(m.profile, m.provider, m.authKind);
+        const label = m.name && m.name !== m.id ? m.name : m.id;
+        return {
+          id,
+          name: `${b.glyph} ${label}`,
+          family: id,
+          version: '1.0.0',
+          detail: `${b.glyph} [${m.profile}] - ${b.suffix}`,
+          // the window holds input and the reserved output, so the picker's input limit leaves room for the reply
+          maxInputTokens: Math.max(1, (m.contextWindow || DEFAULT_INPUT) - (m.maxOutputTokens || DEFAULT_OUTPUT)),
+          maxOutputTokens: m.maxOutputTokens || DEFAULT_OUTPUT,
+          capabilities: { toolCalling: m.toolCalling !== false, imageInput: m.vision === true },
+        };
+      });
   }
 
   /** This provider limited to one profile's models: VS Code shows each registered vendor as its own tab. */
@@ -478,4 +496,4 @@ class ChatProvider {
   }
 }
 
-module.exports = { VENDOR, WIRES, ENABLED_KEY, modelKey, ChatProvider, ProxyTokens, sseEvents };
+module.exports = { VENDOR, WIRES, ENABLED_KEY, modelKey, providerBadge, ChatProvider, ProxyTokens, sseEvents };

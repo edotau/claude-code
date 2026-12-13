@@ -83,3 +83,5 @@ pre.block { margin: 2px 0; padding: 4px 6px; max-height: 240px; overflow: auto; 
 .col-hit { flex: 1; height: 100%; display: flex; align-items: flex-end; }
 .col-bar { display: block; width: 100%; border-radius: 4px 4px 0 0; background: var(--vscode-charts-purple); }
 .cols-axis { display: flex; justify-content: space-between; font-size: 0.8em; padding-top: 2px; }
+.p-ico { display: inline-flex; align-items: center; gap: 2px; vertical-align: -2px; margin-right: 5px; }
+.p-ico svg { width: 13px; height: 13px; flex: none; }

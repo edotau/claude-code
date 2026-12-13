@@ -91,21 +91,21 @@ func collectFacts(in Input) lineFacts {
 	if f.path == "" {
 		f.path = "~"
 	}
-	var routed bool
-	f.profile, routed = sessionProfile()
+	rawProfile, routed := sessionProfile()
 	prefix := ""
 	if routed {
-		if strings.HasPrefix(f.profile, "gw-") {
+		if strings.HasPrefix(rawProfile, "gw-") {
 			prefix = "system.ai."
 		} else {
-			switch profileProvider(f.profile) {
+			switch profileProvider(rawProfile) {
 			case route.ProviderAIGateway:
 				prefix = "system.ai."
 			case route.ProviderDatabricks:
-				prefix = databricksPrefix(f.profile)
+				prefix = databricksPrefix(rawProfile)
 			}
 		}
 	}
+	f.profile = endpointLabel(in, rawProfile, routed)
 	f.model = modelSegment(in, prefix)
 	cw := in.ContextWindow
 	if cw.ContextWindowSize > 0 || cw.UsedPercentage > 0 {
@@ -113,7 +113,7 @@ func collectFacts(in Input) lineFacts {
 		f.hasCtx, f.size, f.tokens, f.ctxPct = true, cw.ContextWindowSize, ctx.UsedTokens, ctx.Pct
 	}
 	if routed {
-		f.limits = billingSegment(f.profile, time.Now())
+		f.limits = billingSegment(rawProfile, time.Now())
 	} else {
 		f.limits = limitsSegment(in)
 	}
@@ -217,6 +217,64 @@ func profileProvider(profile string) route.ProviderID {
 		}
 	}
 	return ""
+}
+
+// endpointLabel formats the active profile cell with its provider glyph and endpoint tag, e.g. "◆ dev (databricks)".
+func endpointLabel(in Input, profile string, routed bool) string {
+	if routed {
+		tag, glyph := routedEndpointBadge(profile)
+		if tag != "" && glyph != "" {
+			return glyph + " " + profile + " (" + tag + ")"
+		}
+		if tag != "" {
+			return profile + " (" + tag + ")"
+		}
+		return profile
+	}
+	low := strings.ToLower(in.Model.ID + " " + in.Model.DisplayName)
+	if len(in.Quota) > 0 || strings.Contains(low, "gemini") || strings.HasPrefix(in.Model.DisplayName, "Orchestrator (") {
+		return "✦ agy (google)"
+	}
+	return ""
+}
+
+func routedEndpointBadge(profile string) (tag, glyph string) {
+	if strings.HasPrefix(profile, "gw-") || strings.HasPrefix(profile, "digitalbtd-") {
+		return "databricks", "◆"
+	}
+	switch profile {
+	case "gemini-api":
+		return "google", "✦⚿"
+	case "agy":
+		return "google", "✦"
+	case "dev", "qa", "prod":
+		return "databricks", "◆"
+	case "ultra":
+		return "anthropic", "✳"
+	case "api":
+		return "anthropic", "✳⚿"
+	case "chatgpt":
+		return "openai", "◎"
+	case "openai-api":
+		return "openai", "◎⚿"
+	case "magnitude":
+		return "local", "◈"
+	}
+	switch profileProvider(profile) {
+	case route.ProviderGoogle:
+		return "google", "✦⚿"
+	case route.ProviderDatabricks, route.ProviderAIGateway:
+		return "databricks", "◆"
+	case route.ProviderAnthropic:
+		return "anthropic", "✳"
+	case route.ProviderOpenAI:
+		return "openai", "◎"
+	case route.ProviderGitHub:
+		return "github", "◉"
+	case route.ProviderMagnitude:
+		return "local", "◈"
+	}
+	return "", ""
 }
 
 // databricksPrefix returns "system.ai." when profile's cached served rows use AI Gateway ids, else "databricks-".

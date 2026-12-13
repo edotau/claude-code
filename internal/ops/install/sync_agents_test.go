@@ -130,3 +130,43 @@ func TestSyncAgentHarnessRespectsCodexHome(t *testing.T) {
 		t.Fatalf("missing config.toml under CODEX_HOME: %v", err)
 	}
 }
+
+func TestSyncAgyHubLinkDeduplicatesAndPreservesCustomSymlink(t *testing.T) {
+	home := t.TempDir()
+	hub := filepath.Join(home, ".gemini", "bin", "agy")
+	localBin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(filepath.Dir(hub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(localBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hub, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	localAgy := filepath.Join(localBin, "agy")
+	if err := os.WriteFile(localAgy, []byte("#!/bin/sh\n# duplicate copy\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	step := syncAgyHubLink(home, false)
+	if step == nil || step.Status != Replaced {
+		t.Fatalf("syncAgyHubLink replace = %+v, want Replaced", step)
+	}
+	if target, err := os.Readlink(localAgy); err != nil || target != filepath.Join("..", "..", ".gemini", "bin", "agy") {
+		t.Fatalf("Readlink(%s) = (%q, %v)", localAgy, target, err)
+	}
+	if step2 := syncAgyHubLink(home, false); step2 == nil || step2.Status != Unchanged {
+		t.Fatalf("syncAgyHubLink idempotent = %+v, want Unchanged", step2)
+	}
+	custom := filepath.Join(home, "custom-agy")
+	if err := os.WriteFile(custom, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(localAgy)
+	if err := os.Symlink(custom, localAgy); err != nil {
+		t.Fatal(err)
+	}
+	if step3 := syncAgyHubLink(home, false); step3 == nil || step3.Status != Kept {
+		t.Fatalf("syncAgyHubLink custom symlink = %+v, want Kept", step3)
+	}
+}

@@ -28,19 +28,22 @@ func ServedInProfile(
 	provider ProviderSpec, prof ProfileSpec, model route.ModelID, listed []reach.ServedModel,
 ) route.ModelID {
 	naming := provider.EffectiveModelNamingFor(prof)
-	mapped, bare := naming.FormatServed(model), false
+	resolved := provider.ResolveModel(model)
+	mapped, bare := naming.FormatServed(resolved), false
 	for _, m := range listed {
 		switch {
 		case m.ID == model && m.Served != "":
 			return m.Served
+		case resolved != model && m.ID == resolved && m.Served != "":
+			return m.Served
 		case m.ID == mapped:
 			return mapped
-		case m.ID == model:
+		case m.ID == model || m.ID == resolved:
 			bare = true
 		}
 	}
 	if naming.Prefix() != "" && bare {
-		return model
+		return resolved
 	}
 	return mapped
 }

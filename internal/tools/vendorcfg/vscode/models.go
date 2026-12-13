@@ -62,6 +62,10 @@ func VSCodeModels(
 				rows = onlyVerified(rows, ch.Profile, verified)
 			}
 		}
+		tag := vscodeEndpointTag(ch.Account.Provider)
+		for i := range rows {
+			rows[i].Name = rows[i].Name + " (" + tag + ")"
+		}
 		out.Profiles = append(out.Profiles, VSCodeProfileModels{
 			Account: ch.Account,
 			Profile: prof,
@@ -184,6 +188,16 @@ func isVisionFamily(family string) bool {
 	default:
 		return false
 	}
+}
+
+func vscodeEndpointTag(p route.ProviderID) string {
+	if p == route.ProviderGoogle {
+		return "google"
+	}
+	if p == "" || p.IsDatabricksWorkspace() {
+		return "databricks"
+	}
+	return string(p)
 }
 
 func vscodeWirePath(wire route.Wire) string {

@@ -46,6 +46,9 @@ func SyncAgentHarnessWith(root, binDir, backupDir, agentFilter string, replace, 
 		if s := syncAntigravityCLISettings(o, home, bin, dryRun); s != nil {
 			steps = append(steps, *s)
 		}
+		if s := syncAgyHubLink(home, dryRun); s != nil {
+			steps = append(steps, *s)
+		}
 		if s := syncLauncherShim(o, "agy", "agy", home, binDir, bin, dryRun); s != nil {
 			steps = append(steps, *s)
 		}
@@ -753,7 +756,7 @@ func syncLauncherShim(o Options, name, verb, home, binDir, bin string, dryRun bo
 			return nil
 		}
 	}
-	native := findNativeBinary(name, cleanBin)
+	native := findNativeBinaryForHome(name, home, cleanBin)
 	if native == "" {
 		return nil
 	}
@@ -826,6 +829,16 @@ func writeLauncherShim(o Options, step Step, want []byte, foreign bool) *Step {
 	}
 	step.Status, step.Bytes = done, int64(len(want))
 	return &step
+}
+
+func findNativeBinaryForHome(name, home, skipDir string) string {
+	if name == "agy" && home != "" {
+		hub := filepath.Join(home, ".gemini", "bin", "agy")
+		if info, err := os.Stat(hub); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return hub
+		}
+	}
+	return findNativeBinary(name, skipDir)
 }
 
 func findNativeBinary(name, skipDir string) string {

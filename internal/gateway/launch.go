@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -28,25 +27,6 @@ import (
 	"github.com/edotau/claude-code/internal/store/vault"
 	"github.com/edotau/claude-code/internal/verb"
 )
-
-// lookVendor skips <config dir>/bin on PATH: the legacy install's claude shim there re-enters the legacy launcher.
-func lookVendor(name string) (string, error) {
-	shimDir := filepath.Join(paths.ConfigDir(), "bin")
-	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		if !filepath.IsAbs(dir) || filepath.Clean(dir) == shimDir { // relative dirs keep exec.LookPath's ErrDot refusal
-			continue
-		}
-		path, err := exec.LookPath(filepath.Join(dir, name))
-		if err != nil {
-			continue
-		}
-		if real, err := filepath.EvalSymlinks(path); err == nil && filepath.Dir(real) == shimDir {
-			continue // a link elsewhere that resolves to the shim
-		}
-		return path, nil
-	}
-	return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
-}
 
 // launchSpec is one launcher verb: the agent it starts and the provider it is fixed to, if any.
 type launchSpec struct {
@@ -700,7 +680,7 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 		return route.Resolved{}, fmt.Errorf("no route for %s%s: %s%s",
 			agent, lf.provider.On(lf.profile), cmp.Or(launchHold(plan), plan.Reason, errText(planErr), "no hop"), servedElsewhere(ctx, agent, rf, planErr))
 	}
-	if widened && hop.Route.Provider == nativeProviderFor(agent) {
+	if widened && agent != route.AgentGemini && hop.Route.Provider == nativeProviderFor(agent) {
 		// The agent's own provider serves it: run on the CLI's own login, as the native binary does, not on a vault key.
 		return route.Resolved{}, nil
 	}
@@ -717,6 +697,9 @@ func maybeWidenLaunchPlan(
 		}
 	}
 	if agent == route.AgentGemini && (planErr != nil || len(plan.Hops) == 0) {
+		if wider, ok := widenGeminiLaunchOnGoogle(ctx, lf, rf); ok {
+			return wider, nil, true
+		}
 		if wider, ok := widenGeminiLaunchToAIGateway(ctx, lf, rf); ok {
 			return wider, nil, true
 		}

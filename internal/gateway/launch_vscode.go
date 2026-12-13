@@ -173,16 +173,6 @@ func isExecutableFile(path string) bool {
 }
 
 func agyHubBinPath() (string, error) {
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		for _, p := range []string{
-			filepath.Join(home, ".gemini", "bin", "agy"),
-			filepath.Join(home, ".local", "bin", "agy"),
-		} {
-			if isExecutableFile(p) {
-				return p, nil
-			}
-		}
-	}
 	return lookVendor("agy")
 }
 
