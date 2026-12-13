@@ -217,6 +217,7 @@ func Resolve(ctx context.Context, r route.Resolved, src Sources) (Access, error)
 	if !ok {
 		return Access{}, fmt.Errorf("launch: %s is not in the provider registry", r.Login)
 	}
+	prof = principalProfile(prov, prof, reach.AuthKind(r.PrincipalAuth()))
 	tok, err := src.Acquirer.Acquire(ctx, prov, prof)
 	if err != nil {
 		return Access{}, fmt.Errorf("launch: credential for %s: %w", r.Login, err)
@@ -226,6 +227,22 @@ func Resolve(ctx context.Context, r route.Resolved, src Sources) (Access, error)
 		return Access{}, fmt.Errorf("launch: %w", err)
 	}
 	return Access{BaseURL: base, Token: tok.Value, SignIn: prov.EffectiveAuth(prof).Kind == string(reach.AuthCLI)}, nil
+}
+
+// principalProfile selects the hop's AuthKind principal from prof, falling back to a clone stamped with kind.
+func principalProfile(prov registry.ProviderSpec, prof registry.ProfileSpec, kind reach.AuthKind) registry.ProfileSpec {
+	if kind == "" {
+		return prof
+	}
+	for _, p := range prof.Principals(prov) {
+		if p.Auth == kind {
+			return p
+		}
+	}
+	c := prof.Clone()
+	c.Auth = kind
+	c.AuthSpec.Kind = string(kind)
+	return c
 }
 
 // mintAccess binds the token to this process; exec keeps the pid and start time, so the vendor CLI inherits it.
@@ -249,9 +266,14 @@ func mintAccess(r route.Resolved, src Sources) (Access, error) {
 	if err != nil {
 		return Access{}, fmt.Errorf("launch: mint session token: %w", err)
 	}
-	baseURL := ProxyBase(src.ProxyRoot, r.Profile)
+	var baseURL string
 	if len(profiles) > 1 {
 		baseURL = proxyRootURL(src.ProxyRoot)
+		if r.Surface == route.SurfaceGateway {
+			baseURL += "/g"
+		}
+	} else {
+		baseURL = ProxyBaseForSurface(src.ProxyRoot, profiles[0], r.Surface)
 	}
 	return Access{BaseURL: baseURL, Token: token}, nil
 }
@@ -271,6 +293,15 @@ func ProxyBase(addr string, profile route.ProfileID) string {
 		root = "http://" + root
 	}
 	return root + "/p/" + string(profile)
+}
+
+// ProxyBaseForSurface appends the /g surface tag to ProxyBase when surface is SurfaceGateway.
+func ProxyBaseForSurface(addr string, profile route.ProfileID, surface route.Surface) string {
+	base := ProxyBase(addr, profile)
+	if surface == route.SurfaceGateway {
+		return base + "/g"
+	}
+	return base
 }
 
 func joinIDs(ids []route.ProviderID) string {
