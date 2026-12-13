@@ -5,6 +5,10 @@ warehouse through `claude-code databricks sql`; Python or SQL scripts run once o
 `claude-code databricks run`. Both verbs mint the workspace token in memory from the vault (`-p dev|qa|prod`) and
 write no config file. Never write real workspace hostnames; use `<workspace host>` and `<catalog>.<schema>`.
 
+`ai_query` reaches only the Databricks-provided `system.ai` gateway services, never a service you create, and applies
+usage tracking alone (no rate limits, guardrails, inference tables or fallbacks); `ai_query` on a `databricks-<id>`
+serving endpoint is the route our dbt models use.
+
 ## `claude-code databricks sql`
 
 ```bash

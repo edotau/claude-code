@@ -44,7 +44,7 @@ loopback proxy daemon (`127.0.0.1:18765`, `claude-code gateway proxy --status`).
   overlay hold `dev`, `qa`, and `prod` with plain `workspace_host` (`https://<workspace>.cloud.databricks.com`) and
   plain `m2m.client_id`. Plain metadata keeps `pick.Plan` zero-I/O and keeps non-secrets out of `hooks/mask`.
 - **Principal × surface matrix:** each workspace expands internally into up to two runtime principal cells (`(ws, m2m)`
-  priority 0 for headless service-principal lead; `(ws, oauth)` priority 1 for user ACLs and additive `$100/user/mo`
+  priority 0 for headless service-principal lead; `(ws, oauth)` priority 1 for user ACLs and its own gateway spend-limit
   capacity) across two surfaces: `serving` (`databricks-<id>` via `/p/<profile>`) and `gateway` (`system.ai.<id>` via
   `/p/<profile>/g`).
 - **Vault-sealed secrets & hold isolation:** actual secrets (`@secret:DATABRICKS_<WS>_M2M`,

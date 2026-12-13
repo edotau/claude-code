@@ -14,7 +14,7 @@ shared summaries.
   `claude-code databricks env --exec --native <vendor-bin> -- "$@"`.
 - **Principal precedence & env scrubbing:** `databricks env` mints a Bearer token from `state/vault-v1.db` (`m2m`
   service principal first, falling back to `oauth` user token; pin one explicitly via
-  `claude-code databricks env -p dev --auth oauth --exec -- databricks ...`), consumes `-p`/`--profile`, scrubs
+  `claude-code databricks env -p dev --auth oauth --exec -- <subcommand> ...`), consumes `-p`/`--profile`, scrubs
   conflicting Databricks Unified Auth variables (`DATABRICKS_CONFIG_PROFILE`, `DATABRICKS_CLIENT_ID`,
   `DATABRICKS_CLIENT_SECRET`, `DATABRICKS_AUTH_TYPE`), and exports `DATABRICKS_CLI_DISABLE_TELEMETRY=1`.
 - **Zero shadow config files:** no `state/databricks/databrickscfg` file is written and `~/.databrickscfg` needs zero
@@ -25,8 +25,13 @@ Verify active identity and command syntax on the installed CLI v0.240+ / v1.27+ 
 ```bash
 databricks -v
 databricks current-user me -p <profile>
-claude-code databricks env -p <profile> --auth oauth --exec -- databricks current-user me
+claude-code databricks env -p <profile> --auth oauth --exec -- current-user me
 ```
+
+`--exec` runs the `--native` binary (default: the vendor `databricks`) with the arguments after `--`, so name the
+subcommand, not `databricks` again; for another program pass `--native "$(command -v go)"`. Each Bash call is a new
+shell: an `export DATABRICKS_CONFIG_PROFILE=<p>` in one call is gone in the next, so chain it in the same call or pass
+`-p` (the shim scrubs that variable anyway). `--skills-invoked` exists only on CLI v1.27.0 or later.
 
 ## Unity Catalog (positional arguments)
 
@@ -71,6 +76,15 @@ databricks clusters get <cluster-id> -p <profile> -o json
 `jobs get` and `jobs run-now` take `<job-id>`; `jobs get-run` and `jobs get-run-output` take `<run-id>` (or individual
 task `run_id` values on multi-task jobs). `run-now` starts billable compute immediately. For serverless GPU training via
 `databricks air`, see [air](air.md).
+
+```bash
+databricks jobs repair-run -p <profile> \
+  --json '{"run_id": <run-id>, "rerun_tasks": ["<task>"], "rerun_dependent_tasks": true}'
+```
+
+- A repair picks tasks by run state, not by the disabled flag: a disabled task named in `rerun_tasks` runs, and
+  `rerun_dependent_tasks` also reruns disabled tasks downstream. Never enable a task in the job for one repair.
+- `trigger.table_update` must watch only tables other jobs or pipelines write, never a table the job writes itself.
 
 ## SQL warehouses, Statement Execution, and Genie (`experimental aitools`)
 

@@ -17,13 +17,15 @@ workspace hostnames and never echo response tokens; use `<workspace host>` and `
 | `403` `/serving-endpoints` | `PERMISSION_DENIED`: principal lacks `CAN_QUERY` on endpoint ACL | Check endpoint ACLs for the active `m2m` SP or `oauth` user. |
 | `403` naming `ai gateway` | `fatal/gateway_only`: endpoint requires Unity AI Gateway surface | Route via `--pool ai-gateway` or `/p/<profile>/g` (`system.ai.<id>`). |
 | `403` `/ai-gateway` | Missing Unity Catalog `USE CATALOG`, `USE SCHEMA`, or `EXECUTE` grant | Inspect UC grants on `system`, `system.ai`, and `system.ai.<model>`. |
-| `403` `/ai-gateway` `BUDGET_EXCEEDED` | `quota/budget_exceeded`: Unity AI Gateway budget cap (`$100` limit) | Holds `(databricks·<ws>, <auth>, gateway)` 30m; `/serving-endpoints` stays live; raise/reset budget. |
+| `403` `/ai-gateway` `PERMISSION_DENIED`, body `Budget "<name>" (<id>) has reached its limit of $<N>` | `quota/budget_exceeded` (`upstream/classify.go` matches `reached its limit`): a per-principal spend limit | Holds `(databricks·<ws>, <auth>, gateway)` 30m; `/serving-endpoints` stays live; an account admin raises the limit, or it resets monthly. |
+| `403` `/ai-gateway` with `CAN_QUERY` held | `CAN_QUERY` on a serving endpoint grants nothing on a `<catalog>.<schema>.<service>` name | Grant UC privileges ([unity-gateway](unity-gateway.md) → Grants). |
 | `404` / `410` upstream | `unserved`: endpoint absent or deleted in that workspace | Compare `databricks check -p <profile>` and `gateway models`. |
 | `400` `is deprecated` | `unserved/deprecated`: retired model endpoint (24h model cooldown) | Switch to a current plain model id in the catalog. |
 | `400` context length | `context`: prompt + `max_tokens` exceeds model context window | Shrink prompt/history or pick a model with a larger verified window. |
 | `400` request field | `usage`: unsupported schema keyword, beta header, or parameter | Check `X-Harness-Losses`, `HeadersDrop`, and wire dialect in [wires](wires.md). |
 | `429` `/serving-endpoints` | `rate_limit` or `rate_limit/tpm` on serving endpoint | Walker moves on; hold scopes to `(databricks·<ws>, <auth>, serving[, <model>])`. |
-| `429` `/ai-gateway` | `rate_limit` or `quota` (`x-databricks-gateway-*` / `$100/user/mo` cap) | Hold isolates to `(databricks·<ws>, <auth>, gateway)`; sibling lane stays live. |
+| `429` `/ai-gateway` | `rate_limit` or `quota` (`x-databricks-gateway-*`; a service's `config.rate_limits`) | Hold isolates to `(databricks·<ws>, <auth>, gateway)`; sibling lane stays live. |
+| `429` vector search query | PAT or workspace-URL route, capped at a few tens of QPS | Query the index URL with service-principal OAuth; wait for `SCALING_CHANGE_APPLIED`. |
 | `502` / `503` / `529` upstream | `rate_limit` (with `Retry-After`) or `upstream` transient overload | Check `state.config_update` for active rollout; walker tries next hop. |
 | `504` / stalled stream | `timeout` or `InactivityTimeout` transport cutoff | Distinguish cold endpoint startup from mid-stream stall. |
 
@@ -72,13 +74,22 @@ During a zero-downtime update, an endpoint continues answering from its prior se
 `state.config_update == "IN_PROGRESS"`. Elevated `502`/`503` rates, cold-start latency spikes, or unexpected wire/schema
 behavior during a rollout correlate with `IN_PROGRESS` or `UPDATE_FAILED`.
 
+- A provisioned-throughput endpoint can stay `NOT_READY` for up to 30 minutes after a create or update. Read
+  `databricks serving-endpoints build-logs <name> <entity> -p <profile>`; `<entity>` is `served_entities[].name` from
+  `get`.
+- An endpoint deployed by a service principal (a bundle or job deploy) is missing from the Serving UI, whose filter
+  defaults to "Owned by me". `databricks serving-endpoints list` always shows it.
+- A vector search index on an endpoint with no other active index can sit in `PROVISIONING_ENDPOINT` for 5-15 minutes
+  while the endpoint reports `ONLINE`. Done means `status.detailed_state` contains `ONLINE` and not `FAILED`; `ready`
+  is also true for `ONLINE_PIPELINE_FAILED`.
+
 ## Surface and principal hold isolation
 
 `internal/provider/routing/quota.Tracker` keys holds by `(LoginID, AuthKind, Surface, ModelID)`:
 
-- **Gateway headers and user caps:** `upstream.ReadGateway` parses `x-databricks-gateway-*` headers (including
-  `x-databricks-gateway-retry-after` and `$100/user/mo` user/account spend caps) on `SurfaceGateway` hops.
-- **No cross-surface or cross-principal bleed:** a `429` or `$100/user/mo` quota hold on
+- **Gateway headers and spend limits:** `upstream.ReadGateway` parses `x-databricks-gateway-*` headers (including
+  `x-databricks-gateway-retry-after`) on `SurfaceGateway` hops; a spend limit arrives as the `403` above.
+- **No cross-surface or cross-principal bleed:** a `429` or spend-limit `403` hold on
   `(databricks·dev, oauth, gateway)` holds only the `oauth` gateway cell on `dev`. Headless `(databricks·dev, m2m,
   gateway)` and both principals on `(databricks·dev, *, serving)` remain eligible.
 - **TPM vs login-wide `429`:** a `429` whose body names `tokens per minute` classifies as `rate_limit/tpm` and scopes

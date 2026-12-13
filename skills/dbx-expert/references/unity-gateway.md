@@ -64,9 +64,18 @@ GRANT EXECUTE ON MODEL system.ai.<model> TO `<principal-or-account-group>`;
 ```
 
 Grant privileges to account-level groups where possible so both service principals and interactive users inherit
-consistent access. When an SP lacks `EXECUTE` on a model that an interactive user group can call (or vice versa), test
-each lane explicitly with `claude-code databricks token -p <profile> --auth m2m|oauth` or inspect cell-level results in
-`reach.db`.
+consistent access. `CAN_QUERY` on a serving endpoint grants nothing here: a call by three-part name without these
+grants is `PERMISSION_DENIED`. When an SP lacks `EXECUTE` on a model that an interactive user group can call (or vice
+versa), test each lane explicitly with `claude-code databricks token -p <profile> --auth m2m|oauth` or inspect
+cell-level results in `reach.db`.
+
+Services you create under `<catalog>.<schema>` need more:
+
+- Create: `USE CATALOG`, `USE SCHEMA` and `CREATE SERVICE` on the parent. A model-provider destination also needs
+  `USE CATALOG`, `USE SCHEMA` and `EXECUTE` on that provider service; inline credentials need `CREATE CONNECTION`; an
+  MCP service needs `USE CONNECTION`.
+- Change destinations: the owner must hold `CAN_QUERY` on each serving-endpoint destination.
+- Revoke one service: revoke `EXECUTE` on it, not the shared `USE CATALOG` or `USE SCHEMA`.
 
 ## CLI management (`databricks ai-gateway`)
 
@@ -81,14 +90,59 @@ claude-code databricks api /api/2.0/ai-gateway/endpoints -p <profile>
 Check `databricks ai-gateway -h` on the installed CLI binary and `https://docs.databricks.com/llms.txt` for exact
 subcommand flags on your CLI version.
 
-## Request tags, budget caps, and `x-databricks-gateway-*` headers
+## Querying rules
+
+- `model` is the service's three-part name (`<catalog>.<schema>.<service>`). Through a provider service, `model` is
+  the upstream model's name, never the service name.
+- Managed paths keep governance. Unmanaged passthrough (for example `openai/v1/images/generations`) is off until enabled
+  on the provider service, and then skips usage and cost tracking, token rate limits, model access control and service
+  policies.
+- A model service that routes to a provider service applies its own rate limits, guardrails, inference table and
+  fallbacks; the provider service's copies of those are skipped for that request.
+- Sovereign clouds (Azure Government, Azure China, AWS GovCloud) have no `system.ai.<model>` names yet; use
+  `databricks-<model>` on `/serving-endpoints`.
+- `ai_query` reaches only the `system.ai` services, with usage tracking alone ([ai-functions-compute](ai-functions-compute.md)).
+
+## Rate limits on a service
+
+`config.rate_limits` is an array; each entry needs `key` and `renewal_period`. `requests` and `tokens` are separate
+optional limits: `0` denies, an absent field means no limit of that kind. Set `principal` only for one named user,
+group or service principal.
+
+```json
+{"key": "RATE_LIMIT_KEY_USER_GROUP", "principal": "<group>", "renewal_period": "RATE_LIMIT_RENEWAL_PERIOD_MINUTE",
+ "requests": 60, "tokens": 100000}
+```
+
+Keys: `RATE_LIMIT_KEY_USER`, `RATE_LIMIT_KEY_USER_GROUP`, `RATE_LIMIT_KEY_SERVICE_PRINCIPAL`, `RATE_LIMIT_KEY_SERVICE`,
+`RATE_LIMIT_KEY_USER_DEFAULT`. Periods: `RATE_LIMIT_RENEWAL_PERIOD_MINUTE`, `RATE_LIMIT_RENEWAL_PERIOD_HOUR`. The
+`system.ai` services take rate limits and logging without a new service.
+
+## Spend limits and budget alerts
+
+Two account-level controls share the word "budget"; only one blocks.
+
+- **Spend limit (blocks):** a call over it gets `403 PERMISSION_DENIED` with
+  `Budget "<name>" (<id>) has reached its limit of $<N>. To continue, contact an admin to increase the budget or use a
+  different budget.` Our account's limit `all-users-foundation-model` is $100 a month; it answered that 403 on
+  `dev` on 2026-12-13. It counts per principal: on 2026-10-28 service principals got `200` while users got `403`.
+  `/serving-endpoints` (`databricks-<id>`) is outside it and is the route in use. Workspace
+  tokens cannot read it (every budget path is `404`); `ug usage [--all]` lists the limits with the highest use.
+- **Budget alert (never blocks):** `databricks account budgets create --json @budget.json --profile <account profile>`
+  (`POST /api/2.1/accounts/<account-id>/budgets`, account admin) with `resource_type:
+  BUDGET_RESOURCE_TYPE_UNITY_AI_GATEWAY`, filters on `workspace_id` and case-sensitive tags such as
+  `databricks-product`, and an alert of `time_period: MONTH`, `trigger_type: CUMULATIVE_SPENDING_EXCEEDED`,
+  `quantity_type: LIST_PRICE_DOLLARS_USD`, `action_type: EMAIL_NOTIFICATION`. It sends mail only. A serverless budget
+  policy (`databricks account budget-policy`) does not alert on gateway spend.
+
+## Request tags and `x-databricks-gateway-*` headers
 
 - **Outbound attribution headers:** `upstream/caller.go` forwards optional `Databricks-Ai-Gateway-Request-Tags` and
   `Databricks-Model-Provider-Service` headers on `SurfaceGateway` requests so downstream `system.ai` usage tables carry
   caller tags.
 - **Inbound limit headers & isolated holds:** `upstream.ReadGateway` captures `x-databricks-gateway-*` response headers
-  (including `x-databricks-gateway-retry-after`) into `meter.GatewayLimits`. Rate-limit `429` responses and
-  `$100/user/mo` user/account budget caps record holds in `quota.Tracker.RecordSurfaceHold` scoped strictly to
+  (including `x-databricks-gateway-retry-after`) into `meter.GatewayLimits`. Rate-limit `429` responses and spend-limit
+  `403` responses record holds in `quota.Tracker.RecordSurfaceHold` scoped strictly to
   `(databricks·<ws>, <auth>, gateway[, <model>])`. A capped `oauth` user cell never blocks the `(databricks·<ws>, m2m,
   gateway)` service principal or `/serving-endpoints`. See [errors](errors.md).
 

@@ -27,6 +27,15 @@ target different base URLs and served model naming templates on `https://<worksp
 `WireInvocations` (`/<model>/invocations`) describes custom MLflow pyfunc or non-chat serving endpoints; discovery marks
 non-chat endpoints untested and excludes them from conversational agent codecs.
 
+Vendor SDK clients pointed at the gateway directly take these base URLs on `<workspace host>`: OpenAI
+`/ai-gateway/openai/v1` (`responses`, `chat/completions`, `embeddings`), Anthropic `/ai-gateway/anthropic` (no `/v1`;
+the SDK appends it, and it has no Responses API), Gemini `/ai-gateway/gemini/v1beta/models/<model>:generateContent`.
+
+**Antigravity 60 s header cutoff:** `agy` drops and retries a request when no response headers arrive within 60 s.
+Upstream `ug agy` answers `200 text/event-stream` itself at 30 s, then sends keepalives. Our `ladder/stream.go` writes
+headers only after the upstream responds and then keeps alive every 15 s, so a turn whose first upstream byte takes
+over 60 s is retried by `agy`.
+
 ## Loopback proxy path tags: `/p/<profile>` vs `/p/<profile>/g`
 
 The loopback proxy daemon (`internal/proxy/daemon`) accepts optional path prefixes `/p/<profile>[/g]`, `/d/<dispatch>`,
