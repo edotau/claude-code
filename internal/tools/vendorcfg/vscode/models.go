@@ -106,6 +106,8 @@ func buildVSCodeModelsForTab(
 	isDBX := ch.Account.Provider == "" || ch.Account.Provider.IsDatabricksWorkspace()
 	endpointScopedGW := ch.Surface == "" && ch.Account.Provider == route.ProviderDatabricks &&
 		strings.Contains(strings.ToLower(ch.Host), "/ai-gateway")
+	// Virtual ultra-rotate-* rows are backed by verified HTTP pools, not reach.db rows named "ultra-rotate".
+	ultra := isUltraRotateCheck(ch)
 	var out []vscodeModelRecord
 	seen := map[string]bool{}
 	for _, m := range ch.Models {
@@ -115,15 +117,25 @@ func buildVSCodeModelsForTab(
 			if seen[r.ModelID] {
 				continue
 			}
-			if isDBX && !endpointScopedGW && !isVSCodeModelVerified(ch.Profile, modelSurf, r.ModelID, verified) {
+			if !ultra && isDBX && !endpointScopedGW && !isVSCodeModelVerified(ch.Profile, modelSurf, r.ModelID, verified) {
 				continue
 			}
 			seen[r.ModelID] = true
-			r.Name = r.Name + " (" + vscodeModelBadge(ch.Account.Provider, modelSurf) + ")"
+			badge := vscodeModelBadge(ch.Account.Provider, modelSurf)
+			if ultra {
+				badge = ultraRotateBadge
+			}
+			r.Name = r.Name + " (" + badge + ")"
 			out = append(out, r)
 		}
 	}
 	return out
+}
+
+const ultraRotateBadge = "Auto Rotate"
+
+func isUltraRotateCheck(ch dbx.ProfileCheck) bool {
+	return strings.TrimSpace(string(ch.Profile)) == UltraRotateProfile
 }
 
 func modelSurface(m reach.ServedModel, fallback route.Surface) route.Surface {
@@ -257,10 +269,20 @@ func vscodeWirePath(wire route.Wire) string {
 }
 
 // VSCodeTabChecks keeps one unified tab per workspace host (serving + AI Gateway models) plus Google tabs.
+// An ultra-rotate check is always kept, first and unmerged, so the Auto tab leads the picker.
 func VSCodeTabChecks(checks []dbx.ProfileCheck, cat *models.Catalog) []dbx.ProfileCheck {
 	out := make([]dbx.ProfileCheck, 0, len(checks))
+	for _, ch := range checks {
+		if isUltraRotateCheck(ch) {
+			out = append(out, ch)
+			break
+		}
+	}
 	at := map[string]int{}
 	for _, ch := range checks {
+		if isUltraRotateCheck(ch) {
+			continue
+		}
 		surf := effectiveVSCodeSurface(ch)
 		if !hasEligibleVSCodeModel(ch, surf, cat) {
 			continue

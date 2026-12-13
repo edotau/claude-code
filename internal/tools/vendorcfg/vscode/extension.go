@@ -21,6 +21,11 @@ const (
 	defaultDatabricksLabel  = "Claude Code Databricks"
 )
 
+// UltraRotateProfile is the virtual picker profile whose requests rotate across verified HTTP pools.
+const UltraRotateProfile = "ultra-rotate"
+
+const ultraRotateTabLabel = "[ultra-rotate] - Auto"
+
 // ExtensionResult summarizes a staged per-profile VS Code extension and its linked installation paths.
 type ExtensionResult struct {
 	ID       string            `json:"id"`
@@ -34,6 +39,9 @@ type ExtensionResult struct {
 // ProfileTabLabel formats the Copilot Chat model picker tab label for one Databricks, AI Gateway, or Google profile.
 func ProfileTabLabel(profile string) string {
 	p := strings.TrimSpace(profile)
+	if p == UltraRotateProfile {
+		return ultraRotateTabLabel
+	}
 	if strings.HasPrefix(p, registry.AIGatewayProfilePrefix) {
 		return fmt.Sprintf("[%s] - AI Gateway", p)
 	}
@@ -43,6 +51,9 @@ func ProfileTabLabel(profile string) string {
 // ProfileCheckTabLabel formats the VS Code tab label from endpoint surface and provider rather than profile prefix.
 func ProfileCheckTabLabel(ch dbx.ProfileCheck) string {
 	p := strings.TrimSpace(string(ch.Profile))
+	if p == UltraRotateProfile {
+		return ultraRotateTabLabel
+	}
 	if ch.Account.Provider == route.ProviderGoogle {
 		acct := strings.TrimSpace(ch.Account.Auth.Identity)
 		if acct != "" && acct != "user" && acct != "sp" && !strings.EqualFold(strings.TrimPrefix(acct, "@"), p) {

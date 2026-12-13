@@ -309,6 +309,7 @@ const modelKey = (profile, id) => `${profile}/${id}`;
 
 function providerBadge(profile, provider, authKind) {
   const p = String(profile || '');
+  if (p === 'ultra-rotate') return { glyph: '⟳', suffix: 'Auto Rotate', kind: 'ultra', apiKey: false };
   const prov = String(provider || '').toLowerCase();
   const isKey = authKind === 'key' || authKind === 'pat' || p === 'gemini-api' || p.endsWith('-api');
   if (prov === 'google' || p === 'gemini-api') return { glyph: isKey ? '✦⚿' : '✦', suffix: 'Google', kind: 'google', apiKey: isKey };
