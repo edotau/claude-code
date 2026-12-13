@@ -71,7 +71,7 @@ main -> explore -> plan -> parallel leaves -> review -> land
 - Multi-brief goroutines (`claude-code agents dispatch --mode goroutines --brief <file>...`): schedule briefs
   barrier-free across bounded slots by critical-path depth as `after` dependencies and live `owns` locks clear, landing
   completed writable patches incrementally so downstream briefs start from the updated collector tip.
-- Ordered plan: dispatch each dependent task when `claude-code plan ready <plan>` lists it.
+- Ordered plan: `claude-code plan run <plan>` ([SKILL.md](../SKILL.md) → Phase 2).
 - Tournament: measure a baseline, send the same brief to each candidate route in its own lane, then measure the
   results. A tie is not a win. Keep the losing lanes for the owner's decision; land the winner's lane.
 
