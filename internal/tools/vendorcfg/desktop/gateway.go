@@ -344,6 +344,10 @@ func applyGatewayChanges(
 		}
 		changes = append(changes, gatewayChange{path: lay.state, data: marshalIndented(st)})
 	}
+	// Desktop opens in 3p only when the persisted mode says so; revert puts back the value saved in state.
+	if c, ok := deploymentModeChange(snaps[lay.cfg], lay.cfg, json.RawMessage(`"3p"`)); ok {
+		changes = append(changes, c)
+	}
 	if m := snaps[lay.meta]; m.exists && !snaps[lay.meta+".bak"].exists {
 		changes = append(changes, gatewayChange{path: lay.meta + ".bak", data: m.data})
 	}
@@ -385,7 +389,7 @@ func revertGatewayChanges(
 	if metaSnap := snaps[lay.meta]; metaSnap.exists {
 		changes = append(changes, gatewayChange{path: lay.meta + ".revert.bak", data: metaSnap.data})
 	}
-	if cfgChange, ok := revertDeploymentModeChange(snaps[lay.cfg], state, lay.cfg); ok {
+	if cfgChange, ok := revertDeploymentModeChange(snaps[lay.cfg], state, snaps[lay.state].exists, lay.cfg); ok {
 		changes = append(changes, cfgChange)
 	}
 	return append(changes,
@@ -416,29 +420,41 @@ func cfgHas3pMode(data []byte) bool {
 	return json.Unmarshal(obj["deploymentMode"], &mode) == nil && mode == "3p"
 }
 
-// revertDeploymentModeChange restores Claude-3p's persisted deploymentMode so Desktop 19.x returns to 1p on restart.
-func revertDeploymentModeChange(s snapshot, state gatewayState, path string) (gatewayChange, bool) {
-	if !s.exists {
-		return gatewayChange{}, false
-	}
-	obj, err := object(s.data)
-	if err != nil {
-		return gatewayChange{}, false
-	}
-	cur := bytes.TrimSpace(obj["deploymentMode"])
-	var next json.RawMessage
+// revertDeploymentModeChange puts back the deploymentMode saved at apply (absent stays absent); with no saved
+// state, a leftover 3p goes to 1p so Desktop 19.x reopens on its own sign-in.
+func revertDeploymentModeChange(s snapshot, state gatewayState, hasState bool, path string) (gatewayChange, bool) {
 	switch {
 	case state.PreviousModePresent && len(bytes.TrimSpace(state.PreviousMode)) > 0:
-		next = bytes.TrimSpace(state.PreviousMode)
-	case bytes.Equal(cur, []byte(`"3p"`)):
-		next = json.RawMessage(`"1p"`)
-	default:
-		return gatewayChange{}, false
+		return deploymentModeChange(s, path, bytes.TrimSpace(state.PreviousMode))
+	case hasState:
+		return deploymentModeChange(s, path, nil)
+	case s.exists && cfgHas3pMode(s.data):
+		return deploymentModeChange(s, path, json.RawMessage(`"1p"`))
 	}
-	if bytes.Equal(cur, next) {
-		return gatewayChange{}, false
+	return gatewayChange{}, false
+}
+
+// deploymentModeChange sets Claude-3p's persisted deploymentMode to next, or removes the key when next is nil.
+func deploymentModeChange(s snapshot, path string, next json.RawMessage) (gatewayChange, bool) {
+	obj := map[string]json.RawMessage{}
+	if s.exists {
+		var err error
+		if obj, err = object(s.data); err != nil {
+			return gatewayChange{}, false
+		}
 	}
-	obj["deploymentMode"] = next
+	cur, present := obj["deploymentMode"]
+	if next == nil {
+		if !present {
+			return gatewayChange{}, false
+		}
+		delete(obj, "deploymentMode")
+	} else {
+		if present && bytes.Equal(bytes.TrimSpace(cur), next) {
+			return gatewayChange{}, false
+		}
+		obj["deploymentMode"] = next
+	}
 	return gatewayChange{path: path, data: marshalIndented(obj)}, true
 }
 
