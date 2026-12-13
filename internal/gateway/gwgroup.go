@@ -47,9 +47,12 @@ func aiGatewayCellProfile(cell reach.Cell) (route.ProfileID, bool) {
 	return "", false
 }
 
-// isAIGatewayVerified reports whether gwProfile has a verified AI Gateway row (with legacy fallback).
+// isAIGatewayVerified reports whether gwProfile (or workspace profile) has a verified AI Gateway row.
 func isAIGatewayVerified(v map[reach.CellID]bool, gwProfile route.ProfileID, plain route.ModelID) bool {
 	if v[reach.Cell{Provider: route.ProviderAIGateway, Profile: gwProfile, Group: reach.GroupGateway, Model: plain}.ID()] {
+		return true
+	}
+	if v[reach.Cell{Provider: route.ProviderDatabricks, Profile: gwProfile, Group: reach.GroupGateway, Model: plain}.ID()] {
 		return true
 	}
 	if src, ok := registry.AIGatewaySourceProfile(gwProfile); ok {
@@ -91,7 +94,7 @@ func aiGatewayProfileServedFrom(
 	return out
 }
 
-// AIGatewayVSCodeChecks builds VS Code picker ProfileCheck tabs for mirrored ai-gateway profiles using verified rows.
+// AIGatewayVSCodeChecks builds VS Code picker gateway ProfileCheck items for each workspace using verified rows.
 func AIGatewayVSCodeChecks(ctx context.Context, reg *registry.Registry, dbxChecks []dbx.ProfileCheck) []dbx.ProfileCheck {
 	if reg == nil {
 		return nil
@@ -103,16 +106,29 @@ func AIGatewayVSCodeChecks(ctx context.Context, reg *registry.Registry, dbxCheck
 	rows, _ := verifiedRows(ctx)
 	var verified map[reach.CellID]bool
 	if rows != nil {
-		verified = rows.cells
+		verified = verifiedForRegistry(reg, rows.cells)
 	}
 	cache := dbxServedCache()
-	var gwModels []reach.ServedModel
-	if entry, ok := cache.Entry(gatewayCacheKey); ok {
-		gwModels = entry.Models
-	}
 	now := time.Now().UTC()
 	var out []dbx.ProfileCheck
-	for _, prof := range reg.AIGatewayProfiles() {
+	if legacy := reg.AIGatewayProfiles(); len(legacy) > 0 {
+		var gwModels []reach.ServedModel
+		if entry, ok := cache.Entry(gatewayCacheKey); ok {
+			gwModels = entry.Models
+		}
+		for _, prof := range legacy {
+			if served := aiGatewayProfileServedFrom(gwModels, rows, prof.ID, verified); len(served) > 0 {
+				out = append(out, buildAIGatewayProfileCheck(prof, served, byProfile, now))
+			}
+		}
+		return out
+	}
+	for _, prof := range reg.DatabricksProfiles() {
+		if prof.ManualOnly() || prof.Surface == route.SurfaceGateway {
+			continue
+		}
+		host := cmp.Or(prof.WorkspaceHost, prof.Endpoint.Host, byProfile[prof.ID].Host)
+		gwModels, _ := cachedGatewayModelsForHost(cache, host)
 		served := aiGatewayProfileServedFrom(gwModels, rows, prof.ID, verified)
 		if len(served) == 0 {
 			continue
@@ -132,23 +148,26 @@ func buildAIGatewayProfileCheck(
 		modelsList = append(modelsList, m)
 	}
 	host := cmp.Or(prof.WorkspaceHost, prof.Endpoint.Host)
+	provID := cmp.Or(prof.Provider, route.ProviderDatabricks)
 	ch := dbx.ProfileCheck{
-		Profile: prof.ID, Login: route.ProviderAIGateway.Login(prof.ID),
+		Profile: prof.ID, Login: provID.Login(prof.ID),
 		Surface: route.SurfaceGateway, Host: host,
 		Auth: prof.Auth, Health: reach.HealthOK, Models: modelsList, CheckedAt: now,
 		Account: reach.AccountBinding{
-			Provider: route.ProviderAIGateway, Profile: prof.ID, HostURL: host,
+			Provider: provID, Profile: prof.ID, HostURL: host,
 			Auth: reach.AccountAuth{Kind: prof.Auth, Health: reach.HealthOK},
 		},
 	}
-	if srcID, ok := registry.AIGatewaySourceProfile(prof.ID); ok {
-		if src, found := byProfile[srcID]; found {
-			ch.Host = cmp.Or(src.Host, ch.Host)
-			ch.Health = src.Health
-			ch.SP, ch.UserOAuth = src.SP, src.UserOAuth
-			ch.Account = src.Account
-			ch.Account.Provider, ch.Account.Profile = route.ProviderAIGateway, prof.ID
-		}
+	srcID := prof.ID
+	if mapped, ok := registry.AIGatewaySourceProfile(prof.ID); ok {
+		srcID = mapped
+	}
+	if src, found := byProfile[srcID]; found {
+		ch.Host = cmp.Or(src.Host, ch.Host)
+		ch.Health = src.Health
+		ch.SP, ch.UserOAuth = src.SP, src.UserOAuth
+		ch.Account = src.Account
+		ch.Account.Provider, ch.Account.Profile = provID, prof.ID
 	}
 	return ch
 }
@@ -181,21 +200,24 @@ func (g *gatewayGroup) served(listing []reach.ServedModel, prof registry.Profile
 	return append(slices.Clone(listing), g.verifiedModels(prof.ID, v)...)
 }
 
-// profileCells lists the profile's gateway models in its served listing and adds their cells.
-func (g *gatewayGroup) profileCells(
-	cells []inventory.CellSpec, served map[route.LoginID][]reach.ServedModel, spec registry.ProviderSpec,
-	prof registry.ProfileSpec, login route.LoginID, cat *models.Catalog, filter inventoryFilter, asked bool, v map[reach.CellID]bool,
-) []inventory.CellSpec {
-	if listing := g.served(served[login], prof, v); len(listing) > 0 { // an empty key would read as a listed login
-		served[login] = listing
+// allVerifiedModels lists every ok gateway model on prof (including dual-served models) for SurfaceGateway cells.
+func (g *gatewayGroup) allVerifiedModels(prof route.ProfileID, v map[reach.CellID]bool) []reach.ServedModel {
+	var out []reach.ServedModel
+	for _, m := range g.list {
+		if !m.Wire.Valid() || m.Wire == route.WireInvocations || !m.Chat() ||
+			!gatewayVerified(v, prof, reach.GroupGateway, m.ID) {
+			continue
+		}
+		m.Served, m.Ready = "", true
+		out = append(out, m)
 	}
-	return g.cells(cells, spec, prof, login, cat, filter, asked, v)
+	return out
 }
 
-// verifiedByWire groups the profile's ok gateway models by listed wire.
+// verifiedByWire groups the profile's ok gateway models (including dual-served models) by listed wire.
 func (g *gatewayGroup) verifiedByWire(prof route.ProfileID, v map[reach.CellID]bool) []wireGroup {
 	var out []wireGroup
-	for _, m := range g.verifiedModels(prof, v) {
+	for _, m := range g.allVerifiedModels(prof, v) {
 		i := slices.IndexFunc(out, func(w wireGroup) bool { return w.wire == m.Wire })
 		if i < 0 {
 			out = append(out, wireGroup{wire: m.Wire})
@@ -206,12 +228,13 @@ func (g *gatewayGroup) verifiedByWire(prof route.ProfileID, v map[reach.CellID]b
 	return out
 }
 
-// cells adds gateway-surface cells on a serving profile for its ok gateway rows, each on its own verified list.
+// cells adds gateway-surface cells on a workspace profile for all its ok gateway rows, each on its own verified list.
 func (g *gatewayGroup) cells(
 	cells []inventory.CellSpec, spec registry.ProviderSpec, prof registry.ProfileSpec, login route.LoginID,
 	cat *models.Catalog, filter inventoryFilter, asked bool, v map[reach.CellID]bool,
 ) []inventory.CellSpec {
-	if g == nil || spec.ID != route.ProviderDatabricks || prof.Surface == route.SurfaceGateway || strings.TrimSpace(prof.WorkspaceHost) == "" {
+	host := strings.TrimSpace(cmp.Or(prof.WorkspaceHost, prof.Endpoint.Host))
+	if g == nil || spec.ID != route.ProviderDatabricks || prof.Surface == route.SurfaceGateway || host == "" {
 		return cells
 	}
 	byWire := g.verifiedByWire(prof.ID, v)
@@ -231,23 +254,25 @@ func (g *gatewayGroup) cells(
 	return cells
 }
 
-// stampGateway points a gateway-model route on a serving profile at the gateway endpoint on the profile's own host.
+// stampGateway points an explicit SurfaceGateway hop (or a gateway-only model) at the workspace's gateway endpoint.
 func stampGateway(reg *registry.Registry, r route.Resolved, spec registry.ProviderSpec, prof registry.ProfileSpec) route.Resolved {
-	if r.Provider != route.ProviderDatabricks || spec.EffectiveSurface(prof) != route.SurfaceServing {
+	if r.Provider != route.ProviderDatabricks {
 		return r
 	}
-	plain := r.Model
-	v := loadVerifiedCells(context.Background())
-	if !gatewayVerified(v, prof.ID, reach.GroupGateway, plain) || gatewayVerified(v, prof.ID, reach.GroupServing, plain) {
-		return r
+	plain := route.ModelID(strings.TrimPrefix(string(r.Model), gatewayServedPrefix))
+	explicitGW := r.Surface == route.SurfaceGateway
+	if !explicitGW {
+		if spec.EffectiveSurface(prof) != route.SurfaceServing {
+			return r
+		}
+		v := verifiedForRegistry(reg, loadVerifiedCells(context.Background()))
+		if !gatewayVerified(v, prof.ID, reach.GroupGateway, plain) || gatewayVerified(v, prof.ID, reach.GroupServing, plain) {
+			return r
+		}
 	}
-	gw, err := loadGatewayGroup(context.Background(), reg)
-	if err != nil {
-		return r
-	}
-	// Surface names the endpoint group on a proxied hop too: upstream refuses a gateway hop with no gateway endpoint.
+	host := cmp.Or(prof.WorkspaceHost, prof.Endpoint.Host)
 	r.Surface, r.Served, r.ModelNaming, r.EndpointSpec = route.SurfaceGateway, gatewayServedPrefix+plain, nil, nil
-	if ep, err := gw.endpoint(prof.WorkspaceHost, r.Wire); err == nil { // on error the route stays incomplete, never served elsewhere
+	if ep, err := (&gatewayGroup{spec: spec}).endpoint(host, r.Wire); err == nil {
 		r.EndpointSpec = &ep
 	}
 	au := spec.EffectiveAuth(prof)

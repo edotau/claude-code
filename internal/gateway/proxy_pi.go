@@ -216,6 +216,12 @@ func verifiedWorkspacePoolModels(ctx context.Context, reg *registry.Registry) (d
 			gwSet[string(c.Cell.Model)] = true
 		}
 	}
+	for _, prof := range reg.DatabricksProfiles() {
+		for _, c := range rows.byGWProfile[prof.ID] {
+			dbxSet[string(c.Cell.Model)] = true
+			gwSet[string(c.Cell.Model)] = true
+		}
+	}
 	return slices.Sorted(maps.Keys(dbxSet)), slices.Sorted(maps.Keys(gwSet))
 }
 

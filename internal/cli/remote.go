@@ -272,7 +272,7 @@ func (a *App) runRouted(ctx context.Context, route, host string, rest []string, 
 	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer func() { stop(); _ = tunnel.Close() }()
 	go func() { <-sigCtx.Done(); _ = tunnel.Close(); stop() }()
-	if err := remote.ProxyThrough(tunnel); err != nil {
+	if err := remote.ProxyThroughMachine(m, tunnel); err != nil {
 		return verb.FailRuntime(streams, cmd, err)
 	}
 	return a.Run(sigCtx, rest, streams)

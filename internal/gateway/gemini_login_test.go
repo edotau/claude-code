@@ -124,8 +124,10 @@ func assertGeminiFinalFallbackToAIGateway(t *testing.T, ctx context.Context, vau
 	t.Setenv("GEMINI_API_KEY", "")
 	t.Setenv("GOOGLE_WORK_KEY", "")
 
-	if r, err := resolveLaunchRoute(ctx, route.AgentGemini, selBare); err != nil || r.Provider != route.ProviderAIGateway || r.Served != "system.ai.gemini-4-carbon" {
-		t.Fatalf("bare final fallback = (%+v, %v), want ai-gateway/system.ai.gemini-4-carbon", r, err)
+	rFallback, err := resolveLaunchRoute(ctx, route.AgentGemini, selBare)
+	if err != nil || !rFallback.Provider.IsDatabricksWorkspace() ||
+		rFallback.Surface != route.SurfaceGateway || rFallback.Served != "system.ai.gemini-4-carbon" {
+		t.Fatalf("bare final fallback = (%+v, %v), want databricks/gateway/system.ai.gemini-4-carbon", rFallback, err)
 	}
 	if _, err := resolveLaunchRoute(ctx, route.AgentGemini, launchFlags{provider: route.ProviderGoogle, vaultPath: vaultPath}); err == nil {
 		t.Fatal("explicit --provider google widened off Google when all Google accounts were unavailable")

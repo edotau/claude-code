@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -58,6 +59,7 @@ type proxyPlanKey struct {
 	agent         route.AgentID
 	model         string
 	profile       string
+	surface       route.Surface
 	targetProfile string
 	claimProfiles string
 	failover      string
@@ -152,10 +154,11 @@ func mixDigest(parts ...uint64) uint64 {
 
 // loginRows holds the login-keyed fields of quota, login-state and pool files; schema and sequence feed no plan.
 type loginRows struct {
-	Slots  []json.RawMessage                 `json:"slots"`
-	Last   map[route.LoginID]json.RawMessage `json:"last"`
-	Holds  map[route.LoginID]json.RawMessage `json:"holds"`
-	Logins map[route.LoginID]json.RawMessage `json:"logins"`
+	Slots        []json.RawMessage                 `json:"slots"`
+	Last         map[route.LoginID]json.RawMessage `json:"last"`
+	Holds        map[route.LoginID]json.RawMessage `json:"holds"`
+	SurfaceHolds map[string]json.RawMessage        `json:"surface_holds"`
+	Logins       map[route.LoginID]json.RawMessage `json:"logins"`
 }
 
 // digestLoginFile hashes each provider's rows apart; a missing file is empty, an unparsable one changes every scope.
@@ -186,6 +189,7 @@ func digestLoginFile(path string, st fileStamp) loginDigest {
 	}
 	acc.addMap("last", rows.Last)
 	acc.addMap("hold", rows.Holds)
+	acc.addSurfaceMap("surface_hold", rows.SurfaceHolds)
 	acc.addMap("login", rows.Logins)
 	d.shared, d.byProv = acc.sums()
 	return d
@@ -212,6 +216,23 @@ func (r rowDigest) addMap(kind string, rows map[route.LoginID]json.RawMessage) {
 	slices.Sort(logins)
 	for _, login := range logins {
 		r.add(kind, login, rows[login])
+	}
+}
+
+func (r rowDigest) addSurfaceMap(kind string, rows map[string]json.RawMessage) {
+	if len(rows) == 0 {
+		return
+	}
+	keys := make([]string, 0, len(rows))
+	for k := range rows {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		loginPart, _, _ := strings.Cut(k, "|")
+		buf := append([]byte(k), 0)
+		buf = append(buf, rows[k]...)
+		r.add(kind, route.LoginID(loginPart), buf)
 	}
 }
 
@@ -264,6 +285,7 @@ func buildProxyPlanKey(
 		agent:         agent,
 		model:         rf.Model,
 		profile:       rf.Profile,
+		surface:       in.Surface,
 		targetProfile: string(gwEnv),
 		claimProfiles: claimProfiles,
 		session:       session,

@@ -61,12 +61,13 @@ cooldowns, pools and the planner's steps: [docs/reference/providers.md](../docs/
 
 - **Closed list & verified matrix:** a route exists only for a signed-in login and a served model (`claude-code
   gateway models`); Databricks routes come only from `ok` rows in `state/providers/reach.db` (`claude-code gateway
-  models --discover [--mode subset|full] [--group serving|gateway|all]`). Gateway cells are stored as provider
-  `ai-gateway` on the `gw-<profile>` mirror; `--provider databricks --group gateway|all` is deprecated and discovers
-  them there. Legacy `databricks` gateway rows are read only as a fallback until the mirror has `ok` rows of its own.
+  models --discover [--mode subset|full] [--group serving|gateway|all]`). Three workspace profiles (`dev`, `qa`,
+  `prod`) carry both `serving` (`databricks-*`) and `gateway` (`system.ai.*`, `/p/<profile>/g`) surfaces; `--provider
+  ai-gateway` and `--pool ai-gateway` select `provider=databricks` + `surface=gateway`, and legacy `gw-*` rows in
+  `reach.db` normalize automatically.
 - **Workspace rotation & labels:** Databricks workspaces try their service principal (`m2m`) before their paired user
-  sign-in (`oauth`); multi-profile sessions share one proxy credential (`SessionClaims.Profiles`) and print
-  `(<n> profiles)`.
+  sign-in (`oauth`) on the same workspace profile (`token/<login>:<auth>` in the vault cache); multi-profile sessions
+  share one proxy credential (`SessionClaims.Profiles`) and print `(<n> profiles)`.
 - **Nothing is substituted:** an explicit model that is not served gives an empty plan with the nearest served ids.
 - **Selectors replace the pin:** `--pool` or `--tier` drops the agent's pin; `--fallback none|pin|agents|all` adds hops.
 - **Model ids carry no route:** no `provider/` prefix, `:`, `@` or `·`; provider and profile are their own flags.

@@ -21,6 +21,13 @@ How a model request becomes an ordered list of routes. Credentials, exposure lab
 - **Secret fields hold vault names, never values.** Default name: `<PROVIDER>[_<PROFILE>]_<SUFFIX>` (`SecretName`).
 - **Audience:** a profile's `agents` and `runners` lists (`ProfileSpec.Takes`) name who is routed to it unasked; an
   empty list means any. A request that names the profile (`--profile`) reaches it for every agent and runner.
+- **Databricks workspaces:** three workspace profiles (`dev`, `qa`, `prod`) under provider `databricks`, with zero
+  mirrored `gw-*` profiles (`ProfileSpec.Principals` expands each workspace into `(workspace, m2m)` priority 0 and
+  `(workspace, oauth)` priority 1 across `serving` and `gateway` surfaces). `claude-code databricks import [--apply]`
+  groups `~/.databrickscfg` sections by normalized `host`, keeps `workspace_host` and `m2m.client_id` plain in the
+  `providers` overlay, and seals only actual secrets (`@secret:DATABRICKS_<ID>_M2M`, `@secret:DATABRICKS_<ID>_OAUTH`).
+  `--provider ai-gateway` and `--pool ai-gateway` remain routing selectors mapping onto `provider=databricks` +
+  `surface=gateway` (`/p/<profile>/g` on the loopback proxy).
 - **Anthropic profiles:** `ultra` is the Claude CLI's subscription sign-in (`auth: cli`, `billing: subscription`,
   `agents: [claude]`, `runners: [cli]`); `api` is the Messages API key (`ANTHROPIC_API_KEY`, `agents: [opencode]`).
   A `claude` request with no profile, a model widened off Databricks (`claude-fable-5-2`) included, resolves to
@@ -139,12 +146,11 @@ keeps only those backed by login state (`state/providers/login-state.json`) and 
 Retry-After value, else 1 min; login-wide, model for a per-minute-token 429), `quota` (the provider's reset, else
 30 min; model), `failure` (5xx, timeout or transport error: 2 s doubling per consecutive failure up to 2 min, jittered,
 or longer when Retry-After says so; model, login-wide for a refused dial), and `auth` (401/403: 5 min, login-wide).
-A 429 or quota refusal from an `ai-gateway` login is written by `quota.Tracker.RecordGateway` with the reason
-`gateway` (same lengths and scope as `rate_limit` and `quota`). It is keyed by the `ai-gateway` login alone, so the
-`databricks` login of the same workspace is never held by it, and the reverse. Its reading (`meter.GatewayLimits`,
-schema 1: observation time, Retry-After, and the lower-cased names of any `x-databricks-gateway-*` headers, never
-their values) is kept under `gateways` in `quota.json`, for `ai-gateway` logins only; the status line shows it while
-the hold runs. No `x-databricks-gateway-*` member is typed or parsed until a real refusal records its names there.
+Databricks and AI Gateway holds are scoped by `(LoginID, AuthKind, Surface, ModelID)` (`surface_holds` and
+`surface_gateways` in `quota.json`, recorded via `quota.Tracker.RecordSurface*` and `RecordGateway`), so a 429 or
+`$100/user/mo` cap on `(databricks·dev, oauth, gateway)` never blocks `(databricks·dev, m2m, gateway)` or
+`(databricks·dev, *, serving)`. Its reading (`meter.GatewayLimits`, schema 1: observation time, Retry-After, and the
+lower-cased names of any `x-databricks-gateway-*` headers, never their values) is recorded while the hold runs.
 The provider's own hold (`until`, `reason`) and the harness's backoff (`own_until`, `own_reason`, `strikes`) are
 separate fields of one row and the later of the two decides; a success clears only the harness's part. Retry-After
 is clamped to 24 h. The walker checks holds again
@@ -165,14 +171,11 @@ so a model row is keyed by provider, profile, host and model id. `claude-code ga
 row's `limits` holds both observations of the token limits, `listed` (the provider's listing) and `catalog` (the
 catalog fact the proxy caps by); neither replaces the other.
 
-`claude-code gateway models --discover` stores one `reach.db` row per profile, group and model. AI Gateway cells are
-stored as provider `ai-gateway` on the mirrored `gw-<profile>` profile (`--provider ai-gateway`), so they stay out
-of the `databricks` rotation. `--provider databricks --group gateway` is deprecated: it prints a note on stderr and
-runs as `--provider ai-gateway`; `--group all` runs the serving group on `databricks`, then the gateway group on
-`ai-gateway` (`discoverTargets` in `internal/gateway/discover.go`). No run writes a `databricks` gateway row.
-Existing `databricks` gateway rows are a read-only fallback: `dropSupersededGateway` (`internal/gateway/verified.go`)
-leaves a profile's legacy rows out of the snapshot once its mirror has an `ok` row of its own, and the planner reads
-them only for a profile whose mirror has none.
+`claude-code gateway models --discover` stores one `reach.db` row per `(Profile, Auth, Group, Model)` on provider
+`databricks` (`--group serving|gateway|all`), caching Unity Catalog `system.ai.*` listings per workspace host
+(`databricks:gateway:<host>`). `--provider ai-gateway` is accepted as a selector for `--provider databricks --group
+gateway`, and `internal/gateway/verified.go` normalizes legacy `ai-gateway·gw-<profile>` and SP section rows onto
+their workspace profile automatically.
 
 ## Resolving a request (`internal/provider/routing/pick`)
 
@@ -305,7 +308,8 @@ claude-code gateway resolve <agent> [--provider P] [--profile P] [--model M] [--
 claude-code gateway probe --provider ai-gateway --model M [--profile P] [--wire W] [--timeout 30s]
   [--format text|json]
 claude-code vault overlay <--get|--set|--rm> <providers|models|routing> [JSON]
-claude-code databricks profiles | check [--profile P] | login [--profile P]
+claude-code databricks profiles | check [-p P] | login [-p P] [--remote H] | import [<file>] [--apply]
+claude-code databricks env [-p P] [--auth m2m|oauth] [--exec -- <args...>] | credential --host <url>
 claude-code doctor credentials                             # read-only credential health
 ```
 

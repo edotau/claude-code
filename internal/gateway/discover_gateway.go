@@ -1,10 +1,13 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
@@ -16,6 +19,36 @@ import (
 const gatewayServedPrefix = "system.ai."
 
 const gatewayCacheKey = "databricks:gateway"
+
+func gatewayCacheKeyForHost(host string) string {
+	raw := strings.TrimSpace(host)
+	if raw == "" {
+		return gatewayCacheKey
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return gatewayCacheKey
+	}
+	return gatewayCacheKey + ":" + strings.ToLower(u.Scheme+"://"+u.Host)
+}
+
+func cachedGatewayModelsForHost(cache *inventory.ServedCache, host string) ([]reach.ServedModel, bool) {
+	if cache == nil {
+		return nil, false
+	}
+	if host != "" {
+		if entry, ok := cache.Entry(gatewayCacheKeyForHost(host)); ok && len(entry.Models) > 0 {
+			return entry.Models, true
+		}
+	}
+	if entry, ok := cache.Entry(gatewayCacheKey); ok && len(entry.Models) > 0 {
+		return entry.Models, true
+	}
+	return nil, false
+}
 
 // Discovery groups a run covers; serving is the default and keeps today's cells only.
 const (
@@ -45,9 +78,15 @@ func discoverGatewayGroup(
 	if group == discoverServing && provider != route.ProviderAIGateway {
 		return nil, nil
 	}
-	spec, ok := reg.Provider(provider)
+	effProv := provider
+	if effProv == route.ProviderAIGateway {
+		if _, ok := reg.Provider(route.ProviderAIGateway); !ok || len(reg.AIGatewayProfiles()) == 0 {
+			effProv = route.ProviderDatabricks
+		}
+	}
+	spec, ok := reg.Provider(effProv)
 	if !ok || (spec.GatewayEndpoint.BaseURL == "" && spec.Endpoint.BaseURL == "") {
-		return nil, fmt.Errorf("--group gateway requires %s gateway endpoint in the provider registry", provider)
+		return nil, fmt.Errorf("--group gateway requires %s gateway endpoint in the provider registry", effProv)
 	}
 	list, err := fetchOrCachedGatewayModels(ctx, reg, lazy, in.Profiles)
 	if err != nil {
@@ -62,28 +101,46 @@ func discoverGatewayGroup(
 func fetchOrCachedGatewayModels(
 	ctx context.Context, reg *registry.Registry, lazy *lazyVault, profiles []reach.ProfileRef,
 ) ([]reach.ServedModel, error) {
+	cache := dbxServedCache()
 	var lastErr error
+	var firstHost string
 	for _, ref := range profiles {
 		spec, prof, ok := reg.Profile(ref.Provider, ref.Profile)
 		if !ok || ref.Host == "" {
 			continue
 		}
-		tok, err := lazy.Acquire(ctx, spec, prof)
-		if err != nil {
-			lastErr = err
-			continue
+		if firstHost == "" {
+			firstHost = ref.Host
 		}
-		list, err := inventory.FetchDatabricksGateway(ctx, nil, ref.Host, tok.Value)
+		var tokVal string
+		if ref.Auth != "" {
+			tok, err := lazy.AcquireForAuth(ctx, spec, prof, ref.Auth)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			tokVal = tok.Value
+		} else {
+			tok, err := lazy.Acquire(ctx, spec, prof)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			tokVal = tok.Value
+		}
+		list, err := inventory.FetchDatabricksGateway(ctx, nil, ref.Host, tokVal)
 		if err == nil && len(list) > 0 {
-			_ = dbxServedCache().PutHost(gatewayCacheKey, ref.Host, list, time.Now().UTC())
+			now := time.Now().UTC()
+			_ = cache.PutHost(gatewayCacheKeyForHost(ref.Host), ref.Host, list, now)
+			_ = cache.PutHost(gatewayCacheKey, ref.Host, list, now)
 			return list, nil
 		}
 		if err != nil {
 			lastErr = err
 		}
 	}
-	if entry, ok := dbxServedCache().Entry(gatewayCacheKey); ok && len(entry.Models) > 0 {
-		return entry.Models, nil
+	if models, ok := cachedGatewayModelsForHost(cache, firstHost); ok {
+		return models, nil
 	}
 	return nil, fmt.Errorf("list databricks gateway models: %w", cmpError(lastErr, "no serving profile returned models"))
 }
@@ -115,12 +172,15 @@ func loadGatewayGroupFrom(reg *registry.Registry, rows *reachRows) (*gatewayGrou
 	var list []reach.ServedModel
 	seen := map[route.ModelID]bool{}
 	for _, c := range rows.checks {
-		if c.Cell.Provider != route.ProviderDatabricks || c.Cell.Group != reach.GroupGateway || seen[c.Cell.Model] {
+		isDBXGW := c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupGateway
+		isLegacyGW := c.Cell.Provider == route.ProviderAIGateway && (c.Cell.Group == "" || c.Cell.Group == reach.GroupGateway)
+		if (!isDBXGW && !isLegacyGW) || seen[c.Cell.Model] {
 			continue
 		}
 		seen[c.Cell.Model] = true
 		list = append(list, reach.ServedModel{
-			ID: c.Cell.Model, Served: c.Served, Wire: c.Wire, Task: "llm/v1/chat", Ready: true,
+			ID: c.Cell.Model, Served: cmp.Or(c.Served, route.ModelID(gatewayServedPrefix)+c.Cell.Model),
+			Wire: c.Wire, Task: "llm/v1/chat", Ready: true,
 		})
 	}
 	if len(list) == 0 {
@@ -150,14 +210,16 @@ func (g *gatewayGroup) call(ctx context.Context, d *discoverCaller, cell reach.C
 		return inventory.CallResult{}, fmt.Errorf("%s is not in the gateway listing", cell.Model)
 	}
 	sm := g.list[i]
-	ep, err := g.endpoint(cell.Host, sm.Wire)
+	effProf := principalForAuth(spec, prof, cell.Auth)
+	host := cmp.Or(cell.Host, effProf.WorkspaceHost, effProf.Endpoint.Host)
+	ep, err := g.endpoint(host, sm.Wire)
 	if err != nil {
 		return inventory.CallResult{}, err
 	}
-	au := spec.EffectiveAuth(prof) // the cell's own credential; upstream acquires it for the cell's profile
+	au := spec.EffectiveAuth(effProf)
 	target := route.Resolved{
 		Provider: cell.Provider, Profile: cell.Profile, Login: cell.Provider.Login(cell.Profile),
-		Model: cell.Model, Served: sm.Served, Wire: sm.Wire, Surface: route.SurfaceGateway,
+		Auth: string(cell.Auth), Model: cell.Model, Served: sm.Served, Wire: sm.Wire, Surface: route.SurfaceGateway,
 		EndpointSpec: &ep, AuthSpec: &au,
 	}
 	if !sm.Wire.Valid() {
