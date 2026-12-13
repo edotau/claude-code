@@ -115,9 +115,9 @@ func (r *scheduling) dispatchReadyQueue(ctx context.Context) []error {
 	inFlight := map[ids.OrderKey]bool{}
 	doneCh := make(chan orderDone, max(1, len(r.run.Orders)))
 	var errs []error
-	failed := false
 	for {
-		if !failed && ctx.Err() == nil {
+		// A failed order stops only its dependents (ReadyOrders needs passed deps); skipDependents marks them after.
+		if ctx.Err() == nil {
 			for _, o := range r.readyOrdersFor(states, inFlight) {
 				inFlight[o.Key] = true
 				states[o.Key] = status.WorkRunning
@@ -135,9 +135,6 @@ func (r *scheduling) dispatchReadyQueue(ctx context.Context) []error {
 		states[ev.key] = ev.state
 		if ev.err != nil {
 			errs = append(errs, ev.err)
-			failed = true
-		} else if ev.state != status.WorkPassed {
-			failed = true
 		}
 	}
 	return errs
