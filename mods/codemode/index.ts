@@ -101,7 +101,7 @@ export const requestOf = (input: unknown, ability: Ability, session: string): Re
   }
   const asked = num(input['timeout_ms'], DEFAULT_SCRIPT_TIMEOUT_MS)
   const timeout = Math.min(Math.max(1, Math.floor(asked)), MAX_SCRIPT_TIMEOUT_MS)
-  const readOnly = bool(input['read_only'], false)
+  const readOnly = bool(input['read_only'])
   return {
     ok: true,
     value: {
