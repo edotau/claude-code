@@ -17,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/registry"
+	"github.com/edotau/claude-code/internal/provider/routing/quota"
 	"github.com/edotau/claude-code/internal/proxy/upstream"
 	"github.com/edotau/claude-code/internal/store/reachdb"
 )
@@ -24,9 +25,8 @@ import (
 // reachRows is one snapshot of the reach store's ok rows; planning, the session set and the model picker share it,
 // so one launch never acts on two versions of the matrix.
 type reachRows struct {
-	checks      []reach.Check
-	cells       map[reach.CellID]bool
-	byGWProfile map[route.ProfileID][]reach.Check
+	checks []reach.Check
+	cells  map[reach.CellID]bool
 }
 
 // reachCache holds the snapshot of the store as last read; the stamp covers the database and its write-ahead log.
@@ -77,9 +77,8 @@ func verifiedRows(ctx context.Context) (*reachRows, error) {
 		return nil, err
 	}
 	rows := &reachRows{
-		checks:      checks,
-		cells:       make(map[reach.CellID]bool, len(checks)*2),
-		byGWProfile: make(map[route.ProfileID][]reach.Check),
+		checks: checks,
+		cells:  make(map[reach.CellID]bool, len(checks)*2),
 	}
 	for _, c := range checks {
 		indexVerifiedCheck(rows, c)
@@ -88,23 +87,43 @@ func verifiedRows(ctx context.Context) (*reachRows, error) {
 	return rows, nil
 }
 
-// indexVerifiedCheck records cell IDs plus normalized workspace gateway aliases so legacy gw-* reach.db rows resolve.
+// indexVerifiedCheck records cell IDs for active reach.db rows, ignoring retired provider='ai-gateway' rows.
 func indexVerifiedCheck(rows *reachRows, c reach.Check) {
-	rows.cells[c.Cell.ID()] = true
-	rows.cells[c.Cell.PrincipalID()] = true
-	if c.Cell.Provider == route.ProviderAIGateway && (c.Cell.Group == "" || c.Cell.Group == reach.GroupGateway) {
-		rows.byGWProfile[c.Cell.Profile] = append(rows.byGWProfile[c.Cell.Profile], c)
-		if src, ok := registry.AIGatewaySourceProfile(c.Cell.Profile); ok {
-			norm := reach.Cell{Provider: route.ProviderDatabricks, Profile: src, Group: reach.GroupGateway, Model: c.Cell.Model}
-			rows.cells[norm.ID()] = true
-			rows.byGWProfile[src] = append(rows.byGWProfile[src], c)
-		}
+	if c.Cell.Provider == route.ProviderAIGateway {
 		return
 	}
-	if c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupGateway {
-		rows.byGWProfile[c.Cell.Profile] = append(rows.byGWProfile[c.Cell.Profile], c)
-		gwID := registry.AIGatewayProfileID(c.Cell.Profile)
-		rows.byGWProfile[gwID] = append(rows.byGWProfile[gwID], c)
+	rows.cells[c.Cell.ID()] = true
+	rows.cells[c.Cell.PrincipalID()] = true
+}
+
+// PurgeLegacyDatabricksState removes retired ai-gateway, gw-*, and unconfigured Databricks entries under providers.
+func PurgeLegacyDatabricksState(ctx context.Context, reg *registry.Registry) {
+	if reg == nil || len(reg.AllProfiles(route.ProviderAIGateway)) > 0 {
+		return
+	}
+	keep := map[route.ProfileID]bool{}
+	for _, prof := range reg.AllProfiles(route.ProviderDatabricks) {
+		keep[prof.ID] = true
+	}
+	if len(keep) == 0 {
+		return
+	}
+	provDir := filepath.Join(paths.StateDir(), "providers")
+	reachPath := filepath.Join(provDir, "reach.db")
+	if _, err := os.Stat(reachPath); err == nil {
+		if db, err := reachdb.Open(ctx, reachPath); err == nil {
+			if n, _ := db.PurgeLegacyDatabricks(ctx, keep); n > 0 {
+				resetReachCache()
+			}
+			_ = db.Close()
+		}
+	}
+	_, _ = dbxServedCache().PurgeLegacyDatabricks(keep)
+	quotaPath := filepath.Join(provDir, "quota.json")
+	if _, err := os.Stat(quotaPath); err == nil {
+		if tr, err := quota.NewTracker(quotaPath); err == nil {
+			_, _ = tr.PurgeLegacyDatabricks(keep)
+		}
 	}
 }
 

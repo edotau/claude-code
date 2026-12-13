@@ -10,7 +10,6 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	dbx "github.com/edotau/claude-code/internal/provider/databricks"
 	"github.com/edotau/claude-code/internal/provider/inventory"
-	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/store/reachdb"
 )
@@ -86,14 +85,8 @@ func LoadVSCodeVerified(ctx context.Context, path string) (map[string]bool, erro
 		switch {
 		case c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupServing:
 			set[VSCodeVerifiedKey(c.Cell.Profile, c.Cell.Model)] = true
-		case c.Cell.Provider == route.ProviderAIGateway:
-			set[VSCodeVerifiedKey(c.Cell.Profile, c.Cell.Model)] = true
-			if src, ok := registry.AIGatewaySourceProfile(c.Cell.Profile); ok {
-				set[VSCodeGatewayVerifiedKey(src, c.Cell.Model)] = true
-			}
 		case c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupGateway:
 			set[VSCodeGatewayVerifiedKey(c.Cell.Profile, c.Cell.Model)] = true
-			set[VSCodeVerifiedKey(registry.AIGatewayProfileID(c.Cell.Profile), c.Cell.Model)] = true
 		}
 	}
 	return set, err
@@ -151,14 +144,7 @@ func modelSurface(m reach.ServedModel, fallback route.Surface) route.Surface {
 func isVSCodeModelVerified(profile route.ProfileID, surf route.Surface, modelID string, verified map[string]bool) bool {
 	plain := route.ModelID(strings.TrimPrefix(strings.TrimPrefix(modelID, "databricks-"), "system.ai."))
 	if surf == route.SurfaceGateway {
-		if verified[VSCodeGatewayVerifiedKey(profile, plain)] ||
-			verified[VSCodeVerifiedKey(registry.AIGatewayProfileID(profile), plain)] {
-			return true
-		}
-		if src, ok := registry.AIGatewaySourceProfile(profile); ok {
-			return verified[VSCodeGatewayVerifiedKey(src, plain)] || verified[VSCodeVerifiedKey(profile, plain)]
-		}
-		return false
+		return verified[VSCodeGatewayVerifiedKey(profile, plain)]
 	}
 	return verified[VSCodeVerifiedKey(profile, plain)]
 }
@@ -336,10 +322,10 @@ func effectiveVSCodeSurface(ch dbx.ProfileCheck) route.Surface {
 	return cmp.Or(ch.Surface, route.SurfaceServing)
 }
 
-// betterVSCodeTab prefers canonical workspace tabs over gw-* mirrors, then healthy own-auth, then user OAuth over M2M.
+// betterVSCodeTab prefers serving workspace checks over gateway-only checks, then healthy own-auth, then user OAuth.
 func betterVSCodeTab(cur, next dbx.ProfileCheck) bool {
-	curWorkspace := !isMirroredGatewayTab(cur)
-	nextWorkspace := !isMirroredGatewayTab(next)
+	curWorkspace := cur.Surface != route.SurfaceGateway
+	nextWorkspace := next.Surface != route.SurfaceGateway
 	if curWorkspace != nextWorkspace {
 		return nextWorkspace
 	}
@@ -348,11 +334,6 @@ func betterVSCodeTab(cur, next dbx.ProfileCheck) bool {
 		return nextOK
 	}
 	return string(cur.Account.Auth.Kind) == "m2m" && string(next.Account.Auth.Kind) != "m2m"
-}
-
-func isMirroredGatewayTab(ch dbx.ProfileCheck) bool {
-	return ch.Account.Provider == route.ProviderAIGateway ||
-		strings.HasPrefix(string(ch.Profile), registry.AIGatewayProfilePrefix)
 }
 
 func isOwnAuthHealthy(ch dbx.ProfileCheck) bool {
@@ -375,11 +356,7 @@ func vscodeTabKey(ch dbx.ProfileCheck) string {
 	host := strings.TrimRight(strings.ToLower(strings.TrimSpace(ch.Host)), "/")
 	host = strings.TrimSuffix(host, "/ai-gateway")
 	if host == "" {
-		prof := ch.Profile
-		if src, ok := registry.AIGatewaySourceProfile(prof); ok {
-			prof = src
-		}
-		return "dbx:" + string(prof)
+		return "dbx:" + string(ch.Profile)
 	}
 	return "dbx:" + host
 }

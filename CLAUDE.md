@@ -58,6 +58,8 @@ Dispatch with the roster types in `agents/` rather than generic built-ins (`rule
 ## Working guidelines
 
 - Lead with the result; no filler, praise, or hyperbole. State exact file paths, commands, and observations.
+- For 2+ independent in-session lookups, code slices, or scripts, batch them in `harness` MCP `run_goroutines`
+  (barrier-free Go DAG, zero subagent cold-start) or `run_script` (`read_only: true` for single-pass raw inspection).
 - Keep functions <= 50 lines, files <= 1200 lines, imports <= 25, nesting <= 4; one-line comments <= 120 chars
   explaining why, invariants, or gotchas.
 - Edit in disjoint worktrees when running parallel lanes; root-shared files (`go.mod`, `go.sum`, `internal/assets/layers.toml`,

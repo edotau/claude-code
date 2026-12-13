@@ -180,8 +180,7 @@ func promptUser() string {
 	return "user"
 }
 
-// sessionProfile reads the profile a harness launch routed through the loopback proxy (/p/<profile>).
-func sessionProfile() (string, bool) {
+func proxyBasePath() (string, bool) {
 	raw := cmp.Or(
 		os.Getenv("ANTHROPIC_BASE_URL"),
 		os.Getenv("AGY_LLM_GATEWAY_URL"),
@@ -192,7 +191,16 @@ func sessionProfile() (string, bool) {
 	if err != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") {
 		return "", false
 	}
-	rest, ok := strings.CutPrefix(u.Path, "/p/")
+	return u.Path, true
+}
+
+// sessionProfile reads the profile a harness launch routed through the loopback proxy (/p/<profile>).
+func sessionProfile() (string, bool) {
+	path, ok := proxyBasePath()
+	if !ok {
+		return "", false
+	}
+	rest, ok := strings.CutPrefix(path, "/p/")
 	if !ok {
 		return "", false
 	}
@@ -200,11 +208,26 @@ func sessionProfile() (string, bool) {
 	return name, name != ""
 }
 
+func sessionGatewayTag() bool {
+	path, ok := proxyBasePath()
+	if !ok {
+		return false
+	}
+	if path == "/g" || strings.HasPrefix(path, "/g/") {
+		return true
+	}
+	if rest, ok := strings.CutPrefix(path, "/p/"); ok {
+		_, tail, has := strings.Cut(rest, "/")
+		return has && (tail == "g" || strings.HasPrefix(tail, "g/"))
+	}
+	return false
+}
+
 func routedModelPrefix(profile string, routed bool) string {
 	if !routed || profile == "" {
 		return ""
 	}
-	if strings.HasPrefix(profile, "gw-") || profile == "ai-gateway" {
+	if profile == "ai-gateway" || sessionGatewayTag() {
 		return "system.ai."
 	}
 	switch profile {
@@ -212,9 +235,6 @@ func routedModelPrefix(profile string, routed bool) string {
 		return databricksPrefix(profile)
 	case "ultra", "api", "agy", "gemini-api", "chatgpt", "openai-api", "magnitude":
 		return ""
-	}
-	if strings.HasPrefix(profile, "digitalbtd-") {
-		return databricksPrefix(profile)
 	}
 	switch profileProvider(profile) {
 	case route.ProviderAIGateway:
@@ -292,10 +312,7 @@ func gatewaySegment(state quota.Snapshot, profile string, now time.Time) string 
 }
 
 func gatewayProfileMatches(loginProf route.ProfileID, activeProfile string) bool {
-	if string(loginProf) == activeProfile {
-		return true
-	}
-	return strings.TrimPrefix(string(loginProf), "gw-") == strings.TrimPrefix(activeProfile, "gw-")
+	return string(loginProf) == activeProfile
 }
 
 func formatGatewayHoldSegment(g quota.Gateway, until time.Time) string {
@@ -386,7 +403,6 @@ func cachedServedModel(profile, prefix, id string) (string, bool) {
 	}
 	cache := inventory.NewServedCache(filepath.Join(paths.StateDir(), "providers", "served-cache.json"), 0)
 	keys := []string{
-		string(route.ProviderAIGateway.Login(route.ProfileID(profile))),
 		string(route.ProviderDatabricks.Login(route.ProfileID(profile))),
 	}
 	if prefix == "system.ai." {

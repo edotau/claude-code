@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
-	"time"
 
+	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/driver/pi"
@@ -72,7 +72,9 @@ func startDaemonPiPool(addr string, store *vault.Store, signer *auth.SessionSign
 		Instructions: PiInstructionFiles(),
 	})
 	pool.Warm(paths.ConfigDir(), false)
-	pool.Warm(paths.ConfigDir(), true)
+	for range max(1, topo.Leaf.WarmWorkers) {
+		pool.Warm(paths.ConfigDir(), true)
+	}
 	return piPoolAdapter{pool: pool}, func() { _ = pool.Close() }
 }
 
@@ -233,13 +235,8 @@ func verifiedWorkspacePoolModels(ctx context.Context, reg *registry.Registry) (d
 		log.Warn("not verified: run claude-code gateway models --discover")
 	}
 	gwSet := map[string]bool{}
-	for _, prof := range reg.AIGatewayProfiles() {
-		for _, c := range rows.byGWProfile[prof.ID] {
-			gwSet[string(c.Cell.Model)] = true
-		}
-	}
-	for _, prof := range reg.DatabricksProfiles() {
-		for _, c := range rows.byGWProfile[prof.ID] {
+	for _, c := range rows.checks {
+		if c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupGateway && dbxEnabled[c.Cell.Profile] {
 			dbxSet[string(c.Cell.Model)] = true
 			gwSet[string(c.Cell.Model)] = true
 		}
@@ -268,32 +265,11 @@ func collectPoolModelsFor(reg *registry.Registry, cat interface{ IDs() []route.M
 
 // DaemonPiPoolRun returns a PoolRunFunc backed by the running proxy daemon's warm Pi pool; nil falls back to cold Pi.
 func DaemonPiPoolRun(ctx context.Context) pi.PoolRunFunc {
-	st, err := proxyController{}.lifecycle().Status(ctx)
-	if err != nil || !st.Healthy || st.Health == nil || st.Health.Addr == "" {
+	addr, tok, ok := daemonClientAuth(ctx, route.AgentClaude)
+	if !ok {
 		return nil
 	}
-	store, err := OpenVaultStore(ctx, "")
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = store.Close() }()
-	minter, err := proxyMinter(ctx, store)
-	if err != nil {
-		return nil
-	}
-	profiles, err := clientTokenProfiles(store, "")
-	if err != nil {
-		return nil
-	}
-	tok, err := minter.Mint(auth.SessionClaims{
-		Profiles:  profiles,
-		ExpiresAt: time.Now().Add(clientTokenTTL).Unix(),
-		Agent:     route.AgentClaude,
-	})
-	if err != nil {
-		return nil
-	}
-	client := daemon.NewWorkerClient(st.Health.Addr, tok)
+	client := daemon.NewWorkerClient(addr, tok)
 	return func(ctx context.Context, req pi.PoolRequest, onLine func(line []byte) error) error {
 		return client.RunStream(ctx, req, onLine)
 	}

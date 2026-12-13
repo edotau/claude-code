@@ -11,9 +11,10 @@ import (
 const dagSectionID instruction.SectionID = "harness/dag#barrier-free"
 
 const dagBlockText = "<dag-execution>\n" +
-	"Execute independent shell/tool steps as a barrier-free slot-filling DAG via run_goroutines " +
-	"(declaring key + optional after/owns; tasks start immediately as slots open and dependencies clear, " +
-	"with no wave barriers or subagent overhead). For multi-agent work, use " +
+	"Execute independent shell/tool/slice steps as a barrier-free slot-filling DAG via run_goroutines " +
+	"(declaring key + optional after/owns, read_only: true for lookups; tasks start immediately as slots open " +
+	"and dependencies clear, with no wave barriers or subagent overhead), or use run_script (read_only: true) " +
+	"for single-pass SQLite/JSON/multi-file aggregation. For multi-agent work, use " +
 	"claude-code agents dispatch --mode goroutines --brief ...\n" +
 	"</dag-execution>"
 
@@ -25,6 +26,11 @@ var dagKeywords = []string{
 	"series of commands",
 	"all three",
 	"across all",
+	"across ",
+	"sweep",
+	"audit",
+	"evaluate",
+	"compare",
 }
 
 var dagActionVerbs = []string{

@@ -3,6 +3,7 @@ package pi
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -233,6 +234,7 @@ type worker struct {
 	stderr   tail
 	cwd      string
 	tools    bool
+	fresh    bool
 	lastUsed time.Time
 	dead     atomic.Bool
 	stopOnce sync.Once
@@ -373,9 +375,13 @@ func (p *Pool) acquire(ctx context.Context, cwd string, tools bool) (*worker, bo
 		picked = w
 		break
 	}
+	refill := picked != nil && len(p.idle) < p.warmFloor
 	p.mu.Unlock()
 	stopWorkers(expired)
 	if picked != nil {
+		if refill {
+			p.Warm(wantDir, tools)
+		}
 		return picked, true, nil
 	}
 	w, err := p.spawnWorker(ctx, wantDir, tools)
@@ -480,7 +486,7 @@ func (p *Pool) spawnWorker(ctx context.Context, cwd string, tools bool) (*worker
 	}
 	w := &worker{
 		cmd: cmd, stdin: stdin, lines: make(chan workerLine, 64), quit: make(chan struct{}),
-		cwd: canonicalDir(cwd), tools: tools, lastUsed: time.Now(),
+		cwd: canonicalDir(cwd), tools: tools, fresh: true, lastUsed: time.Now(),
 	}
 	cmd.Stderr = &w.stderr
 	if err := cmd.Start(); err != nil {
@@ -520,25 +526,17 @@ func (p *Pool) executeTurn(
 	id := p.seq.Add(1)
 	cctx, cancel := context.WithTimeout(ctx, workerControlWait)
 	defer cancel()
-	if err := w.openSession(cctx, id, p.sessionDir, req.Session); err != nil {
+	skipNew := w.fresh && req.Session == ""
+	w.fresh = false
+	if !skipNew {
+		if err := w.openSession(cctx, id, p.sessionDir, req.Session); err != nil {
+			return false, err
+		}
+	}
+	wantSession := p.sessionDir != "" || req.Session != ""
+	session, err := w.configureTurn(cctx, id, req, wantSession, p.logger)
+	if err != nil {
 		return false, err
-	}
-	// new_session resets Pi's active model to models[0], so set_model must run after every session reset.
-	sm := map[string]any{"id": fmt.Sprintf("sm-%d", id), "type": "set_model", "provider": req.Provider, "modelId": req.Model}
-	if err := w.control(cctx, sm); err != nil {
-		return false, err
-	}
-	level := req.Effort
-	if level == "" {
-		level = "off"
-	}
-	th := map[string]any{"id": fmt.Sprintf("th-%d", id), "type": "set_thinking_level", "level": level}
-	if err := w.control(cctx, th); err != nil {
-		p.logger.DispatchAttrs(req.logValue()).Warn("pi set_thinking_level failed", "level", level, "error", err)
-	}
-	var session string
-	if p.sessionDir != "" || req.Session != "" {
-		session, _ = w.sessionID(cctx, fmt.Sprintf("gs-%d", id)) // empty when Pi does not say; the turn still runs
 	}
 	if err := w.prepareTurn(cctx, id, req); err != nil {
 		return false, err
@@ -551,6 +549,73 @@ func (p *Pool) executeTurn(
 		return false, err
 	}
 	return w.streamUntilSettled(ctx, emit)
+}
+
+// configureTurn pipelines set_model, set_thinking_level, and optional get_state in one burst over w.stdin.
+func (w *worker) configureTurn(
+	ctx context.Context, id int64, req PoolRequest, wantSession bool, logger *logx.Logger,
+) (string, error) {
+	smID, thID, gsID := fmt.Sprintf("sm-%d", id), fmt.Sprintf("th-%d", id), ""
+	level := cmp.Or(req.Effort, "off")
+	cmds := []map[string]any{
+		{"id": smID, "type": "set_model", "provider": req.Provider, "modelId": req.Model},
+		{"id": thID, "type": "set_thinking_level", "level": level},
+	}
+	if wantSession {
+		gsID = fmt.Sprintf("gs-%d", id)
+		cmds = append(cmds, map[string]any{"id": gsID, "type": "get_state"})
+	}
+	for _, cmd := range cmds {
+		if err := w.writeJSON(cmd); err != nil {
+			return "", err
+		}
+	}
+	return w.awaitConfigureTurn(ctx, req, level, smID, thID, gsID, len(cmds), logger)
+}
+
+func (w *worker) awaitConfigureTurn(
+	ctx context.Context, req PoolRequest, level, smID, thID, gsID string, pending int, logger *logx.Logger,
+) (string, error) {
+	var session string
+	var smErr error
+	for pending > 0 {
+		line, err := w.readLineCtx(ctx)
+		if err != nil {
+			return "", err
+		}
+		var ev struct {
+			Type    string `json:"type"`
+			ID      string `json:"id"`
+			Method  string `json:"method"`
+			Success *bool  `json:"success"`
+			Error   string `json:"error"`
+			Data    struct {
+				Cancelled bool   `json:"cancelled"`
+				SessionID string `json:"sessionId"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(line, &ev) != nil || w.cancelDialog(ev.Type, ev.Method, ev.ID) || ev.Type != "response" {
+			continue
+		}
+		switch ev.ID {
+		case smID:
+			pending--
+			if ev.Success != nil && !*ev.Success {
+				smErr = fmt.Errorf("pi rpc set_model: %s", ev.Error)
+			}
+		case thID:
+			pending--
+			if ev.Success != nil && !*ev.Success && logger != nil {
+				logger.DispatchAttrs(req.logValue()).Warn("pi set_thinking_level failed", "level", level, "error", ev.Error)
+			}
+		case gsID:
+			if gsID != "" {
+				pending--
+				session = ev.Data.SessionID
+			}
+		}
+	}
+	return session, smErr
 }
 
 // openSession starts a fresh session, or loads the file of the session this turn continues.
@@ -579,28 +644,7 @@ func (w *worker) prepareTurn(ctx context.Context, id int64, req PoolRequest) err
 	return w.control(ctx, map[string]any{"id": fmt.Sprintf("su-%d", id), "type": "prompt", "message": msg})
 }
 
-// sessionID asks the worker for the id of its current session.
-func (w *worker) sessionID(ctx context.Context, id string) (string, error) {
-	if err := w.writeJSON(map[string]any{"id": id, "type": "get_state"}); err != nil {
-		return "", err
-	}
-	for {
-		line, err := w.readLineCtx(ctx)
-		if err != nil {
-			return "", err
-		}
-		var ev struct {
-			Type string `json:"type"`
-			ID   string `json:"id"`
-			Data struct {
-				SessionID string `json:"sessionId"`
-			} `json:"data"`
-		}
-		if json.Unmarshal(line, &ev) == nil && ev.Type == "response" && ev.ID == id {
-			return ev.Data.SessionID, nil
-		}
-	}
-}
+// writeJSON encodes cmd as one JSONL line onto w.stdin.
 
 func (w *worker) writeJSON(cmd map[string]any) error {
 	raw, err := json.Marshal(cmd)

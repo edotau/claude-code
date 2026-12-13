@@ -64,6 +64,7 @@ export type ScriptRequest = {
   readonly session: string
   readonly language: Language
   readonly script: string
+  readonly read_only?: boolean
   readonly timeout_ms: number
 }
 
@@ -84,6 +85,7 @@ export const TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
   properties: {
     language: { type: 'string', enum: LANGUAGES, default: 'bash', description: 'Interpreter for the script' },
     script: { type: 'string', description: 'Script source; call tools as ordinary commands and print what you need' },
+    read_only: { type: 'boolean', description: 'True when the script makes no file edits (skips post-run format/lint scan)' },
     timeout_ms: { type: 'integer', minimum: 1, maximum: MAX_SCRIPT_TIMEOUT_MS, description: 'Wall-clock limit' },
   },
 }
@@ -99,9 +101,18 @@ export const requestOf = (input: unknown, ability: Ability, session: string): Re
   }
   const asked = num(input['timeout_ms'], DEFAULT_SCRIPT_TIMEOUT_MS)
   const timeout = Math.min(Math.max(1, Math.floor(asked)), MAX_SCRIPT_TIMEOUT_MS)
+  const readOnly = bool(input['read_only'], false)
   return {
     ok: true,
-    value: { schema: REQUEST_SCHEMA, ability, session, language: language as Language, script, timeout_ms: timeout },
+    value: {
+      schema: REQUEST_SCHEMA,
+      ability,
+      session,
+      language: language as Language,
+      script,
+      ...(readOnly ? { read_only: true } : {}),
+      timeout_ms: timeout,
+    },
   }
 }
 

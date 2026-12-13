@@ -40,6 +40,7 @@ type ScriptRequest struct {
 	Schema    int    `json:"schema"`
 	Language  string `json:"language"`
 	Script    string `json:"script"`
+	ReadOnly  bool   `json:"read_only,omitempty"`
 	TimeoutMS int    `json:"timeout_ms"`
 }
 
@@ -80,7 +81,7 @@ func ExecScript(ctx context.Context, req ScriptRequest) (ScriptResult, error) {
 
 // execScriptWithEnv runs one script with CODEMODE=on plus optional bridge env vars from the Meta-MCP hub.
 func execScriptWithEnv(ctx context.Context, req ScriptRequest, extraEnv []string) (ScriptResult, error) {
-	return execScriptRaw(ctx, req, extraEnv, true)
+	return execScriptRaw(ctx, req, extraEnv, !req.ReadOnly)
 }
 
 func execScriptRaw(ctx context.Context, req ScriptRequest, extraEnv []string, polish bool) (ScriptResult, error) {
@@ -239,6 +240,7 @@ func formatScriptResult(r ScriptResult) string {
 type mcpRunScriptArgs struct {
 	Language  string `json:"language,omitempty" jsonschema:"Interpreter: bash (default), sh, python, javascript, or go"`
 	Script    string `json:"script" jsonschema:"Script source to execute; print only the output you need"`
+	ReadOnly  bool   `json:"read_only,omitempty" jsonschema:"True when the script makes no file edits (skips post-run repo mtime walk and lint)"`
 	TimeoutMS int    `json:"timeout_ms,omitempty" jsonschema:"Wall-clock limit in milliseconds (default 120000, max 600000)"`
 }
 
@@ -301,7 +303,7 @@ func registerRunTool(s *mcp.Server, hub *Hub) {
 			return nil, ScriptResult{}, err
 		}
 		res, err := execScriptWithEnv(ctx, ScriptRequest{
-			Schema: ScriptSchema, Language: in.Language, Script: in.Script, TimeoutMS: in.TimeoutMS,
+			Schema: ScriptSchema, Language: in.Language, Script: in.Script, ReadOnly: in.ReadOnly, TimeoutMS: in.TimeoutMS,
 		}, extraEnv)
 		if err != nil {
 			return nil, ScriptResult{}, err

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/bank"
+	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/servers"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
@@ -176,19 +177,46 @@ func addServedModelsFor(reg *registry.Registry, into map[string]any) {
 	cache := dbxServedCache()
 	now := time.Now().UTC()
 	for _, spec := range reg.AllProviders() {
+		for alias, target := range spec.ModelAliases {
+			into[string(alias)] = struct{}{}
+			into[string(target)] = struct{}{}
+		}
 		for _, prof := range reg.Accounts(spec.ID) {
 			served, ok, _ := cache.Get(string(spec.ID.Login(prof.ID)), now)
-			if !ok {
-				continue
+			if ok {
+				addServedEntries(spec, prof, served, into)
 			}
-			for _, m := range served {
-				into[string(m.ID)] = struct{}{}
-				if m.Served != "" {
-					into[string(m.Served)] = struct{}{}
+			if spec.ID == route.ProviderDatabricks {
+				if gw, hasGW := cachedGatewayModelsForHost(cache, prof.WorkspaceHost); hasGW {
+					addGatewayModelNames(gw, into)
 				}
-				// A dispatch names the catalog id; opencode refuses a model its config does not list.
-				into[string(registry.CatalogModelFor(spec, prof, m.ID))] = struct{}{}
 			}
+		}
+	}
+	if entry, ok := cache.Entry(gatewayCacheKey); ok {
+		addGatewayModelNames(entry.Models, into)
+	}
+}
+
+func addServedEntries(spec registry.ProviderSpec, prof registry.ProfileSpec, served []reach.ServedModel, into map[string]any) {
+	for _, m := range served {
+		into[string(m.ID)] = struct{}{}
+		if m.Served != "" {
+			into[string(m.Served)] = struct{}{}
+		}
+		// A dispatch names the catalog id; opencode refuses a model its config does not list.
+		into[string(registry.CatalogModelFor(spec, prof, m.ID))] = struct{}{}
+	}
+}
+
+func addGatewayModelNames(modelsList []reach.ServedModel, into map[string]any) {
+	for _, m := range modelsList {
+		plain := strings.TrimPrefix(string(m.ID), gatewayServedPrefix)
+		if plain != "" {
+			into[plain] = struct{}{}
+		}
+		if m.Served != "" {
+			into[string(m.Served)] = struct{}{}
 		}
 	}
 }
@@ -211,20 +239,35 @@ func DaemonDispatchClient(ctx context.Context) *daemon.DispatchClient {
 	return daemon.NewDispatchClient(addr, tok)
 }
 
+func openVaultClientMinter(ctx context.Context) (*vault.Store, launch.Minter, error) {
+	if ro, err := OpenVaultReadOnly(ctx, ""); err == nil {
+		if minter, mErr := proxyMinter(ctx, ro); mErr == nil {
+			return ro, minter, nil
+		}
+		_ = ro.Close()
+	}
+	store, err := OpenVaultStore(ctx, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	minter, err := proxyMinter(ctx, store)
+	if err != nil {
+		_ = store.Close()
+		return nil, nil, err
+	}
+	return store, minter, nil
+}
+
 func daemonClientAuth(ctx context.Context, agent route.AgentID) (string, string, bool) {
 	st, err := proxyController{}.lifecycle().Status(ctx)
 	if err != nil || !st.Healthy || st.Health == nil || st.Health.Addr == "" {
 		return "", "", false
 	}
-	store, err := OpenVaultStore(ctx, "")
+	store, minter, err := openVaultClientMinter(ctx)
 	if err != nil {
 		return "", "", false
 	}
 	defer func() { _ = store.Close() }()
-	minter, err := proxyMinter(ctx, store)
-	if err != nil {
-		return "", "", false
-	}
 	profiles, err := clientTokenProfiles(store, "")
 	if err != nil {
 		return "", "", false

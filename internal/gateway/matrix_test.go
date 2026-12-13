@@ -238,10 +238,10 @@ func TestAIGatewayIsolationAndVerifiedLookup(t *testing.T) {
 	gwCheck.Endpoint = "https://dev.example/ai-gateway/gemini/v1beta"
 	seedTestReachDB(t, testReachCheck("dev", reach.GroupServing, "claude-sonnet-5-5", "databricks-claude-sonnet-5-5"), gwCheck)
 	verified := loadVerifiedCells(context.Background())
-	if !isAIGatewayVerified(verified, "gw-dev", "gemini-4-carbon") {
-		t.Fatal("expected transitional fallback to verify gw-dev/gemini-4-carbon from databricks gateway row")
+	if !isAIGatewayVerified(verified, "dev", "gemini-4-carbon") {
+		t.Fatal("expected dev/gemini-4-carbon to verify from databricks gateway row")
 	}
-	if isAIGatewayVerified(verified, "gw-dev", "claude-sonnet-5-5") {
+	if isAIGatewayVerified(verified, "dev", "claude-sonnet-5-5") {
 		t.Fatal("serving-only model should not verify on ai-gateway")
 	}
 	tbl, _ := table.LoadJSON([]byte(`{"schema":1,"pool":"databricks"}`))
@@ -357,7 +357,7 @@ func seedUnifiedWorkspaceInventory(t *testing.T) (*registry.Registry, *models.Ca
 	gwLegacy := reach.Check{
 		Schema: reach.MatrixSchema,
 		Cell: reach.Cell{
-			Provider: route.ProviderAIGateway, Profile: "gw-dev", Group: reach.GroupGateway,
+			Provider: route.ProviderDatabricks, Profile: "dev", Group: reach.GroupGateway,
 			Model: "claude-sonnet-5-5", Host: "https://dev.example", Auth: reach.AuthM2M,
 		},
 		Served: "system.ai.claude-sonnet-5-5", Wire: route.WireAnthropic,

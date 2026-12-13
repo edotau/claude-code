@@ -36,39 +36,27 @@ func (g *gatewayGroup) endpoint(host string, wire route.Wire) (route.EndpointSpe
 	return eff, nil
 }
 
-// aiGatewayCellProfile maps an ok reach.db cell (native ai-gateway or legacy databricks gateway) to its gw-* profile.
+// aiGatewayCellProfile returns the workspace profile of a Databricks gateway reach.db cell.
 func aiGatewayCellProfile(cell reach.Cell) (route.ProfileID, bool) {
-	if cell.Provider == route.ProviderAIGateway && (cell.Group == "" || cell.Group == reach.GroupGateway) {
-		return cell.Profile, true
-	}
 	if cell.Provider == route.ProviderDatabricks && cell.Group == reach.GroupGateway {
-		return registry.AIGatewayProfileID(cell.Profile), true
+		return cell.Profile, true
 	}
 	return "", false
 }
 
-// isAIGatewayVerified reports whether gwProfile (or workspace profile) has a verified AI Gateway row.
-func isAIGatewayVerified(v map[reach.CellID]bool, gwProfile route.ProfileID, plain route.ModelID) bool {
-	if v[reach.Cell{Provider: route.ProviderAIGateway, Profile: gwProfile, Group: reach.GroupGateway, Model: plain}.ID()] {
-		return true
-	}
-	if v[reach.Cell{Provider: route.ProviderDatabricks, Profile: gwProfile, Group: reach.GroupGateway, Model: plain}.ID()] {
-		return true
-	}
-	if src, ok := registry.AIGatewaySourceProfile(gwProfile); ok {
-		return v[reach.Cell{Provider: route.ProviderDatabricks, Profile: src, Group: reach.GroupGateway, Model: plain}.ID()]
-	}
-	return false
+// isAIGatewayVerified reports whether profile has a verified Databricks AI Gateway row.
+func isAIGatewayVerified(v map[reach.CellID]bool, profile route.ProfileID, plain route.ModelID) bool {
+	return gatewayVerified(v, profile, reach.GroupGateway, plain)
 }
 
-// aiGatewayProfileServedFrom builds an ai-gateway profile's listing from gateway cache models and reach.db rows.
+// aiGatewayProfileServedFrom builds a workspace's AI Gateway listing from gateway cache models and reach.db rows.
 func aiGatewayProfileServedFrom(
-	gwModels []reach.ServedModel, rows *reachRows, gwProfile route.ProfileID, verified map[reach.CellID]bool,
+	gwModels []reach.ServedModel, rows *reachRows, profile route.ProfileID, verified map[reach.CellID]bool,
 ) []reach.ServedModel {
 	byID := make(map[route.ModelID]reach.ServedModel, len(gwModels))
 	for _, m := range gwModels {
 		plain := route.ModelID(strings.TrimPrefix(string(m.ID), gatewayServedPrefix))
-		if !isAIGatewayVerified(verified, gwProfile, plain) {
+		if !isAIGatewayVerified(verified, profile, plain) {
 			continue
 		}
 		m.ID = plain
@@ -77,7 +65,10 @@ func aiGatewayProfileServedFrom(
 		byID[plain] = m
 	}
 	if rows != nil {
-		for _, c := range rows.byGWProfile[gwProfile] {
+		for _, c := range rows.checks {
+			if c.Cell.Provider != route.ProviderDatabricks || c.Cell.Group != reach.GroupGateway || c.Cell.Profile != profile {
+				continue
+			}
 			if _, exists := byID[c.Cell.Model]; exists {
 				continue
 			}
@@ -111,18 +102,6 @@ func AIGatewayVSCodeChecks(ctx context.Context, reg *registry.Registry, dbxCheck
 	cache := dbxServedCache()
 	now := time.Now().UTC()
 	var out []dbx.ProfileCheck
-	if legacy := reg.AIGatewayProfiles(); len(legacy) > 0 {
-		var gwModels []reach.ServedModel
-		if entry, ok := cache.Entry(gatewayCacheKey); ok {
-			gwModels = entry.Models
-		}
-		for _, prof := range legacy {
-			if served := aiGatewayProfileServedFrom(gwModels, rows, prof.ID, verified); len(served) > 0 {
-				out = append(out, buildAIGatewayProfileCheck(prof, served, byProfile, now))
-			}
-		}
-		return out
-	}
 	for _, prof := range reg.DatabricksProfiles() {
 		if prof.ManualOnly() || prof.Surface == route.SurfaceGateway {
 			continue
@@ -158,11 +137,7 @@ func buildAIGatewayProfileCheck(
 			Auth: reach.AccountAuth{Kind: prof.Auth, Health: reach.HealthOK},
 		},
 	}
-	srcID := prof.ID
-	if mapped, ok := registry.AIGatewaySourceProfile(prof.ID); ok {
-		srcID = mapped
-	}
-	if src, found := byProfile[srcID]; found {
+	if src, found := byProfile[prof.ID]; found {
 		ch.Host = cmp.Or(src.Host, ch.Host)
 		ch.Health = src.Health
 		ch.SP, ch.UserOAuth = src.SP, src.UserOAuth

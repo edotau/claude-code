@@ -207,14 +207,9 @@ func appendWorkspaceGatewayModelRows(
 	if !ok {
 		return rows
 	}
-	if src, mapped := registry.AIGatewaySourceProfile(profile); mapped {
-		profile = src
-	}
 	gwRows, gwLatest := loadAIGatewayVerifiedRows()
 	if gwRows != nil {
-		gwRows = &reachRows{
-			checks: gwRows.checks, cells: verifiedForRegistry(reg, gwRows.cells), byGWProfile: gwRows.byGWProfile,
-		}
+		gwRows = &reachRows{checks: gwRows.checks, cells: verifiedForRegistry(reg, gwRows.cells)}
 	}
 	rowProv := route.ProviderDatabricks
 	if askedProv == route.ProviderAIGateway {
@@ -251,11 +246,10 @@ func loadAIGatewayVerifiedRows() (*reachRows, map[route.ProfileID]time.Time) {
 	if err != nil {
 		return nil, latest
 	}
-	for gwProf, checks := range rows.byGWProfile {
-		for _, c := range checks {
-			if c.CheckedAt.After(latest[gwProf]) {
-				latest[gwProf] = c.CheckedAt
-			}
+	for _, c := range rows.checks {
+		if c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupGateway &&
+			c.CheckedAt.After(latest[c.Cell.Profile]) {
+			latest[c.Cell.Profile] = c.CheckedAt
 		}
 	}
 	return rows, latest

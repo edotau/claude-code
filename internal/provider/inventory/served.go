@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
@@ -156,6 +158,36 @@ func (c *ServedCache) PutFailure(key, host string, now time.Time) (ServedEntry, 
 	entry.RetryAt = now.UTC().Add(min(failedFetchStart<<min(entry.Failures-1, 3), failedFetchCap))
 	doc.Entries[key] = entry
 	return entry, c.save(doc)
+}
+
+// PurgeLegacyDatabricks drops retired ai-gateway·*, databricks·ai-gateway, and unconfigured Databricks login keys.
+func (c *ServedCache) PurgeLegacyDatabricks(keep map[route.ProfileID]bool) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	doc, err := c.load()
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	removed := 0
+	for k := range doc.Entries {
+		drop := strings.HasPrefix(k, string(route.ProviderAIGateway)+"·") || k == string(route.ProviderDatabricks)+"·ai-gateway"
+		if !drop {
+			if prof, ok := strings.CutPrefix(k, string(route.ProviderDatabricks)+"·"); ok && len(keep) > 0 && !keep[route.ProfileID(prof)] {
+				drop = true
+			}
+		}
+		if drop {
+			delete(doc.Entries, k)
+			removed++
+		}
+	}
+	if removed == 0 {
+		return 0, nil
+	}
+	return removed, c.save(doc)
 }
 
 func (c *ServedCache) loadReadOnly() (map[string]ServedEntry, error) {

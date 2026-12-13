@@ -88,6 +88,7 @@ func runDbxCheck(ctx context.Context, args []string, streams verb.IO) int {
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks check", err)
 	}
+	gateway.PurgeLegacyDatabricksState(ctx, reg)
 	// One Acquirer for the check and discovery: discovery reuses the tokens the check just minted or read.
 	acq := gateway.NewVaultAcquirer(f.vaultPath)
 	opts := provdbx.CheckOptions{ForceRefresh: f.refresh || f.all}

@@ -23,31 +23,42 @@ const (
 
 // run is shared runner state; only the reader goroutine emits and finishes, others flag cancel or close.
 type run struct {
-	spec        subagents.LaunchSpec
-	events      chan subagents.StreamMsg
-	closed      chan struct{} // Close was called: unblocks a send nobody will read
-	closeOnce   sync.Once
-	done        chan struct{}
-	comp        subagents.Completion
-	text        strings.Builder
-	reasoning   strings.Builder
-	pendingKind string
-	pending     strings.Builder
-	pendingAt   time.Time
-	usage       meter.Usage
-	canceled    atomic.Bool
-	sessionID   string
-	errMu       sync.Mutex
-	bgErr       error
+	spec         subagents.LaunchSpec
+	events       chan subagents.StreamMsg
+	closed       chan struct{} // Close was called: unblocks a send nobody will read
+	closeOnce    sync.Once
+	done         chan struct{}
+	comp         subagents.Completion
+	started      time.Time
+	firstTokenMS int64
+	text         strings.Builder
+	reasoning    strings.Builder
+	pendingKind  string
+	pending      strings.Builder
+	pendingAt    time.Time
+	usage        meter.Usage
+	canceled     atomic.Bool
+	sessionID    string
+	errMu        sync.Mutex
+	bgErr        error
 }
 
 func newRun(spec subagents.LaunchSpec) *run {
-	return &run{spec: spec, events: make(chan subagents.StreamMsg, eventBuffer), closed: make(chan struct{}),
-		done: make(chan struct{})}
+	return &run{spec: spec, started: time.Now(), events: make(chan subagents.StreamMsg, eventBuffer),
+		closed: make(chan struct{}), done: make(chan struct{})}
+}
+
+func (r *run) markFirstToken() {
+	if r.firstTokenMS == 0 && !r.started.IsZero() {
+		r.firstTokenMS = max(int64(1), time.Since(r.started).Milliseconds())
+	}
 }
 
 // emit flushes any buffered delta and sends one event; it never blocks past Close.
 func (r *run) emit(msg subagents.StreamMsg) {
+	if msg.Kind == subagents.StreamToolUse {
+		r.markFirstToken()
+	}
 	r.flushPending()
 	r.send(msg)
 }
@@ -99,11 +110,17 @@ func (r *run) flushPending() {
 
 // addText and addThinking both stream (coalesced) and keep the delta, so a cutoff can return what had arrived.
 func (r *run) addText(delta string, _ []byte) {
+	if delta != "" {
+		r.markFirstToken()
+	}
 	r.text.WriteString(delta)
 	r.queueDelta(subagents.StreamText, delta)
 }
 
 func (r *run) addThinking(delta string, _ []byte) {
+	if delta != "" {
+		r.markFirstToken()
+	}
 	r.reasoning.WriteString(delta)
 	r.queueDelta(subagents.StreamThinking, delta)
 }
@@ -131,7 +148,7 @@ func (r *run) finish(st status.DispatchStatus, kind status.ErrorKind, errText, a
 		st, kind = status.DispatchCanceled, status.ErrCanceled
 	}
 	r.comp = subagents.Completion{Trace: r.spec.Trace, Status: st, ErrorKind: kind, Error: errText, Route: r.spec.Route,
-		Budget: r.spec.Budget, Usage: r.usage, Abilities: r.spec.Abilities, At: time.Now()}
+		Budget: r.spec.Budget, Usage: r.usage, Abilities: r.spec.Abilities, FirstTokenMS: r.firstTokenMS, At: time.Now()}
 	if st == status.DispatchOK {
 		r.comp.Answer = answer
 	} else {

@@ -116,14 +116,6 @@ func verifiedCells(ctx context.Context, provider route.ProviderID, group reach.G
 			}
 			continue
 		}
-		if provider == route.ProviderDatabricks && group == reach.GroupGateway && c.Cell.Provider == route.ProviderAIGateway {
-			if src, ok := registry.AIGatewaySourceProfile(c.Cell.Profile); ok {
-				out = append(out, reach.Cell{
-					Provider: route.ProviderDatabricks, Profile: src, Group: reach.GroupGateway, Model: c.Cell.Model,
-				})
-			}
-			continue
-		}
 		if c.Cell.Provider == provider && c.Cell.Group == group {
 			out = append(out, c.Cell)
 		}

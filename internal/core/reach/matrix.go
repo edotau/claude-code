@@ -102,24 +102,6 @@ func (c Cell) PrincipalID() CellID {
 		"/" + string(c.Group) + "/" + string(c.Model))
 }
 
-// LegacyIDs returns profile-level and pre-unification gw-* fallback keys for verified-cell lookup.
-func (c Cell) LegacyIDs() []CellID {
-	base := c.ID()
-	if c.Provider == route.ProviderDatabricks && c.Group == GroupGateway {
-		gwProf := string(c.Profile)
-		if !strings.HasPrefix(gwProf, "gw-") {
-			gwProf = "gw-" + gwProf
-		}
-		return []CellID{base, CellID(string(route.ProviderAIGateway) + "·" + gwProf + "/" + string(GroupGateway) + "/" + string(c.Model))}
-	}
-	if c.Provider == route.ProviderAIGateway && (c.Group == "" || c.Group == GroupGateway) {
-		if src, ok := strings.CutPrefix(string(c.Profile), "gw-"); ok && src != "" {
-			return []CellID{base, CellID(string(route.ProviderDatabricks) + "·" + src + "/" + string(GroupGateway) + "/" + string(c.Model))}
-		}
-	}
-	return []CellID{base}
-}
-
 // Complete refuses a cell with any coordinate unset or malformed.
 func (c Cell) Complete() error {
 	pOK := c.Provider.Valid()

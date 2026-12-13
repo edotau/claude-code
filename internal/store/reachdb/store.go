@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
@@ -41,31 +40,6 @@ const columns = `provider, profile, grp, model, schema_version, host, auth, serv
 	http_status, error_kind, checked_at`
 
 const putSQL = `INSERT OR REPLACE INTO reach_checks (` + columns + `) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-
-const deleteLegacyGWSQL = `DELETE FROM reach_checks WHERE provider = 'ai-gateway' AND model = ? AND (` +
-	`profile = ? OR LOWER(RTRIM(REPLACE(REPLACE(TRIM(host), 'https://', ''), 'http://', ''), '/')) = ?)`
-
-func normReachHost(raw string) string {
-	h := strings.ToLower(strings.TrimSpace(raw))
-	h = strings.TrimPrefix(strings.TrimPrefix(h, "https://"), "http://")
-	return strings.TrimRight(h, "/")
-}
-
-type sqlExecer interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}
-
-func purgeLegacyGW(ctx context.Context, exec sqlExecer, c reach.Check) error {
-	if c.Cell.Provider != route.ProviderDatabricks || c.Cell.Group != reach.GroupGateway {
-		return nil
-	}
-	hostKey := normReachHost(c.Cell.Host)
-	if hostKey == "" {
-		hostKey = "\x00"
-	}
-	_, err := exec.ExecContext(ctx, deleteLegacyGWSQL, string(c.Cell.Model), "gw-"+string(c.Cell.Profile), hostKey)
-	return err
-}
 
 // putArgs lists a check's values in the order of columns.
 func putArgs(c reach.Check) []any {
@@ -126,9 +100,6 @@ func (s *Store) Put(ctx context.Context, c reach.Check) error {
 	if _, err := s.db.ExecContext(ctx, putSQL, putArgs(c)...); err != nil {
 		return fmt.Errorf("reachdb: put %s: %w", c.Cell.ID(), err)
 	}
-	if err := purgeLegacyGW(ctx, s.db, c); err != nil {
-		return fmt.Errorf("reachdb: purge legacy gateway %s: %w", c.Cell.ID(), err)
-	}
 	return nil
 }
 
@@ -149,9 +120,6 @@ func (s *Store) PutAll(ctx context.Context, checks []reach.Check) error {
 		if _, err := tx.ExecContext(ctx, putSQL, putArgs(c)...); err != nil {
 			return fmt.Errorf("reachdb: put %s: %w", c.Cell.ID(), err)
 		}
-		if err := purgeLegacyGW(ctx, tx, c); err != nil {
-			return fmt.Errorf("reachdb: purge legacy gateway %s: %w", c.Cell.ID(), err)
-		}
 	}
 	return tx.Commit()
 }
@@ -161,57 +129,47 @@ func (s *Store) List(ctx context.Context) ([]reach.Check, error) {
 	return s.query(ctx, "")
 }
 
-// Verified returns only ok checks, dropping legacy ai-gateway rows superseded by databricks gateway checks.
+// Verified returns only ok checks, excluding retired provider='ai-gateway' rows.
 func (s *Store) Verified(ctx context.Context) ([]reach.Check, error) {
-	all, err := s.List(ctx)
+	return s.query(ctx, "WHERE status = '"+string(reach.CheckOK)+"' AND provider != '"+string(route.ProviderAIGateway)+"'")
+}
+
+// PurgeLegacyDatabricks deletes retired ai-gateway, gw-*, and unconfigured Databricks profile rows from reach.db.
+func (s *Store) PurgeLegacyDatabricks(ctx context.Context, keep map[route.ProfileID]bool) (int64, error) {
+	res, err := s.db.ExecContext(ctx, "DELETE FROM reach_checks WHERE provider = 'ai-gateway' OR profile LIKE 'gw-%'")
 	if err != nil {
-		return nil, err
+		return 0, fmt.Errorf("reachdb: purge legacy ai-gateway: %w", err)
 	}
-	return filterVerifiedChecks(all), nil
-}
-
-func filterVerifiedChecks(all []reach.Check) []reach.Check {
-	byProf := map[[2]string]time.Time{}
-	byHost := map[[2]string]time.Time{}
-	for _, c := range all {
-		if c.Cell.Provider != route.ProviderDatabricks || c.Cell.Group != reach.GroupGateway {
-			continue
-		}
-		recordMaxCheckTime(byProf, [2]string{string(c.Cell.Profile), string(c.Cell.Model)}, c.CheckedAt)
-		if h := normReachHost(c.Cell.Host); h != "" {
-			recordMaxCheckTime(byHost, [2]string{h, string(c.Cell.Model)}, c.CheckedAt)
-		}
+	removed, _ := res.RowsAffected()
+	if len(keep) == 0 {
+		return removed, nil
 	}
-	out := make([]reach.Check, 0, len(all))
-	for _, c := range all {
-		if c.Status == reach.CheckOK && !supersededLegacyGW(c, byProf, byHost) {
-			out = append(out, c)
+	rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT profile FROM reach_checks WHERE provider = ?", string(route.ProviderDatabricks))
+	if err != nil {
+		return removed, fmt.Errorf("reachdb: list databricks profiles: %w", err)
+	}
+	var drop []string
+	for rows.Next() {
+		var prof string
+		if err := rows.Scan(&prof); err != nil {
+			_ = rows.Close()
+			return removed, err
+		}
+		if !keep[route.ProfileID(prof)] {
+			drop = append(drop, prof)
 		}
 	}
-	return out
-}
-
-func recordMaxCheckTime(m map[[2]string]time.Time, key [2]string, at time.Time) {
-	if at.After(m[key]) {
-		m[key] = at
-	}
-}
-
-func supersededLegacyGW(c reach.Check, byProf, byHost map[[2]string]time.Time) bool {
-	if c.Cell.Provider != route.ProviderAIGateway || (c.Cell.Group != "" && c.Cell.Group != reach.GroupGateway) {
-		return false
-	}
-	if src, ok := strings.CutPrefix(string(c.Cell.Profile), "gw-"); ok {
-		if ts := byProf[[2]string{src, string(c.Cell.Model)}]; !ts.IsZero() && !ts.Before(c.CheckedAt) {
-			return true
+	_ = rows.Close()
+	for _, prof := range drop {
+		r, err := s.db.ExecContext(ctx, "DELETE FROM reach_checks WHERE provider = ? AND profile = ?",
+			string(route.ProviderDatabricks), prof)
+		if err != nil {
+			return removed, fmt.Errorf("reachdb: purge databricks profile %q: %w", prof, err)
 		}
+		n, _ := r.RowsAffected()
+		removed += n
 	}
-	if h := normReachHost(c.Cell.Host); h != "" {
-		if ts := byHost[[2]string{h, string(c.Cell.Model)}]; !ts.IsZero() && !ts.Before(c.CheckedAt) {
-			return true
-		}
-	}
-	return false
+	return removed, nil
 }
 
 func (s *Store) query(ctx context.Context, where string) ([]reach.Check, error) {

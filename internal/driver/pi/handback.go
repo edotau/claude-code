@@ -233,10 +233,16 @@ const extraToolsJS = `  const CC_BIN = process.env.CLAUDE_CODE_BIN || __CC__;
                 slice: {
                   type: "object",
                   properties: {
+                    target: { type: "string" },
                     targets: { type: "array", items: { type: "string" } },
                     grep: { type: "string" },
+                    fixed_strings: { type: "boolean" },
+                    limit: { type: "integer" },
                     max_lines: { type: "integer" },
-                    no_callers: { type: "boolean" }
+                    context_lines: { type: "integer" },
+                    callers: { type: "integer" },
+                    no_callers: { type: "boolean" },
+                    tests: { type: "boolean" }
                   }
                 },
                 prompt: { type: "string" },

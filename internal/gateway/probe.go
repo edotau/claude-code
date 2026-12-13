@@ -40,7 +40,7 @@ func runGatewayProbe(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("gateway probe", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	provider := fs.String("provider", string(route.ProviderAIGateway), "provider whose cell is compared with its serving cell")
-	profile := fs.String("profile", "", "workspace profile, or its gw- mirror (default: the first ai-gateway profile)")
+	profile := fs.String("profile", "", "workspace profile (dev/qa/prod; default: first enabled Databricks workspace)")
 	model := fs.String("model", "", "plain model id to call once on each side")
 	wire := fs.String("wire", "", "force one wire on both sides (openai|anthropic|responses|gemini); default: each listing's")
 	timeout := fs.Duration("timeout", 30*time.Second, "time limit of each request")
@@ -115,22 +115,8 @@ func (p *prober) run(ctx context.Context, profile route.ProfileID, model route.M
 	return report, nil
 }
 
-// resolveProbeProfiles accepts a workspace profile (dev/qa/prod) or a legacy gw-* profile.
+// resolveProbeProfiles resolves a workspace profile (dev/qa/prod) for probing both serving and gateway surfaces.
 func (p *prober) resolveProbeProfiles(profile route.ProfileID) (route.ProviderID, route.ProfileID, route.ProfileID, error) {
-	if legacy := p.reg.AIGatewayProfiles(); len(legacy) > 0 {
-		if profile == "" {
-			src, _ := registry.AIGatewaySourceProfile(legacy[0].ID)
-			return route.ProviderAIGateway, legacy[0].ID, cmp.Or(src, legacy[0].ID), nil
-		}
-		gw := registry.AIGatewayProfileID(profile)
-		if _, _, ok := p.reg.Profile(route.ProviderAIGateway, gw); ok {
-			src, _ := registry.AIGatewaySourceProfile(gw)
-			return route.ProviderAIGateway, gw, cmp.Or(src, profile), nil
-		}
-	}
-	if src, ok := registry.AIGatewaySourceProfile(profile); ok {
-		profile = src
-	}
 	if profile == "" {
 		profs := p.reg.DatabricksProfiles()
 		if len(profs) == 0 {
@@ -198,8 +184,9 @@ func gatewayListedWire(ctx context.Context, host string, gwProfile route.Profile
 	if err != nil {
 		return "", false
 	}
-	for _, c := range rows.byGWProfile[gwProfile] {
-		if c.Cell.Model == model {
+	for _, c := range rows.checks {
+		if c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupGateway &&
+			c.Cell.Profile == gwProfile && c.Cell.Model == model {
 			return c.Wire, true
 		}
 	}

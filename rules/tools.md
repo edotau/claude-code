@@ -34,6 +34,19 @@ apply it. Rule table, evaluation order, shimmed tools and the decision log:
   `graph dependents <pkg>` and `graph impact <target>` (`rules/memory-graph.md`).
 - **Text:** `rtk rg -n <pattern>` or `git grep -n <pattern>` across tracked files.
 
+## In-session concurrency & code mode (`run_goroutines`, `run_script`)
+
+Served across every agent via the `harness` MCP server (`claude-code agents codemode --mcp`) and Pi's warm pool:
+
+- **Barrier-free single-agent DAG (`run_goroutines`):** when a turn needs 2+ independent `slice` queries, shell/Python
+  scripts, or MCP `call` steps, batch them in one `run_goroutines` call (`key`, optional `after`/`owns`, `read_only:
+  true`, upstream outputs in `CODEMODE_DEPS`). Tasks run concurrently in Go goroutines (~30–300 ms) with zero subagent
+  cold-start or prompt re-send.
+- **Single-pass raw scripting (`run_script`):** use `bash`, `sh`, `python`, `javascript`, or `go` to join or filter
+  SQLite, JSON, or multi-file state in one turn (`CODEMODE=on`, raw output without `rtk` truncation). Pass
+  `read_only: true` on inspection scripts to skip the post-run worktree mtime walk; omit it on scripted edits to get
+  automatic formatting and lint feedback.
+
 ## Off-context indexing & search (`ctx_search`, `ctx_execute`, `ctx_batch`)
 
 Served across every agent via the `harness` MCP server (`claude-code agents codemode --mcp`), the Pi `codemode` mod,

@@ -161,10 +161,10 @@ func TestLaunchModelListAIGateway(t *testing.T) {
 	c3.Endpoint = "https://dev.example/ai-gateway/anthropic"
 	seedTestReachDB(t, c1, c2, c3)
 	r := route.Resolved{
-		Agent: route.AgentGemini, Provider: route.ProviderAIGateway, Profile: "gw-dev",
+		Agent: route.AgentGemini, Provider: route.ProviderAIGateway, Profile: "dev",
 		Model: "gemini-4-carbon", Served: "system.ai.gemini-4-carbon", Wire: route.WireGemini, ViaProxy: true,
 	}
-	got := launchModelList(context.Background(), r, []route.ProfileID{"gw-dev"})
+	got := launchModelList(context.Background(), r, []route.ProfileID{"dev"})
 	if !slices.Equal(got, []string{"gemini-3-8-flash"}) {
 		t.Fatalf("launchModelList(ai-gateway) = %v, want [gemini-3-8-flash]", got)
 	}

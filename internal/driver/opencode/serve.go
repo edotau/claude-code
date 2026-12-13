@@ -65,8 +65,7 @@ type serveError struct {
 	Status  int    `json:"status"`
 }
 
-func (d *Driver) startServe(ctx context.Context, spec subagents.LaunchSpec, model *modelRef, env []string,
-	notes []string) (*serveRun, error) {
+func (d *Driver) startServe(ctx context.Context, spec subagents.LaunchSpec, model *modelRef, env []string) (*serveRun, error) {
 	holder, err := selfHolder()
 	if err != nil {
 		return nil, err
@@ -104,6 +103,10 @@ func (d *Driver) startServe(ctx context.Context, spec subagents.LaunchSpec, mode
 			err = errors.Join(err, body.Close())
 		}
 		return nil, errors.Join(err, mgr.Release(context.Background(), grant.Lease.Lease, true))
+	}
+	var notes []string
+	if !grant.Warm {
+		notes = d.versionNotes(ctx)
 	}
 	go s.loop(body, notes)
 	return s, nil

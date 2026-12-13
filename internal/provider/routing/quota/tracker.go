@@ -351,6 +351,61 @@ func failureWait(strikes int) time.Duration {
 	return wait*3/4 + rand.N(wait/4+1)
 }
 
+// PurgeLegacyDatabricks drops retired ai-gateway·*, gw-*, and unconfigured Databricks login buckets from quota.json.
+func (t *Tracker) PurgeLegacyDatabricks(keep map[route.ProfileID]bool) (int, error) {
+	if t == nil {
+		return 0, nil
+	}
+	removed := 0
+	err := t.mutate(route.ProviderDatabricks.Login("dev"), "", time.Now().UTC(), func(state *Snapshot) bool {
+		removed = pruneLegacyDatabricksState(state, keep)
+		return removed > 0
+	})
+	return removed, err
+}
+
+func pruneLegacyDatabricksState(state *Snapshot, keep map[route.ProfileID]bool) int {
+	removed := 0
+	for login := range state.Holds {
+		if isLegacyDatabricksLogin(login, keep) {
+			delete(state.Holds, login)
+			removed++
+		}
+	}
+	for login := range state.Gateways {
+		if isLegacyDatabricksLogin(login, keep) {
+			delete(state.Gateways, login)
+			removed++
+		}
+	}
+	for login := range state.Subscriptions {
+		if isLegacyDatabricksLogin(login, keep) {
+			delete(state.Subscriptions, login)
+			removed++
+		}
+	}
+	for scope := range state.SurfaceHolds {
+		if login, _, _, ok := parseSurfaceScopeKey(scope); ok && isLegacyDatabricksLogin(login, keep) {
+			delete(state.SurfaceHolds, scope)
+			removed++
+		}
+	}
+	for scope := range state.SurfaceGateways {
+		if login, _, _, ok := parseSurfaceScopeKey(scope); ok && isLegacyDatabricksLogin(login, keep) {
+			delete(state.SurfaceGateways, scope)
+			removed++
+		}
+	}
+	return removed
+}
+
+func isLegacyDatabricksLogin(login route.LoginID, keep map[route.ProfileID]bool) bool {
+	if login.Provider() == route.ProviderAIGateway || strings.HasPrefix(string(login.Profile()), "gw-") {
+		return true
+	}
+	return login.Provider() == route.ProviderDatabricks && len(keep) > 0 && !keep[login.Profile()]
+}
+
 func (t *Tracker) record(login route.LoginID, model route.ModelID, hold Hold) error {
 	return t.mutate(login, model, hold.Seen, func(state *Snapshot) bool {
 		return applyHold(state, login, model, hold)

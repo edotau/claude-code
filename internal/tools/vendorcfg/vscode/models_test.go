@@ -22,8 +22,8 @@ func sampleVSCodeChecks() []dbx.ProfileCheck {
 			},
 		},
 		{
-			Profile: "gw-dev", Login: route.ProviderAIGateway.Login("gw-dev"),
-			Account: reach.AccountBinding{Provider: route.ProviderAIGateway, Profile: "gw-dev"},
+			Profile: "dev", Login: route.ProviderDatabricks.Login("dev"),
+			Account: reach.AccountBinding{Provider: route.ProviderDatabricks, Profile: "dev"},
 			Surface: route.SurfaceGateway, Host: "https://dev.example",
 			Models: []reach.ServedModel{
 				{ID: "system.ai.claude-fable-5-2-pre-efs-zdr", Wire: route.WireAnthropic, Ready: true, Family: "claude"},
@@ -37,9 +37,8 @@ func sampleVSCodeChecks() []dbx.ProfileCheck {
 func TestVSCodeModelsVerifiedFilter(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	verified := map[string]bool{
-		VSCodeVerifiedKey("dev", "claude-sonnet-5-5"):               true,
-		VSCodeVerifiedKey("gw-dev", "claude-fable-5-2-pre-efs-zdr"): true,
-		VSCodeGatewayVerifiedKey("dev", "gemini-4-carbon"):          true,
+		VSCodeVerifiedKey("dev", "claude-sonnet-5-5"):      true,
+		VSCodeGatewayVerifiedKey("dev", "gemini-4-carbon"): true,
 	}
 	resp := VSCodeModels(sampleVSCodeChecks(), nil, verified, filepath.Join(t.TempDir(), "state.json"), "127.0.0.1:18765", now)
 	if len(resp.Profiles) != 1 || resp.Profiles[0].Profile != "dev" {

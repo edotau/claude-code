@@ -327,6 +327,7 @@ func discoverRows(
 	if err := db.PutAll(ctx, run); err != nil {
 		return nil, nil, err
 	}
+	PurgeLegacyDatabricksState(ctx, r.caller.reg)
 	resetReachCache()
 	clearVerifiedCooldowns(provDir, run)
 	all, err := db.List(ctx)

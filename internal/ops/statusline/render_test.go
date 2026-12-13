@@ -63,9 +63,9 @@ func TestGradientEndpointLabels(t *testing.T) {
 		t.Fatalf("google gemini-api statusline = %q, want model id only without profile/provider", gapi)
 	}
 
-	t.Setenv("AGY_LLM_GATEWAY_URL", "http://127.0.0.1:18765/p/gw-dev")
+	t.Setenv("AGY_LLM_GATEWAY_URL", "http://127.0.0.1:18765/p/dev/g")
 	dbxGW := RenderGradient(Input{Model: ModelInput{ID: "gemini-4-carbon"}}, false)
-	if !strings.Contains(dbxGW, "system.ai.gemini-4-carbon") || strings.Contains(dbxGW, "gw-dev") || strings.Contains(dbxGW, "databricks") {
+	if !strings.Contains(dbxGW, "system.ai.gemini-4-carbon") || strings.Contains(dbxGW, "/p/dev") || strings.Contains(dbxGW, "databricks") {
 		t.Fatalf("ai-gateway statusline = %q, want full served model id without profile/provider", dbxGW)
 	}
 

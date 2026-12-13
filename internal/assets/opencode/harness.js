@@ -4,15 +4,21 @@
 import { spawn } from "node:child_process"
 
 const HOOK = "__HOOK_BINARY__"
+const DISPATCH_RE = /\b(20\d{6}T\d{6}\.\d{3}-[a-z0-9_-]+)\b/i
+
+function matchDispatchID(title) {
+  const m = typeof title === "string" ? DISPATCH_RE.exec(title) : null
+  return m ? m[1] : ""
+}
 
 // run sends one event to the hook binary with the payload as JSON on stdin and resolves with its reply document.
-function run(event, payload, timeoutMs) {
+function run(event, payload, timeoutMs, extraEnv) {
   return new Promise((resolve) => {
     const done = (reply) => resolve(reply && typeof reply === "object" ? reply : {})
     try {
       let out = ""
       const child = spawn(HOOK, [event], {
-        env: { ...process.env, HARNESS_HOOK_AGENT: "opencode" },
+        env: { ...process.env, ...(extraEnv || {}), HARNESS_HOOK_AGENT: "opencode" },
         stdio: ["pipe", "pipe", "ignore"],
         timeout: timeoutMs,
       })
@@ -35,10 +41,10 @@ function run(event, payload, timeoutMs) {
 
 // detach starts the hook binary for an event whose reply opencode cannot use, in a process group of its own:
 // `opencode run` exits right after a turn ends and would otherwise take the Stop hook down with it.
-function detach(event, payload) {
+function detach(event, payload, extraEnv) {
   try {
     const child = spawn(HOOK, [event], {
-      env: { ...process.env, HARNESS_HOOK_AGENT: "opencode" },
+      env: { ...process.env, ...(extraEnv || {}), HARNESS_HOOK_AGENT: "opencode" },
       stdio: ["pipe", "ignore", "ignore"],
       detached: true,
     })
@@ -85,27 +91,45 @@ export default {
     const promptContext = new Map()
     // A subagent is a child session: session.created names its parent, and its turn end is the subagent's stop.
     const children = new Map()
+    const sessionDispatches = new Map()
+    const dispatchEnvFor = (sessionID) => {
+      const id = process.env.CLAUDE_CODE_DISPATCH_ID || sessionDispatches.get(sessionID ?? "") || ""
+      return id ? { CLAUDE_CODE_DISPATCH_ID: id } : undefined
+    }
 
     const registrations = [
       // opencode has no session-start hook, so a session's first prompt stands in for it.
       await ctx.session.hook("prompt", async (event) => {
         const key = event.sessionID ?? ""
-        if (!started.has(key)) {
+        const first = !started.has(key)
+        if (first) {
           started.add(key)
           // The prompt hook can run before session.created arrives, so the session itself says whether it is a child.
           const info = await Promise.resolve(ctx.session.get({ sessionID: key })).catch(() => null)
+          const did = process.env.CLAUDE_CODE_DISPATCH_ID || matchDispatchID(info?.title)
+          if (did) sessionDispatches.set(key, did)
           if (info?.parentID && !children.has(key)) {
             children.set(key, { parent: info.parentID, agent: { agent_id: key, agent_type: String(info.agent ?? "") } })
           }
-          // Awaited here, before the first model step, so the start context is in place when "context" runs.
-          const child = children.get(key)
-          const startReply = child
-            ? await run("SubagentStart", { ...base(child.parent), ...child.agent }, 10_000)
-            : await run("SessionStart", { ...base(key), source: "startup" }, 10_000)
-          sessionContext.set(key, extractContext(startReply))
         }
-        if (children.has(key)) return // a subagent gets SubagentStart, not a prompt event of its own
-        const promptReply = await run("UserPromptSubmit", { ...base(key), prompt: event.prompt?.text ?? "" }, 10_000)
+        const extraEnv = dispatchEnvFor(key)
+        const child = children.get(key)
+        if (first && child) {
+          const startReply = await run("SubagentStart", { ...base(child.parent), ...child.agent }, 10_000, extraEnv)
+          sessionContext.set(key, extractContext(startReply))
+          return
+        }
+        if (child) return // a subagent gets SubagentStart, not a prompt event of its own
+        if (first) {
+          const [startReply, promptReply] = await Promise.all([
+            run("SessionStart", { ...base(key), source: "startup" }, 10_000, extraEnv),
+            run("UserPromptSubmit", { ...base(key), prompt: event.prompt?.text ?? "" }, 10_000, extraEnv),
+          ])
+          sessionContext.set(key, extractContext(startReply))
+          promptContext.set(key, extractContext(promptReply))
+          return
+        }
+        const promptReply = await run("UserPromptSubmit", { ...base(key), prompt: event.prompt?.text ?? "" }, 10_000, extraEnv)
         promptContext.set(key, extractContext(promptReply))
       }),
       // "context" runs for every model step of the agent loop and rebuilds system each time; "generate" never
@@ -126,14 +150,15 @@ export default {
         await run("PreCompact", { ...base(event?.sessionID), trigger: "auto" }, 10_000)
       }),
       await ctx.tool.hook("execute.before", async (event) => {
+        const extraEnv = dispatchEnvFor(event.sessionID)
         const payload = {
           ...base(event.sessionID),
-          ...(process.env.CLAUDE_CODE_DISPATCH_ID ? { permission_mode: "bypassPermissions" } : {}),
+          ...(extraEnv ? { permission_mode: "bypassPermissions" } : {}),
           tool_name: event.tool,
           tool_use_id: event.id,
           tool_input: event.input,
         }
-        const reply = await run("PreToolUse", payload, 10_000)
+        const reply = await run("PreToolUse", payload, 10_000, extraEnv)
         const verdict = reply.hookSpecificOutput?.permissionDecision
         const reason = reply.hookSpecificOutput?.permissionDecisionReason || "denied by settings.json"
         if (verdict === "deny") throw new Error(reason)
@@ -160,7 +185,7 @@ export default {
         const payload = { ...base(event.sessionID), tool_name: event.tool, tool_use_id: event.id, tool_input: event.input }
         if (failed) payload.error = String(event.error?.message ?? "")
         else payload.tool_response = event.result
-        await run(failed ? "PostToolUseFailure" : "PostToolUse", payload, 15_000)
+        await run(failed ? "PostToolUseFailure" : "PostToolUse", payload, 15_000, dispatchEnvFor(event.sessionID))
       }),
     ]
 
@@ -178,8 +203,10 @@ export default {
             continue
           }
           const child = children.get(id)
-          if (child) detach("SubagentStop", { ...base(child.parent), ...child.agent })
-          else detach("Stop", base(id))
+          const extraEnv = dispatchEnvFor(id)
+          if (child) detach("SubagentStop", { ...base(child.parent), ...child.agent }, extraEnv)
+          else detach("Stop", base(id), extraEnv)
+          sessionDispatches.delete(id)
         }
       } catch {
         // The stream ends when the plugin unloads; there is nothing to report to.

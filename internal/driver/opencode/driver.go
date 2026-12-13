@@ -134,13 +134,12 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 	if err != nil {
 		return nil, err
 	}
-	notes := d.versionNotes(ctx)
 	env := withAbilityEnv(spec.Env, spec.Abilities)
 	switch spec.Route.Runner {
 	case route.RunnerServe:
-		return d.startServe(ctx, spec, model, env, notes)
+		return d.startServe(ctx, spec, model, env)
 	case route.RunnerCLI:
-		return d.startCLI(ctx, spec, model, env, notes)
+		return d.startCLI(ctx, spec, model, env, d.versionNotes(ctx))
 	}
 	return nil, fmt.Errorf("opencode: runner %q is not one of serve, cli", spec.Route.Runner)
 }

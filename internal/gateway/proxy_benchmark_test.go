@@ -35,14 +35,9 @@ func benchAIGatewayPlanInput() daemon.PlanInput {
 		Wire:  route.WireAnthropic,
 		Model: route.ModelID("claude-fable-5-2"),
 		Claims: auth.SessionClaims{
-			Agent: route.AgentClaude,
-			Nonce: "bench-gw-nonce",
-			Profiles: []route.ProfileID{
-				"gw-dev", "gw-qa", "gw-prod",
-				"gw-digitalbtd-digitalbtd-user-dev",
-				"gw-digitalbtd-digitalbtd-user-qa",
-				"gw-digitalbtd-digitalbtd-user-prod",
-			},
+			Agent:    route.AgentClaude,
+			Nonce:    "bench-gw-nonce",
+			Profiles: []route.ProfileID{"dev", "qa", "prod"},
 		},
 	}
 }
