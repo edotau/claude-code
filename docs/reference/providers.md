@@ -249,7 +249,17 @@ provider id stays valid.
 claude-code gateway models [--provider P] [--profile P] [--format text|json]
 claude-code gateway resolve <agent> [--provider P] [--profile P] [--model M] [--runner R] [--tier T]
   [--effort E] [--pool P] [--fallback none|pin|agents|all] [--direct] [--task "..."] [--format text|json]
+claude-code gateway probe --provider ai-gateway --model M [--profile P] [--wire W] [--timeout 30s]
+  [--format text|json]
 claude-code vault overlay <--get|--set|--rm> <providers|models|routing> [JSON]
 claude-code databricks profiles | check [--profile P] | login [--profile P]
 claude-code doctor credentials                             # read-only credential health
 ```
+
+`gateway probe` calls one model once on its `ai-gateway` cell and once on the paired workspace's `databricks`
+serving cell (one request of at most 16 tokens per side) and prints them side by side: reachable (a 2xx answer),
+HTTP status, connection setup (`connect_ms`), time to first byte and total latency from the ready connection, and
+whether the body decodes with the wire's codec (`reach.ProbeReport`, schema 1). It stores nothing itself: no
+`reach.db`, quota or ledger row, and it reads listings from cache only. It acquires the credential through the usual
+path (`internal/provider/auth`), which may cache a minted token in the vault. Findings exit 0; `--wire` forces one
+wire on both sides, and without it a model no listing names is shown as `not listed` and is not called.

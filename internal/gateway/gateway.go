@@ -76,6 +76,7 @@ func gatewaySpec(proxy ProxyController) verb.Spec {
 			{Name: "training", Group: "PROXY", Summary: "hold, release, wrap or inspect local training reroute", Run: runGatewayTraining},
 			{Name: "jev", Group: "PROXY", Summary: "enable, disable or inspect machine-local System One opt-in", Run: runGatewayJev},
 			{Name: "models", Group: "ROUTES", Summary: "list each login's served models, one row per provider, profile and model", Run: runGatewayModels},
+			{Name: "probe", Group: "ROUTES", Summary: "call one model once on its ai-gateway and serving cells, side by side", Run: runGatewayProbe},
 			{Name: "resolve", Group: "ROUTES", Args: "<agent>", Summary: "resolve an explainable route plan for an agent", Run: runGatewayResolve},
 		},
 		Notes:    []string{"Bare, resolves the route for --agent, then prints the proxy status."},
