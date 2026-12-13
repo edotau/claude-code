@@ -1,7 +1,6 @@
 package route
 
 import (
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -62,9 +61,7 @@ func (s TierPoolSpec) IdleTTL() time.Duration {
 func (s TierPoolSpec) Clone() TierPoolSpec {
 	out := s
 	out.Capabilities = slices.Clone(s.Capabilities)
-	if len(s.Route.Env) > 0 {
-		out.Route.Env = maps.Clone(s.Route.Env)
-	}
+	out.Route = s.Route.Clone()
 	return out
 }
 

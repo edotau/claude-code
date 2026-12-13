@@ -12,6 +12,7 @@ type Overlay struct {
 	Profile  ProfileID         `json:"profile,omitempty"`
 	Account  string            `json:"account,omitempty"`
 	Auth     AuthMode          `json:"auth,omitempty"`
+	Surface  Surface           `json:"surface,omitempty"`
 	Model    ModelID           `json:"model,omitempty"`
 	Runner   Runner            `json:"runner,omitempty"`
 	Tier     Tier              `json:"tier,omitempty"`
@@ -22,6 +23,14 @@ type Overlay struct {
 	Env      map[string]string `json:"env,omitempty"` // non-secret values or vault references, never credential bytes
 }
 
+// Clone returns a copy of o that shares no env map with the receiver.
+func (o Overlay) Clone() Overlay {
+	if len(o.Env) > 0 {
+		o.Env = maps.Clone(o.Env)
+	}
+	return o
+}
+
 // Valid checks supplied selectors without choosing defaults or imposing agent/provider compatibility policy.
 func (o Overlay) Valid() bool {
 	return (o.Agent == "" || o.Agent.Valid()) &&
@@ -29,6 +38,7 @@ func (o Overlay) Valid() bool {
 		(o.Profile == "" || o.Profile.Valid()) &&
 		(o.Account == "" || Account(o.Account).Valid()) &&
 		(o.Auth == "" || o.Auth.Valid()) &&
+		(o.Surface == "" || o.Surface.Valid()) &&
 		(o.Model == "" || o.Model.Valid()) &&
 		(o.Runner == "" || o.Runner.Valid() || o.Runner == RunnerAuto) &&
 		(o.Tier == "" || o.Tier.Valid()) &&
@@ -39,16 +49,14 @@ func (o Overlay) Valid() bool {
 
 // Merge applies non-empty delta selectors onto o; changing Provider or Profile clears stale identity fields.
 func (o Overlay) Merge(delta Overlay) Overlay {
-	out := o
-	if len(o.Env) > 0 {
-		out.Env = maps.Clone(o.Env)
-	}
+	out := o.Clone()
 	out.Agent = cmp.Or(delta.Agent, out.Agent)
 	if delta.Provider != "" || delta.Profile != "" {
 		out.Provider, out.Profile, out.Account, out.Auth = delta.Provider, delta.Profile, "", ""
 	}
 	out.Account = cmp.Or(delta.Account, out.Account)
 	out.Auth = cmp.Or(delta.Auth, out.Auth)
+	out.Surface = cmp.Or(delta.Surface, out.Surface)
 	out.Model = cmp.Or(delta.Model, out.Model)
 	out.Runner = cmp.Or(delta.Runner, out.Runner)
 	out.Tier = cmp.Or(delta.Tier, out.Tier)
@@ -68,6 +76,6 @@ func (o Overlay) Merge(delta Overlay) Overlay {
 // IsZero reports whether no selector or env override is set on o.
 func (o Overlay) IsZero() bool {
 	return o.Agent == "" && o.Provider == "" && o.Profile == "" && o.Account == "" && o.Auth == "" &&
-		o.Model == "" && o.Runner == "" && o.Tier == "" && o.Effort == "" && o.Pool == "" &&
-		o.Fallback == "" && !o.Direct && len(o.Env) == 0
+		o.Surface == "" && o.Model == "" && o.Runner == "" && o.Tier == "" && o.Effort == "" &&
+		o.Pool == "" && o.Fallback == "" && !o.Direct && len(o.Env) == 0
 }
