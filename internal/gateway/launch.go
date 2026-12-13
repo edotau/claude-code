@@ -587,6 +587,7 @@ func servedElsewhere(ctx context.Context, agent route.AgentID, rf ResolveFlags, 
 	if !errors.Is(planErr, models.ErrUnserved) {
 		return ""
 	}
+	rf.widen = true // diagnostic only: where the model is served
 	wider, err := PlanOrWiden(ctx, agent, rf)
 	if err != nil {
 		return ""
@@ -702,6 +703,7 @@ func maybeWidenLaunchPlan(
 		}
 	}
 	if pinDriven && errors.Is(planErr, models.ErrUnserved) {
+		rf.widen = true // an own-login launch names its native provider itself
 		if wider, werr := PlanOrWiden(ctx, agent, rf); werr == nil {
 			return wider, nil, true
 		}
