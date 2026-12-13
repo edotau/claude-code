@@ -85,7 +85,24 @@ func (h *handler) loadableHandoff(path string, agent route.AgentID, repo, sessio
 	}
 	var hdr memo.HandoffHeader
 	hdr.Parse(headOf(string(raw), autoloadHeadBytes))
-	return string(raw), hdr.LoadableBy(agent, repo, session)
+	return string(raw), hdr.LoadableBy(agent, repo, session) && !h.loggedClaimed(path)
+}
+
+// loggedClaimed reports whether the autoload log has a "claimed" row for this handoff. A rewrite of the note by
+// something outside the hook can drop its claim line; the log still remembers, so the handoff loads once.
+func (h *handler) loggedClaimed(path string) bool {
+	raw, err := os.ReadFile(h.memState(autoloadLog))
+	if err != nil {
+		return false
+	}
+	name := filepath.Base(path)
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		var row struct{ What, Handoff string }
+		if json.Unmarshal([]byte(line), &row) == nil && row.What == "claimed" && row.Handoff == name {
+			return true
+		}
+	}
+	return false
 }
 
 // claimHandoff writes this session's claim and returns the text before it. The lock is not waited for, and the file
