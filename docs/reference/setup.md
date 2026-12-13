@@ -72,6 +72,14 @@ It checks the repository out into the config directory (a file the repository al
   was `/root/.claude/mods` and `claude plugin list` showed `harness-mods@inline`. The environment's allowed domains
   need `raw.githubusercontent.com` for the `curl` line; `CLAUDE_CODE_REMOTE=true` and
   `CLAUDE_CODE_ENTRYPOINT=remote` mark such a session. Whether a mod draws on the web surface was not checked.
+- **Cloud session keys (measured 2026-12-13 with Tavily):** the vault stays on the owner's machine. A key goes in the
+  environment's Network secrets (host, header name, prefix, value): a loopback proxy (`HTTPS_PROXY`) terminates TLS
+  for that host and sets the header, with none sent and over a placeholder alike, and the VM never holds the value.
+  The harness asks for a key before it sends (`internal/cli/network.go` `buildWebSearcher`), so the environment's
+  variables carry the key's name with a placeholder (`TAVILY_API_KEY=proxy-injected`; that panel is readable by
+  anyone who uses the environment, so never a real key). `network websearch --provider tavily` then exits 0 with
+  results; with the name unset it stops at "no search API key configured". A host outside the environment's allowed
+  domains answers 403 at the proxy, which `network research` reports as a fetch error on that page.
 - **Claude Science** chats document no hook or plugin surface.
 
 ## Agent & Runner Map
