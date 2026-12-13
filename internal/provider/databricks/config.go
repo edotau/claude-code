@@ -2,7 +2,6 @@
 package databricks
 
 import (
-	"net/url"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/meter"
@@ -47,28 +46,75 @@ func ProfilesWith(cfgPath string, reg *registry.Registry) ([]ProfileInfo, error)
 	if err != nil {
 		return nil, err
 	}
-	var out []ProfileInfo
-	index := map[string]int{}
+	if reg == nil {
+		return rawSectionInfos(cfg), nil
+	}
+	specs := reg.AllProfiles(route.ProviderDatabricks)
+	if len(specs) == 0 {
+		return rawSectionInfos(cfg), nil
+	}
+	return mergedWorkspaceInfos(cfg, specs, providerDisabled(reg)), nil
+}
+
+func rawSectionInfos(cfg auth.DBXConfig) []ProfileInfo {
+	out := make([]ProfileInfo, 0, len(cfg.Names()))
 	for _, name := range cfg.Names() {
 		section, _ := cfg.Section(name)
-		index[name] = len(out)
 		out = append(out, fromSection(section))
 	}
-	if reg == nil {
-		return out, nil
+	return out
+}
+
+func mergedWorkspaceInfos(cfg auth.DBXConfig, specs []registry.ProfileSpec, providerOff bool) []ProfileInfo {
+	regInfos := make([]ProfileInfo, len(specs))
+	for i, spec := range specs {
+		regInfos[i] = overlayInfo(ProfileInfo{Name: string(spec.ID)}, spec, providerOff)
 	}
-	providerOff := providerDisabled(reg)
-	for _, spec := range reg.AllProfiles(route.ProviderDatabricks) {
-		name := sectionName(spec)
-		i, ok := index[name]
-		if !ok {
-			i = len(out)
-			index[name] = i
-			out = append(out, ProfileInfo{Name: name})
+	var unmatched []ProfileInfo
+	for _, name := range cfg.Names() {
+		sec, _ := cfg.Section(name)
+		if idx := matchRegistryInfoIndex(specs, sec); idx >= 0 {
+			regInfos[idx] = foldSectionIntoInfo(regInfos[idx], specs[idx], sec)
+			continue
 		}
-		out[i] = overlayInfo(out[i], spec, providerOff)
+		unmatched = append(unmatched, fromSection(sec))
 	}
-	return out, nil
+	return append(regInfos, unmatched...)
+}
+
+func matchRegistryInfoIndex(specs []registry.ProfileSpec, sec auth.DBXSection) int {
+	for i, spec := range specs {
+		if sec.Name == string(spec.ID) || sec.Name == sectionName(spec) {
+			return i
+		}
+		if spec.AuthSpec.M2M != nil && sec.Name == strings.TrimSpace(spec.AuthSpec.M2M.SourceSection) {
+			return i
+		}
+	}
+	secHost := normalizeHost(sec.Host)
+	if secHost == "" {
+		return -1
+	}
+	for i, spec := range specs {
+		if WorkspaceHost(spec, auth.DBXSection{}) == secHost {
+			return i
+		}
+	}
+	return -1
+}
+
+func foldSectionIntoInfo(info ProfileInfo, spec registry.ProfileSpec, sec auth.DBXSection) ProfileInfo {
+	info.InConfig = true
+	info.HasClientID = info.HasClientID || sec.ClientID != ""
+	info.HasClientSecret = info.HasClientSecret || sec.ClientSecret != ""
+	info.HasToken = info.HasToken || sec.Token != ""
+	if info.Host == "" {
+		info.Host = normalizeHost(sec.Host)
+	}
+	if info.AuthType == "" && sec.Name == string(spec.ID) {
+		info.AuthType = sec.AuthType
+	}
+	return info
 }
 
 // loadConfig reads the Databricks config; an empty path selects DATABRICKS_CONFIG_FILE or ~/.databrickscfg.
@@ -100,11 +146,18 @@ func overlayInfo(info ProfileInfo, spec registry.ProfileSpec, providerOff bool) 
 	info.RegistryID = spec.ID
 	info.InRegistry = true
 	info.Disabled = spec.Disabled || providerOff
-	if host := firstNonEmpty(normalizeHost(spec.WorkspaceHost), normalizeHost(spec.BaseURL)); host != "" {
+	if host := WorkspaceHost(spec, auth.DBXSection{}); host != "" {
 		info.Host = host
 	}
 	if spec.Auth != "" {
 		info.Auth = spec.Auth
+	}
+	if spec.AuthSpec.M2M != nil {
+		info.HasClientID = info.HasClientID || spec.AuthSpec.M2M.ClientID != ""
+		info.HasClientSecret = info.HasClientSecret || spec.AuthSpec.M2M.ClientSecretRef != ""
+	}
+	if spec.AuthSpec.PAT != nil {
+		info.HasToken = info.HasToken || spec.AuthSpec.PAT.SecretRef != ""
 	}
 	info.Billing = spec.Billing
 	return info
@@ -136,7 +189,9 @@ func authFromSection(section auth.DBXSection) reach.AuthKind {
 
 // registryProfile finds the registry row whose id or cli_profile equals name; the provider row is always returned.
 func registryProfile(reg *registry.Registry, name string) (registry.ProviderSpec, registry.ProfileSpec, bool) {
-	fallback := registry.ProviderSpec{ID: route.ProviderDatabricks, Wire: route.WireAnthropic, Auth: reach.AuthOAuth, Billing: meter.BillingAPI}
+	fallback := registry.ProviderSpec{
+		ID: route.ProviderDatabricks, Wire: route.WireAnthropic, Auth: reach.AuthOAuth, Billing: meter.BillingAPI,
+	}
 	if reg == nil {
 		return fallback, registry.ProfileSpec{}, false
 	}
@@ -145,7 +200,8 @@ func registryProfile(reg *registry.Registry, name string) (registry.ProviderSpec
 		provider = fallback
 	}
 	for _, spec := range reg.AllProfiles(route.ProviderDatabricks) {
-		if string(spec.ID) == name || sectionName(spec) == name {
+		if string(spec.ID) == name || sectionName(spec) == name ||
+			(spec.AuthSpec.M2M != nil && strings.TrimSpace(spec.AuthSpec.M2M.SourceSection) == name) {
 			return provider, spec, true
 		}
 	}
@@ -154,18 +210,7 @@ func registryProfile(reg *registry.Registry, name string) (registry.ProviderSpec
 
 // normalizeHost returns "https://host[:port]"; a bare host gains the https scheme and paths are dropped.
 func normalizeHost(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
-	}
-	if !strings.Contains(raw, "://") {
-		raw = "https://" + raw
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Host == "" {
-		return ""
-	}
-	return parsed.Scheme + "://" + parsed.Host
+	return NormalizeWorkspaceHost(raw)
 }
 
 func firstNonEmpty(values ...string) string {

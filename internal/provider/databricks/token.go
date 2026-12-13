@@ -1,6 +1,7 @@
 package databricks
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -22,38 +23,41 @@ type TokenReport struct {
 	Length      int             `json:"length"`
 }
 
-// FetchToken acquires a token for the profile; authKind overrides the profile's own kind when set.
-// The value is returned only so the caller can copy it; the report never holds it.
+// FetchToken acquires a workspace token (m2m first, else oauth, or pinned authKind); TokenReport omits raw bytes.
 func FetchToken(
 	ctx context.Context, reg *registry.Registry, acq *auth.Acquirer, profile string, authKind reach.AuthKind,
 ) (TokenReport, string, error) {
 	if authKind != "" && !authKind.Valid() {
 		return TokenReport{}, "", fmt.Errorf("databricks: unknown auth kind %q", authKind)
 	}
+	if acq == nil {
+		acq = auth.NewAcquirer(nil, nil)
+	}
 	prov, prof, err := ResolveProfile(reg, route.ProfileID(strings.TrimSpace(profile)))
 	if err != nil {
 		return TokenReport{}, "", err
 	}
-	target := prof.Clone()
-	if authKind != "" {
-		target.Auth = authKind
-	}
-	if target.Auth == reach.AuthM2M {
-		slot := auth.Slot{SecretName: registry.SecretName(target.Provider, target.ID, suffixAccess)}
-		if err := acq.Cache().Forget(ctx, target.Login(), slot); err != nil {
+	providerID := cmp.Or(prof.Provider, prov.ID, route.ProviderDatabricks)
+	if authKind == reach.AuthM2M || (authKind == "" && prof.Auth == reach.AuthM2M) {
+		slot := auth.Slot{
+			Auth:       reach.AuthM2M,
+			SecretName: registry.SecretName(providerID, prof.ID, suffixAccess),
+		}
+		if err := acq.Cache().Forget(ctx, providerID.Login(prof.ID), slot); err != nil {
 			return TokenReport{}, "", err
 		}
 	}
-	tok, err := acq.Acquire(ctx, prov, target)
+	tok, usedKind, err := acquireWorkspaceToken(ctx, acq, prov, prof, authKind)
 	if err != nil {
 		return TokenReport{}, "", err
 	}
-	if tok.Value == "" {
-		return TokenReport{}, "", fmt.Errorf("databricks: %s: %w", target.Login(), auth.ErrNoCredential)
-	}
 	rep := TokenReport{
-		Profile: target.ID, Host: WorkspaceHost(target, auth.DBXSection{}), Auth: target.Auth,
-		ExpiresAt: tok.ExpiresAt, Fingerprint: auth.Fingerprint(tok.Value), Length: len(tok.Value),
+		Profile:     prof.ID,
+		Host:        WorkspaceHost(prof, auth.DBXSection{}),
+		Auth:        usedKind,
+		ExpiresAt:   tok.ExpiresAt,
+		Fingerprint: auth.Fingerprint(tok.Value),
+		Length:      len(tok.Value),
 	}
 	return rep, tok.Value, nil
 }

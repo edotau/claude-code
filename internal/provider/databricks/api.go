@@ -7,11 +7,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/httpx"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/provider/registry"
 )
@@ -35,7 +36,10 @@ func APIGet(
 	if err := ValidateAPIPath(path); err != nil {
 		return APIResult{}, err
 	}
-	prov, prof, err := ResolveProfile(reg, route.ProfileID(strings.TrimSpace(profile)))
+	if acq == nil {
+		acq = auth.NewAcquirer(nil, nil)
+	}
+	prov, prof, err := resolveEnvProfile(reg, strings.TrimSpace(profile))
 	if err != nil {
 		return APIResult{}, err
 	}
@@ -43,12 +47,9 @@ func APIGet(
 	if host == "" {
 		return APIResult{}, fmt.Errorf("databricks: %s: workspace host is not configured", prof.Login())
 	}
-	tok, err := acq.Acquire(ctx, prov, prof)
+	tok, _, err := acquireWorkspaceToken(ctx, acq, prov, prof, "")
 	if err != nil {
 		return APIResult{}, err
-	}
-	if tok.Value == "" {
-		return APIResult{}, fmt.Errorf("databricks: %s: no credential for %s", prof.Login(), prof.Auth)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, host+path, nil)
 	if err != nil {
@@ -56,7 +57,7 @@ func APIGet(
 	}
 	req.Header.Set("Authorization", "Bearer "+tok.Value)
 	req.Header.Set("Accept", "application/json")
-	client := httpx.WithSameOriginRedirects(httpx.NewClient(httpx.Options{Timeout: apiTimeout}))
+	client := workspaceHTTPClient(apiTimeout)
 	resp, err := client.Do(req)
 	if err != nil {
 		return APIResult{}, fmt.Errorf("databricks: GET %s: %w", path, httpx.SafeError(err))
@@ -79,4 +80,48 @@ func ValidateAPIPath(path string) error {
 		return errors.New("path must not carry a scheme or host")
 	}
 	return nil
+}
+
+func workspaceHTTPClient(timeout time.Duration) *http.Client {
+	return httpx.WithSameOriginRedirects(httpx.NewClient(httpx.Options{
+		Timeout: timeout,
+		Proxy:   defaultProxyOptions(),
+	}))
+}
+
+func defaultProxyOptions() httpx.ProxyOptions {
+	opts := httpx.ProxyOptions{
+		CABundlePath: caBundleIfPresent(),
+		NoProxy:      firstEnv("NO_PROXY", "no_proxy"),
+	}
+	remoteProxy := strings.TrimSpace(os.Getenv("HARNESS_REMOTE_PROXY"))
+	if strings.EqualFold(remoteProxy, "tailnet_exit") {
+		return opts
+	}
+	opts.ProxyURL = firstNonEmpty(
+		remoteProxy,
+		firstEnv("ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"),
+	)
+	return opts
+}
+
+func caBundleIfPresent() string {
+	bundle := paths.CABundle()
+	if bundle == "" {
+		return ""
+	}
+	info, err := os.Stat(bundle)
+	if err != nil || info.IsDir() {
+		return ""
+	}
+	return bundle
+}
+
+func firstEnv(keys ...string) string {
+	for _, k := range keys {
+		if val := strings.TrimSpace(os.Getenv(k)); val != "" {
+			return val
+		}
+	}
+	return ""
 }
