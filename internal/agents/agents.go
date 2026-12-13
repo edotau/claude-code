@@ -464,7 +464,7 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 func bindMultiBriefFlags(fs *flag.FlagSet, df *dispatchFlags) {
 	fs.Var(&df.briefs, "brief", "typed brief (YAML or JSON file, or - for stdin); repeat to fan out and consolidate")
 	fs.Var(&df.waves, "wave", "comma-separated brief files for one wave (repeatable; runs waves sequentially)")
-	fs.StringVar(&df.mode, "mode", "fan-out", "brief mode (fan-out|goroutines|tournament|loop); goroutines schedules on after/owns")
+	fs.StringVar(&df.mode, "mode", "", "brief mode (goroutines|fan-out|tournament|loop); defaults to goroutines for --brief, fan-out for --wave")
 	fs.IntVar(&df.maxIter, "max-iter", defaultLoopRounds, "most rounds under --mode loop")
 	fs.StringVar(&df.until, "until", "", "end --mode loop when this holds on a round's hand-back (e.g. 'unfixed_count == 0')")
 	fs.DurationVar(&df.loopTimeout, "loop-timeout", 0, "wall-clock limit for all rounds under --mode loop (0 = none)")

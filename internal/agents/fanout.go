@@ -71,13 +71,23 @@ type fanOutReport struct {
 	Error         *subagents.DispatchError `json:"error,omitempty"`
 }
 
+func resolveMultiBriefMode(df dispatchFlags) string {
+	if m := strings.TrimSpace(df.mode); m != "" {
+		return m
+	}
+	if len(df.waves) > 0 {
+		return "fan-out"
+	}
+	return goroutinesMode
+}
+
 func runMultiBriefDispatch(ctx context.Context, streams verb.IO, df dispatchFlags) int {
 	policy, err := parseFanOutPolicy(df.policy)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
 		return verb.ExitUsage
 	}
-	mode := cmp.Or(strings.TrimSpace(df.mode), "fan-out")
+	mode := resolveMultiBriefMode(df)
 	if mode != "fan-out" && mode != goroutinesMode && mode != "tournament" && mode != loopMode {
 		fmt.Fprintf(streams.Err, "claude-code agents dispatch: invalid --mode %q (want fan-out|goroutines|tournament|loop)\n", mode)
 		return verb.ExitUsage
