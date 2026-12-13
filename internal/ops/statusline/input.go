@@ -55,6 +55,11 @@ func (u UsageInput) PromptTokens() int64 {
 	return max(u.InputTokens, 0) + max(u.CacheCreationInputTokens, 0) + max(u.CacheReadInputTokens, 0)
 }
 
+// ContextTokens is the live conversation fill after the last response: prompt input plus the assistant's reply.
+func (u UsageInput) ContextTokens() int64 {
+	return u.PromptTokens() + max(u.OutputTokens, 0)
+}
+
 // CostInput carries optional session cost metrics from Claude Code or Antigravity statusline payloads.
 type CostInput struct {
 	TotalCostUSD    float64 `json:"total_cost_usd,omitempty"`
@@ -126,10 +131,9 @@ func ParseInput(raw []byte) (Input, error) {
 	if in.RateLimits.SevenDay == nil && len(in.Quota) > 0 {
 		in.RateLimits.SevenDay = quotaToRateWindow(in.Quota, time.Now())
 	}
-	// Copilot reports live usage under current_context_*; its total_* and used_percentage stay 0.
-	if cw := &in.ContextWindow; cw.CurrentContextTokens > 0 && cw.TotalInputTokens == 0 {
-		cw.TotalInputTokens = cw.CurrentContextTokens
-		if cw.UsedPercentage <= 0 {
+	// Copilot reports live usage under current_context_* while its total_* counters stay cumulative.
+	if cw := &in.ContextWindow; cw.CurrentContextTokens > 0 {
+		if cw.UsedPercentage <= 0 && cw.CurrentContextUsedPercent > 0 {
 			cw.UsedPercentage = cw.CurrentContextUsedPercent
 		}
 	}
@@ -192,26 +196,42 @@ func (in Input) WorkspaceBasename() string {
 
 // Context converts the input's context_window metrics into a core meter.Context value.
 func (in Input) Context() meter.Context {
-	used := max(in.ContextWindow.TotalInputTokens+in.ContextWindow.TotalOutputTokens, 0)
-	win := max(in.ContextWindow.ContextWindowSize, 0)
+	cw := in.ContextWindow
+	win := max(cw.ContextWindowSize, 0)
 	ctx := meter.Context{
 		Model:        in.ModelLabel(),
 		WindowTokens: win,
-		UsedTokens:   used,
-		OutputTokens: max(in.ContextWindow.TotalOutputTokens, 0),
+		OutputTokens: max(cw.TotalOutputTokens, 0),
 		UpdatedAt:    time.Now().UTC(),
 	}
-	// Claude Code's used_percentage is relative to autoCompactWindow, not the model window; rebase on real tokens.
-	if u := in.ContextWindow.CurrentUsage; u != nil && u.PromptTokens() > 0 && win > 0 {
-		ctx.UsedTokens = u.PromptTokens()
-		ctx.Pct = ctx.ComputePct()
+	if cw.CurrentContextTokens > 0 {
+		ctx.UsedTokens = cw.CurrentContextTokens
+		if win > 0 {
+			ctx.Pct = ctx.ComputePct()
+		} else {
+			ctx.Pct = min(max(cw.UsedPercentage, 0), 100)
+		}
 		return ctx
 	}
-	pct := in.ContextWindow.UsedPercentage
+	// Claude Code's used_percentage is relative to autoCompactWindow, not the model window; rebase on live tokens.
+	if u := cw.CurrentUsage; u != nil {
+		ctx.UsedTokens = u.ContextTokens()
+		if win > 0 && ctx.UsedTokens > 0 {
+			ctx.Pct = ctx.ComputePct()
+			return ctx
+		}
+		if cw.UsedPercentage <= 0 {
+			return ctx
+		}
+	}
+	used := max(cw.TotalInputTokens+cw.TotalOutputTokens, 0)
+	pct := cw.UsedPercentage
+	if pct > 0 && win > 0 && (used == 0 || used > win) {
+		used = int64(pct * float64(win) / 100)
+	}
+	ctx.UsedTokens = used
 	if pct <= 0 {
 		pct = ctx.ComputePct()
-	} else if used == 0 && win > 0 {
-		ctx.UsedTokens = int64(pct * float64(win) / 100)
 	}
 	ctx.Pct = min(max(pct, 0), 100)
 	return ctx

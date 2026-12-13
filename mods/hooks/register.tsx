@@ -9,6 +9,7 @@ import codemode from '../codemode/index'
 import dispatchSpawn from '../dispatch-spawn/index'
 import imagePeek from '../image-peek/index'
 import slashUsage from '../slash-usage/index'
+import statusline from '../statusline/index'
 import { decodeBase64, encodeBase64, joinBytes } from '../shared/base64'
 import type {
   BytesOptions,
@@ -19,23 +20,39 @@ import type {
   CommandResult,
   DispatchBand,
   DispatchDetail,
-  DispatchItem,
   Disposable,
   Host,
   MessageLabeller,
-  MessageRow,
   Mod,
   Picture,
   ProcessResult,
   PromptChange,
-  TextRewrite,
   RunOptions,
+  SessionMetrics,
+  StatusLineRenderer,
   StreamHandle,
+  TextRewrite,
   ToolCall,
   ToolDimmer,
   ToolVerdict,
 } from '../shared/host'
-import { errorText, isObject, str } from '../shared/host'
+import {
+  clipCells,
+  dispatchFallbackLines,
+  dispatchWindow,
+  errorText,
+  formatDispatchRow,
+  labelOf,
+  metricsOf,
+  notificationTaskId,
+  notifyState,
+  outputOf,
+  renderStatusText,
+  resultLinesOf,
+  rewritten,
+  shouldDim,
+  tellAll,
+} from '../shared/host'
 import type { AgentRows, Bands } from '../types'
 
 const bands = atom({ plugin: 'harness-mods', key: 'bands' } as const, {} as Bands)
@@ -43,6 +60,7 @@ const agentRows = atom({ plugin: 'harness-mods', key: 'agentRows' } as const, {}
 
 // The mods this plugin loads, in load order, each under the name its start failure is reported by.
 const MODS: readonly (readonly [string, Mod])[] = [
+  ['statusline', statusline],
   ['dispatch-spawn', dispatchSpawn],
   ['agents-chat', agentsChat],
   ['codemode', codemode],
@@ -74,6 +92,9 @@ type Tools = {
   readonly dispatches: DispatchView
   // Where the band's lines are drawn: under the status line while it has a row to spare, else above the prompt.
   readonly band: { underStatus: boolean }
+  readonly statusLine: { render: StatusLineRenderer | null }
+  readonly measureListeners: Set<(metrics: SessionMetrics) => void>
+  readonly stateListeners: Set<() => void>
 }
 
 // The one picture a mod shows: `docked` while the pane draws it, `dismissed` once the person closed that pane.
@@ -98,7 +119,6 @@ type DispatchView = {
   engineHasManage: boolean
   footerColumns: number
 }
-const MAX_DISPATCH_ROWS = 8
 
 const childInit = (options: RunOptions): { cwd?: string; env?: Record<string, string> } => ({
   ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
@@ -198,32 +218,6 @@ const callOf = (tools: Tools, e: { readonly tool: string }): ToolCall => {
   return { name: tools.served.get(tool)?.name ?? tool, input }
 }
 
-// What a finished call printed, for a watcher: Bash's stdout and stderr; any other tool's text, when it has one.
-const outputOf = (out: unknown): CallOutput => {
-  const o = (out ?? {}) as { readonly result?: unknown; readonly text?: unknown }
-  type BashRecord = { readonly stdout?: unknown; readonly stderr?: unknown; readonly backgroundTaskId?: unknown }
-  const res = (o.result ?? {}) as BashRecord
-  const parts = [res.stdout, res.stderr, o.text].filter((p): p is string => typeof p === 'string' && p !== '')
-  const bgId = typeof res.backgroundTaskId === 'string' && res.backgroundTaskId !== '' ? res.backgroundTaskId : undefined
-  return bgId !== undefined
-    ? { text: parts.join('\n'), background: true, backgroundTaskId: bgId }
-    : { text: parts.join('\n'), background: false }
-}
-
-const TASK_ID_TAG = /<task-id>([^<\s]+)<\/task-id>/
-
-// Extracts a finished background task id from a task-notification message's text blocks.
-const notificationTaskId = (content: readonly unknown[]): string | undefined => {
-  for (const block of content) {
-    if (block === null || typeof block !== 'object') continue
-    const text = (block as { readonly text?: unknown }).text
-    if (typeof text !== 'string') continue
-    const match = TASK_ID_TAG.exec(text)
-    if (match?.[1] !== undefined) return match[1]
-  }
-  return undefined
-}
-
 // Each watcher sees the call and may hand back what to run on its output; a watcher that throws is skipped alone.
 type CallEvent = { readonly tool: string; readonly tool_use_id?: string; readonly agentId?: string }
 
@@ -252,32 +246,8 @@ const watchCall = (tools: Tools, e: CallEvent): ((out: unknown) => void) => {
   }
 }
 
-// The first label a labeller gives for a message row; one that throws is skipped, so the engine's row still draws.
-const labelOf = (labellers: ReadonlySet<MessageLabeller>, row: MessageRow): string | undefined => {
-  for (const labeller of labellers) {
-    try {
-      const label = labeller(row)
-      if (label !== undefined && label !== '') return label
-    } catch {
-      // A broken labeller only loses its own label.
-    }
-  }
-  return undefined
-}
-
 const MAX_DIMMED_CALLS = 512
 const DIMMED_PREVIEW_LINES = 3
-
-const shouldDim = (dimmers: ReadonlySet<ToolDimmer>, call: ToolCall): boolean => {
-  for (const dimmer of dimmers) {
-    try {
-      if (dimmer(call)) return true
-    } catch {
-      // A broken dimmer leaves the engine's native row intact.
-    }
-  }
-  return false
-}
 
 const noteDimmed = (tools: Tools, id: string | undefined, call: ToolCall): void => {
   if (id === undefined || id === '' || tools.dimmers.size === 0 || !shouldDim(tools.dimmers, call)) return
@@ -287,18 +257,6 @@ const noteDimmed = (tools: Tools, id: string | undefined, call: ToolCall): void 
     const oldest = tools.dimmedCalls.keys().next().value
     if (oldest !== undefined) tools.dimmedCalls.delete(oldest)
   }
-}
-
-const resultLinesOf = (output: unknown): readonly string[] => {
-  let text = ''
-  if (typeof output === 'string') {
-    text = output
-  } else if (isObject(output)) {
-    const parts = [str(output['stdout']), str(output['stderr'])].filter(p => p !== '')
-    text = parts.join('\n')
-  }
-  const clean = text.replace(/\n+$/, '')
-  return clean === '' ? [] : clean.split('\n')
 }
 
 // Pure map copy adding or deleting one mod's entry; `update` must take each atom const directly for static checks.
@@ -324,31 +282,15 @@ const envOf = ($: EngineInterface): ReadonlyMap<string, () => Promise<string | u
     ['GHOSTTY_RESOURCES_DIR', () => $.env.get('GHOSTTY_RESOURCES_DIR')],
     ['KITTY_WINDOW_ID', () => $.env.get('KITTY_WINDOW_ID')],
     ['CLAUDE_CODE_FORCE_TERMINAL_IMAGES', () => $.env.get('CLAUDE_CODE_FORCE_TERMINAL_IMAGES')],
+    ['USER', () => $.env.get('USER')],
+    ['LOGNAME', () => $.env.get('LOGNAME')],
+    ['HOME', () => $.env.get('HOME')],
+    ['NO_COLOR', () => $.env.get('NO_COLOR')],
+    ['COLORTERM', () => $.env.get('COLORTERM')],
+    ['ANTHROPIC_BASE_URL', () => $.env.get('ANTHROPIC_BASE_URL')],
+    ['AGY_LLM_GATEWAY_URL', () => $.env.get('AGY_LLM_GATEWAY_URL')],
+    ['COPILOT_PROVIDER_WIRE_MODEL', () => $.env.get('COPILOT_PROVIDER_WIRE_MODEL')],
   ])
-
-// Each listener sees every change; one that throws is skipped alone.
-const tellAll = (listeners: ReadonlySet<(change: PromptChange) => void>, change: PromptChange): void => {
-  for (const listener of listeners) {
-    try {
-      listener(change)
-    } catch {
-      // A broken listener never interferes with the prompt box.
-    }
-  }
-}
-
-// Each rewrite sees the text the one before left; one that throws is skipped alone.
-const rewritten = (rewrites: ReadonlySet<TextRewrite>, text: string): string => {
-  let out = text
-  for (const rewrite of rewrites) {
-    try {
-      out = rewrite(out) ?? out
-    } catch {
-      // A broken rewrite leaves the text as it came.
-    }
-  }
-  return out
-}
 
 const filesOf = ($: EngineInterface): Host['files'] => ({
   write: (path, data) => $.fs.write(path, { base64: encodeBase64(data) }),
@@ -500,18 +442,6 @@ const bandLinesOf = (all: Bands): readonly string[] =>
     .sort()
     .flatMap(key => all[key] ?? [])
 
-const cellsOf = (text: string): readonly string[] => Array.from(text.replace(/[\r\n\t]+/g, ' '))
-const cellLen = (text: string): number => cellsOf(text).length
-
-const clipCells = (text: string, max: number): string => {
-  if (max <= 0) return ''
-  const cells = cellsOf(text)
-  return cells.length > max ? `${cells.slice(0, Math.max(0, max - 1)).join('')}…` : cells.join('')
-}
-
-const formatTokens = (n: number): string =>
-  n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n)
-
 const setDispatches = ($: EngineInterface, view: DispatchView, band: DispatchBand | null): void => {
   view.band = band
   if (band === null || band.rows.length === 0) {
@@ -520,35 +450,6 @@ const setDispatches = ($: EngineInterface, view: DispatchView, band: DispatchBan
     view.selectedId = band.rows[0]?.id ?? null
   }
   $.ui.invalidate('ui.render')
-}
-
-const formatDispatchRow = (item: DispatchItem, active: boolean, cols: number): string => {
-  const glyph = active ? '❯ ' : '○ '
-  const parts = [item.agent || '?', item.model || '?', ...(item.provider !== '' ? [item.provider] : [])]
-  const lead = `${glyph}${parts.join(' · ')}`
-  const state = item.stopping ? 'stopping' : item.status || 'running'
-  const age = item.age !== '' ? ` ${item.age}` : ''
-  const tok = item.tokens !== undefined && item.tokens > 0 ? ` · ↓ ${formatTokens(item.tokens)}` : ''
-  const right = clipCells(`${state}${age}${tok}`, Math.max(12, Math.floor(cols * 0.45)))
-  const availLeft = Math.max(12, cols - cellLen(right) - 2)
-  const task = item.task.trim()
-  const left =
-    task !== '' && availLeft > cellLen(lead) + 3
-      ? `${lead}: ${clipCells(task, availLeft - cellLen(lead) - 2)}`
-      : clipCells(lead, availLeft)
-  const gap = Math.max(2, cols - cellLen(left) - cellLen(right))
-  return `${left}${' '.repeat(gap)}${right}`
-}
-
-const dispatchWindow = (
-  rows: readonly DispatchItem[],
-  focusId: string | null,
-): { readonly shown: readonly DispatchItem[]; readonly hidden: number } => {
-  if (rows.length <= MAX_DISPATCH_ROWS) return { shown: rows, hidden: 0 }
-  const idx = focusId !== null ? rows.findIndex(r => r.id === focusId) : -1
-  const start = idx < MAX_DISPATCH_ROWS ? 0 : Math.min(rows.length - MAX_DISPATCH_ROWS, idx - MAX_DISPATCH_ROWS + 1)
-  const shown = rows.slice(start, start + MAX_DISPATCH_ROWS)
-  return { shown, hidden: rows.length - shown.length }
 }
 
 const dispatchDrawer = (
@@ -661,19 +562,6 @@ const dispatchTree = (
   )
 }
 
-const dispatchFallbackLines = (band: DispatchBand | null): readonly string[] =>
-  band === null
-    ? []
-    : [
-        ...band.rows.slice(0, MAX_DISPATCH_ROWS).map(r => {
-          const head = [r.agent || '?', r.model || '?', ...(r.provider !== '' ? [r.provider] : [])].join(' · ')
-          const tail = [r.stopping ? 'stopping' : r.status || 'running', r.age].filter(p => p !== '').join(' ')
-          return `● ${head}${r.task !== '' ? `: ${r.task}` : ''} (${tail})`
-        }),
-        ...(band.rows.length > MAX_DISPATCH_ROWS ? [`… ${band.rows.length - MAX_DISPATCH_ROWS} more`] : []),
-        ...(band.error !== undefined && band.error !== '' ? [band.error] : []),
-      ]
-
 // Keyboard navigation over the dispatch rows from an empty prompt; returns true when the key was consumed.
 const handleDispatchKey = ($: EngineInterface, view: DispatchView, e: UiKeyInput): boolean => {
   const band = view.band
@@ -753,6 +641,18 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
     env: { get: async name => env.get(name)?.() },
     session: {
       id: () => $.session.id(),
+      snapshot: async () => {
+        const [cwd, model, usage] = await Promise.all([$.session.cwd(), $.session.model(), $.session.usage()])
+        return { cwd, model, metrics: metricsOf(usage) }
+      },
+      onMeasure: listener => {
+        tools.measureListeners.add(listener)
+        return { dispose: () => void tools.measureListeners.delete(listener) }
+      },
+      onStateChange: listener => {
+        tools.stateListeners.add(listener)
+        return { dispose: () => void tools.stateListeners.delete(listener) }
+      },
       onTaskNotification: listener => {
         tools.taskNotifiers.add(listener)
         return { dispose: () => void tools.taskNotifiers.delete(listener) }
@@ -840,10 +740,27 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
       notify: text => $.ui.toast(text),
       setPicture: picture => setPicture($, tools.view, picture),
       setChatroom: pane => setChatroom($, tools.chatroom, pane),
+      setStatusLine: render => {
+        tools.statusLine.render = render
+        $.ui.invalidate('ui.render')
+        return {
+          dispose: () => {
+            if (tools.statusLine.render === render) {
+              tools.statusLine.render = null
+              $.ui.invalidate('ui.render')
+            }
+          },
+        }
+      },
+      invalidateStatusLine: () => $.ui.invalidate('ui.render'),
     },
     timers: {
       every: (ms, tick) => {
         const timer = $.clock.every(ms, tick)
+        return { dispose: () => timer.cancel() }
+      },
+      after: (ms, tick) => {
+        const timer = $.clock.after(ms, tick)
         return { dispose: () => timer.cancel() }
       },
     },
@@ -867,6 +784,9 @@ export const register: Register = on => {
     chatroom: { pane: null, open: false, focusReq: 0, focusDone: 0, draftSeq: 0, title: '', queue: Promise.resolve() },
     dispatches: { band: null, selectedId: null, promptEmpty: true, engineHasManage: false, footerColumns: 0 },
     band: { underStatus: true },
+    statusLine: { render: null },
+    measureListeners: new Set(),
+    stateListeners: new Set(),
   }
   const loaded: Disposable[] = []
 
@@ -887,9 +807,57 @@ export const register: Register = on => {
 
   // `/clear` ends the conversation with no later session.start, so only an end that stops the process disposes.
   on('session.end', async (_$, e, next) => {
-    if (KEEP_ON_END.has(e.reason)) return next(e)
+    if (KEEP_ON_END.has(e.reason)) {
+      const out = await next(e)
+      notifyState(tools.stateListeners)
+      return out
+    }
     for (const item of loaded.splice(0).reverse()) item.dispose()
     return next(e)
+  })
+
+  on('session.measure', async (_$, e, next) => {
+    if (tools.measureListeners.size > 0) {
+      const metrics = metricsOf(e)
+      for (const listener of tools.measureListeners) {
+        try {
+          listener(metrics)
+        } catch {
+          // A broken listener never blocks measurement delivery.
+        }
+      }
+    }
+    return next(e)
+  })
+
+  on('turn.start', async (_$, e, next) => {
+    const out = await next(e)
+    notifyState(tools.stateListeners)
+    return out
+  })
+
+  on('turn.complete', async (_$, e, next) => {
+    const out = await next(e)
+    notifyState(tools.stateListeners)
+    return out
+  })
+
+  on('config.set', async (_$, e, next) => {
+    const out = await next(e)
+    notifyState(tools.stateListeners)
+    return out
+  })
+
+  on('session.compact', async (_$, e, next) => {
+    const out = await next(e)
+    notifyState(tools.stateListeners)
+    return out
+  })
+
+  on('session.load', async (_$, e, next) => {
+    const out = await next(e)
+    notifyState(tools.stateListeners)
+    return out
   })
 
   on('command.run', async (_$, e, next) => {
@@ -924,19 +892,29 @@ export const register: Register = on => {
   // The band's lines go under the status line, beside the engine's own agent rows, while a row is to spare there.
   on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
     tools.dispatches.footerColumns = e.props.columns
+    const custom = e.props.isManaged
+      ? null
+      : renderStatusText(tools.statusLine.render, {
+          columns: e.props.columns,
+          maxRows: e.props.maxRows,
+          isWorking: e.props.isWorking,
+          fallbackText: e.props.text,
+        })
+    const effective = custom ?? e.props.text
+    const base = custom !== null ? { ...e, props: { ...e.props, text: custom } } : e
     const lines = bandLinesOf(await read($, bands))
-    const own = e.props.text === null ? 0 : e.props.text.split('\n').length
+    const own = effective === null || effective === '' ? 0 : effective.split('\n').length
     const room = Math.max(0, e.props.maxRows - own)
     if (room > 0 !== tools.band.underStatus) {
       tools.band.underStatus = room > 0
       $.ui.invalidate('ui.render') // the band above the prompt takes the lines up, or hands them back
     }
-    if (lines.length === 0 || room === 0) return next(e)
+    if (lines.length === 0 || room === 0) return next(base)
     const { Box, Text } = $.ui.resolve(e)
     const shown = lines.length > room ? [...lines.slice(0, room - 1), `… ${lines.length - room + 1} more`] : lines
     return (
       <Box flexDirection="column">
-        {await next(e)}
+        {await next(base)}
         {shown.map(line => (
           <Text dimColor>{line}</Text>
         ))}

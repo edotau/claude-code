@@ -111,11 +111,22 @@ func absInt(n int) int {
 	return n
 }
 
-// appendFg appends the foreground SGR escape for c.
-func appendFg(dst []byte, mode colorMode, c rgb, bold bool) []byte {
+// appendTransition appends the SGR transition from prev to (c, bold), coalescing identical runs.
+func appendTransition(dst []byte, mode colorMode, c rgb, bold bool, prev *spanStyle) []byte {
+	code := 0
+	if mode == mode256 {
+		code = to256(c)
+		if prev.set && prev.bold == bold && prev.code == code {
+			return dst
+		}
+	} else if prev.set && prev.bold == bold && prev.rgb == c {
+		return dst
+	}
 	dst = append(dst, "\x1b["...)
-	if bold {
+	if bold && (!prev.set || !prev.bold) {
 		dst = append(dst, "1;"...)
+	} else if !bold && prev.set && prev.bold {
+		dst = append(dst, "22;"...)
 	}
 	if mode == modeTrue {
 		dst = append(dst, "38;2;"...)
@@ -126,13 +137,22 @@ func appendFg(dst []byte, mode colorMode, c rgb, bold bool) []byte {
 		dst = strconv.AppendInt(dst, int64(c[2]), 10)
 	} else {
 		dst = append(dst, "38;5;"...)
-		dst = strconv.AppendInt(dst, int64(to256(c)), 10)
+		dst = strconv.AppendInt(dst, int64(code), 10)
 	}
+	*prev = spanStyle{rgb: c, code: code, bold: bold, set: true}
 	return append(dst, 'm')
 }
 
+type spanStyle struct {
+	rgb  rgb
+	code int
+	bold bool
+	set  bool
+}
+
 func paint(mode colorMode, c rgb, s string, bold bool) string {
-	b := appendFg(make([]byte, 0, len(s)+24), mode, c, bold)
+	var st spanStyle
+	b := appendTransition(make([]byte, 0, len(s)+24), mode, c, bold, &st)
 	b = append(b, s...)
 	return string(append(b, sgrReset...))
 }

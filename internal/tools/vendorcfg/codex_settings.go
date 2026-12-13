@@ -45,9 +45,8 @@ var codexStatusItems = []string{
 	"current-dir", "model-with-reasoning", "context-used", "used-tokens", "context-window-size", "weekly-limit",
 }
 
-// codexStatusLosses lists harness cells with no built-in Codex item; the profile item shows Codex's own profile.
+// codexStatusLosses lists harness statusline features with no built-in Codex item.
 var codexStatusLosses = []loss.Loss{
-	codexSettingLoss("statusLine.profile", "no Codex item shows the harness profile name"),
 	codexSettingLoss("statusLine.command", "tui.status_line takes built-in item ids only; no command hook"),
 }
 

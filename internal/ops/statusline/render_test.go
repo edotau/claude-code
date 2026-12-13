@@ -42,18 +42,43 @@ func TestResolveColumnsAndRenderWidthBudget(t *testing.T) {
 func TestGradientEndpointLabels(t *testing.T) {
 	t.Setenv("ANTHROPIC_BASE_URL", "")
 	t.Setenv("AGY_LLM_GATEWAY_URL", "")
-	native := RenderGradient(Input{Model: ModelInput{DisplayName: "Orchestrator (Argon)"}}, false)
-	if !strings.Contains(native, "✦ agy (google)") {
-		t.Fatalf("native agy statusline = %q, want ✦ agy (google)", native)
+	t.Setenv("COPILOT_PROVIDER_BASE_URL", "")
+	t.Setenv("OPENAI_BASE_URL", "")
+	native := RenderGradient(Input{
+		Model:     ModelInput{ID: "gemini-4-argon", DisplayName: "Orchestrator (Argon)"},
+		Workspace: WorkspaceInput{CurrentDir: "/Users/test/worktrees/claude-code/lane-a"},
+	}, false)
+	if !strings.Contains(native, "gemini-4-argon") || strings.Contains(native, "agy") || strings.Contains(native, "google") {
+		t.Fatalf("native statusline = %q, want bare model id without profile/provider", native)
 	}
+
 	t.Setenv("AGY_LLM_GATEWAY_URL", "http://127.0.0.1:18765/p/gemini-api")
 	gapi := RenderGradient(Input{Model: ModelInput{ID: "gemini-4-argon-high"}}, false)
-	if !strings.Contains(gapi, "✦⚿ gemini-api (google)") {
-		t.Fatalf("google gemini-api statusline = %q, want ✦⚿ gemini-api (google)", gapi)
+	if !strings.Contains(gapi, "gemini-4-argon-high") || strings.Contains(gapi, "gemini-api") || strings.Contains(gapi, "google") {
+		t.Fatalf("google gemini-api statusline = %q, want model id only without profile/provider", gapi)
 	}
+
 	t.Setenv("AGY_LLM_GATEWAY_URL", "http://127.0.0.1:18765/p/gw-dev")
 	dbxGW := RenderGradient(Input{Model: ModelInput{ID: "gemini-4-carbon"}}, false)
-	if !strings.Contains(dbxGW, "◆ gw-dev (databricks)") {
-		t.Fatalf("databricks ai-gateway statusline = %q, want ◆ gw-dev (databricks)", dbxGW)
+	if !strings.Contains(dbxGW, "system.ai.gemini-4-carbon") || strings.Contains(dbxGW, "gw-dev") || strings.Contains(dbxGW, "databricks") {
+		t.Fatalf("ai-gateway statusline = %q, want full served model id without profile/provider", dbxGW)
+	}
+
+	cases := []struct {
+		path, home, want string
+	}{
+		{"/Users/test", "/Users/test", "~"},
+		{"/Users/test/.claude", "/Users/test", "~/.claude"},
+		{"/Users/test/code/app", "/Users/test", "~/·/app"},
+		{"/Users/test/worktrees/claude-code/lane-a", "/Users/test", "~/··/lane-a"},
+		{"/Users/test/a/b/c/leaf", "/Users/test", "~/···/leaf"},
+		{"/tmp/demo", "/Users/test", "/·/demo"},
+		{"/", "/Users/test", "/"},
+	}
+	for _, tc := range cases {
+		got := ShortPath(tc.path, tc.home)
+		if got != tc.want || strings.Contains(got, "..") {
+			t.Fatalf("ShortPath(%q, %q) = %q, want %q", tc.path, tc.home, got, tc.want)
+		}
 	}
 }

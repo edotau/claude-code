@@ -24,13 +24,16 @@ func NewStatuslineVerb() verb.Verb {
 func runStatusline(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("statusline", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	cols := fs.Int("cols", 0, "column budget for --compact (default: $COLUMNS, else 120)")
+	cols := fs.Int("cols", 0, "column budget (default: $COLUMNS, else 120 in --compact)")
 	compact := fs.Bool("compact", false, "the one-line model, context, spend and proxy layout")
-	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine("claude-code statusline [--compact [--cols N]] < input.json"))
+	noGit := fs.Bool("no-git", false, "skip git diff stats for low-latency probes")
+	format := fs.String("format", "text", "output format: text or json")
+	usage := verb.UsageLine("claude-code statusline [--compact] [--cols N] [--no-git] [--format text|json] < input.json")
+	pos, code := verb.ParseFlags(fs, args, streams, usage)
 	if code != -1 {
 		return code
 	}
-	if code := verb.CheckTextJSON(streams, "statusline", pos, "text"); code != -1 {
+	if code := verb.CheckTextJSON(streams, "statusline", pos, *format); code != -1 {
 		return code
 	}
 	// A malformed payload still renders a line; the statusline must never fail the host UI.
@@ -38,8 +41,13 @@ func runStatusline(ctx context.Context, args []string, streams verb.IO) int {
 	if err != nil {
 		in = statusline.Input{}
 	}
-	// Claude Code reads the statusline through a pipe, so colour stays on unless NO_COLOR is set.
-	line := statusline.RenderGradient(in, os.Getenv("NO_COLOR") == "")
+	if *format == "json" {
+		if err := verb.WriteJSON(streams.Out, statusline.CollectSnapshot(in, !*noGit)); err != nil {
+			return verb.ExitRuntime
+		}
+		return verb.ExitOK
+	}
+	line := statusline.RenderSnapshot(statusline.CollectSnapshot(in, !*noGit), os.Getenv("NO_COLOR") == "", *cols)
 	if *compact {
 		state := statusline.Read(ctx, paths.StateDir())
 		line = statusline.RenderWithTheme(in, state, statusline.ResolveColumns(*cols), ansi.ThemeFor(streams.Out))

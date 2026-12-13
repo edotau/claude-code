@@ -156,8 +156,8 @@ native binary unchanged, every other invocation gets the overlay, and a caller's
 Status line: Codex has no command-driven status line; `tui.status_line` takes built-in item ids. When `settings.json`
 has `statusLine`, the launch and the `config.toml` baseline set `tui.status_line = ["current-dir",
 "model-with-reasoning", "context-used", "used-tokens", "context-window-size", "weekly-limit"]` (path, model, context
-percent, tokens/size, 7d limit; ids from the 0.166.0 binary). The harness profile cell has no item and is reported as a
-loss, as is `statusLine.command`. Declared gaps: Scoped prose rules reach Codex through the harness guide hook;
+percent, tokens/size, 7d limit; ids from the 0.166.0 binary). `statusLine.command` has no hook equivalent and is reported
+as a loss. Declared gaps: Scoped prose rules reach Codex through the harness guide hook;
 Codex `.rules` files are execution policy. Custom prompts are deprecated in favor of skills and are not projected.
 Theme, output style, permissions, hooks, plugins, and other unmapped settings are reported as UI mapping losses;
 separate harness planes retain responsibility for permissions and hooks.
@@ -283,7 +283,12 @@ the proxy reads when the token names no dispatch; the row's agent is then the di
 `mods/` is one Claude Code plugin, `harness-mods` (`mods/.claude-plugin/plugin.json`, `mods/hooks/register.tsx`).
 Each mod is written against the `Host` type of `mods/shared/host.ts` and reads only the CLI's versioned JSON;
 `register.tsx` is the one file that binds `Host` to the engine, and its `MODS` list names the mods it loads:
-`dispatch-spawn`, `agents-chat`, `codemode` and `slash-usage`.
+`statusline`, `dispatch-spawn`, `agents-chat`, `codemode`, `slash-usage`, and `image-peek`.
+
+- **Status line (`mods/statusline`):** draws `user:short-path | full-model-id · ctx bar | +adds -dels` directly in
+  `ui.render` (`StatusLine`) with O(1) frame memoization, live `session.measure` token/window/rate-limit updates (zero
+  API tokens), middle-dot level path shortening (`~/·/<base>`, `~/··/<base>`), full served model ids without profile or
+  provider labels, and single-flight debounced `claude-code statusline --format json` probes on file/shell mutations.
 
 - **Loading:** every Claude launch sets `CLAUDE_CODE_PLUGIN_DIRS` to `<config dir>/mods`: the `anthropic`, `claude`
   and `databricks` verbs and the `bin/claude` shim (`claude-code claude --launcher`), print runs included. A value
