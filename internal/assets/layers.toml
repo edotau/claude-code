@@ -189,13 +189,16 @@ about = "the model router: msg, dialect, upstream, ladder, builtin, team, sessio
 [[layer]]
 name  = "tools"
 dirs  = ["internal/tools/*/**", "internal/bank/**", "internal/dbsqlx/**"]
-about = "what agents and the harness use: analyze, codegraph, toolset, vendorcfg, shellwrap, skilldoc, instruction, mcp, web, browser, pki; bank; dbsqlx"
+about = "what agents and the harness use: analyze, codegraph, ctxstore, toolset, vendorcfg, shellwrap, skilldoc, instruction, mcp, web, browser, pki; bank; dbsqlx"
   [[layer.sub]]
   dir   = "internal/tools/analyze"
   about = "static AST, Go, and repository structural analyzers"
   [[layer.sub]]
   dir   = "internal/tools/codegraph"
   about = "index, sync, queries, split, chunks"
+  [[layer.sub]]
+  dir   = "internal/tools/ctxstore"
+  about = "off-context external-content FTS5 (Porter + Trigram RRF) chunker, JIT indexer, and bounded runner"
   [[layer.sub]]
   dir   = "internal/tools/codegraph/extract"
   about = "one extractor per language"

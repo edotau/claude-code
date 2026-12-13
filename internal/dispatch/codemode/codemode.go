@@ -50,6 +50,7 @@ type ScriptResult struct {
 	Stdout     string   `json:"stdout"`
 	Stderr     string   `json:"stderr"`
 	Truncated  bool     `json:"truncated"`
+	SpillPath  string   `json:"spill_path,omitempty"`
 	DurationMS int64    `json:"duration_ms"`
 	Formatted  []string `json:"formatted,omitempty"`
 	Lint       []string `json:"lint,omitempty"`
@@ -110,6 +111,9 @@ func execScriptRaw(ctx context.Context, req ScriptRequest, extraEnv []string, po
 		res, err = proc.Run(runCtx, proc.Spec{Name: interp[0], Args: []string{interp[1], req.Script}, Env: env})
 	}
 	out := buildScriptResult(runCtx, res, err, timeout, time.Since(started))
+	if out.Truncated {
+		out.SpillPath = spillTruncatedScript(ctx, lang, res.Stdout, res.Stderr)
+	}
 	if polish && out.ExitCode == 0 && cwd != "" {
 		out.Formatted, out.Lint = polishTouched(ctx, cwd, started)
 	}
@@ -222,7 +226,11 @@ func formatScriptResult(r ScriptResult) string {
 		tail = append(tail, fmt.Sprintf("%dms", r.DurationMS))
 	}
 	if r.Truncated {
-		tail = append(tail, "output truncated")
+		if r.SpillPath != "" {
+			tail = append(tail, formatSpillTail(r.SpillPath))
+		} else {
+			tail = append(tail, "output truncated")
+		}
 	}
 	parts = append(parts, "["+strings.Join(tail, ", ")+"]")
 	return strings.Join(parts, "\n")
@@ -275,6 +283,7 @@ func NewMCPServer(hub *Hub) *mcp.Server {
 		hub.opts.RegisterExtra(s)
 	}
 	registerGraphTools(s)
+	registerCtxTools(s, hub)
 	return s
 }
 

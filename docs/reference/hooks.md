@@ -99,7 +99,8 @@ gets one recall on its brief at `SubagentStart`, with section bodies; the vendor
 
 `remember` injects the memory index and recall, reindexes, captures and meditates (`docs/reference/memory.md`).
 On `PreCompact` it also writes `memory/handoffs/<date>-session-<id8>.md` (first prompt, edited files, the session's
-commits, branch state, latest prompt) and appends a row to `state/memory/compactions.jsonl`; the next `SessionStart` of
+commits, branch state, latest prompt, and any `ctxstore` indexed source pointers) and appends a row to
+`state/memory/compactions.jsonl`; the next `SessionStart` of
 that session names the file. `SessionStart` also loads the newest unclaimed handoff addressed to the session's agent
 (`HARNESS_HOOK_AGENT`, empty is Claude) and repo and marks it offered; the session's first `UserPromptSubmit` turns
 the offer into the claim (`docs/reference/memory.md`). After a write
@@ -147,7 +148,9 @@ On PreToolUse, PostToolUse and UserPromptSubmit it reports file ownership overla
 On PostToolUse and Stop it masks secrets in tool output through `platform/redact` (`rules/credentials-proxy.md`). After
 secret scrubbing on PostToolUse, it trims oversized Bash help invocations (`-h` excluding human-readable size tools like
 `ls`/`du`/`df`, `--help`, `help <topic>`, unpiped) exceeding 40 lines or 2,048 bytes and appends one search hint
-(`<cmd> | rg <flag>`).
+(`<cmd> | rg <flag>`). When the `output_compact` reducer is enabled, oversized Bash outputs are compacted to
+head+diagnostics+tail and the full scrubbed text is spilled into `tools/ctxstore` (`<StateDir>/ctxstore/context.db`)
+with a `ctx_search` pointer.
 
 ## How results combine (`internal/hooks/engine`)
 

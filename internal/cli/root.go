@@ -41,6 +41,7 @@ func DefaultApp(gb GraphBackend) *App {
 	}
 	// tools are the verbs agents, dispatch and hooks call: `agents <verb>` runs them and the owner's menu leaves them out.
 	tools := []verb.Verb{
+		NewCtxVerb(),
 		NewGraphVerb(gb),
 		NewIndexVerb(),
 		NewMemoryVerb(),

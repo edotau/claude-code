@@ -17,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textx"
+	"github.com/edotau/claude-code/internal/tools/ctxstore"
 	"github.com/edotau/claude-code/internal/tools/instruction"
 )
 
@@ -117,7 +118,30 @@ func (h *handler) recalledPointers(session string) (notes, guidance []string) {
 	for _, id := range instruction.LoadSeen(h.opts.StateDir, session) {
 		guidance = appendUnique(guidance, string(id))
 	}
+	notes = appendUnique(notes, h.ctxStorePointers(session)...)
 	return lastRows(notes, handoffRows), lastRows(guidance, handoffRows)
+}
+
+func (h *handler) ctxStorePointers(session string) []string {
+	if strings.TrimSpace(h.opts.StateDir) == "" || session == "" {
+		return nil
+	}
+	rctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	st, err := ctxstore.OpenReadOnly(rctx, ctxstore.Options{StateDir: h.opts.StateDir})
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = st.Close() }()
+	res, err := st.Resume(rctx, session, "", 0, 5)
+	if err != nil || len(res.RecentSources) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(res.RecentSources))
+	for _, src := range res.RecentSources {
+		out = append(out, fmt.Sprintf("ctx_search:%s (%s, %s)", src.Path, src.Kind, ctxstore.FormatBytes(int64(src.BytesTotal))))
+	}
+	return out
 }
 
 // addTagged files one tagged line under the section the old handoff used for it.

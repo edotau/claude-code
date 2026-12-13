@@ -34,6 +34,21 @@ apply it. Rule table, evaluation order, shimmed tools and the decision log:
   `graph dependents <pkg>` and `graph impact <target>` (`rules/memory-graph.md`).
 - **Text:** `rtk rg -n <pattern>` or `git grep -n <pattern>` across tracked files.
 
+## Off-context indexing & search (`ctx_search`, `ctx_execute`, `ctx_batch`)
+
+Served across every agent via the `harness` MCP server (`claude-code agents codemode --mcp`), the Pi `codemode` mod,
+and `claude-code agents ctx` (`internal/tools/ctxstore`, `<StateDir>/ctxstore/context.db`):
+
+- **Logs, large configs, URLs & spilled outputs (`ctx_search`):** queries local external-content SQLite FTS5 using
+  Porter BM25 + Trigram Reciprocal Rank Fusion (RRF) over format-aware chunks (Go AST, brace/indent code, Markdown
+  breadcrumbs, JSON/YAML/TOML, diffs, stack-trace-grouped logs). Pass `paths` (files, directories, or URLs) for
+  Just-In-Time incremental indexing; pass `reverse: true` for tail-first log inspection.
+- **Bounded script extraction (`ctx_execute`):** runs `bash`, `sh`, `python`, `javascript`, or `go` to filter massive
+  logs or JSON payloads; full scrubbed output is indexed into `ctx_search` and only a compact head+diagnostics+tail
+  preview (default 4 KiB) enters context.
+- **Parallel batch commands (`ctx_batch`):** runs multiple shell commands concurrently, indexes combined outputs, and
+  filters directly by `queries` in a single tool turn.
+
 ## Decisions (`jev`)
 
 Jev (`/v1/systemone`, `internal/platform/jev`) answers `choice`, `score` and `noul` questions with calibrated

@@ -91,6 +91,8 @@ func (h *Hub) rpcHandler(token string) http.Handler {
 	mux.HandleFunc("/swarm", h.handleRPCSwarm)
 	mux.HandleFunc("/goroutines", h.handleRPCGoroutines)
 	mux.HandleFunc("/slice", h.handleRPCSlice)
+	mux.HandleFunc("/ctx/search", h.handleRPCCtxSearch)
+	mux.HandleFunc("/ctx/batch", h.handleRPCCtxBatch)
 	want := []byte("Bearer " + token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
@@ -347,6 +349,25 @@ def slice(targets=None, callers=5, max_lines=160, no_callers=False, tests=False,
         body["grep"] = grep
         body["fixed_strings"] = bool(fixed_strings)
     return _req("POST", "/slice", body)
+
+def ctx_search(queries, paths=None, depth=None, scope="", limit=5, offset=0, reverse=False):
+    if isinstance(queries, str):
+        queries = [queries]
+    if isinstance(paths, str):
+        paths = [paths]
+    body = {"queries": list(queries or []), "paths": list(paths or []), "limit": limit, "offset": offset, "reverse": bool(reverse)}
+    if depth is not None:
+        body["depth"] = int(depth)
+    if scope:
+        body["scope"] = scope
+    return _req("POST", "/ctx/search", body)
+
+def ctx_batch(commands, queries=None, serial=False, timeout_ms=30000, limit=8):
+    if isinstance(commands, str):
+        commands = [commands]
+    if isinstance(queries, str):
+        queries = [queries]
+    return _req("POST", "/ctx/batch", {"commands": list(commands or []), "queries": list(queries or []), "serial": bool(serial), "timeout_ms": timeout_ms, "limit": limit})
 `
 
 const jsHelper = `const http = require("http");
@@ -388,6 +409,8 @@ module.exports = {
   swarmResults: (parent = "") => req("GET", "/swarm?" + new URLSearchParams({ parent })),
   goroutines: (tasks, opts = {}) => req("POST", "/goroutines", { tasks, ...opts }),
   slice: (targets = [], opts = {}) => req("POST", "/slice", { targets: Array.isArray(targets) ? targets : [targets], ...opts }),
+  ctxSearch: (queries = [], opts = {}) => req("POST", "/ctx/search", { queries: Array.isArray(queries) ? queries : [queries], ...opts }),
+  ctxBatch: (commands = [], opts = {}) => req("POST", "/ctx/batch", { commands: Array.isArray(commands) ? commands : [commands], ...opts }),
 };
 `
 

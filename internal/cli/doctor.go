@@ -22,6 +22,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/redact"
 	"github.com/edotau/claude-code/internal/platform/textx"
+	"github.com/edotau/claude-code/internal/tools/ctxstore"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
@@ -199,6 +200,9 @@ func doctorChecks(opts doctor.Options) []doctor.Check {
 			return doctor.CheckManifest(filepath.Join(opts.ConfigDir, "rules", "manifest.json"))
 		}),
 		doctor.NewCheck("agent-sync", "config", checkAgentSync),
+		doctor.NewCheck("ctxstore", "config", func(ctx context.Context) []doctor.Finding {
+			return checkCtxStore(ctx, opts.StateDir)
+		}),
 	)
 }
 
@@ -449,4 +453,47 @@ func checkMask(ctx context.Context) []doctor.Finding {
 		f.FixCommand = "claude-code gateway proxy --restart"
 	}
 	return append(out, f)
+}
+
+// checkCtxStore probes SQLite Porter+Trigram FTS5 support and read-only health of an existing context.db.
+func checkCtxStore(ctx context.Context, stateDir string) []doctor.Finding {
+	if err := ctxstore.ProbeFTS5(ctx); err != nil {
+		return []doctor.Finding{{
+			Status:  doctor.StatusFail,
+			Summary: "SQLite FTS5 Porter/Trigram probe failed",
+			Detail:  err.Error(),
+		}}
+	}
+	dbPath := ctxstore.DefaultDBPath(stateDir)
+	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
+		return []doctor.Finding{{
+			Status:  doctor.StatusOK,
+			Summary: "FTS5 Porter+Trigram ready (context.db created on first use)",
+			Detail:  dbPath,
+		}}
+	}
+	st, err := ctxstore.OpenReadOnly(ctx, ctxstore.Options{StateDir: stateDir, DBPath: dbPath})
+	if err != nil {
+		return []doctor.Finding{{
+			Status:     doctor.StatusWarn,
+			Summary:    "context.db could not be opened read-only",
+			Detail:     err.Error(),
+			FixCommand: "claude-code agents ctx --purge --scope all",
+		}}
+	}
+	defer func() { _ = st.Close() }()
+	h := st.Health(ctx)
+	if !h.OK {
+		return []doctor.Finding{{
+			Status:     doctor.StatusFail,
+			Summary:    fmt.Sprintf("context.db unhealthy (schema=%d porter=%t trigram=%t)", h.SchemaVersion, h.FTS5Porter, h.FTS5Trigram),
+			Detail:     h.Error,
+			FixCommand: "claude-code agents ctx --purge --scope all",
+		}}
+	}
+	return []doctor.Finding{{
+		Status:  doctor.StatusOK,
+		Summary: fmt.Sprintf("context.db healthy (%d sources, %d chunks, %s)", h.SourcesCount, h.ChunksCount, ctxstore.FormatBytes(h.DBSizeBytes)),
+		Detail:  dbPath,
+	}}
 }

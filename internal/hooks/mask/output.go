@@ -106,7 +106,7 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	trimmedOutput, trimmed := trimHelpOutput(in, candidate, defaultHelpMaxLines, defaultHelpMaxBytes, scrubHint)
 	if !trimmed && in.Event == event.PostToolUse {
 		if rcfg := statefile.ReadReducers(h.stateDir); rcfg.Has(statefile.ReducerOutputCompact) {
-			trimmedOutput, trimmed = compactVerboseOutput(in, candidate, rcfg.CompactMaxLines, rcfg.CompactMaxBytes)
+			trimmedOutput, trimmed = compactVerboseOutputWithSpill(ctx, h.stateDir, in, candidate, rcfg.CompactMaxLines, rcfg.CompactMaxBytes)
 		}
 	}
 	if count <= 0 && !trimmed {

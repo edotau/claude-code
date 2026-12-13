@@ -59,6 +59,8 @@
       "priority": 95,
       "paths": [
         "internal/tools/shellwrap/**",
+        "internal/tools/ctxstore/**",
+        "internal/cli/ctx.go",
         "internal/platform/shell/**",
         "internal/assets/shell/**",
         "cmd/rtkwrap/**"
@@ -334,11 +336,14 @@
     {
       "commands": [
         "rtk",
-        "git grep"
+        "git grep",
+        "claude-code ctx",
+        "claude-code agents ctx"
       ],
       "sections": [
         "rules/tools.md#Shell output (`rtk`)",
-        "rules/tools.md#Code search"
+        "rules/tools.md#Code search",
+        "rules/tools.md#Off-context indexing & search (`ctx_search`, `ctx_execute`, `ctx_batch`)"
       ]
     },
     {

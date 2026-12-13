@@ -34,6 +34,8 @@ const RESULT_SCHEMAS = [1] as const
 const TOOL_NAME = 'run_script'
 export const GOROUTINES_TOOL_NAME = 'run_goroutines'
 export const SLICE_TOOL_NAME = 'graph_slice'
+export const CTX_SEARCH_TOOL_NAME = 'ctx_search'
+export const CTX_BATCH_TOOL_NAME = 'ctx_batch'
 const DEFAULT_SCRIPT_TIMEOUT_MS = 120_000
 const MAX_SCRIPT_TIMEOUT_MS = 600_000
 
@@ -338,6 +340,91 @@ const formatSliceDoc = (doc: JsonObject): string => {
   return out.length > 0 ? out.join('\n') : 'none'
 }
 
+export const CTX_SEARCH_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    queries: { type: 'array', items: { type: 'string' }, description: 'Search queries matched via Porter BM25 + Trigram RRF' },
+    query: { type: 'string', description: 'Single search query shorthand' },
+    paths: { type: 'array', items: { type: 'string' }, description: 'Files, directories, or URLs to JIT-index and search' },
+    path: { type: 'string', description: 'Single target path or URL shorthand' },
+    depth: { type: 'integer', minimum: 0, maximum: 5, description: 'Directory scan depth (default 2)' },
+    scope: { type: 'string', enum: ['worktree', 'session', 'all'], description: 'Search scope when paths are omitted' },
+    limit: { type: 'integer', minimum: 1, maximum: 25, description: 'Maximum snippets returned (default 5)' },
+    offset: { type: 'integer', minimum: 0, description: 'Result offset' },
+    reverse: { type: 'boolean', description: 'Tail-first ordering for logs and traces' },
+  },
+}
+
+export const CTX_BATCH_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['commands'],
+  properties: {
+    commands: { type: 'array', items: { type: 'string' }, description: 'Shell commands to run concurrently and index' },
+    queries: { type: 'array', items: { type: 'string' }, description: 'Optional RRF queries to filter combined output' },
+    serial: { type: 'boolean', description: 'Run commands sequentially instead of in parallel' },
+    limit: { type: 'integer', minimum: 1, maximum: 25, description: 'Max matched chunks when queries are provided' },
+  },
+}
+
+const ctxSearchArgsOf = (input: unknown): Result<readonly string[]> => {
+  if (!isObject(input)) return { ok: false, error: `${CTX_SEARCH_TOOL_NAME}: input must be an object` }
+  const queries = [...strList(input['queries']), str(input['query'])].map(q => q.trim()).filter(Boolean)
+  if (queries.length === 0) return { ok: false, error: `${CTX_SEARCH_TOOL_NAME}: provide queries or query` }
+  const paths = [...strList(input['paths']), str(input['path'])].map(p => p.trim()).filter(Boolean)
+  const argv: string[] = ['ctx', 'search', '--format', 'json']
+  for (const p of paths) argv.push('--path', p)
+  if (typeof input['depth'] === 'number' && Number.isFinite(input['depth'])) {
+    argv.push('--depth', String(Math.max(0, Math.floor(input['depth']))))
+  }
+  const scope = str(input['scope']).trim()
+  if (scope !== '') argv.push('--scope', scope)
+  if (typeof input['limit'] === 'number' && Number.isFinite(input['limit'])) {
+    argv.push('--limit', String(Math.max(1, Math.floor(input['limit']))))
+  }
+  if (typeof input['offset'] === 'number' && Number.isFinite(input['offset'])) {
+    argv.push('--offset', String(Math.max(0, Math.floor(input['offset']))))
+  }
+  if (bool(input['reverse'])) argv.push('--reverse')
+  argv.push('--', ...queries)
+  return { ok: true, value: argv }
+}
+
+const formatCtxSearchDoc = (doc: JsonObject): string => {
+  const hits = arr(doc['hits']).filter(isObject)
+  const out: string[] = [
+    `ctx_search: ${num(doc['returned'])}/${num(doc['total_matches'])} hits | scope=${str(doc['scope'], 'worktree')}`,
+  ]
+  if (hits.length === 0) {
+    out.push('no matching chunks')
+    return out.join('\n')
+  }
+  for (let i = 0; i < hits.length; i++) {
+    const h = hits[i]!
+    out.push(`\n### ${i + 1}. ${str(h['path'])}:${num(h['start_line'])}-${num(h['end_line'])} [${str(h['context'])}] (rrf=${num(h['rrf_score'])})`)
+    out.push(str(h['snippet']))
+  }
+  return out.join('\n')
+}
+
+const ctxBatchArgsOf = (input: unknown): Result<readonly string[]> => {
+  if (!isObject(input)) return { ok: false, error: `${CTX_BATCH_TOOL_NAME}: input must be an object` }
+  const cmds = strList(input['commands']).map(c => c.trim()).filter(Boolean)
+  if (cmds.length === 0) return { ok: false, error: `${CTX_BATCH_TOOL_NAME}: provide commands` }
+  const argv: string[] = ['ctx', 'batch', '--format', 'json']
+  for (const q of strList(input['queries']).map(s => s.trim()).filter(Boolean)) argv.push('--query', q)
+  if (bool(input['serial'])) argv.push('--serial')
+  if (typeof input['limit'] === 'number' && Number.isFinite(input['limit'])) {
+    argv.push('--limit', String(Math.max(1, Math.floor(input['limit']))))
+  }
+  argv.push('--', ...cmds)
+  return { ok: true, value: argv }
+}
+
+const formatCtxBatchDoc = (doc: JsonObject): string =>
+  `[ctx_batch: ${num(doc['commands_run'])} cmds (${num(doc['failed'])} failed), ${num(doc['raw_bytes'])}B -> ${num(doc['returned_bytes'])}B, indexed=${str(doc['path'])}]\n${str(doc['content'])}`
+
 const describeMode = (ability: Ability | null): string =>
   ability === null
     ? `codemode: off (CODEMODE unset); ${GOROUTINES_TOOL_NAME} and ${SLICE_TOOL_NAME} are available`
@@ -389,6 +476,42 @@ const codemode: Mod = async host => {
             return { text: doc.ok ? formatSliceDoc(doc.value) : `${SLICE_TOOL_NAME}: ${doc.error}` }
           } catch (err) {
             return { text: `${SLICE_TOOL_NAME}: ${errorText(err)}` }
+          }
+        },
+      ),
+      host.tools.register(
+        {
+          name: CTX_SEARCH_TOOL_NAME,
+          description:
+            'Search local SQLite external-content FTS5 (Porter BM25 + Trigram RRF) across spilled outputs, logs, files, directories, and URLs.',
+          inputSchema: CTX_SEARCH_TOOL_SCHEMA,
+        },
+        async input => {
+          const argv = ctxSearchArgsOf(input)
+          if (!argv.ok) return { text: argv.error }
+          try {
+            const doc = await runDocument(host, argv.value, RESULT_SCHEMAS)
+            return { text: doc.ok ? formatCtxSearchDoc(doc.value) : `${CTX_SEARCH_TOOL_NAME}: ${doc.error}` }
+          } catch (err) {
+            return { text: `${CTX_SEARCH_TOOL_NAME}: ${errorText(err)}` }
+          }
+        },
+      ),
+      host.tools.register(
+        {
+          name: CTX_BATCH_TOOL_NAME,
+          description:
+            'Run multiple shell commands concurrently, index combined output into ctx_search, and return RRF-filtered snippets or a compact preview.',
+          inputSchema: CTX_BATCH_TOOL_SCHEMA,
+        },
+        async input => {
+          const argv = ctxBatchArgsOf(input)
+          if (!argv.ok) return { text: argv.error }
+          try {
+            const doc = await runDocument(host, argv.value, RESULT_SCHEMAS)
+            return { text: doc.ok ? formatCtxBatchDoc(doc.value) : `${CTX_BATCH_TOOL_NAME}: ${doc.error}` }
+          } catch (err) {
+            return { text: `${CTX_BATCH_TOOL_NAME}: ${errorText(err)}` }
           }
         },
       ),

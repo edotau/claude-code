@@ -1,11 +1,15 @@
 package mask
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/tools/ctxstore"
 )
 
 const (
@@ -16,8 +20,15 @@ const (
 	compactMaxDiagLines    = 25
 )
 
-// compactVerboseOutput trims oversized repetitive Bash output when the output_compact reducer is enabled.
+// compactVerboseOutput trims oversized repetitive Bash output without disk spill, for in-memory benchmarks.
 func compactVerboseOutput(in event.HookInput, out any, maxLines, maxBytes int) (any, bool) {
+	return compactVerboseOutputWithSpill(context.Background(), "", in, out, maxLines, maxBytes)
+}
+
+// compactVerboseOutputWithSpill trims oversized repetitive Bash output and indexes full scrubbed text in ctxstore.
+func compactVerboseOutputWithSpill(
+	ctx context.Context, stateDir string, in event.HookInput, out any, maxLines, maxBytes int,
+) (any, bool) {
 	if (in.Event != "" && in.Event != event.PostToolUse) || !in.IsBash() || out == nil {
 		return out, false
 	}
@@ -27,30 +38,35 @@ func compactVerboseOutput(in event.HookInput, out any, maxLines, maxBytes int) (
 	if maxBytes <= 0 {
 		maxBytes = defaultCompactMaxBytes
 	}
+	spill := func(raw string, keptBytes int) string {
+		return spillCompactedOutput(ctx, stateDir, in, raw, keptBytes)
+	}
 	switch v := out.(type) {
 	case string:
-		return compactText(v, maxLines, maxBytes)
+		return compactTextWithSpill(v, maxLines, maxBytes, spill)
 	case []byte:
-		compacted, changed := compactText(string(v), maxLines, maxBytes)
+		compacted, changed := compactTextWithSpill(string(v), maxLines, maxBytes, spill)
 		if !changed {
 			return out, false
 		}
 		return compacted, true
 	case map[string]any:
-		return compactMap(v, maxLines, maxBytes)
+		return compactMapWithSpill(v, maxLines, maxBytes, spill)
 	default:
 		return out, false
 	}
 }
 
-func compactMap(in map[string]any, maxLines, maxBytes int) (map[string]any, bool) {
+func compactMapWithSpill(
+	in map[string]any, maxLines, maxBytes int, spill func(raw string, keptBytes int) string,
+) (map[string]any, bool) {
 	var cloned map[string]any
 	for _, key := range []string{"stdout", "stderr", "output", "content"} {
 		text, ok := in[key].(string)
 		if !ok || text == "" {
 			continue
 		}
-		compacted, changed := compactText(text, maxLines, maxBytes)
+		compacted, changed := compactTextWithSpill(text, maxLines, maxBytes, spill)
 		if !changed {
 			continue
 		}
@@ -66,15 +82,23 @@ func compactMap(in map[string]any, maxLines, maxBytes int) (map[string]any, bool
 }
 
 func compactText(text string, maxLines, maxBytes int) (string, bool) {
+	return compactTextWithSpill(text, maxLines, maxBytes, nil)
+}
+
+func compactTextWithSpill(
+	text string, maxLines, maxBytes int, spill func(raw string, keptBytes int) string,
+) (string, bool) {
 	lines := strings.Split(text, "\n")
 	if len(lines) <= maxLines && len(text) <= maxBytes {
 		return text, false
 	}
 	filtered, droppedPass := dropPassingNoise(lines)
 	if len(filtered) <= maxLines && joinedLen(filtered) <= maxBytes {
-		note := fmt.Sprintf("[reducers: compacted %d passing test/progress lines (%d -> %d bytes)]",
-			droppedPass, len(text), joinedLen(filtered))
-		return strings.Join(append(filtered, note), "\n"), true
+		res := strings.Join(filtered, "\n")
+		suffix := spillSuffix(spill, text, len(res))
+		note := fmt.Sprintf("[reducers: compacted %d passing test/progress lines (%d -> %d bytes)%s]",
+			droppedPass, len(text), len(res), suffix)
+		return res + "\n" + note, true
 	}
 	headN := min(compactHeadLines, len(filtered))
 	tailStart := max(headN, len(filtered)-compactTailLines)
@@ -82,8 +106,11 @@ func compactText(text string, maxLines, maxBytes int) (string, bool) {
 	omitted := (tailStart - headN) - len(diags) + droppedPass
 	out := make([]string, 0, headN+len(diags)+(len(filtered)-tailStart)+2)
 	out = append(out, filtered[:headN]...)
+	keptEst := joinedLen(filtered[:headN]) + joinedLen(diags) + joinedLen(filtered[tailStart:])
 	if omitted > 0 {
-		out = append(out, fmt.Sprintf("[reducers: compacted %d middle/passing lines (%d bytes total)]", omitted, len(text)))
+		suffix := spillSuffix(spill, text, keptEst)
+		out = append(out, fmt.Sprintf("[reducers: compacted %d middle/passing lines (%d bytes total)%s]",
+			omitted, len(text), suffix))
 	}
 	out = append(out, diags...)
 	out = append(out, filtered[tailStart:]...)
@@ -92,6 +119,56 @@ func compactText(text string, maxLines, maxBytes int) (string, bool) {
 		return text, false
 	}
 	return res, true
+}
+
+func spillSuffix(spill func(raw string, keptBytes int) string, raw string, keptBytes int) string {
+	if spill == nil {
+		return ""
+	}
+	path := spill(raw, keptBytes)
+	if path == "" {
+		return ""
+	}
+	return fmt.Sprintf("; full output indexed at %s — query with ctx_search", path)
+}
+
+func spillCompactedOutput(ctx context.Context, stateDir string, in event.HookInput, raw string, keptBytes int) string {
+	if strings.TrimSpace(stateDir) == "" || raw == "" {
+		return ""
+	}
+	sctx, cancel := context.WithTimeout(ctx, 120*time.Millisecond)
+	defer cancel()
+	st, err := ctxstore.Open(sctx, ctxstore.Options{StateDir: stateDir, Workdir: in.CWD})
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = st.Close() }()
+	cmd, _ := in.ToolCommand()
+	sourceID := fmt.Sprintf("spill:bash-%d", time.Now().UnixMilli())
+	idx, err := st.Index(sctx, memo.CtxIndexRequest{
+		Schema: memo.CtxSchema, SessionID: in.SessionID, Worktree: in.CWD, Agent: in.AgentName,
+		Kind: "spill", Label: firstLineLabel(cmd), Path: sourceID, Content: raw,
+	})
+	if err != nil {
+		return ""
+	}
+	_ = st.RecordEvent(sctx, memo.CtxEvent{
+		SessionID: in.SessionID, Worktree: in.CWD, Agent: in.AgentName,
+		Kind: "spill", Tool: in.ToolName, Path: idx.Path, OK: true,
+		RawBytes: len(raw), ReturnedBytes: keptBytes,
+	})
+	return idx.Path
+}
+
+func firstLineLabel(cmd string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(cmd), "\n")
+	if len(line) > 80 {
+		return line[:80]
+	}
+	if line == "" {
+		return "bash output"
+	}
+	return line
 }
 
 func dropPassingNoise(lines []string) ([]string, int) {
