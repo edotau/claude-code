@@ -103,7 +103,8 @@ func carryNote(open []subagents.Finding) string {
 // handOn marks the earlier ledger as superseded once a judged round of the new one has re-checked its findings.
 func (st RunState) handOn() error {
 	prevID := st.Ledger.Supersedes
-	if prevID == "" || st.Current.Verdict == status.ReviewUnjudged {
+	// No note means no reviewer saw the earlier findings this run (a static-only rerun), so nothing was re-checked.
+	if prevID == "" || st.CarryNote == "" || st.Current.Verdict == status.ReviewUnjudged {
 		return nil
 	}
 	return withLedgerLock(st.Config.StateDir, prevID, func() error {

@@ -458,36 +458,47 @@ func reviewAndLandFixes(
 	if err != nil {
 		return st, err
 	}
-	st.Head, st.LastCommit, st.ReviewPatchID, st.FixOpen = head, head, "", nil
+	st.Head, st.LastCommit = head, head
+	// Set only once the review, and on SHIP the landing, went through: an error leaves the pending work in the state.
+	patchID, fixOpen := "", []subagents.Finding(nil)
 	if head != base {
-		// Reviewed from the lane's own tree: the static pre-pass reads files on disk, and the main checkout's are stale.
-		rev, err := execReviewLoop(ctx, review.Config{Repo: ln.Path, Base: base, Head: head, Rounds: 1, Bar: bar}, 0)
-		if err != nil {
-			return st, fmt.Errorf("review of the fixes in %s: %w", ln.Path, err)
-		}
-		last := subagents.ReviewRound{Verdict: status.ReviewUnjudged}
-		if n := len(rev.Rounds); n > 0 {
-			last = rev.Rounds[n-1]
-		}
-		switch last.Verdict {
-		case status.ReviewShip:
-			if err := landFixLane(ctx, st); err != nil {
-				return st, err
-			}
-		case status.ReviewFixRequired:
-			// Taken from the review itself: a ledger that cannot be read must not look like a clean review.
-			st.ReviewPatchID = last.ReviewedPatchID
-			if st.FixOpen = review.FilterFindingsForLevel(last.Findings, bar, maxFindings); len(st.FixOpen) == 0 {
-				return st, fmt.Errorf("review of the fixes asked for changes but listed none; they stay unlanded in %s", ln.Path)
-			}
-		default:
-			return st, fmt.Errorf("review of the fixes was not judged; they stay unlanded in %s", ln.Path)
+		if patchID, fixOpen, err = reviewFixLane(ctx, st, ln, base, head, bar, maxFindings); err != nil {
+			return st, err
 		}
 	}
+	st.ReviewPatchID, st.FixOpen = patchID, fixOpen
 	// The patch's own findings stay in Open beside the fix review's, so the round cap decides on both.
 	st.Open = openLoopFindings(st, bar, maxFindings)
 	st.LoopCompleted = len(st.Open)+len(st.FixOpen) == 0
 	return st, nil
+}
+
+// reviewFixLane reviews the lane's unlanded diff from the lane's own tree (the static pre-pass reads files on
+// disk, and the main checkout's are stale). SHIP lands it; FIX REQUIRED returns that review's patch id and findings.
+func reviewFixLane(
+	ctx context.Context, st review.LoopState, ln subagents.Lane, base, head string, bar status.Severity, maxFindings int,
+) (string, []subagents.Finding, error) {
+	rev, err := execReviewLoop(ctx, review.Config{Repo: ln.Path, Base: base, Head: head, Rounds: 1, Bar: bar}, 0)
+	if err != nil {
+		return "", nil, fmt.Errorf("review of the fixes in %s: %w", ln.Path, err)
+	}
+	last := subagents.ReviewRound{Verdict: status.ReviewUnjudged}
+	if n := len(rev.Rounds); n > 0 {
+		last = rev.Rounds[n-1]
+	}
+	switch last.Verdict {
+	case status.ReviewShip:
+		return "", nil, landFixLane(ctx, st)
+	case status.ReviewFixRequired:
+		// Taken from the review itself: a ledger that cannot be read must not look like a clean review.
+		open := review.FilterFindingsForLevel(last.Findings, bar, maxFindings)
+		if len(open) == 0 {
+			return "", nil, fmt.Errorf("review of the fixes asked for changes but listed none; they stay unlanded in %s", ln.Path)
+		}
+		return last.ReviewedPatchID, open, nil
+	default:
+		return "", nil, fmt.Errorf("review of the fixes was not judged; they stay unlanded in %s", ln.Path)
+	}
 }
 
 // openLoopFindings reads what the loop's patch still has open, less the findings held for a task that has not
