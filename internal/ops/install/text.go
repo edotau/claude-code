@@ -322,25 +322,48 @@ func retireCoworkerFiles(o Options, home string, dryRun bool) []Step {
 	return steps
 }
 
-func repairLocalBinLink(home, bin string, dryRun bool) *Step {
-	linkPath := filepath.Join(home, ".local", "bin", "claude-code")
-	info, err := os.Lstat(linkPath)
-	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+// syncLocalHarnessLinks deduplicates stale ~/.local/bin harness binary copies or broken links onto binDir.
+func syncLocalHarnessLinks(home, binDir string, dryRun bool) []Step {
+	localBin := filepath.Join(home, ".local", "bin")
+	if filepath.Clean(binDir) == filepath.Clean(localBin) {
 		return nil
 	}
-	if _, err := os.Stat(linkPath); err == nil {
-		return &Step{Kind: KindLink, Name: "local-bin-link", Path: linkPath, Target: bin, Status: Unchanged}
+	var steps []Step
+	for _, name := range []string{"claude-code", ".hookd", ".rtkwrap"} {
+		if s := syncOneLocalHarnessLink(localBin, filepath.Join(binDir, name), name, dryRun); s != nil {
+			steps = append(steps, *s)
+		}
 	}
+	return steps
+}
+
+func syncOneLocalHarnessLink(localBin, target, name string, dryRun bool) *Step {
+	srcInfo, err := os.Stat(target)
+	if err != nil || srcInfo.IsDir() {
+		return nil
+	}
+	linkPath := filepath.Join(localBin, name)
+	info, lerr := os.Lstat(linkPath)
+	if lerr != nil {
+		return nil
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		if dstInfo, serr := os.Stat(linkPath); serr == nil && os.SameFile(srcInfo, dstInfo) {
+			return &Step{Kind: KindLink, Name: "local-bin-link", Path: linkPath, Target: target, Status: Unchanged}
+		}
+		if dryRun {
+			return &Step{Kind: KindLink, Name: "local-bin-link", Path: linkPath, Target: target, Status: Replace, Reason: "repoint broken symlink"}
+		}
+		return replaceWithSymlink("local-bin-link", linkPath, target, target, "repointed broken symlink", false)
+	}
+	if !info.Mode().IsRegular() {
+		return nil
+	}
+	reason := fmt.Sprintf("deduplicated %d MiB copy to %s", info.Size()>>20, target)
 	if dryRun {
-		return &Step{Kind: KindLink, Name: "local-bin-link", Path: linkPath, Target: bin, Status: Replace, Reason: "repoint broken symlink"}
+		return &Step{Kind: KindLink, Name: "local-bin-link", Path: linkPath, Target: target, Status: Replace, Reason: reason}
 	}
-	if err := os.Remove(linkPath); err != nil {
-		return &Step{Kind: KindLink, Name: "local-bin-link", Path: linkPath, Target: bin, Status: Failed, Reason: err.Error()}
-	}
-	if err := os.Symlink(bin, linkPath); err != nil {
-		return &Step{Kind: KindLink, Name: "local-bin-link", Path: linkPath, Target: bin, Status: Failed, Reason: err.Error()}
-	}
-	return &Step{Kind: KindLink, Name: "local-bin-link", Path: linkPath, Target: bin, Status: Replaced, Reason: "repointed broken symlink"}
+	return replaceWithSymlink("local-bin-link", linkPath, target, target, reason, false)
 }
 
 // syncAgyHubLink points ~/.local/bin/agy at ~/.gemini/bin/agy while preserving custom symlinks pointing elsewhere.

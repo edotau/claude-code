@@ -197,6 +197,18 @@ func agentHookFiles() []install.AgentHooks {
 	}
 }
 
+// resolvedExecutableBinDir returns the running binary's real directory after resolving any ~/.local/bin symlink.
+func resolvedExecutableBinDir() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil && resolved != "" {
+		exe = resolved
+	}
+	return filepath.Dir(exe), nil
+}
+
 // agentHookSteps syncs the named agent's hook file, or every agent's for "all", to the hook binary beside this one.
 func agentHookSteps(ctx context.Context, root, agent string, dryRun bool) ([]install.Step, error) {
 	files := agentHookFiles()
@@ -206,18 +218,18 @@ func agentHookSteps(ctx context.Context, root, agent string, dryRun bool) ([]ins
 			return nil, fmt.Errorf("invalid --agent %q (want all|codex|copilot|gemini|opencode)", agent)
 		}
 	}
-	exe, err := os.Executable()
+	binDir, err := resolvedExecutableBinDir()
 	if err != nil {
 		return nil, err
 	}
 	opts := install.Options{
 		Root:       root,
-		BinDir:     filepath.Dir(exe),
+		BinDir:     binDir,
 		BackupDir:  filepath.Join(root, "state", "backups", "settings"),
 		AgentHooks: files,
 	}
 	if _, err := os.Stat(filepath.Join(opts.BinDir, ".hookd")); err != nil {
-		return nil, fmt.Errorf("no hook binary beside %s; run make install first: %w", exe, err)
+		return nil, fmt.Errorf("no hook binary in %s; run make install first: %w", binDir, err)
 	}
 	return install.SyncAgentHooks(ctx, opts, dryRun), nil
 }
@@ -247,11 +259,11 @@ func runAgentsSync(ctx context.Context, args []string, streams verb.IO) int {
 	if !*dryRun {
 		steps = install.ApplyLinks(ctx, root, links, *replace)
 	}
-	exe, err := os.Executable()
+	binDir, err := resolvedExecutableBinDir()
 	if err != nil {
 		return verb.FailRuntime(streams, "agents sync", err)
 	}
-	steps = append(steps, install.SyncAgentHarnessWith(root, filepath.Dir(exe), filepath.Join(root, "state", "backups", "settings"), *agent, *replace, *dryRun)...)
+	steps = append(steps, install.SyncAgentHarnessWith(root, binDir, filepath.Join(root, "state", "backups", "settings"), *agent, *replace, *dryRun)...)
 	steps = append(steps, syncDatabricksVendorSteps(ctx, *agent, *dryRun, false)...)
 	hooks, err := agentHookSteps(ctx, root, *agent, *dryRun)
 	if err != nil {

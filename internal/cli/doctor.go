@@ -251,11 +251,11 @@ func checkAgentHooks(ctx context.Context) []doctor.Finding {
 // checkAgentSync dry-runs SyncAgentHarnessWith and reports any drifted instruction, subagent, rule, MCP, or shim file.
 func checkAgentSync(ctx context.Context) []doctor.Finding {
 	root := paths.ConfigDir()
-	exe, err := os.Executable()
+	binDir, err := resolvedExecutableBinDir()
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.StatusWarn, Summary: "agent sync not checked", Detail: err.Error()}}
 	}
-	steps := install.SyncAgentHarnessWith(root, filepath.Dir(exe), filepath.Join(root, "state", "backups", "settings"), "all", false, true)
+	steps := install.SyncAgentHarnessWith(root, binDir, filepath.Join(root, "state", "backups", "settings"), "all", false, true)
 	steps = append(steps, syncDatabricksVendorSteps(ctx, "all", true, false)...)
 	var drifted []string
 	for _, s := range steps {

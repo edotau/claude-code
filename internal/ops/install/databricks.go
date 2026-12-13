@@ -65,9 +65,7 @@ func syncGlobalShims(o Options, home, binDir, bin string, dryRun bool) []Step {
 	if s := syncDatabricksShim(o, home, binDir, bin, dryRun); s != nil {
 		steps = append(steps, *s)
 	}
-	if s := repairLocalBinLink(home, bin, dryRun); s != nil {
-		steps = append(steps, *s)
-	}
+	steps = append(steps, syncLocalHarnessLinks(home, binDir, dryRun)...)
 	return steps
 }
 
