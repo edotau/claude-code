@@ -17,7 +17,8 @@ make bootstrap
 2. `make setup-env` — appends `~/.claude/bin`, `~/.local/bin`, `~/.local/go/bin`, and `~/go/bin` to the login shell rc.
 3. `make codesign-cert` — creates the macOS `claude-code-local` signing identity once per Mac (no-op elsewhere).
 4. `make install` — compiles committed `HEAD` (uncommitted edits are left out; `make compile` builds the working
-   tree) and installs `claude-code`, `.hookd`, `.rtkwrap`, and `rtk`; seeds `settings.json` when absent; syncs the codex, copilot, gemini and opencode hook files; rebuilds the instruction index; restarts the
+   tree) and installs `claude-code`, `.hookd`, `.rtkwrap`, and `rtk`; seeds `settings.json` when absent; syncs the
+   codex, copilot, gemini and opencode hook files; rebuilds the instruction index; restarts the
    proxy if the binary changed.
 5. `claude-code agents sync --replace` — links all harness skills into `~/.agents/skills/`, generates compact
    `~/.gemini/GEMINI.md` from [CLAUDE.md](../../CLAUDE.md) and syncs the same hook files (`--agent <name>` for one).

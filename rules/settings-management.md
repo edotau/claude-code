@@ -26,10 +26,10 @@ claude-code install [--dry-run] [--bin-dir D] [--replace] [--root R] [--config-d
 
 - Builds `claude-code`, `.hookd` and `.rtkwrap` into `--bin-dir`, then the settings step, then links. `--dry-run`
   prints the plan and changes nothing.
-- **Committed code only (owner, 2026-12-13):** the build reads a clean clone of the root's `HEAD` kept at
-  `<config dir>/state/cache/install/src`, never the working tree, so uncommitted edits in a checkout several
-  sessions share neither reach the installed binaries nor fail the build. The version carries no `-dirty`; a root
-  without git is built as it is. `make compile` still builds the working tree into `bin/`.
+- **Committed code only (owner, 2026-12-13):** the build reads a private clone of the root's `HEAD`, made for the
+  run and removed after it, never the working tree, so uncommitted edits in a checkout several sessions share
+  neither reach the installed binaries nor fail the build. The version carries no `-dirty`; a root without git is
+  built as it is. `make compile` still builds the working tree into `bin/`.
 - **A new `settings.json` is seeded with one hook entry per event** that the installed `.hookd --events` prints
   (each runs `.hookd <Event>`), plus the status line (`claude-code statusline`) and the user keys
   (`settings/user.json`); paths under home are written as `$HOME/...` (`SeedDocument`).

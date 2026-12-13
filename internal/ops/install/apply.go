@@ -1,7 +1,6 @@
 package install
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -108,10 +107,11 @@ func build(ctx context.Context, o Options, s *Step) error {
 			return err
 		}
 	}
-	src, err := committedTree(ctx, o)
+	src, cleanup, err := committedTree(ctx, o.Root)
 	if err != nil {
 		return err
 	}
+	defer cleanup()
 	// The same flags and tree as the Makefile, so make install and this install produce identical files.
 	cmd := exec.CommandContext(ctx, goCmd, "build", "-trimpath", "-ldflags=-s -w", "-o", staging, "./cmd/"+s.Name)
 	cmd.Dir = src
@@ -137,26 +137,32 @@ func build(ctx context.Context, o Options, s *Step) error {
 	return os.Rename(staging, s.Path)
 }
 
-// committedTree returns the tree to build: a shared clone under the state cache, checked out at the root's HEAD.
+// committedTree returns the tree to build and its cleanup: a private clone checked out at the root's HEAD.
 // Install ships committed code only (owner, 2026-12-13), so an uncommitted edit of this or another session in a
-// shared checkout neither reaches the binaries nor fails the build. The clone keeps go's VCS stamp and adds no
-// worktree to the repository; a root that is not a git checkout (an unpacked release) is built as it is.
-func committedTree(ctx context.Context, o Options) (string, error) {
-	head, err := exec.CommandContext(ctx, "git", "-C", o.Root, "rev-parse", "--verify", "-q", "HEAD").Output()
+// shared checkout neither reaches the binaries nor fails the build. A clone per build means two installs never
+// swap files under each other; it shares the root's objects, keeps go's VCS stamp and adds no worktree. A root
+// that is not a git checkout (an unpacked release) is built as it is.
+func committedTree(ctx context.Context, root string) (string, func(), error) {
+	head, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--verify", "-q", "HEAD").Output()
 	if err != nil {
-		return o.Root, nil
+		return root, func() {}, nil
 	}
-	dir := filepath.Join(cmp.Or(o.ConfigDir, o.Root), "state", "cache", "install", "src")
-	steps := [][]string{{"-C", dir, "checkout", "-q", "-f", "--detach", strings.TrimSpace(string(head))}}
-	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
-		steps = append([][]string{{"clone", "-q", "--shared", "--no-checkout", o.Root, dir}}, steps...)
+	tmp, err := os.MkdirTemp("", "claude-code-install-")
+	if err != nil {
+		return "", nil, err
 	}
-	for _, args := range steps {
+	cleanup := func() { _ = os.RemoveAll(tmp) }
+	dir := filepath.Join(tmp, "src")
+	for _, args := range [][]string{
+		{"clone", "-q", "--shared", "--no-checkout", root, dir},
+		{"-C", dir, "checkout", "-q", "--detach", strings.TrimSpace(string(head))},
+	} {
 		if out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput(); err != nil {
-			return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, tail(out))
+			cleanup()
+			return "", nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, tail(out))
 		}
 	}
-	return dir, nil
+	return dir, cleanup, nil
 }
 
 func installPrebuilt(o Options, s *Step) error {
