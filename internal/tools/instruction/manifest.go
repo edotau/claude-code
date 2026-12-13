@@ -2,6 +2,7 @@ package instruction
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -183,8 +184,22 @@ func ResolveDefaults(rootFlag, dbFlag, manifestFlag string) (root, dbPath string
 		return root, dbPath, manifest, err
 	}
 	// A root without a readable rules/manifest.json is indexed under the default manifest.
-	if manifest, err = LoadManifest(filepath.Join(root, "rules", "manifest.json")); err != nil {
-		manifest, err = DefaultManifest(), nil
+	manifest, _ = ManifestOrDefault(filepath.Join(root, "rules", "manifest.json"))
+	return root, dbPath, manifest, nil
+}
+
+// ManifestOrDefault is the first candidate that loads, else the default manifest; err is the first failure other
+// than a missing file, for the caller that reports a manifest it could not read.
+func ManifestOrDefault(candidates ...string) (Manifest, error) {
+	var firstErr error
+	for _, candidate := range candidates {
+		m, err := LoadManifest(candidate)
+		if err == nil {
+			return m, nil
+		}
+		if firstErr == nil && !errors.Is(err, os.ErrNotExist) {
+			firstErr = err
+		}
 	}
-	return root, dbPath, manifest, err
+	return DefaultManifest(), firstErr
 }

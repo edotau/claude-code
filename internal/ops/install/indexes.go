@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/edotau/claude-code/internal/bank"
@@ -119,10 +118,7 @@ func formatMemoryStepReason(initRes bank.InitResult, stats bank.ReindexStats, mi
 
 // buildGuidanceIndex indexes the checkout's rules; a manifest that is absent means the default one.
 func buildGuidanceIndex(ctx context.Context, o Options, s *Step) (err error) {
-	manifest, err := instruction.LoadManifest(filepath.Join(o.Root, "rules", "manifest.json"))
-	if errors.Is(err, os.ErrNotExist) {
-		manifest, err = instruction.DefaultManifest(), nil
-	}
+	manifest, err := instruction.ManifestOrDefault(filepath.Join(o.Root, "rules", "manifest.json"))
 	if err != nil {
 		return err
 	}

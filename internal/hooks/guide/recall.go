@@ -477,12 +477,8 @@ func (h *handler) resolveManifest(cwd string) instruction.Manifest {
 	if h.manifest != nil {
 		return *h.manifest
 	}
-	for _, candidate := range h.manifestCandidates(cwd) {
-		if m, err := instruction.LoadManifest(candidate); err == nil {
-			return m
-		}
-	}
-	return instruction.DefaultManifest()
+	m, _ := instruction.ManifestOrDefault(h.manifestCandidates(cwd)...) // an unreadable manifest means the default
+	return m
 }
 
 func (h *handler) manifestCandidates(cwd string) []string {
