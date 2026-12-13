@@ -2,9 +2,11 @@
 package desktop
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type Location struct {
@@ -43,4 +45,31 @@ func Locate(supportDirectory ...string) (Location, error) {
 		return Location{}, errors.New("desktop: config is not a regular file")
 	}
 	return Location{Path: path, Exists: true}, nil
+}
+
+// ThirdPartyStatus reports whether Claude-3p holds an active gateway profile or persisted 3p mode.
+func ThirdPartyStatus(root string) (active bool, appliedID, mode string) {
+	if strings.TrimSpace(root) == "" {
+		var err error
+		if root, err = GatewayRoot(); err != nil {
+			return false, "", ""
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(root, "configLibrary", "_meta.json")); err == nil {
+		var meta struct {
+			AppliedID string `json:"appliedId"`
+		}
+		if json.Unmarshal(raw, &meta) == nil {
+			appliedID = strings.TrimSpace(meta.AppliedID)
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(root, "claude_desktop_config.json")); err == nil {
+		var cfg struct {
+			DeploymentMode string `json:"deploymentMode"`
+		}
+		if json.Unmarshal(raw, &cfg) == nil {
+			mode = strings.TrimSpace(cfg.DeploymentMode)
+		}
+	}
+	return appliedID != "" || mode == "3p", appliedID, mode
 }

@@ -58,13 +58,15 @@ type gatewayProfile struct {
 }
 
 type gatewayState struct {
-	Schema            int             `json:"schema"`
-	ProfileID         string          `json:"profileId"`
-	PreviousPresent   bool            `json:"previousPresent"`
-	PreviousAppliedID json.RawMessage `json:"previousAppliedId"`
+	Schema              int             `json:"schema"`
+	ProfileID           string          `json:"profileId"`
+	PreviousPresent     bool            `json:"previousPresent"`
+	PreviousAppliedID   json.RawMessage `json:"previousAppliedId"`
+	PreviousModePresent bool            `json:"previousModePresent,omitempty"`
+	PreviousMode        json.RawMessage `json:"previousMode,omitempty"`
 }
 
-type gatewayLayout struct{ profile, meta, state string }
+type gatewayLayout struct{ profile, meta, state, cfg string }
 
 type gatewayChange struct {
 	path   string
@@ -157,6 +159,7 @@ func configureGatewayLocked(opts GatewayOptions, w io.Writer) error {
 		profile: filepath.Join(library, ProfileID+".json"),
 		meta:    filepath.Join(library, "_meta.json"),
 		state:   filepath.Join(opts.Root, gatewayStateName),
+		cfg:     filepath.Join(opts.Root, "claude_desktop_config.json"),
 	}
 	snaps, meta, entries, state, err := loadGatewayCurrent(lay)
 	if err != nil {
@@ -187,11 +190,12 @@ func buildGatewayChanges(
 ) ([]gatewayChange, bool, error) {
 	hasState := snaps[lay.state].exists
 	if opts.Revert {
-		if !hasState && !snaps[lay.profile].exists && len(filtered) == len(entries) && !appliedIsOurs(meta["appliedId"]) {
+		has3p := snaps[lay.cfg].exists && cfgHas3pMode(snaps[lay.cfg].data)
+		if !hasState && !snaps[lay.profile].exists && len(filtered) == len(entries) && !appliedIsOurs(meta["appliedId"]) && !has3p {
 			_, err := fmt.Fprintln(w, "Desktop profile is not configured; nothing to revert")
 			return nil, true, err
 		}
-		return revertGatewayChanges(meta, state, filtered, snaps[lay.meta], lay), false, nil
+		return revertGatewayChanges(meta, state, filtered, snaps, lay), false, nil
 	}
 	if !hasState && appliedIsOurs(meta["appliedId"]) {
 		return nil, false, errors.New("desktop: profile is applied without saved revert state; run configure desktop --revert first")
@@ -217,7 +221,7 @@ func checkGatewayLibrary(library string) error {
 }
 
 func loadGatewayCurrent(lay gatewayLayout) (map[string]snapshot, map[string]json.RawMessage, []json.RawMessage, gatewayState, error) {
-	paths := []string{lay.profile, lay.meta, lay.meta + ".bak", lay.meta + ".revert.bak", lay.state}
+	paths := []string{lay.profile, lay.meta, lay.meta + ".bak", lay.meta + ".revert.bak", lay.state, lay.cfg}
 	snaps := make(map[string]snapshot, len(paths))
 	for _, p := range paths {
 		s, err := captureRegular(p)
@@ -333,7 +337,11 @@ func applyGatewayChanges(
 		if !present {
 			prev = json.RawMessage("null")
 		}
-		st := gatewayState{Schema: 1, ProfileID: ProfileID, PreviousPresent: present, PreviousAppliedID: prev}
+		prevMode, modePresent := readDeploymentModeRaw(snaps[lay.cfg])
+		st := gatewayState{
+			Schema: 1, ProfileID: ProfileID, PreviousPresent: present, PreviousAppliedID: prev,
+			PreviousModePresent: modePresent, PreviousMode: prevMode,
+		}
 		changes = append(changes, gatewayChange{path: lay.state, data: marshalIndented(st)})
 	}
 	if m := snaps[lay.meta]; m.exists && !snaps[lay.meta+".bak"].exists {
@@ -361,7 +369,7 @@ func revertGatewayChanges(
 	meta map[string]json.RawMessage,
 	state gatewayState,
 	filtered []json.RawMessage,
-	metaSnap snapshot,
+	snaps map[string]snapshot,
 	lay gatewayLayout,
 ) []gatewayChange {
 	var changes []gatewayChange
@@ -374,14 +382,64 @@ func revertGatewayChanges(
 	}
 	delete(meta, legacyEntriesKey)
 	meta["entries"] = marshalCompact(filtered)
-	if metaSnap.exists {
+	if metaSnap := snaps[lay.meta]; metaSnap.exists {
 		changes = append(changes, gatewayChange{path: lay.meta + ".revert.bak", data: metaSnap.data})
+	}
+	if cfgChange, ok := revertDeploymentModeChange(snaps[lay.cfg], state, lay.cfg); ok {
+		changes = append(changes, cfgChange)
 	}
 	return append(changes,
 		gatewayChange{path: lay.meta, data: marshalIndented(meta)},
 		gatewayChange{path: lay.profile, remove: true},
 		gatewayChange{path: lay.state, remove: true},
 	)
+}
+
+func readDeploymentModeRaw(s snapshot) (json.RawMessage, bool) {
+	if !s.exists {
+		return nil, false
+	}
+	obj, err := object(s.data)
+	if err != nil {
+		return nil, false
+	}
+	raw, ok := obj["deploymentMode"]
+	return raw, ok
+}
+
+func cfgHas3pMode(data []byte) bool {
+	obj, err := object(data)
+	if err != nil {
+		return false
+	}
+	var mode string
+	return json.Unmarshal(obj["deploymentMode"], &mode) == nil && mode == "3p"
+}
+
+// revertDeploymentModeChange restores Claude-3p's persisted deploymentMode so Desktop 19.x returns to 1p on restart.
+func revertDeploymentModeChange(s snapshot, state gatewayState, path string) (gatewayChange, bool) {
+	if !s.exists {
+		return gatewayChange{}, false
+	}
+	obj, err := object(s.data)
+	if err != nil {
+		return gatewayChange{}, false
+	}
+	cur := bytes.TrimSpace(obj["deploymentMode"])
+	var next json.RawMessage
+	switch {
+	case state.PreviousModePresent && len(bytes.TrimSpace(state.PreviousMode)) > 0:
+		next = bytes.TrimSpace(state.PreviousMode)
+	case bytes.Equal(cur, []byte(`"3p"`)):
+		next = json.RawMessage(`"1p"`)
+	default:
+		return gatewayChange{}, false
+	}
+	if bytes.Equal(cur, next) {
+		return gatewayChange{}, false
+	}
+	obj["deploymentMode"] = next
+	return gatewayChange{path: path, data: marshalIndented(obj)}, true
 }
 
 func previousGatewayUsable(state gatewayState, filtered []json.RawMessage, library string) bool {
@@ -445,6 +503,12 @@ func previewGatewayChanges(w io.Writer, changes []gatewayChange, headers map[str
 	for _, c := range changes {
 		if c.remove {
 			if _, err := fmt.Fprintf(w, "remove %s\n", c.path); err != nil {
+				return err
+			}
+			continue
+		}
+		if filepath.Base(c.path) == "claude_desktop_config.json" {
+			if _, err := fmt.Fprintf(w, "update %s (deploymentMode)\n", c.path); err != nil {
 				return err
 			}
 			continue

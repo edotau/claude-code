@@ -554,11 +554,27 @@ func runConfigureDesktop(ctx context.Context, args []string, streams verb.IO) in
 		return verb.WriteJSONExit(streams, report)
 	}
 	fmt.Fprintln(streams.Out, textx.Truncate(fmt.Sprintf("config: %s  exists: %t", loc.Path, loc.Exists), 80))
+	printDesktop3pNotice(streams.Out)
 	for _, s := range report.Servers {
 		line := fmt.Sprintf("  %-20s %s  env: %d", s.Name, s.Command, len(s.EnvNames))
 		fmt.Fprintln(streams.Out, textx.Truncate(line, 80))
 	}
 	return verb.ExitOK
+}
+
+func printDesktop3pNotice(w io.Writer) {
+	active, appliedID, mode := desktop.ThirdPartyStatus("")
+	if !active {
+		return
+	}
+	if mode == "" {
+		mode = "unset"
+	}
+	if appliedID == "" {
+		appliedID = "none"
+	}
+	fmt.Fprintf(w, "3p-mode: active (deploymentMode=%s appliedId=%s) — Desktop reads Claude-3p; run 'claude-code configure desktop --revert' for 1p\n",
+		mode, appliedID)
 }
 
 func runConfigureTheme(ctx context.Context, args []string, streams verb.IO) int {
