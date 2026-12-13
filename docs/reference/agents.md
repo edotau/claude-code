@@ -337,16 +337,17 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
   time since text or a tool transition, and terminal evidence notes (`read-only violation`, `missing result`,
   `silent no-op`, `no edits observed`). Pure status heartbeats do not reset the idle watchdog, and active in-flight
   tools defer idle cutoffs until wall-clock deadline.
-- **Agent rows:** each active dispatch or native background Bash task an engine subagent started is appended as its
-  own child row (`├ ● …` / `└ ● …`) directly beneath that subagent's native `AgentRow` (`<Box flexDirection="column">`
-  wrapping `await next(e)`), keeping the native row intact; linked dispatches are omitted from the band. Dispatches
-  are linked by `tool.call` (`agentId`, dispatch ids in `agents wait|result` or `--background` output, else nearest
-  running record); native background Bash tasks are linked by `backgroundTaskId` (`bg: <description|cmd> <age>`) and
-  cleared on `TaskStop`, `session.append` (`task-notification`), or when the subagent ends. A mod cannot add top-level
-  rows to the agent list, so main-thread dispatches or ones whose subagent has ended stay in the band. When an
-  `Agent` call's description lacks the served model id (auto mode leaves the input as written), the first child row
-  is that id, read from `<config dir>/bin/.hookd --served-model` (the `rewrite` hook's resolver) and matched to the
-  agent by type and description.
+- **Agent rows & subagent drawer:** in `native` mode (default, toggled live via `/subagent-row [native|legacy|off|status]`
+  or `/dispatch mode ...` and `CLAUDE_CODE_AGENT_ROW_MODE`), `mods/hooks/register.tsx` captures exact `agent.spawn`
+  receipts (`tool_use_id -> agentId, model`) after permission review with zero subprocess spawn for in-context
+  subagents, rewrites `AgentRow` `props.label` inline as `<model>: <activity>` (`AGENT   <model>: <task>`), and writes
+  per-agent receipts to `mods/.runtime/agent-names/` for `mods/settings.json`'s `subagentStatusLine`
+  (`bin/.hookd --subagent-statusline`, `<5 ms` Go binary) so Claude's native bottom subagent panel matches. Thin
+  wrappers (`codex`, `copilot`, `gemini`, `opencode`) upgrade to their linked child dispatch's served model rather than
+  showing the outer Haiku shell. Switching to `legacy` keeps the pre-existing `.hookd --served-model` child-row
+  fallback beneath `AgentRow` (`└ ● <model>`) and yields the bottom drawer back to stock Claude. Active subagent
+  dispatches (`├ ● …`) and native background Bash tasks (`bg: <description|cmd> <age>`) continue rendering beneath
+  `AgentRow` in both modes and clear on `TaskStop`, `session.append` (`task-notification`), or when the subagent ends.
 - **Message rows:** the engine's collapsed row for a subagent's hand-back (`Message from @copilot`) gains the
   subagent's last dispatch after the name: `Message from @copilot databricks-claude-sonnet-5-5: Goal: cut CPU…`
   (`Host.ui.labelMessages`, `ui.render` `UserMessage`). The label is kept after the dispatch ends: from a read that

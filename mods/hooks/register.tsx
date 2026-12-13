@@ -14,6 +14,8 @@ import slashUsage from '../slash-usage/index'
 import statusline from '../statusline/index'
 import { decodeBase64, encodeBase64, joinBytes } from '../shared/base64'
 import type {
+  AgentRowLabeller,
+  AgentSpawnReceipt,
   BytesOptions,
   BytesResult,
   CallOutput,
@@ -41,6 +43,7 @@ import type {
   ToolVerdict,
 } from '../shared/host'
 import {
+  agentRowLabelOf,
   clipCells,
   dispatchFallbackLines,
   dispatchWindow,
@@ -88,6 +91,8 @@ type Tools = {
   readonly deciders: Set<(call: ToolCall) => ToolVerdict>
   readonly watchers: Set<CallWatcher>
   readonly taskNotifiers: Set<(taskId: string) => void>
+  readonly spawnListeners: Set<(receipt: AgentSpawnReceipt) => void>
+  readonly agentRowLabellers: Set<AgentRowLabeller>
   readonly labellers: Set<MessageLabeller>
   readonly dimmers: Set<ToolDimmer>
   readonly dimmedCalls: Map<string, ToolCall>
@@ -301,6 +306,11 @@ const envOf = ($: EngineInterface): ReadonlyMap<string, () => Promise<string | u
     ['NO_COLOR', () => $.env.get('NO_COLOR')],
     ['COLORTERM', () => $.env.get('COLORTERM')],
     ['ANTHROPIC_BASE_URL', () => $.env.get('ANTHROPIC_BASE_URL')],
+    ['ANTHROPIC_MODEL', () => $.env.get('ANTHROPIC_MODEL')],
+    ['ANTHROPIC_DEFAULT_HAIKU_MODEL', () => $.env.get('ANTHROPIC_DEFAULT_HAIKU_MODEL')],
+    ['ANTHROPIC_DEFAULT_SONNET_MODEL', () => $.env.get('ANTHROPIC_DEFAULT_SONNET_MODEL')],
+    ['ANTHROPIC_DEFAULT_OPUS_MODEL', () => $.env.get('ANTHROPIC_DEFAULT_OPUS_MODEL')],
+    ['CLAUDE_CODE_AGENT_ROW_MODE', () => $.env.get('CLAUDE_CODE_AGENT_ROW_MODE')],
     ['AGY_LLM_GATEWAY_URL', () => $.env.get('AGY_LLM_GATEWAY_URL')],
     ['COPILOT_PROVIDER_WIRE_MODEL', () => $.env.get('COPILOT_PROVIDER_WIRE_MODEL')],
   ])
@@ -310,6 +320,7 @@ const filesOf = ($: EngineInterface): Host['files'] => ({
   remove: path => $.fs.remove(path),
   list: async dir =>
     (await $.fs.list(dir).catch(() => [])).map(f => ({ name: f.name, kind: f.kind, mtimeMs: f.mtimeMs })),
+  pluginRoot: () => $.plugin?.root ?? '',
 })
 
 // A pane is tried for a drawable picture; where none is placed (narrow, or unasked below 144 columns) it is closed
@@ -749,13 +760,21 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
     },
     agents: {
       list: async () =>
-        (await $.agent.list()).map(a => ({
-          id: a.id,
-          status: a.status,
-          name: a.name ?? '',
-          type: a.type,
-          description: a.description,
-        })),
+        (await $.agent.list()).map(a => {
+          const model = a.lastRequest?.model ?? a.model
+          return {
+            id: a.id,
+            status: a.status,
+            name: a.name ?? '',
+            type: a.type,
+            description: a.description,
+            ...(model !== undefined && model !== '' ? { model } : {}),
+          }
+        }),
+      onSpawn: listener => {
+        tools.spawnListeners.add(listener)
+        return { dispose: () => void tools.spawnListeners.delete(listener) }
+      },
     },
     ui: {
       setBand: (key, lines, place) => {
@@ -766,6 +785,16 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
       setDispatches: band => setDispatches($, tools.dispatches, band),
       setAgentRows: (key, rows) =>
         void update($, agentRows, all => withKey(all, key, rows === null ? null : { ...rows })).catch(() => undefined),
+      labelAgentRows: labeller => {
+        tools.agentRowLabellers.add(labeller)
+        $.ui.invalidate('ui.render')
+        return {
+          dispose: () => {
+            tools.agentRowLabellers.delete(labeller)
+            $.ui.invalidate('ui.render')
+          },
+        }
+      },
       labelMessages: labeller => {
         tools.labellers.add(labeller)
         return { dispose: () => void tools.labellers.delete(labeller) }
@@ -817,6 +846,8 @@ export const register: Register = on => {
     deciders: new Set(),
     watchers: new Set(),
     taskNotifiers: new Set(),
+    spawnListeners: new Set(),
+    agentRowLabellers: new Set(),
     labellers: new Set(),
     dimmers: new Set(),
     dimmedCalls: new Map(),
@@ -1159,9 +1190,44 @@ export const register: Register = on => {
     )
   })
 
+  // Observe agent.spawn launch receipts after permission review for exact tool_use_id -> agentId/model binding.
+  on('agent.spawn', async (_$, e, next) => {
+    const out = await next(e)
+    if (!('deny' in out) && out.agentId !== undefined && out.agentId !== '' && tools.spawnListeners.size > 0) {
+      const receipt: AgentSpawnReceipt = {
+        toolUseId: e.tool_use_id,
+        agentId: out.agentId,
+        subagentType: e.subagentType,
+        description: e.description,
+        model: out.model,
+      }
+      for (const listener of tools.spawnListeners) {
+        try {
+          listener(receipt)
+        } catch {
+          // A broken spawn listener never disrupts agent launch (R40).
+        }
+      }
+    }
+    return out
+  })
+
   // Append active subagent dispatches / background tasks as additional rows directly beneath the engine's
-  // native `AgentRow`, leaving the native row intact. A read failure or empty list leaves the row unchanged.
+  // native `AgentRow`, and optionally prefix `props.label` inline while leaving the native row interactive.
   on('ui.render', { component: 'AgentRow' }, async ($, e, next) => {
+    const liveModel = e.props.lastRequest?.model ?? e.props.model
+    const nextLabel =
+      tools.agentRowLabellers.size > 0
+        ? agentRowLabelOf(tools.agentRowLabellers, {
+            id: e.props.id,
+            type: e.props.type,
+            description: e.props.description,
+            label: e.props.label,
+            status: e.props.status,
+            ...(liveModel !== undefined && liveModel !== '' ? { model: liveModel } : {}),
+          })
+        : undefined
+    const base = nextLabel !== undefined && nextLabel !== e.props.label ? { ...e, props: { ...e.props, label: nextLabel } } : e
     let extra: readonly string[] = []
     try {
       const all = await read($, agentRows)
@@ -1171,11 +1237,11 @@ export const register: Register = on => {
     } catch {
       extra = []
     }
-    if (extra.length === 0) return next(e)
+    if (extra.length === 0) return next(base)
     const { Box, Text } = $.ui.resolve(e)
     return (
       <Box flexDirection="column">
-        {await next(e)}
+        {await next(base)}
         {extra.map((line, i) => (
           <Text key={`agent-extra:${i}`} dimColor>{`${i === extra.length - 1 ? '└' : '├'} ● ${line}`}</Text>
         ))}

@@ -268,7 +268,7 @@ flowchart TB
   L_main_slim -->|1| L_tools
   L_main_slim -->|2| L_observe
   L_main_slim -->|4| L_core
-  L_main_slim -->|4| L_platform
+  L_main_slim -->|5| L_platform
   L_main -->|1| L_cli
   L_cli -->|18| L_ops
   L_cli -->|62| L_dispatch

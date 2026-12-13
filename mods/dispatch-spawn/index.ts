@@ -18,6 +18,8 @@ import {
   parseDocument,
   runDocument,
   str,
+  type AgentRowLabeller,
+  type AgentSpawnReceipt,
   type AgentState,
   type CallWatcher,
   type DispatchBand,
@@ -30,6 +32,35 @@ import {
   type Result,
   type StreamHandle,
 } from '../shared/host'
+import {
+  formatNativeAgentLabel,
+  ingestTailDoc,
+  newTailBuffer,
+  parseRowMode,
+  parseSpawn,
+  resolveTierModel,
+  sweepAgentReceipts,
+  THIN_WRAPPERS,
+  visibleTailLines,
+  writeAgentReceipt,
+  writeModeReceipt,
+  type SpawnRequest,
+  type SubagentRowMode,
+  type TailBuffer,
+  type TierDefaults,
+} from './rows'
+
+export {
+  formatNativeAgentLabel,
+  ingestTailDoc,
+  newTailBuffer,
+  parseRowMode,
+  parseSpawn,
+  visibleTailLines,
+  type SpawnRequest,
+  type SubagentRowMode,
+  type TailBuffer,
+} from './rows'
 
 const EVENT_SCHEMAS = [1] as const
 const TREE_SCHEMAS = [1] as const
@@ -38,23 +69,8 @@ const BAND_KEY = 'dispatch-spawn'
 const POLL_MS = 5_000
 const AGE_TICK_MS = 1_000
 const TAIL_LAST_EVENTS = 24
-const MAX_DRAWER_LINES = 6
 const MAX_ROWS = 8
 const TASK_CLIP = 32
-const VALUE_FLAGS: readonly string[] = [
-  '--agent',
-  '--agent-type',
-  '--role',
-  '--tier',
-  '--ability',
-  '--workdir',
-  '--effort',
-  '--model',
-  '--provider',
-  '--profile',
-  '--pool',
-  '--runner',
-]
 const TERMINAL: readonly string[] = ['ok', 'failed', 'canceled', 'lost']
 const AGENT_ENDED: readonly string[] = ['completed', 'failed', 'killed']
 const DISPATCH_ID = /\b\d{8}T\d{6}\.\d{3}-[a-z0-9]+\b/g
@@ -66,8 +82,6 @@ const CLAIM_LATE_MS = 120_000
 const CLAIM_TTL_MS = 30 * 60_000
 const MAX_SERVED_CACHE = 256
 const MAX_COMPLETED_TRACKED = 32
-
-export type SpawnRequest = { readonly flags: readonly string[]; readonly task: string }
 
 export type Tracked = {
   readonly key: string
@@ -114,12 +128,6 @@ export type TreeRow = {
   readonly tokens: number
 }
 
-export type TailBuffer = {
-  lines: string[]
-  partialText: string
-  tokens: number
-}
-
 export type BgTask = {
   readonly id: string
   readonly agentId: string
@@ -132,6 +140,7 @@ export type LastLabel = {
   readonly dispatchId: string
   readonly sender: string
   readonly detail: string
+  readonly model?: string
   readonly startedAt: number
   readonly seenAt: number
 }
@@ -207,34 +216,6 @@ export const readFailure = (reason: string): string => `dispatch: could not read
 const capRows = (lines: readonly string[]): readonly string[] =>
   lines.length > MAX_ROWS ? [...lines.slice(0, MAX_ROWS), `… ${lines.length - MAX_ROWS} more`] : lines
 
-// Split `/dispatch` arguments into allowlisted value flags and task text so the task cannot smuggle CLI flags.
-export const parseSpawn = (args: string): Result<SpawnRequest> => {
-  const words = args.trim().split(/\s+/).filter(w => w !== '')
-  const flags: string[] = []
-  let i = 0
-  while (i < words.length) {
-    const word = words[i] ?? ''
-    if (word === '--') {
-      i++
-      break
-    }
-    const eq = word.indexOf('=')
-    const name = word.startsWith('--') && eq > 0 ? word.slice(0, eq) : word
-    if (!VALUE_FLAGS.includes(name)) break
-    if (name !== word) {
-      flags.push(name, word.slice(eq + 1))
-      i++
-      continue
-    }
-    const value = words[i + 1]
-    if (value === undefined) return { ok: false, error: `dispatch: ${word} needs a value` }
-    flags.push(word, value)
-    i += 2
-  }
-  const task = words.slice(i).join(' ')
-  return task === '' ? { ok: false, error: 'dispatch: no task given' } : { ok: true, value: { flags, task } }
-}
-
 export const eventOf = (line: string): DispatchEvent | null => {
   if (line.trim() === '') return null
   const doc = parseDocument(line, EVENT_SCHEMAS)
@@ -256,80 +237,6 @@ export const eventOf = (line: string): DispatchEvent | null => {
     text: str(e['text']),
     error: str(d['error']) || str(e['error']),
   }
-}
-
-export const newTailBuffer = (): TailBuffer => ({ lines: [], partialText: '', tokens: 0 })
-
-const pushTailLine = (buf: TailBuffer, raw: string): void => {
-  const clean = clip(squash(raw), 180)
-  if (clean === '') return
-  buf.lines.push(clean)
-  if (buf.lines.length > MAX_DRAWER_LINES * 2) {
-    buf.lines.splice(0, buf.lines.length - MAX_DRAWER_LINES * 2)
-  }
-}
-
-const flushPartialTail = (buf: TailBuffer): void => {
-  if (buf.partialText === '') return
-  pushTailLine(buf, buf.partialText)
-  buf.partialText = ''
-}
-
-export const ingestTailDoc = (buf: TailBuffer, doc: JsonObject): boolean => {
-  const kind = str(doc['kind'])
-  const text = str(doc['text'])
-  if (kind === 'usage') {
-    const u = isObject(doc['usage']) ? doc['usage'] : {}
-    const total = num(u['input_tokens']) + num(u['output_tokens'])
-    if (total > 0 && total !== buf.tokens) {
-      buf.tokens = total
-      return true
-    }
-    return false
-  }
-  if (kind === 'text') {
-    if (text === '') return false
-    const joined = buf.partialText + text
-    const parts = joined.split('\n')
-    buf.partialText = parts.pop() ?? ''
-    for (const part of parts) pushTailLine(buf, part)
-    return true
-  }
-  if (kind === 'thinking') {
-    const clean = clip(squash(text), 160)
-    if (clean === '') return false
-    flushPartialTail(buf)
-    const entry = `[thinking] ${clean}`
-    const lastIdx = buf.lines.length - 1
-    if (lastIdx >= 0 && (buf.lines[lastIdx] ?? '').startsWith('[thinking] ')) buf.lines[lastIdx] = entry
-    else pushTailLine(buf, entry)
-    return true
-  }
-  if (kind === 'tool_use') {
-    flushPartialTail(buf)
-    const detailText = squash(`${str(doc['tool_name'])} ${text}`)
-    pushTailLine(buf, detailText !== '' ? `[tool] ${detailText}` : '[tool]')
-    return true
-  }
-  if (kind === 'error') {
-    flushPartialTail(buf)
-    if (text !== '') pushTailLine(buf, `[error] ${text}`)
-    return true
-  }
-  if (kind === 'done') {
-    flushPartialTail(buf)
-    const res = isObject(doc['result']) ? doc['result'] : {}
-    const doneStatus = str(res['status']) || text || 'done'
-    pushTailLine(buf, `[done] ${doneStatus}`)
-    return true
-  }
-  return false
-}
-
-export const visibleTailLines = (buf: TailBuffer): readonly string[] => {
-  const tail = squash(buf.partialText)
-  const all = tail !== '' ? [...buf.lines, clip(tail, 180)] : buf.lines
-  return all.slice(-MAX_DRAWER_LINES)
 }
 
 const applyEvent = (t: Tracked, e: DispatchEvent, rawDoc: JsonObject | null): void => {
@@ -519,6 +426,7 @@ const labelOfRow = (r: TreeRow, sender: string, now: number): LastLabel => ({
   dispatchId: r.id,
   sender,
   detail: detail(r.model, r.description || r.id) + (r.evidenceNote ? ` · ${r.evidenceNote}` : ''),
+  ...(r.model !== '' ? { model: r.model } : {}),
   startedAt: r.startedAt,
   seenAt: now,
 })
@@ -603,22 +511,132 @@ export const messageDetail = (labels: ReadonlyMap<string, LastLabel>, row: Messa
   return bySender.length === 1 ? bySender[0]?.detail : undefined
 }
 
-const subagentTracker = (host: Host, redraw: () => void) => {
+const subagentTracker = (host: Host, redraw: () => void, getSession: () => string) => {
   let claims: Claim[] = []
   let bound = new Map<string, string>()
   let labels = new Map<string, LastLabel>()
   const bgTasks = new Map<string, BgTask>()
   let live = new Set<string>()
   let agentList: readonly AgentState[] = []
+  let latestRows: readonly TreeRow[] = []
+  let rowMode: SubagentRowMode = 'native'
+  let tierDefaults: TierDefaults = { hostModel: '', haiku: '', sonnet: '', opus: '' }
   const served = new Map<string, string>()
-  const setServed = (key: string, model: string): void => {
-    served.delete(key)
-    served.set(key, model)
-    if (served.size > MAX_SERVED_CACHE) {
-      const oldest = served.keys().next().value
-      if (oldest !== undefined) served.delete(oldest)
+  const spawnReceipts = new Map<string, AgentSpawnReceipt>()
+  const spawnedToolUses = new Set<string>()
+  const writtenReceipts = new Map<string, string>()
+
+  const setBounded = <K, V>(map: Map<K, V>, key: K, val: V): void => {
+    map.delete(key)
+    map.set(key, val)
+    if (map.size > MAX_SERVED_CACHE) {
+      const oldest = map.keys().next().value
+      if (oldest !== undefined) map.delete(oldest)
     }
   }
+  const noteToolUse = (id: string): void => {
+    if (id === '') return
+    spawnedToolUses.delete(id)
+    spawnedToolUses.add(id)
+    if (spawnedToolUses.size > MAX_SERVED_CACHE) {
+      const oldest = spawnedToolUses.values().next().value
+      if (oldest !== undefined) spawnedToolUses.delete(oldest)
+    }
+  }
+  const syncReceipt = (agentId: string, agentType: string, model: string, description: string): void => {
+    if (rowMode !== 'native' || model === '') return
+    const sess = getSession()
+    const write = (sid: string): void => {
+      if (sid === '') return
+      const sig = `${sid}\u0000${model}\u0000${description}`
+      if (writtenReceipts.get(agentId) === sig) return
+      setBounded(writtenReceipts, agentId, sig)
+      writeAgentReceipt(host, sid, agentId, agentType, model, description)
+    }
+    if (sess !== '') write(sess)
+    else void host.session.id().then(write).catch(() => undefined)
+  }
+
+  void Promise.all([
+    host.env.get('CLAUDE_CODE_AGENT_ROW_MODE'),
+    host.env.get('ANTHROPIC_MODEL'),
+    host.env.get('ANTHROPIC_DEFAULT_HAIKU_MODEL'),
+    host.env.get('ANTHROPIC_DEFAULT_SONNET_MODEL'),
+    host.env.get('ANTHROPIC_DEFAULT_OPUS_MODEL'),
+  ])
+    .then(([envMode, hostModel, haiku, sonnet, opus]) => {
+      const parsed = parseRowMode(envMode)
+      if (parsed !== null) rowMode = parsed
+      tierDefaults = {
+        hostModel: hostModel ?? '',
+        haiku: haiku ?? '',
+        sonnet: sonnet ?? '',
+        opus: opus ?? '',
+      }
+      writeModeReceipt(host, rowMode)
+      host.ui.invalidateStatusLine()
+      redraw()
+    })
+    .catch(() => undefined)
+  void sweepAgentReceipts(host).catch(() => undefined)
+
+  const boundModelFor = (agentId: string): string => {
+    for (const r of latestRows) {
+      if (r.status === 'running' && bound.get(r.id) === agentId && r.model !== '') return r.model
+    }
+    return labels.get(agentId)?.model ?? ''
+  }
+
+  const resolvedModelFor = (agentId: string, type: string, description: string, liveModel?: string): string => {
+    if (THIN_WRAPPERS.has(type.toLowerCase())) {
+      return boundModelFor(agentId) || served.get(agentKey(type, description)) || ''
+    }
+    const direct = resolveTierModel(liveModel || spawnReceipts.get(agentId)?.model || '', tierDefaults)
+    if (direct !== '') return direct
+    return rowMode === 'legacy' ? (served.get(agentKey(type, description)) ?? '') : ''
+  }
+
+  const onSpawn = (receipt: AgentSpawnReceipt): void => {
+    setBounded(spawnReceipts, receipt.agentId, receipt)
+    noteToolUse(receipt.toolUseId)
+    if (!THIN_WRAPPERS.has(receipt.subagentType.toLowerCase())) {
+      const model = resolveTierModel(receipt.model, tierDefaults)
+      syncReceipt(receipt.agentId, receipt.subagentType, model, receipt.description)
+    } else {
+      const target = served.get(agentKey(receipt.subagentType, receipt.description)) ?? ''
+      if (target !== '') syncReceipt(receipt.agentId, receipt.subagentType, target, receipt.description)
+    }
+    host.ui.invalidateStatusLine()
+    redraw()
+  }
+
+  const labelAgentRow: AgentRowLabeller = row => {
+    if (rowMode !== 'native') return undefined
+    const model = resolvedModelFor(row.id, row.type, row.description, row.model)
+    if (model === '') return undefined
+    syncReceipt(row.id, row.type, model, row.description)
+    return formatNativeAgentLabel(model, row.type, row.label, row.description)
+  }
+
+  const setRowMode = (next: SubagentRowMode): string => {
+    rowMode = next
+    writeModeReceipt(host, rowMode)
+    if (rowMode === 'native') {
+      writtenReceipts.clear()
+      for (const a of agentList) {
+        if (AGENT_ENDED.includes(a.status)) continue
+        const m = resolvedModelFor(a.id, a.type, a.description, a.model)
+        if (m !== '') syncReceipt(a.id, a.type, m, a.description)
+      }
+    }
+    host.ui.invalidateStatusLine()
+    redraw()
+    return statusText()
+  }
+
+  const statusText = (): string =>
+    `subagent-row: mode=${rowMode} (spawn receipts=${spawnReceipts.size}) · switch anytime with /subagent-row native|legacy|off`
+
   const dropBg = (taskId: string): void => {
     if (taskId !== '' && bgTasks.delete(taskId)) redraw()
   }
@@ -638,15 +656,34 @@ const subagentTracker = (host: Host, redraw: () => void) => {
       const desc = str(call.input['description'])
       const key = agentKey(rawType || 'claude', desc)
       const generic = rawType === '' || rawType.toLowerCase() === 'general-purpose'
-      void readServedModel(host, call.input).then(model => {
-        if (model === '') return
-        setServed(key, model)
-        if (generic) {
-          setServed(agentKey('claude', desc), model)
-          setServed(agentKey('general-purpose', desc), model)
-        }
-      })
-      return
+      const isWrapper = THIN_WRAPPERS.has((rawType || 'claude').toLowerCase())
+      const lookupServed = (): void => {
+        void readServedModel(host, call.input).then(model => {
+          if (model === '') return
+          setBounded(served, key, model)
+          if (generic) {
+            setBounded(served, agentKey('claude', desc), model)
+            setBounded(served, agentKey('general-purpose', desc), model)
+          }
+          if (rowMode === 'native' && isWrapper) {
+            for (const rec of spawnReceipts.values()) {
+              if (rec.toolUseId !== '' && rec.toolUseId === call.id) {
+                syncReceipt(rec.agentId, rec.subagentType, model, rec.description)
+              }
+            }
+            host.ui.invalidateStatusLine()
+          }
+        })
+      }
+      if (rowMode === 'legacy' || isWrapper) {
+        lookupServed()
+        return
+      }
+      if (rowMode === 'off') return
+      // Native mode skips the subprocess whenever `agent.spawn` fires; fall back only if no spawn receipt arrived.
+      return () => {
+        if (call.id === '' || !spawnedToolUses.has(call.id)) lookupServed()
+      }
     }
     if (call.name !== 'Bash' || call.agentId === undefined) return
     const agentId = call.agentId
@@ -672,6 +709,7 @@ const subagentTracker = (host: Host, redraw: () => void) => {
     }
   }
   const refresh = async (rows: readonly TreeRow[], readOK: boolean): Promise<void> => {
+    latestRows = rows
     const cutoff = Date.now() - CLAIM_TTL_MS
     if (readOK) {
       const linked = linkClaims(rows, claims, bound)
@@ -688,13 +726,31 @@ const subagentTracker = (host: Host, redraw: () => void) => {
     agentList = agents ?? []
     live = new Set(agentList.filter(a => !AGENT_ENDED.includes(a.status)).map(a => a.id))
     labels = lastLabels(rows, bound, labels, agents, Date.now())
+    if (rowMode === 'native') {
+      for (const a of agentList) {
+        if (AGENT_ENDED.includes(a.status)) continue
+        const m = resolvedModelFor(a.id, a.type, a.description, a.model)
+        if (m !== '') syncReceipt(a.id, a.type, m, a.description)
+      }
+    }
     for (const [id, task] of bgTasks) {
       if (!live.has(task.agentId) || task.startedAt <= cutoff) bgTasks.delete(id)
     }
   }
+  const onReset = (): void => {
+    spawnReceipts.clear()
+    spawnedToolUses.clear()
+    writtenReceipts.clear()
+    writeModeReceipt(host, rowMode)
+  }
   return {
     watcher,
+    onSpawn,
+    onReset,
     onTaskDone: dropBg,
+    labelAgentRow,
+    setRowMode,
+    rowModeStatus: statusText,
     refresh,
     shown: (): ReadonlySet<string> => {
       const ids = new Set<string>()
@@ -703,7 +759,12 @@ const subagentTracker = (host: Host, redraw: () => void) => {
     },
     rows: (rows: readonly TreeRow[], now: number) => {
       const child = agentChildRows(rows, bound, bgTasks, live, now)
-      const models = modelRows(served, agentList)
+      if (rowMode === 'off') return child
+      const fallbackAgents =
+        rowMode === 'legacy'
+          ? agentList
+          : agentList.filter(a => resolvedModelFor(a.id, a.type, a.description, a.model) === '')
+      const models = modelRows(served, fallbackAgents)
       const out: Record<string, readonly string[]> = { ...child }
       for (const [id, model] of Object.entries(models)) out[id] = [...model, ...(child[id] ?? [])]
       return out
@@ -961,9 +1022,12 @@ const dispatchSpawn: Mod = host => {
     host.ui.setAgentRows(BAND_KEY, Object.keys(attached).length > 0 ? attached : null)
   }
 
-  const tracker = subagentTracker(host, redraw)
+  const tracker = subagentTracker(host, redraw, () => session)
   const watching = host.tools.watch(tracker.watcher)
+  const spawns = host.agents.onSpawn(tracker.onSpawn)
+  const resets = host.session.onReset(tracker.onReset)
   const taskNotifications = host.session.onTaskNotification(id => tracker.onTaskDone(id))
+  const agentRowLabels = host.ui.labelAgentRows(tracker.labelAgentRow)
   const messageLabels = host.ui.labelMessages(tracker.messageDetail)
 
   // Re-read the session id each poll because `/clear` continues under a new session id.
@@ -1044,17 +1108,38 @@ const dispatchSpawn: Mod = host => {
     return t
   }
 
+  const handleRowMode = (arg: string): string => {
+    const word = arg.trim().toLowerCase()
+    if (word === '' || word === 'status') return tracker.rowModeStatus()
+    const parsed = parseRowMode(word)
+    if (parsed === null) return 'usage: /subagent-row [native|legacy|off|status]'
+    return tracker.setRowMode(parsed)
+  }
+
+  const rowModeCmd = host.commands.register(
+    {
+      name: 'subagent-row',
+      description: 'Switch subagent row display between native inline model, legacy child row, or off',
+      argumentHint: '[native|legacy|off|status]',
+    },
+    async args => ({ text: handleRowMode(args) }),
+  )
+
   const command = host.commands.register(
     {
       name: 'dispatch',
-      description: 'Start a background dispatch, list or cancel them',
-      argumentHint: '[list | cancel <id> | [--agent <id>] [--ability <a>] <task>]',
+      description: 'Start a background dispatch, list, cancel, or toggle subagent row mode',
+      argumentHint: '[list | cancel <id> | mode [native|legacy|off|status] | [--agent <id>] <task>]',
     },
     async args => {
       const trimmed = args.trim()
       if (trimmed === 'list' || trimmed === '') {
         const all = [...tracked.values()]
         return { text: all.length > 0 ? all.map(describe).join('\n') : 'dispatch: none started in this session' }
+      }
+      const modeMatch = /^mode(?:\s+(.*))?$/i.exec(trimmed)
+      if (modeMatch !== null) {
+        return { text: handleRowMode(modeMatch[1] ?? '') }
       }
       const cancel = /^cancel\s+(\S+)$/.exec(trimmed)
       if (cancel?.[1] !== undefined) {
@@ -1082,7 +1167,19 @@ const dispatchSpawn: Mod = host => {
     },
   }
 
-  return disposeAll([command, poller, ageTicker, watching, taskNotifications, messageLabels, cleanup])
+  return disposeAll([
+    command,
+    rowModeCmd,
+    poller,
+    ageTicker,
+    watching,
+    spawns,
+    resets,
+    taskNotifications,
+    agentRowLabels,
+    messageLabels,
+    cleanup,
+  ])
 }
 
 export default dispatchSpawn

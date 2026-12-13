@@ -3,8 +3,9 @@ bin/
 state/
 /memory/
 .DS_Store
-# The owner's settings; install seeds it only when absent
+# The owner's settings; install seeds it only when absent (plugin settings stay tracked)
 settings.json
+!mods/settings.json
 
 # Plans stay local: their own git repo in plans/ (like memory/), never pushed
 /plans/
@@ -55,6 +56,7 @@ settings.json
 /uploads/
 /local/
 /logs/
+/mods/.runtime/
 /usage-data/
 /config.json
 /daemon-auth-*

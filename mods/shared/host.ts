@@ -80,7 +80,28 @@ export type AgentState = {
   readonly name: string
   readonly type: string
   readonly description: string
+  readonly model?: string
 }
+
+// Launch receipt returned by Claude Code's `agent.spawn` hook after permission review.
+export type AgentSpawnReceipt = {
+  readonly toolUseId: string
+  readonly agentId: string
+  readonly subagentType: string
+  readonly description: string
+  readonly model: string
+}
+
+// Props surfaced to an `AgentRow` labeller so a mod can prefix the native row's inline label.
+export type AgentRowView = {
+  readonly id: string
+  readonly type: string
+  readonly description: string
+  readonly label: string
+  readonly status: string
+  readonly model?: string
+}
+export type AgentRowLabeller = (row: AgentRowView) => string | undefined
 
 // A collapsed message row from another party, as a labeller sees it: the sender the row names and the body it carries.
 // A labeller answers what to show after the sender's name; undefined leaves the engine's row as it is.
@@ -218,6 +239,8 @@ export type Host = {
     remove(path: string): Promise<void>
     // An empty list when the directory is missing.
     list(dir: string): Promise<readonly FileEntry[]>
+    // Absolute root directory of this plugin (`$.plugin.root`), or '' when unavailable.
+    pluginRoot(): string
   }
   readonly prompt: {
     read(): Promise<PromptBox>
@@ -260,6 +283,8 @@ export type Host = {
   }
   readonly agents: {
     list(): Promise<readonly AgentState[]>
+    // Fired after `agent.spawn` resolves with an exact agentId and launched model.
+    onSpawn(listener: (receipt: AgentSpawnReceipt) => void): Disposable
   }
   readonly ui: {
     // Show (or with null, clear) a named block of lines; the same key replaces it. `status` (the default) draws it under
@@ -270,6 +295,8 @@ export type Host = {
     // Append (or with null, clear) additional child rows under each engine agent's native `AgentRow`, by agent id.
     // The native row itself stays untouched; a later call with the same key replaces the whole set.
     setAgentRows(key: string, rows: Readonly<Record<string, readonly string[]>> | null): void
+    // Rewrites the inline `label` shown beside an engine agent's name on its native `AgentRow`; undefined keeps native.
+    labelAgentRows(labeller: AgentRowLabeller): Disposable
     // Labels the one-line row of a message another agent sent; the expanded row is always the engine's own.
     labelMessages(labeller: MessageLabeller): Disposable
     // Dims the collapsed tool-output rows of calls matching `dimmer`; expanded (`ctrl+o`) and errored rows stay native.
@@ -562,6 +589,43 @@ export const labelOf = (labellers: ReadonlySet<MessageLabeller>, row: MessageRow
     }
   }
   return undefined
+}
+
+export const agentRowLabelOf = (labellers: ReadonlySet<AgentRowLabeller>, row: AgentRowView): string | undefined => {
+  for (const labeller of labellers) {
+    try {
+      const label = labeller(row)
+      if (label !== undefined && label !== '') return label
+    } catch {
+      // A broken agent-row labeller leaves the engine's native label intact (R40).
+    }
+  }
+  return undefined
+}
+
+// Pure ES2022 UTF-8 encoder (no DOM TextEncoder dependency under lib: ["ES2022"]).
+export const utf8Bytes = (text: string): Uint8Array => {
+  const out: number[] = []
+  for (let i = 0; i < text.length; i++) {
+    let code = text.charCodeAt(i)
+    if (code < 0x80) {
+      out.push(code)
+    } else if (code < 0x800) {
+      out.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f))
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const low = text.charCodeAt(i + 1)
+      if (low >= 0xdc00 && low <= 0xdfff) {
+        i++
+        code = 0x10000 + (((code - 0xd800) << 10) | (low - 0xdc00))
+        out.push(0xf0 | (code >> 18), 0x80 | ((code >> 12) & 0x3f), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f))
+      } else {
+        out.push(0xef, 0xbf, 0xbd)
+      }
+    } else {
+      out.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f))
+    }
+  }
+  return new Uint8Array(out)
 }
 
 export const shouldDim = (dimmers: ReadonlySet<ToolDimmer>, call: ToolCall): boolean => {

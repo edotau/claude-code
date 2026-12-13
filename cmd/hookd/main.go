@@ -104,11 +104,13 @@ func emitFollowupInbox(agent, eventName string, in event.HookInput, stdout, stde
 	emit(stdout, stderr, doc)
 }
 
-// ranAside runs the two invocations that are not a hook reply: the served-model lookup and the detached capture.
+// ranAside runs non-hook helper invocations: served-model lookup, subagent drawer rows, and detached capture.
 func ranAside(args []string, stdin io.Reader, stdout, stderr io.Writer) bool {
 	switch {
 	case len(args) > 0 && args[0] == "--served-model":
 		printServedModel(stdin, stdout, stderr)
+	case len(args) > 0 && args[0] == "--subagent-statusline":
+		printSubagentStatusLine(stdin, stdout, stderr)
 	case len(args) > 1 && args[1] == captureFlag:
 		runDetachedCapture(args[0], stdin, stderr)
 	default:
