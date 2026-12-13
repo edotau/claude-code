@@ -626,10 +626,6 @@ func formatAbilityPlanText(w io.Writer, ap subagents.AbilityPlan) {
 	}
 }
 
-func NewDispatchID(agent route.AgentID, now time.Time) ids.DispatchID {
-	return ids.DispatchID(now.UTC().Format(dispatchStampLayout) + "-" + string(agent))
-}
-
 func execDispatch(
 	ctx context.Context, streams verb.IO, reg *drivers.Registry, preview dispatchPreview, df dispatchFlags,
 ) int {

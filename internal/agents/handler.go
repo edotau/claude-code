@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
@@ -134,4 +135,25 @@ func runConfiguredDispatch(
 		}
 	}
 	return res, runErr
+}
+
+// dispatchStamps is the last millisecond stamp issued per agent, so a burst of dispatches cannot share an id.
+var dispatchStamps = struct {
+	sync.Mutex
+	last map[route.AgentID]int64
+}{last: map[route.AgentID]int64{}}
+
+// dispatchBurstMS bounds how far a stamp is pushed past the clock; a caller's older fixed time is left as given.
+const dispatchBurstMS = 100
+
+// NewDispatchID stamps now to the millisecond; a stamp this process already gave the agent moves to the next free one.
+func NewDispatchID(agent route.AgentID, now time.Time) ids.DispatchID {
+	ms := now.UnixMilli()
+	dispatchStamps.Lock()
+	if last := dispatchStamps.last[agent]; ms <= last && last-ms < dispatchBurstMS {
+		ms = last + 1
+	}
+	dispatchStamps.last[agent] = max(ms, dispatchStamps.last[agent])
+	dispatchStamps.Unlock()
+	return ids.DispatchID(time.UnixMilli(ms).UTC().Format(dispatchStampLayout) + "-" + string(agent))
 }

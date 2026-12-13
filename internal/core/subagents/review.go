@@ -54,6 +54,8 @@ type ReviewRound struct {
 	Verdict         status.ReviewVerdict `json:"verdict"` // SHIP needs a judgment and no open finding at or above Bar
 	ReviewedSHA     string               `json:"reviewed_sha,omitempty"`
 	ReviewedPatchID string               `json:"reviewed_patch_id,omitempty"`
+	StartedAt       time.Time            `json:"started_at,omitzero"` // reviewers dispatched
+	EndedAt         time.Time            `json:"ended_at,omitzero"`   // round written to the ledger; a later settle moves Updated, not this
 }
 
 // ReviewerRun records whether a reviewer actually judged; failed or unparsable output is not_run.
