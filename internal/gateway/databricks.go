@@ -54,7 +54,7 @@ func dbxSpec() verb.Spec {
 		ValueFlags: dbxValueFlags,
 		Commands: []verb.Command{
 			{Name: "api", Group: "WORKSPACE", Args: "/api/<path>", Summary: "GET a workspace /api/ path as JSON", Run: runDbxAPI},
-			{Name: "check", Group: "AUTH", Summary: "probe credentials, serving and AI Gateway endpoints", Run: runDbxCheck},
+			{Name: "check", Group: "AUTH", Summary: "auto-import config, probe credentials/listings, and verify models", Run: runDbxCheck},
 			{Name: "credential", Group: "AUTH", Summary: "mint a Bearer JSON credential for a workspace host or profile", Run: runDbxCredential},
 			{Name: "env", Group: "AUTH", Summary: "resolve or exec with in-memory DATABRICKS_HOST and DATABRICKS_TOKEN", Run: runDbxEnv},
 			{Name: "login", Group: "AUTH", Summary: "sign in all workspaces (or --profile) with U2M OAuth + M2M", Run: runDbxLogin},
@@ -181,43 +181,6 @@ func DbxOrDash(s string) string {
 		return "-"
 	}
 	return s
-}
-
-func runDbxCheck(ctx context.Context, args []string, streams verb.IO) int {
-	fs := flag.NewFlagSet("databricks check", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	var profile string
-	fs.StringVar(&profile, "profile", "", "profile to check (omit to check all accounts)")
-	fs.StringVar(&profile, "p", "", "shorthand for --profile")
-	vaultPath := fs.String("vault", "", "vault database path")
-	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(
-		"claude-code databricks check [-p|--profile P] [--format text|json]"))
-	if code != -1 {
-		return code
-	}
-	if code := verb.CheckTextJSON(streams, "databricks check", pos, *format); code != -1 {
-		return code
-	}
-	env, err := OpenDbxEnv(ctx, *vaultPath, false)
-	if err != nil {
-		return verb.FailRuntime(streams, "databricks check", err)
-	}
-	defer env.Close()
-	checks, err := ExecDbxCheck(ctx, env, profile)
-	if err != nil {
-		return verb.FailRuntime(streams, "databricks check", err)
-	}
-	if *format == "json" {
-		data, err := dbx.FormatCheckJSON(checks)
-		if err != nil {
-			return verb.FailRuntime(streams, "databricks check", err)
-		}
-		_, _ = streams.Out.Write(data)
-		return verb.ExitOK
-	}
-	verb.WriteLine(streams.Out, dbx.FormatCheckTableWithTheme(checks, ansi.ThemeFor(streams.Out)))
-	return verb.ExitOK
 }
 
 func ExecDbxCheck(ctx context.Context, env DbxEnv, profile string) ([]dbx.ProfileCheck, error) {

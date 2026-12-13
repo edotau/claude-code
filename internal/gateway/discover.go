@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,12 +24,13 @@ import (
 	"github.com/edotau/claude-code/internal/provider/routing/quota"
 	"github.com/edotau/claude-code/internal/proxy/upstream"
 	"github.com/edotau/claude-code/internal/store/reachdb"
+	"github.com/edotau/claude-code/internal/store/vault"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
-const gatewayDiscoverLine = "claude-code gateway models --discover [--provider P] [--profile P] [--group serving|gateway|all] [--mode subset|full] [--all] [--stream] [--format text|json]"
+const gatewayDiscoverLine = "claude-code gateway models --discover [--provider P] [--profile P] [--group serving|gateway|all] [--full] [--mode subset|full] [--all] [--stream] [--format text|json]"
 
-// Discovery modes: subset calls the catalog's models on every profile; full calls only the cells that need it.
+// Discovery modes: subset verifies catalog models; full verifies all workspace endpoints. Both skip fresh cells.
 const (
 	discoverSubset = "subset"
 	discoverFull   = "full"
@@ -52,12 +52,32 @@ const discoverMaxTokens = 16
 
 // discoverCaller makes one minimal call per cell through the proxy's own upstream caller.
 type discoverCaller struct {
-	reg   *registry.Registry
-	lazy  *lazyVault
-	up    *upstream.Caller
-	lists map[route.LoginID][]reach.ServedModel
-	wires map[route.ModelID]route.Wire // each model's wire, from the first listing that names it
-	gw    *gatewayGroup                // set when the run covers the gateway group
+	reg       *registry.Registry
+	lazy      *lazyVault
+	up        *upstream.Caller
+	lists     map[route.LoginID][]reach.ServedModel
+	wires     map[route.ModelID]route.Wire // each model's wire, from the first listing that names it
+	gw        *gatewayGroup                // set when the run covers the gateway group
+	vaultPath string
+}
+
+func resolveDiscoverMode(fs *flag.FlagSet, mode string, full bool) (string, error) {
+	modeSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "mode" {
+			modeSet = true
+		}
+	})
+	if full {
+		if modeSet && mode != discoverFull {
+			return "", errors.New("cannot combine --full with --mode subset")
+		}
+		mode = discoverFull
+	}
+	if mode != discoverSubset && mode != discoverFull {
+		return "", fmt.Errorf("--mode must be subset or full, not %q", mode)
+	}
+	return mode, nil
 }
 
 func runGatewayDiscover(ctx context.Context, args []string, streams verb.IO) int {
@@ -65,10 +85,11 @@ func runGatewayDiscover(ctx context.Context, args []string, streams verb.IO) int
 	fs.SetOutput(io.Discard)
 	provider := fs.String("provider", string(route.ProviderDatabricks), "provider to discover")
 	profile := fs.String("profile", "", "only this profile")
-	group := fs.String("group", discoverServing, "endpoint group to discover (serving|gateway|all)")
+	group := fs.String("group", discoverAll, "endpoint group to discover (serving|gateway|all)")
 	format := fs.String("format", "text", "output format (text|json)")
-	mode := fs.String("mode", discoverFull, "subset: catalog models, every cell; full: skip cells with a fresh row")
-	every := fs.Bool("all", false, "with --mode full: call every cell, fresh or not")
+	mode := fs.String("mode", discoverSubset, "subset: catalog models; full: all workspace endpoints")
+	full := fs.Bool("full", false, "shorthand for --mode full (all workspace endpoints)")
+	every := fs.Bool("all", false, "re-probe every cell even when reach.db is fresh")
 	stream := fs.Bool("stream", false, "stream per-cell progress to stderr (or set CLAUDE_CODE_STREAM=1)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(gatewayDiscoverLine))
 	if code != -1 {
@@ -78,18 +99,15 @@ func runGatewayDiscover(ctx context.Context, args []string, streams verb.IO) int
 		fmt.Fprintf(streams.Err, "claude-code gateway discover: %v\n", err)
 		return verb.ExitUsage
 	}
-	if *mode != discoverSubset && *mode != discoverFull {
-		fmt.Fprintf(streams.Err, "claude-code gateway discover: --mode must be subset or full, not %q\n", *mode)
-		return verb.ExitUsage
-	}
-	if *every && *mode != discoverFull {
-		fmt.Fprintln(streams.Err, "claude-code gateway discover: --all applies to --mode full only")
+	effMode, err := resolveDiscoverMode(fs, *mode, *full)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code gateway discover: %v\n", err)
 		return verb.ExitUsage
 	}
 	if code := verb.CheckTextJSON(streams, "gateway discover", pos, *format); code != -1 {
 		return code
 	}
-	opt := discoverOpts{mode: *mode, all: *every}
+	opt := discoverOpts{mode: effMode, all: *every}
 	if verb.StreamEnabled(*stream) {
 		opt.progress = streams.Err
 	}
@@ -125,29 +143,61 @@ func discoverTargets(provider route.ProviderID, profile route.ProfileID, group s
 	return []discoverTarget{{provider, profile, group}}
 }
 
-// discoverTargetRows runs each target in turn and joins their rows and per-login counts.
+// discoverTargetRows runs each target in turn and joins their rows and summed per-login counts.
 func discoverTargetRows(
-	ctx context.Context, _ io.Writer, provider route.ProviderID, profile route.ProfileID, group string, opt discoverOpts,
+	ctx context.Context, errW io.Writer, provider route.ProviderID, profile route.ProfileID, group string, opt discoverOpts,
 ) ([]reach.Check, map[string]*callCounts, error) {
 	targets := discoverTargets(provider, profile, group)
 	var rows []reach.Check
 	counts := map[string]*callCounts{}
+	var errs []error
+	succeeded := 0
 	for _, t := range targets {
 		got, n, err := discoverRows(ctx, t.provider, t.profile, t.group, opt)
 		if err != nil {
-			return nil, nil, err
+			if len(targets) == 1 {
+				return nil, nil, err
+			}
+			errs = append(errs, fmt.Errorf("%s: %w", t.group, err))
+			continue
 		}
+		succeeded++
 		rows = append(rows, got...)
-		maps.Copy(counts, n)
+		mergeCallCounts(counts, n)
+	}
+	if succeeded == 0 {
+		return nil, nil, errors.Join(errs...)
+	}
+	if errW != nil {
+		for _, err := range errs {
+			fmt.Fprintf(errW, "note: discover skipped %v\n", err)
+		}
 	}
 	return rows, counts, nil
 }
 
-// discoverOpts is the run's mode, whether full mode ignores freshness, and an optional live progress writer.
+func mergeCallCounts(dst, src map[string]*callCounts) {
+	for k, v := range src {
+		if v == nil {
+			continue
+		}
+		cur := dst[k]
+		if cur == nil {
+			cur = &callCounts{}
+			dst[k] = cur
+		}
+		cur.called += v.called
+		cur.skipped += v.skipped
+	}
+}
+
+// discoverOpts controls mode, freshness bypass, optional vault/principal scoping, and live progress output.
 type discoverOpts struct {
-	mode     string
-	all      bool
-	progress io.Writer
+	mode              string
+	all               bool
+	vaultPath         string
+	allowedPrincipals map[route.ProfileID]map[reach.AuthKind]bool
+	progress          io.Writer
 }
 
 // discoverRun is the input and caller one run works on.
@@ -157,24 +207,34 @@ type discoverRun struct {
 	caller *discoverCaller
 }
 
-// prepareDiscover reads the registry and listings and narrows the models to the mode's set.
-func prepareDiscover(
-	ctx context.Context, provider route.ProviderID, profile route.ProfileID, group string, opt discoverOpts,
-) (*discoverRun, error) {
-	vs, err := OpenVaultStore(ctx, "")
+func loadDiscoverRegistryAndCatalog(ctx context.Context, opt discoverOpts) (*registry.Registry, *models.Catalog, error) {
+	vs, err := OpenVaultReadOnly(ctx, opt.vaultPath)
+	if errors.Is(err, vault.ErrNotInitialized) {
+		vs, err = nil, nil
+	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	reg, err := LoadProviderRegistry(vs)
 	var cat *models.Catalog
 	if err == nil && opt.mode == discoverSubset {
 		cat, err = LoadModelCatalog(vs)
 	}
-	_ = vs.Close() // the registry is a copy; a close error cannot change the rows
+	if vs != nil {
+		_ = vs.Close() // the registry is a copy; a close error cannot change the rows
+	}
+	return reg, cat, err
+}
+
+// prepareDiscover reads the registry and listings and narrows the models to the mode's set.
+func prepareDiscover(
+	ctx context.Context, provider route.ProviderID, profile route.ProfileID, group string, opt discoverOpts,
+) (*discoverRun, error) {
+	reg, cat, err := loadDiscoverRegistryAndCatalog(ctx, opt)
 	if err != nil {
 		return nil, err
 	}
-	in, lists, err := buildDiscoverInput(ctx, reg, provider, profile)
+	in, lists, err := buildDiscoverInput(ctx, reg, provider, profile, opt)
 	if err != nil {
 		return nil, err
 	}
@@ -187,13 +247,15 @@ func prepareDiscover(
 			return nil, errors.New("no catalog model is named by any profile listing")
 		}
 	}
-	lazy := &lazyVault{acq: auth.NewAcquirer(nil, nil)}
+	lazy := &lazyVault{acq: auth.NewAcquirer(nil, nil), vaultPath: opt.vaultPath}
 	gw, err := discoverGatewayGroup(ctx, reg, lazy, provider, &in, effGroup)
 	if err != nil {
 		return nil, err
 	}
 	if opt.mode == discoverSubset && effGroup == discoverGateway && cat != nil {
-		in.Models = gatewayCatalogSubset(in.Models, cat)
+		if in.Models = gatewayCatalogSubset(in.Models, cat); len(in.Models) == 0 {
+			return nil, errors.New("no catalog model is named by the gateway listing")
+		}
 	}
 	up, err := upstream.NewCaller(upstream.Options{
 		Creds: lazy, Forget: lazy.Forget, ForgetAuth: lazy.ForgetAuth, Profiles: reg,
@@ -201,11 +263,14 @@ func prepareDiscover(
 	if err != nil {
 		return nil, err
 	}
-	caller := &discoverCaller{reg: reg, lazy: lazy, up: up, lists: lists, wires: listedWires(reg, in, lists), gw: gw}
+	caller := &discoverCaller{
+		reg: reg, lazy: lazy, up: up, lists: lists,
+		wires: listedWires(reg, in, lists), gw: gw, vaultPath: opt.vaultPath,
+	}
 	return &discoverRun{in: in, group: effGroup, caller: caller}, nil
 }
 
-// discoverRows runs discovery and returns the stored rows of the profiles it covered with per-login call counts.
+// discoverRows runs discovery and returns the stored rows of the profiles and group it covered with per-login counts.
 func discoverRows(
 	ctx context.Context, provider route.ProviderID, profile route.ProfileID, group string, opt discoverOpts,
 ) ([]reach.Check, map[string]*callCounts, error) {
@@ -236,6 +301,9 @@ func discoverRows(
 	if opt.progress != nil {
 		fmt.Fprintf(opt.progress, "[done] discover checked=%d\n", len(run))
 	}
+	if len(run) == 0 {
+		return filterDiscoverRows(slices.Clone(stored), r.in, r.group), counts, nil
+	}
 	db, err := reachdb.Open(ctx, dbPath)
 	if err != nil {
 		return nil, nil, err
@@ -244,12 +312,13 @@ func discoverRows(
 	if err := db.PutAll(ctx, run); err != nil {
 		return nil, nil, err
 	}
+	resetReachCache()
 	clearVerifiedCooldowns(provDir, run)
 	all, err := db.List(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	return slices.DeleteFunc(all, func(c reach.Check) bool { return !coversProfile(r.in, c.Cell) }), counts, nil
+	return filterDiscoverRows(all, r.in, r.group), counts, nil
 }
 
 func discoverCallbacks(
@@ -342,9 +411,9 @@ func countsFor(counts map[string]*callCounts, c reach.Cell) *callCounts {
 	return counts[key]
 }
 
-// skipFresh is the Skip rule of a full run; subset and --all skip nothing. It runs before any call starts.
+// skipFresh skips cells with a non-failed row younger than freshWindow unless --all forces re-probing.
 func skipFresh(opt discoverOpts, stored []reach.Check, counts map[string]*callCounts, now time.Time) func(reach.Cell) bool {
-	if opt.mode != discoverFull || opt.all {
+	if opt.all {
 		return nil
 	}
 	rows := make(map[reach.CellID]reach.Check, len(stored)*2)
@@ -381,6 +450,23 @@ func listedWires(
 	return wires
 }
 
+func filterDiscoverRows(rows []reach.Check, in reach.MatrixInput, group string) []reach.Check {
+	return slices.DeleteFunc(rows, func(c reach.Check) bool {
+		return !coversProfile(in, c.Cell) || !coversGroup(group, c.Cell)
+	})
+}
+
+func coversGroup(group string, c reach.Cell) bool {
+	switch group {
+	case discoverAll:
+		return true
+	case discoverGateway:
+		return c.Group == reach.GroupGateway || c.Provider == route.ProviderAIGateway
+	default:
+		return c.Group == "" || c.Group == reach.GroupServing
+	}
+}
+
 func coversProfile(in reach.MatrixInput, c reach.Cell) bool {
 	return slices.ContainsFunc(in.Profiles, func(p reach.ProfileRef) bool {
 		return p.Provider == c.Provider && p.Profile == c.Profile && (c.Auth == "" || p.Auth == "" || p.Auth == c.Auth)
@@ -398,7 +484,7 @@ func gatewayCatalogSubset(listed []route.ModelID, cat *models.Catalog) []route.M
 
 // buildDiscoverInput lists every enabled Databricks or AI Gateway profile ready for matrix discovery.
 func buildDiscoverInput(
-	ctx context.Context, reg *registry.Registry, provider route.ProviderID, only route.ProfileID,
+	ctx context.Context, reg *registry.Registry, provider route.ProviderID, only route.ProfileID, opt discoverOpts,
 ) (reach.MatrixInput, map[route.LoginID][]reach.ServedModel, error) {
 	in := reach.MatrixInput{Schema: reach.MatrixSchema}
 	lists := map[route.LoginID][]reach.ServedModel{}
@@ -406,7 +492,7 @@ func buildDiscoverInput(
 		return in, nil, fmt.Errorf("discovery supports provider databricks or ai-gateway, not %q", provider)
 	}
 	if provider == route.ProviderAIGateway && len(reg.AIGatewayProfiles()) > 0 {
-		return buildAIGatewayDiscoverInput(reg, only)
+		return buildAIGatewayDiscoverInput(reg, only, opt.allowedPrincipals)
 	}
 	if provider == route.ProviderAIGateway {
 		if src, ok := registry.AIGatewaySourceProfile(only); ok {
@@ -414,13 +500,16 @@ func buildDiscoverInput(
 		}
 		provider = route.ProviderDatabricks
 	}
-	snap, _ := loadOverlaySnapshot(ctx, "")
+	snap, _ := loadOverlaySnapshot(ctx, opt.vaultPath)
 	cache := dbxServedCache()
 	for _, prof := range reg.DatabricksProfiles() {
 		if prof.ManualOnly() || prof.Surface == route.SurfaceGateway || (only != "" && prof.ID != only) {
 			continue
 		}
-		appendDatabricksDiscoverProfile(&in, lists, reg, cache, snap, provider, prof)
+		if opt.allowedPrincipals != nil && len(opt.allowedPrincipals[prof.ID]) == 0 {
+			continue
+		}
+		appendDatabricksDiscoverProfile(&in, lists, reg, cache, snap, provider, prof, opt.allowedPrincipals[prof.ID])
 	}
 	if len(in.Profiles) == 0 {
 		return in, nil, errors.New("no enabled Databricks workspace profile configured")
@@ -431,6 +520,7 @@ func buildDiscoverInput(
 func appendDatabricksDiscoverProfile(
 	in *reach.MatrixInput, lists map[route.LoginID][]reach.ServedModel, reg *registry.Registry,
 	cache *inventory.ServedCache, snap *overlaySnapshot, provider route.ProviderID, prof registry.ProfileSpec,
+	allowedLanes map[reach.AuthKind]bool,
 ) {
 	login := provider.Login(prof.ID)
 	entry, _ := cache.Entry(string(login))
@@ -449,6 +539,9 @@ func appendDatabricksDiscoverProfile(
 	}
 	for _, p := range activeDatabricksPrincipals(spec, prof, hasVault, secretNames, "") {
 		kind := reach.AuthKind(cmp.Or(string(p.Auth), spec.EffectiveAuth(p).Kind))
+		if len(allowedLanes) > 0 && !allowedLanes[kind] && !allowedLanes[""] {
+			continue
+		}
 		in.Profiles = append(in.Profiles, reach.ProfileRef{
 			Provider: provider, Profile: prof.ID, Host: host, Auth: kind,
 		})
@@ -462,12 +555,15 @@ func appendDatabricksDiscoverProfile(
 }
 
 func buildAIGatewayDiscoverInput(
-	reg *registry.Registry, only route.ProfileID,
+	reg *registry.Registry, only route.ProfileID, allowed map[route.ProfileID]map[reach.AuthKind]bool,
 ) (reach.MatrixInput, map[route.LoginID][]reach.ServedModel, error) {
 	in := reach.MatrixInput{Schema: reach.MatrixSchema}
 	lists := map[route.LoginID][]reach.ServedModel{}
 	for _, prof := range reg.AIGatewayProfiles() {
 		if only != "" && prof.ID != only {
+			continue
+		}
+		if allowed != nil && len(allowed[prof.ID]) == 0 {
 			continue
 		}
 		host := cmp.Or(prof.WorkspaceHost, prof.Endpoint.Host)
@@ -541,7 +637,7 @@ func (d *discoverCaller) target(
 ) (route.Resolved, error) {
 	rf := ResolveFlags{
 		Provider: string(cell.Provider), Profile: string(cell.Profile),
-		Auth: string(cell.Auth), Model: string(cell.Model),
+		Auth: string(cell.Auth), Model: string(cell.Model), VaultPath: d.vaultPath,
 	}
 	plan, _ := planCall(ctx, agentForWire(listWire), rf)
 	for _, h := range plan.Hops {

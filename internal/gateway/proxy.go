@@ -234,17 +234,18 @@ func FormatProxyStatus(st daemon.Status) string {
 // lazyVault opens the vault per access, so the long-lived daemon holds its file lock only to read or write.
 // mu orders this process's read-write opens; acq lives for the daemon so tokens and backoffs outlast one request.
 type lazyVault struct {
-	mu  sync.Mutex
-	acq *auth.Acquirer
+	mu        sync.Mutex
+	acq       *auth.Acquirer
+	vaultPath string
 }
 
 // open is the daemon's auth.Opener: a read takes the shared file lock, a write the exclusive one under mu.
 func (v *lazyVault) open(ctx context.Context, write bool) (*vault.Store, func(), error) {
 	if !write {
-		return vaultOpener("")(ctx, false)
+		return vaultOpener(v.vaultPath)(ctx, false)
 	}
 	v.mu.Lock()
-	store, release, err := vaultOpener("")(ctx, true)
+	store, release, err := vaultOpener(v.vaultPath)(ctx, true)
 	if err != nil {
 		v.mu.Unlock()
 		return nil, nil, err
@@ -273,7 +274,7 @@ func vaultOpener(vaultPath string) auth.Opener {
 func (v *lazyVault) with(ctx context.Context, fn func(*vault.Store) error) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	store, err := OpenVaultStore(ctx, "")
+	store, err := OpenVaultStore(ctx, v.vaultPath)
 	if err != nil {
 		return fmt.Errorf("open vault: %w", err)
 	}

@@ -75,7 +75,7 @@ type modelRows struct {
 	Rows   []modelRow `json:"rows"`
 }
 
-const gatewayModelsLine = "claude-code gateway models [--discover [--mode subset|full] [--all] [--group serving|gateway|all] [--stream]] [--provider P] [--profile P] [--format text|json]"
+const gatewayModelsLine = "claude-code gateway models [--discover [--full] [--all] [--group serving|gateway|all] [--mode subset|full] [--stream]] [--provider P] [--profile P] [--format text|json]"
 
 func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("gateway models", flag.ContinueOnError)
@@ -83,10 +83,11 @@ func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 	provider := fs.String("provider", "", "only this provider")
 	profile := fs.String("profile", "", "only this profile")
 	format := fs.String("format", "text", "output format (text|json)")
-	discover := fs.Bool("discover", false, "call every profile x model once and store which ones answer")
-	group := fs.String("group", "serving", "with --discover: endpoint group to check (serving|gateway|all)")
-	mode := fs.String("mode", discoverFull, "with --discover: subset (catalog models, every cell) or full (skip fresh cells)")
-	every := fs.Bool("all", false, "with --discover --mode full: call every cell, fresh or not")
+	discover := fs.Bool("discover", false, "verify catalog models across serving and gateway (skips fresh reach.db rows)")
+	group := fs.String("group", discoverAll, "with --discover: endpoint group to check (serving|gateway|all)")
+	mode := fs.String("mode", discoverSubset, "with --discover: subset (catalog models) or full (all workspace endpoints)")
+	full := fs.Bool("full", false, "with --discover: shorthand for --mode full (verify all workspace endpoints)")
+	every := fs.Bool("all", false, "with --discover: re-probe every cell even when reach.db is fresh")
 	stream := fs.Bool("stream", false, "with --discover: stream per-cell progress to stderr (or set CLAUDE_CODE_STREAM=1)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(gatewayModelsLine))
 	if code != -1 {
@@ -96,7 +97,12 @@ func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 		return code
 	}
 	if *discover {
-		return runGatewayDiscover(ctx, forwardDiscoverArgs(*format, *group, *mode, *provider, *profile, *every, *stream), streams)
+		effMode, err := resolveDiscoverMode(fs, *mode, *full)
+		if err != nil {
+			fmt.Fprintf(streams.Err, "claude-code gateway models: %v\n", err)
+			return verb.ExitUsage
+		}
+		return runGatewayDiscover(ctx, forwardDiscoverArgs(*format, *group, effMode, *provider, *profile, *every, *stream), streams)
 	}
 	store, err := OpenVaultStore(ctx, "")
 	if err != nil {

@@ -60,9 +60,9 @@ A request is a `route.Overlay` that `pick.Plan` turns into ordered hops; preview
 cooldowns, pools and the planner's steps: [docs/reference/providers.md](../docs/reference/providers.md).
 
 - **Closed list & verified matrix:** a route exists only for a signed-in login and a served model (`claude-code
-  gateway models`); Databricks routes come only from `ok` rows in `state/providers/reach.db` (`claude-code gateway
-  models --discover [--mode subset|full] [--group serving|gateway|all]`). Three workspace profiles (`dev`, `qa`,
-  `prod`) carry both `serving` (`databricks-*`) and `gateway` (`system.ai.*`, `/p/<profile>/g`) surfaces; `--provider
+  gateway models`); Databricks routes come only from `ok` rows in `state/providers/reach.db` (`claude-code databricks
+  check` or `claude-code gateway models --discover [--full] [--all]`). Three workspace profiles (`dev`, `qa`, `prod`)
+  carry both `serving` (`databricks-*`) and `gateway` (`system.ai.*`, `/p/<profile>/g`) surfaces; `--provider
   ai-gateway` and `--pool ai-gateway` select `provider=databricks` + `surface=gateway`, and legacy `gw-*` rows in
   `reach.db` normalize automatically.
 - **Workspace rotation & labels:** Databricks workspaces try their service principal (`m2m`) before their paired user

@@ -47,6 +47,14 @@ var overlayCache struct {
 // liveReloadRest spaces reload attempts after a failure, so an unreadable vault is not reopened on every hop.
 const liveReloadRest = 2 * time.Second
 
+// resetOverlayCache drops the in-process vault snapshot after an in-process write so same-second reads reload.
+func resetOverlayCache() {
+	overlayCache.mu.Lock()
+	overlayCache.snap = nil
+	overlayCache.stamp = fileStamp{}
+	overlayCache.mu.Unlock()
+}
+
 // loadOverlaySnapshot opens vaultPath read-only at most once per (path, db file stamp) and decodes the provider
 // registry, model catalog, routing table, agent records, non-secret env bucket, and secret names together.
 func loadOverlaySnapshot(ctx context.Context, vaultPath string) (*overlaySnapshot, error) {

@@ -54,20 +54,23 @@ loopback proxy daemon (`127.0.0.1:18765`, `claude-code gateway proxy --status`).
 ## Workspace & credential CLI
 
 ```bash
-claude-code databricks import [~/.databrickscfg] [--apply] [--format text|json]
-claude-code databricks profiles [--format text|json]
-claude-code databricks check [-p dev|qa|prod] [--format text|json]
+claude-code databricks check [-p dev|qa|prod] [--full] [--all] [--no-discover] [--no-import] [--format text|json]
 claude-code databricks login [-p dev|qa|prod] [--user] [--port N] [--no-browser | --paste | --remote HOST]
+claude-code databricks profiles [--format text|json]
+claude-code databricks import [~/.databrickscfg] [--apply] [--format text|json]
 claude-code databricks token [-p dev|qa|prod] [--auth m2m|oauth|pat] [--format text|json]
 claude-code databricks api /api/<path> [-p dev|qa|prod]
 claude-code databricks env [-p dev|qa|prod] [--auth m2m|oauth] [--exec -- <cmd...>]
 claude-code databricks credential --host https://<workspace>.cloud.databricks.com
 ```
 
-- `databricks import` groups INI sections by normalized host into `dev`, `qa`, and `prod`, seals secrets only, prints
-  `@secret:<NAME>` references, and purges legacy `AI_GATEWAY_GW_*` and `DATABRICKS_DIGITALBTD_*` keys on `--apply`.
-- `databricks check` probes `SP`, `OAUTH`, `SERVING`, and `GATEWAY` per workspace (reporting `state.ready` and
-  `state.config_update`; unsigned `u2m` renders `idle` when `m2m` is `ok`).
+- `databricks check` is the one-command setup, health, and discovery umbrella: when needed it auto-imports and seals
+  `~/.databrickscfg` into `dev`, `qa`, and `prod` (purging legacy `AI_GATEWAY_GW_*` and `DATABRICKS_DIGITALBTD_*`
+  entries), probes `SP`, `OAUTH`, `SERVING`, and `GATEWAY` per workspace (unsigned `u2m` renders `idle` when `m2m` is
+  `ok`), and verifies missing/stale catalog models across both `serving` and `gateway` surfaces into
+  `state/providers/reach.db` (pass `--full` for non-catalog endpoints, `--all` to force re-probing fresh cells, or
+  `--no-discover` / `--no-import` to skip steps).
+- `databricks import` remains available for standalone dry-run previews (`databricks import`) or explicit config paths.
 - **`bin/databricks` shim (`claude-code install`):** resolves the native vendor CLI, injects minted `DATABRICKS_HOST` +
   `DATABRICKS_TOKEN` (`m2m` -> `oauth`) in memory via `databricks env`, consumes `-p`/`--profile`, scrubs conflicting
   Unified Auth env vars (`DATABRICKS_CONFIG_PROFILE`, `DATABRICKS_CLIENT_ID`, `DATABRICKS_CLIENT_SECRET`,
@@ -83,15 +86,17 @@ claude-code databricks credential --host https://<workspace>.cloud.databricks.co
 ```bash
 claude-code gateway resolve <agent> [--pool databricks|ai-gateway] [--provider databricks|ai-gateway] \
   [-p dev|qa|prod] [--model <plain-id>] [--format json]
-claude-code gateway models --discover [--group serving|gateway|all] [--mode subset|full]
+claude-code gateway models --discover [--full] [--all] [--group serving|gateway|all]
 claude-code usage [--since 7d|30d] [--cost]
 claude-code usage sync
 ```
 
 - `--provider ai-gateway` and `--pool ai-gateway` map onto `provider=databricks` + `surface=gateway` across
   `dev`/`qa`/`prod`. Inspect `hops`, wire, runner, `skipped`, and `reason`; a planned hop is not an inference probe.
-- `gateway models --discover` probes live cells, writes verified reachability to `state/providers/reach.db`, and caches
-  per-host Unity AI Gateway listings under `databricks:gateway:<host>` in `state/providers/served-cache.json`.
+- `gateway models --discover` defaults to `--group all --mode subset` (catalog models across both `serving` and
+  `gateway`, skipping cells with a fresh `<7d` non-failed `reach.db` row unless `--all` is passed; pass `--full` for all
+  workspace endpoints) and caches per-host Unity AI Gateway listings under `databricks:gateway:<host>` in
+  `state/providers/served-cache.json`.
 - `usage` and `usage sync` index `state/usage/ledger.jsonl` into `state/usage/ledger.db` using integer micro-USD per
   million tokens, separating API-billed USD from subscription shadow USD.
 

@@ -171,11 +171,13 @@ so a model row is keyed by provider, profile, host and model id. `claude-code ga
 row's `limits` holds both observations of the token limits, `listed` (the provider's listing) and `catalog` (the
 catalog fact the proxy caps by); neither replaces the other.
 
-`claude-code gateway models --discover` stores one `reach.db` row per `(Profile, Auth, Group, Model)` on provider
-`databricks` (`--group serving|gateway|all`), caching Unity Catalog `system.ai.*` listings per workspace host
-(`databricks:gateway:<host>`). `--provider ai-gateway` is accepted as a selector for `--provider databricks --group
-gateway`, and `internal/gateway/verified.go` normalizes legacy `ai-gateway·gw-<profile>` and SP section rows onto
-their workspace profile automatically.
+`claude-code databricks check` (auto-importing `~/.databrickscfg` when needed, probing auth/listings, and verifying
+missing/stale catalog models) and `claude-code gateway models --discover` (defaulting to `--group all --mode subset`,
+skipping fresh `<7d` non-failed cells unless `--all`, with `--full` for non-catalog endpoints) store one `reach.db` row
+per `(Profile, Auth, Group, Model)` on provider `databricks`, caching Unity Catalog `system.ai.*` listings per workspace
+host (`databricks:gateway:<host>`). `--provider ai-gateway` is accepted as a selector for `--provider databricks --group
+gateway`, and `internal/gateway/verified.go` normalizes legacy `ai-gateway·gw-<profile>` and SP section rows onto their
+workspace profile automatically.
 
 ## Resolving a request (`internal/provider/routing/pick`)
 

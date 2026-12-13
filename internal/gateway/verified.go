@@ -46,6 +46,14 @@ func walFileStamp(path string) fileStamp {
 	return st
 }
 
+// resetReachCache drops the in-process reach.db snapshot after a write so same-second reads reload.
+func resetReachCache() {
+	reachCache.mu.Lock()
+	reachCache.rows = nil
+	reachCache.stamp = [2]fileStamp{}
+	reachCache.mu.Unlock()
+}
+
 // verifiedRows reads the ok rows once per process and again only when the store's files change, so a plan made
 // inside the proxy does not open the database.
 func verifiedRows(ctx context.Context) (*reachRows, error) {
@@ -218,5 +226,6 @@ func markCellUnserved(stateDir string, reg *registry.Registry) func(route.Resolv
 		}
 		defer func() { _ = db.Close() }()
 		_ = db.Put(ctx, chk)
+		resetReachCache()
 	}
 }

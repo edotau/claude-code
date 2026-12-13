@@ -92,14 +92,16 @@ subcommand flags on your CLI version.
   `(databricks·<ws>, <auth>, gateway[, <model>])`. A capped `oauth` user cell never blocks the `(databricks·<ws>, m2m,
   gateway)` service principal or `/serving-endpoints`. See [errors](errors.md).
 
-## Per-host discovery (`gateway models --discover`)
+## Per-host discovery (`databricks check` / `gateway models --discover`)
 
-Different workspaces (`dev`, `qa`, `prod`) can expose different `system.ai.*` catalogs and UC grants. Discover and
-verify gateway cells per workspace host:
+Different workspaces (`dev`, `qa`, `prod`) can expose different `system.ai.*` catalogs and UC grants. `claude-code
+databricks check` verifies missing/stale catalog models across both `serving` and `gateway` automatically; for standalone
+gateway discovery:
 
 ```bash
-claude-code gateway models --discover --group gateway --mode subset
-claude-code gateway models --discover --group all --mode full
+claude-code databricks check
+claude-code gateway models --discover
+claude-code gateway models --discover --full --all
 claude-code gateway models -p dev --format json
 ```
 

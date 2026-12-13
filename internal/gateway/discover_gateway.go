@@ -5,13 +5,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/httpx"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/registry"
 )
@@ -50,7 +54,7 @@ func cachedGatewayModelsForHost(cache *inventory.ServedCache, host string) ([]re
 	return nil, false
 }
 
-// Discovery groups a run covers; serving is the default and keeps today's cells only.
+// Discovery groups a run covers; all is the default and covers both workspace serving and Unity AI Gateway.
 const (
 	discoverServing = "serving"
 	discoverGateway = "gateway"
@@ -102,6 +106,8 @@ func fetchOrCachedGatewayModels(
 	ctx context.Context, reg *registry.Registry, lazy *lazyVault, profiles []reach.ProfileRef,
 ) ([]reach.ServedModel, error) {
 	cache := dbxServedCache()
+	client := discoverHTTPClient()
+	now := time.Now().UTC()
 	var lastErr error
 	var firstHost string
 	for _, ref := range profiles {
@@ -112,25 +118,17 @@ func fetchOrCachedGatewayModels(
 		if firstHost == "" {
 			firstHost = ref.Host
 		}
-		var tokVal string
-		if ref.Auth != "" {
-			tok, err := lazy.AcquireForAuth(ctx, spec, prof, ref.Auth)
-			if err != nil {
-				lastErr = err
-				continue
-			}
-			tokVal = tok.Value
-		} else {
-			tok, err := lazy.Acquire(ctx, spec, prof)
-			if err != nil {
-				lastErr = err
-				continue
-			}
-			tokVal = tok.Value
+		if entry, ok := cache.Entry(gatewayCacheKeyForHost(ref.Host)); ok &&
+			len(entry.Models) > 0 && now.Sub(entry.FetchedAt) < 2*time.Minute {
+			return entry.Models, nil
 		}
-		list, err := inventory.FetchDatabricksGateway(ctx, nil, ref.Host, tokVal)
+		tokVal, err := acquireProfileBearer(ctx, lazy, spec, prof, ref.Auth)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		list, err := inventory.FetchDatabricksGateway(ctx, client, ref.Host, tokVal)
 		if err == nil && len(list) > 0 {
-			now := time.Now().UTC()
 			_ = cache.PutHost(gatewayCacheKeyForHost(ref.Host), ref.Host, list, now)
 			_ = cache.PutHost(gatewayCacheKey, ref.Host, list, now)
 			return list, nil
@@ -143,6 +141,36 @@ func fetchOrCachedGatewayModels(
 		return models, nil
 	}
 	return nil, fmt.Errorf("list databricks gateway models: %w", cmpError(lastErr, "no serving profile returned models"))
+}
+
+func acquireProfileBearer(
+	ctx context.Context, lazy *lazyVault, spec registry.ProviderSpec, prof registry.ProfileSpec, kind reach.AuthKind,
+) (string, error) {
+	if kind != "" {
+		tok, err := lazy.AcquireForAuth(ctx, spec, prof, kind)
+		return tok.Value, err
+	}
+	tok, err := lazy.Acquire(ctx, spec, prof)
+	return tok.Value, err
+}
+
+func discoverHTTPClient() *http.Client {
+	opts := httpx.ProxyOptions{NoProxy: cmp.Or(os.Getenv("NO_PROXY"), os.Getenv("no_proxy"))}
+	if bundle := paths.CABundle(); bundle != "" {
+		if info, err := os.Stat(bundle); err == nil && !info.IsDir() {
+			opts.CABundlePath = bundle
+		}
+	}
+	remoteProxy := strings.TrimSpace(os.Getenv("HARNESS_REMOTE_PROXY"))
+	if !strings.EqualFold(remoteProxy, "tailnet_exit") {
+		opts.ProxyURL = cmp.Or(
+			remoteProxy,
+			strings.TrimSpace(os.Getenv("ALL_PROXY")), strings.TrimSpace(os.Getenv("all_proxy")),
+			strings.TrimSpace(os.Getenv("HTTPS_PROXY")), strings.TrimSpace(os.Getenv("https_proxy")),
+			strings.TrimSpace(os.Getenv("HTTP_PROXY")), strings.TrimSpace(os.Getenv("http_proxy")),
+		)
+	}
+	return httpx.WithSameOriginRedirects(httpx.NewClient(httpx.Options{Timeout: 20 * time.Second, Proxy: opts}))
 }
 
 func cmpError(err error, fallback string) error {
