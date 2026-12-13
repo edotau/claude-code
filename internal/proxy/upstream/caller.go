@@ -41,6 +41,8 @@ type Request struct {
 	Body   []byte
 	Header http.Header // client headers; only the forwardable ones are copied
 	Stream bool
+	// Profiles, when set, resolves this send's registry row instead of Options.Profiles (one snapshot per request).
+	Profiles Profiles
 }
 
 // Response is a 2xx upstream reply; the caller owns Body and must close it.
@@ -91,7 +93,8 @@ func NewCaller(opts Options) (*Caller, error) {
 // Do sends req; a non-2xx reply or transport failure returns a *CallError and no Response.
 func (c *Caller) Do(ctx context.Context, req Request) (*Response, error) {
 	t := req.Target
-	provider, profile, ok := c.profiles.Profile(t.Provider, t.Profile)
+	profiles := cmp.Or(req.Profiles, c.profiles)
+	provider, profile, ok := profiles.Profile(t.Provider, t.Profile)
 	if !ok {
 		return nil, &CallError{Kind: ErrAuth, Reason: "no_profile", Login: t.Login, Model: t.Model,
 			Message: "no registry row for " + string(t.Login)}

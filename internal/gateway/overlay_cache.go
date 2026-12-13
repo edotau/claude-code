@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
-	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
@@ -229,15 +228,9 @@ func (l *liveOverlay) snapshot() *overlaySnapshot {
 
 func (l *liveOverlay) reg() *registry.Registry { return l.snapshot().reg }
 
-func (l *liveOverlay) cat() *models.Catalog { return l.snapshot().cat }
-
 // Profile satisfies upstream.Profiles, so each send resolves its endpoint and auth from the current registry.
 func (l *liveOverlay) Profile(
 	provider route.ProviderID, profile route.ProfileID,
 ) (registry.ProviderSpec, registry.ProfileSpec, bool) {
 	return l.reg().Profile(provider, profile)
-}
-
-func (l *liveOverlay) billing(login route.LoginID) meter.Billing {
-	return profileBilling(l.reg())(login)
 }

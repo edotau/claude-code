@@ -439,42 +439,47 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 	return cfg, func() { closeExtras(); closeDeps() }, nil
 }
 
-// buildProxyWalker wires every registry and catalog hook through live, so a changed overlay reaches the next hop.
+// buildProxyWalker wires the registry and catalog hooks through one overlay snapshot per request, so a changed
+// overlay reaches the next request and never splits one.
 func buildProxyWalker(
 	live *liveOverlay, caller *upstream.Caller, settler ladder.UsageSink, stateDir, provDir string,
 ) (*ladder.Walker, error) {
 	walkerCfg := ladder.Config{
-		Codecs: dialect.DefaultRegistry(), Sender: slotSender{inner: caller}, Billing: live.billing, Ledger: settler,
-		State: inventory.NewStateStore(filepath.Join(provDir, "login-state.json")), Served: servedModel(live.reg),
-		Surface: upstreamSurface(live.reg), OnLimitHit: recordLimitHit(provDir),
-		OnUnserved: func(t route.Resolved, ce *upstream.CallError) { markCellUnserved(stateDir, live.reg())(t, ce) },
+		Codecs: dialect.DefaultRegistry(), Sender: slotSender{inner: caller}, Ledger: settler,
+		State: inventory.NewStateStore(filepath.Join(provDir, "login-state.json")), OnLimitHit: recordLimitHit(provDir),
 	}
 	if tracker, err := quota.NewTracker(filepath.Join(provDir, "quota.json")); err == nil {
 		walkerCfg.Quota = tracker
 	}
 	walkerCfg.Subscription = subscriptionPolicy
-	return ladder.NewWalker(withModelFacts(walkerCfg, live))
+	seeded := withSnapshot(walkerCfg, live.seed, stateDir)
+	seeded.Snapshot = func() ladder.Config { return withSnapshot(walkerCfg, live.snapshot(), stateDir) }
+	return ladder.NewWalker(seeded)
+}
+
+// withSnapshot binds every registry and catalog hook of cfg to snap; a nil catalog relays model facts as sent.
+func withSnapshot(cfg ladder.Config, snap *overlaySnapshot, stateDir string) ladder.Config {
+	reg, cat := snap.reg, snap.cat
+	cfg.Snapshot, cfg.Profiles, cfg.Billing = nil, reg, profileBilling(reg)
+	cfg.Served, cfg.Surface = servedModel(reg), upstreamSurface(reg)
+	cfg.OnUnserved = markCellUnserved(stateDir, reg)
+	if cat == nil {
+		return cfg
+	}
+	cfg.Thinking = func(t route.Resolved) route.ThinkingMode {
+		meta, _ := cat.Lookup(t.Model)
+		return meta.Thinking
+	}
+	cfg.MaxOutput = func(t route.Resolved) int { return cat.MaxOutput(t.Model) }
+	cfg.SchemaDrop = func(t route.Resolved) []string { return cat.SchemaDrop(t.Model) }
+	cfg.ContentParts = func(t route.Resolved) bool { return cat.ContentParts(t.Model) }
+	return cfg
 }
 
 func MaskSockPath() string { return filepath.Join(paths.StateDir(), "mask.sock") }
 
-// withModelFacts wires the live catalog's thinking, output cap and schema keywords; unreadable at start relays as sent.
-func withModelFacts(cfg ladder.Config, live *liveOverlay) ladder.Config {
-	if live.seed.cat == nil {
-		return cfg
-	}
-	cfg.Thinking = func(t route.Resolved) route.ThinkingMode {
-		meta, _ := live.cat().Lookup(t.Model)
-		return meta.Thinking
-	}
-	cfg.MaxOutput = func(t route.Resolved) int { return live.cat().MaxOutput(t.Model) }
-	cfg.SchemaDrop = func(t route.Resolved) []string { return live.cat().SchemaDrop(t.Model) }
-	cfg.ContentParts = func(t route.Resolved) bool { return live.cat().ContentParts(t.Model) }
-	return cfg
-}
-
 // servedModel maps a hop's catalog model to the id its provider serves, through the one registry mapping.
-func servedModel(reg func() *registry.Registry) func(route.Resolved) route.ModelID {
+func servedModel(reg *registry.Registry) func(route.Resolved) route.ModelID {
 	return func(t route.Resolved) route.ModelID {
 		if t.ModelNaming != nil && t.ModelNaming.Prefix() == gatewayServedPrefix {
 			return t.ModelNaming.FormatServed(t.Model)
@@ -482,17 +487,17 @@ func servedModel(reg func() *registry.Registry) func(route.Resolved) route.Model
 		if t.Surface == route.SurfaceGateway { // a gateway hop on a serving profile: stampGateway set the system.ai. id
 			return t.Served
 		}
-		prov, prof, _ := reg().Profile(t.Provider, t.Profile)
+		prov, prof, _ := reg.Profile(t.Provider, t.Profile)
 		return registry.ServedInProfile(prov, prof, t.Model, listedModels(string(t.Provider.Login(t.Profile))))
 	}
 }
 
-func upstreamSurface(reg func() *registry.Registry) func(route.Resolved) route.Surface {
+func upstreamSurface(reg *registry.Registry) func(route.Resolved) route.Surface {
 	return func(t route.Resolved) route.Surface {
 		if t.Surface == route.SurfaceGateway {
 			return route.SurfaceGateway
 		}
-		if prov, prof, ok := reg().Profile(t.Provider, t.Profile); ok {
+		if prov, prof, ok := reg.Profile(t.Provider, t.Profile); ok {
 			return prov.EffectiveSurface(prof)
 		}
 		return t.Surface

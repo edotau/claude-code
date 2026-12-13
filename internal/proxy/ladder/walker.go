@@ -74,9 +74,14 @@ type Config struct {
 	// Subscription reads the billing rules' utilization bars per answer, so a changed overlay needs no restart;
 	// nil takes the defaults.
 	Subscription func() meter.SubscriptionPolicy
-	MaxTries     int
-	Now          func() time.Time
-	OnError      func(error) // bookkeeping failures (ledger, quota, state); never fails the call
+	// Snapshot runs once at the start of Serve and returns the Config the whole walk uses, so every hook of one
+	// request reads the same registry and catalog; nil walks with this Config as is.
+	Snapshot func() Config
+	// Profiles is sent with each hop so the caller resolves its endpoint from the same snapshot; nil uses the caller's.
+	Profiles upstream.Profiles
+	MaxTries int
+	Now      func() time.Time
+	OnError  func(error) // bookkeeping failures (ledger, quota, state); never fails the call
 	// Served maps a hop's catalog model to the id its provider serves (registry.ServedModel); nil sends it as is.
 	Served func(route.Resolved) route.ModelID
 	// Surface resolves a proxied hop's upstream endpoint surface when target.Surface is SurfaceProxy.
@@ -130,6 +135,11 @@ func NewWalker(cfg Config) (*Walker, error) {
 	if cfg.Codecs == nil || cfg.Sender == nil {
 		return nil, errors.New("ladder: walker needs codecs and a sender")
 	}
+	return &Walker{cfg: withDefaults(cfg)}, nil
+}
+
+// withDefaults fills the optional fields; Serve runs it on each Snapshot result too, which NewWalker never sees.
+func withDefaults(cfg Config) Config {
 	if cfg.MaxTries <= 0 {
 		cfg.MaxTries = defaultMaxTries
 	}
@@ -139,7 +149,7 @@ func NewWalker(cfg Config) (*Walker, error) {
 	if cfg.OnError == nil {
 		cfg.OnError = func(error) {}
 	}
-	return &Walker{cfg: cfg}, nil
+	return cfg
 }
 
 // Order puts hops whose login or model is held after the available ones, keeping plan order within each group.
@@ -162,6 +172,9 @@ func (w *Walker) Order(hops []route.Hop) []route.Hop {
 
 // Serve walks the plan, writes exactly one reply to rw and records one ledger row.
 func (w *Walker) Serve(ctx context.Context, call Call, rw http.ResponseWriter) Result {
+	if w.cfg.Snapshot != nil {
+		w = &Walker{cfg: withDefaults(w.cfg.Snapshot())}
+	}
 	start := w.cfg.Now()
 	out := newClientWriter(rw)
 	res := Result{}
@@ -372,7 +385,7 @@ func (w *Walker) exchange(
 	body, rep = w.fitModel(dst, target, body, rep)
 	wireTarget := target
 	wireTarget.Model = wireModel
-	req := upstream.Request{Target: wireTarget, Body: body, Header: call.Header, Stream: call.Stream}
+	req := upstream.Request{Target: wireTarget, Body: body, Header: call.Header, Stream: call.Stream, Profiles: w.cfg.Profiles}
 	resp, err := w.cfg.Sender.Do(ctx, req)
 	if err != nil {
 		return upstream.AsCallError(err), 0, 0, rep
