@@ -77,6 +77,9 @@ func defaultOwnLoginEffort(ctx context.Context, agent route.AgentID, lf launchFl
 
 // populateLaunchRoute fills route, cells, and model lists for routed launches, or default effort for own-login ones.
 func populateLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags, target *launch.Target) error {
+	if isUltraProfileName(string(lf.profile)) {
+		return populateUltraLaunchRoute(ctx, agent, lf, target)
+	}
 	sel, routed, err := launchSelects(ctx, agent, lf)
 	if err != nil {
 		return err

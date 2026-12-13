@@ -694,7 +694,8 @@ func runConfigureVSCodeModels(ctx context.Context, streams verb.IO) int {
 	if err != nil {
 		fmt.Fprintln(streams.Err, "not verified: run claude-code gateway models --discover")
 	}
-	checks := append(report.Checks, gateway.AIGatewayVSCodeChecks(ctx, env.Reg, report.Checks)...)
+	checks := append(gateway.UltraVSCodeChecks(ctx, env.Store, env.Reg, cat), report.Checks...)
+	checks = append(checks, gateway.AIGatewayVSCodeChecks(ctx, env.Reg, report.Checks)...)
 	checks = append(checks, gateway.GoogleVSCodeChecks(ctx, env.Store, env.Reg, cat)...)
 	out := vscode.VSCodeModels(checks, cat, verified, holds, resolveVSCodeProxyAddr(ctx), time.Now().UTC())
 	return verb.WriteJSONExit(streams, out)
@@ -784,7 +785,8 @@ func readyDatabricksVSCodeProfiles(ctx context.Context) ([]string, map[string]st
 		return nil, nil
 	}
 	cat, _ := gateway.LoadModelCatalog(env.Store)
-	checks := append(report.Checks, gateway.AIGatewayVSCodeChecks(ctx, env.Reg, report.Checks)...)
+	checks := append(gateway.UltraVSCodeChecks(ctx, env.Store, env.Reg, cat), report.Checks...)
+	checks = append(checks, gateway.AIGatewayVSCodeChecks(ctx, env.Reg, report.Checks)...)
 	checks = append(checks, gateway.GoogleVSCodeChecks(ctx, env.Store, env.Reg, cat)...)
 	var out []string
 	labels := map[string]string{}

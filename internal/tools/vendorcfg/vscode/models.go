@@ -268,8 +268,7 @@ func vscodeWirePath(wire route.Wire) string {
 	}
 }
 
-// VSCodeTabChecks keeps one unified tab per workspace host (serving + AI Gateway models) plus Google tabs.
-// An ultra-rotate check is always kept, first and unmerged, so the Auto tab leads the picker.
+// VSCodeTabChecks keeps the Auto tab first, then one unified tab per workspace host plus Google tabs.
 func VSCodeTabChecks(checks []dbx.ProfileCheck, cat *models.Catalog) []dbx.ProfileCheck {
 	out := make([]dbx.ProfileCheck, 0, len(checks))
 	for _, ch := range checks {

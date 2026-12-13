@@ -512,6 +512,9 @@ type proxyPlanner struct {
 }
 
 func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.RoutePlan, error) {
+	if isUltraProxyCall(in) {
+		return planUltraProxyRoute(ctx, in)
+	}
 	agent := in.Claims.Agent
 	if agent == "" {
 		agent = agentForWire(in.Wire)

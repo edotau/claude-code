@@ -1,12 +1,14 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,17 +17,19 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/ops/usage"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
 const ultraRotateLine = "claude-code gateway ultra-rotate [--tier standard|deep|frontier] [--include-databricks=true|false]\n" +
-	"       [--offset-gemini=true|false] [--peek] [--vault <path>] [--format text|json]"
+	"       [--include-gemini-api=true|false] [--offset-gemini=true|false] [--peek] [--vault <path>] [--format text|json]"
 
-// ultraCandidate is one rotation slot: a Google AI Ultra bucket model or a verified Databricks model.
+// ultraCandidate is one rotation slot: a Google AI Ultra bucket model, a Google API-key model, or a Databricks model.
 type ultraCandidate struct {
-	Bucket   string // claude_3p | databricks | gemini
+	Bucket   string // claude_3p | databricks | gemini | gemini_api
 	Agent    route.AgentID
 	Provider route.ProviderID
 	Profile  route.ProfileID
@@ -35,7 +39,12 @@ type ultraCandidate struct {
 	weight   float64
 }
 
-func (c ultraCandidate) key() string { return string(c.Provider) + ":" + string(c.Model) }
+func (c ultraCandidate) key() string {
+	if c.Bucket == "gemini_api" && c.Profile != "" {
+		return string(c.Provider) + "·" + string(c.Profile) + ":" + string(c.Model)
+	}
+	return string(c.Provider) + ":" + string(c.Model)
+}
 
 // ultraRotation is the persisted fair-share state in providers/ultra-rotation.json.
 type ultraRotation struct {
@@ -57,6 +66,11 @@ var (
 		route.TierDeep:     {{"gemini-4-carbon", "gemini-pro-orchestrator"}, {"gemini-4-neon", "gemini-pro-orchestrator-neon"}},
 		route.TierStandard: {{"gemini-3-8-flash", "gemini-3-flash-agent"}},
 	}
+	ultraGeminiAPI = map[route.Tier][]route.ModelID{
+		route.TierFrontier: {"gemini-4-argon", "gemini-4-carbon"},
+		route.TierDeep:     {"gemini-4-carbon", "gemini-4-neon"},
+		route.TierStandard: {"gemini-3-8-flash"},
+	}
 	ultraDatabricks = map[route.Tier][]route.ModelID{
 		route.TierFrontier: {"claude-opus-5-5", "gpt-6-astra", "gpt-6-1-sol", "claude-sonnet-5-5"},
 		route.TierDeep:     {"claude-sonnet-5-5", "gpt-6-sol", "gpt-6-luna"},
@@ -65,8 +79,8 @@ var (
 )
 
 type ultraFlags struct {
-	tier, vaultPath, format        string
-	includeDbx, offsetGemini, peek bool
+	tier, vaultPath, format                          string
+	includeDbx, includeGeminiAPI, offsetGemini, peek bool
 }
 
 func parseUltraFlags(args []string, streams verb.IO) (ultraFlags, int) {
@@ -75,6 +89,7 @@ func parseUltraFlags(args []string, streams verb.IO) (ultraFlags, int) {
 	var f ultraFlags
 	fs.StringVar(&f.tier, "tier", string(route.TierFrontier), "standard|deep|frontier")
 	fs.BoolVar(&f.includeDbx, "include-databricks", true, "include verified same-tier databricks models")
+	fs.BoolVar(&f.includeGeminiAPI, "include-gemini-api", false, "include google gemini-api profile (auto-enabled when agy quota is exhausted)")
 	fs.BoolVar(&f.offsetGemini, "offset-gemini", true, "halve Gemini weight to offset Google Gemini quota")
 	fs.BoolVar(&f.peek, "peek", false, "preview the next pick without advancing rotation state")
 	fs.StringVar(&f.vaultPath, "vault", "", "vault database path")
@@ -115,11 +130,12 @@ func runGatewayUltraRotate(ctx context.Context, args []string, streams verb.IO) 
 	return verb.ExitOK
 }
 
-// ultraCandidates builds the tier's pool: agy Claude 3p, verified Databricks models, then agy Orchestrator Gemini.
+// ultraCandidates builds the tier pool across agy Claude 3p, Databricks, agy Gemini, and optional gemini-api.
 func ultraCandidates(ctx context.Context, f ultraFlags, tier route.Tier) (agyQuotaSnapshot, []ultraCandidate, int) {
 	snap := agyQuotaSnapshot{signedOut: true}
 	var agyProfile route.ProfileID
-	if reg, err := launchRegistry(ctx, f.vaultPath); err == nil {
+	reg, regErr := launchRegistry(ctx, f.vaultPath)
+	if regErr == nil {
 		if targets := agyTargets(reg); len(targets) > 0 {
 			agyProfile, snap = targets[0].ID, cachedAgyQuota(ctx, time.Now())
 		}
@@ -141,6 +157,13 @@ func ultraCandidates(ctx context.Context, f ultraFlags, tier route.Tier) (agyQuo
 		}
 		cands = append(cands, agySlots(ultraGemini[tier], "gemini", agyProfile, w)...)
 	}
+	if regErr == nil && (f.includeGeminiAPI || snap.signedOut || (snap.exhausted && snap.claudeExhausted)) {
+		w := 1.0
+		if f.offsetGemini {
+			w = 0.5
+		}
+		cands = append(cands, geminiAPICandidates(ctx, reg, f.vaultPath, ultraGeminiAPI[tier], w)...)
+	}
 	return snap, cands, dbxCount
 }
 
@@ -152,6 +175,48 @@ func agySlots(slots []ultraSlot, bucket string, profile route.ProfileID, weight 
 			Model: route.ModelID(s.model), AgySlug: s.slug, weight: weight,
 		})
 	}
+	return out
+}
+
+func geminiAPICandidates(
+	ctx context.Context, reg *registry.Registry, vaultPath string, want []route.ModelID, weight float64,
+) []ultraCandidate {
+	profiles := geminiAPIProfiles(ctx, reg, vaultPath)
+	if len(profiles) == 0 {
+		return nil
+	}
+	out := make([]ultraCandidate, 0, len(profiles)*len(want))
+	for _, prof := range profiles {
+		for _, m := range want {
+			out = append(out, ultraCandidate{
+				Bucket: "gemini_api", Agent: route.AgentGemini, Provider: route.ProviderGoogle, Profile: prof,
+				Model: m, weight: weight,
+			})
+		}
+	}
+	return out
+}
+
+func geminiAPIProfiles(ctx context.Context, reg *registry.Registry, vaultPath string) []route.ProfileID {
+	if reg == nil {
+		return nil
+	}
+	spec, ok := reg.Provider(route.ProviderGoogle)
+	if !ok || spec.Disabled {
+		return nil
+	}
+	snap, err := loadOverlaySnapshot(ctx, vaultPath)
+	if err != nil {
+		return nil
+	}
+	var out []route.ProfileID
+	for _, prof := range reg.Accounts(route.ProviderGoogle) {
+		kind := reach.AuthKind(cmp.Or(spec.EffectiveAuth(prof).Kind, string(prof.Auth)))
+		if !prof.Disabled && kind == reach.AuthKey && hasStaticCredential(snap.secretNames, spec, prof) {
+			out = append(out, prof.ID)
+		}
+	}
+	slices.Sort(out)
 	return out
 }
 
@@ -267,4 +332,49 @@ func orDashUltra(s string) string {
 		return "-"
 	}
 	return s
+}
+
+// AgyUsageQuotas projects cached `agy usage --json` buckets into CostReport quota rows; returns nil when agy is absent.
+func AgyUsageQuotas(ctx context.Context) []usage.QuotaRow {
+	if !agyQuotaCached() {
+		if bin, err := agyHubBinPath(); err != nil || bin == "" {
+			return nil
+		}
+	}
+	reg, err := launchRegistry(ctx, "")
+	if err != nil {
+		return nil
+	}
+	targets := agyTargets(reg)
+	if len(targets) == 0 {
+		return nil
+	}
+	snap := cachedAgyQuota(ctx, time.Now())
+	if snap.signedOut || snap.probedAt.IsZero() {
+		return nil
+	}
+	acct := strings.TrimSpace(targets[0].Account)
+	rows := []usage.QuotaRow{buildAgyQuotaRow("Gemini", acct, snap.remaining, snap.exhausted, snap.nextReset)}
+	if snap.claudePresent {
+		rows = append(rows, buildAgyQuotaRow("Claude & GPT (3p)", acct, snap.claudeRemaining, snap.claudeExhausted, snap.claudeNextReset))
+	}
+	return rows
+}
+
+func buildAgyQuotaRow(group, account string, remaining float64, exhausted bool, reset time.Time) usage.QuotaRow {
+	used := math.Max(0, math.Min(100, (1-remaining)*100))
+	state := "ok"
+	if exhausted {
+		state = "exceeded"
+	} else if remaining <= 0.20 {
+		state = "warn"
+	}
+	resetsAt := ""
+	if !reset.IsZero() {
+		resetsAt = reset.UTC().Format(time.RFC3339)
+	}
+	return usage.QuotaRow{
+		Provider: "google", Group: group, Account: account, Plan: "Google AI Ultra", Window: "agy",
+		UsedPercent: used, ResetsAt: resetsAt, State: state,
+	}
 }

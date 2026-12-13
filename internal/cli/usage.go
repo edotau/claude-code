@@ -99,6 +99,7 @@ func runUsageReport(ctx context.Context, args []string, streams verb.IO) int {
 		return verb.FailRuntime(streams, "usage", err)
 	}
 	report.Refresh = refresh
+	report.Quotas = gateway.AgyUsageQuotas(ctx)
 	return renderUsageReport(streams, report, a)
 }
 
@@ -115,15 +116,22 @@ func renderUsageReport(streams verb.IO, report usage.CostReport, a usageReportAr
 	fmt.Fprintf(streams.Out, "since %s  calls: %d  billed: %s  shadow: %s  days in %s\n",
 		report.Since.Local().Format("2006-01-02"), report.Usage.Requests,
 		report.BilledMicros.FormatUSD(), report.ShadowMicros.FormatUSD(), report.Zone)
+	theme := ansi.ThemeFor(streams.Out)
 	if len(report.Rollups) == 0 {
+		if q := usage.FormatQuotaSummary(report.Quotas, theme); q != "" {
+			verb.WriteLine(streams.Out, q)
+		}
 		fmt.Fprintln(streams.Out, "no usage recorded (run 'claude-code usage sync')")
 		return verb.ExitOK
 	}
 	if a.cost {
-		verb.WriteLine(streams.Out, usage.FormatReportTableWithTheme(report, ansi.ThemeFor(streams.Out), 80))
+		verb.WriteLine(streams.Out, usage.FormatReportTableWithTheme(report, theme, 80))
 		return verb.ExitOK
 	}
-	verb.WriteLine(streams.Out, usage.FormatGroupTable(report.ByAgent, "agent", 80, ansi.ThemeFor(streams.Out)))
+	if q := usage.FormatQuotaSummary(report.Quotas, theme); q != "" {
+		verb.WriteLine(streams.Out, q)
+	}
+	verb.WriteLine(streams.Out, usage.FormatGroupTable(report.ByAgent, "agent", 80, theme))
 	return verb.ExitOK
 }
 

@@ -34,10 +34,12 @@ type agyQuotaSnapshot struct {
 	exhausted  bool
 	remaining  float64
 	resetUntil time.Time
+	nextReset  time.Time
 	// Claude 3p bucket (Google AI Ultra): remaining defaults to 1 when agy reports no such bucket.
 	claudeRemaining  float64
 	claudeExhausted  bool
 	claudeResetUntil time.Time
+	claudeNextReset  time.Time
 	claudePresent    bool
 }
 
@@ -126,10 +128,10 @@ func parseAgyUsageQuota(raw []byte, now time.Time, threshold float64) agyQuotaSn
 			frac, reset := *b.RemainingFraction, strings.TrimSpace(b.ResetTime)
 			switch {
 			case strings.Contains(name, "gemini") || strings.HasPrefix(id, "gemini-"):
-				applyAgyBucket(&snap.remaining, &snap.exhausted, &snap.resetUntil, frac, reset, threshold)
+				applyAgyBucket(&snap.remaining, &snap.exhausted, &snap.resetUntil, &snap.nextReset, frac, reset, threshold)
 			case strings.Contains(name, "claude") || strings.HasPrefix(id, "3p-"):
 				snap.claudePresent = true
-				applyAgyBucket(&snap.claudeRemaining, &snap.claudeExhausted, &snap.claudeResetUntil, frac, reset, threshold)
+				applyAgyBucket(&snap.claudeRemaining, &snap.claudeExhausted, &snap.claudeResetUntil, &snap.claudeNextReset, frac, reset, threshold)
 			}
 		}
 	}
@@ -143,13 +145,21 @@ func parseAgyUsageQuota(raw []byte, now time.Time, threshold float64) agyQuotaSn
 }
 
 // applyAgyBucket folds one bucket into its quota group: the lowest fraction wins and the latest reset holds.
-func applyAgyBucket(remaining *float64, exhausted *bool, resetUntil *time.Time, frac float64, reset string, threshold float64) {
-	*remaining = min(*remaining, frac)
+func applyAgyBucket(
+	remaining *float64, exhausted *bool, resetUntil, nextReset *time.Time, frac float64, reset string, threshold float64,
+) {
+	ts, hasTS := time.Parse(time.RFC3339, reset)
+	if frac < *remaining || (frac == *remaining && nextReset.IsZero()) {
+		*remaining = frac
+		if hasTS == nil {
+			*nextReset = ts
+		}
+	}
 	if frac > threshold {
 		return
 	}
 	*exhausted = true
-	if ts, err := time.Parse(time.RFC3339, reset); err == nil && ts.After(*resetUntil) {
+	if hasTS == nil && ts.After(*resetUntil) {
 		*resetUntil = ts
 	}
 }
