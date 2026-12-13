@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -298,7 +300,7 @@ func parseAirSubmit(args []string, streams verb.IO) (airSubmitFlags, int) {
 	fs.SetOutput(io.Discard)
 	f := airSubmitFlags{common: addAirCommon(fs, true)}
 	fs.StringVar(&f.file, "file", "", "workload YAML config")
-	fs.StringVar(&f.key, "idempotency-key", "", "dedupe key (default: cc-<file slug>-<YYYYMMDD>)")
+	fs.StringVar(&f.key, "idempotency-key", "", "dedupe key (default: cc-<file slug>-<YYYYMMDD>-<digest>)")
 	fs.IntVar(&f.retries, "retries", 0, "max_retries for the run (default 0: a failed GPU run is not rerun)")
 	fs.BoolVar(&f.watch, "watch", false, "stream logs until the run completes")
 	fs.BoolVar(&f.skipDryRun, "skip-dry-run", false, "submit without the --dry-run preflight")
@@ -314,13 +316,13 @@ func parseAirSubmit(args []string, streams verb.IO) (airSubmitFlags, int) {
 		return f, verb.ExitUsage
 	}
 	if f.key == "" {
-		f.key = airIdempotencyKey(f.file, time.Now())
+		f.key = airIdempotencyKey(f.file, f.overrides, f.retries, time.Now())
 	}
 	return f, -1
 }
 
-// airIdempotencyKey is stable for one file per UTC day, so a resubmit the same day returns the existing run.
-func airIdempotencyKey(file string, now time.Time) string {
+// airIdempotencyKey hashes the YAML bytes and overrides per UTC day so identical reruns dedupe while edits resubmit.
+func airIdempotencyKey(file string, overrides []string, retries int, now time.Time) string {
 	base := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
 	var b strings.Builder
 	for _, r := range strings.ToLower(base) {
@@ -331,7 +333,16 @@ func airIdempotencyKey(file string, now time.Time) string {
 		}
 	}
 	slug := cmp.Or(strings.Trim(b.String(), "-"), "run")
-	return "cc-" + slug + "-" + now.UTC().Format("20060102")
+	h := sha256.New()
+	if raw, err := os.ReadFile(file); err == nil {
+		_, _ = h.Write(raw)
+	}
+	for _, o := range overrides {
+		_, _ = io.WriteString(h, "\x00"+o)
+	}
+	_, _ = io.WriteString(h, "\x00retries="+strconv.Itoa(retries))
+	sum := hex.EncodeToString(h.Sum(nil))[:6]
+	return "cc-" + slug + "-" + now.UTC().Format("20060102") + "-" + sum
 }
 
 // airRunArgs is `air run --file F --override ...`, adding max_retries=<--retries> unless an override sets it.

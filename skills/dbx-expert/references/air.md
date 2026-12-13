@@ -83,8 +83,9 @@ claude-code databricks air pull /Volumes/<catalog>/<schema>/<volume>/<run-slug>/
 - **`max_retries: 0` while iterating:** AIR defaults `max_retries` to 3, and each retry provisions GPUs and reruns the
   whole command, so a typo fails four times. `submit` adds `--override max_retries=<--retries>` (default 0) unless an
   `--override max_retries=...` is passed; raise `--retries` only for stable runs that resume from a checkpoint.
-- **Idempotency:** an omitted `--idempotency-key` becomes `cc-<file slug>-<YYYYMMDD>`, so a same-day resubmit of the
-  same file returns the existing run. Pass a fresh key after editing the YAML or changing `--override` values.
+- **Idempotency:** an omitted `--idempotency-key` becomes `cc-<file slug>-<YYYYMMDD>-<6hex>` (hashing the YAML bytes,
+  `--override` entries, and `--retries`), so an identical same-day rerun returns the existing run while editing the YAML
+  or changing `--override` automatically generates a fresh key.
 - **`-o json` envelope:** success is `{"v": 1, "data": {...}}`; failure is
   `{"v": 1, "error": {"code", "kind", "message", "retryable"}}`, printed as one line with a non-zero exit. CLIs older
   than 1.28 print config validation errors as plain stderr text instead, so check the exit code too.

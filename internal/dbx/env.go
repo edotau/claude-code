@@ -7,16 +7,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/reach"
-	"github.com/edotau/claude-code/internal/ops/install"
-	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/provider/auth"
 	provdbx "github.com/edotau/claude-code/internal/provider/databricks"
 	"github.com/edotau/claude-code/internal/verb"
@@ -119,29 +114,12 @@ func renderDbxEnv(streams verb.IO, res provdbx.EnvResolution, format string, doE
 func execNativeDatabricks(
 	ctx context.Context, nativePath string, res provdbx.EnvResolution, argv []string, streams verb.IO,
 ) int {
-	bin := strings.TrimSpace(nativePath)
-	if bin == "" {
-		home, _ := os.UserHomeDir()
-		bin = install.FindNativeDatabricks(home, filepath.Join(paths.ConfigDir(), "bin"))
+	bin, err := resolveNativeDatabricksBin(nativePath)
+	if err != nil {
+		return verb.FailRuntime(streams, "databricks env --exec", err)
 	}
-	if bin == "" {
-		return verb.FailRuntime(streams, "databricks env --exec",
-			errors.New("vendor databricks CLI not found on PATH"))
-	}
-	drop := append(slices.Clone(res.Unset), "DATABRICKS_HOST", "DATABRICKS_TOKEN")
-	telemetry := os.Getenv("DATABRICKS_CLI_DISABLE_TELEMETRY")
-	if telemetry == "" {
-		drop = append(drop, "DATABRICKS_CLI_DISABLE_TELEMETRY")
-		telemetry = res.Env["DATABRICKS_CLI_DISABLE_TELEMETRY"]
-	}
-	childEnv := proc.ScrubEnv(os.Environ(), proc.EnvRules{DropNames: drop})
-	childEnv = append(childEnv,
-		"DATABRICKS_HOST="+res.Env["DATABRICKS_HOST"],
-		"DATABRICKS_TOKEN="+res.Env["DATABRICKS_TOKEN"],
-		"DATABRICKS_CLI_DISABLE_TELEMETRY="+telemetry,
-	)
 	cmd := exec.CommandContext(ctx, bin, argv...)
-	cmd.Env = childEnv
+	cmd.Env = buildChildEnv(res)
 	cmd.Stdin = streams.In
 	cmd.Stdout = streams.Out
 	cmd.Stderr = streams.Err
