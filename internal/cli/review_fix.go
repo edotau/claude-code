@@ -475,27 +475,27 @@ func reviewAndLandFixes(
 				return st, err
 			}
 		case status.ReviewFixRequired:
+			// Taken from the review itself: a ledger that cannot be read must not look like a clean review.
 			st.ReviewPatchID = last.ReviewedPatchID
-			st.FixOpen = openLoopFindings(st, st.ReviewPatchID, bar, maxFindings)
+			if st.FixOpen = review.FilterFindingsForLevel(last.Findings, bar, maxFindings); len(st.FixOpen) == 0 {
+				return st, fmt.Errorf("review of the fixes asked for changes but listed none; they stay unlanded in %s", ln.Path)
+			}
 		default:
 			return st, fmt.Errorf("review of the fixes was not judged; they stay unlanded in %s", ln.Path)
 		}
 	}
 	// The patch's own findings stay in Open beside the fix review's, so the round cap decides on both.
-	st.Open = openLoopFindings(st, st.PatchID, bar, maxFindings)
+	st.Open = openLoopFindings(st, bar, maxFindings)
 	st.LoopCompleted = len(st.Open)+len(st.FixOpen) == 0
 	return st, nil
 }
 
-// openLoopFindings reads what one ledger still has open (the loop's patch, or the unlanded fix diff's review),
-// less the findings still held for a task that has not landed.
-func openLoopFindings(st review.LoopState, patchID string, bar status.Severity, maxFindings int) []subagents.Finding {
-	ledger, ok, err := review.ReadLedger(paths.StateDir(), patchID)
+// openLoopFindings reads what the loop's patch still has open, less the findings held for a task that has not
+// landed; a ledger that cannot be read leaves Open as it was.
+func openLoopFindings(st review.LoopState, bar status.Severity, maxFindings int) []subagents.Finding {
+	ledger, ok, err := review.ReadLedger(paths.StateDir(), st.PatchID)
 	if err != nil || !ok {
-		if patchID == st.PatchID {
-			return st.Open
-		}
-		return nil
+		return st.Open
 	}
 	// Round 0 keeps every finding actionable; the loop's own cap files the non-blocking rest as techdebt.
 	open, _ := partitionFixFindings(ledger, bar, maxFindings, 0, st.MaxIterations)
