@@ -14,7 +14,7 @@ import (
 
 const overlapFilePrefix = "file:"
 
-// OverlapInput configures optional codegraph overlap promotion between async findings and the next task's files.
+// OverlapInput configures the optional codegraph overlap check between async findings and the next task's files.
 type OverlapInput struct {
 	Enabled   bool                `json:"enabled"`
 	Repo      string              `json:"repo"`
@@ -24,23 +24,23 @@ type OverlapInput struct {
 	Querier   graph.Querier       `json:"-"`
 }
 
-// OverlapSplit partitions findings into blocking (inline) vs disjoint async items plus observed overlap evidence.
+// OverlapSplit partitions findings into blocking bugs, disjoint async items and items held for the next task's end.
 type OverlapSplit struct {
 	Blocking         []subagents.Finding `json:"blocking"`
 	Async            []subagents.Finding `json:"async"`
-	Promoted         []subagents.Finding `json:"promoted"`
+	Held             []subagents.Finding `json:"held"`
 	OverlappingFiles []string            `json:"overlapping_files"`
 	Overlaps         []graph.Overlap     `json:"overlaps"`
 }
 
-// SplitFindingsWithOverlap optionally promotes non-blocking findings overlapping NextFiles via direct path match
-// or 1-hop graph.OpOverlaps (imports/calls); Enabled defaults to false so callers stay on pure severity gating.
+// SplitFindingsWithOverlap holds non-blocking findings that overlap NextFiles (direct path match or 1-hop
+// graph.OpOverlaps) until that task lands, so the fix never runs ahead of it; Enabled false keeps severity gating.
 func SplitFindingsWithOverlap(ctx context.Context, in OverlapInput) OverlapSplit {
 	blocking, async := SplitBlockingFindings(in.Findings, in.Bar)
 	out := OverlapSplit{
 		Blocking:         nonNilFindings(blocking),
 		Async:            nonNilFindings(async),
-		Promoted:         []subagents.Finding{},
+		Held:             []subagents.Finding{},
 		OverlappingFiles: []string{},
 		Overlaps:         []graph.Overlap{},
 	}
@@ -59,20 +59,19 @@ func SplitFindingsWithOverlap(ctx context.Context, in OverlapInput) OverlapSplit
 }
 
 func partitionByOverlap(out OverlapSplit, async []subagents.Finding, hits map[string]bool) OverlapSplit {
-	var remAsync, promoted []subagents.Finding
+	var remAsync, held []subagents.Finding
 	fileSet := map[string]bool{}
 	for _, f := range async {
 		rel := normalizePath(f.File)
 		if rel != "" && hits[rel] {
-			promoted = append(promoted, f)
-			out.Blocking = append(out.Blocking, f)
+			held = append(held, f)
 			fileSet[rel] = true
 			continue
 		}
 		remAsync = append(remAsync, f)
 	}
 	out.Async = nonNilFindings(remAsync)
-	out.Promoted = nonNilFindings(promoted)
+	out.Held = nonNilFindings(held)
 	for f := range fileSet {
 		out.OverlappingFiles = append(out.OverlappingFiles, f)
 	}
@@ -116,6 +115,11 @@ func overlapFileForNext(ov graph.Overlap) (string, bool) {
 		return strings.TrimPrefix(ov.FromTask, overlapFilePrefix), true
 	}
 	return "", false
+}
+
+// TouchesAny reports whether any landed file falls under one of the paths, directories or globs a hold names.
+func TouchesAny(heldFor, landed []string) bool {
+	return len(directOverlapSet(normalizePaths(landed), normalizePaths(heldFor))) > 0
 }
 
 func directOverlapSet(asyncFiles, nextFiles []string) map[string]bool {

@@ -323,6 +323,9 @@ func runWorktreeLand(ctx context.Context, args []string, streams verb.IO) int {
 		opts.Target = entry.Ref.Target()
 	}
 	result, err := lane.RunTrain(ctx, opts)
+	if err == nil {
+		releaseHeldFixes(ctx, parsed.repo, result, streams.Err)
+	}
 	if err == nil && *clean {
 		cleanLandedLanes(ctx, parsed.repo, result.Landed, &result.Warnings)
 	}

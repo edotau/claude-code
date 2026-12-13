@@ -46,6 +46,9 @@ type Ledger struct {
 	PatchID   string     `json:"patch_id"`
 	Judgments []Judgment `json:"judgments"`
 	Notes     []string   `json:"notes,omitempty"`
+	// Supersedes and SupersededBy chain the ledgers of one change across fix commits, which change the patch id.
+	Supersedes   string `json:"supersedes,omitempty"`
+	SupersededBy string `json:"superseded_by,omitempty"`
 }
 
 // Register is explicit wiring for the versioned format and R42 writer manifest; there is no init registration.

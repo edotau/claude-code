@@ -6,6 +6,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/workflow"
 )
 
@@ -29,12 +30,16 @@ type LoopState struct {
 	Lane          string              `json:"lane"`
 	WorktreeDir   string              `json:"worktree_dir"`
 	Level         string              `json:"level,omitempty"`
+	Pool          string              `json:"pool,omitempty"` // routing pool of the fixer, kept for a later release
 	MaxFindings   int                 `json:"max_findings,omitempty"`
 	Iteration     int                 `json:"iteration"`
 	MaxIterations int                 `json:"max_iterations"`
 	Open          []subagents.Finding `json:"open"`
 	Resolved      []string            `json:"resolved"`
 	Deferred      []subagents.Finding `json:"deferred"`
+	Held          []subagents.Finding `json:"held,omitempty"`            // wait for the task that owns HeldFor to land
+	HeldFor       []string            `json:"held_for,omitempty"`        // the next task's paths the held findings touch
+	ReviewPatchID string              `json:"review_patch_id,omitempty"` // ledger of the unlanded fix diff Open came from
 	Restacked     []string            `json:"restacked,omitempty"`
 	LoopCompleted bool                `json:"loop_completed"`
 	Status        string              `json:"status"`
@@ -106,6 +111,29 @@ func finalizeMaxIterations(state LoopState) LoopState {
 	state.Status = "max_iterations"
 	state.UpdatedAt = time.Now().UTC()
 	return state
+}
+
+// LoopLockPath is the lock one fix loop holds on its lane, so two loops never edit the single fix worktree at once.
+func LoopLockPath(stateDir, lane string) string {
+	return filepath.Join(stateDir, "reviews", lane+".lock")
+}
+
+// HeldLoopStates lists the repository's fix loops that still hold findings for a task that has not landed; a
+// loop started from a lane and a land run from the main checkout are one repository by their shared git directory.
+func HeldLoopStates(stateDir, repo string) []LoopState {
+	files, _ := filepath.Glob(filepath.Join(stateDir, "reviews", "*-loop.json"))
+	common, _ := paths.GitCommonDir(repo)
+	var out []LoopState
+	for _, file := range files {
+		st, ok, err := workflow.ReadStateJSON[LoopState](file)
+		if err != nil || !ok || len(st.Held) == 0 {
+			continue
+		}
+		if other, _ := paths.GitCommonDir(st.Repo); st.Repo == repo || (common != "" && other == common) {
+			out = append(out, st)
+		}
+	}
+	return out
 }
 
 // LoopStatePath returns the persisted JSON status path for one patch's async review-fix loop.

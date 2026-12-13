@@ -40,7 +40,7 @@ type TriageOut struct {
 	BlockingCount    int                 `json:"blocking_count"`
 	AsyncCount       int                 `json:"async_count"`
 	OverlapChecked   bool                `json:"overlap_checked,omitempty"`
-	PromotedCount    int                 `json:"promoted_count,omitempty"`
+	HeldCount        int                 `json:"held_count,omitempty"`
 	OverlappingFiles []string            `json:"overlapping_files,omitempty"`
 	Unblocked        bool                `json:"unblocked"`
 	LoopCompleted    bool                `json:"loop_completed"`
@@ -67,7 +67,7 @@ type RunOut struct {
 	BlockingCount    int                 `json:"blocking_count"`
 	AsyncCount       int                 `json:"async_count"`
 	OverlapChecked   bool                `json:"overlap_checked,omitempty"`
-	PromotedCount    int                 `json:"promoted_count,omitempty"`
+	HeldCount        int                 `json:"held_count,omitempty"`
 	OverlappingFiles []string            `json:"overlapping_files,omitempty"`
 	Unblocked        bool                `json:"unblocked"`
 	LoopCompleted    bool                `json:"loop_completed"`

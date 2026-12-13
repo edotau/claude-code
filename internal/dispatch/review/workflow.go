@@ -27,6 +27,7 @@ type RunState struct {
 	Current   subagents.ReviewRound
 	Judgments []Judgment
 	Stopped   bool
+	CarryNote string // open findings of the ledger this one supersedes, appended to each reviewer's instructions
 }
 
 // NewWorkflow composes review as a reusable workflow.SubWorkflow: synchronous diff/sharding/ledger preparation
@@ -62,7 +63,10 @@ func prepareReviewState(ctx context.Context, st RunState) (RunState, error) {
 	st.Shards = shards
 	ledger, err := openLedger(st.Config, st.PatchID)
 	st.Ledger = ledger
-	return st, err
+	if err != nil {
+		return st, err
+	}
+	return st.withCarry(ctx), nil
 }
 
 // contextStep reads base..head once and derives the parsed diffs, the graph context and the patch id from that text.
@@ -127,6 +131,9 @@ func runReviewersParallelStep(ctx context.Context, st RunState) (RunState, error
 	prompts := buildRoundPrompts(st.Config, st.Ledger, st.Ordinal, st.Current.N, st.Shards)
 	if len(prompts) == 0 {
 		return st, nil
+	}
+	for i := range prompts {
+		prompts[i].Instructions += st.CarryNote
 	}
 	if len(prompts) == 1 {
 		return runSingleReviewerFast(ctx, st, prompts[0]), nil
@@ -419,6 +426,9 @@ func runJudgeRoundStep(ctx context.Context, st RunState) (RunState, error) {
 	err := withLedgerLock(st.Config.StateDir, st.PatchID, func() error { return st.publishRound(ctx) })
 	if err != nil {
 		return st, errors.Join(err, ctx.Err())
+	}
+	if err := st.handOn(); err != nil {
+		st.Ledger.Notes = append(st.Ledger.Notes, "earlier ledger not marked superseded: "+err.Error())
 	}
 	if st.Current.Verdict == status.ReviewShip && st.Ordinal == st.Config.Rounds && ctx.Err() == nil {
 		if err := st.publishReceiptOutsideLock(ctx); err != nil {

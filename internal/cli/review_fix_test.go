@@ -142,14 +142,14 @@ func TestRunReviewFixOverlapGateDefaultOffAndOptIn(t *testing.T) {
 	}
 
 	off := runFix("--repo", repo, "--dry-run", "--next-files", "app.go", "--format", "json", patchID)
-	if off.CheckOverlap || len(off.PromotedInline) != 0 || len(off.Actionable) != 2 {
-		t.Fatalf("default check-overlap=false = %+v, want CheckOverlap=false, 0 promoted, 2 actionable", off)
+	if off.CheckOverlap || len(off.Held) != 0 || len(off.Actionable) != 2 {
+		t.Fatalf("default check-overlap=false = %+v, want CheckOverlap=false, 0 held, 2 actionable", off)
 	}
 
 	on := runFix("--repo", repo, "--dry-run", "--check-overlap", "--next-files", "app.go", "--format", "json", patchID)
-	if !on.CheckOverlap || len(on.PromotedInline) != 1 || on.PromotedInline[0].ID != "f-hit" ||
+	if !on.CheckOverlap || len(on.Held) != 1 || on.Held[0].ID != "f-hit" ||
 		len(on.Actionable) != 1 || on.Actionable[0].ID != "f-disjoint" || len(on.OverlappingFiles) != 1 || on.OverlappingFiles[0] != "app.go" {
-		t.Fatalf("opt-in check-overlap=true = %+v, want f-hit promoted inline and f-disjoint left async", on)
+		t.Fatalf("opt-in check-overlap=true = %+v, want f-hit held for the next task and f-disjoint left async", on)
 	}
 }
 

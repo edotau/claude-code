@@ -138,6 +138,7 @@ func executePlanRun(
 	if err != nil {
 		return verb.FailRuntime(streams, "plan run", err)
 	}
+	lanes.store = store
 	sched := &workflow.Scheduler{
 		Store: store, Concurrency: concurrency, Gates: doc.Gates, Land: lanes.land,
 		RunOrder: func(octx context.Context, ord subagents.Order, _ subagents.Trace) (subagents.Completion, error) {
@@ -222,6 +223,7 @@ type planLanes struct {
 	repo      string
 	doc       plan.PlanDoc
 	collector subagents.Lane
+	store     *workflow.RunStore // end-phase steps go to its finish.jsonl; nil records nothing
 	mu        sync.Mutex
 	lanes     map[ids.OrderKey]subagents.Lane
 	poolSeen  map[string]bool // pool trees that existed before this run; the run never removes them
@@ -335,7 +337,9 @@ func (p *planLanes) finish(ctx context.Context, w io.Writer) error {
 		return nil
 	}
 	msg := textx.Truncate("chore(plan): land "+p.doc.ID.Slug(), 72)
+	start := time.Now()
 	d, err := lane.Deliver(ctx, lane.DeliverOpts{Repo: p.repo, Lane: p.collector, Message: msg})
+	p.note(start, workflow.FinishEvent{Phase: "land", Changed: d.Landed, Error: errText(err, d.Reason)})
 	if err != nil || !d.Landed {
 		return errors.Join(err, fmt.Errorf("collector not landed on %s (%s)", p.collector.Target, d.Reason))
 	}
@@ -351,16 +355,21 @@ func (p *planLanes) reviewAndFix(ctx context.Context, w io.Writer) (subagents.Re
 	if err != nil {
 		return subagents.Review{}, err
 	}
-	cfg := review.Config{Repo: p.repo, Base: base, Head: p.collector.Branch, Rounds: 1, Bar: status.SeverityMedium}
+	// Reviewed from the collector's own tree: the static pre-pass reads files on disk, and p.repo's are the target's.
+	cfg := review.Config{Repo: p.collector.Path, Base: base, Head: p.collector.Branch, Rounds: 1, Bar: status.SeverityMedium}
 	for round := 1; ; round++ {
+		start := time.Now()
 		rev, err := execReviewLoop(ctx, cfg, 0)
+		p.note(start, reviewFinishEvent(round, rev, err))
 		if err != nil {
 			return rev, fmt.Errorf("review %s..%s: %w; collector left at %s", cfg.Base, cfg.Head, err, p.collector.Path)
 		}
 		if reviewShipped(rev) || round > maxReviewFixRounds {
 			return rev, nil
 		}
+		start = time.Now()
 		changed, err := p.fixCollector(ctx, base, round)
+		p.note(start, workflow.FinishEvent{Phase: "fix", Round: round, Changed: changed, Error: errText(err, "")})
 		if err != nil || !changed {
 			fmt.Fprintf(w, "plan run: fix round %d/%d left %s unchanged (err=%v)\n", round, maxReviewFixRounds,
 				p.collector.Branch, err)
@@ -393,6 +402,30 @@ func (p *planLanes) fixCollector(ctx context.Context, base string, round int) (b
 	}
 	after, err := gitx.RevParse(ctx, p.repo, ref)
 	return err == nil && after != before, err
+}
+
+// note records one end-phase step beside the run's log; a failed write never fails the run (R40).
+func (p *planLanes) note(start time.Time, ev workflow.FinishEvent) {
+	if p.store != nil {
+		_ = p.store.AppendFinish(start, ev)
+	}
+}
+
+func reviewFinishEvent(round int, rev subagents.Review, err error) workflow.FinishEvent {
+	ev := workflow.FinishEvent{Phase: "review", Round: round, Error: errText(err, "")}
+	if n := len(rev.Rounds); n > 0 {
+		last := rev.Rounds[n-1]
+		ev.Verdict, ev.Findings, ev.PatchID = string(last.Verdict), len(last.Findings), last.ReviewedPatchID
+	}
+	return ev
+}
+
+// errText is the error's text, else the fallback reason a step gave for not finishing.
+func errText(err error, reason string) string {
+	if err != nil {
+		return err.Error()
+	}
+	return reason
 }
 
 func reviewShipped(rev subagents.Review) bool {

@@ -38,7 +38,7 @@ func TestSplitFindingsWithOverlapDefaultOffSkipsGraph(t *testing.T) {
 		NextFiles: []string{"pkg/a.go"},
 		Querier:   q,
 	})
-	if q.calls.Load() != 0 || len(split.Blocking) != 0 || len(split.Promoted) != 0 || len(split.Async) != 1 {
+	if q.calls.Load() != 0 || len(split.Blocking) != 0 || len(split.Held) != 0 || len(split.Async) != 1 {
 		t.Fatalf("Enabled=false split = (%+v, calls=%d), want 0 calls, 0 blocking, 1 async", split, q.calls.Load())
 	}
 }
@@ -63,9 +63,9 @@ func TestSplitFindingsWithOverlapDirectAndGraphPromotion(t *testing.T) {
 		NextFiles: []string{"pkg/next.go"},
 		Querier:   q,
 	})
-	if q.calls.Load() != 1 || len(split.Blocking) != 3 || len(split.Promoted) != 2 || len(split.Async) != 1 {
-		t.Fatalf("Enabled=true split = (blocking=%d promoted=%d async=%d calls=%d), want 3/2/1/1",
-			len(split.Blocking), len(split.Promoted), len(split.Async), q.calls.Load())
+	if q.calls.Load() != 1 || len(split.Blocking) != 1 || len(split.Held) != 2 || len(split.Async) != 1 {
+		t.Fatalf("Enabled=true split = (blocking=%d held=%d async=%d calls=%d), want 1/2/1/1",
+			len(split.Blocking), len(split.Held), len(split.Async), q.calls.Load())
 	}
 	if split.Async[0].ID != "f-disjoint" || len(split.OverlappingFiles) != 2 || len(split.Overlaps) != 1 {
 		t.Fatalf("unexpected split details: async=%+v files=%v overlaps=%+v", split.Async, split.OverlappingFiles, split.Overlaps)
@@ -81,7 +81,7 @@ func TestSplitFindingsWithOverlapDirectAndGraphPromotion(t *testing.T) {
 		NextFiles: []string{"pkg/next.go"},
 		Querier:   errQ,
 	})
-	if len(failOpen.Promoted) != 1 || failOpen.Promoted[0].ID != "f-direct" || len(failOpen.Async) != 2 {
-		t.Fatalf("fail-open split = (promoted=%+v, async=%+v), want only direct match promoted", failOpen.Promoted, failOpen.Async)
+	if len(failOpen.Held) != 1 || failOpen.Held[0].ID != "f-direct" || len(failOpen.Async) != 2 {
+		t.Fatalf("fail-open split = (held=%+v, async=%+v), want only direct match held", failOpen.Held, failOpen.Async)
 	}
 }

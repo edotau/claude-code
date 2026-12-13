@@ -61,6 +61,28 @@ func NewRunStore(stateDir string, run ids.RunID) (*RunStore, error) {
 
 func (s *RunStore) Dir() string { return s.dir }
 
+// FinishEvent is one step of a run's end phase (review, fix round, land); the transition log holds only node
+// statuses, so these go to finish.jsonl beside it and never take part in replay.
+type FinishEvent struct {
+	Schema   int       `json:"schema"`
+	At       time.Time `json:"at"`
+	Phase    string    `json:"phase"` // review | fix | land
+	Round    int       `json:"round,omitempty"`
+	Seconds  float64   `json:"seconds"`
+	Verdict  string    `json:"verdict,omitempty"`
+	Findings int       `json:"findings,omitempty"`
+	PatchID  string    `json:"patch_id,omitempty"`
+	Changed  bool      `json:"changed,omitempty"`
+	Error    string    `json:"error,omitempty"`
+}
+
+// AppendFinish stamps and appends one end-phase step, timed from start.
+func (s *RunStore) AppendFinish(start time.Time, ev FinishEvent) error {
+	now := time.Now().UTC()
+	ev.Schema, ev.At, ev.Seconds = 1, now, now.Sub(start).Seconds()
+	return statefile.AppendJSONL(filepath.Join(s.dir, "finish.jsonl"), ev, 0o600)
+}
+
 func (s *RunStore) empty() RunStatus {
 	return RunStatus{Schema: 1, Run: s.run, Nodes: map[string]status.WorkStatus{},
 		Active: map[string]subagents.Trace{}, Completions: map[string]subagents.Completion{}}

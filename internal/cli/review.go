@@ -205,7 +205,7 @@ func newReviewLoopFlagSet(a *reviewLoopArgs) *flag.FlagSet {
 	fs.BoolVar(&a.cfg.NoLLM, "no-llm", false, "run pure-Go static pre-pass only without LLM reviewers")
 	fs.BoolVar(&a.cfg.FinalPhase, "final", false, "run the one final verification round")
 	fs.BoolVar(&a.asyncFix, "async-fix", false, "dispatch background fixes in one reused review-fix worktree if open findings remain")
-	fs.BoolVar(&a.checkOverlap, "check-overlap", false, "promote async findings overlapping --next-files via codegraph (default false)")
+	fs.BoolVar(&a.checkOverlap, "check-overlap", false, "hold async findings that overlap --next-files until that task lands (default false)")
 	fs.StringVar(&a.nextFilesCSV, "next-files", "", "comma-separated next-task paths checked when --check-overlap is true")
 	fs.StringVar(&a.fixLane, "fix-lane", defaultReviewFixLane, "single worktree lane reused across review fix rounds 2..3")
 	fs.StringVar(&a.pool, "pool", "", "routing pool for --async-fix dispatch")
@@ -246,7 +246,7 @@ func runReviewLoop(ctx context.Context, args []string, streams verb.IO) int {
 	code = finishReviewOutput(streams, a.format, rev)
 	if code != verb.ExitOK && a.asyncFix {
 		out := buildReviewRunOut(ctx, rev, a.checkOverlap, verb.SplitCSV(a.nextFilesCSV), defaultGraphBackend())
-		if out.BlockingCount == 0 && out.AsyncCount > 0 {
+		if out.BlockingCount == 0 && out.AsyncCount+out.HeldCount > 0 {
 			return autoDispatchAsyncReviewFix(ctx, a, rev, streams)
 		}
 	}
@@ -636,13 +636,13 @@ func runReviewTriageBuiltin(ctx context.Context, in review.TriageIn, gb GraphBac
 	stop := "clean"
 	if len(split.Blocking) > 0 {
 		stop = "handover"
-	} else if len(split.Async) > 0 {
+	} else if len(split.Async)+len(split.Held) > 0 {
 		stop = "async_loop"
 	}
 	return review.TriageOut{
 		Verdict: verdict, Findings: triaged, OpenCount: open,
 		BlockingCount: len(split.Blocking), AsyncCount: len(split.Async),
-		OverlapChecked: in.CheckOverlap, PromotedCount: len(split.Promoted), OverlappingFiles: split.OverlappingFiles,
+		OverlapChecked: in.CheckOverlap, HeldCount: len(split.Held), OverlappingFiles: split.OverlappingFiles,
 		Unblocked: len(split.Blocking) == 0, LoopCompleted: open == 0,
 		Stop: stop, Converged: verdict == string(status.ReviewShip) && open == 0,
 	}, nil
@@ -721,9 +721,9 @@ func buildReviewRunOut(
 		out.BlockingCount = len(split.Blocking)
 		out.AsyncCount = len(split.Async)
 		out.OverlapChecked = checkOverlap
-		out.PromotedCount = len(split.Promoted)
+		out.HeldCount = len(split.Held)
 		out.OverlappingFiles = split.OverlappingFiles
-		out.OpenCount = out.BlockingCount + out.AsyncCount
+		out.OpenCount = out.BlockingCount + out.AsyncCount + out.HeldCount
 		out.Unblocked = out.BlockingCount == 0
 		out.LoopCompleted = out.OpenCount == 0
 		out.Converged = out.Verdict == string(status.ReviewShip) && out.OpenCount == 0

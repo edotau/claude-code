@@ -70,7 +70,7 @@ claude-code review run --no-llm --format stream                                 
 claude-code review run --level HIGH+ --max-findings 8 --reviewers 2 --focus bugs,security # targeted deep pass
 claude-code review settle <patch-id> <finding-id>... --resolution fix --reason "<why>"    # settle open findings
 claude-code review fix [<patch-id>] --level MEDIUM --max-findings 10 --max-iter 3         # async sweep in 1 lane
-claude-code review fix [<patch-id>] --check-overlap --next-files pkg/a.go                 # optional inline overlap gate
+claude-code review fix [<patch-id>] --check-overlap --next-files pkg/a.go                 # hold overlapping fixes for that task
 claude-code review run --async-fix --format stream                                        # HIGH+ inline, MEDIUM async
 claude-code workflow run evaluate-code --var fix=true --format tree                       # doc loop (up to 3 rounds)
 claude-code workflow run evaluate-code --max-iter 5 --until 'review.open_count == 0' --var fix=true # override doc loop
@@ -86,12 +86,18 @@ claude-code workflow run evaluate-code --max-iter 5 --until 'review.open_count =
 3. **Two-tier gate (`blocking` vs `async`):** `review.Triage` deduplicates (`+/-3` lines) and splits open findings into
    `blocking_count` (`CRITICAL` + `HIGH` bugs) vs `async_count` (remaining `MEDIUM`/`LOW`). Foreground blocks **only**
    while `blocking_count > 0`. Optional `--check-overlap` / `inputs.check_overlap` (default `false`) runs
-   `graph.OpOverlaps` against `next_files` to promote overlapping `MEDIUM` findings inline while disjoint items stay
-   async.
+   `graph.OpOverlaps` against `next_files`: an overlapping `MEDIUM` finding is held (`held_count`, `held` in the
+   loop state) and its fix starts when a `worktree land` delivers a file under `next_files`; disjoint items start
+   at once. Nothing below `HIGH` runs ahead of the next task.
 4. **Async state-chaining loop (`3..5` rounds):** once `blocking_count == 0` (`review.unblocked == true`), sequential
    tasks proceed immediately while `review.async_loop` (`workflow.LoopOrchestrator[review.LoopState]` in
    `internal/workflow/loop.go`) runs ONE agent in ONE reused `review-fixes` lane (`manager.Restack` via
    `gitx.MergeTree` + `FastForward`/`RebaseOnto`/conflict-drop), deferring leftovers past the cap to `memory/techdebt/`.
+   Each round the fixer leaves its edits uncommitted; the loop commits them, reviews the lane's diff and lands it
+   only on `SHIP`. Findings on the fixes are the next round's work; an unjudged review leaves the lane unlanded.
+   One loop at a time holds the lane (`<StateDir>/reviews/<lane>.lock`). A review of a later head of the same change
+   (same base, earlier head an ancestor) briefs its reviewers with the earlier ledger's open findings and marks
+   that ledger `superseded_by`.
    Run `review fix --level LOW|all --max-findings N` separately on demand.
 
 ### Resolving findings
