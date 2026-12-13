@@ -56,7 +56,7 @@ func (proxyController) Serve(ctx context.Context, addr string) error {
 			_ = inheritedLn.Close()
 		}
 	}()
-	if addr == "" && inheritedLn != nil {
+	if inheritedLn != nil {
 		addr = inheritedLn.Addr().String()
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
