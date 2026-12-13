@@ -11,6 +11,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/pki"
+	"github.com/edotau/claude-code/internal/tools/remote"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
@@ -28,22 +29,33 @@ func caEnv() map[string]string {
 // client is built; the proxy calls it at start so its upstream calls see the network the agents it serves see.
 func applyNetworkEnv(ctx context.Context) {
 	env := caEnv()
-	if store, err := OpenVaultReadOnly(ctx, ""); err == nil {
-		if venv, err := store.AllEnv(); err == nil {
-			for k, v := range corpProxyEnv(ctx, venv) {
-				if env == nil {
-					env = map[string]string{}
-				}
-				env[k] = v
-			}
-		}
-		_ = store.Close()
+	if _, _, active := remote.ActiveRemoteEnv(); !active {
+		env = mergeVaultCorpProxyEnv(ctx, env)
 	}
 	for k, v := range env {
 		if os.Getenv(k) == "" {
 			_ = os.Setenv(k, v)
 		}
 	}
+}
+
+func mergeVaultCorpProxyEnv(ctx context.Context, env map[string]string) map[string]string {
+	store, err := OpenVaultReadOnly(ctx, "")
+	if err != nil {
+		return env
+	}
+	defer func() { _ = store.Close() }()
+	venv, err := store.AllEnv()
+	if err != nil {
+		return env
+	}
+	for k, v := range corpProxyEnv(ctx, venv) {
+		if env == nil {
+			env = map[string]string{}
+		}
+		env[k] = v
+	}
+	return env
 }
 
 // corpProxyLookup bounds the DNS check that decides whether this machine is on the network the proxy serves.

@@ -22,6 +22,8 @@ import (
 // CheckSchemaVersion is the JSON schema version of CheckReport.
 const CheckSchemaVersion = 1
 
+const gatewayHostCachePrefix = "databricks:gateway:"
+
 // AuthStatus describes the health of one credential lane (SP M2M or user OAuth) on a profile.
 type AuthStatus struct {
 	Configured bool              `json:"configured"`
@@ -32,23 +34,27 @@ type AuthStatus struct {
 	Error      string            `json:"error,omitempty"`
 }
 
-// ProfileCheck holds the credential health and serving-endpoint summary for one Databricks profile.
+// ProfileCheck holds the credential health, serving summary, and AI Gateway summary for one workspace profile.
 type ProfileCheck struct {
-	Account        reach.AccountBinding `json:"account"`
-	Profile        route.ProfileID      `json:"profile"`
-	Login          route.LoginID        `json:"login"`
-	Surface        route.Surface        `json:"surface,omitempty"`
-	Host           string               `json:"host,omitempty"`
-	Auth           reach.AuthKind       `json:"auth"`
-	Health         reach.LoginHealth    `json:"health"`
-	SP             AuthStatus           `json:"sp"`
-	UserOAuth      AuthStatus           `json:"user_oauth"`
-	TotalEndpoints int                  `json:"total_endpoints"`
-	ReadyEndpoints int                  `json:"ready_endpoints"`
-	Models         []reach.ServedModel  `json:"models,omitempty"`
-	Cached         bool                 `json:"cached,omitempty"`
-	CheckedAt      time.Time            `json:"checked_at"`
-	Error          string               `json:"error,omitempty"`
+	Account           reach.AccountBinding `json:"account"`
+	Profile           route.ProfileID      `json:"profile"`
+	Login             route.LoginID        `json:"login"`
+	Surface           route.Surface        `json:"surface,omitempty"`
+	Host              string               `json:"host,omitempty"`
+	Auth              reach.AuthKind       `json:"auth"`
+	Health            reach.LoginHealth    `json:"health"`
+	SP                AuthStatus           `json:"sp"`
+	UserOAuth         AuthStatus           `json:"user_oauth"`
+	TotalEndpoints    int                  `json:"total_endpoints"`
+	ReadyEndpoints    int                  `json:"ready_endpoints"`
+	UpdatingEndpoints int                  `json:"updating_endpoints,omitempty"`
+	GatewayEndpoints  int                  `json:"gateway_endpoints,omitempty"`
+	GatewayReady      int                  `json:"gateway_ready,omitempty"`
+	Models            []reach.ServedModel  `json:"models,omitempty"`
+	GatewayModels     []reach.ServedModel  `json:"gateway_models,omitempty"`
+	Cached            bool                 `json:"cached,omitempty"`
+	CheckedAt         time.Time            `json:"checked_at"`
+	Error             string               `json:"error,omitempty"`
 }
 
 // CheckReport wraps a slice of profile checks in a versioned JSON envelope.
@@ -58,7 +64,7 @@ type CheckReport struct {
 	Profiles  []ProfileCheck `json:"profiles"`
 }
 
-// CheckAll checks every configured Databricks serving and AI Gateway profile and caches ready endpoints.
+// CheckAll checks every configured Databricks workspace profile and caches ready serving and gateway listings.
 func CheckAll(
 	ctx context.Context,
 	reg *registry.Registry,
@@ -84,17 +90,19 @@ func CheckAll(
 		}
 		out = append(out, CheckProfile(ctx, prov, prof, acq, servedCache))
 	}
-	gwProv := aiGatewayProvider(reg)
-	for _, prof := range gwProfiles {
-		if err := ctx.Err(); err != nil {
-			return out, err
+	if len(gwProfiles) > 0 {
+		gwProv := aiGatewayProvider(reg)
+		for _, prof := range gwProfiles {
+			if err := ctx.Err(); err != nil {
+				return out, err
+			}
+			out = append(out, CheckProfile(ctx, gwProv, prof, acq, servedCache))
 		}
-		out = append(out, CheckProfile(ctx, gwProv, prof, acq, servedCache))
 	}
 	return out, nil
 }
 
-// CheckProfile probes SP M2M, optional user OAuth, and serving endpoints for one Databricks profile.
+// CheckProfile probes SP M2M, user OAuth, serving endpoints, and AI Gateway models for one workspace profile.
 func CheckProfile(
 	ctx context.Context,
 	prov registry.ProviderSpec,
@@ -102,6 +110,9 @@ func CheckProfile(
 	acq *auth.Acquirer,
 	servedCache *inventory.ServedCache,
 ) ProfileCheck {
+	if acq == nil {
+		acq = auth.NewAcquirer(nil, nil)
+	}
 	now := time.Now().UTC()
 	host := WorkspaceHost(prof, auth.DBXSection{})
 	res := ProfileCheck{
@@ -115,46 +126,59 @@ func CheckProfile(
 	}
 	spTok, spStatus := probeAuthKind(ctx, acq, prov, prof, reach.AuthM2M)
 	oauthTok, oauthStatus := probeAuthKind(ctx, acq, prov, prof, reach.AuthOAuth)
-	if prof.Auth == reach.AuthOAuth && host != "" && oauthStatus.Health == reach.HealthUnconfigured {
-		// An oauth profile with a host and no stored sign-in needs a sign-in, not configuration.
+	if prof.Auth == reach.AuthOAuth && host != "" &&
+		oauthStatus.Health == reach.HealthUnconfigured && spStatus.Health != reach.HealthOK {
+		// An oauth workspace with no healthy SP and no stored sign-in needs an interactive login.
 		oauthStatus = AuthStatus{Configured: true, Health: reach.HealthNeedsLogin, Error: auth.ErrNeedsLogin.Error()}
 	}
 	res.SP = spStatus
 	res.UserOAuth = oauthStatus
 
-	bearer, activeStatus := selectBearer(ctx, acq, prov, prof, spTok, spStatus, oauthTok, oauthStatus)
+	bearer, activeKind, activeStatus := selectBearer(ctx, acq, prov, prof, spTok, spStatus, oauthTok, oauthStatus)
 	res.Health = activeStatus.Health
-	res.Account = reach.AccountBinding{
-		Provider: route.ProviderDatabricks,
+	res.Account = buildAccountBinding(prov, prof, host, activeKind, activeStatus)
+	if bearer == "" {
+		res.Error = activeStatus.Error
+		applyCachedModels(&res, prof, servedCache, now)
+		return res
+	}
+	altBearer := spTok.Value
+	if bearer == spTok.Value {
+		altBearer = oauthTok.Value
+	}
+	populateProfileModels(&res, ctx, prov, prof, host, bearer, altBearer, servedCache, now)
+	return res
+}
+
+func buildAccountBinding(
+	prov registry.ProviderSpec, prof registry.ProfileSpec, host string, kind reach.AuthKind, st AuthStatus,
+) reach.AccountBinding {
+	return reach.AccountBinding{
+		Provider: cmp.Or(prof.Provider, prov.ID, route.ProviderDatabricks),
 		Profile:  prof.ID,
 		HostURL:  host,
 		Auth: reach.AccountAuth{
-			Kind:      prof.Auth,
-			Health:    activeStatus.Health,
-			Source:    activeStatus.Source,
-			Identity:  activeStatus.Identity,
-			ExpiresAt: activeStatus.ExpiresAt,
-			Error:     activeStatus.Error,
+			Kind:      cmp.Or(kind, prof.Auth),
+			Health:    st.Health,
+			Source:    st.Source,
+			Identity:  st.Identity,
+			ExpiresAt: st.ExpiresAt,
+			Error:     st.Error,
 		},
 	}
-	if bearer == "" {
-		res.Error = activeStatus.Error
-		applyCachedModels(&res, servedCache, now)
-		return res
-	}
-	populateProfileModels(&res, ctx, prov, prof, host, bearer, servedCache, now)
-	return res
 }
 
 func populateProfileModels(
 	res *ProfileCheck, ctx context.Context, prov registry.ProviderSpec, prof registry.ProfileSpec,
-	host, bearer string, servedCache *inventory.ServedCache, now time.Time,
+	host, bearer, altBearer string, servedCache *inventory.ServedCache, now time.Time,
 ) {
+	client := workspaceHTTPClient(apiTimeout)
 	if prov.EffectiveSurface(prof) == route.SurfaceGateway {
-		populateGateway(res, ctx, prov, prof, host, bearer, servedCache, now)
+		populateGateway(res, ctx, client, prov, prof, host, bearer, servedCache, now)
 		return
 	}
-	populateServing(res, ctx, prov, host, bearer, servedCache, now)
+	populateServing(res, ctx, client, prov, host, bearer, servedCache, now)
+	populateWorkspaceGateway(res, ctx, client, prof, host, bearer, altBearer, servedCache, now)
 }
 
 func probeAuthKind(
@@ -164,13 +188,11 @@ func probeAuthKind(
 	prof registry.ProfileSpec,
 	kind reach.AuthKind,
 ) (auth.Token, AuthStatus) {
-	probe := prof.Clone()
-	probe.Auth = kind
-	tok, err := acq.AcquireExact(ctx, prov, probe)
+	tok, err := acq.AcquireForAuth(ctx, prov, prof, kind)
 	if err != nil && kind == reach.AuthOAuth && strings.Contains(err.Error(), "cooling down") {
 		// One-shot preflight refresh fallback: clear a cached sign-in hold and try one live refresh before giving up.
-		_ = acq.ForgetOAuth(ctx, probe)
-		tok, err = acq.AcquireExact(ctx, prov, probe)
+		_ = acq.ForgetOAuth(ctx, prof)
+		tok, err = acq.AcquireForAuth(ctx, prov, prof, kind)
 	}
 	if err == nil && tok.Value != "" {
 		return tok, AuthStatus{
@@ -229,37 +251,40 @@ func selectBearer(
 	spStatus AuthStatus,
 	oauthTok auth.Token,
 	oauthStatus AuthStatus,
-) (string, AuthStatus) {
+) (string, reach.AuthKind, AuthStatus) {
 	if prof.Auth == reach.AuthOAuth {
 		if oauthTok.Value != "" {
-			return oauthTok.Value, oauthStatus
+			return oauthTok.Value, reach.AuthOAuth, oauthStatus
 		}
-		if prov.EffectiveSurface(prof) == route.SurfaceGateway {
-			return "", oauthStatus
+		if prov.EffectiveSurface(prof) == route.SurfaceGateway && spTok.Value == "" {
+			return "", reach.AuthOAuth, oauthStatus
 		}
 	}
 	if spTok.Value != "" {
-		return spTok.Value, spStatus
+		return spTok.Value, reach.AuthM2M, spStatus
 	}
 	if oauthTok.Value != "" {
-		return oauthTok.Value, oauthStatus
+		return oauthTok.Value, reach.AuthOAuth, oauthStatus
 	}
-	if prof.Auth != reach.AuthM2M && prof.Auth != reach.AuthOAuth {
+	if prof.Auth != "" && prof.Auth != reach.AuthM2M && prof.Auth != reach.AuthOAuth {
 		tok, st := probeAuthKind(ctx, acq, prov, prof, prof.Auth)
-		if tok.Value != "" {
-			return tok.Value, st
+		return tok.Value, prof.Auth, st
+	}
+	if prof.AuthSpec.PAT != nil && !prof.AuthSpec.PAT.Disabled && prof.AuthSpec.PAT.SecretRef != "" {
+		if tok, st := probeAuthKind(ctx, acq, prov, prof, reach.AuthPAT); tok.Value != "" {
+			return tok.Value, reach.AuthPAT, st
 		}
-		return "", st
 	}
 	if prof.Auth == reach.AuthOAuth {
-		return "", oauthStatus
+		return "", reach.AuthOAuth, oauthStatus
 	}
-	return "", spStatus
+	return "", reach.AuthM2M, spStatus
 }
 
 func populateServing(
 	res *ProfileCheck,
 	ctx context.Context,
+	client *http.Client,
 	prov registry.ProviderSpec,
 	host, bearer string,
 	servedCache *inventory.ServedCache,
@@ -270,11 +295,11 @@ func populateServing(
 		res.Error = "missing workspace host"
 		return
 	}
-	models, err := inventory.FetchDatabricksServing(ctx, nil, host, bearer)
+	models, err := inventory.FetchDatabricksServing(ctx, client, host, bearer)
 	if err != nil {
 		res.Health = reach.HealthError
 		res.Error = checkError(err)
-		applyCachedModels(res, servedCache, now)
+		applyCachedModels(res, registry.ProfileSpec{ID: res.Profile}, servedCache, now)
 		return
 	}
 	for i := range models {
@@ -284,15 +309,45 @@ func populateServing(
 	}
 	res.Health = reach.HealthOK
 	res.Models = models
-	res.TotalEndpoints, res.ReadyEndpoints = countReadyModels(models)
+	res.TotalEndpoints, res.ReadyEndpoints, res.UpdatingEndpoints = countServingModels(models)
 	if servedCache != nil {
 		_ = servedCache.PutHost(string(res.Login), host, models, now)
 	}
 }
 
+func populateWorkspaceGateway(
+	res *ProfileCheck,
+	ctx context.Context,
+	client *http.Client,
+	prof registry.ProfileSpec,
+	host, bearer, altBearer string,
+	servedCache *inventory.ServedCache,
+	now time.Time,
+) {
+	if host == "" {
+		return
+	}
+	listed, err := inventory.FetchDatabricksGateway(ctx, client, host, bearer)
+	if err != nil && altBearer != "" && altBearer != bearer {
+		listed, err = inventory.FetchDatabricksGateway(ctx, client, host, altBearer)
+	}
+	gwProv := aiGatewayProvider(nil)
+	if err != nil {
+		applyCachedGatewayModels(res, gwProv, prof, host, servedCache, now)
+		return
+	}
+	if servedCache != nil {
+		_ = servedCache.PutHost(gatewayHostCachePrefix+host, host, listed, now)
+	}
+	gwModels := selectGatewayModels(gwProv, prof, listed)
+	res.GatewayModels = gwModels
+	res.GatewayEndpoints, res.GatewayReady, _ = countServingModels(gwModels)
+}
+
 func populateGateway(
 	res *ProfileCheck,
 	ctx context.Context,
+	client *http.Client,
 	prov registry.ProviderSpec,
 	prof registry.ProfileSpec,
 	host, bearer string,
@@ -304,19 +359,22 @@ func populateGateway(
 		res.Error = "missing workspace host"
 		return
 	}
-	listed, err := inventory.FetchDatabricksGateway(ctx, nil, host, bearer)
+	listed, err := inventory.FetchDatabricksGateway(ctx, client, host, bearer)
 	if err != nil {
 		res.Health = reach.HealthError
 		res.Error = checkError(err)
-		applyCachedModels(res, servedCache, now)
+		applyCachedModels(res, prof, servedCache, now)
 		return
 	}
 	models := selectGatewayModels(prov, prof, listed)
 	res.Health = reach.HealthOK
 	res.Models = models
-	res.TotalEndpoints, res.ReadyEndpoints = countReadyModels(models)
+	res.GatewayModels = models
+	res.TotalEndpoints, res.ReadyEndpoints, _ = countServingModels(models)
+	res.GatewayEndpoints, res.GatewayReady = res.TotalEndpoints, res.ReadyEndpoints
 	if servedCache != nil {
 		_ = servedCache.PutHost(string(res.Login), host, models, now)
+		_ = servedCache.PutHost(gatewayHostCachePrefix+host, host, listed, now)
 	}
 }
 
@@ -359,7 +417,9 @@ func selectGatewayModels(
 	return out
 }
 
-func applyCachedModels(res *ProfileCheck, servedCache *inventory.ServedCache, now time.Time) {
+func applyCachedModels(
+	res *ProfileCheck, prof registry.ProfileSpec, servedCache *inventory.ServedCache, now time.Time,
+) {
 	if servedCache == nil {
 		return
 	}
@@ -367,22 +427,50 @@ func applyCachedModels(res *ProfileCheck, servedCache *inventory.ServedCache, no
 	if !found && res.Host != "" {
 		models, found, _ = servedCache.Get(res.Host, now)
 	}
-	if !found {
-		return
+	if found {
+		res.Models = models
+		res.Cached = true
+		res.TotalEndpoints, res.ReadyEndpoints, res.UpdatingEndpoints = countServingModels(models)
 	}
-	res.Models = models
-	res.Cached = true
-	res.TotalEndpoints, res.ReadyEndpoints = countReadyModels(models)
+	if res.Host != "" && res.Surface != route.SurfaceGateway {
+		applyCachedGatewayModels(res, aiGatewayProvider(nil), prof, res.Host, servedCache, now)
+	}
 }
 
-func countReadyModels(models []reach.ServedModel) (total, ready int) {
+func applyCachedGatewayModels(
+	res *ProfileCheck,
+	gwProv registry.ProviderSpec,
+	prof registry.ProfileSpec,
+	host string,
+	servedCache *inventory.ServedCache,
+	now time.Time,
+) {
+	if servedCache == nil || host == "" {
+		return
+	}
+	listed, found, _ := servedCache.Get(gatewayHostCachePrefix+host, now)
+	if !found || len(listed) == 0 {
+		return
+	}
+	gwModels := selectGatewayModels(gwProv, prof, listed)
+	res.GatewayModels = gwModels
+	res.GatewayEndpoints, res.GatewayReady, _ = countServingModels(gwModels)
+}
+
+func countServingModels(models []reach.ServedModel) (total, ready, updating int) {
 	for _, m := range models {
 		total++
 		if m.Ready {
 			ready++
 		}
+		upper := strings.ToUpper(strings.TrimSpace(m.State))
+		if strings.Contains(upper, "IN_PROGRESS") || strings.Contains(upper, "UPDATING") {
+			if upper != "NOT_UPDATING" {
+				updating++
+			}
+		}
 	}
-	return total, ready
+	return total, ready, updating
 }
 
 // FormatCheckTable renders checks as a clean <=80-column table via platform/ansi.
@@ -397,14 +485,15 @@ func FormatCheckTableWithTheme(checks []ProfileCheck, theme ansi.Theme) string {
 		rows = append(rows, []string{
 			string(c.Profile),
 			shortHost(c.Host),
-			formatAuthCell(c.SP, theme),
-			formatAuthCell(c.UserOAuth, theme),
-			formatReadyCell(c),
+			formatAuthCell(c.SP, false, theme),
+			formatAuthCell(c.UserOAuth, c.SP.Health == reach.HealthOK, theme),
+			formatServingCell(c),
+			formatGatewayCell(c),
 			formatHealthCell(c.Health, theme),
 		})
 	}
 	tbl := ansi.Table{
-		Columns:  []string{"PROFILE", "HOST", "SP", "OAUTH", "READY", "STATUS"},
+		Columns:  []string{"PROFILE", "HOST", "SP", "OAUTH", "SERVING", "GATEWAY", "STATUS"},
 		Rows:     rows,
 		MaxWidth: 80,
 		Keep:     []int{0},
@@ -467,30 +556,52 @@ func shortHost(host string) string {
 	return host
 }
 
-func formatAuthCell(st AuthStatus, theme ansi.Theme) string {
+func formatAuthCell(st AuthStatus, spHealthy bool, theme ansi.Theme) string {
 	switch st.Health {
 	case reach.HealthOK:
 		return theme.OK("ok")
 	case reach.HealthNeedsLogin:
+		if spHealthy {
+			return theme.Dim("idle")
+		}
 		return theme.Warn("login")
 	case reach.HealthExpired:
 		return theme.Warn("exp")
 	case reach.HealthError:
 		return theme.Err("err")
 	default:
+		if spHealthy {
+			return theme.Dim("idle")
+		}
 		return theme.Dim("none")
 	}
 }
 
-func formatReadyCell(c ProfileCheck) string {
+func formatServingCell(c ProfileCheck) string {
+	if c.Surface == route.SurfaceGateway {
+		return "-"
+	}
 	if c.TotalEndpoints == 0 && c.ReadyEndpoints == 0 && c.Health != reach.HealthOK && !c.Cached {
 		return "-"
 	}
 	cell := fmt.Sprintf("%d/%d", c.ReadyEndpoints, c.TotalEndpoints)
+	if c.UpdatingEndpoints > 0 {
+		cell = fmt.Sprintf("%s (~%d)", cell, c.UpdatingEndpoints)
+	}
 	if c.Cached {
 		cell += "*"
 	}
 	return cell
+}
+
+func formatGatewayCell(c ProfileCheck) string {
+	if c.GatewayEndpoints > 0 || c.GatewayReady > 0 {
+		return fmt.Sprintf("%d/%d", c.GatewayReady, c.GatewayEndpoints)
+	}
+	if c.Surface == route.SurfaceGateway && (c.TotalEndpoints > 0 || c.Health == reach.HealthOK) {
+		return fmt.Sprintf("%d/%d", c.ReadyEndpoints, c.TotalEndpoints)
+	}
+	return "-"
 }
 
 func formatHealthCell(h reach.LoginHealth, theme ansi.Theme) string {

@@ -135,8 +135,7 @@ func forwardDiscoverArgs(format, group, mode, provider, profile string, every, s
 
 // servedRows reads each login's cached listing; a login with no listing has no rows, since nothing proves its models.
 func servedRows(reg *registry.Registry, cat *models.Catalog, provider route.ProviderID, profile route.ProfileID) []modelRow {
-	cache := dbxServedCache()
-	now := time.Now().UTC()
+	cache, now := dbxServedCache(), time.Now().UTC()
 	var gwRows *reachRows
 	var gwLatest map[route.ProfileID]time.Time
 	var gwEntry inventory.ServedEntry
@@ -162,24 +161,81 @@ func servedRows(reg *registry.Registry, cat *models.Catalog, provider route.Prov
 				rows = append(rows, manualProfileRows(spec, prof, cat)...)
 				continue
 			}
-			for _, m := range entry.Models {
-				catalog := registry.CatalogModelFor(spec, prof, m.ID)
-				wire := m.Wire
-				if spec.ID.IsDatabricksWorkspace() && wire != route.WireInvocations {
-					wire = modelWireFor(spec, prof, catalog, m.Wire, cat)
-				}
-				rows = append(rows, modelRow{
-					Provider: spec.ID, Profile: prof.ID, Host: entry.Host, ModelID: catalog,
-					Served: registry.ServedInProfile(spec, prof, catalog, entry.Models), Wire: wire, Ready: m.Ready, State: m.State,
-					Fresh: entry.Fresh(now), Task: m.Task, Limits: limitsOf(m, cat, catalog), note: listingNote(entry, now),
-				})
-			}
+			rows = appendServedEntryRows(rows, spec, prof, entry, cat, now)
 		}
 	}
+	if (provider == "" || provider.IsDatabricksWorkspace()) && len(reg.Accounts(route.ProviderAIGateway)) == 0 {
+		rows = appendWorkspaceGatewayModelRows(rows, reg, cat, cache, now, provider, profile)
+	}
 	slices.SortFunc(rows, func(a, b modelRow) int {
-		return strings.Compare(string(a.Provider)+"\x00"+string(a.Profile)+"\x00"+string(a.ModelID),
-			string(b.Provider)+"\x00"+string(b.Profile)+"\x00"+string(b.ModelID))
+		return strings.Compare(string(a.Provider)+"\x00"+string(a.Profile)+"\x00"+string(a.ModelID)+"\x00"+string(a.Served),
+			string(b.Provider)+"\x00"+string(b.Profile)+"\x00"+string(b.ModelID)+"\x00"+string(b.Served))
 	})
+	return rows
+}
+
+func appendServedEntryRows(
+	rows []modelRow, spec registry.ProviderSpec, prof registry.ProfileSpec,
+	entry inventory.ServedEntry, cat *models.Catalog, now time.Time,
+) []modelRow {
+	for _, m := range entry.Models {
+		catalog := registry.CatalogModelFor(spec, prof, m.ID)
+		wire := m.Wire
+		if spec.ID.IsDatabricksWorkspace() && wire != route.WireInvocations {
+			wire = modelWireFor(spec, prof, catalog, m.Wire, cat)
+		}
+		rows = append(rows, modelRow{
+			Provider: spec.ID, Profile: prof.ID, Host: entry.Host, ModelID: catalog,
+			Served: registry.ServedInProfile(spec, prof, catalog, entry.Models), Wire: wire, Ready: m.Ready, State: m.State,
+			Fresh: entry.Fresh(now), Task: m.Task, Limits: limitsOf(m, cat, catalog), note: listingNote(entry, now),
+		})
+	}
+	return rows
+}
+
+func appendWorkspaceGatewayModelRows(
+	rows []modelRow, reg *registry.Registry, cat *models.Catalog, cache *inventory.ServedCache,
+	now time.Time, askedProv route.ProviderID, profile route.ProfileID,
+) []modelRow {
+	spec, ok := reg.Provider(route.ProviderDatabricks)
+	if !ok {
+		return rows
+	}
+	if src, mapped := registry.AIGatewaySourceProfile(profile); mapped {
+		profile = src
+	}
+	gwRows, gwLatest := loadAIGatewayVerifiedRows()
+	if gwRows != nil {
+		gwRows = &reachRows{
+			checks: gwRows.checks, cells: verifiedForRegistry(reg, gwRows.cells), byGWProfile: gwRows.byGWProfile,
+		}
+	}
+	rowProv := route.ProviderDatabricks
+	if askedProv == route.ProviderAIGateway {
+		rowProv = route.ProviderAIGateway
+	}
+	for _, prof := range reg.DatabricksProfiles() {
+		if prof.ManualOnly() || prof.Surface == route.SurfaceGateway || (profile != "" && prof.ID != profile) {
+			continue
+		}
+		host := cmp.Or(prof.WorkspaceHost, prof.Endpoint.Host)
+		gwModels, hasGW := cachedGatewayModelsForHost(cache, host)
+		gwEntry := inventory.ServedEntry{Host: host, Models: gwModels, FetchedAt: now, TTL: freshWindow}
+		entry, ok := aiGatewayServedEntryFrom(gwEntry, hasGW, prof, now, gwRows, gwLatest)
+		if !ok {
+			continue
+		}
+		for _, m := range entry.Models {
+			catalog := m.ID
+			wire := modelWireFor(spec, prof, catalog, m.Wire, cat)
+			served := cmp.Or(m.Served, route.ModelID(gatewayServedPrefix)+catalog)
+			rows = append(rows, modelRow{
+				Provider: rowProv, Profile: prof.ID, Host: entry.Host, ModelID: catalog,
+				Served: served, Wire: wire, Ready: m.Ready, State: m.State,
+				Fresh: entry.Fresh(now), Task: m.Task, Limits: limitsOf(m, cat, catalog), note: listingNote(entry, now),
+			})
+		}
+	}
 	return rows
 }
 

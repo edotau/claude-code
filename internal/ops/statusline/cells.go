@@ -12,15 +12,18 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/routing/quota"
 )
 
-// The gradient line as the old harness drew it: user:path | model · profile · ctx bar | +adds -dels.
+// SnapshotSchema is the schema version of Snapshot emitted by `claude-code statusline --format json`.
+const SnapshotSchema = 1
+
+// Gradient layout constants: user:short-path | full-model-id · ctx bar | +adds -dels.
 const (
 	sepPath  = " | "
 	sepMinor = " · "
@@ -30,6 +33,23 @@ const (
 	// ccMargin is the columns Claude Code keeps around the statusline: a 2-cell indent plus 2 at the right.
 	ccMargin = 4
 )
+
+// Snapshot carries resolved statusline segments for mods/statusline and JSON callers (no profile or provider labels).
+type Snapshot struct {
+	Schema       int     `json:"schema"`
+	User         string  `json:"user"`
+	Path         string  `json:"path"`
+	Model        string  `json:"model,omitempty"`
+	ModelPrefix  string  `json:"model_prefix,omitempty"`
+	Limits       string  `json:"limits,omitempty"`
+	HasContext   bool    `json:"has_context,omitempty"`
+	ContextPct   float64 `json:"context_pct,omitempty"`
+	UsedTokens   int64   `json:"used_tokens,omitempty"`
+	WindowTokens int64   `json:"window_tokens,omitempty"`
+	Adds         int     `json:"adds,omitempty"`
+	Dels         int     `json:"dels,omitempty"`
+	BaseKind     string  `json:"base_kind,omitempty"`
+}
 
 // cellKind says how one rune is painted.
 type cellKind uint8
@@ -73,52 +93,70 @@ func (b *cellBuf) pushSep(s string) {
 	}
 }
 
-// lineFacts are the resolved segment values the gradient line paints.
-type lineFacts struct {
-	user, path, model, profile, limits string
-	hasCtx                             bool
-	ctxPct                             float64
-	tokens, size                       int64
-	adds, dels                         int
-	baseKind                           string
+// CollectSnapshot resolves statusline facts; includeGit=false skips git diff stats for zero-subprocess probes.
+func CollectSnapshot(in Input, includeGit bool) Snapshot {
+	cwd := sessionCwd(in)
+	home, _ := os.UserHomeDir()
+	rawProfile, routed := sessionProfile()
+	prefix := routedModelPrefix(rawProfile, routed)
+	s := Snapshot{
+		Schema:      SnapshotSchema,
+		User:        promptUser(),
+		Path:        ShortPath(cwd, home),
+		ModelPrefix: prefix,
+		Model:       modelSegment(in, rawProfile, prefix),
+	}
+	cw := in.ContextWindow
+	if cw.ContextWindowSize > 0 || cw.UsedPercentage > 0 || cw.CurrentContextTokens > 0 || cw.CurrentUsage != nil {
+		ctx := in.Context()
+		s.HasContext, s.WindowTokens, s.UsedTokens, s.ContextPct = true, cw.ContextWindowSize, ctx.UsedTokens, ctx.Pct
+	}
+	if routed {
+		s.Limits = billingSegment(rawProfile, time.Now())
+	}
+	if s.Limits == "" {
+		s.Limits = limitsSegment(in)
+	}
+	if includeGit {
+		repo, commonDir := resolveRepo(cwd)
+		s.Adds, s.Dels, s.BaseKind, _ = treeDiffStatRepo(cwd, repo, commonDir)
+	}
+	return s
 }
 
-func collectFacts(in Input) lineFacts {
-	cwd := sessionCwd(in)
-	repo, commonDir, root := resolveCheckout(cwd)
-	home, _ := os.UserHomeDir()
-	f := lineFacts{user: promptUser(), path: textx.ShortHome(root, home)}
-	if f.path == "" {
-		f.path = "~"
+// ShortPath renders ~/<dots>/<base> (or /<dots>/<base>), with one middle dot (·) per intermediate directory level.
+func ShortPath(path, home string) string {
+	p := strings.TrimSpace(path)
+	if p == "" || p == "." {
+		return "~"
 	}
-	rawProfile, routed := sessionProfile()
-	prefix := ""
-	if routed {
-		if strings.HasPrefix(rawProfile, "gw-") {
-			prefix = "system.ai."
-		} else {
-			switch profileProvider(rawProfile) {
-			case route.ProviderAIGateway:
-				prefix = "system.ai."
-			case route.ProviderDatabricks:
-				prefix = databricksPrefix(rawProfile)
-			}
+	p = filepath.Clean(p)
+	sep := string(filepath.Separator)
+	h := strings.TrimRight(strings.TrimSpace(home), sep)
+	if h != "" {
+		if p == h {
+			return "~"
+		}
+		if rel, ok := strings.CutPrefix(p, h+sep); ok {
+			return formatRelLevels("~"+sep, rel, sep)
 		}
 	}
-	f.profile = endpointLabel(in, rawProfile, routed)
-	f.model = modelSegment(in, prefix)
-	cw := in.ContextWindow
-	if cw.ContextWindowSize > 0 || cw.UsedPercentage > 0 {
-		ctx := in.Context()
-		f.hasCtx, f.size, f.tokens, f.ctxPct = true, cw.ContextWindowSize, ctx.UsedTokens, ctx.Pct
+	if p == sep {
+		return sep
 	}
-	if routed {
-		f.limits = billingSegment(rawProfile, time.Now())
-	} else {
-		f.limits = limitsSegment(in)
+	if rel, ok := strings.CutPrefix(p, sep); ok {
+		return formatRelLevels(sep, rel, sep)
 	}
-	f.adds, f.dels, f.baseKind, _ = treeDiffStatRepo(cwd, repo, commonDir)
-	return f
+	return formatRelLevels("", p, sep)
+}
+
+func formatRelLevels(rootPrefix, rel, sep string) string {
+	parts := strings.Split(rel, sep)
+	base := parts[len(parts)-1]
+	if len(parts) <= 1 {
+		return rootPrefix + base
+	}
+	return rootPrefix + strings.Repeat("·", len(parts)-1) + sep + base
 }
 
 func sessionCwd(in Input) string {
@@ -128,12 +166,15 @@ func sessionCwd(in Input) string {
 	if dir := strings.TrimSpace(in.CWD); dir != "" {
 		return dir
 	}
+	if dir := strings.TrimSpace(in.Workspace.ProjectDir); dir != "" {
+		return dir
+	}
 	dir, _ := os.Getwd()
 	return dir
 }
 
 func promptUser() string {
-	if user := os.Getenv("USER"); user != "" {
+	if user := cmp.Or(os.Getenv("USER"), os.Getenv("LOGNAME")); user != "" {
 		return user
 	}
 	return "user"
@@ -141,7 +182,13 @@ func promptUser() string {
 
 // sessionProfile reads the profile a harness launch routed through the loopback proxy (/p/<profile>).
 func sessionProfile() (string, bool) {
-	u, err := url.Parse(cmp.Or(os.Getenv("ANTHROPIC_BASE_URL"), os.Getenv("AGY_LLM_GATEWAY_URL")))
+	raw := cmp.Or(
+		os.Getenv("ANTHROPIC_BASE_URL"),
+		os.Getenv("AGY_LLM_GATEWAY_URL"),
+		os.Getenv("COPILOT_PROVIDER_BASE_URL"),
+		os.Getenv("OPENAI_BASE_URL"),
+	)
+	u, err := url.Parse(raw)
 	if err != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") {
 		return "", false
 	}
@@ -153,56 +200,114 @@ func sessionProfile() (string, bool) {
 	return name, name != ""
 }
 
-// billingSegment shows a proxied subscription session's billing route: the login and its last-seen utilization, or,
-// while the subscription is held, the rule behind the hold and when it ends. "" for a login with no reading.
+func routedModelPrefix(profile string, routed bool) string {
+	if !routed || profile == "" {
+		return ""
+	}
+	if strings.HasPrefix(profile, "gw-") || profile == "ai-gateway" {
+		return "system.ai."
+	}
+	switch profile {
+	case "dev", "qa", "prod":
+		return databricksPrefix(profile)
+	case "ultra", "api", "agy", "gemini-api", "chatgpt", "openai-api", "magnitude":
+		return ""
+	}
+	if strings.HasPrefix(profile, "digitalbtd-") {
+		return databricksPrefix(profile)
+	}
+	switch profileProvider(profile) {
+	case route.ProviderAIGateway:
+		return "system.ai."
+	case route.ProviderDatabricks:
+		return databricksPrefix(profile)
+	default:
+		return ""
+	}
+}
+
+// billingSegment shows weekly remaining subscription quota as 7d:N% (plus failover/hold windows when active).
 func billingSegment(profile string, now time.Time) string {
 	tracker, err := quota.NewTracker(filepath.Join(paths.StateDir(), "providers", "quota.json"))
 	if err != nil {
 		return ""
 	}
 	state := tracker.Snapshot()
-	for login, sub := range state.Subscriptions { // the readings name their own login; no registry lookup is needed
+	for login, sub := range state.Subscriptions {
 		if string(login.Profile()) != profile {
 			continue
 		}
-		pct := int(math.Round(sub.Limits.PeakAt(now) * 100))
 		free, until := state.Available(login, "", now)
 		if free && sub.Yield.After(now) {
 			free, until = false, sub.Yield
 		}
-		if !free && sub.Rule == 0 { // held for something other than a billing rule, such as a refused sign-in
-			return fmt.Sprintf("bill failover · %s %d%% until %s", profile, pct, until.Local().Format("15:04"))
+		w := sub.Limits.SevenDay
+		if free && (!sub.Limits.Seen() || (!w.ResetAt.IsZero() && !w.ResetAt.After(now))) {
+			return ""
+		}
+		usedPct := clampPct(int(math.Round(sub.Limits.PeakAt(now) * 100)))
+		remPct := clampPct(100 - usedPct)
+		if !free && sub.Rule == 0 {
+			return fmt.Sprintf("7d:%d%% · failover until %s", remPct, until.Local().Format("15:04"))
 		}
 		if !free {
-			return fmt.Sprintf("bill failover r%d · %s %d%% until %s", sub.Rule, profile, pct, until.Local().Format("15:04"))
+			return fmt.Sprintf("7d:%d%% · failover r%d until %s", remPct, sub.Rule, until.Local().Format("15:04"))
 		}
-		return fmt.Sprintf("bill %s %d%%", profile, pct)
+		return fmt.Sprintf("7d:%d%%", remPct)
 	}
 	return gatewaySegment(state, profile, now)
 }
 
-// gatewaySegment shows a held ai-gateway login's last refusal: hold end, when it was seen, the stated wait and the
-// gateway header names it carried (never values). "" when the profile has no reading or its hold has ended.
+// gatewaySegment shows a held gateway window without rendering login, provider, or profile identifiers.
 func gatewaySegment(state quota.Snapshot, profile string, now time.Time) string {
+	for scope, g := range state.SurfaceGateways {
+		parts := strings.SplitN(scope, "|", 3)
+		login := route.LoginID(parts[0])
+		var authKind reach.AuthKind
+		var surf route.Surface
+		if len(parts) > 1 {
+			authKind = reach.AuthKind(parts[1])
+		}
+		if len(parts) > 2 {
+			surf = route.Surface(parts[2])
+		}
+		if !gatewayProfileMatches(login.Profile(), profile) {
+			continue
+		}
+		free, until := state.AvailableSurface(login, authKind, surf, g.Model, now)
+		if !free {
+			return formatGatewayHoldSegment(g, until)
+		}
+	}
 	for login, g := range state.Gateways {
-		if string(login.Profile()) != profile {
+		if !gatewayProfileMatches(login.Profile(), profile) {
 			continue
 		}
 		free, until := state.Available(login, g.Model, now)
-		if free {
-			return ""
+		if !free {
+			return formatGatewayHoldSegment(g, until)
 		}
-		names := "none"
-		if len(g.Limits.HeaderNames) > 0 {
-			names = strings.Join(g.Limits.HeaderNames, ",")
-		}
-		return fmt.Sprintf("gw held · %s until %s · refused %s retry %s · hdrs %s", login, until.Local().Format("15:04"),
-			g.Limits.ObservedAt.Local().Format("15:04"), g.Limits.RetryAfter, names)
 	}
 	return ""
 }
 
-// profileProvider is the provider of a profile per login-state.json; "" when the profile is not listed.
+func gatewayProfileMatches(loginProf route.ProfileID, activeProfile string) bool {
+	if string(loginProf) == activeProfile {
+		return true
+	}
+	return strings.TrimPrefix(string(loginProf), "gw-") == strings.TrimPrefix(activeProfile, "gw-")
+}
+
+func formatGatewayHoldSegment(g quota.Gateway, until time.Time) string {
+	names := "none"
+	if len(g.Limits.HeaderNames) > 0 {
+		names = strings.Join(g.Limits.HeaderNames, ",")
+	}
+	return fmt.Sprintf("gw held until %s · refused %s retry %s · hdrs %s", until.Local().Format("15:04"),
+		g.Limits.ObservedAt.Local().Format("15:04"), g.Limits.RetryAfter, names)
+}
+
+// profileProvider resolves a custom profile's provider from login-state.json when naming conventions do not settle it.
 func profileProvider(profile string) route.ProviderID {
 	if profile == "" {
 		return ""
@@ -219,64 +324,6 @@ func profileProvider(profile string) route.ProviderID {
 	return ""
 }
 
-// endpointLabel formats the active profile cell with its provider glyph and endpoint tag, e.g. "◆ dev (databricks)".
-func endpointLabel(in Input, profile string, routed bool) string {
-	if routed {
-		tag, glyph := routedEndpointBadge(profile)
-		if tag != "" && glyph != "" {
-			return glyph + " " + profile + " (" + tag + ")"
-		}
-		if tag != "" {
-			return profile + " (" + tag + ")"
-		}
-		return profile
-	}
-	low := strings.ToLower(in.Model.ID + " " + in.Model.DisplayName)
-	if len(in.Quota) > 0 || strings.Contains(low, "gemini") || strings.HasPrefix(in.Model.DisplayName, "Orchestrator (") {
-		return "✦ agy (google)"
-	}
-	return ""
-}
-
-func routedEndpointBadge(profile string) (tag, glyph string) {
-	if strings.HasPrefix(profile, "gw-") || strings.HasPrefix(profile, "digitalbtd-") {
-		return "databricks", "◆"
-	}
-	switch profile {
-	case "gemini-api":
-		return "google", "✦⚿"
-	case "agy":
-		return "google", "✦"
-	case "dev", "qa", "prod":
-		return "databricks", "◆"
-	case "ultra":
-		return "anthropic", "✳"
-	case "api":
-		return "anthropic", "✳⚿"
-	case "chatgpt":
-		return "openai", "◎"
-	case "openai-api":
-		return "openai", "◎⚿"
-	case "magnitude":
-		return "local", "◈"
-	}
-	switch profileProvider(profile) {
-	case route.ProviderGoogle:
-		return "google", "✦⚿"
-	case route.ProviderDatabricks, route.ProviderAIGateway:
-		return "databricks", "◆"
-	case route.ProviderAnthropic:
-		return "anthropic", "✳"
-	case route.ProviderOpenAI:
-		return "openai", "◎"
-	case route.ProviderGitHub:
-		return "github", "◉"
-	case route.ProviderMagnitude:
-		return "local", "◈"
-	}
-	return "", ""
-}
-
 // databricksPrefix returns "system.ai." when profile's cached served rows use AI Gateway ids, else "databricks-".
 func databricksPrefix(profile string) string {
 	cache := inventory.NewServedCache(filepath.Join(paths.StateDir(), "providers", "served-cache.json"), 0)
@@ -290,10 +337,12 @@ func databricksPrefix(profile string) string {
 	return "databricks-"
 }
 
-// modelSegment is the payload's model id without a [1m] tag; else the display name.
-// A Databricks profile serves Claude as databricks-claude-<id> (or system.ai.claude-<id> on gateway), shown in full.
-func modelSegment(in Input, prefix string) string {
+// modelSegment resolves the full served model id without [1m], falling back to DisplayName only when ID is absent.
+func modelSegment(in Input, profile, prefix string) string {
 	id := strings.TrimSuffix(strings.TrimSpace(in.Model.ID), "[1m]")
+	if wire := copilotWireOverride(id); wire != "" {
+		id = wire
+	}
 	if id == "" {
 		name := in.Model.DisplayName
 		if i := strings.Index(name, " · "); i >= 0 {
@@ -301,89 +350,162 @@ func modelSegment(in Input, prefix string) string {
 		}
 		return strings.TrimSpace(strings.ReplaceAll(name, " (1M context)", ""))
 	}
-	if prefix != "" && strings.HasPrefix(id, "claude-") {
-		id = prefix + id
+	if strings.HasPrefix(id, "databricks-") || strings.HasPrefix(id, "system.ai.") || prefix == "" {
+		return id
 	}
-	return id
+	if prefix == "system.ai." && !strings.HasSuffix(id, "-high") {
+		return prefix + id
+	}
+	if served, ok := cachedServedModel(profile, prefix, id); ok {
+		return served
+	}
+	return prefix + id
 }
 
-// limitsSegment is "7d:N%" from the payload's seven-day window; "" when absent or its reset has passed.
+func copilotWireOverride(id string) string {
+	if os.Getenv("COPILOT_PROVIDER_BASE_URL") == "" {
+		return ""
+	}
+	wire := strings.TrimSpace(os.Getenv("COPILOT_PROVIDER_WIRE_MODEL"))
+	if wire == "" {
+		return ""
+	}
+	if id == "" {
+		return wire
+	}
+	bare := strings.TrimPrefix(strings.TrimPrefix(wire, "databricks-"), "system.ai.")
+	if strings.ReplaceAll(id, ".", "-") == strings.ReplaceAll(bare, ".", "-") {
+		return wire
+	}
+	return ""
+}
+
+func cachedServedModel(profile, prefix, id string) (string, bool) {
+	if profile == "" {
+		return "", false
+	}
+	cache := inventory.NewServedCache(filepath.Join(paths.StateDir(), "providers", "served-cache.json"), 0)
+	keys := []string{
+		string(route.ProviderAIGateway.Login(route.ProfileID(profile))),
+		string(route.ProviderDatabricks.Login(route.ProfileID(profile))),
+	}
+	if prefix == "system.ai." {
+		keys = append(keys, "databricks:gateway")
+	}
+	canon := strings.TrimSuffix(id, "-high")
+	for _, key := range keys {
+		entry, ok := cache.Entry(key)
+		if !ok {
+			continue
+		}
+		for _, m := range entry.Models {
+			if string(m.ID) == id || string(m.ID) == canon || string(m.Served) == id {
+				if m.Served != "" {
+					return string(m.Served), true
+				}
+				return string(m.ID), true
+			}
+		}
+	}
+	return "", false
+}
+
+// limitsSegment formats weekly remaining quota as "7d:N%" from the seven-day rate-limit window; "" when absent/expired.
 func limitsSegment(in Input) string {
-	w := in.RateLimits.SevenDay
-	if w == nil || w.UsedPercentage == nil {
-		return ""
+	if w := in.RateLimits.SevenDay; w != nil && w.UsedPercentage != nil {
+		if w.ResetsAt != 0 && w.ResetsAt <= time.Now().Unix() {
+			return ""
+		}
+		usedPct := clampPct(int(math.Round(*w.UsedPercentage)))
+		return fmt.Sprintf("7d:%d%%", clampPct(100-usedPct))
 	}
-	if w.ResetsAt != 0 && w.ResetsAt <= time.Now().Unix() {
-		return ""
+	for name, b := range in.Quota {
+		low := strings.ToLower(name)
+		if b.RemainingFraction != nil && (strings.Contains(low, "weekly") || strings.Contains(low, "7d")) {
+			return fmt.Sprintf("7d:%d%%", clampPct(int(math.Round(*b.RemainingFraction*100))))
+		}
 	}
-	return fmt.Sprintf("7d:%d%%", clampPct(int(*w.UsedPercentage+0.5)))
+	return ""
 }
 
 func clampPct(n int) int { return min(max(n, 0), 100) }
 
-// tokenCount is n in whole thousands, a half rounding up; a million and up keeps one decimal.
+// tokenCount formats <1k exact, 1k..9.9k with one decimal, 10k..999k as whole k, and >=1M with one decimal.
 func tokenCount(n int64) string {
-	if n < 1000 {
-		return strconv.FormatInt(max(n, 0), 10)
+	v := max(n, 0)
+	if v < 1000 {
+		return strconv.FormatInt(v, 10)
 	}
-	if k := (n + 500) / 1000; k < 1000 {
+	if v < 9950 {
+		tenths := (v + 50) / 100
+		if tenths%10 == 0 {
+			return strconv.FormatInt(tenths/10, 10) + "k"
+		}
+		return strconv.FormatInt(tenths/10, 10) + "." + strconv.FormatInt(tenths%10, 10) + "k"
+	}
+	if k := (v + 500) / 1000; k < 1000 {
 		return strconv.FormatInt(k, 10) + "k"
 	}
-	return strconv.FormatFloat(math.Round(float64(n)/1e5)/10, 'f', -1, 64) + "M"
+	return strconv.FormatFloat(math.Round(float64(v)/1e5)/10, 'f', -1, 64) + "M"
 }
 
-func buildCells(f lineFacts) cellBuf {
+func buildCells(s Snapshot) cellBuf {
 	b := cellBuf{cells: make([]cell, 0, 96), brks: make([]brk, 0, 8)}
-	b.push(f.path, kindRamp)
+	b.push(s.Path, kindRamp)
 	b.pushSep(sepPath)
 	b.body = len(b.cells)
-	emitted := false
-	for _, text := range []string{f.model, f.profile} {
-		if text == "" {
-			continue
-		}
-		if emitted {
-			b.pushSep(sepMinor)
-		}
-		b.push(text, kindRamp)
-		emitted = true
+	if s.Model != "" {
+		b.push(s.Model, kindRamp)
 	}
-	if f.hasCtx {
-		b.pushContext(f, emitted)
+	if s.HasContext {
+		b.pushContext(s, s.Model != "")
 	}
 	return b
 }
 
-// RenderGradient draws the old harness's default gradient statusline; color false drops every escape.
+// RenderGradient draws the gradient statusline from Input; color false drops every escape.
 func RenderGradient(in Input, color bool) string {
-	line := paintFacts(collectFacts(in), detectMode(), lineWidth())
+	return RenderSnapshot(CollectSnapshot(in, true), color, 0)
+}
+
+// RenderSnapshot paints a collected Snapshot at cols (0 uses $COLUMNS less Claude Code's margin, or unwrapped).
+func RenderSnapshot(s Snapshot, color bool, cols int) string {
+	width := lineWidth(cols)
+	line := paintSnapshot(s, detectMode(), width)
 	if !color {
 		return stripSGR(line)
 	}
 	return line
 }
 
-// lineWidth is $COLUMNS less Claude Code's margin; 0 means no wrap, and Claude Code trims what does not fit.
-func lineWidth() int {
-	n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("COLUMNS")))
-	if err != nil || n <= ccMargin {
+func lineWidth(cols int) int {
+	n := cols
+	if n <= 0 {
+		var err error
+		n, err = strconv.Atoi(strings.TrimSpace(os.Getenv("COLUMNS")))
+		if err != nil {
+			return 0
+		}
+	}
+	if n <= ccMargin {
 		return 0
 	}
 	return n - ccMargin
 }
 
-func paintFacts(f lineFacts, mode colorMode, width int) string {
+func paintSnapshot(s Snapshot, mode colorMode, width int) string {
 	var out strings.Builder
+	out.Grow(256)
 	out.WriteString(userGreen)
-	out.WriteString(f.user)
+	out.WriteString(s.User)
 	out.WriteString(sgrReset)
 	out.WriteString(paint(mode, tonePunct, ":", false))
-	col := utf8.RuneCountInString(f.user) + 1
-	col = wrapCells(&out, buildCells(f), mode, col, width)
-	if f.adds == 0 && f.dels == 0 {
+	col := utf8.RuneCountInString(s.User) + 1
+	col = wrapCells(&out, buildCells(s), mode, col, width)
+	if s.Adds == 0 && s.Dels == 0 {
 		return out.String()
 	}
-	vel := velocityText(f, mode)
+	vel := velocityText(s, mode)
 	if width > 0 && col+len(sepPath)+utf8.RuneCountInString(stripSGR(vel)) > width {
 		out.WriteByte('\n')
 	} else {
@@ -393,12 +515,13 @@ func paintFacts(f lineFacts, mode colorMode, width int) string {
 	return out.String()
 }
 
-// wrapCells writes cells from col, starting a new row before a segment that would cross width (0: never).
+// wrapCells writes cells from col, coalescing adjacent SGR runs and wrapping before segments that cross width.
 func wrapCells(out *strings.Builder, b cellBuf, mode colorMode, col, width int) int {
 	bodyDim := towardWhite(toneDim, bodyLift)
 	total := float64(max(len(b.cells)-1, 1))
 	next := 0
 	buf := make([]byte, 0, 48)
+	var cur spanStyle
 	for i := 0; i < len(b.cells); {
 		if next < len(b.brks) && b.brks[next].at == i {
 			sep := b.brks[next]
@@ -408,6 +531,10 @@ func wrapCells(out *strings.Builder, b cellBuf, mode colorMode, col, width int) 
 				end = b.brks[next].at
 			}
 			if width > 0 && col > 0 && col+end-sep.at > width {
+				if cur.set {
+					out.WriteString(sgrReset)
+					cur = spanStyle{}
+				}
 				out.WriteByte('\n')
 				col, i = 0, sep.at+sep.n
 				continue
@@ -417,58 +544,60 @@ func wrapCells(out *strings.Builder, b cellBuf, mode colorMode, col, width int) 
 		if i >= b.body {
 			tone, dim = bright(tone), bodyDim
 		}
-		out.Write(appendCell(buf[:0], b.cells[i], mode, tone, dim))
+		out.Write(appendCell(buf[:0], b.cells[i], mode, tone, dim, &cur))
 		col++
 		i++
+	}
+	if cur.set {
+		out.WriteString(sgrReset)
 	}
 	return col
 }
 
-func appendCell(buf []byte, c cell, mode colorMode, tone, dim rgb) []byte {
+func appendCell(buf []byte, c cell, mode colorMode, tone, dim rgb, cur *spanStyle) []byte {
 	switch c.kind {
 	case kindSep, kindEmpty:
-		buf = appendFg(buf, mode, dim, false)
+		buf = appendTransition(buf, mode, dim, false, cur)
 	case kindFilled: // regular weight: a bold ━ draws thicker than the ─ track beside it
-		buf = appendFg(buf, mode, tone, false)
+		buf = appendTransition(buf, mode, tone, false, cur)
 	default:
-		buf = appendFg(buf, mode, tone, true)
+		buf = appendTransition(buf, mode, tone, true, cur)
 	}
-	buf = utf8.AppendRune(buf, c.ch)
-	return append(buf, sgrReset...)
+	return utf8.AppendRune(buf, c.ch)
 }
 
 // velocityText paints "+A -D" in the add and delete tones, then a dim "·pin" or "·fork" for a non-default base.
-func velocityText(f lineFacts, mode colorMode) string {
+func velocityText(s Snapshot, mode colorMode) string {
 	parts := make([]string, 0, 2)
-	if f.adds != 0 {
-		parts = append(parts, paint(mode, toneAdd, "+"+strconv.Itoa(f.adds), false))
+	if s.Adds != 0 {
+		parts = append(parts, paint(mode, toneAdd, "+"+strconv.Itoa(s.Adds), false))
 	}
-	if f.dels != 0 {
-		parts = append(parts, paint(mode, toneDel, "-"+strconv.Itoa(f.dels), false))
+	if s.Dels != 0 {
+		parts = append(parts, paint(mode, toneDel, "-"+strconv.Itoa(s.Dels), false))
 	}
 	out := strings.Join(parts, " ")
-	if f.baseKind != "" {
-		out += paint(mode, toneDim, "·"+f.baseKind, false)
+	if s.BaseKind != "" {
+		out += paint(mode, toneDim, "·"+s.BaseKind, false)
 	}
 	return out
 }
 
 func stripSGR(s string) string { return ansi.Strip(s) }
 
-// pushContext pushes "ctx ━━──── N% · used/size [7d:N%]", led by a separator when something precedes it.
-func (b *cellBuf) pushContext(f lineFacts, lead bool) {
+// pushContext pushes "ctx ━━──── N% · used/size [limits]", led by a separator when something precedes it.
+func (b *cellBuf) pushContext(s Snapshot, lead bool) {
 	if lead {
 		b.pushSep(sepMinor)
 	}
-	n := (clampPct(int(f.ctxPct+0.5))*barCells + 50) / 100
+	n := (clampPct(int(s.ContextPct+0.5))*barCells + 50) / 100
 	b.push("ctx ", kindRamp)
 	b.push(strings.Repeat("━", n), kindFilled)
 	b.push(strings.Repeat("─", barCells-n), kindEmpty)
-	b.push(fmt.Sprintf(" %d%%", clampPct(int(math.Round(f.ctxPct)))), kindRamp)
+	b.push(fmt.Sprintf(" %d%%", clampPct(int(math.Round(s.ContextPct)))), kindRamp)
 	b.pushSep(sepMinor)
-	b.push(tokenCount(f.tokens)+"/"+tokenCount(f.size), kindRamp)
-	if f.limits != "" {
+	b.push(tokenCount(s.UsedTokens)+"/"+tokenCount(s.WindowTokens), kindRamp)
+	if s.Limits != "" {
 		b.pushSep(" ")
-		b.push(f.limits, kindRamp)
+		b.push(s.Limits, kindRamp)
 	}
 }

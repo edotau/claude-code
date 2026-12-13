@@ -172,6 +172,36 @@ export type DispatchBand = {
 // Answers the text to use in place of the one given; undefined keeps it.
 export type TextRewrite = (text: string) => string | undefined
 
+// Live in-memory token, rate-limit, and prompt-cache metrics pushed by the engine at zero API token cost.
+export type SessionMetrics = {
+  readonly contextTokens?: number
+  readonly contextWindow: number
+  readonly contextPercent?: number
+  readonly sevenDayPercent?: number
+  readonly sevenDayResetsAt?: string
+  readonly fiveHourPercent?: number
+  readonly costUsd?: number
+  readonly cacheWarm?: boolean
+  readonly cacheTtl?: '5m' | '1h'
+}
+
+// In-process session state read without spawning child processes.
+export type SessionSnapshot = {
+  readonly cwd: string
+  readonly model: string
+  readonly metrics: SessionMetrics
+}
+
+// Viewport and turn state handed synchronously to the statusline renderer on every terminal redraw.
+export type StatusLineFrame = {
+  readonly columns: number
+  readonly maxRows: number
+  readonly isWorking: boolean
+  readonly fallbackText: string | null
+}
+
+export type StatusLineRenderer = (frame: StatusLineFrame) => string | null
+
 export type Host = {
   readonly process: {
     run(argv: readonly string[], options?: RunOptions): Promise<ProcessResult>
@@ -199,6 +229,12 @@ export type Host = {
   }
   readonly session: {
     id(): Promise<string>
+    // In-process read of cwd, active model id, and free live context/rate-limit metrics.
+    snapshot(): Promise<SessionSnapshot>
+    // Pushed in-memory whenever an API response moves context, rate-limit, cost, or prompt-cache figures.
+    onMeasure(listener: (metrics: SessionMetrics) => void): Disposable
+    // Fired on turn boundaries, /model changes, /compact, /clear, and /resume.
+    onStateChange(listener: () => void): Disposable
     // Called whenever a background task notification arrives for this session or one of its subagents.
     onTaskNotification(listener: (taskId: string) => void): Disposable
   }
@@ -234,9 +270,14 @@ export type Host = {
     setPicture(picture: Picture | null): void
     // Shows (or with null, closes) the interactive chatroom terminal panel; a later call updates its feed.
     setChatroom(pane: ChatroomPane | null): void
+    // Registers the synchronous statusline renderer; disposing restores native/command rendering.
+    setStatusLine(render: StatusLineRenderer | null): Disposable
+    // Schedules a statusline redraw after asynchronous state changes.
+    invalidateStatusLine(): void
   }
   readonly timers: {
     every(ms: number, tick: () => void): Disposable
+    after(ms: number, tick: () => void): Disposable
   }
 }
 
@@ -322,3 +363,184 @@ export const runDocument = async (
 }
 
 export const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+// ---------------------------------------------------------------------------------------------------------
+// Terminal cell layout helpers shared by register.tsx and UI mods
+
+const MAX_DISPATCH_WINDOW = 8
+
+export const cellsOf = (text: string): readonly string[] => Array.from(text.replace(/[\r\n\t]+/g, ' '))
+export const cellLen = (text: string): number => cellsOf(text).length
+
+export const clipCells = (text: string, max: number): string => {
+  if (max <= 0) return ''
+  const cells = cellsOf(text)
+  return cells.length > max ? `${cells.slice(0, Math.max(0, max - 1)).join('')}…` : cells.join('')
+}
+
+export const formatCompactTokens = (n: number): string =>
+  n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n)
+
+export const formatDispatchRow = (item: DispatchItem, active: boolean, cols: number): string => {
+  const glyph = active ? '❯ ' : '○ '
+  const parts = [item.agent || '?', item.model || '?', ...(item.provider !== '' ? [item.provider] : [])]
+  const lead = `${glyph}${parts.join(' · ')}`
+  const state = item.stopping ? 'stopping' : item.status || 'running'
+  const age = item.age !== '' ? ` ${item.age}` : ''
+  const tok = item.tokens !== undefined && item.tokens > 0 ? ` · ↓ ${formatCompactTokens(item.tokens)}` : ''
+  const right = clipCells(`${state}${age}${tok}`, Math.max(12, Math.floor(cols * 0.45)))
+  const availLeft = Math.max(12, cols - cellLen(right) - 2)
+  const task = item.task.trim()
+  const left =
+    task !== '' && availLeft > cellLen(lead) + 3
+      ? `${lead}: ${clipCells(task, availLeft - cellLen(lead) - 2)}`
+      : clipCells(lead, availLeft)
+  const gap = Math.max(2, cols - cellLen(left) - cellLen(right))
+  return `${left}${' '.repeat(gap)}${right}`
+}
+
+export const dispatchWindow = (
+  rows: readonly DispatchItem[],
+  focusId: string | null,
+): { readonly shown: readonly DispatchItem[]; readonly hidden: number } => {
+  if (rows.length <= MAX_DISPATCH_WINDOW) return { shown: rows, hidden: 0 }
+  const idx = focusId !== null ? rows.findIndex(r => r.id === focusId) : -1
+  const start = idx < MAX_DISPATCH_WINDOW ? 0 : Math.min(rows.length - MAX_DISPATCH_WINDOW, idx - MAX_DISPATCH_WINDOW + 1)
+  const shown = rows.slice(start, start + MAX_DISPATCH_WINDOW)
+  return { shown, hidden: rows.length - shown.length }
+}
+
+export const dispatchFallbackLines = (band: DispatchBand | null): readonly string[] =>
+  band === null
+    ? []
+    : [
+        ...band.rows.slice(0, MAX_DISPATCH_WINDOW).map(r => {
+          const head = [r.agent || '?', r.model || '?', ...(r.provider !== '' ? [r.provider] : [])].join(' · ')
+          const tail = [r.stopping ? 'stopping' : r.status || 'running', r.age].filter(p => p !== '').join(' ')
+          return `● ${head}${r.task !== '' ? `: ${r.task}` : ''} (${tail})`
+        }),
+        ...(band.rows.length > MAX_DISPATCH_WINDOW ? [`… ${band.rows.length - MAX_DISPATCH_WINDOW} more`] : []),
+        ...(band.error !== undefined && band.error !== '' ? [band.error] : []),
+      ]
+
+export type MeasureSource = {
+  readonly context: { readonly tokens?: number; readonly window: number; readonly percent?: number }
+  readonly rateLimits: readonly { readonly kind: string; readonly percentUsed: number; readonly resetsAt?: string }[]
+  readonly cost?: { readonly usd: number }
+  readonly promptCache?: { readonly isWarm: boolean; readonly ttl: '5m' | '1h' }
+}
+
+export const metricsOf = (src: MeasureSource): SessionMetrics => {
+  const seven = src.rateLimits.find(r => r.kind === 'seven_day')
+  const five = src.rateLimits.find(r => r.kind === 'five_hour')
+  return {
+    contextWindow: src.context.window,
+    ...(src.context.tokens !== undefined ? { contextTokens: src.context.tokens } : {}),
+    ...(src.context.percent !== undefined ? { contextPercent: src.context.percent } : {}),
+    ...(seven !== undefined ? { sevenDayPercent: seven.percentUsed } : {}),
+    ...(seven?.resetsAt !== undefined ? { sevenDayResetsAt: seven.resetsAt } : {}),
+    ...(five !== undefined ? { fiveHourPercent: five.percentUsed } : {}),
+    ...(src.cost !== undefined ? { costUsd: src.cost.usd } : {}),
+    ...(src.promptCache !== undefined ? { cacheWarm: src.promptCache.isWarm, cacheTtl: src.promptCache.ttl } : {}),
+  }
+}
+
+export const notifyState = (listeners: ReadonlySet<() => void>): void => {
+  for (const fn of listeners) {
+    try {
+      fn()
+    } catch {
+      // A broken state listener never disrupts the session lifecycle.
+    }
+  }
+}
+
+export const renderStatusText = (render: StatusLineRenderer | null, frame: StatusLineFrame): string | null => {
+  if (render === null) return null
+  try {
+    return render(frame)
+  } catch {
+    return null
+  }
+}
+
+const TASK_ID_TAG = /<task-id>([^<\s]+)<\/task-id>/
+
+export const outputOf = (out: unknown): CallOutput => {
+  const o = (out ?? {}) as { readonly result?: unknown; readonly text?: unknown }
+  type BashRecord = { readonly stdout?: unknown; readonly stderr?: unknown; readonly backgroundTaskId?: unknown }
+  const res = (o.result ?? {}) as BashRecord
+  const parts = [res.stdout, res.stderr, o.text].filter((p): p is string => typeof p === 'string' && p !== '')
+  const bgId = typeof res.backgroundTaskId === 'string' && res.backgroundTaskId !== '' ? res.backgroundTaskId : undefined
+  return bgId !== undefined
+    ? { text: parts.join('\n'), background: true, backgroundTaskId: bgId }
+    : { text: parts.join('\n'), background: false }
+}
+
+export const notificationTaskId = (content: readonly unknown[]): string | undefined => {
+  for (const block of content) {
+    if (block === null || typeof block !== 'object') continue
+    const text = (block as { readonly text?: unknown }).text
+    if (typeof text !== 'string') continue
+    const match = TASK_ID_TAG.exec(text)
+    if (match?.[1] !== undefined) return match[1]
+  }
+  return undefined
+}
+
+export const labelOf = (labellers: ReadonlySet<MessageLabeller>, row: MessageRow): string | undefined => {
+  for (const labeller of labellers) {
+    try {
+      const label = labeller(row)
+      if (label !== undefined && label !== '') return label
+    } catch {
+      // A broken labeller only loses its own label.
+    }
+  }
+  return undefined
+}
+
+export const shouldDim = (dimmers: ReadonlySet<ToolDimmer>, call: ToolCall): boolean => {
+  for (const dimmer of dimmers) {
+    try {
+      if (dimmer(call)) return true
+    } catch {
+      // A broken dimmer leaves the engine's native row intact.
+    }
+  }
+  return false
+}
+
+export const resultLinesOf = (output: unknown): readonly string[] => {
+  let text = ''
+  if (typeof output === 'string') {
+    text = output
+  } else if (isObject(output)) {
+    const parts = [str(output['stdout']), str(output['stderr'])].filter(p => p !== '')
+    text = parts.join('\n')
+  }
+  const clean = text.replace(/\n+$/, '')
+  return clean === '' ? [] : clean.split('\n')
+}
+
+export const tellAll = (listeners: ReadonlySet<(change: PromptChange) => void>, change: PromptChange): void => {
+  for (const listener of listeners) {
+    try {
+      listener(change)
+    } catch {
+      // A broken listener never interferes with the prompt box.
+    }
+  }
+}
+
+export const rewritten = (rewrites: ReadonlySet<TextRewrite>, text: string): string => {
+  let out = text
+  for (const rewrite of rewrites) {
+    try {
+      out = rewrite(out) ?? out
+    } catch {
+      // A broken rewrite leaves the text as it came.
+    }
+  }
+  return out
+}

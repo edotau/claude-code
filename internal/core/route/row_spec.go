@@ -55,26 +55,127 @@ func (e EndpointSpec) IsZero() bool {
 		e.HTTPVersion == "" && len(e.HeadersAdd) == 0 && len(e.HeadersDrop) == 0
 }
 
-// AuthSpec holds non-secret credential acquisition metadata and vault secret references.
-type AuthSpec struct {
-	Kind            string   `json:"kind,omitempty"`
-	Header          string   `json:"header,omitempty"`
-	Prefix          string   `json:"prefix,omitempty"`
-	SecretRef       string   `json:"secret_ref,omitempty"`
-	ClientIDRef     string   `json:"client_id_ref,omitempty"`
-	ClientSecretRef string   `json:"client_secret_ref,omitempty"`
-	AuthCommand     []string `json:"auth_command,omitempty"`
-	AccountCommand  []string `json:"account_command,omitempty"`
+// M2MCredentialSpec holds workspace OAuth M2M metadata; ClientID is plain and secret is a vault ref.
+type M2MCredentialSpec struct {
+	ClientID        string `json:"client_id,omitempty"`
+	ClientSecretRef string `json:"client_secret_ref,omitempty"`
+	SourceSection   string `json:"source_section,omitempty"`
+	Disabled        bool   `json:"disabled,omitempty"`
+}
+
+// Clone returns a value copy of m.
+func (m M2MCredentialSpec) Clone() M2MCredentialSpec { return m }
+
+// Merge overlays non-empty fields of over onto a copy of m.
+func (m M2MCredentialSpec) Merge(over M2MCredentialSpec) M2MCredentialSpec {
+	out := m.Clone()
+	out.ClientID = cmp.Or(over.ClientID, out.ClientID)
+	out.ClientSecretRef = cmp.Or(over.ClientSecretRef, out.ClientSecretRef)
+	out.SourceSection = cmp.Or(over.SourceSection, out.SourceSection)
+	out.Disabled = out.Disabled || over.Disabled
+	return out
+}
+
+// IsZero reports whether every field of m is empty.
+func (m M2MCredentialSpec) IsZero() bool {
+	return m.ClientID == "" && m.ClientSecretRef == "" && m.SourceSection == "" && !m.Disabled
+}
+
+// U2MCredentialSpec holds workspace interactive OAuth PKCE metadata and sealed token vault reference.
+type U2MCredentialSpec struct {
+	ClientID     string   `json:"client_id,omitempty"`
+	SecretRef    string   `json:"secret_ref,omitempty"`
+	GroupID      string   `json:"group_id,omitempty"`
+	RedirectPort int      `json:"redirect_port,omitempty"`
+	Scopes       []string `json:"scopes,omitempty"`
+	Disabled     bool     `json:"disabled,omitempty"`
 }
 
 // Clone returns a copy that shares no slice with the receiver.
+func (u U2MCredentialSpec) Clone() U2MCredentialSpec {
+	u.Scopes = slices.Clone(u.Scopes)
+	return u
+}
+
+// Merge overlays non-empty fields of over onto a copy of u.
+func (u U2MCredentialSpec) Merge(over U2MCredentialSpec) U2MCredentialSpec {
+	out := u.Clone()
+	out.ClientID = cmp.Or(over.ClientID, out.ClientID)
+	out.SecretRef = cmp.Or(over.SecretRef, out.SecretRef)
+	out.GroupID = cmp.Or(over.GroupID, out.GroupID)
+	if over.RedirectPort != 0 {
+		out.RedirectPort = over.RedirectPort
+	}
+	if len(over.Scopes) > 0 {
+		out.Scopes = slices.Clone(over.Scopes)
+	}
+	out.Disabled = out.Disabled || over.Disabled
+	return out
+}
+
+// IsZero reports whether every field of u is empty.
+func (u U2MCredentialSpec) IsZero() bool {
+	return u.ClientID == "" && u.SecretRef == "" && u.GroupID == "" &&
+		u.RedirectPort == 0 && len(u.Scopes) == 0 && !u.Disabled
+}
+
+// PATCredentialSpec holds a workspace personal access token vault reference.
+type PATCredentialSpec struct {
+	SecretRef string `json:"secret_ref,omitempty"`
+	Disabled  bool   `json:"disabled,omitempty"`
+}
+
+// Clone returns a value copy of p.
+func (p PATCredentialSpec) Clone() PATCredentialSpec { return p }
+
+// Merge overlays non-empty fields of over onto a copy of p.
+func (p PATCredentialSpec) Merge(over PATCredentialSpec) PATCredentialSpec {
+	out := p.Clone()
+	out.SecretRef = cmp.Or(over.SecretRef, out.SecretRef)
+	out.Disabled = out.Disabled || over.Disabled
+	return out
+}
+
+// IsZero reports whether every field of p is empty.
+func (p PATCredentialSpec) IsZero() bool {
+	return p.SecretRef == "" && !p.Disabled
+}
+
+// AuthSpec holds non-secret credential acquisition metadata and vault secret references.
+type AuthSpec struct {
+	Kind            string             `json:"kind,omitempty"`
+	Header          string             `json:"header,omitempty"`
+	Prefix          string             `json:"prefix,omitempty"`
+	SecretRef       string             `json:"secret_ref,omitempty"`
+	ClientIDRef     string             `json:"client_id_ref,omitempty"`
+	ClientSecretRef string             `json:"client_secret_ref,omitempty"`
+	AuthCommand     []string           `json:"auth_command,omitempty"`
+	AccountCommand  []string           `json:"account_command,omitempty"`
+	M2M             *M2MCredentialSpec `json:"m2m,omitempty"`
+	U2M             *U2MCredentialSpec `json:"u2m,omitempty"`
+	PAT             *PATCredentialSpec `json:"pat,omitempty"`
+}
+
+// Clone returns a copy that shares no slice or pointer with the receiver.
 func (a AuthSpec) Clone() AuthSpec {
 	a.AuthCommand = slices.Clone(a.AuthCommand)
 	a.AccountCommand = slices.Clone(a.AccountCommand)
+	if a.M2M != nil {
+		m := a.M2M.Clone()
+		a.M2M = &m
+	}
+	if a.U2M != nil {
+		u := a.U2M.Clone()
+		a.U2M = &u
+	}
+	if a.PAT != nil {
+		p := a.PAT.Clone()
+		a.PAT = &p
+	}
 	return a
 }
 
-// Merge overlays non-empty fields of over onto a copy of a; changing Kind drops parent credential sources.
+// Merge overlays non-empty fields of over onto a copy of a; changing Kind drops parent flat credential sources.
 func (a AuthSpec) Merge(over AuthSpec) AuthSpec {
 	out := a.Clone()
 	if over.Kind != "" && out.Kind != "" && over.Kind != out.Kind {
@@ -97,6 +198,31 @@ func (a AuthSpec) Merge(over AuthSpec) AuthSpec {
 	if len(over.AccountCommand) > 0 {
 		out.AccountCommand = slices.Clone(over.AccountCommand)
 	}
+	return out.mergeLanes(over)
+}
+
+func (out AuthSpec) mergeLanes(over AuthSpec) AuthSpec {
+	if over.M2M != nil {
+		m := over.M2M.Clone()
+		if out.M2M != nil {
+			m = out.M2M.Merge(*over.M2M)
+		}
+		out.M2M = &m
+	}
+	if over.U2M != nil {
+		u := over.U2M.Clone()
+		if out.U2M != nil {
+			u = out.U2M.Merge(*over.U2M)
+		}
+		out.U2M = &u
+	}
+	if over.PAT != nil {
+		p := over.PAT.Clone()
+		if out.PAT != nil {
+			p = out.PAT.Merge(*over.PAT)
+		}
+		out.PAT = &p
+	}
 	return out
 }
 
@@ -104,7 +230,10 @@ func (a AuthSpec) Merge(over AuthSpec) AuthSpec {
 func (a AuthSpec) IsZero() bool {
 	return a.Kind == "" && a.Header == "" && a.Prefix == "" &&
 		a.SecretRef == "" && a.ClientIDRef == "" && a.ClientSecretRef == "" &&
-		len(a.AuthCommand) == 0 && len(a.AccountCommand) == 0
+		len(a.AuthCommand) == 0 && len(a.AccountCommand) == 0 &&
+		(a.M2M == nil || a.M2M.IsZero()) &&
+		(a.U2M == nil || a.U2M.IsZero()) &&
+		(a.PAT == nil || a.PAT.IsZero())
 }
 
 // ModelNamingSpec defines how plain catalog model IDs map to upstream served model IDs and wires.

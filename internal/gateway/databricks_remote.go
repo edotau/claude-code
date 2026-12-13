@@ -1,82 +1,131 @@
 package gateway
 
 import (
-	"bufio"
-	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
-	"net"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
-	"time"
 
+	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/provider/databricks"
 	"github.com/edotau/claude-code/internal/tools/browser"
 	"github.com/edotau/claude-code/internal/tools/remote"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
-// loginRemoteVar names the ssh host whose browser sign-ins open on by default (env, else vault env).
+// loginRemoteVar names the tailnet host whose browser sign-ins open on by default (env, else vault env).
 const loginRemoteVar = "REMOTE_HOST"
 
 var (
-	localHostnameFn   = os.Hostname
-	resolveSSHHostFn  = resolveSSHConfigHostname
-	localInterfaceIPs = currentInterfaceIPs
-	lookupHostIPsFn   = lookupHostIPs
+	localHostnameFn = os.Hostname
+	lookupMachineFn = remote.LookupMachine
 )
+
+type remoteOpenForwardFunc func(ctx context.Context, m remote.Machine, port int, authURL string, stderr io.Writer) (io.Closer, error)
 
 // dbxLoginMode configures how the sign-in URL reaches a browser besides this machine's own.
 type dbxLoginMode struct {
 	noBrowser bool
 	paste     bool
-	remote    string
+	machine   remote.Machine
+	hasRemote bool
 	port      int
-	forwardFn remoteForwardFunc
-	reapFn    remoteReapFunc
+	openFwdFn remoteOpenForwardFunc
 }
 
-type (
-	remoteForwardFunc func(ctx context.Context, host string, port int, argv []string, stdin io.Reader, stderr io.Writer) (remote.Result, error)
-	remoteReapFunc    func(ctx context.Context, host string)
-)
-
-// configureDbxLoginOpener wires opts.OpenURL/Port/Paste and returns a cleanup hook for any SSH forward.
+// configureDbxLoginOpener wires opts.OpenURL/Paste and optional Tailscale egress when --remote is explicit.
 func configureDbxLoginOpener(
 	ctx context.Context, opts *databricks.LoginOpts, paste bool, remoteFlag, vaultPath string, streams verb.IO,
 ) func() {
-	host := loginRemote(ctx, remoteFlag, opts.NoBrowser || paste, vaultPath)
-	mode := dbxLoginMode{noBrowser: opts.NoBrowser, paste: paste, remote: host, port: dbxLoginPort(opts.Port)}
-	openFn, closeOpener := mode.opener(ctx, streams)
-	if opts.OpenURL = openFn; opts.OpenURL != nil {
-		opts.Port = mode.port
-	} else if !opts.NoBrowser {
+	client := remote.New(remote.Options{})
+	explicitRemote := strings.TrimSpace(remoteFlag)
+	m, hasRemote := resolveLoginMachine(ctx, client, explicitRemote, opts.NoBrowser || paste, vaultPath)
+	cleanupEgress := func() {}
+	if hasRemote && explicitRemote != "" {
+		if _, _, active := remote.ActiveRemoteEnv(); !active {
+			cleanupEgress = attachLoginRemoteEgress(ctx, client, m, streams.Err)
+		}
+	}
+	mode := dbxLoginMode{
+		noBrowser: opts.NoBrowser, paste: paste, machine: m, hasRemote: hasRemote, port: opts.Port,
+	}
+	openFn, closeFwd := mode.opener(ctx, streams)
+	if opts.OpenURL = openFn; opts.OpenURL == nil && !opts.NoBrowser {
 		opts.OpenURL = func(authURL string) error { return browser.OpenURL(ctx, authURL, "") }
 	}
 	if paste {
 		opts.Paste = streams.In
 	}
-	return closeOpener
+	return func() {
+		closeFwd()
+		cleanupEgress()
+	}
 }
 
-// opener builds LoginOpts.OpenURL and a teardown hook that closes any active SSH reverse forward.
+func attachLoginRemoteEgress(ctx context.Context, client *remote.Client, m remote.Machine, errW io.Writer) func() {
+	tunnel, err := client.Egress(ctx, m)
+	if err != nil {
+		fmt.Fprintf(errW, "warning: remote egress via %s unavailable (%v); using direct local HTTP\n", m.Name, err)
+		return func() {}
+	}
+	saved := snapshotProxyEnv()
+	if err := remote.ProxyThroughMachine(m, tunnel); err != nil {
+		_ = tunnel.Close()
+		restoreProxyEnv(saved)
+		return func() {}
+	}
+	return func() {
+		restoreProxyEnv(saved)
+		_ = tunnel.Close()
+	}
+}
+
+func snapshotProxyEnv() map[string]*string {
+	keys := []string{
+		"ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy",
+		remote.EnvRemoteHost, remote.EnvRemoteProxy,
+	}
+	out := make(map[string]*string, len(keys))
+	for _, k := range keys {
+		if v, ok := os.LookupEnv(k); ok {
+			val := v
+			out[k] = &val
+		} else {
+			out[k] = nil
+		}
+	}
+	return out
+}
+
+func restoreProxyEnv(saved map[string]*string) {
+	for k, v := range saved {
+		if v == nil {
+			_ = os.Unsetenv(k)
+		} else {
+			_ = os.Setenv(k, *v)
+		}
+	}
+}
+
+// opener builds LoginOpts.OpenURL and a teardown hook that closes any active Tailscale SSH reverse forward.
 func (m dbxLoginMode) opener(ctx context.Context, streams verb.IO) (func(string) error, func()) {
-	if !m.noBrowser && !m.paste && m.remote == "" {
+	if !m.noBrowser && !m.paste && !m.hasRemote {
 		return nil, func() {}
 	}
-	sess := newRemoteForwardSession(m.forwardFn, m.reapFn)
+	sess := newRemoteOpenSession(m.openFwdFn)
 	openFn := func(authURL string) error {
+		port := cmp.Or(auth.RedirectPortFromAuthURL(authURL), dbxLoginPort(m.port))
 		if m.noBrowser || m.paste {
-			printDbxSignInURL(streams.Err, authURL, m.port)
+			printDbxSignInURL(streams.Err, authURL, port)
 		}
 		if m.paste {
 			fmt.Fprintln(streams.Err, "Or paste the redirected URL (or its code) from the browser's address bar, then Enter:")
 		}
-		if m.remote != "" {
-			sess.start(ctx, streams, m.remote, m.port, authURL)
+		if m.hasRemote {
+			sess.start(ctx, streams, m.machine, port, authURL)
 		}
 		return nil
 	}
@@ -93,76 +142,55 @@ func printDbxSignInURL(w io.Writer, authURL string, port int) {
 	fmt.Fprintf(w, "From another machine, forward the callback first: ssh -L %d:127.0.0.1:%d %s\n", port, port, host)
 }
 
-// loginRemote resolves --remote, else REMOTE_HOST (env, then vault env); returns "" when it targets this machine.
-func loginRemote(ctx context.Context, flagHost string, otherFlow bool, vaultPath string) string {
-	if otherFlow {
-		return strings.TrimSpace(flagHost)
-	}
+// resolveLoginMachine resolves --remote, active --remote env, or REMOTE_HOST onto a tailnet peer; Self returns false.
+func resolveLoginMachine(
+	ctx context.Context, client *remote.Client, flagHost string, otherFlow bool, vaultPath string,
+) (remote.Machine, bool) {
+	activeHost, _, _ := remote.ActiveRemoteEnv()
 	candidate := strings.TrimSpace(flagHost)
-	if candidate == "" {
-		candidate = strings.TrimSpace(os.Getenv(loginRemoteVar))
-	}
-	if candidate == "" {
-		store, err := OpenVaultStore(ctx, vaultPath)
-		if err != nil {
-			return ""
+	if candidate == "" && !otherFlow {
+		candidate = cmp.Or(activeHost, strings.TrimSpace(os.Getenv(loginRemoteVar)))
+		if candidate == "" {
+			candidate = readVaultRemoteHost(ctx, vaultPath)
 		}
-		defer func() { _ = store.Close() }()
-		val, _, _ := store.GetEnv(loginRemoteVar)
-		candidate = strings.TrimSpace(val)
 	}
-	if candidate == "" || isSelfLoginHost(ctx, candidate) {
-		return ""
+	if candidate == "" || remote.IsLocalHost(candidate) {
+		return remote.Machine{}, false
 	}
-	return candidate
+	m, err := lookupMachineFn(ctx, client, candidate)
+	if err == nil {
+		if m.Self {
+			return remote.Machine{}, false
+		}
+		return m, true
+	}
+	if isFallbackSelfHost(candidate) {
+		return remote.Machine{}, false
+	}
+	return remote.Machine{Name: candidate, DNSName: candidate}, true
 }
 
-// isSelfLoginHost reports whether target refers to this machine (avoiding a self-SSH port-8020 collision on WSL/local).
-func isSelfLoginHost(ctx context.Context, target string) bool {
-	cand := normalizeHostName(target)
+func readVaultRemoteHost(ctx context.Context, vaultPath string) string {
+	store, err := OpenVaultReadOnly(ctx, vaultPath)
+	if err != nil || store == nil {
+		return ""
+	}
+	defer func() { _ = store.Close() }()
+	val, _, _ := store.GetEnv(loginRemoteVar)
+	return strings.TrimSpace(val)
+}
+
+func isFallbackSelfHost(target string) bool {
+	cand := firstDNSLabel(strings.TrimSuffix(strings.ToLower(strings.TrimSpace(target)), "."))
 	if cand == "" {
 		return false
 	}
-	if cand == "localhost" {
-		return true
-	}
 	localFull, _ := localHostnameFn()
-	localNorm := normalizeHostName(localFull)
-	localShort := firstDNSLabel(localNorm)
-	candShort := firstDNSLabel(cand)
-	if localNorm != "" && (cand == localNorm || candShort == localShort) {
-		return true
+	localShort := firstDNSLabel(strings.TrimSuffix(strings.ToLower(strings.TrimSpace(localFull)), "."))
+	if localShort == "" {
+		return false
 	}
-	resolved := normalizeHostName(resolveSSHHostFn(ctx, target))
-	if resolved == "" {
-		resolved = cand
-	}
-	resShort := firstDNSLabel(resolved)
-	if localNorm != "" && (resolved == localNorm || resShort == localShort) {
-		return true
-	}
-	// Match a workstation nickname prefix (e.g. REMOTE_HOST=wks on WKS0003289670) when ssh config has no external redirect.
-	if len(candShort) >= 3 && strings.HasPrefix(localShort, candShort) && resolved == cand {
-		return true
-	}
-	return resolvesToLocalIP(ctx, resolved)
-}
-
-func resolvesToLocalIP(ctx context.Context, host string) bool {
-	selfIPs := localInterfaceIPs()
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.IsLoopback() || selfIPs[ip.String()]
-	}
-	for _, ip := range lookupHostIPsFn(ctx, host) {
-		if ip.IsLoopback() || selfIPs[ip.String()] {
-			return true
-		}
-	}
-	return false
-}
-
-func normalizeHostName(raw string) string {
-	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(raw)), ".")
+	return cand == localShort || (len(cand) >= 3 && strings.HasPrefix(localShort, cand))
 }
 
 func firstDNSLabel(host string) string {
@@ -172,158 +200,49 @@ func firstDNSLabel(host string) string {
 	return host
 }
 
-func resolveSSHConfigHostname(ctx context.Context, target string) string {
-	subCtx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(subCtx, "ssh", "-G", "--", target).Output()
-	if err != nil {
-		return target
-	}
-	sc := bufio.NewScanner(bytes.NewReader(out))
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if rest, ok := strings.CutPrefix(line, "hostname "); ok {
-			return strings.TrimSpace(rest)
-		}
-	}
-	return target
+type remoteOpenSession struct {
+	mu     sync.Mutex
+	active io.Closer
+	openFn remoteOpenForwardFunc
 }
 
-func currentInterfaceIPs() map[string]bool {
-	out := make(map[string]bool)
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return out
+func newRemoteOpenSession(fn remoteOpenForwardFunc) *remoteOpenSession {
+	if fn == nil {
+		fn = defaultOpenURLForward
 	}
-	for _, a := range addrs {
-		var ip net.IP
-		switch v := a.(type) {
-		case *net.IPNet:
-			ip = v.IP
-		case *net.IPAddr:
-			ip = v.IP
-		}
-		if ip != nil {
-			out[ip.String()] = true
-		}
-	}
-	return out
+	return &remoteOpenSession{openFn: fn}
 }
 
-func lookupHostIPs(ctx context.Context, host string) []net.IP {
-	subCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-	defer cancel()
-	addrs, err := net.DefaultResolver.LookupIPAddr(subCtx, host)
-	if err != nil {
-		return nil
-	}
-	out := make([]net.IP, 0, len(addrs))
-	for _, a := range addrs {
-		out = append(out, a.IP)
-	}
-	return out
+func defaultOpenURLForward(
+	ctx context.Context, m remote.Machine, port int, authURL string, stderr io.Writer,
+) (io.Closer, error) {
+	return remote.New(remote.Options{}).OpenURLForward(ctx, m, port, authURL, stderr)
 }
 
-type remoteForwardSession struct {
-	mu        sync.Mutex
-	cancel    context.CancelFunc
-	stdin     io.Closer
-	done      chan struct{}
-	forwardFn remoteForwardFunc
-	reapFn    remoteReapFunc
-}
-
-func newRemoteForwardSession(fwd remoteForwardFunc, reap remoteReapFunc) *remoteForwardSession {
-	if fwd == nil {
-		fwd = defaultRemoteForward
-	}
-	if reap == nil {
-		reap = defaultReapStaleForward
-	}
-	return &remoteForwardSession{forwardFn: fwd, reapFn: reap}
-}
-
-func defaultRemoteForward(
-	ctx context.Context, host string, port int, argv []string, stdin io.Reader, stderr io.Writer,
-) (remote.Result, error) {
-	client := remote.New(remote.Options{})
-	return client.RunForward(ctx, remote.Machine{DNSName: host, Name: host}, port, argv,
-		remote.Streams{Stdin: stdin, Stderr: stderr})
-}
-
-func defaultReapStaleForward(ctx context.Context, host string) {
-	subCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	client := remote.New(remote.Options{})
-	_, _ = client.Run(subCtx, remote.Machine{DNSName: host, Name: host},
-		[]string{"sh", "-c", "pkill -f 'databricks open-url' 2>/dev/null || true"}, remote.Streams{})
-}
-
-func (s *remoteForwardSession) closeActive() {
+func (s *remoteOpenSession) closeActive() {
 	s.mu.Lock()
-	stdin, cancel, done := s.stdin, s.cancel, s.done
-	s.stdin, s.cancel, s.done = nil, nil, nil
+	cur := s.active
+	s.active = nil
 	s.mu.Unlock()
-
-	if stdin != nil {
-		_ = stdin.Close()
-	}
-	if cancel != nil {
-		cancel()
-	}
-	if done != nil {
-		select {
-		case <-done:
-			// Give sshd / tailscaled a brief beat to finish releasing the remote loopback listener.
-			time.Sleep(120 * time.Millisecond)
-		case <-time.After(2 * time.Second):
-		}
+	if cur != nil {
+		_ = cur.Close()
 	}
 }
 
-func (s *remoteForwardSession) start(parentCtx context.Context, streams verb.IO, host string, port int, authURL string) {
+func (s *remoteOpenSession) start(parentCtx context.Context, streams verb.IO, m remote.Machine, port int, authURL string) {
 	s.closeActive()
-	fmt.Fprintf(streams.Err, "Opening the sign-in URL in %s's browser (forwarding port %d back here)...\n", host, port)
-
-	subCtx, cancel := context.WithCancel(parentCtx)
-	pr, pw := io.Pipe()
-	done := make(chan struct{})
-
-	s.mu.Lock()
-	s.cancel, s.stdin, s.done = cancel, pw, done
-	s.mu.Unlock()
-
-	// Block on stdin EOF instead of sleep 900 so Tailscale SSH releases port 8020 on workspace advance or exit.
-	far := []string{
-		"sh", "-c",
-		`PATH="$HOME/.local/bin:$HOME/.claude/bin:$PATH" claude-code databricks open-url "$1"; IFS= read -r _ || true`,
-		"sh", authURL,
-	}
-	go func() {
-		defer close(done)
-		res, err := s.forwardFn(subCtx, host, port, far, pr, streams.Err)
-		if subCtx.Err() != nil {
+	label := cmp.Or(m.Name, m.DNSName)
+	fmt.Fprintf(streams.Err, "Opening the sign-in URL in %s's browser (forwarding port %d back here)...\n", label, port)
+	closer, err := s.openFn(parentCtx, m, port, authURL, streams.Err)
+	if err != nil {
+		if parentCtx.Err() != nil {
 			return
 		}
-		if err != nil || res.SSHFailed {
-			s.reapFn(subCtx, host)
-			time.Sleep(150 * time.Millisecond)
-			pr2, pw2 := io.Pipe()
-			s.mu.Lock()
-			if s.done == done {
-				s.stdin = pw2
-			} else {
-				_ = pw2.Close()
-			}
-			s.mu.Unlock()
-			res, err = s.forwardFn(subCtx, host, port, far, pr2, streams.Err)
-			if subCtx.Err() != nil {
-				return
-			}
-		}
-		if err != nil || res.SSHFailed {
-			fmt.Fprintf(streams.Err, "remote open on %s failed (ssh/forward); falling back to manual URL:\n", host)
-			printDbxSignInURL(streams.Err, authURL, port)
-		}
-	}()
+		fmt.Fprintf(streams.Err, "remote open on %s failed (%v); falling back to manual URL:\n", label, err)
+		printDbxSignInURL(streams.Err, authURL, port)
+		return
+	}
+	s.mu.Lock()
+	s.active = closer
+	s.mu.Unlock()
 }

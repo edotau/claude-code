@@ -85,25 +85,23 @@ func newProber(ctx context.Context, wire route.Wire) (*prober, error) {
 		return nil, err
 	}
 	lazy := &lazyVault{acq: auth.NewAcquirer(nil, nil)}
-	up, err := upstream.NewCaller(upstream.Options{Creds: lazy, Forget: lazy.Forget, Profiles: reg})
+	up, err := upstream.NewCaller(upstream.Options{
+		Creds: lazy, Forget: lazy.Forget, ForgetAuth: lazy.ForgetAuth, Profiles: reg,
+	})
 	if err != nil {
 		return nil, err
 	}
 	return &prober{reg: reg, up: up, wire: wire}, nil
 }
 
-// run calls the model on the ai-gateway cell, then on the paired workspace's serving cell.
+// run calls the model on the workspace's AI Gateway surface, then on its serving surface.
 func (p *prober) run(ctx context.Context, profile route.ProfileID, model route.ModelID, limit time.Duration) (reach.ProbeReport, error) {
-	gwProfile, err := p.gatewayProfile(profile)
+	gwProv, gwProfile, src, err := p.resolveProbeProfiles(profile)
 	if err != nil {
 		return reach.ProbeReport{}, err
 	}
-	src, ok := registry.AIGatewaySourceProfile(gwProfile)
-	if !ok {
-		return reach.ProbeReport{}, fmt.Errorf("ai-gateway profile %s mirrors no workspace profile", gwProfile)
-	}
 	report := reach.ProbeReport{Schema: reach.ProbeSchema, Model: model, CheckedAt: time.Now().UTC()}
-	gwSide, gwTarget := p.gatewaySide(ctx, gwProfile, model)
+	gwSide, gwTarget := p.gatewaySide(ctx, gwProv, gwProfile, model)
 	dbxSide, dbxTarget := p.servingSide(src, model, gwSide.Wire)
 	for _, s := range []struct {
 		side   reach.ProbeSide
@@ -117,32 +115,53 @@ func (p *prober) run(ctx context.Context, profile route.ProfileID, model route.M
 	return report, nil
 }
 
-// gatewayProfile accepts a workspace profile or its mirror; empty picks the first enabled ai-gateway profile.
-func (p *prober) gatewayProfile(profile route.ProfileID) (route.ProfileID, error) {
-	if profile == "" {
-		profs := p.reg.AIGatewayProfiles()
-		if len(profs) == 0 {
-			return "", errors.New("no enabled ai-gateway profile configured")
+// resolveProbeProfiles accepts a workspace profile (dev/qa/prod) or a legacy gw-* profile.
+func (p *prober) resolveProbeProfiles(profile route.ProfileID) (route.ProviderID, route.ProfileID, route.ProfileID, error) {
+	if legacy := p.reg.AIGatewayProfiles(); len(legacy) > 0 {
+		if profile == "" {
+			src, _ := registry.AIGatewaySourceProfile(legacy[0].ID)
+			return route.ProviderAIGateway, legacy[0].ID, cmp.Or(src, legacy[0].ID), nil
 		}
-		return profs[0].ID, nil
+		gw := registry.AIGatewayProfileID(profile)
+		if _, _, ok := p.reg.Profile(route.ProviderAIGateway, gw); ok {
+			src, _ := registry.AIGatewaySourceProfile(gw)
+			return route.ProviderAIGateway, gw, cmp.Or(src, profile), nil
+		}
 	}
-	gw := registry.AIGatewayProfileID(profile)
-	if _, _, ok := p.reg.Profile(route.ProviderAIGateway, gw); !ok {
-		return "", fmt.Errorf("no ai-gateway profile %s in the registry", gw)
+	if src, ok := registry.AIGatewaySourceProfile(profile); ok {
+		profile = src
 	}
-	return gw, nil
+	if profile == "" {
+		profs := p.reg.DatabricksProfiles()
+		if len(profs) == 0 {
+			return "", "", "", errors.New("no enabled Databricks workspace profile configured")
+		}
+		return route.ProviderDatabricks, profs[0].ID, profs[0].ID, nil
+	}
+	if _, _, ok := p.reg.Profile(route.ProviderDatabricks, profile); !ok {
+		return "", "", "", fmt.Errorf("no Databricks workspace profile %s in the registry", profile)
+	}
+	return route.ProviderDatabricks, profile, profile, nil
 }
 
-// gatewaySide builds the ai-gateway cell's route from the cached gateway listing or a verified row; nil is no request.
-func (p *prober) gatewaySide(ctx context.Context, gwProfile route.ProfileID, model route.ModelID) (reach.ProbeSide, *route.Resolved) {
-	spec, prof, _ := p.reg.Profile(route.ProviderAIGateway, gwProfile)
-	host := cmp.Or(prof.WorkspaceHost, prof.Endpoint.Host)
-	au := spec.EffectiveAuth(prof)
+// gatewaySide builds the AI Gateway surface route from the cached gateway listing or a verified row; nil is no request.
+func (p *prober) gatewaySide(
+	ctx context.Context, gwProv route.ProviderID, gwProfile route.ProfileID, model route.ModelID,
+) (reach.ProbeSide, *route.Resolved) {
+	spec, prof, _ := p.reg.Profile(gwProv, gwProfile)
+	principals := prof.Principals(spec)
+	effProf := prof
+	if len(principals) > 0 {
+		effProf = principals[0]
+	}
+	host := cmp.Or(effProf.WorkspaceHost, effProf.Endpoint.Host)
+	au := spec.EffectiveAuth(effProf)
+	authKind := reach.AuthKind(cmp.Or(string(effProf.Auth), au.Kind))
 	side := reach.ProbeSide{Cell: reach.Cell{
-		Provider: route.ProviderAIGateway, Profile: gwProfile, Host: host,
-		Auth: reach.AuthKind(au.Kind), Group: reach.GroupGateway, Model: model,
+		Provider: gwProv, Profile: gwProfile, Host: host,
+		Auth: authKind, Group: reach.GroupGateway, Model: model,
 	}}
-	listWire, listed := gatewayListedWire(ctx, gwProfile, model)
+	listWire, listed := gatewayListedWire(ctx, host, gwProfile, model)
 	side.Served = route.ModelID(gatewayServedPrefix) + model
 	side.Wire = cmp.Or(p.wire, listWire)
 	if !side.Wire.Valid() {
@@ -158,18 +177,18 @@ func (p *prober) gatewaySide(ctx context.Context, gwProfile route.ProfileID, mod
 		side.ErrorKind = "not listed"
 	}
 	target := route.Resolved{
-		Provider: route.ProviderAIGateway, Profile: gwProfile, Login: route.ProviderAIGateway.Login(gwProfile),
-		Model: side.Served, Served: side.Served, Wire: side.Wire, Surface: route.SurfaceGateway,
+		Provider: gwProv, Profile: gwProfile, Login: gwProv.Login(gwProfile),
+		Auth: string(authKind), Model: side.Served, Served: side.Served, Wire: side.Wire, Surface: route.SurfaceGateway,
 		EndpointSpec: &ep, AuthSpec: &au,
 	}
-	side.Endpoint, _ = registry.Endpoint(target, spec, prof)
+	side.Endpoint, _ = registry.Endpoint(target, spec, effProf)
 	return side, &target
 }
 
 // gatewayListedWire finds the model's wire in the cached system.ai listing, else in the profile's verified rows.
-func gatewayListedWire(ctx context.Context, gwProfile route.ProfileID, model route.ModelID) (route.Wire, bool) {
-	if entry, ok := dbxServedCache().Entry(gatewayCacheKey); ok {
-		for _, m := range entry.Models {
+func gatewayListedWire(ctx context.Context, host string, gwProfile route.ProfileID, model route.ModelID) (route.Wire, bool) {
+	if models, ok := cachedGatewayModelsForHost(dbxServedCache(), host); ok {
+		for _, m := range models {
 			if route.ModelID(strings.TrimPrefix(string(m.ID), gatewayServedPrefix)) == model {
 				return m.Wire, true
 			}

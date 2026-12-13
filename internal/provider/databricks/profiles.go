@@ -2,6 +2,7 @@
 package databricks
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"slices"
@@ -63,21 +64,35 @@ func ResolveProfile(
 		}
 		return registry.ProviderSpec{}, registry.ProfileSpec{}, missingProfileError(profiles)
 	}
-	for _, prof := range profiles {
-		if prof.ID == id || CLIProfileName(prof) == string(id) {
-			return prov, prof, nil
-		}
-	}
 	gwProv := aiGatewayProvider(reg)
 	for _, prof := range gwProfiles {
 		if prof.ID == id {
 			return gwProv, prof, nil
 		}
 	}
+	for _, prof := range profiles {
+		if matchesWorkspaceID(prof, id) {
+			return prov, prof, nil
+		}
+	}
+	if src, ok := registry.AIGatewaySourceProfile(id); ok {
+		for _, prof := range profiles {
+			if matchesWorkspaceID(prof, src) {
+				return prov, prof, nil
+			}
+		}
+	}
 	all := append(slices.Clone(profiles), gwProfiles...)
 	return registry.ProviderSpec{}, registry.ProfileSpec{}, fmt.Errorf(
 		"databricks: profile %q not found (%s)", id, availableProfileNames(all),
 	)
+}
+
+func matchesWorkspaceID(prof registry.ProfileSpec, id route.ProfileID) bool {
+	if prof.ID == id || CLIProfileName(prof) == string(id) {
+		return true
+	}
+	return prof.AuthSpec.M2M != nil && strings.TrimSpace(prof.AuthSpec.M2M.SourceSection) == string(id)
 }
 
 func missingProfileError(profiles []registry.ProfileSpec) error {
@@ -145,25 +160,36 @@ func mergeProfilesWithConfig(reg *registry.Registry, cfg auth.DBXConfig) []regis
 	var out []registry.ProfileSpec
 	seenSection := make(map[string]bool)
 	seenID := make(map[route.ProfileID]bool)
+	byHost := make(map[string]int)
 	if reg != nil {
 		for _, prof := range reg.DatabricksProfiles() {
-			secName := CLIProfileName(prof)
-			sec, ok := cfg.Section(secName)
-			if ok {
-				seenSection[secName] = true
-			}
-			seenSection[string(prof.ID)] = true
+			enriched := enrichRegistryProfile(prof, cfg, seenSection)
 			seenID[prof.ID] = true
-			out = append(out, enrichProfile(prof, sec))
+			if host := WorkspaceHost(enriched, auth.DBXSection{}); host != "" {
+				if prev, exists := byHost[host]; !exists || preferWorkspaceOwner(out[prev], enriched) {
+					byHost[host] = len(out)
+				}
+			}
+			out = append(out, enriched)
 		}
 	}
 	for _, name := range cfg.Names() {
-		id := route.ProfileID(name)
-		if seenSection[name] || seenID[id] || !id.Valid() {
+		if seenSection[name] {
 			continue
 		}
 		sec, ok := cfg.Section(name)
 		if !ok {
+			continue
+		}
+		if secHost := NormalizeWorkspaceHost(sec.Host); secHost != "" {
+			if idx, matched := byHost[secHost]; matched {
+				out[idx] = absorbSection(out[idx], sec)
+				seenSection[name] = true
+				continue
+			}
+		}
+		id := route.ProfileID(name)
+		if seenID[id] || !id.Valid() {
 			continue
 		}
 		seenID[id] = true
@@ -172,6 +198,85 @@ func mergeProfilesWithConfig(reg *registry.Registry, cfg auth.DBXConfig) []regis
 	slices.SortFunc(out, func(a, b registry.ProfileSpec) int {
 		return strings.Compare(string(a.ID), string(b.ID))
 	})
+	return out
+}
+
+func enrichRegistryProfile(
+	prof registry.ProfileSpec, cfg auth.DBXConfig, seenSection map[string]bool,
+) registry.ProfileSpec {
+	secName := CLIProfileName(prof)
+	sec, ok := cfg.Section(secName)
+	if ok {
+		seenSection[secName] = true
+	}
+	if idSec, okID := cfg.Section(string(prof.ID)); okID {
+		seenSection[string(prof.ID)] = true
+		if !ok {
+			sec = idSec
+		}
+	}
+	seenSection[string(prof.ID)] = true
+	enriched := enrichProfile(prof, sec)
+	if enriched.AuthSpec.M2M != nil {
+		if src := strings.TrimSpace(enriched.AuthSpec.M2M.SourceSection); src != "" {
+			seenSection[src] = true
+			if m2mSec, okM2M := cfg.Section(src); okM2M {
+				enriched = absorbSection(enriched, m2mSec)
+			}
+		}
+	}
+	return enriched
+}
+
+func preferWorkspaceOwner(cur, next registry.ProfileSpec) bool {
+	curCanonical := isCanonicalWorkspaceID(cur.ID)
+	nextCanonical := isCanonicalWorkspaceID(next.ID)
+	if curCanonical != nextCanonical {
+		return nextCanonical
+	}
+	return cur.Auth != reach.AuthOAuth && next.Auth == reach.AuthOAuth
+}
+
+func isCanonicalWorkspaceID(id route.ProfileID) bool {
+	switch strings.ToLower(string(id)) {
+	case "dev", "qa", "prod":
+		return true
+	default:
+		return false
+	}
+}
+
+func absorbSection(prof registry.ProfileSpec, sec auth.DBXSection) registry.ProfileSpec {
+	out := prof.Clone()
+	if secHost := NormalizeWorkspaceHost(sec.Host); secHost != "" {
+		out.WorkspaceHost = cmp.Or(out.WorkspaceHost, secHost)
+		out.Endpoint.Host = cmp.Or(out.Endpoint.Host, secHost)
+		out.BaseURL = cmp.Or(out.BaseURL, secHost)
+	}
+	if sec.ClientID != "" || sec.ClientSecret != "" || inferSectionAuth(sec) == reach.AuthM2M {
+		if out.AuthSpec.M2M == nil {
+			out.AuthSpec.M2M = &route.M2MCredentialSpec{}
+		}
+		if !out.AuthSpec.M2M.Disabled {
+			out.AuthSpec.M2M.ClientID = cmp.Or(out.AuthSpec.M2M.ClientID, strings.TrimSpace(sec.ClientID))
+			out.AuthSpec.M2M.SourceSection = cmp.Or(out.AuthSpec.M2M.SourceSection, sec.Name)
+			out.AuthSpec.M2M.ClientSecretRef = cmp.Or(
+				out.AuthSpec.M2M.ClientSecretRef,
+				"@secret:"+registry.SecretName(route.ProviderDatabricks, out.ID, suffixSecret),
+			)
+		}
+		if out.Auth == reach.AuthOAuth && out.AuthSpec.U2M == nil {
+			out.AuthSpec.U2M = &route.U2MCredentialSpec{
+				ClientID:  "databricks-cli",
+				SecretRef: "@secret:" + registry.SecretName(route.ProviderDatabricks, out.ID, "OAUTH"),
+			}
+		}
+	}
+	if strings.TrimSpace(sec.Token) != "" && out.AuthSpec.PAT == nil {
+		out.AuthSpec.PAT = &route.PATCredentialSpec{
+			SecretRef: "@secret:" + registry.SecretName(route.ProviderDatabricks, out.ID, "PAT"),
+		}
+	}
 	return out
 }
 
@@ -245,7 +350,7 @@ func CLIProfileName(profile registry.ProfileSpec) string {
 
 // WorkspaceHost resolves the normalized https://host for profile, falling back to its INI section.
 func WorkspaceHost(profile registry.ProfileSpec, sec auth.DBXSection) string {
-	for _, candidate := range []string{profile.WorkspaceHost, profile.BaseURL, sec.Host} {
+	for _, candidate := range []string{profile.WorkspaceHost, profile.Endpoint.Host, profile.BaseURL, sec.Host} {
 		if h := NormalizeWorkspaceHost(candidate); h != "" {
 			return h
 		}
@@ -256,7 +361,7 @@ func WorkspaceHost(profile registry.ProfileSpec, sec auth.DBXSection) string {
 // NormalizeWorkspaceHost normalizes a workspace URL or bare hostname to "https://host[:port]".
 func NormalizeWorkspaceHost(raw string) string {
 	raw = strings.TrimSpace(raw)
-	if raw == "" {
+	if raw == "" || strings.Contains(raw, "{") {
 		return ""
 	}
 	if !strings.Contains(raw, "://") {
@@ -266,5 +371,5 @@ func NormalizeWorkspaceHost(raw string) string {
 	if err != nil || parsed.Host == "" {
 		return ""
 	}
-	return parsed.Scheme + "://" + parsed.Host
+	return strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
 }

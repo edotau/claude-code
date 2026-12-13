@@ -139,7 +139,7 @@ type Acquirer struct {
 // NewAcquirer wires the credential sources; a nil vault limits them to env, commands and ~/.databrickscfg.
 func NewAcquirer(v *vault.Store, httpClient *http.Client) *Acquirer {
 	if httpClient == nil {
-		httpClient = httpx.NewClient(httpx.Options{Timeout: 30 * time.Second})
+		httpClient = defaultAuthClient(v)
 	}
 	return &Acquirer{
 		open: fixedOpener(v), http: httpx.WithSameOriginRedirects(httpClient), cache: NewCache(v, DefaultSkew),
@@ -166,22 +166,39 @@ func (a *Acquirer) bound() (*Acquirer, func()) {
 	return &next, next.vault.drop
 }
 
-// Acquire returns the credential for one profile; the profile's auth kind wins over the provider's.
+// Acquire returns the credential strictly for profile's auth kind; profile.Auth wins over provider.Auth.
 func (a *Acquirer) Acquire(
 	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
 ) (Token, error) {
-	return a.acquire(ctx, provider, profile, true)
+	return a.acquire(ctx, provider, profile)
 }
 
-// AcquireExact acquires strictly for profile.Auth without substituting M2M when user OAuth fails.
+// AcquireExact acquires strictly for profile.Auth without substituting another auth lane.
 func (a *Acquirer) AcquireExact(
 	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
 ) (Token, error) {
-	return a.acquire(ctx, provider, profile, false)
+	return a.acquire(ctx, provider, profile)
+}
+
+// AcquireForAuth resolves a specific auth lane on profile, matching its typed principal when kind is non-empty.
+func (a *Acquirer) AcquireForAuth(
+	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec, kind reach.AuthKind,
+) (Token, error) {
+	if kind == "" {
+		return a.AcquireExact(ctx, provider, profile)
+	}
+	for _, p := range profile.Principals(provider) {
+		if p.Auth == kind {
+			return a.AcquireExact(ctx, provider, p)
+		}
+	}
+	target := profile.Clone()
+	target.Auth = kind
+	return a.AcquireExact(ctx, provider, target)
 }
 
 func (a *Acquirer) acquire(
-	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec, allowFallback bool,
+	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
 ) (Token, error) {
 	a, done := a.bound()
 	defer done()
@@ -196,11 +213,7 @@ func (a *Acquirer) acquire(
 	case reach.AuthM2M:
 		tok, err = a.m2m(ctx, provider, profile)
 	case reach.AuthOAuth:
-		if allowFallback {
-			tok, err = a.oauthOrM2M(ctx, provider, profile)
-		} else {
-			tok, err = a.oauth(ctx, provider, profile)
-		}
+		tok, err = a.oauth(ctx, provider, profile)
 	case reach.AuthCLI:
 		tok, err = a.cli(ctx, provider, profile)
 	default:
@@ -214,40 +227,24 @@ func (a *Acquirer) acquire(
 }
 
 func buildTokenBinding(profile registry.ProfileSpec, tok Token) reach.AccountBinding {
-	host := strings.TrimSpace(profile.WorkspaceHost)
-	if host == "" {
-		host = strings.TrimSpace(profile.BaseURL)
-	}
-	kind := profile.Auth
-	if kind == reach.AuthOAuth && tok.Identity == IdentitySP {
-		kind = reach.AuthM2M
-	}
+	host := firstNonEmpty(
+		strings.TrimSpace(profile.WorkspaceHost),
+		strings.TrimSpace(profile.Endpoint.Host),
+		strings.TrimSpace(profile.BaseURL),
+		strings.TrimSpace(profile.Endpoint.BaseURL),
+	)
 	return reach.AccountBinding{
 		Provider: profile.Provider,
 		Profile:  profile.ID,
 		HostURL:  host,
 		Auth: reach.AccountAuth{
-			Kind:      kind,
+			Kind:      profile.Auth,
 			Health:    reach.HealthOK,
 			Source:    tok.Source,
 			Identity:  tok.Identity,
 			ExpiresAt: tok.ExpiresAt,
 		},
 	}
-}
-
-// oauthOrM2M falls back to the workspace's service principal when the user login cannot refresh (off VPN, lapsed).
-func (a *Acquirer) oauthOrM2M(
-	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
-) (Token, error) {
-	token, err := a.oauth(ctx, provider, profile)
-	if err == nil || ctx.Err() != nil {
-		return token, err
-	}
-	if sp, spErr := a.m2m(ctx, provider, profile); spErr == nil {
-		return sp, nil
-	}
-	return token, err
 }
 
 // withParent fills the fields a hand-built profile may lack; registry lookups already carry them.
@@ -259,7 +256,7 @@ func withParent(provider registry.ProviderSpec, profile registry.ProfileSpec) re
 		profile.ID = route.ProfileID(provider.ID)
 	}
 	if profile.Auth == "" {
-		profile.Auth = provider.Auth
+		profile.Auth = cmp.Or(reach.AuthKind(profile.AuthSpec.Kind), provider.Auth, reach.AuthKind(provider.AuthSpec.Kind))
 	}
 	if profile.BaseURL == "" {
 		profile.BaseURL = provider.BaseURL
@@ -271,6 +268,10 @@ func withParent(provider registry.ProviderSpec, profile registry.ProfileSpec) re
 func (a *Acquirer) static(
 	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
 ) (Token, error) {
+	eff := provider.EffectiveAuth(profile)
+	if profile.Auth == reach.AuthPAT && eff.PAT != nil && eff.PAT.Disabled {
+		return Token{}, fmt.Errorf("auth: %s: pat disabled: %w", profile.Login(), ErrNoCredential)
+	}
 	token := newToken(provider, profile, IdentityUser)
 	names := staticNames(provider, profile)
 	for _, name := range names {
@@ -287,13 +288,13 @@ func (a *Acquirer) static(
 		token.Value, token.Source = value, SourceVault
 		return token, nil
 	}
-	authCmd := provider.EffectiveAuth(profile).AuthCommand
-	if len(authCmd) == 0 {
+	if len(eff.AuthCommand) == 0 {
 		looked := strings.Join(names, ", ")
 		return Token{}, fmt.Errorf("auth: %s: %w (looked for %s)", profile.Login(), ErrNoCredential, looked)
 	}
-	return a.cache.Do(ctx, profile.Login(), Slot{Bind: "command"}, func(ctx context.Context) (Token, error) {
-		out, err := runAuthCommand(ctx, authCmd)
+	slot := Slot{Auth: profile.Auth, Bind: "command"}
+	return a.cache.Do(ctx, profile.Login(), slot, func(ctx context.Context) (Token, error) {
+		out, err := runAuthCommand(ctx, eff.AuthCommand)
 		if err != nil {
 			return Token{}, fmt.Errorf("auth: %s: %w", profile.Login(), err)
 		}
@@ -307,19 +308,31 @@ func (a *Acquirer) static(
 	})
 }
 
-// staticNames lists the env and vault names of a key or PAT: explicit secret_ref, legacy name, canonical name.
+// staticNames lists the env and vault names of a key or PAT: typed PAT ref, explicit secret_ref, legacy, canonical.
 func staticNames(provider registry.ProviderSpec, profile registry.ProfileSpec) []string {
 	eff := provider.EffectiveAuth(profile)
 	var names []string
-	add := func(name string) {
-		if name != "" && !slices.Contains(names, name) {
+	add := func(raw string) {
+		if name := cleanSecretRef(raw); name != "" && !slices.Contains(names, name) {
 			names = append(names, name)
+		}
+	}
+	if profile.Auth == reach.AuthPAT {
+		if profile.AuthSpec.PAT != nil && !profile.AuthSpec.PAT.Disabled {
+			add(profile.AuthSpec.PAT.SecretRef)
+		}
+		if eff.PAT != nil && !eff.PAT.Disabled {
+			add(eff.PAT.SecretRef)
 		}
 	}
 	add(eff.SecretRef)
 	add(profile.SecretName)
 	add(registry.SecretName(profile.Provider, profile.ID, strings.ToUpper(cmp.Or(eff.Kind, string(profile.Auth)))))
 	return names
+}
+
+func cleanSecretRef(s string) string {
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(s), "@secret:"))
 }
 
 // accountToken runs the provider's account command for a profile bound to an account; ok is false when unbound.
@@ -338,7 +351,8 @@ func (a *Acquirer) accountToken(
 	for i, arg := range acctCmd {
 		argv[i] = strings.ReplaceAll(arg, "{account}", account)
 	}
-	bound, err := a.cache.Do(ctx, profile.Login(), Slot{Bind: "account:" + account}, func(ctx context.Context) (Token, error) {
+	slot := Slot{Auth: profile.Auth, Bind: "account:" + account}
+	bound, err := a.cache.Do(ctx, profile.Login(), slot, func(ctx context.Context) (Token, error) {
 		out, err := runAuthCommand(ctx, argv)
 		if err == nil && out == "" {
 			err = ErrNoCredential
@@ -368,7 +382,7 @@ func (a *Acquirer) cli(
 		slog.Warn("auth: account token unavailable, using the provider's generic sources", "error", err)
 	}
 	// A profile naming its own secret never falls back to the provider's key: that is another account's credential.
-	name := cmp.Or(eff.SecretRef, profile.SecretName, provider.EnvKey)
+	name := cleanSecretRef(cmp.Or(eff.SecretRef, profile.SecretName, provider.EnvKey))
 	if value := a.getenv(name); value != "" {
 		token.Value, token.Source = value, SourceEnv
 		return token, nil
@@ -387,7 +401,8 @@ func (a *Acquirer) cli(
 	}
 	token.ExpiresAt = a.now().Add(commandTTL)
 	// The status command's output is discarded: it may contain account details or tokens.
-	return a.cache.Do(ctx, profile.Login(), Slot{Bind: "cli-status"}, func(ctx context.Context) (Token, error) {
+	slot := Slot{Auth: reach.AuthCLI, Bind: "cli-status"}
+	return a.cache.Do(ctx, profile.Login(), slot, func(ctx context.Context) (Token, error) {
 		if _, err := runAuthCommand(ctx, eff.AuthCommand); err != nil {
 			return Token{}, fmt.Errorf("auth: %s: cli sign-in check: %w: %w", profile.Login(), err, ErrNeedsLogin)
 		}

@@ -79,15 +79,38 @@ func buildLine(
 	sep string,
 ) string {
 	parts := make([]string, 0, 5)
-	model := flattenSingleLine(textx.Truncate(in.ModelLabel(), modelMax))
+	model := flattenSingleLine(textx.Truncate(compactModelID(in), modelMax))
 	parts = append(parts, theme.Heading(model))
 	parts = append(parts, formatContextSegment(in.Context(), barWidth, theme))
 	parts = append(parts, formatSpendSegment(in, state, theme))
-	if ws := in.WorkspaceBasename(); ws != "" && wsMax > 0 {
+	if ws := compactWorkspacePath(in); ws != "" && wsMax > 0 {
 		parts = append(parts, theme.Cyan(flattenSingleLine(textx.Truncate(ws, wsMax))))
 	}
 	parts = append(parts, formatProxySegment(state.Proxy, theme))
 	return strings.Join(parts, sep)
+}
+
+func compactModelID(in Input) string {
+	rawProfile, routed := sessionProfile()
+	if id := modelSegment(in, rawProfile, routedModelPrefix(rawProfile, routed)); id != "" {
+		return id
+	}
+	return "unknown"
+}
+
+func compactWorkspacePath(in Input) string {
+	dir := strings.TrimSpace(in.Workspace.CurrentDir)
+	if dir == "" {
+		dir = strings.TrimSpace(in.CWD)
+	}
+	if dir == "" {
+		dir = strings.TrimSpace(in.Workspace.ProjectDir)
+	}
+	if dir == "" {
+		return ""
+	}
+	home, _ := os.UserHomeDir()
+	return ShortPath(dir, home)
 }
 
 func formatContextSegment(ctx meter.Context, barCells int, theme ansi.Theme) string {

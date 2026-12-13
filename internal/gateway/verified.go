@@ -8,7 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -65,38 +65,72 @@ func verifiedRows(ctx context.Context) (*reachRows, error) {
 	if err != nil {
 		return nil, err
 	}
-	checks = dropSupersededGateway(checks)
 	rows := &reachRows{
 		checks:      checks,
-		cells:       make(map[reach.CellID]bool, len(checks)),
+		cells:       make(map[reach.CellID]bool, len(checks)*2),
 		byGWProfile: make(map[route.ProfileID][]reach.Check),
 	}
 	for _, c := range checks {
-		rows.cells[c.Cell.ID()] = true
-		if prof, ok := aiGatewayCellProfile(c.Cell); ok {
-			rows.byGWProfile[prof] = append(rows.byGWProfile[prof], c)
-		}
+		indexVerifiedCheck(rows, c)
 	}
 	reachCache.path, reachCache.rows, reachCache.stamp = path, rows, stamp
 	return rows, nil
 }
 
-// dropSupersededGateway drops legacy databricks gateway rows of a profile whose ai-gateway mirror has rows of its own.
-// Deprecated fallback (plan 2026-12-10 D2=a): the legacy group is read only until the mirror is discovered.
-func dropSupersededGateway(checks []reach.Check) []reach.Check {
-	native := map[route.ProfileID]bool{}
-	for _, c := range checks {
-		if c.Cell.Provider == route.ProviderAIGateway {
-			native[c.Cell.Profile] = true
+// indexVerifiedCheck records cell IDs plus normalized workspace gateway aliases so legacy gw-* reach.db rows resolve.
+func indexVerifiedCheck(rows *reachRows, c reach.Check) {
+	rows.cells[c.Cell.ID()] = true
+	rows.cells[c.Cell.PrincipalID()] = true
+	if c.Cell.Provider == route.ProviderAIGateway && (c.Cell.Group == "" || c.Cell.Group == reach.GroupGateway) {
+		rows.byGWProfile[c.Cell.Profile] = append(rows.byGWProfile[c.Cell.Profile], c)
+		if src, ok := registry.AIGatewaySourceProfile(c.Cell.Profile); ok {
+			norm := reach.Cell{Provider: route.ProviderDatabricks, Profile: src, Group: reach.GroupGateway, Model: c.Cell.Model}
+			rows.cells[norm.ID()] = true
+			rows.byGWProfile[src] = append(rows.byGWProfile[src], c)
+		}
+		return
+	}
+	if c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupGateway {
+		rows.byGWProfile[c.Cell.Profile] = append(rows.byGWProfile[c.Cell.Profile], c)
+		gwID := registry.AIGatewayProfileID(c.Cell.Profile)
+		rows.byGWProfile[gwID] = append(rows.byGWProfile[gwID], c)
+	}
+}
+
+// verifiedForRegistry aliases legacy SP section rows (M2M.SourceSection / cli_profile) onto their workspace profile.
+func verifiedForRegistry(reg *registry.Registry, base map[reach.CellID]bool) map[reach.CellID]bool {
+	if reg == nil || len(base) == 0 {
+		return base
+	}
+	spec, ok := reg.Provider(route.ProviderDatabricks)
+	if !ok {
+		return base
+	}
+	aliases := map[string]route.ProfileID{}
+	for _, prof := range reg.DatabricksProfiles() {
+		eff := spec.EffectiveAuth(prof)
+		if eff.M2M != nil && eff.M2M.SourceSection != "" && eff.M2M.SourceSection != string(prof.ID) {
+			aliases[eff.M2M.SourceSection] = prof.ID
+		}
+		if cliProf, ok := prof.Options["cli_profile"].(string); ok && cliProf != "" && cliProf != string(prof.ID) {
+			aliases[cliProf] = prof.ID
 		}
 	}
-	if len(native) == 0 {
-		return checks
+	if len(aliases) == 0 {
+		return base
 	}
-	return slices.DeleteFunc(checks, func(c reach.Check) bool {
-		return c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupGateway &&
-			native[registry.AIGatewayProfileID(c.Cell.Profile)]
-	})
+	out := make(map[reach.CellID]bool, len(base))
+	for id, v := range base {
+		out[id] = v
+		s := string(id)
+		for srcSec, dstProf := range aliases {
+			prefix := string(route.ProviderDatabricks) + "·" + srcSec + "/"
+			if rest, found := strings.CutPrefix(s, prefix); found {
+				out[reach.CellID(string(route.ProviderDatabricks)+"·"+string(dstProf)+"/"+rest)] = v
+			}
+		}
+	}
+	return out
 }
 
 // loadVerifiedCells is the planner's view of the snapshot; a missing or unreadable store yields an empty set, which
@@ -161,12 +195,13 @@ func markCellUnserved(stateDir string, reg *registry.Registry) func(route.Resolv
 		if err != nil {
 			ep = t.Endpoint
 		}
+		authKind := cmp.Or(reach.AuthKind(t.PrincipalAuth()), reach.AuthKind(spec.EffectiveAuth(prof).Kind))
 		chk := reach.Check{
 			Schema: reach.MatrixSchema,
 			Cell: reach.Cell{
 				Provider: t.Provider, Profile: t.Profile, Group: group, Model: t.Model,
 				Host: cmp.Or(prof.WorkspaceHost, prof.Endpoint.Host),
-				Auth: reach.AuthKind(spec.EffectiveAuth(prof).Kind),
+				Auth: authKind,
 			},
 			Served: cmp.Or(t.Served, route.ModelID(t.DisplayModel())), Wire: t.Wire, Endpoint: ep,
 			Status: reach.CheckFail, HTTPStatus: ce.StatusCode, ErrorKind: cmp.Or(ce.Reason, string(ce.Kind)),

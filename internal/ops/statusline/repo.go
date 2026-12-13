@@ -25,20 +25,17 @@ const (
 // emptyTree is git's well-known empty tree, the diff base for a repository with no commits yet.
 const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
-func resolveCheckout(cwd string) (repo, commonDir, root string) {
+func resolveRepo(cwd string) (repo, commonDir string) {
 	probe := cwd
 	if probe == "" {
 		probe = "."
 	}
 	repo, err := paths.RepoRoot(probe)
 	if err != nil {
-		return "", "", cwd
+		return "", ""
 	}
 	commonDir, _ = paths.GitCommonDir(repo)
-	if commonDir != "" && filepath.Base(commonDir) == ".git" {
-		return repo, commonDir, filepath.Dir(commonDir)
-	}
-	return repo, commonDir, repo
+	return repo, commonDir
 }
 
 // treeDiffStatRepo counts the branch's lines against its base (committed, uncommitted and untracked) and names the

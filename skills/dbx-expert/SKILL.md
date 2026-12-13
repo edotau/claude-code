@@ -1,138 +1,102 @@
 ---
 name: dbx-expert
 description: >-
-  Databricks proxy routing, auth/quota errors (401/403/404/429/503), profiles, and usage. Use for Databricks CLI/SDK
-  jobs, clusters, tables, bundles, SQL, Unity Catalog, or proxy diagnosis.
+  Databricks 3-workspace proxy routing, Unity AI Gateway, auth/quota diagnosis (401/403/404/429/503), and platform
+  workflows. Use for Databricks CLI/SDK jobs, clusters, Unity Catalog, SQL, DABs, Lakebase, AI Runtime (`air`), or
+  proxy routing across `dev`, `qa`, and `prod`.
 schema: 1
 metadata:
   scope: harness
   paths:
     - "internal/provider/databricks/**"
+    - "internal/gateway/**"
     - "internal/ops/usage/**"
     - "internal/provider/**"
     - "internal/proxy/**"
     - "internal/observe/**"
-  version: "1.0.0"
+  version: "2.0.0"
 ---
 
 # Databricks (dbx-expert)
 
-Resolve the model route separately from workspace authentication, then diagnose the failing layer. For workspace
-work, use the vendor CLI or SDK. An agent is a vendor CLI; `pi` is a runner, not an agent. A profile is an account,
-a provider is an endpoint platform, and a model is a plain id.
+Separate model routing from workspace authentication, then inspect the failing layer. Across all five harness agents
+(`claude`, `codex`, `copilot`, `gemini`/`agy`, `opencode`; `pi` is a runner, never an agent), `provider` names an
+endpoint platform, `profile` names a workspace account (`dev`, `qa`, `prod`), and `model` is a plain id. Never write
+real workspace hostnames or tokens; use `<workspace host>`, `<profile>`, and `@secret:DATABRICKS_<WS>_M2M`.
 
 | Task | Reference |
 | --- | --- |
-| Diagnose HTTP errors or an incomplete stream | [errors](references/errors.md) |
-| Compare wire paths, model metadata and translation | [wires](references/wires.md) |
-| Sign in with the vendor CLI, inspect jobs or tables, deploy bundles, run SQL | [cli](references/cli.md) |
-| Write Python for auth, clusters/jobs, SQL, Unity Catalog, serving or vector search | [sdk](references/sdk.md) |
-| Run a CPU workload through a cluster SSH connection | [remote-compute](references/remote-compute.md) |
+| Diagnose proxy, auth, UC `403`, rollout, `429`, or U2M OAuth failures | [errors](references/errors.md) |
+| Compare `/serving-endpoints` vs `/ai-gateway` wires, `/p/<profile>[/g]`, and losses | [wires](references/wires.md) |
+| Configure and query Unity AI Gateway (`system.ai.*`), UC grants, and budgets | [unity-gateway](references/unity-gateway.md) |
+| Run `bin/databricks` (`-p dev\|qa\|prod`), UC, SQL/`aitools`, DABs, Apps, Lakebase | [cli](references/cli.md) |
+| Run ephemeral `uv` + `databricks-sdk` Python with in-memory vault credentials | [sdk](references/sdk.md) |
+| Submit Databricks AI Runtime (`databricks air`) serverless GPU training runs | [air](references/air.md) |
+| Run CPU benchmarks over a dedicated cluster driver SSH tunnel | [remote-compute](references/remote-compute.md) |
 
-## The shape
+## Three-workspace architecture
 
-The implementation separates routing (`internal/provider/routing`), credentials (`internal/provider/auth`),
-serving inventory (`internal/provider/inventory`) and request forwarding (`internal/proxy`). The intended request
-path is agent → loopback proxy → configured upstream base plus wire path. The proxy uses `/v1/...` paths, optionally
-under `/d/<dispatch>`; the old `/p/<profile>/` shape is not supported here.
+`DefaultApp` registers live `databricks`, `gateway`, `usage`, `vault`, `remote`, and `statusline` verbs backed by the
+loopback proxy daemon (`127.0.0.1:18765`, `claude-code gateway proxy --status`).
 
-Check the actual command surface with `claude-code -h`. This binary exposes gateway previews and vault operations,
-but `internal/cli/root.go:DefaultApp` does not register Databricks or usage handlers and gives the gateway a nil
-proxy controller. Source packages are not proof of a runnable login, model dispatch or cost report.
+- **Three profiles, zero `gw-*` mirrors, zero `state/databricks/` files:** human flags and the `providers` vault
+  overlay hold `dev`, `qa`, and `prod` with plain `workspace_host` (`https://<workspace>.cloud.databricks.com`) and
+  plain `m2m.client_id`. Plain metadata keeps `pick.Plan` zero-I/O and keeps non-secrets out of `hooks/mask`.
+- **Principal × surface matrix:** each workspace expands internally into up to two runtime principal cells (`(ws, m2m)`
+  priority 0 for headless service-principal lead; `(ws, oauth)` priority 1 for user ACLs and additive `$100/user/mo`
+  capacity) across two surfaces: `serving` (`databricks-<id>` via `/p/<profile>`) and `gateway` (`system.ai.<id>` via
+  `/p/<profile>/g`).
+- **Vault-sealed secrets & hold isolation:** actual secrets (`@secret:DATABRICKS_<WS>_M2M`,
+  `@secret:DATABRICKS_<WS>_PAT`, `@secret:DATABRICKS_<WS>_OAUTH`) live only in `state/vault-v1.db` (`claude-code vault
+  ls secrets`, `vault ls overlay`). `auth.Cache` keys tokens by `(LoginID, AuthKind)`; `quota.Tracker` isolates holds
+  by `(LoginID, AuthKind, Surface, ModelID)`.
 
-## Which profile runs
-
-```bash
-claude-code gateway resolve <agent> --provider databricks --profile <profile> --model <model> --format json
-```
-
-This produces a route plan without contacting a workspace. Inspect `hops`, wire/runner, `skipped`, and `reason`.
-Exit 1 means a planning error or no hops; exit 2 is command usage. Use a plain model id, not a profile-prefixed string.
-`--fallback none` makes the single-route intent explicit; the other supported modes are `pin`, `agents` and `all`.
-
-The gateway reads registry defaults and the `providers` vault overlay, not the dynamic `~/.databrickscfg` merge.
-A vendor CLI profile need not appear in the gateway. Unknown login health and catalog models can enter a preview
-without a live serving listing: a resolved route is not proof of a working credential or successful inference.
-
-## Who signs in
-
-The Databricks ops package merges registry profiles and INI sections. A registry profile's `options.cli_profile`
-selects its section; otherwise its id is used. `ResolveProfile` requires an explicit profile when several exist.
-Keep actual hosts, file contents and tokens out of reports; use `<profile>` and `<workspace host>` placeholders.
-
-- Service-principal acquisition uses registry/vault inputs, with INI fallback. The cache binds the token to host,
-  client id and credential, with a one-minute expiry skew.
-- Static key/PAT acquisition checks environment, vault, then the provider's auth command. Source precedence differs
-  by auth kind; a valid user login does not establish that the SP credential is valid.
-- `internal/provider/databricks/login.go:Login` uses user OAuth PKCE for OAuth profiles or `User=true`; otherwise it
-  verifies the configured credential. Its OAuth token cache persists through the vault.
-- The harness login handler is not reachable in this binary. Vendor login is a separate working flow documented
-  in [cli](references/cli.md); it updates the vendor profile, not the harness vault.
-
-Inspect stored names rather than credential values:
+## Workspace & credential CLI
 
 ```bash
-claude-code vault ls secrets
-claude-code vault ls overlay
+claude-code databricks import [~/.databrickscfg] [--apply] [--format text|json]
+claude-code databricks profiles [--format text|json]
+claude-code databricks check [-p dev|qa|prod] [--format text|json]
+claude-code databricks login [-p dev|qa|prod] [--user] [--port N] [--no-browser | --paste | --remote HOST]
+claude-code databricks token [-p dev|qa|prod] [--auth m2m|oauth|pat] [--format text|json]
+claude-code databricks api /api/<path> [-p dev|qa|prod]
+claude-code databricks env [-p dev|qa|prod] [--auth m2m|oauth] [--exec -- <cmd...>]
+claude-code databricks credential --host https://<workspace>.cloud.databricks.com
 ```
 
-Credentials, environment entries and overlays are separate vault buckets. A `providers` overlay describes routes;
-it is not itself a login. Stored credentials belong in the vault, not in command examples or tracked configuration.
+- `databricks import` groups INI sections by normalized host into `dev`, `qa`, and `prod`, seals secrets only, prints
+  `@secret:<NAME>` references, and purges legacy `AI_GATEWAY_GW_*` and `DATABRICKS_DIGITALBTD_*` keys on `--apply`.
+- `databricks check` probes `SP`, `OAUTH`, `SERVING`, and `GATEWAY` per workspace (reporting `state.ready` and
+  `state.config_update`; unsigned `u2m` renders `idle` when `m2m` is `ok`).
+- **`bin/databricks` shim (`claude-code install`):** resolves the native vendor CLI, injects minted `DATABRICKS_HOST` +
+  `DATABRICKS_TOKEN` (`m2m` -> `oauth`) in memory via `databricks env`, consumes `-p`/`--profile`, scrubs conflicting
+  Unified Auth env vars (`DATABRICKS_CONFIG_PROFILE`, `DATABRICKS_CLIENT_ID`, `DATABRICKS_CLIENT_SECRET`,
+  `DATABRICKS_AUTH_TYPE`), and sets `DATABRICKS_CLI_DISABLE_TELEMETRY=1`.
+- **Unified Tailscale `--remote`:** `claude-code --remote <host> databricks check|login|api` routes both outbound HTTP
+  egress (SOCKS5h or `tailnet_exit`) and native OS browser sign-in (`OpenURLForward` on bound port `8020..8040` across
+  Windows OpenSSH `wks`, macOS, and Linux, with zero WSL or remote `claude-code` binary dependency). Vault
+  `REMOTE_HOST` auto-applies only to interactive `databricks login` browser open; routine `check`/`api`/refresh calls
+  run local Go HTTP unless `--remote` is passed.
 
-## Tokens to the proxy
+## Routing, discovery & usage
 
-The proxy's session credential is distinct from an upstream Databricks credential. `internal/proxy/session` tracks
-session attribution without storing token values; the daemon validates a client token before calling its planner.
-A local 401 for a missing session token is therefore not evidence of an expired workspace login.
+```bash
+claude-code gateway resolve <agent> [--pool databricks|ai-gateway] [--provider databricks|ai-gateway] \
+  [-p dev|qa|prod] [--model <plain-id>] [--format json]
+claude-code gateway models --discover [--group serving|gateway|all] [--mode subset|full]
+claude-code usage [--since 7d|30d] [--cost]
+claude-code usage sync
+```
 
-This CLI has no session-token minting command. Do not treat old token-helper commands or named-client-token
-flags as part of this build. `claude-code gateway proxy --status` says whether the daemon is running; a help
-page alone is not operational proof.
+- `--provider ai-gateway` and `--pool ai-gateway` map onto `provider=databricks` + `surface=gateway` across
+  `dev`/`qa`/`prod`. Inspect `hops`, wire, runner, `skipped`, and `reason`; a planned hop is not an inference probe.
+- `gateway models --discover` probes live cells, writes verified reachability to `state/providers/reach.db`, and caches
+  per-host Unity AI Gateway listings under `databricks:gateway:<host>` in `state/providers/served-cache.json`.
+- `usage` and `usage sync` index `state/usage/ledger.jsonl` into `state/usage/ledger.db` using integer micro-USD per
+  million tokens, separating API-billed USD from subscription shadow USD.
 
-## Add or check a model
+## Evidence boundaries
 
-The vendor's serving-endpoint listing is available in [cli](references/cli.md). Use its exact id and workspace when
-comparing a gateway preview. A listed endpoint, even one marked ready, has not yet answered an inference request.
-
-`claude-code databricks profiles` lists profiles from `~/.databrickscfg` and the registry,
-`claude-code databricks check [--profile <profile>]` probes every configured account (or one profile), and
-`claude-code databricks login [--profile <profile>]` signs in every configured workspace with U2M OAuth + M2M (or one profile).
-The check (`internal/provider/databricks/check.go:CheckProfile`) probes SP/user OAuth and lists serving endpoints;
-it does not send a tiny streamed inference request. It can return cached models after a failed check,
-flagged by `cached: true` and a
-`*` on the ready count. The listing's default TTL is 24 hours; the gateway currently ignores that freshness flag.
-
-The listing fetcher omits embeddings and marks only `READY` endpoints ready. Gateway cells currently use the
-provider's wire rather than each listed model's wire and do not require served readiness.
-See [wires](references/wires.md).
-The CLI has no model discovery/apply/drop operation. A proxy cooldown on an unserved model is not permanent deletion.
-
-## Prompt caching
-
-Keep cache reads and cache writes distinct from fresh input tokens. Translation can lose cache-control information;
-a same-wire request is preferable when preserving native features matters. Compare the recorded translation losses
-and usage fields rather than assuming a requested cache policy was honored. See [wires](references/wires.md).
-
-## Cost
-
-`internal/ops/usage` reports indexed usage by day, agent, provider, profile and model. Its sync operation follows the
-ledger log and imports vendor sessions through `internal/observe/usageimport`, updating the index and cursors.
-`claude-code usage [--since 7d|30d|YYYY-MM-DD] [--cost]` prints the report and `claude-code usage sync` runs
-the import; both read `state/usage/ledger.jsonl` and `state/usage/ledger.db`.
-
-Distinguish tokens, charged USD and shadow USD. Databricks defaults to API billing; subscription estimates belong
-in shadow spend. `internal/observe/price` selects an effective-dated provider/model row, then a wildcard provider.
-Rates are integer micro-USD per million tokens, not decimal USD per million. Missing prices yield estimated spend
-without a price reference, so zero dollars alone does not establish free usage. Reports are not workspace invoices.
-
-`internal/observe/budget` reports settled calendar totals. Neither a route preview nor a budget declaration measures
-spend. Include the period, billing kind, price reference or missing-price status, and billed versus shadow USD.
-The binary has no price editor command.
-
-## Gotchas
-
-- Separate evidence: route resolved; identity acquired; listing fetched; inference completed; usage recorded.
-  Report only observed steps, with failure origin, HTTP status, classified reason and evidence age.
-- A stream that has started cannot transparently move to a new upstream. Treat partial output as incomplete.
-- Workspace metadata can expose identity details. Summarize with placeholders rather than pasting response bodies.
-- SDK and vendor CLI authentication do not implicitly import credentials into the harness vault.
+- Report observed layers separately: route resolved, token minted, endpoint listed, inference completed, usage logged.
+- Once streaming bytes reach the client, the proxy walker cannot retry on another hop; treat truncated streams as
+  partial failures.

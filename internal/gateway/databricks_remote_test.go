@@ -3,113 +3,99 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
-	"net"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/edotau/claude-code/internal/tools/remote"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
-func TestIsSelfLoginHostDetectsWSLSelfAndPreservesPeer(t *testing.T) {
-	origHost, origSSH, origIfaces, origLookup := localHostnameFn, resolveSSHHostFn, localInterfaceIPs, lookupHostIPsFn
+func TestResolveLoginMachineUsesTailscaleSelfAndNickname(t *testing.T) {
+	origLookup, origHost := lookupMachineFn, localHostnameFn
 	t.Cleanup(func() {
+		lookupMachineFn = origLookup
 		localHostnameFn = origHost
-		resolveSSHHostFn = origSSH
-		localInterfaceIPs = origIfaces
-		lookupHostIPsFn = origLookup
 	})
 
 	ctx := context.Background()
-	localInterfaceIPs = func() map[string]bool {
-		return map[string]bool{"100.103.138.44": true}
-	}
-	lookupHostIPsFn = func(_ context.Context, host string) []net.IP {
-		if host == "wks0003289670.tailbb611b.ts.net" {
-			return []net.IP{net.ParseIP("100.103.138.44")}
+	client := remote.New(remote.Options{})
+
+	// Tailscale resolves wks to Self -> local browser path (no SSH loop).
+	lookupMachineFn = func(_ context.Context, _ *remote.Client, host string) (remote.Machine, error) {
+		if host == "wks" {
+			return remote.Machine{Name: "wks0003289670-1", DNSName: "wks0003289670-1.tailbb611b.ts.net", OS: "windows", Self: true}, nil
 		}
-		return nil
+		return remote.Machine{}, errors.New("not found")
+	}
+	if _, ok := resolveLoginMachine(ctx, client, "wks", false, ""); ok {
+		t.Fatal("resolveLoginMachine(Self) = true, want false")
 	}
 
-	// Running ON WSL (WKS0003289670) with vault REMOTE_HOST=wks and no ssh-config alias -> treated as self.
-	localHostnameFn = func() (string, error) { return "WKS0003289670", nil }
-	resolveSSHHostFn = func(_ context.Context, target string) string { return target }
-	if !isSelfLoginHost(ctx, "wks") {
-		t.Fatal("isSelfLoginHost(wks on WKS0003289670) = false, want true")
+	// Tailscale resolves wks on Mac Studio to online Windows peer -> remote browser forward.
+	lookupMachineFn = func(_ context.Context, _ *remote.Client, host string) (remote.Machine, error) {
+		if host == "wks" {
+			return remote.Machine{Name: "wks0003289670-1", DNSName: "wks0003289670-1.tailbb611b.ts.net", OS: "windows", Online: true}, nil
+		}
+		return remote.Machine{}, errors.New("not found")
 	}
-	if !isSelfLoginHost(ctx, "wks0003289670.tailbb611b.ts.net") {
-		t.Fatal("isSelfLoginHost(wks MagicDNS on WKS0003289670) = false, want true")
+	m, ok := resolveLoginMachine(ctx, client, "wks", false, "")
+	if !ok || m.Name != "wks0003289670-1" || !m.IsWindows() {
+		t.Fatalf("resolveLoginMachine(wks peer) = (%+v, %v), want online Windows peer", m, ok)
 	}
 
-	// Running ON Mac Studio (EricsMacStudio) where ssh -G wks resolves to wks0003289670.tailbb611b.ts.net -> NOT self.
-	localHostnameFn = func() (string, error) { return "EricsMacStudio", nil }
-	localInterfaceIPs = func() map[string]bool { return map[string]bool{"100.80.29.57": true} }
-	resolveSSHHostFn = func(_ context.Context, target string) string {
-		if target == "wks" {
-			return "wks0003289670.tailbb611b.ts.net"
-		}
-		return target
-	}
-	if isSelfLoginHost(ctx, "wks") {
-		t.Fatal("isSelfLoginHost(wks on EricsMacStudio) = true, want false")
+	// Paste/no-browser flow ignores ambient REMOTE_HOST unless --remote is explicit.
+	t.Setenv(loginRemoteVar, "wks")
+	if _, ok := resolveLoginMachine(ctx, client, "", true, ""); ok {
+		t.Fatal("resolveLoginMachine(otherFlow without explicit --remote) = true, want false")
 	}
 }
 
-func TestRemoteForwardSessionClosesPreviousBeforeNextAndRetriesStalePort(t *testing.T) {
+type closerFunc func() error
+
+func (f closerFunc) Close() error { return f() }
+
+func TestRemoteOpenSessionExtractsDynamicBoundPortAndClosesPrevious(t *testing.T) {
 	ctx := context.Background()
-	var active, maxConcurrent, calls, reaps atomic.Int32
-	fwd := func(_ context.Context, host string, _ int, _ []string, stdin io.Reader, _ io.Writer) (remote.Result, error) {
-		if calls.Add(1) == 1 {
-			return remote.Result{Machine: host, ExitCode: 255, SSHFailed: true}, nil
+	var active, maxConcurrent atomic.Int32
+	var seenPorts []int
+	openFwd := func(_ context.Context, _ remote.Machine, port int, _ string, _ io.Writer) (io.Closer, error) {
+		seenPorts = append(seenPorts, port)
+		cur := active.Add(1)
+		for {
+			prev := maxConcurrent.Load()
+			if cur <= prev || maxConcurrent.CompareAndSwap(prev, cur) {
+				break
+			}
 		}
-		trackPeak(&active, &maxConcurrent)
-		defer active.Add(-1)
-		_, _ = io.Copy(io.Discard, stdin)
-		return remote.Result{Machine: host, ExitCode: 0}, nil
+		return closerFunc(func() error {
+			active.Add(-1)
+			return nil
+		}), nil
 	}
 	var errBuf bytes.Buffer
 	mode := dbxLoginMode{
-		remote: "wks", port: 8020, forwardFn: fwd,
-		reapFn: func(context.Context, string) { reaps.Add(1) },
+		hasRemote: true,
+		machine:   remote.Machine{Name: "wks0003289670-1", DNSName: "wks0003289670-1.tail.ts.net", OS: "windows"},
+		openFwdFn: openFwd,
 	}
 	openFn, closeFn := mode.opener(ctx, verb.IO{Out: io.Discard, Err: &errBuf})
-	if err := openFn("https://dev.cloud.databricks.com/oidc/v1/authorize?state=1"); err != nil {
+	if err := openFn("https://dev.example/oidc/v1/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A8023&state=1"); err != nil {
 		t.Fatalf("openFn(dev): %v", err)
 	}
-	waitUntil(t, func() bool { return active.Load() > 0 })
-	if reaps.Load() != 1 {
-		t.Fatalf("reaps = %d, want 1", reaps.Load())
-	}
-	if err := openFn("https://prod.cloud.databricks.com/oidc/v1/authorize?state=2"); err != nil {
+	if err := openFn("https://prod.example/oidc/v1/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A8024&state=2"); err != nil {
 		t.Fatalf("openFn(prod): %v", err)
 	}
-	waitUntil(t, func() bool { return calls.Load() >= 3 })
 	closeFn()
 	if maxConcurrent.Load() > 1 || active.Load() != 0 {
-		t.Fatalf("concurrency=(max=%d, active=%d), want (<=1, 0)", maxConcurrent.Load(), active.Load())
+		t.Fatalf("concurrency=(max=%d, active=%d), want (1, 0)", maxConcurrent.Load(), active.Load())
+	}
+	if len(seenPorts) != 2 || seenPorts[0] != 8023 || seenPorts[1] != 8024 {
+		t.Fatalf("seenPorts = %v, want [8023 8024]", seenPorts)
 	}
 	if strings.Contains(errBuf.String(), "falling back to manual URL") {
 		t.Fatalf("unexpected fallback message: %s", errBuf.String())
-	}
-}
-
-func trackPeak(active, maxConcurrent *atomic.Int32) {
-	cur := active.Add(1)
-	for {
-		prev := maxConcurrent.Load()
-		if cur <= prev || maxConcurrent.CompareAndSwap(prev, cur) {
-			return
-		}
-	}
-}
-
-func waitUntil(t *testing.T, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for !cond() && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
 	}
 }

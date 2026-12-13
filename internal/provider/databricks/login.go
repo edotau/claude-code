@@ -196,6 +196,17 @@ func pickU2MTarget(g workspaceGroup) registry.ProfileSpec {
 	return p
 }
 
+func oauthPrincipalForLogin(prov registry.ProviderSpec, prof registry.ProfileSpec) registry.ProfileSpec {
+	for _, p := range prof.Principals(prov) {
+		if p.Auth == reach.AuthOAuth {
+			return p
+		}
+	}
+	target := prof.Clone()
+	target.Auth = reach.AuthOAuth
+	return target
+}
+
 func acquireOrLoginU2M(
 	ctx context.Context,
 	prov registry.ProviderSpec,
@@ -204,10 +215,9 @@ func acquireOrLoginU2M(
 	opts LoginOpts,
 	host string,
 ) (LoginResult, error) {
-	target := prof.Clone()
-	target.Auth = reach.AuthOAuth
+	target := oauthPrincipalForLogin(prov, prof)
 	_ = acq.ForgetOAuth(ctx, target)
-	if tok, err := acq.AcquireExact(ctx, prov, target); err == nil && tok.Value != "" {
+	if tok, err := acq.AcquireForAuth(ctx, prov, prof, reach.AuthOAuth); err == nil && tok.Value != "" {
 		return buildLoginResult(target, host, tok, ""), nil
 	}
 	return runOAuthLogin(ctx, prov, target, acq, opts, host)
@@ -223,14 +233,17 @@ func runOAuthLogin(
 ) (LoginResult, error) {
 	target := prof.Clone()
 	target.Auth = reach.AuthOAuth
-	if target.Options == nil {
-		target.Options = make(map[string]any)
-	}
 	if opts.Port > 0 {
+		if target.Options == nil {
+			target.Options = make(map[string]any)
+		}
 		portStr := strconv.Itoa(opts.Port)
 		target.Options["redirect_port"] = portStr
 		if _, hasURL := target.Options["redirect_url"]; !hasURL {
 			target.Options["redirect_url"] = "http://localhost:" + portStr
+		}
+		if target.AuthSpec.U2M != nil {
+			target.AuthSpec.U2M.RedirectPort = opts.Port
 		}
 	}
 	var capturedURL string
@@ -294,13 +307,16 @@ func withGatewayHost(prof registry.ProfileSpec, host string) registry.ProfileSpe
 func mintOneM2M(
 	ctx context.Context, prov registry.ProviderSpec, prof registry.ProfileSpec, acq *auth.Acquirer,
 ) (auth.Token, bool, error) {
-	target := prof.Clone()
-	target.Auth = reach.AuthM2M
-	slot := auth.Slot{SecretName: registry.SecretName(target.Provider, target.ID, "M2M_ACCESS")}
-	if err := acq.Cache().Forget(ctx, target.Login(), slot); err != nil {
+	providerID := cmp.Or(prof.Provider, prov.ID, route.ProviderDatabricks)
+	login := providerID.Login(prof.ID)
+	slot := auth.Slot{
+		Auth:       reach.AuthM2M,
+		SecretName: registry.SecretName(providerID, prof.ID, suffixAccess),
+	}
+	if err := acq.Cache().Forget(ctx, login, slot); err != nil {
 		return auth.Token{}, false, err
 	}
-	tok, err := acq.AcquireExact(ctx, prov, target)
+	tok, err := acq.AcquireForAuth(ctx, prov, prof, reach.AuthM2M)
 	if errors.Is(err, auth.ErrNoCredential) {
 		return auth.Token{}, false, nil
 	}
@@ -308,7 +324,7 @@ func mintOneM2M(
 		return auth.Token{}, true, err
 	}
 	if tok.Value == "" {
-		return auth.Token{}, true, fmt.Errorf("databricks: %s: empty M2M token", target.Login())
+		return auth.Token{}, true, fmt.Errorf("databricks: %s: empty M2M token", login)
 	}
 	return tok, true, acq.Cache().PersistErr()
 }

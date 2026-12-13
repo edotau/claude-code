@@ -45,6 +45,7 @@ type PlanInput struct {
 	Model         route.ModelID
 	Profile       route.ProfileID
 	TargetProfile route.ProfileID
+	Surface       route.Surface
 	Claims        auth.SessionClaims
 	Dispatch      ids.DispatchID
 	Team          team.Team
@@ -437,7 +438,7 @@ func (s *Server) Handler() http.Handler {
 			s.jev.serve(w, r)
 			return
 		}
-		profile, dispatch, slot, rest := splitPathTags(r.URL.Path)
+		profile, surface, dispatch, slot, rest := splitPathTagsSurface(r.URL.Path)
 		wire, model, stream, ok := wireOf(rest)
 		if !ok {
 			http.NotFound(w, r)
@@ -448,7 +449,9 @@ func (s *Server) Handler() http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		s.serveCall(w, r, callShape{wire: wire, model: model, stream: stream, profile: profile, dispatch: dispatch, slot: slot})
+		s.serveCall(w, r, callShape{
+			wire: wire, model: model, stream: stream, profile: profile, surface: surface, dispatch: dispatch, slot: slot,
+		})
 	})
 }
 
@@ -477,15 +480,26 @@ type callShape struct {
 	model    route.ModelID
 	stream   bool
 	profile  route.ProfileID
+	surface  route.Surface
 	dispatch ids.DispatchID
 	slot     string
 }
 
 // splitPathTags extracts optional /p/<profile>, /d/<tag>, and /s/<slot> prefixes before the wire endpoint path.
 func splitPathTags(path string) (route.ProfileID, ids.DispatchID, string, string) {
+	profile, _, dispatch, slot, rest := splitPathTagsSurface(path)
+	return profile, dispatch, slot, rest
+}
+
+// splitPathTagsSurface also extracts the /g gateway surface tag (/p/<profile>/g/... or /g/...).
+func splitPathTagsSurface(path string) (route.ProfileID, route.Surface, ids.DispatchID, string, string) {
 	var profile route.ProfileID
+	var surface route.Surface
 	if p, tail, ok := cutSegment(path, "/p/"); ok {
 		profile, path = route.ProfileID(p), tail
+	}
+	if tail, ok := strings.CutPrefix(path, "/g/"); ok && tail != "" {
+		surface, path = route.SurfaceGateway, "/"+tail
 	}
 	var dispatch ids.DispatchID
 	if d, tail, ok := cutSegment(path, "/d/"); ok {
@@ -495,7 +509,12 @@ func splitPathTags(path string) (route.ProfileID, ids.DispatchID, string, string
 	if s, tail, ok := cutSegment(path, "/s/"); ok {
 		slot, path = s, tail
 	}
-	return profile, dispatch, slot, path
+	if surface == "" {
+		if tail, ok := strings.CutPrefix(path, "/g/"); ok && tail != "" {
+			surface, path = route.SurfaceGateway, "/"+tail
+		}
+	}
+	return profile, surface, dispatch, slot, path
 }
 
 // cutSegment splits <prefix><value>/<tail> into value and /<tail>; an empty value or missing tail is no match.
@@ -638,9 +657,13 @@ func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionCla
 		}
 	}
 	targetProfile := route.ProfileID(strings.TrimSpace(r.Header.Get(servers.HeaderTargetProfile)))
+	surface := shape.surface
+	if surface == "" && strings.HasPrefix(string(model), "system.ai.") {
+		surface = route.SurfaceGateway
+	}
 	in := PlanInput{
 		Wire: shape.wire, Model: model, Profile: shape.profile, TargetProfile: targetProfile,
-		Claims: claims, Dispatch: dispatch,
+		Surface: surface, Claims: claims, Dispatch: dispatch,
 	}
 	if t := s.teams(); t != nil {
 		kind := team.Of(team.Facts{Interactive: dispatch == ""})

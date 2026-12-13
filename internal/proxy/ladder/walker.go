@@ -164,7 +164,7 @@ func (w *Walker) Order(hops []route.Hop) []route.Hop {
 	ready := make([]route.Hop, 0, len(hops))
 	var held []route.Hop
 	for _, h := range hops {
-		if ok, _ := w.cfg.Quota.Available(h.Route.Login, h.Route.Model, now); ok {
+		if ok, _ := w.available(h.Route, now); ok {
 			ready = append(ready, h)
 		} else {
 			held = append(held, h)
@@ -200,7 +200,7 @@ func (w *Walker) walk(ctx context.Context, call Call, src dialect.Codec, out *cl
 	if len(hops) == 0 {
 		return &upstream.CallError{Kind: upstream.ErrUnserved, Reason: "no_target", Message: call.Plan.Reason}
 	}
-	reminted, waited := map[route.LoginID]bool{}, map[route.LoginID]bool{}
+	reminted, waited := map[string]bool{}, map[string]bool{}
 	var last, refused *upstream.CallError
 	var tried route.ProviderID
 	sent, onSub := 0, w.onSubscription(call.Plan)
@@ -216,7 +216,7 @@ func (w *Walker) walk(ctx context.Context, call Call, src dialect.Codec, out *cl
 			served := hop.Route
 			res.Served = &served
 			if w.cfg.Quota != nil {
-				w.report(w.cfg.Quota.RecordSuccess(served.Login, served.Model, w.cfg.Now()))
+				w.report(w.recordSuccess(served, w.cfg.Now()))
 			}
 			return nil
 		}
@@ -290,7 +290,7 @@ func (w *Walker) skipHeld(t route.Resolved, res *Result) bool {
 	if w.cfg.Quota == nil {
 		return false
 	}
-	ok, until := w.cfg.Quota.Available(t.Login, t.Model, w.cfg.Now())
+	ok, until := w.available(t, w.cfg.Now())
 	if ok {
 		return false
 	}
@@ -313,7 +313,7 @@ func (w *Walker) RetryAfter(hops []route.Hop, ce *upstream.CallError) time.Durat
 	now := w.cfg.Now()
 	var soonest time.Time
 	for _, h := range hops {
-		ok, until := w.cfg.Quota.Available(h.Route.Login, h.Route.Model, now)
+		ok, until := w.available(h.Route, now)
 		if ok {
 			return wait
 		}
@@ -349,18 +349,19 @@ const (
 
 // after decides what follows a failed try: replay once after a re-mint or a short subscription limit, move on, or stop.
 func (w *Walker) after(
-	ctx context.Context, t route.Resolved, ce *upstream.CallError, out *clientWriter, reminted, waited map[route.LoginID]bool,
+	ctx context.Context, t route.Resolved, ce *upstream.CallError, out *clientWriter, reminted, waited map[string]bool,
 ) step {
 	if out.wrote || ctx.Err() != nil {
 		return stepStop
 	}
-	if ce.Kind == upstream.ErrAuth && ce.StatusCode != http.StatusForbidden && !reminted[t.Login] && w.cfg.Sender.Remint(ctx, t.Login) {
-		reminted[t.Login] = true
+	key := w.hopKey(t)
+	if ce.Kind == upstream.ErrAuth && ce.StatusCode != http.StatusForbidden && !reminted[key] && w.remint(ctx, t) {
+		reminted[key] = true
 		return stepReplay
 	}
 	rule := w.noteFailure(t, ce)
-	if rule == meter.BillingRuleRetry && !waited[t.Login] && pause(ctx, ce.RetryAfter) {
-		waited[t.Login] = true
+	if rule == meter.BillingRuleRetry && !waited[key] && pause(ctx, ce.RetryAfter) {
+		waited[key] = true
 		return stepReplay
 	}
 	if ce.MovesOn() || ce.Reason == reasonRefused {
@@ -427,7 +428,7 @@ func (w *Walker) exchange(
 		return upstream.AsCallError(err), 0, 0, rep
 	}
 	if w.cfg.Quota != nil {
-		w.report(w.cfg.Quota.RecordHeaders(target.Login, target.Model, resp.Header, w.cfg.Now()))
+		w.report(w.recordHeaders(target, resp.Header, w.cfg.Now()))
 	}
 	setLossHeader(out, rep)
 	var usage meter.Usage
@@ -651,9 +652,9 @@ func (w *Walker) noteQuota(t route.Resolved, ce *upstream.CallError, now time.Ti
 			Quota: ce.Kind == upstream.ErrQuota, RetryAfter: ce.RetryAfter,
 		})
 	}
-	if g, ok := w.cfg.Quota.(gatewayRecorder); ok && ce.Gateway.Seen() && ce.Holds() {
-		w.report(g.RecordGateway(t.Login, t.Model, meter.GatewayAnswer{Limits: ce.Gateway,
-			Quota: ce.Kind == upstream.ErrQuota, PerModel: ce.Reason == upstream.ReasonTPM}, now))
+	if ce.Gateway.Seen() && ce.Holds() && w.recordGateway(t, meter.GatewayAnswer{
+		Limits: ce.Gateway, Quota: ce.Kind == upstream.ErrQuota, PerModel: ce.Reason == upstream.ReasonTPM,
+	}, now) {
 		return 0
 	}
 	switch ce.Kind {
@@ -662,9 +663,9 @@ func (w *Walker) noteQuota(t route.Resolved, ce *upstream.CallError, now time.Ti
 		if ce.Reason == upstream.ReasonTPM {
 			model = t.Model
 		}
-		w.report(w.cfg.Quota.Record429(t.Login, model, ce.Header, now))
+		w.report(w.record429(t, model, ce.Header, now))
 	case upstream.ErrQuota:
-		w.report(w.cfg.Quota.RecordQuotaExhausted(t.Login, t.Model, now.Add(ce.RetryAfter), now))
+		w.report(w.recordQuotaExhausted(t, now.Add(ce.RetryAfter), now))
 	case upstream.ErrUpstream, upstream.ErrTimeout:
 		// A codec or size failure is ours, not the upstream's; it earns no hold.
 		if ce.Kind == upstream.ErrUpstream && ce.StatusCode < 500 && ce.Reason != upstream.ReasonTransport {
@@ -675,12 +676,12 @@ func (w *Walker) noteQuota(t route.Resolved, ce *upstream.CallError, now time.Ti
 		if ce.StatusCode == 0 && ce.Reason == upstream.ReasonTransport && ce.Kind == upstream.ErrUpstream {
 			model = ""
 		}
-		w.report(w.cfg.Quota.RecordFailure(t.Login, model, ce.RetryAfter, now))
+		w.report(w.recordFailure(t, model, ce.RetryAfter, now))
 	case upstream.ErrAuth:
 		if ce.StatusCode == http.StatusForbidden && t.Provider.IsDatabricksWorkspace() && t.Model != "" {
-			w.report(w.cfg.Quota.RecordFailure(t.Login, t.Model, max(ce.RetryAfter, 5*time.Minute), now))
+			w.report(w.recordFailure(t, t.Model, max(ce.RetryAfter, 5*time.Minute), now))
 		} else if ce.StatusCode == http.StatusUnauthorized || ce.StatusCode == http.StatusForbidden {
-			w.report(w.cfg.Quota.RecordAuthFailure(t.Login, now))
+			w.report(w.recordAuthFailure(t, now))
 			if w.subscription(t) {
 				slog.Info("ladder: billing rule", "rule", meter.BillingRuleAuth, "login", t.Login, "status", ce.StatusCode,
 					"reason", ce.Reason)

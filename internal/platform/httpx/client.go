@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -11,38 +12,70 @@ import (
 	"time"
 )
 
+// ProxyOptions configures per-client proxy routing, root CA bundle loading, and idle stream timeouts.
+type ProxyOptions struct {
+	ProxyURL          string
+	NoProxy           string
+	CABundlePath      string
+	InactivityTimeout time.Duration
+}
+
+// Apply overlays non-zero ProxyOptions onto opts and returns the updated copy.
+func (p ProxyOptions) Apply(opts Options) Options {
+	if p.ProxyURL != "" {
+		opts.ProxyURL = p.ProxyURL
+	}
+	if p.NoProxy != "" {
+		opts.NoProxy = p.NoProxy
+	}
+	if p.CABundlePath != "" {
+		opts.CABundlePath = p.CABundlePath
+	}
+	if p.InactivityTimeout > 0 {
+		opts.InactivityTimeout = p.InactivityTimeout
+	}
+	return opts
+}
+
+// WithProxy returns a copy of opts overlaid with non-zero fields from p.
+func WithProxy(opts Options, p ProxyOptions) Options {
+	return p.Apply(opts)
+}
+
 type Options struct {
 	Timeout               time.Duration
 	DialTimeout           time.Duration
 	TLSHandshakeTimeout   time.Duration
 	ResponseHeaderTimeout time.Duration
+	InactivityTimeout     time.Duration
 	TLSConfig             *tls.Config
+	CABundlePath          string
+	ProxyURL              string
+	NoProxy               string
+	Proxy                 ProxyOptions
 	MaxIdleConns          int
 	// HTTP1 keeps the client on HTTP/1.1, for hosts whose HTTP/2 flow control paces large request bodies.
 	HTTP1 bool
 }
 
-// Timeout is not defaulted: streaming callers can bound each request with its context instead.
+func effectiveOptions(opts Options) Options {
+	opts.ProxyURL = cmp.Or(opts.ProxyURL, opts.Proxy.ProxyURL)
+	opts.NoProxy = cmp.Or(opts.NoProxy, opts.Proxy.NoProxy)
+	opts.CABundlePath = cmp.Or(opts.CABundlePath, opts.Proxy.CABundlePath)
+	if opts.InactivityTimeout <= 0 {
+		opts.InactivityTimeout = opts.Proxy.InactivityTimeout
+	}
+	return opts
+}
+
+// Timeout is not defaulted: streaming callers can bound each request with its context or InactivityTimeout instead.
 func NewClient(opts Options) *http.Client {
-	dialer := &net.Dialer{Timeout: positiveDuration(opts.DialTimeout, 10*time.Second), KeepAlive: 30 * time.Second}
-	transport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		DialContext:           dialer.DialContext,
-		ForceAttemptHTTP2:     !opts.HTTP1,
-		TLSHandshakeTimeout:   positiveDuration(opts.TLSHandshakeTimeout, 10*time.Second),
-		ResponseHeaderTimeout: positiveDuration(opts.ResponseHeaderTimeout, 30*time.Second),
-		IdleConnTimeout:       90 * time.Second,
-		ExpectContinueTimeout: time.Second,
-		MaxIdleConns:          opts.MaxIdleConns,
-		MaxIdleConnsPerHost:   32,
+	opts = effectiveOptions(opts)
+	var rt http.RoundTripper = newTransport(opts)
+	if opts.InactivityTimeout > 0 {
+		rt = &inactivityRoundTripper{base: rt, timeout: opts.InactivityTimeout}
 	}
-	if transport.MaxIdleConns <= 0 {
-		transport.MaxIdleConns = 100
-	}
-	if opts.TLSConfig != nil {
-		transport.TLSClientConfig = opts.TLSConfig.Clone()
-	}
-	return &http.Client{Timeout: opts.Timeout, Transport: transport, CheckRedirect: sameOriginRedirect}
+	return &http.Client{Timeout: opts.Timeout, Transport: rt, CheckRedirect: sameOriginRedirect}
 }
 
 // WithSameOriginRedirects copies the client so credential isolation never mutates a caller's shared client.
@@ -85,10 +118,14 @@ func originPort(u *url.URL) string {
 	if port := u.Port(); port != "" {
 		return port
 	}
-	if strings.EqualFold(u.Scheme, "https") {
+	switch strings.ToLower(u.Scheme) {
+	case "https", "wss":
 		return "443"
+	case "socks5", "socks5h":
+		return "1080"
+	default:
+		return "80"
 	}
-	return "80"
 }
 
 // SafeError preserves cancellation and timeout classification without exposing URLs or transport diagnostics.
@@ -108,16 +145,18 @@ func SafeError(err error) error {
 
 // Proxy lookup and redirects are disabled so the socket is the only possible destination.
 func NewUnixClient(sockPath string, timeout time.Duration) *http.Client {
-	client := NewClient(Options{Timeout: timeout})
-	transport := client.Transport.(*http.Transport)
+	transport := newTransport(Options{Timeout: timeout})
 	transport.Proxy = nil
 	transport.ForceAttemptHTTP2 = false
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return dialer.DialContext(ctx, "unix", sockPath)
 	}
-	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
-	return client
+	return &http.Client{
+		Timeout:       timeout,
+		Transport:     transport,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 func positiveDuration(value, fallback time.Duration) time.Duration {

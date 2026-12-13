@@ -35,7 +35,7 @@ func NewDatabricksVerb() verb.Verb {
 	}
 }
 
-var dbxValueFlags = []string{"profile", "p", "format", "port", "vault", "config", "remote", "out", "auth"}
+var dbxValueFlags = []string{"profile", "p", "format", "port", "vault", "config", "remote", "out", "auth", "native", "host"}
 
 func runDatabricks(ctx context.Context, args []string, streams verb.IO) int {
 	spec := dbxSpec()
@@ -55,11 +55,13 @@ func dbxSpec() verb.Spec {
 		Commands: []verb.Command{
 			{Name: "api", Group: "WORKSPACE", Args: "/api/<path>", Summary: "GET a workspace /api/ path as JSON", Run: runDbxAPI},
 			{Name: "check", Group: "AUTH", Summary: "probe credentials, serving and AI Gateway endpoints", Run: runDbxCheck},
+			{Name: "credential", Group: "AUTH", Summary: "mint a Bearer JSON credential for a workspace host or profile", Run: runDbxCredential},
+			{Name: "env", Group: "AUTH", Summary: "resolve or exec with in-memory DATABRICKS_HOST and DATABRICKS_TOKEN", Run: runDbxEnv},
 			{Name: "login", Group: "AUTH", Summary: "sign in all workspaces (or --profile) with U2M OAuth + M2M", Run: runDbxLogin},
 			{Name: "open-url", Group: "AUTH", Args: "<url>", Summary: "open an https sign-in URL in this machine's browser", Run: runDbxOpenURL},
 			{Name: "token", Group: "AUTH", Summary: "fetch a token, print its fingerprint and expiry", Run: runDbxToken},
 			{Name: "export", Group: "PROFILES", Summary: "write known profiles as .databrickscfg text", Run: runDbxExport},
-			{Name: "import", Group: "PROFILES", Args: "<file>", Summary: "add the profiles of a .databrickscfg file", Run: runDbxImport},
+			{Name: "import", Group: "PROFILES", Args: "[<file>]", Summary: "group and seal ~/.databrickscfg into 3 workspace profiles", Run: runDbxImport},
 			{Name: "profiles", Group: "PROFILES", Summary: "list profiles from ~/.databrickscfg and the registry", Run: runDbxProfiles},
 		},
 		Flags:    launchFlagRows(true),
@@ -461,26 +463,36 @@ func runDbxExport(ctx context.Context, args []string, streams verb.IO) int {
 func runDbxImport(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("databricks import", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	apply := fs.Bool("apply", false, "write the profiles (default: print the plan)")
+	apply := fs.Bool("apply", false, "write the profiles and seal secrets (default: print the plan)")
 	vaultPath := fs.String("vault", "", "vault database path")
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(
-		"claude-code databricks import <file> [--apply] [--format text|json]"))
+		"claude-code databricks import [<file>] [--apply] [--format text|json]"))
 	if code != -1 {
 		return code
 	}
-	if len(pos) != 1 {
-		fmt.Fprintln(streams.Err, "claude-code databricks import: want exactly one config file argument")
+	if len(pos) > 1 {
+		fmt.Fprintln(streams.Err, "claude-code databricks import: want at most one config file argument")
 		return verb.ExitUsage
 	}
 	if *format != "text" && *format != "json" {
 		fmt.Fprintf(streams.Err, "claude-code databricks import: invalid --format %q (want text|json)\n", *format)
 		return verb.ExitUsage
 	}
-	if _, err := os.Stat(pos[0]); err != nil {
+	cfgPath := ""
+	if len(pos) == 1 {
+		cfgPath = pos[0]
+	} else {
+		var err error
+		cfgPath, err = auth.DatabricksConfigPath()
+		if err != nil {
+			return verb.FailRuntime(streams, "databricks import", err)
+		}
+	}
+	if _, err := os.Stat(cfgPath); err != nil {
 		return verb.FailRuntime(streams, "databricks import", err)
 	}
-	cfg, err := auth.LoadDatabricksConfig(pos[0])
+	cfg, err := auth.LoadDatabricksConfig(cfgPath)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks import", err)
 	}
@@ -489,49 +501,47 @@ func runDbxImport(ctx context.Context, args []string, streams verb.IO) int {
 		return verb.FailRuntime(streams, "databricks import", err)
 	}
 	defer env.Close()
-	items := dbx.PlanImport(cfg, env.Reg)
-	if *apply {
-		if err := applyDbxImport(env, items); err != nil {
-			return verb.FailRuntime(streams, "databricks import", err)
-		}
+	rep, err := dbx.ImportAndSeal(ctx, cfg, env.Store, env.Reg, *apply)
+	if err != nil {
+		return verb.FailRuntime(streams, "databricks import", err)
 	}
-	return renderDbxImport(streams, items, *apply, *format)
+	return renderDbxImportReport(streams, rep, *format)
 }
 
-func applyDbxImport(env DbxEnv, items []dbx.ImportItem) error {
-	overlay, _, err := env.Store.GetOverlay(registry.OverlayName)
-	if err != nil {
-		return fmt.Errorf("read providers overlay: %w", err)
-	}
-	base, _ := env.Reg.Provider(route.ProviderDatabricks)
-	doc, err := dbx.MergeImport(overlay, base, items)
-	if err != nil {
-		return err
-	}
-	return env.Store.SetOverlay(registry.OverlayName, doc)
-}
-
-func renderDbxImport(streams verb.IO, items []dbx.ImportItem, applied bool, format string) int {
+func renderDbxImportReport(streams verb.IO, rep dbx.ImportReport, format string) int {
 	if format == "json" {
-		return verb.WriteJSONExit(streams, map[string]any{"schema": 1, "applied": applied, "items": verb.NonNilSlice(items)})
+		return verb.WriteJSONExit(streams, rep)
 	}
-	added := 0
-	for _, it := range items {
-		if it.Action == dbx.ActionAdd {
-			added++
+	for _, ws := range rep.Workspaces {
+		cid := ws.ClientID
+		if cid == "" {
+			cid = "-"
 		}
+		refs := strings.Join(ws.SecretRefs, ", ")
+		if refs == "" {
+			refs = "-"
+		}
+		fmt.Fprintf(streams.Out, "%-7s %-6s  %s  sections=%s  client_id=%s  secrets=[%s]\n",
+			ws.Action, ws.Profile, DbxOrDash(ws.Host), strings.Join(ws.Sections, ","), cid, refs)
+	}
+	for _, sk := range rep.Skipped {
 		note := ""
-		if it.Reason != "" {
-			note = "  (" + it.Reason + ")"
+		if sk.Reason != "" {
+			note = "  (" + sk.Reason + ")"
 		}
-		fmt.Fprintf(streams.Out, "%-7s %s  %s  %s%s\n", it.Action, it.Name, DbxOrDash(it.Host),
-			DbxOrDash(string(it.Auth)), note)
+		fmt.Fprintf(streams.Out, "%-7s %s  %s%s\n", sk.Action, sk.Name, DbxOrDash(sk.Host), note)
 	}
-	switch {
-	case applied:
-		fmt.Fprintf(streams.Out, "added %d of %d sections\n", added, len(items))
-	default:
-		fmt.Fprintf(streams.Out, "would add %d of %d sections; rerun with --apply to write\n", added, len(items))
+	if len(rep.PurgedSecrets) > 0 {
+		verbWord := "would purge"
+		if rep.Applied {
+			verbWord = "purged"
+		}
+		fmt.Fprintf(streams.Out, "%s %d duplicate secrets: %s\n", verbWord, len(rep.PurgedSecrets), strings.Join(rep.PurgedSecrets, ", "))
+	}
+	if rep.Applied {
+		fmt.Fprintf(streams.Out, "sealed %d workspace profiles\n", len(rep.Workspaces))
+	} else {
+		fmt.Fprintf(streams.Out, "would configure %d workspace profiles; rerun with --apply to seal and write\n", len(rep.Workspaces))
 	}
 	return verb.ExitOK
 }

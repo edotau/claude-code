@@ -111,27 +111,25 @@ type discoverTarget struct {
 	group    string
 }
 
-// discoverTargets sends a databricks gateway run to the ai-gateway mirror, so legacy gateway rows are never rewritten.
+// discoverTargets expands group=all into serving + gateway runs on the workspace provider.
 func discoverTargets(provider route.ProviderID, profile route.ProfileID, group string) []discoverTarget {
-	if provider != route.ProviderDatabricks || group == discoverServing {
-		return []discoverTarget{{provider, profile, group}}
+	if provider == route.ProviderAIGateway {
+		return []discoverTarget{{provider, profile, discoverGateway}}
 	}
-	gw := discoverTarget{route.ProviderAIGateway, registry.AIGatewayProfileID(profile), discoverGateway}
-	if group == discoverGateway {
-		return []discoverTarget{gw}
+	if provider == route.ProviderDatabricks && group == discoverAll {
+		return []discoverTarget{
+			{provider, profile, discoverServing},
+			{provider, profile, discoverGateway},
+		}
 	}
-	return []discoverTarget{{provider, profile, discoverServing}, gw}
+	return []discoverTarget{{provider, profile, group}}
 }
 
-// discoverTargetRows runs each target in turn and joins their rows and per-login counts; note is the stderr writer.
+// discoverTargetRows runs each target in turn and joins their rows and per-login counts.
 func discoverTargetRows(
-	ctx context.Context, note io.Writer, provider route.ProviderID, profile route.ProfileID, group string, opt discoverOpts,
+	ctx context.Context, _ io.Writer, provider route.ProviderID, profile route.ProfileID, group string, opt discoverOpts,
 ) ([]reach.Check, map[string]*callCounts, error) {
 	targets := discoverTargets(provider, profile, group)
-	if targets[len(targets)-1].provider != provider {
-		fmt.Fprintln(note, "claude-code gateway discover: --provider databricks --group gateway|all is deprecated; "+
-			"gateway cells are discovered and stored as --provider ai-gateway")
-	}
 	var rows []reach.Check
 	counts := map[string]*callCounts{}
 	for _, t := range targets {
@@ -176,28 +174,30 @@ func prepareDiscover(
 	if err != nil {
 		return nil, err
 	}
-	in, lists, err := buildDiscoverInput(reg, provider, profile)
+	in, lists, err := buildDiscoverInput(ctx, reg, provider, profile)
 	if err != nil {
 		return nil, err
 	}
-	if opt.mode == discoverSubset && provider != route.ProviderAIGateway {
+	effGroup := group
+	if provider == route.ProviderAIGateway {
+		effGroup = discoverGateway
+	}
+	if opt.mode == discoverSubset && effGroup != discoverGateway {
 		if in.Models = catalogSubset(in.Models, cat); len(in.Models) == 0 {
 			return nil, errors.New("no catalog model is named by any profile listing")
 		}
 	}
 	lazy := &lazyVault{acq: auth.NewAcquirer(nil, nil)}
-	effGroup := group
-	if provider == route.ProviderAIGateway {
-		effGroup = discoverGateway
-	}
 	gw, err := discoverGatewayGroup(ctx, reg, lazy, provider, &in, effGroup)
 	if err != nil {
 		return nil, err
 	}
-	if opt.mode == discoverSubset && provider == route.ProviderAIGateway && cat != nil {
+	if opt.mode == discoverSubset && effGroup == discoverGateway && cat != nil {
 		in.Models = gatewayCatalogSubset(in.Models, cat)
 	}
-	up, err := upstream.NewCaller(upstream.Options{Creds: lazy, Forget: lazy.Forget, Profiles: reg})
+	up, err := upstream.NewCaller(upstream.Options{
+		Creds: lazy, Forget: lazy.Forget, ForgetAuth: lazy.ForgetAuth, Profiles: reg,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -317,8 +317,13 @@ func clearVerifiedCooldowns(provDir string, run []reach.Check) {
 	for _, c := range run {
 		if c.Status == reach.CheckOK {
 			login := c.Cell.Provider.Login(c.Cell.Profile)
+			surf := route.SurfaceServing
+			if c.Cell.Group == reach.GroupGateway || c.Cell.Provider == route.ProviderAIGateway {
+				surf = route.SurfaceGateway
+			}
 			_ = stateStore.ClearModelCooldown(login, c.Cell.Model)
 			_ = qt.RecordSuccess(login, c.Cell.Model, now)
+			_ = qt.RecordSurfaceSuccess(login, c.Cell.Auth, surf, c.Cell.Model, now)
 		}
 	}
 }
@@ -342,12 +347,16 @@ func skipFresh(opt discoverOpts, stored []reach.Check, counts map[string]*callCo
 	if opt.mode != discoverFull || opt.all {
 		return nil
 	}
-	rows := make(map[reach.CellID]reach.Check, len(stored))
+	rows := make(map[reach.CellID]reach.Check, len(stored)*2)
 	for _, r := range stored {
 		rows[r.Cell.ID()] = r
+		rows[r.Cell.PrincipalID()] = r
 	}
 	return func(c reach.Cell) bool {
-		row, ok := rows[c.ID()]
+		row, ok := rows[c.PrincipalID()]
+		if !ok && c.Auth == "" {
+			row, ok = rows[c.ID()]
+		}
 		if !ok || !cellFresh(row, now) {
 			return false
 		}
@@ -374,7 +383,7 @@ func listedWires(
 
 func coversProfile(in reach.MatrixInput, c reach.Cell) bool {
 	return slices.ContainsFunc(in.Profiles, func(p reach.ProfileRef) bool {
-		return p.Provider == c.Provider && p.Profile == c.Profile
+		return p.Provider == c.Provider && p.Profile == c.Profile && (c.Auth == "" || p.Auth == "" || p.Auth == c.Auth)
 	})
 }
 
@@ -389,43 +398,67 @@ func gatewayCatalogSubset(listed []route.ModelID, cat *models.Catalog) []route.M
 
 // buildDiscoverInput lists every enabled Databricks or AI Gateway profile ready for matrix discovery.
 func buildDiscoverInput(
-	reg *registry.Registry, provider route.ProviderID, only route.ProfileID,
+	ctx context.Context, reg *registry.Registry, provider route.ProviderID, only route.ProfileID,
 ) (reach.MatrixInput, map[route.LoginID][]reach.ServedModel, error) {
 	in := reach.MatrixInput{Schema: reach.MatrixSchema}
 	lists := map[route.LoginID][]reach.ServedModel{}
 	if !provider.IsDatabricksWorkspace() {
 		return in, nil, fmt.Errorf("discovery supports provider databricks or ai-gateway, not %q", provider)
 	}
-	if provider == route.ProviderAIGateway {
+	if provider == route.ProviderAIGateway && len(reg.AIGatewayProfiles()) > 0 {
 		return buildAIGatewayDiscoverInput(reg, only)
 	}
+	if provider == route.ProviderAIGateway {
+		if src, ok := registry.AIGatewaySourceProfile(only); ok {
+			only = src
+		}
+		provider = route.ProviderDatabricks
+	}
+	snap, _ := loadOverlaySnapshot(ctx, "")
 	cache := dbxServedCache()
 	for _, prof := range reg.DatabricksProfiles() {
 		if prof.ManualOnly() || prof.Surface == route.SurfaceGateway || (only != "" && prof.ID != only) {
 			continue
 		}
-		login := provider.Login(prof.ID)
-		entry, ok := cache.Entry(string(login))
-		if !ok || len(entry.Models) == 0 {
-			continue
-		}
-		spec, _, _ := reg.Profile(provider, prof.ID)
-		lists[login] = entry.Models
-		in.Profiles = append(in.Profiles, reach.ProfileRef{
-			Provider: provider, Profile: prof.ID, Host: cmp.Or(prof.WorkspaceHost, entry.Host),
-			Auth: reach.AuthKind(spec.EffectiveAuth(prof).Kind),
-		})
-		for _, m := range entry.Models {
-			id := registry.CatalogModelFor(spec, prof, m.ID)
-			if !slices.Contains(in.Models, id) {
-				in.Models = append(in.Models, id)
-			}
-		}
+		appendDatabricksDiscoverProfile(&in, lists, reg, cache, snap, provider, prof)
 	}
 	if len(in.Profiles) == 0 {
-		return in, nil, errors.New("no enabled profile has a cached served listing")
+		return in, nil, errors.New("no enabled Databricks workspace profile configured")
 	}
 	return in, lists, nil
+}
+
+func appendDatabricksDiscoverProfile(
+	in *reach.MatrixInput, lists map[route.LoginID][]reach.ServedModel, reg *registry.Registry,
+	cache *inventory.ServedCache, snap *overlaySnapshot, provider route.ProviderID, prof registry.ProfileSpec,
+) {
+	login := provider.Login(prof.ID)
+	entry, _ := cache.Entry(string(login))
+	host := cmp.Or(prof.WorkspaceHost, prof.Endpoint.Host, entry.Host)
+	if host == "" {
+		return
+	}
+	var hasVault bool
+	var secretNames map[string]bool
+	if snap != nil {
+		hasVault, secretNames = snap.hasVault, snap.secretNames
+	}
+	spec, _, _ := reg.Profile(provider, prof.ID)
+	if len(entry.Models) > 0 {
+		lists[login] = entry.Models
+	}
+	for _, p := range activeDatabricksPrincipals(spec, prof, hasVault, secretNames, "") {
+		kind := reach.AuthKind(cmp.Or(string(p.Auth), spec.EffectiveAuth(p).Kind))
+		in.Profiles = append(in.Profiles, reach.ProfileRef{
+			Provider: provider, Profile: prof.ID, Host: host, Auth: kind,
+		})
+	}
+	for _, m := range entry.Models {
+		id := registry.CatalogModelFor(spec, prof, m.ID)
+		if !slices.Contains(in.Models, id) {
+			in.Models = append(in.Models, id)
+		}
+	}
 }
 
 func buildAIGatewayDiscoverInput(
@@ -506,10 +539,14 @@ func (d *discoverCaller) target(
 	ctx context.Context, cell reach.Cell, spec registry.ProviderSpec, prof registry.ProfileSpec,
 	served route.ModelID, listWire route.Wire,
 ) (route.Resolved, error) {
-	rf := ResolveFlags{Provider: string(cell.Provider), Profile: string(cell.Profile), Model: string(cell.Model)}
+	rf := ResolveFlags{
+		Provider: string(cell.Provider), Profile: string(cell.Profile),
+		Auth: string(cell.Auth), Model: string(cell.Model),
+	}
 	plan, _ := planCall(ctx, agentForWire(listWire), rf)
 	for _, h := range plan.Hops {
-		if h.Route.Provider == cell.Provider && h.Route.Profile == cell.Profile {
+		if h.Route.Provider == cell.Provider && h.Route.Profile == cell.Profile &&
+			(cell.Auth == "" || h.Route.PrincipalAuth() == string(cell.Auth)) {
 			return h.Route, nil
 		}
 	}
@@ -522,7 +559,7 @@ func (d *discoverCaller) target(
 	}
 	r := route.Resolved{
 		Provider: cell.Provider, Profile: cell.Profile, Login: cell.Provider.Login(cell.Profile),
-		Model: cell.Model, Served: served, Wire: wire,
+		Auth: string(cell.Auth), Model: cell.Model, Served: served, Wire: wire,
 	}
 	return StampResolved(d.reg, r), nil
 }

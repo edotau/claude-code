@@ -89,6 +89,7 @@ type ResolveFlags struct {
 	Profile              string
 	Account              string
 	Auth                 string
+	Surface              route.Surface
 	OAuth                bool
 	APIKey               bool
 	Model                string
@@ -296,58 +297,6 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 	}, nil
 }
 
-func inferPickProvider(reg *registry.Registry, rf ResolveFlags) string {
-	if rf.Provider != "" {
-		return rf.Provider
-	}
-	if rf.Profile != "" {
-		if prov, ok := findProfileProviderIn(reg, route.ProfileID(rf.Profile)); ok {
-			return string(prov)
-		}
-	}
-	if rf.Profile == "" && rf.Pool == "" && prefixProviderIn(reg, rf.Model) == route.ProviderAIGateway {
-		return string(route.ProviderAIGateway)
-	}
-	return ""
-}
-
-// resolveProviderModelAlias maps a requested canonical or prefixed model to a provider's explicit alias (e.g. fable).
-func resolveProviderModelAlias(reg *registry.Registry, cat *models.Catalog, rf ResolveFlags) string {
-	if rf.Model == "" {
-		return rf.Model
-	}
-	provID := route.ProviderID(rf.Provider)
-	if provID == "" {
-		switch route.Pool(rf.Pool) {
-		case route.PoolDatabricks:
-			provID = route.ProviderDatabricks
-		case route.PoolAIGateway:
-			provID = route.ProviderAIGateway
-		default:
-			provID = prefixProviderIn(reg, rf.Model)
-		}
-	}
-	if !provID.IsDatabricksWorkspace() {
-		return rf.Model
-	}
-	spec, ok := reg.Provider(provID)
-	if !ok {
-		return rf.Model
-	}
-	plain := rf.Model
-	if pre := spec.ModelNaming.Prefix(); pre != "" {
-		plain = strings.TrimPrefix(plain, pre)
-	}
-	canon := route.ModelID(plain)
-	if c, ok := cat.Canonical(plain); ok {
-		canon = c
-	}
-	if mapped := spec.ResolveModel(canon); mapped != canon {
-		return string(mapped)
-	}
-	return rf.Model
-}
-
 // jevClassifyTimeout matches jev.DefaultTimeout (1500ms) while keeping gateway.go within the 25-import cap.
 const jevClassifyTimeout = 1500 * time.Millisecond
 
@@ -376,6 +325,7 @@ func overlayFromFlags(agent string, rf ResolveFlags) route.Overlay {
 		Profile:  route.ProfileID(rf.Profile),
 		Account:  rf.Account,
 		Auth:     route.AuthMode(rf.Auth),
+		Surface:  rf.Surface,
 		Model:    route.ModelID(rf.Model),
 		Runner:   route.Runner(rf.Runner),
 		Tier:     route.Tier(rf.Tier),
@@ -649,20 +599,16 @@ func inventoryFilterFor(agent string, rf ResolveFlags) inventoryFilter {
 
 // reaches reports whether the filter keeps any cell of provider p.
 func (f inventoryFilter) reaches(p route.ProviderID) bool {
-	if f.provider != "" && f.provider != p {
+	if f.provider != "" && f.provider != p &&
+		(f.provider != route.ProviderAIGateway || p != route.ProviderDatabricks) {
 		return false
 	}
 	return f.agent == "" || slices.Contains(agentsForProvider(p), f.agent)
 }
 
 func buildGatewayInventory(
-	ctx context.Context,
-	vaultPath string,
-	reg *registry.Registry,
-	cat *models.Catalog,
-	provStateDir string,
-	now time.Time,
-	filter inventoryFilter,
+	ctx context.Context, vaultPath string, reg *registry.Registry, cat *models.Catalog,
+	provStateDir string, now time.Time, filter inventoryFilter,
 ) (reach.Inventory, error) {
 	stateStore := inventory.NewStateStore(filepath.Join(provStateDir, "login-state.json"))
 	logins, _ := stateStore.Load()
@@ -672,18 +618,18 @@ func buildGatewayInventory(
 	if err := markUnconfigured(ctx, vaultPath, reg, logins); err != nil {
 		return reach.Inventory{}, err
 	}
+	snap, _ := loadOverlaySnapshot(ctx, vaultPath)
 	maybeApplyAgyGeminiQuota(ctx, reg, cat, logins, now, filter)
 	cache := inventory.NewServedCache(filepath.Join(provStateDir, "served-cache.json"), 0)
 	served := make(map[route.LoginID][]reach.ServedModel)
-	var cells []inventory.CellSpec
 	rows, _ := verifiedRows(ctx)
 	verified := map[reach.CellID]bool{}
 	if rows != nil {
-		verified = rows.cells
+		verified = verifiedForRegistry(reg, rows.cells)
 	}
 	var gw *gatewayGroup
-	if filter.provider == "" || filter.provider == route.ProviderDatabricks {
-		gw, _ = loadGatewayGroupFrom(reg, rows) // nil without gateway_endpoint or verified gateway rows
+	if filter.provider == "" || filter.provider == route.ProviderDatabricks || filter.provider == route.ProviderAIGateway {
+		gw, _ = loadGatewayGroupFrom(reg, rows)
 	}
 	var gwModels []reach.ServedModel
 	if filter.provider == "" || filter.provider == route.ProviderAIGateway {
@@ -691,25 +637,47 @@ func buildGatewayInventory(
 			gwModels = entry.Models
 		}
 	}
+	var cells, gwCells []inventory.CellSpec
 	for _, spec := range reg.AllProviders() {
-		if spec.Disabled || !spec.ID.Valid() {
+		if spec.Disabled || !spec.ID.Valid() || !filter.reaches(spec.ID) {
 			continue
 		}
-		if filter.provider != "" && spec.ID != filter.provider {
-			continue
-		}
-		profiles := reg.Accounts(spec.ID)
-		cells = appendProviderCells(cells, logins, served, spec, profiles, cat, cache, now, filter, rows, verified, gw, gwModels)
+		cells, gwCells = appendProviderCells(
+			cells, gwCells, logins, served, spec, reg.Accounts(spec.ID), cat, cache, now, filter, rows, verified, gw, gwModels,
+		)
 	}
-	return inventory.Build(now, logins, served, cells), nil
+	return finalizeGatewayInventory(now, logins, served, cells, gwCells, reg, snap, filter), nil
+}
+
+func finalizeGatewayInventory(
+	now time.Time, logins map[route.LoginID]reach.LoginState, served map[route.LoginID][]reach.ServedModel,
+	cells, gwCells []inventory.CellSpec, reg *registry.Registry, snap *overlaySnapshot, filter inventoryFilter,
+) reach.Inventory {
+	inv := inventory.Build(now, logins, served, cells)
+	for i := range inv.Entries {
+		if inv.Entries[i].Provider == route.ProviderDatabricks && inv.Entries[i].Surface == "" {
+			inv.Entries[i].Surface = route.SurfaceServing
+		}
+	}
+	if len(gwCells) > 0 {
+		gwInv := inventory.Build(now, logins, nil, gwCells)
+		for i := range gwInv.Entries {
+			gwInv.Entries[i].Surface = route.SurfaceGateway
+		}
+		inv.Entries = append(inv.Entries, gwInv.Entries...)
+		inv.Unavailable = append(inv.Unavailable, gwInv.Unavailable...)
+	}
+	inv.Entries = expandDatabricksPrincipals(inv.Entries, reg, snap, filter)
+	return inv
 }
 
 func appendProviderCells(
-	cells []inventory.CellSpec, logins map[route.LoginID]reach.LoginState,
+	cells, gwCells []inventory.CellSpec, logins map[route.LoginID]reach.LoginState,
 	served map[route.LoginID][]reach.ServedModel, spec registry.ProviderSpec, profiles []registry.ProfileSpec,
 	cat *models.Catalog, cache *inventory.ServedCache, now time.Time, filter inventoryFilter,
 	rows *reachRows, verified map[reach.CellID]bool, gw *gatewayGroup, gwModels []reach.ServedModel,
-) []inventory.CellSpec {
+) ([]inventory.CellSpec, []inventory.CellSpec) {
+	gatewayOnly := filter.provider == route.ProviderAIGateway && spec.ID == route.ProviderDatabricks
 	for _, prof := range profiles {
 		if !profileEligibleForInventory(spec, prof, filter) {
 			continue
@@ -719,24 +687,29 @@ func appendProviderCells(
 		if list := profileServedModels(cache, spec.ID, prof.ID, login, now, gwModels, rows, verified); len(list) > 0 {
 			served[login] = list
 		}
-		modelIDs := modelsForProfile(spec, prof, served[login], cat)
-		byWire := groupModelsByWireFor(spec, prof, modelIDs, served[login], cat)
-		requireServed := len(served[login]) > 0 || spec.ID == route.ProviderMagnitude
 		asked := filter.asked == prof.ID || filter.auth != "" || filter.account != ""
-		first := len(cells)
-		for _, agent := range agentsForProvider(spec.ID) {
-			if filter.agent != "" && agent != filter.agent {
-				continue
+		if !gatewayOnly {
+			modelIDs := modelsForProfile(spec, prof, served[login], cat)
+			byWire := groupModelsByWireFor(spec, prof, modelIDs, served[login], cat)
+			requireServed := len(served[login]) > 0 || spec.ID == route.ProviderMagnitude
+			first := len(cells)
+			for _, agent := range agentsForProvider(spec.ID) {
+				if filter.agent != "" && agent != filter.agent {
+					continue
+				}
+				named := asked || filter.fallbacks[fallbackCell{agent: agent, login: login}]
+				cells = appendAgentCellsWith(cells, spec, prof, login, agent, byWire, cat, requireServed, named, filter.direct)
 			}
-			named := asked || filter.fallbacks[fallbackCell{agent: agent, login: login}]
-			cells = appendAgentCellsWith(cells, spec, prof, login, agent, byWire, cat, requireServed, named, filter.direct)
+			requireVerified(cells[first:], spec.ID, prof.ID, verified)
 		}
-		requireVerified(cells[first:], spec.ID, prof.ID, verified)
 		if spec.ID == route.ProviderDatabricks && prof.Surface != route.SurfaceGateway {
-			cells = gw.profileCells(cells, served, spec, prof, login, cat, filter, asked, verified)
+			if listing := gw.served(served[login], prof, verified); len(listing) > 0 {
+				served[login] = listing
+			}
+			gwCells = gw.cells(gwCells, spec, prof, login, cat, filter, asked, verified)
 		}
 	}
-	return cells
+	return cells, gwCells
 }
 
 func profileEligibleForInventory(spec registry.ProviderSpec, prof registry.ProfileSpec, filter inventoryFilter) bool {
@@ -747,7 +720,7 @@ func profileEligibleForInventory(spec registry.ProviderSpec, prof registry.Profi
 	if !admitProfile(prof, filter) || (filter.noSub && subscriptionBilled(prof)) {
 		return false
 	}
-	if filter.auth != "" && !filter.auth.MatchesKind(spec.EffectiveAuth(prof).Kind) {
+	if filter.auth != "" && !profileMatchesAuthMode(spec, prof, filter.auth) {
 		return false
 	}
 	return filter.account == "" || matchesAccount(prof, filter.account)
@@ -985,27 +958,28 @@ func StampResolved(reg *registry.Registry, r route.Resolved) route.Resolved {
 	if !ok {
 		return r
 	}
-	if !r.ViaProxy || prov.ID == route.ProviderAIGateway {
-		if surf := prov.EffectiveSurface(prof); surf != "" {
+	effProf := principalForAuth(prov, prof, reach.AuthKind(r.PrincipalAuth()))
+	if r.Surface != route.SurfaceGateway && (!r.ViaProxy || prov.ID == route.ProviderAIGateway) {
+		if surf := prov.EffectiveSurface(effProf); surf != "" {
 			r.Surface = surf
 		}
 	}
-	ep := prov.EffectiveEndpoint(prof)
+	ep := prov.EffectiveEndpoint(effProf)
 	if !ep.IsZero() {
 		r.EndpointSpec = &ep
 	}
-	au := prov.EffectiveAuth(prof)
+	au := prov.EffectiveAuth(effProf)
 	if !au.IsZero() {
 		r.AuthSpec = &au
 	}
-	nm := prov.EffectiveModelNamingFor(prof)
+	nm := prov.EffectiveModelNamingFor(effProf)
 	if !nm.IsZero() {
 		r.ModelNaming = &nm
 	}
-	if b, hasB := prov.EffectiveAgentBinding(prof, r.Agent); hasB && !b.IsZero() {
+	if b, hasB := prov.EffectiveAgentBinding(effProf, r.Agent); hasB && !b.IsZero() {
 		r.Binding = &b
 	}
-	r = stampGateway(reg, r, prov, prof)
+	r = stampGateway(reg, r, prov, effProf)
 	if r.Served == "" || r.Served == r.Model || r.Served == "databricks-"+r.Model {
 		r.Served = ""
 		r.Served = route.ModelID(r.DisplayModel())

@@ -2,12 +2,16 @@ package remote
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"os/exec"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/edotau/claude-code/internal/platform/shell"
 )
@@ -46,9 +50,59 @@ func (c *Client) run(ctx context.Context, m Machine, extra, argv []string, s Str
 	if len(argv) == 0 {
 		return Result{Machine: m.DNSName, ExitCode: -1}, errors.New("remote run: empty argv")
 	}
-	far := append([]string{"sh", "-c", orphanGuard, "sh"}, argv...)
-	args := append(append(c.batchArgs(), extra...), "--", m.DNSName, shell.Join(far))
+	var remoteCmd string
+	if m.IsWindows() {
+		remoteCmd = windowsCommand(argv)
+	} else {
+		far := append([]string{"sh", "-c", orphanGuard, "sh"}, argv...)
+		remoteCmd = shell.Join(far)
+	}
+	args := append(append(c.batchArgs(), extra...), "--", m.DNSName, remoteCmd)
 	return c.runSSH(ctx, m, args, s)
+}
+
+// windowsCommand executes argv safely across Windows OpenSSH shells (cmd.exe or PowerShell) with zero injection.
+func windowsCommand(argv []string) string {
+	if len(argv) == 1 && argv[0] == "true" {
+		return `cmd.exe /c "exit 0"`
+	}
+	allBare := true
+	for _, w := range argv {
+		if w == "" || !isWindowsBareWord(w) {
+			allBare = false
+			break
+		}
+	}
+	if allBare {
+		return strings.Join(argv, " ")
+	}
+	quoted := make([]string, len(argv))
+	for i, w := range argv {
+		quoted[i] = "'" + strings.ReplaceAll(w, "'", "''") + "'"
+	}
+	script := "& " + strings.Join(quoted, " ") + "; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }"
+	return powershellEncodedCommand(script)
+}
+
+// powershellEncodedCommand encodes script as UTF-16LE base64 so cmd.exe never parses quotes, &, |, or %VAR%.
+func powershellEncodedCommand(script string) string {
+	u16 := utf16.Encode([]rune(script))
+	buf := make([]byte, len(u16)*2)
+	for i, v := range u16 {
+		binary.LittleEndian.PutUint16(buf[i*2:], v)
+	}
+	return "powershell.exe -NoProfile -NonInteractive -EncodedCommand " + base64.StdEncoding.EncodeToString(buf)
+}
+
+func isWindowsBareWord(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '_' && c != '-' && c != '.' && c != '/' && c != '\\' && c != ':' {
+			return false
+		}
+	}
+	return true
 }
 
 // orphanGuard ends the far command within a second of its ssh session closing; with no tty nothing else would.

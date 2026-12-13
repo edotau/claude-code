@@ -6,12 +6,20 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/servers"
 	"github.com/edotau/claude-code/internal/platform/proc"
+)
+
+// Environment variables propagating an active `--remote` Tailscale peer and egress proxy to subcommands.
+const (
+	EnvRemoteHost  = "HARNESS_REMOTE_HOST"
+	EnvRemoteProxy = "HARNESS_REMOTE_PROXY"
 )
 
 // runtimeSchema is the ServerRuntime schema version this package writes.
@@ -23,7 +31,7 @@ const (
 	dialTimeout = 200 * time.Millisecond
 )
 
-// Tunnel is one way out through a machine; Runtime is zero when Path is tailnet_exit, since nothing was opened.
+// Tunnel is one way out through a machine; Endpoints is empty when Path is tailnet_exit.
 type Tunnel struct {
 	Path    servers.EgressPath    `json:"path"`
 	Runtime servers.ServerRuntime `json:"runtime"`
@@ -41,7 +49,10 @@ func (t *Tunnel) Close() error {
 // Egress opens a SOCKS5 tunnel through m (ctx bounds only setup); an active exit node is reported, never set.
 func (c *Client) Egress(ctx context.Context, m Machine) (*Tunnel, error) {
 	if m.ExitNode {
-		return &Tunnel{Path: servers.EgressTailnetExit}, nil
+		return &Tunnel{
+			Path:    servers.EgressTailnetExit,
+			Runtime: servers.ServerRuntime{EgressHost: firstNonEmpty(m.DNSName, m.Name)},
+		}, nil
 	}
 	addr, port, err := freeLoopbackAddr(ctx)
 	if err != nil {
@@ -119,4 +130,61 @@ func freeLoopbackAddr(ctx context.Context) (addr, port string, err error) {
 		return "", "", fmt.Errorf("release port %s: %w", port, err)
 	}
 	return net.JoinHostPort("127.0.0.1", port), port, nil
+}
+
+// ProxyThrough points this process and its children at tunnel and records active remote env vars.
+func ProxyThrough(tunnel *Tunnel) error {
+	if tunnel == nil {
+		return nil
+	}
+	return ProxyThroughMachine(Machine{DNSName: tunnel.Runtime.EgressHost}, tunnel)
+}
+
+// ProxyThroughMachine exports HTTP(S)/ALL_PROXY for SOCKS5h tunnels and HARNESS_REMOTE_* for child subcommands.
+func ProxyThroughMachine(m Machine, tunnel *Tunnel) error {
+	if tunnel == nil {
+		return nil
+	}
+	host := firstNonEmpty(m.DNSName, tunnel.Runtime.EgressHost, m.Name)
+	if len(tunnel.Runtime.Endpoints) > 0 {
+		// socks5h resolves names on the far side, so lookups leave through the machine too.
+		proxy := "socks5h://" + tunnel.Runtime.Endpoints[0].Addr
+		for _, name := range []string{"ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY", EnvRemoteProxy} {
+			if err := os.Setenv(name, proxy); err != nil {
+				return fmt.Errorf("set %s: %w", name, err)
+			}
+		}
+	} else if tunnel.Path == servers.EgressTailnetExit {
+		if err := os.Setenv(EnvRemoteProxy, string(servers.EgressTailnetExit)); err != nil {
+			return fmt.Errorf("set %s: %w", EnvRemoteProxy, err)
+		}
+	}
+	if host != "" {
+		if err := os.Setenv(EnvRemoteHost, host); err != nil {
+			return fmt.Errorf("set %s: %w", EnvRemoteHost, err)
+		}
+	}
+	return nil
+}
+
+// ActiveRemoteEnv reports the outer --remote peer and SOCKS5h URL ("" when the peer is the exit node).
+func ActiveRemoteEnv() (host, proxyURL string, ok bool) {
+	host = strings.TrimSpace(os.Getenv(EnvRemoteHost))
+	raw := strings.TrimSpace(os.Getenv(EnvRemoteProxy))
+	if host == "" || raw == "" {
+		return "", "", false
+	}
+	if raw == string(servers.EgressTailnetExit) {
+		return host, "", true
+	}
+	return host, raw, true
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
 }

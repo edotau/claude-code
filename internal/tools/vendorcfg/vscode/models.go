@@ -43,8 +43,13 @@ func VSCodeVerifiedKey(profile route.ProfileID, model route.ModelID) string {
 	return string(profile) + "/" + string(model)
 }
 
-// VSCodeModels is the picker listing, one entry per tab; loginStatePath names the file of observed model holds.
-// A serving profile keeps only the models whose VSCodeVerifiedKey is in verified; the gateway entry is unfiltered.
+// VSCodeGatewayVerifiedKey is the verified-set key of one workspace profile's AI Gateway model.
+func VSCodeGatewayVerifiedKey(profile route.ProfileID, model route.ModelID) string {
+	return string(profile) + "/system.ai." + string(model)
+}
+
+// VSCodeModels is the picker listing, one entry per workspace or Google account tab.
+// Each Databricks workspace tab combines verified databricks-* serving models and verified system.ai.* gateway models.
 func VSCodeModels(
 	checks []dbx.ProfileCheck, cat *models.Catalog, verified map[string]bool, loginStatePath, proxyAddr string,
 	now time.Time,
@@ -55,17 +60,8 @@ func VSCodeModels(
 	out := VSCodeModelsResponse{Profiles: make([]VSCodeProfileModels, 0, len(tabs))}
 	for _, ch := range tabs {
 		prof := string(ch.Profile)
-		surf := effectiveVSCodeSurface(ch)
-		rows := buildVSCodeModelsForSurface(surf, ch.Models, cat, logins[ch.Login], now)
-		if ch.Account.Provider == "" || ch.Account.Provider.IsDatabricksWorkspace() {
-			if ch.Account.Provider == route.ProviderAIGateway || surf != route.SurfaceGateway {
-				rows = onlyVerified(rows, ch.Profile, verified)
-			}
-		}
-		tag := vscodeEndpointTag(ch.Account.Provider)
-		for i := range rows {
-			rows[i].Name = rows[i].Name + " (" + tag + ")"
-		}
+		tabSurf := effectiveVSCodeSurface(ch)
+		rows := buildVSCodeModelsForTab(ch, tabSurf, cat, logins[ch.Login], verified, now)
 		out.Profiles = append(out.Profiles, VSCodeProfileModels{
 			Account: ch.Account,
 			Profile: prof,
@@ -92,23 +88,67 @@ func LoadVSCodeVerified(ctx context.Context, path string) (map[string]bool, erro
 			set[VSCodeVerifiedKey(c.Cell.Profile, c.Cell.Model)] = true
 		case c.Cell.Provider == route.ProviderAIGateway:
 			set[VSCodeVerifiedKey(c.Cell.Profile, c.Cell.Model)] = true
+			if src, ok := registry.AIGatewaySourceProfile(c.Cell.Profile); ok {
+				set[VSCodeGatewayVerifiedKey(src, c.Cell.Model)] = true
+			}
 		case c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupGateway:
+			set[VSCodeGatewayVerifiedKey(c.Cell.Profile, c.Cell.Model)] = true
 			set[VSCodeVerifiedKey(registry.AIGatewayProfileID(c.Cell.Profile), c.Cell.Model)] = true
 		}
 	}
 	return set, err
 }
 
-// onlyVerified drops rows the reach store has no ok serving row for, since the proxy refuses them.
-func onlyVerified(rows []vscodeModelRecord, profile route.ProfileID, verified map[string]bool) []vscodeModelRecord {
-	kept := make([]vscodeModelRecord, 0, len(rows))
-	for _, r := range rows {
-		plain := strings.TrimPrefix(strings.TrimPrefix(r.ModelID, "databricks-"), "system.ai.")
-		if verified[VSCodeVerifiedKey(profile, route.ModelID(plain))] {
-			kept = append(kept, r)
+func buildVSCodeModelsForTab(
+	ch dbx.ProfileCheck, tabSurf route.Surface, cat *models.Catalog,
+	st reach.LoginState, verified map[string]bool, now time.Time,
+) []vscodeModelRecord {
+	isDBX := ch.Account.Provider == "" || ch.Account.Provider.IsDatabricksWorkspace()
+	endpointScopedGW := ch.Surface == "" && ch.Account.Provider == route.ProviderDatabricks &&
+		strings.Contains(strings.ToLower(ch.Host), "/ai-gateway")
+	var out []vscodeModelRecord
+	seen := map[string]bool{}
+	for _, m := range ch.Models {
+		modelSurf := modelSurface(m, tabSurf)
+		rows := buildVSCodeModelsForSurface(modelSurf, []reach.ServedModel{m}, cat, st, now)
+		for _, r := range rows {
+			if seen[r.ModelID] {
+				continue
+			}
+			if isDBX && !endpointScopedGW && !isVSCodeModelVerified(ch.Profile, modelSurf, r.ModelID, verified) {
+				continue
+			}
+			seen[r.ModelID] = true
+			r.Name = r.Name + " (" + vscodeModelBadge(ch.Account.Provider, modelSurf) + ")"
+			out = append(out, r)
 		}
 	}
-	return kept
+	return out
+}
+
+func modelSurface(m reach.ServedModel, fallback route.Surface) route.Surface {
+	if strings.HasPrefix(string(m.ID), "system.ai.") || strings.HasPrefix(string(m.Served), "system.ai.") {
+		return route.SurfaceGateway
+	}
+	if strings.HasPrefix(string(m.ID), "databricks-") || strings.HasPrefix(string(m.Served), "databricks-") {
+		return route.SurfaceServing
+	}
+	return fallback
+}
+
+func isVSCodeModelVerified(profile route.ProfileID, surf route.Surface, modelID string, verified map[string]bool) bool {
+	plain := route.ModelID(strings.TrimPrefix(strings.TrimPrefix(modelID, "databricks-"), "system.ai."))
+	if surf == route.SurfaceGateway {
+		if verified[VSCodeGatewayVerifiedKey(profile, plain)] ||
+			verified[VSCodeVerifiedKey(registry.AIGatewayProfileID(profile), plain)] {
+			return true
+		}
+		if src, ok := registry.AIGatewaySourceProfile(profile); ok {
+			return verified[VSCodeGatewayVerifiedKey(src, plain)] || verified[VSCodeVerifiedKey(profile, plain)]
+		}
+		return false
+	}
+	return verified[VSCodeVerifiedKey(profile, plain)]
 }
 
 // BuildVSCodeProfileModels lists one profile's picker rows; a model st holds as deprecated at now is left out.
@@ -190,12 +230,15 @@ func isVisionFamily(family string) bool {
 	}
 }
 
-func vscodeEndpointTag(p route.ProviderID) string {
+func vscodeModelBadge(p route.ProviderID, surf route.Surface) string {
 	if p == route.ProviderGoogle {
 		return "google"
 	}
 	if p == "" || p.IsDatabricksWorkspace() {
-		return "databricks"
+		if surf == route.SurfaceGateway || p == route.ProviderAIGateway {
+			return "◆ AI Gateway"
+		}
+		return "◆ DBX"
 	}
 	return string(p)
 }
@@ -213,27 +256,55 @@ func vscodeWirePath(wire route.Wire) string {
 	}
 }
 
-// VSCodeTabChecks keeps one profile per workspace host for the Copilot picker, so each workspace is one tab: of the
-// profiles that serve models there, the owner's own login wins over the service principal paired with it.
+// VSCodeTabChecks keeps one unified tab per workspace host (serving + AI Gateway models) plus Google tabs.
 func VSCodeTabChecks(checks []dbx.ProfileCheck, cat *models.Catalog) []dbx.ProfileCheck {
 	out := make([]dbx.ProfileCheck, 0, len(checks))
 	at := map[string]int{}
 	for _, ch := range checks {
 		surf := effectiveVSCodeSurface(ch)
-		if len(buildVSCodeModelsForSurface(surf, ch.Models, cat, reach.LoginState{}, time.Time{})) == 0 {
+		if !hasEligibleVSCodeModel(ch, surf, cat) {
 			continue
 		}
 		key := vscodeTabKey(ch)
 		i, seen := at[key]
-		switch {
-		case !seen || key == "":
+		if !seen || key == "" {
 			at[key] = len(out)
 			out = append(out, ch)
-		case betterVSCodeTab(out[i], ch):
-			out[i] = ch
+			continue
 		}
+		out[i] = mergeVSCodeTabCheck(out[i], ch)
 	}
 	return out
+}
+
+func hasEligibleVSCodeModel(ch dbx.ProfileCheck, fallback route.Surface, cat *models.Catalog) bool {
+	for _, m := range ch.Models {
+		surf := modelSurface(m, fallback)
+		if len(buildVSCodeModelsForSurface(surf, []reach.ServedModel{m}, cat, reach.LoginState{}, time.Time{})) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func mergeVSCodeTabCheck(cur, next dbx.ProfileCheck) dbx.ProfileCheck {
+	lead, extra := cur, next
+	if betterVSCodeTab(cur, next) {
+		lead, extra = next, cur
+	}
+	merged := make([]reach.ServedModel, 0, len(lead.Models)+len(extra.Models))
+	seen := make(map[route.ModelID]bool, len(lead.Models)+len(extra.Models))
+	for _, list := range [][]reach.ServedModel{lead.Models, extra.Models} {
+		for _, m := range list {
+			if seen[m.ID] {
+				continue
+			}
+			seen[m.ID] = true
+			merged = append(merged, m)
+		}
+	}
+	lead.Models = merged
+	return lead
 }
 
 func effectiveVSCodeSurface(ch dbx.ProfileCheck) route.Surface {
@@ -244,13 +315,23 @@ func effectiveVSCodeSurface(ch dbx.ProfileCheck) route.Surface {
 	return cmp.Or(ch.Surface, route.SurfaceServing)
 }
 
-// betterVSCodeTab prefers accounts whose own declared auth is healthy before preferring user OAuth over M2M.
+// betterVSCodeTab prefers canonical workspace tabs over gw-* mirrors, then healthy own-auth, then user OAuth over M2M.
 func betterVSCodeTab(cur, next dbx.ProfileCheck) bool {
+	curWorkspace := !isMirroredGatewayTab(cur)
+	nextWorkspace := !isMirroredGatewayTab(next)
+	if curWorkspace != nextWorkspace {
+		return nextWorkspace
+	}
 	curOK, nextOK := isOwnAuthHealthy(cur), isOwnAuthHealthy(next)
 	if curOK != nextOK {
 		return nextOK
 	}
 	return string(cur.Account.Auth.Kind) == "m2m" && string(next.Account.Auth.Kind) != "m2m"
+}
+
+func isMirroredGatewayTab(ch dbx.ProfileCheck) bool {
+	return ch.Account.Provider == route.ProviderAIGateway ||
+		strings.HasPrefix(string(ch.Profile), registry.AIGatewayProfilePrefix)
 }
 
 func isOwnAuthHealthy(ch dbx.ProfileCheck) bool {
@@ -270,10 +351,14 @@ func vscodeTabKey(ch dbx.ProfileCheck) string {
 	if ch.Account.Provider == route.ProviderGoogle {
 		return "google:" + string(ch.Profile)
 	}
-	host := strings.TrimRight(strings.ToLower(ch.Host), "/")
-	surf := effectiveVSCodeSurface(ch)
+	host := strings.TrimRight(strings.ToLower(strings.TrimSpace(ch.Host)), "/")
+	host = strings.TrimSuffix(host, "/ai-gateway")
 	if host == "" {
-		return string(surf) + ":" + string(ch.Profile)
+		prof := ch.Profile
+		if src, ok := registry.AIGatewaySourceProfile(prof); ok {
+			prof = src
+		}
+		return "dbx:" + string(prof)
 	}
-	return string(surf) + ":" + host
+	return "dbx:" + host
 }

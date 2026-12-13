@@ -281,42 +281,6 @@ func (v *lazyVault) with(ctx context.Context, fn func(*vault.Store) error) error
 	return fn(store)
 }
 
-// Acquire satisfies upstream.Credentials; minted tokens persist in the vault cache between calls.
-func (v *lazyVault) Acquire(
-	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
-) (auth.Token, error) {
-	return v.acq.Opening(v.open).Acquire(ctx, provider, profile)
-}
-
-// Forget satisfies upstream.Forgetter: after a 401/403 the login's token and backoff drop so the replay mints once.
-func (v *lazyVault) Forget(ctx context.Context, login route.LoginID) error {
-	return v.acq.Opening(v.open).Cache().ForgetLogin(ctx, login)
-}
-
-// Prewarm refreshes active cached OAuth/M2M tokens expiring within window so hot proxy calls avoid refresh stalls.
-func (v *lazyVault) Prewarm(ctx context.Context, reg *registry.Registry, window time.Duration) {
-	cache := v.acq.Cache()
-	for _, spec := range reg.AllProviders() {
-		if spec.Disabled {
-			continue
-		}
-		for _, prof := range reg.Accounts(spec.ID) {
-			kind := spec.EffectiveAuth(prof).Kind
-			if prof.Disabled || (kind != "m2m" && kind != "oauth") {
-				continue
-			}
-			login := spec.ID.Login(prof.ID)
-			if !cache.ExpiringWithin(login, window) {
-				continue
-			}
-			pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			_ = v.Forget(pctx, login)
-			_, _ = v.Acquire(pctx, spec, prof)
-			cancel()
-		}
-	}
-}
-
 func prewarmProxyTokens(ctx context.Context, live *liveOverlay, lazy *lazyVault) {
 	const (
 		interval = 2 * time.Minute
@@ -414,7 +378,9 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 		return daemon.Config{}, nil, err
 	}
 	live := newLiveOverlay(store, reg)
-	caller, err := upstream.NewCaller(upstream.Options{Creds: lazy, Forget: lazy.Forget, Profiles: live})
+	caller, err := upstream.NewCaller(upstream.Options{
+		Creds: lazy, Forget: lazy.Forget, ForgetAuth: lazy.ForgetAuth, Profiles: live,
+	})
 	if err != nil {
 		return daemon.Config{}, nil, err
 	}
@@ -523,6 +489,15 @@ func (s slotSender) Remint(ctx context.Context, login route.LoginID) bool {
 	return s.inner.Remint(ctx, login)
 }
 
+func (s slotSender) RemintTarget(ctx context.Context, target route.Resolved) bool {
+	if tr, ok := s.inner.(interface {
+		RemintTarget(context.Context, route.Resolved) bool
+	}); ok {
+		return tr.RemintTarget(ctx, target)
+	}
+	return s.inner.Remint(ctx, target.Login)
+}
+
 // proxyPlanner turns one proxied call into its try ladder through the same pick.Plan the CLI previews use.
 type proxyPlanner struct {
 	cache *proxyPlanCache
@@ -533,7 +508,7 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	if agent == "" {
 		agent = agentForWire(in.Wire)
 	}
-	rf := ResolveFlags{Model: string(in.Model), Profile: string(in.Profile),
+	rf := ResolveFlags{Model: string(in.Model), Profile: string(in.Profile), Surface: in.Surface,
 		Session: cmp.Or(in.Claims.Dispatch, in.Claims.Nonce), Batch: in.Claims.Dispatch != ""}
 	gwEnv := in.TargetProfile
 	multiProfile := rf.Profile == "" && len(in.Claims.Profiles) > 1
@@ -666,17 +641,24 @@ func sameProviderHops(hops []route.Hop, agent route.AgentID, prov route.Provider
 	return out
 }
 
+type hopKey struct {
+	login   route.LoginID
+	auth    string
+	surface route.Surface
+}
+
 func appendSiblingHops(base, extra []route.Hop) []route.Hop {
-	seen := make(map[route.LoginID]bool, len(base))
+	seen := make(map[hopKey]bool, len(base))
 	for _, h := range base {
-		seen[h.Route.Login] = true
+		seen[hopKey{login: h.Route.Login, auth: h.Route.PrincipalAuth(), surface: h.Route.Surface}] = true
 	}
 	out := append([]route.Hop(nil), base...)
 	for _, h := range extra {
-		if seen[h.Route.Login] {
+		k := hopKey{login: h.Route.Login, auth: h.Route.PrincipalAuth(), surface: h.Route.Surface}
+		if seen[k] {
 			continue
 		}
-		seen[h.Route.Login] = true
+		seen[k] = true
 		h.N = len(out) + 1
 		h.Role = route.HopSibling
 		out = append(out, h)

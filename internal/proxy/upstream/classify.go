@@ -33,12 +33,14 @@ const (
 
 // Reasons refine a kind; they are labels, never upstream text.
 const (
-	ReasonTPM            = "tpm"
-	ReasonGatewayOnly    = "gateway_only"
-	ReasonDeprecated     = inventory.ReasonDeprecated
-	ReasonShouldNotRetry = "should_not_retry"
-	ReasonTransport      = "transport"
-	ReasonInvalidToken   = "invalid_token"
+	ReasonTPM             = "tpm"
+	ReasonGatewayOnly     = "gateway_only"
+	ReasonEndpointACL     = "endpoint_acl"
+	ReasonUnityCatalogACL = "uc_execute_acl"
+	ReasonDeprecated      = inventory.ReasonDeprecated
+	ReasonShouldNotRetry  = "should_not_retry"
+	ReasonTransport       = "transport"
+	ReasonInvalidToken    = "invalid_token"
 )
 
 // CallError is one classified upstream failure; Message is a bounded summary and never holds credentials.
@@ -48,11 +50,26 @@ type CallError struct {
 	StatusCode int
 	RetryAfter time.Duration
 	Login      route.LoginID
+	Auth       string
+	Surface    route.Surface
 	Model      route.ModelID
 	Message    string
 	Header     http.Header
-	Gateway    meter.GatewayLimits // set only on a route.ProviderAIGateway hop
+	Gateway    meter.GatewayLimits // set on route.ProviderAIGateway or Databricks route.SurfaceGateway hops
 	Cause      error
+}
+
+func (e *CallError) stampTarget(t route.Resolved) {
+	e.Login = t.Login
+	e.Auth = t.PrincipalAuth()
+	e.Surface = t.Surface
+	e.Model = t.Model
+}
+
+func targetError(t route.Resolved, kind status.ErrorKind, reason, msg string, cause error) *CallError {
+	e := &CallError{Kind: kind, Reason: reason, Message: msg, Cause: cause}
+	e.stampTarget(t)
+	return e
 }
 
 // Error renders kind, reason, coordinates and status on one line.
@@ -129,6 +146,13 @@ func ClassifyTransport(err error) *CallError {
 
 // Classify maps an HTTP failure to a CallError using inventory.ClassifyHTTP plus the proxy-only reasons.
 func Classify(statusCode int, body []byte, hdr http.Header, now time.Time) *CallError {
+	return ClassifyForSurface(statusCode, body, hdr, "", now)
+}
+
+// ClassifyForSurface classifies an HTTP failure with hop-surface context so gateway 403s keep auth failover.
+func ClassifyForSurface(
+	statusCode int, body []byte, hdr http.Header, surface route.Surface, now time.Time,
+) *CallError {
 	if hdr == nil {
 		hdr = http.Header{}
 	}
@@ -137,6 +161,7 @@ func Classify(statusCode int, body []byte, hdr http.Header, now time.Time) *Call
 		Kind:       inventory.ClassifyHTTP(statusCode, body, retryHeader),
 		StatusCode: statusCode,
 		RetryAfter: inventory.ParseRetryAfter(retryHeader, now),
+		Surface:    surface,
 		Header:     hdr.Clone(),
 	}
 	if src := inventory.NewHTTPError(statusCode, body, retryHeader, now); src != nil {
@@ -145,16 +170,25 @@ func Classify(statusCode int, body []byte, hdr http.Header, now time.Time) *Call
 	if msg := upstreamMessage(body); msg != "" {
 		e.Message = msg
 	}
-	refine(e, bytes.ToLower(body))
+	refine(e, bytes.ToLower(body), surface)
 	if strings.EqualFold(strings.TrimSpace(hdr.Get("x-should-retry")), "false") {
 		e.Reason = ReasonShouldNotRetry
 	}
 	return e
 }
 
-// ReadGateway reads the AI Gateway limit headers; a hop of any other provider reads as unseen, whatever it carries.
+// ReadGateway reads AI Gateway limit headers for route.ProviderAIGateway hops; other providers read as unseen.
 func ReadGateway(provider route.ProviderID, h http.Header, now time.Time) meter.GatewayLimits {
-	if provider != route.ProviderAIGateway {
+	return ReadGatewayForTarget(provider, "", h, now)
+}
+
+// ReadGatewayForTarget reads AI Gateway limit headers for ai-gateway hops and Databricks SurfaceGateway hops.
+func ReadGatewayForTarget(
+	provider route.ProviderID, surface route.Surface, h http.Header, now time.Time,
+) meter.GatewayLimits {
+	isGateway := provider == route.ProviderAIGateway ||
+		(provider == route.ProviderDatabricks && surface == route.SurfaceGateway)
+	if !isGateway {
 		return meter.GatewayLimits{}
 	}
 	limits := meter.GatewayLimits{
@@ -206,13 +240,14 @@ type refineRule struct {
 
 var refineRules = []refineRule{
 	{http.StatusTooManyRequests, "tokens per minute", ErrRateLimit, ReasonTPM},
-	{http.StatusForbidden, "ai gateway", ErrFatal, ReasonGatewayOnly},
-	{http.StatusForbidden, "unity gateway", ErrFatal, ReasonGatewayOnly},
 	{http.StatusBadRequest, "is deprecated", ErrUnserved, ReasonDeprecated},
 }
 
-// refine adds the reasons inventory does not know: per-minute tokens, gateway-only and deprecated endpoints.
-func refine(e *CallError, text []byte) {
+// refine adds proxy-specific reasons: per-minute tokens, UC vs serving endpoint 403 ACLs, gateway-only, deprecated.
+func refine(e *CallError, text []byte, surface route.Surface) {
+	if e.StatusCode == http.StatusForbidden && refineForbidden(e, text, surface) {
+		return
+	}
 	for _, r := range refineRules {
 		if e.StatusCode == r.status && bytes.Contains(text, []byte(r.phrase)) {
 			e.Kind, e.Reason = r.kind, r.reason
@@ -225,4 +260,35 @@ func refine(e *CallError, text []byte) {
 	case e.StatusCode != 0:
 		e.Reason = fmt.Sprintf("http_%d", e.StatusCode)
 	}
+}
+
+func refineForbidden(e *CallError, text []byte, surface route.Surface) bool {
+	switch {
+	case isUnityCatalogACL(text):
+		e.Kind, e.Reason = ErrAuth, ReasonUnityCatalogACL
+		return true
+	case bytes.Contains(text, []byte("can_query")):
+		e.Kind, e.Reason = ErrAuth, ReasonEndpointACL
+		return true
+	case surface != route.SurfaceGateway &&
+		(bytes.Contains(text, []byte("ai gateway")) || bytes.Contains(text, []byte("unity gateway"))):
+		e.Kind, e.Reason = ErrFatal, ReasonGatewayOnly
+		return true
+	case e.Kind == ErrAuth && bytes.Contains(text, []byte("serving endpoint")):
+		e.Reason = ReasonEndpointACL
+		return true
+	}
+	return false
+}
+
+func isUnityCatalogACL(text []byte) bool {
+	if bytes.Contains(text, []byte("execute")) && bytes.Contains(text, []byte("system.ai")) {
+		return true
+	}
+	for _, phrase := range []string{"use catalog", "use_catalog", "use schema", "use_schema", "securable"} {
+		if bytes.Contains(text, []byte(phrase)) {
+			return true
+		}
+	}
+	return false
 }
