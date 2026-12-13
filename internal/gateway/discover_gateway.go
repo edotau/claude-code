@@ -152,15 +152,6 @@ func cmpError(err error, fallback string) error {
 	return errors.New(fallback)
 }
 
-// loadGatewayGroup builds the plan-time gateway group from ProviderSpec.GatewayEndpoint and verified reach.db rows.
-func loadGatewayGroup(ctx context.Context, reg *registry.Registry) (*gatewayGroup, error) {
-	rows, err := verifiedRows(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return loadGatewayGroupFrom(reg, rows)
-}
-
 func loadGatewayGroupFrom(reg *registry.Registry, rows *reachRows) (*gatewayGroup, error) {
 	spec, ok := reg.Provider(route.ProviderDatabricks)
 	if !ok || spec.GatewayEndpoint.BaseURL == "" {

@@ -599,7 +599,7 @@ func inventoryFilterFor(agent string, rf ResolveFlags) inventoryFilter {
 // reaches reports whether the filter keeps any cell of provider p.
 func (f inventoryFilter) reaches(p route.ProviderID) bool {
 	if f.provider != "" && f.provider != p &&
-		!(f.provider == route.ProviderAIGateway && p == route.ProviderDatabricks) {
+		(f.provider != route.ProviderAIGateway || p != route.ProviderDatabricks) {
 		return false
 	}
 	return f.agent == "" || slices.Contains(agentsForProvider(p), f.agent)
