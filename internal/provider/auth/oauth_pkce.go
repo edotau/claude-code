@@ -102,6 +102,7 @@ func (a *Acquirer) LoginPaste(
 	if err != nil {
 		return Token{}, fmt.Errorf("auth: %s: %w", profile.Login(), err)
 	}
+	a.vault.drop()
 	reply, err := a.authorize(ctx, cfg, open, paste)
 	if err != nil {
 		return Token{}, fmt.Errorf("auth: %s: oauth login: %w", profile.Login(), err)
@@ -110,7 +111,7 @@ func (a *Acquirer) LoginPaste(
 	if err := a.sealOAuth(ctx, profile, sealed); err != nil {
 		return Token{}, err
 	}
-	if err := a.ForgetOAuth(ctx, profile); err != nil {
+	if err := a.cache.Forget(ctx, profile.Login(), Slot{Auth: reach.AuthOAuth}); err != nil {
 		return Token{}, err
 	}
 	a.cache.clearForgot(ctx, profile.Login(), reach.AuthOAuth)
