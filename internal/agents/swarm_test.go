@@ -91,6 +91,7 @@ func TestCollectSwarmFindingsDeduplicatesAndOrdersBuckets(t *testing.T) {
 			Key: "regression", Lens: "regression", Status: status.DispatchOK,
 			Handback: json.RawMessage(`{"findings":[` +
 				`{"file":"a.go","line":10,"category":"regression","severity":"medium","confidence":"medium","issue":"nil deref"},` +
+				`{"file":"a.go","line":11,"category":"regression","severity":"medium","confidence":"high","issue":"timeout leak"},` +
 				`{"file":"b.go","line":40,"category":"security","severity":"low","confidence":"low","issue":"minor note"}` +
 				`],"open_questions":["Confirm timeout default"]}`),
 		},
@@ -102,13 +103,16 @@ func TestCollectSwarmFindingsDeduplicatesAndOrdersBuckets(t *testing.T) {
 		},
 	}
 	rep := buildSwarmReport("", PresetReviewSwarm, leaves, nil)
-	if len(rep.Findings) != 2 {
-		t.Fatalf("findings = %+v, want 2 deduplicated", rep.Findings)
+	if len(rep.Findings) != 3 {
+		t.Fatalf("findings = %+v, want 3 (deduplicated nil deref, preserved timeout leak and b.go)", rep.Findings)
 	}
 	if rep.Findings[0].Bucket != "fix_now" || rep.Findings[0].File != "a.go" || len(rep.Findings[0].Reviewers) != 2 {
 		t.Fatalf("top finding = %+v, want fix_now a.go with 2 reviewers", rep.Findings[0])
 	}
-	if rep.Findings[1].Bucket != "optional" || len(rep.OpenQuestions) != 1 {
-		t.Fatalf("second finding / questions = (%+v, %v)", rep.Findings[1], rep.OpenQuestions)
+	if rep.Findings[1].Bucket != "fix_soon" || rep.Findings[1].Issue != "timeout leak" {
+		t.Fatalf("second finding = %+v, want distinct timeout leak preserved", rep.Findings[1])
+	}
+	if rep.Findings[2].Bucket != "optional" || len(rep.OpenQuestions) != 1 {
+		t.Fatalf("third finding / questions = (%+v, %v)", rep.Findings[2], rep.OpenQuestions)
 	}
 }

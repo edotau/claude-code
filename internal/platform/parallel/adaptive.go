@@ -353,6 +353,7 @@ func (l *AdaptiveLimiter) Observe(dur time.Duration, inflight, waiters int, outc
 		l.peakInflight = inflight
 	}
 	l.recordAndEvaluateLocked(l.nowNano(), dur.Nanoseconds(), inflight, waiters, outcome)
+	l.wakeLocked()
 	l.mu.Unlock()
 }
 
@@ -528,10 +529,23 @@ func (l *AdaptiveLimiter) decideScaleLocked(now int64, waiters int, outcome Outc
 		}
 		return min(l.maxLimit, cur+step), ScaleUp
 	}
-	if cur > l.minLimit && l.winTotal >= max(4, cur) && waiters == 0 && l.peakInflight*10 < cur*3 {
+	idleWin := max(4, cur)
+	if cur > l.minLimit && l.winTotal >= idleWin && waiters == 0 && l.recentPeakInflightLocked(idleWin)*10 < cur*3 {
 		return max(l.minLimit, int(float64(cur)*l.backoffFactor)), ScaleIdle
 	}
 	return cur, ScaleNone
+}
+
+func (l *AdaptiveLimiter) recentPeakInflightLocked(window int) int {
+	n := min(l.sampleCount, min(window, adaptiveRingSize))
+	peak := l.inflight
+	for i := 1; i <= n; i++ {
+		idx := (l.sampleNext - i + adaptiveRingSize) % adaptiveRingSize
+		if l.samples[idx].inflight > peak {
+			peak = l.samples[idx].inflight
+		}
+	}
+	return peak
 }
 
 func (l *AdaptiveLimiter) applyScaleLocked(now int64, next int, reason ScaleReason) {

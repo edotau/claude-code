@@ -125,6 +125,22 @@ func TestAdaptiveGradientTrimAndIdleDecay(t *testing.T) {
 	}
 }
 
+func TestAdaptiveIdleDecayAfterMaxSaturation(t *testing.T) {
+	clk := newFakeClock()
+	lim := NewAdaptiveLimiter(AdaptiveConfig{
+		Min: 2, Initial: 6, Max: 6, Cooldown: 10 * time.Millisecond, Now: clk.Now,
+	})
+	// Saturate at Max=6 (no ScaleUp occurs), then drop to 1 inflight; idle decay must still trigger.
+	runBatchWithClock(t, lim, clk, 6, 10*time.Millisecond, OutcomeOK)
+	clk.Advance(50 * time.Millisecond)
+	for range 6 {
+		runBatchWithClock(t, lim, clk, 1, 10*time.Millisecond, OutcomeOK)
+	}
+	if got := lim.Limit(); got >= 6 {
+		t.Fatalf("idle decay after max saturation: limit = %d, want < 6", got)
+	}
+}
+
 func TestAdaptiveCancelWaiterForwardsPermit(t *testing.T) {
 	lim := NewAdaptiveLimiter(AdaptiveConfig{Min: 1, Initial: 1, Max: 1, Cooldown: -1})
 	var wg sync.WaitGroup

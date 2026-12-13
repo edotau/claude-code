@@ -203,18 +203,18 @@ func (r *Runner) acquire(ctx context.Context, id ids.DispatchID, ov route.Overla
 }
 
 func (r *Runner) tryAcquireFast(id ids.DispatchID, sem chan struct{}) (slotLease, bool, error) {
-	var aLease parallel.Lease
-	if r.adaptive != nil {
-		var ok bool
-		if aLease, ok = r.adaptive.TryAcquire(); !ok {
-			return slotLease{}, false, nil
-		}
-	}
 	if sem != nil {
 		select {
 		case sem <- struct{}{}:
 		default:
-			aLease.Release(parallel.OutcomeIgnore)
+			return slotLease{}, false, nil
+		}
+	}
+	var aLease parallel.Lease
+	if r.adaptive != nil {
+		var ok bool
+		if aLease, ok = r.adaptive.TryAcquire(); !ok {
+			releaseSem(sem)
 			return slotLease{}, false, nil
 		}
 	}
@@ -223,8 +223,8 @@ func (r *Runner) tryAcquireFast(id ids.DispatchID, sem chan struct{}) (slotLease
 		s, err := r.claimSlot(i, id, sem, aLease)
 		return s, true, err
 	default:
-		releaseSem(sem)
 		aLease.Release(parallel.OutcomeIgnore)
+		releaseSem(sem)
 		return slotLease{}, false, nil
 	}
 }
@@ -232,16 +232,17 @@ func (r *Runner) tryAcquireFast(id ids.DispatchID, sem chan struct{}) (slotLease
 func (r *Runner) acquireSlow(ctx context.Context, id ids.DispatchID, sem chan struct{}) (slotLease, error) {
 	t := time.NewTimer(r.cfg.SlotWait)
 	defer t.Stop()
+	// Acquire per-provider bulkhead before global adaptive/slot permits so a saturated provider never starves others.
+	if sem != nil {
+		if err := r.acquireSem(ctx, id, t, sem); err != nil {
+			return slotLease{}, err
+		}
+	}
 	var aLease parallel.Lease
 	if r.adaptive != nil {
 		var err error
 		if aLease, err = r.acquireAdaptive(ctx, id); err != nil {
-			return slotLease{}, err
-		}
-	}
-	if sem != nil {
-		if err := r.acquireSem(ctx, id, t, sem); err != nil {
-			aLease.Release(parallel.OutcomeIgnore)
+			releaseSem(sem)
 			return slotLease{}, err
 		}
 	}
@@ -249,16 +250,16 @@ func (r *Runner) acquireSlow(ctx context.Context, id ids.DispatchID, sem chan st
 	case i := <-r.slots:
 		return r.claimSlot(i, id, sem, aLease)
 	case <-r.halt.Done():
-		releaseSem(sem)
 		aLease.Release(parallel.OutcomeIgnore)
+		releaseSem(sem)
 		return slotLease{}, ErrStopped
 	case <-ctx.Done():
-		releaseSem(sem)
 		aLease.Release(parallel.OutcomeIgnore)
+		releaseSem(sem)
 		return slotLease{}, ctx.Err()
 	case <-t.C:
-		releaseSem(sem)
 		aLease.Release(parallel.OutcomeIgnore)
+		releaseSem(sem)
 		return slotLease{}, &SlotTimeoutError{ID: id, Wait: r.cfg.SlotWait}
 	}
 }

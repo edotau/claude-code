@@ -291,7 +291,48 @@ func sameSwarmFinding(a, b SwarmFinding) bool {
 	if !nearLine && !sameSym {
 		return false
 	}
-	return a.Category == b.Category || strings.EqualFold(a.Issue, b.Issue)
+	return sameNormalizedIssue(a.Issue, b.Issue)
+}
+
+func sameNormalizedIssue(a, b string) bool {
+	na, nb := normalizeIssueTokens(a), normalizeIssueTokens(b)
+	if len(na) == 0 || len(nb) == 0 {
+		return false
+	}
+	if slices.Equal(na, nb) {
+		return true
+	}
+	shared := 0
+	for _, tok := range na {
+		if slices.Contains(nb, tok) {
+			shared++
+		}
+	}
+	union := len(na) + len(nb) - shared
+	return union > 0 && shared*5 >= union*3
+}
+
+func normalizeIssueTokens(s string) []string {
+	var out []string
+	var cur strings.Builder
+	flush := func() {
+		if cur.Len() > 0 {
+			tok := cur.String()
+			if !slices.Contains(out, tok) {
+				out = append(out, tok)
+			}
+			cur.Reset()
+		}
+	}
+	for _, r := range strings.ToLower(s) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			cur.WriteRune(r)
+		} else {
+			flush()
+		}
+	}
+	flush()
+	return out
 }
 
 func sortSwarmFindings(list []SwarmFinding) {
