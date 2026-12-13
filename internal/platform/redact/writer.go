@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"unsafe"
 )
 
 const writerWindow = 32 * 1024
@@ -70,24 +71,28 @@ func (w *MaskingWriter) Flush() error {
 	if w.err != nil {
 		return w.err
 	}
-	in := string(w.pending)
 	switch w.state {
 	case maskPEM:
-		in = ""
+		w.consume(len(w.pending))
 	case maskToken:
 		// Only a "." that never got its signature can be pending here; it was not part of the token.
+		w.emitBytes(w.pending, len(w.pending))
 	default:
 		// A truncated private-key block is still sensitive, even without its closing delimiter.
-		in = replaceSpans(in, w.scrubber.spans(in, true))
+		in := pendingView(w.pending)
+		if spans := w.scrubber.spans(in, true); len(spans) > 0 {
+			w.emit(replaceSpans(in, spans), len(w.pending))
+		} else {
+			w.emitBytes(w.pending, len(w.pending))
+		}
 	}
-	w.emit(in, len(w.pending))
 	w.state, w.sigOpen = maskNone, false
 	return w.err
 }
 
 // release writes the decided part of pending; a secret still open at the tail is replaced now and then suppressed.
 func (w *MaskingWriter) release() {
-	in := string(w.pending)
+	in := pendingView(w.pending)
 	if start := openPEMStart(in); start < len(in) {
 		// The tail stays pending for skipPEM: it may hold the first bytes of the END delimiter.
 		w.suppress(in, start, max(start, len(in)-pemEndKeep), maskPEM)
@@ -102,8 +107,17 @@ func (w *MaskingWriter) release() {
 	if len(w.pending) >= writerWindow {
 		cut = len(w.pending)
 	}
-	if cut = w.scrubber.safeCut(in, cut); cut > 0 {
-		w.emit(w.scrubber.String(in[:cut]), cut)
+	spans := w.scrubber.spans(in, false)
+	if cut = w.scrubber.safeCutSpans(in, cut, spans); cut > 0 {
+		k := 0
+		for k < len(spans) && spans[k].end <= cut {
+			k++
+		}
+		if k == 0 {
+			w.emitBytes(w.pending[:cut], cut)
+		} else {
+			w.emit(replaceSpans(in[:cut], spans[:k]), cut)
+		}
 	}
 }
 
@@ -129,7 +143,7 @@ func (w *MaskingWriter) skipToken() bool {
 		}
 		if i+1 == len(w.pending) {
 			// The next write decides whether this "." starts the signature or ends a sentence.
-			w.emit("", i)
+			w.consume(i)
 			return false
 		}
 		if !isTokenByte(w.pending[i+1]) {
@@ -138,7 +152,7 @@ func (w *MaskingWriter) skipToken() bool {
 		w.sigOpen = false
 	}
 	ended := i < len(w.pending)
-	w.emit("", i)
+	w.consume(i)
 	if ended {
 		w.state, w.sigOpen = maskNone, false
 	}
@@ -148,11 +162,11 @@ func (w *MaskingWriter) skipToken() bool {
 // skipPEM drops the key body up to its END delimiter and reports whether the block ended.
 func (w *MaskingWriter) skipPEM() bool {
 	if end := pemEndPattern.FindIndex(w.pending); end != nil {
-		w.emit("", end[1])
+		w.consume(end[1])
 		w.state = maskNone
 		return true
 	}
-	w.emit("", max(0, len(w.pending)-pemEndKeep))
+	w.consume(max(0, len(w.pending)-pemEndKeep))
 	return false
 }
 
@@ -177,6 +191,14 @@ func openTokenTail(in string) (start, end int, ok bool) {
 	return start, end, undecided && !strings.Contains(in[start:end], ".")
 }
 
+// pendingView aliases w.pending only during read-only scans under w.mu before consume mutates the slice.
+func pendingView(b []byte) string {
+	if len(b) == 0 {
+		return ""
+	}
+	return unsafe.String(unsafe.SliceData(b), len(b))
+}
+
 func (w *MaskingWriter) emit(out string, consumed int) {
 	if len(out) > 0 {
 		n, err := io.WriteString(w.dst, out)
@@ -189,13 +211,31 @@ func (w *MaskingWriter) emit(out string, consumed int) {
 			return
 		}
 	}
+	w.consume(consumed)
+}
+
+func (w *MaskingWriter) emitBytes(raw []byte, consumed int) {
+	if len(raw) > 0 {
+		n, err := w.dst.Write(raw)
+		if err == nil && n != len(raw) {
+			err = io.ErrShortWrite
+		}
+		if err != nil {
+			w.err = err
+			return
+		}
+	}
+	w.consume(consumed)
+}
+
+func (w *MaskingWriter) consume(consumed int) {
 	remaining := copy(w.pending, w.pending[consumed:])
 	clear(w.pending[remaining:])
 	w.pending = w.pending[:remaining]
 }
 
-// safeCut pulls cut back before anything that the next write could still turn into a secret.
-func (s *Scrubber) safeCut(in string, cut int) int {
+// safeCutSpans pulls cut back before anything that the next write could still turn into a secret.
+func (s *Scrubber) safeCutSpans(in string, cut int, spans []matchSpan) int {
 	cut = min(cut, suffixPrefixStart(in, pemBeginMarker))
 	for _, prefix := range tokenPrefixes {
 		cut = min(cut, suffixPrefixStart(in, prefix))
@@ -204,7 +244,7 @@ func (s *Scrubber) safeCut(in string, cut int) int {
 		cut = min(cut, suffixPrefixStart(in, value))
 	}
 	cut = min(cut, unfinishedHeaderStart(in))
-	for _, span := range s.spans(in, false) {
+	for _, span := range spans {
 		if span.start < cut && span.end > cut {
 			cut = span.start
 		}

@@ -134,19 +134,41 @@ func (c compactor) text(text string) (string, bool) {
 		}
 		note += fmt.Sprintf("; full output indexed at %s — query with ctx_search", path)
 	}
-	res := strings.Join(slices.Concat(head, []string{note + "]"}, tail), "\n")
+	res := joinCompacted(head, note, tail)
 	if len(res) >= len(text) {
 		return text, false
 	}
 	return res, true
 }
 
+func joinCompacted(head []string, note string, tail []string) string {
+	var b strings.Builder
+	b.Grow(joinedLen(head) + len(note) + 3 + joinedLen(tail))
+	first := true
+	write := func(s string) {
+		if !first {
+			b.WriteByte('\n')
+		}
+		first = false
+		b.WriteString(s)
+	}
+	for _, line := range head {
+		write(line)
+	}
+	write(note)
+	b.WriteByte(']')
+	for _, line := range tail {
+		write(line)
+	}
+	return b.String()
+}
+
 // plan picks the kept lines before and after the reducer note; the note is left open for the spill pointer.
 func (c compactor) plan(text string) (head []string, note string, tail []string, ok bool) {
-	lines := strings.Split(text, "\n")
-	if len(lines) <= c.maxLines && len(text) <= c.maxBytes {
+	if len(text) <= c.maxBytes && strings.Count(text, "\n")+1 <= c.maxLines {
 		return nil, "", nil, false
 	}
+	lines := strings.Split(text, "\n")
 	filtered, droppedPass := dropPassingNoise(lines)
 	if c.mode == cutPassOnly || (len(filtered) <= c.maxLines && joinedLen(filtered) <= c.maxBytes) {
 		note = fmt.Sprintf("[reducers: compacted %d passing test/progress lines (%d -> %d bytes)",
@@ -201,7 +223,7 @@ func firstLineLabel(cmd string) string {
 }
 
 func dropPassingNoise(lines []string) ([]string, int) {
-	kept := make([]string, 0, len(lines))
+	kept := lines[:0]
 	dropped := 0
 	for _, line := range lines {
 		trim := strings.TrimSpace(line)

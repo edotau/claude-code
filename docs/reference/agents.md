@@ -318,7 +318,7 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
   stage topology, critical-path depth, writer/rule counts, cycle/missing-dependency warnings, and bounded session
   history. `/dag [status | plan <file> | workflow [<skill>] | split <path>...]` previews versioned (schema 1) plan
   waves, workflow stages/lifecycles, and `graph split` layers; `/ultra-rotate` supports `--peek`, `--tier`,
-  `--no-databricks`, `--no-offset-gemini`, `--include-gemini-api`, and `--no-gemini-api`.
+  `--no-databricks`, `--no-offset-gemini`, and `--gemini-api`.
 - **Band:** `dispatch-spawn` draws one dim row under the status line, next to the engine's own agent rows, per
   running dispatch whose record's `owner` is this session, read every 5 s from
   `claude-code agents dashboard --tree --status running --owner <session> --format json`, however the dispatch was

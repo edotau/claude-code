@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -260,9 +262,20 @@ func isRetryEligibleSpec(spec capability.ToolSpec) bool {
 
 // CallTool resolves name, applies configured timeout and middleware, and normalizes errors into *capability.ToolError.
 func (r *Registry) CallTool(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
-	spec, hasSpec := r.Spec(strings.TrimSpace(name))
+	trimmed := strings.TrimSpace(name)
+	spec, hasSpec := r.Spec(trimmed)
+	if len(r.middleware) == 0 {
+		return r.invokeSpec(ctx, name, trimmed, spec, hasSpec, args)
+	}
 	ctx = withSpecRetryAllowed(ctx, hasSpec && isRetryEligibleSpec(spec))
-	call := r.invoke
+	var call CallFunc = func(c context.Context, n string, a map[string]any) (map[string]any, error) {
+		if n == name {
+			return r.invokeSpec(c, n, trimmed, spec, hasSpec, a)
+		}
+		t := strings.TrimSpace(n)
+		s, ok := r.Spec(t)
+		return r.invokeSpec(c, n, t, s, ok, a)
+	}
 	for _, wrap := range slices.Backward(r.middleware) {
 		if wrap != nil {
 			call = wrap(call)
@@ -271,9 +284,9 @@ func (r *Registry) CallTool(ctx context.Context, name string, args map[string]an
 	return call(ctx, name, args)
 }
 
-func (r *Registry) invoke(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
-	trimmed := strings.TrimSpace(name)
-	spec, hasSpec := r.Spec(trimmed)
+func (r *Registry) invokeSpec(
+	ctx context.Context, name, trimmed string, spec capability.ToolSpec, hasSpec bool, args map[string]any,
+) (map[string]any, error) {
 	cacheable := r.cache != nil && hasSpec && spec.Idempotent && spec.Cacheable
 	var cacheKey string
 	if cacheable {
@@ -411,11 +424,74 @@ func buildCacheKey(name string, args map[string]any) (string, bool) {
 	if len(args) == 0 {
 		return name + "\x00{}", true
 	}
+	if k, handled, ok := buildPrimitiveCacheKey(name, args); handled {
+		return k, ok
+	}
 	raw, err := json.Marshal(args)
 	if err != nil {
 		return "", false
 	}
 	return name + "\x00" + string(raw), true
+}
+
+func buildPrimitiveCacheKey(name string, args map[string]any) (key string, handled, ok bool) {
+	if len(args) > 8 {
+		return "", false, false
+	}
+	var keyBuf [8]string
+	keys := keyBuf[:0]
+	for k := range args {
+		keys = append(keys, k)
+	}
+	if len(keys) > 1 {
+		slices.Sort(keys)
+	}
+	var b strings.Builder
+	b.Grow(len(name) + 3 + len(keys)*16)
+	b.WriteString(name)
+	b.WriteString("\x00{")
+	var scratch [64]byte
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.Write(strconv.AppendQuote(scratch[:0], k))
+		b.WriteByte(':')
+		h, valid := writePrimitiveVal(&b, scratch[:0], args[k])
+		if !h {
+			return "", false, false
+		}
+		if !valid {
+			return "", true, false
+		}
+	}
+	b.WriteByte('}')
+	return b.String(), true, true
+}
+
+func writePrimitiveVal(b *strings.Builder, scratch []byte, v any) (handled, ok bool) {
+	switch x := v.(type) {
+	case nil:
+		b.WriteString("null")
+	case bool:
+		b.Write(strconv.AppendBool(scratch, x))
+	case string:
+		b.Write(strconv.AppendQuote(scratch, x))
+	case int:
+		b.Write(strconv.AppendInt(scratch, int64(x), 10))
+	case int64:
+		b.Write(strconv.AppendInt(scratch, x, 10))
+	case uint64:
+		b.Write(strconv.AppendUint(scratch, x, 10))
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return true, false
+		}
+		b.Write(strconv.AppendFloat(scratch, x, 'g', -1, 64))
+	default:
+		return false, false
+	}
+	return true, true
 }
 
 func cloneMap(src map[string]any) map[string]any {

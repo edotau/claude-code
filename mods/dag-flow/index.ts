@@ -37,6 +37,13 @@ const KEY_PREVIEW = 4
 const STAGE_PREVIEW = 4
 const GROUP_PREVIEW = 3
 const TIERS: ReadonlySet<string> = new Set(['frontier', 'deep', 'standard'])
+const ROTATE_FLAGS: ReadonlySet<string> = new Set([
+  '--peek',
+  '--no-databricks',
+  '--no-offset-gemini',
+  '--gemini-api',
+  '--include-gemini-api',
+])
 const TOKEN_SAFE = /^[A-Za-z0-9_./:#-]+$/
 const SETUP =
   'in-session: run_goroutines (always on, trigger_rule/retries/XCom spill) + <dag-execution> prompt hint; ' +
@@ -103,66 +110,108 @@ export const formatAirflowFlow = (levels: readonly (readonly string[])[]): strin
   return shown.join(' >> ')
 }
 
+const hasNonEmptyString = (raw: unknown): boolean => {
+  if (!Array.isArray(raw)) return false
+  for (let i = 0; i < raw.length; i++) if (str(raw[i]) !== '') return true
+  return false
+}
+
+const collectTaskDeps = (t: JsonObject): string[] => {
+  const out: string[] = []
+  const after = t['after']
+  if (Array.isArray(after)) {
+    for (let i = 0; i < after.length; i++) {
+      const s = str(after[i])
+      if (s !== '') out.push(s)
+    }
+  }
+  const needs = t['needs']
+  if (Array.isArray(needs)) {
+    for (let i = 0; i < needs.length; i++) {
+      const s = str(needs[i])
+      if (s !== '') out.push(s)
+    }
+  }
+  return out
+}
+
 // Pure Airflow-style DAG topology analysis: computes critical-path depth, `a >> [b, c] >> d` stage flow,
 // writer/rule counts, and missing-dependency or cycle warnings without mutating input.
 export const analyzeDagTasks = (tasks: readonly unknown[]): DagTopology => {
   const keys: string[] = []
-  const keySet = new Set<string>()
-  const depsByKey = new Map<string, string[]>()
+  const indexByKey = new Map<string, number>()
+  const depsList: string[][] = []
   let writers = 0
   let rules = 0
   for (let i = 0; i < tasks.length; i++) {
     const t = tasks[i]
     if (!isObject(t)) continue
     const key = str(t['key']) || `task-${i + 1}`
-    if (!keySet.has(key)) {
-      keySet.add(key)
+    let idx = indexByKey.get(key)
+    if (idx === undefined) {
+      idx = keys.length
+      indexByKey.set(key, idx)
       keys.push(key)
+      depsList.push([])
     }
-    const after = arr(t['after']).concat(arr(t['needs'])).map(v => str(v)).filter(Boolean)
-    depsByKey.set(key, after)
-    const owns = arr(t['owns']).map(v => str(v)).filter(Boolean)
-    if (!bool(t['read_only']) && owns.length > 0) writers++
+    depsList[idx] = collectTaskDeps(t)
+    if (!bool(t['read_only']) && hasNonEmptyString(t['owns'])) writers++
     if (str(t['trigger_rule']) !== '' || num(t['retries']) > 0) rules++
   }
+  const n = keys.length
+  const inDegree = new Int32Array(n)
+  const children: number[][] = Array.from({ length: n }, () => [])
+  const missingDeps: string[] = []
   const missingSet = new Set<string>()
-  const inDegree = new Map<string, number>()
-  const children = new Map<string, string[]>()
-  for (const key of keys) {
-    inDegree.set(key, 0)
-    children.set(key, [])
-  }
-  for (const key of keys) {
-    const seen = new Set<string>()
-    for (const dep of depsByKey.get(key) ?? []) {
-      if (seen.has(dep)) continue
-      seen.add(dep)
-      if (!keySet.has(dep)) {
-        missingSet.add(`${key}->${dep}`)
+  const edgeSeen = new Int32Array(n).fill(-1)
+  for (let i = 0; i < n; i++) {
+    const deps = depsList[i]
+    if (deps === undefined || deps.length === 0) continue
+    const key = keys[i] ?? ''
+    for (let j = 0; j < deps.length; j++) {
+      const dep = deps[j] ?? ''
+      const pIdx = indexByKey.get(dep)
+      if (pIdx === undefined) {
+        const pair = `${key}->${dep}`
+        if (!missingSet.has(pair)) {
+          missingSet.add(pair)
+          missingDeps.push(pair)
+        }
         continue
       }
-      inDegree.set(key, (inDegree.get(key) ?? 0) + 1)
-      children.get(dep)?.push(key)
+      if (edgeSeen[pIdx] === i) continue
+      edgeSeen[pIdx] = i
+      inDegree[i] = (inDegree[i] ?? 0) + 1
+      children[pIdx]?.push(i)
     }
   }
   const levels: string[][] = []
-  let frontier = keys.filter(k => (inDegree.get(k) ?? 0) === 0)
+  let frontier: number[] = []
+  for (let i = 0; i < n; i++) if (inDegree[i] === 0) frontier.push(i)
   let visited = 0
   while (frontier.length > 0) {
-    levels.push(frontier)
-    visited += frontier.length
-    const next: string[] = []
-    for (const key of frontier) {
-      for (const child of children.get(key) ?? []) {
-        const deg = (inDegree.get(child) ?? 1) - 1
-        inDegree.set(child, deg)
-        if (deg === 0) next.push(child)
+    const stageKeys: string[] = []
+    const next: number[] = []
+    for (let i = 0; i < frontier.length; i++) {
+      const u = frontier[i] ?? 0
+      stageKeys.push(keys[u] ?? '')
+      visited++
+      const kids = children[u]
+      if (kids === undefined) continue
+      for (let j = 0; j < kids.length; j++) {
+        const v = kids[j] ?? 0
+        const deg = (inDegree[v] ?? 1) - 1
+        inDegree[v] = deg
+        if (deg === 0) next.push(v)
       }
     }
+    levels.push(stageKeys)
     frontier = next
   }
-  const cycleKeys = visited < keys.length ? keys.filter(k => (inDegree.get(k) ?? 0) > 0) : []
-  const missingDeps = [...missingSet]
+  const cycleKeys: string[] = []
+  if (visited < n) {
+    for (let i = 0; i < n; i++) if ((inDegree[i] ?? 0) > 0) cycleKeys.push(keys[i] ?? '')
+  }
   const notes: string[] = []
   if (cycleKeys.length > 0) notes.push(`cycle:${cycleKeys.slice(0, 3).join(',')}`)
   if (missingDeps.length > 0) notes.push(`missing:${missingDeps.slice(0, 2).join(',')}`)
@@ -373,18 +422,13 @@ export const renderDagPreview = (action: 'plan' | 'workflow' | 'split', doc: Jso
   return lines.join('\n')
 }
 
-// Whitelist parse: each token maps to a fixed `claude-code gateway ultra-rotate` flag, so no user text reaches argv
-// except a tier name from TIERS.
+// Whitelist parse: forwards native `claude-code gateway ultra-rotate` flags directly; Go owns the flag semantics.
 export const parseRotateArgs = (args: string): { readonly flags: readonly string[] } | { readonly error: string } => {
   const tokens = args.trim() === '' ? [] : args.trim().split(/\s+/)
   const flags: string[] = []
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i] ?? ''
-    if (token === '--peek') flags.push('--peek')
-    else if (token === '--no-databricks') flags.push('--include-databricks=false')
-    else if (token === '--no-offset-gemini') flags.push('--offset-gemini=false')
-    else if (token === '--include-gemini-api') flags.push('--include-gemini-api')
-    else if (token === '--no-gemini-api') flags.push('--include-gemini-api=false')
+    if (ROTATE_FLAGS.has(token)) flags.push(token)
     else if (token === '--tier' || token.startsWith('--tier=')) {
       const tier = token === '--tier' ? (tokens[++i] ?? '') : token.slice('--tier='.length)
       if (!TIERS.has(tier)) return { error: `--tier wants frontier|deep|standard, got '${tier}'` }
@@ -629,7 +673,7 @@ const dagFlow: Mod = host => {
   const dag = host.commands.register(
     {
       name: 'dag',
-      description: 'Inspect in-flight/recent DAGs, plan waves, workflow topology, or codegraph layer splits',
+      description: 'In-flight DAG calls, barrier-free setup, and DAG previews',
       argumentHint: '[status | plan <file> | workflow [<skill>] | split <path>...]',
     },
     async args => {
@@ -646,7 +690,7 @@ const dagFlow: Mod = host => {
     {
       name: 'ultra-rotate',
       description: 'Next Ultra Claude 3p / Databricks / Gemini rotation pick',
-      argumentHint: '[--peek] [--tier frontier|deep|standard] [--no-databricks] [--include-gemini-api|--no-gemini-api]',
+      argumentHint: '[--peek] [--tier frontier|deep|standard] [--no-databricks] [--gemini-api]',
     },
     async args => {
       const parsed = parseRotateArgs(args)

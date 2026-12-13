@@ -24,8 +24,8 @@ import (
 	"github.com/edotau/claude-code/internal/verb"
 )
 
-const ultraRotateLine = "claude-code gateway ultra-rotate [--tier standard|deep|frontier] [--include-databricks=true|false]\n" +
-	"       [--include-gemini-api=true|false] [--offset-gemini=true|false] [--peek] [--vault <path>] [--format text|json]"
+const ultraRotateLine = "claude-code gateway ultra-rotate [--tier standard|deep|frontier] [--peek] [--no-databricks]\n" +
+	"       [--no-offset-gemini] [--gemini-api] [--vault <path>] [--format text|json]"
 
 // ultraCandidate is one rotation slot: a Google AI Ultra bucket model, a Google API-key model, or a Databricks model.
 type ultraCandidate struct {
@@ -87,16 +87,29 @@ func parseUltraFlags(args []string, streams verb.IO) (ultraFlags, int) {
 	fs := flag.NewFlagSet("gateway ultra-rotate", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var f ultraFlags
+	var noDbx, noOffset, geminiAPI bool
 	fs.StringVar(&f.tier, "tier", string(route.TierFrontier), "standard|deep|frontier")
 	fs.BoolVar(&f.includeDbx, "include-databricks", true, "include verified same-tier databricks models")
+	fs.BoolVar(&noDbx, "no-databricks", false, "exclude databricks models from rotation")
 	fs.BoolVar(&f.includeGeminiAPI, "include-gemini-api", false, "include google gemini-api profile (auto-enabled when agy quota is exhausted)")
+	fs.BoolVar(&geminiAPI, "gemini-api", false, "include google gemini-api profile")
 	fs.BoolVar(&f.offsetGemini, "offset-gemini", true, "halve Gemini weight to offset Google Gemini quota")
+	fs.BoolVar(&noOffset, "no-offset-gemini", false, "disable Gemini quota weight halving")
 	fs.BoolVar(&f.peek, "peek", false, "preview the next pick without advancing rotation state")
 	fs.StringVar(&f.vaultPath, "vault", "", "vault database path")
 	fs.StringVar(&f.format, "format", "text", "output format (text|json)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(ultraRotateLine))
 	if code != -1 {
 		return f, code
+	}
+	if noDbx {
+		f.includeDbx = false
+	}
+	if noOffset {
+		f.offsetGemini = false
+	}
+	if geminiAPI {
+		f.includeGeminiAPI = true
 	}
 	if code := verb.CheckTextJSON(streams, "gateway ultra-rotate", pos, f.format); code != -1 {
 		return f, code

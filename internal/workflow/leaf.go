@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -221,27 +222,48 @@ var closedTypes = map[reflect.Type]*jsonschema.Schema{
 	}},
 }
 
+type cachedOutputSchema struct {
+	raw   []byte
+	check *jsonschema.Resolved
+	err   error
+}
+
+// outputSchemas caches immutable derived JSON schemas per static Go reflect.Type across leaf constructions.
+var outputSchemas sync.Map
+
 // HandbackSchema is the JSON Schema of subagents.Handback that a plan order's leaf answers in, as a fan-out leaf does.
 func HandbackSchema() ([]byte, error) {
 	raw, _, err := outputSchema[subagents.Handback]()
-	return raw, err
+	return bytes.Clone(raw), err
 }
 
-// outputSchema derives the JSON Schema of Out from its Go type.
+// outputSchema derives and caches the JSON Schema of Out from its Go type.
 func outputSchema[Out any]() ([]byte, *jsonschema.Resolved, error) {
+	key := reflect.TypeFor[Out]()
+	if v, ok := outputSchemas.Load(key); ok {
+		entry := v.(cachedOutputSchema)
+		return entry.raw, entry.check, entry.err
+	}
+	entry := buildOutputSchema[Out]()
+	actual, _ := outputSchemas.LoadOrStore(key, entry)
+	res := actual.(cachedOutputSchema)
+	return res.raw, res.check, res.err
+}
+
+func buildOutputSchema[Out any]() cachedOutputSchema {
 	s, err := jsonschema.For[Out](&jsonschema.ForOptions{TypeSchemas: closedTypes})
 	if err != nil {
-		return nil, nil, fmt.Errorf("pattern: output schema: %w", err)
+		return cachedOutputSchema{err: fmt.Errorf("pattern: output schema: %w", err)}
 	}
 	raw, err := json.Marshal(s)
 	if err != nil {
-		return nil, nil, fmt.Errorf("pattern: output schema: %w", err)
+		return cachedOutputSchema{err: fmt.Errorf("pattern: output schema: %w", err)}
 	}
 	rs, err := s.Resolve(nil)
 	if err != nil {
-		return nil, nil, fmt.Errorf("pattern: output schema: %w", err)
+		return cachedOutputSchema{err: fmt.Errorf("pattern: output schema: %w", err)}
 	}
-	return raw, rs, nil
+	return cachedOutputSchema{raw: raw, check: rs}
 }
 
 // succeeded builds the result of a leaf that answered; a blocked hand-back delivered only part of the task.

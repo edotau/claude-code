@@ -33,11 +33,17 @@ const USER_GREEN = '\x1b[01;32m'
 
 const MUTATING_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash'])
 
-type Rgb = readonly [number, number, number]
 type ColorMode = 'none' | '256' | 'truecolor'
 type CellKind = 'ramp' | 'sep' | 'filled' | 'empty'
-type Cell = { readonly ch: string; readonly kind: CellKind }
 type Break = { readonly at: number; readonly len: number }
+
+const KIND_RAMP = 0
+const KIND_SEP = 1
+const KIND_FILLED = 2
+const KIND_EMPTY = 3
+
+const kindCode = (kind: CellKind): number =>
+  kind === 'ramp' ? KIND_RAMP : kind === 'sep' ? KIND_SEP : kind === 'filled' ? KIND_FILLED : KIND_EMPTY
 
 // Extensible body segment seam so future UI widgets can join the statusline without touching gradient or wrap math.
 export type StatusSegment = {
@@ -69,16 +75,13 @@ export type StatusLineState = {
   extraSegments: readonly StatusSegment[]
 }
 
-const GEMINI_RAMP: readonly Rgb[] = [
-  [0x47, 0x96, 0xe4],
-  [0x84, 0x7a, 0xce],
-  [0xc3, 0x67, 0x7f],
-  [0xff, 0x6b, 0x9d],
-]
-const TONE_ADD: Rgb = [0x1f, 0x9d, 0x57]
-const TONE_DEL: Rgb = [0xd6, 0x3a, 0x3a]
-const TONE_DIM: Rgb = [0x8a, 0x7e, 0x90]
-const TONE_PUNCT: Rgb = [0x6b, 0x6b, 0x78]
+// Packed 24-bit RGB (0xRRGGBB) avoids per-character tuple allocations during hot statusline renders.
+const GEMINI_RAMP_RGB: readonly number[] = [0x4796e4, 0x847ace, 0xc3677f, 0xff6b9d]
+const TONE_ADD_RGB = 0x1f9d57
+const TONE_DEL_RGB = 0xd63a3a
+const TONE_DIM_RGB = 0x8a7e90
+const TONE_PUNCT_RGB = 0x6b6b78
+const WHITE_RGB = 0xffffff
 
 const clampPct = (n: number): number => Math.min(Math.max(n, 0), 100)
 
@@ -181,20 +184,26 @@ const liveLimitsText = (st: StatusLineState): string => {
 }
 
 class CellBuffer {
-  readonly cells: Cell[] = []
+  readonly chars: string[] = []
+  readonly kinds: number[] = []
   readonly brks: Break[] = []
   body = 0
 
   push(text: string, kind: CellKind): void {
-    for (const ch of text) this.cells.push({ ch, kind })
+    const code = kindCode(kind)
+    for (const ch of text) {
+      this.chars.push(ch)
+      this.kinds.push(code)
+    }
   }
 
   pushSep(text: string): void {
-    const chars = Array.from(text)
-    this.brks.push({ at: this.cells.length, len: chars.length })
-    for (const ch of chars) {
-      this.cells.push({ ch, kind: ch === '|' || ch === '│' ? 'sep' : 'ramp' })
+    const at = this.chars.length
+    for (const ch of text) {
+      this.chars.push(ch)
+      this.kinds.push(ch === '|' || ch === '│' ? KIND_SEP : KIND_RAMP)
     }
+    this.brks.push({ at, len: this.chars.length - at })
   }
 }
 
@@ -202,69 +211,76 @@ const buildCells = (path: string, model: string, st: StatusLineState, limits: st
   const b = new CellBuffer()
   b.push(path, 'ramp')
   b.pushSep(SEP_PATH)
-  b.body = b.cells.length
+  b.body = b.chars.length
 
-  const segments: StatusSegment[] = []
+  let count = 0
   if (model !== '') {
-    segments.push({ key: 'model', push: buf => buf.push(model, 'ramp') })
+    b.push(model, 'ramp')
+    count++
   }
   if (st.hasContext && st.windowTokens > 0) {
-    segments.push({
-      key: 'context',
-      push: buf => {
-        const pct = clampPct(Math.round(st.contextPct))
-        const filled = Math.floor((clampPct(Math.floor(st.contextPct + 0.5)) * BAR_CELLS + 50) / 100)
-        buf.push('ctx ', 'ramp')
-        buf.push('━'.repeat(filled), 'filled')
-        buf.push('─'.repeat(BAR_CELLS - filled), 'empty')
-        buf.push(` ${pct}%`, 'ramp')
-        buf.pushSep(SEP_MINOR)
-        buf.push(`${formatTokens(st.usedTokens)}/${formatTokens(st.windowTokens)}`, 'ramp')
-        if (limits !== '') {
-          buf.pushSep(' ')
-          buf.push(limits, 'ramp')
-        }
-      },
-    })
+    if (count > 0) b.pushSep(SEP_MINOR)
+    const pct = clampPct(Math.round(st.contextPct))
+    const filled = Math.floor((clampPct(Math.floor(st.contextPct + 0.5)) * BAR_CELLS + 50) / 100)
+    b.push('ctx ', 'ramp')
+    b.push('━'.repeat(filled), 'filled')
+    b.push('─'.repeat(BAR_CELLS - filled), 'empty')
+    b.push(` ${pct}%`, 'ramp')
+    b.pushSep(SEP_MINOR)
+    b.push(`${formatTokens(st.usedTokens)}/${formatTokens(st.windowTokens)}`, 'ramp')
+    if (limits !== '') {
+      b.pushSep(' ')
+      b.push(limits, 'ramp')
+    }
+    count++
   }
-  for (const extra of st.extraSegments) segments.push(extra)
-
-  segments.forEach((seg, idx) => {
-    if (idx > 0) b.pushSep(SEP_MINOR)
-    seg.push(b)
-  })
+  for (const extra of st.extraSegments) {
+    if (count > 0) b.pushSep(SEP_MINOR)
+    extra.push(b)
+    count++
+  }
   return b
 }
 
-const mix = (a: Rgb, b: Rgb, w: number): Rgb => [
-  Math.round(a[0] + (b[0] - a[0]) * w),
-  Math.round(a[1] + (b[1] - a[1]) * w),
-  Math.round(a[2] + (b[2] - a[2]) * w),
-]
+const mixRgb = (a: number, b: number, w: number): number => {
+  const ar = (a >> 16) & 0xff
+  const ag = (a >> 8) & 0xff
+  const ab = a & 0xff
+  const r = Math.round(ar + (((b >> 16) & 0xff) - ar) * w)
+  const g = Math.round(ag + (((b >> 8) & 0xff) - ag) * w)
+  const bl = Math.round(ab + ((b & 0xff) - ab) * w)
+  return (r << 16) | (g << 8) | bl
+}
 
-const gradAt = (stops: readonly Rgb[], frac: number): Rgb => {
+const gradAtRgb = (stops: readonly number[], frac: number): number => {
   const first = stops[0]
-  if (first === undefined) return [150, 150, 160]
+  if (first === undefined) return 0x9696a0
   if (stops.length === 1) return first
   const t = Math.min(Math.max(frac * 100, 0), 100)
   const step = 100 / (stops.length - 1)
   const k = Math.min(Math.floor(t / step), stops.length - 2)
   const x = Math.min(Math.max((t - k * step) / step, 0), 1)
-  return mix(stops[k] ?? first, stops[k + 1] ?? first, x * x * (3 - 2 * x))
+  return mixRgb(stops[k] ?? first, stops[k + 1] ?? first, x * x * (3 - 2 * x))
 }
 
-const bright = (c: Rgb): Rgb => {
-  const top = Math.max(c[0], c[1], c[2])
+const brightRgb = (c: number): number => {
+  const r = (c >> 16) & 0xff
+  const g = (c >> 8) & 0xff
+  const b = c & 0xff
+  const top = Math.max(r, g, b)
   if (top === 0) return c
-  return [
-    Math.floor((c[0] * 255 + Math.floor(top / 2)) / top),
-    Math.floor((c[1] * 255 + Math.floor(top / 2)) / top),
-    Math.floor((c[2] * 255 + Math.floor(top / 2)) / top),
-  ]
+  const half = Math.floor(top / 2)
+  return (
+    (Math.floor((r * 255 + half) / top) << 16) |
+    (Math.floor((g * 255 + half) / top) << 8) |
+    Math.floor((b * 255 + half) / top)
+  )
 }
 
-const to256 = (c: Rgb): number => {
-  const [r, g, b] = c
+const to256Rgb = (c: number): number => {
+  const r = (c >> 16) & 0xff
+  const g = (c >> 8) & 0xff
+  const b = c & 0xff
   if (Math.abs(r - g) < 10 && Math.abs(g - b) < 10) {
     if (r < 8) return 16
     if (r > 248) return 231
@@ -276,23 +292,26 @@ const to256 = (c: Rgb): number => {
 
 type SpanStyle = { codeKey: number; bold: boolean; active: boolean }
 
-const transitionSgr = (mode: ColorMode, c: Rgb, bold: boolean, cur: SpanStyle): string => {
+const transitionSgr = (mode: ColorMode, c: number, bold: boolean, cur: SpanStyle): string => {
   if (mode === 'none') return ''
-  const codeKey = mode === 'truecolor' ? (c[0] << 16) | (c[1] << 8) | c[2] : to256(c)
+  const codeKey = mode === 'truecolor' ? c : to256Rgb(c)
   if (cur.active && cur.bold === bold && cur.codeKey === codeKey) return ''
   const weight = bold && (!cur.active || !cur.bold) ? '1;' : !bold && cur.active && cur.bold ? '22;' : ''
-  const fg = mode === 'truecolor' ? `38;2;${c[0]};${c[1]};${c[2]}` : `38;5;${codeKey}`
+  const fg =
+    mode === 'truecolor' ? `38;2;${(c >> 16) & 0xff};${(c >> 8) & 0xff};${c & 0xff}` : `38;5;${codeKey}`
   cur.codeKey = codeKey
   cur.bold = bold
   cur.active = true
   return `\x1b[${weight}${fg}m`
 }
 
-const paintSpan = (mode: ColorMode, c: Rgb, text: string, bold: boolean): string => {
+const paintSpan = (mode: ColorMode, c: number, text: string, bold: boolean): string => {
   if (mode === 'none') return text
   const cur: SpanStyle = { codeKey: -1, bold: false, active: false }
   return `${transitionSgr(mode, c, bold, cur)}${text}${SGR_RESET}`
 }
+
+const BODY_DIM_RGB = mixRgb(TONE_DIM_RGB, WHITE_RGB, BODY_LIFT)
 
 export const renderStatusLine = (st: StatusLineState, columns: number): string => {
   const width = columns > CC_MARGIN ? columns - CC_MARGIN : 0
@@ -302,18 +321,20 @@ export const renderStatusLine = (st: StatusLineState, columns: number): string =
   const buf = buildCells(path, model, st, limits)
   const mode = st.colorMode
 
-  const out: string[] = mode === 'none' ? [st.user, ':'] : [USER_GREEN, st.user, SGR_RESET, paintSpan(mode, TONE_PUNCT, ':', false)]
-  let col = Array.from(st.user).length + 1
-  const bodyDim = mix(TONE_DIM, [255, 255, 255], BODY_LIFT)
-  const total = Math.max(buf.cells.length - 1, 1)
+  const out: string[] =
+    mode === 'none' ? [st.user, ':'] : [USER_GREEN, st.user, SGR_RESET, paintSpan(mode, TONE_PUNCT_RGB, ':', false)]
+  let col = 1
+  for (const _ of st.user) col++
+  const len = buf.chars.length
+  const total = Math.max(len - 1, 1)
   let nextBrk = 0
   const cur: SpanStyle = { codeKey: -1, bold: false, active: false }
 
-  for (let i = 0; i < buf.cells.length; ) {
+  for (let i = 0; i < len; ) {
     const brk = buf.brks[nextBrk]
     if (brk !== undefined && brk.at === i) {
       nextBrk++
-      const end = buf.brks[nextBrk]?.at ?? buf.cells.length
+      const end = buf.brks[nextBrk]?.at ?? len
       if (width > 0 && col > 0 && col + end - brk.at > width) {
         if (cur.active) {
           out.push(SGR_RESET)
@@ -325,20 +346,21 @@ export const renderStatusLine = (st: StatusLineState, columns: number): string =
         continue
       }
     }
-    const cell = buf.cells[i]
-    if (cell === undefined) break
-    let tone = gradAt(GEMINI_RAMP, i / total)
-    let dim = TONE_DIM
+    const ch = buf.chars[i]
+    if (ch === undefined) break
+    const kind = buf.kinds[i] ?? KIND_RAMP
+    let tone = gradAtRgb(GEMINI_RAMP_RGB, i / total)
+    let dim = TONE_DIM_RGB
     if (i >= buf.body) {
-      tone = bright(tone)
-      dim = bodyDim
+      tone = brightRgb(tone)
+      dim = BODY_DIM_RGB
     }
-    if (cell.kind === 'sep' || cell.kind === 'empty') {
-      out.push(transitionSgr(mode, dim, false, cur), cell.ch)
-    } else if (cell.kind === 'filled') {
-      out.push(transitionSgr(mode, tone, false, cur), cell.ch)
+    if (kind === KIND_SEP || kind === KIND_EMPTY) {
+      out.push(transitionSgr(mode, dim, false, cur), ch)
+    } else if (kind === KIND_FILLED) {
+      out.push(transitionSgr(mode, tone, false, cur), ch)
     } else {
-      out.push(transitionSgr(mode, tone, true, cur), cell.ch)
+      out.push(transitionSgr(mode, tone, true, cur), ch)
     }
     col++
     i++
@@ -350,25 +372,25 @@ export const renderStatusLine = (st: StatusLineState, columns: number): string =
   let velLen = 0
   if (st.adds !== 0) {
     const t = `+${st.adds}`
-    velParts.push(paintSpan(mode, TONE_ADD, t, false))
+    velParts.push(paintSpan(mode, TONE_ADD_RGB, t, false))
     velLen += t.length
   }
   if (st.dels !== 0) {
     if (velLen > 0) velLen += 1
     const t = `-${st.dels}`
-    velParts.push(paintSpan(mode, TONE_DEL, t, false))
+    velParts.push(paintSpan(mode, TONE_DEL_RGB, t, false))
     velLen += t.length
   }
   let vel = velParts.join(' ')
   if (st.baseKind !== '') {
     const suffix = `·${st.baseKind}`
-    vel += paintSpan(mode, TONE_DIM, suffix, false)
-    velLen += Array.from(suffix).length
+    vel += paintSpan(mode, TONE_DIM_RGB, suffix, false)
+    for (const _ of suffix) velLen++
   }
   if (width > 0 && col + SEP_PATH.length + velLen > width) {
     out.push('\n')
   } else {
-    out.push(paintSpan(mode, TONE_DIM, SEP_PATH, false))
+    out.push(paintSpan(mode, TONE_DIM_RGB, SEP_PATH, false))
   }
   out.push(vel)
   return out.join('')

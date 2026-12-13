@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -111,6 +112,8 @@ func (snapshot *DirtySnapshot) capture(record string, remaining *int64) bool {
 	return fingerprinted
 }
 
+var hashBufPool = sync.Pool{New: func() any { return new([32 << 10]byte) }}
+
 func (stamp *fileStamp) fingerprint(path string, remaining *int64) bool {
 	if stamp.size > *remaining {
 		return false
@@ -128,10 +131,12 @@ func (stamp *fileStamp) fingerprint(path string, remaining *int64) bool {
 	if err != nil {
 		return false
 	}
+	buf := hashBufPool.Get().(*[32 << 10]byte)
+	defer hashBufPool.Put(buf)
 	hash := sha256.New()
-	count, err := io.Copy(hash, io.LimitReader(file, stamp.size+1))
+	count, err := io.CopyBuffer(hash, io.LimitReader(file, stamp.size+1), buf[:])
 	closeErr := file.Close()
-	copy(stamp.digest[:], hash.Sum(nil))
+	hash.Sum(stamp.digest[:0])
 	return err == nil && closeErr == nil && count == stamp.size
 }
 

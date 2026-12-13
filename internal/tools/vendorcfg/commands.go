@@ -86,7 +86,7 @@ var harnessCommands = []HarnessCommand{
 		Name:         "ultra-rotate",
 		DisplayName:  "Ultra Rotate",
 		Description:  "Pick or preview the next Google AI Ultra / Databricks / Gemini rotation slot",
-		ArgumentHint: "[--peek] [--tier frontier|deep|standard] [--include-databricks=false]",
+		ArgumentHint: "[--peek] [--tier frontier|deep|standard] [--no-databricks] [--gemini-api]",
 		Body: "Run the harness rotation picker with the requested arguments ($ARGUMENTS):\n\n" +
 			"```bash\n{{BIN}} gateway ultra-rotate $ARGUMENTS\n```\n\n" +
 			"Return the picked model, bucket, exact dispatch flags, and remaining quota percentages.",
