@@ -52,14 +52,18 @@ func (h Hold) end() time.Time {
 	return h.Until
 }
 
-// Snapshot is detached state. The empty model key denotes a login-wide hold.
+// Snapshot is detached state. The empty model key denotes a login-wide or scope-wide hold.
 type Snapshot struct {
 	Schema int                                      `json:"schema"`
 	Holds  map[route.LoginID]map[route.ModelID]Hold `json:"holds"`
+	// SurfaceHolds scopes holds by SurfaceScopeKey(login, auth, surface) so principals and surfaces stay isolated.
+	SurfaceHolds map[string]map[route.ModelID]Hold `json:"surface_holds,omitempty"`
 	// Subscriptions holds each subscription login's last limit reading and counters; absent for other logins.
 	Subscriptions map[route.LoginID]Subscription `json:"subscriptions,omitempty"`
 	// Gateways holds each AI Gateway login's last refused reading; absent for every other provider's logins.
 	Gateways map[route.LoginID]Gateway `json:"gateways,omitempty"`
+	// SurfaceGateways holds each scoped gateway cell's last refused reading, keyed by SurfaceScopeKey.
+	SurfaceGateways map[string]Gateway `json:"surface_gateways,omitempty"`
 }
 
 type fileStamp struct {
@@ -144,10 +148,25 @@ func validateState(state Snapshot) error {
 		if !login.Valid() {
 			return fmt.Errorf("quota state: invalid login %q", login)
 		}
-		for model, hold := range models {
-			if (model != "" && !model.Valid()) || hold.end().IsZero() {
-				return fmt.Errorf("quota state: invalid hold for %s/%s", login, model)
-			}
+		if err := validateModelHolds(string(login), models); err != nil {
+			return err
+		}
+	}
+	for scope, models := range state.SurfaceHolds {
+		if _, _, _, ok := parseSurfaceScopeKey(scope); !ok {
+			return fmt.Errorf("quota state: invalid surface scope %q", scope)
+		}
+		if err := validateModelHolds(scope, models); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateModelHolds(bucket string, models map[route.ModelID]Hold) error {
+	for model, hold := range models {
+		if (model != "" && !model.Valid()) || hold.end().IsZero() {
+			return fmt.Errorf("quota state: invalid hold for %s/%s", bucket, model)
 		}
 	}
 	return nil
@@ -164,21 +183,33 @@ func (t *Tracker) Snapshot() Snapshot {
 	for login, models := range t.state.Holds {
 		out.Holds[login] = maps.Clone(models)
 	}
+	if len(t.state.SurfaceHolds) > 0 {
+		out.SurfaceHolds = make(map[string]map[route.ModelID]Hold, len(t.state.SurfaceHolds))
+		for scope, models := range t.state.SurfaceHolds {
+			out.SurfaceHolds[scope] = maps.Clone(models)
+		}
+	}
 	out.Subscriptions = maps.Clone(t.state.Subscriptions)
 	out.Gateways = maps.Clone(t.state.Gateways)
+	out.SurfaceGateways = maps.Clone(t.state.SurfaceGateways)
 	return out
 }
 
 // Available returns the later login-wide/model deadline; expiration is exact at now == deadline.
 func (s Snapshot) Available(login route.LoginID, model route.ModelID, now time.Time) (bool, time.Time) {
-	until := s.Holds[login][""].end()
-	if modelUntil := s.Holds[login][model].end(); modelUntil.After(until) {
-		until = modelUntil
-	}
+	until := bucketUntil(s.Holds[login], model)
 	if !until.After(now) {
 		return true, time.Time{}
 	}
 	return false, until
+}
+
+func bucketUntil(models map[route.ModelID]Hold, model route.ModelID) time.Time {
+	until := models[""].end()
+	if modelUntil := models[model].end(); modelUntil.After(until) {
+		until = modelUntil
+	}
+	return until
 }
 
 // Available reads only the captured state. Call Refresh explicitly to observe another process's writes.
@@ -207,42 +238,50 @@ func (t *Tracker) RecordQuotaExhausted(login route.LoginID, model route.ModelID,
 
 // RecordHeaders observes zero remaining requests or tokens, even on a successful upstream response.
 func (t *Tracker) RecordHeaders(login route.LoginID, model route.ModelID, headers http.Header, now time.Time) error {
-	var until time.Time
-	for _, resource := range []string{"requests", "tokens"} {
-		remaining, err := strconv.ParseFloat(headers.Get("X-Ratelimit-Remaining-"+resource), 64)
-		if err != nil || math.IsNaN(remaining) || math.IsInf(remaining, 0) || remaining > 0 {
-			continue
-		}
-		reset := resetUntil(headers.Get("X-Ratelimit-Reset-"+resource), now)
-		if reset.After(until) {
-			until = reset
-		}
-	}
+	until := headersUntil(headers, now)
 	if until.IsZero() {
 		return nil
 	}
 	return t.record(login, model, Hold{Until: until, Seen: now, Reason: "headers"})
 }
 
+func headersUntil(headers http.Header, now time.Time) time.Time {
+	var until time.Time
+	for _, resource := range []string{"requests", "tokens"} {
+		remaining, err := strconv.ParseFloat(headers.Get("X-Ratelimit-Remaining-"+resource), 64)
+		if err != nil || math.IsNaN(remaining) || math.IsInf(remaining, 0) || remaining > 0 {
+			continue
+		}
+		if reset := resetUntil(headers.Get("X-Ratelimit-Reset-"+resource), now); reset.After(until) {
+			until = reset
+		}
+	}
+	return until
+}
+
 // RecordFailure backs off a failing key: 2s doubling per consecutive failure up to 2m, jittered; Retry-After wins.
 func (t *Tracker) RecordFailure(login route.LoginID, model route.ModelID, retryAfter time.Duration, now time.Time) error {
 	return t.mutate(login, model, now, func(state *Snapshot) bool {
-		hold := state.Holds[login][model]
-		strikes := 1
-		switch {
-		case hold.OwnReason != ReasonFailure:
-		case hold.Own.After(now): // calls failing inside one backoff are one failure, so a burst does not reach the cap
-			strikes = hold.Strikes
-		case !now.After(hold.Own.Add(failureMax)):
-			strikes = hold.Strikes + 1
-		}
-		own := now.Add(max(failureWait(strikes), retryAfter))
-		if own.Before(hold.Own) {
-			own = hold.Own
-		}
-		hold.Own, hold.OwnReason, hold.Strikes, hold.Seen = own, ReasonFailure, strikes, now
+		hold := nextFailureHold(state.Holds[login][model], retryAfter, now)
 		return setHold(state, login, model, hold)
 	})
+}
+
+func nextFailureHold(hold Hold, retryAfter time.Duration, now time.Time) Hold {
+	strikes := 1
+	switch {
+	case hold.OwnReason != ReasonFailure:
+	case hold.Own.After(now): // calls failing inside one backoff are one failure, so a burst does not reach the cap
+		strikes = hold.Strikes
+	case !now.After(hold.Own.Add(failureMax)):
+		strikes = hold.Strikes + 1
+	}
+	own := now.Add(max(failureWait(strikes), retryAfter))
+	if own.Before(hold.Own) {
+		own = hold.Own
+	}
+	hold.Own, hold.OwnReason, hold.Strikes, hold.Seen = own, ReasonFailure, strikes, now
+	return hold
 }
 
 // RecordAuthFailure holds a login five minutes after a 401/403, so it is retried without a manual check.
@@ -261,41 +300,49 @@ func (t *Tracker) RecordSuccess(login route.LoginID, model route.ModelID, now ti
 	}
 	_ = t.Refresh() // another process may have written the hold; an unreadable file leaves the last snapshot
 	t.mu.RLock()
-	held := clearable(t.state, login, model)
+	held := clearableBucket(t.state.Holds[login], model)
 	t.mu.RUnlock()
 	if !held {
 		return nil
 	}
 	return t.mutate(login, model, now, func(state *Snapshot) bool {
-		if !clearable(*state, login, model) {
-			return false
-		}
-		next := maps.Clone(state.Holds[login])
-		for _, key := range []route.ModelID{"", model} {
-			hold := next[key]
-			if hold.OwnReason == "" {
-				continue
-			}
-			hold.Own, hold.OwnReason, hold.Strikes = time.Time{}, "", 0
-			if next[key] = hold; !hold.Until.After(now) {
-				delete(next, key) // nothing the provider stated is still running
-			}
-		}
-		state.Holds[login] = next
-		if len(next) == 0 {
-			delete(state.Holds, login)
-		}
-		return true
+		return clearLoginOwn(state, login, model, now)
 	})
 }
 
-func clearable(state Snapshot, login route.LoginID, model route.ModelID) bool {
+func clearLoginOwn(state *Snapshot, login route.LoginID, model route.ModelID, now time.Time) bool {
+	next, ok := clearBucketOwn(state.Holds[login], model, now)
+	if !ok {
+		return false
+	}
+	if len(next) == 0 {
+		delete(state.Holds, login)
+	} else {
+		state.Holds[login] = next
+	}
+	return true
+}
+
+func clearableBucket(models map[route.ModelID]Hold, model route.ModelID) bool {
+	return models[""].OwnReason != "" || (model != "" && models[model].OwnReason != "")
+}
+
+func clearBucketOwn(models map[route.ModelID]Hold, model route.ModelID, now time.Time) (map[route.ModelID]Hold, bool) {
+	if !clearableBucket(models, model) {
+		return models, false
+	}
+	next := maps.Clone(models)
 	for _, key := range []route.ModelID{"", model} {
-		if state.Holds[login][key].OwnReason != "" {
-			return true
+		hold := next[key]
+		if hold.OwnReason == "" {
+			continue
+		}
+		hold.Own, hold.OwnReason, hold.Strikes = time.Time{}, "", 0
+		if next[key] = hold; !hold.Until.After(now) {
+			delete(next, key) // nothing the provider stated is still running
 		}
 	}
-	return false
+	return next, true
 }
 
 // failureWait is the capped doubling for the nth consecutive failure, jittered down by up to a quarter.
@@ -348,16 +395,32 @@ func applyHold(state *Snapshot, login route.LoginID, model route.ModelID, hold H
 	if state.Holds == nil {
 		*state = emptyState()
 	}
+	merged, ok := mergeHold(state.Holds[login][model], hold)
+	if !ok {
+		return false
+	}
 	if state.Holds[login] == nil {
 		state.Holds[login] = make(map[route.ModelID]Hold)
 	}
-	previous := state.Holds[login][model]
-	if previous.Until.After(hold.Until) {
-		return false
-	}
-	hold.Own, hold.OwnReason, hold.Strikes = previous.Own, previous.OwnReason, previous.Strikes // ours stays as it was
-	state.Holds[login][model] = hold
+	state.Holds[login][model] = merged
 	return true
+}
+
+func mergeHold(previous, hold Hold) (Hold, bool) {
+	if hold.Own.IsZero() {
+		if hold.Until.IsZero() || previous.Until.After(hold.Until) {
+			return previous, false
+		}
+		hold.Own, hold.OwnReason, hold.Strikes = previous.Own, previous.OwnReason, previous.Strikes // ours stays as it was
+		return hold, true
+	}
+	if hold.Until.IsZero() || previous.Until.After(hold.Until) {
+		hold.Until, hold.Reason = previous.Until, previous.Reason
+	}
+	if previous.Own.After(hold.Own) {
+		hold.Own, hold.OwnReason, hold.Strikes = previous.Own, previous.OwnReason, previous.Strikes
+	}
+	return hold, hold != previous
 }
 
 // setHold stores hold whole; the caller changed only the harness's own backoff fields.
