@@ -732,7 +732,7 @@ func collectLayerViolations(ctx context.Context, repo string, files []string, gb
 		return nil, nil
 	}
 	res, err := gb.Query(ctx, graph.Query{Op: graph.OpCheck, Root: repo}.Normalized())
-	if errors.Is(err, graph.ErrNoRules) {
+	if noRules := (*graph.NoRulesError)(nil); errors.As(err, &noRules) {
 		return nil, nil // the review context notes the skipped layer check
 	}
 	if err != nil {

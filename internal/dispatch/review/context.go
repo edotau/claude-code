@@ -84,7 +84,7 @@ func (r *ReviewContext) query(ctx context.Context, q graph.Querier) error {
 	check, err := q.Query(ctx, graph.Query{Op: graph.OpCheck, Root: r.Repo, ReadOnlySync: true})
 	r.Check = check.Check
 	r.Notes = append(r.Notes, check.Notes...)
-	if errors.Is(err, graph.ErrNoRules) { // a repository without layers.toml is reviewed without the layer check
+	if noRules := (*graph.NoRulesError)(nil); errors.As(err, &noRules) { // reviewed without the layer check
 		r.Check = &graph.CheckReport{}
 		r.Notes = append(r.Notes, "layer check skipped: the repository has no layers.toml")
 		return nil
