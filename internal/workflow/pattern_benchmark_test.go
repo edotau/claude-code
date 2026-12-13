@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 )
@@ -222,5 +223,32 @@ func BenchmarkGoroutinesPoolSkewed3x5(b *testing.B) {
 		if res, err := step.Run(b.Context(), in); err != nil || res.Status != status.ResultOK {
 			b.Fatalf("GoroutinesPoolSkewed3x5: %+v %v", res, err)
 		}
+	}
+}
+
+func BenchmarkProviderSlotsFastPath(b *testing.B) {
+	raw := []byte(`{"items":["ok"]}`)
+	r, err := New(Config{
+		Slots:         8,
+		ProviderSlots: map[string]int{"databricks": 4},
+		Launch: func(_ context.Context, _ subagents.Brief, _ string, _ []byte) (subagents.Completion, error) {
+			return subagents.Completion{Status: status.DispatchOK, Structured: raw}, nil
+		},
+		Lease:     func(_ context.Context, _ string) (string, func(), error) { return "", func() {}, nil },
+		Diff:      func(_ context.Context, _, _ string) (string, error) { return "", nil },
+		CheckOwns: func(_ []subagents.Brief) error { return nil },
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	ov := route.Overlay{Provider: "databricks"}
+	ctx := b.Context()
+	b.ReportAllocs()
+	for b.Loop() {
+		slot, err := r.acquire(ctx, "bench-1", ov)
+		if err != nil {
+			b.Fatal(err)
+		}
+		r.release(&slot)
 	}
 }

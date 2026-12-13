@@ -14,6 +14,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/platform/parallel"
 )
 
 // ConcurrentState carries shared input variables, per-task outputs, and task execution records for a single agent.
@@ -118,10 +119,14 @@ func ConcurrentPromptTask(
 // ConcurrentAgentConfig configures a single-agent concurrent goroutine worker.
 type ConcurrentAgentConfig struct {
 	Policy            ParallelPolicy
+	MinConcurrency    int
 	Concurrency       int
+	MaxConcurrency    int
+	Cooldown          time.Duration
 	Timeout           time.Duration
 	UseContextLimiter bool
 	AutoMemory        bool
+	ClassifyErr       func(error) parallel.Outcome
 	Capabilities      HandlerCapabilities
 }
 
@@ -170,6 +175,17 @@ func (a *ConcurrentAgent) Stop() {
 	defer a.mu.Unlock()
 	a.tasks = nil
 	a.orch = nil
+}
+
+// AdaptiveStats returns the latest adaptive limiter metrics when MaxConcurrency > Concurrency was enabled.
+func (a *ConcurrentAgent) AdaptiveStats() (parallel.AdaptiveStats, bool) {
+	a.mu.RLock()
+	orch := a.orch
+	a.mu.RUnlock()
+	if orch == nil {
+		return parallel.AdaptiveStats{}, false
+	}
+	return orch.AdaptiveStats()
 }
 
 // Execute runs all registered tasks concurrently on vars and returns the accumulated ConcurrentState.
@@ -246,9 +262,13 @@ func compileConcurrentOrchestrator(
 	}
 	return NewGoroutinesOrchestrator(name, GoroutinesConfig[ConcurrentState]{
 		Policy:            cfg.Policy,
+		MinConcurrency:    cfg.MinConcurrency,
 		Concurrency:       cfg.Concurrency,
+		MaxConcurrency:    cfg.MaxConcurrency,
+		Cooldown:          cfg.Cooldown,
 		Timeout:           cfg.Timeout,
 		UseContextLimiter: cfg.UseContextLimiter,
+		ClassifyErr:       cfg.ClassifyErr,
 		Clone:             cloneConcurrentState,
 		Fold: func(live ConcurrentState, done GoroutineTaskResult[ConcurrentState]) (ConcurrentState, error) {
 			if done.State.hasOut {

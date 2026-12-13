@@ -79,10 +79,11 @@ func (s *GoroutinesTaskSpec) UnmarshalJSON(data []byte) error {
 
 // GoroutinesRequest runs a barrier-free task DAG concurrently in Go goroutines for a single agent without subagents.
 type GoroutinesRequest struct {
-	Concurrency int                  `json:"concurrency,omitempty" jsonschema:"Max concurrent goroutines (default 8)"`
-	Policy      string               `json:"policy,omitempty" jsonschema:"Failure policy: all (default), fail_fast, or best_effort"`
-	TimeoutMS   int                  `json:"timeout_ms,omitempty" jsonschema:"Optional overall wall-clock timeout in milliseconds"`
-	Tasks       []GoroutinesTaskSpec `json:"tasks" jsonschema:"Non-empty DAG of concurrent tasks"`
+	Concurrency    int                  `json:"concurrency,omitempty" jsonschema:"Initial or fixed concurrent goroutines (default 8)"`
+	MaxConcurrency int                  `json:"max_concurrency,omitempty" jsonschema:"Optional adaptive upper bound; defaults to min(16, tasks) when concurrency is unset"`
+	Policy         string               `json:"policy,omitempty" jsonschema:"Failure policy: all (default), fail_fast, or best_effort"`
+	TimeoutMS      int                  `json:"timeout_ms,omitempty" jsonschema:"Optional overall wall-clock timeout in milliseconds"`
+	Tasks          []GoroutinesTaskSpec `json:"tasks" jsonschema:"Non-empty DAG of concurrent tasks"`
 }
 
 // GoroutinesResult summarizes every task's outcome plus auto-format and lint results over touched repo files.
@@ -90,6 +91,9 @@ type GoroutinesResult struct {
 	Schema     int                             `json:"schema"`
 	Status     status.WorkStatus               `json:"status"`
 	DurationMS int64                           `json:"duration_ms"`
+	LimitFinal int                             `json:"limit_final,omitempty"`
+	LimitMax   int                             `json:"limit_max,omitempty"`
+	Scaled     int64                           `json:"scaled,omitempty"`
 	Outputs    map[string]any                  `json:"outputs,omitempty"`
 	Tasks      []workflow.ConcurrentTaskRecord `json:"tasks"`
 	Formatted  []string                        `json:"formatted,omitempty"`
@@ -119,14 +123,27 @@ func (h *Hub) ExecGoroutines(ctx context.Context, req GoroutinesRequest) (Gorout
 	return h.runConcurrentAgent(ctx, req, policy, tasks, baseEnv, mayWrite)
 }
 
+func resolveGoroutinesBounds(req GoroutinesRequest) (minC, initC, maxC int, cooldown time.Duration) {
+	initC = req.Concurrency
+	maxC = req.MaxConcurrency
+	if initC <= 0 {
+		initC = min(defaultGoroutinesConcurrency, len(req.Tasks))
+		if maxC <= 0 && len(req.Tasks) > 4 {
+			maxC = min(16, len(req.Tasks))
+		}
+	}
+	if maxC > initC {
+		minC = min(initC, 2)
+		cooldown = 250 * time.Millisecond
+	}
+	return minC, initC, maxC, cooldown
+}
+
 func (h *Hub) runConcurrentAgent(
 	ctx context.Context, req GoroutinesRequest, policy workflow.ParallelPolicy,
 	tasks []goroutineBoundTask, baseEnv []string, mayWrite bool,
 ) (GoroutinesResult, error) {
-	conc := req.Concurrency
-	if conc <= 0 {
-		conc = defaultGoroutinesConcurrency
-	}
+	minC, conc, maxC, cooldown := resolveGoroutinesBounds(req)
 	var timeout time.Duration
 	if req.TimeoutMS > 0 {
 		timeout = min(time.Duration(req.TimeoutMS)*time.Millisecond, scriptMaxTimeout)
@@ -136,10 +153,13 @@ func (h *Hub) runConcurrentAgent(
 		wfTasks[i] = bt.toWorkflowTask(baseEnv)
 	}
 	agent := workflow.NewConcurrentAgent("codemode-goroutines", workflow.ConcurrentAgentConfig{
-		Policy:       policy,
-		Concurrency:  conc,
-		Timeout:      timeout,
-		Capabilities: workflow.HandlerCapabilities{LLM: h.opts.Prompt},
+		Policy:         policy,
+		MinConcurrency: minC,
+		Concurrency:    conc,
+		MaxConcurrency: maxC,
+		Cooldown:       cooldown,
+		Timeout:        timeout,
+		Capabilities:   workflow.HandlerCapabilities{LLM: h.opts.Prompt},
 	}, wfTasks...)
 	started := time.Now()
 	var cwd string
@@ -156,6 +176,9 @@ func (h *Hub) runConcurrentAgent(
 		DurationMS: time.Since(started).Milliseconds(),
 		Outputs:    st.Outputs,
 		Tasks:      st.Records,
+	}
+	if aStats, ok := agent.AdaptiveStats(); ok {
+		res.LimitFinal, res.LimitMax, res.Scaled = aStats.Limit, aStats.Max, aStats.Scaled
 	}
 	if runErr != nil {
 		res.Error = runErr.Error()
@@ -377,6 +400,9 @@ func registerGoroutinesTool(s *mcp.Server, hub *Hub) {
 func formatGoroutinesResult(res GoroutinesResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "goroutines: status=%s tasks=%d duration_ms=%d", res.Status, len(res.Tasks), res.DurationMS)
+	if res.Scaled > 0 && res.LimitMax > 0 {
+		fmt.Fprintf(&b, " limit=%d/%d", res.LimitFinal, res.LimitMax)
+	}
 	if len(res.Formatted) > 0 {
 		fmt.Fprintf(&b, " formatted=%s", strings.Join(res.Formatted, ","))
 	}

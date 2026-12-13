@@ -74,6 +74,11 @@ func (r *execution) fanOut(ctx context.Context, st skilldoc.Stage) StageReport {
 func (r *execution) fanOutConcurrency(st skilldoc.Stage) int {
 	cap := st.MaxParallel
 	if cap <= 0 {
+		if b, ok := r.exec.(*BoundedExecutor); ok && b.MaxLimit() > 0 {
+			cap = b.MaxLimit()
+		}
+	}
+	if cap <= 0 {
 		cap = r.engine.Concurrency
 	}
 	if cap <= 0 {

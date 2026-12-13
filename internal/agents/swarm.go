@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
@@ -27,62 +28,105 @@ import (
 
 // SwarmTask is one leaf task in a batch Pi swarm request.
 type SwarmTask struct {
-	Key     string          `json:"key,omitempty"`
-	Brief   string          `json:"brief"`
-	Workdir string          `json:"workdir,omitempty"`
-	Schema  json.RawMessage `json:"schema,omitempty"`
-	Model   string          `json:"model,omitempty"`
-	Runner  string          `json:"runner,omitempty"`
-	Tools   *bool           `json:"tools,omitempty"`
+	Key       string          `json:"key,omitempty"`
+	Brief     string          `json:"brief"`
+	Workdir   string          `json:"workdir,omitempty"`
+	Schema    json.RawMessage `json:"schema,omitempty"`
+	Model     string          `json:"model,omitempty"`
+	Runner    string          `json:"runner,omitempty"`
+	Role      string          `json:"role,omitempty"`
+	Lens      string          `json:"lens,omitempty"`
+	Tools     *bool           `json:"tools,omitempty"`
+	ReadOnly  *bool           `json:"read_only,omitempty"`
+	MaxTurns  int             `json:"max_turns,omitempty"`
+	TimeoutMS int             `json:"timeout_ms,omitempty"`
 }
 
 // SwarmRequest runs a batch of leaf tasks under an optional parent dispatch with state/dispatch recovery.
 type SwarmRequest struct {
-	Parent  string          `json:"parent,omitempty"`
-	Workdir string          `json:"workdir,omitempty"`
-	Schema  json.RawMessage `json:"schema,omitempty"`
-	Resume  *bool           `json:"resume,omitempty"`
-	Tasks   []SwarmTask     `json:"tasks"`
+	Parent         string          `json:"parent,omitempty"`
+	Workdir        string          `json:"workdir,omitempty"`
+	Preset         string          `json:"preset,omitempty"`
+	Intent         string          `json:"intent,omitempty"`
+	Context        string          `json:"context,omitempty"`
+	Schema         json.RawMessage `json:"schema,omitempty"`
+	ReadOnly       *bool           `json:"read_only,omitempty"`
+	Resume         *bool           `json:"resume,omitempty"`
+	Concurrency    int             `json:"concurrency,omitempty"`
+	MaxConcurrency int             `json:"max_concurrency,omitempty"`
+	TimeoutMS      int             `json:"timeout_ms,omitempty"`
+	Tasks          []SwarmTask     `json:"tasks"`
+}
+
+// SwarmScaling reports adaptive concurrency bounds and throttling telemetry for a batch swarm run.
+type SwarmScaling struct {
+	Initial   int   `json:"initial"`
+	Final     int   `json:"final"`
+	Peak      int   `json:"peak"`
+	Max       int   `json:"max"`
+	Throttled int64 `json:"throttled,omitempty"`
+	Scaled    int64 `json:"scaled,omitempty"`
 }
 
 // SwarmLeaf is one leaf result returned by RunSwarm or ListSwarmChildren.
 type SwarmLeaf struct {
-	Index    int                   `json:"index"`
-	Key      string                `json:"key"`
-	ID       ids.DispatchID        `json:"id,omitempty"`
-	Reused   bool                  `json:"reused,omitempty"`
-	Status   status.DispatchStatus `json:"status"`
-	Route    route.Resolved        `json:"route,omitzero"`
-	Usage    meter.Usage           `json:"usage,omitzero"`
-	Answer   string                `json:"answer,omitempty"`
-	Handback json.RawMessage       `json:"handback,omitempty"`
-	Error    string                `json:"error,omitempty"`
+	Index     int                   `json:"index"`
+	Key       string                `json:"key"`
+	Lens      string                `json:"lens,omitempty"`
+	ID        ids.DispatchID        `json:"id,omitempty"`
+	Reused    bool                  `json:"reused,omitempty"`
+	Status    status.DispatchStatus `json:"status"`
+	ErrorKind status.ErrorKind      `json:"error_kind,omitempty"`
+	Route     route.Resolved        `json:"route,omitzero"`
+	Usage     meter.Usage           `json:"usage,omitzero"`
+	Answer    string                `json:"answer,omitempty"`
+	Handback  json.RawMessage       `json:"handback,omitempty"`
+	Error     string                `json:"error,omitempty"`
 }
 
 // SwarmReport summarizes a batch Pi swarm execution or parent-keyed recovery query.
 type SwarmReport struct {
-	Parent ids.DispatchID `json:"parent,omitempty"`
-	Total  int            `json:"total"`
-	OK     int            `json:"ok"`
-	Reused int            `json:"reused"`
-	Failed int            `json:"failed"`
-	Leaves []SwarmLeaf    `json:"leaves"`
+	Parent        ids.DispatchID `json:"parent,omitempty"`
+	Preset        string         `json:"preset,omitempty"`
+	Total         int            `json:"total"`
+	OK            int            `json:"ok"`
+	Reused        int            `json:"reused"`
+	Failed        int            `json:"failed"`
+	Scaling       *SwarmScaling  `json:"scaling,omitempty"`
+	Findings      []SwarmFinding `json:"findings,omitempty"`
+	OpenQuestions []string       `json:"open_questions,omitempty"`
+	Leaves        []SwarmLeaf    `json:"leaves"`
 }
 
 type swarmPlanTask struct {
-	index   int
-	key     string
-	taskKey string
-	task    SwarmTask
-	workdir string
-	schema  json.RawMessage
-	tools   bool
+	index    int
+	key      string
+	lens     string
+	role     subagents.BriefRole
+	taskKey  string
+	prompt   string
+	task     SwarmTask
+	workdir  string
+	schema   json.RawMessage
+	tools    bool
+	readOnly bool
+	maxTurns int
+	timeout  time.Duration
 }
 
-// RunSwarm runs req.Tasks over the shared opencode-pi leaf tier using fanout.go's parent-keyed recovery.
+// RunSwarm runs req.Tasks over the shared opencode-pi leaf tier using parent-keyed recovery and adaptive concurrency.
 func RunSwarm(ctx context.Context, req SwarmRequest) (SwarmReport, error) {
+	req, err := expandSwarmPreset(req)
+	if err != nil {
+		return SwarmReport{}, err
+	}
 	if len(req.Tasks) == 0 {
 		return SwarmReport{}, errors.New("swarm: at least one task is required")
+	}
+	if req.TimeoutMS > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(req.TimeoutMS)*time.Millisecond)
+		defer cancel()
 	}
 	baseDir, err := resolveCanonicalDir(req.Workdir)
 	if err != nil {
@@ -95,12 +139,13 @@ func RunSwarm(ctx context.Context, req SwarmRequest) (SwarmReport, error) {
 	if err != nil {
 		return SwarmReport{}, err
 	}
+	var scaling *SwarmScaling
 	if len(pending) > 0 {
-		if err := executeSwarmLeaves(ctx, parent, pending, leaves); err != nil {
+		if scaling, err = executeSwarmLeaves(ctx, parent, req, pending, leaves); err != nil {
 			return SwarmReport{}, err
 		}
 	}
-	return buildSwarmReport(parent, leaves), nil
+	return buildSwarmReport(parent, req.Preset, leaves, scaling), nil
 }
 
 // ListSwarmChildren reads all persisted dispatch records in DispatchDir whose Trace.Parent equals parent.
@@ -115,9 +160,9 @@ func ListSwarmChildren(parent ids.DispatchID) SwarmReport {
 		if d == nil || d.Trace.Parent != parent {
 			continue
 		}
-		leaves = append(leaves, leafFromDispatch(len(leaves), cmp.Or(d.Trace.TaskKey, string(d.ID)), d, false))
+		leaves = append(leaves, leafFromDispatch(len(leaves), cmp.Or(d.Trace.TaskKey, string(d.ID)), "", d, false))
 	}
-	return buildSwarmReport(parent, leaves)
+	return buildSwarmReport(parent, "", leaves, nil)
 }
 
 func planSwarmTasks(
@@ -134,36 +179,154 @@ func planSwarmTasks(
 		if err != nil {
 			return nil, nil, fmt.Errorf("swarm: task %d workdir: %w", i, err)
 		}
-		tKey := leafTaskKey(key, t.Brief, taskDir)
-		if d, ok := cached[tKey]; ok {
-			leaves[i] = leafFromDispatch(i, key, d, true)
+		plan, err := buildSwarmPlanTask(i, key, taskDir, req, t)
+		if err != nil {
+			return nil, nil, err
+		}
+		if d, ok := cached[plan.taskKey]; ok {
+			leaves[i] = leafFromDispatch(i, key, plan.lens, d, true)
 			continue
 		}
-		tools := t.Tools == nil || *t.Tools
-		schema := cmp.Or(string(bytesTrim(t.Schema)), string(bytesTrim(req.Schema)))
-		pending = append(pending, swarmPlanTask{
-			index: i, key: key, taskKey: tKey, task: t, workdir: taskDir, schema: json.RawMessage(schema), tools: tools,
-		})
+		pending = append(pending, plan)
 	}
 	return leaves, pending, nil
 }
 
-func executeSwarmLeaves(ctx context.Context, parent ids.DispatchID, pending []swarmPlanTask, out []SwarmLeaf) error {
+func buildSwarmPlanTask(i int, key, taskDir string, req SwarmRequest, t SwarmTask) (swarmPlanTask, error) {
+	role := subagents.BriefRole(strings.TrimSpace(t.Role))
+	readOnly := (req.ReadOnly != nil && *req.ReadOnly) || (t.ReadOnly != nil && *t.ReadOnly) ||
+		role == subagents.RoleReviewer
+	tools := t.Tools == nil || *t.Tools
+	if role == subagents.RoleReviewer {
+		tools = false
+	}
+	prompt := composeSwarmBrief(req, t)
+	schema := cmp.Or(string(bytesTrim(t.Schema)), string(bytesTrim(req.Schema)))
+	lens := strings.TrimSpace(t.Lens)
+	var timeout time.Duration
+	if t.TimeoutMS > 0 {
+		timeout = time.Duration(t.TimeoutMS) * time.Millisecond
+	}
+	return swarmPlanTask{
+		index: i, key: key, lens: lens, role: role,
+		taskKey:  swarmTaskKey(key, prompt, taskDir, req.Preset, readOnly),
+		prompt:   prompt,
+		task:     t,
+		workdir:  taskDir,
+		schema:   json.RawMessage(schema),
+		tools:    tools,
+		readOnly: readOnly,
+		maxTurns: max(0, t.MaxTurns),
+		timeout:  timeout,
+	}, nil
+}
+
+func executeSwarmLeaves(
+	ctx context.Context, parent ids.DispatchID, req SwarmRequest, pending []swarmPlanTask, out []SwarmLeaf,
+) (*SwarmScaling, error) {
 	reg, closeReg, err := NewDriverRegistry()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer closeReg()
 	leaf := defaultSwarmLeafTier(ctx)
 	spreader := newLeafSpreader(leaf.SpreadProfiles)
-	limit := min(len(pending), leaf.EffectiveMaxWorkers(12))
-	results, _ := parallel.Map(ctx, limit, pending, func(cctx context.Context, item swarmPlanTask) (SwarmLeaf, error) {
-		return runSwarmLeaf(cctx, reg, leaf, parent, spreader, item), nil
+	lim := newSwarmLimiter(req, leaf, len(pending))
+	scaling := executeSwarmWith(ctx, lim, pending, out, func(cctx context.Context, item swarmPlanTask) SwarmLeaf {
+		return runSwarmLeaf(cctx, reg, leaf, parent, spreader, item)
 	})
-	for i, item := range pending {
-		out[item.index] = results[i]
+	return scaling, nil
+}
+
+func newSwarmLimiter(req SwarmRequest, leaf route.TierPoolSpec, count int) *parallel.AdaptiveLimiter {
+	tierMax := leaf.EffectiveMaxWorkers(12)
+	maxW := min(count, cmp.Or(req.MaxConcurrency, tierMax))
+	if req.Concurrency > 0 && req.MaxConcurrency <= 0 {
+		maxW = min(count, req.Concurrency)
 	}
-	return nil
+	maxW = max(1, maxW)
+	initW := req.Concurrency
+	if initW <= 0 {
+		initW = min(maxW, max(1, min(6, maxW)))
+	}
+	initW = min(maxW, max(1, initW))
+	minW := min(initW, max(1, leaf.WarmWorkers))
+	if req.Concurrency > 0 && req.MaxConcurrency <= 0 {
+		minW = initW
+	}
+	return parallel.NewAdaptiveLimiter(parallel.AdaptiveConfig{
+		Min: minW, Initial: initW, Max: maxW, Cooldown: time.Second,
+	})
+}
+
+// executeSwarmWith bounds pending tasks by lim and always populates every out[item.index] safely on cancellation.
+func executeSwarmWith(
+	ctx context.Context, lim *parallel.AdaptiveLimiter, pending []swarmPlanTask,
+	out []SwarmLeaf, runFn func(context.Context, swarmPlanTask) SwarmLeaf,
+) *SwarmScaling {
+	initLimit := lim.Limit()
+	workers := min(max(1, lim.Max()), len(pending))
+	var cursor atomic.Int64
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for {
+				idx := int(cursor.Add(1) - 1)
+				if idx >= len(pending) {
+					return
+				}
+				item := pending[idx]
+				if err := ctx.Err(); err != nil {
+					out[item.index] = canceledSwarmLeaf(item, err)
+					continue
+				}
+				lease, err := lim.Acquire(ctx)
+				if err != nil {
+					out[item.index] = canceledSwarmLeaf(item, err)
+					continue
+				}
+				res := runFn(ctx, item)
+				lease.Release(classifySwarmLeaf(res))
+				out[item.index] = res
+			}
+		})
+	}
+	wg.Wait()
+	st := lim.Stats()
+	return &SwarmScaling{
+		Initial: initLimit, Final: st.Limit, Peak: st.PeakLimit,
+		Max: st.Max, Throttled: st.Throttled, Scaled: st.Scaled,
+	}
+}
+
+func canceledSwarmLeaf(item swarmPlanTask, err error) SwarmLeaf {
+	kind := status.ErrCanceled
+	if errors.Is(err, context.DeadlineExceeded) {
+		kind = status.ErrTimeout
+	}
+	return SwarmLeaf{
+		Index: item.index, Key: item.key, Lens: item.lens,
+		Status: status.DispatchCanceled, ErrorKind: kind, Error: errString(err),
+	}
+}
+
+func classifySwarmLeaf(leaf SwarmLeaf) parallel.Outcome {
+	if leaf.Status == status.DispatchCanceled {
+		return parallel.OutcomeIgnore
+	}
+	switch leaf.ErrorKind {
+	case status.ErrRateLimit, status.ErrQuota, status.ErrTimeout, status.ErrTransient:
+		return parallel.OutcomeThrottle
+	}
+	if leaf.Status == status.DispatchOK {
+		return parallel.OutcomeOK
+	}
+	lower := strings.ToLower(leaf.Error)
+	if strings.Contains(lower, "429") || strings.Contains(lower, "rate limit") ||
+		strings.Contains(lower, "too many requests") || strings.Contains(lower, "quota") {
+		return parallel.OutcomeThrottle
+	}
+	return parallel.OutcomeError
 }
 
 func runSwarmLeaf(
@@ -178,7 +341,7 @@ func runSwarmLeaf(
 	rf := gateway.ResolveFlags{
 		Provider: string(ov.Provider), Profile: string(ov.Profile), Model: string(ov.Model),
 		Runner: string(ov.Runner), Tier: string(ov.Tier), Effort: string(ov.Effort),
-		Pool: string(ov.Pool), Fallback: string(ov.Fallback), Task: item.task.Brief,
+		Pool: string(ov.Pool), Fallback: string(ov.Fallback), Task: item.prompt,
 		Batch: true, // a dispatch never widens onto a subscription-billed profile
 	}
 	plan, release, err := spreader.plan(func() (route.RoutePlan, error) {
@@ -187,18 +350,21 @@ func runSwarmLeaf(
 	defer release()
 	if err != nil || len(plan.Hops) == 0 {
 		return SwarmLeaf{
-			Index: item.index, Key: item.key, Status: status.DispatchFailed,
+			Index: item.index, Key: item.key, Lens: item.lens, Status: status.DispatchFailed,
 			Error: fmt.Sprintf("no route: %s", cmp.Or(plan.Reason, errString(err))),
 		}
 	}
 	id := NewDispatchID(plan.Hops[0].Route.Agent, time.Now())
 	res, runErr := RunDispatch(ctx, reg, DispatchRun{
-		Plan: plan, Workdir: item.workdir, Prompt: item.task.Brief,
+		Plan: plan, Workdir: item.workdir, Prompt: item.prompt,
 		AgentType: cmp.Or(leaf.AgentType, string(route.AgentClaude)),
-		parent:    parent, dispatchID: id, taskKey: item.taskKey,
-		Tools: item.tools, OutputSchema: item.schema, retries: 1, slotHeld: spreader.spread,
+		Role:      item.role, ReadOnly: item.readOnly,
+		parent: parent, dispatchID: id, taskKey: item.taskKey,
+		Tools: item.tools, OutputSchema: item.schema,
+		maxTurns: item.maxTurns, timeout: item.timeout,
+		retries: 1, slotHeld: spreader.spread,
 	})
-	out := leafFromCompletion(item.index, item.key, id, res.Completion, runErr)
+	out := leafFromCompletion(item.index, item.key, item.lens, id, res.Completion, runErr)
 	if out.Route.Agent == "" && len(plan.Hops) > 0 {
 		out.Route = plan.Hops[0].Route
 	}
@@ -217,10 +383,10 @@ func defaultSwarmLeafTier(ctx context.Context) route.TierPoolSpec {
 	}
 }
 
-func leafFromDispatch(idx int, key string, d *subagents.Dispatch, reused bool) SwarmLeaf {
+func leafFromDispatch(idx int, key, lens string, d *subagents.Dispatch, reused bool) SwarmLeaf {
 	leaf := SwarmLeaf{
-		Index: idx, Key: key, ID: d.ID, Reused: reused, Status: d.Status,
-		Route: d.Route, Usage: d.Usage, Answer: d.Answer, Error: d.Error,
+		Index: idx, Key: key, Lens: lens, ID: d.ID, Reused: reused, Status: d.Status,
+		ErrorKind: d.ErrorKind, Route: d.Route, Usage: d.Usage, Answer: d.Answer, Error: d.Error,
 	}
 	if raw := strings.TrimSpace(d.Answer); raw != "" && json.Valid([]byte(raw)) {
 		leaf.Handback = json.RawMessage(raw)
@@ -228,7 +394,7 @@ func leafFromDispatch(idx int, key string, d *subagents.Dispatch, reused bool) S
 	return leaf
 }
 
-func leafFromCompletion(idx int, key string, id ids.DispatchID, c subagents.Completion, err error) SwarmLeaf {
+func leafFromCompletion(idx int, key, lens string, id ids.DispatchID, c subagents.Completion, err error) SwarmLeaf {
 	st := cmp.Or(c.Status, status.DispatchFailed)
 	msg := c.Error
 	if msg == "" && err != nil {
@@ -241,13 +407,14 @@ func leafFromCompletion(idx int, key string, id ids.DispatchID, c subagents.Comp
 		hb = json.RawMessage(raw)
 	}
 	return SwarmLeaf{
-		Index: idx, Key: key, ID: cmp.Or(c.Trace.Dispatch, id), Status: st,
-		Route: c.Route, Usage: c.Usage, Answer: cmp.Or(c.Answer, c.PartialOutput), Handback: hb, Error: msg,
+		Index: idx, Key: key, Lens: lens, ID: cmp.Or(c.Trace.Dispatch, id), Status: st,
+		ErrorKind: c.ErrorKind, Route: c.Route, Usage: c.Usage,
+		Answer: cmp.Or(c.Answer, c.PartialOutput), Handback: hb, Error: msg,
 	}
 }
 
-func buildSwarmReport(parent ids.DispatchID, leaves []SwarmLeaf) SwarmReport {
-	rep := SwarmReport{Parent: parent, Total: len(leaves), Leaves: leaves}
+func buildSwarmReport(parent ids.DispatchID, preset string, leaves []SwarmLeaf, scaling *SwarmScaling) SwarmReport {
+	rep := SwarmReport{Parent: parent, Preset: preset, Total: len(leaves), Scaling: scaling, Leaves: leaves}
 	for _, l := range leaves {
 		if l.Reused {
 			rep.Reused++
@@ -258,6 +425,7 @@ func buildSwarmReport(parent ids.DispatchID, leaves []SwarmLeaf) SwarmReport {
 			rep.Failed++
 		}
 	}
+	rep.Findings, rep.OpenQuestions = collectSwarmFindings(leaves)
 	return rep
 }
 
@@ -336,9 +504,22 @@ func leafTaskKey(key, brief, workdir string) string {
 	return key + ":" + hex.EncodeToString(sum[:4])
 }
 
+func swarmTaskKey(key, prompt, workdir, preset string, readOnly bool) string {
+	if preset == "" && !readOnly {
+		return leafTaskKey(key, prompt, workdir)
+	}
+	ro := "rw"
+	if readOnly {
+		ro = "ro"
+	}
+	raw := strings.TrimSpace(prompt) + "\x00" + filepath.Clean(workdir) + "\x00" + preset + "\x00" + ro
+	sum := sha256.Sum256([]byte(raw))
+	return key + ":" + hex.EncodeToString(sum[:4])
+}
+
 func completionFromDispatch(d *subagents.Dispatch) subagents.Completion {
 	c := subagents.Completion{
-		Trace: d.Trace, Status: d.Status, Route: d.Route, Usage: d.Usage,
+		Trace: d.Trace, Status: d.Status, ErrorKind: d.ErrorKind, Route: d.Route, Usage: d.Usage,
 		Answer: d.Answer, Error: d.Error, At: d.Time,
 	}
 	if raw := strings.TrimSpace(d.Answer); raw != "" && json.Valid([]byte(raw)) {

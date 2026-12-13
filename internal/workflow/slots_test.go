@@ -85,3 +85,24 @@ func TestSpilloverRetriesOnFallbackProfileAfterRateLimit(t *testing.T) {
 		t.Fatalf("Spillover = (%+v, %v, profiles=%v), want recovered on qa", res, err, seenProfiles)
 	}
 }
+
+func TestRunnerAdaptiveSlotsBackoffOnRateLimit(t *testing.T) {
+	r, err := New(Config{
+		Slots: 4, MinSlots: 1, MaxSlots: 8, Cooldown: -1,
+		Launch: func(_ context.Context, _ subagents.Brief, _ string, _ []byte) (subagents.Completion, error) {
+			return subagents.Completion{Status: status.DispatchFailed, ErrorKind: status.ErrRateLimit, Error: "429"}, nil
+		},
+		Lease:     func(_ context.Context, _ string) (string, func(), error) { return "", func() {}, nil },
+		Diff:      func(_ context.Context, _, _ string) (string, error) { return "", nil },
+		CheckOwns: func(_ []subagents.Brief) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := LeafWith[wavePayload, wavePayload](r, "rl", WithReadOnly())
+	_, _ = leaf.Run(t.Context(), Brief[wavePayload]{})
+	st := r.AdaptiveStats()
+	if st.Limit >= 4 || st.Throttled != 1 {
+		t.Fatalf("AdaptiveStats after 429 = %+v, want limit < 4 and throttled = 1", st)
+	}
+}

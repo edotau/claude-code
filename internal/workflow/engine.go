@@ -148,16 +148,9 @@ func (e *Engine) runNested(
 		exec = noAgentExecutor{}
 	}
 	base := resolveBaseLaunchSpec(e.Base, vars)
-	cap := max(1, e.Concurrency)
-	if e.Concurrency <= 0 {
-		cap = 5
-		if e.Pool != nil {
-			cap = e.Pool.Leaf.EffectiveMaxWorkers(5)
-		}
-	}
-	bounded := &BoundedExecutor{Executor: exec, Concurrency: cap}
+	bounded := buildBoundedExecutor(e, exec)
 	configured := *e
-	configured.Concurrency = cap
+	configured.Concurrency = bounded.Concurrency
 	if configured.Logger == nil {
 		configured.Logger = defaultWorkflowLogger()
 	}
@@ -170,6 +163,25 @@ func (e *Engine) runNested(
 	}
 	ctx = configured.bindContext(ctx, vars, base, bounded)
 	return configured.runDoc(ctx, doc, vars, base, bounded, map[string]bool{}, path, depth, newSchemaCache())
+}
+
+func buildBoundedExecutor(e *Engine, exec Executor) *BoundedExecutor {
+	if e.Concurrency > 0 {
+		return &BoundedExecutor{Executor: exec, Concurrency: e.Concurrency}
+	}
+	if e.Pool == nil {
+		return &BoundedExecutor{Executor: exec, Concurrency: 5}
+	}
+	maxCap := e.Pool.Leaf.EffectiveMaxWorkers(12)
+	minCap := min(maxCap, max(1, e.Pool.Leaf.WarmWorkers))
+	initCap := min(maxCap, max(minCap, 5))
+	return &BoundedExecutor{
+		Executor:       exec,
+		MinConcurrency: minCap,
+		Concurrency:    initCap,
+		MaxConcurrency: maxCap,
+		Cooldown:       e.Pool.Cooldown(),
+	}
 }
 
 func resolveBaseLaunchSpec(base subagents.LaunchSpec, vars Vars) subagents.LaunchSpec {

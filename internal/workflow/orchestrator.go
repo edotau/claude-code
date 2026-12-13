@@ -112,9 +112,13 @@ type GoroutineTaskResult[S any] struct {
 // GoroutinesConfig controls failure policy, bounded slot concurrency, state isolation, incremental folding, and hooks.
 type GoroutinesConfig[S any] struct {
 	Policy            ParallelPolicy
+	MinConcurrency    int
 	Concurrency       int
+	MaxConcurrency    int
+	Cooldown          time.Duration
 	Timeout           time.Duration
 	UseContextLimiter bool
+	ClassifyErr       func(error) parallel.Outcome
 	Clone             func(S) S
 	Fold              func(live S, done GoroutineTaskResult[S]) (S, error)
 	AfterTask         func(ctx context.Context, res GoroutineTaskResult[S])
@@ -122,11 +126,12 @@ type GoroutinesConfig[S any] struct {
 
 // GoroutinesOrchestrator schedules tasks concurrently without wave barriers once After deps and Owns locks clear.
 type GoroutinesOrchestrator[S any] struct {
-	name  string
-	cfg   GoroutinesConfig[S]
-	tasks []GoroutineTask[S]
-	topo  *dagTopology
-	mu    sync.RWMutex
+	name      string
+	cfg       GoroutinesConfig[S]
+	tasks     []GoroutineTask[S]
+	topo      *dagTopology
+	lastStats *parallel.AdaptiveStats
+	mu        sync.RWMutex
 }
 
 // NewGoroutinesOrchestrator creates a reusable in-process barrier-free slot-filling goroutines workflow.
@@ -180,6 +185,17 @@ func (o *GoroutinesOrchestrator[S]) Dispatch(ctx context.Context, initial S) (S,
 	return out, err
 }
 
+// AdaptiveStats returns the latest adaptive concurrency snapshot when MaxConcurrency > Concurrency was active.
+func (o *GoroutinesOrchestrator[S]) AdaptiveStats() (parallel.AdaptiveStats, bool) {
+	o.mu.RLock()
+	st := o.lastStats
+	o.mu.RUnlock()
+	if st == nil {
+		return parallel.AdaptiveStats{}, false
+	}
+	return *st, true
+}
+
 func (o *GoroutinesOrchestrator[S]) dispatchResults(
 	ctx context.Context, initial S, keepResults bool,
 ) (S, []GoroutineTaskResult[S], error) {
@@ -194,18 +210,7 @@ func (o *GoroutinesOrchestrator[S]) dispatchResults(
 	defer cancel()
 	fanCtx, cancelFail := context.WithCancelCause(runCtx)
 	defer cancelFail(nil)
-	limit := cfg.Concurrency
-	if limit <= 0 {
-		limit = len(tasks)
-	}
-	ex := &dagExec[S]{
-		name: name, cfg: cfg, tasks: tasks, topo: topo, live: initial, limit: limit,
-		states: make([]uint8, len(tasks)), readyBuf: make([]int, 0, min(limit, len(tasks))),
-		doneCh: make(chan dagTaskDone[S], min(limit, len(tasks))), fanCtx: fanCtx, cancelFail: cancelFail,
-	}
-	if keepResults {
-		ex.settled = make([]GoroutineTaskResult[S], 0, len(tasks))
-	}
+	ex := newDAGExec(name, cfg, topo, tasks, initial, keepResults, fanCtx, cancelFail)
 	for {
 		if done, inline := ex.schedule(); inline {
 			ex.settle(done)
@@ -216,8 +221,42 @@ func (o *GoroutinesOrchestrator[S]) dispatchResults(
 		}
 		ex.settle(<-ex.doneCh)
 	}
+	if ex.adaptive != nil {
+		snap := ex.adaptive.Stats()
+		o.mu.Lock()
+		o.lastStats = &snap
+		o.mu.Unlock()
+	}
 	out, runErr := ex.finish()
 	return out, ex.settled, runErr
+}
+
+func newDAGExec[S any](
+	name string, cfg GoroutinesConfig[S], topo *dagTopology, tasks []GoroutineTask[S],
+	initial S, keepResults bool, fanCtx context.Context, cancelFail context.CancelCauseFunc,
+) *dagExec[S] {
+	limit := cfg.Concurrency
+	if limit <= 0 {
+		limit = len(tasks)
+	}
+	maxLimit := max(limit, cfg.MaxConcurrency)
+	bufCap := min(maxLimit, len(tasks))
+	var adaptive *parallel.AdaptiveLimiter
+	if cfg.MaxConcurrency > limit {
+		minLimit := min(limit, max(1, cmp.Or(cfg.MinConcurrency, min(2, limit))))
+		adaptive = parallel.NewAdaptiveLimiter(parallel.AdaptiveConfig{
+			Min: minLimit, Initial: limit, Max: cfg.MaxConcurrency, Cooldown: cfg.Cooldown,
+		})
+	}
+	ex := &dagExec[S]{
+		name: name, cfg: cfg, tasks: tasks, topo: topo, live: initial, limit: limit, adaptive: adaptive,
+		states: make([]uint8, len(tasks)), readyBuf: make([]int, 0, bufCap),
+		doneCh: make(chan dagTaskDone[S], bufCap), fanCtx: fanCtx, cancelFail: cancelFail,
+	}
+	if keepResults {
+		ex.settled = make([]GoroutineTaskResult[S], 0, len(tasks))
+	}
+	return ex
 }
 
 func (o *GoroutinesOrchestrator[S]) snapshot() (*dagTopology, string, GoroutinesConfig[S], []GoroutineTask[S], error) {
@@ -376,6 +415,7 @@ type dagExec[S any] struct {
 	settled    []GoroutineTaskResult[S]
 	running    int
 	limit      int
+	adaptive   *parallel.AdaptiveLimiter
 	halted     bool
 	succeeded  int
 	errs       []error
@@ -431,10 +471,17 @@ func (e *dagExec[S]) stepPending(idx int) bool {
 		e.skipTask(idx)
 		return true
 	}
-	if e.running+len(e.readyBuf) < e.limit {
+	if e.running+len(e.readyBuf) < e.currentLimit() {
 		e.readyBuf = append(e.readyBuf, idx)
 	}
 	return false
+}
+
+func (e *dagExec[S]) currentLimit() int {
+	if e.adaptive != nil {
+		return e.adaptive.Limit()
+	}
+	return e.limit
 }
 
 func (e *dagExec[S]) ownsLocked(idx int, staged []int) bool {
@@ -545,8 +592,10 @@ func runDAGTask[S any](
 }
 
 func (e *dagExec[S]) settle(done dagTaskDone[S]) {
+	prevRunning := e.running
 	e.running--
 	res := done.res
+	e.observeAdaptive(res, prevRunning)
 	if res.Err == nil {
 		if e.cfg.Fold != nil {
 			folded, fErr := e.cfg.Fold(e.live, res)
@@ -581,6 +630,41 @@ func (e *dagExec[S]) settle(done dagTaskDone[S]) {
 		e.cancelFail(res.Err)
 		e.markPending(nodeCanceled, status.WorkCanceled)
 	}
+}
+
+func (e *dagExec[S]) observeAdaptive(res GoroutineTaskResult[S], prevRunning int) {
+	if e.adaptive == nil {
+		return
+	}
+	outcome := classifyDAGOutcome(e.cfg.ClassifyErr, res)
+	pending := 0
+	for _, st := range e.states {
+		if st == nodePending {
+			pending++
+		}
+	}
+	e.adaptive.Observe(res.Duration, prevRunning, pending, outcome)
+}
+
+func classifyDAGOutcome[S any](fn func(error) parallel.Outcome, res GoroutineTaskResult[S]) parallel.Outcome {
+	if res.Status == status.WorkCanceled || errors.Is(res.Err, context.Canceled) {
+		return parallel.OutcomeIgnore
+	}
+	if fn != nil {
+		return fn(res.Err)
+	}
+	if res.Err == nil {
+		return parallel.OutcomeOK
+	}
+	if errors.Is(res.Err, context.DeadlineExceeded) {
+		return parallel.OutcomeThrottle
+	}
+	lower := strings.ToLower(res.Err.Error())
+	if strings.Contains(lower, "429") || strings.Contains(lower, "rate limit") ||
+		strings.Contains(lower, "too many requests") || strings.Contains(lower, "throttl") {
+		return parallel.OutcomeThrottle
+	}
+	return parallel.OutcomeError
 }
 
 func (e *dagExec[S]) markPending(nodeState uint8, workState status.WorkStatus) {

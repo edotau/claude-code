@@ -78,6 +78,7 @@ export type DagHistoryEntry = {
   readonly count: number
   readonly status: string
   readonly durationMs: number
+  readonly limit?: string
   readonly flow: string
   readonly tasks: readonly DagTaskOutcome[]
 }
@@ -251,11 +252,13 @@ const summaryLine = (call: DagCall): string =>
 export const parseRunOutcome = (text: string, background: boolean, fallbackMs: number): Omit<DagHistoryEntry, 'tool' | 'count' | 'flow'> => {
   let status = background ? 'background' : 'done'
   let durationMs = fallbackMs
-  const head = /^goroutines:\s+status=(\S+)\s+tasks=\d+\s+duration_ms=(\d+)/m.exec(text)
+  let limit: string | undefined
+  const head = /^goroutines:\s+status=(\S+)\s+tasks=\d+\s+duration_ms=(\d+)(?:\s+limit=(\S+))?/m.exec(text)
   if (head !== null) {
     status = head[1] ?? status
     const parsedMs = Number(head[2])
     if (Number.isFinite(parsedMs)) durationMs = parsedMs
+    if (head[3] !== undefined && head[3] !== '') limit = head[3]
   }
   const tasks: DagTaskOutcome[] = []
   const re = /^--- \[([^\]]+)\] status=(\S+)(?: attempts=(\d+))? \((\d+)ms\) ---$/gm
@@ -267,7 +270,7 @@ export const parseRunOutcome = (text: string, background: boolean, fallbackMs: n
       durationMs: Number(m[4] ?? 0),
     })
   }
-  return { status, durationMs, tasks }
+  return limit !== undefined ? { status, durationMs, limit, tasks } : { status, durationMs, tasks }
 }
 
 const historyLine = (entry: DagHistoryEntry): string => {
@@ -276,8 +279,9 @@ const historyLine = (entry: DagHistoryEntry): string => {
     .slice(0, 4)
     .map(t => (t.attempts > 1 ? `${t.key}:${t.status}(${t.attempts}x)` : `${t.key}:${t.status}`))
   const note = extras.length > 0 ? ` [${extras.join(', ')}]` : ''
+  const lim = entry.limit !== undefined ? `, lim=${entry.limit}` : ''
   const flow = entry.flow !== '' ? ` · ${entry.flow}` : ''
-  return `  ${entry.tool} ${entry.status} (${entry.count}t, ${entry.durationMs}ms)${note}${flow}`
+  return `  ${entry.tool} ${entry.status} (${entry.count}t, ${entry.durationMs}ms${lim})${note}${flow}`
 }
 
 const statusText = (

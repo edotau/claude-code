@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/parallel"
 )
 
 // leaf launches one agent; its spec is copied at construction and never changes.
@@ -54,8 +55,27 @@ func (l *leaf[In, Out]) Run(ctx context.Context, b Brief[In]) (Result[Out], erro
 		}
 		return res, err
 	}
-	defer l.r.release(slot)
-	return l.launch(ctx, brief), nil
+	defer l.r.release(&slot)
+	res := l.launch(ctx, brief)
+	slot.outcome = classifyLeafOutcome(res)
+	return res, nil
+}
+
+func classifyLeafOutcome[Out any](res Result[Out]) parallel.Outcome {
+	if res.Status == status.ResultOK || res.Status == status.ResultPartial {
+		return parallel.OutcomeOK
+	}
+	if res.Err == nil {
+		return parallel.OutcomeError
+	}
+	switch res.Err.Kind {
+	case status.ErrCanceled:
+		return parallel.OutcomeIgnore
+	case status.ErrRateLimit, status.ErrQuota, status.ErrTransient, status.ErrTimeout:
+		return parallel.OutcomeThrottle
+	default:
+		return parallel.OutcomeError
+	}
 }
 
 // acceptsRawInput marks leaf steps that only need the marshaled JSON bytes of Input.

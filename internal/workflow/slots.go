@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/parallel"
 )
 
 // Defaults of a Runner.
@@ -50,6 +52,8 @@ type SpilloverFunc func(ctx context.Context, failed route.Overlay, kind status.E
 // Config is what the cli layer wires in; this package imports no launcher.
 type Config struct {
 	Slots         int            // leaves running at once in this process; DefaultSlots when zero
+	MinSlots      int            // optional adaptive lower bound when MaxSlots > Slots
+	MaxSlots      int            // optional adaptive upper bound; when > Slots, AIMD+Gradient2 governs concurrency
 	SlotWait      time.Duration  // how long a leaf waits for a slot; DefaultSlotWait when zero
 	ProviderSlots map[string]int // optional per-"provider/profile" or per-"provider" concurrency caps
 	Spillover     SpilloverFunc  // optional fallback route selector on rate-limit/quota/transient failures
@@ -78,6 +82,8 @@ func (e *SlotTimeoutError) Error() string {
 // Runner is the one process limiter and stop switch; build it once per process with New and pass it in.
 type Runner struct {
 	cfg         Config
+	capSlots    int
+	adaptive    *parallel.AdaptiveLimiter
 	slots       chan int                 // free slot numbers; only a running leaf holds one, never a coordinator
 	providerSem map[string]chan struct{} // optional per-provider/profile concurrency semaphores
 	// halt is the stop channel (halt.Done()); a context so a leaf's own context can follow it without a watcher.
@@ -91,8 +97,10 @@ type Runner struct {
 }
 
 type slotLease struct {
-	index int
-	sem   chan struct{}
+	index   int
+	sem     chan struct{}
+	lease   parallel.Lease
+	outcome parallel.Outcome
 }
 
 // AdmissionLimit bounds active scheduler goroutines so per-provider bulkheads do not cause head-of-line blocking
@@ -102,9 +110,17 @@ func (r *Runner) AdmissionLimit(total int) int {
 		return 0
 	}
 	if len(r.providerSem) == 0 {
-		return min(total, r.cfg.Slots)
+		return min(total, r.capSlots)
 	}
-	return min(total, max(r.cfg.Slots*4, 16))
+	return min(total, max(r.capSlots*4, 16))
+}
+
+// AdaptiveStats returns live adaptive limiter metrics, or a static snapshot when MaxSlots is not set.
+func (r *Runner) AdaptiveStats() parallel.AdaptiveStats {
+	if r.adaptive != nil {
+		return r.adaptive.Stats()
+	}
+	return parallel.AdaptiveStats{Limit: r.capSlots, PeakLimit: r.capSlots, Min: r.capSlots, Max: r.capSlots}
 }
 
 // New checks the wired functions and builds the runner.
@@ -112,7 +128,7 @@ func New(cfg Config) (*Runner, error) {
 	if cfg.Launch == nil || cfg.Lease == nil || cfg.Diff == nil || cfg.CheckOwns == nil {
 		return nil, errors.New("pattern: Launch, Lease, Diff and CheckOwns are required")
 	}
-	if cfg.Slots < 0 || cfg.SlotWait < 0 {
+	if cfg.Slots < 0 || cfg.MinSlots < 0 || cfg.MaxSlots < 0 || cfg.SlotWait < 0 {
 		return nil, fmt.Errorf("pattern: negative slots %d or slot wait %s", cfg.Slots, cfg.SlotWait)
 	}
 	if cfg.Slots == 0 {
@@ -121,7 +137,13 @@ func New(cfg Config) (*Runner, error) {
 	if cfg.SlotWait == 0 {
 		cfg.SlotWait = DefaultSlotWait
 	}
-	r := &Runner{cfg: cfg, slots: make(chan int, cfg.Slots), running: make([]ids.DispatchID, cfg.Slots)}
+	capSlots := max(cfg.Slots, cfg.MaxSlots)
+	r := &Runner{cfg: cfg, capSlots: capSlots, slots: make(chan int, capSlots), running: make([]ids.DispatchID, capSlots)}
+	if cfg.MaxSlots > cfg.Slots {
+		r.adaptive = parallel.NewAdaptiveLimiter(parallel.AdaptiveConfig{
+			Min: cmp.Or(cfg.MinSlots, min(2, cfg.Slots)), Initial: cfg.Slots, Max: cfg.MaxSlots, Cooldown: cfg.Cooldown,
+		})
+	}
 	if len(cfg.ProviderSlots) > 0 {
 		r.providerSem = make(map[string]chan struct{}, len(cfg.ProviderSlots))
 		for k, cap := range cfg.ProviderSlots {
@@ -131,7 +153,7 @@ func New(cfg Config) (*Runner, error) {
 		}
 	}
 	r.halt, r.cancelHalt = context.WithCancel(context.Background())
-	for i := range cfg.Slots {
+	for i := range capSlots {
 		r.slots <- i
 	}
 	return r, nil
@@ -167,54 +189,111 @@ func (r *Runner) semFor(ov route.Overlay) chan struct{} {
 	return r.providerSem[string(ov.Provider)]
 }
 
-// acquire takes a global slot (and provider semaphore when configured) for id, taking a non-blocking fast path
+// acquire takes a global slot (and provider semaphore when configured) for id, taking a 0-alloc fast path
 // before allocating a SlotWait timer when a slot is immediately free.
 func (r *Runner) acquire(ctx context.Context, id ids.DispatchID, ov route.Overlay) (slotLease, error) {
 	if r.halted() {
 		return slotLease{}, ErrStopped
 	}
 	sem := r.semFor(ov)
-	if sem == nil {
-		select {
-		case i := <-r.slots:
-			return r.claimSlot(i, id, nil)
-		default:
+	if lease, ok, err := r.tryAcquireFast(id, sem); ok || err != nil {
+		return lease, err
+	}
+	return r.acquireSlow(ctx, id, sem)
+}
+
+func (r *Runner) tryAcquireFast(id ids.DispatchID, sem chan struct{}) (slotLease, bool, error) {
+	var aLease parallel.Lease
+	if r.adaptive != nil {
+		var ok bool
+		if aLease, ok = r.adaptive.TryAcquire(); !ok {
+			return slotLease{}, false, nil
 		}
 	}
+	if sem != nil {
+		select {
+		case sem <- struct{}{}:
+		default:
+			aLease.Release(parallel.OutcomeIgnore)
+			return slotLease{}, false, nil
+		}
+	}
+	select {
+	case i := <-r.slots:
+		s, err := r.claimSlot(i, id, sem, aLease)
+		return s, true, err
+	default:
+		releaseSem(sem)
+		aLease.Release(parallel.OutcomeIgnore)
+		return slotLease{}, false, nil
+	}
+}
+
+func (r *Runner) acquireSlow(ctx context.Context, id ids.DispatchID, sem chan struct{}) (slotLease, error) {
 	t := time.NewTimer(r.cfg.SlotWait)
 	defer t.Stop()
+	var aLease parallel.Lease
+	if r.adaptive != nil {
+		var err error
+		if aLease, err = r.acquireAdaptive(ctx, id); err != nil {
+			return slotLease{}, err
+		}
+	}
 	if sem != nil {
 		if err := r.acquireSem(ctx, id, t, sem); err != nil {
+			aLease.Release(parallel.OutcomeIgnore)
 			return slotLease{}, err
 		}
 	}
 	select {
 	case i := <-r.slots:
-		return r.claimSlot(i, id, sem)
+		return r.claimSlot(i, id, sem, aLease)
 	case <-r.halt.Done():
 		releaseSem(sem)
+		aLease.Release(parallel.OutcomeIgnore)
 		return slotLease{}, ErrStopped
 	case <-ctx.Done():
 		releaseSem(sem)
+		aLease.Release(parallel.OutcomeIgnore)
 		return slotLease{}, ctx.Err()
 	case <-t.C:
 		releaseSem(sem)
+		aLease.Release(parallel.OutcomeIgnore)
 		return slotLease{}, &SlotTimeoutError{ID: id, Wait: r.cfg.SlotWait}
 	}
 }
 
-func (r *Runner) claimSlot(i int, id ids.DispatchID, sem chan struct{}) (slotLease, error) {
+func (r *Runner) acquireAdaptive(ctx context.Context, id ids.DispatchID) (parallel.Lease, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, r.cfg.SlotWait)
+	defer cancel()
+	stopHalt := context.AfterFunc(r.halt, cancel)
+	defer stopHalt()
+	lease, err := r.adaptive.Acquire(waitCtx)
+	if err == nil {
+		return lease, nil
+	}
+	if r.halted() {
+		return parallel.Lease{}, ErrStopped
+	}
+	if ctx.Err() != nil {
+		return parallel.Lease{}, ctx.Err()
+	}
+	return parallel.Lease{}, &SlotTimeoutError{ID: id, Wait: r.cfg.SlotWait}
+}
+
+func (r *Runner) claimSlot(i int, id ids.DispatchID, sem chan struct{}, aLease parallel.Lease) (slotLease, error) {
 	r.stopMu.RLock()
 	if r.stopped {
 		r.stopMu.RUnlock()
 		r.slots <- i
 		releaseSem(sem)
+		aLease.Release(parallel.OutcomeIgnore)
 		return slotLease{}, ErrStopped
 	}
 	r.running[i] = id
 	r.wg.Add(1)
 	r.stopMu.RUnlock()
-	return slotLease{index: i, sem: sem}, nil
+	return slotLease{index: i, sem: sem, lease: aLease, outcome: parallel.OutcomeIgnore}, nil
 }
 
 func (r *Runner) acquireSem(ctx context.Context, id ids.DispatchID, t *time.Timer, sem chan struct{}) error {
@@ -236,13 +315,14 @@ func releaseSem(sem chan struct{}) {
 	}
 }
 
-// release frees lease's global slot and optional provider semaphore.
-func (r *Runner) release(lease slotLease) {
+// release frees lease's global slot, optional provider semaphore, and reports outcome to AdaptiveLimiter.
+func (r *Runner) release(lease *slotLease) {
 	r.stopMu.RLock()
 	r.running[lease.index] = ""
 	r.stopMu.RUnlock()
 	r.slots <- lease.index
 	releaseSem(lease.sem)
+	lease.lease.Release(lease.outcome)
 	r.wg.Done()
 }
 

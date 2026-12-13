@@ -39,6 +39,7 @@ type DispatchRun struct {
 	timeout      time.Duration
 	maxTurns     int
 	Tools        bool // the leaf gets the agent's native tools; false runs it answer-only
+	ReadOnly     bool // enforces read-only tool clamping and dirty-snapshot checks even when Tools is true
 	scanGate     string
 	OutputSchema []byte
 	Owns         []string
@@ -76,7 +77,7 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 		Trace: subagents.Trace{Dispatch: id, Parent: parent, Depth: depth, TaskKey: run.taskKey}, Route: hops[0],
 		Prompt: run.Prompt, Workdir: run.Workdir, Env: env, Tools: run.Tools,
 		Abilities: CapDepth(ctx, run.abilities, depth, os.Stderr), AgentType: cmp.Or(run.AgentType, string(hops[0].Agent)),
-		Role: run.Role, ReadOnly: run.Role == subagents.RoleReviewer, SessionID: run.sessionID,
+		Role: run.Role, ReadOnly: run.ReadOnly || run.Role == subagents.RoleReviewer, SessionID: run.sessionID,
 		Owner:        HostSession(),
 		OutputSchema: run.OutputSchema,
 		MaxTurns:     max(0, run.maxTurns),

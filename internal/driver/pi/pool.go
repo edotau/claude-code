@@ -210,15 +210,16 @@ type Pool struct {
 	idleTTL      time.Duration
 	logger       *logx.Logger
 
-	mu     sync.Mutex
-	closed bool
-	done   chan struct{} // closed by Close; ends trimLoop
-	idle   []*worker
-	busy   map[*worker]struct{}
-	hits   atomic.Int64
-	misses atomic.Int64
-	seq    atomic.Int64
-	wg     sync.WaitGroup
+	mu       sync.Mutex
+	closed   bool
+	done     chan struct{} // closed by Close; ends trimLoop
+	idle     []*worker
+	busy     map[*worker]struct{}
+	spawning int
+	hits     atomic.Int64
+	misses   atomic.Int64
+	seq      atomic.Int64
+	wg       sync.WaitGroup
 }
 
 type workerLine struct {
@@ -287,10 +288,11 @@ func (p *Pool) trimLoop() {
 // Warm starts one warm worker for (cwd, tools) in the background if under capacity.
 func (p *Pool) Warm(cwd string, tools bool) {
 	p.mu.Lock()
-	if p.closed || len(p.idle)+len(p.busy) >= p.maxWorkers {
+	if p.closed || len(p.idle)+len(p.busy)+p.spawning >= p.maxWorkers {
 		p.mu.Unlock()
 		return
 	}
+	p.spawning++
 	p.wg.Add(1)
 	p.mu.Unlock()
 	go func() {
@@ -299,10 +301,13 @@ func (p *Pool) Warm(cwd string, tools bool) {
 		defer cancel()
 		w, err := p.spawnWorker(ctx, cwd, tools)
 		if err != nil {
+			p.mu.Lock()
+			p.spawning--
+			p.mu.Unlock()
 			p.logger.Warn("warm worker spawn failed", "cwd", cwd, "tools", tools, "error", err)
 			return
 		}
-		p.returnIdle(w)
+		p.returnWarmIdle(w)
 	}()
 }
 
@@ -363,14 +368,18 @@ func (p *Pool) acquire(ctx context.Context, cwd string, tools bool) (*worker, bo
 	}
 	expired := p.takeExpiredIdleLocked(time.Now())
 	var picked *worker
-	for i, w := range p.idle {
+	for i := len(p.idle) - 1; i >= 0; i-- {
+		w := p.idle[i]
 		if w.tools != tools || w.dead.Load() {
 			continue
 		}
 		if tools && wantDir != "" && w.cwd != wantDir {
 			continue
 		}
-		p.idle = append(p.idle[:i], p.idle[i+1:]...)
+		copy(p.idle[i:], p.idle[i+1:])
+		last := len(p.idle) - 1
+		p.idle[last] = nil
+		p.idle = p.idle[:last]
 		p.busy[w] = struct{}{}
 		picked = w
 		break
@@ -414,8 +423,9 @@ func (p *Pool) release(w *worker) {
 	stopWorkers(expired)
 }
 
-func (p *Pool) returnIdle(w *worker) {
+func (p *Pool) returnWarmIdle(w *worker) {
 	p.mu.Lock()
+	p.spawning--
 	if p.closed || w.dead.Load() || len(p.idle)+len(p.busy) >= p.maxWorkers {
 		p.mu.Unlock()
 		w.stop()

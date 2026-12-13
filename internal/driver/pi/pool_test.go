@@ -72,3 +72,34 @@ func TestPoolOptionsIdleTrimMaxLevelAndHeaders(t *testing.T) {
 		t.Fatalf("poolSetupPrompt = (%q, %v), want X-Harness-Agent-Type", prompt, err)
 	}
 }
+
+func TestPoolAcquireLIFOAndSpawningCap(t *testing.T) {
+	p := NewPool("/nonexistent/pi", "", "", nil, 2, PoolOptions{
+		WarmFloor: 1, IdleTTL: 5 * time.Minute, Logger: logx.Discard(),
+	})
+	defer func() {
+		p.mu.Lock()
+		p.idle = nil
+		p.busy = map[*worker]struct{}{}
+		p.mu.Unlock()
+		p.Close()
+	}()
+	cold := &worker{cwd: "/repo", tools: false, lastUsed: time.Now().Add(-10 * time.Minute)}
+	hot := &worker{cwd: "/repo", tools: false, lastUsed: time.Now().Add(-10 * time.Second)}
+	p.idle = []*worker{cold, hot}
+	picked, warm, err := p.acquire(t.Context(), "/repo", false)
+	if err != nil || !warm || picked != hot {
+		t.Fatalf("acquire = (%p, warm=%v, err=%v), want hot worker %p", picked, warm, err, hot)
+	}
+	p.mu.Lock()
+	p.spawning = 1
+	p.mu.Unlock()
+	// With 1 busy + 1 spawning == maxWorkers (2), Warm must be a no-op without exceeding capacity.
+	p.Warm("/repo", false)
+	p.mu.Lock()
+	gotSpawning := p.spawning
+	p.mu.Unlock()
+	if gotSpawning != 1 {
+		t.Fatalf("spawning = %d, want 1", gotSpawning)
+	}
+}

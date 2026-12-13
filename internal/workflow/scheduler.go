@@ -1,16 +1,19 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/parallel"
 )
 
 // Executor aliases subagents.StepExecutor as the dispatch boundary; implementations honor cancellation.
@@ -324,50 +327,94 @@ func judgedCompletion(c subagents.Completion) status.WorkStatus {
 
 // BoundedExecutor shares one dispatch budget across nested workflows; no worker waits while holding a slot.
 type BoundedExecutor struct {
-	Executor    Executor
-	once        sync.Once
-	Concurrency int
-	slots       chan struct{}
+	Executor       Executor
+	once           sync.Once
+	MinConcurrency int
+	Concurrency    int
+	MaxConcurrency int
+	Cooldown       time.Duration
+	lim            *parallel.AdaptiveLimiter
+}
+
+func (b *BoundedExecutor) limiter() *parallel.AdaptiveLimiter {
+	b.once.Do(func() {
+		initC := max(1, b.Concurrency)
+		maxC := max(initC, b.MaxConcurrency)
+		minC := initC
+		if maxC > initC {
+			minC = min(initC, max(1, cmp.Or(b.MinConcurrency, min(2, initC))))
+		}
+		b.lim = parallel.NewAdaptiveLimiter(parallel.AdaptiveConfig{
+			Min: minC, Initial: initC, Max: maxC, Cooldown: b.Cooldown,
+		})
+	})
+	return b.lim
+}
+
+// MaxLimit returns the upper concurrency bound configured on b.
+func (b *BoundedExecutor) MaxLimit() int { return b.limiter().Max() }
+
+// Stats returns live adaptive concurrency metrics for b.
+func (b *BoundedExecutor) Stats() parallel.AdaptiveStats { return b.limiter().Stats() }
+
+// AcquireLease reserves one concurrency lease with zero heap allocations on the uncontended path.
+func (b *BoundedExecutor) AcquireLease(ctx context.Context) (parallel.Lease, error) {
+	return b.limiter().Acquire(ctx)
 }
 
 // Acquire reserves one concurrency slot, returning a release function or ctx.Err() if canceled while waiting.
 func (b *BoundedExecutor) Acquire(ctx context.Context) (func(), error) {
-	b.once.Do(func() { b.slots = make(chan struct{}, max(1, b.Concurrency)) })
-	select {
-	case b.slots <- struct{}{}:
-		if err := ctx.Err(); err != nil {
-			<-b.slots
-			return nil, err
-		}
-		var once sync.Once
-		return func() { once.Do(func() { <-b.slots }) }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+	return b.limiter().AcquireFunc(ctx)
 }
 
 func (b *BoundedExecutor) RunStep(ctx context.Context, spec subagents.LaunchSpec) (subagents.Completion, error) {
-	release, err := b.Acquire(ctx)
+	lease, err := b.AcquireLease(ctx)
 	if err != nil {
 		return subagents.Completion{}, err
 	}
-	defer release()
-	return b.Executor.RunStep(ctx, spec)
+	outcome := parallel.OutcomeIgnore
+	defer func() { lease.Release(outcome) }()
+	comp, runErr := b.Executor.RunStep(ctx, spec)
+	outcome = classifyStepOutcome(comp, runErr)
+	return comp, runErr
 }
 
 // RunStepStream bounds streaming step execution under the shared slot cap when the underlying executor supports it.
 func (b *BoundedExecutor) RunStepStream(
 	ctx context.Context, spec subagents.LaunchSpec, onMsg func(subagents.StreamMsg),
 ) (subagents.Completion, error) {
-	release, err := b.Acquire(ctx)
+	lease, err := b.AcquireLease(ctx)
 	if err != nil {
 		return subagents.Completion{}, err
 	}
-	defer release()
+	outcome := parallel.OutcomeIgnore
+	defer func() { lease.Release(outcome) }()
+	var comp subagents.Completion
+	var runErr error
 	if sse, ok := b.Executor.(subagents.StreamStepExecutor); ok {
-		return sse.RunStepStream(ctx, spec, onMsg)
+		comp, runErr = sse.RunStepStream(ctx, spec, onMsg)
+	} else {
+		comp, runErr = b.Executor.RunStep(ctx, spec)
 	}
-	return b.Executor.RunStep(ctx, spec)
+	outcome = classifyStepOutcome(comp, runErr)
+	return comp, runErr
+}
+
+func classifyStepOutcome(comp subagents.Completion, err error) parallel.Outcome {
+	if errors.Is(err, context.Canceled) || comp.Status == status.DispatchCanceled {
+		return parallel.OutcomeIgnore
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return parallel.OutcomeThrottle
+	}
+	switch comp.ErrorKind {
+	case status.ErrRateLimit, status.ErrQuota, status.ErrTimeout, status.ErrTransient:
+		return parallel.OutcomeThrottle
+	}
+	if err != nil || comp.Status != status.DispatchOK {
+		return parallel.OutcomeError
+	}
+	return parallel.OutcomeOK
 }
 
 // OrderDAG retains declaration order as the deterministic tie-breaker for every topological wave.
