@@ -1,79 +1,142 @@
-# Databricks vendor CLI
+# Databricks CLI workflows (`bin/databricks`)
 
-Use `databricks`, not `claude-code databricks`, for the commands below. Replace every angle-bracket placeholder;
-quote substituted values when needed. These commands use the vendor's authentication, not the harness vault.
-Install the current vendor CLI using its platform instructions: <https://docs.databricks.com/aws/en/dev-tools/cli/>.
-Use `databricks -h` and a subcommand's `-h` to check the installed version's available operations.
+Run `databricks -p <profile> ...` (`<profile>` = `dev`, `qa`, or `prod`) through the harness-installed `bin/databricks`
+shim. Replace every angle-bracket placeholder and keep real workspace hostnames, user emails, and row payloads out of
+shared summaries.
 
-## Profiles, login and serving metadata
+## In-memory vault shim and Unified Auth hygiene
+
+`claude-code install` writes `bin/databricks` ahead of the native vendor CLI (`/opt/homebrew/bin/databricks`,
+`/usr/local/bin/databricks`, or `~/.local/bin/databricks`):
+
+- **In-memory credential injection:** unless `DATABRICKS_HOST` and `DATABRICKS_TOKEN` are already set (or the command is
+  a local passthrough: `version`, `help`, `completion`, `auth`), `bin/databricks` execs
+  `claude-code databricks env --exec --native <vendor-bin> -- "$@"`.
+- **Principal precedence & env scrubbing:** `databricks env` mints a Bearer token from `state/vault-v1.db` (`m2m`
+  service principal first, falling back to `oauth` user token; pin one explicitly via
+  `claude-code databricks env -p dev --auth oauth --exec -- databricks ...`), consumes `-p`/`--profile`, scrubs
+  conflicting Databricks Unified Auth variables (`DATABRICKS_CONFIG_PROFILE`, `DATABRICKS_CLIENT_ID`,
+  `DATABRICKS_CLIENT_SECRET`, `DATABRICKS_AUTH_TYPE`), and exports `DATABRICKS_CLI_DISABLE_TELEMETRY=1`.
+- **Zero shadow config files:** no `state/databricks/databrickscfg` file is written and `~/.databrickscfg` needs zero
+  plaintext secrets while retaining non-auth settings (`warehouse_id`, bundle defaults).
+
+Verify active identity and command syntax on the installed CLI v0.240+ / v1.27+ binary:
 
 ```bash
-databricks auth profiles --skip-validate
-databricks auth login --host '<workspace host>' --profile <profile>
-databricks current-user me --profile <profile>
-databricks serving-endpoints list --profile <profile> -o json
+databricks -v
+databricks current-user me -p <profile>
+claude-code databricks env -p <profile> --auth oauth --exec -- databricks current-user me
 ```
 
-The first command lists local profiles without validating them against a workspace. Login opens an OAuth flow and
-creates or updates the vendor profile in `~/.databrickscfg`; it does not populate the harness vault. The last two
-commands contact the workspace. Identity and listing output may contain private details; summarize with placeholders.
-A listed endpoint is not proof of successful inference. Vendor login does not prove a harness SP credential works.
+## Unity Catalog (positional arguments)
+
+Current Databricks CLI releases take `<catalog>` and `<schema>` as positional arguments rather than legacy
+`--catalog-name` / `--schema-name` flags, and take three-part dot notation for single-object lookups:
+
+```bash
+databricks catalogs list -p <profile>
+databricks schemas list <catalog> -p <profile>
+databricks tables list <catalog> <schema> -p <profile>
+databricks tables get <catalog>.<schema>.<table> -p <profile> -o json
+databricks volumes list <catalog> <schema> -p <profile>
+databricks volumes read <catalog>.<schema>.<volume> -p <profile> -o json
+databricks fs ls dbfs:/Volumes/<catalog>/<schema>/<volume> -p <profile>
+```
+
+Backtick-quote SQL identifier segments that contain hyphens or spaces (`` `<catalog>`.`<schema>`.`<table>` ``).
+
+## Serving Endpoints and Unity AI Gateway
+
+```bash
+databricks serving-endpoints list -p <profile> -o json
+databricks serving-endpoints get <endpoint-name> -p <profile> -o json
+databricks ai-gateway -h
+```
+
+Inspect both `state.ready` (`READY`) and `state.config_update` (`NOT_UPDATING`, `IN_PROGRESS`, `UPDATE_FAILED`) before
+routing traffic to an endpoint. For `system.ai.*` models, UC grants, and `ai-gateway` operations, see
+[unity-gateway](unity-gateway.md).
 
 ## Jobs and clusters
 
 ```bash
-databricks jobs list --profile <profile>
-databricks jobs get <job-id> --profile <profile>
-databricks jobs run-now <job-id> --profile <profile>
-databricks clusters list --profile <profile>
-databricks clusters get <cluster-id> --profile <profile>
+databricks jobs list -p <profile>
+databricks jobs get <job-id> -p <profile> -o json
+databricks jobs run-now <job-id> -p <profile>
+databricks jobs get-run <run-id> -p <profile> -o json
+databricks clusters list -p <profile>
+databricks clusters get <cluster-id> -p <profile> -o json
 ```
 
-`run-now` starts a workload and incurs its compute cost. Use the job id, not a run id, for `jobs get` and `run-now`.
-Cluster lookup does not start the cluster.
+`jobs get` and `jobs run-now` take `<job-id>`; `jobs get-run` and `jobs get-run-output` take `<run-id>` (or individual
+task `run_id` values on multi-task jobs). `run-now` starts billable compute immediately. For serverless GPU training via
+`databricks air`, see [air](air.md).
 
-## Unity Catalog
+## SQL warehouses, Statement Execution, and Genie (`experimental aitools`)
+
+Submit bounded SQL queries through the Statement Execution REST endpoint or `experimental aitools` (the vendor CLI has
+no `databricks sql execute` subcommand):
 
 ```bash
-databricks catalogs list --profile <profile>
-databricks schemas list <catalog> --profile <profile>
-databricks tables list <catalog> <schema> --profile <profile>
-databricks tables get <catalog>.<schema>.<table> --profile <profile>
+databricks warehouses list -p <profile>
+databricks api post /api/2.0/sql/statements -p <profile> \
+  --json '{"warehouse_id":"<warehouse-id>","statement":"SELECT 1 AS ok","wait_timeout":"10s"}'
+databricks api get /api/2.0/sql/statements/<statement-id> -p <profile>
 ```
 
-Catalog and schema are positional arguments. Use the exact three-part name when referring to a table in SQL;
-backtick-quote identifier components containing spaces or hyphens.
+Check `status.state` (`SUCCEEDED`, `PENDING`, `RUNNING`, `FAILED`, `CANCELED`); a `PENDING` or `RUNNING` response has
+not yet returned rows.
 
-## Bundles
-
-Run from the bundle directory. The target selects bundle configuration; the profile selects authentication.
+For interactive schema inspection, warehouse execution, and Genie Data Discovery helpers bundled in the vendor CLI:
 
 ```bash
-databricks bundle validate --target <target> --profile <profile>
-databricks bundle deploy --target <target> --profile <profile>
-databricks bundle run <resource-key> --target <target> --profile <profile>
+databricks experimental aitools tools get-default-warehouse -p <profile>
+databricks experimental aitools tools discover-schema <catalog>.<schema>.<table> -p <profile>
+databricks experimental aitools tools query "SELECT COUNT(*) FROM <catalog>.<schema>.<table>" \
+  --warehouse <warehouse-id> -p <profile>
+databricks api get /api/2.0/genie/spaces -p <profile>
 ```
 
-`deploy` changes workspace resources; `run` starts the named resource. A resource key is not a numeric job id.
+`discover-schema` samples live table rows and computes counts on warehouse compute; summarize column types and counts
+locally without pasting raw business records.
 
-## SQL
+## Declarative Automation Bundles (DABs)
+
+Run bundle commands from the directory containing `databricks.yml`. `-t <target>` selects the bundle deployment target;
+`-p <profile>` injects the matching workspace credential:
 
 ```bash
-databricks warehouses list --profile <profile>
-databricks api post /api/2.0/sql/statements --profile <profile> \
-  --json '{"warehouse_id":"<warehouse-id>","statement":"SELECT 1","wait_timeout":"10s"}'
+databricks bundle validate -t dev -p dev
+databricks bundle deploy -t dev -p dev
+databricks bundle run <resource-key> -t dev -p dev
 ```
 
-Statement submission uses warehouse compute. Read `status` and `statement_id`; a pending statement is not a result.
-This is the SQL Statement Execution API through the vendor CLI, not an invented `sql execute` subcommand.
+`<resource-key>` is the YAML key under `resources.jobs` or `resources.pipelines`, not a numeric workspace `<job-id>`.
 
-The installed CLI also provides these higher-level SQL helpers:
+## Databricks Apps and Lakebase Postgres
+
+Manage Databricks Apps (`databricks apps`) and Lakebase managed Postgres instances (`databricks database`):
 
 ```bash
-databricks experimental aitools tools get-default-warehouse --profile <profile>
-databricks experimental aitools tools discover-schema <catalog>.<schema>.<table> --profile <profile>
-databricks experimental aitools tools query "SELECT 1" --warehouse <warehouse-id> --profile <profile>
+databricks apps list -p <profile>
+databricks apps get <app-name> -p <profile> -o json
+databricks apps deploy <app-name> --source-code-path /Workspace/Users/<principal>/<app> -p <profile>
+
+databricks database list-database-instances -p <profile>
+databricks database get-database-instance <instance-name> -p <profile> -o json
+databricks database generate-database-credential \
+  --json '{"instance_names":["<instance-name>"]}' -p <profile>
 ```
 
-Schema discovery includes sample data and SQL counts, not just metadata. Queries can select a warehouse explicitly;
-the helper otherwise uses its configured/default warehouse. Keep workspace output local and summarize the result.
+`generate-database-credential` mints a short-lived OAuth Postgres password token. Pass minted database credentials in
+memory only; never write them to `.pgpass`, tracked files, or terminal logs.
+
+## Unfamiliar CLI groups and `llms.txt`
+
+Before guessing flags on a new or experimental CLI surface:
+
+1. Run `databricks <group> -h` and `databricks <group> <subcommand> -h` to confirm positional vs flag arguments on the
+   installed binary.
+2. Fetch `https://docs.databricks.com/llms.txt` (via `claude-code network fetch https://docs.databricks.com/llms.txt` or
+   `skills/web-explorer/SKILL.md`) to locate the current REST API or CLI specification page for unfamiliar Databricks
+   product surfaces.
