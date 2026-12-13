@@ -551,10 +551,6 @@ func isManualProfile(ctx context.Context, prov route.ProviderID, prof route.Prof
 	return ok && p.ManualOnly()
 }
 
-func isSystemAIModel(r route.Resolved) bool {
-	return strings.HasPrefix(string(r.Served), "system.ai.") || r.NamingInfo().Prefix() == "system.ai."
-}
-
 // singleFamilyOf returns the locked model family for Group 1 CLIs (claude, codex, gemini); empty means Group 2.
 func singleFamilyOf(agent route.AgentID, runner route.Runner) string {
 	if runner == route.RunnerPi {

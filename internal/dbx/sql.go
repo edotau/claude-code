@@ -55,7 +55,7 @@ func parseDbxSQL(args []string, streams verb.IO) (sqlFlags, int) {
 	fs.SetOutput(io.Discard)
 	var f sqlFlags
 	var params repeatFlag
-	fs.StringVar(&f.opts.Profile, "profile", "", "Databricks workspace profile (default: the only one, else dev)")
+	fs.StringVar(&f.opts.Profile, "profile", "", "Databricks workspace profile (uses default when omitted)")
 	fs.StringVar(&f.opts.Profile, "p", "", "shorthand for --profile")
 	file := fs.String("file", "", "read the statement from FILE")
 	fs.StringVar(&f.opts.WarehouseID, "warehouse", "", "SQL warehouse id (default: a running serverless or PRO one)")

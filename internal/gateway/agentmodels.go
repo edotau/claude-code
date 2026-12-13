@@ -72,6 +72,10 @@ func applyAgentModels(ctx context.Context, t *launch.Target) error {
 	return nil
 }
 
+func isDatabricksPoolGroup(group reach.Group) bool {
+	return group == reach.GroupServing || group == reach.GroupGateway
+}
+
 // WriteVerifiedCodexCatalog writes a model_catalog_json covering every verified Databricks GPT responses model.
 func WriteVerifiedCodexCatalog(ctx context.Context) (string, []route.ModelID, error) {
 	rows, err := verifiedRows(ctx)
@@ -81,7 +85,7 @@ func WriteVerifiedCodexCatalog(ctx context.Context) (string, []route.ModelID, er
 	disabled := disabledDatabricksProfiles(ctx)
 	var profiles []route.ProfileID
 	for _, c := range rows.checks {
-		if c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupServing &&
+		if c.Cell.Provider == route.ProviderDatabricks && isDatabricksPoolGroup(c.Cell.Group) &&
 			!disabled[c.Cell.Profile] && !slices.Contains(profiles, c.Cell.Profile) {
 			profiles = append(profiles, c.Cell.Profile)
 		}
@@ -110,7 +114,7 @@ func VerifiedDatabricksModels(ctx context.Context) ([]string, error) {
 	disabled := disabledDatabricksProfiles(ctx)
 	var ids []route.ModelID
 	for _, c := range rows.checks {
-		if c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupServing &&
+		if c.Cell.Provider == route.ProviderDatabricks && isDatabricksPoolGroup(c.Cell.Group) &&
 			!disabled[c.Cell.Profile] && !slices.Contains(ids, c.Cell.Model) {
 			ids = append(ids, c.Cell.Model)
 		}
@@ -137,8 +141,8 @@ func disabledDatabricksProfiles(ctx context.Context) map[route.ProfileID]bool {
 	return out
 }
 
-// verifiedFamilyModels lists the ok serving rows on one of profiles, in the agent's family and served on wire, one per
-// plain id. An empty result is an error: a list is never widened to fill it.
+// verifiedFamilyModels lists verified rows on one of profiles, in the agent's family and served on wire, one per
+// plain id (preferring serving-endpoint names when both serving and gateway are verified).
 func verifiedFamilyModels(
 	checks []reach.Check, provider route.ProviderID, agent route.AgentID, profiles []route.ProfileID, wire route.Wire,
 ) ([]verifiedModel, error) {
@@ -146,16 +150,20 @@ func verifiedFamilyModels(
 	var out []verifiedModel
 	for _, c := range checks {
 		cell := c.Cell
-		okRow := cell.Provider == route.ProviderDatabricks && cell.Group == reach.GroupServing && slices.Contains(profiles, cell.Profile)
+		okRow := cell.Provider == route.ProviderDatabricks && isDatabricksPoolGroup(cell.Group) && slices.Contains(profiles, cell.Profile)
 		if provider == route.ProviderAIGateway {
 			okRow = matchesAIGatewayProfile(cell, profiles)
 		}
 		if !okRow || modelFamilyOf(cell.Model, nil) != family || c.Wire != wire {
 			continue
 		}
-		if !slices.ContainsFunc(out, func(v verifiedModel) bool { return v.id == cell.Model }) {
-			out = append(out, verifiedModel{id: cell.Model, served: c.Served})
+		if idx := slices.IndexFunc(out, func(v verifiedModel) bool { return v.id == cell.Model }); idx >= 0 {
+			if cell.Group == reach.GroupServing && c.Served != "" {
+				out[idx].served = c.Served
+			}
+			continue
 		}
+		out = append(out, verifiedModel{id: cell.Model, served: c.Served})
 	}
 	slices.SortFunc(out, func(a, b verifiedModel) int { return strings.Compare(string(a.id), string(b.id)) })
 	if len(out) == 0 {
@@ -246,7 +254,7 @@ func codexEntry(v verifiedModel, cat *models.Catalog, bundled []map[string]any, 
 		e[k] = val
 	}
 	e["slug"], e["display_name"] = string(v.id), string(v.id)
-	e["description"] = "Databricks serving endpoint " + string(v.served)
+	e["description"] = "Databricks endpoint " + string(v.served)
 	if meta.ContextWindow > 0 {
 		e["context_window"], e["max_context_window"] = meta.ContextWindow, meta.ContextWindow
 	}

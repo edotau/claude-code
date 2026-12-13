@@ -178,7 +178,7 @@ func FormatProfiles(infos []provdbx.ProfileInfo, theme ansi.Theme) string {
 			state = theme.Dim("off")
 		}
 		rows = append(rows, []string{
-			p.Name, OrDash(p.Host), OrDash(string(p.Auth)), OrDash(string(p.Billing)),
+			p.Name, OrDash(p.Host), OrDash(p.AuthSummary()), OrDash(string(p.Billing)),
 			dbxProfileSource(p), state,
 		})
 	}
@@ -402,7 +402,7 @@ func runDbxAPI(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("databricks api", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var profile string
-	fs.StringVar(&profile, "profile", "", "Databricks profile (default: the only one)")
+	fs.StringVar(&profile, "profile", "", "Databricks workspace profile (uses default when omitted)")
 	fs.StringVar(&profile, "p", "", "shorthand for --profile")
 	vaultPath := fs.String("vault", "", "vault database path")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine("claude-code databricks api /api/<path> [-p|--profile P]"))
@@ -440,7 +440,7 @@ func runDbxToken(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("databricks token", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var profile string
-	fs.StringVar(&profile, "profile", "", "Databricks profile (default: the only one)")
+	fs.StringVar(&profile, "profile", "", "Databricks workspace profile (uses default when omitted)")
 	fs.StringVar(&profile, "p", "", "shorthand for --profile")
 	kind := fs.String("auth", "", "credential kind: oauth|m2m|pat (default: the profile's own)")
 	doCopy := fs.Bool("copy", false, "put the token on the clipboard")

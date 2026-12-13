@@ -368,7 +368,7 @@ func LoadModelCatalog(store *vault.Store) (*models.Catalog, error) {
 	if cat, err := models.LoadJSON(assets.RoutingDefaults()); err == nil {
 		return cat, nil
 	}
-	return models.NewCatalog(defaultModelRows())
+	return models.NewCatalog(defaultModelRowsWithExtra())
 }
 
 func defaultModelRows() []models.ModelMeta {
@@ -389,12 +389,12 @@ func defaultModelRows() []models.ModelMeta {
 		{ID: "gemma-3-12b", Family: "gemma", Wire: route.WireOpenAI, MaxOutput: 8192, SchemaDrop: []string{"pattern", "format", "minimum", "exclusiveMinimum", "maximum", "exclusiveMaximum", "minLength", "maxLength", "minItems", "maxItems", "uniqueItems", "propertyNames", "minProperties", "maxProperties", "patternProperties"}},
 		{ID: "gpt-oss-20b", Family: "gpt", Wire: route.WireOpenAI, MaxOutput: 25000},
 		{ID: "grok-4-6", Family: "grok", Wire: route.WireOpenAI, MaxOutput: 524288},
-		{ID: "grok-4-7", Family: "grok", Wire: route.WireOpenAI, MaxOutput: 524288},
+		{ID: "grok-4-7", Family: "grok", Tier: route.TierStandard, Wire: route.WireOpenAI, MaxOutput: 524288},
 		{ID: "llama-4-maverick", Family: "llama", Wire: route.WireOpenAI, MaxOutput: 8192, SchemaDrop: []string{"pattern", "format", "uniqueItems", "propertyNames", "minProperties", "maxProperties", "patternProperties"}},
 		{ID: "meta-llama-3-1-8b-instruct", Family: "llama", Wire: route.WireOpenAI, MaxOutput: 8192, SchemaDrop: []string{"pattern", "format"}},
 		{ID: "meta-llama-3-3-70b-instruct", Family: "llama", Wire: route.WireOpenAI, MaxOutput: 8192, SchemaDrop: []string{"pattern", "format"}},
 		{ID: "qwen3-next-80b-a3b-instruct", Family: "qwen", Wire: route.WireOpenAI, Reasoning: true, MaxOutput: 10000, SchemaDrop: []string{"pattern", "format", "uniqueItems", "propertyNames", "minProperties", "maxProperties", "patternProperties"}},
-		{ID: "qwen35-122b-a10b", Family: "qwen", Wire: route.WireOpenAI, Reasoning: true, MaxOutput: 25000, ContentParts: true},
+		{ID: "qwen35-122b-a10b", Family: "qwen", Tier: route.TierStandard, Wire: route.WireOpenAI, Reasoning: true, MaxOutput: 25000, ContentParts: true},
 		{ID: "amazon-ergo-1-0", Family: "amazon", Tier: route.TierStandard, Wire: route.WireResponses, ContextWindow: 1000000, MaxOutput: 128000, Reasoning: true, MinEffort: route.EffortLow},
 		{ID: "claude-fable-5-1-pre-efs-zdr", Family: "claude", Tier: route.TierFrontier, Wire: route.WireAnthropic, ContextWindow: 1000000, MaxOutput: 128000, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly},
 		{ID: "claude-fable-5-2-pre-efs-zdr", Family: "claude", Tier: route.TierFrontier, Wire: route.WireAnthropic, ContextWindow: 1000000, MaxOutput: 128000, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly},
@@ -408,6 +408,10 @@ func defaultModelRows() []models.ModelMeta {
 		{ID: "kimi-k3-1-pro", Family: "kimi", Tier: route.TierDeep, Wire: route.WireOpenAI, ContextWindow: 1048576, MaxOutput: 131072, Reasoning: true},
 		{ID: "kimi-k3-1-pro-fast", Family: "kimi", Tier: route.TierFast, Wire: route.WireOpenAI, ContextWindow: 1048576, MaxOutput: 131072, Reasoning: true},
 	}
+}
+
+func defaultModelRowsWithExtra() []models.ModelMeta {
+	return append(defaultModelRows(), extraDatabricksModelRows()...)
 }
 
 func LoadRoutingTable(store *vault.Store) (*table.Table, error) {

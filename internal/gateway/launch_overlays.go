@@ -13,7 +13,6 @@ import (
 
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/event"
-	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/platform/fsx"
@@ -154,7 +153,7 @@ func launchModelList(ctx context.Context, r route.Resolved, profiles []route.Pro
 		}
 		return out
 	}
-	if !r.Provider.IsDatabricksWorkspace() || (r.Provider == route.ProviderDatabricks && isSystemAIModel(r)) {
+	if !r.Provider.IsDatabricksWorkspace() {
 		return nil
 	}
 	rows, err := verifiedRows(ctx)
@@ -164,7 +163,7 @@ func launchModelList(ctx context.Context, r route.Resolved, profiles []route.Pro
 	var ids []route.ModelID
 	for _, c := range rows.checks {
 		cell := c.Cell
-		okRow := cell.Provider == route.ProviderDatabricks && cell.Group == reach.GroupServing && slices.Contains(profiles, cell.Profile)
+		okRow := cell.Provider == route.ProviderDatabricks && isDatabricksPoolGroup(cell.Group) && slices.Contains(profiles, cell.Profile)
 		if r.Provider == route.ProviderAIGateway {
 			okRow = matchesAIGatewayProfile(cell, profiles)
 		}

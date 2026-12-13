@@ -33,19 +33,13 @@ func FetchToken(
 	if acq == nil {
 		acq = auth.NewAcquirer(nil, nil)
 	}
-	prov, prof, err := ResolveProfile(reg, route.ProfileID(strings.TrimSpace(profile)))
+	prov, prof, err := resolveEnvProfile(reg, strings.TrimSpace(profile))
 	if err != nil {
 		return TokenReport{}, "", err
 	}
-	providerID := cmp.Or(prof.Provider, prov.ID, route.ProviderDatabricks)
-	if authKind == reach.AuthM2M || (authKind == "" && prof.Auth == reach.AuthM2M) {
-		slot := auth.Slot{
-			Auth:       reach.AuthM2M,
-			SecretName: registry.SecretName(providerID, prof.ID, suffixAccess),
-		}
-		if err := acq.Cache().Forget(ctx, providerID.Login(prof.ID), slot); err != nil {
-			return TokenReport{}, "", err
-		}
+
+	if err := forgetCachedM2M(ctx, acq, prov, prof, authKind); err != nil {
+		return TokenReport{}, "", err
 	}
 	tok, usedKind, err := acquireWorkspaceToken(ctx, acq, prov, prof, authKind)
 	if err != nil {
@@ -60,4 +54,18 @@ func FetchToken(
 		Length:      len(tok.Value),
 	}
 	return rep, tok.Value, nil
+}
+
+func forgetCachedM2M(
+	ctx context.Context, acq *auth.Acquirer, prov registry.ProviderSpec, prof registry.ProfileSpec, authKind reach.AuthKind,
+) error {
+	if authKind != reach.AuthM2M && (authKind != "" || prof.Auth != reach.AuthM2M) {
+		return nil
+	}
+	providerID := cmp.Or(prof.Provider, prov.ID, route.ProviderDatabricks)
+	slot := auth.Slot{
+		Auth:       reach.AuthM2M,
+		SecretName: registry.SecretName(providerID, prof.ID, suffixAccess),
+	}
+	return acq.Cache().Forget(ctx, providerID.Login(prof.ID), slot)
 }

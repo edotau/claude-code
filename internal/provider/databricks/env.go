@@ -54,6 +54,7 @@ func ResolveEnv(
 	if err != nil {
 		return EnvResolution{}, err
 	}
+
 	host := WorkspaceHost(prof, auth.DBXSection{})
 	if host == "" {
 		return EnvResolution{}, fmt.Errorf("databricks: %s: workspace host is not configured", prof.Login())
@@ -122,23 +123,18 @@ func matchHostOrProfile(reg *registry.Registry, raw string) (string, error) {
 }
 
 func resolveEnvProfile(reg *registry.Registry, profile string) (registry.ProviderSpec, registry.ProfileSpec, error) {
-	if profile != "" {
-		return ResolveProfile(reg, route.ProfileID(profile))
+	// Authentication can retry principals within a workspace, never switch workspaces.
+	if profile == "" {
+		profile = "default"
 	}
-	prov := databricksProvider(reg)
-	profiles, err := ResolveProfiles(reg)
+	prov, prof, err := ResolveProfile(reg, route.ProfileID(profile))
 	if err != nil {
 		return registry.ProviderSpec{}, registry.ProfileSpec{}, err
 	}
-	if len(profiles) == 1 {
-		return prov, profiles[0], nil
+	if prof.Disabled || prov.Disabled {
+		return registry.ProviderSpec{}, registry.ProfileSpec{}, fmt.Errorf("databricks: profile %q is disabled", profile)
 	}
-	for _, p := range profiles {
-		if strings.EqualFold(string(p.ID), "dev") {
-			return prov, p, nil
-		}
-	}
-	return registry.ProviderSpec{}, registry.ProfileSpec{}, missingProfileError(profiles)
+	return prov, prof, nil
 }
 
 func acquireWorkspaceToken(

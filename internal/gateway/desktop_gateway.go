@@ -4,11 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/signal"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
@@ -106,7 +103,7 @@ func RunConfigureDesktopGateway(ctx context.Context, profile, root string, rever
 		}
 		return verb.ExitOK
 	}
-	opts, err := buildDesktopGatewayOptions(ctx, profile, root, dryRun)
+	opts, err := buildDesktopGatewayOptions(ctx, "", profile, root, dryRun)
 	if err != nil {
 		return verb.FailRuntime(streams, "configure desktop", err)
 	}
@@ -116,20 +113,9 @@ func RunConfigureDesktopGateway(ctx context.Context, profile, root string, rever
 	return verb.ExitOK
 }
 
-func runDbxDesktopSession(ctx context.Context, profile string, streams verb.IO) int {
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	opts, err := buildDesktopGatewayOptions(ctx, profile, "", false)
-	if err != nil {
-		return verb.FailRuntime(streams, "databricks --desktop", err)
-	}
-	if err := desktop.RunSession(ctx, opts, streams.Out); err != nil {
-		return verb.FailRuntime(streams, "databricks --desktop", err)
-	}
-	return verb.ExitOK
-}
-
-func buildDesktopGatewayOptions(ctx context.Context, profile, root string, dryRun bool) (desktop.GatewayOptions, error) {
+func buildDesktopGatewayOptions(
+	ctx context.Context, provider route.ProviderID, profile, root string, dryRun bool,
+) (desktop.GatewayOptions, error) {
 	store, err := OpenVaultStore(ctx, "")
 	if err != nil {
 		store = nil
@@ -144,15 +130,16 @@ func buildDesktopGatewayOptions(ctx context.Context, profile, root string, dryRu
 	if err != nil {
 		return desktop.GatewayOptions{}, err
 	}
-	prov, prof, err := resolveDesktopProfile(reg, profile)
+	prov, prof, err := resolveDesktopProfile(reg, provider, profile)
 	if err != nil {
 		return desktop.GatewayOptions{}, err
 	}
-	modelsList, err := desktopClaudeModels(prov, prof, cat)
+	modelsList, err := desktopClaudeModelsForProfiles(prov, []registry.ProfileSpec{prof}, cat)
 	if err != nil {
 		return desktop.GatewayOptions{}, err
 	}
-	helperPath, helperArgs, err := desktop.HelperSpec(string(prof.ID))
+	targetProfile := string(prof.ID)
+	helperPath, helperArgs, err := desktop.HelperSpec(targetProfile)
 	if err != nil {
 		return desktop.GatewayOptions{}, err
 	}
@@ -160,10 +147,11 @@ func buildDesktopGatewayOptions(ctx context.Context, profile, root string, dryRu
 	if err != nil {
 		return desktop.GatewayOptions{}, err
 	}
+	baseURL := launch.ProxyBase(addr, prof.ID)
 	return desktop.GatewayOptions{
 		Root:       root,
-		BaseURL:    launch.ProxyBase(addr, prof.ID),
-		Profile:    string(prof.ID),
+		BaseURL:    baseURL,
+		Profile:    targetProfile,
 		HelperPath: helperPath,
 		HelperArgs: helperArgs,
 		Models:     modelsList,
@@ -172,22 +160,23 @@ func buildDesktopGatewayOptions(ctx context.Context, profile, root string, dryRu
 	}, nil
 }
 
-func resolveDesktopProfile(reg *registry.Registry, profile string) (registry.ProviderSpec, registry.ProfileSpec, error) {
+func resolveDesktopProfile(
+	reg *registry.Registry, provider route.ProviderID, profile string,
+) (registry.ProviderSpec, registry.ProfileSpec, error) {
+	profile = strings.TrimSpace(profile)
 	if profile == "" {
-		dbxProfiles := reg.DatabricksProfiles()
-		if len(dbxProfiles) == 0 {
-			return registry.ProviderSpec{}, registry.ProfileSpec{},
-				errors.New("no Databricks profile in registry; pass --profile <P>")
-		}
-		profile = string(dbxProfiles[0].ID)
+		return registry.ProviderSpec{}, registry.ProfileSpec{}, errors.New("Desktop requires a profile")
 	}
-	provID, err := launch.FindProfile(reg, "", route.ProfileID(profile))
+	provID, err := launch.FindProfile(reg, provider, route.ProfileID(profile))
 	if err != nil {
 		return registry.ProviderSpec{}, registry.ProfileSpec{}, err
 	}
 	prov, prof, ok := reg.Profile(provID, route.ProfileID(profile))
 	if !ok {
 		return registry.ProviderSpec{}, registry.ProfileSpec{}, fmt.Errorf("unknown profile %q", profile)
+	}
+	if prov.Disabled || prof.Disabled {
+		return registry.ProviderSpec{}, registry.ProfileSpec{}, fmt.Errorf("profile %q is disabled", profile)
 	}
 	if statusOnlyCLI(prov, prof) {
 		return registry.ProviderSpec{}, registry.ProfileSpec{},
@@ -196,34 +185,82 @@ func resolveDesktopProfile(reg *registry.Registry, profile string) (registry.Pro
 	return prov, prof, nil
 }
 
-func desktopClaudeModels(prov registry.ProviderSpec, prof registry.ProfileSpec, cat *models.Catalog) ([]desktop.Model, error) {
-	cache := dbxServedCache()
-	login := prov.ID.Login(prof.ID)
-	served, _, _ := cache.Get(string(login), time.Now().UTC())
-	ids := modelsForProvider(prov, served, cat)
+func desktopClaudeModelsForProfiles(
+	prov registry.ProviderSpec, profiles []registry.ProfileSpec, cat *models.Catalog,
+) ([]desktop.Model, error) {
+	cache, now := dbxServedCache(), time.Now().UTC()
 	verified := loadVerifiedCells(context.Background())
 	var out []desktop.Model
 	seen := map[route.ModelID]bool{}
-	for _, id := range ids {
-		if seen[id] {
-			continue
+	for _, prof := range profiles {
+		served, _, _ := cache.Get(string(prov.ID.Login(prof.ID)), now)
+		for _, id := range modelsForProvider(prov, served, cat) {
+			if seen[id] || !isDesktopClaudeModel(id, cat) {
+				continue
+			}
+			if !desktopCellAdmitted(prov, prof, id, verified) {
+				continue
+			}
+			seen[id] = true
+			out = append(out, desktop.Model{Name: string(id), LabelOverride: desktopModelLabel(string(id))})
 		}
-		meta, ok := cat.Lookup(id)
-		if (ok && meta.Family != "claude") || (!ok && !strings.HasPrefix(string(id), "claude-")) {
-			continue
-		}
-		cell := reach.Cell{Provider: prov.ID, Profile: prof.ID, Group: reach.GroupServing, Model: id}
-		if prov.ID == route.ProviderDatabricks && prof.Surface != route.SurfaceGateway && !verified[cell.ID()] {
-			continue // Desktop is offered only what the proxy will route: a verified row for this profile
-		}
-		seen[id] = true
-		out = append(out, desktop.Model{Name: string(id), LabelOverride: desktopModelLabel(string(id))})
+	}
+	if prov.ID == route.ProviderDatabricks {
+		out = appendVerifiedDatabricksDesktopClaude(out, seen, profiles, cat)
 	}
 	slices.SortFunc(out, func(a, b desktop.Model) int { return strings.Compare(a.Name, b.Name) })
 	if len(out) == 0 {
-		return nil, fmt.Errorf("profile %s has no verified Claude model; run claude-code gateway models --discover", prof.ID)
+		return nil, fmt.Errorf("no verified Claude model across %s; run claude-code gateway models --discover",
+			desktopProfileListLabel(profiles))
 	}
 	return out, nil
+}
+
+func isDesktopClaudeModel(id route.ModelID, cat *models.Catalog) bool {
+	meta, ok := cat.Lookup(id)
+	return (ok && meta.Family == "claude") || (!ok && strings.HasPrefix(string(id), "claude-"))
+}
+
+func desktopCellAdmitted(
+	prov registry.ProviderSpec, prof registry.ProfileSpec, id route.ModelID, verified map[reach.CellID]bool,
+) bool {
+	if prov.ID != route.ProviderDatabricks || prof.Surface == route.SurfaceGateway {
+		return true
+	}
+	srv := reach.Cell{Provider: prov.ID, Profile: prof.ID, Group: reach.GroupServing, Model: id}
+	gw := reach.Cell{Provider: prov.ID, Profile: prof.ID, Group: reach.GroupGateway, Model: id}
+	return verified[srv.ID()] || verified[gw.ID()]
+}
+
+func appendVerifiedDatabricksDesktopClaude(
+	out []desktop.Model, seen map[route.ModelID]bool, profiles []registry.ProfileSpec, cat *models.Catalog,
+) []desktop.Model {
+	rows, err := verifiedRows(context.Background())
+	if err != nil {
+		return out
+	}
+	profIDs := make([]route.ProfileID, len(profiles))
+	for i, p := range profiles {
+		profIDs[i] = p.ID
+	}
+	for _, c := range rows.checks {
+		cell := c.Cell
+		if cell.Provider != route.ProviderDatabricks || !isDatabricksPoolGroup(cell.Group) ||
+			!slices.Contains(profIDs, cell.Profile) || seen[cell.Model] || !isDesktopClaudeModel(cell.Model, cat) {
+			continue
+		}
+		seen[cell.Model] = true
+		out = append(out, desktop.Model{Name: string(cell.Model), LabelOverride: desktopModelLabel(string(cell.Model))})
+	}
+	return out
+}
+
+func desktopProfileListLabel(profiles []registry.ProfileSpec) string {
+	names := make([]string, len(profiles))
+	for i, p := range profiles {
+		names[i] = string(p.ID)
+	}
+	return strings.Join(names, ",")
 }
 
 func desktopModelLabel(id string) string {
