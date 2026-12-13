@@ -30,7 +30,7 @@ real workspace hostnames or tokens; use `<workspace host>`, `<profile>`, and `@s
 | Compare `/serving-endpoints` vs `/ai-gateway` wires, `/p/<profile>[/g]`, and losses | [wires](references/wires.md) |
 | Configure and query Unity AI Gateway (`system.ai.*`), UC grants, and budgets | [unity-gateway](references/unity-gateway.md) |
 | Run `bin/databricks` (`-p dev\|qa\|prod`), UC, SQL/`aitools`, DABs, Apps, Lakebase | [cli](references/cli.md) |
-| Run ephemeral `uv` + `databricks-sdk` Python with in-memory vault credentials | [sdk](references/sdk.md) |
+| Write Go against a workspace (`databricks-sdk-go`: waiters, pagination, errors, AI Gateway calls) | [sdk](references/sdk.md) |
 | Submit, watch, cancel and pull AI Runtime GPU runs (`claude-code databricks air`) | [air](references/air.md) |
 | AI Functions via `databricks sql`; one-shot serverless `databricks run` | [ai-functions-compute](references/ai-functions-compute.md) |
 | Run CPU benchmarks over a dedicated cluster driver SSH tunnel | [remote-compute](references/remote-compute.md) |

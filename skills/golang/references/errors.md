@@ -27,6 +27,14 @@ so the caller can both read the location and test the cause with `errors.Is`. Ev
 wrapped, returned, joined or deliberately discarded with a comment saying why. Do not copy an ignored error from
 elsewhere as a convention.
 
+- **The caller adds the context.** A utility such as an atomic-write helper returns the raw error; the caller knows
+  why it was writing (`storing token cache: %w`). Do not repeat what the error already names: `open /x: permission
+  denied` carries its path.
+- **Sentinels are `errors.New` package variables**, never `fmt.Errorf`, so `errors.Is` compares them by identity.
+- **An unexpected case errors.** A `switch` over a closed set ends in `default: return fmt.Errorf("unknown host type
+  %q", h)`; a default that stays silent carries a comment saying why.
+- **Quote strings with `%q`** in errors and logs, so an empty value shows as `""` instead of vanishing.
+
 ## Deferred cleanup
 
 For a file you write, capture the close error. Join it with the earlier error so cleanup cannot replace it with nil

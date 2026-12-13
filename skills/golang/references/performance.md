@@ -37,6 +37,8 @@ a channel or starting workers:
   lazy iteration across an API, Go 1.23+ supports `iter.Seq[T]`: return as soon as `yield(item)` returns false.
   A caller can `break` after one item without draining a channel or cancelling a producer. Use a channel when the
   producer really is asynchronous, and give it a [cancellable send](#cancellable-pipeline-stage).
+  A paginated API gets a lazy iterator plus a bounded drain (`databricks-sdk-go` `listing.ToSliceN(ctx, it, n)`), and
+  deduplicates by id when pages are offsets that shift under concurrent writes (`listing.NewDedupeIterator`).
 - **Who must see each item?** Workers reading one channel divide the work; they do not each receive a copy. For
   notifications to every subscriber, give each subscription its own delivery path and decide what happens when it
   fills. Coalescing progress is fine if only the latest value matters; a required event needs backpressure or replay.

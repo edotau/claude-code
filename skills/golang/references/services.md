@@ -34,6 +34,9 @@ exposes `Unwrap() http.ResponseWriter` so `ResponseController` still reaches the
   concurrency; the default per-host idle limit is 2.
 - Set the overall timeout and per-call budgets deliberately. An HTTP error status does not set `err`: check the
   status, read the body to EOF when practical so the connection can be reused, and always close it.
+- Keep three budgets apart in an API client: a client-side rate limit, a per-call timeout, and a total retry budget
+  with jittered backoff on `429`, `503` and connection resets only. `databricks-sdk-go` defaults are 15 requests per
+  second, 60 s per call and 300 s of retries.
 - Shared client helpers and timeouts live in `internal/platform/httpx`; look there before building another client.
 
 ## database/sql

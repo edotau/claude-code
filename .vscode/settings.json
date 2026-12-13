@@ -1,6 +1,5 @@
 {
   "python.defaultInterpreterPath": "~/.local/bin/python3",
-  "python.analysis.ignore": ["${workspaceFolder}/skills/dbx-expert/references/examples"],
   "python.analysis.exclude": [
     "**/backups/**",
     "**/bin/**",
@@ -21,7 +20,6 @@
     "**/transcripts/**"
   ],
   "ruff.exclude": [
-    "skills/dbx-expert/references/examples",
     "backups",
     "bin",
     "cache",

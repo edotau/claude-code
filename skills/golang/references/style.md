@@ -89,6 +89,12 @@ format, use `fmt.Fprintf(&b, ...)`, not `b.WriteString(fmt.Sprintf(...))`.
   `internal/cli/root.go`, which hands `NewApp` its verbs, and `NewGraphVerb` in `internal/cli/graph.go` receives its
   `GraphBackend` the same way.
 - A deep service chain often needs the store directly rather than another wrapper.
+- **The zero value is the default.** Name a boolean for the special case (`DisableRetries`, not `EnableRetries`) so
+  an unset field takes the normal path, and comment the rationale beside each default timeout, retry budget or TTL.
+- **Long-running calls return a waiter**, not a blocking call with options: a value holding the new id with `Get()`
+  and `GetWithTimeout(d)`, so the caller can record the id, pick the bound, or not wait at all.
+  `databricks-sdk-go` moved from `CreateAndWait(..., retries.Timeout(d))` to `Clusters.Create` returning
+  `*WaitGetClusterRunning`.
 
 ## Package boundaries and layout
 
