@@ -25,6 +25,8 @@ type Scheduler struct {
 	RunOrder    RunOrder
 	Concurrency int
 	Gates       map[ids.GateKey]status.GateStatus
+	// Land runs after an order passes and before it is recorded; an error records the order failed. Nil skips it.
+	Land func(context.Context, subagents.Order, subagents.Completion) error
 }
 
 type scheduling struct {
@@ -232,6 +234,11 @@ func (r *scheduling) runOrder(ctx context.Context, o subagents.Order) (status.Wo
 	c, err := r.scheduler.RunOrder(ctx, o, t)
 	c = answerHandback(failedCompletion(c, t, err))
 	state := CompletionStatus(c, err)
+	if state == status.WorkPassed && r.scheduler.Land != nil {
+		if landErr := r.scheduler.Land(ctx, o, c); landErr != nil {
+			state, err = status.WorkFailed, landErr
+		}
+	}
 	return state, errors.Join(err, r.record(t, "order", state, nil, ""))
 }
 

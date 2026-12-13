@@ -36,7 +36,7 @@ type DispatchRun struct {
 	taskKey      string
 	timeout      time.Duration
 	maxTurns     int
-	tools        bool
+	Tools        bool // the leaf gets the agent's native tools; false runs it answer-only
 	scanGate     string
 	OutputSchema []byte
 	Owns         []string
@@ -72,7 +72,7 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 	env = withScanGateEnv(env, run.scanGate)
 	spec := subagents.LaunchSpec{
 		Trace: subagents.Trace{Dispatch: id, Parent: parent, Depth: depth, TaskKey: run.taskKey}, Route: hops[0],
-		Prompt: run.Prompt, Workdir: run.Workdir, Env: env, Tools: run.tools,
+		Prompt: run.Prompt, Workdir: run.Workdir, Env: env, Tools: run.Tools,
 		Abilities: CapDepth(ctx, run.abilities, depth, os.Stderr), AgentType: cmp.Or(run.AgentType, string(hops[0].Agent)),
 		Role: run.Role, ReadOnly: run.Role == subagents.RoleReviewer, SessionID: run.sessionID,
 		Owner:        HostSession(),

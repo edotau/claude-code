@@ -221,6 +221,12 @@ var closedTypes = map[reflect.Type]*jsonschema.Schema{
 	}},
 }
 
+// HandbackSchema is the JSON Schema of subagents.Handback that a plan order's leaf answers in, as a fan-out leaf does.
+func HandbackSchema() ([]byte, error) {
+	raw, _, err := outputSchema[subagents.Handback]()
+	return raw, err
+}
+
 // outputSchema derives the JSON Schema of Out from its Go type.
 func outputSchema[Out any]() ([]byte, *jsonschema.Resolved, error) {
 	s, err := jsonschema.For[Out](&jsonschema.ForOptions{TypeSchemas: closedTypes})

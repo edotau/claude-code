@@ -3,20 +3,25 @@ package cli
 import (
 	"cmp"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/agents"
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dispatch/lane"
 	"github.com/edotau/claude-code/internal/dispatch/plan"
+	"github.com/edotau/claude-code/internal/dispatch/review"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textx"
+	"github.com/edotau/claude-code/internal/tools/gitx"
 	"github.com/edotau/claude-code/internal/verb"
 	"github.com/edotau/claude-code/internal/workflow"
 )
@@ -128,14 +133,22 @@ func executePlanRun(
 		return verb.FailRuntime(streams, "plan run", err)
 	}
 	defer closeReg()
-	dir := workflow.ResolveWorkdir(workdir)
+	lanes, err := newPlanLanes(ctx, workflow.ResolveWorkdir(workdir), doc)
+	if err != nil {
+		return verb.FailRuntime(streams, "plan run", err)
+	}
 	sched := &workflow.Scheduler{
-		Store: store, Concurrency: concurrency, Gates: doc.Gates,
+		Store: store, Concurrency: concurrency, Gates: doc.Gates, Land: lanes.land,
 		RunOrder: func(octx context.Context, ord subagents.Order, _ subagents.Trace) (subagents.Completion, error) {
-			return runScheduledOrder(octx, reg, dir, ord)
+			ln, err := lanes.open(octx, ord)
+			if err != nil {
+				return subagents.Completion{Status: status.DispatchFailed, Error: err.Error()}, err
+			}
+			return runScheduledOrder(octx, reg, ln.Path, ord)
 		},
 	}
 	out, err := sched.Run(ctx, subagents.Run{Schema: 1, ID: runID, Plan: doc.ID, Orders: orders})
+	err = errors.Join(err, lanes.finish(ctx, streams.Err))
 	if format == "json" {
 		if code := verb.WriteJSONExit(streams, out); code != verb.ExitOK {
 			return code
@@ -170,8 +183,12 @@ func runScheduledOrder(
 	if ord.Brief != nil && ord.Brief.Role != "" {
 		role = ord.Brief.Role
 	}
+	schema, err := workflow.HandbackSchema()
+	if err != nil {
+		return subagents.Completion{Status: status.DispatchFailed, Error: err.Error()}, err
+	}
 	res, err := agents.RunDispatch(ctx, reg, agents.DispatchRun{
-		Plan: rp, Workdir: workdir, Prompt: rf.Task, Owns: ord.Owns, Role: role,
+		Plan: rp, Workdir: workdir, Prompt: rf.Task, Owns: ord.Owns, Role: role, Tools: true, OutputSchema: schema,
 	})
 	return res.Completion, err
 }
@@ -192,4 +209,95 @@ func orderPrompt(ord subagents.Order) string {
 		return rendered
 	}
 	return title
+}
+
+// planLanes gives each order of one plan run its own lane cut from the run's collector, lands a passed order on
+// the collector and ticks its task, and once the run ends lands the reviewed collector on the target (D1, D3).
+type planLanes struct {
+	repo      string
+	doc       plan.PlanDoc
+	collector subagents.Lane
+	mu        sync.Mutex
+	lanes     map[ids.OrderKey]subagents.Lane
+}
+
+func newPlanLanes(ctx context.Context, repo string, doc plan.PlanDoc) (*planLanes, error) {
+	collector, err := lane.Create(ctx, lane.CreateOpts{
+		Repo: repo, Slug: ids.LaneName(doc.ID.Slug() + "-collector"), Role: subagents.LaneCollector, Reuse: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("collector lane: %w", err)
+	}
+	return &planLanes{repo: repo, doc: doc, collector: collector, lanes: map[ids.OrderKey]subagents.Lane{}}, nil
+}
+
+// open cuts the order's lane from the collector's tip; it lands on the collector.
+func (p *planLanes) open(ctx context.Context, ord subagents.Order) (subagents.Lane, error) {
+	ln, err := lane.Create(ctx, lane.CreateOpts{
+		Repo: p.repo, Slug: p.doc.ID.Lane(ord.Key), Target: p.collector.Branch, Owns: ord.Owns,
+	})
+	if err != nil {
+		return ln, fmt.Errorf("order %s lane: %w", ord.Key, err)
+	}
+	p.mu.Lock()
+	p.lanes[ord.Key] = ln
+	p.mu.Unlock()
+	return ln, nil
+}
+
+// land commits the passed order's owned edits, lands them on the collector through the train with the task's
+// verify as its gate, ticks the task with the commit and removes the lane; a lane that did not land is kept.
+func (p *planLanes) land(ctx context.Context, ord subagents.Order, _ subagents.Completion) error {
+	p.mu.Lock()
+	ln, ok := p.lanes[ord.Key]
+	p.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("order %s has no lane", ord.Key)
+	}
+	msg := textx.Truncate(fmt.Sprintf("chore(plan): %s %s %s", p.doc.ID.Slug(), ord.Key, ord.Title), 72)
+	d, err := lane.Deliver(ctx, lane.DeliverOpts{Repo: p.repo, Lane: ln, Message: msg, Gate: ord.Verify})
+	if err != nil || !d.Landed {
+		return errors.Join(err, fmt.Errorf("order %s not landed (%s); its lane stays at %s", ord.Key, d.Reason, ln.Path))
+	}
+	sha := d.Commit
+	if sha == "" {
+		if sha, err = gitx.RevParse(ctx, p.repo, "refs/heads/"+p.collector.Branch+"^{commit}"); err != nil {
+			return err
+		}
+	}
+	if err := plan.Tick(p.doc.Path, string(ord.Key), sha, ""); err != nil {
+		return fmt.Errorf("tick %s: %w", ord.Key, err)
+	}
+	return lane.Remove(ctx, p.repo, string(ln.Name), false)
+}
+
+// finish reviews target..collector once and lands the collector on the target when the review ships; open
+// findings are reported and the collector is left for the owner (R40: report, never block).
+func (p *planLanes) finish(ctx context.Context, w io.Writer) error {
+	tip, err := gitx.RevParse(ctx, p.repo, "refs/heads/"+p.collector.Branch+"^{commit}")
+	if err != nil {
+		return err
+	}
+	if done, err := gitx.IsAncestor(ctx, p.repo, tip, "refs/heads/"+p.collector.Target); err != nil || done {
+		return err
+	}
+	cfg := review.Config{Repo: p.repo, Base: p.collector.Target, Head: p.collector.Branch, Rounds: 1,
+		Bar: status.SeverityMedium}
+	rev, err := execReviewLoop(ctx, cfg, 0)
+	if err != nil {
+		return fmt.Errorf("review %s..%s: %w; collector left at %s", cfg.Base, cfg.Head, err, p.collector.Path)
+	}
+	if n := len(rev.Rounds); n == 0 || rev.Rounds[n-1].Verdict != status.ReviewShip {
+		fmt.Fprintf(w, "plan run: review of %s..%s has open findings; collector left at %s\n", cfg.Base, cfg.Head,
+			p.collector.Path)
+		review.FormatText(w, rev)
+		return nil
+	}
+	msg := textx.Truncate("chore(plan): land "+p.doc.ID.Slug(), 72)
+	d, err := lane.Deliver(ctx, lane.DeliverOpts{Repo: p.repo, Lane: p.collector, Message: msg})
+	if err != nil || !d.Landed {
+		return errors.Join(err, fmt.Errorf("collector not landed on %s (%s)", p.collector.Target, d.Reason))
+	}
+	fmt.Fprintf(w, "plan run: landed %s on %s\n", p.collector.Branch, p.collector.Target)
+	return lane.Remove(ctx, p.repo, string(p.collector.Name), false)
 }

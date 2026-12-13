@@ -286,7 +286,7 @@ func (codemodePromptCaller) Prompt(ctx context.Context, systemPrompt, input stri
 	}
 	defer closeReg()
 	cwd, _ := os.Getwd()
-	res, runErr := RunDispatch(ctx, reg, DispatchRun{Plan: plan, Workdir: cwd, Prompt: prompt, tools: false})
+	res, runErr := RunDispatch(ctx, reg, DispatchRun{Plan: plan, Workdir: cwd, Prompt: prompt, Tools: false})
 	if runErr != nil {
 		return "", runErr
 	}
