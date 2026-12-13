@@ -1,11 +1,13 @@
 package ledger
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -48,25 +50,11 @@ func (s *Store) Rollups(ctx context.Context, f Filter) ([]meter.Rollup, error) {
 	return out, err
 }
 
-// rollupColumnsSQL follows the bucket expression; the last column is the group's distinct price-ref count.
-const rollupColumnsSQL = `	COALESCE(agent, ''),
-	COALESCE(provider, ''),
-	COALESCE(profile, ''),
-	COALESCE(model, ''),
-	COALESCE(billing, ''),
-	COALESCE(SUM(input_tokens), 0),
-	COALESCE(SUM(output_tokens), 0),
-	COALESCE(SUM(cache_read), 0),
-	COALESCE(SUM(cache_write), 0),
-	COALESCE(SUM(reasoning), 0),
-	COALESCE(SUM(requests), 0),
-	COALESCE(SUM(usd_micros), 0),
-	COALESCE(SUM(shadow_micros), 0),
-	COALESCE(MIN(ts), ''),
-	COALESCE(MAX(ts), ''),
-	CASE WHEN COUNT(DISTINCT NULLIF(price_ref, '')) = 1 THEN MAX(price_ref) ELSE '' END,
-	COALESCE(MAX(estimated), 0),
-	COUNT(DISTINCT NULLIF(price_ref, ''))`
+// rollupRowSQL follows the bucket expression; rows are grouped in Go, which costs less than the engine's GROUP BY sort.
+const rollupRowSQL = `	agent, provider, profile, model, billing,
+	COALESCE(input_tokens, 0), COALESCE(output_tokens, 0), COALESCE(cache_read, 0), COALESCE(cache_write, 0),
+	COALESCE(reasoning, 0), COALESCE(requests, 0), COALESCE(usd_micros, 0), COALESCE(shadow_micros, 0),
+	ts, COALESCE(price_ref, ''), COALESCE(estimated, 0)`
 
 // RollupsTotals returns the Rollups of f plus the summed usage and spend of every matching row, from one table scan.
 func (s *Store) RollupsTotals(ctx context.Context, f Filter) ([]meter.Rollup, meter.Usage, meter.Spend, error) {
@@ -74,10 +62,7 @@ func (s *Store) RollupsTotals(ctx context.Context, f Filter) ([]meter.Rollup, me
 		return nil, meter.Usage{}, meter.Spend{}, errors.New("ledger: nil store")
 	}
 	where, args := buildWhere(f)
-	bucket := dayBucketSQL(f.Zone)
-	query := "SELECT " + bucket + " AS bucket," + rollupColumnsSQL + " FROM usage_rows" + where + `
-GROUP BY bucket, agent, provider, profile, model, billing
-ORDER BY bucket DESC, provider ASC, profile ASC, model ASC, agent ASC, billing ASC`
+	query := "SELECT " + dayBucketSQL(f.Zone) + " AS bucket," + rollupRowSQL + " FROM usage_rows" + where
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -85,22 +70,122 @@ ORDER BY bucket DESC, provider ASC, profile ASC, model ASC, agent ASC, billing A
 	}
 	defer func() { _ = rows.Close() }()
 
+	groups, err := foldRollups(rows)
+	if err != nil {
+		return nil, meter.Usage{}, meter.Spend{}, err
+	}
 	var (
 		out   []meter.Rollup
 		total totals
 	)
-	for rows.Next() {
-		ru, refs, err := scanRollup(rows)
-		if err != nil {
-			return nil, meter.Usage{}, meter.Spend{}, err
-		}
-		total.add(ru, refs)
+	for _, g := range groups {
+		ru := g.rollup()
+		total.add(ru, g.refs)
 		out = append(out, ru)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, meter.Usage{}, meter.Spend{}, err
-	}
 	return regroupDays(out, f.Zone), total.usage, total.spend(), nil
+}
+
+// rollupKey keeps NULL apart from the empty string, as SQL grouping does; both read back as the empty string.
+type rollupKey struct {
+	bucket                                   string
+	agent, provider, profile, model, billing sql.NullString
+}
+
+// rollupGroup sums one key's rows; refs counts distinct non-empty price refs and stops at 2, which means "several".
+type rollupGroup struct {
+	key          rollupKey
+	usage        meter.Usage
+	usd, shadow  int64
+	minTS, maxTS string
+	priceRef     string
+	refs         int
+	estimated    bool
+}
+
+// foldRollups groups the scanned rows and orders them by bucket DESC, then provider, profile, model, agent, billing.
+func foldRollups(rows *sql.Rows) ([]*rollupGroup, error) {
+	index := map[rollupKey]*rollupGroup{}
+	var groups []*rollupGroup
+	for rows.Next() {
+		var (
+			row       rollupGroup
+			ts, ref   string
+			estimated bool
+		)
+		k, u := &row.key, &row.usage
+		err := rows.Scan(&k.bucket, &k.agent, &k.provider, &k.profile, &k.model, &k.billing,
+			&u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens, &u.ReasoningTokens, &u.Requests,
+			&row.usd, &row.shadow, &ts, &ref, &estimated)
+		if err != nil {
+			return nil, fmt.Errorf("ledger: scan rollup: %w", err)
+		}
+		g := index[row.key]
+		if g == nil {
+			g = &rollupGroup{key: row.key, minTS: ts, maxTS: ts}
+			index[row.key] = g
+			groups = append(groups, g)
+		}
+		g.add(row, ts, ref, estimated)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.SortFunc(groups, compareRollupGroups)
+	return groups, nil
+}
+
+func (g *rollupGroup) add(row rollupGroup, ts, ref string, estimated bool) {
+	g.usage = g.usage.Add(row.usage)
+	g.usd += row.usd
+	g.shadow += row.shadow
+	g.minTS, g.maxTS = min(g.minTS, ts), max(g.maxTS, ts)
+	g.estimated = g.estimated || estimated
+	switch {
+	case ref == "" || (g.refs > 0 && ref == g.priceRef):
+	case g.refs == 0:
+		g.priceRef, g.refs = ref, 1
+	default:
+		g.refs = 2
+	}
+}
+
+// rollup carries the price ref only when the group's priced rows share one.
+func (g *rollupGroup) rollup() meter.Rollup {
+	billing := meter.Billing(g.key.billing.String)
+	ru := meter.Rollup{Usage: g.usage, FirstAt: parseTS(g.minTS), LastAt: parseTS(g.maxTS)}
+	ru.Key = meter.RollupKey{
+		Day: g.key.bucket, Agent: g.key.agent.String, Provider: g.key.provider.String,
+		Profile: g.key.profile.String, Model: g.key.model.String, Billing: billing,
+	}
+	ru.Spend = meter.Spend{
+		USDMicros:    meter.MicroUSD(g.usd),
+		ShadowMicros: meter.MicroUSD(g.shadow),
+		Billing:      billing,
+		Estimated:    g.estimated,
+	}
+	if g.refs == 1 {
+		ru.Spend.PriceRef = g.priceRef
+	}
+	return ru
+}
+
+func compareRollupGroups(a, b *rollupGroup) int {
+	return cmp.Or(strings.Compare(b.key.bucket, a.key.bucket),
+		compareNullable(a.key.provider, b.key.provider), compareNullable(a.key.profile, b.key.profile),
+		compareNullable(a.key.model, b.key.model), compareNullable(a.key.agent, b.key.agent),
+		compareNullable(a.key.billing, b.key.billing))
+}
+
+// compareNullable orders NULL before every string and strings bytewise, as SQLite's default collation does.
+func compareNullable(a, b sql.NullString) int {
+	if a.Valid != b.Valid {
+		if b.Valid {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(a.String, b.String)
 }
 
 // totals folds rollups into the sums of every row; refs is how many distinct price refs each rollup held.
@@ -150,49 +235,6 @@ func (t *totals) spend() meter.Spend {
 		}
 	}
 	return sp
-}
-
-func scanRollup(rows *sql.Rows) (ru meter.Rollup, refs int, err error) {
-	var (
-		billing, minTS, maxTS, priceRef string
-		usdMicros, shadowMicro          int64
-		estimated                       bool
-	)
-	err = rows.Scan(
-		&ru.Key.Day,
-		&ru.Key.Agent,
-		&ru.Key.Provider,
-		&ru.Key.Profile,
-		&ru.Key.Model,
-		&billing,
-		&ru.Usage.InputTokens,
-		&ru.Usage.OutputTokens,
-		&ru.Usage.CacheReadTokens,
-		&ru.Usage.CacheWriteTokens,
-		&ru.Usage.ReasoningTokens,
-		&ru.Usage.Requests,
-		&usdMicros,
-		&shadowMicro,
-		&minTS,
-		&maxTS,
-		&priceRef,
-		&estimated,
-		&refs,
-	)
-	if err != nil {
-		return meter.Rollup{}, 0, fmt.Errorf("ledger: scan rollup: %w", err)
-	}
-	ru.Key.Billing = meter.Billing(billing)
-	ru.Spend = meter.Spend{
-		USDMicros:    meter.MicroUSD(usdMicros),
-		ShadowMicros: meter.MicroUSD(shadowMicro),
-		Billing:      meter.Billing(billing),
-		PriceRef:     priceRef,
-		Estimated:    estimated,
-	}
-	ru.FirstAt = parseTS(minTS)
-	ru.LastAt = parseTS(maxTS)
-	return ru, refs, nil
 }
 
 // A summed price ref is the one value all priced rows share, else empty; estimated is true when any row is.

@@ -42,12 +42,39 @@ func (h *HookTelemetry) load() {
 			h.built = info.ModTime()
 		}
 		agg := hookAgg{groups: map[[2]string]*HookStat{}, sessions: map[string]*SessionStat{}}
-		for _, file := range h.files {
-			scan, err := telemetry.NewRecorder(file).Scan(h.built, agg.add)
-			h.scans, h.errs = append(h.scans, scan), append(h.errs, err)
+		for _, events := range h.scanFiles() {
+			for _, e := range events {
+				agg.add(e)
+			}
 		}
 		h.agg = agg
 	})
+}
+
+// hookScanWorkers bounds the day files decoded at once; decoding is the cost and four workers take most of the gain.
+const hookScanWorkers = 4
+
+// scanFiles decodes the files concurrently and returns each file's hook events in file order, so sums fold as before.
+func (h *HookTelemetry) scanFiles() [][]telemetry.Event {
+	events := make([][]telemetry.Event, len(h.files))
+	h.scans, h.errs = make([]telemetry.Scan, len(h.files)), make([]error, len(h.files))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, hookScanWorkers)
+	for i, file := range h.files {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			h.scans[i], h.errs[i] = telemetry.NewRecorder(file).Scan(h.built, func(e telemetry.Event) {
+				if e.Kind == "hook" {
+					events[i] = append(events[i], e)
+				}
+			})
+		}()
+	}
+	wg.Wait()
+	return events
 }
 
 func (a hookAgg) add(e telemetry.Event) {
