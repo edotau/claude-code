@@ -223,6 +223,7 @@ type planLanes struct {
 	collector subagents.Lane
 	mu        sync.Mutex
 	lanes     map[ids.OrderKey]subagents.Lane
+	poolSeen  map[string]bool // pool trees that existed before this run; the run never removes them
 }
 
 func newPlanLanes(ctx context.Context, repo string, doc plan.PlanDoc) (*planLanes, error) {
@@ -232,7 +233,34 @@ func newPlanLanes(ctx context.Context, repo string, doc plan.PlanDoc) (*planLane
 	if err != nil {
 		return nil, fmt.Errorf("collector lane: %w", err)
 	}
-	return &planLanes{repo: repo, doc: doc, collector: collector, lanes: map[ids.OrderKey]subagents.Lane{}}, nil
+	p := &planLanes{repo: repo, doc: doc, collector: collector, lanes: map[ids.OrderKey]subagents.Lane{},
+		poolSeen: map[string]bool{}}
+	if pool, err := lane.NewPool(repo, lane.PoolOptions{}); err == nil {
+		slots, _ := pool.List(ctx)
+		for _, slot := range slots {
+			p.poolSeen[slot.Path] = true
+		}
+	}
+	return p, nil
+}
+
+// sweepPool removes the pool trees the train created during this run; failures are reported, never returned (R40).
+func (p *planLanes) sweepPool(ctx context.Context, w io.Writer) {
+	pool, err := lane.NewPool(p.repo, lane.PoolOptions{})
+	if err == nil {
+		var removed []string
+		var skipped []lane.SweepSkipped
+		removed, skipped, err = pool.Discard(ctx, p.poolSeen)
+		for _, path := range removed {
+			fmt.Fprintf(w, "plan run: removed pool worktree %s\n", path)
+		}
+		for _, s := range skipped {
+			fmt.Fprintf(w, "plan run: kept pool worktree %s (%s)\n", s.Path, s.Reason)
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(w, "plan run: pool cleanup: %v\n", err)
+	}
 }
 
 // open cuts the order's lane from the collector's tip; it lands on the collector.
@@ -278,6 +306,7 @@ func (p *planLanes) land(ctx context.Context, ord subagents.Order, _ subagents.C
 // finish reviews target..collector once and lands the collector on the target when the review ships; open
 // findings are reported and the collector is left for the owner (R40: report, never block).
 func (p *planLanes) finish(ctx context.Context, w io.Writer) error {
+	defer p.sweepPool(context.WithoutCancel(ctx), w)
 	tip, err := gitx.RevParse(ctx, p.repo, "refs/heads/"+p.collector.Branch+"^{commit}")
 	if err != nil {
 		return err

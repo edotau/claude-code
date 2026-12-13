@@ -321,6 +321,56 @@ func (l *PoolLease) Release(ctx context.Context) error {
 	return fmt.Errorf("pool lease no longer owns %q: %w", l.Path, gitx.ErrConflict)
 }
 
+// Discard removes this pool's idle, clean worktrees outside keep and drops their slots. Active slots (a live owner,
+// or a foreign host's) and dirty trees stay; each one that stays or fails is returned in skipped with its reason.
+func (m *Pool) Discard(ctx context.Context, keep map[string]bool) (removed []string, skipped []SweepSkipped, err error) {
+	state, old, err := m.load(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	m.reap(&state)
+	var slots []PoolSlot
+	for _, slot := range state.Slots {
+		switch {
+		case keep[slot.Path]:
+			slots = append(slots, slot)
+		case slot.State != "idle":
+			slots = append(slots, slot)
+			skipped = append(skipped, SweepSkipped{Path: slot.Path, Reason: "owner is alive"})
+		default:
+			if reason := m.discard(ctx, slot.Path); reason != "" {
+				slots = append(slots, slot)
+				skipped = append(skipped, SweepSkipped{Path: slot.Path, Reason: reason})
+				continue
+			}
+			removed = append(removed, slot.Path)
+		}
+	}
+	state.Slots = slots
+	if _, err := gitx.WriteJSON(ctx, m.repo, poolStateRef, state, old); err != nil {
+		return removed, skipped, err
+	}
+	return removed, skipped, nil
+}
+
+// discard removes one idle tree and returns why it stayed, or "" once it is gone.
+func (m *Pool) discard(ctx context.Context, path string) string {
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	clean, err := m.reusable(ctx, path)
+	if err != nil {
+		return err.Error()
+	}
+	if !clean {
+		return "dirty or locked worktree"
+	}
+	if err := gitx.WorktreeRemove(ctx, m.repo, path, false); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
 // Warm prepares up to count idle slots, returning immediately if capacity is in use by another process.
 func (m *Pool) Warm(ctx context.Context, revision string, count int) (err error) {
 	var leases []*PoolLease
