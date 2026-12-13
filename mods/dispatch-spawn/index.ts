@@ -543,6 +543,12 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
       if (oldest !== undefined) spawnedToolUses.delete(oldest)
     }
   }
+  const syncModeReceipt = (mode: SubagentRowMode, freshSession = false): void => {
+    const sess = freshSession ? '' : getSession()
+    if (sess !== '') writeModeReceipt(host, sess, mode)
+    else void host.session.id().then(sid => writeModeReceipt(host, sid, mode)).catch(() => undefined)
+  }
+
   const syncReceipt = (agentId: string, agentType: string, model: string, description: string): void => {
     if (rowMode !== 'native' || model === '') return
     const sess = getSession()
@@ -573,7 +579,7 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
         sonnet: sonnet ?? '',
         opus: opus ?? '',
       }
-      writeModeReceipt(host, rowMode)
+      syncModeReceipt(rowMode)
       host.ui.invalidateStatusLine()
       redraw()
     })
@@ -620,7 +626,7 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
 
   const setRowMode = (next: SubagentRowMode): string => {
     rowMode = next
-    writeModeReceipt(host, rowMode)
+    syncModeReceipt(rowMode)
     if (rowMode === 'native') {
       writtenReceipts.clear()
       for (const a of agentList) {
@@ -741,7 +747,7 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     spawnReceipts.clear()
     spawnedToolUses.clear()
     writtenReceipts.clear()
-    writeModeReceipt(host, rowMode)
+    syncModeReceipt(rowMode, true)
   }
   return {
     watcher,

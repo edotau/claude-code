@@ -61,32 +61,35 @@ func subagentReceiptDir(configDir string) string {
 	return filepath.Join(pluginRoot, ".runtime", "agent-names")
 }
 
-func subagentNativeEnabled(dir string) bool {
-	if envMode := strings.ToLower(strings.TrimSpace(os.Getenv("CLAUDE_CODE_AGENT_ROW_MODE"))); envMode == "legacy" || envMode == "off" {
-		return false
+func subagentNativeEnabled(dir, sessionID string) bool {
+	if sessionID != "" {
+		raw, err := os.ReadFile(filepath.Join(dir, "mode-"+encodeAgentFileKey(sessionID)+".json"))
+		if err == nil {
+			var rec subagentModeReceipt
+			if json.Unmarshal(raw, &rec) == nil {
+				switch strings.ToLower(strings.TrimSpace(rec.Mode)) {
+				case "native", "inline":
+					return true
+				case "legacy", "child", "off", "stock":
+					return false
+				}
+			}
+		}
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "mode.json"))
-	if err != nil {
-		return true
-	}
-	var rec subagentModeReceipt
-	if json.Unmarshal(raw, &rec) != nil {
-		return true
-	}
-	mode := strings.ToLower(strings.TrimSpace(rec.Mode))
-	return mode != "legacy" && mode != "off"
+	envMode := strings.ToLower(strings.TrimSpace(os.Getenv("CLAUDE_CODE_AGENT_ROW_MODE")))
+	return envMode != "legacy" && envMode != "child" && envMode != "off" && envMode != "stock"
 }
 
 func renderSubagentStatusLine(stdin io.Reader, stdout io.Writer, dir string, now time.Time) error {
-	if !subagentNativeEnabled(dir) {
-		return nil
-	}
 	raw, err := io.ReadAll(stdin)
 	if err != nil {
 		return fmt.Errorf("read stdin: %w", err)
 	}
 	var payload subagentDrawerInput
 	if json.Unmarshal(raw, &payload) != nil || strings.TrimSpace(payload.SessionID) == "" {
+		return nil
+	}
+	if !subagentNativeEnabled(dir, payload.SessionID) {
 		return nil
 	}
 	enc := json.NewEncoder(stdout)

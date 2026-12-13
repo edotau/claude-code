@@ -98,10 +98,11 @@ export const receiptDirOf = (host: Host): string => {
   return root === '' ? '' : `${root}/.runtime/agent-names`
 }
 
-export const writeModeReceipt = (host: Host, mode: SubagentRowMode): void => {
+export const writeModeReceipt = (host: Host, sessionId: string, mode: SubagentRowMode): void => {
   const dir = receiptDirOf(host)
-  if (dir === '') return
-  void host.files.write(`${dir}/mode.json`, utf8Bytes(JSON.stringify({ mode }))).catch(() => undefined)
+  if (dir === '' || sessionId === '') return
+  const file = `${dir}/mode-${encodeURIComponent(sessionId)}.json`
+  void host.files.write(file, utf8Bytes(JSON.stringify({ session_id: sessionId, mode }))).catch(() => undefined)
 }
 
 export const writeAgentReceipt = (
@@ -131,7 +132,12 @@ export const sweepAgentReceipts = async (host: Host): Promise<void> => {
   const cutoff = Date.now() - RECEIPT_STALE_MS
   const entries = await host.files.list(dir).catch(() => [])
   for (const f of entries) {
-    if (f.kind === 'file' && f.name.startsWith('agent-') && f.name.endsWith('.json') && f.mtimeMs < cutoff) {
+    if (
+      f.kind === 'file' &&
+      (f.name.startsWith('agent-') || f.name.startsWith('mode-')) &&
+      f.name.endsWith('.json') &&
+      f.mtimeMs < cutoff
+    ) {
       await host.files.remove(`${dir}/${f.name}`).catch(() => undefined)
     }
   }
