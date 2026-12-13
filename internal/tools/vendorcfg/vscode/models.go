@@ -256,7 +256,7 @@ func vscodeWirePath(wire route.Wire) string {
 	}
 }
 
-// VSCodeTabChecks keeps one consolidated tab per workspace host (combining serving and AI Gateway models) plus Google tabs.
+// VSCodeTabChecks keeps one unified tab per workspace host (serving + AI Gateway models) plus Google tabs.
 func VSCodeTabChecks(checks []dbx.ProfileCheck, cat *models.Catalog) []dbx.ProfileCheck {
 	out := make([]dbx.ProfileCheck, 0, len(checks))
 	at := map[string]int{}

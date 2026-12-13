@@ -10,7 +10,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 )
 
-// surfaceQuotaRecorder is optional on QuotaRecorder (*quota.Tracker satisfies it) for (Login, Auth, Surface, Model) holds.
+// surfaceQuotaRecorder is optional on QuotaRecorder (*quota.Tracker has it) for (Login, Auth, Surface, Model) holds.
 type surfaceQuotaRecorder interface {
 	AvailableSurface(
 		login route.LoginID, auth reach.AuthKind, surface route.Surface, model route.ModelID, now time.Time,
