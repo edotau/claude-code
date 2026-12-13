@@ -678,12 +678,9 @@ func PlanOrWiden(ctx context.Context, agent route.AgentID, rf ResolveFlags) (rou
 			return wider, nil
 		}
 	}
-	// An explicit --profile never widens onto another account or workspace (E12 / strict-set rule).
-	if len(plan.Hops) > 0 || rf.Model == "" || rf.Fallback != "" || rf.Profile != "" {
-		return plan, err
-	}
-	// A caller-given provider is never replaced (rules/agents-providers.md, "Nothing is substituted").
-	if rf.Provider != "" && (!rf.widen || !errors.Is(err, models.ErrUnserved)) {
+	// An explicit --profile never widens (E12); a caller-given provider is replaced only when rf.widen allows it.
+	kept := rf.Provider != "" && (!rf.widen || !errors.Is(err, models.ErrUnserved))
+	if len(plan.Hops) > 0 || rf.Model == "" || rf.Fallback != "" || rf.Profile != "" || kept {
 		return plan, err
 	}
 	bestPlan, bestErr := plan, err
