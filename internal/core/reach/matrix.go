@@ -21,6 +21,14 @@ const (
 	GroupGateway Group = "gateway"
 )
 
+// Surface maps the endpoint group to its route surface.
+func (g Group) Surface() route.Surface {
+	if g == GroupGateway {
+		return route.SurfaceGateway
+	}
+	return route.SurfaceServing
+}
+
 // CheckStatus is the result of one discovery call; only CheckOK makes a cell usable.
 type CheckStatus string
 
@@ -46,7 +54,7 @@ type MatrixInput struct {
 	Models   []route.ModelID `json:"models"`
 }
 
-// CellID is a cell's stable key: provider·profile/group/model.
+// CellID is a cell's stable key: provider·profile/group/model (or provider·profile:auth/group/model via PrincipalID).
 type CellID string
 
 // Cell is one coordinate of the matrix: a sign-in, an endpoint group and a plain model id.
@@ -80,9 +88,36 @@ type SessionRoute struct {
 	Cells  []CellID       `json:"cells"`
 }
 
-// ID derives the cell's key from its coordinates.
+// ID derives the cell's profile-level key (provider·profile/group/model).
 func (c Cell) ID() CellID {
 	return CellID(string(c.Provider) + "·" + string(c.Profile) + "/" + string(c.Group) + "/" + string(c.Model))
+}
+
+// PrincipalID derives the principal-qualified cell key (provider·profile:auth/group/model) when Auth is set.
+func (c Cell) PrincipalID() CellID {
+	if c.Auth == "" {
+		return c.ID()
+	}
+	return CellID(string(c.Provider) + "·" + string(c.Profile) + ":" + string(c.Auth) +
+		"/" + string(c.Group) + "/" + string(c.Model))
+}
+
+// LegacyIDs returns profile-level and pre-unification gw-* fallback keys for verified-cell lookup.
+func (c Cell) LegacyIDs() []CellID {
+	base := c.ID()
+	if c.Provider == route.ProviderDatabricks && c.Group == GroupGateway {
+		gwProf := string(c.Profile)
+		if !strings.HasPrefix(gwProf, "gw-") {
+			gwProf = "gw-" + gwProf
+		}
+		return []CellID{base, CellID(string(route.ProviderAIGateway) + "·" + gwProf + "/" + string(GroupGateway) + "/" + string(c.Model))}
+	}
+	if c.Provider == route.ProviderAIGateway && (c.Group == "" || c.Group == GroupGateway) {
+		if src, ok := strings.CutPrefix(string(c.Profile), "gw-"); ok && src != "" {
+			return []CellID{base, CellID(string(route.ProviderDatabricks) + "·" + src + "/" + string(GroupGateway) + "/" + string(c.Model))}
+		}
+	}
+	return []CellID{base}
 }
 
 // Complete refuses a cell with any coordinate unset or malformed.
@@ -110,6 +145,7 @@ type cellModelNorm struct {
 type profileKey struct {
 	provider route.ProviderID
 	profile  route.ProfileID
+	auth     AuthKind
 }
 
 // Complete refuses an input with no profile, no model, a repeated entry or an incomplete profile.
@@ -169,7 +205,8 @@ func (in MatrixInput) checkOtherProfiles(first cellModelNorm) error {
 	var seenMap map[profileKey]struct{}
 	if len(in.Profiles) > 16 {
 		seenMap = make(map[profileKey]struct{}, len(in.Profiles))
-		seenMap[profileKey{in.Profiles[0].Provider, in.Profiles[0].Profile}] = struct{}{}
+		p0 := in.Profiles[0]
+		seenMap[profileKey{p0.Provider, p0.Profile, p0.Auth}] = struct{}{}
 	}
 	for i := 1; i < len(in.Profiles); i++ {
 		p := in.Profiles[i]
@@ -177,17 +214,17 @@ func (in MatrixInput) checkOtherProfiles(first cellModelNorm) error {
 		if err := c.Complete(); err != nil {
 			return err
 		}
-		key := profileKey{p.Provider, p.Profile}
+		key := profileKey{p.Provider, p.Profile, p.Auth}
 		if seenMap != nil {
 			if _, dup := seenMap[key]; dup {
-				return fmt.Errorf("matrix input: %s is listed twice", c.ID())
+				return fmt.Errorf("matrix input: %s is listed twice", c.PrincipalID())
 			}
 			seenMap[key] = struct{}{}
 			continue
 		}
 		for k := range i {
-			if in.Profiles[k].Provider == p.Provider && in.Profiles[k].Profile == p.Profile {
-				return fmt.Errorf("matrix input: %s is listed twice", c.ID())
+			if in.Profiles[k].Provider == p.Provider && in.Profiles[k].Profile == p.Profile && in.Profiles[k].Auth == p.Auth {
+				return fmt.Errorf("matrix input: %s is listed twice", c.PrincipalID())
 			}
 		}
 	}

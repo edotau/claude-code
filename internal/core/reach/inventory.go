@@ -31,12 +31,17 @@ type ReachEntry struct {
 	Agent    route.AgentID    `json:"agent"`
 	Provider route.ProviderID `json:"provider"`
 	Profile  route.ProfileID  `json:"profile"`
+	Auth     AuthKind         `json:"auth,omitempty"`
+	Surface  route.Surface    `json:"surface,omitempty"`
 	Model    route.ModelID    `json:"model"`
 	Wire     route.Wire       `json:"wire"`
 	Runner   route.Runner     `json:"runner"`
 	Exposure Exposure         `json:"exposure"`
 	Verified bool             `json:"verified"`
 }
+
+// Clone returns a value copy of e.
+func (e ReachEntry) Clone() ReachEntry { return e }
 
 // RouteID derives the coordinate key; several wire/runner cells may share that key.
 func (e ReachEntry) RouteID() route.RouteID {

@@ -13,6 +13,7 @@ type Resolved struct {
 	Provider ProviderID `json:"provider"`
 	Profile  ProfileID  `json:"profile"`
 	Login    LoginID    `json:"login"`
+	Auth     string     `json:"auth,omitempty"` // reach.AuthKind spelling of the resolved principal lane
 	Model    ModelID    `json:"model"`
 	Served   ModelID    `json:"served,omitempty"` // the id the provider serves Model under, for labels and logs
 	// CLIModel is the model argument a launch hands the vendor CLI: the served id, that id with its [1m] marker, or an
@@ -47,6 +48,17 @@ func (r Resolved) AuthInfo() AuthSpec {
 		return AuthSpec{}
 	}
 	return r.AuthSpec.Clone()
+}
+
+// PrincipalAuth returns Auth when set, else AuthSpec.Kind when attached.
+func (r Resolved) PrincipalAuth() string {
+	if r.Auth != "" {
+		return r.Auth
+	}
+	if r.AuthSpec != nil {
+		return r.AuthSpec.Kind
+	}
+	return ""
 }
 
 // NamingInfo returns a cloned copy of ModelNamingSpec, or the zero value when unset.
