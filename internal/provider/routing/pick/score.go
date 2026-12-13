@@ -1,6 +1,7 @@
 package pick
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,18 +14,84 @@ import (
 
 func validEntry(e reach.ReachEntry) bool {
 	return e.Agent.Valid() && e.Provider.Valid() && e.Profile.Valid() && e.Model.Valid() &&
-		e.Wire.Valid() && e.Runner.Valid() && e.Exposure.Valid()
+		e.Wire.Valid() && e.Runner.Valid() && e.Exposure.Valid() &&
+		(e.Auth == "" || e.Auth.Valid()) && (e.Surface == "" || e.Surface.Valid())
 }
 
-func matches(e reach.ReachEntry, pin table.Pin) bool {
-	return (pin.Agent == "" || pin.Agent == e.Agent) &&
-		(pin.Provider == "" || pin.Provider == e.Provider) &&
-		(pin.Profile == "" || pin.Profile == e.Profile) &&
-		(pin.Model == "" || pin.Model == e.Model) && matchesRunner(e.Runner, pin.Runner)
+func matchesProvider(entryProv route.ProviderID, entrySurf route.Surface, askedProv route.ProviderID) bool {
+	if askedProv == "" || entryProv == askedProv {
+		return true
+	}
+	return askedProv == route.ProviderAIGateway &&
+		entryProv == route.ProviderDatabricks &&
+		entrySurf == route.SurfaceGateway
 }
 
 func matchesRunner(actual, requested route.Runner) bool {
 	return requested == "" || requested == route.RunnerAuto || requested == actual
+}
+
+func (p *planner) entryAuth(e reach.ReachEntry) reach.AuthKind {
+	return cmp.Or(e.Auth, p.in.Inventory.Logins[e.Provider.Login(e.Profile)].Auth)
+}
+
+func (p *planner) entrySurface(e reach.ReachEntry) route.Surface {
+	if e.Surface == route.SurfaceGateway || e.Provider == route.ProviderAIGateway {
+		return route.SurfaceGateway
+	}
+	if e.Surface == route.SurfaceServing {
+		return route.SurfaceServing
+	}
+	if p.isAIGatewayEndpoint(e) {
+		return route.SurfaceGateway
+	}
+	if e.Provider == route.ProviderDatabricks {
+		return route.SurfaceServing
+	}
+	return e.Surface
+}
+
+func (p *planner) hasKnownAuth() bool {
+	for _, e := range p.in.Inventory.Entries {
+		if e.Auth != "" {
+			return true
+		}
+	}
+	for _, st := range p.in.Inventory.Logins {
+		if st.Auth != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *planner) authMatches(kind reach.AuthKind, mode route.AuthMode) bool {
+	if mode == "" {
+		return true
+	}
+	if kind == "" && !p.hasKnownAuth() {
+		return true
+	}
+	return mode.MatchesKind(string(kind))
+}
+
+func (p *planner) matchesOverlayFilters(e reach.ReachEntry) bool {
+	if p.ask.Surface != "" && p.entrySurface(e) != p.ask.Surface {
+		return false
+	}
+	if p.ask.Auth != "" && !p.authMatches(p.entryAuth(e), p.ask.Auth) {
+		return false
+	}
+	return true
+}
+
+func (p *planner) matches(e reach.ReachEntry, pin table.Pin) bool {
+	return (pin.Agent == "" || pin.Agent == e.Agent) &&
+		matchesProvider(e.Provider, p.entrySurface(e), pin.Provider) &&
+		(pin.Profile == "" || pin.Profile == e.Profile) &&
+		(pin.Model == "" || pin.Model == e.Model) &&
+		matchesRunner(e.Runner, pin.Runner) &&
+		p.matchesOverlayFilters(e)
 }
 
 func (p *planner) health(e reach.ReachEntry) (string, string) {
@@ -51,19 +118,32 @@ func (p *planner) health(e reach.ReachEntry) (string, string) {
 }
 
 func (p *planner) quotaHealth(login route.LoginID, e reach.ReachEntry) (string, string) {
-	if available, until := p.quota.Available(login, e.Model, p.in.Now); !available {
+	auth, surf := p.entryAuth(e), p.entrySurface(e)
+	if available, until := p.quota.AvailableSurface(login, auth, surf, e.Model, p.in.Now); !available {
 		return "quota", "observed cooldown until " + until.Format(time.RFC3339Nano)
 	}
-	if e.Provider.IsDatabricksWorkspace() &&
-		!strings.HasPrefix(string(e.Model), "databricks-") &&
-		!strings.HasPrefix(string(e.Model), "system.ai.") {
-		for _, alt := range []route.ModelID{"databricks-" + e.Model, "system.ai." + e.Model} {
-			if available, until := p.quota.Available(login, alt, p.in.Now); !available {
-				return "quota", "observed cooldown until " + until.Format(time.RFC3339Nano)
-			}
+	for _, alt := range dbxPrefixedModels(e.Provider, surf, e.Model) {
+		if available, until := p.quota.AvailableSurface(login, auth, surf, alt, p.in.Now); !available {
+			return "quota", "observed cooldown until " + until.Format(time.RFC3339Nano)
 		}
 	}
 	return "", ""
+}
+
+func dbxPrefixedModels(provider route.ProviderID, surf route.Surface, model route.ModelID) []route.ModelID {
+	if !provider.IsDatabricksWorkspace() ||
+		strings.HasPrefix(string(model), "databricks-") ||
+		strings.HasPrefix(string(model), "system.ai.") {
+		return nil
+	}
+	switch surf {
+	case route.SurfaceGateway:
+		return []route.ModelID{"system.ai." + model}
+	case route.SurfaceServing:
+		return []route.ModelID{"databricks-" + model}
+	default:
+		return []route.ModelID{"databricks-" + model, "system.ai." + model}
+	}
 }
 
 func (p *planner) inventoryHealth(e reach.ReachEntry) (string, string) {
@@ -72,7 +152,7 @@ func (p *planner) inventoryHealth(e reach.ReachEntry) (string, string) {
 	if gate, reason := loginHealth(login, state, p.in.Now); gate != "" {
 		return gate, reason
 	}
-	if gate, reason := modelObservedHealth(e, state, p.in.Now); gate != "" {
+	if gate, reason := modelObservedHealth(e, p.entrySurface(e), state, p.in.Now); gate != "" {
 		return gate, "model: " + reason
 	}
 	if gate, reason := observedHealth(state.Routes[e.RouteID()], p.in.Now); gate != "" {
@@ -81,17 +161,13 @@ func (p *planner) inventoryHealth(e reach.ReachEntry) (string, string) {
 	return servedHealth(e, login, p.in.Inventory.Served)
 }
 
-func modelObservedHealth(e reach.ReachEntry, state reach.LoginState, now time.Time) (string, string) {
+func modelObservedHealth(e reach.ReachEntry, surf route.Surface, state reach.LoginState, now time.Time) (string, string) {
 	if gate, reason := observedHealth(state.Models[e.Model], now); gate != "" {
 		return gate, reason
 	}
-	if e.Provider.IsDatabricksWorkspace() &&
-		!strings.HasPrefix(string(e.Model), "databricks-") &&
-		!strings.HasPrefix(string(e.Model), "system.ai.") {
-		for _, alt := range []route.ModelID{"databricks-" + e.Model, "system.ai." + e.Model} {
-			if gate, reason := observedHealth(state.Models[alt], now); gate != "" {
-				return gate, reason
-			}
+	for _, alt := range dbxPrefixedModels(e.Provider, surf, e.Model) {
+		if gate, reason := observedHealth(state.Models[alt], now); gate != "" {
+			return gate, reason
 		}
 	}
 	return "", ""
@@ -200,13 +276,13 @@ func (p *planner) tierRank(e reach.ReachEntry) (int, route.Effort, bool) {
 		if d, ok := p.defaultRunner(e.Agent, e.Provider, pin.Model); ok && pin.Runner != "" {
 			pin.Runner = d // the tier row's place belongs to the cell's default runner
 		}
-		if matches(e, pin) {
+		if p.matches(e, pin) {
 			return i, entry.Effort, true
 		}
 	}
 	for i, entry := range p.entries {
 		pin := table.Pin{Agent: entry.Agent, Provider: entry.Provider, Model: p.canonical(entry.Model)}
-		if matches(e, pin) {
+		if p.matches(e, pin) {
 			return len(p.entries) + i, entry.Effort, true
 		}
 	}
@@ -240,41 +316,77 @@ func (p *planner) poolEntries() []table.TierEntry {
 	return filtered
 }
 
+func (p *planner) gatewayExplicit() bool {
+	return p.in.Overlay.Provider == route.ProviderAIGateway || p.ask.Surface == route.SurfaceGateway
+}
+
 func (p *planner) pinInPool(pin table.Pin) bool {
-	return p.coordsInPool(pin.Agent, pin.Provider, "", pin.Model)
+	switch p.ask.Pool {
+	case route.PoolAuto, route.PoolManual:
+		return true
+	case route.PoolDatabricks:
+		if pin.Provider == route.ProviderAIGateway {
+			return p.gatewayExplicit() ||
+				(pin.Agent == route.AgentGemini && p.modelFamily(pin.Provider, pin.Profile, pin.Model) == "gemini")
+		}
+		return pin.Provider == route.ProviderDatabricks
+	case route.PoolAIGateway:
+		return pin.Provider == route.ProviderAIGateway || pin.Provider == route.ProviderDatabricks
+	case route.PoolNative:
+		return slices.Contains([]route.ProviderID{
+			route.ProviderAnthropic, route.ProviderOpenAI, route.ProviderGoogle,
+		}, pin.Provider)
+	case route.PoolHybrid:
+		okAgent := slices.Contains([]route.AgentID{route.AgentOpencode, route.AgentCopilot}, pin.Agent)
+		okProv := pin.Provider == "" || pin.Provider == route.ProviderDatabricks ||
+			pin.Provider == route.ProviderGitHub || pin.Provider == route.ProviderMagnitude
+		return okAgent && okProv
+	case route.PoolClaude:
+		ok := slices.Contains([]route.ProviderID{route.ProviderAnthropic, route.ProviderDatabricks}, pin.Provider)
+		return ok && p.modelFamily(pin.Provider, pin.Profile, pin.Model) == "claude"
+	}
+	return false
 }
 
 func (p *planner) inPool(e reach.ReachEntry) bool {
-	return p.coordsInPool(e.Agent, e.Provider, e.Profile, e.Model)
-}
-
-func (p *planner) coordsInPool(
-	agent route.AgentID, provider route.ProviderID, profile route.ProfileID, model route.ModelID,
-) bool {
+	isGW := p.isAIGatewayEndpoint(e)
+	surf := p.entrySurface(e)
 	switch p.ask.Pool {
 	case route.PoolAuto:
-		if provider == route.ProviderAIGateway {
-			return p.in.Overlay.Provider == route.ProviderAIGateway || p.in.Overlay.Profile != "" ||
-				(agent == route.AgentGemini && p.modelFamily(provider, profile, model) == "gemini")
+		if isGW {
+			return p.gatewayExplicit() || p.in.Overlay.Profile != "" ||
+				(e.Agent == route.AgentGemini && p.modelFamily(e.Provider, e.Profile, e.Model) == "gemini")
 		}
 		return true
 	case route.PoolDatabricks:
-		if provider == route.ProviderAIGateway {
-			return agent == route.AgentGemini && p.modelFamily(provider, profile, model) == "gemini"
+		if isGW {
+			return p.gatewayExplicit() ||
+				(e.Agent == route.AgentGemini && p.modelFamily(e.Provider, e.Profile, e.Model) == "gemini")
 		}
-		return provider == route.ProviderDatabricks
+		return e.Provider == route.ProviderDatabricks
 	case route.PoolAIGateway:
-		return provider == route.ProviderAIGateway
+		return isGW && (e.Provider == route.ProviderAIGateway ||
+			(e.Provider == route.ProviderDatabricks && surf == route.SurfaceGateway))
 	case route.PoolNative:
-		return slices.Contains([]route.ProviderID{route.ProviderAnthropic, route.ProviderOpenAI, route.ProviderGoogle}, provider)
+		return !isGW && slices.Contains([]route.ProviderID{
+			route.ProviderAnthropic, route.ProviderOpenAI, route.ProviderGoogle,
+		}, e.Provider)
 	case route.PoolHybrid:
-		okAgent := slices.Contains([]route.AgentID{route.AgentOpencode, route.AgentCopilot}, agent)
-		okProv := provider == "" || provider == route.ProviderDatabricks ||
-			provider == route.ProviderGitHub || provider == route.ProviderMagnitude
+		if isGW && !p.gatewayExplicit() {
+			return false
+		}
+		okAgent := slices.Contains([]route.AgentID{route.AgentOpencode, route.AgentCopilot}, e.Agent)
+		okProv := e.Provider == "" || e.Provider == route.ProviderDatabricks ||
+			e.Provider == route.ProviderGitHub || e.Provider == route.ProviderMagnitude ||
+			(p.gatewayExplicit() && e.Provider == route.ProviderAIGateway)
 		return okAgent && okProv
 	case route.PoolClaude:
-		ok := slices.Contains([]route.ProviderID{route.ProviderAnthropic, route.ProviderDatabricks}, provider)
-		return ok && p.modelFamily(provider, profile, model) == "claude"
+		if isGW && !p.gatewayExplicit() {
+			return false
+		}
+		ok := e.Provider == route.ProviderAnthropic || e.Provider == route.ProviderDatabricks ||
+			(p.gatewayExplicit() && e.Provider == route.ProviderAIGateway)
+		return ok && p.modelFamily(e.Provider, e.Profile, e.Model) == "claude"
 	case route.PoolManual:
 		return true
 	}
@@ -302,26 +414,29 @@ func (p *planner) modelFamily(provider route.ProviderID, profile route.ProfileID
 	return ""
 }
 
-// isAIGatewayEndpoint identifies AI Gateway routes by endpoint or listing shape, independent of profile naming.
+// isAIGatewayEndpoint identifies AI Gateway routes by surface, endpoint or listing shape.
 func (p *planner) isAIGatewayEndpoint(e reach.ReachEntry) bool {
-	if e.Provider == route.ProviderAIGateway {
+	if e.Surface == route.SurfaceGateway || e.Provider == route.ProviderAIGateway {
 		return true
+	}
+	if e.Surface == route.SurfaceServing {
+		return false
 	}
 	login := e.Provider.Login(e.Profile)
 	if strings.Contains(strings.ToLower(p.in.Inventory.Logins[login].HostURL), "/ai-gateway") {
 		return true
 	}
-	return e.Provider == route.ProviderDatabricks && isGatewayListing(p.in.Inventory.Served[login])
+	return e.Surface == "" && e.Provider == route.ProviderDatabricks && isGatewayListing(p.in.Inventory.Served[login])
 }
 
-// endpointOrder places Google CLI sign-in ahead of Google API keys, non-gateway providers next, and AI Gateway last.
+// endpointOrder places Google CLI sign-in ahead of Google API keys, non-gateway surfaces next, and AI Gateway last.
 func (p *planner) endpointOrder(e reach.ReachEntry) int {
 	if p.isAIGatewayEndpoint(e) {
 		return 3
 	}
 	if e.Provider == route.ProviderGoogle {
-		st := p.in.Inventory.Logins[e.Provider.Login(e.Profile)]
-		if st.Auth == reach.AuthCLI || (st.Auth == "" && e.Exposure != reach.ExposureProxy) {
+		auth := p.entryAuth(e)
+		if auth == reach.AuthCLI || (auth == "" && e.Exposure != reach.ExposureProxy) {
 			return 0
 		}
 		return 1
@@ -329,23 +444,29 @@ func (p *planner) endpointOrder(e reach.ReachEntry) int {
 	return 2
 }
 
-func resolve(c candidate, tier route.Tier) route.Resolved {
+func (p *planner) resolve(c candidate, tier route.Tier) route.Resolved {
 	e := c.entry
 	surface := route.SurfaceDirect
-	if e.Provider == route.ProviderDatabricks {
-		surface = route.SurfaceServing
-	} else if e.Provider == route.ProviderAIGateway {
+	switch {
+	case e.Surface == route.SurfaceGateway || e.Provider == route.ProviderAIGateway || p.isAIGatewayEndpoint(e):
 		surface = route.SurfaceGateway
-	} else if e.Runner == route.RunnerCLI || e.Runner == route.RunnerServe {
-		surface = route.SurfaceCLI
-	}
-	if e.Exposure == reach.ExposureProxy {
-		surface = route.SurfaceProxy
+	case e.Surface == route.SurfaceServing:
+		surface = route.SurfaceServing
+	default:
+		if e.Provider == route.ProviderDatabricks {
+			surface = route.SurfaceServing
+		} else if e.Runner == route.RunnerCLI || e.Runner == route.RunnerServe {
+			surface = route.SurfaceCLI
+		}
+		if e.Exposure == reach.ExposureProxy {
+			surface = route.SurfaceProxy
+		}
 	}
 	r := route.Resolved{Agent: e.Agent, Provider: e.Provider, Profile: e.Profile,
-		Login: e.Provider.Login(e.Profile), Model: e.Model, Wire: e.Wire, Runner: e.Runner,
-		Surface: surface, Tier: tier, Effort: c.effort, Exposure: string(e.Exposure),
-		ViaProxy: e.Exposure == reach.ExposureProxy, Direct: e.Exposure == reach.ExposureRealCredential,
+		Login: e.Provider.Login(e.Profile), Auth: string(p.entryAuth(e)), Model: e.Model,
+		Wire: e.Wire, Runner: e.Runner, Surface: surface, Tier: tier, Effort: c.effort,
+		Exposure: string(e.Exposure), ViaProxy: e.Exposure == reach.ExposureProxy,
+		Direct: e.Exposure == reach.ExposureRealCredential,
 	}
 	r.Served = route.ModelID(r.DisplayModel())
 	return r
@@ -384,7 +505,8 @@ func (p *planner) explainMissingFallbacks() {
 	o := p.in.Overlay
 	for _, pin := range pins {
 		pin.Model = p.canonical(pin.Model)
-		if (o.Provider != "" && pin.Provider != o.Provider) || (p.poolLocked() && !p.pinInPool(pin)) {
+		if (o.Provider != "" && !matchesProvider(pin.Provider, route.SurfaceGateway, o.Provider)) ||
+			(p.poolLocked() && !p.pinInPool(pin)) {
 			continue
 		}
 		p.missing(pin, "agent pin or record fallback")
@@ -393,7 +515,7 @@ func (p *planner) explainMissingFallbacks() {
 
 func (p *planner) missing(pin table.Pin, source string) {
 	for _, entry := range p.in.Inventory.Entries {
-		if matches(entry, pin) {
+		if p.matches(entry, pin) {
 			return
 		}
 	}
