@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
@@ -298,4 +299,80 @@ func runGeminiGUISession(ctx context.Context, verbName, gui string, plan launch.
 		return verb.FailRuntime(streams, verbName, err)
 	}
 	return verb.ExitOK
+}
+
+// guiDetachWait bounds how long the terminal waits for a detached GUI launch to print its route or fail.
+const guiDetachWait = 20 * time.Second
+
+// runLaunchOrDetach hands --ide/--desktop to a detached `<verb> --foreground` child so the terminal comes back;
+// the child mints its own PID-bound token and supervises the window, so the session outlives this process.
+func runLaunchOrDetach(ctx context.Context, name string, agent route.AgentID, lf launchFlags, args []string,
+	streams verb.IO) int {
+	gui := lf.guiKind()
+	if agent != route.AgentGemini || lf.foreground || lf.dryRun || (gui != "ide" && gui != "desktop") {
+		return runLaunch(ctx, name, agent, lf, streams)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return verb.FailRuntime(streams, name, fmt.Errorf("resolve executable: %w", err))
+	}
+	logPath := filepath.Join(paths.StateDir(), "launch", name+"-"+gui+".log")
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
+		return verb.FailRuntime(streams, name, err)
+	}
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return verb.FailRuntime(streams, name, err)
+	}
+	var offset int64
+	if info, err := logFile.Stat(); err == nil {
+		offset = info.Size()
+	}
+	cmd := exec.Command(exe, append([]string{name, "--foreground"}, args...)...)
+	cmd.Stdout, cmd.Stderr = logFile, logFile
+	proc.PrepareDetached(cmd)
+	err = cmd.Start()
+	_ = logFile.Close()
+	if err != nil {
+		return verb.FailRuntime(streams, name, fmt.Errorf("start detached %s launch: %w", gui, err))
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	return reportDetachedGUI(cmd.Process.Pid, logPath, offset, exited, streams)
+}
+
+// reportDetachedGUI echoes the child's first output and returns once the session line appears or the child exits.
+func reportDetachedGUI(pid int, logPath string, offset int64, exited <-chan error, streams verb.IO) int {
+	deadline := time.After(guiDetachWait)
+	tick := time.NewTicker(200 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case err := <-exited:
+			fmt.Fprint(streams.Err, detachedLogTail(logPath, offset))
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				return exitErr.ExitCode()
+			}
+			return verb.ExitOK
+		case <-deadline:
+			fmt.Fprint(streams.Out, detachedLogTail(logPath, offset))
+			fmt.Fprintf(streams.Out, "still starting in the background (pid %d); log: %s\n", pid, logPath)
+			return verb.ExitOK
+		case <-tick.C:
+			if out := detachedLogTail(logPath, offset); strings.Contains(out, "one-time session") {
+				fmt.Fprint(streams.Out, out)
+				fmt.Fprintf(streams.Out, "running in the background (pid %d); quit that window to end it; log: %s\n", pid, logPath)
+				return verb.ExitOK
+			}
+		}
+	}
+}
+
+func detachedLogTail(logPath string, offset int64) string {
+	raw, err := os.ReadFile(logPath)
+	if err != nil || int64(len(raw)) < offset {
+		return ""
+	}
+	return string(raw[offset:])
 }

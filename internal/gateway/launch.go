@@ -94,7 +94,7 @@ func runLaunchVerb(ctx context.Context, s launchSpec, args []string, streams ver
 		fmt.Fprintf(streams.Err, "claude-code %s: %v\n", s.verb, err)
 		return verb.ExitUsage
 	}
-	return runLaunch(ctx, s.verb, s.agent, lf, streams)
+	return runLaunchOrDetach(ctx, s.verb, s.agent, lf, args, streams)
 }
 
 // RunDatabricksLaunch is the bare `databricks [MODEL] [flags] [-- args]` form: Claude Code on a Databricks profile.
@@ -272,6 +272,7 @@ type launchFlags struct {
 	desktop       bool
 	ide           bool
 	vscode        bool
+	foreground    bool // --foreground: keep an --ide/--desktop launch attached instead of detaching
 	aiGateway     bool
 	databricks    bool
 	nativeBin     string
@@ -298,7 +299,7 @@ func parseLaunchArgs(args []string) (lf launchFlags, help bool, err error) {
 			return lf, false, lf.validate()
 		case "-h", "--help":
 			return lf, true, nil
-		case "--dry-run", "--direct", "--proxy", "--desktop", "--ide", "--vscode", "--ai-gateway", "--databricks", "--oauth", "--apikey":
+		case "--dry-run", "--direct", "--proxy", "--desktop", "--ide", "--vscode", "--foreground", "--ai-gateway", "--databricks", "--oauth", "--apikey":
 			on, err := launchBool(name, value, hasValue)
 			if err != nil {
 				return lf, false, err
@@ -333,6 +334,8 @@ func (lf *launchFlags) setBool(name string, on bool) {
 		lf.ide = on
 	case "--vscode":
 		lf.vscode = on
+	case "--foreground":
+		lf.foreground = on
 	case "--ai-gateway":
 		lf.aiGateway = on
 	case "--databricks":
@@ -998,6 +1001,7 @@ func LaunchFlagRows(desktop bool) []verb.HelpRow {
 		{Name: "--direct", Summary: "skip the proxy and hand the vendor CLI the provider credential"},
 		{Name: "--dry-run", Summary: "print the label, argv and env var names it would set; never values"},
 		{Name: "--effort", Summary: "reasoning effort (minimal|low|medium|high|xhigh)"},
+		{Name: "--foreground", Summary: "gemini/agy --ide/--desktop: keep the terminal attached until the window ends"},
 		{Name: "--ide", Summary: "gemini/agy: one-time Antigravity IDE launch; closing reverts to default sign-in"},
 		{Name: "--vscode", Summary: "gemini/agy: one-time VS Code window with Antigravity extension (works in WSL/SSH)"},
 		{Name: "--model", Summary: "plain model id or alias"},

@@ -6,7 +6,7 @@
   "publisher": "claude-code",
   "icon": "media/icon.png",
   "engines": {
-    "vscode": "^1.128.0"
+    "vscode": "^1.107.0"
   },
   "categories": [
     "Other"
