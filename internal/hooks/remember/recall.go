@@ -21,9 +21,23 @@ var safeID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 const maxPromptNeighbors = 2
 
-// onPrompt recalls unseen active notes ranked by the prompt's keywords and repo, adding up to 2 graph neighbors only
-// when a direct hit is relevant. Keeping Limit tight ensures follow-up turns on the same topic converge to 0 bytes.
+// onPrompt settles a handoff offered at this session's start, then recalls notes for the prompt.
 func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
+	note := h.settleOffer(in.SessionID)
+	dec, err := h.recallPrompt(ctx, in)
+	switch {
+	case note == "":
+		return dec, err
+	case dec.Action == event.ActionContext:
+		dec.AdditionalContext = note + "\n\n" + dec.AdditionalContext
+		return dec, err
+	}
+	return withContext(note), err
+}
+
+// recallPrompt recalls unseen active notes ranked by the prompt's keywords and repo, adding up to 2 graph neighbors
+// only when a direct hit is relevant. A tight Limit makes follow-up turns on the same topic converge to 0 bytes.
+func (h *handler) recallPrompt(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
 	words := bank.Keywords(in.TypedPrompt())
 	if len(words) == 0 {
 		return allow(), nil

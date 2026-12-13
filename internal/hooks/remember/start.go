@@ -52,7 +52,7 @@ func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.Ho
 		}
 		active = h.activeContext(repo)
 	}
-	out := loaded // first: SessionStart modules share one budget that cuts the end, and the claim is already written
+	out := loaded // first: SessionStart modules share one budget that cuts the end, and the offer is already written
 	if b.Len() > 0 {
 		out = strings.TrimLeft(out+"\n\n<memory-index>\n"+strings.TrimRight(b.String(), "\n")+"\n</memory-index>", "\n")
 	}

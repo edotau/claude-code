@@ -11,20 +11,22 @@ import (
 // HandoffSchema is the version of the handoff header; a header with a higher version is skipped, not guessed at.
 const HandoffSchema = 1
 
-// HandoffClaim records which session loaded a handoff and when.
+// HandoffClaim records which session loaded a handoff and when; as an offer, which session's start loaded it and has
+// yet to send its first prompt.
 type HandoffClaim struct {
 	Session string    `json:"session"`
 	At      time.Time `json:"at"`
 }
 
 // HandoffHeader is the addressing part of a handoff, kept as HTML comments so it reads the same in a
-// frontmatter note and in a PreCompact handoff: schema, session, repo, agent (the CLI that loads it), claimed.
+// frontmatter note and in a PreCompact handoff: schema, session, repo, agent (the CLI that loads it), claimed, offered.
 type HandoffHeader struct {
 	Schema  int           `json:"schema"`
 	Agent   route.AgentID `json:"agent"`
 	Session string        `json:"session,omitempty"`
 	Repo    string        `json:"repo,omitempty"`
 	Claim   *HandoffClaim `json:"claim,omitempty"`
+	Offer   *HandoffClaim `json:"offer,omitempty"`
 }
 
 // HookAgent is the value of HARNESS_HOOK_AGENT: empty for Claude Code, else the CLI's dialect name.
@@ -88,14 +90,22 @@ func (h *HandoffHeader) set(key, val string) {
 	case "repo":
 		h.Repo = val
 	case "claimed":
-		session, stamp, _ := strings.Cut(val, " ")
-		if at, err := time.Parse(time.RFC3339, stamp); err == nil && session != "" {
-			h.Claim = &HandoffClaim{Session: session, At: at}
-		}
+		h.Claim = h.stamped(val)
+	case "offered":
+		h.Offer = h.stamped(val)
 	}
 }
 
-// Render writes the header comments, one per line; the claim line only when the handoff was claimed.
+// stamped reads a claim or offer value, "<session> <RFC3339 time>"; nil when either part is missing or malformed.
+func (*HandoffHeader) stamped(val string) *HandoffClaim {
+	session, stamp, _ := strings.Cut(val, " ")
+	if at, err := time.Parse(time.RFC3339, stamp); err == nil && session != "" {
+		return &HandoffClaim{Session: session, At: at}
+	}
+	return nil
+}
+
+// Render writes the header comments, one per line; the claim and offer lines only when they are set.
 func (h HandoffHeader) Render() string {
 	var b strings.Builder
 	b.WriteString("<!-- schema: " + strconv.Itoa(HandoffSchema) + " -->\n")
@@ -107,17 +117,27 @@ func (h HandoffHeader) Render() string {
 	if h.Claim != nil {
 		b.WriteString(h.Claim.Line() + "\n")
 	}
+	if h.Offer != nil {
+		b.WriteString(h.Offer.OfferLine() + "\n")
+	}
 	return b.String()
 }
 
 // Line is the claim as a header comment.
-func (c HandoffClaim) Line() string {
-	return "<!-- claimed: " + c.Session + " " + c.At.UTC().Format(time.RFC3339) + " -->"
+func (c HandoffClaim) Line() string { return c.comment("claimed") }
+
+// OfferLine is the offer as a header comment.
+func (c HandoffClaim) OfferLine() string { return c.comment("offered") }
+
+func (c HandoffClaim) comment(key string) string {
+	return "<!-- " + key + ": " + c.Session + " " + c.At.UTC().Format(time.RFC3339) + " -->"
 }
 
 // LoadableBy reports whether a new session of agent in repo, with its own id, should load the handoff: it names that
-// agent and repo, is unclaimed, was not written by this session, and its schema is one this build reads.
+// agent and repo, is unclaimed, is not already offered to this session, was not written by this session, and its schema
+// is one this build reads. An offer to another session does not hold it: the newer start replaces that offer.
 func (h HandoffHeader) LoadableBy(agent route.AgentID, repo, session string) bool {
 	return agent.Valid() && h.Agent == agent && repo != "" && h.Repo == repo && h.Claim == nil &&
-		h.Schema <= HandoffSchema && (session == "" || h.Session != session)
+		(h.Offer == nil || h.Offer.Session != session) && h.Schema <= HandoffSchema &&
+		(session == "" || h.Session != session)
 }
