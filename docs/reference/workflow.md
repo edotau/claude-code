@@ -17,8 +17,9 @@ The run's `integration` result distinguishes a retained collector from `landed` 
 describes the task run independently. The finish log records the integration outcome.
 
 Dispatch `evidence.workspace` compares Git-visible state around tool-enabled work. `changed` includes HEAD-only
-movement, so `delta` can be empty. The older `changed` field lists dirty files, not attribution. Unavailable or
-incomplete observations are unknown. Bounds are 2 MiB of status output, 2048 dirty paths and 16 MiB of content.
+movement, so `delta` can be empty. When workspace is known, `changed` matches `delta`; when unknown, it falls back
+to git status. Unavailable or incomplete observations are unknown. Bounds are 2 MiB of status output, 2048 dirty
+paths and 16 MiB of content.
 An absent `terminal` means no driver observation; `confirmed` refers to an end signal, not a successful answer.
 
 `claude-code review run --reviewers 2 --require-all` requires both requested families to judge each shard.

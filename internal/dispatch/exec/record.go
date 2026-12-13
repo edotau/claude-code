@@ -305,9 +305,10 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 		after := analyze.SnapshotDirty(context.WithoutCancel(ctx), r.dirtySnap.Root)
 		rec.Evidence.Workspace, rec.Evidence.Delta = r.dirtySnap.Delta(after)
 		rec.Evidence.NoEdit = r.spec.ExpectEdit && rec.Status == status.DispatchOK && rec.Evidence.Workspace == "unchanged"
-		rec.Changed = after.Files
 		if rec.Evidence.Workspace == "unknown" {
 			rec.Changed = r.changed(ctx)
+		} else {
+			rec.Changed = rec.Evidence.Delta
 		}
 	} else {
 		rec.Changed = r.changed(ctx)
