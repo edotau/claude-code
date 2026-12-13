@@ -111,7 +111,6 @@ __pycache__/
 !/skills/simplify
 !/skills/subagent-workflows
 !/skills/tailscale
-!/skills/ultra-orchestrator
 !/skills/using-git-worktrees
 !/skills/web-explorer
 !/skills/lifecycle.yaml

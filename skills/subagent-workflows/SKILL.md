@@ -100,6 +100,7 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
 | Records, events, messages, live sessions | [agent-runtime.md](references/agent-runtime.md) |
 | Route keys, fallback, abilities, efficiency | [agent-verbs.md](references/agent-verbs.md#overlay) |
 | Latency eval loop, levers, Anthropic vs Databricks wire matrix | [latency-optimization.md](references/latency-optimization.md) |
+| Antigravity Orchestrator host · Google AI Ultra / Databricks quota rotation | [ultra-orchestrator.md](references/ultra-orchestrator.md) |
 
 ### Phase 1: prepare — Handoff contract
 

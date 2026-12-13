@@ -1,23 +1,9 @@
----
-name: ultra-orchestrator
-description: >-
-  Rotate delegated subagents and proxied IDE/hub turns evenly across Google AI Ultra Claude 5.5 models, verified
-  same-tier Databricks models, Antigravity Orchestrator Gemini models, and optional gemini-api fallback via claude-code
-  gateway ultra-rotate and /p/ultra-rotate. Use when orchestrating multi-agent tasks or balancing Google AI Ultra and
-  Databricks model quotas.
-schema: 1
-metadata:
-  scope: harness
-  paths:
-    - "internal/gateway/ultra_rotate.go"
-    - "internal/gateway/ultra_proxy.go"
-    - "internal/gateway/gemini_login.go"
-    - "internal/driver/gemini/**"
-    - "mods/dag-flow/**"
-  version: "1.1.0"
----
+# Ultra Orchestrator rotation (Antigravity)
 
-# Ultra Orchestrator Rotation
+Read this when the host is Antigravity's Orchestrator or a fan-out has to spread load across Google AI Ultra and
+Databricks quotas; other hosts dispatch as [agent-verbs.md](agent-verbs.md) describes. Code:
+`internal/gateway/ultra_rotate.go`, `internal/gateway/ultra_proxy.go`, `internal/gateway/gemini_login.go`,
+`internal/driver/gemini/`, and `/ultra-rotate` in `mods/dag-flow`.
 
 ## Purpose
 

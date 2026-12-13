@@ -344,7 +344,7 @@ why    = "the TUI mods and the VS Code Agents panel parse `agents dispatch|dashb
 [[surface]]
 name   = "rotation-mod"
 when   = ["internal/gateway/ultra_rotate.go"]
-verify = ["mods/dag-flow/**", "skills/ultra-orchestrator/SKILL.md"]
+verify = ["mods/dag-flow/**", "skills/subagent-workflows/references/ultra-orchestrator.md"]
 run    = ["tsc -p mods", "claude-code gateway ultra-rotate --peek --format json"]
 why    = "/ultra-rotate in the dag-flow mod reads the rotation pick's JSON by schema"
 

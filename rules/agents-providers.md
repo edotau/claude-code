@@ -46,7 +46,8 @@ runners, the dispatch record and flags: [docs/reference/agents.md](../docs/refer
 - Owner default (2026-12-07): fan-out leaves, and any dispatch asked for on Databricks, pass `--pool databricks`.
 - In Antigravity host sessions, dispatch coding, review, and multi-file leaves via `claude-code gateway ultra-rotate` /
   `agents dispatch` (`google·agy` `claude_3p` + `--pool databricks` `pi`/`opencode`) instead of
-  `invoke_subagent(TypeName: "self", Model: "inherit")`; pass `Model: "flash"` on native `research`/`browser` subagents.
+  `invoke_subagent(TypeName: "self", Model: "inherit")`; pass `Model: "flash"` on native `research`/`browser` subagents
+  ([ultra-orchestrator.md](../skills/subagent-workflows/references/ultra-orchestrator.md)).
 - See what ran: `claude-code agents dashboard --tree --status running`; read a leaf: `agents wait|result|tail <id>`.
 - **Agent tool labels:** the host already prints the agent type, so start `description` with the full served model id
   and a few words (`databricks-claude-sonnet-5-5: proxy cooldowns` or `claude-opus-5-5: route table`), never the agent
