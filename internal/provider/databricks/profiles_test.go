@@ -3,6 +3,7 @@ package databricks_test
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/core/reach"
@@ -35,7 +36,7 @@ func TestValidateAPIPathAndWorkspaceHost(t *testing.T) {
 	}
 }
 
-func TestProfileInfoAuthSummaryAndProfilelessFallback(t *testing.T) {
+func TestProfileInfoAuthSummaryAndWorkspaceIsolation(t *testing.T) {
 	t.Setenv("DATABRICKS_CONFIG_FILE", filepath.Join(t.TempDir(), "missing.cfg"))
 	unified := databricks.ProfileInfo{Auth: reach.AuthOAuth, HasClientID: true, HasClientSecret: true, HasU2M: true}
 	if got := unified.AuthSummary(); got != "m2m+oauth" {
@@ -59,12 +60,41 @@ func TestProfileInfoAuthSummaryAndProfilelessFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	acq := auth.NewAcquirer(store, srvQA.Client())
-	res, err := databricks.ResolveEnv(ctx, reg, acq, "", "")
-	if err != nil || res.Profile != "qa" || res.Auth != reach.AuthM2M || res.Env["DATABRICKS_TOKEN"] != "m2m-minted" {
-		t.Fatalf("ResolveEnv(profileless) = (%+v, err=%v), want qa m2m fallback", res, err)
+	if _, err := databricks.ResolveEnv(ctx, reg, acq, "", ""); err == nil {
+		t.Fatal("missing default must not switch workspaces")
 	}
-	rep, tok, err := databricks.FetchToken(ctx, reg, acq, "", "")
+	if _, _, err := databricks.FetchToken(ctx, reg, acq, "", ""); err == nil {
+		t.Fatal("missing default must not mint a QA token")
+	}
+	withDefault, err := registry.Load(nil, []byte(strings.ReplaceAll(overlay, `"qa"`, `"default"`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := databricks.ResolveEnv(ctx, withDefault, acq, "", ""); err != nil || got.Profile != "default" {
+		t.Fatalf("expected default, got %q, %v", got.Profile, err)
+	}
+	res, err := databricks.ResolveEnv(ctx, reg, acq, "qa", "")
+	if err != nil || res.Profile != "qa" || res.Auth != reach.AuthM2M || res.Env["DATABRICKS_TOKEN"] != "m2m-minted" {
+		t.Fatalf("ResolveEnv(qa) = (%+v, err=%v), want qa m2m", res, err)
+	}
+	rep, tok, err := databricks.FetchToken(ctx, reg, acq, "qa", "")
 	if err != nil || rep.Profile != "qa" || rep.Auth != reach.AuthM2M || tok != "m2m-minted" {
-		t.Fatalf("FetchToken(profileless) = (%+v, len=%d, err=%v), want qa m2m fallback", rep, len(tok), err)
+		t.Fatalf("FetchToken(qa) = (%+v, len=%d, err=%v), want qa m2m", rep, len(tok), err)
+	}
+}
+
+func TestOnlyDefaultWorkspaceIsImplicit(t *testing.T) {
+	t.Setenv("DATABRICKS_CONFIG_FILE", filepath.Join(t.TempDir(), "missing.cfg"))
+	overlay := `{"schema":1,"providers":{"databricks":{"id":"databricks","profiles":{
+		"qa":{"id":"qa","provider":"databricks","auth":{"kind":"oauth"}},
+		"prod":{"id":"prod","provider":"databricks","auth":{"kind":"oauth"}}
+	}}}}`
+	reg, err := registry.Load(nil, []byte(overlay))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = databricks.APIDo(t.Context(), reg, nil, "", "POST", "/api/test", nil, 0)
+	if err == nil || !strings.Contains(err.Error(), `profile "default" not found`) {
+		t.Fatalf("expected missing default before any API request, got %v", err)
 	}
 }

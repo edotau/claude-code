@@ -4,11 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/signal"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
@@ -66,25 +63,12 @@ func runGatewayClientToken(ctx context.Context, name, profile, agentName string,
 }
 
 func clientTokenProfiles(store *vault.Store, profile string) ([]route.ProfileID, error) {
-	if profile != "" && !strings.EqualFold(profile, string(route.ProviderDatabricks)) {
+	if profile != "" {
 		return []route.ProfileID{route.ProfileID(profile)}, nil
 	}
 	reg, err := LoadProviderRegistry(store)
 	if err != nil {
 		return nil, err
-	}
-	if strings.EqualFold(profile, string(route.ProviderDatabricks)) {
-		spec, _ := reg.Provider(route.ProviderDatabricks)
-		var out []route.ProfileID
-		for _, p := range reg.DatabricksProfiles() {
-			if !p.Disabled && !statusOnlyCLI(spec, p) {
-				out = append(out, p.ID)
-			}
-		}
-		if len(out) == 0 {
-			return nil, errors.New("no enabled Databricks profiles in provider registry; pass --profile <P>")
-		}
-		return out, nil
 	}
 	var out []route.ProfileID
 	for _, spec := range reg.AllProviders() {
@@ -119,7 +103,7 @@ func RunConfigureDesktopGateway(ctx context.Context, profile, root string, rever
 		}
 		return verb.ExitOK
 	}
-	opts, err := buildDesktopGatewayOptions(ctx, profile, root, dryRun)
+	opts, err := buildDesktopGatewayOptions(ctx, "", profile, root, dryRun)
 	if err != nil {
 		return verb.FailRuntime(streams, "configure desktop", err)
 	}
@@ -129,20 +113,9 @@ func RunConfigureDesktopGateway(ctx context.Context, profile, root string, rever
 	return verb.ExitOK
 }
 
-func runDbxDesktopSession(ctx context.Context, profile string, streams verb.IO) int {
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	opts, err := buildDesktopGatewayOptions(ctx, profile, "", false)
-	if err != nil {
-		return verb.FailRuntime(streams, "databricks --desktop", err)
-	}
-	if err := desktop.RunSession(ctx, opts, streams.Out); err != nil {
-		return verb.FailRuntime(streams, "databricks --desktop", err)
-	}
-	return verb.ExitOK
-}
-
-func buildDesktopGatewayOptions(ctx context.Context, profile, root string, dryRun bool) (desktop.GatewayOptions, error) {
+func buildDesktopGatewayOptions(
+	ctx context.Context, provider route.ProviderID, profile, root string, dryRun bool,
+) (desktop.GatewayOptions, error) {
 	store, err := OpenVaultStore(ctx, "")
 	if err != nil {
 		store = nil
@@ -157,18 +130,15 @@ func buildDesktopGatewayOptions(ctx context.Context, profile, root string, dryRu
 	if err != nil {
 		return desktop.GatewayOptions{}, err
 	}
-	prov, profiles, pooled, err := resolveDesktopProfiles(reg, profile)
+	prov, prof, err := resolveDesktopProfile(reg, provider, profile)
 	if err != nil {
 		return desktop.GatewayOptions{}, err
 	}
-	modelsList, err := desktopClaudeModelsForProfiles(prov, profiles, cat)
+	modelsList, err := desktopClaudeModelsForProfiles(prov, []registry.ProfileSpec{prof}, cat)
 	if err != nil {
 		return desktop.GatewayOptions{}, err
 	}
-	targetProfile := string(profiles[0].ID)
-	if pooled {
-		targetProfile = string(route.ProviderDatabricks)
-	}
+	targetProfile := string(prof.ID)
 	helperPath, helperArgs, err := desktop.HelperSpec(targetProfile)
 	if err != nil {
 		return desktop.GatewayOptions{}, err
@@ -177,10 +147,7 @@ func buildDesktopGatewayOptions(ctx context.Context, profile, root string, dryRu
 	if err != nil {
 		return desktop.GatewayOptions{}, err
 	}
-	baseURL := launch.ProxyBase(addr, profiles[0].ID)
-	if pooled {
-		baseURL = proxyRootURL(addr)
-	}
+	baseURL := launch.ProxyBase(addr, prof.ID)
 	return desktop.GatewayOptions{
 		Root:       root,
 		BaseURL:    baseURL,
@@ -193,59 +160,23 @@ func buildDesktopGatewayOptions(ctx context.Context, profile, root string, dryRu
 	}, nil
 }
 
-func proxyRootURL(addr string) string {
-	root := strings.TrimRight(addr, "/")
-	if !strings.Contains(root, "://") {
-		root = "http://" + root
-	}
-	return root
-}
-
-func resolveDesktopProfiles(
-	reg *registry.Registry, profile string,
-) (registry.ProviderSpec, []registry.ProfileSpec, bool, error) {
-	trimmed := strings.TrimSpace(profile)
-	if trimmed == "" || strings.EqualFold(trimmed, string(route.ProviderDatabricks)) {
-		prov, ok := reg.Provider(route.ProviderDatabricks)
-		if !ok {
-			return registry.ProviderSpec{}, nil, false,
-				errors.New("no Databricks provider in registry; pass --profile <P>")
-		}
-		var active []registry.ProfileSpec
-		for _, p := range reg.DatabricksProfiles() {
-			if !p.Disabled && !statusOnlyCLI(prov, p) {
-				active = append(active, p)
-			}
-		}
-		if len(active) == 0 {
-			return registry.ProviderSpec{}, nil, false,
-				errors.New("no Databricks profile in registry; pass --profile <P>")
-		}
-		return prov, active, true, nil
-	}
-	prov, prof, err := resolveDesktopProfile(reg, trimmed)
-	if err != nil {
-		return registry.ProviderSpec{}, nil, false, err
-	}
-	return prov, []registry.ProfileSpec{prof}, false, nil
-}
-
-func resolveDesktopProfile(reg *registry.Registry, profile string) (registry.ProviderSpec, registry.ProfileSpec, error) {
+func resolveDesktopProfile(
+	reg *registry.Registry, provider route.ProviderID, profile string,
+) (registry.ProviderSpec, registry.ProfileSpec, error) {
+	profile = strings.TrimSpace(profile)
 	if profile == "" {
-		dbxProfiles := reg.DatabricksProfiles()
-		if len(dbxProfiles) == 0 {
-			return registry.ProviderSpec{}, registry.ProfileSpec{},
-				errors.New("no Databricks profile in registry; pass --profile <P>")
-		}
-		profile = string(dbxProfiles[0].ID)
+		return registry.ProviderSpec{}, registry.ProfileSpec{}, errors.New("Desktop requires a profile")
 	}
-	provID, err := launch.FindProfile(reg, "", route.ProfileID(profile))
+	provID, err := launch.FindProfile(reg, provider, route.ProfileID(profile))
 	if err != nil {
 		return registry.ProviderSpec{}, registry.ProfileSpec{}, err
 	}
 	prov, prof, ok := reg.Profile(provID, route.ProfileID(profile))
 	if !ok {
 		return registry.ProviderSpec{}, registry.ProfileSpec{}, fmt.Errorf("unknown profile %q", profile)
+	}
+	if prov.Disabled || prof.Disabled {
+		return registry.ProviderSpec{}, registry.ProfileSpec{}, fmt.Errorf("profile %q is disabled", profile)
 	}
 	if statusOnlyCLI(prov, prof) {
 		return registry.ProviderSpec{}, registry.ProfileSpec{},

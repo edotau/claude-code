@@ -565,3 +565,26 @@ func TestDatabricksConsolidatedServingAndGatewayModelLists(t *testing.T) {
 		t.Fatalf("desktopClaudeModelsForProfiles = (%+v, err=%v), want serving + gateway Claude union", deskModels, err)
 	}
 }
+
+func TestDesktopTokenScope(t *testing.T) {
+	for _, id := range []string{"dev", "qa", "prod", "databricks"} {
+		ids, err := clientTokenProfiles(nil, id)
+		if err != nil || !slices.Equal(ids, []route.ProfileID{route.ProfileID(id)}) {
+			t.Fatalf("profile %q resolved to %v, %v", id, ids, err)
+		}
+	}
+}
+
+func TestClaudeDesktopWorkspaceSelection(t *testing.T) {
+	for _, id := range []route.ProfileID{"", "dev", "qa", "prod"} {
+		want := id
+		if id == "" {
+			want = "default"
+		}
+		flags := launchFlags{provider: route.ProviderDatabricks, desktop: true, profile: id}
+		got, routed, err := launchSelects(t.Context(), route.AgentClaude, flags)
+		if err != nil || !routed || got.profile != want {
+			t.Fatalf("profile %q resolved to %q, routed=%v, err=%v", id, got.profile, routed, err)
+		}
+	}
+}

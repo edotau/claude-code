@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -57,10 +58,10 @@ func runClaudeDesktopSession(ctx context.Context, verbName string, target launch
 		return verb.ExitOK
 	}
 	deskProfile := string(target.Route.Profile)
-	if target.Route.Provider == route.ProviderDatabricks && len(cellProfiles(target.Cells)) > 1 {
-		deskProfile = ""
+	if deskProfile == "" || (len(target.Cells) > 0 && !slices.Contains(cellProfiles(target.Cells), target.Route.Profile)) {
+		return verb.FailRuntime(streams, verbName, fmt.Errorf("Desktop profile %q is outside the launch scope", deskProfile))
 	}
-	opts, err := buildDesktopGatewayOptions(ctx, deskProfile, "", false)
+	opts, err := buildDesktopGatewayOptions(ctx, target.Route.Provider, deskProfile, "", false)
 	if err != nil {
 		return verb.FailRuntime(streams, verbName, err)
 	}

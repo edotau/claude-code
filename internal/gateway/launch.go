@@ -114,14 +114,11 @@ func RunDatabricksLaunch(ctx context.Context, args []string, streams verb.IO, he
 		verb.PaintUsage(streams.Err, help)
 		return verb.ExitUsage
 	}
-	if lf.desktop && !lf.dryRun {
-		return runDbxDesktopSession(ctx, string(lf.profile), streams)
-	}
 	if model != "" {
 		lf.model = string(route.ModelID(model).Normalize())
 	}
 	lf.provider = route.ProviderDatabricks
-	if lf.profile == "" {
+	if lf.profile == "" && !lf.desktop {
 		profile, err := firstDbxProfile(ctx, lf.vaultPath)
 		if err != nil {
 			return verb.FailRuntime(streams, "databricks", err)
@@ -455,6 +452,10 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	if lookErr != nil {
 		return verb.FailRuntime(streams, name, fmt.Errorf("vendor binary %q not found", target.Bin))
 	}
+	// Desktop mints its own scoped token through the helper. Skip the CLI session credential.
+	if agent == route.AgentClaude && lf.desktop && target.Route.Provider == route.ProviderDatabricks {
+		return runClaudeDesktopSession(ctx, name, target, streams)
+	}
 	if !target.Route.ViaProxy {
 		warmProxyBackground()
 	}
@@ -562,6 +563,9 @@ func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (la
 	if agent == route.AgentGemini {
 		lf, ok := selectGeminiLaunch(ctx, lf)
 		return lf, ok, nil
+	}
+	if agent == route.AgentClaude && lf.desktop && lf.provider == route.ProviderDatabricks && lf.profile == "" {
+		lf.profile = "default"
 	}
 	if selects(lf) {
 		return lf, true, nil

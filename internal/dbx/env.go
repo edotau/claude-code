@@ -22,7 +22,7 @@ func runDbxEnv(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("databricks env", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var profile string
-	fs.StringVar(&profile, "profile", "", "Databricks workspace profile (dev|qa|prod)")
+	fs.StringVar(&profile, "profile", "", "Databricks workspace profile (uses default when omitted)")
 	fs.StringVar(&profile, "p", "", "shorthand for --profile")
 	kind := fs.String("auth", "", "credential kind: m2m|oauth|pat (default: m2m then oauth)")
 	native := fs.String("native", "", "path to vendor databricks binary for --exec")
@@ -137,7 +137,7 @@ func runDbxCredential(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("databricks credential", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var profile string
-	fs.StringVar(&profile, "profile", "", "Databricks workspace profile (dev|qa|prod)")
+	fs.StringVar(&profile, "profile", "", "Databricks workspace profile (uses default when omitted)")
 	fs.StringVar(&profile, "p", "", "shorthand for --profile")
 	hostFlag := fs.String("host", "", "Databricks workspace host URL")
 	kind := fs.String("auth", "", "credential kind: m2m|oauth|pat")
