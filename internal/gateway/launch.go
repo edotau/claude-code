@@ -987,7 +987,7 @@ func printLaunchUsage(w io.Writer, s launchSpec) {
 	if s.verb == "anthropic" {
 		usage = append(usage, "science [--port N] [--dry-run] [claude-science args...]")
 	}
-	verb.WriteHelpPage(w, s.verb, usage, verb.FlagItems(LaunchFlagRows(false)), []string{
+	verb.WriteHelpPage(w, s.verb, usage, verb.FlagItems(LaunchFlagRows(s.agent, false)), []string{
 		"With no --profile or --provider the vendor CLI runs on its own login. With one,",
 		"the route comes from the same plan as `gateway resolve`, through the loopback",
 		"proxy or direct as the route says. The first argument the launcher does not own,",
@@ -995,8 +995,9 @@ func printLaunchUsage(w io.Writer, s launchSpec) {
 	})
 }
 
-// LaunchFlagRows lists the launcher's own flags; they are parsed by hand, so no flag.FlagSet can list them.
-func LaunchFlagRows(desktop bool) []verb.HelpRow {
+// LaunchFlagRows lists the launcher's own flags for agent; they are parsed by hand, so no flag.FlagSet can list them.
+// claudeDesktop adds the databricks verb's --desktop; the GUI flags show only where checkLaunchGUI accepts them.
+func LaunchFlagRows(agent route.AgentID, claudeDesktop bool) []verb.HelpRow {
 	rows := []verb.HelpRow{
 		{Name: "--account", Summary: "select a profile by account handle (e.g. @edotau)"},
 		{Name: "--ai-gateway", Summary: "shorthand for --provider ai-gateway"},
@@ -1006,10 +1007,6 @@ func LaunchFlagRows(desktop bool) []verb.HelpRow {
 		{Name: "--direct", Summary: "skip the proxy and hand the vendor CLI the provider credential"},
 		{Name: "--dry-run", Summary: "print the label, argv and env var names it would set; never values"},
 		{Name: "--effort", Summary: "reasoning effort (minimal|low|medium|high|xhigh)"},
-		{Name: "--foreground", Summary: "gemini/agy --ide/--desktop: keep the terminal attached until the window ends"},
-		{Name: "--ghostty", Summary: "gemini/agy: open the CLI session in a dedicated Ghostty window"},
-		{Name: "--ide", Summary: "gemini/agy: one-time Antigravity IDE launch; closing reverts to default sign-in"},
-		{Name: "--vscode", Summary: "gemini/agy: one-time VS Code window with Antigravity extension (works in WSL/SSH)"},
 		{Name: "--model", Summary: "plain model id or alias"},
 		{Name: "--oauth", Summary: "select a user/subscription OAuth profile (cli|oauth)"},
 		{Name: "--proxy", Summary: "send an own-login launch or a resumed session through the proxy"},
@@ -1018,8 +1015,17 @@ func LaunchFlagRows(desktop bool) []verb.HelpRow {
 		{Name: "--scan-gate", Summary: "PreToolUse scan gate mode (auto|on|strict|off)"},
 		{Name: "--vault", Summary: "vault database path"},
 	}
-	if desktop {
+	if claudeDesktop {
 		rows = append(rows, verb.HelpRow{Name: "--desktop", Summary: "start Claude Desktop on the profile instead of Claude Code"})
+	}
+	if agent == route.AgentGemini {
+		rows = append(rows,
+			verb.HelpRow{Name: "--desktop", Summary: "one-time Antigravity Desktop launch; closing reverts to default sign-in"},
+			verb.HelpRow{Name: "--foreground", Summary: "--ide/--desktop: keep the terminal attached until the window ends"},
+			verb.HelpRow{Name: "--ghostty", Summary: "open the CLI session in a dedicated Ghostty window"},
+			verb.HelpRow{Name: "--ide", Summary: "one-time Antigravity IDE launch; closing reverts to default sign-in"},
+			verb.HelpRow{Name: "--vscode", Summary: "one-time VS Code window with Antigravity extension (works in WSL/SSH)"},
+		)
 	}
 	return rows
 }

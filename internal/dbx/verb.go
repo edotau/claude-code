@@ -72,7 +72,7 @@ func verbSpec() verb.Spec {
 			{Name: "import", Group: "PROFILES", Args: "[<file>]", Summary: "group and seal ~/.databrickscfg into 3 workspace profiles", Run: runDbxImport},
 			{Name: "profiles", Group: "PROFILES", Summary: "list profiles from ~/.databrickscfg and the registry", Run: runDbxProfiles},
 		},
-		Flags:    gateway.LaunchFlagRows(true),
+		Flags:    gateway.LaunchFlagRows(route.AgentClaude, true),
 		Notes:    []string{"Bare, or with a MODEL, starts Claude Code on a Databricks profile."},
 		Fallback: runLaunch,
 	}
