@@ -73,7 +73,7 @@ func decisionFor(agent string, res Result) string {
 	return ""
 }
 
-// renderCodex is the Claude document as codex takes it: a rewrite needs "allow", and updatedToolOutput is unknown.
+// renderCodex is the Claude document as codex takes it: a rewrite needs "allow", deny needs a non-empty reason.
 func renderCodex(res Result) ([]byte, error) {
 	res.MaskedOutput = nil
 	doc := document(res, decisionFor("codex", res))
@@ -81,9 +81,16 @@ func renderCodex(res Result) ([]byte, error) {
 	if specific != nil && specific.UpdatedInput != nil && specific.PermissionDecision == "" {
 		specific.PermissionDecision = "allow"
 	}
-	if res.Event == event.PreToolUse && res.Permission.Verdict == event.VerdictAsk &&
-		specific != nil && specific.DecisionReason != "" {
-		specific.DecisionReason += " (codex PreToolUse cannot prompt; set SCAN_GATE=auto|off or run manually)"
+	if res.Event == event.PreToolUse && specific != nil && specific.PermissionDecision == "deny" {
+		const askHint = "codex PreToolUse cannot prompt; set SCAN_GATE=auto|off or run manually"
+		switch {
+		case res.Permission.Verdict == event.VerdictAsk && specific.DecisionReason == "":
+			specific.DecisionReason = "approval required (" + askHint + ")"
+		case res.Permission.Verdict == event.VerdictAsk:
+			specific.DecisionReason += " (" + askHint + ")"
+		case specific.DecisionReason == "":
+			specific.DecisionReason = "denied by settings.json"
+		}
 	}
 	return encodeLine(doc, res.Event)
 }
@@ -125,13 +132,27 @@ func renderCopilot(res Result) ([]byte, error) {
 			doc["permissionDecisionReason"] = res.Permission.Reason
 		}
 	}
-	if res.AdditionalContext != "" {
-		doc["additionalContext"] = res.AdditionalContext
+	ctxText := strings.TrimSpace(res.AdditionalContext)
+	if copilotFoldsSystemMessage(res.Event) {
+		if sys := strings.TrimSpace(res.SystemMessage); sys != "" {
+			ctxText = strings.TrimSpace(ctxText + "\n\n" + sys)
+		}
+	}
+	if ctxText != "" {
+		doc["additionalContext"] = ctxText
 	}
 	if len(doc) == 0 {
 		return nil, nil
 	}
 	return encodeLine(doc, res.Event)
+}
+
+func copilotFoldsSystemMessage(ev event.HookEvent) bool {
+	switch ev {
+	case event.SessionStart, event.UserPromptSubmit, event.PostToolUse, event.PostToolUseFailure:
+		return true
+	}
+	return false
 }
 
 func encodeLine(doc any, ev event.HookEvent) ([]byte, error) {

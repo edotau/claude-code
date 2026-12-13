@@ -60,7 +60,7 @@ func SyncAgentHarnessWith(root, binDir, backupDir, agentFilter string, replace, 
 		steps = append(steps, syncCopilotPlanes(o, root, home, binDir, bin, replace, dryRun)...)
 	}
 	if matchAgent(filter, "opencode") {
-		steps = append(steps, syncOpencodePlanes(o, root, home, binDir, bin, dryRun)...)
+		steps = append(steps, syncOpencodePlanes(o, root, home, binDir, bin, replace, dryRun)...)
 	}
 	steps = append(steps, retireCoworkerFiles(o, home, dryRun)...)
 	if filter == "all" {
@@ -511,22 +511,25 @@ func syncCopilotSafetySettings(o Options, bin string, dryRun bool) *Step {
 	return applyHarnessConfigStep(o, "copilot-settings", path, have, want, os.IsNotExist(readErr), 0o600, dryRun)
 }
 
-// syncCodexPlanes runs Codex's own steps: the config.toml baseline, the exec-policy rules and the launcher shim.
+// syncCodexPlanes runs Codex's own steps: config.toml baseline, exec-policy rules, command skills, launcher shim.
 func syncCodexPlanes(o Options, root, home, binDir, bin string, replace, dryRun bool) []Step {
 	var steps []Step
 	for _, s := range []*Step{
 		syncCodexConfig(o, dryRun),
 		syncCodexHarnessRules(o, replace, dryRun),
-		syncLauncherShim(o, "codex", "codex", home, binDir, bin, dryRun),
 	} {
 		if s != nil {
 			steps = append(steps, *s)
 		}
 	}
+	steps = append(steps, syncCodexCommands(o, bin, replace, dryRun)...)
+	if s := syncLauncherShim(o, "codex", "codex", home, binDir, bin, dryRun); s != nil {
+		steps = append(steps, *s)
+	}
 	return steps
 }
 
-// syncCopilotPlanes runs Copilot's own steps: settings baseline, scoped instructions, stale skill links, shim.
+// syncCopilotPlanes runs Copilot steps: settings baseline, scoped instructions, command skills, stale links, shim.
 func syncCopilotPlanes(o Options, root, home, binDir, bin string, replace, dryRun bool) []Step {
 	var steps []Step
 	if s := syncCopilotSafetySettings(o, bin, dryRun); s != nil {
@@ -534,6 +537,7 @@ func syncCopilotPlanes(o Options, root, home, binDir, bin string, replace, dryRu
 	}
 	steps = append(steps, syncCopilotInstructions(o, root, replace, dryRun)...)
 	steps = append(steps, retireCopilotSkillLinks(o, root, home, dryRun)...)
+	steps = append(steps, syncCopilotCommands(o, bin, replace, dryRun)...)
 	if s := syncLauncherShim(o, "copilot", "copilot", home, binDir, bin, dryRun); s != nil {
 		steps = append(steps, *s)
 	}
@@ -685,15 +689,103 @@ func realAndRaw(p string) []string {
 	return []string{p, filepath.Join(parent, filepath.Base(p))}
 }
 
-// syncOpencodePlanes runs OpenCode's own steps: the instructions array, the cli.json baseline, the launcher shim.
-func syncOpencodePlanes(o Options, root, home, binDir, bin string, dryRun bool) []Step {
+// syncOpencodePlanes runs OpenCode's own steps: instructions array, cli.json baseline, slash commands, launcher shim.
+func syncOpencodePlanes(o Options, root, home, binDir, bin string, replace, dryRun bool) []Step {
 	var steps []Step
 	for _, s := range []*Step{
 		syncOpencodeInstructions(o, root, dryRun), syncOpencodeCLI(o, root, dryRun),
-		syncLauncherShim(o, "opencode", "opencode", home, binDir, bin, dryRun),
 	} {
 		if s != nil {
 			steps = append(steps, *s)
+		}
+	}
+	steps = append(steps, syncOpencodeCommands(o, bin, replace, dryRun)...)
+	if s := syncLauncherShim(o, "opencode", "opencode", home, binDir, bin, dryRun); s != nil {
+		steps = append(steps, *s)
+	}
+	return steps
+}
+
+// syncOpencodeCommands writes harness slash commands under $OPENCODE_CONFIG_DIR/commands/<name>.md.
+func syncOpencodeCommands(o Options, bin string, replace, dryRun bool) []Step {
+	cfgDir := paths.OpencodeConfigDir()
+	if !dirExists(cfgDir) {
+		return nil
+	}
+	dstDir := filepath.Join(cfgDir, "commands")
+	var steps []Step
+	var wanted []string
+	for _, cmd := range vendorcfg.ProjectOpencodeCommands(bin) {
+		wanted = append(wanted, cmd.File)
+		steps = append(steps, writeProjectedFile(o, "opencode-command", filepath.Join(dstDir, cmd.File), cmd.Data, replace, dryRun))
+	}
+	return append(steps, retireStaleProjections(o, "retire-opencode-command", dstDir, ".md", wanted, dryRun)...)
+}
+
+// syncCopilotCommands writes explicit-only harness slash-command skills under $COPILOT_HOME/skills/<name>/SKILL.md.
+func syncCopilotCommands(o Options, bin string, replace, dryRun bool) []Step {
+	home := paths.CopilotHome()
+	if !dirExists(home) {
+		return nil
+	}
+	dstDir := filepath.Join(home, "skills")
+	var steps []Step
+	var wanted []string
+	for _, cmd := range vendorcfg.ProjectCopilotCommandSkills(bin) {
+		wanted = append(wanted, cmd.Name)
+		path := filepath.Join(dstDir, cmd.Name, cmd.File)
+		steps = append(steps, writeProjectedFile(o, "copilot-command", path, cmd.Data, replace, dryRun))
+	}
+	return append(steps, retireStaleCommandSkills(o, "retire-copilot-command", dstDir, wanted, dryRun)...)
+}
+
+// syncCodexCommands writes explicit-only harness slash-command skills under $CODEX_HOME/skills/<name>/.
+func syncCodexCommands(o Options, bin string, replace, dryRun bool) []Step {
+	home := paths.CodexHome()
+	if !dirExists(home) {
+		return nil
+	}
+	dstDir := filepath.Join(home, "skills")
+	var steps []Step
+	var wanted []string
+	for _, sk := range vendorcfg.ProjectCodexCommandSkills(bin) {
+		wanted = append(wanted, sk.Name)
+		dir := filepath.Join(dstDir, sk.Name)
+		steps = append(steps, writeProjectedFile(o, "codex-command", filepath.Join(dir, "SKILL.md"), sk.SkillMD, replace, dryRun))
+		steps = append(steps, writeProjectedFile(o, "codex-command-meta", filepath.Join(dir, "agents", "openai.yaml"), sk.AgentYAML, replace, dryRun))
+	}
+	return append(steps, retireStaleCommandSkills(o, "retire-codex-command", dstDir, wanted, dryRun)...)
+}
+
+// retireStaleCommandSkills removes synced command-skill directories no longer projected; hand-authored skills stay.
+func retireStaleCommandSkills(o Options, name, dir string, wanted []string, dryRun bool) []Step {
+	have, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var steps []Step
+	for _, e := range have {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || slices.Contains(wanted, e.Name()) {
+			continue
+		}
+		skillDir := filepath.Join(dir, e.Name())
+		skillFile := filepath.Join(skillDir, "SKILL.md")
+		raw, err := os.ReadFile(skillFile)
+		if err != nil || !vendorcfg.HasSyncProvenance(raw) {
+			continue
+		}
+		if s := retireFile(o, name, skillFile, "command skill no longer projected", dryRun); s != nil {
+			steps = append(steps, *s)
+		}
+		metaFile := filepath.Join(skillDir, "agents", "openai.yaml")
+		if meta, err := os.ReadFile(metaFile); err == nil && vendorcfg.HasSyncProvenance(meta) {
+			if s := retireFile(o, name, metaFile, "command skill metadata no longer projected", dryRun); s != nil {
+				steps = append(steps, *s)
+			}
+		}
+		if !dryRun {
+			_ = os.Remove(filepath.Join(skillDir, "agents"))
+			_ = os.Remove(skillDir)
 		}
 	}
 	return steps

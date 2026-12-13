@@ -111,6 +111,9 @@ func (c compactor) fields(in map[string]any) (map[string]any, bool) {
 			cloned = maps.Clone(in)
 		}
 		cloned[key] = compacted
+		if key == "output" {
+			syncContentTextParts(cloned, text, compacted)
+		}
 	}
 	if cloned == nil {
 		return in, false

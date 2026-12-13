@@ -138,13 +138,17 @@ harness override. `--effort minimal` becomes Codex's `low` in both interactive a
 | --- | --- |
 | `tui: fullscreen` | `tui.alternate_screen="always"` |
 | Enabled `env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE` | `tui.terminal_title=[]` |
+| Positive `env.CLAUDE_CODE_SCROLL_SPEED` | `tui.mouse_scroll_speed` |
 | `spinnerTipsEnabled` | `tui.show_tooltips` |
 | `inputNeededNotifEnabled`, `agentPushNotifEnabled` | `tui.notifications`: boolean or enabled event names |
 | `prefersReducedMotion` | Inverted `tui.animations` |
 
 `claude-code agents sync --agent codex` splices these same keys into `$CODEX_HOME/config.toml`, backing up existing
-content and preserving unrelated keys and comments. `CODEX_HOME` also selects the instructions, subagents, and MCP
-destinations; it defaults to `~/.codex`. Dry-run reports mapped keys and losses without environment values.
+content and preserving unrelated keys and comments, and writes explicit-only harness slash-command skills under
+`$CODEX_HOME/skills/<name>/SKILL.md` with `agents/openai.yaml` (`policy.allow_implicit_invocation: false`) for
+`verify`, `caps`, `fleet`, `lane`, `dbx`, `ultra-rotate`, `route-usage`, `chat`, and `dispatch`. `CODEX_HOME` also
+selects the instructions, subagents, and MCP destinations; it defaults to `~/.codex`. Dry-run reports mapped keys and
+losses without environment values.
 The driver passes structured-output schemas through a temporary `--output-schema` file before `resume` and removes
 the file after the child finishes or fails to start.
 
@@ -177,7 +181,8 @@ passthrough carries one. A routed (BYOK or proxy) launch sets `COPILOT_PROVIDER_
 | `CLAUDE.md` | `copilot-instructions.md` |
 | `rules/*.md` with `tier: core` or `paths` in `rules/manifest.json` | `instructions/<name>.instructions.md` (`applyTo: "**"` or the globs) |
 | `agents/*.md` | `agents/<name>.md`; `tools` kept, `disallowedTools` written as the remaining tool aliases plus `harness` |
-| `settings.json` `env` (no `CLAUDE_*`), `env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE`, `inputNeededNotifEnabled` | `settings.json` `env`, `updateTerminalTitle`, `notifications` (key-level splice, comments kept) |
+| Harness slash commands | `skills/<name>/SKILL.md` (`disable-model-invocation: true`; `fleet` projects as `fleet-sync` to avoid built-in `/fleet`) |
+| `settings.json` `env` (no `CLAUDE_*`), `env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE`, `inputNeededNotifEnabled` / `agentPushNotifEnabled`, `effortLevel` | `settings.json` `env`, `updateTerminalTitle`, `notifications`, `effortLevel` (key-level splice, comments kept) |
 
 A synced instruction whose rule is gone is removed, and a `skills/` link that repeats a skill `~/.agents/skills`
 already serves is retired. `bin/copilot` is a shim for `claude-code copilot --launcher`: management subcommands
@@ -208,14 +213,18 @@ takes neither) and names `--provider`, `--profile` and `/models`.
 | Source in `~/.claude` | OpenCode target |
 | --- | --- |
 | `CLAUDE.md` | `AGENTS.md` |
-| `rules/*.md` with `tier: core` in `rules/manifest.json` | `opencode.jsonc` `instructions`: `~/` paths to the live files, no copies; the owner's other entries stay |
+| `rules/*.md` with `tier: core` in `rules/manifest.json` | `opencode.jsonc` `instructions`: `~/` paths to the live files, no copies; stale worktree rule paths are retired while the owner's other entries stay |
+| Harness slash commands | `commands/<name>.md` (`verify`, `caps`, `fleet`, `lane`, `dbx`, `ultra-rotate`, `route-usage`, `chat`, `dispatch`) |
 | `agents/*.md` | `agents/<name>.md` with `name`, `steps` (`maxTurns`), `permissions` (from `tools`), `color`; `Plan` and `Explore` are skipped and an earlier generated copy is retired, because OpenCode ships its own |
 | `harness` MCP command | `mcp.servers.harness`; a bare `mcp.harness` from an earlier sync is removed |
 | `settings.json` UI keys, `theme/opencode.json` | `cli.json` `terminal.title`, `animations`, `scroll.speed`, `attention.notifications`, `theme`, each only when `cli.json` does not set it |
 
-The hook plugin (`internal/assets/opencode/harness.js`) pushes the SessionStart and UserPromptSubmit context onto
-`system` in `ctx.session.hook("context")`, which runs for every model step; `generate` never runs for the agent loop.
-It sends `PreCompact` from the `compaction` hook. `event.HookInput` reads OpenCode's `subagent` and `patch` tools.
+The hook plugin (`internal/assets/opencode/harness.js`) pushes SessionStart, UserPromptSubmit, and per-turn
+PreToolUse/PostToolUse/PostToolUseFailure hook context onto `system` in `ctx.session.hook("context")`, which runs for
+every model step; `generate` never runs for the agent loop. On `execute.after` it also applies
+`hookSpecificOutput.updatedToolOutput` to `event.result` so secret masking, help trimming, and `ctxstore` output
+compaction run natively. It sends `PreCompact` from the `compaction` hook. `event.HookInput` reads OpenCode's
+`subagent` and `patch` tools.
 
 A child session (a subagent) gets SubagentStart from its awaited prompt hook, so the start context is in place for
 its first step, and SubagentStop when its turn ends. `bin/opencode` is a shim for `claude-code opencode --launcher`:
@@ -224,12 +233,13 @@ service with the settings overlay (`OPENCODE_CLI_CONFIG_CONTENT`, only the keys 
 
 Pi is a runner: a tools-on Pi leaf gets `CLAUDE.md` and the core rule files by name
 (`--append-system-prompt <file>`, `gateway.PiInstructionFiles`), cold and warm, and keeps `--no-context-files`.
+Because Pi runs with `--no-mcp`, the driver extension (`internal/driver/pi/tools.go`) registers native `glob`,
+`websearch`, `graph_slice`, `ctx_search`, `run_goroutines`, `ctx_batch`, `verify_changes`, and `run_script` tools.
 Its tool calls pass through `.hookd` from the driver's extension (`docs/reference/hooks.md` → Other agents' hook
-files), so `settings.json` deny rows, the `rtk` rewrite and output masking apply. `event.HookInput` reads Pi's
-`edits: [{oldText, newText}]`.
+files), so `settings.json` deny rows, the `rtk` rewrite, output masking, and `PreToolUse`/`PostToolUse` hook context
+(path-scoped rules, post-edit lint, and claim overlaps) apply. `event.HookInput` reads Pi's `edits: [{oldText, newText}]`.
 
-Declared gaps: path-scoped rules reach OpenCode through the hook plugin only; OpenCode has no status line setting;
-hook context is not injected into a Pi leaf.
+Declared gaps: path-scoped rules reach OpenCode through the hook plugin only; OpenCode has no status line setting.
 
 ## Abilities and `Bind`
 

@@ -3,6 +3,7 @@ package vendorcfg
 import (
 	"errors"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -82,17 +83,25 @@ func mapCodexUIKey(key string, value any, out map[string]any) bool {
 func mapCodexUIEnv(env map[string]any, out map[string]any) []loss.Loss {
 	var losses []loss.Loss
 	for _, key := range slices.Sorted(maps.Keys(env)) {
-		if key != "CLAUDE_CODE_DISABLE_TERMINAL_TITLE" {
+		switch key {
+		case "CLAUDE_CODE_DISABLE_TERMINAL_TITLE":
+			enabled, err := strconv.ParseBool(str(env, key))
+			if err != nil {
+				losses = append(losses, codexSettingLoss("env."+key, "expected a boolean environment flag"))
+				continue
+			}
+			if enabled {
+				out["tui.terminal_title"] = []string{}
+			}
+		case "CLAUDE_CODE_SCROLL_SPEED":
+			speed, err := strconv.ParseFloat(str(env, key), 64)
+			if err != nil || math.IsNaN(speed) || math.IsInf(speed, 0) || speed <= 0 {
+				losses = append(losses, codexSettingLoss("env."+key, "expected a positive finite scroll speed"))
+				continue
+			}
+			out["tui.mouse_scroll_speed"] = speed
+		default:
 			losses = append(losses, codexSettingLoss("env."+key, "process environment only; no config value written"))
-			continue
-		}
-		enabled, err := strconv.ParseBool(str(env, key))
-		if err != nil {
-			losses = append(losses, codexSettingLoss("env."+key, "expected a boolean environment flag"))
-			continue
-		}
-		if enabled {
-			out["tui.terminal_title"] = []string{}
 		}
 	}
 	return losses

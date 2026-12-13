@@ -205,10 +205,10 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	if !ok {
 		return allow, nil
 	}
-	dagBlock := h.dagGuidance(in, window, req.Exclude)
+	extra := joinGuideBlocks(h.expandGraphTokens(ctx, in), h.dagGuidance(in, window, req.Exclude))
 	idx, err := h.openIndexWithManifest(ctx, manifest)
 	if idx == nil {
-		return withDAGGuidance(allow, dagBlock), err
+		return withExtraGuidance(allow, extra), err
 	}
 	defer func() { _ = idx.Close() }()
 
@@ -223,26 +223,36 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 		if err == nil && len(unseenPaths) > 0 {
 			_ = instruction.RecordSeenScope(h.stateDir, window, nil, unseenPaths)
 		}
-		return withDAGGuidance(allow, dagBlock), err
+		return withExtraGuidance(allow, extra), err
 	}
 	promoted := false
 	if in.Event == event.UserPromptSubmit && h.jev != nil {
 		res.Hits, promoted = filterPromptLexicalHits(ctx, h.jev, req.Text, res.Hits)
 		if len(res.Hits) == 0 {
-			return withDAGGuidance(allow, dagBlock), nil
+			return withExtraGuidance(allow, extra), nil
 		}
 	}
-	return withDAGGuidance(h.renderDecision(in, window, unseenPaths, res, promoted), dagBlock), nil
+	return withExtraGuidance(h.renderDecision(in, window, unseenPaths, res, promoted), extra), nil
 }
 
-func withDAGGuidance(dec event.HookDecision, dagBlock string) event.HookDecision {
-	if dagBlock == "" {
+func joinGuideBlocks(parts ...string) string {
+	var nonEmpty []string
+	for _, p := range parts {
+		if p != "" {
+			nonEmpty = append(nonEmpty, p)
+		}
+	}
+	return strings.Join(nonEmpty, "\n\n")
+}
+
+func withExtraGuidance(dec event.HookDecision, extra string) event.HookDecision {
+	if extra == "" {
 		return dec
 	}
 	if dec.AdditionalContext == "" {
-		return event.HookDecision{Action: event.ActionContext, Module: ModuleName, AdditionalContext: dagBlock}
+		return event.HookDecision{Action: event.ActionContext, Module: ModuleName, AdditionalContext: extra}
 	}
-	dec.AdditionalContext += "\n\n" + dagBlock
+	dec.AdditionalContext += "\n\n" + extra
 	return dec
 }
 
@@ -375,9 +385,9 @@ func (h *handler) buildRequest(in event.HookInput) (instruction.Request, bool) {
 	if req.Text == "" && len(req.Paths) == 0 && req.Command == "" {
 		return instruction.Request{}, false
 	}
-	// Conversational prompts with no keywords, paths, or command match nothing; skip opening SQLite and seen cache.
+	// Conversational prompts with no keywords, paths, command, or @tokens match nothing; skip opening SQLite.
 	if req.For == instruction.ForPrompt && len(req.Paths) == 0 && req.Command == "" &&
-		!strings.Contains(req.Text, "/") && len(textx.Keywords(req.Text, 1)) == 0 {
+		!strings.Contains(req.Text, "/") && !strings.Contains(req.Text, "@") && len(textx.Keywords(req.Text, 1)) == 0 {
 		return instruction.Request{}, false
 	}
 	return req, true

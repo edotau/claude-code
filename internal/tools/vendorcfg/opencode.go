@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -342,7 +343,7 @@ func CoreRuleFiles(manifestJSON []byte, root string) []string {
 	return out
 }
 
-// MergeOpencodeInstructions keeps the owner's instructions entries and replaces the ones under <root>/rules with files.
+// MergeOpencodeInstructions keeps user entries and replaces current or stale worktree core rule paths with files.
 func MergeOpencodeInstructions(have, files []string, root, home string) []string {
 	tilde := func(p string) string {
 		if rel, err := filepath.Rel(home, p); err == nil && home != "" && !strings.HasPrefix(rel, "..") {
@@ -351,9 +352,17 @@ func MergeOpencodeInstructions(have, files []string, root, home string) []string
 		return p
 	}
 	rulesDir := tilde(filepath.Join(root, "rules")) + "/"
+	suffixes := make([]string, 0, len(files))
+	for _, f := range files {
+		suffixes = append(suffixes, "/rules/"+filepath.Base(f))
+	}
 	var out []string
 	for _, entry := range have {
-		if !strings.HasPrefix(tilde(entry), rulesDir) && !slices.Contains(out, entry) {
+		norm := tilde(entry)
+		if strings.HasPrefix(norm, rulesDir) || isStaleHarnessRule(norm, home, suffixes) {
+			continue
+		}
+		if !slices.Contains(out, entry) {
 			out = append(out, entry)
 		}
 	}
@@ -363,6 +372,28 @@ func MergeOpencodeInstructions(have, files []string, root, home string) []string
 		}
 	}
 	return out
+}
+
+func isStaleHarnessRule(entry, home string, suffixes []string) bool {
+	matched := false
+	for _, suf := range suffixes {
+		if strings.HasSuffix(entry, suf) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return false
+	}
+	if strings.Contains(entry, "/worktrees/") || strings.Contains(entry, "/.claude/rules/") {
+		return true
+	}
+	expanded := entry
+	if rest, ok := strings.CutPrefix(entry, "~/"); ok && home != "" {
+		expanded = filepath.Join(home, filepath.FromSlash(rest))
+	}
+	_, err := os.Stat(expanded)
+	return err != nil
 }
 
 // MapClaudeToOpencodeCLI maps settings.json UI keys and the harness theme onto OpenCode's cli.json keys.

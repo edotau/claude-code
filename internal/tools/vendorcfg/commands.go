@@ -1,0 +1,209 @@
+package vendorcfg
+
+import (
+	"bytes"
+	"cmp"
+	"strings"
+
+	"go.yaml.in/yaml/v4"
+)
+
+// HarnessCommand defines one deterministic harness slash command projected across external agent CLIs.
+type HarnessCommand struct {
+	Name         string
+	CopilotName  string
+	DisplayName  string
+	Description  string
+	ArgumentHint string
+	Body         string
+}
+
+// ProjectedCommand holds one rendered command or skill markdown document.
+type ProjectedCommand struct {
+	Name string
+	File string
+	Data []byte
+}
+
+// CodexProjectedSkill holds a Codex skill directory's SKILL.md and agents/openai.yaml payloads.
+type CodexProjectedSkill struct {
+	Name      string
+	SkillMD   []byte
+	AgentYAML []byte
+}
+
+var harnessCommands = []HarnessCommand{
+	{
+		Name:         "verify",
+		DisplayName:  "Verify Changes",
+		Description:  "Run touched-scope gofmt, build, vet, graph check, caps, markdown, and mods checks concurrently",
+		ArgumentHint: "[--all] [--test] [--base <ref>] [<path>...]",
+		Body: "Run the harness readiness gate with the requested options ($ARGUMENTS).\n\n" +
+			"- Prefer the `harness` MCP tool `verify_changes` (mapping `--all`, `--test`, `--base <ref>`, and positional paths).\n" +
+			"- Otherwise run: `{{BIN}} review verify $ARGUMENTS`\n\n" +
+			"Report pass/fail, each check's status and duration, and any failing output concisely.",
+	},
+	{
+		Name:         "caps",
+		DisplayName:  "Quality Caps",
+		Description:  "Run static Go cap, nesting, comment, and Markdown lint check on touched files",
+		ArgumentHint: "[--base <ref>] [<path>...]",
+		Body: "Run the harness static quality-cap and Markdown lint check with the requested arguments ($ARGUMENTS):\n\n" +
+			"```bash\n{{BIN}} review simplify $ARGUMENTS\n```\n\n" +
+			"Report the checked file count and every finding (`file:line rule [severity] message`).",
+	},
+	{
+		Name:         "fleet",
+		CopilotName:  "fleet-sync",
+		DisplayName:  "Fleet Sync",
+		Description:  "Inspect tailnet harness hosts (default read-only) or sync/install/check across hosts",
+		ArgumentHint: "[status|sync] [--check] [--no-pull] [--no-install] [<host>...]",
+		Body: "Run tailnet harness fleet status or rollout matching the requested arguments ($ARGUMENTS).\n\n" +
+			"- Prefer the `harness` MCP tool `fleet_sync` (default read-only `sync: false`; set `sync: true` only when `sync` is explicitly requested).\n" +
+			"- Otherwise run `{{BIN}} remote sync --status` (or `{{BIN}} remote sync` when `sync` is requested), forwarding `--check`, `--no-pull`, `--no-install`, and host names.\n\n" +
+			"Report each host's HEAD, pull, install, proxy, Databricks, and overall status.",
+	},
+	{
+		Name:         "lane",
+		DisplayName:  "Worktree Lane",
+		Description:  "Manage worktree lanes: status, new (with warm Pi), gate, land, or sweep",
+		ArgumentHint: "[status | new <slug> [--reuse] | gate [<slug>] | land [<slug>] [--clean] | sweep [--dry-run]]",
+		Body: "Run the requested worktree lane lifecycle action ($ARGUMENTS; default `status`).\n\n" +
+			"- Prefer the `harness` MCP tool `worktree_lane` (`action`: `status`, `create`, `gate`, `land`, or `sweep`).\n" +
+			"- Otherwise run the matching `{{BIN}} worktree <subcommand>` (`status`, `create`, `gate`, `land`, `sweep`).\n\n" +
+			"Report the resulting lane table, created path/branch, gate output, or merge-train summary.",
+	},
+	{
+		Name:         "dbx",
+		DisplayName:  "Databricks Check",
+		Description:  "Check Databricks workspace auth and endpoint health table",
+		ArgumentHint: "[--profile <p>] [--refresh] [--discover] [--all] [--full]",
+		Body: "Run the Databricks workspace health check for the requested arguments ($ARGUMENTS):\n\n" +
+			"```bash\n{{BIN}} databricks check --no-import --no-discover $ARGUMENTS\n```\n\n" +
+			"Omit `--no-discover` if `--discover` was requested in `$ARGUMENTS`. Summarize profile auth, serving, and gateway readiness.",
+	},
+	{
+		Name:         "ultra-rotate",
+		DisplayName:  "Ultra Rotate",
+		Description:  "Pick or preview the next Google AI Ultra / Databricks / Gemini rotation slot",
+		ArgumentHint: "[--peek] [--tier frontier|deep|standard] [--include-databricks=false]",
+		Body: "Run the harness rotation picker with the requested arguments ($ARGUMENTS):\n\n" +
+			"```bash\n{{BIN}} gateway ultra-rotate $ARGUMENTS\n```\n\n" +
+			"Return the picked model, bucket, exact dispatch flags, and remaining quota percentages.",
+	},
+	{
+		Name:         "route-usage",
+		DisplayName:  "Route Usage",
+		Description:  "Show token usage and cost rolled up by agent, provider, and model route",
+		ArgumentHint: "[--since <dur>] [--by <dim>]",
+		Body: "Run the harness cost and usage report with the requested arguments ($ARGUMENTS):\n\n" +
+			"```bash\n{{BIN}} usage --cost $ARGUMENTS\n```\n\n" +
+			"Present the per-route token, call, and billed/shadow cost summary.",
+	},
+	{
+		Name:         "chat",
+		DisplayName:  "Agent Chat",
+		Description:  "Read unread peer agent messages or post to @agent / #room in the shared chatroom",
+		ArgumentHint: "[@name|#room <text>]",
+		Body: "Read or send peer agent chatroom messages matching `$ARGUMENTS`.\n\n" +
+			"- If `$ARGUMENTS` is empty: call `harness` MCP `chatroom_read` (or run `{{BIN}} agents msg`).\n" +
+			"- If `$ARGUMENTS` starts with `@name` or `#room` followed by text: call `harness` MCP `chatroom_send` (or run `{{BIN}} chatroom --to <target> --text <message>`).\n\n" +
+			"Report the unread messages or the sent message sequence number.",
+	},
+	{
+		Name:         "dispatch",
+		DisplayName:  "Agent Dispatch",
+		Description:  "Spawn a background dispatch, list running dispatches, or cancel one by id",
+		ArgumentHint: "[list | cancel <id> | [--agent A] [--pool P] [--tier T] [--runner R] <task>]",
+		Body: "Run the requested dispatch action for `$ARGUMENTS`:\n\n" +
+			"- `list` (or empty): run `{{BIN}} agents dashboard --tree --status running`\n" +
+			"- `cancel <id>`: run `{{BIN}} agents cancel <id>`\n" +
+			"- Otherwise: spawn a background dispatch with `{{BIN}} agents dispatch --background` forwarding any allowlisted flags (`--agent`, `--pool`, `--provider`, `--profile`, `--model`, `--tier`, `--effort`, `--runner`, `--workdir`) before `-- <task>`.\n\n" +
+			"Report the dispatch id, route, or running dispatch list.",
+	},
+}
+
+func commandBinary(bin string) string {
+	return cmp.Or(strings.TrimSpace(bin), "claude-code")
+}
+
+func commandBody(cmd HarnessCommand, bin string) string {
+	return strings.ReplaceAll(cmd.Body, "{{BIN}}", commandBinary(bin))
+}
+
+// ProjectOpencodeCommands renders OpenCode global slash commands for ~/.config/opencode/commands/<name>.md.
+func ProjectOpencodeCommands(bin string) []ProjectedCommand {
+	out := make([]ProjectedCommand, 0, len(harnessCommands))
+	for _, cmd := range harnessCommands {
+		header := SyncProvenancePrefix + " (opencode command " + cmd.Name + ") — do not hand-edit. -->\n\n"
+		fm := map[string]any{"description": cmd.Description}
+		doc, err := FormatFrontmatter(fm, header+commandBody(cmd, bin))
+		if err != nil {
+			continue
+		}
+		out = append(out, ProjectedCommand{Name: cmd.Name, File: cmd.Name + ".md", Data: doc})
+	}
+	return out
+}
+
+// ProjectCopilotCommandSkills renders explicit-only Copilot slash commands for $COPILOT_HOME/skills/<name>/SKILL.md.
+func ProjectCopilotCommandSkills(bin string) []ProjectedCommand {
+	out := make([]ProjectedCommand, 0, len(harnessCommands))
+	for _, cmd := range harnessCommands {
+		name := cmp.Or(cmd.CopilotName, cmd.Name)
+		header := SyncProvenancePrefix + " (copilot command " + name + ") — do not hand-edit. -->\n\n"
+		fm := map[string]any{
+			"name":                     name,
+			"description":              cmd.Description,
+			"argument-hint":            cmd.ArgumentHint,
+			"disable-model-invocation": true,
+		}
+		doc, err := FormatFrontmatter(fm, header+commandBody(cmd, bin))
+		if err != nil {
+			continue
+		}
+		out = append(out, ProjectedCommand{Name: name, File: "SKILL.md", Data: doc})
+	}
+	return out
+}
+
+// ProjectCodexCommandSkills renders explicit-only Codex slash-command skills for $CODEX_HOME/skills/<name>/.
+func ProjectCodexCommandSkills(bin string) []CodexProjectedSkill {
+	out := make([]CodexProjectedSkill, 0, len(harnessCommands))
+	for _, cmd := range harnessCommands {
+		header := SyncProvenancePrefix + " (codex command " + cmd.Name + ") — do not hand-edit. -->\n\n"
+		fm := map[string]any{"name": cmd.Name, "description": cmd.Description}
+		skillMD, err := FormatFrontmatter(fm, header+commandBody(cmd, bin))
+		if err != nil {
+			continue
+		}
+		agentYAML, err := renderCodexSkillYAML(cmd)
+		if err != nil {
+			continue
+		}
+		out = append(out, CodexProjectedSkill{Name: cmd.Name, SkillMD: skillMD, AgentYAML: agentYAML})
+	}
+	return out
+}
+
+func renderCodexSkillYAML(cmd HarnessCommand) ([]byte, error) {
+	doc := map[string]any{
+		"interface": map[string]any{
+			"display_name":      cmd.DisplayName,
+			"short_description": cmd.Description,
+		},
+		"policy": map[string]any{
+			"allow_implicit_invocation": false,
+		},
+	}
+	raw, err := yaml.Marshal(doc)
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	buf.WriteString("# GENERATED by claude-code agents sync (codex command ")
+	buf.WriteString(cmd.Name)
+	buf.WriteString(") — do not hand-edit.\n")
+	buf.Write(raw)
+	return buf.Bytes(), nil
+}

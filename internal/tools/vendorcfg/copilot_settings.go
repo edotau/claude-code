@@ -34,8 +34,13 @@ func MapClaudeToCopilotSettings(claudeSettingsJSON []byte, binPath string) (map[
 	if copilotTruthyEnv(stringMap(src["env"])["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"]) {
 		out["updateTerminalTitle"] = false
 	}
-	if on, ok := src["inputNeededNotifEnabled"].(bool); ok && on {
+	if boolTrue(src["inputNeededNotifEnabled"]) || boolTrue(src["agentPushNotifEnabled"]) {
 		out["notifications"] = true
+	}
+	if effort := strings.ToLower(strings.TrimSpace(str(src, "effortLevel"))); slices.Contains(
+		[]string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}, effort,
+	) {
+		out["effortLevel"] = effort
 	}
 	if sl, ok := src["statusLine"].(map[string]any); ok && binPath != "" {
 		line := map[string]any{"type": "command", "command": binPath + " statusline"}

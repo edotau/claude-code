@@ -74,11 +74,41 @@ func trimHelpMap(in map[string]any, hintCmd string, maxLines, maxBytes int) (map
 			cloned = maps.Clone(in)
 		}
 		cloned[key] = trimmed
+		if key == "output" {
+			syncContentTextParts(cloned, text, trimmed)
+		}
 	}
 	if cloned == nil {
 		return in, false
 	}
 	return cloned, true
+}
+
+// syncContentTextParts updates OpenCode-style content text entries that mirror an updated output string.
+func syncContentTextParts(cloned map[string]any, oldText, newText string) {
+	parts, ok := cloned["content"].([]any)
+	if !ok || oldText == "" {
+		return
+	}
+	var updated []any
+	for i, item := range parts {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if cur, _ := m["text"].(string); cur != oldText {
+			continue
+		}
+		if updated == nil {
+			updated = append([]any(nil), parts...)
+		}
+		cp := maps.Clone(m)
+		cp["text"] = newText
+		updated[i] = cp
+	}
+	if updated != nil {
+		cloned["content"] = updated
+	}
 }
 
 // helpCommand reports whether cmd is a single unpiped CLI help invocation and returns a runnable hint command.

@@ -86,9 +86,26 @@ export default {
     const cwd = ctx.location?.directory ?? process.cwd()
     const base = (sessionID) => ({ session_id: sessionID ?? "", cwd })
     const started = new Set()
-    // Hook context per session: the SessionStart text stays for the session, each prompt replaces its own.
+    // Hook context per session: SessionStart stays for the session, prompt/tool context reset each turn.
     const sessionContext = new Map()
     const promptContext = new Map()
+    const toolContext = new Map()
+    const MAX_TOOL_CONTEXT_CHARS = 8192
+    const pushToolContext = (sessionID, text) => {
+      const clean = typeof text === "string" ? text.trim() : ""
+      if (!sessionID || !clean) return
+      const list = toolContext.get(sessionID) ?? []
+      if (list.includes(clean)) return
+      let total = list.reduce((n, s) => n + s.length + 2, 0)
+      if (total + clean.length > MAX_TOOL_CONTEXT_CHARS) {
+        const room = MAX_TOOL_CONTEXT_CHARS - total
+        if (room < 64) return
+        list.push(clean.slice(0, room))
+      } else {
+        list.push(clean)
+      }
+      toolContext.set(sessionID, list)
+    }
     // A subagent is a child session: session.created names its parent, and its turn end is the subagent's stop.
     const children = new Map()
     const sessionDispatches = new Map()
@@ -101,6 +118,7 @@ export default {
       // opencode has no session-start hook, so a session's first prompt stands in for it.
       await ctx.session.hook("prompt", async (event) => {
         const key = event.sessionID ?? ""
+        toolContext.delete(key)
         const first = !started.has(key)
         // Turn end clears the session's dispatch, so a later prompt (a new lease) reads it from the title again.
         const lookup = !process.env.CLAUDE_CODE_DISPATCH_ID && !sessionDispatches.has(key)
@@ -140,8 +158,9 @@ export default {
         try {
           const key = event?.sessionID ?? ""
           if (!Array.isArray(event.system)) return
-          // Two blocks, stable one first: the session text keeps its prompt-cache prefix across prompts.
-          for (const text of [sessionContext.get(key), promptContext.get(key)]) {
+          // Stable blocks first: session text keeps its prompt-cache prefix across prompts; tool context trails.
+          const toolText = toolContext.get(key)?.join("\n\n") ?? ""
+          for (const text of [sessionContext.get(key), promptContext.get(key), toolText]) {
             if (text) event.system.push({ type: "text", text })
           }
         } catch {
@@ -181,13 +200,27 @@ export default {
         }
         const next = reply.hookSpecificOutput?.updatedInput
         if (next && typeof next === "object") event.input = next
+        const ctxText = extractContext(reply)
+        if (ctxText) pushToolContext(event.sessionID ?? "", ctxText)
       }),
       await ctx.tool.hook("execute.after", async (event) => {
         const failed = event.status === "error"
         const payload = { ...base(event.sessionID), tool_name: event.tool, tool_use_id: event.id, tool_input: event.input }
         if (failed) payload.error = String(event.error?.message ?? "")
         else payload.tool_response = event.result
-        await run(failed ? "PostToolUseFailure" : "PostToolUse", payload, 15_000, dispatchEnvFor(event.sessionID))
+        const reply = await run(failed ? "PostToolUseFailure" : "PostToolUse", payload, 15_000, dispatchEnvFor(event.sessionID))
+        const ctxText = extractContext(reply)
+        if (ctxText) pushToolContext(event.sessionID ?? "", ctxText)
+        if (!failed) {
+          const updated = reply.hookSpecificOutput?.updatedToolOutput
+          if (updated !== undefined && updated !== null) {
+            if (typeof updated === "object" && !Array.isArray(updated)) {
+              event.result = updated
+            } else if (typeof updated === "string") {
+              event.result = event.result && typeof event.result === "object" ? { ...event.result, output: updated } : updated
+            }
+          }
+        }
       }),
     ]
 
@@ -208,6 +241,7 @@ export default {
           const extraEnv = dispatchEnvFor(id)
           if (child) detach("SubagentStop", { ...base(child.parent), ...child.agent }, extraEnv)
           else detach("Stop", base(id), extraEnv)
+          toolContext.delete(id)
           sessionDispatches.delete(id)
         }
       } catch {

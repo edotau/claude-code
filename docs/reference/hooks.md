@@ -50,10 +50,10 @@ whose config directory exists. Each entry sets `HARNESS_HOOK_AGENT=<agent>`, whi
 
 | Agent | File | Sync owns | Events | Reply the agent uses |
 | --- | --- | --- | --- | --- |
-| codex | `~/.codex/hooks.json` | handlers that run `.hookd`; other handlers stay | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, SubagentStop, PreCompact, Stop | Claude's document; a rewrite adds `permissionDecision: "allow"`, no `updatedToolOutput` |
-| copilot | `~/.copilot/hooks/claude-code-harness.json` | the whole file | codex's plus PostToolUseFailure; PascalCase keys, so copilot sends Claude's payload | `additionalContext` |
+| codex | `~/.codex/hooks.json` | handlers that run `.hookd`; other handlers stay | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, SubagentStop, PreCompact, Stop | Claude's document; a rewrite adds `permissionDecision: "allow"`, every `"deny"` carries a non-empty reason, no `updatedToolOutput` |
+| copilot | `~/.copilot/hooks/claude-code-harness.json` | the whole file | codex's plus PostToolUseFailure; PascalCase keys, so copilot sends Claude's payload | `additionalContext` (folding `systemMessage` on SessionStart, UserPromptSubmit, PostToolUse, and PostToolUseFailure) |
 | gemini | `~/.gemini/config/hooks.json` | the `claude-code` key | SessionStart, PreToolUse, PostToolUse, Stop | Antigravity's |
-| opencode | `~/.config/opencode/plugins/claude-code-harness.js` | the whole file (`internal/assets/opencode/harness.js`) | a session's first prompt as SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PreCompact, Stop; for a child session SubagentStart and SubagentStop instead of SessionStart, UserPromptSubmit and Stop | context pushed onto `system` each model step, `updatedInput`, deny, ask |
+| opencode | `~/.config/opencode/plugins/claude-code-harness.js` | the whole file (`internal/assets/opencode/harness.js`) | a session's first prompt as SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PreCompact, Stop; for a child session SubagentStart and SubagentStop instead of SessionStart, UserPromptSubmit and Stop | session/prompt/tool context pushed onto `system` each model step, `updatedInput`, `updatedToolOutput`, deny, ask |
 
 - An event is written only when `.hookd --events` lists it. A file that changes is first copied to
   `state/backups/settings/`; a current file is not written and reads `unchanged`.
@@ -65,8 +65,8 @@ whose config directory exists. Each entry sets `HARNESS_HOOK_AGENT=<agent>`, whi
 - The `pi` runner has no hook file: a tools-on Pi leaf loads the driver's own extension
   (`internal/driver/pi/handback.go`), whose `tool_call` listener runs `.hookd PreToolUse` with
   `HARNESS_HOOK_AGENT=pi` (a deny or ask verdict blocks the call with the gate's reason, `updatedInput` rewrites it)
-  and whose `tool_result` listener runs `PostToolUse` or `PostToolUseFailure` (a masked result replaces the output).
-  Hook context is not injected into a leaf, and the `handback` tool is not sent.
+  and whose `tool_result` listener runs `PostToolUse` or `PostToolUseFailure` (a masked result replaces the output and
+  non-empty `PreToolUse`/`PostToolUse` hook context is appended to the tool result). The `handback` tool is not sent.
 
 ## `rewrite` module (`internal/hooks/rewrite`)
 
@@ -95,11 +95,14 @@ trigger matches in full. Word-only matches are pre-filtered at score 7 or more; 
 to 160-character pointers). `claude-code index replay` compares these policies on recorded prompts. A worker subagent
 gets one recall on its brief at `SubagentStart`, with section bodies; the vendor wrappers and `Explore` get none.
 
-On `UserPromptSubmit`, when an interactive prompt describes a multi-step command list or parallelizable actions, `guide`
-also emits a once-per-window `<dag-execution>` advisory (`harness/dag#barrier-free`, `internal/hooks/guide/dag.go`)
-pointing single-agent work to `run_goroutines` and multi-brief dispatches to `agents dispatch --mode goroutines`. In
-interactive Claude Code sessions, the always-on `mods/dag-flow` mod watches `run_goroutines` and `ctx_batch` to draw an
-in-flight DAG band above the prompt and registers `/dag` and `/ultra-rotate`.
+On `UserPromptSubmit` (including Antigravity's `PreInvocation`), `guide` expands up to four `@slice:<target>` and
+`@impact:<target>` tokens outside code spans in-process against the read-only codegraph index
+(`internal/hooks/guide/tokens.go`, skipped when `<codegraph-context>` is already present from `mods/dag-flow`). When an
+interactive prompt describes a multi-step command list or parallelizable actions, `guide` also emits a once-per-window
+`<dag-execution>` advisory (`harness/dag#barrier-free`, `internal/hooks/guide/dag.go`) pointing single-agent work to
+`run_goroutines` and multi-brief dispatches to `agents dispatch --mode goroutines`. In interactive Claude Code sessions,
+the always-on `mods/dag-flow` mod watches `run_goroutines` and `ctx_batch` to draw an in-flight DAG band above the
+prompt and registers `/dag` and `/ultra-rotate`.
 
 ## `remember` module (`internal/hooks/remember`)
 

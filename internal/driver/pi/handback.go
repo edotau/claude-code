@@ -49,9 +49,13 @@ export default function (pi) {
 const hookImport = `import { spawn } from "node:child_process";
 `
 
-// hookListenersJS sends a leaf's tool calls to the hook binary (__HOOK__): a deny or ask verdict blocks the call,
-// updatedInput rewrites it, a masked result replaces the output. A hook that fails or times out has no effect.
+// hookListenersJS runs .hookd on tool calls: enforces deny/ask, applies rewrites/masks, and forwards hook context.
 const hookListenersJS = `  const HOOK = __HOOK__;
+  const pendingHookCtx = new Map();
+  const hookCtxOf = (r) => [r?.systemMessage, r?.hookSpecificOutput?.additionalContext]
+    .filter((s) => typeof s === "string" && s.trim() && !String(s).startsWith("rewrite: wrapped "))
+    .map((s) => s.trim())
+    .join("\n\n");
   const runHook = (event, payload, timeoutMs) => new Promise((resolve) => {
     const done = (r) => resolve(r && typeof r === "object" ? r : {});
     try {
@@ -68,7 +72,8 @@ const hookListenersJS = `  const HOOK = __HOOK__;
   pi.on("tool_call", async (event) => {
     if (event.toolName === "handback") return;
     const call = { tool_name: event.toolName, tool_use_id: event.toolCallId, tool_input: event.input };
-    const out = (await runHook("PreToolUse", call, 10000)).hookSpecificOutput || {};
+    const reply = await runHook("PreToolUse", call, 10000);
+    const out = reply.hookSpecificOutput || {};
     if (out.permissionDecision === "deny" || out.permissionDecision === "ask") {
       return { block: true, reason: out.permissionDecisionReason || "denied by settings.json" };
     }
@@ -76,6 +81,8 @@ const hookListenersJS = `  const HOOK = __HOOK__;
       for (const k of Object.keys(event.input)) delete event.input[k];
       Object.assign(event.input, out.updatedInput);
     }
+    const preCtx = hookCtxOf(reply);
+    if (preCtx && event.toolCallId) pendingHookCtx.set(event.toolCallId, preCtx);
   });
   pi.on("tool_result", async (event) => {
     if (event.toolName === "handback") return;
@@ -85,7 +92,14 @@ const hookListenersJS = `  const HOOK = __HOOK__;
       ? await runHook("PostToolUseFailure", { ...call, error: text }, 15000)
       : await runHook("PostToolUse", { ...call, tool_response: text }, 15000);
     const masked = reply.hookSpecificOutput && reply.hookSpecificOutput.updatedToolOutput;
-    if (typeof masked === "string") return { content: [{ type: "text", text: masked }] };
+    const preCtx = event.toolCallId ? pendingHookCtx.get(event.toolCallId) : "";
+    if (event.toolCallId) pendingHookCtx.delete(event.toolCallId);
+    const postCtx = hookCtxOf(reply);
+    const extra = [preCtx, postCtx].filter(Boolean).join("\n\n");
+    if (typeof masked === "string" || extra) {
+      const base = typeof masked === "string" ? masked : text;
+      return { content: [{ type: "text", text: extra ? (base ? base + "\n\n" + extra : extra) : base }] };
+    }
   });
 `
 
@@ -127,172 +141,6 @@ const pacingListenersJS = `  pi.on("turn_start", (event) => {
   });
 `
 
-// extraToolsJS registers run_goroutines, glob, and websearch on Pi workers so Explore and claude get native tools.
-const extraToolsJS = `  const CC_BIN = process.env.CLAUDE_CODE_BIN || __CC__;
-  const runProc = (bin, argv, stdin, timeout) => new Promise((resolve) => {
-    try {
-      let stdout = "", stderr = "";
-      const child = spawn(bin, argv, { cwd: process.cwd(), env: process.env, stdio: ["pipe", "pipe", "pipe"], timeout });
-      child.stdout.on("data", (c) => (stdout += c));
-      child.stderr.on("data", (c) => (stderr += c));
-      child.on("error", (e) => resolve({ code: -1, stdout, stderr: String(e) }));
-      child.on("close", (code) => resolve({ code: code ?? -1, stdout, stderr }));
-      child.stdin.on("error", () => {});
-      if (stdin !== null) child.stdin.end(stdin); else child.stdin.end();
-    } catch (e) { resolve({ code: -1, stdout: "", stderr: String(e) }); }
-  });
-  if (__WANT_SEARCH__) {
-    pi.registerTool({
-      name: "glob",
-      label: "Glob",
-      description: "Fast file pattern matching across the repository respecting .gitignore (e.g. \"**/*.go\", \"agents/*.md\").",
-      promptSnippet: "Match file paths by glob pattern",
-      parameters: {
-        type: "object",
-        required: ["pattern"],
-        properties: {
-          pattern: { type: "string", description: "Glob pattern to match files against" },
-          path: { type: "string", description: "Optional directory to search within (defaults to cwd)" },
-          limit: { type: "integer", description: "Maximum matching paths to return (default 200)" }
-        }
-      },
-      async execute(_id, params) {
-        const pat = String((params && params.pattern) || "*").trim() || "*";
-        const dir = String((params && params.path) || "").trim();
-        const cap = Math.min(Math.max(1, Number(params && params.limit) || 200), 1000);
-        const argv = ["--files", "--hidden", "-g", "!.git", "-g", pat];
-        if (dir) argv.push(dir);
-        const ran = await runProc("rg", argv, null, 15000);
-        if (ran.code !== 0 && ran.code !== 1) {
-          return { content: [{ type: "text", text: (ran.stderr || "").trim() || ("glob exit " + ran.code) }], isError: true };
-        }
-        const all = (ran.stdout || "").split("\n").map((s) => s.trim()).filter(Boolean);
-        const shown = all.slice(0, cap);
-        if (all.length > cap) shown.push("[truncated: showing " + cap + " of " + all.length + " matches]");
-        return { content: [{ type: "text", text: shown.length > 0 ? shown.join("\n") : "no matches" }] };
-      }
-    });
-    pi.registerTool({
-      name: "websearch",
-      label: "Web Search",
-      description: "Search the web via the harness Tavily/Brave router for documentation, releases, issues, and facts.",
-      promptSnippet: "Search public web pages and documentation",
-      parameters: {
-        type: "object",
-        required: ["query"],
-        properties: {
-          query: { type: "string", description: "Search query string" },
-          include_domain: { type: "string", description: "Optional comma-separated domains to restrict results to" },
-          exclude_domain: { type: "string", description: "Optional comma-separated domains to exclude" },
-          max: { type: "integer", description: "Maximum results (default 5)" },
-          answer: { type: "boolean", description: "Include a synthesized summary when supported" }
-        }
-      },
-      async execute(_id, params) {
-        const q = String((params && params.query) || "").trim();
-        if (!q) return { content: [{ type: "text", text: "websearch: query is required" }], isError: true };
-        const argv = ["network", "websearch", q];
-        if (params && params.include_domain) argv.push("--include-domain", String(params.include_domain));
-        if (params && params.exclude_domain) argv.push("--exclude-domain", String(params.exclude_domain));
-        if (params && params.max) argv.push("--max", String(Math.max(1, Number(params.max) || 5)));
-        if (params && params.answer) argv.push("--answer");
-        const ran = await runProc(CC_BIN, argv, null, 30000);
-        const text = (ran.stdout || "").trim() || (ran.stderr || "").trim() || ("exit " + ran.code);
-        return { content: [{ type: "text", text }], isError: ran.code !== 0 };
-      }
-    });
-    if (typeof extraTools !== "undefined") extraTools.push("glob", "websearch");
-  }
-  if (__WANT_GOROUTINES__) {
-    pi.registerTool({
-      name: "run_goroutines",
-      label: "Run Goroutines",
-      description: "Run non-sequential tasks concurrently in Go goroutines as a barrier-free DAG inside this single agent (no subagent overhead). Tasks declare key, optional after/owns, and script (reading CODEMODE_DEPS), call (<server>.<tool>), slice, or prompt.",
-      promptSnippet: "Run independent scripts, slices, or tool calls concurrently in Go goroutines",
-      parameters: {
-        type: "object",
-        required: ["tasks"],
-        properties: {
-          concurrency: { type: "integer", description: "Max concurrent goroutines (default 8)" },
-          policy: { type: "string", enum: ["all", "fail_fast", "best_effort"], description: "Failure policy" },
-          timeout_ms: { type: "integer", description: "Overall wall-clock timeout in ms" },
-          tasks: {
-            type: "array",
-            items: {
-              type: "object",
-              required: ["key"],
-              properties: {
-                key: { type: "string" },
-                after: { type: "array", items: { type: "string" } },
-                owns: { type: "array", items: { type: "string" } },
-                read_only: { type: "boolean" },
-                language: { type: "string", enum: ["bash", "sh", "python", "javascript", "go"] },
-                script: { type: "string" },
-                call: { type: "string" },
-                args: { type: "object" },
-                slice: {
-                  type: "object",
-                  properties: {
-                    target: { type: "string" },
-                    targets: { type: "array", items: { type: "string" } },
-                    grep: { type: "string" },
-                    fixed_strings: { type: "boolean" },
-                    limit: { type: "integer" },
-                    max_lines: { type: "integer" },
-                    context_lines: { type: "integer" },
-                    callers: { type: "integer" },
-                    no_callers: { type: "boolean" },
-                    tests: { type: "boolean" }
-                  }
-                },
-                prompt: { type: "string" },
-                system_prompt: { type: "string" },
-                timeout_ms: { type: "integer" }
-              }
-            }
-          }
-        }
-      },
-      async execute(_id, params) {
-        const timeout = Math.min(Math.max(1000, Number(params && params.timeout_ms) || 120000), 600000) + 10000;
-        const ran = await runProc(CC_BIN, ["agents", "codemode", "--goroutines", "-"], JSON.stringify(params || {}), timeout);
-        let text = (ran.stdout || "").trim() || (ran.stderr || "").trim() || ("exit " + ran.code);
-        try {
-          const doc = JSON.parse(ran.stdout);
-          if (doc && Array.isArray(doc.tasks)) {
-            const lines = ["goroutines: status=" + doc.status + " tasks=" + doc.tasks.length + " duration_ms=" + (doc.duration_ms || 0)];
-            for (const t of doc.tasks) {
-              lines.push("--- [" + t.key + "] status=" + t.status + " (" + (t.duration_ms || 0) + "ms) ---");
-              if (t.error) lines.push("error: " + t.error);
-              if (t.output && typeof t.output.stdout === "string" && t.output.stdout.trim()) lines.push(t.output.stdout.trim());
-              else if (t.output !== undefined && t.output !== null) lines.push(JSON.stringify(t.output));
-            }
-            text = lines.join("\n");
-          }
-        } catch {}
-        return { content: [{ type: "text", text }], isError: ran.code !== 0 };
-      }
-    });
-    if (typeof extraTools !== "undefined") extraTools.push("run_goroutines");
-  }
-`
-
-func extraToolsSource(hookBin string, wantSearch, wantGoroutines bool) string {
-	if !wantSearch && !wantGoroutines {
-		return ""
-	}
-	ccBin := "claude-code"
-	if hookBin != "" {
-		ccBin = filepath.Join(filepath.Dir(hookBin), "claude-code")
-	}
-	r := strings.NewReplacer(
-		"__CC__", strconv.Quote(ccBin),
-		"__WANT_SEARCH__", strconv.FormatBool(wantSearch),
-		"__WANT_GOROUTINES__", strconv.FormatBool(wantGoroutines),
-	)
-	return r.Replace(extraToolsJS)
-}
-
 // hookListeners is the listener source for hookBin; "" when no hook binary is wired.
 func hookListeners(hookBin string) string {
 	if hookBin == "" {
@@ -333,17 +181,22 @@ const poolSetupCmd = "turn-setup"
 const poolHandbackExt = `export default function (pi) {
   let turn = {};
   let baseTools = null;
-  const CUSTOM = ["handback", "codemode", "run_goroutines", "glob", "websearch"];
+  const CUSTOM = ["handback", "codemode", "run_goroutines", "glob", "websearch", "graph_slice", "ctx_search", "ctx_batch", "verify_changes", "run_script"];
   const ensureBase = () => {
     if (!baseTools) baseTools = pi.getActiveTools().filter((t) => !CUSTOM.includes(t));
   };
   const withReadExtras = (list) => {
     const out = [...list];
     if (out.includes("read") || out.includes("grep") || out.includes("find")) {
-      if (!out.includes("glob")) out.push("glob");
-      if (!out.includes("websearch")) out.push("websearch");
+      for (const t of ["glob", "websearch", "graph_slice", "ctx_search"]) {
+        if (!out.includes(t)) out.push(t);
+      }
     }
-    if (out.includes("bash") && !out.includes("run_goroutines")) out.push("run_goroutines");
+    if (out.includes("bash")) {
+      for (const t of ["run_goroutines", "ctx_batch", "verify_changes", "run_script"]) {
+        if (!out.includes(t)) out.push(t);
+      }
+    }
     return out;
   };
   const drop = () => {
@@ -373,18 +226,18 @@ const poolHandbackExt = `export default function (pi) {
       maxTurns: cfg.max_turns || 0, deadlineMs: cfg.deadline_ms || 0, startedAt: Date.now(), turnIndex: 0,
     };
     Object.assign(process.env, turn.env);
+    const PASSTHROUGH = ["glob", "websearch", "graph_slice", "ctx_search", "run_goroutines", "ctx_batch", "verify_changes", "run_script"];
     let active = Array.isArray(cfg.allowed_tools)
-      ? [...new Set([...baseTools.filter((t) => cfg.allowed_tools.includes(t)), ...cfg.allowed_tools.filter((t) => ["glob", "websearch", "run_goroutines"].includes(t))])]
+      ? [...new Set([...baseTools.filter((t) => cfg.allowed_tools.includes(t)), ...cfg.allowed_tools.filter((t) => PASSTHROUGH.includes(t))])]
       : withReadExtras(baseTools);
     if (cfg.disallow_write) {
       active = active.filter((t) => t !== "write" && t !== "edit");
     }
-    if (cfg.codemode === "on" && !active.includes("run_goroutines")) {
-      active.push("run_goroutines");
-    }
     if (cfg.codemode === "on") {
       process.env.CODEMODE = "on";
-      if (!active.includes("codemode")) active.push("codemode");
+      for (const t of ["codemode", "run_goroutines", "run_script"]) {
+        if (!active.includes(t)) active.push(t);
+      }
     }
     pi.setActiveTools(active);
     if (cfg.handback) registerHandback(cfg.handback);
@@ -497,6 +350,16 @@ func mapPiToolToken(tok string) []string {
 		return []string{"codemode"}
 	case "run_goroutines":
 		return []string{"run_goroutines"}
+	case "graph_slice":
+		return []string{"graph_slice"}
+	case "ctx_search":
+		return []string{"ctx_search"}
+	case "ctx_batch":
+		return []string{"ctx_batch"}
+	case "verify_changes":
+		return []string{"verify_changes"}
+	case "run_script":
+		return []string{"run_script"}
 	default:
 		return nil
 	}
@@ -511,9 +374,11 @@ func coldExtraTools(spec subagents.LaunchSpec) (wantSearch bool, wantGoroutines 
 		return true, true
 	}
 	wantSearch = slices.Contains(list, "read") || slices.Contains(list, "grep") ||
-		slices.Contains(list, "glob") || slices.Contains(list, "websearch")
+		slices.Contains(list, "glob") || slices.Contains(list, "websearch") ||
+		slices.Contains(list, "graph_slice") || slices.Contains(list, "ctx_search")
 	wantGoroutines = slices.Contains(list, "bash") || slices.Contains(list, "codemode") ||
-		slices.Contains(list, "run_goroutines")
+		slices.Contains(list, "run_goroutines") || slices.Contains(list, "ctx_batch") ||
+		slices.Contains(list, "verify_changes") || slices.Contains(list, "run_script")
 	return wantSearch, wantGoroutines
 }
 
