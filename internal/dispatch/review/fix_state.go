@@ -39,7 +39,8 @@ type LoopState struct {
 	Deferred      []subagents.Finding `json:"deferred"`
 	Held          []subagents.Finding `json:"held,omitempty"`            // wait for the task that owns HeldFor to land
 	HeldFor       []string            `json:"held_for,omitempty"`        // the next task's paths the held findings touch
-	ReviewPatchID string              `json:"review_patch_id,omitempty"` // ledger of the unlanded fix diff Open came from
+	ReviewPatchID string              `json:"review_patch_id,omitempty"` // ledger of the unlanded fix diff's review
+	FixOpen       []subagents.Finding `json:"fix_open,omitempty"`        // that review's findings; Open stays the patch's own
 	Restacked     []string            `json:"restacked,omitempty"`
 	LoopCompleted bool                `json:"loop_completed"`
 	Status        string              `json:"status"`
@@ -59,7 +60,7 @@ type (
 func NewLoopOrchestrator(agentName string, maxIterations int, stateDir string, handler LoopHandler) *LoopOrchestrator {
 	return workflow.NewLoopOrchestrator(agentName, maxIterations, handler, workflow.LoopHooks[LoopState]{
 		Normalize: normalizeLoopState,
-		IsDone:    func(st LoopState) bool { return st.LoopCompleted || len(st.Open) == 0 },
+		IsDone:    func(st LoopState) bool { return st.LoopCompleted || len(st.Open)+len(st.FixOpen) == 0 },
 		OnRunning: func(st LoopState, iter int) LoopState {
 			st.Iteration, st.Status, st.UpdatedAt = iter, "running", time.Now().UTC()
 			return st
@@ -105,9 +106,10 @@ func finalizeMaxIterations(state LoopState) LoopState {
 	if blocking == nil {
 		blocking = []subagents.Finding{}
 	}
-	state.Open = blocking
-	state.Deferred = append(state.Deferred, nonBlocking...)
-	state.LoopCompleted = len(blocking) == 0
+	fixBlocking, fixRest := SplitBlockingFindings(state.FixOpen, status.SeverityLow)
+	state.Open, state.FixOpen = blocking, fixBlocking
+	state.Deferred = append(append(state.Deferred, nonBlocking...), fixRest...)
+	state.LoopCompleted = len(blocking)+len(fixBlocking) == 0
 	state.Status = "max_iterations"
 	state.UpdatedAt = time.Now().UTC()
 	return state

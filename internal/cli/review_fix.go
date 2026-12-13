@@ -401,13 +401,13 @@ func executeLoopOrchestrator(
 	if len(finalState.Deferred) > 0 {
 		_ = appendDeferredTechdebt(finalState.Repo, finalState)
 	}
-	if err == nil && finalState.Status == "max_iterations" && finalState.ReviewPatchID != "" && len(finalState.Open) == 0 {
-		// The round cap filed what was left as techdebt (owner, 2026-12-09), so the reviewed fixes land without it.
+	if err == nil && finalState.Status == "max_iterations" && finalState.ReviewPatchID != "" && len(finalState.FixOpen) == 0 {
+		// The round cap filed what was left on the fixes as techdebt (owner, 2026-12-09), so they land without it.
 		err = landFixLane(ctx, finalState)
 	}
 	rep.Round = finalState.Iteration
 	rep.LoopCompleted = finalState.LoopCompleted
-	rep.Actionable = verb.NonNilSlice(finalState.Open)
+	rep.Actionable = verb.NonNilSlice(append(finalState.Open, finalState.FixOpen...))
 	rep.DeferredTechdebt = verb.NonNilSlice(finalState.Deferred)
 	return rep, err
 }
@@ -458,7 +458,7 @@ func reviewAndLandFixes(
 	if err != nil {
 		return st, err
 	}
-	st.Head, st.LastCommit, st.ReviewPatchID = head, head, ""
+	st.Head, st.LastCommit, st.ReviewPatchID, st.FixOpen = head, head, "", nil
 	if head != base {
 		// Reviewed from the lane's own tree: the static pre-pass reads files on disk, and the main checkout's are stale.
 		rev, err := execReviewLoop(ctx, review.Config{Repo: ln.Path, Base: base, Head: head, Rounds: 1, Bar: bar}, 0)
@@ -476,21 +476,26 @@ func reviewAndLandFixes(
 			}
 		case status.ReviewFixRequired:
 			st.ReviewPatchID = last.ReviewedPatchID
+			st.FixOpen = openLoopFindings(st, st.ReviewPatchID, bar, maxFindings)
 		default:
 			return st, fmt.Errorf("review of the fixes was not judged; they stay unlanded in %s", ln.Path)
 		}
 	}
-	st.Open = openLoopFindings(st, bar, maxFindings)
-	st.LoopCompleted = len(st.Open) == 0
+	// The patch's own findings stay in Open beside the fix review's, so the round cap decides on both.
+	st.Open = openLoopFindings(st, st.PatchID, bar, maxFindings)
+	st.LoopCompleted = len(st.Open)+len(st.FixOpen) == 0
 	return st, nil
 }
 
-// openLoopFindings reads what is still open: on the unlanded fix diff when its review asked for fixes, else on
-// the patch the loop was started for, less the findings still held for a task that has not landed.
-func openLoopFindings(st review.LoopState, bar status.Severity, maxFindings int) []subagents.Finding {
-	ledger, ok, err := review.ReadLedger(paths.StateDir(), cmp.Or(st.ReviewPatchID, st.PatchID))
+// openLoopFindings reads what one ledger still has open (the loop's patch, or the unlanded fix diff's review),
+// less the findings still held for a task that has not landed.
+func openLoopFindings(st review.LoopState, patchID string, bar status.Severity, maxFindings int) []subagents.Finding {
+	ledger, ok, err := review.ReadLedger(paths.StateDir(), patchID)
 	if err != nil || !ok {
-		return st.Open
+		if patchID == st.PatchID {
+			return st.Open
+		}
+		return nil
 	}
 	// Round 0 keeps every finding actionable; the loop's own cap files the non-blocking rest as techdebt.
 	open, _ := partitionFixFindings(ledger, bar, maxFindings, 0, st.MaxIterations)
@@ -510,10 +515,10 @@ func landFixLane(ctx context.Context, st review.LoopState) error {
 	return nil
 }
 
-// releaseHeldFixes starts the fix loop for findings that waited on a task whose files this land delivered; it
-// reports and never fails the land (R40).
-func releaseHeldFixes(ctx context.Context, repo string, result lane.TrainResult, w io.Writer) {
-	if result.After == "" || result.After == result.Before {
+// releaseHeldFixes starts the fix loop for findings that waited on a task whose files a land just delivered
+// (before..after on the target); it reports and never fails the land (R40).
+func releaseHeldFixes(ctx context.Context, repo, before, after string, w io.Writer) {
+	if after == "" || after == before {
 		return
 	}
 	stateDir := paths.StateDir()
@@ -521,7 +526,7 @@ func releaseHeldFixes(ctx context.Context, repo string, result lane.TrainResult,
 	if len(held) == 0 {
 		return
 	}
-	landed, err := gitx.DiffNames(ctx, repo, result.Before, result.After)
+	landed, err := gitx.DiffNames(ctx, repo, before, after)
 	if err != nil {
 		fmt.Fprintf(w, "review fix: held findings not released: %v\n", err)
 		return
@@ -643,19 +648,29 @@ func partitionFixFindings(
 
 // buildLoopStepPrompt briefs one fixer; committing, reviewing and landing its edits stay with the caller.
 func buildLoopStepPrompt(st review.LoopState) string {
-	patchID := cmp.Or(st.ReviewPatchID, st.PatchID)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Fix open review findings (%s) for patch %s (iteration %d/%d) inside the single reused worktree %s.\n",
-		cmp.Or(st.Level, defaultReviewFixLevel), patchID, st.Iteration, st.MaxIterations, st.WorktreeDir)
-	b.WriteString("Do NOT create a new worktree; work in this lane.\nFindings:\n")
-	for _, f := range st.Open {
-		fmt.Fprintf(&b, "- [%s] %s (%s:%d): %s\n", f.Severity, f.ID, f.File, f.Line, f.Claim)
-	}
-	fmt.Fprintf(&b, "Verify with go build ./..., go vet ./... and claude-code graph check, then settle every fixed "+
-		"finding in one call with claude-code review settle %s <id>... --resolution fix --reason <why>.\n", patchID)
-	b.WriteString("Leave your edits uncommitted: the caller commits them in this lane and reviews again. " +
+		cmp.Or(st.Level, defaultReviewFixLevel), st.PatchID, st.Iteration, st.MaxIterations, st.WorktreeDir)
+	b.WriteString("Do NOT create a new worktree; work in this lane.\n")
+	writeFindingsBrief(&b, "Findings", st.PatchID, st.Open)
+	writeFindingsBrief(&b, "Findings a review raised on the fixes already committed in this lane", st.ReviewPatchID, st.FixOpen)
+	b.WriteString("Verify with go build ./..., go vet ./... and claude-code graph check before settling.\n" +
+		"Leave your edits uncommitted: the caller commits them in this lane and reviews again. " +
 		"Do not commit, land or remove the lane.\n")
 	return b.String()
+}
+
+// writeFindingsBrief lists one ledger's findings with the settle call that names that ledger's patch id.
+func writeFindingsBrief(b *strings.Builder, title, patchID string, findings []subagents.Finding) {
+	if len(findings) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "%s:\n", title)
+	for _, f := range findings {
+		fmt.Fprintf(b, "- [%s] %s (%s:%d): %s\n", f.Severity, f.ID, f.File, f.Line, f.Claim)
+	}
+	fmt.Fprintf(b, "Settle every one you fix in one call: claude-code review settle %s <id>... --resolution fix "+
+		"--reason <why>.\n", patchID)
 }
 
 func runSyncFixDispatch(ctx context.Context, workdir, pool, prompt string) (string, error) {

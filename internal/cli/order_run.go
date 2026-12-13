@@ -338,10 +338,15 @@ func (p *planLanes) finish(ctx context.Context, w io.Writer) error {
 	}
 	msg := textx.Truncate("chore(plan): land "+p.doc.ID.Slug(), 72)
 	start := time.Now()
+	targetRef := "refs/heads/" + p.collector.Target + "^{commit}"
+	before, _ := gitx.RevParse(ctx, p.repo, targetRef)
 	d, err := lane.Deliver(ctx, lane.DeliverOpts{Repo: p.repo, Lane: p.collector, Message: msg})
 	p.note(start, workflow.FinishEvent{Phase: "land", Changed: d.Landed, Error: errText(err, d.Reason)})
 	if err != nil || !d.Landed {
 		return errors.Join(err, fmt.Errorf("collector not landed on %s (%s)", p.collector.Target, d.Reason))
+	}
+	if after, err := gitx.RevParse(ctx, p.repo, targetRef); err == nil && before != "" {
+		releaseHeldFixes(ctx, p.repo, before, after, w) // the plan's tasks are the ones held fixes waited for
 	}
 	fmt.Fprintf(w, "plan run: landed %s on %s\n", p.collector.Branch, p.collector.Target)
 	return lane.Remove(ctx, p.repo, string(p.collector.Name), false)
