@@ -60,6 +60,7 @@ var FamilyAgents = map[string]route.AgentID{
 
 // SimplifyReport is report-only: the files checked and every cap, nesting, comment and Markdown finding.
 type SimplifyReport struct {
+	Schema   int               `json:"schema,omitempty"`
 	Repo     string            `json:"repo"`
 	Base     string            `json:"base,omitempty"`
 	Files    []string          `json:"files"`

@@ -8,6 +8,8 @@
 
 import {
   arr,
+  bool,
+  cliBinary,
   disposeAll,
   isObject,
   num,
@@ -18,12 +20,20 @@ import {
   type Host,
   type JsonObject,
   type Mod,
+  type SubmitRewrite,
 } from '../shared/host'
 
 const DAG_BAND = 'dag-flow'
+const OPS_BAND = 'ops-flow'
 const ULTRA_SCHEMAS = [1] as const
+const OPS_SCHEMAS = [1] as const
+const OPS_TIMEOUT_MS = 180_000
+const EXPAND_TIMEOUT_MS = 3_000
+const MAX_GRAPH_EXPANSIONS = 4
+const MAX_EXPANSION_CHARS = 3_000
 const KEY_PREVIEW = 4
 const TIERS: ReadonlySet<string> = new Set(['frontier', 'deep', 'standard'])
+const TOKEN_SAFE = /^[A-Za-z0-9_./:#-]+$/
 const SETUP =
   'in-session: run_goroutines (always on) + <dag-execution> prompt hint; ' +
   'multi-agent: claude-code agents dispatch --brief defaults to --mode goroutines'
@@ -125,6 +135,222 @@ export const renderRotation = (doc: JsonObject): string => {
   )
 }
 
+const withOpsBand = async <T>(host: Host, line: string, fn: () => Promise<T>): Promise<T> => {
+  host.ui.setBand(OPS_BAND, [line], 'prompt')
+  try {
+    return await fn()
+  } finally {
+    host.ui.setBand(OPS_BAND, null, 'prompt')
+  }
+}
+
+export const parseVerifyArgs = (args: string): { readonly flags: readonly string[] } | { readonly error: string } => {
+  const tokens = args.trim() === '' ? [] : args.trim().split(/\s+/)
+  const flags: string[] = []
+  const paths: string[] = []
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i] ?? ''
+    if (token === '--all' || token === '--test') flags.push(token)
+    else if (token === '--base' || token.startsWith('--base=')) {
+      const ref = token === '--base' ? (tokens[++i] ?? '') : token.slice('--base='.length)
+      if (!TOKEN_SAFE.test(ref)) return { error: `--base wants a git ref, got '${ref}'` }
+      flags.push('--base', ref)
+    } else if (token.startsWith('-')) return { error: `unknown option '${token}'` }
+    else if (TOKEN_SAFE.test(token)) paths.push(token)
+    else return { error: `invalid path '${token}'` }
+  }
+  return { flags: [...flags, ...paths] }
+}
+
+export const renderVerify = (doc: JsonObject): string => {
+  const passed = bool(doc['passed'])
+  const checks = arr(doc['checks']).filter(isObject)
+  const lines = [
+    `verify (${str(doc['scope'], 'touched')}): ${passed ? 'pass' : 'fail'}  checks=${checks.length}  files=${num(doc['files'])}  ${num(doc['duration_ms'])}ms`,
+  ]
+  const note = str(doc['note'])
+  if (note !== '') lines.push(`  ${note}`)
+  for (const c of checks) {
+    const st = str(c['status'], '?').toUpperCase().padEnd(4)
+    const name = str(c['name'], '?').padEnd(10)
+    const summary = str(c['summary'])
+    lines.push(`  ${name} ${st} ${String(num(c['duration_ms'])).padStart(5)}ms${summary !== '' ? `  ${summary}` : ''}`)
+    const out = str(c['output']).trim()
+    if (str(c['status']) === 'fail' && out !== '') lines.push(out)
+  }
+  return lines.join('\n')
+}
+
+export const parseFleetArgs = (
+  args: string,
+): { readonly mode: 'status' | 'sync'; readonly flags: readonly string[] } | { readonly error: string } => {
+  const tokens = args.trim() === '' ? [] : args.trim().split(/\s+/)
+  let mode: 'status' | 'sync' = 'status'
+  let start = 0
+  if (tokens[0] === 'sync' || tokens[0] === 'status') {
+    mode = tokens[0]
+    start = 1
+  }
+  const flags: string[] = mode === 'status' ? ['--status'] : []
+  const hosts: string[] = []
+  for (let i = start; i < tokens.length; i++) {
+    const token = tokens[i] ?? ''
+    if (token === '--check' || token === '--no-pull' || token === '--no-install') flags.push(token)
+    else if (token.startsWith('-')) return { error: `unknown option '${token}'` }
+    else if (TOKEN_SAFE.test(token)) hosts.push(token)
+    else return { error: `invalid host '${token}'` }
+  }
+  return { mode, flags: [...flags, ...hosts] }
+}
+
+export const renderFleet = (doc: JsonObject): string => {
+  const hosts = arr(doc['hosts']).filter(isObject)
+  const lines = [`HOST                 HEAD       PULL       INSTALL  PROXY      DBX              STATUS`]
+  for (const h of hosts) {
+    const dirty = num(h['dirty'])
+    const head = dirty > 0 ? `${str(h['head'], '?')}*${dirty}` : str(h['head'], '?')
+    const dbx = str(h['databricks']) || '-'
+    lines.push(
+      `${str(h['host'], '?').padEnd(20)} ${head.padEnd(10)} ${str(h['pull'], '-').padEnd(10)} ` +
+        `${str(h['install'], '-').padEnd(8)} ${str(h['proxy'], '-').padEnd(10)} ${dbx.padEnd(16)} ` +
+        `${str(h['status'], '?')} (${num(h['duration_ms'])}ms)`,
+    )
+    const detail = str(h['detail']).trim()
+    if (str(h['status']) === 'failed' && detail !== '') lines.push(`  ${detail.replace(/\n+/g, ' | ').slice(0, 120)}`)
+  }
+  for (const s of arr(doc['skipped'])) if (str(s) !== '') lines.push(`skipped: ${str(s)}`)
+  lines.push(`fleet ${str(doc['mode'], 'status')}: ${hosts.length} host(s) in ${num(doc['duration_ms'])}ms`)
+  return lines.join('\n')
+}
+
+export const parseLaneArgs = (
+  args: string,
+): { readonly action: string; readonly argv: readonly string[]; readonly band?: string } | { readonly error: string } => {
+  const tokens = args.trim() === '' ? [] : args.trim().split(/\s+/)
+  const action = tokens[0] ?? 'status'
+  const rest = tokens.slice(1)
+  if (action === 'status' || action === 'list') {
+    return { action: 'status', argv: ['worktree', 'status', '--schema', '--format', 'json'] }
+  }
+  if (action === 'new' || action === 'create') {
+    const reuse = rest.includes('--reuse')
+    const slug = rest.find(t => !t.startsWith('-')) ?? ''
+    if (slug === '' || !TOKEN_SAFE.test(slug)) return { error: 'usage: /lane new <slug> [--reuse]' }
+    return {
+      action: 'create',
+      argv: ['worktree', 'create', ...(reuse ? ['--reuse'] : []), slug, '--format', 'json'],
+      band: `lane · creating ${slug} (and warming pi worker)…`,
+    }
+  }
+  if (action === 'gate') {
+    const slug = rest[0] ?? ''
+    if (slug !== '' && !TOKEN_SAFE.test(slug)) return { error: `invalid lane '${slug}'` }
+    return {
+      action: 'gate',
+      argv: ['worktree', 'gate', ...(slug !== '' ? [slug] : []), '--format', 'json'],
+      band: `lane · running build+vet gate${slug !== '' ? ` on ${slug}` : ''}…`,
+    }
+  }
+  if (action === 'land') {
+    const clean = rest.includes('--clean')
+    const slug = rest.find(t => !t.startsWith('-')) ?? ''
+    if (slug !== '' && !TOKEN_SAFE.test(slug)) return { error: `invalid lane '${slug}'` }
+    return {
+      action: 'land',
+      argv: ['worktree', 'land', ...(clean ? ['--clean'] : []), ...(slug !== '' ? [slug] : []), '--format', 'json'],
+      band: `lane · landing merge train${slug !== '' ? ` (${slug})` : ''}…`,
+    }
+  }
+  if (action === 'sweep' || action === 'clean') {
+    const dry = rest.includes('--dry-run')
+    return { action: 'sweep', argv: ['worktree', 'sweep', ...(dry ? ['--dry-run'] : []), '--format', 'json'] }
+  }
+  return { error: 'usage: /lane [status | new <slug> [--reuse] | gate [<slug>] | land [<slug>] [--clean] | sweep [--dry-run]]' }
+}
+
+export const renderLane = (action: string, doc: JsonObject): string => {
+  if (action === 'status') {
+    const lanes = arr(doc['lanes']).filter(isObject)
+    if (lanes.length === 0) return 'lanes: 0 active'
+    return [
+      `lanes: ${lanes.length}`,
+      ...lanes.map(l => {
+        const flags = [str(l['status']), ...(bool(l['dirty']) ? ['dirty'] : []), ...(bool(l['queued']) ? ['queued'] : [])].filter(Boolean)
+        return `  ${str(l['name'], '?').padEnd(26)} -> ${str(l['target'], 'main').padEnd(10)} +${num(l['ahead'])} -${num(l['behind'])}  ${flags.join(' ')}`
+      }),
+    ].join('\n')
+  }
+  if (action === 'create') {
+    const verb = bool(doc['reused']) ? 'reused' : 'created'
+    return `${verb} lane ${str(doc['name'], '?')}  path=${str(doc['path'])}  branch=${str(doc['branch'])}`
+  }
+  if (action === 'gate') {
+    const ok = bool(doc['passed'])
+    const head = `gate ${str(doc['lane']) || str(doc['dir'])}: ${ok ? 'pass' : `fail (exit ${num(doc['exit_code'])})`} (${num(doc['duration_ms'])}ms)`
+    const out = str(doc['output']).trim()
+    return !ok && out !== '' ? `${head}\n${out}` : head
+  }
+  if (action === 'land') {
+    const landed = arr(doc['landed']).filter(isObject)
+    const ejected = arr(doc['ejected']).filter(isObject)
+    const waiting = arr(doc['waiting'])
+    const lines = [`landed ${landed.length}, ejected ${ejected.length}, waiting ${waiting.length}`]
+    for (const r of landed) lines.push(`  landed  ${str(r['lane'])} ${str(r['tip_oid'])}`)
+    for (const r of ejected) lines.push(`  ejected ${str(r['lane'])} (${str(r['reason'])})`)
+    return lines.join('\n')
+  }
+  const removed = arr(doc['removed']).length
+  const branches = arr(doc['branches']).length
+  const skipped = arr(doc['skipped']).length
+  return `${bool(doc['dry_run']) ? 'would remove' : 'removed'} ${removed} worktree(s), ${branches} branch(es); kept ${skipped}`
+}
+
+// Strips fenced code blocks and inline backtick spans before scanning for `@slice:` / `@impact:` tokens.
+const stripCodeSpans = (text: string): string =>
+  text.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]+`/g, ' ')
+
+export const findGraphTokens = (text: string): readonly { readonly kind: 'slice' | 'impact'; readonly target: string }[] => {
+  if (!text.includes('@slice:') && !text.includes('@impact:')) return []
+  const cleaned = stripCodeSpans(text)
+  const seen = new Set<string>()
+  const out: { readonly kind: 'slice' | 'impact'; readonly target: string }[] = []
+  const re = /(?:^|\s)@(slice|impact):([A-Za-z0-9_./:#-]+)(?=\s|$|[.,;?!])/g
+  for (const match of cleaned.matchAll(re)) {
+    const kind = match[1] === 'impact' ? 'impact' : 'slice'
+    const target = match[2] ?? ''
+    const key = `${kind}:${target}`
+    if (target === '' || seen.has(key)) continue
+    seen.add(key)
+    out.push({ kind, target })
+    if (out.length >= MAX_GRAPH_EXPANSIONS) break
+  }
+  return out
+}
+
+const graphSubmitRewriter = (host: Host): SubmitRewrite => async text => {
+  const tokens = findGraphTokens(text)
+  if (tokens.length === 0) return undefined
+  const bin = await cliBinary(host)
+  const blocks = await Promise.all(
+    tokens.map(async tok => {
+      const argv =
+        tok.kind === 'slice'
+          ? [bin, 'graph', 'slice', '--no-callers', '--max-lines', '80', tok.target]
+          : [bin, 'graph', 'impact', tok.target]
+      const ran = await host.process.run(argv, { timeoutMs: EXPAND_TIMEOUT_MS }).catch(() => null)
+      if (ran === null || ran.exitCode !== 0) return null
+      const body = ran.stdout.trim()
+      if (body === '' || body === 'none') return null
+      const clipped = body.length > MAX_EXPANSION_CHARS ? `${body.slice(0, MAX_EXPANSION_CHARS)}\n…[truncated]` : body
+      return `### @${tok.kind}:${tok.target}\n${clipped}`
+    }),
+  )
+  const kept = blocks.filter((b): b is string => b !== null)
+  if (kept.length === 0) return undefined
+  host.ui.notify(`expanded ${kept.length} codegraph token(s)`)
+  return `${text}\n\n<codegraph-context>\n${kept.join('\n\n')}\n</codegraph-context>`
+}
+
 const dagFlow: Mod = host => {
   const tracker = dagTracker(host)
   const dag = host.commands.register(
@@ -144,7 +370,60 @@ const dagFlow: Mod = host => {
       return { text: doc.ok ? renderRotation(doc.value) : `ultra-rotate: ${doc.error}` }
     },
   )
-  return disposeAll([tracker, dag, rotate])
+  const verify = host.commands.register(
+    {
+      name: 'verify',
+      description: 'Run touched-scope gofmt, build, vet, graph, caps, markdown, and mods checks concurrently',
+      argumentHint: '[--all] [--test] [--base <ref>] [<path>...]',
+    },
+    async args => {
+      const parsed = parseVerifyArgs(args)
+      if ('error' in parsed) return { text: `verify: ${parsed.error}` }
+      const doc = await withOpsBand(host, 'verify · running parallel readiness gate…', () =>
+        runDocument(host, ['review', 'verify', ...parsed.flags, '--format', 'json'], OPS_SCHEMAS, {
+          allowNonZeroExit: true,
+          timeoutMs: OPS_TIMEOUT_MS,
+        }),
+      )
+      return { text: doc.ok ? renderVerify(doc.value) : `verify: ${doc.error}` }
+    },
+  )
+  const fleet = host.commands.register(
+    {
+      name: 'fleet',
+      description: 'Inspect tailnet hosts (default) or sync/install/check across hosts',
+      argumentHint: '[status|sync] [--check] [--no-install] [<host>...]',
+    },
+    async args => {
+      const parsed = parseFleetArgs(args)
+      if ('error' in parsed) return { text: `fleet: ${parsed.error}` }
+      const label = parsed.mode === 'sync' ? 'fleet · syncing tailnet hosts…' : 'fleet · checking tailnet hosts…'
+      const doc = await withOpsBand(host, label, () =>
+        runDocument(host, ['remote', 'sync', ...parsed.flags, '--format', 'json'], OPS_SCHEMAS, {
+          allowNonZeroExit: true,
+          timeoutMs: OPS_TIMEOUT_MS,
+        }),
+      )
+      return { text: doc.ok ? renderFleet(doc.value) : `fleet: ${doc.error}` }
+    },
+  )
+  const laneCmd = host.commands.register(
+    {
+      name: 'lane',
+      description: 'Manage worktree lanes: status, new (with warm Pi), gate, land, sweep',
+      argumentHint: '[status | new <slug> | gate [<slug>] | land [<slug>] [--clean] | sweep]',
+    },
+    async args => {
+      const parsed = parseLaneArgs(args)
+      if ('error' in parsed) return { text: `lane: ${parsed.error}` }
+      const run = () =>
+        runDocument(host, parsed.argv, OPS_SCHEMAS, { allowNonZeroExit: true, timeoutMs: OPS_TIMEOUT_MS })
+      const doc = parsed.band !== undefined ? await withOpsBand(host, parsed.band, run) : await run()
+      return { text: doc.ok ? renderLane(parsed.action, doc.value) : `lane: ${doc.error}` }
+    },
+  )
+  const expand = host.prompt.onSubmit(graphSubmitRewriter(host))
+  return disposeAll([tracker, dag, rotate, verify, fleet, laneCmd, expand])
 }
 
 export default dagFlow

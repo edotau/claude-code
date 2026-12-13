@@ -15,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/lane"
 	"github.com/edotau/claude-code/internal/dispatch/review"
+	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/gitx"
 	"github.com/edotau/claude-code/internal/verb"
@@ -34,6 +35,7 @@ func worktreeSpec() verb.Spec {
 		Commands: []verb.Command{
 			{Name: "commit", Group: "LANES", Summary: "commit every change in the lane; AI-attribution footers are rejected", Run: runWorktreeCommit},
 			{Name: "create", Group: "LANES", Summary: "add a linked worktree on a new branch and record the lane", Run: runWorktreeCreate},
+			{Name: "gate", Group: "LANES", Summary: "run build and vet readiness gate in a lane or the current checkout", Run: runWorktreeGate},
 			{Name: "remove", Group: "LANES", Summary: "delete the lane's worktree, branch and refs", Run: runWorktreeRemove},
 			{Name: "status", Group: "LANES", Summary: "list lanes with ahead, behind, dirty and queued state", Run: runWorktreeStatus, Alias: "list"},
 			{Name: "sweep", Group: "LANES", Summary: "remove merged worktrees whose recorded owner process is dead", Run: runWorktreeSweep, Alias: "clean"},
@@ -82,8 +84,24 @@ func parseWorktree(fs *flag.FlagSet, args []string, streams verb.IO, n int, with
 }
 
 type worktreeCreateOut struct {
+	Schema int `json:"schema"`
 	subagents.Lane
 	Reused bool `json:"reused,omitempty"`
+}
+
+type worktreeStatusDoc struct {
+	Schema int          `json:"schema"`
+	Lanes  []lane.State `json:"lanes"`
+}
+
+type worktreeGateOut struct {
+	Schema     int    `json:"schema"`
+	Lane       string `json:"lane,omitempty"`
+	Dir        string `json:"dir"`
+	Passed     bool   `json:"passed"`
+	ExitCode   int    `json:"exit_code"`
+	DurationMS int64  `json:"duration_ms"`
+	Output     string `json:"output,omitempty"`
 }
 
 func createOrReuseLane(
@@ -119,8 +137,9 @@ func runWorktreeCreate(ctx context.Context, args []string, streams verb.IO) int 
 	if err != nil {
 		return verb.FailRuntime(streams, "worktree create", err)
 	}
+	gateway.WarmDaemonPiPool(ctx, ln.Path)
 	if parsed.format == "json" {
-		return verb.WriteJSONExit(streams, worktreeCreateOut{Lane: ln, Reused: reused})
+		return verb.WriteJSONExit(streams, worktreeCreateOut{Schema: 1, Lane: ln, Reused: reused})
 	}
 	action := "created"
 	if reused {
@@ -134,6 +153,7 @@ func runWorktreeCreate(ctx context.Context, args []string, streams verb.IO) int 
 func runWorktreeStatus(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("worktree status", flag.ContinueOnError)
 	only := fs.String("lane", "", "show only this lane")
+	schema := fs.Bool("schema", false, "wrap JSON output in a schema-1 object ({schema, lanes})")
 	parsed, code := parseWorktree(fs, args, streams, 0, true)
 	if code != -1 {
 		return code
@@ -152,11 +172,83 @@ func runWorktreeStatus(ctx context.Context, args []string, streams verb.IO) int 
 		return verb.FailRuntime(streams, "worktree status", fmt.Errorf("no lane named %q", *only))
 	}
 	if parsed.format == "json" {
+		if *schema {
+			return verb.WriteJSONExit(streams, worktreeStatusDoc{Schema: 1, Lanes: rows})
+		}
 		return verb.WriteJSONExit(streams, rows)
 	}
 	fmt.Fprintf(streams.Out, "%d lanes\n", len(rows))
 	for _, state := range rows {
 		writeLaneState(streams.Out, state)
+	}
+	return verb.ExitOK
+}
+
+func runWorktreeGate(ctx context.Context, args []string, streams verb.IO) int {
+	fs := flag.NewFlagSet("worktree gate", flag.ContinueOnError)
+	gateCmd := fs.String("gate-cmd", "", "shell command replacing the go build and go vet gate")
+	parsed, code := parseWorktree(fs, args, streams, -1, true)
+	if code != -1 {
+		return code
+	}
+	if len(parsed.pos) > 1 {
+		verb.PaintUsage(streams.Err, verb.SubUsage(fs, "[<lane>]"))
+		return verb.ExitUsage
+	}
+	dir, laneName, err := resolveGateTarget(ctx, parsed.repo, parsed.pos)
+	if err != nil {
+		return verb.FailRuntime(streams, "worktree gate", err)
+	}
+	var cmdArgs []string
+	if strings.TrimSpace(*gateCmd) != "" {
+		cmdArgs = []string{*gateCmd}
+	}
+	res, err := lane.RunGate(ctx, dir, cmdArgs...)
+	if err != nil {
+		return verb.FailRuntime(streams, "worktree gate", err)
+	}
+	out := worktreeGateOut{
+		Schema: 1, Lane: laneName, Dir: dir, Passed: res.Passed,
+		ExitCode: res.ExitCode, DurationMS: res.Elapsed.Milliseconds(), Output: strings.TrimSpace(res.Output),
+	}
+	return writeWorktreeGate(streams, parsed.format, out)
+}
+
+func resolveGateTarget(ctx context.Context, repo string, pos []string) (string, string, error) {
+	if len(pos) == 0 {
+		return repo, "", nil
+	}
+	ln, _, ok, err := lane.Load(ctx, repo, ids.LaneName(pos[0]))
+	if err != nil {
+		return "", "", err
+	}
+	if !ok {
+		return "", "", fmt.Errorf("no lane named %q", pos[0])
+	}
+	return ln.Path, pos[0], nil
+}
+
+func writeWorktreeGate(streams verb.IO, format string, out worktreeGateOut) int {
+	if format == "json" {
+		if jc := verb.WriteJSONExit(streams, out); jc != verb.ExitOK {
+			return jc
+		}
+	} else {
+		state := "pass"
+		if !out.Passed {
+			state = fmt.Sprintf("fail (exit %d)", out.ExitCode)
+		}
+		target := out.Dir
+		if out.Lane != "" {
+			target = out.Lane
+		}
+		fmt.Fprintf(streams.Out, "gate %s: %s (%dms)\n", target, state, out.DurationMS)
+		if out.Output != "" && !out.Passed {
+			fmt.Fprintln(streams.Out, out.Output)
+		}
+	}
+	if !out.Passed {
+		return verb.ExitRuntime
 	}
 	return verb.ExitOK
 }

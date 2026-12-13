@@ -16,6 +16,7 @@ export type RunOptions = {
   readonly timeoutMs?: number
   readonly cwd?: string
   readonly env?: Readonly<Record<string, string>>
+  readonly allowNonZeroExit?: boolean
 }
 
 // A long-running child: stdout arrives one line at a time; `done` settles when the child exits.
@@ -171,6 +172,7 @@ export type DispatchBand = {
 
 // Answers the text to use in place of the one given; undefined keeps it.
 export type TextRewrite = (text: string) => string | undefined
+export type SubmitRewrite = (text: string) => Promise<string | undefined> | string | undefined
 
 // Live in-memory token, rate-limit, and prompt-cache metrics pushed by the engine at zero API token cost.
 export type SessionMetrics = {
@@ -222,7 +224,7 @@ export type Host = {
     // Rewrites what one edit puts in the box (typed, pasted or dragged text) before it lands.
     onInput(rewrite: TextRewrite): Disposable
     // Rewrites a prompt's text as it is submitted, so the model reads what a token in the box stood for.
-    onSubmit(rewrite: TextRewrite): Disposable
+    onSubmit(rewrite: SubmitRewrite): Disposable
   }
   readonly env: {
     get(name: string): Promise<string | undefined>
@@ -356,6 +358,10 @@ export const runDocument = async (
     return fail(`could not run ${argv[0]} (${err instanceof Error ? err.message : String(err)})`)
   }
   if (ran.exitCode !== 0) {
+    if (options.allowNonZeroExit === true && ran.stdout.trim().startsWith('{')) {
+      const parsed = parseDocument(ran.stdout, accepted)
+      if (parsed.ok) return parsed
+    }
     const why = firstLine(ran.stderr) || firstLine(ran.stdout) || `exit ${ran.exitCode}`
     return fail(`${args.slice(0, 2).join(' ')}: ${why}`)
   }
@@ -544,6 +550,18 @@ export const rewritten = (rewrites: ReadonlySet<TextRewrite>, text: string): str
       out = rewrite(out) ?? out
     } catch {
       // A broken rewrite leaves the text as it came.
+    }
+  }
+  return out
+}
+
+export const rewrittenAsync = async (rewrites: ReadonlySet<SubmitRewrite>, text: string): Promise<string> => {
+  let out = text
+  for (const rewrite of rewrites) {
+    try {
+      out = (await rewrite(out)) ?? out
+    } catch {
+      // A broken submit rewrite leaves the prompt untouched (R40).
     }
   }
   return out

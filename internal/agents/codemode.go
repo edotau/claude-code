@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
@@ -35,9 +37,12 @@ func codemodeOptions() codemode.Options {
 	return codemode.Options{
 		LoadCapabilities: gateway.LoadCapabilities,
 		LoadMCPJSON:      LoadMCPJSONServers,
-		RegisterExtra:    registerChatroomMCPTools,
-		Prompt:           codemodePromptCaller{},
-		ListSwarm:        func(parent ids.DispatchID) any { return ListSwarmChildren(parent) },
+		RegisterExtra: func(s *mcp.Server) {
+			registerChatroomMCPTools(s)
+			registerOpsMCPTools(s)
+		},
+		Prompt:    codemodePromptCaller{},
+		ListSwarm: func(parent ids.DispatchID) any { return ListSwarmChildren(parent) },
 		RunSwarm: func(ctx context.Context, raw json.RawMessage) (any, error) {
 			var req SwarmRequest
 			if err := json.Unmarshal(raw, &req); err != nil {

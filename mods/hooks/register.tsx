@@ -33,6 +33,7 @@ import type {
   SessionMetrics,
   StatusLineRenderer,
   StreamHandle,
+  SubmitRewrite,
   TextRewrite,
   ToolCall,
   ToolDimmer,
@@ -52,6 +53,7 @@ import {
   renderStatusText,
   resultLinesOf,
   rewritten,
+  rewrittenAsync,
   shouldDim,
   tellAll,
 } from '../shared/host'
@@ -91,7 +93,7 @@ type Tools = {
   // Each command as the typeahead last listed it (`command.describe`), by name without the slash.
   readonly described: Map<string, CommandUsage>
   readonly inputRewrites: Set<TextRewrite>
-  readonly submitRewrites: Set<TextRewrite>
+  readonly submitRewrites: Set<SubmitRewrite>
   readonly view: View
   readonly chatroom: ChatroomView
   readonly dispatches: DispatchView
@@ -1052,7 +1054,7 @@ export const register: Register = on => {
 
   // What a mod's token in the box stood for goes to the model; a slash command's line takes no rewrite.
   on('prompt.submit', async (_$, e, next) => {
-    const text = e.command ? e.text : rewritten(tools.submitRewrites, e.text)
+    const text = e.command ? e.text : await rewrittenAsync(tools.submitRewrites, e.text)
     tools.dispatches.promptEmpty = true
     tools.dispatches.selectedId = null
     return next(text === e.text ? e : { ...e, text })

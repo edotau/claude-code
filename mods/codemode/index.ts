@@ -36,6 +36,9 @@ export const GOROUTINES_TOOL_NAME = 'run_goroutines'
 export const SLICE_TOOL_NAME = 'graph_slice'
 export const CTX_SEARCH_TOOL_NAME = 'ctx_search'
 export const CTX_BATCH_TOOL_NAME = 'ctx_batch'
+export const VERIFY_TOOL_NAME = 'verify_changes'
+export const FLEET_TOOL_NAME = 'fleet_sync'
+export const LANE_TOOL_NAME = 'worktree_lane'
 const DEFAULT_SCRIPT_TIMEOUT_MS = 120_000
 const MAX_SCRIPT_TIMEOUT_MS = 600_000
 
@@ -436,6 +439,101 @@ const ctxBatchArgsOf = (input: unknown): Result<readonly string[]> => {
 const formatCtxBatchDoc = (doc: JsonObject): string =>
   `[ctx_batch: ${num(doc['commands_run'])} cmds (${num(doc['failed'])} failed), ${num(doc['raw_bytes'])}B -> ${num(doc['returned_bytes'])}B, indexed=${str(doc['path'])}]\n${str(doc['content'])}`
 
+export const VERIFY_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    paths: { type: 'array', items: { type: 'string' }, description: 'Optional repo paths instead of git diff' },
+    base: { type: 'string', description: 'Base git ref for touched discovery (default main)' },
+    all: { type: 'boolean', description: 'Check entire repo instead of touched files' },
+    test: { type: 'boolean', description: 'Also run go test -race on touched packages' },
+  },
+}
+
+export const FLEET_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    hosts: { type: 'array', items: { type: 'string' }, description: 'Tailnet host names/prefixes (empty = auto)' },
+    sync: { type: 'boolean', description: 'True to pull+install; false/omitted runs read-only status' },
+    no_pull: { type: 'boolean', description: 'Skip git pull --ff-only when sync=true' },
+    no_install: { type: 'boolean', description: 'Skip make install when sync=true' },
+    check_dbx: { type: 'boolean', description: 'Run databricks check --no-discover --no-import' },
+  },
+}
+
+export const LANE_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['action'],
+  properties: {
+    action: { type: 'string', enum: ['status', 'create', 'gate', 'land', 'sweep'], description: 'Lane action' },
+    lane: { type: 'string', description: 'Lane slug (required for create; optional for gate/land)' },
+    base: { type: 'string', description: 'Base branch/revision for create' },
+    reuse: { type: 'boolean', description: 'Reuse an existing clean lane on create' },
+    message: { type: 'string', description: 'Commit message before landing' },
+    clean: { type: 'boolean', description: 'Remove landed lanes immediately on land' },
+    gate_cmd: { type: 'string', description: 'Custom gate command for gate/land' },
+    dry_run: { type: 'boolean', description: 'Preview removals on sweep' },
+  },
+}
+
+const verifyArgsOf = (input: unknown): Result<readonly string[]> => {
+  if (!isObject(input)) return { ok: false, error: `${VERIFY_TOOL_NAME}: input must be an object` }
+  const argv: string[] = ['review', 'verify', '--format', 'json']
+  if (str(input['base']).trim() !== '') argv.push('--base', str(input['base']).trim())
+  if (bool(input['all'])) argv.push('--all')
+  if (bool(input['test'])) argv.push('--test')
+  argv.push(...strList(input['paths']).map(p => p.trim()).filter(Boolean))
+  return { ok: true, value: argv }
+}
+
+const fleetArgsOf = (input: unknown): Result<readonly string[]> => {
+  if (!isObject(input)) return { ok: false, error: `${FLEET_TOOL_NAME}: input must be an object` }
+  const argv: string[] = ['remote', 'sync', '--format', 'json']
+  if (!bool(input['sync'])) argv.push('--status')
+  if (bool(input['no_pull'])) argv.push('--no-pull')
+  if (bool(input['no_install'])) argv.push('--no-install')
+  if (bool(input['check_dbx'])) argv.push('--check')
+  argv.push(...strList(input['hosts']).map(h => h.trim()).filter(Boolean))
+  return { ok: true, value: argv }
+}
+
+const laneArgsOf = (input: unknown): Result<readonly string[]> => {
+  if (!isObject(input)) return { ok: false, error: `${LANE_TOOL_NAME}: input must be an object` }
+  const action = str(input['action']).trim()
+  const slug = str(input['lane']).trim()
+  if (action === 'status') return { ok: true, value: ['worktree', 'status', '--schema', '--format', 'json'] }
+  if (action === 'create') {
+    if (slug === '') return { ok: false, error: `${LANE_TOOL_NAME}: create requires lane` }
+    const argv = ['worktree', 'create', '--format', 'json']
+    if (str(input['base']).trim() !== '') argv.push('--base', str(input['base']).trim())
+    if (bool(input['reuse'])) argv.push('--reuse')
+    argv.push(slug)
+    return { ok: true, value: argv }
+  }
+  if (action === 'gate') {
+    const argv = ['worktree', 'gate', '--format', 'json']
+    if (str(input['gate_cmd']).trim() !== '') argv.push('--gate-cmd', str(input['gate_cmd']).trim())
+    if (slug !== '') argv.push(slug)
+    return { ok: true, value: argv }
+  }
+  if (action === 'land') {
+    const argv = ['worktree', 'land', '--format', 'json']
+    if (bool(input['clean'])) argv.push('--clean')
+    if (str(input['gate_cmd']).trim() !== '') argv.push('--gate-cmd', str(input['gate_cmd']).trim())
+    if (str(input['message']).trim() !== '') argv.push('-m', str(input['message']).trim())
+    if (slug !== '') argv.push(slug)
+    return { ok: true, value: argv }
+  }
+  if (action === 'sweep') {
+    const argv = ['worktree', 'sweep', '--format', 'json']
+    if (bool(input['dry_run'])) argv.push('--dry-run')
+    return { ok: true, value: argv }
+  }
+  return { ok: false, error: `${LANE_TOOL_NAME}: unknown action '${action}'` }
+}
+
 const describeMode = (ability: Ability | null): string =>
   ability === null
     ? `codemode: off (CODEMODE unset); ${GOROUTINES_TOOL_NAME} and ${SLICE_TOOL_NAME} are available`
@@ -523,6 +621,57 @@ const codemode: Mod = async host => {
             return { text: doc.ok ? formatCtxBatchDoc(doc.value) : `${CTX_BATCH_TOOL_NAME}: ${doc.error}` }
           } catch (err) {
             return { text: `${CTX_BATCH_TOOL_NAME}: ${errorText(err)}` }
+          }
+        },
+      ),
+      host.tools.register(
+        {
+          name: VERIFY_TOOL_NAME,
+          description: 'Run touched-scope gofmt, build, vet, graph check, caps, markdown, mods, and optional tests concurrently.',
+          inputSchema: VERIFY_TOOL_SCHEMA,
+        },
+        async input => {
+          const argv = verifyArgsOf(input)
+          if (!argv.ok) return { text: argv.error }
+          try {
+            const doc = await runDocument(host, argv.value, RESULT_SCHEMAS, { allowNonZeroExit: true, timeoutMs: 180_000 })
+            return { text: doc.ok ? JSON.stringify(doc.value) : `${VERIFY_TOOL_NAME}: ${doc.error}` }
+          } catch (err) {
+            return { text: `${VERIFY_TOOL_NAME}: ${errorText(err)}` }
+          }
+        },
+      ),
+      host.tools.register(
+        {
+          name: FLEET_TOOL_NAME,
+          description: 'Inspect tailnet harness hosts (default read-only) or pass sync=true to fast-forward, install, and check.',
+          inputSchema: FLEET_TOOL_SCHEMA,
+        },
+        async input => {
+          const argv = fleetArgsOf(input)
+          if (!argv.ok) return { text: argv.error }
+          try {
+            const doc = await runDocument(host, argv.value, RESULT_SCHEMAS, { allowNonZeroExit: true, timeoutMs: 180_000 })
+            return { text: doc.ok ? JSON.stringify(doc.value) : `${FLEET_TOOL_NAME}: ${doc.error}` }
+          } catch (err) {
+            return { text: `${FLEET_TOOL_NAME}: ${errorText(err)}` }
+          }
+        },
+      ),
+      host.tools.register(
+        {
+          name: LANE_TOOL_NAME,
+          description: 'Deterministic worktree lane lifecycle: status, create (with warm Pi pre-start), gate, land, or sweep.',
+          inputSchema: LANE_TOOL_SCHEMA,
+        },
+        async input => {
+          const argv = laneArgsOf(input)
+          if (!argv.ok) return { text: argv.error }
+          try {
+            const doc = await runDocument(host, argv.value, RESULT_SCHEMAS, { allowNonZeroExit: true, timeoutMs: 180_000 })
+            return { text: doc.ok ? JSON.stringify(doc.value) : `${LANE_TOOL_NAME}: ${doc.error}` }
+          } catch (err) {
+            return { text: `${LANE_TOOL_NAME}: ${errorText(err)}` }
           }
         },
       ),

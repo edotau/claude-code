@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
@@ -36,6 +38,10 @@ func (a piPoolAdapter) RunStream(
 		return false, err
 	}
 	return a.pool.Run(ctx, req, onLine)
+}
+
+func (a piPoolAdapter) Warm(cwd string, tools bool) {
+	a.pool.Warm(cwd, tools)
 }
 
 func (a piPoolAdapter) Stats() daemon.WorkerStats {
@@ -273,4 +279,19 @@ func DaemonPiPoolRun(ctx context.Context) pi.PoolRunFunc {
 	return func(ctx context.Context, req pi.PoolRequest, onLine func(line []byte) error) error {
 		return client.RunStream(ctx, req, onLine)
 	}
+}
+
+// WarmDaemonPiPool asks the running proxy daemon to pre-start a tools-enabled Pi worker in cwd (best-effort).
+func WarmDaemonPiPool(ctx context.Context, cwd string) {
+	dir := strings.TrimSpace(cwd)
+	if dir == "" {
+		return
+	}
+	wctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	addr, tok, ok := daemonClientAuth(wctx, route.AgentClaude)
+	if !ok {
+		return
+	}
+	_ = daemon.NewWorkerClient(addr, tok).Warm(wctx, dir, true)
 }

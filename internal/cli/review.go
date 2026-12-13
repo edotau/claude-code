@@ -48,6 +48,7 @@ func reviewSpec() verb.Spec {
 		Commands: []verb.Command{
 			{Name: "diff", Group: "INPUT", Summary: "list the committed file diffs, patch id and reviewer shards", Run: runReviewDiff},
 			{Name: "simplify", Group: "INPUT", Summary: "report size, nesting, comment and Markdown findings on files", Run: runReviewSimplify},
+			{Name: "verify", Group: "INPUT", Summary: "run touched-scope build, vet, graph, caps, markdown and mod checks concurrently", Run: runReviewVerify},
 			{Name: "run", Group: "REVIEW", Summary: "static pre-pass plus other-family reviewers; prints the ledger", Run: runReviewLoop, Alias: "loop"},
 			{Name: "fix", Group: "REVIEW", Summary: "reuse one review-fix worktree and dispatch async fixes (3-round cap)", Run: runReviewFix},
 			{Name: "settle", Group: "REVIEW", Summary: "record a resolution for one open finding in the review ledger", Run: runReviewSettle},
@@ -151,7 +152,7 @@ func runReviewSimplify(ctx context.Context, args []string, streams verb.IO) int 
 	if err != nil {
 		return verb.FailRuntime(streams, "review simplify", err)
 	}
-	report := review.SimplifyReport{Repo: root, Files: pos}
+	report := review.SimplifyReport{Schema: 1, Repo: root, Files: pos}
 	if len(pos) == 0 {
 		report.Base = *base
 		if report.Files, err = review.ChangedSinceBase(ctx, root, *base); err != nil {

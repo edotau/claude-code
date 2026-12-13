@@ -39,6 +39,7 @@ type SweepSkipped struct {
 
 // SweepReport lists completed actions, or planned actions under DryRun; errors may accompany partial progress.
 type SweepReport struct {
+	Schema   int            `json:"schema"`
 	DryRun   bool           `json:"dry_run"`
 	Removed  []string       `json:"removed"`
 	Branches []string       `json:"branches"`
@@ -58,8 +59,9 @@ type cleaner struct {
 func Sweep(ctx context.Context, repo string, opts SweepOptions) (SweepReport, error) {
 	c, err := newCleaner(ctx, repo, opts)
 	if err != nil {
-		return SweepReport{DryRun: opts.DryRun}, err
+		return SweepReport{Schema: 1, DryRun: opts.DryRun}, err
 	}
+	c.report.Schema = 1
 	trees, err := gitx.WorktreeList(ctx, repo)
 	if err != nil {
 		return c.report, err

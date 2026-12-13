@@ -28,6 +28,7 @@ type TrainOptions struct {
 
 // TrainResult reports one run. Holder is set, and Leader false, when a live leader already owns the train.
 type TrainResult struct {
+	Schema   int                     `json:"schema"`
 	Leader   bool                    `json:"leader"`
 	Holder   *Holder                 `json:"holder,omitempty"`
 	Before   string                  `json:"before,omitempty"`
@@ -64,12 +65,12 @@ func RunTrain(ctx context.Context, opts TrainOptions) (result TrainResult, err e
 	}
 	leader, holder, err := AcquireLeader(ctx, opts.Repo, opts.Target)
 	if errors.Is(err, ErrLeaderBusy) {
-		return TrainResult{Holder: holder}, nil
+		return TrainResult{Schema: 1, Holder: holder}, nil
 	}
 	if err != nil {
-		return TrainResult{}, err
+		return TrainResult{Schema: 1}, err
 	}
-	t := &train{opts: opts, leader: leader, verdicts: make(map[string]GateResult), result: TrainResult{Leader: true}}
+	t := &train{opts: opts, leader: leader, verdicts: make(map[string]GateResult), result: TrainResult{Schema: 1, Leader: true}}
 	defer func() {
 		result = t.result
 		err = errors.Join(err, t.close(context.WithoutCancel(ctx)))

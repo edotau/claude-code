@@ -24,9 +24,16 @@ type WorkerStats struct {
 	Misses  int64 `json:"misses"`
 }
 
+// WarmRequest asks the persistent worker pool to pre-start one idle worker for cwd.
+type WarmRequest struct {
+	Cwd   string `json:"cwd"`
+	Tools bool   `json:"tools"`
+}
+
 // WorkerRunner runs one pooled RPC job and streams raw JSONL records to onLine.
 type WorkerRunner interface {
 	RunStream(ctx context.Context, req json.RawMessage, onLine func(line []byte) error) (warm bool, err error)
+	Warm(cwd string, tools bool)
 	Stats() WorkerStats
 }
 
@@ -47,9 +54,23 @@ func (s *Server) serveWorkers(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(s.cfg.Workers.Stats())
 	case rest == "/run" && r.Method == http.MethodPost:
 		s.handleWorkerRun(w, r)
+	case rest == "/warm" && r.Method == http.MethodPost:
+		s.handleWorkerWarm(w, r)
 	default:
 		http.Error(w, "method or path not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func (s *Server) handleWorkerWarm(w http.ResponseWriter, r *http.Request) {
+	var req WarmRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil || strings.TrimSpace(req.Cwd) == "" {
+		http.Error(w, "invalid warm request", http.StatusBadRequest)
+		return
+	}
+	s.cfg.Workers.Warm(strings.TrimSpace(req.Cwd), req.Tools)
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(`{"ok":true}` + "\n"))
 }
 
 func (s *Server) handleWorkerRun(w http.ResponseWriter, r *http.Request) {
@@ -129,6 +150,32 @@ func (c *WorkerClient) RunStream(ctx context.Context, req any, onLine func(line 
 		return errors.New("daemon workers: " + strings.TrimSpace(string(msg)))
 	}
 	return readNDJSON(resp.Body, onLine)
+}
+
+// Warm asks the daemon worker pool to pre-start an idle worker in cwd; failures are returned to the caller.
+func (c *WorkerClient) Warm(ctx context.Context, cwd string, tools bool) error {
+	raw, err := json.Marshal(WarmRequest{Cwd: cwd, Tools: tools})
+	if err != nil {
+		return err
+	}
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+workerPathPrefix+"/warm", bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	hreq.Header.Set("Content-Type", "application/json")
+	if c.token != "" {
+		hreq.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(hreq)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return errors.New("daemon workers warm: " + strings.TrimSpace(string(msg)))
+	}
+	return nil
 }
 
 func readNDJSON(r io.Reader, onLine func(line []byte) error) error {

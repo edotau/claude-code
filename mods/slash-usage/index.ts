@@ -266,6 +266,100 @@ export const isHelpBashCall = (call: ToolCall): boolean => {
   return rest.slice(0, -1).every(arg => SUBCOMMAND_WORD.test(arg))
 }
 
+// Reports whether a Bash tool call is a single unpiped read-only verification command whose passing output can dim.
+const isMechanicalVerifyCall = (call: ToolCall): boolean => {
+  if (call.name !== 'Bash' || !isObject(call.input)) return false
+  const cmd = str(call.input['command']).trim()
+  if (cmd === '' || /[|;&\n]/.test(cmd)) return false
+  const words = unwrapTokens(cmd.split(/\s+/).filter(w => w !== '' && !/^\d?>&?\d?$/.test(w)))
+  const base = baseOf(words[0] ?? '')
+  const sub = words[1] ?? ''
+  const sub2 = words[2] ?? ''
+  if (base === 'gofmt' && words.includes('-l')) return true
+  if (base === 'go' && sub === 'vet') return true
+  if (base === 'golangci-lint' && sub === 'run') return true
+  if (base === 'mdsmith' && sub === 'check') return true
+  if (base === 'tsc' && words.includes('--noEmit')) return true
+  if (base === 'claude-code' && sub === 'graph' && sub2 === 'check') return true
+  if (base === 'claude-code' && sub === 'review' && (sub2 === 'simplify' || sub2 === 'verify')) return true
+  return false
+}
+
+export const isDimmedBashCall = (call: ToolCall): boolean => isHelpBashCall(call) || isMechanicalVerifyCall(call)
+
+const DBX_SCHEMAS = [1] as const
+const CAPS_SCHEMAS = [1] as const
+const SAFE_ARG = /^[A-Za-z0-9_./:@-]+$/
+
+const parseDbxArgs = (args: string): { readonly argv: readonly string[] } | { readonly error: string } => {
+  const tokens = args.trim() === '' ? [] : args.trim().split(/\s+/)
+  const start = tokens[0] === 'check' ? 1 : 0
+  const flags: string[] = ['databricks', 'check', '--no-import']
+  let discover = false
+  for (let i = start; i < tokens.length; i++) {
+    const token = tokens[i] ?? ''
+    if (token === '--discover') discover = true
+    else if (token === '--refresh' || token === '--all' || token === '--full') flags.push(token)
+    else if (token === '--profile' || token === '-p') {
+      const val = tokens[++i] ?? ''
+      if (!SAFE_ARG.test(val)) return { error: `--profile wants a profile name, got '${val}'` }
+      flags.push('--profile', val)
+    } else if (token.startsWith('--profile=')) {
+      const val = token.slice('--profile='.length)
+      if (!SAFE_ARG.test(val)) return { error: `--profile wants a profile name, got '${val}'` }
+      flags.push('--profile', val)
+    } else return { error: `unknown option '${token}'` }
+  }
+  if (!discover) flags.push('--no-discover')
+  flags.push('--format', 'json')
+  return { argv: flags }
+}
+
+const renderDbxCheck = (doc: JsonObject): string => {
+  const profiles = arr(doc['profiles']).filter(isObject)
+  if (profiles.length === 0) return 'dbx: no configured Databricks profiles'
+  const lines = ['PROFILE  SP     OAUTH  SERVING  GATEWAY  STATUS']
+  for (const p of profiles) {
+    const sp = isObject(p['sp']) ? str(p['sp']['health'], '-') : '-'
+    const oauth = isObject(p['user_oauth']) ? str(p['user_oauth']['health'], '-') : '-'
+    const serving = `${num(p['ready_endpoints'])}/${num(p['total_endpoints'])}`
+    const gateway = `${num(p['gateway_ready'])}/${num(p['gateway_endpoints'])}`
+    lines.push(
+      `${str(p['profile'], '?').padEnd(8)} ${sp.padEnd(6)} ${oauth.padEnd(6)} ${serving.padEnd(8)} ${gateway.padEnd(8)} ${str(p['health'], '?')}`,
+    )
+  }
+  return lines.join('\n')
+}
+
+const parseCapsArgs = (args: string): { readonly argv: readonly string[] } | { readonly error: string } => {
+  const tokens = args.trim() === '' ? [] : args.trim().split(/\s+/)
+  const flags: string[] = ['review', 'simplify']
+  const paths: string[] = []
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i] ?? ''
+    if (token === '--base' || token.startsWith('--base=')) {
+      const ref = token === '--base' ? (tokens[++i] ?? '') : token.slice('--base='.length)
+      if (!SAFE_ARG.test(ref)) return { error: `--base wants a git ref, got '${ref}'` }
+      flags.push('--base', ref)
+    } else if (token.startsWith('-')) return { error: `unknown option '${token}'` }
+    else if (SAFE_ARG.test(token)) paths.push(token)
+    else return { error: `invalid path '${token}'` }
+  }
+  return { argv: [...flags, ...paths, '--format', 'json'] }
+}
+
+const renderCaps = (doc: JsonObject): string => {
+  const files = arr(doc['files']).length
+  const findings = arr(doc['findings']).filter(isObject)
+  if (findings.length === 0) return `caps: ${files} file(s) checked · 0 findings`
+  return [
+    `caps: ${files} file(s) checked · ${findings.length} finding(s)`,
+    ...findings.map(
+      f => `  ${str(f['file'])}:${num(f['line'])}  ${str(f['rule'])} [${str(f['severity'])}] ${str(f['message'])}`,
+    ),
+  ].join('\n')
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // Usage panel
 
@@ -312,8 +406,34 @@ const slashUsage: Mod = host => {
       return { text: report.ok ? render(report.value) : `usage: ${report.error}` }
     },
   )
-  const dimmer = host.ui.dimToolOutputs(isHelpBashCall)
-  return disposeAll([command, dimmer, usagePanel(host)])
+  const dbx = host.commands.register(
+    {
+      name: 'dbx',
+      description: 'Databricks workspace auth and endpoint health table',
+      argumentHint: '[--profile <p>] [--refresh] [--discover]',
+    },
+    async args => {
+      const parsed = parseDbxArgs(args)
+      if ('error' in parsed) return { text: `dbx: ${parsed.error}` }
+      const doc = await runDocument(host, parsed.argv, DBX_SCHEMAS, { allowNonZeroExit: true, timeoutMs: 60_000 })
+      return { text: doc.ok ? renderDbxCheck(doc.value) : `dbx: ${doc.error}` }
+    },
+  )
+  const caps = host.commands.register(
+    {
+      name: 'caps',
+      description: 'Static Go cap, nesting, comment, and Markdown lint check',
+      argumentHint: '[--base <ref>] [<path>...]',
+    },
+    async args => {
+      const parsed = parseCapsArgs(args)
+      if ('error' in parsed) return { text: `caps: ${parsed.error}` }
+      const doc = await runDocument(host, parsed.argv, CAPS_SCHEMAS)
+      return { text: doc.ok ? renderCaps(doc.value) : `caps: ${doc.error}` }
+    },
+  )
+  const dimmer = host.ui.dimToolOutputs(isDimmedBashCall)
+  return disposeAll([command, dbx, caps, dimmer, usagePanel(host)])
 }
 
 export default slashUsage

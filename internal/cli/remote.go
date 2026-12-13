@@ -42,6 +42,7 @@ func remoteSpec() verb.Spec {
 			{Name: "attach", Group: "RUN", Args: "<host> <session>", Summary: "attach this terminal to a remote tmux session", Run: runRemoteAttach},
 			{Name: "harness", Group: "RUN", Args: "<host> -- <args>", Summary: "run the far side's claude-code with args", Run: runRemoteHarness},
 			{Name: "run", Group: "RUN", Args: "<host> -- <cmd...>", Summary: "run a command on a machine", Run: runRemoteRun},
+			{Name: "sync", Group: "RUN", Args: "[<host>...]", Summary: "inspect or fast-forward, install and check harness hosts across the tailnet", Run: runRemoteSync},
 			{Name: "egress", Group: "TAILNET", Args: "<host>", Summary: "open a SOCKS5 tunnel out through a machine", Run: runRemoteEgress},
 			{Name: "machines", Group: "TAILNET", Summary: "list this node and its tailnet peers", Run: runRemoteMachines},
 			{Name: "probe", Group: "TAILNET", Args: "[<host>...]", Summary: "check ssh on the named or all online peers", Run: runRemoteProbe},
