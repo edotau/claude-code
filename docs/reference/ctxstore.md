@@ -27,7 +27,7 @@ Request and result types are `memo.Ctx*` (`internal/core/memo/spill.go`, `CtxSch
   (reciprocal rank fusion).
 - A source is one file, URL, or command output, keyed by worktree and path. Output sources carry a generated path:
   `exec:<lang>-<ms>`, `exec:run_script-<lang>-<ms>`, `batch:<ms>`, `spill:bash-<ms>`. Pass that path in `paths` to
-  search one output.
+  search one output; an output path is matched in every worktree, so the pointer works from any directory.
 - A path in `paths` that is not on disk is read as a source path, so a missing file gives no hits and no error.
 - Content is split by format before indexing: Go declarations (AST), brace and indent languages, Markdown sections,
   JSON/YAML/TOML, JSONL, diffs, and logs with their stack traces kept on the entry.
@@ -68,10 +68,17 @@ then `CONTEXT_MODE_*` environment keys (`internal/tools/ctxstore/config.go`).
 ## Hook spill
 
 With the `output_compact` reducer on (`claude-code review reducers on --features output_compact`), `mask` trims an
-oversized Bash output to head, diagnostics and tail, writes the full masked text as a `spill:bash-<ms>` source within
-120 ms, and appends `full output indexed at <path>` to the note. A spill that cannot be written leaves the note
-without a pointer; the output is still trimmed. `remember` lists a session's five most recent sources in its
-compaction handoff.
+oversized Bash output (over 80 lines or 6144 bytes), writes the full masked text as a `spill:bash-<ms>` source within
+120 ms, and appends `full output indexed at <path>` to the note. An output whose spill cannot be written is passed
+on whole. `remember` lists a session's five most recent sources in its compaction handoff.
+
+The shell rule table (`shellwrap.Decide`, [rtk.md](rtk.md)) decides how much may be cut (`cutModeFor`):
+
+| Command | Cut |
+| --- | --- |
+| a keep rule holds it raw (`rg`, `grep`, `git grep`, machine-readable flags, `rtk bypass`) | none |
+| `go test`, held raw by rule | `=== RUN`, `=== PAUSE`, `=== CONT` and `--- PASS:` lines only |
+| anything else, `rtk`-wrapped lines included | those lines, then first 30, last 25 and up to 25 diagnostic lines |
 
 ## Health
 

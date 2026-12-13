@@ -288,7 +288,10 @@ func buildFilterSQL(targets []resolvedTarget, scope memo.CtxScope, sessionID, no
 		var branches []string
 		var args []any
 		for _, t := range targets {
-			if t.isDir && t.path == "" {
+			if t.isOutput {
+				branches = append(branches, `(s.path = ?)`)
+				args = append(args, t.path)
+			} else if t.isDir && t.path == "" {
 				branches = append(branches, `(s.worktree = ? AND s.path NOT LIKE 'http://%' AND s.path NOT LIKE 'https://%' AND s.path NOT LIKE 'exec:%' AND s.path NOT LIKE 'batch:%' AND s.path NOT LIKE 'spill:%')`)
 				args = append(args, t.worktree)
 			} else if t.isDir {

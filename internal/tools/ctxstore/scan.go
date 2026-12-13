@@ -23,6 +23,14 @@ type resolvedTarget struct {
 	path     string
 	isDir    bool
 	isURL    bool
+	isOutput bool // a stored command output, found by its path from any directory
+}
+
+// outputPrefixes start the generated path of a stored command output (exec, batch, hook spill).
+var outputPrefixes = []string{"exec:", "batch:", "spill:"}
+
+func isOutputPath(p string) bool {
+	return slices.ContainsFunc(outputPrefixes, func(pre string) bool { return strings.HasPrefix(p, pre) })
 }
 
 type sourceStamp struct {
@@ -93,6 +101,9 @@ func (s *Store) ensureOneTarget(
 	if isHTTPURL(target) {
 		nFiles, nBytes, err := s.ensureURLIndexed(ctx, target, normWT, sessionID, agent, cfg)
 		return resolvedTarget{worktree: normWT, path: target, isURL: true}, nil, nFiles, nBytes, err
+	}
+	if isOutputPath(target) {
+		return resolvedTarget{path: target, isOutput: true}, nil, 0, 0, nil
 	}
 	absPath := target
 	if !filepath.IsAbs(absPath) {

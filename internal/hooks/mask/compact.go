@@ -1,15 +1,18 @@
 package mask
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/tools/ctxstore"
+	"github.com/edotau/claude-code/internal/tools/shellwrap"
 )
 
 const (
@@ -19,6 +22,32 @@ const (
 	compactTailLines       = 25
 	compactMaxDiagLines    = 25
 )
+
+// cutMode is how much of an oversized output the reducer may drop, decided by the shell rule table.
+type cutMode int
+
+const (
+	cutFull     cutMode = iota // passing-test noise, then a head, diagnostics and tail cut
+	cutPassOnly                // go test kept raw by rule: passing-test noise only, never a failure or its detail
+	cutNone                    // any other command the rule table keeps raw: left whole
+)
+
+// cutModeFor reads the rule table: a line it keeps raw is not summarized here either (rtk-wrapped lines are not kept).
+func cutModeFor(line string) cutMode {
+	mode := cutFull
+	for _, s := range shellwrap.Decide(shellwrap.Call{Line: line}).Steps {
+		if s.Verdict != shellwrap.VerdictRaw || s.Reason != shellwrap.ReasonRule {
+			continue
+		}
+		switch {
+		case s.Tool == "go" && len(s.Args) > 0 && s.Args[0] == "test":
+			mode = max(mode, cutPassOnly)
+		case s.Tool != "rtk" || s.Rule == shellwrap.BypassRule:
+			return cutNone
+		}
+	}
+	return mode
+}
 
 // compactVerboseOutput trims oversized repetitive Bash output without disk spill, for in-memory benchmarks.
 func compactVerboseOutput(in event.HookInput, out any, maxLines, maxBytes int) (any, bool) {
@@ -32,41 +61,49 @@ func compactVerboseOutputWithSpill(
 	if (in.Event != "" && in.Event != event.PostToolUse) || !in.IsBash() || out == nil {
 		return out, false
 	}
-	if maxLines <= 0 {
-		maxLines = defaultCompactMaxLines
+	cmd, _ := in.ToolCommand()
+	c := compactor{mode: cutModeFor(cmd), maxLines: cmp.Or(max(maxLines, 0), defaultCompactMaxLines),
+		maxBytes: cmp.Or(max(maxBytes, 0), defaultCompactMaxBytes)}
+	if c.mode == cutNone {
+		return out, false
 	}
-	if maxBytes <= 0 {
-		maxBytes = defaultCompactMaxBytes
-	}
-	spill := func(raw string, keptBytes int) string {
-		return spillCompactedOutput(ctx, stateDir, in, raw, keptBytes)
+	if strings.TrimSpace(stateDir) != "" {
+		c.spill = func(raw string, keptBytes int) string {
+			return spillCompactedOutput(ctx, stateDir, in, raw, keptBytes)
+		}
 	}
 	switch v := out.(type) {
 	case string:
-		return compactTextWithSpill(v, maxLines, maxBytes, spill)
+		return c.text(v)
 	case []byte:
-		compacted, changed := compactTextWithSpill(string(v), maxLines, maxBytes, spill)
+		compacted, changed := c.text(string(v))
 		if !changed {
 			return out, false
 		}
 		return compacted, true
 	case map[string]any:
-		return compactMapWithSpill(v, maxLines, maxBytes, spill)
+		return c.fields(v)
 	default:
 		return out, false
 	}
 }
 
-func compactMapWithSpill(
-	in map[string]any, maxLines, maxBytes int, spill func(raw string, keptBytes int) string,
-) (map[string]any, bool) {
+// compactor is one output's trim settings; a nil spill trims without a stored copy (benchmarks only).
+type compactor struct {
+	mode     cutMode
+	maxLines int
+	maxBytes int
+	spill    func(raw string, keptBytes int) string
+}
+
+func (c compactor) fields(in map[string]any) (map[string]any, bool) {
 	var cloned map[string]any
 	for _, key := range []string{"stdout", "stderr", "output", "content"} {
 		text, ok := in[key].(string)
 		if !ok || text == "" {
 			continue
 		}
-		compacted, changed := compactTextWithSpill(text, maxLines, maxBytes, spill)
+		compacted, changed := c.text(text)
 		if !changed {
 			continue
 		}
@@ -81,51 +118,44 @@ func compactMapWithSpill(
 	return cloned, true
 }
 
-func compactTextWithSpill(
-	text string, maxLines, maxBytes int, spill func(raw string, keptBytes int) string,
-) (string, bool) {
-	lines := strings.Split(text, "\n")
-	if len(lines) <= maxLines && len(text) <= maxBytes {
+// text trims one output; when the full text cannot be stored it returns the output whole, so nothing is lost.
+func (c compactor) text(text string) (string, bool) {
+	head, note, tail, ok := c.plan(text)
+	if !ok {
 		return text, false
 	}
-	filtered, droppedPass := dropPassingNoise(lines)
-	if len(filtered) <= maxLines && joinedLen(filtered) <= maxBytes {
-		res := strings.Join(filtered, "\n")
-		suffix := spillSuffix(spill, text, len(res))
-		note := fmt.Sprintf("[reducers: compacted %d passing test/progress lines (%d -> %d bytes)%s]",
-			droppedPass, len(text), len(res), suffix)
-		return res + "\n" + note, true
+	if c.spill != nil {
+		path := c.spill(text, joinedLen(head)+joinedLen(tail))
+		if path == "" {
+			return text, false
+		}
+		note += fmt.Sprintf("; full output indexed at %s — query with ctx_search", path)
 	}
-	headN := min(compactHeadLines, len(filtered))
-	tailStart := max(headN, len(filtered)-compactTailLines)
-	diags := collectDiagnosticLines(filtered[headN:tailStart], compactMaxDiagLines)
-	omitted := (tailStart - headN) - len(diags) + droppedPass
-	out := make([]string, 0, headN+len(diags)+(len(filtered)-tailStart)+2)
-	out = append(out, filtered[:headN]...)
-	keptEst := joinedLen(filtered[:headN]) + joinedLen(diags) + joinedLen(filtered[tailStart:])
-	if omitted > 0 {
-		suffix := spillSuffix(spill, text, keptEst)
-		out = append(out, fmt.Sprintf("[reducers: compacted %d middle/passing lines (%d bytes total)%s]",
-			omitted, len(text), suffix))
-	}
-	out = append(out, diags...)
-	out = append(out, filtered[tailStart:]...)
-	res := strings.Join(out, "\n")
+	res := strings.Join(slices.Concat(head, []string{note + "]"}, tail), "\n")
 	if len(res) >= len(text) {
 		return text, false
 	}
 	return res, true
 }
 
-func spillSuffix(spill func(raw string, keptBytes int) string, raw string, keptBytes int) string {
-	if spill == nil {
-		return ""
+// plan picks the kept lines before and after the reducer note; the note is left open for the spill pointer.
+func (c compactor) plan(text string) (head []string, note string, tail []string, ok bool) {
+	lines := strings.Split(text, "\n")
+	if len(lines) <= c.maxLines && len(text) <= c.maxBytes {
+		return nil, "", nil, false
 	}
-	path := spill(raw, keptBytes)
-	if path == "" {
-		return ""
+	filtered, droppedPass := dropPassingNoise(lines)
+	if c.mode == cutPassOnly || (len(filtered) <= c.maxLines && joinedLen(filtered) <= c.maxBytes) {
+		note = fmt.Sprintf("[reducers: compacted %d passing test/progress lines (%d -> %d bytes)",
+			droppedPass, len(text), joinedLen(filtered))
+		return filtered, note, nil, droppedPass > 0
 	}
-	return fmt.Sprintf("; full output indexed at %s — query with ctx_search", path)
+	headN := min(compactHeadLines, len(filtered))
+	tailStart := max(headN, len(filtered)-compactTailLines)
+	diags := collectDiagnosticLines(filtered[headN:tailStart], compactMaxDiagLines)
+	omitted := (tailStart - headN) - len(diags) + droppedPass
+	note = fmt.Sprintf("[reducers: compacted %d middle/passing lines (%d bytes total)", omitted, len(text))
+	return filtered[:headN], note, slices.Concat(diags, filtered[tailStart:]), omitted > 0
 }
 
 func spillCompactedOutput(ctx context.Context, stateDir string, in event.HookInput, raw string, keptBytes int) string {

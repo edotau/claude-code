@@ -150,7 +150,8 @@ secret scrubbing on PostToolUse, it trims oversized Bash help invocations (`-h` 
 `ls`/`du`/`df`, `--help`, `help <topic>`, unpiped) exceeding 40 lines or 2,048 bytes and appends one search hint
 (`<cmd> | rg <flag>`). When the `output_compact` reducer is enabled, oversized Bash outputs are compacted to
 head+diagnostics+tail and the full scrubbed text is spilled into `tools/ctxstore` (`<StateDir>/ctxstore/context.db`)
-with a `ctx_search` pointer.
+with a `ctx_search` pointer. The shell rule table sets how much is cut (nothing for a command it keeps raw, passing
+lines only for `go test`), and an output whose spill fails is left whole ([ctxstore.md](ctxstore.md) → Hook spill).
 
 ## How results combine (`internal/hooks/engine`)
 
