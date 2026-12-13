@@ -66,9 +66,13 @@ It checks the repository out into the config directory (a file the repository al
   `CLAUDE_CODE_PLUGIN_DIRS` is ignored, so load a mod under development with `claude --plugin-dir`.
 - **Not carried to another machine:** the default model (`model` is never written to `settings.json`, so only a
   launcher session gets it), the machine fragment `state/settings/auto-mode.json`, the vault, `memory/` and `plans/`.
-- **Cloud session, not yet measured:** the setup script runs as root before Claude Code starts and its files are
-  kept in the environment's snapshot, but whether a cloud session reads the VM's own `~/.claude/settings.json` has
-  not been checked in a live session. Claude Science chats document no hook or plugin surface.
+- **Cloud session (measured 2026-12-13, Claude Code on the web):** the setup script runs as `root` (`HOME=/root`,
+  Linux x86_64) before Claude Code starts, and the session reads the VM's own `~/.claude/settings.json`: SessionStart,
+  UserPromptSubmit and PreToolUse context arrived, `state/telemetry` recorded the session, `CLAUDE_CODE_PLUGIN_DIRS`
+  was `/root/.claude/mods` and `claude plugin list` showed `harness-mods@inline`. The environment's allowed domains
+  need `raw.githubusercontent.com` for the `curl` line; `CLAUDE_CODE_REMOTE=true` and
+  `CLAUDE_CODE_ENTRYPOINT=remote` mark such a session. Whether a mod draws on the web surface was not checked.
+- **Claude Science** chats document no hook or plugin surface.
 
 ## Agent & Runner Map
 
