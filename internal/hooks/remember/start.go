@@ -153,9 +153,29 @@ func (h *handler) hostLoadedHits() []memo.RecallHit {
 	if err != nil {
 		return nil
 	}
-	_, global, _ := strings.Cut(string(raw), "\n## Global\n")
+	_, global, _ := strings.Cut(hostLoaded(string(raw)), "\n## Global\n")
 	global, _, _ = strings.Cut(global, "\n## ")
 	return excerptHits(global)
+}
+
+// The host loads MEMORY.md's first 200 lines within about 24.4 KB and cuts the rest, so later rows were not shown.
+const (
+	hostLoadLines = 200
+	hostLoadBytes = 24000
+)
+
+// hostLoaded is the part of MEMORY.md the host loads: whole lines, at most hostLoadLines and hostLoadBytes.
+func hostLoaded(raw string) string {
+	var b strings.Builder
+	n := 0
+	for line := range strings.SplitAfterSeq(raw, "\n") {
+		if n == hostLoadLines || b.Len()+len(line) > hostLoadBytes {
+			break
+		}
+		b.WriteString(line)
+		n++
+	}
+	return b.String()
 }
 
 // repoIndex renders the session repo's MEMORY.md section from the bank within budget; the host already loaded the
