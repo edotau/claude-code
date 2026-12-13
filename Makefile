@@ -272,13 +272,23 @@ toolchain:  ## Install go.mod's Go and pinned tsc to ~/.local if missing or olde
 	else npm install --global --prefix "$(TS_LOCAL_PREFIX)" --no-fund --no-audit "typescript@$(TS_VERSION)" && \
 	echo -e "$(C_OK)installed $$($(TS_LOCAL_PREFIX)/bin/tsc --version) -> $(TS_LOCAL_PREFIX)/bin/tsc"; fi
 
-setup-env:  ## Write the PATH line to the shell rc; DRY_RUN=1 prints it
+setup-env:  ## Write the PATH line to the shell rc (top of .bashrc so non-interactive ssh sees it); DRY_RUN=1 prints it
 	@d="$(CURDIR)"; [ "$$d" = "$$HOME/.claude" ] && d='$$HOME/.claude'; \
 	line="export PATH=\"$$d/bin:\$$HOME/.local/bin:\$$HOME/.local/go/bin:\$$HOME/go/bin:\$$PATH\""; \
 	echo "$$line"; \
 	if [ -z "$(DRY_RUN)" ]; then \
 		rc="$$HOME/.bashrc"; case "$${SHELL:-}" in */zsh) rc="$$HOME/.zshrc";; esac; \
-		if grep -qxF "$$line" "$$rc" 2>/dev/null; then \
+		if [ "$$rc" = "$$HOME/.bashrc" ] && [ -f "$$rc" ]; then \
+			if head -n 15 "$$rc" | grep -qF "$$line" 2>/dev/null; then \
+				echo -e "$(C_NOTE)already present at top of $$rc"; \
+			else \
+				tmp="$$(mktemp)"; \
+				printf '# claude-code: %s/bin, ~/.local/bin, ~/.local/go/bin, ~/go/bin on PATH\n%s\n' "$$d" "$$line" > "$$tmp"; \
+				grep -vxF "$$line" "$$rc" >> "$$tmp" || true; \
+				mv "$$tmp" "$$rc"; \
+				echo -e "$(C_OK)prepended to $$rc (above non-interactive return)"; \
+			fi; \
+		elif grep -qxF "$$line" "$$rc" 2>/dev/null; then \
 			echo -e "$(C_NOTE)already present in $$rc"; \
 		else \
 			printf '\n# claude-code: %s/bin, ~/.local/bin, ~/.local/go/bin, ~/go/bin on PATH\n%s\n' "$$d" "$$line" >> "$$rc"; \

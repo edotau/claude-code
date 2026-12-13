@@ -37,6 +37,7 @@ func SyncAgentHarnessWith(root, binDir, backupDir, agentFilter string, replace, 
 		if s := syncAntigravitySkillsManifest(o, home, dryRun); s != nil {
 			steps = append(steps, *s)
 		}
+		steps = append(steps, retireRedundantAntigravitySkillLinks(o, root, home, dryRun)...)
 		steps = append(steps, syncAntigravityRules(o, root, home, replace, dryRun)...)
 	}
 	steps = append(steps, syncSubagents(o, root, home, filter, replace, dryRun)...)
@@ -624,6 +625,64 @@ func retireCopilotSkillLinks(o Options, root, home string, dryRun bool) []Step {
 		steps = append(steps, step)
 	}
 	return steps
+}
+
+// retireRedundantAntigravitySkillLinks removes ~/.gemini/config/skills links into a dir skills.json already registers.
+func retireRedundantAntigravitySkillLinks(o Options, root, home string, dryRun bool) []Step {
+	dir := filepath.Join(home, ".gemini", "config", "skills")
+	have, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	served := []string{filepath.Join(home, ".agents", "skills"), filepath.Join(root, "skills")}
+	var steps []Step
+	for _, e := range have {
+		if e.Type()&os.ModeSymlink == 0 {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		target, err := os.Readlink(path)
+		if err != nil || !linkInside(dir, target, served) {
+			continue
+		}
+		// A link holds no content to back up, and its target is a directory retireFile would try to copy.
+		step := Step{Name: "retire-agy-skill-link", Path: path, Status: Replace, Reason: "served from ~/.agents/skills"}
+		if !dryRun {
+			step.Status = Replaced
+			if err := os.Remove(path); err != nil {
+				step.Status, step.Reason = Failed, err.Error()
+			}
+		}
+		steps = append(steps, step)
+	}
+	return steps
+}
+
+// linkInside reports whether target, resolved against dir when relative, sits strictly under one of roots.
+func linkInside(dir, target string, roots []string) bool {
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(dir, target)
+	}
+	targets := realAndRaw(filepath.Clean(target))
+	for _, r := range roots {
+		for _, rr := range realAndRaw(filepath.Clean(r)) {
+			for _, t := range targets {
+				if rel, err := filepath.Rel(rr, t); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// realAndRaw returns p and p with its parent symlinks resolved, so ~/.claude as a checkout link still matches.
+func realAndRaw(p string) []string {
+	parent, err := filepath.EvalSymlinks(filepath.Dir(p))
+	if err != nil {
+		return []string{p}
+	}
+	return []string{p, filepath.Join(parent, filepath.Base(p))}
 }
 
 // syncOpencodePlanes runs OpenCode's own steps: the instructions array, the cli.json baseline, the launcher shim.
