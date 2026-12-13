@@ -33,35 +33,14 @@ import {
   type StreamHandle,
 } from '../shared/host'
 import {
-  formatAge,
-  formatNativeAgentLabel,
-  ingestTailDoc,
-  newTailBuffer,
-  parseRowMode,
-  parseSpawn,
-  resolveTierModel,
-  sweepAgentReceipts,
-  THIN_WRAPPERS,
-  visibleTailLines,
-  writeAgentReceipt,
-  writeModeReceipt,
-  type SpawnRequest,
-  type SubagentRowMode,
-  type TailBuffer,
-  type TierDefaults,
+  formatAge, formatNativeAgentLabel, idsIn, ingestTailDoc, newTailBuffer, parseRowMode, parseSpawn, readFailure,
+  resolveTierModel, sweepAgentReceipts, THIN_WRAPPERS, visibleTailLines, writeAgentReceipt, writeModeReceipt,
+  type SpawnRequest, type SubagentRowMode, type TailBuffer, type TierDefaults,
 } from './rows'
 
 export {
-  formatAge,
-  formatNativeAgentLabel,
-  ingestTailDoc,
-  newTailBuffer,
-  parseRowMode,
-  parseSpawn,
-  visibleTailLines,
-  type SpawnRequest,
-  type SubagentRowMode,
-  type TailBuffer,
+  formatAge, formatNativeAgentLabel, idsIn, ingestTailDoc, newTailBuffer, parseRowMode, parseSpawn, readFailure,
+  visibleTailLines, type SpawnRequest, type SubagentRowMode, type TailBuffer,
 } from './rows'
 
 const EVENT_SCHEMAS = [1] as const
@@ -75,7 +54,6 @@ const MAX_ROWS = 8
 const TASK_CLIP = 32
 const TERMINAL: readonly string[] = ['ok', 'failed', 'canceled', 'lost']
 const AGENT_ENDED: readonly string[] = ['completed', 'failed', 'killed']
-const DISPATCH_ID = /\b\d{8}T\d{6}\.\d{3}-[a-z0-9]+\b/g
 const DISPATCH_CALL = /\bagents\s+(?:dispatch|ask)\b/
 const NAMING_CALL = /\bagents\s+(?:wait|result)\b/
 // A record may land slightly before the call hook fires, or late on a slow launch.
@@ -156,7 +134,6 @@ export type Claim = {
 
 const squash = (text: string): string => text.replace(/\s+/g, ' ').trim()
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
-export const idsIn = (text: string): readonly string[] => [...new Set(text.match(DISPATCH_ID) ?? [])]
 const withAge = (text: string, startedAt: number, now: number): string =>
   startedAt > 0 ? `${text} ${formatAge(now - startedAt)}` : text
 
@@ -203,8 +180,6 @@ export const describe = (t: Tracked): string => {
   const out = t.tokensOut > 0 ? ` ${t.tokensOut} out` : ''
   return `${label(t.agent, t.model, t.lastText || t.task)} [${t.id || t.key} ${t.status}${out}]`
 }
-
-export const readFailure = (reason: string): string => `dispatch: could not read the tree: ${clip(reason, 120)}`
 
 const capRows = (lines: readonly string[]): readonly string[] =>
   lines.length > MAX_ROWS ? [...lines.slice(0, MAX_ROWS), `… ${lines.length - MAX_ROWS} more`] : lines
@@ -517,7 +492,7 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
   const served = new Map<string, string>()
   const spawnReceipts = new Map<string, AgentSpawnReceipt>()
   const spawnedToolUses = new Set<string>()
-  const writtenReceipts = new Map<string, string>()
+  const writtenReceipts = new Map<string, { readonly sig: string; readonly at: number }>()
   let lastModeTouch = 0
   const MODE_TOUCH_MS = 60 * 60 * 1000
 
@@ -554,13 +529,15 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     const sess = getSession()
     const write = (sid: string): void => {
       if (sid === '') return
-      if (Date.now() - lastModeTouch >= MODE_TOUCH_MS) {
-        lastModeTouch = Date.now()
+      const now = Date.now()
+      if (now - lastModeTouch >= MODE_TOUCH_MS) {
+        lastModeTouch = now
         writeModeReceipt(host, sid, rowMode)
       }
       const sig = `${sid}\u0000${model}\u0000${description}`
-      if (writtenReceipts.get(agentId) === sig) return
-      setBounded(writtenReceipts, agentId, sig)
+      const prev = writtenReceipts.get(agentId)
+      if (prev !== undefined && prev.sig === sig && now - prev.at < MODE_TOUCH_MS) return
+      setBounded(writtenReceipts, agentId, { sig, at: now })
       writeAgentReceipt(host, sid, agentId, agentType, model, description)
     }
     if (sess !== '') write(sess)
@@ -736,6 +713,7 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     agentList = agents ?? []
     live = new Set(agentList.filter(a => !AGENT_ENDED.includes(a.status)).map(a => a.id))
     labels = lastLabels(rows, bound, labels, agents, Date.now())
+    if (Date.now() - lastModeTouch >= MODE_TOUCH_MS) syncModeReceipt(rowMode)
     if (rowMode === 'native') {
       for (const a of agentList) {
         if (AGENT_ENDED.includes(a.status)) continue

@@ -170,6 +170,9 @@ export type TailBuffer = {
 }
 
 const clipLine = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+const DISPATCH_ID = /\b\d{8}T\d{6}\.\d{3}-[a-z0-9]+\b/g
+export const idsIn = (text: string): readonly string[] => [...new Set(text.match(DISPATCH_ID) ?? [])]
+export const readFailure = (reason: string): string => `dispatch: could not read the tree: ${clipLine(reason, 120)}`
 
 export const formatAge = (ms: number): string => {
   if (ms <= 0) return ''
