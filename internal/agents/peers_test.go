@@ -20,6 +20,7 @@ import (
 
 func newTestPeerRPCServer(t *testing.T, run dispatchCmdRunner) (*devices.Client, *[]byte) {
 	t.Helper()
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir()) // the owner's state opts dispatch into a live Jev call (0.4 s each)
 	var gotRaw []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req devices.RPCRequest
