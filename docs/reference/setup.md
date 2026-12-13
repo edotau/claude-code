@@ -33,7 +33,8 @@ make bootstrap
 9. `claude-code gateway proxy --start` — starts the loopback proxy daemon on `127.0.0.1:18765` if not already running.
 10. `claude-code doctor` and `claude-code configure models --check` — reports overall health, accounts, and routing.
 
-For fast day-to-day rebuilds without re-running editor/daemon setup, use `make install` or `make build`.
+For fast day-to-day rebuilds without re-running editor/daemon setup, use `make install` or `make build`. Both build
+committed `HEAD`; commit first, or use `make compile` to build uncommitted edits into `bin/`.
 
 ## Agent & Runner Map
 
