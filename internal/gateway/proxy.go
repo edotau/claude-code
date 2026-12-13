@@ -515,12 +515,13 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	if isUltraProxyCall(in) {
 		return planUltraProxyRoute(ctx, in)
 	}
-	agent := in.Claims.Agent
+	agent := cmp.Or(in.Agent, in.Claims.Agent)
 	if agent == "" {
 		agent = agentForWire(in.Wire)
 	}
 	rf := ResolveFlags{Model: string(in.Model), Profile: string(in.Profile), Surface: in.Surface,
-		Session: cmp.Or(in.Claims.Dispatch, in.Claims.Nonce), Batch: in.Claims.Dispatch != ""}
+		Session: cmp.Or(string(in.Dispatch), in.Claims.Dispatch, in.Claims.Nonce),
+		Batch:   in.Dispatch != "" || in.Claims.Dispatch != ""}
 	gwEnv := in.TargetProfile
 	multiProfile := rf.Profile == "" && len(in.Claims.Profiles) > 1
 	if rf.Profile == "" && len(in.Claims.Profiles) == 1 {
@@ -564,11 +565,34 @@ func resolveProxyProvider(
 		return rf
 	}
 	if multiProfile && len(claimProfiles) > 0 {
-		if prov, ok := findProfileProvider(ctx, claimProfiles[0]); ok {
+		if prov, ok := singleProfilesProvider(ctx, claimProfiles); ok {
 			rf.Provider = string(prov)
 		}
 	}
 	return rf
+}
+
+// singleProfilesProvider returns the shared provider when every claimed profile belongs to it; mixed tokens do not.
+func singleProfilesProvider(ctx context.Context, profiles []route.ProfileID) (route.ProviderID, bool) {
+	reg, err := launchRegistry(ctx, "")
+	if err != nil {
+		return "", false
+	}
+	var shared route.ProviderID
+	for _, id := range profiles {
+		prov, ok := findProfileProviderIn(reg, id)
+		if !ok {
+			continue
+		}
+		if shared == "" {
+			shared = prov
+			continue
+		}
+		if prov != shared {
+			return "", false
+		}
+	}
+	return shared, shared != ""
 }
 
 // planProxyRoute spreads concurrent interactive Databricks calls across dev/qa/prod and adds sibling failover hops.

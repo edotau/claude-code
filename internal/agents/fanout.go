@@ -878,6 +878,7 @@ func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string)
 
 func resolveBriefRoute(ctx context.Context, b subagents.Brief, df dispatchFlags) (route.RoutePlan, error) {
 	rf := df.rf
+	callerNamed := b.Route.Agent != "" || strings.TrimSpace(b.AgentType) != "" || hasCallerAgent(df)
 	agent := cmp.Or(string(b.Route.Agent), df.agent, string(route.AgentClaude))
 	rf.Provider = cmp.Or(string(b.Route.Provider), rf.Provider)
 	rf.Profile = cmp.Or(string(b.Route.Profile), rf.Profile)
@@ -891,7 +892,14 @@ func resolveBriefRoute(ctx context.Context, b subagents.Brief, df dispatchFlags)
 	rf.Task = b.Goal
 	rf.Batch = true // a dispatch never widens onto a subscription-billed profile
 	rf = gateway.LeafBilling(ctx, route.AgentID(agent), rf, time.Now())
-	return gateway.PlanOrWiden(ctx, route.AgentID(agent), gateway.WithProfileProvider(ctx, rf))
+	plan, err := gateway.PlanOrWiden(ctx, route.AgentID(agent), gateway.WithProfileProvider(ctx, rf))
+	if !callerNamed && strings.EqualFold(strings.TrimSpace(rf.Runner), string(route.RunnerPi)) && (err != nil || len(plan.Hops) == 0) {
+		ocRF := gateway.LeafBilling(ctx, route.AgentOpencode, rf, time.Now())
+		if ocPlan, ocErr := gateway.PlanOrWiden(ctx, route.AgentOpencode, gateway.WithProfileProvider(ctx, ocRF)); len(ocPlan.Hops) > 0 {
+			return ocPlan, ocErr
+		}
+	}
+	return plan, err
 }
 
 func fanOutConsolidator(mgr *lane.Pool, collectorDir, base string) func(context.Context, []workflow.Part) (subagents.Consolidation, error) {

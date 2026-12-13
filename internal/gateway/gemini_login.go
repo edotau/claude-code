@@ -13,6 +13,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	dbx "github.com/edotau/claude-code/internal/provider/databricks"
 	"github.com/edotau/claude-code/internal/provider/registry"
@@ -399,6 +400,55 @@ func widenGeminiLaunchOnGoogle(ctx context.Context, lf launchFlags, rf ResolveFl
 		StampRoutePlan(reg, &plan)
 	}
 	return plan, true
+}
+
+// stepDownDatabricksGeminiDefault clears default Argon when unverified on the profile so existing Gemini models run.
+func stepDownDatabricksGeminiDefault(
+	ctx context.Context, agent route.AgentID, lf *launchFlags, rf ResolveFlags, plan route.RoutePlan, planErr error,
+) (route.RoutePlan, error, ResolveFlags) {
+	if agent != route.AgentGemini || lf.provider != route.ProviderDatabricks || !lf.modelDefault ||
+		lf.model != launch.DefaultDatabricksGeminiModel || (planErr == nil && len(plan.Hops) > 0) {
+		return plan, planErr, rf
+	}
+	lf.model = ""
+	nextRF := launchResolveFlags(agent, *lf)
+	in, err := LoadPickInput(ctx, string(agent), nextRF)
+	if err != nil {
+		return plan, planErr, rf
+	}
+	nextPlan, nextErr := pick.Plan(in)
+	if nextErr == nil && len(nextPlan.Hops) > 0 {
+		return nextPlan, nil, nextRF
+	}
+	return plan, planErr, rf
+}
+
+// widenGeminiLaunchToDatabricks prefers verified Databricks serving endpoints (Argon first) before AI Gateway failover.
+func widenGeminiLaunchToDatabricks(ctx context.Context, lf launchFlags, rf ResolveFlags) (route.RoutePlan, bool) {
+	if !lf.ownLogin || lf.profile != "" || lf.auth != "" || lf.account != "" {
+		return route.RoutePlan{}, false
+	}
+	candidates := []string{rf.Model}
+	if rf.Model == "" {
+		candidates = []string{launch.DefaultDatabricksGeminiModel, ""}
+	}
+	for _, model := range candidates {
+		dbxRF := rf
+		dbxRF.Provider, dbxRF.Profile, dbxRF.Model = string(route.ProviderDatabricks), "", model
+		in, err := LoadPickInput(ctx, string(route.AgentGemini), dbxRF)
+		if err != nil {
+			continue
+		}
+		plan, planErr := pick.Plan(in)
+		if planErr != nil || len(plan.Hops) == 0 {
+			continue
+		}
+		if reg, rerr := launchRegistry(ctx, lf.vaultPath); rerr == nil {
+			StampRoutePlan(reg, &plan)
+		}
+		return plan, true
+	}
+	return route.RoutePlan{}, false
 }
 
 // widenGeminiLaunchToAIGateway provides the natural final fallback to AI Gateway Gemini endpoints when bare

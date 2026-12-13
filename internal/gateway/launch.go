@@ -685,12 +685,16 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 			return route.Resolved{}, err
 		}
 	}
+	if agent == route.AgentGemini && lf.provider == route.ProviderDatabricks && lf.model == "" {
+		lf.model = launch.DefaultDatabricksGeminiModel
+	}
 	rf := launchResolveFlags(agent, lf)
 	in, err := LoadPickInput(ctx, string(agent), rf)
 	if err != nil {
 		return route.Resolved{}, err
 	}
 	plan, planErr := pick.Plan(in)
+	plan, planErr, rf = stepDownDatabricksGeminiDefault(ctx, agent, &lf, rf, plan, planErr)
 	if next, ok := stepDownLaunch(ctx, agent, lf, plan); ok {
 		return resolveLaunchRoute(ctx, agent, next)
 	}
@@ -733,6 +737,9 @@ func maybeWidenLaunchPlan(
 	}
 	if agent == route.AgentGemini && (planErr != nil || len(plan.Hops) == 0) {
 		if wider, ok := widenGeminiLaunchOnGoogle(ctx, *lf, rf); ok {
+			return wider, nil, true
+		}
+		if wider, ok := widenGeminiLaunchToDatabricks(ctx, *lf, rf); ok {
 			return wider, nil, true
 		}
 		if wider, ok := widenGeminiLaunchToAIGateway(ctx, *lf, rf); ok {

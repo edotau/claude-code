@@ -25,6 +25,9 @@ const DispatchTokenEnv = "CLAUDE_CODE_DISPATCH_TOKEN"
 // DefaultClaudeModel is the main model an interactive Claude launch gets on any provider when no --model is given.
 const DefaultClaudeModel = "opus"
 
+// DefaultDatabricksGeminiModel is the default model for Antigravity/Gemini on Databricks without --model.
+const DefaultDatabricksGeminiModel = "gemini-4-argon"
+
 type envVar struct{ name, value string }
 
 // wiring is what a route adds to a launch: env to set, names to drop, and flags ahead of the passthrough args.

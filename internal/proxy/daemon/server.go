@@ -41,6 +41,7 @@ const (
 
 // PlanInput is what the planner sees of one call; the body is not passed.
 type PlanInput struct {
+	Agent         route.AgentID
 	Wire          route.Wire
 	Model         route.ModelID
 	Profile       route.ProfileID
@@ -648,11 +649,17 @@ func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionCla
 	if claims.Dispatch == "" && dispatch != "" { // the same warm-worker headers that named the dispatch
 		agentType = strings.TrimSpace(r.Header.Get(servers.HeaderAgentType))
 	}
-	if dispatch == "" && shape.slot != "" && s.cfg.Leases != nil {
-		if l, ok := s.leaseForSlot(r.Context(), shape.slot); ok && l.Dispatch.IsValid() {
-			dispatch, try, agent = l.Dispatch, l.Try, route.AgentOpencode
-			if agentType == "" {
-				agentType = l.AgentType
+	profile := shape.profile
+	if shape.slot != "" && s.cfg.Leases != nil && (dispatch == "" || profile == "") {
+		if l, ok := s.leaseForSlot(r.Context(), shape.slot); ok {
+			if dispatch == "" && l.Dispatch.IsValid() {
+				dispatch, try, agent = l.Dispatch, l.Try, route.AgentOpencode
+				if agentType == "" {
+					agentType = l.AgentType
+				}
+			}
+			if profile == "" && l.Profile != "" {
+				profile = route.ProfileID(l.Profile)
 			}
 		}
 	}
@@ -662,7 +669,7 @@ func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionCla
 		surface = route.SurfaceGateway
 	}
 	in := PlanInput{
-		Wire: shape.wire, Model: model, Profile: shape.profile, TargetProfile: targetProfile,
+		Agent: agent, Wire: shape.wire, Model: model, Profile: profile, TargetProfile: targetProfile,
 		Surface: surface, Claims: claims, Dispatch: dispatch,
 	}
 	if t := s.teams(); t != nil {

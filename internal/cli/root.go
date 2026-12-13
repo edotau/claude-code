@@ -52,6 +52,8 @@ func DefaultApp(gb GraphBackend) *App {
 		NewWorkflowVerb(gb),
 		NewWorktreeVerb(),
 	}
+	hidden := append(tools, agents.NewVerb(runAgentsSync, tools...), NewStatuslineVerb())
+	hidden = append(hidden, agents.NewDispatchVerbs()...)
 	return NewApp(append(gateway.NewLaunchVerbs(),
 		gateway.NewVaultVerb(),
 		gateway.NewGatewayVerb(gateway.NewProxyController()),
@@ -65,7 +67,7 @@ func DefaultApp(gb GraphBackend) *App {
 		NewNetworkVerb(),
 		NewCleanVerb(),
 		NewTailscaleVerb(),
-	)...).withHidden(append(tools, agents.NewVerb(runAgentsSync, tools...), NewStatuslineVerb())...).withCompletion()
+	)...).withHidden(hidden...).withCompletion()
 }
 
 // withHidden registers verbs that run by name but stay off -h, the menu and top-level completion.

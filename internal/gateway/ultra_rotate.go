@@ -72,8 +72,8 @@ var (
 		route.TierStandard: {"gemini-3-8-flash"},
 	}
 	ultraDatabricks = map[route.Tier][]route.ModelID{
-		route.TierFrontier: {"claude-opus-5-5", "gpt-6-astra", "gpt-6-1-sol", "claude-sonnet-5-5"},
-		route.TierDeep:     {"claude-sonnet-5-5", "gpt-6-sol", "gpt-6-luna"},
+		route.TierFrontier: {"claude-opus-5-5", "gemini-4-argon", "gpt-6-astra", "gpt-6-1-sol", "claude-sonnet-5-5"},
+		route.TierDeep:     {"claude-sonnet-5-5", "gemini-4-argon", "gpt-6-sol", "gpt-6-luna"},
 		route.TierStandard: {"claude-haiku-5-5", "gpt-5-4-mini", "gemini-3-8-flash"},
 	}
 )

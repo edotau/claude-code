@@ -176,12 +176,69 @@ func launchModelList(ctx context.Context, r route.Resolved, profiles []route.Pro
 		}
 		ids = append(ids, cell.Model)
 	}
-	slices.Sort(ids)
+	sortLaunchModels(r.Agent, ids)
 	var out []string
 	for _, id := range filterModelsForAgent(r.Agent, r.Runner, ids, nil) {
 		out = append(out, string(id))
 	}
 	return out
+}
+
+// sortLaunchModels orders Databricks Gemini models with Argon first, followed by existing Gemini models by capability.
+func sortLaunchModels(agent route.AgentID, ids []route.ModelID) {
+	if agent != route.AgentGemini {
+		slices.Sort(ids)
+		return
+	}
+	slices.SortFunc(ids, compareDatabricksGeminiModels)
+}
+
+func compareDatabricksGeminiModels(a, b route.ModelID) int {
+	ra, rb := databricksGeminiRank(a), databricksGeminiRank(b)
+	if ra != rb {
+		return ra - rb
+	}
+	// Unknown Gemini 3/4 versions sort descending so newer minor releases precede older ones.
+	if ra == 9 || ra == 19 {
+		return strings.Compare(string(b), string(a))
+	}
+	return strings.Compare(string(a), string(b))
+}
+
+func databricksGeminiRank(id route.ModelID) int {
+	switch id {
+	case "gemini-4-argon":
+		return 0
+	case "gemini-4-carbon", "gemini-4-carbon-high":
+		return 1
+	case "gemini-4-neon":
+		return 2
+	case "gemini-4-hydrogen":
+		return 3
+	case "gemini-3-8-flash":
+		return 10
+	case "gemini-3-7-flash":
+		return 11
+	case "gemini-3-6-flash":
+		return 12
+	case "gemini-3-5-flash":
+		return 13
+	case "gemini-3-1-pro":
+		return 14
+	case "gemini-3-flash":
+		return 15
+	case "gemini-3-1-flash-lite":
+		return 16
+	}
+	s := string(id)
+	switch {
+	case strings.HasPrefix(s, "gemini-4-"):
+		return 9
+	case strings.HasPrefix(s, "gemini-3-"):
+		return 19
+	default:
+		return 30
+	}
 }
 
 const agyBashEnvScript = `# Managed by claude-code: Antigravity non-interactive bash loader.

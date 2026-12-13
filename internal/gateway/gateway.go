@@ -374,9 +374,9 @@ func LoadModelCatalog(store *vault.Store) (*models.Catalog, error) {
 func defaultModelRows() []models.ModelMeta {
 	return []models.ModelMeta{
 		{ID: "claude-fable-5-2", Family: "claude", Tier: route.TierFrontier, Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly},
-		{ID: "claude-opus-5-5", Family: "claude", Tier: route.TierDeep, Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly},
-		{ID: "claude-sonnet-5-5", Family: "claude", Tier: route.TierStandard, Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly},
-		{ID: "claude-haiku-5-5", Family: "claude", Tier: route.TierFast, Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingAdaptive},
+		{ID: "claude-opus-5-5", Family: "claude", Tier: route.TierDeep, Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly, Aliases: []string{"claude-opus5-5", "opus5-5", "opus-5-5"}},
+		{ID: "claude-sonnet-5-5", Family: "claude", Tier: route.TierStandard, Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly, Aliases: []string{"claude-sonnet5-5", "sonnet5-5", "sonnet-5-5"}},
+		{ID: "claude-haiku-5-5", Family: "claude", Tier: route.TierFast, Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingAdaptive, Aliases: []string{"claude-haiku5-5", "haiku5-5", "haiku-5-5"}},
 		{ID: "claude-opus-5", Family: "claude", Wire: route.WireAnthropic, Thinking: route.ThinkingAdaptive},
 		{ID: "claude-sonnet-5", Family: "claude", Wire: route.WireAnthropic, Thinking: route.ThinkingAdaptive},
 		{ID: "claude-haiku-4-5", Family: "claude", Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingBudget},
@@ -399,7 +399,7 @@ func defaultModelRows() []models.ModelMeta {
 		{ID: "claude-fable-5-1-pre-efs-zdr", Family: "claude", Tier: route.TierFrontier, Wire: route.WireAnthropic, ContextWindow: 1000000, MaxOutput: 128000, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly},
 		{ID: "claude-fable-5-2-pre-efs-zdr", Family: "claude", Tier: route.TierFrontier, Wire: route.WireAnthropic, ContextWindow: 1000000, MaxOutput: 128000, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly},
 		{ID: "deepseek-v4-1-flash-1017", Family: "deepseek", Tier: route.TierFast, Wire: route.WireOpenAI, ContextWindow: 131072, MaxOutput: 65536, Reasoning: true},
-		{ID: "gemini-4-carbon", Family: "gemini", Tier: route.TierFrontier, Wire: route.WireGemini, ContextWindow: 1048576, MaxOutput: 65536, Reasoning: true, Thinking: route.ThinkingLevel},
+		{ID: "gemini-4-carbon", Family: "gemini", Tier: route.TierFrontier, Wire: route.WireGemini, ContextWindow: 1048576, MaxOutput: 65536, Reasoning: true, Thinking: route.ThinkingLevel, Aliases: []string{"carrbon"}},
 		{ID: "gemini-4-hydrogen", Family: "gemini", Tier: route.TierStandard, Wire: route.WireGemini, ContextWindow: 1048576, MaxOutput: 65536, Reasoning: true, Thinking: route.ThinkingLevel, ContentParts: true},
 		{ID: "gemini-4-neon", Family: "gemini", Tier: route.TierDeep, Wire: route.WireGemini, ContextWindow: 1048576, MaxOutput: 65536, Reasoning: true, Thinking: route.ThinkingLevel},
 		{ID: "gpt-6-1-terra", Family: "gpt", Tier: route.TierStandard, Wire: route.WireResponses, ContextWindow: 1050000, MaxOutput: 128000, Reasoning: true, MinEffort: route.EffortLow},

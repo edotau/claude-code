@@ -44,6 +44,14 @@ func NewVerb(sync verb.Handler, tools ...verb.Verb) verb.Verb {
 	}
 }
 
+// NewDispatchVerbs returns top-level "ask" and "dispatch" shorthands forwarding to `agents dispatch`.
+func NewDispatchVerbs() []verb.Verb {
+	return []verb.Verb{
+		{Name: "ask", Summary: "resolve a route, bind abilities and run a task", Run: runAgentsDispatch},
+		{Name: "dispatch", Summary: "resolve a route, bind abilities and run a task", Run: runAgentsDispatch},
+	}
+}
+
 var agentsValueFlags = []string{
 	"agent", "agent-type", "agents-dir", "provider", "profile", "model", "runner", "tier", "effort", "pool", "fallback", "surface",
 	"scan-gate", "ability", "format", "dir", "workdir", "timeout", "max-turns", "retries", "role", "brief", "policy", "collector",
@@ -513,13 +521,12 @@ func runAgentsDispatch(ctx context.Context, args []string, streams verb.IO) int 
 	if isMultiBriefDispatch(df) {
 		return runMultiBriefDispatch(ctx, streams, df)
 	}
+	callerNamedAgent := hasCallerAgent(df)
 	if code := resolveDispatchTask(&df, pos, streams); code != -1 {
 		return code
 	}
 	WarnSelfRelay(streams.Err, df.agent)
-	df.rf.Session, df.rf.Batch = df.session, true // a continued session keeps its login; no widening onto a subscription
-	df.rf = gateway.LeafBilling(ctx, route.AgentID(df.agent), df.rf, time.Now())
-	plan, planErr := gateway.PlanOrWiden(ctx, route.AgentID(df.agent), gateway.WithProfileProvider(ctx, df.rf))
+	plan, planErr := planAgentsDispatch(ctx, &df, callerNamedAgent)
 	reg, closeReg, err := NewDriverRegistry()
 	if err != nil {
 		return verb.FailRuntime(streams, "agents dispatch", err)
@@ -544,6 +551,38 @@ func runAgentsDispatch(ctx context.Context, args []string, streams verb.IO) int 
 func isMultiBriefDispatch(df dispatchFlags) bool {
 	m := strings.TrimSpace(df.mode)
 	return len(df.briefs) >= 2 || len(df.waves) > 0 || m == loopMode || m == goroutinesMode
+}
+
+func hasCallerAgent(df dispatchFlags) bool {
+	agent := strings.TrimSpace(df.agent)
+	return (agent != "" && !strings.EqualFold(agent, "auto")) ||
+		strings.TrimSpace(df.agentType) != "" ||
+		strings.TrimSpace(df.role) != "" ||
+		strings.TrimSpace(df.poolRole) != ""
+}
+
+func planAgentsDispatch(ctx context.Context, df *dispatchFlags, callerNamedAgent bool) (route.RoutePlan, error) {
+	df.rf.Session, df.rf.Batch = df.session, true // a continued session keeps its login; no widening onto a subscription
+	df.rf = gateway.LeafBilling(ctx, route.AgentID(df.agent), df.rf, time.Now())
+	plan, planErr := gateway.PlanOrWiden(ctx, route.AgentID(df.agent), gateway.WithProfileProvider(ctx, df.rf))
+	return widenPiToOpencode(ctx, df, callerNamedAgent, plan, planErr)
+}
+
+// widenPiToOpencode routes an unpinned --runner pi dispatch through opencode when claude has no route.
+func widenPiToOpencode(
+	ctx context.Context, df *dispatchFlags, callerNamedAgent bool, plan route.RoutePlan, planErr error,
+) (route.RoutePlan, error) {
+	if callerNamedAgent || !strings.EqualFold(strings.TrimSpace(df.rf.Runner), string(route.RunnerPi)) ||
+		(planErr == nil && len(plan.Hops) > 0) {
+		return plan, planErr
+	}
+	rf := gateway.LeafBilling(ctx, route.AgentOpencode, df.rf, time.Now())
+	ocPlan, ocErr := gateway.PlanOrWiden(ctx, route.AgentOpencode, gateway.WithProfileProvider(ctx, rf))
+	if len(ocPlan.Hops) > 0 {
+		df.agent = string(route.AgentOpencode)
+		return ocPlan, ocErr
+	}
+	return plan, planErr
 }
 
 // renderDryRun adds the rendered brief to the text preview so it can be read without starting a driver.
