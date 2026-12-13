@@ -326,6 +326,9 @@ func buildChildDispatchArgs(df dispatchFlags, id ids.DispatchID, workdir string)
 	if df.maxTurns > 0 {
 		args = append(args, "--max-turns", strconv.Itoa(df.maxTurns))
 	}
+	if df.retries != 1 {
+		args = append(args, "--retries", strconv.Itoa(df.retries))
+	}
 	for _, a := range df.abilities {
 		v := string(a.Ability)
 		if a.Via != "" {

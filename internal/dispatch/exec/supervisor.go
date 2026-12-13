@@ -47,7 +47,7 @@ type Supervisor struct {
 	holder  HolderFunc
 	grace   time.Duration
 	pause   time.Duration    // first wait before a login is tried again; it doubles per try and is jittered
-	again   bool             // a one-hop standalone dispatch that fails gets its hop once more (WithRetry)
+	retries int              // extra tries a one-hop standalone dispatch gets on its hop after a failure (WithRetries)
 	scrub   *redact.Scrubber // caller-supplied secrets beyond the launch environment; nil adds none
 }
 
@@ -63,10 +63,11 @@ func (s *Supervisor) WithPrepare(fn PrepareFunc) *Supervisor {
 	return &c
 }
 
-// WithRetry returns a copy that tries a failed one-hop dispatch once more on the same route after a cooldown.
-func (s *Supervisor) WithRetry(on bool) *Supervisor {
+// WithRetries returns a copy that tries a failed one-hop dispatch up to n more times on its route, each after a
+// cooldown; n below 0 counts as 0.
+func (s *Supervisor) WithRetries(n int) *Supervisor {
 	c := *s
-	c.again = on
+	c.retries = max(n, 0)
 	return &c
 }
 
@@ -168,14 +169,17 @@ func (s *Supervisor) Run(ctx context.Context, spec subagents.LaunchSpec, hops []
 	return res, errors.Join(r.ioErrs...)
 }
 
-// walk tries the hops in order; a standalone dispatch with one hop gets that hop once more after a cooldown.
+// walk tries the hops in order; a standalone dispatch with one hop gets that hop up to retries more times.
 func (r *dispatchRun) walk(ctx context.Context, hops []route.Resolved) (hopOutcome, []HopTry) {
 	t := r.spec.Trace
 	// A stage, a step or a takeover has its own retry loop; a second one here would multiply the tries.
-	again := r.sup.again && len(hops) == 1 && t.Stage == "" && t.Step == "" && t.TakeoverOf == ""
+	extra := 0
+	if len(hops) == 1 && t.Stage == "" && t.Step == "" && t.TakeoverOf == "" {
+		extra = r.sup.retries
+	}
 	var out hopOutcome
-	tries := make([]HopTry, 0, len(hops)+1)
-	for i := 0; i < len(hops) || (again && i == 1); i++ {
+	tries := make([]HopTry, 0, len(hops)+extra)
+	for i := 0; i < len(hops)+extra; i++ {
 		hop := hops[min(i, len(hops)-1)]
 		if i > 0 && !r.cooldown(ctx, hop, tries) {
 			break
@@ -236,13 +240,14 @@ func retryable(kind status.ErrorKind) bool {
 	return false
 }
 
-// repeatable reports that the same route may run once more: a quota hold outlasts the wait, a bad request repeats.
+// repeatable reports that the same route may run again: a quota hold outlasts the wait, and a fatal error or a
+// timeout never repeats on the same route (owner, 2026-12-13, D2).
 func (o hopOutcome) repeatable(ctx context.Context) bool {
 	if ctx.Err() != nil || o.try.Status != status.DispatchFailed || (o.limit != nil && o.limit.Budget != meter.BudgetStall) {
 		return false
 	}
 	k := o.try.ErrorKind
-	return k == status.ErrFatal || (retryable(k) && k != status.ErrQuota)
+	return retryable(k) && k != status.ErrQuota && k != status.ErrTimeout
 }
 
 // movable reports that the next hop may run: idle and deadline cutoffs keep their partial work instead.

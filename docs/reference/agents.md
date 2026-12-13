@@ -264,11 +264,13 @@ Credential values are never written. `owner` is the host session that started th
 and `description` is the task's first line, scrubbed and cut to 96 characters: the two fields a view needs to place a
 dispatch under its session and name it.
 
-`claude-code agents dispatch` tries a failed dispatch once more (`exec.Supervisor.WithRetry`): on the plan's next
-hop when `--fallback` planned one, else on the same route after a cooldown (5 s, six times that after a rate limit,
-jittered; a login already tried in this dispatch is never hit again at once). A canceled dispatch, a budget cutoff
-other than a stall, a `quota`, `usage`, `schema` or `context` failure and `--fallback none` get no second try, and
-callers with their own retry loop (review, workflow stages, takeover) leave it off. The record's `plan.hops` lists
+`claude-code agents dispatch` tries a failed dispatch again up to `--retries N` times (default 1, 0 to 3;
+`exec.Supervisor.WithRetries`): on the plan's next hop when `--fallback` planned one, else on the same route after a
+cooldown (5 s, six times that after a rate limit, jittered; a login already tried in this dispatch is never hit
+again at once). A canceled dispatch, a budget cutoff other than a stall, a `quota`, `usage`, `schema`, `context`,
+`fatal` or `timeout` failure and `--fallback none` get no retry (owner, 2026-12-13); a `fatal` whose error reads as
+a 502, a 503 or a transport break is recorded as `transient` and retried. Callers with their own retry loop (review,
+workflow stages, takeover) pass 0. The record's `plan.hops` lists
 every try, `usage` sums them, `answered_usage` holds the last try alone, and `agents result` prints one `try N` line
 each. A launch's proxy token names its try (`auth.SessionClaims.Try`, from `LaunchSpec.Try`), the proxy writes it on
 the usage row (`meter.UsageRow.Try`), and `claude-code usage --by dispatch` lists each try's share under a dispatch
@@ -338,7 +340,7 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
 ```bash
 claude-code agents abilities [--format text|json]                    # native rows per agent plus the harness row
 claude-code agents dispatch [--background] [--agent A] [--provider P] [--profile P] [--model M] [--runner R]
-  [--tier T] [--effort E] [--pool P] [--fallback F] [--direct] [--role R] [--session ID] [--takeover ID] [--timeout D]
+  [--tier T] [--effort E] [--pool P] [--fallback F] [--direct] [--role R] [--session ID] [--takeover ID] [--retries N] [--timeout D]
   [--ability K[=V]]... [--workdir D] [--brief <file|->]... [--policy fail-fast|collect-all] [--collector D]
   [--pool-role middle|leaf] [--peer NAME] [--dry-run] [--format text|json] -- <task>
 claude-code agents wait [--timeout D] [--peer NAME] <id>...

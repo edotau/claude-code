@@ -46,7 +46,7 @@ func NewVerb(sync verb.Handler, tools ...verb.Verb) verb.Verb {
 
 var agentsValueFlags = []string{
 	"agent", "agent-type", "agents-dir", "provider", "profile", "model", "runner", "tier", "effort", "pool", "fallback",
-	"scan-gate", "ability", "format", "dir", "workdir", "timeout", "max-turns", "role", "brief", "policy", "collector",
+	"scan-gate", "ability", "format", "dir", "workdir", "timeout", "max-turns", "retries", "role", "brief", "policy", "collector",
 	"role", "brief", "context", "wave", "mode", "policy", "min-success", "provider-slots", "collector",
 	"parent", "session", "takeover", "vault",
 	"dispatch-id", "from", "type", "to", "text", "limit", "last", "poll",
@@ -402,6 +402,7 @@ type dispatchFlags struct {
 	dispatchID    string
 	timeout       time.Duration
 	maxTurns      int
+	retries       int
 	tools         bool
 	scanGate      string
 	background    bool
@@ -451,6 +452,7 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs.StringVar(&df.dispatchID, "dispatch-id", "", "internal: pre-assigned dispatch ID")
 	fs.DurationVar(&df.timeout, "timeout", 0, "wall-clock deadline for the dispatch")
 	fs.IntVar(&df.maxTurns, "max-turns", 0, "tool-turn cap for runners that pace turns (0 = roster default)")
+	fs.IntVar(&df.retries, "retries", 1, "extra tries of a failed one-hop dispatch, 0-3 (0 with --fallback none)")
 	fs.BoolVar(&df.tools, "tools", true, "allow the agent to call tools")
 	fs.StringVar(&df.scanGate, "scan-gate", "", "PreToolUse scan gate mode (auto|on|strict|off)")
 	fs.BoolVar(&df.background, "background", false, "start detached and return the dispatch ID")
@@ -642,7 +644,7 @@ func execDispatch(
 		AgentType: df.agentType, agentsDir: df.agentsDir, Role: subagents.BriefRole(df.role), parent: ids.DispatchID(df.parent),
 		sessionID: df.session, dispatchID: ids.DispatchID(df.dispatchID), takeoverOf: ids.DispatchID(df.takeover),
 		timeout: df.timeout, maxTurns: df.maxTurns, Tools: df.tools, scanGate: df.scanGate, Owns: df.owns, Live: df.live, HoldWait: df.live,
-		retry: preview.Plan.Request.Overlay.Fallback != route.FallbackNone,
+		retries: dispatchRetries(df.retries, preview.Plan.Request.Overlay.Fallback),
 	})
 	if runErr != nil {
 		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", runErr)

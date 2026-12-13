@@ -46,7 +46,7 @@ type DispatchRun struct {
 	Live         bool
 	LiveDir      string
 	HoldWait     bool // when true, wait for a held live session to expire or cancel before returning
-	retry        bool // a failed one-hop dispatch runs once more after a cooldown; callers with their own loop leave it off
+	retries      int  // extra tries of a failed one-hop dispatch, each after a cooldown; callers with their own loop pass 0
 	slotHeld     bool // true when the caller's leafSpreader already acquired the login slot
 }
 
@@ -122,7 +122,7 @@ func runConfiguredDispatch(
 		return dispatchexec.Result{}, err
 	}
 	sup := dispatchexec.New(DispatchDir(), reg, nil).
-		WithPrepare(gateway.PrepareDispatchHop).WithRetry(run.retry)
+		WithPrepare(gateway.PrepareDispatchHop).WithRetries(run.retries)
 	if hold != nil {
 		sup = sup.WithHolder(hold.holder)
 	}
@@ -161,4 +161,24 @@ func NewDispatchID(agent route.AgentID, now time.Time) ids.DispatchID {
 			return id
 		}
 	}
+}
+
+// maxRetries caps --retries: every extra try waits a cooldown and repeats the whole run.
+const maxRetries = 3
+
+// dispatchRetries is a single dispatch's extra tries: the --retries value within 0..maxRetries, and none when the
+// caller passed --fallback none.
+func dispatchRetries(n int, fallback route.FallbackMode) int {
+	if fallback == route.FallbackNone {
+		return 0
+	}
+	return min(max(n, 0), maxRetries)
+}
+
+// leafRetries keeps a fan-out leaf's extra try even under --fallback none, as before; others follow dispatchRetries.
+func leafRetries(leaf bool, n int, fallback route.FallbackMode) int {
+	if leaf {
+		return min(max(n, 0), maxRetries)
+	}
+	return dispatchRetries(n, fallback)
 }

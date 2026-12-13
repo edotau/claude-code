@@ -196,6 +196,7 @@ func (r *dispatchRun) classify(out *hopOutcome, st *stream, comp subagents.Compl
 	default:
 		t.Status, t.ErrorKind, t.Error = driverStatus(comp), comp.ErrorKind, comp.Error
 	}
+	t.ErrorKind = transientByText(t.ErrorKind, t.Error)
 	if waitErr != nil && end.stopped() {
 		t.Error += "; wait: " + waitErr.Error()
 	}
@@ -226,6 +227,24 @@ func (r *dispatchRun) salvage(out *hopOutcome, st *stream) {
 			out.partial = comp.PartialOutput
 		}
 	}
+}
+
+// transientMarks are the gateway and transport failures a vendor CLI reports only in its exit text.
+var transientMarks = []string{"502 bad gateway", "503 service unavailable", "bad gateway", "transient: transport"}
+
+// transientByText relabels a fatal failure whose text names a gateway or transport error, so it keeps its retry
+// (owner, 2026-12-13, D2): drivers label any non-zero CLI exit fatal, a 502 included.
+func transientByText(k status.ErrorKind, text string) status.ErrorKind {
+	if k != status.ErrFatal {
+		return k
+	}
+	low := strings.ToLower(text)
+	for _, m := range transientMarks {
+		if strings.Contains(low, m) {
+			return status.ErrTransient
+		}
+	}
+	return k
 }
 
 func orFatal(k status.ErrorKind) status.ErrorKind {

@@ -196,7 +196,7 @@ func runSwarmLeaf(
 		Plan: plan, Workdir: item.workdir, Prompt: item.task.Brief,
 		AgentType: cmp.Or(leaf.AgentType, string(route.AgentClaude)),
 		parent:    parent, dispatchID: id, taskKey: item.taskKey,
-		Tools: item.tools, OutputSchema: item.schema, retry: true, slotHeld: spreader.spread,
+		Tools: item.tools, OutputSchema: item.schema, retries: 1, slotHeld: spreader.spread,
 	})
 	out := leafFromCompletion(item.index, item.key, id, res.Completion, runErr)
 	if out.Route.Agent == "" && len(plan.Hops) > 0 {
