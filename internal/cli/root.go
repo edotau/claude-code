@@ -55,6 +55,7 @@ func DefaultApp(gb GraphBackend) *App {
 	hidden := append(tools, agents.NewVerb(runAgentsSync, tools...), NewStatuslineVerb())
 	hidden = append(hidden, agents.NewDispatchVerbs()...)
 	return NewApp(append(gateway.NewLaunchVerbs(),
+		gateway.NewDesktopVerb(),
 		gateway.NewVaultVerb(),
 		gateway.NewGatewayVerb(gateway.NewProxyController()),
 		dbx.NewVerb(),

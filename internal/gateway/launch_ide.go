@@ -122,36 +122,45 @@ func (lf *launchFlags) validateGUIAndProvider() error {
 	return nil
 }
 
+func guiAgentSupported(agent route.AgentID) bool {
+	return agent == route.AgentClaude || agent == route.AgentGemini || agent == route.AgentCodex
+}
+
 func checkLaunchGUI(agent route.AgentID, lf launchFlags) error {
-	guiAgent := agent == route.AgentGemini || agent == route.AgentCodex
-	if lf.ide && !guiAgent {
-		return errors.New("--ide is supported only on claude-code codex or claude-code gemini / agy")
-	}
-	if lf.vscode && !guiAgent {
-		return errors.New("--vscode is supported only on claude-code codex or claude-code gemini / agy")
-	}
-	if lf.desktop && !guiAgent {
-		return errors.New("--desktop is supported only on claude-code databricks, claude-code codex, or claude-code gemini / agy")
-	}
-	if lf.ghostty && !guiAgent {
+	if lf.ghostty && agent != route.AgentGemini && agent != route.AgentCodex {
 		return errors.New("--ghostty is supported only on claude-code codex or claude-code gemini / agy")
+	}
+	if gui := lf.guiKind(); (lf.ide || lf.vscode || lf.desktop) && !guiAgentSupported(agent) {
+		return fmt.Errorf("--%s is supported only on claude, agy/gemini, and codex", gui)
 	}
 	return nil
 }
 
 func launchBinPath(agent route.AgentID, lf launchFlags) (string, error) {
-	if gui := lf.guiKind(); gui != "" {
-		switch agent {
-		case route.AgentGemini:
-			if gui == "vscode" {
-				return vscodeGUIBinPath()
-			}
-			if gui == "ghostty" {
-				return ghosttyGUIBinPath()
-			}
+	gui := lf.guiKind()
+	if gui == "" || !guiAgentSupported(agent) {
+		return vendorBinPath(agent, lf.nativeBin)
+	}
+	switch agent {
+	case route.AgentCodex:
+		return codexGUIBinPath(gui)
+	case route.AgentClaude:
+		switch gui {
+		case "desktop":
+			return claudeDesktopBinPath()
+		case "vscode":
+			return vscodeGUIBinPath()
+		case "ide":
+			return geminiGUIBinPath("ide")
+		}
+	case route.AgentGemini:
+		switch gui {
+		case "vscode":
+			return vscodeGUIBinPath()
+		case "ghostty":
+			return ghosttyGUIBinPath()
+		default:
 			return geminiGUIBinPath(gui)
-		case route.AgentCodex:
-			return codexGUIBinPath(gui)
 		}
 	}
 	return vendorBinPath(agent, lf.nativeBin)
@@ -161,11 +170,21 @@ func execLaunchPlan(ctx context.Context, name string, target launch.Target, acce
 	if target.Agent == route.AgentCodex && target.GUI != "" {
 		return execCodexGUIPlan(ctx, name, target, access, plan, streams)
 	}
-	switch target.GUI {
-	case "vscode":
-		return runGeminiVSCodeSession(ctx, name, target.Routed(), plan, streams)
-	case "ide", "desktop":
-		return runGeminiGUISession(ctx, name, target.GUI, plan, streams)
+	switch target.Agent {
+	case route.AgentGemini:
+		switch target.GUI {
+		case "vscode":
+			return runGeminiVSCodeSession(ctx, name, target.Routed(), plan, streams)
+		case "ide", "desktop":
+			return runGeminiGUISession(ctx, name, target.GUI, plan, streams)
+		}
+	case route.AgentClaude:
+		switch target.GUI {
+		case "desktop":
+			return runClaudeDesktopSession(ctx, name, target, streams)
+		case "ide", "vscode":
+			return runClaudeEditorSession(ctx, name, target, plan, streams)
+		}
 	}
 	return verb.FailRuntime(streams, name, syscall.Exec(plan.Bin, plan.Argv, plan.Env))
 }
@@ -714,7 +733,17 @@ func runGeminiGUISession(ctx context.Context, verbName, gui string, plan launch.
 // guiDetachWait bounds how long the terminal waits for a detached GUI launch to print its route or fail.
 const guiDetachWait = 20 * time.Second
 
-// runLaunchOrDetach hands --ide/--desktop to a detached `<verb> --foreground` child so the terminal comes back;
+func shouldDetachGUI(agent route.AgentID, gui string) bool {
+	if !guiAgentSupported(agent) {
+		return false
+	}
+	if gui == "ide" || gui == "desktop" {
+		return true
+	}
+	return gui == "vscode" && agent != route.AgentGemini
+}
+
+// runLaunchOrDetach hands GUI sessions to a detached `<verb> --foreground` child so the terminal comes back;
 // the child mints its own PID-bound token and supervises the window, so the session outlives this process.
 func runLaunchOrDetach(ctx context.Context, name string, agent route.AgentID, lf launchFlags, args []string,
 	streams verb.IO) int {
@@ -722,9 +751,7 @@ func runLaunchOrDetach(ctx context.Context, name string, agent route.AgentID, lf
 	if (agent == route.AgentGemini || agent == route.AgentCodex) && gui == "ghostty" && !lf.dryRun {
 		return runGhosttyLaunch(ctx, name, agent, lf, args, streams)
 	}
-	detachable := (agent == route.AgentGemini && (gui == "ide" || gui == "desktop")) ||
-		(agent == route.AgentCodex && (gui == "desktop" || gui == "ide" || gui == "vscode"))
-	if !detachable || lf.foreground || lf.dryRun {
+	if lf.foreground || lf.dryRun || !shouldDetachGUI(agent, gui) {
 		return runLaunch(ctx, name, agent, lf, streams)
 	}
 	exe, err := os.Executable()

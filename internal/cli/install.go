@@ -151,6 +151,12 @@ func installSteps(ctx context.Context, a installArgs) []install.Step {
 	default:
 		steps = install.Apply(ctx, a.opts)
 	}
+	if !a.linksOnly && !liveSync {
+		bin := filepath.Join(a.opts.BinDir, "claude-code")
+		if s := install.SyncDesktopShim(a.opts, a.opts.BinDir, bin, a.dryRun); s != nil {
+			steps = append(steps, *s)
+		}
+	}
 	if liveSync {
 		steps = append(steps, install.SyncAgentHarnessWith(a.opts.Root, a.opts.BinDir, a.opts.BackupDir, "all", a.opts.Replace, a.dryRun)...)
 		steps = append(steps, syncDatabricksVendorSteps(ctx, "all", a.dryRun, false)...)

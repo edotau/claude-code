@@ -62,7 +62,7 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 	var w wiring
 	switch t.Agent {
 	case route.AgentClaude:
-		w = claudeWiring(r, a)
+		w = claudeWiring(r, a, t.GUI != "")
 	case route.AgentCodex:
 		w = codexLaunch(codexWiring(r, a, t.GUI != ""), t)
 	case route.AgentCopilot:
@@ -81,13 +81,15 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 	if w, err = applySessionOverlay(w, t, parent, true); err != nil {
 		return wiring{}, err
 	}
-	return applyBindingWiring(w, r), nil
+	return applyBindingWiring(w, r, t.GUI != ""), nil
 }
 
 func applySessionOverlay(w wiring, t Target, parent []string, routed bool) (wiring, error) {
 	switch t.Agent {
 	case route.AgentClaude:
-		w.flags = dropPassedFlags(w.flags, t.Args, "--model", "--effort")
+		if t.GUI == "" {
+			w.flags = dropPassedFlags(w.flags, t.Args, "--model", "--effort")
+		}
 	case route.AgentGemini:
 		if t.GUI == "" {
 			w.flags = dropPassedFlags(w.flags, t.Args, "--model", "--effort")
@@ -402,12 +404,20 @@ func dropPassedFlags(flags, args []string, names ...string) []string {
 }
 
 // claudeWiring chooses auth transport from the row mechanism (proxy, sign-in, x-api-key, or bearer), never provider ID.
-func claudeWiring(r route.Resolved, a Access) wiring {
+func claudeWiring(r route.Resolved, a Access, gui bool) wiring {
 	base := strings.TrimRight(a.BaseURL, "/")
-	// The full served id on every route, so Claude's status line, /model and transcript show the provider prefix.
-	w := wiring{flags: []string{"--model", r.CLIArg()}, unset: []string{"ANTHROPIC_MODEL"}}
-	if effort := claudeEffort(r.Effort); effort != "" {
-		w.flags = append(w.flags, "--effort", effort)
+	var w wiring
+	if gui {
+		w.vars = append(w.vars, envVar{"ANTHROPIC_MODEL", r.CLIArg()})
+		if effort := claudeEffort(r.Effort); effort != "" {
+			w.vars = append(w.vars, envVar{"CLAUDE_CODE_EFFORT_LEVEL", effort})
+		}
+	} else {
+		// The full served id on every route, so Claude's status line, /model and transcript show the provider prefix.
+		w = wiring{flags: []string{"--model", r.CLIArg()}, unset: []string{"ANTHROPIC_MODEL"}}
+		if effort := claudeEffort(r.Effort); effort != "" {
+			w.flags = append(w.flags, "--effort", effort)
+		}
 	}
 	if r.Binding == nil && r.Surface != route.SurfaceServing && r.Surface != route.SurfaceGateway &&
 		r.NamingInfo().Prefix() == "" {
@@ -417,28 +427,28 @@ func claudeWiring(r route.Resolved, a Access) wiring {
 		(r.AuthInfo().Header == "" && r.Surface == route.SurfaceDirect && r.Wire == route.WireAnthropic)
 	switch {
 	case r.ViaProxy:
-		w.vars = []envVar{{"ANTHROPIC_BASE_URL", base}, {"ANTHROPIC_AUTH_TOKEN", a.Token}}
+		w.vars = append(w.vars, envVar{"ANTHROPIC_BASE_URL", base}, envVar{"ANTHROPIC_AUTH_TOKEN", a.Token})
 		w.unset = append(w.unset, "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_ENTRYPOINT")
 	case a.SignIn:
 		// The CLI's own sign-in: its stored headless token when there is one, else the login it already holds.
 		w.unset = append(w.unset, routeEnv[route.AgentClaude]...)
 		if a.Token != "" {
-			w.vars = []envVar{{"CLAUDE_CODE_OAUTH_TOKEN", a.Token}}
+			w.vars = append(w.vars, envVar{"CLAUDE_CODE_OAUTH_TOKEN", a.Token})
 		} else {
 			w.unset = append(w.unset, "CLAUDE_CODE_OAUTH_TOKEN")
 		}
 	case apiKeyHeader:
-		w.vars = []envVar{{"ANTHROPIC_BASE_URL", base}, {"ANTHROPIC_API_KEY", a.Token}}
+		w.vars = append(w.vars, envVar{"ANTHROPIC_BASE_URL", base}, envVar{"ANTHROPIC_API_KEY", a.Token})
 		w.unset = append(w.unset, "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_ENTRYPOINT")
 	default:
-		w.vars = []envVar{{"ANTHROPIC_BASE_URL", base}, {"ANTHROPIC_AUTH_TOKEN", a.Token}}
+		w.vars = append(w.vars, envVar{"ANTHROPIC_BASE_URL", base}, envVar{"ANTHROPIC_AUTH_TOKEN", a.Token})
 		w.unset = append(w.unset, "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_ENTRYPOINT")
 	}
 	return w
 }
 
 // applyBindingWiring overlays row-declared env_set, env_unset, and cli_flags onto w.
-func applyBindingWiring(w wiring, r route.Resolved) wiring {
+func applyBindingWiring(w wiring, r route.Resolved, gui bool) wiring {
 	b := r.AgentBinding()
 	if b.IsZero() {
 		return w
@@ -456,7 +466,9 @@ func applyBindingWiring(w wiring, r route.Resolved) wiring {
 		w.vars = append(w.vars, envVar{k, val})
 	}
 	w.unset = append(w.unset, b.EnvUnset...)
-	w.flags = append(w.flags, b.CLIFlags...)
+	if !gui {
+		w.flags = append(w.flags, b.CLIFlags...)
+	}
 	return w
 }
 

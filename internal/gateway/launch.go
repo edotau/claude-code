@@ -114,7 +114,7 @@ func RunDatabricksLaunch(ctx context.Context, args []string, streams verb.IO, he
 		verb.PaintUsage(streams.Err, help)
 		return verb.ExitUsage
 	}
-	if lf.desktop {
+	if lf.desktop && !lf.dryRun {
 		return runDbxDesktopSession(ctx, string(lf.profile), streams)
 	}
 	if model != "" {
@@ -997,57 +997,6 @@ func namesOrDash(names []string) string {
 		return "-"
 	}
 	return strings.Join(names, " ")
-}
-
-func printLaunchUsage(w io.Writer, s launchSpec) {
-	usage := []string{"[flags] [--] [args...]"}
-	if s.verb == "anthropic" {
-		usage = append(usage, "science [--port N] [--dry-run] [claude-science args...]")
-	}
-	verb.WriteHelpPage(w, s.verb, usage, verb.FlagItems(LaunchFlagRows(s.agent, false)), []string{
-		"With no --profile or --provider the vendor CLI runs on its own login. With one,",
-		"the route comes from the same plan as `gateway resolve`, through the loopback",
-		"proxy or direct as the route says. The first argument the launcher does not own,",
-		"or everything after --, goes to the vendor CLI.",
-	})
-}
-
-// LaunchFlagRows lists the launcher's own flags for agent; they are parsed by hand, so no flag.FlagSet can list them.
-// claudeDesktop adds the databricks verb's --desktop; the GUI flags show only where checkLaunchGUI accepts them.
-func LaunchFlagRows(agent route.AgentID, claudeDesktop bool) []verb.HelpRow {
-	rows := []verb.HelpRow{
-		{Name: "--account", Summary: "select a profile by account handle (e.g. @edotau)"},
-		{Name: "--ai-gateway", Summary: "shorthand for --provider ai-gateway"},
-		{Name: "--apikey", Summary: "select an API-key/PAT profile (key|pat)"},
-		{Name: "--auth", Summary: "select a profile by auth mode (oauth|apikey|cli|key|pat|m2m|none)"},
-		{Name: "--databricks", Summary: "shorthand for --provider databricks"},
-		{Name: "--direct", Summary: "skip the proxy and hand the vendor CLI the provider credential"},
-		{Name: "--dry-run", Summary: "print the label, argv and env var names it would set; never values"},
-		{Name: "--effort", Summary: "reasoning effort (minimal|low|medium|high|xhigh)"},
-		{Name: "--model", Summary: "plain model id or alias"},
-		{Name: "--oauth", Summary: "select a user/subscription OAuth profile (cli|oauth)"},
-		{Name: "--proxy", Summary: "send an own-login launch or a resumed session through the proxy"},
-		{Name: "--profile", Summary: "provider profile to route through (short: -p)"},
-		{Name: "--provider", Summary: "provider that owns the profile"},
-		{Name: "--scan-gate", Summary: "PreToolUse scan gate mode (auto|on|strict|off)"},
-		{Name: "--vault", Summary: "vault database path"},
-	}
-	if claudeDesktop {
-		rows = append(rows, verb.HelpRow{Name: "--desktop", Summary: "start Claude Desktop on the profile instead of Claude Code"})
-	}
-	if agent == route.AgentCodex {
-		rows = append(rows, codexGUIFlagRows()...)
-	}
-	if agent == route.AgentGemini {
-		rows = append(rows,
-			verb.HelpRow{Name: "--desktop", Summary: "one-time Antigravity Desktop launch; closing reverts to default sign-in"},
-			verb.HelpRow{Name: "--foreground", Summary: "--ide/--desktop: keep the terminal attached until the window ends"},
-			verb.HelpRow{Name: "--ghostty", Summary: "open the CLI session in a dedicated Ghostty window"},
-			verb.HelpRow{Name: "--ide", Summary: "one-time Antigravity IDE launch; closing reverts to default sign-in"},
-			verb.HelpRow{Name: "--vscode", Summary: "one-time VS Code window with Antigravity extension (works in WSL/SSH)"},
-		)
-	}
-	return rows
 }
 
 // PrepareDispatchHop gives a routed hop the access a launch gets: proxy token or credential, env, and its endpoint.

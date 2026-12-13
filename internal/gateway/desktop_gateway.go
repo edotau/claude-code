@@ -189,7 +189,7 @@ func resolveDesktopProfile(reg *registry.Registry, profile string) (registry.Pro
 	if !ok {
 		return registry.ProviderSpec{}, registry.ProfileSpec{}, fmt.Errorf("unknown profile %q", profile)
 	}
-	if prov.Auth == reach.AuthCLI {
+	if statusOnlyCLI(prov, prof) {
 		return registry.ProviderSpec{}, registry.ProfileSpec{},
 			fmt.Errorf("profile %s uses a CLI login; select an API profile", prof.ID)
 	}

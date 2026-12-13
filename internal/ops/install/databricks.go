@@ -65,8 +65,61 @@ func syncGlobalShims(o Options, home, binDir, bin string, dryRun bool) []Step {
 	if s := syncDatabricksShim(o, home, binDir, bin, dryRun); s != nil {
 		steps = append(steps, *s)
 	}
+	if s := SyncDesktopShim(o, binDir, bin, dryRun); s != nil {
+		steps = append(steps, *s)
+	}
 	steps = append(steps, syncLocalHarnessLinks(home, binDir, dryRun)...)
 	return steps
+}
+
+// RenderDesktopShim returns the POSIX shell wrapper delegating `desktop` to `claude-code desktop`.
+func RenderDesktopShim(claudeCodeBin string) []byte {
+	script := fmt.Sprintf("%s unified desktop UI launcher.\n"+
+		"cc=%s\n"+
+		"if [ ! -x \"$cc\" ]; then\n"+
+		"  echo \"desktop: $cc is missing\" >&2\n"+
+		"  exit 1\n"+
+		"fi\n"+
+		"exec \"$cc\" desktop \"$@\"\n",
+		shimMarker, shDoubleQuote(claudeCodeBin))
+	return []byte(script)
+}
+
+// SyncDesktopShim writes <binDir>/desktop unless a compiled non-harness binary already lives there.
+func SyncDesktopShim(o Options, binDir, bin string, dryRun bool) *Step {
+	if binDir == "" || bin == "" {
+		return nil
+	}
+	target := filepath.Join(filepath.Clean(binDir), "desktop")
+	if info, err := os.Lstat(target); err == nil && (info.IsDir() || isCompiledBinary(target)) {
+		st := Kept
+		if dryRun {
+			st = Keep
+		}
+		return &Step{Name: "desktop-shim", Path: target, Status: st, Reason: "native desktop binary kept"}
+	}
+	step := Step{Name: "desktop-shim", Path: target, Reason: "desktop -> " + bin + " desktop"}
+	want := RenderDesktopShim(bin)
+	prev, foreign, err := readShim(step.Path)
+	if err != nil && !os.IsNotExist(err) {
+		step.Status, step.Reason = Failed, err.Error()
+		return &step
+	}
+	switch {
+	case err == nil && !foreign && bytes.Equal(prev, want):
+		step.Status = Unchanged
+		return &step
+	case foreign:
+		step.Reason += "; existing desktop moves to " + shimBackupDir(o)
+	}
+	step.Status = Replace
+	if os.IsNotExist(err) {
+		step.Status = Install
+	}
+	if dryRun {
+		return &step
+	}
+	return writeLauncherShim(o, step, want, foreign)
 }
 
 // syncDatabricksShim writes <binDir>/databricks unless no vendor CLI exists or target is a compiled vendor binary.

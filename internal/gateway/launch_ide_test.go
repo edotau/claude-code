@@ -49,13 +49,23 @@ func TestLaunchIDEFlags(t *testing.T) {
 			t.Errorf("parseLaunchArgs(%v) succeeded, want conflict error", bad)
 		}
 	}
-	for _, lf := range []launchFlags{{ide: true}, {vscode: true}, {ghostty: true}} {
-		if err := checkLaunchGUI(route.AgentClaude, lf); err == nil {
-			t.Fatalf("checkLaunchGUI(claude, %+v) succeeded, want error", lf)
+	for _, lf := range []launchFlags{{desktop: true}, {ide: true}, {vscode: true}} {
+		for _, ag := range []route.AgentID{route.AgentClaude, route.AgentGemini, route.AgentCodex} {
+			if err := checkLaunchGUI(ag, lf); err != nil {
+				t.Fatalf("checkLaunchGUI(%s, %+v) = %v, want nil", ag, lf, err)
+			}
 		}
-		if err := checkLaunchGUI(route.AgentGemini, lf); err != nil {
-			t.Fatalf("checkLaunchGUI(gemini, %+v) = %v, want nil", lf, err)
+		for _, ag := range []route.AgentID{route.AgentCopilot, route.AgentOpencode} {
+			if err := checkLaunchGUI(ag, lf); err == nil {
+				t.Fatalf("checkLaunchGUI(%s, %+v) succeeded, want error", ag, lf)
+			}
 		}
+	}
+	if err := checkLaunchGUI(route.AgentClaude, launchFlags{ghostty: true}); err == nil {
+		t.Fatalf("checkLaunchGUI(claude, ghostty) succeeded, want error")
+	}
+	if err := checkLaunchGUI(route.AgentGemini, launchFlags{ghostty: true}); err != nil {
+		t.Fatalf("checkLaunchGUI(gemini, ghostty) = %v, want nil", err)
 	}
 }
 

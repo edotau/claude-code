@@ -40,7 +40,7 @@ type Target struct {
 	Cells               []reach.CellID     // the verified cells the session's proxy credential admits; one per profile
 	Models              []string           // verified model ids gemini and opencode are handed beside Route.Model; nil lists only it
 	SettingsSnapshot    string             // claude: frozen settings file passed as --settings and named by assets.SettingsEnv
-	GUI                 string             // gemini/codex: "ide", "vscode", "desktop", or "ghostty"; empty for CLI
+	GUI                 string             // claude/gemini/codex: "ide", "vscode", "desktop", or "ghostty"; empty for CLI
 }
 
 // Routed reports whether the launch runs on a resolved provider route rather than the vendor's own login.
@@ -119,7 +119,9 @@ func Build(t Target, a Access, parent []string) (Plan, error) {
 		w.vars = append(w.vars, envVar{name, value})
 	}
 	if t.SettingsSnapshot != "" {
-		w.flags = append(w.flags, "--settings", t.SettingsSnapshot)
+		if t.GUI == "" {
+			w.flags = append(w.flags, "--settings", t.SettingsSnapshot)
+		}
 		w.vars = append(w.vars, envVar{assets.SettingsEnv, t.SettingsSnapshot}) // replaces a parent session's snapshot
 	}
 	if t.ScanGate != "" {
