@@ -181,7 +181,7 @@ func (s *catScorer) scanText(c FeedbackCategory, text string) {
 	i := 0
 	for i < len(text) {
 		b := text[i]
-		if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')) {
+		if (b < 'a' || b > 'z') && (b < 'A' || b > 'Z') && (b < '0' || b > '9') {
 			i++
 			continue
 		}

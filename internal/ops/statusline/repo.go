@@ -25,12 +25,6 @@ const (
 // emptyTree is git's well-known empty tree, the diff base for a repository with no commits yet.
 const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
-// checkoutRoot is the main checkout holding cwd, so the path stays the same across linked worktrees; else cwd.
-func checkoutRoot(cwd string) string {
-	_, _, root := resolveCheckout(cwd)
-	return root
-}
-
 func resolveCheckout(cwd string) (repo, commonDir, root string) {
 	probe := cwd
 	if probe == "" {
@@ -47,16 +41,8 @@ func resolveCheckout(cwd string) (repo, commonDir, root string) {
 	return repo, commonDir, repo
 }
 
-// treeDiffStat counts the branch's lines against its base (committed, uncommitted and untracked) and names the
+// treeDiffStatRepo counts the branch's lines against its base (committed, uncommitted and untracked) and names the
 // base's kind ("pin", "fork" or ""); ok=false means no repository or git ran out of time.
-func treeDiffStat(cwd string) (adds, dels int, kind string, ok bool) {
-	if cwd == "" {
-		cwd = "."
-	}
-	repo, commonDir, _ := resolveCheckout(cwd)
-	return treeDiffStatRepo(cwd, repo, commonDir)
-}
-
 func treeDiffStatRepo(cwd, repo, commonDir string) (adds, dels int, kind string, ok bool) {
 	if cwd == "" {
 		cwd = "."
@@ -87,13 +73,8 @@ func treeDiffStatRepo(cwd, repo, commonDir string) (adds, dels int, kind string,
 	return adds + extra, dels, kind, true
 }
 
-// branchBase is the diff base: a claudeBase pin, the claudeForkPoint, a non-default upstream, else the merge-base
-// with the default branch (the upstream when on the default branch); "" when unknown.
-func branchBase(ctx context.Context, cwd, repo string) (base, kind string) {
-	commonDir, _ := paths.GitCommonDir(repo)
-	return branchBaseWithCommon(ctx, cwd, repo, commonDir)
-}
-
+// branchBaseWithCommon is the diff base: a claudeBase pin, the claudeForkPoint, a non-default upstream, else the
+// merge-base with the default branch (the upstream when on the default branch); "" when unknown.
 func branchBaseWithCommon(ctx context.Context, cwd, repo, commonDir string) (base, kind string) {
 	gitDir := repoGitDir(repo, commonDir)
 	branch := readHeadBranch(gitDir)
