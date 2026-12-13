@@ -33,6 +33,7 @@ import {
   type StreamHandle,
 } from '../shared/host'
 import {
+  formatAge,
   formatNativeAgentLabel,
   ingestTailDoc,
   newTailBuffer,
@@ -51,6 +52,7 @@ import {
 } from './rows'
 
 export {
+  formatAge,
   formatNativeAgentLabel,
   ingestTailDoc,
   newTailBuffer,
@@ -155,15 +157,6 @@ export type Claim = {
 const squash = (text: string): string => text.replace(/\s+/g, ' ').trim()
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 export const idsIn = (text: string): readonly string[] => [...new Set(text.match(DISPATCH_ID) ?? [])]
-
-export const formatAge = (ms: number): string => {
-  if (ms <= 0) return ''
-  const s = Math.floor(ms / 1000)
-  if (s < 60) return `${s}s`
-  const m = Math.floor(s / 60)
-  return m < 60 ? `${m}m${String(s % 60).padStart(2, '0')}s` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}m`
-}
-
 const withAge = (text: string, startedAt: number, now: number): string =>
   startedAt > 0 ? `${text} ${formatAge(now - startedAt)}` : text
 
@@ -525,6 +518,8 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
   const spawnReceipts = new Map<string, AgentSpawnReceipt>()
   const spawnedToolUses = new Set<string>()
   const writtenReceipts = new Map<string, string>()
+  let lastModeTouch = 0
+  const MODE_TOUCH_MS = 60 * 60 * 1000
 
   const setBounded = <K, V>(map: Map<K, V>, key: K, val: V): void => {
     map.delete(key)
@@ -545,8 +540,13 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
   }
   const syncModeReceipt = (mode: SubagentRowMode, freshSession = false): void => {
     const sess = freshSession ? '' : getSession()
-    if (sess !== '') writeModeReceipt(host, sess, mode)
-    else void host.session.id().then(sid => writeModeReceipt(host, sid, mode)).catch(() => undefined)
+    const write = (sid: string): void => {
+      if (sid === '') return
+      lastModeTouch = Date.now()
+      writeModeReceipt(host, sid, mode)
+    }
+    if (sess !== '') write(sess)
+    else void host.session.id().then(write).catch(() => undefined)
   }
 
   const syncReceipt = (agentId: string, agentType: string, model: string, description: string): void => {
@@ -554,6 +554,10 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     const sess = getSession()
     const write = (sid: string): void => {
       if (sid === '') return
+      if (Date.now() - lastModeTouch >= MODE_TOUCH_MS) {
+        lastModeTouch = Date.now()
+        writeModeReceipt(host, sid, rowMode)
+      }
       const sig = `${sid}\u0000${model}\u0000${description}`
       if (writtenReceipts.get(agentId) === sig) return
       setBounded(writtenReceipts, agentId, sig)
@@ -580,11 +584,11 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
         opus: opus ?? '',
       }
       syncModeReceipt(rowMode)
+      void host.session.id().then(sid => sweepAgentReceipts(host, sid)).catch(() => undefined)
       host.ui.invalidateStatusLine()
       redraw()
     })
     .catch(() => undefined)
-  void sweepAgentReceipts(host).catch(() => undefined)
 
   const boundModelFor = (agentId: string): string => {
     for (const r of latestRows) {
@@ -766,12 +770,17 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     rows: (rows: readonly TreeRow[], now: number) => {
       const child = agentChildRows(rows, bound, bgTasks, live, now)
       if (rowMode === 'off') return child
-      const fallbackAgents =
-        rowMode === 'legacy'
-          ? agentList
-          : agentList.filter(a => resolvedModelFor(a.id, a.type, a.description, a.model) === '')
-      const models = modelRows(served, fallbackAgents)
       const out: Record<string, readonly string[]> = { ...child }
+      if (rowMode === 'legacy') {
+        for (const a of agentList) {
+          if (AGENT_ENDED.includes(a.status)) continue
+          const model = resolvedModelFor(a.id, a.type, a.description, a.model) || served.get(agentKey(a.type, a.description)) || ''
+          if (model !== '') out[a.id] = [model, ...(child[a.id] ?? [])]
+        }
+        return out
+      }
+      const fallbackAgents = agentList.filter(a => resolvedModelFor(a.id, a.type, a.description, a.model) === '')
+      const models = modelRows(served, fallbackAgents)
       for (const [id, model] of Object.entries(models)) out[id] = [...model, ...(child[id] ?? [])]
       return out
     },

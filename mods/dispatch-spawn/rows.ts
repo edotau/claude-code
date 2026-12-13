@@ -16,6 +16,7 @@ export type TierDefaults = {
 export const THIN_WRAPPERS: ReadonlySet<string> = new Set(['codex', 'copilot', 'gemini', 'opencode'])
 
 const RECEIPT_STALE_MS = 24 * 60 * 60 * 1000
+const MODE_RECEIPT_STALE_MS = 7 * 24 * 60 * 60 * 1000
 
 const squashSpaces = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
@@ -126,18 +127,19 @@ export const writeAgentReceipt = (
   void host.files.write(file, utf8Bytes(JSON.stringify(doc))).catch(() => undefined)
 }
 
-export const sweepAgentReceipts = async (host: Host): Promise<void> => {
+export const sweepAgentReceipts = async (host: Host, keepSessionId = ''): Promise<void> => {
   const dir = receiptDirOf(host)
   if (dir === '') return
-  const cutoff = Date.now() - RECEIPT_STALE_MS
+  const now = Date.now()
+  const agentCutoff = now - RECEIPT_STALE_MS
+  const modeCutoff = now - MODE_RECEIPT_STALE_MS
+  const keepMode = keepSessionId !== '' ? `mode-${encodeURIComponent(keepSessionId)}.json` : ''
   const entries = await host.files.list(dir).catch(() => [])
   for (const f of entries) {
-    if (
-      f.kind === 'file' &&
-      (f.name.startsWith('agent-') || f.name.startsWith('mode-')) &&
-      f.name.endsWith('.json') &&
-      f.mtimeMs < cutoff
-    ) {
+    if (f.kind !== 'file' || !f.name.endsWith('.json')) continue
+    if (f.name.startsWith('agent-') && f.mtimeMs < agentCutoff) {
+      await host.files.remove(`${dir}/${f.name}`).catch(() => undefined)
+    } else if (f.name.startsWith('mode-') && f.name !== keepMode && f.mtimeMs < modeCutoff) {
       await host.files.remove(`${dir}/${f.name}`).catch(() => undefined)
     }
   }
@@ -168,6 +170,14 @@ export type TailBuffer = {
 }
 
 const clipLine = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+
+export const formatAge = (ms: number): string => {
+  if (ms <= 0) return ''
+  const s = Math.floor(ms / 1000)
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  return m < 60 ? `${m}m${String(s % 60).padStart(2, '0')}s` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}m`
+}
 
 // Split `/dispatch` arguments into allowlisted value flags and task text so the task cannot smuggle CLI flags.
 export const parseSpawn = (args: string): Result<SpawnRequest> => {
