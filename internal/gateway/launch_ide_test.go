@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
+	"github.com/edotau/claude-code/internal/provider/registry"
 )
 
 func TestLaunchIDEFlags(t *testing.T) {
@@ -520,5 +521,47 @@ func TestCodexIDEExtensionsAndUserDir(t *testing.T) {
 	settingsRaw, err := os.ReadFile(filepath.Join(outData, "User", "settings.json"))
 	if err != nil || !strings.Contains(string(settingsRaw), `"chatgpt.openOnStartup": true`) || !strings.Contains(string(settingsRaw), `"editor.fontSize": 13`) {
 		t.Fatalf("prepared settings.json mismatch: err=%v body=%s", err, settingsRaw)
+	}
+}
+
+func TestDatabricksConsolidatedServingAndGatewayModelLists(t *testing.T) {
+	cArgon := testReachCheck("qa", reach.GroupServing, "gemini-4-argon", "databricks-gemini-4-argon")
+	cArgon.Wire = route.WireGemini
+	cFlashGW := testReachCheck("dev", reach.GroupGateway, "gemini-3-7-flash", "system.ai.gemini-3-7-flash")
+	cFlashGW.Wire = route.WireGemini
+	cSol := testReachCheck("prod", reach.GroupServing, "gpt-6-1-sol", "databricks-gpt-6-1-sol")
+	cSol.Wire = route.WireResponses
+	cMiniGW := testReachCheck("dev", reach.GroupGateway, "gpt-5-mini", "system.ai.gpt-5-mini")
+	cMiniGW.Wire = route.WireResponses
+	cOpus := testReachCheck("qa", reach.GroupServing, "claude-opus-5-5", "databricks-claude-opus-5-5")
+	cFableGW := testReachCheck("dev", reach.GroupGateway, "claude-fable-5-2-pre-efs-zdr", "system.ai.claude-fable-5-2-pre-efs-zdr")
+	seedTestReachDB(t, cArgon, cFlashGW, cSol, cMiniGW, cOpus, cFableGW)
+
+	profiles := []route.ProfileID{"dev", "qa", "prod"}
+	gemList := launchModelList(context.Background(), route.Resolved{
+		Agent: route.AgentGemini, Provider: route.ProviderDatabricks, Profile: "qa",
+		Model: "gemini-4-argon", Wire: route.WireGemini, ViaProxy: true,
+	}, profiles)
+	if !slices.Contains(gemList, "gemini-3-7-flash") {
+		t.Fatalf("launchModelList(databricks) = %v, want gateway gemini-3-7-flash included", gemList)
+	}
+	rows, err := verifiedRows(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	codexModels, err := verifiedFamilyModels(rows.checks, route.ProviderDatabricks, route.AgentCodex, profiles, route.WireResponses)
+	if err != nil || !slices.ContainsFunc(codexModels, func(m verifiedModel) bool { return m.id == "gpt-5-mini" }) ||
+		!slices.ContainsFunc(codexModels, func(m verifiedModel) bool { return m.id == "gpt-6-1-sol" }) {
+		t.Fatalf("verifiedFamilyModels(databricks) = (%+v, err=%v), want both serving and gateway GPT models", codexModels, err)
+	}
+	cat, _ := LoadModelCatalog(nil)
+	prov := registry.ProviderSpec{ID: route.ProviderDatabricks}
+	deskModels, err := desktopClaudeModelsForProfiles(prov, []registry.ProfileSpec{
+		{ID: "dev", Provider: route.ProviderDatabricks},
+		{ID: "qa", Provider: route.ProviderDatabricks},
+		{ID: "prod", Provider: route.ProviderDatabricks},
+	}, cat)
+	if err != nil || len(deskModels) < 2 {
+		t.Fatalf("desktopClaudeModelsForProfiles = (%+v, err=%v), want serving + gateway Claude union", deskModels, err)
 	}
 }

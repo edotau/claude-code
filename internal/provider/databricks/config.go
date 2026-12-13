@@ -29,10 +29,29 @@ type ProfileInfo struct {
 	Billing         meter.Billing   `json:"billing,omitempty"`
 	HasClientID     bool            `json:"has_client_id,omitempty"`
 	HasClientSecret bool            `json:"has_client_secret,omitempty"`
+	HasU2M          bool            `json:"has_u2m,omitempty"`
 	HasToken        bool            `json:"has_token,omitempty"`
 	InConfig        bool            `json:"in_config,omitempty"`
 	InRegistry      bool            `json:"in_registry,omitempty"`
 	Disabled        bool            `json:"disabled,omitempty"`
+}
+
+// AuthSummary formats configured workspace principals in Unified Auth priority order (e.g. "m2m+oauth").
+func (p ProfileInfo) AuthSummary() string {
+	var parts []string
+	if (p.HasClientID && p.HasClientSecret) || p.Auth == reach.AuthM2M {
+		parts = append(parts, string(reach.AuthM2M))
+	}
+	if p.HasU2M || p.Auth == reach.AuthOAuth {
+		parts = append(parts, string(reach.AuthOAuth))
+	}
+	if p.HasToken || p.Auth == reach.AuthPAT {
+		parts = append(parts, string(reach.AuthPAT))
+	}
+	if len(parts) == 0 {
+		return string(p.Auth)
+	}
+	return strings.Join(parts, "+")
 }
 
 // Profiles lists the sections of the Databricks config at cfgPath ("" = the default path) in file order.
@@ -107,6 +126,7 @@ func foldSectionIntoInfo(info ProfileInfo, spec registry.ProfileSpec, sec auth.D
 	info.InConfig = true
 	info.HasClientID = info.HasClientID || sec.ClientID != ""
 	info.HasClientSecret = info.HasClientSecret || sec.ClientSecret != ""
+	info.HasU2M = info.HasU2M || authFromSection(sec) == reach.AuthOAuth
 	info.HasToken = info.HasToken || sec.Token != ""
 	if info.Host == "" {
 		info.Host = normalizeHost(sec.Host)
@@ -130,13 +150,15 @@ func loadConfig(cfgPath string) (auth.DBXConfig, error) {
 }
 
 func fromSection(section auth.DBXSection) ProfileInfo {
+	kind := authFromSection(section)
 	return ProfileInfo{
 		Name:            section.Name,
 		Host:            normalizeHost(section.Host),
-		Auth:            authFromSection(section),
+		Auth:            kind,
 		AuthType:        section.AuthType,
 		HasClientID:     section.ClientID != "",
 		HasClientSecret: section.ClientSecret != "",
+		HasU2M:          kind == reach.AuthOAuth,
 		HasToken:        section.Token != "",
 		InConfig:        true,
 	}
@@ -152,6 +174,7 @@ func overlayInfo(info ProfileInfo, spec registry.ProfileSpec, providerOff bool) 
 	if spec.Auth != "" {
 		info.Auth = spec.Auth
 	}
+	info.HasU2M = info.HasU2M || spec.Auth == reach.AuthOAuth || spec.AuthSpec.U2M != nil
 	if spec.AuthSpec.M2M != nil {
 		info.HasClientID = info.HasClientID || spec.AuthSpec.M2M.ClientID != ""
 		info.HasClientSecret = info.HasClientSecret || spec.AuthSpec.M2M.ClientSecretRef != ""

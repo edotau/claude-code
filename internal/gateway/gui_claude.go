@@ -56,7 +56,11 @@ func runClaudeDesktopSession(ctx context.Context, verbName string, target launch
 		}
 		return verb.ExitOK
 	}
-	opts, err := buildDesktopGatewayOptions(ctx, string(target.Route.Profile), "", false)
+	deskProfile := string(target.Route.Profile)
+	if target.Route.Provider == route.ProviderDatabricks && len(cellProfiles(target.Cells)) > 1 {
+		deskProfile = ""
+	}
+	opts, err := buildDesktopGatewayOptions(ctx, deskProfile, "", false)
 	if err != nil {
 		return verb.FailRuntime(streams, verbName, err)
 	}

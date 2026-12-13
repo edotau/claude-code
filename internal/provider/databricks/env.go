@@ -50,30 +50,36 @@ func ResolveEnv(
 	if acq == nil {
 		acq = auth.NewAcquirer(nil, nil)
 	}
-	prov, prof, err := resolveEnvProfile(reg, strings.TrimSpace(profile))
+	prov, candidates, err := candidateEnvProfiles(reg, strings.TrimSpace(profile))
 	if err != nil {
 		return EnvResolution{}, err
 	}
-	host := WorkspaceHost(prof, auth.DBXSection{})
-	if host == "" {
-		return EnvResolution{}, fmt.Errorf("databricks: %s: workspace host is not configured", prof.Login())
+	var bestErr error
+	for _, prof := range candidates {
+		host := WorkspaceHost(prof, auth.DBXSection{})
+		if host == "" {
+			bestErr = preferAuthError(bestErr, fmt.Errorf("databricks: %s: workspace host is not configured", prof.Login()))
+			continue
+		}
+		tok, usedKind, err := acquireWorkspaceToken(ctx, acq, prov, prof, kind)
+		if err != nil {
+			bestErr = preferAuthError(bestErr, err)
+			continue
+		}
+		return EnvResolution{
+			Profile:   prof.ID,
+			Host:      host,
+			Auth:      usedKind,
+			ExpiresAt: tok.ExpiresAt,
+			Env: map[string]string{
+				"DATABRICKS_HOST":                  host,
+				"DATABRICKS_TOKEN":                 tok.Value,
+				"DATABRICKS_CLI_DISABLE_TELEMETRY": "1",
+			},
+			Unset: slices.Clone(ConflictingUnifiedAuthEnv),
+		}, nil
 	}
-	tok, usedKind, err := acquireWorkspaceToken(ctx, acq, prov, prof, kind)
-	if err != nil {
-		return EnvResolution{}, err
-	}
-	return EnvResolution{
-		Profile:   prof.ID,
-		Host:      host,
-		Auth:      usedKind,
-		ExpiresAt: tok.ExpiresAt,
-		Env: map[string]string{
-			"DATABRICKS_HOST":                  host,
-			"DATABRICKS_TOKEN":                 tok.Value,
-			"DATABRICKS_CLI_DISABLE_TELEMETRY": "1",
-		},
-		Unset: slices.Clone(ConflictingUnifiedAuthEnv),
-	}, nil
+	return EnvResolution{}, bestErr
 }
 
 // CredentialJSON resolves rawHostOrProfile by normalized workspace host or ProfileID and encodes a Bearer JSON token.
@@ -122,23 +128,62 @@ func matchHostOrProfile(reg *registry.Registry, raw string) (string, error) {
 }
 
 func resolveEnvProfile(reg *registry.Registry, profile string) (registry.ProviderSpec, registry.ProfileSpec, error) {
+	prov, candidates, err := candidateEnvProfiles(reg, profile)
+	if err != nil {
+		return registry.ProviderSpec{}, registry.ProfileSpec{}, err
+	}
+	return prov, candidates[0], nil
+}
+
+func candidateEnvProfiles(reg *registry.Registry, profile string) (registry.ProviderSpec, []registry.ProfileSpec, error) {
 	if profile != "" {
-		return ResolveProfile(reg, route.ProfileID(profile))
+		prov, prof, err := ResolveProfile(reg, route.ProfileID(profile))
+		if err != nil {
+			return registry.ProviderSpec{}, nil, err
+		}
+		return prov, []registry.ProfileSpec{prof}, nil
 	}
 	prov := databricksProvider(reg)
 	profiles, err := ResolveProfiles(reg)
 	if err != nil {
-		return registry.ProviderSpec{}, registry.ProfileSpec{}, err
+		return registry.ProviderSpec{}, nil, err
 	}
-	if len(profiles) == 1 {
-		return prov, profiles[0], nil
+	if len(profiles) == 0 {
+		return registry.ProviderSpec{}, nil, missingProfileError(nil)
 	}
+	var enabled []registry.ProfileSpec
 	for _, p := range profiles {
-		if strings.EqualFold(string(p.ID), "dev") {
-			return prov, p, nil
+		if !p.Disabled {
+			enabled = append(enabled, p)
 		}
 	}
-	return registry.ProviderSpec{}, registry.ProfileSpec{}, missingProfileError(profiles)
+	if len(enabled) == 0 {
+		enabled = profiles
+	}
+	return prov, orderWorkspaceProfiles(enabled), nil
+}
+
+func orderWorkspaceProfiles(profiles []registry.ProfileSpec) []registry.ProfileSpec {
+	out := slices.Clone(profiles)
+	rank := func(id route.ProfileID) int {
+		switch strings.ToLower(string(id)) {
+		case "dev":
+			return 0
+		case "qa":
+			return 1
+		case "prod":
+			return 2
+		default:
+			return 3
+		}
+	}
+	slices.SortStableFunc(out, func(a, b registry.ProfileSpec) int {
+		if ra, rb := rank(a.ID), rank(b.ID); ra != rb {
+			return ra - rb
+		}
+		return strings.Compare(string(a.ID), string(b.ID))
+	})
+	return out
 }
 
 func acquireWorkspaceToken(

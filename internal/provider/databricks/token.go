@@ -33,31 +33,44 @@ func FetchToken(
 	if acq == nil {
 		acq = auth.NewAcquirer(nil, nil)
 	}
-	prov, prof, err := ResolveProfile(reg, route.ProfileID(strings.TrimSpace(profile)))
+	prov, candidates, err := candidateEnvProfiles(reg, strings.TrimSpace(profile))
 	if err != nil {
 		return TokenReport{}, "", err
+	}
+	var bestErr error
+	for _, prof := range candidates {
+		if err := forgetCachedM2M(ctx, acq, prov, prof, authKind); err != nil {
+			bestErr = preferAuthError(bestErr, err)
+			continue
+		}
+		tok, usedKind, err := acquireWorkspaceToken(ctx, acq, prov, prof, authKind)
+		if err != nil {
+			bestErr = preferAuthError(bestErr, err)
+			continue
+		}
+		rep := TokenReport{
+			Profile:     prof.ID,
+			Host:        WorkspaceHost(prof, auth.DBXSection{}),
+			Auth:        usedKind,
+			ExpiresAt:   tok.ExpiresAt,
+			Fingerprint: auth.Fingerprint(tok.Value),
+			Length:      len(tok.Value),
+		}
+		return rep, tok.Value, nil
+	}
+	return TokenReport{}, "", bestErr
+}
+
+func forgetCachedM2M(
+	ctx context.Context, acq *auth.Acquirer, prov registry.ProviderSpec, prof registry.ProfileSpec, authKind reach.AuthKind,
+) error {
+	if authKind != reach.AuthM2M && (authKind != "" || prof.Auth != reach.AuthM2M) {
+		return nil
 	}
 	providerID := cmp.Or(prof.Provider, prov.ID, route.ProviderDatabricks)
-	if authKind == reach.AuthM2M || (authKind == "" && prof.Auth == reach.AuthM2M) {
-		slot := auth.Slot{
-			Auth:       reach.AuthM2M,
-			SecretName: registry.SecretName(providerID, prof.ID, suffixAccess),
-		}
-		if err := acq.Cache().Forget(ctx, providerID.Login(prof.ID), slot); err != nil {
-			return TokenReport{}, "", err
-		}
+	slot := auth.Slot{
+		Auth:       reach.AuthM2M,
+		SecretName: registry.SecretName(providerID, prof.ID, suffixAccess),
 	}
-	tok, usedKind, err := acquireWorkspaceToken(ctx, acq, prov, prof, authKind)
-	if err != nil {
-		return TokenReport{}, "", err
-	}
-	rep := TokenReport{
-		Profile:     prof.ID,
-		Host:        WorkspaceHost(prof, auth.DBXSection{}),
-		Auth:        usedKind,
-		ExpiresAt:   tok.ExpiresAt,
-		Fingerprint: auth.Fingerprint(tok.Value),
-		Length:      len(tok.Value),
-	}
-	return rep, tok.Value, nil
+	return acq.Cache().Forget(ctx, providerID.Login(prof.ID), slot)
 }

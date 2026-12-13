@@ -178,7 +178,7 @@ func FormatProfiles(infos []provdbx.ProfileInfo, theme ansi.Theme) string {
 			state = theme.Dim("off")
 		}
 		rows = append(rows, []string{
-			p.Name, OrDash(p.Host), OrDash(string(p.Auth)), OrDash(string(p.Billing)),
+			p.Name, OrDash(p.Host), OrDash(p.AuthSummary()), OrDash(string(p.Billing)),
 			dbxProfileSource(p), state,
 		})
 	}

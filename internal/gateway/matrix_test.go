@@ -420,3 +420,39 @@ func TestUnifiedWorkspaceExpandsPrincipalsAndSurfaces(t *testing.T) {
 		t.Fatalf("PoolAIGateway hop[0] = %+v, want databricks/dev/m2m/gateway/system.ai.claude-sonnet-5-5", planGW.Hops[0].Route)
 	}
 }
+
+func TestDatabricksUnifiedPoolTierRotation(t *testing.T) {
+	cat, err := LoadModelCatalog(nil)
+	if err != nil {
+		t.Fatalf("LoadModelCatalog: %v", err)
+	}
+	tbl, err := table.LoadJSON(assets.RoutingDefaults())
+	if err != nil {
+		t.Fatalf("table.LoadJSON: %v", err)
+	}
+	inv := reach.Inventory{Schema: 1, Entries: []reach.ReachEntry{
+		{Agent: route.AgentCodex, Provider: route.ProviderDatabricks, Profile: "dev", Auth: reach.AuthM2M, Surface: route.SurfaceServing,
+			Model: "gpt-5-4-mini", Wire: route.WireResponses, Runner: route.RunnerPi, Exposure: reach.ExposureProxy, Verified: true},
+		{Agent: route.AgentCodex, Provider: route.ProviderDatabricks, Profile: "qa", Auth: reach.AuthOAuth, Surface: route.SurfaceServing,
+			Model: "gpt-5-4-mini", Wire: route.WireResponses, Runner: route.RunnerPi, Exposure: reach.ExposureProxy, Verified: true},
+		{Agent: route.AgentCodex, Provider: route.ProviderDatabricks, Profile: "dev", Auth: reach.AuthOAuth, Surface: route.SurfaceGateway,
+			Model: "gpt-5-mini", Wire: route.WireResponses, Runner: route.RunnerPi, Exposure: reach.ExposureProxy, Verified: true},
+	}}
+	plan, err := pick.Plan(pick.Input{
+		Overlay: route.Overlay{
+			Agent: route.AgentCodex, Pool: route.PoolDatabricks, Fallback: route.FallbackPool, Tier: route.TierFast,
+		},
+		Inventory: inv, Catalog: cat, Table: tbl, Now: time.Now().UTC(),
+	})
+	if err != nil || len(plan.Hops) != 3 {
+		t.Fatalf("unified tier plan = (%+v, err=%v), want 3 hops across profiles/principals/surfaces", plan.Hops, err)
+	}
+	if plan.Hops[0].Route.Surface != route.SurfaceServing || plan.Hops[0].Route.PrincipalAuth() != "m2m" {
+		t.Fatalf("hop[0] = %+v, want m2m serving lead", plan.Hops[0].Route)
+	}
+	if !slices.ContainsFunc(plan.Hops, func(h route.Hop) bool {
+		return h.Route.Profile == "dev" && h.Route.Surface == route.SurfaceGateway && h.Route.Model == "gpt-5-mini"
+	}) {
+		t.Fatalf("expected dev-only gateway gpt-5-mini fallback hop in %+v", plan.Hops)
+	}
+}
