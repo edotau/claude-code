@@ -200,7 +200,11 @@
         {"agent": "gemini", "provider": "databricks", "model": "gemini-3-1-flash-lite", "runner": "cli", "effort": "medium"},
         {"agent": "opencode", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "serve", "effort": "medium"},
         {"agent": "copilot", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "pi", "effort": "medium"},
-        {"agent": "gemini", "provider": "ai-gateway", "model": "gemini-4-carbon", "runner": "cli", "effort": "medium"}
+        {"agent": "gemini", "provider": "ai-gateway", "model": "gemini-4-carbon", "runner": "cli", "effort": "medium"},
+        {"agent": "gemini", "provider": "google", "profile": "agy", "model": "gemini-4-neon", "runner": "cli", "effort": "medium"},
+        {"agent": "gemini", "provider": "google", "profile": "agy", "model": "gemini-4-carbon", "runner": "cli", "effort": "medium"},
+        {"agent": "gemini", "provider": "google", "profile": "gemini-api", "model": "gemini-4-neon", "runner": "pi", "effort": "medium"},
+        {"agent": "gemini", "provider": "google", "profile": "gemini-api", "model": "gemini-4-carbon", "runner": "pi", "effort": "medium"}
       ],
       "ai-gateway": [
         {"agent": "claude", "provider": "ai-gateway", "model": "claude-sonnet-5-5", "runner": "pi", "effort": "medium"},
@@ -244,7 +248,11 @@
         {"agent": "gemini", "provider": "databricks", "model": "gemini-3-1-flash-lite", "runner": "cli", "effort": "high"},
         {"agent": "opencode", "provider": "databricks", "model": "claude-opus-5-5", "runner": "serve", "effort": "high"},
         {"agent": "copilot", "provider": "databricks", "model": "claude-opus-5-5", "runner": "pi", "effort": "high"},
-        {"agent": "gemini", "provider": "ai-gateway", "model": "gemini-4-neon", "runner": "cli", "effort": "high"}
+        {"agent": "gemini", "provider": "ai-gateway", "model": "gemini-4-neon", "runner": "cli", "effort": "high"},
+        {"agent": "gemini", "provider": "google", "profile": "agy", "model": "gemini-4-carbon", "runner": "cli", "effort": "high"},
+        {"agent": "gemini", "provider": "google", "profile": "agy", "model": "gemini-4-neon", "runner": "cli", "effort": "high"},
+        {"agent": "gemini", "provider": "google", "profile": "gemini-api", "model": "gemini-4-carbon", "runner": "pi", "effort": "high"},
+        {"agent": "gemini", "provider": "google", "profile": "gemini-api", "model": "gemini-4-neon", "runner": "pi", "effort": "high"}
       ],
       "ai-gateway": [
         {"agent": "claude", "provider": "ai-gateway", "model": "claude-opus-5-5", "runner": "pi", "effort": "high"},
@@ -284,7 +292,11 @@
         {"agent": "gemini", "provider": "databricks", "model": "gemini-3-1-flash-lite", "runner": "cli", "effort": "high"},
         {"agent": "opencode", "provider": "databricks", "model": "gpt-6-astra", "runner": "serve", "effort": "high"},
         {"agent": "copilot", "provider": "databricks", "model": "gpt-6-astra", "runner": "pi", "effort": "high"},
-        {"agent": "gemini", "provider": "ai-gateway", "model": "gemini-4-carbon", "runner": "cli", "effort": "high"}
+        {"agent": "gemini", "provider": "ai-gateway", "model": "gemini-4-carbon", "runner": "cli", "effort": "high"},
+        {"agent": "gemini", "provider": "google", "profile": "agy", "model": "gemini-4-carbon", "runner": "cli", "effort": "high"},
+        {"agent": "gemini", "provider": "google", "profile": "agy", "model": "gemini-4-neon", "runner": "cli", "effort": "high"},
+        {"agent": "gemini", "provider": "google", "profile": "gemini-api", "model": "gemini-4-carbon", "runner": "pi", "effort": "high"},
+        {"agent": "gemini", "provider": "google", "profile": "gemini-api", "model": "gemini-4-neon", "runner": "pi", "effort": "high"}
       ],
       "ai-gateway": [
         {"agent": "claude", "provider": "ai-gateway", "model": "claude-fable-5-2-pre-efs-zdr", "runner": "pi", "effort": "high"},

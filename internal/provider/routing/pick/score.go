@@ -303,7 +303,7 @@ func (p *planner) fallbackTierRank(e reach.ReachEntry) (int, route.Effort, bool)
 
 func (p *planner) poolEntries() []table.TierEntry {
 	raw := p.in.Table.Entries(p.ask.Tier, p.ask.Pool)
-	if p.ask.Pool == route.PoolAuto || len(raw) == 0 {
+	if p.ask.Pool == route.PoolAuto || p.ask.Pool == route.PoolDatabricks || len(raw) == 0 {
 		return raw
 	}
 	var filtered []table.TierEntry
@@ -314,6 +314,18 @@ func (p *planner) poolEntries() []table.TierEntry {
 		}
 	}
 	return filtered
+}
+
+// A databricks-pool table row on another provider (e.g. Google) admits only the cell it names (owner, 2026-12-13).
+func (p *planner) namedPoolRow(e reach.ReachEntry) bool {
+	for _, entry := range p.entries {
+		pin := table.Pin{Agent: entry.Agent, Provider: entry.Provider, Profile: entry.Profile,
+			Model: p.canonical(entry.Model), Runner: entry.Runner}
+		if !pin.Provider.IsDatabricksWorkspace() && p.matches(e, pin) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *planner) gatewayExplicit() bool {
@@ -355,7 +367,7 @@ func (p *planner) inPool(e reach.ReachEntry) bool {
 		}
 		return true
 	case route.PoolDatabricks:
-		return e.Provider.IsDatabricksWorkspace()
+		return e.Provider.IsDatabricksWorkspace() || p.namedPoolRow(e)
 	case route.PoolAIGateway:
 		return isGW && (e.Provider == route.ProviderAIGateway ||
 			(e.Provider == route.ProviderDatabricks && surf == route.SurfaceGateway))
