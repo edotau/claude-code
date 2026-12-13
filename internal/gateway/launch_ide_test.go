@@ -199,3 +199,122 @@ func TestDefaultLaunchEffortIfAvailable(t *testing.T) {
 		t.Fatalf("own-login non-reasoning effort = %q, want empty", got)
 	}
 }
+
+type desktopTestFixture struct {
+	projectsDir string
+	repoDir     string
+	subDir      string
+}
+
+func writeTestProjectJSON(t *testing.T, dir, name string, doc map[string]any) {
+	t.Helper()
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setupDesktopProjectsFixture(t *testing.T) desktopTestFixture {
+	t.Helper()
+	root := t.TempDir()
+	projectsDir := filepath.Join(root, "projects")
+	repoDir, subDir := filepath.Join(root, "repo"), filepath.Join(root, "repo", "internal", "gateway")
+	otherDir, emptyEnvDir, liveEnvDir := filepath.Join(root, "other"), filepath.Join(root, "wt-empty"), filepath.Join(root, "wt-live")
+	for _, d := range []string{projectsDir, subDir, filepath.Join(repoDir, ".git"), filepath.Join(otherDir, ".git"), emptyEnvDir, liveEnvDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(liveEnvDir, ".git"), []byte("gitdir: ../other/.git\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	toURI := func(p string) string { return (&url.URL{Scheme: "file", Path: filepath.ToSlash(p)}).String() }
+	envDoc := func(id, dir string) map[string]any {
+		return map[string]any{"id": id, "resources": map[string]any{"resources": []any{map[string]any{"folderUri": toURI(dir)}}}}
+	}
+	writeTestProjectJSON(t, projectsDir, "proj-claude.json", map[string]any{
+		"id":               "proj-claude",
+		"projectResources": map[string]any{"resources": []any{map[string]any{"gitFolder": map[string]any{"folderUri": toURI(repoDir)}}}},
+		"environments":     map[string]any{"environments": []any{envDoc("env-dead-missing", filepath.Join(root, "missing")), envDoc("env-dead-empty", emptyEnvDir)}},
+	})
+	writeTestProjectJSON(t, projectsDir, "proj-other.json", map[string]any{
+		"id":               "proj-other",
+		"projectResources": map[string]any{"resources": []any{map[string]any{"gitFolder": map[string]any{"folderUri": toURI(otherDir)}}}},
+		"environments":     map[string]any{"environments": []any{envDoc("env-live", liveEnvDir)}},
+	})
+	writeTestProjectJSON(t, projectsDir, "default-cli-project.json", map[string]any{
+		"id": "default-cli-project",
+		"projectResources": map[string]any{"resources": []any{
+			map[string]any{"gitFolder": map[string]any{"folderUri": toURI(repoDir)}},
+			map[string]any{"folderUri": toURI(otherDir)},
+		}},
+	})
+	writeTestProjectJSON(t, projectsDir, "sidecar.json", map[string]any{
+		"id":               "proj-sidecar",
+		"sidecar":          map[string]any{"sidecarId": "swarm/swarm_board"},
+		"projectResources": map[string]any{"resources": []any{map[string]any{"folderUri": toURI(repoDir)}}},
+	})
+	return desktopTestFixture{projectsDir: projectsDir, repoDir: canonicalDesktopPath(repoDir), subDir: canonicalDesktopPath(subDir)}
+}
+
+func TestScanGeminiProjects(t *testing.T) {
+	fx := setupDesktopProjectsFixture(t)
+	id, live := scanGeminiProjects(fx.projectsDir, fx.repoDir)
+	if id != "proj-claude" {
+		t.Fatalf("scanGeminiProjects(repoDir) id = %q, want proj-claude", id)
+	}
+	if !live["env-live"] || live["env-dead-missing"] || live["env-dead-empty"] {
+		t.Fatalf("liveEnvs = %+v, want only env-live", live)
+	}
+	subID, _ := scanGeminiProjects(fx.projectsDir, fx.subDir)
+	if subID != "proj-claude" {
+		t.Fatalf("scanGeminiProjects(subDir) id = %q, want proj-claude", subID)
+	}
+	if got := desktopTargetFolder([]string{"--flag=1", fx.repoDir}); got != fx.repoDir {
+		t.Fatalf("desktopTargetFolder = %q, want %q", got, fx.repoDir)
+	}
+}
+
+func TestSeedDesktopAppStorage(t *testing.T) {
+	fx := setupDesktopProjectsFixture(t)
+	emptyDataDir := t.TempDir()
+	if err := seedDesktopAppStorage(emptyDataDir, fx.projectsDir, fx.repoDir); err != nil {
+		t.Fatalf("seedDesktopAppStorage(missing file) = %v, want nil", err)
+	}
+	dataDir := t.TempDir()
+	storagePath := filepath.Join(dataDir, "app_storage.json")
+	initial := map[string]string{
+		"theme-preset-dark":                  "Monokai",
+		"new-convo-last-selected-project":    "default-cli-project",
+		"new-convo-magic-workspace-selected": "true",
+		"new-convo-selected-environments":    `{"proj-claude":{"type":"environment","id":"env-dead-empty"},"proj-dead":{"type":"environment","id":"env-dead-missing"},"proj-other":{"type":"environment","id":"env-live"}}`,
+	}
+	raw, _ := json.MarshalIndent(initial, "", "  ")
+	if err := os.WriteFile(storagePath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := seedDesktopAppStorage(dataDir, fx.projectsDir, fx.subDir); err != nil {
+		t.Fatalf("seedDesktopAppStorage: %v", err)
+	}
+	var got map[string]string
+	out, err := os.ReadFile(storagePath)
+	if err != nil || json.Unmarshal(out, &got) != nil {
+		t.Fatalf("read seeded app_storage.json: err=%v raw=%s", err, out)
+	}
+	if got["new-convo-last-selected-project"] != "proj-claude" || got["new-convo-magic-workspace-selected"] != "false" || got["theme-preset-dark"] != "Monokai" {
+		t.Fatalf("seeded top-level fields = %+v", got)
+	}
+	var sel map[string]map[string]string
+	if err := json.Unmarshal([]byte(got["new-convo-selected-environments"]), &sel); err != nil {
+		t.Fatalf("unmarshal selected environments: %v", err)
+	}
+	if sel["proj-claude"]["type"] != "sot" || sel["proj-dead"]["type"] != "sot" || sel["proj-other"]["id"] != "env-live" {
+		t.Fatalf("selected environments = %+v", sel)
+	}
+	if err := seedDesktopAppStorage(dataDir, fx.projectsDir, fx.subDir); err != nil {
+		t.Fatalf("second seedDesktopAppStorage: %v", err)
+	}
+}

@@ -1,9 +1,12 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -16,6 +19,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/verb"
@@ -305,22 +309,345 @@ func hasArgPrefix(args []string, prefix string) bool {
 	return false
 }
 
+// prepareGeminiGUIDataDir isolates user-data-dir when Electron is locked and seeds Desktop project selection to sot.
+func prepareGeminiGUIDataDir(gui string, args []string, streams verb.IO) (func(), []string, error) {
+	noop := func() {}
+	if hasArgPrefix(args, "--user-data-dir") {
+		return noop, args, nil
+	}
+	defaultDir := defaultGeminiGUIDataDir(gui)
+	targetDir := ""
+	if gui == "desktop" {
+		targetDir = desktopTargetFolder(args)
+	}
+	if electronLocked(defaultDir) {
+		tmpDir, extra, err := prepareIsolatedGUIDir(gui, defaultDir)
+		if err != nil {
+			return noop, args, fmt.Errorf("prepare isolated GUI dir: %w", err)
+		}
+		fmt.Fprintln(streams.Err, "note: Antigravity is already running; opening an isolated one-time gateway window alongside it")
+		if err := copySignIn(gui, defaultDir, tmpDir); err != nil {
+			fmt.Fprintf(streams.Err, "note: sign-in not copied (%v); sign in once in the new window\n", err)
+		}
+		if gui == "desktop" {
+			if err := seedDesktopAppStorage(tmpDir, geminiProjectsDir(), targetDir); err != nil {
+				fmt.Fprintf(streams.Err, "note: desktop project state not seeded (%v)\n", err)
+			}
+		}
+		return func() { _ = os.RemoveAll(tmpDir) }, append(extra, args...), nil
+	}
+	if gui == "desktop" && defaultDir != "" {
+		if err := seedDesktopAppStorage(defaultDir, geminiProjectsDir(), targetDir); err != nil {
+			fmt.Fprintf(streams.Err, "note: desktop project state not seeded (%v)\n", err)
+		}
+	}
+	return noop, args, nil
+}
+
+func geminiProjectsDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".gemini", "config", "projects")
+}
+
+func desktopTargetFolder(args []string) string {
+	positional := false
+	for _, a := range args {
+		if !positional && a == "--" {
+			positional = true
+			continue
+		}
+		if !positional && strings.HasPrefix(a, "-") {
+			continue
+		}
+		if info, err := os.Stat(a); err == nil && info.IsDir() {
+			return canonicalDesktopPath(a)
+		}
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	return canonicalDesktopPath(cwd)
+}
+
+func canonicalDesktopPath(p string) string {
+	if p == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return filepath.Clean(real)
+	}
+	return filepath.Clean(abs)
+}
+
+func fileURIToPath(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "file" {
+		return ""
+	}
+	p := u.Path
+	if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+		p = p[1:]
+	}
+	return canonicalDesktopPath(filepath.FromSlash(p))
+}
+
+type agyProjectDoc struct {
+	ID               string              `json:"id"`
+	ProjectResources agyResourceList     `json:"projectResources"`
+	Environments     agyEnvironmentBlock `json:"environments"`
+	Sidecar          json.RawMessage     `json:"sidecar"`
+}
+
+type agyResourceList struct {
+	Resources []agyResourceEntry `json:"resources"`
+}
+
+type agyResourceEntry struct {
+	FolderURI string `json:"folderUri"`
+	GitFolder *struct {
+		FolderURI string `json:"folderUri"`
+	} `json:"gitFolder"`
+}
+
+type agyEnvironmentBlock struct {
+	Environments []agyEnvironmentDoc `json:"environments"`
+}
+
+type agyEnvironmentDoc struct {
+	ID        string          `json:"id"`
+	Resources agyResourceList `json:"resources"`
+}
+
+func (r agyResourceEntry) uri() string {
+	if r.GitFolder != nil && r.GitFolder.FolderURI != "" {
+		return r.GitFolder.FolderURI
+	}
+	return r.FolderURI
+}
+
+func scanGeminiProjects(projectsDir, targetDir string) (string, map[string]bool) {
+	live := map[string]bool{}
+	if projectsDir == "" {
+		return "", live
+	}
+	entries, err := os.ReadDir(projectsDir)
+	if err != nil {
+		return "", live
+	}
+	var bestID string
+	bestRank := 0
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(projectsDir, entry.Name()))
+		if err != nil {
+			continue
+		}
+		var doc agyProjectDoc
+		if json.Unmarshal(raw, &doc) != nil || doc.ID == "" {
+			continue
+		}
+		collectLiveEnvs(doc, live)
+		rank := projectMatchRank(doc, targetDir)
+		if rank > bestRank || (rank > 0 && rank == bestRank && doc.ID < bestID) {
+			bestID, bestRank = doc.ID, rank
+		}
+	}
+	return bestID, live
+}
+
+func collectLiveEnvs(doc agyProjectDoc, live map[string]bool) {
+	requireGit := projectHasGitFolder(doc.ProjectResources.Resources)
+	for _, env := range doc.Environments.Environments {
+		if env.ID != "" && envResourcesLive(env.Resources.Resources, requireGit) {
+			live[env.ID] = true
+		}
+	}
+}
+
+func projectHasGitFolder(resources []agyResourceEntry) bool {
+	for _, r := range resources {
+		if r.GitFolder != nil && r.GitFolder.FolderURI != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// envResourcesLive rejects missing dirs and empty git worktree shells lacking a .git file or directory.
+func envResourcesLive(resources []agyResourceEntry, requireGit bool) bool {
+	if len(resources) == 0 {
+		return false
+	}
+	for _, r := range resources {
+		dir := fileURIToPath(r.uri())
+		if dir == "" {
+			return false
+		}
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			return false
+		}
+		if requireGit {
+			if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func projectMatchRank(doc agyProjectDoc, targetDir string) int {
+	if targetDir == "" {
+		return 0
+	}
+	if sc := bytes.TrimSpace(doc.Sidecar); len(sc) > 0 && !bytes.Equal(sc, []byte("null")) {
+		return 0
+	}
+	base := 0
+	for _, r := range doc.ProjectResources.Resources {
+		dir := fileURIToPath(r.uri())
+		if dir == "" {
+			continue
+		}
+		if dir == targetDir {
+			base = 200
+			break
+		}
+		if base < 100 && isWithinDir(targetDir, dir) {
+			base = 100
+		}
+	}
+	if base == 0 {
+		return 0
+	}
+	if len(doc.ProjectResources.Resources) == 1 {
+		base += 20
+	}
+	if doc.ID != "default-cli-project" {
+		base += 10
+	}
+	return base
+}
+
+func isWithinDir(target, base string) bool {
+	rel, err := filepath.Rel(base, target)
+	if err != nil || rel == "." || rel == ".." {
+		return false
+	}
+	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// seedDesktopAppStorage selects the cwd project's sot checkout and resets stale worktree ids in app_storage.json.
+func seedDesktopAppStorage(dataDir, projectsDir, targetDir string) error {
+	storagePath := filepath.Join(dataDir, "app_storage.json")
+	info, err := os.Stat(storagePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(storagePath)
+	if err != nil {
+		return err
+	}
+	var store map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &store); err != nil {
+		return err
+	}
+	matchedID, liveEnvs := scanGeminiProjects(projectsDir, targetDir)
+	changed, err := updateSelectedEnvs(store, matchedID, liveEnvs)
+	if err != nil {
+		return err
+	}
+	if matchedID != "" {
+		c1, err := setJSONString(store, "new-convo-last-selected-project", matchedID)
+		if err != nil {
+			return err
+		}
+		c2, err := setJSONString(store, "new-convo-magic-workspace-selected", "false")
+		if err != nil {
+			return err
+		}
+		changed = changed || c1 || c2
+	}
+	if !changed {
+		return nil
+	}
+	out, err := json.MarshalIndent(store, "", "  ")
+	if err != nil {
+		return err
+	}
+	mode := info.Mode().Perm()
+	if mode == 0 {
+		mode = 0o600
+	}
+	return fsx.WriteAtomicNoSync(storagePath, append(out, '\n'), mode)
+}
+
+func updateSelectedEnvs(store map[string]json.RawMessage, matchedID string, liveEnvs map[string]bool) (bool, error) {
+	sel := map[string]map[string]string{}
+	if raw, ok := store["new-convo-selected-environments"]; ok {
+		var encoded string
+		if json.Unmarshal(raw, &encoded) == nil {
+			_ = json.Unmarshal([]byte(encoded), &sel)
+		}
+	}
+	changed := false
+	for projID, entry := range sel {
+		if entry["type"] == "environment" && !liveEnvs[entry["id"]] {
+			sel[projID] = map[string]string{"type": "sot"}
+			changed = true
+		}
+	}
+	if matchedID != "" {
+		cur := sel[matchedID]
+		if len(cur) != 1 || cur["type"] != "sot" {
+			sel[matchedID] = map[string]string{"type": "sot"}
+			changed = true
+		}
+	}
+	if !changed {
+		return false, nil
+	}
+	selBytes, err := json.Marshal(sel)
+	if err != nil {
+		return false, err
+	}
+	return setJSONString(store, "new-convo-selected-environments", string(selBytes))
+}
+
+func setJSONString(store map[string]json.RawMessage, key, val string) (bool, error) {
+	encoded, err := json.Marshal(val)
+	if err != nil {
+		return false, err
+	}
+	if cur, ok := store[key]; ok && bytes.Equal(bytes.TrimSpace(cur), encoded) {
+		return false, nil
+	}
+	store[key] = json.RawMessage(encoded)
+	return true, nil
+}
+
 // runGeminiGUISession supervises a one-time Antigravity IDE/Desktop launch so the PID-bound proxy token stays live
 // until the window closes and no persistent settings or existing running windows are touched.
 func runGeminiGUISession(ctx context.Context, verbName, gui string, plan launch.Plan, streams verb.IO) int {
 	args := append([]string(nil), plan.Argv[1:]...)
-	if !hasArgPrefix(args, "--user-data-dir") && electronLocked(defaultGeminiGUIDataDir(gui)) {
-		tmpDir, extra, err := prepareIsolatedGUIDir(gui, defaultGeminiGUIDataDir(gui))
-		if err != nil {
-			return verb.FailRuntime(streams, verbName, fmt.Errorf("prepare isolated GUI dir: %w", err))
-		}
-		defer func() { _ = os.RemoveAll(tmpDir) }()
-		args = append(extra, args...)
-		fmt.Fprintln(streams.Err, "note: Antigravity is already running; opening an isolated one-time gateway window alongside it")
-		if err := copySignIn(gui, defaultGeminiGUIDataDir(gui), tmpDir); err != nil {
-			fmt.Fprintf(streams.Err, "note: sign-in not copied (%v); sign in once in the new window\n", err)
-		}
+	cleanup, args, err := prepareGeminiGUIDataDir(gui, args, streams)
+	if err != nil {
+		return verb.FailRuntime(streams, verbName, err)
 	}
+	defer cleanup()
 	if filepath.Base(plan.Bin) == "antigravity-ide" {
 		if !hasArgPrefix(args, "--wait") && !hasArgPrefix(args, "-w") {
 			args = append([]string{"--wait"}, args...)
@@ -335,7 +662,7 @@ func runGeminiGUISession(ctx context.Context, verbName, gui string, plan launch.
 	cmd := exec.CommandContext(sigCtx, plan.Bin, args...)
 	cmd.Env = plan.Env
 	cmd.Stderr = streams.Err
-	err := cmd.Run()
+	err = cmd.Run()
 	fmt.Fprintln(streams.Out, "Session closed; default sign-in restored.")
 	if err != nil && sigCtx.Err() == nil {
 		var exitErr *exec.ExitError
