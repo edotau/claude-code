@@ -2,11 +2,18 @@ package gateway
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"os"
+	"slices"
 	"sync"
+	"time"
 
+	"github.com/edotau/claude-code/internal/core/meter"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/provider/routing/table"
@@ -23,6 +30,7 @@ type overlaySnapshot struct {
 	env         map[string]string
 	hasVault    bool
 	secretNames map[string]bool
+	digest      string // overlayDigest of the rows decoded; "" when they could not all be read
 }
 
 var overlayCache struct {
@@ -30,7 +38,14 @@ var overlayCache struct {
 	path  string
 	stamp fileStamp
 	snap  *overlaySnapshot
+	// keepLast is the daemon's: a failed reload serves snap, logs once per run of failures and rests until retryAt.
+	keepLast bool
+	failed   bool
+	retryAt  time.Time
 }
+
+// liveReloadRest spaces reload attempts after a failure, so an unreadable vault is not reopened on every hop.
+const liveReloadRest = 2 * time.Second
 
 // loadOverlaySnapshot opens vaultPath read-only at most once per (path, db file stamp) and decodes the provider
 // registry, model catalog, routing table, agent records, non-secret env bucket, and secret names together.
@@ -42,6 +57,36 @@ func loadOverlaySnapshot(ctx context.Context, vaultPath string) (*overlaySnapsho
 	if overlayCache.snap != nil && overlayCache.path == dbPath && overlayCache.stamp == stamp {
 		return overlayCache.snap, nil
 	}
+	keep := overlayCache.keepLast && overlayCache.snap != nil && overlayCache.path == dbPath
+	if keep && time.Now().Before(overlayCache.retryAt) {
+		return overlayCache.snap, nil
+	}
+	var prev *overlaySnapshot
+	if overlayCache.path == dbPath {
+		prev = overlayCache.snap
+	}
+	snap, err := readOverlaySnapshot(ctx, vaultPath, prev)
+	if err != nil {
+		if !keep {
+			return nil, err
+		}
+		overlayCache.retryAt = time.Now().Add(liveReloadRest)
+		if !overlayCache.failed {
+			overlayCache.failed = true
+			slog.Warn("proxy: config reload failed; serving the last good overlays", "error", err)
+		}
+		return overlayCache.snap, nil
+	}
+	if overlayCache.failed {
+		overlayCache.failed = false
+		slog.Info("proxy: config reload recovered")
+	}
+	overlayCache.path, overlayCache.stamp, overlayCache.snap = dbPath, stamp, snap
+	return snap, nil
+}
+
+// readOverlaySnapshot decodes one vault state; only a missing vault file falls back to the shipped tables.
+func readOverlaySnapshot(ctx context.Context, vaultPath string, prev *overlaySnapshot) (*overlaySnapshot, error) {
 	store, err := OpenVaultReadOnly(ctx, vaultPath)
 	if err != nil {
 		if !errors.Is(err, vault.ErrNotInitialized) && !errors.Is(err, os.ErrNotExist) {
@@ -51,12 +96,44 @@ func loadOverlaySnapshot(ctx context.Context, vaultPath string) (*overlaySnapsho
 	} else {
 		defer func() { _ = store.Close() }()
 	}
+	digest := overlayDigest(store)
+	if prev != nil && digest != "" && digest == prev.digest {
+		return prev, nil // only another bucket (a token mint, a backoff) moved the file: keep the decoded tables
+	}
 	snap, err := decodeOverlaySnapshot(store)
 	if err != nil {
 		return nil, err
 	}
-	overlayCache.path, overlayCache.stamp, overlayCache.snap = dbPath, stamp, snap
+	snap.digest = digest
 	return snap, nil
+}
+
+// overlayDigest hashes every row decodeOverlaySnapshot reads: all overlays, the env bucket and the secret names.
+func overlayDigest(store *vault.Store) string {
+	if store == nil {
+		return ""
+	}
+	names, err := store.ListOverlays()
+	env, envErr := store.AllEnv()
+	secrets, secErr := store.ListSecrets()
+	if err != nil || envErr != nil || secErr != nil {
+		return ""
+	}
+	h := sha256.New()
+	for _, name := range slices.Sorted(slices.Values(names)) {
+		raw, _, err := store.GetOverlay(name)
+		if err != nil {
+			return ""
+		}
+		fmt.Fprintf(h, "o\x00%s\x00%d\x00%s", name, len(raw), raw)
+	}
+	for _, key := range slices.Sorted(maps.Keys(env)) {
+		fmt.Fprintf(h, "e\x00%s\x00%d\x00%s", key, len(env[key]), env[key])
+	}
+	for _, name := range slices.Sorted(slices.Values(secrets)) {
+		fmt.Fprintf(h, "s\x00%s\x00", name)
+	}
+	return string(h.Sum(nil))
 }
 
 func decodeOverlaySnapshot(store *vault.Store) (*overlaySnapshot, error) {
@@ -85,4 +162,49 @@ func decodeOverlaySnapshot(store *vault.Store) (*overlaySnapshot, error) {
 		}
 	}
 	return snap, nil
+}
+
+// liveOverlay hands the daemon the current registry and catalog per call; seed serves until the first reload succeeds.
+type liveOverlay struct {
+	path string // resolved once: paths.VaultPath walks symlinks, too slow for several calls per hop
+	seed *overlaySnapshot
+	warn sync.Once
+}
+
+// newLiveOverlay seeds from the daemon's startup open and turns on last-good reloads for this process.
+func newLiveOverlay(store *vault.Store, reg *registry.Registry) *liveOverlay {
+	cat, err := LoadModelCatalog(store)
+	if err != nil {
+		slog.Warn("proxy: model catalog unreadable; model facts are relayed as sent", "error", err)
+		cat = nil
+	}
+	overlayCache.mu.Lock()
+	overlayCache.keepLast = true
+	overlayCache.mu.Unlock()
+	return &liveOverlay{path: DefaultVaultPath(""), seed: &overlaySnapshot{reg: reg, cat: cat}}
+}
+
+// snapshot costs one stat of vault-v1.db while the file is unchanged, and never returns nil.
+func (l *liveOverlay) snapshot() *overlaySnapshot {
+	snap, err := loadOverlaySnapshot(context.Background(), l.path)
+	if err != nil {
+		l.warn.Do(func() { slog.Warn("proxy: config never reloaded; serving the startup registry", "error", err) })
+		return l.seed
+	}
+	return snap
+}
+
+func (l *liveOverlay) reg() *registry.Registry { return l.snapshot().reg }
+
+func (l *liveOverlay) cat() *models.Catalog { return l.snapshot().cat }
+
+// Profile satisfies upstream.Profiles, so each send resolves its endpoint and auth from the current registry.
+func (l *liveOverlay) Profile(
+	provider route.ProviderID, profile route.ProfileID,
+) (registry.ProviderSpec, registry.ProfileSpec, bool) {
+	return l.reg().Profile(provider, profile)
+}
+
+func (l *liveOverlay) billing(login route.LoginID) meter.Billing {
+	return profileBilling(l.reg())(login)
 }

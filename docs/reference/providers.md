@@ -239,6 +239,37 @@ returns when the limit ends. The model never changes. Each decision logs `billin
 - **Statusline:** a proxied subscription session shows `bill <profile> N%`, or `bill failover rN · <profile> N% until
   HH:MM` while held.
 
+## What the running proxy reads live
+
+The proxy daemon reads the vault's overlays through one snapshot keyed on `state/vault-v1.db`'s modification time and
+size (`loadOverlaySnapshot`, `liveOverlay` in `internal/gateway/overlay_cache.go`). An unchanged file costs one
+`stat` per read. A changed file is opened once and its overlay, env and secret-name rows are hashed
+(`overlayDigest`); the tables are decoded again only when that digest moved, so a token mint or backoff write to the
+vault's cache bucket costs one open and one compare.
+
+| Read live, no restart | Where |
+| --- | --- |
+| `providers` overlay: endpoint, auth kind, `secret_ref`, surface, billing, served ids | planner and each send |
+| `models` overlay: thinking shapes, `max_output`, schema keywords, content parts | each hop |
+| `routing` overlay and agent records: pins, ladders, `subscription` bars | each plan and answer |
+| Key and PAT secrets (`vault rotate-secret`), M2M client secrets | each `Acquire` |
+| `proxy-teams` overlay | the daemon's file watch |
+
+A reload that fails, such as an unreadable vault, serves the last good snapshot, logs one warning per run of failures
+and is tried again after 2 s. Nothing is refused for it.
+
+These still need `claude-code gateway proxy --restart`:
+
+- **Binary and listener:** a new build is served only by a new daemon process. `--restart --if-changed` compares
+  only the exe hash (`Lifecycle.RestartIfChanged`), so live reads do not remove an install's `busy: N in flight`
+  answer. The remaining phase is a handover: the new process must inherit the listener descriptor, because
+  `Server.Listen` falls back to a free port when the address is busy, and the old one must drain without
+  `Lifecycle.Stop`, which sends SIGKILL after 10 s.
+- **Router secret and session signer:** read once at start; sessions signed under the old secret end with it.
+- **OAuth access token held in memory:** a sign-in from another process is used after the held token expires or an
+  upstream 401 or 403 drops it (`lazyVault.Forget`).
+- **Credentials read from the daemon's environment:** an env value wins over the vault and is fixed at start.
+
 ## Model ids carry no route
 
 `route.ModelID.Valid` rejects `:`, `@`, `·`, `[`, `]`, `\`, empty or dot path segments, and a leading provider name

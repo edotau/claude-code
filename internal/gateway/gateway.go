@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -417,19 +416,6 @@ func LoadModelCatalog(store *vault.Store) (*models.Catalog, error) {
 		return cat, nil
 	}
 	return models.NewCatalog(defaultModelRows())
-}
-
-// thinkingMode reads the thinking shapes a hop's model accepts from the catalog; a model without a row answers "".
-func thinkingMode(store *vault.Store) func(route.Resolved) route.ThinkingMode {
-	cat, err := LoadModelCatalog(store)
-	if err != nil {
-		slog.Warn("proxy: model catalog unreadable; thinking fields are relayed as sent", "error", err)
-		return nil
-	}
-	return func(t route.Resolved) route.ThinkingMode {
-		meta, _ := cat.Lookup(t.Model)
-		return meta.Thinking
-	}
 }
 
 func defaultModelRows() []models.ModelMeta {

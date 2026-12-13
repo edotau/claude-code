@@ -274,7 +274,7 @@ func (v *lazyVault) Prewarm(ctx context.Context, reg *registry.Registry, window 
 	}
 }
 
-func prewarmProxyTokens(ctx context.Context, reg *registry.Registry, lazy *lazyVault) {
+func prewarmProxyTokens(ctx context.Context, live *liveOverlay, lazy *lazyVault) {
 	const (
 		interval = 2 * time.Minute
 		window   = 10 * time.Minute
@@ -286,7 +286,7 @@ func prewarmProxyTokens(ctx context.Context, reg *registry.Registry, lazy *lazyV
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			lazy.Prewarm(ctx, reg, window)
+			lazy.Prewarm(ctx, live.reg(), window)
 		}
 	}
 }
@@ -370,7 +370,8 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 	if err != nil {
 		return daemon.Config{}, nil, err
 	}
-	caller, err := upstream.NewCaller(upstream.Options{Creds: lazy, Forget: lazy.Forget, Profiles: reg})
+	live := newLiveOverlay(store, reg)
+	caller, err := upstream.NewCaller(upstream.Options{Creds: lazy, Forget: lazy.Forget, Profiles: live})
 	if err != nil {
 		return daemon.Config{}, nil, err
 	}
@@ -379,9 +380,9 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 		return daemon.Config{}, nil, err
 	}
 	prewarmCtx, stopPrewarm := context.WithCancel(context.Background())
-	go prewarmProxyTokens(prewarmCtx, reg, lazy)
+	go prewarmProxyTokens(prewarmCtx, live, lazy)
 	closeDeps := func() { stopPrewarm(); _ = usageLedger.Close() }
-	walker, err := buildProxyWalker(store, reg, caller, usageSettler(usageLedger), stateDir, provDir)
+	walker, err := buildProxyWalker(live, caller, usageSettler(usageLedger), stateDir, provDir)
 	if err != nil {
 		closeDeps()
 		return daemon.Config{}, nil, err
@@ -396,38 +397,42 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 	return cfg, func() { closeExtras(); closeDeps() }, nil
 }
 
+// buildProxyWalker wires every registry and catalog hook through live, so a changed overlay reaches the next hop.
 func buildProxyWalker(
-	store *vault.Store, reg *registry.Registry, caller *upstream.Caller, settler ladder.UsageSink, stateDir, provDir string,
+	live *liveOverlay, caller *upstream.Caller, settler ladder.UsageSink, stateDir, provDir string,
 ) (*ladder.Walker, error) {
 	walkerCfg := ladder.Config{
-		Codecs: dialect.DefaultRegistry(), Sender: slotSender{inner: caller}, Billing: profileBilling(reg), Ledger: settler,
-		State: inventory.NewStateStore(filepath.Join(provDir, "login-state.json")), Served: servedModel(reg),
-		Surface: upstreamSurface(reg), Thinking: thinkingMode(store), OnUnserved: markCellUnserved(stateDir, reg),
-		OnLimitHit: recordLimitHit(provDir),
+		Codecs: dialect.DefaultRegistry(), Sender: slotSender{inner: caller}, Billing: live.billing, Ledger: settler,
+		State: inventory.NewStateStore(filepath.Join(provDir, "login-state.json")), Served: servedModel(live.reg),
+		Surface: upstreamSurface(live.reg), OnLimitHit: recordLimitHit(provDir),
+		OnUnserved: func(t route.Resolved, ce *upstream.CallError) { markCellUnserved(stateDir, live.reg())(t, ce) },
 	}
 	if tracker, err := quota.NewTracker(filepath.Join(provDir, "quota.json")); err == nil {
 		walkerCfg.Quota = tracker
 	}
 	walkerCfg.Subscription = subscriptionPolicy
-	return ladder.NewWalker(withModelFacts(walkerCfg, store))
+	return ladder.NewWalker(withModelFacts(walkerCfg, live))
 }
 
 func MaskSockPath() string { return filepath.Join(paths.StateDir(), "mask.sock") }
 
-// withModelFacts wires the catalog's output cap and schema keywords; an unreadable catalog relays requests as sent.
-func withModelFacts(cfg ladder.Config, store *vault.Store) ladder.Config {
-	cat, err := LoadModelCatalog(store)
-	if err != nil {
+// withModelFacts wires the live catalog's thinking, output cap and schema keywords; unreadable at start relays as sent.
+func withModelFacts(cfg ladder.Config, live *liveOverlay) ladder.Config {
+	if live.seed.cat == nil {
 		return cfg
 	}
-	cfg.MaxOutput = func(t route.Resolved) int { return cat.MaxOutput(t.Model) }
-	cfg.SchemaDrop = func(t route.Resolved) []string { return cat.SchemaDrop(t.Model) }
-	cfg.ContentParts = func(t route.Resolved) bool { return cat.ContentParts(t.Model) }
+	cfg.Thinking = func(t route.Resolved) route.ThinkingMode {
+		meta, _ := live.cat().Lookup(t.Model)
+		return meta.Thinking
+	}
+	cfg.MaxOutput = func(t route.Resolved) int { return live.cat().MaxOutput(t.Model) }
+	cfg.SchemaDrop = func(t route.Resolved) []string { return live.cat().SchemaDrop(t.Model) }
+	cfg.ContentParts = func(t route.Resolved) bool { return live.cat().ContentParts(t.Model) }
 	return cfg
 }
 
 // servedModel maps a hop's catalog model to the id its provider serves, through the one registry mapping.
-func servedModel(reg *registry.Registry) func(route.Resolved) route.ModelID {
+func servedModel(reg func() *registry.Registry) func(route.Resolved) route.ModelID {
 	return func(t route.Resolved) route.ModelID {
 		if t.ModelNaming != nil && t.ModelNaming.Prefix() == gatewayServedPrefix {
 			return t.ModelNaming.FormatServed(t.Model)
@@ -435,17 +440,17 @@ func servedModel(reg *registry.Registry) func(route.Resolved) route.ModelID {
 		if t.Surface == route.SurfaceGateway { // a gateway hop on a serving profile: stampGateway set the system.ai. id
 			return t.Served
 		}
-		prov, prof, _ := reg.Profile(t.Provider, t.Profile)
+		prov, prof, _ := reg().Profile(t.Provider, t.Profile)
 		return registry.ServedInProfile(prov, prof, t.Model, listedModels(string(t.Provider.Login(t.Profile))))
 	}
 }
 
-func upstreamSurface(reg *registry.Registry) func(route.Resolved) route.Surface {
+func upstreamSurface(reg func() *registry.Registry) func(route.Resolved) route.Surface {
 	return func(t route.Resolved) route.Surface {
 		if t.Surface == route.SurfaceGateway {
 			return route.SurfaceGateway
 		}
-		if prov, prof, ok := reg.Profile(t.Provider, t.Profile); ok {
+		if prov, prof, ok := reg().Profile(t.Provider, t.Profile); ok {
 			return prov.EffectiveSurface(prof)
 		}
 		return t.Surface
