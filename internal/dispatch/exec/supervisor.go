@@ -159,7 +159,7 @@ func (s *Supervisor) Run(ctx context.Context, spec subagents.LaunchSpec, hops []
 		r.deadline = start.Add(spec.Budget.Deadline)
 	}
 	r.save()
-	if spec.Tools && spec.Workdir != "" {
+	if (spec.Tools || spec.ReadOnly) && spec.Workdir != "" {
 		r.dirtySnap = analyze.SnapshotDirty(ctx, spec.Workdir)
 	}
 	out, tries := r.walk(ctx, hops)

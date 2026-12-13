@@ -9,18 +9,26 @@ form is the rule: [rules/agents-providers.md](../../rules/agents-providers.md).
 
 ## Delegation evidence
 
-`claude-code plan run` gives a successor the checked predecessor revision, check, reported summary and unresolved
-items when available. Reports are not independent proof. A checkpoint under `runs/deliveries` identifies the
-repository, collector and order definition. On restart a matching landed receipt and collector ancestry repair a
-missed tick. An ambiguous delivery is reported for inspection, not replayed. A confirmed ejection can be retried.
+`claude-code plan run` gives a successor the checked predecessor revision, check, reported summary, change
+assumptions (`decisions`), and unresolved items when available. Reports are not independent proof. A checkpoint under
+`runs/deliveries` identifies the repository, collector and order definition. On restart a matching landed receipt and
+collector ancestry repair a missed tick. An ambiguous delivery is reported for inspection, not replayed. A confirmed
+ejection can be retried.
 The run's `integration` result distinguishes a retained collector from `landed` or `already_integrated`; `partial`
 describes the task run independently. The finish log records the integration outcome.
 
-Dispatch `evidence.workspace` compares Git-visible state around tool-enabled work. `changed` includes HEAD-only
+Dispatch `evidence.workspace` compares Git-visible state around tool-enabled and read-only work. `changed` includes HEAD-only
 movement, so `delta` can be empty. When workspace is known, `changed` matches `delta`; when unknown, it falls back
 to git status. Unavailable or incomplete observations are unknown. Bounds are 2 MiB of status output, 2048 dirty
-paths and 16 MiB of content.
+paths and 16 MiB of content. Read-only runs record `read_only_violation` (`false` when unchanged, `true` when mutated);
+empty successful runs with an unchanged workspace record `silent_no_op`.
 An absent `terminal` means no driver observation; `confirmed` refers to an end signal, not a successful answer.
+
+In-session DAGs (`run_goroutines`, `internal/workflow`) support Airflow-style `trigger_rule` (`none_failed` default,
+`all_success`, `none_failed_min_one_success`, `all_done`, `one_failed`), bounded per-task `retries` (up to 5 with
+cancellable exponential backoff), and XCom-style dependency spilling (`CODEMODE_DEPS_FILE` when serialized upstream
+outputs exceed 16 KiB). Multi-provider subagent fan-outs use `Runner.AdmissionLimit` so per-provider bulkheads
+(`ProviderSlots`) do not cause head-of-line blocking for leaves targeting other providers.
 
 `claude-code review run --reviewers 2 --require-all` requires both requested families to judge each shard.
 `--quorum 2` asks for at least two distinct judgments per shard. These alternatives require model reviewers.

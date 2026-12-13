@@ -116,7 +116,9 @@ func runWorkflowInspect(gb GraphBackend, args []string, streams verb.IO) int {
 
 func inspectWorkflowDoc(doc *skilldoc.Doc, builtins map[string]workflow.Handler) workflow.InspectReport {
 	tools := sharedToolRegistry()
-	rep := workflow.InspectReport{Name: doc.Name, Dir: doc.Dir, Stages: make([]workflow.StageInspect, 0, len(doc.Stages))}
+	rep := workflow.InspectReport{
+		Schema: 1, Name: doc.Name, Dir: doc.Dir, Stages: make([]workflow.StageInspect, 0, len(doc.Stages)),
+	}
 	if !doc.Front.Schedule.IsZero() {
 		sc := doc.Front.Schedule
 		rep.Schedule = &sc
@@ -386,6 +388,7 @@ func streamWorkflowRun(
 }
 
 type lifecycleReport struct {
+	Schema   int                `json:"schema"`
 	Path     string             `json:"path"`
 	Phases   []skilldoc.Phase   `json:"phases"`
 	Findings []skilldoc.Finding `json:"findings"` // informational; inspect still exits 0
@@ -406,7 +409,9 @@ func runLifecycleInspect(gb GraphBackend, path, format string, streams verb.IO) 
 		return verb.FailRuntime(streams, "workflow inspect", err)
 	}
 	app := DefaultApp(gb)
-	rep := lifecycleReport{Path: path, Phases: l.Phases, Findings: l.Validate(path, skilldoc.KnownWorkflow(root, app.hasVerbPath))}
+	rep := lifecycleReport{
+		Schema: 1, Path: path, Phases: l.Phases, Findings: l.Validate(path, skilldoc.KnownWorkflow(root, app.hasVerbPath)),
+	}
 	if format == "json" {
 		return verb.WriteJSONExit(streams, rep)
 	}

@@ -122,6 +122,7 @@ func (d *Driver) startOnce(spec subagents.LaunchSpec, args, env []string) (*exec
 		cmd.Stdin = strings.NewReader(spec.Prompt)
 	}
 	proc.PrepareGroup(cmd)
+	cmd.WaitDelay = killGrace
 	stderr := &tailBuffer{max: 2048}
 	cmd.Stderr = stderr
 	out, err := cmd.StdoutPipe()

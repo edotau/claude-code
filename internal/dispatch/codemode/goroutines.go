@@ -37,6 +37,9 @@ type GoroutinesTaskSpec struct {
 	Slice        *mcpGraphSliceArgs `json:"slice,omitempty" jsonschema:"In-process codegraph slice query"`
 	Prompt       string             `json:"prompt,omitempty" jsonschema:"Direct single-agent model prompt without spawning a CLI subagent"`
 	SystemPrompt string             `json:"system_prompt,omitempty" jsonschema:"Optional system prompt paired with prompt"`
+	TriggerRule  string             `json:"trigger_rule,omitempty" jsonschema:"Trigger rule: none_failed (default), all_success, none_failed_min_one_success, all_done, or one_failed"`
+	Retries      int                `json:"retries,omitempty" jsonschema:"Bounded retry count on failure (0..5) with exponential backoff"`
+	RetryDelayMS int                `json:"retry_delay_ms,omitempty" jsonschema:"Initial retry backoff delay in milliseconds (default 500)"`
 	TimeoutMS    int                `json:"timeout_ms,omitempty" jsonschema:"Optional per-task timeout in milliseconds"`
 }
 
@@ -176,6 +179,14 @@ func (h *Hub) buildGoroutineTasks(specs []GoroutinesTaskSpec) ([]goroutineBoundT
 		if countTaskActions(sp) != 1 {
 			return nil, false, false, fmt.Errorf("task %q must set exactly one of script, call, slice, or prompt", sp.Key)
 		}
+		rule, err := workflow.ParseTriggerRule(sp.TriggerRule)
+		if err != nil {
+			return nil, false, false, fmt.Errorf("task %q: %w", sp.Key, err)
+		}
+		if sp.Retries < 0 {
+			return nil, false, false, fmt.Errorf("task %q: retries must be >= 0", sp.Key)
+		}
+		sp.TriggerRule = string(rule)
 		hasScript := strings.TrimSpace(sp.Script) != ""
 		if hasScript {
 			needBridge = true
@@ -230,10 +241,13 @@ func countTaskActions(sp GoroutinesTaskSpec) int {
 func (bt goroutineBoundTask) toWorkflowTask(baseEnv []string) workflow.ConcurrentTask {
 	sp := bt.spec
 	return workflow.ConcurrentTask{
-		Key:      sp.Key,
-		After:    sp.After,
-		Owns:     sp.Owns,
-		ReadOnly: sp.ReadOnly,
+		Key:        sp.Key,
+		After:      sp.After,
+		Owns:       sp.Owns,
+		ReadOnly:   sp.ReadOnly,
+		Trigger:    workflow.TriggerRule(sp.TriggerRule),
+		Retries:    sp.Retries,
+		RetryDelay: time.Duration(sp.RetryDelayMS) * time.Millisecond,
 		Run: func(ctx context.Context, in workflow.ConcurrentTaskInput) (any, error) {
 			return bt.exec(ctx, in, baseEnv)
 		},
@@ -271,12 +285,7 @@ func (bt goroutineBoundTask) exec(
 		if in.Caps == nil || in.Caps.LLM == nil {
 			return nil, errors.New("prompt task requires an active PromptCaller")
 		}
-		prompt := sp.Prompt
-		if len(in.Deps) > 0 {
-			if raw, err := json.Marshal(in.Deps); err == nil {
-				prompt += "\n\nUpstream task outputs (JSON):\n" + string(raw)
-			}
-		}
+		prompt := sp.Prompt + formatPromptDeps(in.Deps)
 		ans, err := in.Caps.LLM.Prompt(ctx, sp.SystemPrompt, prompt)
 		if err != nil {
 			return nil, err
@@ -288,12 +297,11 @@ func (bt goroutineBoundTask) exec(
 func execGoroutineScript(
 	ctx context.Context, sp GoroutinesTaskSpec, deps map[string]any, baseEnv []string,
 ) (any, error) {
-	env := append([]string(nil), baseEnv...)
-	if len(deps) > 0 {
-		if raw, err := json.Marshal(deps); err == nil {
-			env = append(env, DepsEnv+"="+string(raw))
-		}
+	env, cleanup, err := prepareScriptDeps(deps, baseEnv)
+	if err != nil {
+		return nil, err
 	}
+	defer cleanup()
 	res, err := execScriptRaw(ctx, ScriptRequest{
 		Schema: ScriptSchema, Language: sp.Language, Script: sp.Script, TimeoutMS: sp.TimeoutMS,
 	}, env, false)
@@ -374,7 +382,11 @@ func formatGoroutinesResult(res GoroutinesResult) string {
 	}
 	b.WriteByte('\n')
 	for _, t := range res.Tasks {
-		fmt.Fprintf(&b, "--- [%s] status=%s (%dms) ---\n", t.Key, t.Status, t.DurationMS)
+		if t.Attempts > 1 {
+			fmt.Fprintf(&b, "--- [%s] status=%s attempts=%d (%dms) ---\n", t.Key, t.Status, t.Attempts, t.DurationMS)
+		} else {
+			fmt.Fprintf(&b, "--- [%s] status=%s (%dms) ---\n", t.Key, t.Status, t.DurationMS)
+		}
 		if t.Error != "" {
 			fmt.Fprintf(&b, "error: %s\n", t.Error)
 		}

@@ -95,6 +95,18 @@ type slotLease struct {
 	sem   chan struct{}
 }
 
+// AdmissionLimit bounds active scheduler goroutines so per-provider bulkheads do not cause head-of-line blocking
+// of ready leaves targeting other providers while global slots still cap concurrent execution.
+func (r *Runner) AdmissionLimit(total int) int {
+	if total <= 0 {
+		return 0
+	}
+	if len(r.providerSem) == 0 {
+		return min(total, r.cfg.Slots)
+	}
+	return min(total, max(r.cfg.Slots*4, 16))
+}
+
 // New checks the wired functions and builds the runner.
 func New(cfg Config) (*Runner, error) {
 	if cfg.Launch == nil || cfg.Lease == nil || cfg.Diff == nil || cfg.CheckOwns == nil {

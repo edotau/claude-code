@@ -32,6 +32,7 @@ type ConcurrentTaskRecord struct {
 	Key        string            `json:"key"`
 	Status     status.WorkStatus `json:"status"`
 	Output     any               `json:"output,omitempty"`
+	Attempts   int               `json:"attempts,omitempty"`
 	DurationMS int64             `json:"duration_ms"`
 	Error      string            `json:"error,omitempty"`
 }
@@ -49,13 +50,16 @@ type ConcurrentTaskFunc func(ctx context.Context, in ConcurrentTaskInput) (any, 
 
 // ConcurrentTask is one node in a ConcurrentAgent's barrier-free goroutine DAG.
 type ConcurrentTask struct {
-	Key      string
-	After    []string
-	Owns     []string
-	ReadOnly bool
-	Remember bool
-	When     func(ConcurrentState) bool
-	Run      ConcurrentTaskFunc
+	Key        string
+	After      []string
+	Owns       []string
+	ReadOnly   bool
+	Remember   bool
+	Trigger    TriggerRule
+	Retries    int
+	RetryDelay time.Duration
+	When       func(ConcurrentState) bool
+	Run        ConcurrentTaskFunc
 }
 
 // ConcurrentFuncTask builds a ConcurrentTask from a ConcurrentTaskFunc and optional upstream After keys.
@@ -192,6 +196,7 @@ func (a *ConcurrentAgent) Dispatch(ctx context.Context, initial ConcurrentState)
 		rec := ConcurrentTaskRecord{
 			Key:        res.Key,
 			Status:     res.Status,
+			Attempts:   res.Attempts,
 			DurationMS: res.Duration.Milliseconds(),
 		}
 		if res.State.hasOut && res.State.outKey == res.Key {
@@ -281,11 +286,14 @@ func adaptConcurrentTask(key string, t ConcurrentTask, autoMem bool) GoroutineTa
 	remember := autoMem || t.Remember
 	fn := t.Run
 	return GoroutineTask[ConcurrentState]{
-		Key:      key,
-		After:    after,
-		Owns:     slices.Clone(t.Owns),
-		ReadOnly: t.ReadOnly,
-		When:     t.When,
+		Key:        key,
+		After:      after,
+		Owns:       slices.Clone(t.Owns),
+		ReadOnly:   t.ReadOnly,
+		Trigger:    t.Trigger,
+		Retries:    t.Retries,
+		RetryDelay: t.RetryDelay,
+		When:       t.When,
 		Workflow: FuncWorkflow(key, func(ctx context.Context, st ConcurrentState) (ConcurrentState, error) {
 			var deps map[string]any
 			if len(after) > 0 {

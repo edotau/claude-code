@@ -301,7 +301,7 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 	}
 	rec.Plan = hopPlan(tries, start)
 	rec.Evidence.Terminal = out.comp.Evidence.Terminal
-	r.captureWorkspace(ctx, &rec)
+	r.captureWorkspace(ctx, &rec, out.answer)
 	r.formatTouched(ctx, rec.Route.Agent, rec.Changed)
 	r.flushLog()
 	r.rec = rec
@@ -316,7 +316,7 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 	return Result{Record: rec, Completion: c, Hop: t.N, Tries: tries}
 }
 
-func (r *dispatchRun) captureWorkspace(ctx context.Context, rec *subagents.Dispatch) {
+func (r *dispatchRun) captureWorkspace(ctx context.Context, rec *subagents.Dispatch, answer string) {
 	if r.dirtySnap.Root == "" {
 		rec.Changed = r.changed(ctx)
 		return
@@ -324,6 +324,11 @@ func (r *dispatchRun) captureWorkspace(ctx context.Context, rec *subagents.Dispa
 	after := analyze.SnapshotDirty(context.WithoutCancel(ctx), r.dirtySnap.Root)
 	rec.Evidence.Workspace, rec.Evidence.Delta = r.dirtySnap.Delta(after)
 	rec.Evidence.NoEdit = r.spec.ExpectEdit && rec.Status == status.DispatchOK && rec.Evidence.Workspace == "unchanged"
+	rec.Evidence.SilentNoOp = rec.Status == status.DispatchOK && strings.TrimSpace(answer) == "" && rec.Evidence.Workspace == "unchanged"
+	if r.spec.ReadOnly && rec.Evidence.Workspace != "unknown" {
+		violated := rec.Evidence.Workspace == "changed"
+		rec.Evidence.ReadOnlyViolation = &violated
+	}
 	if rec.Evidence.Workspace == "unknown" {
 		rec.Changed = r.changed(ctx)
 		return

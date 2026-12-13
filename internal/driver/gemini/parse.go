@@ -80,6 +80,8 @@ type Parser struct {
 	response     string
 	errText      string // the most specific failure text seen: AGY_ERROR, result error, step error, stderr error line
 	errKind      status.ErrorKind
+	permDenied   string // tool name auto-denied by headless --print, if observed on stderr
+	abandonedBg  bool   // true when stderr reported terminating background task(s) on exit
 	stderrTail   []string
 }
 
@@ -225,7 +227,31 @@ func (p *Parser) Stderr(line []byte, now time.Time) []subagents.StreamMsg {
 			return []subagents.StreamMsg{{Timestamp: now, Kind: subagents.StreamError, Text: p.errText, Raw: line}}
 		}
 	}
+	if tool, ok := parseHeadlessDenied(s); ok {
+		p.permDenied = tool
+		msg := fmt.Sprintf("headless auto-denied tool permission %q", tool)
+		if p.noteError(msg, false) {
+			return []subagents.StreamMsg{{Timestamp: now, Kind: subagents.StreamError, Text: p.errText, Raw: line}}
+		}
+	}
+	if abandonedBgRe.MatchString(s) {
+		p.abandonedBg = true
+	}
 	return nil
+}
+
+var (
+	headlessDeniedRe = regexp.MustCompile(`(?i)required the "([^"]+)" permission that headless\s+mode cannot prompt for|soft-denying tool confirmation "([^"]+)"`)
+	abandonedBgRe    = regexp.MustCompile(`(?i)terminating\s+\d+\s+background task\(s\) on exit`)
+)
+
+func parseHeadlessDenied(s string) (string, bool) {
+	m := headlessDeniedRe.FindStringSubmatch(s)
+	if m == nil {
+		return "", false
+	}
+	tool := cmp.Or(m[1], m[2])
+	return tool, tool != ""
 }
 
 func parseTrajectoryID(s string) (string, bool) {
@@ -296,12 +322,13 @@ func (p *Parser) Failure() (status.ErrorKind, string) { return p.errKind, p.errT
 func (p *Parser) Outcome(exit int) subagents.Completion {
 	c := subagents.Completion{Usage: p.usage}
 	c.Evidence.SetTerminal(p.sawResult)
-	if p.sawResult && p.resultOK && exit == 0 {
-		c.Status, c.Answer = status.DispatchOK, p.response
-		if c.Answer == "" {
-			c.Answer = p.text.String()
+	if p.sawResult && p.resultOK && exit == 0 && p.permDenied == "" {
+		ans := cmp.Or(p.response, p.text.String())
+		if !p.abandonedBg || strings.TrimSpace(ans) != "" {
+			c.Status, c.Answer = status.DispatchOK, ans
+			return c
 		}
-		return c
+		p.noteError("agy terminated background task(s) on exit without a response", true)
 	}
 	c.Status, c.PartialOutput = status.DispatchFailed, p.Streamed()
 	c.ErrorKind, c.Error = p.errKind, p.errText

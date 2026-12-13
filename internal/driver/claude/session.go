@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,12 +26,15 @@ const (
 
 // Session is one running headless claude process; it implements subagents.SessionHandle.
 type Session struct {
-	spec   subagents.LaunchSpec
-	cmd    *exec.Cmd
-	ctrl   *controller // non-nil in spec.Live stream-json input mode
-	stderr *tailBuffer
-	events chan subagents.StreamMsg
-	done   chan struct{}
+	spec     subagents.LaunchSpec
+	cmd      *exec.Cmd
+	ctrl     *controller // non-nil in spec.Live stream-json input mode
+	stderr   *tailBuffer
+	events   chan subagents.StreamMsg
+	done     chan struct{}
+	stopping chan struct{}
+	stopOnce sync.Once
+	stopWG   sync.WaitGroup
 
 	mu       sync.Mutex
 	text     strings.Builder
@@ -46,10 +50,21 @@ type Session struct {
 var _ subagents.SessionHandle = (*Session)(nil)
 
 func newSession(ctx context.Context, spec subagents.LaunchSpec, cmd *exec.Cmd, out io.Reader, errBuf *tailBuffer, ctrl *controller) *Session {
-	s := &Session{spec: spec, cmd: cmd, ctrl: ctrl, stderr: errBuf, events: make(chan subagents.StreamMsg, eventBuffer), done: make(chan struct{})}
+	s := &Session{
+		spec: spec, cmd: cmd, ctrl: ctrl, stderr: errBuf,
+		events: make(chan subagents.StreamMsg, eventBuffer), done: make(chan struct{}), stopping: make(chan struct{}),
+	}
 	go s.watch(ctx)
 	go s.run(out)
 	return s
+}
+
+func (s *Session) signalStopping() {
+	s.stopOnce.Do(func() {
+		if s.stopping != nil {
+			close(s.stopping)
+		}
+	})
 }
 
 // watch ends the process group when the start context ends before the process does.
@@ -63,6 +78,7 @@ func (s *Session) watch(ctx context.Context) {
 
 // stop records why we ended the run, then terminates the group and kills it after a grace period.
 func (s *Session) stop(why error) {
+	s.signalStopping()
 	s.mu.Lock()
 	if s.stopWhy == nil {
 		s.stopWhy = why
@@ -78,6 +94,7 @@ func (s *Session) stop(why error) {
 
 // run reads stdout to EOF, waits for the process and publishes the completion.
 func (s *Session) run(out io.Reader) {
+	defer s.signalStopping()
 	sc := bufio.NewScanner(out)
 	sc.Buffer(make([]byte, 0, 64<<10), maxLine)
 	for sc.Scan() {
@@ -126,7 +143,8 @@ func (s *Session) handle(raw []byte) {
 	for _, m := range msgs {
 		select {
 		case s.events <- m:
-		default: // a consumer that does not drain loses events, never blocks the process
+		case <-s.stopping:
+			return
 		}
 	}
 }
@@ -137,20 +155,23 @@ func (s *Session) complete(waitErr, scanErr error) subagents.Completion {
 		Trace: s.spec.Trace, Route: s.spec.Route, Budget: s.spec.Budget, Abilities: s.spec.Abilities,
 		At: time.Now().UTC(),
 	}
+	c.Evidence.SetTerminal(s.sawDone)
 	if s.sawDone && s.final.Usage != nil {
 		c.Usage = s.final.Usage.meter()
 	}
+	isErr := s.final.IsError || strings.HasPrefix(s.final.Subtype, "error")
+	cleanWait := waitErr == nil || errors.Is(waitErr, exec.ErrWaitDelay)
 	switch {
 	case s.stopWhy != nil:
 		c.Status, c.ErrorKind, c.Error = status.DispatchCanceled, status.ErrCanceled, "canceled"
 		if errors.Is(s.stopWhy, context.DeadlineExceeded) {
 			c.Status, c.ErrorKind, c.Error = status.DispatchFailed, status.ErrTimeout, "deadline exceeded"
 		}
-	case s.sawDone && !s.final.IsError && waitErr == nil:
+	case s.sawDone && !isErr && cleanWait:
 		c.Status, c.Answer = status.DispatchOK, s.final.Result
 		return c
-	case s.sawDone && s.final.IsError:
-		c.Status, c.ErrorKind, c.Error = status.DispatchFailed, kindFor(s.final.APIStatus), s.final.Result
+	case s.sawDone && isErr:
+		c.Status, c.ErrorKind, c.Error = status.DispatchFailed, kindFor(s.final.APIStatus), cmp.Or(s.final.Result, s.final.Subtype)
 	default:
 		c.Status, c.ErrorKind, c.Error = status.DispatchFailed, status.ErrFatal, s.exitReason(waitErr, scanErr)
 	}
@@ -224,10 +245,15 @@ func (s *Session) Cancel(ctx context.Context, phase status.CancelPhase) error {
 		_ = s.ctrl.Close(context.Canceled)
 	}
 	if phase == status.CancelCanceled {
+		s.signalStopping()
 		_ = proc.SignalGroup(s.cmd.Process, true)
 		return nil
 	}
-	go s.stop(context.Canceled)
+	s.stopWG.Add(1)
+	go func() {
+		defer s.stopWG.Done()
+		s.stop(context.Canceled)
+	}()
 	return nil
 }
 
@@ -257,5 +283,6 @@ func (s *Session) Close() error {
 		s.stop(context.Canceled)
 		<-s.done
 	}
+	s.stopWG.Wait()
 	return nil
 }

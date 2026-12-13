@@ -72,12 +72,15 @@ func emitStageEvent(
 
 // GoroutineTask is one keyed node in GoroutinesOrchestrator; After orders deps and Owns serializes conflicting writes.
 type GoroutineTask[S any] struct {
-	Key      string
-	After    []string
-	Owns     []string
-	ReadOnly bool
-	When     func(S) bool
-	Workflow Workflow[S]
+	Key        string
+	After      []string
+	Owns       []string
+	ReadOnly   bool
+	Trigger    TriggerRule
+	Retries    int
+	RetryDelay time.Duration
+	When       func(S) bool
+	Workflow   Workflow[S]
 }
 
 // TaskFunc builds a keyed GoroutineTask from a StageFunc and optional upstream After keys.
@@ -101,6 +104,7 @@ type GoroutineTaskResult[S any] struct {
 	Key      string
 	Status   status.WorkStatus
 	State    S
+	Attempts int
 	Duration time.Duration
 	Err      error
 }
@@ -253,6 +257,9 @@ func buildDAGTopology[S any](name string, tasks []GoroutineTask[S]) (*dagTopolog
 		if t.Workflow == nil {
 			return nil, fmt.Errorf("goroutines orchestrator %q: nil workflow at task %d", name, i)
 		}
+		if _, err := ParseTriggerRule(string(t.Trigger)); err != nil {
+			return nil, fmt.Errorf("goroutines orchestrator %q: task %d: %w", name, i, err)
+		}
 		k := cmp.Or(strings.TrimSpace(t.Key), strings.TrimSpace(t.Workflow.Name()), fmt.Sprintf("task-%d", i+1))
 		if _, dup := byKey[k]; dup {
 			return nil, fmt.Errorf("goroutines orchestrator %q: duplicate task key %q", name, k)
@@ -378,21 +385,11 @@ func (e *dagExec[S]) schedule() (dagTaskDone[S], bool) {
 		progressed := false
 		e.readyBuf = e.readyBuf[:0]
 		for _, idx := range e.topo.order {
-			if e.states[idx] != nodePending || !e.depsReady(idx) || e.ownsLocked(idx, e.readyBuf) {
+			if e.states[idx] != nodePending {
 				continue
 			}
-			if e.halted || e.fanCtx.Err() != nil {
-				e.states[idx] = nodeCanceled
+			if e.stepPending(idx) {
 				progressed = true
-				continue
-			}
-			if t := e.tasks[idx]; t.When != nil && !t.When(e.live) {
-				e.skipTask(idx)
-				progressed = true
-				continue
-			}
-			if e.running+len(e.readyBuf) < e.limit {
-				e.readyBuf = append(e.readyBuf, idx)
 			}
 		}
 		if progressed {
@@ -408,13 +405,32 @@ func (e *dagExec[S]) schedule() (dagTaskDone[S], bool) {
 	}
 }
 
-func (e *dagExec[S]) depsReady(idx int) bool {
-	for _, p := range e.topo.parents[idx] {
-		if st := e.states[p]; st != nodePassed && st != nodeSkipped {
-			return false
-		}
+func (e *dagExec[S]) stepPending(idx int) bool {
+	if e.halted || e.fanCtx.Err() != nil {
+		e.settleTerminal(idx, nodeCanceled, status.WorkCanceled)
+		return true
 	}
-	return true
+	switch evalTrigger(e.tasks[idx].Trigger, e.topo.parents[idx], e.states) {
+	case triggerWait:
+		return false
+	case triggerSkip:
+		e.skipTask(idx)
+		return true
+	case triggerBlock:
+		e.settleTerminal(idx, nodeBlocked, status.WorkBlocked)
+		return true
+	}
+	if e.ownsLocked(idx, e.readyBuf) {
+		return false
+	}
+	if t := e.tasks[idx]; t.When != nil && !t.When(e.live) {
+		e.skipTask(idx)
+		return true
+	}
+	if e.running+len(e.readyBuf) < e.limit {
+		e.readyBuf = append(e.readyBuf, idx)
+	}
+	return false
 }
 
 func (e *dagExec[S]) ownsLocked(idx int, staged []int) bool {
@@ -447,10 +463,14 @@ func (e *dagExec[S]) conflicts(otherIdx int, cand GoroutineTask[S]) bool {
 }
 
 func (e *dagExec[S]) skipTask(idx int) {
+	e.settleTerminal(idx, nodeSkipped, status.WorkSkipped)
+}
+
+func (e *dagExec[S]) settleTerminal(idx int, nodeState uint8, workState status.WorkStatus) {
 	key := e.topo.keys[idx]
-	e.states[idx] = nodeSkipped
-	emitStageEvent(e.fanCtx, e.name, key, "", "", "", EventStageComplete, status.WorkSkipped, 0, nil)
-	res := GoroutineTaskResult[S]{Index: idx, Key: key, Status: status.WorkSkipped, State: e.live}
+	e.states[idx] = nodeState
+	emitStageEvent(e.fanCtx, e.name, key, "", "", "", EventStageComplete, workState, 0, nil)
+	res := GoroutineTaskResult[S]{Index: idx, Key: key, Status: workState, State: e.live}
 	if e.settled != nil {
 		e.settled = append(e.settled, res)
 	}
@@ -466,7 +486,7 @@ func (e *dagExec[S]) runInline(idx int) dagTaskDone[S] {
 	}
 	e.states[idx] = nodeRunning
 	e.running++
-	return runDAGTask(e.fanCtx, e.name, e.cfg.UseContextLimiter, idx, e.topo.keys[idx], e.tasks[idx].Workflow, in)
+	return runDAGTask(e.fanCtx, e.name, e.cfg.UseContextLimiter, idx, e.topo.keys[idx], e.tasks[idx], in)
 }
 
 func (e *dagExec[S]) launchTask(idx int) {
@@ -477,14 +497,14 @@ func (e *dagExec[S]) launchTask(idx int) {
 	e.states[idx] = nodeRunning
 	e.running++
 	key := e.topo.keys[idx]
-	wf := e.tasks[idx].Workflow
+	task := e.tasks[idx]
 	go func() {
-		e.doneCh <- runDAGTask(e.fanCtx, e.name, e.cfg.UseContextLimiter, idx, key, wf, in)
+		e.doneCh <- runDAGTask(e.fanCtx, e.name, e.cfg.UseContextLimiter, idx, key, task, in)
 	}()
 }
 
 func runDAGTask[S any](
-	ctx context.Context, wfName string, useLimiter bool, idx int, key string, wf Workflow[S], in S,
+	ctx context.Context, wfName string, useLimiter bool, idx int, key string, task GoroutineTask[S], in S,
 ) dagTaskDone[S] {
 	res := GoroutineTaskResult[S]{Index: idx, Key: key, State: in}
 	if err := ctx.Err(); err != nil {
@@ -503,8 +523,10 @@ func runDAGTask[S any](
 	}
 	started := time.Now()
 	emitStageEvent(ctx, wfName, key, "", "", "", EventStageStart, "", 0, nil)
-	out, err := wf.Dispatch(ctx, in)
-	res.State, res.Duration = out, time.Since(started)
+	out, attempts, err := runWithRetries(ctx, task.Retries, task.RetryDelay, func() (S, error) {
+		return task.Workflow.Dispatch(ctx, in)
+	})
+	res.State, res.Attempts, res.Duration = out, attempts, time.Since(started)
 	early := errors.Is(err, ErrEarlyExit)
 	if early {
 		err = nil
@@ -537,20 +559,9 @@ func (e *dagExec[S]) settle(done dagTaskDone[S]) {
 	if res.Err == nil {
 		e.states[res.Index] = nodePassed
 		e.succeeded++
-		if done.early {
-			e.halted = true
-			e.markPending(nodeSkipped)
-		}
 	} else {
 		e.states[res.Index] = nodeFailed
 		e.errs = append(e.errs, fmt.Errorf("goroutines task %s: %w", res.Key, res.Err))
-		if e.cfg.Policy == ParallelFailFast {
-			e.halted = true
-			e.cancelFail(res.Err)
-			e.markPending(nodeCanceled)
-		} else {
-			e.blockSubtree(res.Index)
-		}
 	}
 	if e.settled != nil {
 		e.settled = append(e.settled, res)
@@ -558,20 +569,22 @@ func (e *dagExec[S]) settle(done dagTaskDone[S]) {
 	if e.cfg.AfterTask != nil {
 		e.cfg.AfterTask(e.fanCtx, res)
 	}
-}
-
-func (e *dagExec[S]) markPending(st uint8) {
-	for i, cur := range e.states {
-		if cur == nodePending {
-			e.states[i] = st
-		}
+	if res.Err == nil && done.early {
+		e.halted = true
+		e.markPending(nodeSkipped, status.WorkSkipped)
+	} else if res.Err != nil && e.cfg.Policy == ParallelFailFast {
+		e.halted = true
+		e.cancelFail(res.Err)
+		e.markPending(nodeCanceled, status.WorkCanceled)
 	}
 }
 
-func (e *dagExec[S]) blockSubtree(idx int) {
-	walkPendingSubtree(e.topo.children, e.states, idx, func(child int) {
-		e.states[child] = nodeBlocked
-	})
+func (e *dagExec[S]) markPending(nodeState uint8, workState status.WorkStatus) {
+	for i, cur := range e.states {
+		if cur == nodePending {
+			e.settleTerminal(i, nodeState, workState)
+		}
+	}
 }
 
 func walkPendingSubtree(children [][]int, states []uint8, root int, visit func(int)) {

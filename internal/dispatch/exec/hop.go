@@ -173,18 +173,16 @@ func (r *dispatchRun) watch(ctx context.Context, h subagents.SessionHandle, st *
 			if !ok {
 				return stopCause{}
 			}
-			r.take(m, st)
-			if r.logBuf != nil && r.logBuf.Buffered() > 0 {
-				flush.arm(100 * time.Millisecond)
-			} else {
-				flush.stop()
-			}
-			quiet.arm(b.Idle) // any message, thinking included, is progress
+			r.onWatchEvent(m, st, b.Idle, &quiet, &flush)
 		case <-flush.c:
 			flush.c = nil
 			r.lastFlush = time.Now()
 			r.flushLog()
 		case <-quiet.c:
+			if st.seen && r.rec.Evidence.ActiveTools > 0 {
+				quiet.arm(b.Idle)
+				continue
+			}
 			if st.seen {
 				return stopCause{budget: meter.BudgetIdle}
 			}
@@ -194,6 +192,20 @@ func (r *dispatchRun) watch(ctx context.Context, h subagents.SessionHandle, st *
 		case <-ctx.Done():
 			return stopCause{canceled: true}
 		}
+	}
+}
+
+func (r *dispatchRun) onWatchEvent(m subagents.StreamMsg, st *stream, idle time.Duration, quiet, flush *silence) {
+	first := !st.seen
+	r.take(m, st)
+	if r.logBuf != nil && r.logBuf.Buffered() > 0 {
+		flush.arm(100 * time.Millisecond)
+	} else {
+		flush.stop()
+	}
+	// Transition out of startup stall on the first event, then ignore pure status heartbeats for idle reset.
+	if first || m.Kind != subagents.StreamStatus {
+		quiet.arm(idle)
 	}
 }
 

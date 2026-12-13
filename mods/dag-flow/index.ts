@@ -25,20 +25,55 @@ import {
 
 const DAG_BAND = 'dag-flow'
 const OPS_BAND = 'ops-flow'
+const DAG_SCHEMAS = [1] as const
 const ULTRA_SCHEMAS = [1] as const
 const OPS_SCHEMAS = [1] as const
 const OPS_TIMEOUT_MS = 180_000
 const EXPAND_TIMEOUT_MS = 3_000
 const MAX_GRAPH_EXPANSIONS = 4
 const MAX_EXPANSION_CHARS = 3_000
+const MAX_HISTORY = 8
 const KEY_PREVIEW = 4
+const STAGE_PREVIEW = 4
+const GROUP_PREVIEW = 3
 const TIERS: ReadonlySet<string> = new Set(['frontier', 'deep', 'standard'])
 const TOKEN_SAFE = /^[A-Za-z0-9_./:#-]+$/
 const SETUP =
-  'in-session: run_goroutines (always on) + <dag-execution> prompt hint; ' +
+  'in-session: run_goroutines (always on, trigger_rule/retries/XCom spill) + <dag-execution> prompt hint; ' +
   'multi-agent: claude-code agents dispatch --brief defaults to --mode goroutines'
 
-export type DagCall = { readonly tool: string; readonly count: number; readonly detail: string }
+export type DagTopology = {
+  readonly levels: readonly (readonly string[])[]
+  readonly depth: number
+  readonly writers: number
+  readonly rules: number
+  readonly missingDeps: readonly string[]
+  readonly cycleKeys: readonly string[]
+  readonly flow: string
+}
+
+export type DagCall = {
+  readonly tool: string
+  readonly count: number
+  readonly detail: string
+  readonly topology?: DagTopology
+}
+
+export type DagTaskOutcome = {
+  readonly key: string
+  readonly status: string
+  readonly attempts: number
+  readonly durationMs: number
+}
+
+export type DagHistoryEntry = {
+  readonly tool: string
+  readonly count: number
+  readonly status: string
+  readonly durationMs: number
+  readonly flow: string
+  readonly tasks: readonly DagTaskOutcome[]
+}
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
 
@@ -55,6 +90,87 @@ const keysOf = (tasks: readonly unknown[]): string => {
   return keys.length > KEY_PREVIEW ? `${shown}, +${keys.length - KEY_PREVIEW}` : shown
 }
 
+const formatStage = (keys: readonly string[]): string => {
+  if (keys.length === 1) return keys[0] ?? ''
+  const shown = keys.slice(0, GROUP_PREVIEW).join(', ')
+  const rest = keys.length > GROUP_PREVIEW ? `, +${keys.length - GROUP_PREVIEW}` : ''
+  return `[${shown}${rest}]`
+}
+
+export const formatAirflowFlow = (levels: readonly (readonly string[])[]): string => {
+  const shown = levels.slice(0, STAGE_PREVIEW).map(formatStage)
+  if (levels.length > STAGE_PREVIEW) shown.push(`…(+${levels.length - STAGE_PREVIEW})`)
+  return shown.join(' >> ')
+}
+
+// Pure Airflow-style DAG topology analysis: computes critical-path depth, `a >> [b, c] >> d` stage flow,
+// writer/rule counts, and missing-dependency or cycle warnings without mutating input.
+export const analyzeDagTasks = (tasks: readonly unknown[]): DagTopology => {
+  const keys: string[] = []
+  const keySet = new Set<string>()
+  const depsByKey = new Map<string, string[]>()
+  let writers = 0
+  let rules = 0
+  for (let i = 0; i < tasks.length; i++) {
+    const t = tasks[i]
+    if (!isObject(t)) continue
+    const key = str(t['key']) || `task-${i + 1}`
+    if (!keySet.has(key)) {
+      keySet.add(key)
+      keys.push(key)
+    }
+    const after = arr(t['after']).concat(arr(t['needs'])).map(v => str(v)).filter(Boolean)
+    depsByKey.set(key, after)
+    const owns = arr(t['owns']).map(v => str(v)).filter(Boolean)
+    if (!bool(t['read_only']) && owns.length > 0) writers++
+    if (str(t['trigger_rule']) !== '' || num(t['retries']) > 0) rules++
+  }
+  const missingSet = new Set<string>()
+  const inDegree = new Map<string, number>()
+  const children = new Map<string, string[]>()
+  for (const key of keys) {
+    inDegree.set(key, 0)
+    children.set(key, [])
+  }
+  for (const key of keys) {
+    const seen = new Set<string>()
+    for (const dep of depsByKey.get(key) ?? []) {
+      if (seen.has(dep)) continue
+      seen.add(dep)
+      if (!keySet.has(dep)) {
+        missingSet.add(`${key}->${dep}`)
+        continue
+      }
+      inDegree.set(key, (inDegree.get(key) ?? 0) + 1)
+      children.get(dep)?.push(key)
+    }
+  }
+  const levels: string[][] = []
+  let frontier = keys.filter(k => (inDegree.get(k) ?? 0) === 0)
+  let visited = 0
+  while (frontier.length > 0) {
+    levels.push(frontier)
+    visited += frontier.length
+    const next: string[] = []
+    for (const key of frontier) {
+      for (const child of children.get(key) ?? []) {
+        const deg = (inDegree.get(child) ?? 1) - 1
+        inDegree.set(child, deg)
+        if (deg === 0) next.push(child)
+      }
+    }
+    frontier = next
+  }
+  const cycleKeys = visited < keys.length ? keys.filter(k => (inDegree.get(k) ?? 0) > 0) : []
+  const missingDeps = [...missingSet]
+  const notes: string[] = []
+  if (cycleKeys.length > 0) notes.push(`cycle:${cycleKeys.slice(0, 3).join(',')}`)
+  if (missingDeps.length > 0) notes.push(`missing:${missingDeps.slice(0, 2).join(',')}`)
+  const baseFlow = formatAirflowFlow(levels)
+  const flow = notes.length > 0 ? `${baseFlow}${baseFlow !== '' ? ' ' : ''}[${notes.join('; ')}]` : baseFlow
+  return { levels, depth: levels.length, writers, rules, missingDeps, cycleKeys, flow }
+}
+
 export const describeCall = (name: string, input: unknown): DagCall | null => {
   const tool = toolOf(name)
   if (tool === null) return null
@@ -62,7 +178,20 @@ export const describeCall = (name: string, input: unknown): DagCall | null => {
   if (tool === 'ctx_batch') return { tool, count: arr(body['commands']).length, detail: '' }
   const tasks = arr(body['tasks'])
   const policy = str(body['policy'], 'all') || 'all'
-  return { tool, count: tasks.length, detail: `barrier-free, ${policy}${tasks.length > 0 ? `): ${keysOf(tasks)}` : ')'}` }
+  const topology = analyzeDagTasks(tasks)
+  const meta = [`barrier-free`, policy]
+  if (topology.depth > 0) meta.push(`d=${topology.depth}`)
+  if (topology.writers > 0) meta.push(`${topology.writers}w`)
+  if (topology.rules > 0) meta.push(`${topology.rules}r`)
+  if (topology.cycleKeys.length > 0) meta.push('cycle!')
+  if (topology.missingDeps.length > 0) meta.push('missing-dep!')
+  const preview = topology.flow || keysOf(tasks)
+  return {
+    tool,
+    count: tasks.length,
+    detail: `${meta.join(', ')}${preview !== '' ? `): ${preview}` : ')'}`,
+    topology,
+  }
 }
 
 const summaryLine = (call: DagCall): string =>
@@ -70,36 +199,178 @@ const summaryLine = (call: DagCall): string =>
     ? `dag · ctx_batch: ${plural(call.count, 'command')} running concurrently`
     : `dag · run_goroutines: ${plural(call.count, 'task')} running concurrently (${call.detail}`
 
-const statusText = (active: ReadonlyMap<string, DagCall>): string => {
-  const live = active.size === 0 ? 'no DAG calls in flight' : [...active.values()].map(summaryLine).join('\n')
-  return `${live}\n${SETUP}`
+export const parseRunOutcome = (text: string, background: boolean, fallbackMs: number): Omit<DagHistoryEntry, 'tool' | 'count' | 'flow'> => {
+  let status = background ? 'background' : 'done'
+  let durationMs = fallbackMs
+  const head = /^goroutines:\s+status=(\S+)\s+tasks=\d+\s+duration_ms=(\d+)/m.exec(text)
+  if (head !== null) {
+    status = head[1] ?? status
+    const parsedMs = Number(head[2])
+    if (Number.isFinite(parsedMs)) durationMs = parsedMs
+  }
+  const tasks: DagTaskOutcome[] = []
+  const re = /^--- \[([^\]]+)\] status=(\S+)(?: attempts=(\d+))? \((\d+)ms\) ---$/gm
+  for (const m of text.matchAll(re)) {
+    tasks.push({
+      key: m[1] ?? '?',
+      status: m[2] ?? '?',
+      attempts: m[3] !== undefined ? Number(m[3]) : 1,
+      durationMs: Number(m[4] ?? 0),
+    })
+  }
+  return { status, durationMs, tasks }
+}
+
+const historyLine = (entry: DagHistoryEntry): string => {
+  const extras = entry.tasks
+    .filter(t => t.status !== 'passed' || t.attempts > 1)
+    .slice(0, 4)
+    .map(t => (t.attempts > 1 ? `${t.key}:${t.status}(${t.attempts}x)` : `${t.key}:${t.status}`))
+  const note = extras.length > 0 ? ` [${extras.join(', ')}]` : ''
+  const flow = entry.flow !== '' ? ` · ${entry.flow}` : ''
+  return `  ${entry.tool} ${entry.status} (${entry.count}t, ${entry.durationMs}ms)${note}${flow}`
+}
+
+const statusText = (
+  active: ReadonlyMap<string, { readonly call: DagCall; readonly startedAt: number }>,
+  history: readonly DagHistoryEntry[],
+): string => {
+  const live = active.size === 0 ? 'no DAG calls in flight' : [...active.values()].map(a => summaryLine(a.call)).join('\n')
+  const recent = history.length === 0 ? '' : `\nrecent DAG runs (${history.length}):\n${history.map(historyLine).join('\n')}`
+  return `${live}${recent}\n${SETUP}`
 }
 
 const dagTracker = (host: Host): Disposable & { status(): string } => {
-  const active = new Map<string, DagCall>()
+  const active = new Map<string, { readonly call: DagCall; readonly startedAt: number }>()
+  const history: DagHistoryEntry[] = []
   const paint = (): void => {
-    const lines = [...active.values()].map(summaryLine)
+    const lines = [...active.values()].map(a => summaryLine(a.call))
     host.ui.setBand(DAG_BAND, lines.length > 0 ? lines : null, 'prompt')
   }
   const watcher: CallWatcher = call => {
     const info = describeCall(call.name, call.input)
     if (info === null) return
-    active.set(call.id, info)
+    const startedAt = Date.now()
+    active.set(call.id, { call: info, startedAt })
     paint()
-    return () => {
+    return output => {
       active.delete(call.id)
+      const outcome = parseRunOutcome(output.text, output.background, Math.max(0, Date.now() - startedAt))
+      history.unshift({
+        tool: info.tool,
+        count: info.count,
+        flow: info.topology?.flow ?? '',
+        ...outcome,
+      })
+      if (history.length > MAX_HISTORY) history.length = MAX_HISTORY
       paint()
     }
   }
   const watch = host.tools.watch(watcher)
   return {
-    status: () => statusText(active),
+    status: () => statusText(active, history),
     dispose() {
       watch.dispose()
       active.clear()
+      history.length = 0
       host.ui.setBand(DAG_BAND, null, 'prompt')
     },
   }
+}
+
+export const parseDagArgs = (
+  args: string,
+): { readonly action: 'status' | 'plan' | 'workflow' | 'split'; readonly argv: readonly string[]; readonly band?: string } | { readonly error: string } => {
+  const tokens = args.trim() === '' ? [] : args.trim().split(/\s+/)
+  const action = tokens[0] ?? 'status'
+  const rest = tokens.slice(1)
+  if (action === 'status') return { action: 'status', argv: [] }
+  if (action === 'plan') {
+    const file = rest[0] ?? ''
+    if (file === '' || rest.length > 1 || !TOKEN_SAFE.test(file)) return { error: 'usage: /dag plan <file>' }
+    return {
+      action: 'plan',
+      argv: ['plan', 'run', '--dry-run', file, '--format', 'json'],
+      band: `dag · inspecting plan ${file}…`,
+    }
+  }
+  if (action === 'workflow') {
+    const skill = rest[0] ?? ''
+    if (rest.length > 1 || (skill !== '' && !TOKEN_SAFE.test(skill))) return { error: 'usage: /dag workflow [<skill>]' }
+    return {
+      action: 'workflow',
+      argv: ['workflow', 'inspect', ...(skill !== '' ? [skill] : []), '--format', 'json'],
+      band: `dag · inspecting workflow${skill !== '' ? ` ${skill}` : ' lifecycle'}…`,
+    }
+  }
+  if (action === 'split') {
+    if (rest.length === 0 || rest.some(p => p.startsWith('-') || !TOKEN_SAFE.test(p))) {
+      return { error: 'usage: /dag split <path>...' }
+    }
+    return {
+      action: 'split',
+      argv: ['graph', 'split', '--by', 'layer', ...rest, '--format', 'json'],
+      band: `dag · computing layer DAG split for ${rest.length} target(s)…`,
+    }
+  }
+  return { error: 'usage: /dag [status | plan <file> | workflow [<skill>] | split <path>...]' }
+}
+
+export const renderDagPreview = (action: 'plan' | 'workflow' | 'split', doc: JsonObject): string => {
+  if (action === 'plan') {
+    const waves = arr(doc['waves']).map(w => arr(w).map(k => str(k)).filter(Boolean))
+    const ready = arr(doc['ready']).map(k => str(k)).filter(Boolean)
+    const preflight = arr(doc['preflight']).filter(isObject)
+    const blocked = preflight.filter(r => str(r['reason']) !== '')
+    const lines = [
+      `dag plan ${str(doc['plan'], '?')}: ${num(doc['orders'])} orders, ${waves.length} waves, ${ready.length} ready`,
+    ]
+    if (waves.length > 0) lines.push(`  flow: ${formatAirflowFlow(waves)}`)
+    if (ready.length > 0) lines.push(`  ready: ${ready.join(', ')}`)
+    if (blocked.length > 0) {
+      lines.push(`  preflight blocked (${blocked.length}): ${blocked.map(r => `${str(r['order'])}(${str(r['reason'])})`).join(', ')}`)
+    }
+    return lines.join('\n')
+  }
+  if (action === 'workflow') {
+    const stages = arr(doc['stages']).filter(isObject)
+    if (stages.length > 0 || str(doc['name']) !== '') {
+      const topo = analyzeDagTasks(stages)
+      const missing = arr(doc['missing_builtins']).map(v => str(v)).filter(Boolean)
+      const notes = arr(doc['notes']).map(v => str(v)).filter(Boolean)
+      const lines = [`dag workflow ${str(doc['name'], '?')}: ${stages.length} stages, depth=${topo.depth}`]
+      if (topo.flow !== '') lines.push(`  flow: ${topo.flow}`)
+      if (missing.length > 0) lines.push(`  missing builtins: ${missing.join(', ')}`)
+      if (notes.length > 0) lines.push(`  notes: ${notes.length}`)
+      return lines.join('\n')
+    }
+    const phases = arr(doc['phases']).filter(isObject)
+    const findings = arr(doc['findings']).filter(isObject)
+    const flow = phases.map(p => `${str(p['key'], '?')}${bool(p['optional']) ? '?' : ''}`).join(' >> ')
+    const lines = [`dag lifecycle (${str(doc['path'], 'skills/lifecycle.yaml')}): ${phases.length} phases, ${findings.length} findings`]
+    if (flow !== '') lines.push(`  flow: ${flow}`)
+    return lines.join('\n')
+  }
+  const split = isObject(doc['split']) ? doc['split'] : {}
+  const parts = arr(split['parts']).filter(isObject)
+  const byWave = new Map<number, string[]>()
+  for (const p of parts) {
+    const w = num(p['wave'], 1)
+    const label = `${str(p['id'], '?')}:${str(p['layer'], str(p['root'], '?'))}`
+    const bucket = byWave.get(w) ?? []
+    bucket.push(label)
+    byWave.set(w, bucket)
+  }
+  const orderedLevels = [...byWave.entries()].sort((a, b) => a[0] - b[0]).map(([, labels]) => labels)
+  const lines = [
+    `dag split (${str(split['by'], 'layer')}): ${parts.length} parts across ${num(split['waves'], orderedLevels.length)} waves, intra_wave_edges=${num(split['intra_wave_edges'])}`,
+  ]
+  if (orderedLevels.length > 0) lines.push(`  flow: ${formatAirflowFlow(orderedLevels)}`)
+  for (const p of parts.slice(0, 6)) {
+    lines.push(`  w${num(p['wave'], 1)} ${str(p['id'], '?').padEnd(6)} ${str(p['root'], '?')} (${num(p['files'])} files, ${num(p['lines'])} lines)`)
+  }
+  if (parts.length > 6) lines.push(`  … +${parts.length - 6} more part(s)`)
+  return lines.join('\n')
 }
 
 // Whitelist parse: each token maps to a fixed `claude-code gateway ultra-rotate` flag, so no user text reaches argv
@@ -112,6 +383,8 @@ export const parseRotateArgs = (args: string): { readonly flags: readonly string
     if (token === '--peek') flags.push('--peek')
     else if (token === '--no-databricks') flags.push('--include-databricks=false')
     else if (token === '--no-offset-gemini') flags.push('--offset-gemini=false')
+    else if (token === '--include-gemini-api') flags.push('--include-gemini-api')
+    else if (token === '--no-gemini-api') flags.push('--include-gemini-api=false')
     else if (token === '--tier' || token.startsWith('--tier=')) {
       const tier = token === '--tier' ? (tokens[++i] ?? '') : token.slice('--tier='.length)
       if (!TIERS.has(tier)) return { error: `--tier wants frontier|deep|standard, got '${tier}'` }
@@ -354,14 +627,26 @@ const graphSubmitRewriter = (host: Host): SubmitRewrite => async text => {
 const dagFlow: Mod = host => {
   const tracker = dagTracker(host)
   const dag = host.commands.register(
-    { name: 'dag', description: 'In-flight DAG calls and the barrier-free setup' },
-    async () => ({ text: tracker.status() }),
+    {
+      name: 'dag',
+      description: 'Inspect in-flight/recent DAGs, plan waves, workflow topology, or codegraph layer splits',
+      argumentHint: '[status | plan <file> | workflow [<skill>] | split <path>...]',
+    },
+    async args => {
+      const parsed = parseDagArgs(args)
+      if ('error' in parsed) return { text: `dag: ${parsed.error}` }
+      if (parsed.action === 'status') return { text: tracker.status() }
+      const action = parsed.action
+      const run = () => runDocument(host, parsed.argv, DAG_SCHEMAS, { timeoutMs: OPS_TIMEOUT_MS })
+      const doc = parsed.band !== undefined ? await withOpsBand(host, parsed.band, run) : await run()
+      return { text: doc.ok ? renderDagPreview(action, doc.value) : `dag: ${doc.error}` }
+    },
   )
   const rotate = host.commands.register(
     {
       name: 'ultra-rotate',
       description: 'Next Ultra Claude 3p / Databricks / Gemini rotation pick',
-      argumentHint: '[--peek] [--tier frontier|deep|standard] [--no-databricks]',
+      argumentHint: '[--peek] [--tier frontier|deep|standard] [--no-databricks] [--include-gemini-api|--no-gemini-api]',
     },
     async args => {
       const parsed = parseRotateArgs(args)

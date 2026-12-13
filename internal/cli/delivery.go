@@ -135,11 +135,25 @@ func deliverySummary(item *subagents.OrderEvidence, ord subagents.Order, complet
 	clean := func(value string) string {
 		return textx.Truncate(strings.Join(strings.Fields(scrubber.String(value)), " "), 400)
 	}
-	item.Check, item.Summary, item.Unfixed = clean(ord.Verify), "", nil
+	item.Check, item.Summary, item.Unfixed, item.Decisions = clean(ord.Verify), "", nil, nil
 	if report := completion.Handback; report != nil {
 		item.Summary = clean(report.Summary)
 		for _, issue := range report.Unfixed[:min(4, len(report.Unfixed))] {
 			item.Unfixed = append(item.Unfixed, clean(issue))
+		}
+		for _, ch := range report.Changes {
+			if len(item.Decisions) >= 4 {
+				break
+			}
+			a := strings.TrimSpace(ch.Assumption)
+			if a == "" {
+				continue
+			}
+			if ch.File != "" {
+				item.Decisions = append(item.Decisions, clean(ch.File+": "+a))
+			} else {
+				item.Decisions = append(item.Decisions, clean(a))
+			}
 		}
 	}
 }

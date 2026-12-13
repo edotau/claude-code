@@ -180,7 +180,7 @@ func (f *fanOut[In, Out]) spread(ctx context.Context, run subagents.Brief, rawIn
 		defer cancel()
 	}
 	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(min(len(f.steps), f.r.cfg.Slots)) // members mostly wait on leaf slots; more goroutines buy nothing
+	g.SetLimit(f.r.AdmissionLimit(len(f.steps))) // allow bulkhead headroom without unbounded fan-out
 	for i, step := range f.steps {
 		// One goroutine per member so members overlap; each writes only results[i] and errs[i].
 		g.Go(func() error {
@@ -770,7 +770,7 @@ type poolRun[T any] struct {
 
 func (g *goroutinesPool[T]) newPoolRun(ctx context.Context, run subagents.Brief, rawInput []byte) *poolRun[T] {
 	n := len(g.steps)
-	limit := min(n, g.r.cfg.Slots)
+	limit := g.r.AdmissionLimit(n)
 	needParts := g.opts.Land != nil || g.opts.Finalize != nil || g.opts.FanOut.Consolidate != nil
 	runCtx, cancelTime := parallelContext(ctx, g.opts.FanOut.Timeout)
 	fanCtx, cancelFail := context.WithCancelCause(runCtx)
@@ -884,6 +884,7 @@ func (p *poolRun[T]) nodeBrief(idx int) (Brief[T], T, error) {
 			return Brief[T]{}, inVal, &MergeError{Index: dep, Err: err}
 		}
 	}
+	p.appendParentContext(&nodeRun, parents)
 	raw, err := json.Marshal(folded)
 	if err != nil {
 		return Brief[T]{}, inVal, fmt.Errorf("pattern: copy input: %w", err)
@@ -897,6 +898,28 @@ func (p *poolRun[T]) nodeBrief(idx int) (Brief[T], T, error) {
 		return Brief[T]{Brief: nodeRun, rawInput: raw}, inVal, nil
 	}
 	return Brief[T]{Brief: nodeRun, Input: inVal}, inVal, nil
+}
+
+func (p *poolRun[T]) appendParentContext(nodeRun *subagents.Brief, parents []int) {
+	var extra []string
+	for _, dep := range parents {
+		hb, ok := any(p.results[dep].Output).(subagents.Handback)
+		if !ok {
+			continue
+		}
+		key := p.g.topo.keys[dep]
+		if s := strings.TrimSpace(hb.Summary); s != "" {
+			extra = append(extra, fmt.Sprintf("Predecessor %s: %s", key, s))
+		}
+		for _, ch := range hb.Changes {
+			if a := strings.TrimSpace(ch.Assumption); a != "" {
+				extra = append(extra, fmt.Sprintf("Predecessor %s (%s): %s", key, ch.File, a))
+			}
+		}
+	}
+	if len(extra) > 0 {
+		nodeRun.Context = append(append([]string(nil), nodeRun.Context...), extra...)
+	}
 }
 
 func (p *poolRun[T]) recordLaunch(idx int, base string, inVal T) {

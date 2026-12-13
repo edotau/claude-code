@@ -19,6 +19,7 @@ import (
 )
 
 type InspectReport struct {
+	Schema   int                `json:"schema"`
 	Name     string             `json:"name"`
 	Dir      string             `json:"dir,omitempty"`
 	Schedule *skilldoc.Schedule `json:"schedule,omitempty"`

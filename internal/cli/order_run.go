@@ -31,6 +31,7 @@ const planRunUsage = "claude-code plan run [--dry-run] [--ignore-preflight] [--c
 	"       [--format text|json] <file>"
 
 type planRunPreview struct {
+	Schema    int              `json:"schema"`
 	Plan      ids.PlanID       `json:"plan"`
 	RunID     ids.RunID        `json:"run_id"`
 	Waves     [][]ids.OrderKey `json:"waves"`
@@ -121,7 +122,7 @@ func renderPlanRunPreview(
 		readyKeys[i] = o.Key
 	}
 	prev := planRunPreview{
-		Plan: doc.ID, RunID: runID, Waves: waves, Ready: readyKeys, Edges: dag.Edges(), Orders: len(doc.Tasks),
+		Schema: 1, Plan: doc.ID, RunID: runID, Waves: waves, Ready: readyKeys, Edges: dag.Edges(), Orders: len(doc.Tasks),
 		Preflight: rows,
 	}
 	if format == "json" {
@@ -343,8 +344,12 @@ func orderPrompt(ord subagents.Order) string {
 	if len(ord.Predecessors) > 0 {
 		b.Context = append([]string(nil), b.Context...)
 		for _, prior := range ord.Predecessors {
-			b.Context = append(b.Context, fmt.Sprintf("Predecessor %s at %s; check: %s; reported: %s; unresolved: %s",
-				prior.Key, prior.Commit, prior.Check, prior.Summary, strings.Join(prior.Unfixed, "; ")))
+			line := fmt.Sprintf("Predecessor %s at %s; check: %s; reported: %s; unresolved: %s",
+				prior.Key, prior.Commit, prior.Check, prior.Summary, strings.Join(prior.Unfixed, "; "))
+			if len(prior.Decisions) > 0 {
+				line += "; decisions: " + strings.Join(prior.Decisions, "; ")
+			}
+			b.Context = append(b.Context, line)
 		}
 	}
 	if rendered, err := b.Render(); err == nil && strings.TrimSpace(rendered) != "" {

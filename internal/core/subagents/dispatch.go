@@ -17,17 +17,19 @@ import (
 const TakeoverFailedSuffix = ".takeover-failed"
 
 type ExecutionEvidence struct {
-	ToolsRequested bool      `json:"tools_requested"`
-	ReadOnly       bool      `json:"read_only"`
-	ToolsObserved  bool      `json:"tools_observed"`
-	Schema         int       `json:"schema"`
-	Workspace      string    `json:"workspace,omitempty"`
-	Delta          []string  `json:"delta,omitempty"`
-	Terminal       string    `json:"terminal,omitempty"`
-	LastActivity   time.Time `json:"last_activity,omitzero"`
-	LastProgress   time.Time `json:"last_progress,omitzero"`
-	ActiveTools    int       `json:"active_tools,omitempty"`
-	NoEdit         bool      `json:"no_edit,omitempty"`
+	ToolsRequested    bool      `json:"tools_requested"`
+	ReadOnly          bool      `json:"read_only"`
+	ToolsObserved     bool      `json:"tools_observed"`
+	Schema            int       `json:"schema"`
+	Workspace         string    `json:"workspace,omitempty"`
+	Delta             []string  `json:"delta,omitempty"`
+	Terminal          string    `json:"terminal,omitempty"`
+	LastActivity      time.Time `json:"last_activity,omitzero"`
+	LastProgress      time.Time `json:"last_progress,omitzero"`
+	ActiveTools       int       `json:"active_tools,omitempty"`
+	NoEdit            bool      `json:"no_edit,omitempty"`
+	ReadOnlyViolation *bool     `json:"read_only_violation,omitempty"`
+	SilentNoOp        bool      `json:"silent_no_op,omitempty"`
 }
 
 func (evidence *ExecutionEvidence) SetTerminal(observed bool) {

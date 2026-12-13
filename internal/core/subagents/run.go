@@ -158,6 +158,7 @@ type OrderEvidence struct {
 	Check     string       `json:"check,omitempty"`
 	Summary   string       `json:"summary,omitempty"`
 	Unfixed   []string     `json:"unfixed,omitempty"`
+	Decisions []string     `json:"decisions,omitempty"`
 }
 
 type Integration struct {

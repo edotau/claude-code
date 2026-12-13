@@ -350,7 +350,16 @@ const walkTree = (node: unknown, out: TreeRow[]): void => {
     const usage = isObject(d['usage']) ? d['usage'] : {}
     const ms = Date.parse(str(d['time']))
     const evidence = isObject(d['evidence']) && d['evidence']['schema'] === 1 ? d['evidence'] : null
-    const note = evidence?.['terminal'] === 'missing' ? 'missing result' : evidence?.['no_edit'] === true ? 'no edits observed' : ''
+    const note =
+      evidence?.['read_only_violation'] === true
+        ? 'read-only violation'
+        : evidence?.['terminal'] === 'missing'
+          ? 'missing result'
+          : evidence?.['silent_no_op'] === true
+            ? 'silent no-op'
+            : evidence?.['no_edit'] === true
+              ? 'no edits observed'
+              : ''
     out.push({
       ...(evidence ? {
         progressAt: Date.parse(str(evidence['last_progress'])) || 0,

@@ -137,6 +137,7 @@ func (h *session) completion(waitErr error) subagents.Completion {
 	c := subagents.Completion{Trace: h.spec.Trace, Route: h.spec.Route, Budget: h.spec.Budget,
 		Abilities: h.spec.Abilities, Usage: h.stream.usage, Answer: h.stream.answer.String(),
 		Status: status.DispatchOK, SessionID: h.sessionID, At: time.Now().UTC()}
+	c.Evidence.SetTerminal(h.stream.completed || h.stream.failed)
 	switch {
 	case errors.Is(h.cause, context.DeadlineExceeded):
 		c.Status, c.ErrorKind, c.Error = status.DispatchFailed, status.ErrTimeout, h.cause.Error()
