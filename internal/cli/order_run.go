@@ -346,8 +346,12 @@ func (p *planLanes) finish(ctx context.Context, w io.Writer) error {
 // reviewAndFix reviews the collector and, while the verdict is not SHIP, runs one fixer round in the collector and
 // reviews again; it stops at SHIP, after maxReviewFixRounds fix rounds, or when a round changes nothing.
 func (p *planLanes) reviewAndFix(ctx context.Context, w io.Writer) (subagents.Review, error) {
-	cfg := review.Config{Repo: p.repo, Base: p.collector.Target, Head: p.collector.Branch, Rounds: 1,
-		Bar: status.SeverityMedium}
+	// The fork point, not the target's tip: a target that moved during the run would read as removed commits.
+	base, err := gitx.MergeBase(ctx, p.repo, p.collector.Target, p.collector.Branch)
+	if err != nil {
+		return subagents.Review{}, err
+	}
+	cfg := review.Config{Repo: p.repo, Base: base, Head: p.collector.Branch, Rounds: 1, Bar: status.SeverityMedium}
 	for round := 1; ; round++ {
 		rev, err := execReviewLoop(ctx, cfg, 0)
 		if err != nil {
@@ -356,7 +360,7 @@ func (p *planLanes) reviewAndFix(ctx context.Context, w io.Writer) (subagents.Re
 		if reviewShipped(rev) || round > maxReviewFixRounds {
 			return rev, nil
 		}
-		changed, err := p.fixCollector(ctx, round)
+		changed, err := p.fixCollector(ctx, base, round)
 		if err != nil || !changed {
 			fmt.Fprintf(w, "plan run: fix round %d/%d left %s unchanged (err=%v)\n", round, maxReviewFixRounds,
 				p.collector.Branch, err)
@@ -369,14 +373,14 @@ func (p *planLanes) reviewAndFix(ctx context.Context, w io.Writer) (subagents.Re
 
 // fixCollector dispatches one reviewer-fixer into the collector through the review fix path, waits for it, commits
 // its edits there, and reports whether the collector's tip moved.
-func (p *planLanes) fixCollector(ctx context.Context, round int) (bool, error) {
+func (p *planLanes) fixCollector(ctx context.Context, base string, round int) (bool, error) {
 	ref := "refs/heads/" + p.collector.Branch + "^{commit}"
 	before, err := gitx.RevParse(ctx, p.repo, ref)
 	if err != nil {
 		return false, err
 	}
 	rep, err := dispatchReviewFix(ctx, reviewFixArgs{
-		repo: p.repo, base: p.collector.Target, head: p.collector.Branch, lane: string(p.collector.Name),
+		repo: p.repo, base: base, head: p.collector.Branch, lane: string(p.collector.Name),
 		workdir: p.collector.Path, pool: string(route.PoolDatabricks), level: defaultReviewFixLevel,
 		maxFindings: review.DefaultMaxFindings, maxIter: maxReviewFixRounds, syncRun: true,
 	}, "")
