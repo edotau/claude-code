@@ -10,6 +10,11 @@ disallowedTools: [Agent]
 uses: [cli:graph, mcp:graph, mcp:codemode, cli:rg]
 model: sonnet
 maxTurns: 500
+relay:
+  host: claude
+  description: >-
+    Thin forwarding wrapper to Claude via claude-code agents dispatch --agent claude: implements, researches,
+    simplifies or reviews one scoped task on Claude and returns its output verbatim.
 ---
 
 # claude

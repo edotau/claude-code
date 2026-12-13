@@ -10,21 +10,28 @@ import (
 
 // RosterEntry is the typed frontmatter contract of one agents/<name>.md roster definition.
 type RosterEntry struct {
-	Name            string   `yaml:"name" json:"name"`
-	Description     string   `yaml:"description" json:"description"`
-	Color           string   `yaml:"color" json:"color,omitempty"`
-	Tools           []string `yaml:"tools" json:"tools,omitempty"`
-	DisallowedTools []string `yaml:"disallowedTools" json:"disallowed_tools,omitempty"`
-	Uses            []string `yaml:"uses" json:"uses,omitempty"`
-	Model           string   `yaml:"model" json:"model,omitempty"`
-	Provider        string   `yaml:"provider" json:"provider,omitempty"`
-	Pool            string   `yaml:"pool" json:"pool,omitempty"`
-	MaxTurns        int      `yaml:"maxTurns" json:"max_turns,omitempty"`
-	MaxParallel     int      `yaml:"maxParallel" json:"max_parallel,omitempty"`
-	ReadOnly        bool     `yaml:"readOnly" json:"read_only,omitempty"`
-	OmitClaudeMd    bool     `yaml:"omitClaudeMd" json:"omit_claude_md,omitempty"`
-	SystemPrompt    string   `yaml:"-" json:"system_prompt,omitempty"`
-	Path            string   `yaml:"-" json:"path,omitempty"`
+	Name            string     `yaml:"name" json:"name"`
+	Description     string     `yaml:"description" json:"description"`
+	Color           string     `yaml:"color" json:"color,omitempty"`
+	Tools           []string   `yaml:"tools" json:"tools,omitempty"`
+	DisallowedTools []string   `yaml:"disallowedTools" json:"disallowed_tools,omitempty"`
+	Uses            []string   `yaml:"uses" json:"uses,omitempty"`
+	Model           string     `yaml:"model" json:"model,omitempty"`
+	Provider        string     `yaml:"provider" json:"provider,omitempty"`
+	Pool            string     `yaml:"pool" json:"pool,omitempty"`
+	MaxTurns        int        `yaml:"maxTurns" json:"max_turns,omitempty"`
+	MaxParallel     int        `yaml:"maxParallel" json:"max_parallel,omitempty"`
+	ReadOnly        bool       `yaml:"readOnly" json:"read_only,omitempty"`
+	OmitClaudeMd    bool       `yaml:"omitClaudeMd" json:"omit_claude_md,omitempty"`
+	Relay           *RelaySpec `yaml:"relay" json:"relay,omitempty"`
+	SystemPrompt    string     `yaml:"-" json:"system_prompt,omitempty"`
+	Path            string     `yaml:"-" json:"path,omitempty"`
+}
+
+// RelaySpec scopes a prompt body to Host; agents sync projects every other host a dispatch relay with Description.
+type RelaySpec struct {
+	Host        string `yaml:"host" json:"host"`
+	Description string `yaml:"description" json:"description,omitempty"`
 }
 
 // Validate checks a roster entry's required fields and typed bounds, returning human-readable problems.

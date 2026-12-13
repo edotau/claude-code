@@ -10,6 +10,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"go.yaml.in/yaml/v4"
 
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
@@ -21,6 +22,22 @@ const (
 )
 
 var reBraceGlob = regexp.MustCompile(`\{([^{}]+)\}`)
+
+// reHostBlock matches a CLAUDE.md region meant for one host only: <!-- host:<agent> --> ... <!-- /host -->.
+var reHostBlock = regexp.MustCompile(`(?s)<!-- host:([a-z]+) -->\n?(.*?)<!-- /host -->\n?`)
+
+// instructionPreambles leads a vendor's projected instruction file with what that host lacks from CLAUDE.md alone.
+var instructionPreambles = map[string]string{
+	"gemini": "Paths below are relative to `~/.claude`. Read deeper rules on demand from `~/.claude/rules/`\n" +
+		"(`principles.md`, `quality.md`, `tools.md`, `standing-requirements.md`, `testing-guidelines.md`).\n\n" +
+		"- **Peer messages:** unread messages arrive automatically; collaborate via MCP `chatroom_send`/`chatroom_read` or\n" +
+		"  `claude-code chatroom [@to|#room] \"<text>\" --from <agent>`.\n" +
+		"- **Code search & reading:** prefer one-shot `claude-code graph slice --grep \"<pattern>\" [path...]` or\n" +
+		"  `claude-code graph slice <file:line|sym>...` via shell (avoids lazy-MCP schema-read turns and sequential\n" +
+		"  line-window guesses), and issue independent `read_file` calls in parallel in one turn.\n" +
+		"- **Shell output (`rtk`):** prefix model-read shell commands (`git`, `gh`, `go`, `rg`, `find`, `ls`, `make`,\n" +
+		"  `curl`, `stat`, `jq`) with `rtk`; keep `claude-code`, `git grep`, and `gofmt -l` bare.\n\n",
+}
 
 // verifiedAgyTools is the verified Antigravity custom subagent tool set; unknown names can hang subagents.
 var verifiedAgyTools = map[string]bool{
@@ -44,13 +61,25 @@ func HasSyncProvenance(raw []byte) bool {
 }
 
 // ProjectInstruction renders a vendor global instruction file from CLAUDE.md with a provenance banner.
+// Host blocks for another agent are dropped, so a vendor never reads instructions written for a different host.
 func ProjectInstruction(agent string, claudeMD []byte) []byte {
-	body := stripLeadingProvenance(string(claudeMD))
+	body := stripHostBlocks(stripLeadingProvenance(string(claudeMD)), agent)
 	banner := SyncProvenancePrefix + " — edit ~/.claude/CLAUDE.md, then re-run. -->\n\n"
 	if agent != "" {
 		banner = SyncProvenancePrefix + " (" + agent + ") — edit ~/.claude/CLAUDE.md, then re-run. -->\n\n"
 	}
-	return []byte(banner + strings.TrimRight(body, "\r\n") + "\n")
+	return []byte(banner + instructionPreambles[agent] + strings.TrimRight(body, "\r\n") + "\n")
+}
+
+// stripHostBlocks keeps the inner text of host blocks naming agent and removes every other host block.
+func stripHostBlocks(body, agent string) string {
+	return reHostBlock.ReplaceAllStringFunc(body, func(block string) string {
+		m := reHostBlock.FindStringSubmatch(block)
+		if m[1] == agent {
+			return m[2]
+		}
+		return ""
+	})
 }
 
 // ProjectAntigravityRule renders a scoped Antigravity rule under ~/.gemini/config/rules/<name>.md.
@@ -124,7 +153,13 @@ func ProjectSubagent(target, name string, raw []byte) (string, []byte, error) {
 		desc = FirstParagraph(body)
 	}
 	cleanBody := strings.TrimLeft(body, "\r\n")
-	switch strings.ToLower(strings.TrimSpace(target)) {
+	host := strings.ToLower(strings.TrimSpace(target))
+	if relay, ok := relayFor(fmText, host); ok {
+		// The body is written for relay.Host; on any other host its model would follow instructions meant for another.
+		meta = map[string]any{"tools": []any{"Bash"}}
+		desc, cleanBody = relay.Description, relayBody(agentName, relay.Host)
+	}
+	switch host {
 	case "antigravity", "gemini":
 		return renderAgySubagent(agentName, desc, cleanBody, meta)
 	case "codex":
@@ -136,6 +171,41 @@ func ProjectSubagent(target, name string, raw []byte) (string, []byte, error) {
 	default:
 		return "", nil, fmt.Errorf("vendorcfg: unsupported subagent target %q", target)
 	}
+}
+
+// relayFor decodes the typed `relay:` frontmatter and reports whether target is a host other than the one it names.
+func relayFor(fmText, target string) (subagents.RelaySpec, bool) {
+	var entry subagents.RosterEntry
+	if yaml.Unmarshal([]byte(fmText), &entry) != nil || entry.Relay == nil {
+		return subagents.RelaySpec{}, false
+	}
+	spec := *entry.Relay
+	if target == "antigravity" {
+		target = "gemini"
+	}
+	spec.Host = strings.ToLower(strings.TrimSpace(spec.Host))
+	if spec.Host == "" || spec.Host == target {
+		return subagents.RelaySpec{}, false
+	}
+	if spec.Description == "" {
+		spec.Description = "Thin forwarding wrapper to " + spec.Host + " via claude-code agents dispatch --agent " + spec.Host + "."
+	}
+	return spec, true
+}
+
+// relayBody is the generated prompt of a relay agent: forward the brief to host and return its output verbatim.
+func relayBody(name, host string) string {
+	return "# " + name + "\n\n" +
+		"You are a thin forwarding wrapper around `claude-code agents dispatch --agent " + host + "`. Forward the\n" +
+		"caller's brief and return its output verbatim. Do not inspect files, plan, edit, or do the work yourself.\n\n" +
+		"```bash\n" +
+		"claude-code agents dispatch --background --agent " + host + " --timeout 15m -- - <<'BRIEF'\n" +
+		"<exact brief from the caller>\nBRIEF\n" +
+		"claude-code agents wait --timeout 9m30s <id>\n" +
+		"claude-code agents result <id>\n" +
+		"```\n\n" +
+		"- Forward only flags the brief asks for (`--workdir`, `--model`, `--tier`, `--effort`, `--pool`, `--timeout`).\n" +
+		"- If the dispatch fails, return the exact error; never run the task on this host instead.\n"
 }
 
 func renderAgySubagent(name, desc, body string, meta map[string]any) (string, []byte, error) {

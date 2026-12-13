@@ -31,6 +31,14 @@ How the harness starts work on a vendor CLI. Design: `plans/claude-code/archive/
   (`$COPILOT_HOME/settings.json`) settings baselines, and the `~/.claude/bin/{agy,codex,copilot,opencode}` launcher shims
   (a binary found at a shim's path is moved to `state/backups/bin/` first). Codex and Copilot paths come from
   `paths.CodexHome()` and `paths.CopilotHome()`. Check drift with `claude-code doctor agent-sync`.
+- **Host-only content:** a `CLAUDE.md` region between `<!-- host:<agent> -->` and `<!-- /host -->` reaches only that
+  agent's instruction file (`vendorcfg.ProjectInstruction`); the Agent Roster is `host:claude`. An agent prompt with
+  `relay: {host, description}` frontmatter (`subagents.RelaySpec`, set on `agents/claude.md`) projects its body only to
+  that host; every other host gets a generated `claude-code agents dispatch --agent <host>` relay with `tools: [Bash]`,
+  so another vendor's model never runs a prompt written for a different host.
+- **Rules are read once** (`loadRuleSources`) for Antigravity and Copilot, in `rules/manifest.json` priority order.
+  Antigravity rules fill an 80 KiB budget in that order; a rule the budget drops is reported `skipped`, and a synced
+  rule no longer projected is retired.
 - **Launcher shims (`<verb> --launcher`):** `internal/gateway/launcher.go` `vendorLaunchers` lists, per vendor,
   the management subcommands that run the native binary unchanged; anything else launches with the overlays.
   `agy` parses the launcher's own flags and runs on its pin; `codex` and `copilot` parse none (`-p` is theirs), and
