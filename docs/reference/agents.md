@@ -266,19 +266,19 @@ dispatch under its session and name it.
 
 `claude-code agents dispatch` tries a failed dispatch again up to `--retries N` times (default 1, 0 to 3;
 `exec.Supervisor.WithRetries`): on the plan's next hop when `--fallback` planned one, else on the same route after a
-cooldown (5 s, six times that after a rate limit, jittered; a login already tried in this dispatch is never hit
-again at once). A canceled dispatch, a budget cutoff other than a stall, a `quota`, `usage`, `schema`, `context`,
-`fatal` or `timeout` failure and `--fallback none` get no retry (owner, 2026-12-13); a `fatal` whose error reads as
-a 502, a 503 or a transport break is recorded as `transient` and retried. Callers with their own retry loop (review,
-workflow stages, takeover) pass 0. The record's `plan.hops` lists
-every try, `usage` sums them, `answered_usage` holds the last try alone, and `agents result` prints one `try N` line
-each. A launch's proxy token names its try (`auth.SessionClaims.Try`, from `LaunchSpec.Try`), the proxy writes it on
-the usage row (`meter.UsageRow.Try`), and `claude-code usage --by dispatch` lists each try's share under a dispatch
-that made calls on two or more tries. A warm Pi worker shares one token across dispatches, so it names the turn's
-dispatch and try in the `X-Harness-Dispatch` and `X-Harness-Try` request headers (`servers.HeaderDispatch`), which
-the proxy reads when the token names no dispatch; the row's agent is then the dispatch's own (falling back to
-`X-Harness-Agent-Type` when the dispatch id ends in `-leaf`). Warm `opencode serve` slots prefix their proxy
-`baseURL` with `/s/<slot>` so the daemon resolves the active lease's `dispatch`, `try`, and `agent_type` per slot.
+cooldown (5 s, six times that after a rate limit, jittered; a login already tried in this dispatch is never hit again at
+once). A canceled dispatch, a budget cutoff other than a stall, a `quota`, `usage`, `schema`, `context`, `fatal` or
+`timeout` failure and `--fallback none` get no retry (owner, 2026-12-13); a `fatal` whose error reads as a 502, a 503 or
+a transport break (`exec.transientMarks`: connection reset, unexpected EOF) is recorded as `transient` and retried.
+Callers with their own retry loop (review, workflow stages, takeover) pass 0. The record's `plan.hops` lists every try,
+`usage` sums them, `answered_usage` holds the last try alone, and `agents result` prints one `try N` line each. A
+launch's proxy token names its try (`auth.SessionClaims.Try`, from `LaunchSpec.Try`), the proxy writes it on the usage
+row (`meter.UsageRow.Try`), and `claude-code usage --by dispatch` lists each try's share under a dispatch that made
+calls on two or more tries. A warm Pi worker shares one token across dispatches, so it names the turn's dispatch and try
+in the `X-Harness-Dispatch` and `X-Harness-Try` request headers (`servers.HeaderDispatch`), which the proxy reads when
+the token names no dispatch; the row's agent is then the dispatch's own (falling back to `X-Harness-Agent-Type` when the
+dispatch id ends in `-leaf`). Warm `opencode serve` slots prefix their proxy `baseURL` with `/s/<slot>` so the daemon
+resolves the active lease's `dispatch`, `try`, and `agent_type` per slot.
 
 ## Mods and the dispatch band (`mods/`)
 

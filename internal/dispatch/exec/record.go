@@ -230,7 +230,10 @@ func (r *dispatchRun) salvage(out *hopOutcome, st *stream) {
 }
 
 // transientMarks are the gateway and transport failures a vendor CLI reports only in its exit text.
-var transientMarks = []string{"502 bad gateway", "503 service unavailable", "bad gateway", "transient: transport"}
+var transientMarks = []string{
+	"bad gateway", "service unavailable", "http 502", "http 503", "status 502", "status 503",
+	"transient: transport", "connection reset", "unexpected eof",
+}
 
 // transientByText relabels a fatal failure whose text names a gateway or transport error, so it keeps its retry
 // (owner, 2026-12-13, D2): drivers label any non-zero CLI exit fatal, a 502 included.
