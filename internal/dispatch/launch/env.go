@@ -413,7 +413,8 @@ func claudeWiring(r route.Resolved, a Access) wiring {
 	if effort := claudeEffort(r.Effort); effort != "" {
 		w.flags = append(w.flags, "--effort", effort)
 	}
-	if r.Binding == nil && r.Surface != route.SurfaceServing && r.NamingInfo().Prefix() == "" {
+	if r.Binding == nil && r.Surface != route.SurfaceServing && r.Surface != route.SurfaceGateway &&
+		r.NamingInfo().Prefix() == "" {
 		w.unset = append(w.unset, servingEnv[route.AgentClaude]...)
 	}
 	apiKeyHeader := strings.EqualFold(r.AuthInfo().Header, "x-api-key") ||
@@ -448,6 +449,10 @@ func applyBindingWiring(w wiring, r route.Resolved) wiring {
 	}
 	// Proxied or not, Claude gets full served ids (the proxy accepts them), so /model aliases show the prefix too.
 	servedPrefix := r.NamingInfo().Prefix()
+	if r.Provider.IsDatabricksWorkspace() && (r.Provider == route.ProviderAIGateway || r.Surface == route.SurfaceGateway) &&
+		(servedPrefix == "" || servedPrefix == "databricks-") {
+		servedPrefix = "system.ai."
+	}
 	for _, k := range slices.Sorted(maps.Keys(b.EnvSet)) {
 		val := strings.ReplaceAll(b.EnvSet[k], "{served_prefix}", servedPrefix)
 		val = strings.ReplaceAll(val, "{model}", string(r.Model))
@@ -499,11 +504,7 @@ func AgentEndpoint(r route.Resolved, a Access) string {
 	openAIShaped := r.Wire == route.WireOpenAI || r.Wire == route.WireResponses || vendorOpenAI
 	base := strings.TrimRight(a.BaseURL, "/")
 	if openAIShaped {
-		keep := ""
-		if r.ViaProxy {
-			keep = "/p/" + string(r.Profile) // a profile may be named like a leaf (responses)
-		}
-		base = stripOpenAILeaf(base, keep)
+		base = stripOpenAILeaf(base, proxyKeepTag(r, base))
 	}
 	if r.ViaProxy && openAIShaped {
 		if !strings.HasSuffix(base, "/v1") {
@@ -512,6 +513,24 @@ func AgentEndpoint(r route.Resolved, a Access) string {
 		return base
 	}
 	return base
+}
+
+// proxyKeepTag names the trailing proxy path segment (/p/<profile>, /p/<profile>/g, or /g) stripOpenAILeaf must keep.
+func proxyKeepTag(r route.Resolved, base string) string {
+	if !r.ViaProxy {
+		return ""
+	}
+	profileTag := "/p/" + string(r.Profile)
+	if r.Surface == route.SurfaceGateway {
+		gwTag := profileTag + "/g"
+		if strings.HasSuffix(base, gwTag) || strings.Contains(base, gwTag+"/") {
+			return gwTag
+		}
+		if strings.HasSuffix(base, "/g") || strings.Contains(base, "/g/") {
+			return "/g"
+		}
+	}
+	return profileTag
 }
 
 // stripOpenAILeaf drops trailing /responses or /chat/completions segments that vendor clients append themselves.
