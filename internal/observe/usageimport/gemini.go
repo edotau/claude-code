@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,13 +29,23 @@ func NewGeminiNormalizer() *GeminiNormalizer {
 // Name returns the canonical normalizer identifier.
 func (n *GeminiNormalizer) Name() string { return "gemini" }
 
-// Discover locates Gemini CLI session JSON and JSONL files under paths.GeminiDir().
+// Discover locates Gemini CLI session files and Antigravity brain transcript.jsonl files under paths.GeminiDir().
 func (n *GeminiNormalizer) Discover(ctx context.Context) ([]string, error) {
 	root := n.RootDir
 	if root == "" {
 		root = paths.GeminiDir()
 	}
-	return discoverFiles(ctx, []string{root}, isGeminiTranscript)
+	files, err := discoverFiles(ctx, []string{root}, isGeminiTranscript)
+	if err != nil {
+		return nil, err
+	}
+	brainGlob := filepath.Join(root, "antigravity", "brain", "*", ".system_generated", "logs", "transcript.jsonl")
+	if matches, gerr := filepath.Glob(brainGlob); gerr == nil && len(matches) > 0 {
+		files = append(files, matches...)
+		slices.Sort(files)
+		files = slices.Compact(files)
+	}
+	return files, nil
 }
 
 func isGeminiTranscript(_ string, d fs.DirEntry) bool {
@@ -56,10 +67,21 @@ func (n *GeminiNormalizer) ParseFile(ctx context.Context, path string, fromOffse
 }
 
 func (n *GeminiNormalizer) parseGeminiJSONL(ctx context.Context, path string, fromOffset int64) (ParseResult, error) {
-	defaultSession := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	defaultSession := brainSessionID(path, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
 	return parseJSONLFile(ctx, path, fromOffset, false, func(lineOffset int64, line []byte) ([]meter.UsageRow, bool, bool) {
 		return n.parseRecordBytes(path, strconv.FormatInt(lineOffset, 10), defaultSession, line)
 	})
+}
+
+func brainSessionID(path, fallback string) string {
+	const marker = "/antigravity/brain/"
+	slashed := filepath.ToSlash(path)
+	if _, rest, ok := strings.Cut(slashed, marker); ok {
+		if cid, _, found := strings.Cut(rest, "/"); found && cid != "" {
+			return cid
+		}
+	}
+	return fallback
 }
 
 func (n *GeminiNormalizer) parseJSONOrJSONL(ctx context.Context, path string, fromOffset int64) (ParseResult, error) {
@@ -93,18 +115,24 @@ func (n *GeminiNormalizer) parseJSONOrJSONL(ctx context.Context, path string, fr
 }
 
 type geminiRecord struct {
-	ID             string          `json:"id"`
-	SessionID      string          `json:"sessionId"`
-	SessionIDAlt   string          `json:"session_id"`
-	Model          string          `json:"model"`
-	ModelVersion   string          `json:"modelVersion"`
-	Timestamp      any             `json:"timestamp"`
-	UsageMetadata  *geminiMetadata `json:"usageMetadata"`
-	UsageMetaSnake *geminiMetadata `json:"usage_metadata"`
-	Tokens         *geminiTokens   `json:"tokens"`
-	Usage          *geminiAgyUsage `json:"usage"`
-	Response       *geminiResponse `json:"response"`
-	Messages       []geminiRecord  `json:"messages"`
+	ID                 string          `json:"id"`
+	StepIndex          *int            `json:"step_index"`
+	SessionID          string          `json:"sessionId"`
+	SessionIDAlt       string          `json:"session_id"`
+	Model              string          `json:"model"`
+	ModelVersion       string          `json:"modelVersion"`
+	Timestamp          any             `json:"timestamp"`
+	CreatedAt          any             `json:"created_at"`
+	TopInputTokens     int64           `json:"input_tokens"`
+	TopOutputTokens    int64           `json:"output_tokens"`
+	TopThinkingTokens  int64           `json:"thinking_tokens"`
+	TopCacheReadTokens int64           `json:"cache_read_tokens"`
+	UsageMetadata      *geminiMetadata `json:"usageMetadata"`
+	UsageMetaSnake     *geminiMetadata `json:"usage_metadata"`
+	Tokens             *geminiTokens   `json:"tokens"`
+	Usage              *geminiAgyUsage `json:"usage"`
+	Response           *geminiResponse `json:"response"`
+	Messages           []geminiRecord  `json:"messages"`
 	geminiMetadata
 }
 
@@ -199,8 +227,7 @@ func (n *GeminiNormalizer) singleGeminiRow(
 	if isProxiedWorkspaceModel(model) {
 		return meter.UsageRow{}, false
 	}
-	key := firstNonEmpty(rec.ID, fallbackKey)
-	sid := firstNonEmpty(rec.SessionID, rec.SessionIDAlt, sessionID)
+	key, sid, profile, rawTS := geminiRowMeta(path, fallbackKey, sessionID, rec)
 	micros := meter.MicroUSD(cost)
 	billing := meter.BillingSubscription
 	var spend meter.Spend
@@ -210,17 +237,35 @@ func (n *GeminiNormalizer) singleGeminiRow(
 	return meter.UsageRow{
 		Schema:    SchemaVersion,
 		ID:        rowID(n.Name(), path, key),
-		Timestamp: parseTimestamp(rec.Timestamp, time.Now().UTC()),
+		Timestamp: parseTimestamp(rawTS, time.Now().UTC()),
 		Source:    meter.SourceTranscript,
 		Agent:     "gemini",
 		Provider:  "google",
-		Profile:   "gemini",
+		Profile:   profile,
 		Model:     cleanModel(model),
 		Billing:   billing,
 		Usage:     u,
 		Spend:     spend,
 		SessionID: sid,
 	}, true
+}
+
+func geminiRowMeta(path, fallbackKey, sessionID string, rec *geminiRecord) (key, sid, profile string, rawTS any) {
+	key = rec.ID
+	if key == "" && rec.StepIndex != nil {
+		key = "step-" + strconv.Itoa(*rec.StepIndex)
+	}
+	key = firstNonEmpty(key, fallbackKey)
+	sid = firstNonEmpty(rec.SessionID, rec.SessionIDAlt, sessionID)
+	rawTS = rec.Timestamp
+	if rawTS == nil {
+		rawTS = rec.CreatedAt
+	}
+	profile = "gemini"
+	if strings.Contains(filepath.ToSlash(path), "/antigravity/brain/") {
+		profile = "agy"
+	}
+	return key, sid, profile, rawTS
 }
 
 func extractGeminiUsage(rec *geminiRecord) (meter.Usage, usd, bool) {
@@ -241,16 +286,26 @@ func extractGeminiUsage(rec *geminiRecord) (meter.Usage, usd, bool) {
 		return usageFromGeminiTokens(*rec.Tokens), 0, true
 	}
 	if rec.Usage != nil && hasGeminiAgy(*rec.Usage) {
-		u := meter.Usage{
-			InputTokens:     max(rec.Usage.InputTokens, 0),
-			OutputTokens:    max(rec.Usage.OutputTokens+rec.Usage.ThinkingTokens, 0),
-			CacheReadTokens: max(rec.Usage.CacheReadTokens, 0),
-			ReasoningTokens: max(rec.Usage.ThinkingTokens, 0),
-			Requests:        1,
-		}
-		return u, rec.Usage.CostUSD, true
+		return usageFromGeminiAgy(*rec.Usage), rec.Usage.CostUSD, true
+	}
+	top := geminiAgyUsage{
+		InputTokens: rec.TopInputTokens, OutputTokens: rec.TopOutputTokens,
+		ThinkingTokens: rec.TopThinkingTokens, CacheReadTokens: rec.TopCacheReadTokens,
+	}
+	if hasGeminiAgy(top) {
+		return usageFromGeminiAgy(top), 0, true
 	}
 	return meter.Usage{}, 0, false
+}
+
+func usageFromGeminiAgy(a geminiAgyUsage) meter.Usage {
+	return meter.Usage{
+		InputTokens:     max(a.InputTokens, 0),
+		OutputTokens:    max(a.OutputTokens+a.ThinkingTokens, 0),
+		CacheReadTokens: max(a.CacheReadTokens, 0),
+		ReasoningTokens: max(a.ThinkingTokens, 0),
+		Requests:        1,
+	}
 }
 
 func hasGeminiMeta(m geminiMetadata) bool {

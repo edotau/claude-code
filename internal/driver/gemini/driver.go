@@ -79,13 +79,16 @@ func Argv(spec subagents.LaunchSpec) []string {
 	}
 	if spec.Tools {
 		argv = append(argv, "--dangerously-skip-permissions")
+	} else {
+		argv = append(argv, "--disable-slash-commands")
 	}
 	return append(argv, "-p=")
 }
 
 // agySupportsEffort reports false for built-in picker labels that reject --effort (Orchestrator or baked tiers).
 func agySupportsEffort(modelFlag string) bool {
-	if strings.HasPrefix(modelFlag, "Orchestrator (") || strings.HasSuffix(modelFlag, ")") {
+	if strings.HasPrefix(modelFlag, "Orchestrator (") || strings.HasPrefix(modelFlag, "gemini-pro-orchestrator") ||
+		strings.HasSuffix(modelFlag, ")") {
 		return false
 	}
 	if strings.HasPrefix(modelFlag, "claude-opus-5-5-") || strings.HasPrefix(modelFlag, "claude-sonnet-5-5-") ||
@@ -111,7 +114,7 @@ func agyEffortFlag(effort route.Effort) string {
 	}
 }
 
-// agyModelFlag maps catalog model IDs to Antigravity's built-in picker names when agy runs on its own sign-in.
+// agyModelFlag maps catalog model IDs to direct single-model agy slugs when agy runs on its own sign-in.
 func agyModelFlag(spec subagents.LaunchSpec) string {
 	m := string(spec.Route.Model)
 	if spec.Route.Provider != route.ProviderGoogle || spec.Route.ViaProxy || hasGatewayURL(spec.Env) {
@@ -119,30 +122,35 @@ func agyModelFlag(spec subagents.LaunchSpec) string {
 	}
 	switch m {
 	case "claude-opus-5-5", "claude-sonnet-5-5":
-		return m + agyClaudeTierSuffix(spec.Route.Effort)
-	case "gemini-4-argon":
-		return "Orchestrator (Argon)"
+		return m + agyTierSuffix(spec.Route.Effort, false)
 	case "gemini-4-carbon":
-		return "Orchestrator (Carbon)"
+		return "gemini-4-carbon" + agyTierSuffix(spec.Route.Effort, false)
 	case "gemini-4-carbon-high":
-		return "Gemini 4 Carbon (High)"
+		return "gemini-4-carbon-high"
 	case "gemini-4-neon":
-		return "Orchestrator (Neon)"
+		return "gemini-4-neon" + agyTierSuffix(spec.Route.Effort, true)
 	case "gemini-4-hydrogen":
-		return "Gemini 4 Hydrogen (High)"
+		return "gemini-4-hydrogen" + agyTierSuffix(spec.Route.Effort, true)
 	case "gemini-3-8-flash":
-		return "Gemini 4 Carbon (Low)"
+		return "gemini-4-neon-low"
+	case "gemini-4-argon":
+		return "gemini-pro-orchestrator-argon"
 	default:
 		return m
 	}
 }
 
-func agyClaudeTierSuffix(effort route.Effort) string {
+func agyTierSuffix(effort route.Effort, allowXHigh bool) string {
 	switch effort {
 	case route.EffortLow, route.EffortMinimal:
 		return "-low"
 	case route.EffortMedium:
 		return "-medium"
+	case route.EffortXHigh:
+		if allowXHigh {
+			return "-xhigh"
+		}
+		return "-high"
 	default:
 		return "-high"
 	}

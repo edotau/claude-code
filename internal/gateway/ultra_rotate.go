@@ -62,9 +62,9 @@ var (
 		route.TierStandard: {{"claude-sonnet-5-5", "claude-sonnet-5-5-low"}},
 	}
 	ultraGemini = map[route.Tier][]ultraSlot{
-		route.TierFrontier: {{"gemini-4-argon", "gemini-pro-orchestrator-argon"}, {"gemini-4-carbon", "gemini-pro-orchestrator"}},
-		route.TierDeep:     {{"gemini-4-carbon", "gemini-pro-orchestrator"}, {"gemini-4-neon", "gemini-pro-orchestrator-neon"}},
-		route.TierStandard: {{"gemini-3-8-flash", "gemini-3-flash-agent"}},
+		route.TierFrontier: {{"gemini-4-carbon-high", "gemini-4-carbon-high"}, {"gemini-4-argon", "gemini-pro-orchestrator-argon"}},
+		route.TierDeep:     {{"gemini-4-neon", "gemini-4-neon-high"}, {"gemini-4-carbon", "gemini-4-carbon-medium"}},
+		route.TierStandard: {{"gemini-3-8-flash", "gemini-4-neon-low"}},
 	}
 	ultraGeminiAPI = map[route.Tier][]route.ModelID{
 		route.TierFrontier: {"gemini-4-argon", "gemini-4-carbon"},
@@ -151,10 +151,7 @@ func ultraCandidates(ctx context.Context, f ultraFlags, tier route.Tier) (agyQuo
 		cands = append(cands, dbx...)
 	}
 	if !snap.signedOut && !snap.exhausted {
-		w := snap.remaining
-		if f.offsetGemini {
-			w *= 0.5
-		}
+		w := snap.geminiRotationWeight(time.Now(), f.offsetGemini)
 		cands = append(cands, agySlots(ultraGemini[tier], "gemini", agyProfile, w)...)
 	}
 	if regErr == nil && (f.includeGeminiAPI || snap.signedOut || (snap.exhausted && snap.claudeExhausted)) {
@@ -318,12 +315,19 @@ func ultraDispatchFlags(c ultraCandidate) []string {
 }
 
 func ultraJSON(tier route.Tier, c ultraCandidate, snap agyQuotaSnapshot, n int) map[string]any {
+	now := time.Now()
 	return map[string]any{
 		"schema": 1, "tier": tier, "bucket": c.Bucket, "agent": c.Agent, "provider": c.Provider,
 		"profile": c.Profile, "pool": c.Pool, "model": c.Model, "agy_slug": c.AgySlug,
 		"dispatch_flags": slices.Clip(ultraDispatchFlags(c)),
-		"quota":          map[string]float64{"gemini_remaining": snap.remaining, "claude_3p_remaining": snap.claudeRemaining},
-		"candidates":     n,
+		"quota": map[string]any{
+			"gemini_remaining":           snap.remaining,
+			"gemini_weekly_remaining":    snap.weeklyRemaining,
+			"claude_3p_remaining":        snap.claudeRemaining,
+			"claude_3p_weekly_remaining": snap.claudeWeeklyRemaining,
+			"gemini_over_pace":           snap.geminiOverWeeklyPace(now),
+		},
+		"candidates": n,
 	}
 }
 
@@ -349,19 +353,46 @@ func AgyUsageQuotas(ctx context.Context) []usage.QuotaRow {
 	if len(targets) == 0 {
 		return nil
 	}
-	snap := cachedAgyQuota(ctx, time.Now())
+	now := time.Now()
+	snap := cachedAgyQuota(ctx, now)
 	if snap.signedOut || snap.probedAt.IsZero() {
 		return nil
 	}
-	acct := strings.TrimSpace(targets[0].Account)
-	rows := []usage.QuotaRow{buildAgyQuotaRow("Gemini", acct, snap.remaining, snap.exhausted, snap.nextReset)}
-	if snap.claudePresent {
-		rows = append(rows, buildAgyQuotaRow("Claude & GPT (3p)", acct, snap.claudeRemaining, snap.claudeExhausted, snap.claudeNextReset))
-	}
-	return rows
+	return agyWindowRows(snap, strings.TrimSpace(targets[0].Account), now)
 }
 
-func buildAgyQuotaRow(group, account string, remaining float64, exhausted bool, reset time.Time) usage.QuotaRow {
+func agyWindowRows(snap agyQuotaSnapshot, acct string, now time.Time) []usage.QuotaRow {
+	var rows []usage.QuotaRow
+	if snap.weeklyPresent || snap.fiveHourPresent {
+		if snap.weeklyPresent {
+			r := buildAgyQuotaRow("Gemini (7d)", acct, "7d", snap.weeklyRemaining, snap.exhausted && snap.weeklyRemaining <= defaultAgyMinQuota, snap.weeklyReset)
+			if r.State == "ok" && snap.geminiOverWeeklyPace(now) {
+				r.State, r.Note = "warn", "over weekly pace"
+			}
+			rows = append(rows, r)
+		}
+		if snap.fiveHourPresent {
+			rows = append(rows, buildAgyQuotaRow("Gemini (5h)", acct, "5h", snap.fiveHourRemaining, snap.exhausted && snap.fiveHourRemaining <= defaultAgyMinQuota, snap.fiveHourReset))
+		}
+	} else {
+		rows = append(rows, buildAgyQuotaRow("Gemini", acct, "agy", snap.remaining, snap.exhausted, snap.nextReset))
+	}
+	if !snap.claudePresent {
+		return rows
+	}
+	if snap.claudeWeeklyPresent || snap.claudeFiveHourPresent {
+		if snap.claudeWeeklyPresent {
+			rows = append(rows, buildAgyQuotaRow("Claude & GPT (7d)", acct, "7d", snap.claudeWeeklyRemaining, snap.claudeExhausted && snap.claudeWeeklyRemaining <= defaultAgyMinQuota, snap.claudeWeeklyReset))
+		}
+		if snap.claudeFiveHourPresent {
+			rows = append(rows, buildAgyQuotaRow("Claude & GPT (5h)", acct, "5h", snap.claudeFiveHourRemaining, snap.claudeExhausted && snap.claudeFiveHourRemaining <= defaultAgyMinQuota, snap.claudeFiveHourReset))
+		}
+		return rows
+	}
+	return append(rows, buildAgyQuotaRow("Claude & GPT (3p)", acct, "agy", snap.claudeRemaining, snap.claudeExhausted, snap.claudeNextReset))
+}
+
+func buildAgyQuotaRow(group, account, window string, remaining float64, exhausted bool, reset time.Time) usage.QuotaRow {
 	used := math.Max(0, math.Min(100, (1-remaining)*100))
 	state := "ok"
 	if exhausted {
@@ -374,7 +405,7 @@ func buildAgyQuotaRow(group, account string, remaining float64, exhausted bool, 
 		resetsAt = reset.UTC().Format(time.RFC3339)
 	}
 	return usage.QuotaRow{
-		Provider: "google", Group: group, Account: account, Plan: "Google AI Ultra", Window: "agy",
+		Provider: "google", Group: group, Account: account, Plan: "Google AI Ultra", Window: window,
 		UsedPercent: used, ResetsAt: resetsAt, State: state,
 	}
 }

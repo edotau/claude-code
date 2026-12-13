@@ -29,18 +29,42 @@ const (
 )
 
 type agyQuotaSnapshot struct {
-	probedAt   time.Time
-	signedOut  bool
-	exhausted  bool
-	remaining  float64
-	resetUntil time.Time
-	nextReset  time.Time
+	probedAt          time.Time
+	signedOut         bool
+	exhausted         bool
+	remaining         float64
+	resetUntil        time.Time
+	nextReset         time.Time
+	fiveHourRemaining float64
+	fiveHourReset     time.Time
+	fiveHourPresent   bool
+	weeklyRemaining   float64
+	weeklyReset       time.Time
+	weeklyPresent     bool
 	// Claude 3p bucket (Google AI Ultra): remaining defaults to 1 when agy reports no such bucket.
-	claudeRemaining  float64
-	claudeExhausted  bool
-	claudeResetUntil time.Time
-	claudeNextReset  time.Time
-	claudePresent    bool
+	claudeRemaining         float64
+	claudeExhausted         bool
+	claudeResetUntil        time.Time
+	claudeNextReset         time.Time
+	claudePresent           bool
+	claudeFiveHourRemaining float64
+	claudeFiveHourReset     time.Time
+	claudeFiveHourPresent   bool
+	claudeWeeklyRemaining   float64
+	claudeWeeklyReset       time.Time
+	claudeWeeklyPresent     bool
+}
+
+func newAgyQuotaSnapshot(now time.Time) agyQuotaSnapshot {
+	return agyQuotaSnapshot{
+		probedAt:                now,
+		remaining:               1,
+		fiveHourRemaining:       1,
+		weeklyRemaining:         1,
+		claudeRemaining:         1,
+		claudeFiveHourRemaining: 1,
+		claudeWeeklyRemaining:   1,
+	}
 }
 
 // probeAgyUsage executes `agy usage --json`; tests swap it for deterministic quota and sign-in simulation.
@@ -75,7 +99,7 @@ func cachedAgyQuota(ctx context.Context, now time.Time) agyQuotaSnapshot {
 	agyQuotaCache.mu.Unlock()
 
 	raw, ran, err := probeAgyUsage(ctx)
-	snap := agyQuotaSnapshot{probedAt: now, remaining: 1, claudeRemaining: 1}
+	snap := newAgyQuotaSnapshot(now)
 	if ran && err != nil {
 		snap.signedOut = true
 	} else if ran && len(raw) > 0 {
@@ -113,7 +137,7 @@ type agyUsageDoc struct {
 }
 
 func parseAgyUsageQuota(raw []byte, now time.Time, threshold float64) agyQuotaSnapshot {
-	snap := agyQuotaSnapshot{probedAt: now, remaining: 1, claudeRemaining: 1}
+	snap := newAgyQuotaSnapshot(now)
 	var doc agyUsageDoc
 	if json.Unmarshal(raw, &doc) != nil {
 		return snap
@@ -126,6 +150,7 @@ func parseAgyUsageQuota(raw []byte, now time.Time, threshold float64) agyQuotaSn
 				continue
 			}
 			frac, reset := *b.RemainingFraction, strings.TrimSpace(b.ResetTime)
+			recordAgyWindow(&snap, id, frac, reset)
 			switch {
 			case strings.Contains(name, "gemini") || strings.HasPrefix(id, "gemini-"):
 				applyAgyBucket(&snap.remaining, &snap.exhausted, &snap.resetUntil, &snap.nextReset, frac, reset, threshold)
@@ -142,6 +167,45 @@ func parseAgyUsageQuota(raw []byte, now time.Time, threshold float64) agyQuotaSn
 		snap.claudeResetUntil = now.Add(defaultAgyHoldWindow)
 	}
 	return snap
+}
+
+func recordAgyWindow(snap *agyQuotaSnapshot, id string, frac float64, reset string) {
+	ts, err := time.Parse(time.RFC3339, reset)
+	if err != nil {
+		ts = time.Time{}
+	}
+	switch id {
+	case "gemini-5h":
+		snap.fiveHourRemaining, snap.fiveHourReset, snap.fiveHourPresent = frac, ts, true
+	case "gemini-weekly":
+		snap.weeklyRemaining, snap.weeklyReset, snap.weeklyPresent = frac, ts, true
+	case "3p-5h":
+		snap.claudeFiveHourRemaining, snap.claudeFiveHourReset, snap.claudeFiveHourPresent = frac, ts, true
+	case "3p-weekly":
+		snap.claudeWeeklyRemaining, snap.claudeWeeklyReset, snap.claudeWeeklyPresent = frac, ts, true
+	}
+}
+
+// geminiOverWeeklyPace reports true when weekly Gemini usage exceeds elapsed linear 7d time by >5 percentage points.
+func (s agyQuotaSnapshot) geminiOverWeeklyPace(now time.Time) bool {
+	if !s.weeklyPresent || s.weeklyReset.IsZero() || !s.weeklyReset.After(now) {
+		return false
+	}
+	const week = 7 * 24 * time.Hour
+	left := min(s.weeklyReset.Sub(now), week)
+	elapsed := 1 - float64(left)/float64(week)
+	return (1 - s.weeklyRemaining) > elapsed+0.05
+}
+
+// geminiRotationWeight scales Gemini rotation weight down heavily when over weekly pace or <75% remaining.
+func (s agyQuotaSnapshot) geminiRotationWeight(now time.Time, offset bool) float64 {
+	if !offset {
+		return s.remaining
+	}
+	if s.geminiOverWeeklyPace(now) || s.remaining < 0.75 {
+		return s.remaining * 0.15
+	}
+	return s.remaining * 0.5
 }
 
 // applyAgyBucket folds one bucket into its quota group: the lowest fraction wins and the latest reset holds.
@@ -237,8 +301,12 @@ func applyAgyGeminiQuota(
 		if snap.exhausted {
 			holdAgyModels(&st, geminiIDs, snap.resetUntil, now, "agy Gemini quota exhausted")
 		}
-		if snap.claudeExhausted {
-			holdAgyModels(&st, agyClaudeModels, snap.claudeResetUntil, now, "agy Claude 3p quota exhausted")
+		if snap.claudeExhausted || (snap.exhausted && !snap.claudePresent) {
+			until := snap.claudeResetUntil
+			if until.IsZero() {
+				until = snap.resetUntil
+			}
+			holdAgyModels(&st, agyClaudeModels, until, now, "agy Claude 3p quota unavailable")
 		}
 		logins[login] = st
 	}

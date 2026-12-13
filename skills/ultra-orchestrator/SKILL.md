@@ -83,3 +83,8 @@ multi-hop failover:
 3. For parallel multi-brief runs (`claude-code agents dispatch --brief a.yaml --brief b.yaml`, defaulting to
    `--mode goroutines`), call `gateway ultra-rotate` once per brief so sibling leaves spread across `claude_3p`,
    `databricks`, and `gemini` buckets without draining one pool.
+4. Weekly-pace protection: when `gemini-weekly` burn runs >5 percentage points ahead of linear 7-day pace (or
+   `gemini-5h` < 75%), `ultra-rotate` flags `gemini_over_pace: true` and down-weights `google·agy` Gemini slots to
+   `0.15x` so delegated tasks shift onto `claude_3p` and `--pool databricks` (`pi`/`opencode`). Inside Antigravity,
+   avoid `invoke_subagent(TypeName: "self", Model: "inherit")` for coding/review leaves; use `agents dispatch`, and pass
+   `Model: "flash"` for native `research`/`browser` subagents.
