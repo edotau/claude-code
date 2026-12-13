@@ -41,6 +41,7 @@ func run(ctx context.Context, o Options, s *Step, prior []Step) {
 		switch s.Kind {
 		case KindSettings:
 			reconcileHooks(ctx, o, s, true)
+			noteMods(o, s)
 		case KindPlugin:
 			if err := dropUserPlugin(o, s); err != nil {
 				s.Status, s.Reason = Failed, err.Error()

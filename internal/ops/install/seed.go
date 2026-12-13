@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/assets"
+	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
 // settingsSchema is the JSON schema Claude Code's settings files declare.
@@ -28,15 +29,24 @@ type statusLine struct {
 	Padding int    `json:"padding"`
 }
 
-// SeedDocument builds the starter settings.json: the user keys (assets.UserSettings), the schema, the status line and
-// one hook entry per event; template keys reach a session through the launch snapshot. Home paths read "$HOME/...".
-func SeedDocument(hookBin, harnessBin, home string, events []string) ([]byte, error) {
+// SeedDocument builds the starter settings.json: the user keys (assets.UserSettings), the schema, the status line,
+// one hook entry per event and modsDir as a plugin folder ("" leaves it out); template keys reach a session through
+// the launch snapshot. Home paths read "$HOME/...", except modsDir: the host expands no variable in an env value.
+func SeedDocument(hookBin, harnessBin, home, modsDir string, events []string) ([]byte, error) {
 	doc := map[string]any{}
 	if err := json.Unmarshal(assets.UserSettings(), &doc); err != nil {
 		return nil, fmt.Errorf("user settings: %w", err)
 	}
 	doc["$schema"] = settingsSchema
 	doc["statusLine"] = statusLine{Type: "command", Command: shellPath(harnessBin, home) + " statusline"}
+	if modsDir != "" {
+		env, _ := doc["env"].(map[string]any)
+		if env == nil {
+			env = map[string]any{}
+			doc["env"] = env
+		}
+		env[paths.PluginDirsEnv] = modsDir
+	}
 	if len(events) > 0 {
 		hooks := make(map[string][]hookGroup, len(events))
 		for _, ev := range events {

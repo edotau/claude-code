@@ -36,6 +36,40 @@ make bootstrap
 For fast day-to-day rebuilds without re-running editor/daemon setup, use `make install` or `make build`. Both build
 committed `HEAD`; commit first, or use `make compile` to build uncommitted edits into `bin/`.
 
+## Other Claude Code Surfaces
+
+A session the launcher does not start (desktop app, ssh, cloud) gets the hooks from `settings.json` and the mods from
+its `env.CLAUDE_CODE_PLUGIN_DIRS`, an absolute path the settings seed writes; nothing sets the process environment
+there. On a machine with no checkout, [bootstrap.sh](../../bootstrap.sh) makes one in place and installs it:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/edotau/claude-code/main/bootstrap.sh | bash
+```
+
+It checks the repository out into the config directory (a file the repository also tracks is moved to
+`state/backups/bootstrap/<time>/` first), then runs `make toolchain`, `make setup-env` and
+`make install REPLACE=1 DEV_TOOLS=0`. A re-run fast-forwards a clean checkout and reinstalls. `HARNESS_REPO` and
+`HARNESS_REF` name another source, `CLAUDE_CONFIG_DIR` another directory.
+
+| Surface | Hooks | Mods | Setup |
+| --- | --- | --- | --- |
+| CLI and VS Code through `bin/claude` | `settings.json` | launcher sets `CLAUDE_CODE_PLUGIN_DIRS` | `make bootstrap` |
+| Desktop app, local session | `settings.json` | `env.CLAUDE_CODE_PLUGIN_DIRS` in `settings.json` | none beyond `make install` |
+| Desktop app, ssh session | the remote host's `settings.json` | the same key there | `bootstrap.sh` on the remote host |
+| Cloud session (claude.ai/code) | `settings.json` the setup script seeds | the same key, or the variable set on the cloud environment | `bootstrap.sh` as the environment's setup script |
+| Other agent CLIs (codex, copilot, agy, opencode) | each agent's own hook file | none: only Claude Code loads `mods/` | written by `make install` where the agent's config directory exists |
+
+- **Existing `settings.json`:** install adds the key to a new file only; for an existing one the settings step reports
+  `no env.CLAUDE_CODE_PLUGIN_DIRS` and the owner adds it.
+- **A settings value wins over the process environment** (measured on Claude Code 2.1.346 with
+  `claude plugin list --json`, which lists `harness-mods@inline`): with the key set, a caller's own
+  `CLAUDE_CODE_PLUGIN_DIRS` is ignored, so load a mod under development with `claude --plugin-dir`.
+- **Not carried to another machine:** the launch snapshot (`internal/assets/settings/template.json`: permissions,
+  model, output style) applies only to sessions the launcher starts; the vault, `memory/` and `plans/` stay local.
+- **Cloud session, not yet measured:** the setup script runs as root before Claude Code starts and its files are
+  kept in the environment's snapshot, but whether a cloud session reads the VM's own `~/.claude/settings.json` has
+  not been checked in a live session. Claude Science chats document no hook or plugin surface.
+
 ## Agent & Runner Map
 
 `agent` means one of the five vendor CLIs; `pi` is a runner, never an agent.

@@ -169,6 +169,7 @@ func planSettings(o Options) Step {
 	if _, err := os.Lstat(path); err == nil {
 		step.Status = Keep
 		reconcileHooks(context.Background(), o, &step, false)
+		noteMods(o, &step)
 		if o.Force {
 			step.Status, step.Reason = Replace, "previous file is backed up first"
 		}

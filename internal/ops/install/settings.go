@@ -3,6 +3,7 @@ package install
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
 // seedSettings creates settings.json when absent (O_EXCL keeps an owner file safe against a race); Force replaces it.
@@ -90,5 +92,32 @@ func generateSeed(ctx context.Context, o Options, s *Step) ([]byte, error) {
 	} else {
 		events = strings.Fields(string(bytes.TrimSpace(out)))
 	}
-	return SeedDocument(hook, harness, home, events)
+	return SeedDocument(hook, harness, home, modsDir(o), events)
+}
+
+// modsDir is <config dir>/mods when it holds the mods plugin, else "": a session the launcher does not start
+// (desktop app, cloud, ssh) loads the plugin only from the settings env, since nothing sets its process env.
+func modsDir(o Options) string {
+	dir, err := filepath.Abs(filepath.Join(o.ConfigDir, "mods")) // the host takes absolute plugin folders only
+	if err != nil {
+		return ""
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".claude-plugin", "plugin.json")); err != nil {
+		return ""
+	}
+	return dir
+}
+
+// noteMods reports an existing settings.json without the mods plugin folder; install adds it to a new file only.
+func noteMods(o Options, s *Step) {
+	var doc struct {
+		Env map[string]any `json:"env"`
+	}
+	raw, err := os.ReadFile(s.Path)
+	if modsDir(o) == "" || err != nil || json.Unmarshal(raw, &doc) != nil || doc.Env[paths.PluginDirsEnv] != nil {
+		return
+	}
+	note := "no env." + paths.PluginDirsEnv + ": a session the launcher does not start loads no mods; set it to the " +
+		"absolute path of the mods folder"
+	s.Open, s.Reason = append(s.Open, note), s.Reason+"; "+note
 }

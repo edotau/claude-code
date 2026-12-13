@@ -32,7 +32,10 @@ claude-code install [--dry-run] [--bin-dir D] [--replace] [--root R] [--config-d
   built as it is. `make compile` still builds the working tree into `bin/`.
 - **A new `settings.json` is seeded with one hook entry per event** that the installed `.hookd --events` prints
   (each runs `.hookd <Event>`), plus the status line (`claude-code statusline`) and the user keys
-  (`settings/user.json`); paths under home are written as `$HOME/...` (`SeedDocument`).
+  (`settings/user.json`); paths under home are written as `$HOME/...` (`SeedDocument`). Where `<config dir>/mods`
+  holds the plugin, the seed's `env.CLAUDE_CODE_PLUGIN_DIRS` is its absolute path, so a session the launcher does
+  not start (desktop app, ssh, cloud) loads the mods; an existing file without the key is reported, never edited
+  (`noteMods`; `docs/reference/setup.md` → Other Claude Code Surfaces).
 - **In an existing file install manages only the `.hookd` entries** (`reconcileHooks`): an event `.hookd --events`
   lists and the file lacks gets a seed-form entry, and a `.hookd` entry for an event no module declares is removed
   with any group or event key it leaves empty. Every other byte stays, foreign commands in the same group included.

@@ -13,7 +13,7 @@ func TestSeedDocumentRewritesHomePath(t *testing.T) {
 	home := filepath.Join(string(filepath.Separator), "home", "alice")
 	hookBin := filepath.Join(home, ".local", "bin", ".hookd")
 	harnessBin := filepath.Join(home, ".local", "bin", "claude-code")
-	raw, err := install.SeedDocument(hookBin, harnessBin, home, []string{"PreToolUse", "Stop"})
+	raw, err := install.SeedDocument(hookBin, harnessBin, home, "", []string{"PreToolUse", "Stop"})
 	if err != nil {
 		t.Fatalf("SeedDocument: %v", err)
 	}
