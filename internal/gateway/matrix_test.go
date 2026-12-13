@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"context"
+	"flag"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,11 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/registry"
+	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/provider/routing/pick"
 	"github.com/edotau/claude-code/internal/provider/routing/quota"
 	"github.com/edotau/claude-code/internal/provider/routing/table"
@@ -286,5 +290,133 @@ func TestLaunchProfileAllowedRespectsAuthAndAccount(t *testing.T) {
 	if !launchProfileAllowed(reg, route.ProviderAIGateway, "gw-sp-qa", launchFlags{account: "sp-qa"}) ||
 		launchProfileAllowed(reg, route.ProviderAIGateway, "gw-dev", launchFlags{account: "sp-qa"}) {
 		t.Fatal("--account filter did not isolate matching profile")
+	}
+}
+
+func TestSkipFreshHonoredInSubsetAndBypassedByAll(t *testing.T) {
+	now := time.Date(2026, 12, 13, 1, 0, 0, 0, time.UTC)
+	okCell := reach.Cell{
+		Provider: route.ProviderDatabricks, Profile: "dev", Auth: reach.AuthM2M,
+		Group: reach.GroupServing, Model: "claude-sonnet-5-5",
+	}
+	transientFailCell := reach.Cell{
+		Provider: route.ProviderDatabricks, Profile: "dev", Auth: reach.AuthM2M,
+		Group: reach.GroupServing, Model: "claude-haiku-5-5",
+	}
+	unserved404Cell := reach.Cell{
+		Provider: route.ProviderDatabricks, Profile: "dev", Auth: reach.AuthM2M,
+		Group: reach.GroupGateway, Model: "grok-4-6",
+	}
+	staleCell := reach.Cell{
+		Provider: route.ProviderDatabricks, Profile: "dev", Auth: reach.AuthM2M,
+		Group: reach.GroupGateway, Model: "claude-sonnet-5-5",
+	}
+	stored := []reach.Check{
+		{Cell: okCell, Status: reach.CheckOK, HTTPStatus: 200, CheckedAt: now.Add(-2 * time.Hour)},
+		{Cell: transientFailCell, Status: reach.CheckFail, HTTPStatus: 429, CheckedAt: now.Add(-1 * time.Hour)},
+		{Cell: unserved404Cell, Status: reach.CheckFail, HTTPStatus: 404, CheckedAt: now.Add(-2 * time.Hour)},
+		{Cell: staleCell, Status: reach.CheckOK, HTTPStatus: 200, CheckedAt: now.Add(-8 * 24 * time.Hour)},
+	}
+	counts := map[string]*callCounts{}
+	skip := skipFresh(discoverOpts{mode: discoverSubset}, stored, counts, now)
+	if skip == nil || !skip(okCell) || !skip(unserved404Cell) || skip(transientFailCell) || skip(staleCell) {
+		t.Fatal("skipFresh(subset) should skip fresh CheckOK + fresh 404, and re-probe transient 429 + stale cells")
+	}
+	if got := counts["databricks·dev"]; got == nil || got.skipped != 2 {
+		t.Fatalf("counts = %+v, want skipped=2", got)
+	}
+	if skipFresh(discoverOpts{mode: discoverSubset, all: true}, stored, counts, now) != nil {
+		t.Fatal("skipFresh(--all) must return nil")
+	}
+}
+
+func TestResolveDiscoverModeAndCountsMerge(t *testing.T) {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	mode := fs.String("mode", discoverSubset, "")
+	full := fs.Bool("full", false, "")
+	_ = fs.Parse([]string{"--full"})
+	if got, err := resolveDiscoverMode(fs, *mode, *full); err != nil || got != discoverFull {
+		t.Fatalf("resolveDiscoverMode(--full) = (%q, %v), want full", got, err)
+	}
+	_ = fs.Parse([]string{"--full", "--mode", "subset"})
+	if _, err := resolveDiscoverMode(fs, *mode, *full); err == nil {
+		t.Fatal("resolveDiscoverMode(--full --mode subset) = nil, want conflict error")
+	}
+
+	dst := map[string]*callCounts{"databricks·dev": {called: 3, skipped: 2}}
+	mergeCallCounts(dst, map[string]*callCounts{"databricks·dev": {called: 4, skipped: 5}})
+	if got := dst["databricks·dev"]; got.called != 7 || got.skipped != 7 {
+		t.Fatalf("mergeCallCounts = %+v, want called=7 skipped=7", got)
+	}
+}
+
+func seedUnifiedWorkspaceInventory(t *testing.T) (*registry.Registry, *models.Catalog, reach.Inventory) {
+	t.Helper()
+	srvCheck := testReachCheck("dev", reach.GroupServing, "claude-sonnet-5-5", "databricks-claude-sonnet-5-5")
+	gwLegacy := reach.Check{
+		Schema: reach.MatrixSchema,
+		Cell: reach.Cell{
+			Provider: route.ProviderAIGateway, Profile: "gw-dev", Group: reach.GroupGateway,
+			Model: "claude-sonnet-5-5", Host: "https://dev.example", Auth: reach.AuthM2M,
+		},
+		Served: "system.ai.claude-sonnet-5-5", Wire: route.WireAnthropic,
+		Endpoint: "https://dev.example/ai-gateway/anthropic/v1/messages", Status: reach.CheckOK,
+		HTTPStatus: 200, CheckedAt: time.Now().UTC(),
+	}
+	dir := seedTestReachDB(t, srvCheck, gwLegacy)
+	clearOverlayCache()
+	reg, err := registry.Load(assets.ProviderDefaults(), []byte(`{"schema":1,"providers":{"databricks":{
+		"id":"databricks","profiles":{"dev":{
+			"id":"dev","provider":"databricks","workspace_host":"https://dev.example",
+			"auth":{"kind":"oauth","m2m":{"client_id":"sp-client","client_secret_ref":"@secret:DATABRICKS_DEV_M2M"},"u2m":{"secret_ref":"@secret:DATABRICKS_DEV_OAUTH"}}
+		}}
+	}}}`))
+	if err != nil {
+		t.Fatalf("registry.Load: %v", err)
+	}
+	cat, err := models.LoadJSON(assets.ModelDefaults())
+	if err != nil {
+		t.Fatalf("models.LoadJSON: %v", err)
+	}
+	inv, err := buildGatewayInventory(
+		context.Background(), "", reg, cat, filepath.Join(dir, "state", "providers"),
+		time.Now().UTC(), inventoryFilter{agent: route.AgentClaude},
+	)
+	if err != nil {
+		t.Fatalf("buildGatewayInventory: %v", err)
+	}
+	return reg, cat, inv
+}
+
+func TestUnifiedWorkspaceExpandsPrincipalsAndSurfaces(t *testing.T) {
+	reg, cat, inv := seedUnifiedWorkspaceInventory(t)
+	tbl, _ := table.LoadJSON([]byte(`{"schema":1,"pool":"databricks"}`))
+	planSrv, err := pick.Plan(pick.Input{
+		Overlay:   route.Overlay{Agent: route.AgentClaude, Pool: route.PoolDatabricks, Model: "claude-sonnet-5-5", Fallback: route.FallbackAgents},
+		Inventory: inv, Catalog: cat, Table: tbl, Now: time.Now().UTC(),
+	})
+	if err != nil || len(planSrv.Hops) < 2 {
+		t.Fatalf("PoolDatabricks plan = (%+v, %v), want [m2m, oauth] serving hops", planSrv.Hops, err)
+	}
+	StampRoutePlan(reg, &planSrv)
+	if planSrv.Hops[0].Route.PrincipalAuth() != "m2m" || planSrv.Hops[0].Route.Surface != route.SurfaceServing ||
+		planSrv.Hops[0].Route.Served != "databricks-claude-sonnet-5-5" || planSrv.Hops[1].Route.PrincipalAuth() != "oauth" {
+		t.Fatalf("PoolDatabricks hops = %+v, want m2m serving first then oauth serving", planSrv.Hops)
+	}
+
+	planGW, err := pick.Plan(pick.Input{
+		Overlay:   route.Overlay{Agent: route.AgentClaude, Pool: route.PoolAIGateway, Model: "claude-sonnet-5-5"},
+		Inventory: inv, Catalog: cat, Table: tbl, Now: time.Now().UTC(),
+	})
+	if err != nil || len(planGW.Hops) == 0 {
+		t.Fatalf("PoolAIGateway plan = (%+v, %v), want gateway hop", planGW.Hops, err)
+	}
+	StampRoutePlan(reg, &planGW)
+	if planGW.Hops[0].Route.Provider != route.ProviderDatabricks ||
+		planGW.Hops[0].Route.Surface != route.SurfaceGateway ||
+		planGW.Hops[0].Route.Served != "system.ai.claude-sonnet-5-5" ||
+		planGW.Hops[0].Route.PrincipalAuth() != "m2m" {
+		t.Fatalf("PoolAIGateway hop[0] = %+v, want databricks/dev/m2m/gateway/system.ai.claude-sonnet-5-5", planGW.Hops[0].Route)
 	}
 }

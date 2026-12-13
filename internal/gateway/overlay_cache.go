@@ -47,6 +47,9 @@ var overlayCache struct {
 // liveReloadRest spaces reload attempts after a failure, so an unreadable vault is not reopened on every hop.
 const liveReloadRest = 2 * time.Second
 
+// ResetOverlayCache drops the in-process vault snapshot after a caller outside this package writes the vault.
+func ResetOverlayCache() { resetOverlayCache() }
+
 // resetOverlayCache drops the in-process vault snapshot after an in-process write so same-second reads reload.
 func resetOverlayCache() {
 	overlayCache.mu.Lock()

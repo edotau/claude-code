@@ -12,12 +12,13 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/dbx"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/ops/configure"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/provider/auth"
-	dbx "github.com/edotau/claude-code/internal/provider/databricks"
+	provdbx "github.com/edotau/claude-code/internal/provider/databricks"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/store/vault"
@@ -103,12 +104,12 @@ func formatProviderText(w io.Writer, report configure.ProviderReport) {
 		if p.Disabled {
 			state = "off"
 		}
-		row := []string{string(p.Provider), string(p.Profile), gateway.DbxOrDash(p.Auth), state}
+		row := []string{string(p.Provider), string(p.Profile), dbx.OrDash(p.Auth), state}
 		if checked {
-			rows = append(rows, append(row, gateway.DbxOrDash(p.Login)))
+			rows = append(rows, append(row, dbx.OrDash(p.Login)))
 			continue
 		}
-		rows = append(rows, append(row, gateway.DbxOrDash(p.Billing), p.Source, gateway.DbxOrDash(p.BaseURL)))
+		rows = append(rows, append(row, dbx.OrDash(p.Billing), p.Source, dbx.OrDash(p.BaseURL)))
 	}
 	writeTable(w, columns, rows)
 	for _, issue := range report.Issues {
@@ -259,8 +260,8 @@ func servedID(p route.ProviderID, m route.ModelID) string {
 func pinRows(agents []configure.AgentRow) [][]string {
 	rows := make([][]string, 0, len(agents))
 	for _, r := range agents {
-		rows = append(rows, []string{string(r.Agent), string(r.Provider), gateway.DbxOrDash(string(r.Profile)), servedID(r.Provider, r.Model),
-			gateway.DbxOrDash(string(r.Runner)), gateway.DbxOrDash(string(r.Effort)), r.Source})
+		rows = append(rows, []string{string(r.Agent), string(r.Provider), dbx.OrDash(string(r.Profile)), servedID(r.Provider, r.Model),
+			dbx.OrDash(string(r.Runner)), dbx.OrDash(string(r.Effort)), r.Source})
 	}
 	return rows
 }
@@ -365,7 +366,7 @@ func buildModelsReport(store *vault.Store) (configure.ModelsReport, error) {
 func formatModelsText(w io.Writer, report configure.ModelsReport) {
 	pins := make([][]string, 0, len(report.Pins))
 	for _, p := range report.Pins {
-		pins = append(pins, []string{string(p.Agent), string(p.Provider), gateway.DbxOrDash(string(p.Profile)), servedID(p.Provider, p.Model)})
+		pins = append(pins, []string{string(p.Agent), string(p.Provider), dbx.OrDash(string(p.Profile)), servedID(p.Provider, p.Model)})
 	}
 	writeTable(w, []string{"PINNED AGENT", "PROVIDER", "PROFILE", "MODEL"}, pins)
 	fmt.Fprintln(w)
@@ -395,7 +396,7 @@ func runConfigureDatabricks(ctx context.Context, args []string, streams verb.IO)
 	if a.only || a.revert {
 		return runConfigureDatabricksOnly(ctx, a, streams)
 	}
-	env, err := gateway.OpenDbxEnv(ctx, "", false)
+	env, err := dbx.OpenEnv(ctx, "", false)
 	if err != nil {
 		return verb.FailRuntime(streams, "configure databricks", err)
 	}
@@ -405,9 +406,12 @@ func runConfigureDatabricks(ctx context.Context, args []string, streams verb.IO)
 }
 
 // buildDatabricksReport lists profiles (disabled ones only with --all) and probes sign-in; a failed probe is a note.
-func buildDatabricksReport(ctx context.Context, env gateway.DbxEnv, all bool) (configure.DatabricksReport, error) {
-	report := configure.DatabricksReport{Profiles: []dbx.ProfileInfo{}, Checks: []dbx.ProfileCheck{}}
-	infos, err := dbx.ProfilesWith("", env.Reg)
+// openDbxEnv opens the default vault (optional) and provider registry for the configure pages.
+func openDbxEnv(ctx context.Context) (dbx.Env, error) { return dbx.OpenEnv(ctx, "", false) }
+
+func buildDatabricksReport(ctx context.Context, env dbx.Env, all bool) (configure.DatabricksReport, error) {
+	report := configure.DatabricksReport{Profiles: []provdbx.ProfileInfo{}, Checks: []provdbx.ProfileCheck{}}
+	infos, err := provdbx.ProfilesWith("", env.Reg)
 	if err != nil {
 		return report, err
 	}
@@ -416,7 +420,7 @@ func buildDatabricksReport(ctx context.Context, env gateway.DbxEnv, all bool) (c
 			report.Profiles = append(report.Profiles, info)
 		}
 	}
-	checks, err := gateway.ExecDbxCheck(ctx, env, "")
+	checks, err := dbx.ExecCheck(ctx, env, "")
 	if err != nil {
 		report.Note = "sign-in state unavailable: " + err.Error()
 	}
@@ -425,10 +429,10 @@ func buildDatabricksReport(ctx context.Context, env gateway.DbxEnv, all bool) (c
 }
 
 func formatDatabricksText(w io.Writer, report configure.DatabricksReport) {
-	verb.WriteLine(w, gateway.FormatDbxProfiles(report.Profiles, ansi.ThemeFor(w)))
+	verb.WriteLine(w, dbx.FormatProfiles(report.Profiles, ansi.ThemeFor(w)))
 	if len(report.Checks) > 0 {
 		fmt.Fprintln(w)
-		verb.WriteLine(w, dbx.FormatCheckTableWithTheme(report.Checks, ansi.ThemeFor(w)))
+		verb.WriteLine(w, provdbx.FormatCheckTableWithTheme(report.Checks, ansi.ThemeFor(w)))
 	}
 	if report.Note != "" {
 		fmt.Fprintln(w, textx.Truncate(report.Note, 80))

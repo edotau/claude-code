@@ -8,6 +8,7 @@ import (
 	"io"
 
 	"github.com/edotau/claude-code/internal/agents"
+	"github.com/edotau/claude-code/internal/dbx"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/remote"
@@ -54,7 +55,7 @@ func DefaultApp(gb GraphBackend) *App {
 	return NewApp(append(gateway.NewLaunchVerbs(),
 		gateway.NewVaultVerb(),
 		gateway.NewGatewayVerb(gateway.NewProxyController()),
-		gateway.NewDatabricksVerb(),
+		dbx.NewVerb(),
 		NewUsageVerb(),
 		agents.NewChatroomVerb(),
 		NewDoctorVerb(),

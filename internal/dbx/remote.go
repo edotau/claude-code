@@ -1,4 +1,4 @@
-package gateway
+package dbx
 
 import (
 	"cmp"
@@ -9,8 +9,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/provider/auth"
-	"github.com/edotau/claude-code/internal/provider/databricks"
+	provdbx "github.com/edotau/claude-code/internal/provider/databricks"
 	"github.com/edotau/claude-code/internal/tools/browser"
 	"github.com/edotau/claude-code/internal/tools/remote"
 	"github.com/edotau/claude-code/internal/verb"
@@ -38,7 +39,7 @@ type dbxLoginMode struct {
 
 // configureDbxLoginOpener wires opts.OpenURL/Paste and optional Tailscale egress when --remote is explicit.
 func configureDbxLoginOpener(
-	ctx context.Context, opts *databricks.LoginOpts, paste bool, remoteFlag, vaultPath string, streams verb.IO,
+	ctx context.Context, opts *provdbx.LoginOpts, paste bool, remoteFlag, vaultPath string, streams verb.IO,
 ) func() {
 	client := remote.New(remote.Options{})
 	explicitRemote := strings.TrimSpace(remoteFlag)
@@ -171,7 +172,7 @@ func resolveLoginMachine(
 }
 
 func readVaultRemoteHost(ctx context.Context, vaultPath string) string {
-	store, err := OpenVaultReadOnly(ctx, vaultPath)
+	store, err := gateway.OpenVaultReadOnly(ctx, vaultPath)
 	if err != nil || store == nil {
 		return ""
 	}

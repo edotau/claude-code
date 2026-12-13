@@ -635,7 +635,7 @@ func execConfigureTheme(ctx context.Context, streams verb.IO, dir, format string
 }
 
 func runConfigureModelsCheck(ctx context.Context, a configureArgs, streams verb.IO) int {
-	env, err := gateway.OpenDbxEnv(ctx, "", false)
+	env, err := openDbxEnv(ctx)
 	if err != nil {
 		return verb.FailRuntime(streams, "configure models --check", err)
 	}
@@ -679,7 +679,7 @@ func buildModelDiscoveryCheck(dbxRep configure.DatabricksReport, inv reach.Inven
 }
 
 func runConfigureVSCodeModels(ctx context.Context, streams verb.IO) int {
-	env, err := gateway.OpenDbxEnv(ctx, "", false)
+	env, err := openDbxEnv(ctx)
 	if err != nil {
 		return verb.FailRuntime(streams, "configure vscode --models", err)
 	}
@@ -774,7 +774,7 @@ func applyVSCodeExtensions(ctx context.Context, home string) (*vscode.ExtensionR
 }
 
 func readyDatabricksVSCodeProfiles(ctx context.Context) ([]string, map[string]string) {
-	env, err := gateway.OpenDbxEnv(ctx, "", false)
+	env, err := openDbxEnv(ctx)
 	if err != nil {
 		return nil, nil
 	}

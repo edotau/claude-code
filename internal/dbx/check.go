@@ -1,4 +1,4 @@
-package gateway
+package dbx
 
 import (
 	"context"
@@ -11,19 +11,20 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/auth"
-	dbx "github.com/edotau/claude-code/internal/provider/databricks"
+	provdbx "github.com/edotau/claude-code/internal/provider/databricks"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/store/vault"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
-const dbxCheckUsage = "claude-code databricks check [-p|--profile P] [--full] [--all] [--no-discover] [--no-import]\n" +
-	"       [--stream] [--config <path>] [--format text|json]"
+const checkUsage = "claude-code databricks check [-p|--profile P] [--full] [--all] [--refresh] [--no-discover]\n" +
+	"       [--no-import] [--stream] [--config <path>] [--format text|json]"
 
-type dbxCheckFlags struct {
+type checkFlags struct {
 	profile    string
 	cfgPath    string
 	vaultPath  string
@@ -33,12 +34,13 @@ type dbxCheckFlags struct {
 	noDiscover bool
 	noImport   bool
 	stream     bool
+	refresh    bool
 }
 
-func parseDbxCheckFlags(args []string, streams verb.IO) (dbxCheckFlags, int) {
+func parseCheckFlags(args []string, streams verb.IO) (checkFlags, int) {
 	fs := flag.NewFlagSet("databricks check", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var f dbxCheckFlags
+	var f checkFlags
 	fs.StringVar(&f.profile, "profile", "", "profile to check (omit to check all workspaces)")
 	fs.StringVar(&f.profile, "p", "", "shorthand for --profile")
 	fs.StringVar(&f.cfgPath, "config", "", "Databricks config path for auto-import (default ~/.databrickscfg)")
@@ -47,9 +49,10 @@ func parseDbxCheckFlags(args []string, streams verb.IO) (dbxCheckFlags, int) {
 	fs.BoolVar(&f.noDiscover, "no-discover", false, "skip model reachability discovery (check auth and listings only)")
 	fs.BoolVar(&f.noImport, "no-import", false, "skip automatic ~/.databrickscfg import and cleanup")
 	fs.BoolVar(&f.stream, "stream", false, "stream per-cell discovery progress to stderr")
+	fs.BoolVar(&f.refresh, "refresh", false, "bypass 5m listing cache and retry cooling-down OAuth")
 	fs.StringVar(&f.vaultPath, "vault", "", "vault database path")
 	fs.StringVar(&f.format, "format", "text", "output format (text|json)")
-	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(dbxCheckUsage))
+	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(checkUsage))
 	if code != -1 {
 		return f, code
 	}
@@ -75,102 +78,108 @@ func withDatabricksConfigEnv(cfgPath string) func() {
 }
 
 func runDbxCheck(ctx context.Context, args []string, streams verb.IO) int {
-	f, code := parseDbxCheckFlags(args, streams)
+	f, code := parseCheckFlags(args, streams)
 	if code != -1 {
 		return code
 	}
 	restoreCfg := withDatabricksConfigEnv(f.cfgPath)
 	defer restoreCfg()
-	env, err := OpenDbxEnv(ctx, f.vaultPath, false)
+	reg, importRep, imported, err := loadCheckRegistry(ctx, f, streams.Err)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks check", err)
 	}
-	var importRep dbx.ImportReport
-	var imported bool
-	if !f.noImport {
-		importRep, imported, err = maybeAutoImportDbx(ctx, &env, f.cfgPath, f.vaultPath)
-		if err != nil && f.cfgPath != "" {
-			env.Close()
-			return verb.FailRuntime(streams, "databricks check", err)
-		}
-		if err != nil {
-			fmt.Fprintf(streams.Err, "warning: databricks auto-import skipped: %v\n", err)
-		}
-	}
-	checks, err := ExecDbxCheck(ctx, env, f.profile)
-	// Release the exclusive vault lock before discovery opens the vault.
-	env.Close()
+	// One Acquirer for the check and discovery: discovery reuses the tokens the check just minted or read.
+	acq := gateway.NewVaultAcquirer(f.vaultPath)
+	opts := provdbx.CheckOptions{ForceRefresh: f.refresh || f.all}
+	checks, err := ExecCheckWith(ctx, Env{Reg: reg}, f.profile, acq, opts)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks check", err)
 	}
-	discRows, discCounts, discRan := runDbxCheckDiscovery(ctx, f, checks, streams.Err)
-	return renderDbxCheckOutput(streams, f.format, importRep, imported, checks, discRows, discCounts, discRan)
+	disc, discRan := runDbxCheckDiscovery(ctx, f, acq, checks, streams.Err)
+	return renderDbxCheckOutput(streams, f.format, importRep, imported, checks, disc, discRan)
+}
+
+// loadCheckRegistry runs the optional auto-import and releases the exclusive vault lock before any check opens it.
+func loadCheckRegistry(
+	ctx context.Context, f checkFlags, errW io.Writer,
+) (*registry.Registry, provdbx.ImportReport, bool, error) {
+	env, err := OpenEnv(ctx, f.vaultPath, false)
+	if err != nil {
+		return nil, provdbx.ImportReport{}, false, err
+	}
+	defer env.Close()
+	if f.noImport {
+		return env.Reg, provdbx.ImportReport{}, false, nil
+	}
+	importRep, imported, err := maybeAutoImportDbx(ctx, &env, f.cfgPath, f.vaultPath)
+	if err != nil && f.cfgPath != "" {
+		return nil, provdbx.ImportReport{}, false, err
+	}
+	if err != nil {
+		fmt.Fprintf(errW, "warning: databricks auto-import skipped: %v\n", err)
+	}
+	return env.Reg, importRep, imported, nil
 }
 
 func runDbxCheckDiscovery(
-	ctx context.Context, f dbxCheckFlags, checks []dbx.ProfileCheck, errW io.Writer,
-) ([]reach.Check, map[string]*callCounts, bool) {
+	ctx context.Context, f checkFlags, acq *auth.Acquirer, checks []provdbx.ProfileCheck, errW io.Writer,
+) (gateway.DatabricksDiscoverReport, bool) {
 	if f.noDiscover {
-		return nil, nil, false
+		return gateway.DatabricksDiscoverReport{}, false
 	}
 	allowed := healthyDbxPrincipals(checks)
 	if len(allowed) == 0 {
-		return nil, nil, false
+		return gateway.DatabricksDiscoverReport{}, false
 	}
-	mode := discoverSubset
-	if f.full {
-		mode = discoverFull
-	}
-	opt := discoverOpts{
-		mode: mode, all: f.all, vaultPath: f.vaultPath, allowedPrincipals: allowed,
+	req := gateway.DatabricksDiscoverRequest{
+		Acq: acq, VaultPath: f.vaultPath, Profile: route.ProfileID(f.profile), Full: f.full, All: f.all,
+		AllowedPrincipals: allowed, ErrWriter: errW,
 	}
 	if verb.StreamEnabled(f.stream) {
-		opt.progress = errW
+		req.Progress = errW
 	}
-	rows, counts, err := discoverTargetRows(
-		ctx, errW, route.ProviderDatabricks, route.ProfileID(f.profile), discoverAll, opt,
-	)
+	rep, err := gateway.DiscoverDatabricks(ctx, req)
 	if err != nil {
 		fmt.Fprintf(errW, "warning: model discovery skipped: %v\n", err)
-		return nil, nil, false
+		return gateway.DatabricksDiscoverReport{}, false
 	}
-	return rows, counts, true
+	return rep, true
 }
 
 func maybeAutoImportDbx(
-	ctx context.Context, env *DbxEnv, explicitCfgPath, vaultPath string,
-) (dbx.ImportReport, bool, error) {
+	ctx context.Context, env *Env, explicitCfgPath, vaultPath string,
+) (provdbx.ImportReport, bool, error) {
 	if env == nil || env.Store == nil {
-		return dbx.ImportReport{}, false, nil
+		return provdbx.ImportReport{}, false, nil
 	}
 	cfgPath := explicitCfgPath
 	if cfgPath == "" {
 		var err error
 		cfgPath, err = auth.DatabricksConfigPath()
 		if err != nil {
-			return dbx.ImportReport{}, false, nil
+			return provdbx.ImportReport{}, false, nil
 		}
 	}
 	if _, err := os.Stat(cfgPath); err != nil {
 		if explicitCfgPath != "" {
-			return dbx.ImportReport{}, false, err
+			return provdbx.ImportReport{}, false, err
 		}
-		return dbx.ImportReport{}, false, nil
+		return provdbx.ImportReport{}, false, nil
 	}
 	cfg, err := auth.LoadDatabricksConfig(cfgPath)
 	if err != nil {
-		return dbx.ImportReport{}, false, err
+		return provdbx.ImportReport{}, false, err
 	}
-	preview, err := dbx.ImportAndSeal(ctx, cfg, env.Store, env.Reg, false)
+	preview, err := provdbx.ImportAndSeal(ctx, cfg, env.Store, env.Reg, false)
 	if err != nil || !needsDbxAutoImport(cfg, preview, env.Store, env.Reg) {
 		return preview, false, err
 	}
-	applied, err := dbx.ImportAndSeal(ctx, cfg, env.Store, env.Reg, true)
+	applied, err := provdbx.ImportAndSeal(ctx, cfg, env.Store, env.Reg, true)
 	if err != nil {
-		return dbx.ImportReport{}, false, err
+		return provdbx.ImportReport{}, false, err
 	}
-	resetOverlayCache()
-	if reg, regErr := LoadProviderRegistry(env.Store); regErr == nil {
+	gateway.ResetOverlayCache()
+	if reg, regErr := gateway.LoadProviderRegistry(env.Store); regErr == nil {
 		env.Reg = reg
 	}
 	if vaultPath == "" {
@@ -180,7 +189,7 @@ func maybeAutoImportDbx(
 }
 
 func needsDbxAutoImport(
-	cfg auth.DBXConfig, preview dbx.ImportReport, store *vault.Store, reg *registry.Registry,
+	cfg auth.DBXConfig, preview provdbx.ImportReport, store *vault.Store, reg *registry.Registry,
 ) bool {
 	if len(preview.Workspaces) == 0 {
 		return false
@@ -198,7 +207,7 @@ func needsDbxAutoImport(
 		}
 	}
 	for _, ws := range preview.Workspaces {
-		if ws.Action == dbx.ActionAdd || workspaceNeedsSync(cfg, ws, reg, secrets) {
+		if ws.Action == provdbx.ActionAdd || workspaceNeedsSync(cfg, ws, reg, secrets) {
 			return true
 		}
 	}
@@ -206,10 +215,10 @@ func needsDbxAutoImport(
 }
 
 func workspaceNeedsSync(
-	cfg auth.DBXConfig, ws dbx.ImportWorkspace, reg *registry.Registry, secrets map[string]bool,
+	cfg auth.DBXConfig, ws provdbx.ImportWorkspace, reg *registry.Registry, secrets map[string]bool,
 ) bool {
 	_, existing, ok := reg.Profile(route.ProviderDatabricks, ws.Profile)
-	if !ok || dbx.WorkspaceHost(existing, auth.DBXSection{}) != ws.Host {
+	if !ok || provdbx.WorkspaceHost(existing, auth.DBXSection{}) != ws.Host {
 		return true
 	}
 	if ws.ClientID != "" {
@@ -250,7 +259,7 @@ func missingVaultSecret(secretRef string, secrets map[string]bool) bool {
 	return name != "" && !secrets[name]
 }
 
-func healthyDbxPrincipals(checks []dbx.ProfileCheck) map[route.ProfileID]map[reach.AuthKind]bool {
+func healthyDbxPrincipals(checks []provdbx.ProfileCheck) map[route.ProfileID]map[reach.AuthKind]bool {
 	allowed := map[route.ProfileID]map[reach.AuthKind]bool{}
 	for _, c := range checks {
 		if c.Health != reach.HealthOK ||
@@ -276,11 +285,11 @@ func healthyDbxPrincipals(checks []dbx.ProfileCheck) map[route.ProfileID]map[rea
 }
 
 func renderDbxCheckOutput(
-	streams verb.IO, format string, importRep dbx.ImportReport, imported bool,
-	checks []dbx.ProfileCheck, discRows []reach.Check, discCounts map[string]*callCounts, discRan bool,
+	streams verb.IO, format string, importRep provdbx.ImportReport, imported bool,
+	checks []provdbx.ProfileCheck, disc gateway.DatabricksDiscoverReport, discRan bool,
 ) int {
 	if format == "json" {
-		data, err := dbx.FormatCheckJSON(checks)
+		data, err := provdbx.FormatCheckJSON(checks)
 		if err != nil {
 			return verb.FailRuntime(streams, "databricks check", err)
 		}
@@ -291,14 +300,14 @@ func renderDbxCheckOutput(
 	if imported {
 		verb.WriteLine(streams.Out, theme.Dim(formatAutoImportNote(importRep)))
 	}
-	verb.WriteLine(streams.Out, dbx.FormatCheckTableWithTheme(checks, theme))
+	verb.WriteLine(streams.Out, provdbx.FormatCheckTableWithTheme(checks, theme))
 	if discRan {
-		renderDbxDiscoverNote(streams.Out, theme, discRows, discCounts)
+		renderDbxDiscoverNote(streams.Out, theme, disc)
 	}
 	return verb.ExitOK
 }
 
-func formatAutoImportNote(rep dbx.ImportReport) string {
+func formatAutoImportNote(rep provdbx.ImportReport) string {
 	names := make([]string, 0, len(rep.Workspaces))
 	for _, ws := range rep.Workspaces {
 		names = append(names, string(ws.Profile))
@@ -313,28 +322,21 @@ func formatAutoImportNote(rep dbx.ImportReport) string {
 	return msg
 }
 
-func renderDbxDiscoverNote(w io.Writer, theme ansi.Theme, rows []reach.Check, counts map[string]*callCounts) {
-	called, skipped := 0, 0
-	for _, c := range counts {
-		if c != nil {
-			called += c.called
-			skipped += c.skipped
-		}
-	}
-	if called > 0 {
-		writeDiscoverSummary(w, rows, counts)
+func renderDbxDiscoverNote(w io.Writer, theme ansi.Theme, disc gateway.DatabricksDiscoverReport) {
+	if disc.Called > 0 {
+		verb.WriteLine(w, disc.Summary)
 		return
 	}
 	okCount := 0
-	for _, r := range rows {
+	for _, r := range disc.Rows {
 		if r.Status == reach.CheckOK {
 			okCount++
 		}
 	}
-	if skipped > 0 || okCount > 0 {
+	if disc.Skipped > 0 || okCount > 0 {
 		verb.WriteLine(w, theme.Dim(fmt.Sprintf(
 			"models: %d verified cells fresh (%d skipped; pass --all to re-probe, --full for all endpoints)",
-			okCount, skipped,
+			okCount, disc.Skipped,
 		)))
 	}
 }
