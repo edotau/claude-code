@@ -39,19 +39,19 @@ func TestVSCodeModelsVerifiedFilter(t *testing.T) {
 	verified := map[string]bool{
 		VSCodeVerifiedKey("dev", "claude-sonnet-5-5"):               true,
 		VSCodeVerifiedKey("gw-dev", "claude-fable-5-2-pre-efs-zdr"): true,
-		VSCodeVerifiedKey("gw-dev", "gemini-4-carbon"):              true,
+		VSCodeGatewayVerifiedKey("dev", "gemini-4-carbon"):          true,
 	}
 	resp := VSCodeModels(sampleVSCodeChecks(), nil, verified, filepath.Join(t.TempDir(), "state.json"), "127.0.0.1:18765", now)
-	if len(resp.Profiles) != 2 {
-		t.Fatalf("Profiles = %d, want 2", len(resp.Profiles))
+	if len(resp.Profiles) != 1 || resp.Profiles[0].Profile != "dev" {
+		t.Fatalf("Profiles = %+v, want 1 consolidated dev workspace tab", resp.Profiles)
 	}
-	if got := resp.Profiles[0].Models; len(got) != 1 || got[0].ModelID != "databricks-claude-sonnet-5-5" {
-		t.Fatalf("serving models = %+v, want only verified sonnet", got)
+	got := resp.Profiles[0].Models
+	if len(got) != 2 || got[0].ModelID != "databricks-claude-sonnet-5-5" || got[0].Name != "databricks-claude-sonnet-5-5 (◆ DBX)" {
+		t.Fatalf("serving model in consolidated tab = %+v, want verified sonnet with ◆ DBX badge", got)
 	}
-	gotGW := resp.Profiles[1].Models
-	if len(gotGW) != 1 || gotGW[0].ModelID != "system.ai.gemini-4-carbon" ||
-		gotGW[0].Wire != "anthropic" || gotGW[0].Path != "/v1/messages" || !gotGW[0].Vision {
-		t.Fatalf("gateway models = %+v, want only verified gemini translated to anthropic with vision", gotGW)
+	if got[1].ModelID != "system.ai.gemini-4-carbon" || got[1].Name != "system.ai.gemini-4-carbon (◆ AI Gateway)" ||
+		got[1].Wire != "anthropic" || got[1].Path != "/v1/messages" || !got[1].Vision {
+		t.Fatalf("gateway model in consolidated tab = %+v, want verified gemini translated to anthropic with ◆ AI Gateway badge", got[1])
 	}
 }
 
@@ -109,7 +109,7 @@ func TestVSCodeModelsMissingStore(t *testing.T) {
 		t.Fatalf("LoadVSCodeVerified(missing) = (%v, %v), want empty map + error", missing, err)
 	}
 	emptyResp := VSCodeModels(sampleVSCodeChecks(), nil, missing, filepath.Join(t.TempDir(), "state.json"), "127.0.0.1:18765", now)
-	if len(emptyResp.Profiles[0].Models) != 0 || len(emptyResp.Profiles[1].Models) != 0 {
-		t.Fatalf("models with missing store = (%d, %d), want (0, 0)", len(emptyResp.Profiles[0].Models), len(emptyResp.Profiles[1].Models))
+	if len(emptyResp.Profiles) != 1 || len(emptyResp.Profiles[0].Models) != 0 {
+		t.Fatalf("models with missing store = %+v, want 1 consolidated profile with 0 models", emptyResp.Profiles)
 	}
 }
