@@ -2,6 +2,7 @@
 package ladder
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -50,7 +51,9 @@ type QuotaRecorder interface {
 	RecordFailure(login route.LoginID, model route.ModelID, retryAfter time.Duration, now time.Time) error
 	RecordAuthFailure(login route.LoginID, now time.Time) error
 	RecordSuccess(login route.LoginID, model route.ModelID, now time.Time) error
-	RecordSubscription(login route.LoginID, a meter.SubscriptionAnswer, p meter.SubscriptionPolicy, now time.Time) (int, error)
+	RecordSubscription(
+		login route.LoginID, model route.ModelID, a meter.SubscriptionAnswer, p meter.SubscriptionPolicy, now time.Time,
+	) (int, error)
 }
 
 // gatewayRecorder is optional on a QuotaRecorder: *quota.Tracker has it, and a recorder without it keeps Record429.
@@ -186,7 +189,7 @@ func (w *Walker) Serve(ctx context.Context, call Call, rw http.ResponseWriter) R
 	}
 	res.Err = w.walk(ctx, call, src, out, &res)
 	if res.Err != nil && !out.wrote {
-		setRetryAfter(out, w.RetryAfter(call.Plan.Hops, res.Err))
+		setRetryAfter(out, w.RetryAfter(w.sessionHops(call.Plan), res.Err))
 		writeError(out, call.Wire, res.Err)
 	}
 	return w.settle(ctx, call, res, out, start)
@@ -200,14 +203,14 @@ func (w *Walker) walk(ctx context.Context, call Call, src dialect.Codec, out *cl
 	reminted, waited := map[route.LoginID]bool{}, map[route.LoginID]bool{}
 	var last, refused *upstream.CallError
 	var tried route.ProviderID
-	sent := 0
+	sent, onSub := 0, w.onSubscription(call.Plan)
 	for i := 0; i < len(hops) && sent < w.cfg.MaxTries; i++ {
 		hop := hops[i]
-		if w.skipHeld(hop.Route, res) {
+		if w.skipMetered(hop.Route, onSub, res) || w.skipHeld(hop.Route, res) {
 			continue
 		}
 		sent++
-		tried = hop.Route.Provider
+		tried, onSub = hop.Route.Provider, onSub || w.bills(hop.Route) == meter.BillingSubscription
 		last = w.attempt(ctx, call, src, hop.Route, out, res)
 		if last == nil {
 			served := hop.Route
@@ -247,6 +250,39 @@ func (w *Walker) apiRefused(t route.Resolved, ce *upstream.CallError) bool {
 		return ce.Kind == upstream.ErrAuth || ce.Kind == upstream.ErrQuota
 	}
 	return false
+}
+
+// onSubscription reports whether the plan's lead hop bills a subscription login: the session runs on it (D1).
+func (w *Walker) onSubscription(plan route.RoutePlan) bool {
+	lead, ok := plan.Primary()
+	return ok && w.bills(lead.Route) == meter.BillingSubscription
+}
+
+// metered reports whether a hop bills per use; magnitude is local and free, so D1 keeps it as the last hop.
+func (w *Walker) metered(t route.Resolved) bool {
+	return t.Provider != route.ProviderMagnitude && w.bills(t).Charged()
+}
+
+// skipMetered records a metered hop as skipped, unsent, in a session on a subscription login: a failure there never
+// moves the session to a metered login (D1); the hold is recorded and the client gets the error.
+func (w *Walker) skipMetered(t route.Resolved, onSub bool, res *Result) bool {
+	if !onSub || !w.metered(t) {
+		return false
+	}
+	slog.Info("ladder: metered hop skipped in a subscription session", "login", t.Login, "model", t.DisplayModel())
+	res.Tries = append(res.Tries, meter.TrySummary{
+		Hop: len(res.Tries) + 1, Provider: string(t.Provider), Profile: string(t.Profile),
+		Model: string(t.Model), Wire: string(t.Wire), Error: "skipped: metered login in a subscription session",
+	})
+	return true
+}
+
+// sessionHops are the plan's hops the walk may send, so Retry-After never counts a hop D1 skips.
+func (w *Walker) sessionHops(plan route.RoutePlan) []route.Hop {
+	if !w.onSubscription(plan) {
+		return plan.Hops
+	}
+	return slices.DeleteFunc(slices.Clone(plan.Hops), func(h route.Hop) bool { return w.metered(h.Route) })
 }
 
 // skipHeld records a hop held since the plan was made (often by an earlier hop of this call) as skipped, unsent.
@@ -406,7 +442,8 @@ func (w *Walker) exchange(
 	}
 	res.Usage = mergeUsage(res.Usage, usage)
 	if ce == nil && w.subscription(target) { // after the relay, so a stored reading never delays the first byte
-		w.noteSubscription(target, meter.SubscriptionAnswer{Limits: upstream.ReadSubscription(resp.Header, w.cfg.Now())})
+		limits := upstream.ReadSubscription(resp.Header, w.cfg.Now())
+		w.noteSubscription(target, target.Model, meter.SubscriptionAnswer{Limits: limits})
 	}
 	var firstMS int64
 	if !firstAt.IsZero() {
@@ -550,24 +587,43 @@ func (w *Walker) noteFailure(t route.Resolved, ce *upstream.CallError) int {
 	return rule
 }
 
-// subscription reports whether the hop bills a subscription login, whose answers carry the unified limit headers.
-func (w *Walker) subscription(t route.Resolved) bool {
-	return w.cfg.Quota != nil && w.cfg.Billing != nil && w.cfg.Billing(t.Login) == meter.BillingSubscription
+// bills is the hop login's billing kind; unknown when no Billing hook is wired.
+func (w *Walker) bills(t route.Resolved) meter.Billing {
+	if w.cfg.Billing == nil {
+		return meter.BillingUnknown
+	}
+	return w.cfg.Billing(t.Login)
 }
 
-// noteSubscription applies the subscription billing rules to one answer and logs the rule that fired.
-func (w *Walker) noteSubscription(t route.Resolved, a meter.SubscriptionAnswer) int {
+// subscription reports whether the hop bills a subscription login, whose answers carry the unified limit headers.
+func (w *Walker) subscription(t route.Resolved) bool {
+	return w.cfg.Quota != nil && w.bills(t) == meter.BillingSubscription
+}
+
+// noteSubscription applies the subscription billing rules to one answer and logs the rule that fired; model scopes
+// the answer (empty: the whole login).
+func (w *Walker) noteSubscription(t route.Resolved, model route.ModelID, a meter.SubscriptionAnswer) int {
 	var policy meter.SubscriptionPolicy
 	if w.cfg.Subscription != nil {
 		policy = w.cfg.Subscription()
 	}
-	rule, err := w.cfg.Quota.RecordSubscription(t.Login, a, policy, w.cfg.Now())
+	rule, err := w.cfg.Quota.RecordSubscription(t.Login, model, a, policy, w.cfg.Now())
 	w.report(err)
 	if rule != 0 {
 		slog.Info("ladder: billing rule", "rule", rule, "login", t.Login, "model", t.DisplayModel(),
-			"status", a.Limits.Status, "utilization", a.Limits.Peak(), "retry_after", a.RetryAfter)
+			"scope", cmp.Or(string(model), "login"), "status", a.Limits.Status, "utilization", a.Limits.Peak(),
+			"retry_after", a.RetryAfter)
 	}
 	return rule
+}
+
+// limitModel is the model a limit answer holds: the called one when the answer names it or is per-minute tokens,
+// else empty for the whole login (D2, as RecordGateway's PerModel).
+func limitModel(t route.Resolved, ce *upstream.CallError) route.ModelID {
+	if ce.Reason == upstream.ReasonTPM || (ce.Message != "" && namesModel(ce.Message, t)) {
+		return t.Model
+	}
+	return ""
 }
 
 // pause waits out a short subscription limit before its one replay, ten seconds at most; false when the call ended.
@@ -590,7 +646,7 @@ func namesModel(message string, t route.Resolved) bool {
 // A subscription login's limits go through the billing rules instead; the rule that fired is returned.
 func (w *Walker) noteQuota(t route.Resolved, ce *upstream.CallError, now time.Time) int {
 	if w.subscription(t) && ce.Holds() {
-		return w.noteSubscription(t, meter.SubscriptionAnswer{
+		return w.noteSubscription(t, limitModel(t, ce), meter.SubscriptionAnswer{
 			Limits: upstream.ReadSubscription(ce.Header, now), Limited: true,
 			Quota: ce.Kind == upstream.ErrQuota, RetryAfter: ce.RetryAfter,
 		})

@@ -237,7 +237,9 @@ func (m *mockQuota) RecordFailure(l route.LoginID, mod route.ModelID, w time.Dur
 	m.failures = append(m.failures, recordedFailure{login: l, model: mod, wait: w})
 	return nil
 }
-func (m *mockQuota) RecordSubscription(route.LoginID, meter.SubscriptionAnswer, meter.SubscriptionPolicy, time.Time) (int, error) {
+func (m *mockQuota) RecordSubscription(
+	route.LoginID, route.ModelID, meter.SubscriptionAnswer, meter.SubscriptionPolicy, time.Time,
+) (int, error) {
 	return 0, nil
 }
 

@@ -11,8 +11,10 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/provider/auth"
@@ -69,6 +71,7 @@ type Caller struct {
 	profiles Profiles
 	forget   Forgetter
 	now      func() time.Time
+	static   sync.Map // route.LoginID -> bool: the last credential Do sent came from a static source (D11)
 }
 
 // NewCaller builds a Caller; credentials and profiles are required.
@@ -103,6 +106,7 @@ func (c *Caller) Do(ctx context.Context, req Request) (*Response, error) {
 	if err != nil {
 		return nil, &CallError{Kind: ErrAuth, Reason: "no_credential", Login: t.Login, Model: t.Model, Cause: err}
 	}
+	c.static.Store(t.Login, staticCredential(cmp.Or(profile.Auth, provider.Auth), token.Source))
 	eff := provider.EffectiveEndpoint(profile).Merge(t.EndpointInfo())
 	targetHost := cmp.Or(profile.WorkspaceHost, profile.BaseURL, eff.Host)
 	if err := token.VerifyBinding(provider.ID, profile.ID, targetHost); err != nil {
@@ -176,11 +180,24 @@ func (c *Caller) DoBuffered(ctx context.Context, req Request, limit int64) ([]by
 }
 
 // Remint drops the cached token of login so the next Do mints a fresh one; false means no re-mint is possible.
+// A static credential is never re-minted: the replay would send the same refused value (D11).
 func (c *Caller) Remint(ctx context.Context, login route.LoginID) bool {
 	if c.forget == nil {
 		return false
 	}
+	if static, ok := c.static.Load(login); ok && static.(bool) {
+		return false
+	}
 	return c.forget(ctx, login) == nil
+}
+
+// staticCredential reports a key or PAT read from the process env or a sealed vault entry; OAuth and M2M tokens
+// (even one sealed in the vault) and an auth command's output can change on a fresh acquire.
+func staticCredential(kind reach.AuthKind, source string) bool {
+	if kind == reach.AuthOAuth || kind == reach.AuthM2M {
+		return false
+	}
+	return source == auth.SourceEnv || source == auth.SourceVault
 }
 
 func (c *Caller) send(client *http.Client, hreq *http.Request, t route.Resolved) (*Response, error) {
