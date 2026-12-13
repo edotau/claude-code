@@ -32,7 +32,9 @@ Each agent has one driver behind the `Driver` interface in `internal/core/subage
 | any of the five | `internal/driver/pi` | `pi` | The Pi coding agent over RPC; it reports the asked agent, never `pi` |
 
 Harness code mode requires the Pi runner. Check `Runners()` and `Abilities()` for driver support and `agents abilities`
-for live verification: Copilot's native fleet fan-out is listed but not yet verified; Gemini lists no native ability.
+for live verification: Claude's native fan-out is verified on runner `cli` (`--ability fan_out=native --runner cli`;
+the driver lifts the roster's Agent disallow when it applies); Copilot's native fleet fan-out is listed but not yet
+verified; Gemini lists no native ability.
 
 A session handle streams normalized events (`text`, `thinking`, `tool_use`, `tool_result`, `usage`, `status`,
 `error`, `done`), accepts a steer message and a cancel, and returns a `Completion` with partial output on failure.
