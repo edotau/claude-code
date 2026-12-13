@@ -241,6 +241,7 @@ func (o *GoroutinesOrchestrator[S]) snapshot() (*dagTopology, string, Goroutines
 
 type dagTopology struct {
 	keys     []string
+	triggers []TriggerRule
 	parents  [][]int
 	children [][]int
 	depths   []int
@@ -252,14 +253,17 @@ func buildDAGTopology[S any](name string, tasks []GoroutineTask[S]) (*dagTopolog
 		return nil, fmt.Errorf("goroutines orchestrator %q: no tasks defined", name)
 	}
 	keys := make([]string, len(tasks))
+	triggers := make([]TriggerRule, len(tasks))
 	byKey := make(map[string]int, len(tasks))
 	for i, t := range tasks {
 		if t.Workflow == nil {
 			return nil, fmt.Errorf("goroutines orchestrator %q: nil workflow at task %d", name, i)
 		}
-		if _, err := ParseTriggerRule(string(t.Trigger)); err != nil {
+		norm, err := ParseTriggerRule(string(t.Trigger))
+		if err != nil {
 			return nil, fmt.Errorf("goroutines orchestrator %q: task %d: %w", name, i, err)
 		}
+		triggers[i] = norm
 		k := cmp.Or(strings.TrimSpace(t.Key), strings.TrimSpace(t.Workflow.Name()), fmt.Sprintf("task-%d", i+1))
 		if _, dup := byKey[k]; dup {
 			return nil, fmt.Errorf("goroutines orchestrator %q: duplicate task key %q", name, k)
@@ -275,7 +279,7 @@ func buildDAGTopology[S any](name string, tasks []GoroutineTask[S]) (*dagTopolog
 	if err != nil {
 		return nil, err
 	}
-	return &dagTopology{keys: keys, parents: parents, children: children, depths: depths, order: orderByDepth(depths)}, nil
+	return &dagTopology{keys: keys, triggers: triggers, parents: parents, children: children, depths: depths, order: orderByDepth(depths)}, nil
 }
 
 func linkDAGIndices(
@@ -410,7 +414,7 @@ func (e *dagExec[S]) stepPending(idx int) bool {
 		e.settleTerminal(idx, nodeCanceled, status.WorkCanceled)
 		return true
 	}
-	switch evalTrigger(e.tasks[idx].Trigger, e.topo.parents[idx], e.states) {
+	switch evalTrigger(e.topo.triggers[idx], e.topo.parents[idx], e.states) {
 	case triggerWait:
 		return false
 	case triggerSkip:

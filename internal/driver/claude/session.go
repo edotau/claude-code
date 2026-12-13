@@ -142,9 +142,15 @@ func (s *Session) handle(raw []byte) {
 	}
 	for _, m := range msgs {
 		select {
+		case <-s.stopping:
+			return
+		default:
+		}
+		select {
 		case s.events <- m:
 		case <-s.stopping:
 			return
+		default: // a consumer that does not drain loses events, never blocks the process
 		}
 	}
 }
