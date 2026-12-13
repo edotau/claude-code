@@ -64,6 +64,53 @@ Follow a submit-record-poll workflow rather than tying run survival to an intera
    explicitly (`databricks jobs cancel-run <run-id> -p dev` or the matching `databricks air` cancel verb) and verify
    terminal state (`TERMINATED` / `CANCELED`).
 
+## `claude-code databricks air` wrapper
+
+`claude-code databricks air` runs the vendor `databricks air` with in-memory vault credentials (`-p dev|qa|prod`) and
+takes no local `training.json` hold, since the GPUs are remote:
+
+```bash
+claude-code databricks air submit --file workload.yaml -p dev [--idempotency-key K] [--retries N] [--watch] \
+  [--skip-dry-run] [--override k=v]... [--format text|json]
+claude-code databricks air status [<run-id>] -p dev [--all] [--format text|json]
+claude-code databricks air logs <run-id> -p dev [--tail N] [--retry N] [--node N] [--follow]
+claude-code databricks air cancel <run-id> -p dev
+claude-code databricks air pull /Volumes/<catalog>/<schema>/<volume>/<run-slug>/adapter ./adapter -p dev
+```
+
+- `submit` preflights with `databricks air run --file <f> --dry-run -o json` (skip with `--skip-dry-run`), then
+  submits with `-o json`, or streams with `--watch`.
+- **`max_retries: 0` while iterating:** AIR defaults `max_retries` to 3, and each retry provisions GPUs and reruns the
+  whole command, so a typo fails four times. `submit` adds `--override max_retries=<--retries>` (default 0) unless an
+  `--override max_retries=...` is passed; raise `--retries` only for stable runs that resume from a checkpoint.
+- **Idempotency:** an omitted `--idempotency-key` becomes `cc-<file slug>-<YYYYMMDD>`, so a same-day resubmit of the
+  same file returns the existing run. Pass a fresh key after editing the YAML or changing `--override` values.
+- **`-o json` envelope:** success is `{"v": 1, "data": {...}}`; failure is
+  `{"v": 1, "error": {"code", "kind", "message", "retryable"}}`, printed as one line with a non-zero exit. CLIs older
+  than 1.28 print config validation errors as plain stderr text instead, so check the exit code too.
+
+| `kind` | Meaning | Action |
+| --- | --- | --- |
+| `PERMANENT` | Not authenticated, permission denied, feature disabled | Fix auth or grants: `claude-code databricks check -p dev` |
+| `NOT_FOUND` | Bad run id or resource | Check the input |
+| `CONFLICT` | Idempotency key collision | Pass a new `--idempotency-key` |
+| `TRANSIENT` | Retryable | Retry the same command |
+
+- `logs` without `--follow` stops after 20 s on an active run (the vendor CLI otherwise follows until the run ends);
+  a finished run prints its logs and exits.
+- `pull` maps `/Volumes/...` to `dbfs:/Volumes/...` and runs `databricks fs cp -r <src> <dest>`, so LoRA adapters and
+  checkpoints written to a UC Volume land on the workstation.
+
+## Workload code: hyperparameters and `UCDataset`
+
+- `parameters:` in the YAML is written to a file whose path is `$HYPERPARAMETERS_PATH`. Convert every numeric value
+  explicitly (`lr = float(hp["learning_rate"])`, `steps = int(hp["max_steps"])`): YAML reads `2e-5` and `1e6` as
+  strings, and `int("1e+06")` fails, so write integers as plain digits. Sweep with
+  `--override parameters.learning_rate=0.0005` and a fresh idempotency key.
+- `UCDataset` (Beta) reads Unity Catalog Delta tables into PyTorch. Launch with `torchrun` even on one GPU
+  (`torchrun --nproc_per_node=$LOCAL_WORLD_SIZE train.py`): AIR sets `WORLD_SIZE` but not `RANK`, and `UCDataset`
+  raises when only one of them is set. The workload has no `spark` global, so `spark.table()` fails.
+
 ## MLflow experiment, trace, and Unity Catalog model logging
 
 Configure training scripts running on Databricks AI Runtime to log metrics, evaluation traces, and registered weights

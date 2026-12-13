@@ -31,7 +31,8 @@ real workspace hostnames or tokens; use `<workspace host>`, `<profile>`, and `@s
 | Configure and query Unity AI Gateway (`system.ai.*`), UC grants, and budgets | [unity-gateway](references/unity-gateway.md) |
 | Run `bin/databricks` (`-p dev\|qa\|prod`), UC, SQL/`aitools`, DABs, Apps, Lakebase | [cli](references/cli.md) |
 | Run ephemeral `uv` + `databricks-sdk` Python with in-memory vault credentials | [sdk](references/sdk.md) |
-| Submit Databricks AI Runtime (`databricks air`) serverless GPU training runs | [air](references/air.md) |
+| Submit, watch, cancel and pull AI Runtime GPU runs (`claude-code databricks air`) | [air](references/air.md) |
+| AI Functions via `databricks sql`; one-shot serverless `databricks run` | [ai-functions-compute](references/ai-functions-compute.md) |
 | Run CPU benchmarks over a dedicated cluster driver SSH tunnel | [remote-compute](references/remote-compute.md) |
 
 ## Three-workspace architecture
@@ -60,6 +61,9 @@ claude-code databricks profiles [--format text|json]
 claude-code databricks import [~/.databrickscfg] [--apply] [--format text|json]
 claude-code databricks token [-p dev|qa|prod] [--auth m2m|oauth|pat] [--format text|json]
 claude-code databricks api /api/<path> [-p dev|qa|prod]
+claude-code databricks sql [<query>] [-p dev|qa|prod] [--file F] [--warehouse ID] [--param k=v]... [--limit N]
+claude-code databricks run <file.py|file.sql> [-p dev|qa|prod] [--dep pkg]... [--name slug] [--no-wait]
+claude-code databricks air submit|status|logs|cancel|pull [-p dev|qa|prod] [flags]
 claude-code databricks env [-p dev|qa|prod] [--auth m2m|oauth] [--exec -- <cmd...>]
 claude-code databricks credential --host https://<workspace>.cloud.databricks.com
 ```

@@ -1,6 +1,7 @@
 package databricks
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -23,7 +24,7 @@ const (
 	apiMaxBytes = 8 << 20
 )
 
-// APIResult is one workspace GET response; Body is the raw JSON.
+// APIResult is one workspace API response; Body is the raw JSON.
 type APIResult struct {
 	Status int
 	Body   []byte
@@ -32,6 +33,14 @@ type APIResult struct {
 // APIGet sends a GET for an /api/ path with the profile's credential; redirects stay on the workspace origin.
 func APIGet(
 	ctx context.Context, reg *registry.Registry, acq *auth.Acquirer, profile, path string,
+) (APIResult, error) {
+	return APIDo(ctx, reg, acq, profile, http.MethodGet, path, nil, apiTimeout)
+}
+
+// APIDo sends method to an /api/ path with the profile's credential; a timeout <= 0 means apiTimeout.
+func APIDo(
+	ctx context.Context, reg *registry.Registry, acq *auth.Acquirer,
+	profile, method, path string, reqBody []byte, timeout time.Duration,
 ) (APIResult, error) {
 	if err := ValidateAPIPath(path); err != nil {
 		return APIResult{}, err
@@ -51,16 +60,29 @@ func APIGet(
 	if err != nil {
 		return APIResult{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, host+path, nil)
+	var body io.Reader
+	if len(reqBody) > 0 {
+		body = bytes.NewReader(reqBody)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, host+path, body)
 	if err != nil {
 		return APIResult{}, fmt.Errorf("databricks: build request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+tok.Value)
 	req.Header.Set("Accept", "application/json")
-	client := workspaceHTTPClient(apiTimeout)
+	if len(reqBody) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if timeout <= 0 {
+		timeout = apiTimeout
+	}
+	return sendAPIRequest(workspaceHTTPClient(timeout), req, path)
+}
+
+func sendAPIRequest(client *http.Client, req *http.Request, path string) (APIResult, error) {
 	resp, err := client.Do(req)
 	if err != nil {
-		return APIResult{}, fmt.Errorf("databricks: GET %s: %w", path, httpx.SafeError(err))
+		return APIResult{}, fmt.Errorf("databricks: %s %s: %w", req.Method, path, httpx.SafeError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, apiMaxBytes))
