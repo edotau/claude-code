@@ -262,6 +262,7 @@ type HoistedPlan struct {
 }
 
 // Reviewer time by lead agent: opencode was cut at 3 min in 51 of 137 runs (D2), gemini in 5 of 9 large shards.
+// codex was cut in 3 of 50 (first text at 108 s on a large shard); a cut reviewer is not asked again, so it waits.
 const (
 	reviewerTimeDefault = 3 * time.Minute
 	ReviewerTimeSlow    = 5 * time.Minute
@@ -274,7 +275,7 @@ func ReviewerTime(plan route.RoutePlan) time.Duration {
 		return reviewerTimeDefault
 	}
 	switch plan.Hops[0].Route.Agent {
-	case route.AgentOpencode, route.AgentGemini:
+	case route.AgentOpencode, route.AgentGemini, route.AgentCodex:
 		return ReviewerTimeSlow
 	}
 	return reviewerTimeDefault
