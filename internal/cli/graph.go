@@ -699,16 +699,17 @@ const structureDoc = "docs/reference/layers.md"
 func runGraphReadme(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("readme", &g)
-	var writeFlag, checkFlag bool
+	var writeFlag, checkFlag, exitCode bool
 	fileFlag := structureDoc
 	var rulesFlag string
 	fs.BoolVar(&writeFlag, "write", false, "update the structure section in --file")
 	fs.BoolVar(&checkFlag, "check", false, "verify the structure section in --file matches the tree")
 	fs.StringVar(&fileFlag, "file", structureDoc, "file that holds the generated structure section")
 	fs.StringVar(&rulesFlag, "rules", "", "layer rules file path or '-' for stdin")
+	fs.BoolVar(&exitCode, "exit-code", false, "exit 1 when --check finds drift")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"usage: claude-code graph readme [--write|--check] [--file F] [--rules <file|->] [--format text|json]")
+		"usage: claude-code graph readme [--write|--check [--exit-code]] [--file F] [--rules <file|->] [--format text|json]")
 	if code != -1 {
 		return code
 	}
@@ -734,25 +735,24 @@ func runGraphReadme(ctx context.Context, gb GraphBackend, args []string, streams
 		fmt.Fprintf(streams.Err, "claude-code graph readme: %v\n", err)
 		return verb.ExitRuntime
 	}
-	return finishGraphReadme(streams, res, g.format, fileFlag, writeFlag, checkFlag)
+	// R40: drift is a report and exits 0; only --check --exit-code turns it into a failing exit.
+	driftCode := verb.ExitOK
+	if checkFlag && exitCode && !res.Equal {
+		driftCode = verb.ExitRuntime
+	}
+	return finishGraphReadme(streams, res, g.format, fileFlag, writeFlag, checkFlag, driftCode)
 }
 
-func finishGraphReadme(streams verb.IO, res ReadmeResult, format, fileFlag string, writeFlag, checkFlag bool) int {
+func finishGraphReadme(streams verb.IO, res ReadmeResult, format, fileFlag string, writeFlag, checkFlag bool, driftCode int) int {
 	if format == "json" {
 		if code := verb.WriteJSONExit(streams, res); code != verb.ExitOK {
 			return code
 		}
-		if checkFlag && !res.Equal {
-			return verb.ExitRuntime
-		}
-		return verb.ExitOK
+		return driftCode
 	}
 	if checkFlag {
 		formatReadmeCheckText(streams.Out, res)
-		if !res.Equal {
-			return verb.ExitRuntime
-		}
-		return verb.ExitOK
+		return driftCode
 	}
 	if writeFlag {
 		if res.Changed {

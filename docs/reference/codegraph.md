@@ -31,7 +31,7 @@ regenerates the structure map in `docs/reference/layers.md`, syncs per-repo arch
 | `graph split [path]... [--by layer\|level\|dir]` | Disjoint wave-ordered work parts (`intra_wave_edges: 0`) |
 | `graph overlaps --tasks <file\|->` | Indirect overlaps across task ownership lists |
 | `graph chunks [path]... [--target-lines]` | Dependency-ordered declaration spans |
-| `graph readme [--write\|--check]` | Regenerate or verify the structure map in `docs/reference/layers.md` |
+| `graph readme [--write\|--check [--exit-code]]` | Regenerate the structure map in `docs/reference/layers.md`, or report its drift |
 | `graph query` | Typed JSON `Query` on stdin -> `Result` on stdout |
 | `graph serve --mcp` | Stdio MCP server exposing 12 read-only tools |
 
@@ -39,8 +39,8 @@ regenerates the structure map in `docs/reference/layers.md`, syncs per-repo arch
 
 - Tiers (strongest to weakest): `exact` (`go/types`) > `extracted` (syntax/imports) > `inferred` (interface fan-out,
   co-change) > `ambiguous` (2–5 syntax candidates). Default query `--min-tier` is `inferred`.
-- `graph check` is report-only (exits 0 unless `--exit-code`, R40). Every `[[allow]]` waiver in `layers.toml`
-  requires a non-empty `reason`; unused waivers are reported as `stale_waiver`.
+- `graph check` and `graph readme --check` are report-only (exit 0 unless `--exit-code`, R40). Every `[[allow]]`
+  waiver in `layers.toml` requires a non-empty `reason`; unused waivers are reported as `stale_waiver`.
 - MCP (`graph serve --mcp`) fixes `root` to its startup checkout and runs syntax-only sync (`ReadOnlySync: true`),
   never invoking `go/packages`.
 
