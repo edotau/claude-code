@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,12 +37,21 @@ const (
 	discoverFull   = "full"
 )
 
-// freshWindow is how long a stored ok or untested row counts as current in a full run.
+// freshWindow is how long a stored ok or untested row counts as current without --all.
 const freshWindow = 7 * 24 * time.Hour
 
-// cellFresh reports whether a stored row spares its cell a call: it is not a failure and is younger than freshWindow.
+// failFreshWindow spares repeat checks from re-probing deterministic 4xx unserved/ungranted cells on every run.
+const failFreshWindow = 24 * time.Hour
+
+// cellFresh spares a cell a call: ok/untested < 7d, deterministic 4xx < 24h, transient errors never.
 func cellFresh(row reach.Check, now time.Time) bool {
-	return row.Status != reach.CheckFail && now.Sub(row.CheckedAt) < freshWindow
+	age := now.Sub(row.CheckedAt)
+	if row.Status != reach.CheckFail {
+		return age < freshWindow
+	}
+	deterministic4xx := row.HTTPStatus >= http.StatusBadRequest && row.HTTPStatus < http.StatusInternalServerError &&
+		row.HTTPStatus != http.StatusRequestTimeout && row.HTTPStatus != http.StatusTooManyRequests
+	return deterministic4xx && age < failFreshWindow
 }
 
 // callCounts is how many cells of one profile a run called and how many it left as fresh.

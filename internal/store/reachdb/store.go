@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS reach_checks (
 	http_status INTEGER NOT NULL,
 	error_kind TEXT NOT NULL,
 	checked_at TEXT NOT NULL,
-	PRIMARY KEY (provider, profile, grp, model)
+	PRIMARY KEY (provider, profile, auth, grp, model)
 );
 CREATE INDEX IF NOT EXISTS idx_reach_checks_status ON reach_checks(status);
 `
@@ -137,7 +137,7 @@ func (s *Store) Verified(ctx context.Context) ([]reach.Check, error) {
 
 func (s *Store) query(ctx context.Context, where string) ([]reach.Check, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT "+columns+" FROM reach_checks "+where+
-		" ORDER BY provider, profile, grp, model")
+		" ORDER BY provider, profile, auth, grp, model")
 	if err != nil {
 		return nil, fmt.Errorf("reachdb: query: %w", err)
 	}

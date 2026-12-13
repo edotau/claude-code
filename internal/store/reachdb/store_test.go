@@ -97,3 +97,28 @@ func TestPutAllAtomicAndReadOnlyMissing(t *testing.T) {
 		t.Fatalf("ro.Verified() = (%d, %v), want 2", len(verified), err)
 	}
 }
+
+func TestDualPrincipalCoexistence(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "reach.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	m2mRow := sampleCheck("dev", "claude-sonnet-5-5", reach.CheckOK, 200, "")
+	m2mRow.Cell.Auth = reach.AuthM2M
+	oauthRow := sampleCheck("dev", "claude-sonnet-5-5", reach.CheckFail, 403, "auth")
+	oauthRow.Cell.Auth = reach.AuthOAuth
+	if err := st.PutAll(ctx, []reach.Check{m2mRow, oauthRow}); err != nil {
+		t.Fatalf("PutAll(m2m+oauth): %v", err)
+	}
+	all, err := st.List(ctx)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("List() = (%d, %v), want 2 coexisting principal rows", len(all), err)
+	}
+	ok, err := st.Verified(ctx)
+	if err != nil || len(ok) != 1 || ok[0].Cell.Auth != reach.AuthM2M {
+		t.Fatalf("Verified() = (%+v, %v), want m2m CheckOK preserved alongside oauth CheckFail", ok, err)
+	}
+}

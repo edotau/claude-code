@@ -116,26 +116,31 @@ func TestSkipFreshHonoredInSubsetAndBypassedByAll(t *testing.T) {
 		Provider: route.ProviderDatabricks, Profile: "dev", Auth: reach.AuthM2M,
 		Group: reach.GroupServing, Model: "claude-sonnet-5-5",
 	}
-	failCell := reach.Cell{
+	transientFailCell := reach.Cell{
 		Provider: route.ProviderDatabricks, Profile: "dev", Auth: reach.AuthM2M,
 		Group: reach.GroupServing, Model: "claude-haiku-5-5",
+	}
+	unserved404Cell := reach.Cell{
+		Provider: route.ProviderDatabricks, Profile: "dev", Auth: reach.AuthM2M,
+		Group: reach.GroupGateway, Model: "grok-4-6",
 	}
 	staleCell := reach.Cell{
 		Provider: route.ProviderDatabricks, Profile: "dev", Auth: reach.AuthM2M,
 		Group: reach.GroupGateway, Model: "claude-sonnet-5-5",
 	}
 	stored := []reach.Check{
-		{Cell: okCell, Status: reach.CheckOK, CheckedAt: now.Add(-2 * time.Hour)},
-		{Cell: failCell, Status: reach.CheckFail, CheckedAt: now.Add(-1 * time.Hour)},
-		{Cell: staleCell, Status: reach.CheckOK, CheckedAt: now.Add(-8 * 24 * time.Hour)},
+		{Cell: okCell, Status: reach.CheckOK, HTTPStatus: 200, CheckedAt: now.Add(-2 * time.Hour)},
+		{Cell: transientFailCell, Status: reach.CheckFail, HTTPStatus: 429, CheckedAt: now.Add(-1 * time.Hour)},
+		{Cell: unserved404Cell, Status: reach.CheckFail, HTTPStatus: 404, CheckedAt: now.Add(-2 * time.Hour)},
+		{Cell: staleCell, Status: reach.CheckOK, HTTPStatus: 200, CheckedAt: now.Add(-8 * 24 * time.Hour)},
 	}
 	counts := map[string]*callCounts{}
 	skip := skipFresh(discoverOpts{mode: discoverSubset}, stored, counts, now)
-	if skip == nil || !skip(okCell) || skip(failCell) || skip(staleCell) {
-		t.Fatal("skipFresh(subset) should skip fresh CheckOK cell and re-probe failed/stale cells")
+	if skip == nil || !skip(okCell) || !skip(unserved404Cell) || skip(transientFailCell) || skip(staleCell) {
+		t.Fatal("skipFresh(subset) should skip fresh CheckOK + fresh 404, and re-probe transient 429 + stale cells")
 	}
-	if got := counts["databricks·dev"]; got == nil || got.skipped != 1 {
-		t.Fatalf("counts = %+v, want skipped=1", got)
+	if got := counts["databricks·dev"]; got == nil || got.skipped != 2 {
+		t.Fatalf("counts = %+v, want skipped=2", got)
 	}
 	if skipFresh(discoverOpts{mode: discoverSubset, all: true}, stored, counts, now) != nil {
 		t.Fatal("skipFresh(--all) must return nil")
