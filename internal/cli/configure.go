@@ -634,8 +634,8 @@ func runConfigureModelsCheck(ctx context.Context, a configureArgs, streams verb.
 	if err != nil {
 		return verb.FailRuntime(streams, "configure models --check", err)
 	}
-	dbxRep, err := buildDatabricksReport(ctx, env, a.all)
 	env.Close()
+	dbxRep, err := buildDatabricksReport(ctx, env.Reg, a.all)
 	if err != nil {
 		return verb.FailRuntime(streams, "configure models --check", err)
 	}
@@ -674,24 +674,15 @@ func buildModelDiscoveryCheck(dbxRep configure.DatabricksReport, inv reach.Inven
 }
 
 func runConfigureVSCodeModels(ctx context.Context, streams verb.IO) int {
-	env, err := openDbxEnv(ctx)
+	checks, cat, err := vscodeChecks(ctx)
 	if err != nil {
 		return verb.FailRuntime(streams, "configure vscode --models", err)
 	}
-	defer env.Close()
-	report, err := buildDatabricksReport(ctx, env, false)
-	if err != nil {
-		return verb.FailRuntime(streams, "configure vscode --models", err)
-	}
-	cat, _ := gateway.LoadModelCatalog(env.Store)
 	holds := filepath.Join(paths.StateDir(), "providers", "login-state.json")
 	verified, err := vscode.LoadVSCodeVerified(ctx, filepath.Join(paths.StateDir(), "providers", "reach.db"))
 	if err != nil {
 		fmt.Fprintln(streams.Err, "not verified: run claude-code gateway models --discover")
 	}
-	checks := append(gateway.UltraVSCodeChecks(ctx, env.Store, env.Reg, cat), report.Checks...)
-	checks = append(checks, gateway.AIGatewayVSCodeChecks(ctx, env.Reg, report.Checks)...)
-	checks = append(checks, gateway.GoogleVSCodeChecks(ctx, env.Store, env.Reg, cat)...)
 	out := vscode.VSCodeModels(checks, cat, verified, holds, resolveVSCodeProxyAddr(ctx), time.Now().UTC())
 	return verb.WriteJSONExit(streams, out)
 }
@@ -770,19 +761,10 @@ func applyVSCodeExtensions(ctx context.Context, home string) (*vscode.ExtensionR
 }
 
 func readyDatabricksVSCodeProfiles(ctx context.Context) ([]string, map[string]string) {
-	env, err := openDbxEnv(ctx)
+	checks, cat, err := vscodeChecks(ctx)
 	if err != nil {
 		return nil, nil
 	}
-	defer env.Close()
-	report, err := buildDatabricksReport(ctx, env, false)
-	if err != nil {
-		return nil, nil
-	}
-	cat, _ := gateway.LoadModelCatalog(env.Store)
-	checks := append(gateway.UltraVSCodeChecks(ctx, env.Store, env.Reg, cat), report.Checks...)
-	checks = append(checks, gateway.AIGatewayVSCodeChecks(ctx, env.Reg, report.Checks)...)
-	checks = append(checks, gateway.GoogleVSCodeChecks(ctx, env.Store, env.Reg, cat)...)
 	var out []string
 	labels := map[string]string{}
 	for _, ch := range vscode.VSCodeTabChecks(checks, cat) {

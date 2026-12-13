@@ -400,18 +400,37 @@ func runConfigureDatabricks(ctx context.Context, args []string, streams verb.IO)
 	if err != nil {
 		return verb.FailRuntime(streams, "configure databricks", err)
 	}
-	defer env.Close()
-	report, err := buildDatabricksReport(ctx, env, a.all)
+	env.Close()
+	report, err := buildDatabricksReport(ctx, env.Reg, a.all)
 	return renderPage(streams, a, report, err, formatDatabricksText)
 }
 
 // buildDatabricksReport lists profiles (disabled ones only with --all) and probes sign-in; a failed probe is a note.
+// vscodeChecks reads the vault-backed checks, then closes the vault before the Databricks probe can refresh a token.
+func vscodeChecks(ctx context.Context) ([]provdbx.ProfileCheck, *models.Catalog, error) {
+	env, err := openDbxEnv(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	cat, _ := gateway.LoadModelCatalog(env.Store)
+	google := gateway.GoogleVSCodeChecks(ctx, env.Store, env.Reg, cat)
+	env.Close()
+	report, err := buildDatabricksReport(ctx, env.Reg, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	checks := append(gateway.UltraVSCodeChecks(ctx, nil, env.Reg, cat), report.Checks...)
+	checks = append(checks, gateway.AIGatewayVSCodeChecks(ctx, env.Reg, report.Checks)...)
+	return append(checks, google...), cat, nil
+}
+
 // openDbxEnv opens the default vault (optional) and provider registry for the configure pages.
 func openDbxEnv(ctx context.Context) (dbx.Env, error) { return dbx.OpenEnv(ctx, "", false) }
 
-func buildDatabricksReport(ctx context.Context, env dbx.Env, all bool) (configure.DatabricksReport, error) {
+// It takes no vault handle: a probe may refresh an OAuth token under the write lock a caller's read handle blocks.
+func buildDatabricksReport(ctx context.Context, reg *registry.Registry, all bool) (configure.DatabricksReport, error) {
 	report := configure.DatabricksReport{Profiles: []provdbx.ProfileInfo{}, Checks: []provdbx.ProfileCheck{}}
-	infos, err := provdbx.ProfilesWith("", env.Reg)
+	infos, err := provdbx.ProfilesWith("", reg)
 	if err != nil {
 		return report, err
 	}
@@ -420,7 +439,7 @@ func buildDatabricksReport(ctx context.Context, env dbx.Env, all bool) (configur
 			report.Profiles = append(report.Profiles, info)
 		}
 	}
-	checks, err := dbx.ExecCheck(ctx, env, "")
+	checks, err := dbx.ExecCheck(ctx, dbx.Env{Reg: reg}, "")
 	if err != nil {
 		report.Note = "sign-in state unavailable: " + err.Error()
 	}
