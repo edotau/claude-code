@@ -27,15 +27,26 @@ import (
 	"github.com/edotau/claude-code/internal/workflow"
 )
 
-const planRunUsage = "claude-code plan run [--dry-run] [--concurrency N] [--workdir DIR] [--format text|json] <file>"
+const planRunUsage = "claude-code plan run [--dry-run] [--ignore-preflight] [--concurrency N] [--workdir DIR]\n" +
+	"       [--format text|json] <file>"
 
 type planRunPreview struct {
-	Plan   ids.PlanID       `json:"plan"`
-	RunID  ids.RunID        `json:"run_id"`
-	Waves  [][]ids.OrderKey `json:"waves"`
-	Ready  []ids.OrderKey   `json:"ready"`
-	Edges  []subagents.Edge `json:"edges,omitempty"`
-	Orders int              `json:"orders"`
+	Plan      ids.PlanID       `json:"plan"`
+	RunID     ids.RunID        `json:"run_id"`
+	Waves     [][]ids.OrderKey `json:"waves"`
+	Ready     []ids.OrderKey   `json:"ready"`
+	Edges     []subagents.Edge `json:"edges,omitempty"`
+	Orders    int              `json:"orders"`
+	Preflight []preflightRow   `json:"preflight"`
+}
+
+// preflightRow is one open order's route as plan run resolves it before any order starts; Reason is set when none.
+type preflightRow struct {
+	Order  ids.OrderKey  `json:"order"`
+	Agent  route.AgentID `json:"agent,omitempty"`
+	Served route.ModelID `json:"served,omitempty"`
+	Login  route.LoginID `json:"login,omitempty"`
+	Reason string        `json:"reason,omitempty"`
 }
 
 func runPlanRun(ctx context.Context, args []string, streams verb.IO) int {
@@ -46,6 +57,7 @@ func runPlanRun(ctx context.Context, args []string, streams verb.IO) int {
 	workdir := fs.String("workdir", "", "working directory for order dispatches")
 	stateDir := fs.String("state-dir", "", "state directory override for run logs")
 	format := fs.String("format", "text", "output format (text|json)")
+	ignore := fs.Bool("ignore-preflight", false, "start even when an open order has no route (owner override)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(planRunUsage))
 	if code != -1 {
 		return code
@@ -67,8 +79,12 @@ func runPlanRun(ctx context.Context, args []string, streams verb.IO) int {
 		return verb.FailRuntime(streams, "plan run", err)
 	}
 	runID := newPlanRunID(time.Now())
+	rows := preflightOrders(ctx, orders, states)
 	if *dryRun {
-		return renderPlanRunPreview(streams, *format, doc, runID, dag, states)
+		return renderPlanRunPreview(streams, *format, doc, runID, dag, states, rows)
+	}
+	if code := reportPreflight(streams, doc.ID, rows, *ignore); code != -1 {
+		return code
 	}
 	return executePlanRun(ctx, streams, doc, orders, runID, *concurrency, *workdir, cmp.Or(*stateDir, paths.StateDir()), *format)
 }
@@ -93,7 +109,7 @@ func newPlanRunID(now time.Time) ids.RunID {
 
 func renderPlanRunPreview(
 	streams verb.IO, format string, doc plan.PlanDoc, runID ids.RunID,
-	dag *workflow.OrderDAG, states map[ids.OrderKey]status.WorkStatus,
+	dag *workflow.OrderDAG, states map[ids.OrderKey]status.WorkStatus, rows []preflightRow,
 ) int {
 	waves, err := dag.Waves()
 	if err != nil {
@@ -106,6 +122,7 @@ func renderPlanRunPreview(
 	}
 	prev := planRunPreview{
 		Plan: doc.ID, RunID: runID, Waves: waves, Ready: readyKeys, Edges: dag.Edges(), Orders: len(doc.Tasks),
+		Preflight: rows,
 	}
 	if format == "json" {
 		return verb.WriteJSONExit(streams, prev)
@@ -118,6 +135,7 @@ func renderPlanRunPreview(
 		}
 		fmt.Fprintln(streams.Out, textx.Truncate(fmt.Sprintf("  wave %d: %s", i+1, strings.Join(parts, ", ")), 80))
 	}
+	writePreflight(streams.Out, rows)
 	return verb.ExitOK
 }
 
@@ -174,13 +192,7 @@ func executePlanRun(
 func runScheduledOrder(
 	ctx context.Context, reg *agents.DriverRegistry, workdir string, ord subagents.Order,
 ) (subagents.Completion, error) {
-	rf := gateway.ResolveFlags{
-		Provider: string(ord.Route.Provider), Profile: string(ord.Route.Profile),
-		Model: string(ord.Route.Model), Runner: string(ord.Route.Runner),
-		Tier: string(ord.Route.Tier), Effort: string(ord.Route.Effort),
-		Pool: string(ord.Route.Pool), Fallback: string(ord.Route.Fallback),
-		Direct: ord.Route.Direct, Batch: true, Task: orderPrompt(ord),
-	}
+	rf := orderFlags(ord)
 	rp, err := gateway.PlanOrWiden(ctx, ord.Route.Agent, gateway.WithProfileProvider(ctx, rf))
 	if err != nil {
 		return subagents.Completion{Status: status.DispatchFailed, Error: err.Error()}, err
@@ -197,6 +209,87 @@ func runScheduledOrder(
 		Plan: rp, Workdir: workdir, Prompt: rf.Task, Owns: ord.Owns, Role: role, Tools: true, OutputSchema: schema,
 	})
 	return res.Completion, err
+}
+
+// orderFlags is the gateway request an order's route block makes, shared by the preflight and the run.
+func orderFlags(ord subagents.Order) gateway.ResolveFlags {
+	return gateway.ResolveFlags{
+		Provider: string(ord.Route.Provider), Profile: string(ord.Route.Profile),
+		Model: string(ord.Route.Model), Runner: string(ord.Route.Runner),
+		Tier: string(ord.Route.Tier), Effort: string(ord.Route.Effort),
+		Pool: string(ord.Route.Pool), Fallback: string(ord.Route.Fallback),
+		Direct: ord.Route.Direct, Batch: true, Task: orderPrompt(ord),
+	}
+}
+
+// preflightOrders plans every order not yet passed the way runScheduledOrder will, widening as it does, so a
+// missing route shows before any order spends work.
+func preflightOrders(ctx context.Context, orders []subagents.Order, states map[ids.OrderKey]status.WorkStatus) []preflightRow {
+	var rows []preflightRow
+	for _, ord := range orders {
+		if states[ord.Key] == status.WorkPassed {
+			continue
+		}
+		row := preflightRow{Order: ord.Key, Agent: ord.Route.Agent}
+		rp, err := gateway.PlanOrWiden(ctx, ord.Route.Agent, gateway.WithProfileProvider(ctx, orderFlags(ord)))
+		hop, ok := rp.Primary()
+		switch {
+		case err != nil:
+			row.Reason = err.Error()
+		case !ok:
+			row.Reason = cmp.Or(rp.Reason, skipText(rp.Skipped), "no route")
+		default:
+			row.Agent, row.Served, row.Login = hop.Route.Agent, cmp.Or(hop.Route.Served, hop.Route.Model), hop.Route.Login
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// skipText joins the planner's first skip reasons so an empty plan says which gate dropped each candidate.
+func skipText(skipped []route.SkipReason) string {
+	parts := make([]string, 0, min(len(skipped), 3))
+	for _, s := range skipped[:min(len(skipped), 3)] {
+		parts = append(parts, s.Gate+": "+s.Reason)
+	}
+	return strings.Join(parts, "; ")
+}
+
+// reportPreflight prints the preflight and, when an open order has no route, fails the whole plan before any order
+// starts (owner, 2026-12-13); --ignore-preflight is the owner's override. It returns -1 to go on.
+func reportPreflight(streams verb.IO, planID ids.PlanID, rows []preflightRow, ignore bool) int {
+	unresolved := 0
+	for _, r := range rows {
+		if r.Reason != "" {
+			unresolved++
+		}
+	}
+	if unresolved == 0 {
+		return -1
+	}
+	writePreflight(streams.Err, rows)
+	if ignore {
+		fmt.Fprintf(streams.Err, "plan run: %d order(s) have no route; starting anyway (--ignore-preflight)\n", unresolved)
+		return -1
+	}
+	fmt.Fprintf(streams.Err, "plan run %s: %d order(s) have no route; nothing started. Fix the route or login, "+
+		"or pass --ignore-preflight\n", planID, unresolved)
+	return verb.ExitRuntime
+}
+
+func writePreflight(w io.Writer, rows []preflightRow) {
+	if len(rows) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "  preflight:")
+	for _, r := range rows {
+		if r.Reason == "" {
+			fmt.Fprintln(w, textx.Truncate(fmt.Sprintf("    %s %s → %s on %s", r.Order, r.Agent, r.Served, r.Login), 120))
+			continue
+		}
+		fmt.Fprintf(w, "    %s %s: no route\n", r.Order, r.Agent)
+		verb.WriteLine(w, textx.WrapIndent(strings.Join(strings.Fields(r.Reason), " "), 100, 8))
+	}
 }
 
 // orderPrompt renders the task's brief, filling what a plan's scalar brief leaves out from the order itself.

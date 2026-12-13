@@ -362,7 +362,7 @@ type planCheckIn struct {
 }
 
 // checkPlan reports one plan against the template: its stage, what is open and each finding with its line.
-func checkPlan(_ context.Context, in planCheckIn) (plan.Report, error) {
+func checkPlan(ctx context.Context, in planCheckIn) (plan.Report, error) {
 	shape, err := planShape()
 	if err != nil {
 		return plan.Report{}, err
@@ -371,7 +371,41 @@ func checkPlan(_ context.Context, in planCheckIn) (plan.Report, error) {
 	if err != nil {
 		return plan.Report{}, fmt.Errorf("read plan: %w", err)
 	}
-	return plan.Check(shape, in.Path, src), nil
+	rep := plan.Check(shape, in.Path, src)
+	if rep.Stage == plan.StageTasks || rep.Stage == plan.StageReady {
+		rep = withPreflight(ctx, rep)
+	}
+	return rep, nil
+}
+
+// withPreflight resolves every open task's route while planning (owner, 2026-12-13): a task with no route is a
+// finding that holds the draft below stage ready, so a plan is not filed until its routes resolve.
+func withPreflight(ctx context.Context, rep plan.Report) plan.Report {
+	doc, err := plan.Read(rep.Path)
+	if err != nil {
+		return rep // the template check already reports why the plan does not parse
+	}
+	orders, states, err := planOrders(doc)
+	if err != nil {
+		return rep
+	}
+	lines := make(map[ids.OrderKey]int, len(doc.Tasks))
+	for _, t := range doc.Tasks {
+		lines[t.ID] = t.Line
+	}
+	for _, r := range preflightOrders(ctx, orders, states) {
+		if r.Reason == "" {
+			continue
+		}
+		rep.Findings = append(rep.Findings, analyze.Finding{File: rep.Path, Line: lines[r.Order], Rule: "plan-preflight",
+			Severity: status.SeverityHigh, Message: fmt.Sprintf("task %s (%s) has no route: %s", r.Order, r.Agent,
+				strings.Join(strings.Fields(r.Reason), " "))})
+	}
+	if len(rep.Findings) > 0 && rep.Stage == plan.StageReady {
+		rep.Stage, rep.Ready = plan.StageTasks, false
+		rep.Next = "fix each plan-preflight route or login, then check again; plan run checks once more before it starts"
+	}
+	return rep
 }
 
 // planShape reads what docs/templates/plan.md fixes for every plan; a template edit changes the check with no build.
