@@ -21,6 +21,8 @@ const (
 	autoloadHeadBytes = 4 << 10
 	autoloadMaxBytes  = 6 << 10
 	autoloadLog       = "handoff-autoload.jsonl"
+	claimLockTries    = 20 // with claimLockWait, a first prompt waits at most 200 ms for the handoff's lock
+	claimLockWait     = 10 * time.Millisecond
 )
 
 // sessionAgent is the agent CLI this session runs under, from the hook dialect; "unknown" for a runner such as pi,
@@ -119,14 +121,18 @@ func (h *handler) offerHandoff(path string, agent route.AgentID, repo, session s
 	if !ok { // claimed between the first read and the lock
 		return "", false
 	}
+	// The marker comes first: a session that loads a handoff without one could never claim it or learn it was taken.
+	marker := h.offerFile(session)
+	if err := fsx.WriteAtomic(marker, []byte(path+"\n"), 0o600); err != nil {
+		h.autoloadNote("skip", path, session, "offer marker: "+err.Error())
+		return "", false
+	}
 	offer := memo.HandoffClaim{Session: session, At: h.opts.Now()}
 	if !h.rewriteHeader(path, body, session, offer.OfferLine()) {
+		_ = os.Remove(marker)
 		return "", false
 	}
 	h.autoloadNote("offered", path, session, string(agent))
-	if err := fsx.WriteAtomic(h.offerFile(session), []byte(path+"\n"), 0o600); err != nil {
-		h.autoloadNote("skip", path, session, "offer marker: "+err.Error()) // loaded, but its first prompt claims nothing
-	}
 	return body, true
 }
 
@@ -157,6 +163,10 @@ func (h *handler) settleOffer(session string) string {
 // busy or the claim could not be written, so the next prompt tries again.
 func (h *handler) claimOffered(path, session string) (note string, done bool) {
 	unlock, free := fsx.TryLock(path)
+	for try := 0; !free && try < claimLockTries; try++ { // a header write holds the lock for milliseconds
+		time.Sleep(claimLockWait)
+		unlock, free = fsx.TryLock(path)
+	}
 	if !free {
 		h.autoloadNote("skip", path, session, "another session is writing its header; the next prompt claims it")
 		return "", false
