@@ -27,13 +27,8 @@ verify: go vet ./internal/dispatch/exec
 
 ## Dispatch and verify
 
-- `claude-code plan ready <plan>` lists tasks whose dependencies are done, in declaration order: that is the wave.
-- Mark a task in progress as you send it: `claude-code plan tick <plan> <id>`. Send every ready, disjoint task
-  together, each with a complete brief per [prompts.md](prompts.md).
-- Confirm each return as it arrives: read the diff (changed files within `owns`), re-run one claim and the task's
-  `verify`, then mark it done with `claude-code plan tick <plan> <id> --sha <lane commit>`. A return that fails stays
-  open with the reason named; never save the marks for the end of the run.
-- A task decided against is struck with its reason: `plan tick <plan> <id> --strike "<why>"`.
+`claude-code plan run <plan>` dispatches, verifies, ticks, reviews and lands a plan's tasks ([SKILL.md](../SKILL.md) →
+Phase 2). A task decided against is struck with `plan tick <plan> <id> --strike "<why>"`.
 
 ## Owner layer (the contract)
 
@@ -50,43 +45,18 @@ optional `parent` with `children` for a fleet.
 
 The owner judges the evidence; a quick look does not replace executed checks. No CLI verb writes contracts yet.
 
-## Wave loop
+## Partition and judgment
 
-The main session plans waves, dispatches, decides and integrates:
+- **Partition:** `claude-code graph split <path>...` (waves are import levels; `--by dir|level|layer`); its parts
+  become the plan's tasks.
+- Act on routine decisions and record them as `DECISION:` lines. Give briefs verified context and a line budget; a
+  leaf reports a need for another leaf's file instead of editing it.
 
-1. **Partition:** `claude-code graph split <path>...` (waves are import levels; `--by dir|level|layer`); its parts
-   become the plan's tasks.
-2. Dispatch each ready task when its dependencies and owned files are free; refill after every hand-back. Leaves run
-   static checks (`go build`, `go vet`, `claude-code graph check`) and return the typed hand-back.
-3. Review each lane (`claude-code review run`), land it (`docs/reference/workflow.md`), then start the next wave from the
-   head that contains it.
-4. Act on routine decisions and record them as `DECISION:` lines.
-5. Give briefs verified context and a line budget. A leaf leaves production files another leaf owns alone and
-   reports the need instead.
+## Running and watching
 
-## Dispatch table
-
-Write it before the first dispatch of a multi-part request (after its dated plan), re-check it on every hand-back
-and every new user message (merge new asks into it; never serve requests in arrival order), and dispatch every
-ready row in one message.
-
-| Task | Owns | After | Agent |
-| --- | --- | --- | --- |
-| A: fix flag parse | `internal/cli/args.go` | none | claude |
-| B: fix flag help | `internal/cli/args.go` | A (queue 2 of 2) | claude (after A) |
-| C: add retry | `internal/net/retry.go` | none | codex |
-| D: `claude-code review run` | lane diffs A–C | A–C done | other families |
-| E: land + fixes | landed packages | D clean | main session |
-
-- **Hot file:** when 2+ queued tasks own one file, first dispatch a split (extract by function into a new file in the
-  same package, behaviour unchanged) so they run in parallel; if not worth it, show that file's queue and length.
-- **File queue:** past 2 queued items on one file, start a second leaf on a different file instead of a third item.
-- **Know what leaves hold:** every report lists the files actually changed; while a leaf runs,
-  `git -C <lane> status --short`, `claude-code agents claims --ls` and `claude-code agents dashboard --tree`
-  show what is dirty, who claims it and what is running.
-- **Checks occupy the tree, not the dispatcher:** while a long build or live check runs, keep dispatching reads and
-  work in other lanes; hold only the commits.
-- **Scouts** run beside edit work; a research scout uses `skills/web-explorer/SKILL.md` for prior art and docs.
+- Hot file (2+ queued tasks on one file): split it by function first, behaviour unchanged, or show its queue length.
+- While a leaf runs: `git -C <lane> status --short`, `claude-code agents claims --ls`, `claude-code agents dashboard --tree`.
+- Long builds and live checks hold the commits, not the dispatcher.
 
 ## Unit files (worktrees only)
 
@@ -102,6 +72,5 @@ converges in the lane before it lands; the main checkout never sees a unit file.
 
 ## Scenarios
 
-- **Normal:** dispatch disjoint leaves, check each return, review, land, tick.
 - **Failure:** report a failed or cut-off leaf (dispatch id, lane, files, where it stopped) and send the rest as a
   narrower task, or continue it from its files.

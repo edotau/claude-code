@@ -51,14 +51,14 @@ Every request that reaches dispatch runs these four in order. Go computes what i
    pass child summaries to parent scouts; edit owned files in the lane; return the hand-back and any failed scouts.
 4. **Verify contracts.** On each return and once at the end, re-read every contract or blueprint written and check
    each `[file:symbol]` citation (`claude-code graph symbol <name>`), each relative link and each verify command
-   against the tree. A confirmed plan task is ticked at once: `claude-code plan tick <plan> <id> --sha <commit>`.
+   against the tree. Ad-hoc work ticks a plan task with `claude-code plan tick <plan> <id> --sha <commit>`.
 
 ## Who holds the plan
 
 | Shape | The plan lives in | Use when |
 | --- | --- | --- |
 | Subagent / skill | the main session, turn by turn | the next step depends on what the last one found |
-| Plan waves | plan task lines (`claude-code plan ready <plan>`) | steps are known up front |
+| Plan waves | plan task lines (`claude-code plan run <plan>`) | steps are known up front |
 | Typed workflow | `SKILL.md` stages or `internal/workflow` | `Goroutines`/`Parallel`/`DAG`/`ConcurrentAgent` + `loop:` |
 
 Use `claude-code agents dispatch` (`--brief`, `--wave`, `--mode fan-out|goroutines|tournament|loop`, `--max-iter`, `--until`,
@@ -93,7 +93,7 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
 | Which agent, model, route | [Agent selection and dispatch flags](references/agent-verbs.md#choose-an-agent) |
 | Same question, many angles · other route | Separate leaves; choose each [route](references/agent-verbs.md#overlay) |
 | Goroutines DAG · plan · tournament | [patterns.md](references/patterns.md) |
-| A plan's waves | `plan ready` per wave; [lane-orchestrator.md](references/lane-orchestrator.md) |
+| A plan's tasks | `claude-code plan run <plan>`; [lane-orchestrator.md](references/lane-orchestrator.md) |
 | Records, events, messages, live sessions | [agent-runtime.md](references/agent-runtime.md) |
 | Route keys, fallback, abilities, efficiency | [agent-verbs.md](references/agent-verbs.md#overlay) |
 | Latency eval loop, levers, Anthropic vs Databricks wire matrix | [latency-optimization.md](references/latency-optimization.md) |
@@ -105,19 +105,17 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
 - **Ownership:** one writer per file, split by directory; leaves stay terminal; root files (`go.mod`, `Makefile`,
   `CLAUDE.md`, `README.md`, `internal/cli/root.go`) stay with the main session.
 
-### Phase 2: dispatch — concurrency and owner layer
+### Phase 2: dispatch — plans, concurrency and owner layer
 
-- **Concurrency:** start ready-wave parts together and refill on hand-back. `kind: fan_out` runs up to `max_parallel`
-  (default 5), verifies disjoint `owns`, and forks memory via COW `SessionForker`. Right-size `--tier`, batch read-only
-  read-only sweeps, and use `--parallel-policy fail_fast` when one failure invalidates siblings
-  ([agent-verbs.md](references/agent-verbs.md#performance-and-route-efficiency),
+- **A plan's tasks:** `claude-code plan run <plan>` (a lane per task, verify gate, tick with the SHA, one end review,
+  land; `--concurrency` default 2; `--dry-run` prints waves; stops before `plan archive`).
+- **Concurrency (other fan-out):** `kind: fan_out` runs up to `max_parallel` (default 5) over disjoint `owns`. Tune with
+  `--tier` and `--parallel-policy fail_fast` ([agent-verbs.md](references/agent-verbs.md#performance-and-route-efficiency),
   [latency-optimization.md](references/latency-optimization.md)).
 - **Databricks pool:** when the prompt names Databricks (or for standing subagent fan-out in a first-party session),
   dispatch via `claude-code agents dispatch --pool databricks` so every leaf uses `/serving-endpoints` (never AI
   Gateway or first-party pins). Confirm with `gateway resolve <agent> --pool databricks`; cap wide waves with
   `--provider-slots databricks=2`.
-- **One lane per task:** each writing leaf works in its own linked worktree (`docs/reference/workflow.md` → Worktree
-  Lanes). Reviewers come from a model family other than the author's: `claude-code review run`.
 - **Owner layer:** a contract (`internal/dispatch/contract`) records the unit, owned paths, limits, and holders; only
   the owning session closes it, never the dispatch's hand-back ([lane-orchestrator.md](references/lane-orchestrator.md)).
 - **Coordination:** `claude-code agents claims --add|--ls` manages advisory claims; notify live holders via
@@ -129,10 +127,9 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
   to a still-running owner; a cut-off leaf's work is continued from its files, not re-sent unchanged.
 - **Check every return yourself:** record fields, the diff within owned paths, and one claim re-run
   ([prompts.md](references/prompts.md) → Checking a return). Findings go straight back to fixing.
-- **Review and land:** `claude-code review run --base <b> --head <h> --author-family <f>` on the lane diff, then land
-  (`worktree land --clean`) and tick the plan task. Additional review-fix rounds (`2..3`) run asynchronously via
-  `claude-code review fix` / `--async-fix` in ONE reused `review-fixes` worktree so ready tasks are never blocked;
-  past round 3 only `CRITICAL` and concrete bugs block while remaining items go to `memory/techdebt/`.
+- **Review and land (other fan-out):** `claude-code review run --base <b> --head <h> --author-family <f>`, then
+  `worktree land --clean`. Past review round 3, only `CRITICAL` and concrete bugs block; the rest goes to
+  `memory/techdebt/`.
 
 ## Shared tree
 
