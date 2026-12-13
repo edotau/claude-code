@@ -33,6 +33,7 @@ type DispatchRun struct {
 	Role         subagents.BriefRole
 	parent       ids.DispatchID
 	sessionID    string
+	takeoverOf   ids.DispatchID // set: run as a takeover of that record (exec.Supervisor.Takeover)
 	dispatchID   ids.DispatchID
 	taskKey      string
 	timeout      time.Duration
@@ -125,7 +126,13 @@ func runConfiguredDispatch(
 	if hold != nil {
 		sup = sup.WithHolder(hold.holder)
 	}
-	res, runErr := sup.Run(ctx, spec, hops)
+	var res dispatchexec.Result
+	var runErr error
+	if run.takeoverOf != "" {
+		res, runErr = sup.Takeover(ctx, run.takeoverOf, spec, hops)
+	} else {
+		res, runErr = sup.Run(ctx, spec, hops)
+	}
 	_ = settleDispatchContract(cStore, cid, res, runErr)
 	if hold != nil {
 		if runErr != nil || res.Completion.Status != status.DispatchOK {

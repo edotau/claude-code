@@ -338,7 +338,7 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
 ```bash
 claude-code agents abilities [--format text|json]                    # native rows per agent plus the harness row
 claude-code agents dispatch [--background] [--agent A] [--provider P] [--profile P] [--model M] [--runner R]
-  [--tier T] [--effort E] [--pool P] [--fallback F] [--direct] [--role R] [--session ID] [--timeout D]
+  [--tier T] [--effort E] [--pool P] [--fallback F] [--direct] [--role R] [--session ID] [--takeover ID] [--timeout D]
   [--ability K[=V]]... [--workdir D] [--brief <file|->]... [--policy fail-fast|collect-all] [--collector D]
   [--pool-role middle|leaf] [--peer NAME] [--dry-run] [--format text|json] -- <task>
 claude-code agents wait [--timeout D] [--peer NAME] <id>...
@@ -355,6 +355,14 @@ claude-code agents migrate --discover | --from A[,B|all] --to C[,D|all] [--kind 
   [--conflict skip|prefix|replace] [--plugin-name N] [--link] [--flatten-rules] [--bridge-sse] [--apply] | --rollback RUN
 claude-code agents msg|claims|asks|failures                           # messages, advisory claims, owner asks, failures
 ```
+
+`agents dispatch --takeover <id>` continues a stopped or lost dispatch: it takes the prior's agent, workdir, lane,
+login and model (route flags given win), resumes its vendor session when every hop is the prior's agent and runner,
+and prefaces the prompt with where the prior stopped. A sweep (`agents status --reap`, `agents wait`, `agents
+dashboard`, the dispatch band's poll) that marks a record `lost` starts one background takeover of it, as the
+prior's owner session so the row shows in that session's band; a takeover is never itself taken over, and a lost
+record with no `session_id` is left to the owner session (owner, 2026-12-13). The record keeps `session_id` from
+the stream's first mention, so a run killed mid-way can resume.
 
 `agents dispatch --pool-role middle|leaf` runs the dispatch as a tier of the active agent pool: the tier's route
 (`opencode` on `serve` for the middle, runner `pi` on the Databricks pool at tier `fast` for a leaf) fills every route

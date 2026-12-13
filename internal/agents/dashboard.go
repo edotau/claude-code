@@ -110,7 +110,7 @@ func readSettled(dir string) tree.ReadResult {
 	for _, record := range read.Records {
 		d := record.Dispatch
 		if d != nil && d.Status == status.DispatchRunning && d.PID > 0 && d.PIDStart != "" && !proc.Alive(d.PID, d.PIDStart) {
-			tree.NewReaper(dir).Reap()
+			takeOverLost(dir, tree.NewReaper(dir).Reap().Changed)
 			return tree.NewReader(dir).Read()
 		}
 	}

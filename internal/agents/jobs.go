@@ -67,7 +67,7 @@ func lookupDispatches(read tree.ReadResult, want []string) []dispatchRow {
 }
 
 // settleRunning reports whether any row still runs; a running row whose process is gone is reaped and reads lost.
-func settleRunning(rows []dispatchRow, reaper *tree.Reaper) bool {
+func settleRunning(rows []dispatchRow, dir string, reaper *tree.Reaper) bool {
 	pending, reaped := false, false
 	for i := range rows {
 		d := rows[i].Dispatch
@@ -79,7 +79,7 @@ func settleRunning(rows []dispatchRow, reaper *tree.Reaper) bool {
 			continue
 		}
 		if !reaped {
-			reaper.Reap()
+			takeOverLost(dir, reaper.Reap().Changed)
 			reaped = true
 		}
 		rows[i].Status, rows[i].Note = string(status.DispatchLost), "supervisor process is gone"
@@ -99,7 +99,7 @@ func waitDispatches(ctx context.Context, dir string, want []string, timeout time
 	defer ticker.Stop()
 	for {
 		rows := lookupDispatches(reader.Read(), want)
-		if !settleRunning(rows, reaper) {
+		if !settleRunning(rows, dir, reaper) {
 			return rows
 		}
 		select {

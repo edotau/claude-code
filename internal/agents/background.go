@@ -49,6 +49,10 @@ func readDispatchTask(pos []string, in io.Reader) (string, error) {
 
 // resolveDispatchTask sets the task text from --brief, --context packs and positional text; returns -1 when ok.
 func resolveDispatchTask(df *dispatchFlags, pos []string, streams verb.IO) int {
+	pos, err := applyTakeover(df, pos)
+	if err != nil {
+		return verb.FailRuntime(streams, "agents dispatch", err)
+	}
 	var packNames []string
 	if len(df.briefs) == 1 {
 		b, err := readBrief(df.briefs[0], streams.In)
@@ -296,6 +300,7 @@ func buildChildDispatchArgs(df dispatchFlags, id ids.DispatchID, workdir string)
 		{"--role", df.role}, {"--agent-type", df.agentType}, {"--agents-dir", df.agentsDir},
 		{"--parent", cmp.Or(df.parent, os.Getenv(DispatchIDEnv))},
 		{"--session", df.session},
+		{"--takeover", df.takeover},
 		{"--scan-gate", df.scanGate},
 	}
 	for _, p := range pairs {
