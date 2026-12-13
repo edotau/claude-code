@@ -29,6 +29,7 @@ type run struct {
 	closeOnce    sync.Once
 	done         chan struct{}
 	comp         subagents.Completion
+	terminal     bool
 	started      time.Time
 	firstTokenMS int64
 	text         strings.Builder
@@ -144,11 +145,12 @@ func (r *run) partial() string {
 
 // finish records the result, emits done and closes the event channel; only the reader goroutine calls it.
 func (r *run) finish(st status.DispatchStatus, kind status.ErrorKind, errText, answer string) {
-	if r.canceled.Load() && st != status.DispatchOK {
-		st, kind = status.DispatchCanceled, status.ErrCanceled
+	if r.canceled.Load() {
+		st, kind, errText = status.DispatchCanceled, status.ErrCanceled, firstOf(errText, "canceled")
 	}
 	r.comp = subagents.Completion{Trace: r.spec.Trace, Status: st, ErrorKind: kind, Error: errText, Route: r.spec.Route,
 		Budget: r.spec.Budget, Usage: r.usage, Abilities: r.spec.Abilities, FirstTokenMS: r.firstTokenMS, At: time.Now()}
+	r.comp.Evidence.SetTerminal(r.terminal)
 	if st == status.DispatchOK {
 		r.comp.Answer = answer
 	} else {

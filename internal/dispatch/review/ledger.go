@@ -216,6 +216,8 @@ func openLedger(cfg Config, patchID string) (Ledger, error) {
 }
 
 func writeReceipt(ctx context.Context, repo, patchID string, payload []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	for range 3 {
 		old, _, err := gitx.ReadRef(ctx, repo, gitx.ReviewRef(patchID))
 		if err != nil {

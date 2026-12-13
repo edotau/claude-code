@@ -154,6 +154,14 @@ func judgeRound(round subagents.ReviewRound, bar status.Severity, settled map[id
 			return status.ReviewFixRequired
 		}
 	}
+	for _, shard := range round.Coverage {
+		if len(shard.Families) < shard.Required {
+			return status.ReviewUnjudged
+		}
+	}
+	if len(round.Coverage) > 0 && round.Coverage[0].Quorum && len(round.Reviewers) > 0 {
+		return status.ReviewShip
+	}
 	judged := make(map[string]bool, len(round.Reviewers))
 	for _, run := range round.Reviewers {
 		judged[run.Shard] = judged[run.Shard] || run.Status == status.ReviewerJudged

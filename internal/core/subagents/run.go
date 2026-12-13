@@ -125,25 +125,47 @@ type Collector struct {
 
 // Order is one authored work definition; ID and Status may be filled by a runtime projection.
 type Order struct {
-	ID       ids.OrderID       `json:"id,omitempty"`
-	Key      ids.OrderKey      `json:"key"`
-	Title    string            `json:"title"`
-	Phase    string            `json:"phase,omitempty"`
-	Owns     []string          `json:"owns,omitempty"`
-	After    []ids.OrderKey    `json:"after,omitempty"`
-	Gates    []ids.GateKey     `json:"gates,omitempty"`
-	Hold     string            `json:"hold,omitempty"`
-	Flow     string            `json:"flow,omitempty"`
-	Route    route.Overlay     `json:"route,omitzero"`
-	Budget   meter.BudgetSpec  `json:"budget,omitzero"`
-	Status   status.WorkStatus `json:"status,omitempty"`
-	Lane     ids.LaneName      `json:"lane,omitempty"`
-	BaseRef  string            `json:"base_ref,omitempty"`
-	Verify   string            `json:"verify,omitempty"`
-	Findings string            `json:"findings,omitempty"`
-	Brief    *Brief            `json:"brief,omitempty"`
-	Manual   bool              `json:"manual,omitempty"`
-	Inline   bool              `json:"inline,omitempty"`
+	Predecessors []OrderEvidence   `json:"predecessors,omitempty"`
+	ID           ids.OrderID       `json:"id,omitempty"`
+	Key          ids.OrderKey      `json:"key"`
+	Title        string            `json:"title"`
+	Phase        string            `json:"phase,omitempty"`
+	Owns         []string          `json:"owns,omitempty"`
+	After        []ids.OrderKey    `json:"after,omitempty"`
+	Gates        []ids.GateKey     `json:"gates,omitempty"`
+	Hold         string            `json:"hold,omitempty"`
+	Flow         string            `json:"flow,omitempty"`
+	Route        route.Overlay     `json:"route,omitzero"`
+	Budget       meter.BudgetSpec  `json:"budget,omitzero"`
+	Status       status.WorkStatus `json:"status,omitempty"`
+	Lane         ids.LaneName      `json:"lane,omitempty"`
+	BaseRef      string            `json:"base_ref,omitempty"`
+	Verify       string            `json:"verify,omitempty"`
+	Findings     string            `json:"findings,omitempty"`
+	Brief        *Brief            `json:"brief,omitempty"`
+	Manual       bool              `json:"manual,omitempty"`
+	Inline       bool              `json:"inline,omitempty"`
+}
+
+type OrderEvidence struct {
+	Identity  string       `json:"identity,omitempty"`
+	Pending   bool         `json:"pending,omitempty"`
+	Collector string       `json:"collector,omitempty"`
+	Tip       string       `json:"tip,omitempty"`
+	Schema    int          `json:"schema"`
+	Key       ids.OrderKey `json:"key"`
+	Commit    string       `json:"commit"`
+	Check     string       `json:"check,omitempty"`
+	Summary   string       `json:"summary,omitempty"`
+	Unfixed   []string     `json:"unfixed,omitempty"`
+}
+
+type Integration struct {
+	Status    string `json:"status"`
+	Partial   bool   `json:"partial"`
+	Collector string `json:"collector,omitempty"`
+	Reviewed  string `json:"reviewed,omitempty"`
+	Landed    string `json:"landed,omitempty"`
 }
 
 // Step is one member of a stage round; only its last attempt may supply the accepted Outcome.

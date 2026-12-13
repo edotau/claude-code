@@ -97,6 +97,9 @@ export type DispatchEvent = {
 }
 
 export type TreeRow = {
+  readonly progressAt?: number
+  readonly activeTools?: number
+  readonly evidenceNote?: string
   readonly id: string
   readonly status: string
   readonly agent: string
@@ -179,8 +182,15 @@ export const detail = (model: string, what: string): string => {
 
 export const label = (agent: string, model: string, what: string): string => `${agent || '?'} ${detail(model, what)}`
 
+const evidenceText = (r: TreeRow, now: number): string => {
+  if (r.status !== 'running') return r.evidenceNote ? ` · ${r.evidenceNote}` : ''
+  const tools = r.activeTools ? ` · active tools: ${r.activeTools}` : ''
+  const progress = r.progressAt ? ` · progress ${Math.max(0, Math.floor((now - r.progressAt) / 1000))}s ago` : ''
+  return tools + progress
+}
+
 export const rowText = (r: TreeRow, now: number): string =>
-  withAge(label(r.agent, r.model, r.description || r.id), r.startedAt, now)
+  withAge(label(r.agent, r.model, r.description || r.id), r.startedAt, now) + evidenceText(r, now)
 
 export const bgTaskText = (task: BgTask, now: number): string =>
   withAge(`bg: ${clip(squash(task.label), TASK_CLIP) || task.id}`, task.startedAt, now)
@@ -339,7 +349,14 @@ const walkTree = (node: unknown, out: TreeRow[]): void => {
     const route = isObject(d['route']) ? d['route'] : {}
     const usage = isObject(d['usage']) ? d['usage'] : {}
     const ms = Date.parse(str(d['time']))
+    const evidence = isObject(d['evidence']) && d['evidence']['schema'] === 1 ? d['evidence'] : null
+    const note = evidence?.['terminal'] === 'missing' ? 'missing result' : evidence?.['no_edit'] === true ? 'no edits observed' : ''
     out.push({
+      ...(evidence ? {
+        progressAt: Date.parse(str(evidence['last_progress'])) || 0,
+        activeTools: num(evidence['active_tools']),
+        evidenceNote: note,
+      } : {}),
       id: str(d['id']),
       status: str(d['status']),
       agent: str(d['agent_type']) || str(route['agent']),
@@ -490,7 +507,7 @@ export const lastLabels = (
 const labelOfRow = (r: TreeRow, sender: string, now: number): LastLabel => ({
   dispatchId: r.id,
   sender,
-  detail: detail(r.model, r.description || r.id),
+  detail: detail(r.model, r.description || r.id) + (r.evidenceNote ? ` · ${r.evidenceNote}` : ''),
   startedAt: r.startedAt,
   seenAt: now,
 })
@@ -817,7 +834,7 @@ const dispatchSpawn: Mod = host => {
           agent: r.agent,
           model: r.model,
           provider: r.provider,
-          task: squash(r.description),
+          task: squash(r.description) + evidenceText(r, now),
           status: r.status,
           age: r.startedAt > 0 ? formatAge(now - r.startedAt) : '',
           ...(tok > 0 ? { tokens: tok } : {}),

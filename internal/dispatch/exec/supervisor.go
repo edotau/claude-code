@@ -110,17 +110,18 @@ type Result struct {
 
 // dispatchRun holds the state of one Run call.
 type dispatchRun struct {
-	sup           *Supervisor
-	spec          subagents.LaunchSpec
-	rec           subagents.Dispatch
-	log           *os.File
-	logBuf        *bufio.Writer
-	lastFlush     time.Time
-	scrub         *redact.Scrubber // nil when the dispatch has nothing to mask
-	deadline      time.Time
-	lastUsageSave time.Time
-	dirtySnap     analyze.DirtySnapshot
-	ioErrs        []error
+	sup              *Supervisor
+	spec             subagents.LaunchSpec
+	rec              subagents.Dispatch
+	log              *os.File
+	logBuf           *bufio.Writer
+	lastFlush        time.Time
+	scrub            *redact.Scrubber // nil when the dispatch has nothing to mask
+	deadline         time.Time
+	lastUsageSave    time.Time
+	lastProgressSave time.Time
+	dirtySnap        analyze.DirtySnapshot
+	ioErrs           []error
 }
 
 // Run supervises spec over hops in order; its error reports record I/O only, and Result is valid either way.
@@ -148,7 +149,7 @@ func (s *Supervisor) Run(ctx context.Context, spec subagents.LaunchSpec, hops []
 	scrub := scrubberFor(spec.Env, s.scrub)
 	rec, err := baseRecord(spec, hops[0], start, scrub)
 	r := &dispatchRun{
-		sup: s, spec: spec, log: log, logBuf: bufio.NewWriterSize(log, 16<<10),
+		sup: s, spec: spec, log: log, logBuf: bufio.NewWriterSize(log, 16<<10), lastProgressSave: start,
 		lastFlush: start, rec: rec, scrub: scrub,
 	}
 	if err != nil {

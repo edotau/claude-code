@@ -334,10 +334,13 @@ func toolText(ev serveEvent) string {
 func (s *serveRun) handleEnd(ev serveEvent) bool {
 	switch ev.Type {
 	case "session.execution.succeeded":
+		s.terminal = true
 		s.finish(status.DispatchOK, "", "", s.text.String())
 	case "session.execution.failed":
+		s.terminal = true
 		s.finishError(ev.Data.Error)
 	case "session.execution.interrupted":
+		s.terminal = true
 		s.canceled.Store(true)
 		s.finish(status.DispatchCanceled, status.ErrCanceled, "interrupted: "+ev.Data.Reason, "")
 	case "session.deleted":
@@ -386,6 +389,7 @@ func (s *serveRun) reconcile() bool {
 		s.text.Reset()
 		s.text.WriteString(text)
 	}
+	s.terminal = true
 	switch got.Data.Outcome {
 	case "succeeded":
 		s.finish(status.DispatchOK, "", "", s.text.String())

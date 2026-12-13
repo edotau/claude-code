@@ -222,6 +222,9 @@ func (d *PlanDoc) taskLine(line string, n int) int {
 	t.Title = strings.TrimSpace(trailingSHA.ReplaceAllString(parts[0], ""))
 	if m[2] != " " {
 		t.Status = status.WorkPassed
+		if match := trailingSHA.FindStringSubmatch(clean); match != nil {
+			t.SHA = match[1]
+		}
 	}
 	if strings.Contains(body, "~~") {
 		t.Status = status.WorkCanceled

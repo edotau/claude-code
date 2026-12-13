@@ -37,9 +37,10 @@ type cliEvent struct {
 	Type      string `json:"type"`
 	SessionID string `json:"sessionID"`
 	Part      struct {
-		Text  string `json:"text"`
-		Tool  string `json:"tool"`
-		State struct {
+		Text   string `json:"text"`
+		Reason string `json:"reason"`
+		Tool   string `json:"tool"`
+		State  struct {
 			Status string `json:"status"`
 		} `json:"state"`
 		Tokens *tokenUsage `json:"tokens"`
@@ -179,14 +180,23 @@ func (c *cliRun) handle(ev cliEvent, raw []byte) {
 	case "reasoning":
 		c.addThinking(joinPart(c.reasoning.Len(), ev.Part.Text), raw)
 	case "tool_use", "tool":
-		c.emit(subagents.StreamMsg{Kind: subagents.StreamToolUse, ToolName: ev.Part.Tool, Text: ev.Part.State.Status, Raw: raw})
+		c.terminal = false
+		kind := subagents.StreamToolUse
+		switch ev.Part.State.Status {
+		case "completed", "error", "failed":
+			kind = subagents.StreamToolResult
+		}
+		c.emit(subagents.StreamMsg{Kind: kind, ToolName: ev.Part.Tool, Text: ev.Part.State.Status, Raw: raw})
 	case "step_start":
+		c.terminal = false
 		c.emitKind(subagents.StreamStatus, "step started", raw)
 	case "step_finish":
+		c.terminal = ev.Part.Reason != "tool-calls" && ev.Part.Reason != "tool-use"
 		if ev.Part.Tokens != nil {
 			c.addUsage(ev.Part.Tokens.meter(), raw)
 		}
 	case "error":
+		c.terminal = true
 		c.failure = firstOf(errorText(ev.Error), "opencode reported an error event without a message")
 	}
 }
@@ -208,6 +218,8 @@ func (c *cliRun) settle(err error) {
 	case err != nil:
 		c.finish(status.DispatchFailed, classify(0, c.stderr.String()),
 			fmt.Sprintf("opencode run: %v: %s", err, truncate(c.stderr.String(), errBodyMax)), "")
+	case !c.terminal:
+		c.finish(status.DispatchFailed, status.ErrSchema, "opencode run ended without a final step", "")
 	default:
 		c.finish(status.DispatchOK, "", "", c.text.String())
 	}

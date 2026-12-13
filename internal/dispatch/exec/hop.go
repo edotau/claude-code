@@ -53,6 +53,7 @@ func kindOf(err error, fallback status.ErrorKind) status.ErrorKind {
 
 // hop starts one route's driver and supervises it to a settled outcome.
 func (r *dispatchRun) hop(ctx context.Context, n int, hop route.Resolved) hopOutcome {
+	r.rec.Evidence = subagents.ExecutionEvidence{Schema: 1, Workspace: "unknown", ToolsRequested: r.spec.Tools, ReadOnly: r.spec.ReadOnly}
 	out := hopOutcome{try: HopTry{N: n, Route: hop, Status: status.DispatchFailed}}
 	hctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -223,12 +224,31 @@ func (s *silence) stop() {
 	}
 }
 
+func (r *dispatchRun) observeProgress(m subagents.StreamMsg) {
+	r.rec.Evidence.LastActivity = m.Timestamp
+	switch m.Kind {
+	case subagents.StreamToolUse:
+		r.rec.Evidence.ToolsObserved = true
+		r.rec.Evidence.ActiveTools++
+		r.rec.Evidence.LastProgress = m.Timestamp
+	case subagents.StreamToolResult:
+		r.rec.Evidence.ToolsObserved = true
+		r.rec.Evidence.ActiveTools = max(0, r.rec.Evidence.ActiveTools-1)
+		r.rec.Evidence.LastProgress = m.Timestamp
+	case subagents.StreamText:
+		if m.Text != "" {
+			r.rec.Evidence.LastProgress = m.Timestamp
+		}
+	}
+}
+
 // take appends one event to the log and sink and folds it into the hop's stream.
 func (r *dispatchRun) take(m subagents.StreamMsg, st *stream) {
 	if m.Timestamp.IsZero() {
 		m.Timestamp = time.Now()
 	}
 	st.seen, st.lastAt = true, m.Timestamp
+	r.observeProgress(m)
 	if st.firstTokenMS == 0 && !st.startedAt.IsZero() && isFirstTokenMsg(m) {
 		st.firstTokenMS = max(int64(1), m.Timestamp.Sub(st.startedAt).Milliseconds())
 	}
@@ -246,6 +266,10 @@ func (r *dispatchRun) take(m subagents.StreamMsg, st *stream) {
 	if m.Usage != nil {
 		st.usage = st.usage.Add(*m.Usage)
 		r.saveUsage(st.usage, m.Timestamp)
+	} else if m.Kind == subagents.StreamToolUse && r.rec.Evidence.ActiveTools == 1 ||
+		m.Timestamp.Sub(r.lastProgressSave) >= time.Second && m.Timestamp.Sub(r.lastUsageSave) >= time.Second {
+		r.lastProgressSave = m.Timestamp
+		r.save()
 	}
 	if m.SessionID != "" {
 		if st.session == "" && r.rec.SessionID != m.SessionID { // saved now, so a run lost mid-way keeps it for a takeover

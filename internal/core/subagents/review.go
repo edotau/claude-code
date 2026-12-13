@@ -46,6 +46,8 @@ func (p ReviewPhase) IsValid() bool {
 
 // ReviewRound persists its verdict; all-not_run reviewers must remain unjudged, never SHIP.
 type ReviewRound struct {
+	Coverage        []ShardCoverage      `json:"coverage,omitempty"`
+	Advisories      []string             `json:"advisories,omitempty"`
 	N               int                  `json:"n"`
 	Phase           ReviewPhase          `json:"phase,omitempty"`
 	Reviewers       []ReviewerRun        `json:"reviewers"`
@@ -56,6 +58,17 @@ type ReviewRound struct {
 	ReviewedPatchID string               `json:"reviewed_patch_id,omitempty"`
 	StartedAt       time.Time            `json:"started_at,omitzero"` // reviewers dispatched
 	EndedAt         time.Time            `json:"ended_at,omitzero"`   // round written to the ledger; a later settle moves Updated, not this
+}
+
+type ShardCoverage struct {
+	Quorum    bool     `json:"quorum,omitempty"`
+	Shard     string   `json:"shard"`
+	Scheduled int      `json:"scheduled"`
+	Required  int      `json:"required"`
+	Families  []string `json:"families"`
+	Lenses    []string `json:"lenses"`
+	Hedged    int      `json:"hedged"`
+	Failed    int      `json:"failed"`
 }
 
 // ReviewerRun records whether a reviewer actually judged; failed or unparsable output is not_run.

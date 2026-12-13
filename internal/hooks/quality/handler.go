@@ -113,6 +113,11 @@ func (h *handler) afterEdit(ctx context.Context, in event.HookInput, allow event
 		planNote, file = h.check(file)
 	}
 	var notes []string
+	if analyze.TestSource(file) {
+		if note := testEditNote(in); note != "" {
+			notes = append(notes, note)
+		}
+	}
 	fctx, cancel := context.WithTimeout(ctx, editFormatBudget)
 	polish := analyze.PolishFiles(fctx, []string{file})
 	cancel()
@@ -134,6 +139,26 @@ func (h *handler) afterEdit(ctx context.Context, in event.HookInput, allow event
 	}
 	allow.Action, allow.AdditionalContext = event.ActionContext, strings.Join(notes, "\n")
 	return allow, nil
+}
+
+func testEditNote(in event.HookInput) string {
+	write, ok := in.ToolWrite()
+	if !ok || write.Whole {
+		return ""
+	}
+	remaining := 128 << 10
+	for _, edit := range write.Edits {
+		remaining -= len(edit.Old) + len(edit.New)
+		if remaining < 0 {
+			break
+		}
+		before, oldSkips := analyze.TestSignals(edit.Old)
+		after, newSkips := analyze.TestSignals(edit.New)
+		if before > after || newSkips > oldSkips {
+			return "Test coverage advisory: fewer checks or additional skips in this edit. Verify replacement coverage."
+		}
+	}
+	return ""
 }
 
 func (h *handler) stateRoot() string {

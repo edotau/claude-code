@@ -270,6 +270,7 @@ func (s *session) finish(st *state) {
 	}
 	comp := subagents.Completion{Trace: s.spec.Trace, Status: stat, ErrorKind: kind, Error: msg, Route: s.spec.Route,
 		Budget: s.spec.Budget, Usage: st.usage, Abilities: s.plans, At: time.Now()}
+	comp.Evidence.SetTerminal(st.settled)
 	if stat == status.DispatchOK {
 		comp.Answer = st.answer()
 	} else {

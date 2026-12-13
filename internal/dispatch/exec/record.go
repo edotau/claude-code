@@ -24,6 +24,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/redact"
+	"github.com/edotau/claude-code/internal/tools/analyze"
 )
 
 // gitWait bounds the end-of-dispatch git status so a canceled caller still gets its changed list.
@@ -299,18 +300,35 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 		r.recordSession(rec.SessionID, t.N)
 	}
 	rec.Plan = hopPlan(tries, start)
-	rec.Changed = r.changed(ctx)
+	rec.Evidence.Terminal = out.comp.Evidence.Terminal
+	r.captureWorkspace(ctx, &rec)
 	r.formatTouched(ctx, rec.Route.Agent, rec.Changed)
 	r.flushLog()
 	r.rec = rec
 	r.save()
 	c := out.comp
+	c.Evidence = rec.Evidence
 	c.Trace, c.Status, c.ErrorKind, c.Error, c.Route = rec.Trace, rec.Status, rec.ErrorKind, rec.Error, rec.Route
 	c.Budget, c.Limit, c.Usage, c.Abilities = rec.Budget, rec.Limit, rec.Usage, rec.Abilities
 	c.PartialOutput, c.Answer, c.Changed, c.At = rec.PartialOutput, out.answer, rec.Changed, time.Now()
 	c.Structured, c.Handback = out.structured, out.handback
 	c.SessionID, c.FirstTokenMS, c.ChildrenRunning = rec.SessionID, rec.FirstTokenMS, r.childrenRunning()
 	return Result{Record: rec, Completion: c, Hop: t.N, Tries: tries}
+}
+
+func (r *dispatchRun) captureWorkspace(ctx context.Context, rec *subagents.Dispatch) {
+	if r.dirtySnap.Root == "" {
+		rec.Changed = r.changed(ctx)
+		return
+	}
+	after := analyze.SnapshotDirty(context.WithoutCancel(ctx), r.dirtySnap.Root)
+	rec.Evidence.Workspace, rec.Evidence.Delta = r.dirtySnap.Delta(after)
+	rec.Evidence.NoEdit = r.spec.ExpectEdit && rec.Status == status.DispatchOK && rec.Evidence.Workspace == "unchanged"
+	if rec.Evidence.Workspace == "unknown" {
+		rec.Changed = r.changed(ctx)
+		return
+	}
+	rec.Changed = rec.Evidence.Delta
 }
 
 // clipAnswer keeps at most limit bytes on a UTF-8 rune boundary; non-positive limit stores the full answer.

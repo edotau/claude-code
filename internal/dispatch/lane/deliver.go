@@ -15,24 +15,38 @@ import (
 
 // DeliverOpts lands one finished work lane on its target branch through the train.
 type DeliverOpts struct {
-	Repo    string
-	Lane    subagents.Lane
-	Message string
-	Gate    string        // train gate; empty is go build ./... && go vet ./...
-	Wait    time.Duration // how long to wait on another leader's train; 0 is 10 minutes
+	Reviewed      string
+	BeforeEnqueue func(string) error
+	Repo          string
+	Lane          subagents.Lane
+	Message       string
+	Gate          string        // train gate; empty is go build ./... && go vet ./...
+	Wait          time.Duration // how long to wait on another leader's train; 0 is 10 minutes
 }
 
 // Delivery is what Deliver did: the lane's commit, and whether the target carries it or why it does not.
 type Delivery struct {
-	Commit string `json:"commit,omitempty"`
-	Landed bool   `json:"landed"`
-	Reason string `json:"reason,omitempty"`
+	Tip     string `json:"tip,omitempty"`
+	Ejected bool   `json:"ejected,omitempty"`
+	Commit  string `json:"commit,omitempty"`
+	Landed  bool   `json:"landed"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 // Deliver commits the lane's edits when every edited path is under its Owns, then queues the branch tip and runs
 // the train until the target carries it or the train ejects it. A tip already on the target is landed as it is.
 func Deliver(ctx context.Context, o DeliverOpts) (Delivery, error) {
-	files, err := editedFiles(ctx, o.Lane.Path)
+	var files []string
+	var err error
+	if o.Reviewed == "" {
+		files, err = editedFiles(ctx, o.Lane.Path)
+	} else {
+		var dirty string
+		dirty, err = proc.Git(ctx, o.Lane.Path, "status", "--porcelain", "--untracked-files=all")
+		if err == nil && dirty != "" {
+			return Delivery{Reason: "collector has edits after review"}, nil
+		}
+	}
 	if err != nil {
 		return Delivery{}, err
 	}
@@ -49,13 +63,18 @@ func Deliver(ctx context.Context, o DeliverOpts) (Delivery, error) {
 	if err != nil {
 		return d, err
 	}
+	d.Tip = tip
+	if o.Reviewed != "" && tip != o.Reviewed {
+		d.Reason = fmt.Sprintf("collector moved from reviewed %s to %s", o.Reviewed, tip)
+		return d, nil
+	}
 	if d.Landed, err = gitx.IsAncestor(ctx, o.Repo, tip, "refs/heads/"+o.Lane.Target); err != nil || d.Landed {
 		if err == nil && len(files) == 0 && strings.TrimSpace(o.Gate) != "" {
 			return gateUnedited(ctx, o, d)
 		}
 		return d, err
 	}
-	if _, err := Enqueue(ctx, o.Repo, string(o.Lane.Name)); err != nil {
+	if _, err := enqueueTip(ctx, o.Repo, string(o.Lane.Name), tip, o.BeforeEnqueue); err != nil {
 		return d, err
 	}
 	return awaitLanding(ctx, o, d, tip)
@@ -83,6 +102,7 @@ func awaitLanding(ctx context.Context, o DeliverOpts, d Delivery, sha string) (D
 			return d, err
 		}
 		if i := slices.IndexFunc(res.Ejected, func(r subagents.LandReceipt) bool { return r.Lane == o.Lane.Name }); i >= 0 {
+			d.Ejected = res.Ejected[i].TipOID == sha
 			d.Reason = fmt.Sprintf("train ejected it (%s): %s", res.Ejected[i].Reason, res.Ejected[i].Detail)
 			return d, nil
 		}

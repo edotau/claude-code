@@ -29,6 +29,9 @@ import (
 
 // Config reviews committed Base..Head; zero Rounds and Bar mean one round and MEDIUM respectively.
 type Config struct {
+	Quorum          int
+	RequireAll      bool
+	Requested       int
 	Repo            string
 	Base            string
 	Head            string
@@ -132,6 +135,9 @@ func prepare(ctx context.Context, cfg Config) (Config, error) {
 }
 
 func validateConfig(cfg Config) error {
+	if cfg.Quorum < 0 || (cfg.RequireAll && cfg.Quorum != 0) || (cfg.NoLLM && (cfg.Quorum != 0 || cfg.RequireAll)) {
+		return errors.New("review: choose a positive quorum or require-all, only with model reviewers")
+	}
 	if cfg.Rounds < 1 || cfg.Rounds > 3 || !cfg.Bar.IsValid() {
 		return errors.New("review: rounds must be 1..3 and bar must be a known severity")
 	}
