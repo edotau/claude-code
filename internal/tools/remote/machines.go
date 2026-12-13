@@ -72,6 +72,12 @@ func (m Machine) isDesktopOS() bool {
 	return m.IsWindows() || m.IsDarwin()
 }
 
+// isMobileOS names the Tailscale OS tags of phones, tablets and TVs, which run no ssh server.
+func (m Machine) isMobileOS() bool {
+	osName := strings.TrimSpace(m.OS)
+	return strings.EqualFold(osName, "ios") || strings.EqualFold(osName, "android") || strings.EqualFold(osName, "tvos")
+}
+
 // IsLocalHost reports whether host targets loopback/local directly rather than a tailnet peer.
 func IsLocalHost(host string) bool {
 	switch strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), ".")) {
@@ -233,12 +239,12 @@ func pickPrefixMachine(ctx context.Context, c *Client, matches []Machine) (Machi
 	return matches[online-1], nil
 }
 
-// ProbeTargets returns the named machines, or every online peer when none is named.
+// ProbeTargets returns the named machines, or every online peer that can run ssh when none is named.
 func ProbeTargets(machines []Machine, hosts []string) ([]Machine, error) {
 	if len(hosts) == 0 {
 		var out []Machine
 		for _, m := range machines {
-			if m.Online && !m.Self {
+			if m.Online && !m.Self && !m.isMobileOS() {
 				out = append(out, m)
 			}
 		}

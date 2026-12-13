@@ -24,7 +24,7 @@ var agentNames = []route.AgentID{
 }
 
 // Only the numeric version crosses the output boundary; vendor banners can contain config and credential errors.
-var agentVersion = regexp.MustCompile(`\b[0-9]+\.[0-9]+\.[0-9]+\b`)
+var agentVersion = regexp.MustCompile(`\bv?([0-9]+\.[0-9]+\.[0-9]+)\b`)
 
 // Agents gives each --version its own timeout; no driver, server, login or session is started.
 func Agents(vaultPath string) []Check {
@@ -59,11 +59,11 @@ func agentBinary(ctx context.Context, name string) Finding {
 	if err != nil {
 		return finding(StatusWarn, name+": on PATH; version unavailable", "--version failed or timed out", "")
 	}
-	version := agentVersion.Find(result.Stdout)
+	version := agentVersion.FindSubmatch(result.Stdout)
 	if len(version) == 0 {
 		return finding(StatusWarn, name+": on PATH; version unrecognized", "", "")
 	}
-	return finding(StatusOK, name+": on PATH; version "+string(version), "", "")
+	return finding(StatusOK, name+": on PATH; version "+string(version[1]), "", "")
 }
 
 // agentRecords names the agents pinned in the vault overlay; an agent without a record uses the routing table.

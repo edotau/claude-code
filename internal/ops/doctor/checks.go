@@ -264,14 +264,25 @@ func CheckRemote(ctx context.Context) []Finding {
 	}
 	results := remote.ProbeMachines(ctx, client, targets)
 	out := make([]Finding, 0, len(results))
-	for _, r := range results {
-		f := Finding{Status: StatusOK,
-			Summary: fmt.Sprintf("ssh %s answered in %dms", r.Machine, r.Elapsed.Milliseconds())}
-		if !r.OK {
-			f = Finding{Status: StatusWarn, Summary: "ssh " + r.Machine + " did not answer", Detail: r.Reason,
-				FixCommand: "claude-code remote probe " + r.Machine}
-		}
-		out = append(out, f)
+	for i, r := range results {
+		out = append(out, remoteFinding(targets[i], r))
 	}
 	return out
+}
+
+// remoteFinding passes a peer whose sshd refused this account, and skips a Windows peer that runs no ssh server.
+func remoteFinding(m remote.Machine, r remote.ProbeResult) Finding {
+	switch {
+	case r.OK:
+		return Finding{Status: StatusOK,
+			Summary: fmt.Sprintf("ssh %s answered in %dms", r.Machine, r.Elapsed.Milliseconds())}
+	case r.Kind == remote.ProbeDenied:
+		return Finding{Status: StatusOK, Summary: "ssh " + r.Machine + " answered; this account is not authorized there",
+			Detail: r.Reason}
+	case r.Kind == remote.ProbeNoServer && m.IsWindows():
+		return Finding{Status: StatusSkip, Summary: "ssh " + r.Machine + ": no ssh server on this Windows peer",
+			Detail: r.Reason}
+	}
+	return Finding{Status: StatusWarn, Summary: "ssh " + r.Machine + " did not answer", Detail: r.Reason,
+		FixCommand: "claude-code remote probe " + r.Machine}
 }

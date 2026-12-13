@@ -87,6 +87,9 @@ func codemodeTools() []capability.ToolSpec {
 		{Name: "chatroom_read", Access: capability.AccessRead},
 		{Name: "chatroom_rooms", Access: capability.AccessRead, Idempotent: true},
 		{Name: "graph_slice", Access: capability.AccessRead, Idempotent: true},
+		{Name: "ctx_search", Access: capability.AccessRead},
+		{Name: "ctx_execute", Access: capability.AccessWrite},
+		{Name: "ctx_batch", Access: capability.AccessWrite},
 	}
 }
 
