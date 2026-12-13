@@ -49,6 +49,20 @@ type TryRow struct {
 	ShadowMicros meter.MicroUSD `json:"shadow_micros"`
 }
 
+// QuotaRow is one subscription quota window (provider plan usage), carried alongside spend rows.
+type QuotaRow struct {
+	Provider    string  `json:"provider"`
+	Group       string  `json:"group,omitempty"`
+	Account     string  `json:"account,omitempty"`
+	Plan        string  `json:"plan,omitempty"`
+	Window      string  `json:"window,omitempty"`
+	UsedPercent float64 `json:"used_percent"`
+	ResetsAt    string  `json:"resets_at,omitempty"`
+	Resets      string  `json:"resets,omitempty"`
+	State       string  `json:"state,omitempty"`
+	Note        string  `json:"note,omitempty"`
+}
+
 // CostReport is the structured result of a usage and cost query (schema: 1).
 type CostReport struct {
 	Schema       int            `json:"schema"`
@@ -69,6 +83,7 @@ type CostReport struct {
 	ByProvider   []GroupRow     `json:"by_provider"`
 	ByProfile    []GroupRow     `json:"by_profile"`
 	ByModel      []GroupRow     `json:"by_model"`
+	Quotas       []QuotaRow     `json:"quotas,omitempty"`
 }
 
 // Report queries rollups and totals from ledgerStore and builds a multi-dimensional CostReport.

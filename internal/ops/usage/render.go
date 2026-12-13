@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -54,7 +55,43 @@ func FormatReportTableWithTheme(report CostReport, theme ansi.Theme, maxWidth in
 		MaxWidth: maxWidth,
 		Theme:    theme,
 	}
-	return tbl.Render()
+	out := tbl.Render()
+	if len(report.Quotas) > 0 {
+		out = FormatQuotaSummary(report.Quotas, theme) + "\n" + out
+	}
+	return out
+}
+
+// FormatQuotaSummary renders quota rows as one "quotas: ..." line, or "" when there are none.
+func FormatQuotaSummary(quotas []QuotaRow, theme ansi.Theme) string {
+	if len(quotas) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(quotas))
+	for _, q := range quotas {
+		parts = append(parts, formatQuotaPart(q, theme))
+	}
+	return "quotas: " + strings.Join(parts, " · ")
+}
+
+func formatQuotaPart(q QuotaRow, theme ansi.Theme) string {
+	name := q.Provider
+	if q.Group != "" {
+		name += "·" + q.Group
+	}
+	used := math.Round(q.UsedPercent*10) / 10
+	left := math.Round((100-q.UsedPercent)*10) / 10
+	pct := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) + "%" }
+	text := pct(used) + " used (" + pct(left) + " left)"
+	switch q.State {
+	case "exceeded":
+		text = theme.Err(text)
+	case "warn":
+		text = theme.Warn(text)
+	default:
+		text = theme.OK(text)
+	}
+	return name + " " + text
 }
 
 // FormatGroupTable renders one grouped dimension slice of CostReport as an ansi.Table.

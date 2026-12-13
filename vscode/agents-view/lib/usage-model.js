@@ -105,7 +105,7 @@
     const spend = x.spend || {};
     const spendText = str(x.billed_usd) || str(x.shadow_usd);
     return {
-      quotas: [],
+      quotas: (Array.isArray(x.quotas) ? x.quotas : []).map(quotaRow),
       agents,
       api: apiGroups,
       footer: { windowDays, peak: 0, billing: [str(spend.billing), str(x.billed_usd)].filter(Boolean).join(' · '), spendText },
