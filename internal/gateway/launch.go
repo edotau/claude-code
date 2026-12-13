@@ -283,6 +283,7 @@ type launchFlags struct {
 	resumed       route.Resolved  // the session's stored route when it drives this launch; the new route must match
 	resumedCells  []reach.CellID  // the cells the resumed session's credential admitted
 	modelDefault  bool            // no --model given: a held default or resumed model may step down a tier (D2)
+	heldMoved     bool            // chainLaunchPlan moved a held launch and noted it; no other move note follows
 	rest          []string
 }
 
@@ -572,7 +573,7 @@ func finishLaunchRoute(r route.Resolved, lf launchFlags) (route.Resolved, error)
 	if lf.modelProvider != "" && lf.modelProvider != r.Provider {
 		fmt.Fprintf(os.Stderr, "note: %s names %s; running %s on %s·%s\n", lf.model, lf.modelProvider, r.DisplayModel(), r.Provider, r.Profile)
 	}
-	if lf.ownLogin && r.Provider != nativeProviderFor(r.Agent) {
+	if lf.ownLogin && !lf.heldMoved && r.Provider != nativeProviderFor(r.Agent) {
 		if lf.model == "" {
 			fmt.Fprintf(os.Stderr, "note: %s unavailable; running %s on %s·%s\n", nativeProviderFor(r.Agent), r.DisplayModel(), r.Provider, r.Profile)
 		} else {
@@ -673,7 +674,7 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 	if next, ok := stepDownLaunch(ctx, agent, lf, plan); ok {
 		return resolveLaunchRoute(ctx, agent, next)
 	}
-	plan, planErr, widened := maybeWidenLaunchPlan(ctx, agent, lf, rf, pinDriven, plan, planErr)
+	plan, planErr, widened := maybeWidenLaunchPlan(ctx, agent, &lf, rf, pinDriven, plan, planErr)
 	if !widened && len(plan.Hops) > 0 {
 		if reg, rerr := launchRegistry(ctx, lf.vaultPath); rerr == nil {
 			StampRoutePlan(reg, &plan)
@@ -684,7 +685,9 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 		return route.Resolved{}, fmt.Errorf("no route for %s%s: %s%s",
 			agent, lf.provider.On(lf.profile), cmp.Or(launchHold(plan), plan.Reason, errText(planErr), "no hop"), servedElsewhere(ctx, agent, rf, planErr))
 	}
-	noteHeldMove(plan, hop.Route)
+	if !lf.heldMoved {
+		noteHeldMove(plan, hop.Route)
+	}
 	if widened && agent != route.AgentGemini && hop.Route.Provider == nativeProviderFor(agent) {
 		// The agent's own provider serves it: run on the CLI's own login, as the native binary does, not on a vault key.
 		return route.Resolved{}, nil
@@ -693,11 +696,12 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 }
 
 func maybeWidenLaunchPlan(
-	ctx context.Context, agent route.AgentID, lf launchFlags, rf ResolveFlags, pinDriven bool,
+	ctx context.Context, agent route.AgentID, lf *launchFlags, rf ResolveFlags, pinDriven bool,
 	plan route.RoutePlan, planErr error,
 ) (route.RoutePlan, error, bool) {
 	if held := launchHold(plan); pinDriven && held != "" {
-		if next, ok := chainLaunchPlan(ctx, agent, rf, plan, held); ok {
+		if next, ok := chainLaunchPlan(ctx, agent, rf, plan, held, lf.heldMoved); ok {
+			lf.heldMoved = true
 			return next, nil, false // a chained login runs as itself, never the CLI's own sign-in
 		}
 	}
@@ -707,10 +711,10 @@ func maybeWidenLaunchPlan(
 		}
 	}
 	if agent == route.AgentGemini && (planErr != nil || len(plan.Hops) == 0) {
-		if wider, ok := widenGeminiLaunchOnGoogle(ctx, lf, rf); ok {
+		if wider, ok := widenGeminiLaunchOnGoogle(ctx, *lf, rf); ok {
 			return wider, nil, true
 		}
-		if wider, ok := widenGeminiLaunchToAIGateway(ctx, lf, rf); ok {
+		if wider, ok := widenGeminiLaunchToAIGateway(ctx, *lf, rf); ok {
 			return wider, nil, true
 		}
 	}
