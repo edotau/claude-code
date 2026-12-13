@@ -70,12 +70,13 @@ Follow a submit-record-poll workflow rather than tying run survival to an intera
 takes no local `training.json` hold, since the GPUs are remote:
 
 ```bash
-claude-code databricks air --submit --file workload.yaml -p dev [--idempotency-key K] [--retries N] [--watch] \
-  [--skip-dry-run] [--override k=v]... [--format text|json]
-claude-code databricks air --status [<run-id>] -p dev [--all] [--format text|json]
-claude-code databricks air --logs <run-id> -p dev [--tail N] [--retry N] [--node N] [--follow]
-claude-code databricks air --cancel <run-id> -p dev
-claude-code databricks air --pull /Volumes/<catalog>/<schema>/<volume>/<run-slug>/adapter ./adapter -p dev
+claude-code databricks air --submit --file workload.yaml -p dev [--auth m2m|oauth|pat] [--idempotency-key K] \
+  [--retries N] [--watch] [--skip-dry-run] [--override k=v]... [--format text|json]
+claude-code databricks air --status [<run-id>] -p dev [--auth m2m|oauth|pat] [--all] [--format text|json]
+claude-code databricks air --logs <run-id> -p dev [--auth m2m|oauth|pat] [--tail N] [--retry N] [--node N] [--follow]
+claude-code databricks air --cancel <run-id> -p dev [--auth m2m|oauth|pat]
+claude-code databricks air --pull /Volumes/<catalog>/<schema>/<volume>/<run-slug>/adapter ./adapter -p dev \
+  [--auth m2m|oauth|pat]
 ```
 
 - `submit` preflights with `databricks air run --file <f> --dry-run -o json` (skip with `--skip-dry-run`), then

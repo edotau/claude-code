@@ -63,7 +63,7 @@ claude-code databricks token [-p dev|qa|prod] [--auth m2m|oauth|pat] [--format t
 claude-code databricks api /api/<path> [-p dev|qa|prod]
 claude-code databricks sql [<query>] [-p dev|qa|prod] [--file F] [--warehouse ID] [--param k=v]... [--limit N]
 claude-code databricks run <file.py|file.sql> [-p dev|qa|prod] [--dep pkg]... [--name slug] [--no-wait]
-claude-code databricks air --submit|--status|--logs|--cancel|--pull [-p dev|qa|prod] [flags]
+claude-code databricks air --submit|--status|--logs|--cancel|--pull [-p dev|qa|prod] [--auth m2m|oauth|pat] [flags]
 claude-code databricks env [-p dev|qa|prod] [--auth m2m|oauth] [--exec -- <cmd...>]
 claude-code databricks credential --host https://<workspace>.cloud.databricks.com
 ```

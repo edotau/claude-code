@@ -159,7 +159,7 @@ func openNativeCLI(ctx context.Context, c airCommon, cmdName string, streams ver
 	if err != nil {
 		return nativeCLI{}, verb.FailRuntime(streams, cmdName, err)
 	}
-	res, code := resolveDbxEnvForVerb(ctx, c.vaultPath, c.profile, "", cmdName, streams)
+	res, code := resolveDbxEnvForVerb(ctx, c.vaultPath, c.profile, c.auth, cmdName, streams)
 	if code != -1 {
 		return nativeCLI{}, code
 	}
@@ -226,7 +226,7 @@ func renderAirJSON(streams verb.IO, cmdName string, out []byte, exit int, format
 
 // airValueFlags are the air subcommands' flags that take a value, so dispatch skips their values.
 var airValueFlags = []string{
-	"profile", "p", "vault", "native", "format", "file", "idempotency-key", "retries", "override",
+	"profile", "p", "auth", "vault", "native", "format", "file", "idempotency-key", "retries", "override",
 	"tail", "retry", "node",
 }
 
@@ -253,13 +253,14 @@ func airSpec() verb.Spec {
 
 // airCommon is the flags every air subcommand shares.
 type airCommon struct {
-	profile, vaultPath, native, format string
+	profile, auth, vaultPath, native, format string
 }
 
 func addAirCommon(fs *flag.FlagSet, withFormat bool) *airCommon {
 	c := &airCommon{format: "text"}
 	fs.StringVar(&c.profile, "profile", "", "Databricks workspace profile (default: the only one, else dev)")
 	fs.StringVar(&c.profile, "p", "", "shorthand for --profile")
+	fs.StringVar(&c.auth, "auth", "", "credential kind: m2m|oauth|pat (default: m2m then oauth)")
 	fs.StringVar(&c.vaultPath, "vault", "", "vault database path")
 	fs.StringVar(&c.native, "native", "", "path to the vendor databricks binary")
 	if withFormat {
