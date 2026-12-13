@@ -53,7 +53,7 @@ func SnapshotDirty(ctx context.Context, workdir string) DirtySnapshot {
 	if err := cmd.Run(); err != nil {
 		return snapshot
 	}
-	remaining := int64(16 << 20)
+	remaining, ok := int64(16<<20), true
 	for record := range strings.SplitSeq(output.data.String(), "\x00") {
 		if strings.HasPrefix(record, "# branch.oid ") {
 			snapshot.head = strings.TrimPrefix(record, "# branch.oid ")
@@ -61,11 +61,15 @@ func SnapshotDirty(ctx context.Context, workdir string) DirtySnapshot {
 		if record == "" || strings.HasPrefix(record, "# ") {
 			continue
 		}
-		if len(snapshot.Files) >= 2048 || gctx.Err() != nil || !snapshot.capture(record, &remaining) {
-			return snapshot
+		if len(snapshot.Files) >= 2048 || gctx.Err() != nil {
+			ok = false
+			break
+		}
+		if !snapshot.capture(record, &remaining) {
+			ok = false
 		}
 	}
-	snapshot.complete = snapshot.head != ""
+	snapshot.complete = ok && snapshot.head != ""
 	return snapshot
 }
 
@@ -92,6 +96,7 @@ func (snapshot *DirtySnapshot) capture(record string, remaining *int64) bool {
 	}
 	abs := filepath.Join(snapshot.Root, rel)
 	stamp := fileStamp{index: record[:len(record)-len(rel)]}
+	fingerprinted := true
 	info, err := os.Lstat(abs)
 	switch {
 	case errors.Is(err, os.ErrNotExist) && !untracked:
@@ -99,13 +104,11 @@ func (snapshot *DirtySnapshot) capture(record string, remaining *int64) bool {
 		return false
 	default:
 		stamp.mode, stamp.size, stamp.modTime = info.Mode(), info.Size(), info.ModTime()
-		if !stamp.fingerprint(abs, remaining) {
-			return false
-		}
+		fingerprinted = stamp.fingerprint(abs, remaining)
 	}
 	snapshot.before[abs] = stamp
 	snapshot.Files = append(snapshot.Files, rel)
-	return true
+	return fingerprinted
 }
 
 func (stamp *fileStamp) fingerprint(path string, remaining *int64) bool {
@@ -180,7 +183,7 @@ func TouchedSince(ctx context.Context, workdir string, since time.Time) (string,
 
 // Touched returns absolute paths created or modified in the git tree since SnapshotDirty was taken.
 func (s DirtySnapshot) Touched(ctx context.Context) []string {
-	if !s.complete {
+	if s.Root == "" {
 		return nil
 	}
 	gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dirtyGitWait)
@@ -190,7 +193,7 @@ func (s DirtySnapshot) Touched(ctx context.Context) []string {
 
 // TouchedFromRel filters a git-relative dirty list to only files created or modified since SnapshotDirty.
 func (s DirtySnapshot) TouchedFromRel(relFiles []string) []string {
-	if !s.complete || len(relFiles) == 0 {
+	if s.Root == "" || len(relFiles) == 0 {
 		return nil
 	}
 	var touched []string
