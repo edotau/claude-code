@@ -79,7 +79,7 @@ type Config struct {
 	Subscription func() meter.SubscriptionPolicy
 	// Snapshot runs once at the start of Serve and returns the Config the whole walk uses, so every hook of one
 	// request reads the same registry and catalog; nil walks with this Config as is.
-	Snapshot func() Config
+	Snapshot func(context.Context) Config
 	// Profiles is sent with each hop so the caller resolves its endpoint from the same snapshot; nil uses the caller's.
 	Profiles upstream.Profiles
 	MaxTries int
@@ -176,7 +176,7 @@ func (w *Walker) Order(hops []route.Hop) []route.Hop {
 // Serve walks the plan, writes exactly one reply to rw and records one ledger row.
 func (w *Walker) Serve(ctx context.Context, call Call, rw http.ResponseWriter) Result {
 	if w.cfg.Snapshot != nil {
-		w = &Walker{cfg: withDefaults(w.cfg.Snapshot())}
+		w = &Walker{cfg: withDefaults(w.cfg.Snapshot(ctx))}
 	}
 	start := w.cfg.Now()
 	out := newClientWriter(rw)

@@ -78,6 +78,7 @@ type Config struct {
 	StateDir         string
 	Walker           Walker
 	Planner          Planner
+	Pin              func(context.Context) context.Context // one overlay snapshot per call for Planner and Walker
 	Sessions         Sessions
 	Teams            *team.Teams
 	ReloadTeams      func() (*team.Teams, error) // optional mtime-triggered reloader for proxy-teams overlay
@@ -547,8 +548,12 @@ func (s *Server) serveCall(w http.ResponseWriter, r *http.Request, shape callSha
 		return
 	}
 	call, in := s.callOf(r, shape, claims, body)
-	plan, err := s.cfg.Planner.Plan(r.Context(), in)
-	if err != nil && s.writeUnserved(r.Context(), w, shape, in, err) {
+	ctx := r.Context()
+	if s.cfg.Pin != nil {
+		ctx = s.cfg.Pin(ctx)
+	}
+	plan, err := s.cfg.Planner.Plan(ctx, in)
+	if err != nil && s.writeUnserved(ctx, w, shape, in, err) {
 		return
 	}
 	if err != nil {
@@ -559,7 +564,7 @@ func (s *Server) serveCall(w http.ResponseWriter, r *http.Request, shape callSha
 		return
 	}
 	call.Plan = plan
-	res := s.cfg.Walker.Serve(r.Context(), call, w)
+	res := s.cfg.Walker.Serve(ctx, call, w)
 	if t := s.teams(); t != nil {
 		t.Charge(in.Team.Name, res.Usage.TotalTokens())
 	}

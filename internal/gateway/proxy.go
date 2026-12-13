@@ -427,6 +427,7 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 	}
 	cfg := daemon.Config{
 		Addr: addr, StateDir: stateDir, Walker: walker, Planner: proxyPlanner{cache: newProxyPlanCache()}, Sessions: sessions,
+		Pin:        live.pin,
 		BuildStamp: paths.BuildStamp,
 		Logf:       func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) },
 	}
@@ -449,7 +450,9 @@ func buildProxyWalker(
 	}
 	walkerCfg.Subscription = subscriptionPolicy
 	seeded := withSnapshot(walkerCfg, live.seed, stateDir)
-	seeded.Snapshot = func() ladder.Config { return withSnapshot(walkerCfg, live.snapshot(), stateDir) }
+	seeded.Snapshot = func(ctx context.Context) ladder.Config {
+		return withSnapshot(walkerCfg, live.snapshotFor(ctx), stateDir)
+	}
 	return ladder.NewWalker(seeded)
 }
 

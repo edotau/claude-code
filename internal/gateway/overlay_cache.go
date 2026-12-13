@@ -51,6 +51,9 @@ const liveReloadRest = 2 * time.Second
 // registry, model catalog, routing table, agent records, non-secret env bucket, and secret names together.
 func loadOverlaySnapshot(ctx context.Context, vaultPath string) (*overlaySnapshot, error) {
 	dbPath := DefaultVaultPath(vaultPath)
+	if pinned, ok := ctx.Value(pinnedKey{}).(*pinnedOverlay); ok && pinned.path == dbPath {
+		return pinned.snap, nil // a proxied call plans and walks on the one snapshot the daemon pinned (D15)
+	}
 	stamp := statFileStamp(dbPath)
 	overlayCache.mu.Lock()
 	defer overlayCache.mu.Unlock()
@@ -227,6 +230,27 @@ func (l *liveOverlay) snapshot() *overlaySnapshot {
 }
 
 func (l *liveOverlay) reg() *registry.Registry { return l.snapshot().reg }
+
+// pinnedKey carries one call's overlay snapshot in its context; pinnedOverlay names the vault it was read from.
+type pinnedKey struct{}
+
+type pinnedOverlay struct {
+	path string
+	snap *overlaySnapshot
+}
+
+// pin satisfies daemon.Config.Pin: the call's context carries this moment's snapshot for the planner and the walk.
+func (l *liveOverlay) pin(ctx context.Context) context.Context {
+	return context.WithValue(ctx, pinnedKey{}, &pinnedOverlay{path: l.path, snap: l.snapshot()})
+}
+
+// snapshotFor is the call's pinned snapshot, else this moment's.
+func (l *liveOverlay) snapshotFor(ctx context.Context) *overlaySnapshot {
+	if pinned, ok := ctx.Value(pinnedKey{}).(*pinnedOverlay); ok {
+		return pinned.snap
+	}
+	return l.snapshot()
+}
 
 // Profile satisfies upstream.Profiles, so each send resolves its endpoint and auth from the current registry.
 func (l *liveOverlay) Profile(
