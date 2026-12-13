@@ -209,7 +209,7 @@ rtk:  # (install) pinned rtk release in bin/, checked against its checksums.txt;
 # =============================================================================
 # SETUP
 # =============================================================================
-.PHONY: bootstrap toolchain setup-env setup-vscode setup-codex setup-databricks desktop-dedupe
+.PHONY: bootstrap toolchain setup-env setup-vscode setup-codex setup-databricks desktop-dedupe desktop-wrapper
 bootstrap:  ## Full setup: toolchain, PATH, install, sync, themes, vscode, codex, proxy, doctor
 	@$(MAKE) --no-print-directory toolchain
 	@$(MAKE) --no-print-directory setup-env
@@ -314,6 +314,17 @@ desktop-dedupe:  ## Remove Claude Code URL Handler copies on mounted /Volumes sh
 		if [ -n "$(DRY_RUN)" ]; then echo "would remove $$app"; \
 		else rm -rf "$$app" && echo -e "$(C_OK)removed $$app"; fi; \
 	done; [ $$found = 1 ] || echo -e "$(C_NOTE)no URL handler copies on mounted shares"
+
+# Desktop reads processWrapper from managed settings only, and runs `<wrapper> <its bundled claude> <args>`.
+desktop-wrapper:  ## macOS: managed processWrapper sends Desktop Code sessions through bin/claude (sudo); DRY_RUN=1 prints it
+	@[ "$$(uname)" = Darwin ] || { echo "desktop-wrapper: macOS only"; exit 1; }; \
+	d="/Library/Application Support/ClaudeCode"; f="$$d/managed-settings.json"; \
+	json='{"processWrapper": "$(CURDIR)/bin/claude"}'; \
+	if [ -n "$(DRY_RUN)" ]; then echo "would write $$f: $$json"; exit 0; fi; \
+	if [ -f "$$f" ] && [ "$$(cat "$$f")" != "$$json" ]; then \
+		echo "$$f holds other settings; add $$json to it by hand"; exit 1; fi; \
+	sudo mkdir -p "$$d" && printf '%s\n' "$$json" | sudo tee "$$f" >/dev/null && \
+	echo -e "$(C_OK)wrote $$f; quit and reopen Claude Desktop"
 
 # =============================================================================
 # QUALITY
