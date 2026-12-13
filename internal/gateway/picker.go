@@ -13,7 +13,6 @@ import (
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/inventory"
-	"github.com/edotau/claude-code/internal/provider/registry"
 )
 
 // pickModel is one model the picker may list: catalog id, route-served id, and whether AI Gateway serves it.
@@ -81,8 +80,8 @@ func databricksPicks(ctx context.Context, cells []reach.CellID) ([]pickModel, er
 	var picks []pickModel
 	for _, c := range checks {
 		c := c.Cell
-		if prof, ok := rowProfile(c); ok && isClaudeID(string(c.Model)) && // serving and gateway rows alike
-			slices.Contains(profiles, prof) && !slices.ContainsFunc(picks, func(m pickModel) bool { return m.plain == c.Model }) {
+		if c.Provider == route.ProviderDatabricks && isClaudeID(string(c.Model)) && // serving and gateway rows alike
+			slices.Contains(profiles, c.Profile) && !slices.ContainsFunc(picks, func(m pickModel) bool { return m.plain == c.Model }) {
 			served, gw := servedOf(checks, profiles, c.Model)
 			picks = append(picks, pickModel{plain: c.Model, served: served, gateway: gw})
 		}
@@ -90,26 +89,14 @@ func databricksPicks(ctx context.Context, cells []reach.CellID) ([]pickModel, er
 	return newestPicks(picks), nil
 }
 
-// rowProfile is the workspace profile a verified row counts for: its own, or a legacy gw-* row's source profile.
-func rowProfile(cell reach.Cell) (route.ProfileID, bool) {
-	switch {
-	case cell.Provider == route.ProviderDatabricks:
-		return cell.Profile, true
-	case cell.Provider == route.ProviderAIGateway && (cell.Group == "" || cell.Group == reach.GroupGateway):
-		return registry.AIGatewaySourceProfile(cell.Profile)
-	}
-	return "", false
-}
-
 // servedOf is the id the session's profiles serve model as: serving-endpoints wins when verified, else gateway.
 func servedOf(checks []reach.Check, profiles []route.ProfileID, model route.ModelID) (served route.ModelID, gateway bool) {
 	var fallback route.ModelID
 	for _, c := range checks {
-		prof, ok := rowProfile(c.Cell)
-		if !ok || c.Cell.Model != model || c.Served == "" || !slices.Contains(profiles, prof) {
+		if c.Cell.Provider != route.ProviderDatabricks || c.Cell.Model != model || c.Served == "" || !slices.Contains(profiles, c.Cell.Profile) {
 			continue
 		}
-		if c.Cell.Group == reach.GroupGateway || c.Cell.Provider == route.ProviderAIGateway {
+		if c.Cell.Group == reach.GroupGateway {
 			gateway = true
 			if fallback == "" {
 				fallback = c.Served

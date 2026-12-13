@@ -120,16 +120,13 @@ func RunDatabricksLaunch(ctx context.Context, args []string, streams verb.IO, he
 	if model != "" {
 		lf.model = string(route.ModelID(model).Normalize())
 	}
-	// --ai-gateway is a surface of the same workspaces: it is kept, and its launch spans them with no default profile.
-	if lf.provider != route.ProviderAIGateway {
-		lf.provider = route.ProviderDatabricks
-		if lf.profile == "" {
-			profile, err := firstDbxProfile(ctx, lf.vaultPath)
-			if err != nil {
-				return verb.FailRuntime(streams, "databricks", err)
-			}
-			lf.profile = profile
+	lf.provider = route.ProviderDatabricks
+	if lf.profile == "" {
+		profile, err := firstDbxProfile(ctx, lf.vaultPath)
+		if err != nil {
+			return verb.FailRuntime(streams, "databricks", err)
 		}
+		lf.profile = profile
 	}
 	return runLaunch(ctx, "databricks", route.AgentClaude, lf, streams)
 }
