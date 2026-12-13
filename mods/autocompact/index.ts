@@ -246,8 +246,15 @@ const installHost = (host: Host): Disposable => {
     }
   })
 
-  const runCompact = (reason: Reason): void => {
-    if (disposed || busy) return
+  const runCompact = (): void => {
+    if (disposed || busy || !enabled || Date.now() - lastRun < COOLDOWN_MS) return
+    const reason = dueReason({
+      pct: contextPct,
+      milestone,
+      messages,
+      elapsedMs: Date.now() - lastRefresh,
+    })
+    if (reason === null) return
     busy = true
     void host.session
       .compact(reason === 'context' ? undefined : CONSOLIDATE)
@@ -280,7 +287,7 @@ const installHost = (host: Host): Disposable => {
     // Defer off `turn.complete` so `$.session.compact` runs cleanly between turns.
     pendingTimer = host.timers.after(SETTLE_DELAY_MS, () => {
       pendingTimer = null
-      runCompact(reason)
+      runCompact()
     })
   })
 
@@ -290,6 +297,7 @@ const installHost = (host: Host): Disposable => {
       description: 'Record that a handoff just happened (resets the refresh timer)',
     },
     async () => {
+      clearPending()
       messages = 0
       lastRefresh = Date.now()
       return { text: 'autocompact: refresh timer reset' }
@@ -314,8 +322,10 @@ const installHost = (host: Host): Disposable => {
     async args => {
       const word = args.trim().toLowerCase()
       if (word === 'on') enabled = true
-      else if (word === 'off') enabled = false
-      else if (word !== '' && word !== 'status') return { text: 'usage: /autocompact [status|on|off]' }
+      else if (word === 'off') {
+        enabled = false
+        clearPending()
+      } else if (word !== '' && word !== 'status') return { text: 'usage: /autocompact [status|on|off]' }
       return { text: formatStatus(enabled, contextPct, messages, milestone, lastRefresh, Date.now()) }
     },
   )
