@@ -205,9 +205,10 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	if !ok {
 		return allow, nil
 	}
+	dagBlock := h.dagGuidance(in, window, req.Exclude)
 	idx, err := h.openIndexWithManifest(ctx, manifest)
 	if idx == nil {
-		return allow, err
+		return withDAGGuidance(allow, dagBlock), err
 	}
 	defer func() { _ = idx.Close() }()
 
@@ -222,16 +223,27 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 		if err == nil && len(unseenPaths) > 0 {
 			_ = instruction.RecordSeenScope(h.stateDir, window, nil, unseenPaths)
 		}
-		return allow, err
+		return withDAGGuidance(allow, dagBlock), err
 	}
 	promoted := false
 	if in.Event == event.UserPromptSubmit && h.jev != nil {
 		res.Hits, promoted = filterPromptLexicalHits(ctx, h.jev, req.Text, res.Hits)
 		if len(res.Hits) == 0 {
-			return allow, nil
+			return withDAGGuidance(allow, dagBlock), nil
 		}
 	}
-	return h.renderDecision(in, window, unseenPaths, res, promoted), nil
+	return withDAGGuidance(h.renderDecision(in, window, unseenPaths, res, promoted), dagBlock), nil
+}
+
+func withDAGGuidance(dec event.HookDecision, dagBlock string) event.HookDecision {
+	if dagBlock == "" {
+		return dec
+	}
+	if dec.AdditionalContext == "" {
+		return event.HookDecision{Action: event.ActionContext, Module: ModuleName, AdditionalContext: dagBlock}
+	}
+	dec.AdditionalContext += "\n\n" + dagBlock
+	return dec
 }
 
 func (h *handler) resolveWindow(in event.HookInput, manifest instruction.Manifest, req *instruction.Request) (string, []string, bool) {
