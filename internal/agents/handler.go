@@ -137,23 +137,21 @@ func runConfiguredDispatch(
 	return res, runErr
 }
 
-// dispatchStamps is the last millisecond stamp issued per agent, so a burst of dispatches cannot share an id.
-var dispatchStamps = struct {
+// dispatchIssued holds every id this process has given out, so a burst of dispatches cannot share one.
+var dispatchIssued = struct {
 	sync.Mutex
-	last map[route.AgentID]int64
-}{last: map[route.AgentID]int64{}}
+	ids map[ids.DispatchID]struct{}
+}{ids: map[ids.DispatchID]struct{}{}}
 
-// dispatchBurstMS bounds how far a stamp is pushed past the clock; a caller's older fixed time is left as given.
-const dispatchBurstMS = 100
-
-// NewDispatchID stamps now to the millisecond; a stamp this process already gave the agent moves to the next free one.
+// NewDispatchID stamps now to the millisecond; an id this process already gave out moves to the next free stamp.
 func NewDispatchID(agent route.AgentID, now time.Time) ids.DispatchID {
-	ms := now.UnixMilli()
-	dispatchStamps.Lock()
-	if last := dispatchStamps.last[agent]; ms <= last && last-ms < dispatchBurstMS {
-		ms = last + 1
+	dispatchIssued.Lock()
+	defer dispatchIssued.Unlock()
+	for ms := now.UnixMilli(); ; ms++ {
+		id := ids.DispatchID(time.UnixMilli(ms).UTC().Format(dispatchStampLayout) + "-" + string(agent))
+		if _, taken := dispatchIssued.ids[id]; !taken {
+			dispatchIssued.ids[id] = struct{}{}
+			return id
+		}
 	}
-	dispatchStamps.last[agent] = max(ms, dispatchStamps.last[agent])
-	dispatchStamps.Unlock()
-	return ids.DispatchID(time.UnixMilli(ms).UTC().Format(dispatchStampLayout) + "-" + string(agent))
 }
