@@ -1,73 +1,96 @@
-# Databricks wires and limits
+# Databricks wires, path tags, and request fitting
 
-Compare three things separately: the client's wire, the route plan's wire, and the endpoint URL assembled upstream.
-`claude-code gateway resolve` previews a route and `claude-code gateway proxy --status` reports the daemon;
-the paths below describe the daemon's implementation.
+Evaluate three wire coordinates independently: the client's loopback wire, the route hop's surface (`serving` vs
+`gateway`), and the upstream URL assembled for `<workspace host>`. Agent id (`claude`, `codex`, `copilot`, `gemini`,
+`opencode`), runner (`cli`, `pi`, `serve`, `sdk`), and wire (`anthropic`, `openai`, `responses`, `gemini`) are distinct
+axes; never infer a wire from the agent name alone.
 
-## Paths
+## Serving Endpoints vs Unity AI Gateway upstream URLs
 
-The daemon accepts these client paths, optionally prefixed by `/d/<dispatch>`:
+Both surfaces share the three workspace profiles (`dev`, `qa`, `prod`) and dual principal cells (`m2m`, `oauth`), but
+target different base URLs and served model naming templates on `https://<workspace>.cloud.databricks.com`:
 
-| Wire | Client path | Suffix appended by the upstream caller |
-| --- | --- | --- |
-| Anthropic | `/v1/messages` | `/v1/messages` |
-| OpenAI chat | `/v1/chat/completions` | `/chat/completions` |
-| Responses | `/v1/responses` | `/responses` |
-| Gemini | `/v1beta/models/<model>:generateContent` | `/models/<model>:generateContent` |
-| Gemini streaming | `/v1beta/models/<model>:streamGenerateContent` | `/models/<model>:streamGenerateContent?alt=sse` |
+| Surface | Model naming | Wire | Upstream URL on `<workspace host>` |
+| --- | --- | --- | --- |
+| `serving` | `databricks-<id>` | `anthropic` | `/serving-endpoints/anthropic/v1/messages` |
+| `serving` | `databricks-<id>` | `openai` | `/serving-endpoints/chat/completions` |
+| `serving` | `databricks-<id>` | `responses` | `/serving-endpoints/responses` |
+| `serving` | `databricks-<id>` | `gemini` | `/serving-endpoints/gemini/v1beta/models/databricks-<id>:generateContent` |
+| `serving` | `databricks-<id>` | `gemini` (SSE) | `/serving-endpoints/gemini/v1beta/models/databricks-<id>:streamGenerateContent?alt=sse` |
+| `serving` | `<endpoint-name>` | `invocations` | `/serving-endpoints/<endpoint-name>/invocations` |
+| `gateway` | `system.ai.<id>` | `responses` | `/ai-gateway/mlflow/v1/responses` |
+| `gateway` | `system.ai.<id>` | `openai` | `/ai-gateway/mlflow/v1/chat/completions` |
+| `gateway` | `system.ai.<id>` | `anthropic` | `/ai-gateway/anthropic/v1/messages` |
+| `gateway` | `system.ai.<id>` | `gemini` | `/ai-gateway/gemini/v1beta/models/system.ai.<id>:generateContent` |
+| `gateway` | `system.ai.<id>` | `gemini` (SSE) | `/ai-gateway/gemini/v1beta/models/system.ai.<id>:streamGenerateContent?alt=sse` |
 
-`internal/proxy/upstream/caller.go:Endpoint` takes the hop endpoint, then profile base URL, then provider base URL.
-It appends the wire suffix; it does not automatically add a Databricks serving prefix. Compare the configured base
-with the desired `<workspace host>` serving API. OpenAI-style bases already carry their version/path prefix.
-A profile's workspace host can substitute a `{host}` placeholder; it does not repair an otherwise missing base.
+`WireInvocations` (`/<model>/invocations`) describes custom MLflow pyfunc or non-chat serving endpoints; discovery marks
+non-chat endpoints untested and excludes them from conversational agent codecs.
 
-The caller also knows `/<model>/invocations`, but the default conversational codec registry has no invocations
-codec and the daemon has no corresponding client endpoint. The old `/p/<profile>/` client path is not recognized.
+## Loopback proxy path tags: `/p/<profile>` vs `/p/<profile>/g`
 
-## What the listing says
+The loopback proxy daemon (`internal/proxy/daemon`) accepts optional path prefixes `/p/<profile>[/g]`, `/d/<dispatch>`,
+and `/s/<slot>` ahead of the client wire endpoint (`/v1/messages`, `/v1/chat/completions`, `/v1/responses`,
+`/codex/v1/responses`, `/v1beta/models/<model>:generateContent`, `/v1beta/models/<model>:streamGenerateContent`):
 
-The serving fetcher reads `/api/2.0/serving-endpoints`, follows pagination and excludes embedding tasks.
-It marks only a `READY` state as ready, rather than assuming an empty state is usable. Its current wire inference is:
+- **`/p/<profile>` (`SurfaceServing` default):** pins or prefers workspace `<profile>` (`dev`, `qa`, or `prod`) on the
+  Serving Endpoints surface (`/serving-endpoints`), unless the payload/path explicitly names a `system.ai.<id>` model.
+- **`/p/<profile>/g` (`SurfaceGateway` tag):** explicitly selects `SurfaceGateway` (`/ai-gateway`) on `<profile>`.
+  `internal/dispatch/launch` emits `/p/<profile>/g` whenever a launch targets `SurfaceGateway`. Clients whose native
+  wire sends bare model ids in the URL path—such as Antigravity (`agy`) requesting
+  `/p/dev/g/v1beta/models/gemini-2.5-pro:streamGenerateContent` without a `system.ai.` prefix—route directly to Unity
+  AI Gateway on `dev`, `qa`, or `prod` without needing legacy `gw-*` mirror profiles.
 
-- Claude family in the endpoint name → Anthropic.
-- A task containing `responses` → Responses.
-- Other known model families or an `llm/` task → OpenAI chat.
-- Anything else → invocations.
+## Request headers and beta filtering
 
-This implementation does not read `api_types`, context limits or output limits from endpoint descriptions.
-In particular, it does not automatically label a Gemini-named endpoint as native Gemini wire.
+`internal/proxy/upstream/caller.go` sanitizes and enriches outbound headers per hop:
 
-The served cache records fetched time, TTL, model rows and workspace host in `state/providers/served-cache.json`.
-Its default TTL is 24 hours. The gateway currently reads found entries without checking freshness, builds cells
-with the provider's wire rather than the listed wire, and leaves served-readiness enforcement unset.
-Consequently a preview can be stale or unproven; compare its actual output rather than inferring the wire from a name.
+- **Unity AI Gateway headers:** forwards optional `Databricks-Ai-Gateway-Request-Tags` (request attribution tags for
+  gateway usage logs) and `Databricks-Model-Provider-Service` when supplied by the client or endpoint config.
+- **Experimental Anthropic betas:** `EndpointSpec.HeadersDrop` strips unsupported beta tokens from `anthropic-beta`
+  before calling Databricks (`advanced-tool-use-2025-11-20`, `advisor-tool-2026-03-01`, `context-1m-*`,
+  `extended-cache-ttl-2025-04-11`, `fast-mode-*`, `message-threads-*`), preventing upstream `400` rejections while
+  preserving supported beta flags.
+- **Principal binding:** `Caller.Do` acquires the hop's exact `Auth` lane (`m2m` or `oauth`) and verifies
+  `token.VerifyBinding(provider, profile, targetHost)` before sending bytes.
 
-## Who speaks what
+## Translation, request fitting, and `X-Harness-Losses`
 
-The agent id, runner and wire are separate route coordinates. Do not select a wire solely from the agent name.
-The proxy has codecs for Anthropic, OpenAI chat, Responses and Gemini. Different-wire traffic passes through the
-neutral message representation in `internal/proxy/msg`; same-wire requests avoid that conversion.
-Translation can carry tool calls and reasoning while still losing unsupported features. The walker records those
-losses and individual tries with usage. It cannot change upstreams after response bytes have been written.
+Same-wire hops avoid dialect conversion; cross-wire hops decode into `internal/proxy/msg` and re-encode into the target
+hop's wire. Before sending, per-dialect fitting adapts the payload to the target model's verified capabilities:
 
-## Limits and caching
+- **`thinking`:** `FitThinking` reconciles `thinking.type`, `thinking.budget_tokens`, and `output_config.effort` with
+  the model's `ThinkingMode` (for example dropping `budget_tokens` when a model accepts adaptive effort only, clamping
+  `minimal`/`xhigh` effort, or omitting unsupported reasoning signatures on chat wires).
+- **`max_output`:** `CapTokens` clamps `max_tokens` or `max_output_tokens` down to the catalog/listed `max_output`
+  ceiling so oversized client defaults do not trigger upstream `400` errors.
+- **`schema_drop`:** `DropSchemaKeywords` removes JSON Schema keywords unsupported by the destination wire or model
+  family from tool parameter schemas.
+- **`content_parts`:** structured `tool_result.content` arrays, unsigned replay `thinking` blocks, `cache_control`
+  breakpoints, or non-function hosted tools degrade or drop when the target wire has no lossless equivalent.
 
-Treat a model's context window and maximum output as separate limits. The listing parser does not populate them;
-look for known values in the model catalog and route result rather than treating an absent number as unlimited.
-A context error calls for a smaller prompt or a model with a known larger window, not a credential rotation.
+When any field is dropped or degraded on the answering try, the proxy emits up to 16 `<kind>:<path>` entries on the
+`X-Harness-Losses` HTTP response header:
 
-Cache reads and cache creation are separate usage counts. Some encoders report cache-control or reasoning losses;
-Responses/Gemini usage conversion can fold cache creation into input. Review reported losses before comparing a
-translated run's caching behavior to a native one.
-
-The upstream caller forwards `anthropic-beta` as supplied. The old harness's beta-filter and chat-field-rewrite
-claims are not a basis for this build. For a rejected `store`, beta or generation field, inspect the endpoint's
-accepted wire and payload. Same-wire forwarding does not itself fix an invalid request field.
-
-## Print one decision
-
-```bash
-claude-code gateway resolve <agent> --provider databricks --profile <profile> --model <model> --format json
+```text
+X-Harness-Losses: degraded:max_output_tokens, dropped:thinking.budget_tokens, dropped:cache_control
 ```
 
-Read `hops`, route wire/runner, `skipped` and `reason`. This is a local plan, not an inference probe.
+Check `X-Harness-Losses` and ledger `cache_read` / `cache_write` token counts before comparing prompt-cache hit rates
+or reasoning depth across native and translated wires.
+
+## Inspecting routes and verified inventory
+
+```bash
+claude-code gateway resolve claude --pool databricks -p dev --model <plain-id> --format json
+claude-code gateway resolve gemini --pool ai-gateway -p dev --model <plain-id> --format json
+claude-code gateway models --discover --group all --mode subset
+claude-code gateway models -p dev --format json
+```
+
+- `pick` scores `AuthM2M` ahead of `AuthOAuth` on the same workspace and `SurfaceServing` ahead of `SurfaceGateway`
+  when both surfaces are admitted (`--pool databricks` or `--pool auto`).
+- `--provider ai-gateway` and `--pool ai-gateway` restrict selection to `provider=databricks` + `surface=gateway`.
+- `gateway models` pairs listed limits (`state/providers/served-cache.json`) with catalog limits; `gateway models
+  --discover` probes live inference per `(Profile, Auth, Group)` cell and persists verified wires in
+  `state/providers/reach.db`.

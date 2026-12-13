@@ -1,66 +1,113 @@
-# Databricks request errors
+# Databricks error diagnosis
 
-Find the origin before changing a credential: local listener, credential mint, serving listing, or upstream inference.
-Record status, model, wire, time and retry metadata. Use profile/host placeholders and omit response bodies and tokens.
-The classifier and daemon below exist in source; the current CLI does not wire a usable proxy controller.
+Locate the failing boundary before rotating credentials or changing models: loopback proxy (`127.0.0.1:18765`), token
+minting (`internal/provider/auth`), Serving Endpoints (`/serving-endpoints`), or Unity AI Gateway (`/ai-gateway`).
+Record HTTP status, classified `<kind>/<reason>`, surface, auth lane (`m2m` vs `oauth`), and `Retry-After`. Redact real
+workspace hostnames and never echo response tokens; use `<workspace host>` and `<profile>` (`dev`, `qa`, `prod`).
 
-| Symptom | Likely distinction | Next action |
+## Layer symptom table
+
+| Status & origin | Classified distinction | Next action |
 | --- | --- | --- |
-| 401 from upstream | Expired or rejected credential, wrong identity | Compare auth kind and credential source. |
-| 401 from loopback | Missing or invalid session credential | Check the client base URL and launch context. |
-| 403 from one endpoint | Identity lacks endpoint access | Compare workspace and endpoint permissions. |
-| 403 from loopback | Non-loopback Host header | Correct the client's destination/Host pairing. |
-| 404 from upstream | Endpoint id absent in that workspace | Compare the serving listing and requested id. |
-| 404 from loopback | Unrecognized proxy path | Compare the paths in [wires](wires.md). |
-| 429 | Rate limit or quota exhaustion | Read the classified kind and `Retry-After`. |
-| 503/502 from upstream | Overload, scaling or transient service failure | Compare other endpoints and retry metadata. |
-| 503 from loopback | Draining listener or planner has no route | Inspect origin and route-plan reason. |
-| 400 naming context length | Input exceeds the model window | Reduce the prompt or choose a larger known window. |
-| 400 naming a request field | Payload/wire mismatch | Compare native and translated request capabilities. |
-| Stream ends early | Transport failure or upstream ended incompletely | Preserve partial-result status and origin. |
-| Slow first token | Cold endpoint, large prompt or contention | Separate startup delay from generation throughput. |
-| Raw tool markup in text | Model/wire did not yield structured tool calls | Inspect the wire and model capability. |
+| `401` loopback proxy | Missing or expired session `cct_` token | Inspect client base URL, `gateway proxy --status`, and dispatch launch env. |
+| `403` loopback proxy | Non-loopback `Host` or cross-origin browser header | Point client at `127.0.0.1:<port>` without browser `Origin` headers. |
+| `404` loopback proxy | Unknown wire suffix or malformed `/p/<profile>[/g]` tag | Compare client URL against [wires](wires.md). |
+| `503` loopback proxy | All ladder hops held (`Retry-After` set), zero hops, or retiring daemon | Inspect `Retry-After`, run `gateway resolve --format json`, check holds. |
+| `401` upstream | Expired, revoked, or misbound workspace Bearer token | Run `claude-code databricks token -p <profile> --auth m2m\|oauth`. |
+| `403` `/serving-endpoints` | `PERMISSION_DENIED`: principal lacks `CAN_QUERY` on endpoint ACL | Check endpoint ACLs for the active `m2m` SP or `oauth` user. |
+| `403` naming `ai gateway` | `fatal/gateway_only`: endpoint requires Unity AI Gateway surface | Route via `--pool ai-gateway` or `/p/<profile>/g` (`system.ai.<id>`). |
+| `403` `/ai-gateway` | Missing Unity Catalog `USE CATALOG`, `USE SCHEMA`, or `EXECUTE` grant | Inspect UC grants on `system`, `system.ai`, and `system.ai.<model>`. |
+| `404` / `410` upstream | `unserved`: endpoint absent or deleted in that workspace | Compare `databricks check -p <profile>` and `gateway models`. |
+| `400` `is deprecated` | `unserved/deprecated`: retired model endpoint (24h model cooldown) | Switch to a current plain model id in the catalog. |
+| `400` context length | `context`: prompt + `max_tokens` exceeds model context window | Shrink prompt/history or pick a model with a larger verified window. |
+| `400` request field | `usage`: unsupported schema keyword, beta header, or parameter | Check `X-Harness-Losses`, `HeadersDrop`, and wire dialect in [wires](wires.md). |
+| `429` `/serving-endpoints` | `rate_limit` or `rate_limit/tpm` on serving endpoint | Walker moves on; hold scopes to `(databricks·<ws>, <auth>, serving[, <model>])`. |
+| `429` `/ai-gateway` | `rate_limit` or `quota` (`x-databricks-gateway-*` / `$100/user/mo` cap) | Hold isolates to `(databricks·<ws>, <auth>, gateway)`; sibling lane stays live. |
+| `502` / `503` / `529` upstream | `rate_limit` (with `Retry-After`) or `upstream` transient overload | Check `state.config_update` for active rollout; walker tries next hop. |
+| `504` / stalled stream | `timeout` or `InactivityTimeout` transport cutoff | Distinguish cold endpoint startup from mid-stream stall. |
 
-## Authentication
+## Loopback proxy vs upstream failures
 
-`internal/provider/inventory/errors.go` normally classifies 401 and 403 as `auth`. The proxy's classifier refines
-403 containing `ai gateway` into `fatal/gateway_only`; renewing the same login does not fix that access mismatch.
-A 400 naming an invalid token can also classify as auth. Credential acquisition errors occur before inference.
+`internal/proxy/daemon` authenticates the local client before invoking the route planner:
 
-The walker can discard a cached credential and retry once when its sender supplies a refresh callback. That is not
-a general promise that every credential can refresh, or that a user browser login can run headlessly. Static key/PAT
-source order is environment, vault, command; M2M uses registry/vault with INI fallback.
+- **Loopback `401`:** the request lacked a valid harness session `cct_` credential. Workspace tokens in
+  `state/vault-v1.db` were not tested; rotating `m2m` or `oauth` credentials will not fix a missing `cct_` header.
+- **Loopback `503`:** when every candidate hop in `route.RoutePlan` is under an active rate-limit or quota hold, the
+  daemon returns `503` with `Retry-After` set to the soonest hold expiration (`Walker.RetryAfter`). When the planner
+  produces zero hops, run `claude-code gateway resolve <agent> --pool databricks --format json` and inspect `skipped`.
 
-Use the vendor identity command in [cli](cli.md) to examine the vendor login. Its success is not a harness SP check.
-A harness route preview is also not a login check:
+## Explicit `403` split: Serving ACLs vs Unity Catalog grants
 
-```bash
-claude-code gateway resolve <agent> --provider databricks --profile <profile> --model <model> --format json
-```
+Serving Endpoints and Unity AI Gateway enforce two separate authorization models on `<workspace host>`:
 
-## Missing or deprecated endpoints
+1. **Serving Endpoints (`/serving-endpoints` -> `PERMISSION_DENIED`):** governed by workspace object ACLs. The calling
+   principal (`m2m` service principal `<client-id>` or `oauth` user) needs `CAN_QUERY` (or `CAN_MANAGE`) on that
+   serving endpoint:
 
-The shared classifier maps 404/410 to `unserved`, and recognizes not-found/not-ready wording on relevant 400/404
-responses. The proxy also maps a 400 containing `is deprecated` to `unserved/deprecated`.
-The walker records a 24-hour model cooldown when that failure reaches its state recorder. It does not maintain an
-operator-editable discovery drop list. An unserved response is not among the ordinary move-on failure kinds.
+   ```bash
+   databricks serving-endpoints get <endpoint-name> -p <profile> -o json
+   databricks permissions get serving-endpoints <endpoint-id> -p <profile> -o json
+   ```
 
-Refresh the vendor endpoint metadata and compare exact ids, readiness and workspace. The harness check implementation
-lists endpoints and probes credentials, not model output. Its cached fallback is not fresh success.
+2. **Unity AI Gateway (`/ai-gateway` -> `403`):** governed by Unity Catalog privileges on `system.ai.<model>`, not
+   workspace serving-endpoint ACLs. The active `m2m` service principal or `oauth` user (or an account group containing
+   that principal) must hold all three privileges:
+   - `USE CATALOG` on `CATALOG system`
+   - `USE SCHEMA` on `SCHEMA system.ai`
+   - `EXECUTE` on `MODEL system.ai.<model>` (or inherited from `SCHEMA system.ai`)
 
-## Rate limits and transient service failures
+   Refreshing the same token never resolves a missing UC grant. Because `auth.Cache` and `pick` keep `(ws, m2m)` and
+   `(ws, oauth)` separate, verify which principal failed and check grants in [unity-gateway](unity-gateway.md).
 
-A plain rate-limit 429 is login-wide in the walker. `tokens per minute` makes it model-specific. Body text about
-quota or billing can instead classify as `quota`; this is not the same as a temporary requests-per-minute limit.
-A 503/529 carrying `Retry-After` classifies as `rate_limit`; other 5xx are transient. HTTP 504 classifies as timeout.
-Use the actual response's retry information rather than an old fixed-delay recipe.
+## Endpoint readiness and zero-downtime rollouts
 
-The walker tries another planned target for auth, rate limit, quota, transient failure or timeout when possible.
-`x-should-retry: false` suppresses ordinary move-on behavior. Once response bytes have been written, the walker
-stops retrying: combining a second answer with a partial first answer would not produce a valid stream.
+Do not treat endpoint existence or `state.ready == "READY"` alone as full operational health. Inspect both fields on
+`claude-code databricks check -p <profile> --format json` or `databricks serving-endpoints get <name> -p <profile>`:
 
-## Confirm the diagnosis
+- `state.ready`: `READY` vs `NOT_READY`. Only `READY` endpoints enter active serving inventory.
+- `state.config_update`: `NOT_UPDATING`, `IN_PROGRESS`, `UPDATE_FAILED`, or `UPDATE_CANCELED`.
 
-Separate route planning, credential acquisition, endpoint listing, completed inference and recorded usage.
-The CLI has a route preview but no runnable model dispatch. State which evidence is still absent rather than
-claiming a listing or a preview proved end-to-end recovery. Preserve the observed failure kind in the handback.
+During a zero-downtime update, an endpoint continues answering from its prior served entity while
+`state.config_update == "IN_PROGRESS"`. Elevated `502`/`503` rates, cold-start latency spikes, or unexpected wire/schema
+behavior during a rollout correlate with `IN_PROGRESS` or `UPDATE_FAILED`.
+
+## Surface and principal hold isolation
+
+`internal/provider/routing/quota.Tracker` keys holds by `(LoginID, AuthKind, Surface, ModelID)`:
+
+- **Gateway headers and user caps:** `upstream.ReadGateway` parses `x-databricks-gateway-*` headers (including
+  `x-databricks-gateway-retry-after` and `$100/user/mo` user/account spend caps) on `SurfaceGateway` hops.
+- **No cross-surface or cross-principal bleed:** a `429` or `$100/user/mo` quota hold on
+  `(databricks·dev, oauth, gateway)` holds only the `oauth` gateway cell on `dev`. Headless `(databricks·dev, m2m,
+  gateway)` and both principals on `(databricks·dev, *, serving)` remain eligible.
+- **TPM vs login-wide `429`:** a `429` whose body names `tokens per minute` classifies as `rate_limit/tpm` and scopes
+  to that specific `ModelID`; a general `429` holds the `(LoginID, AuthKind, Surface)` cell until `Retry-After`.
+- **Move-on boundaries:** the ladder walker advances to the next planned hop on `auth`, `rate_limit`, `quota`,
+  `upstream`, and `timeout` unless `x-should-retry: false` (`should_not_retry`) is set or response body bytes have
+  already streamed to the client. `unserved` (`404`/`410`/`deprecated`) records a 24-hour model cooldown.
+
+## Hardened U2M OAuth and corporate transport diagnosis
+
+When `claude-code databricks login` or background token acquisition fails, check the transport and OIDC steps in order:
+
+1. **OIDC discovery (`.well-known`):** `Acquirer` fetches
+   `https://<workspace host>/oidc/.well-known/oauth-authorization-server`. HTTP `404` returns `ErrOAuthNotSupported`
+   (U2M OAuth is disabled on that workspace; use `m2m` or `pat`). Transient network/`5xx` errors fall back to
+   `/oidc/v1/authorize` and `/oidc/v1/token`. If `u2m.group_id` is configured, `assume_group` is appended and the
+   callback `iss` parameter is verified against `<workspace host>`.
+2. **Callback port fallback (`8020..8040`):** when `--port` (or `RedirectPort`) is unset, the local PKCE listener binds
+   the first free TCP port in `8020..8040` and passes that exact port to the local browser opener or Tailscale
+   `OpenURLForward` (`-R <port>:127.0.0.1:<port>`). Pre-channel constant-time CSRF `state` verification ignores stray
+   browser `/favicon.ico` hits without deadlocking the callback listener.
+3. **5-minute proactive refresh with `>30s` fallback:** under the SQLite `state/vault-v1.db` write lock, `Acquirer`
+   refreshes U2M tokens when `< 5m` validity remains. If the token endpoint fails transiently while the sealed access
+   token still has `> 30s` remaining before expiry, `Acquirer` logs the refresh failure and serves the still-valid
+   token so in-flight dispatches continue uninterrupted.
+4. **macOS `CABundle` `RootCAs`:** Darwin ignores `SSL_CERT_FILE` unless roots are loaded into `TLSClientConfig.RootCAs`.
+   `internal/platform/httpx` merges `x509.SystemCertPool()` with `state/certs` (`claude-code doctor ca-bundle`). For
+   `x509: certificate signed by unknown authority`, check `claude-code doctor ca-bundle`.
+5. **Corporate `https://` proxy & stream timeouts:** `httpx.ProxyOptions` resolves vault `CORP_PROXY` +
+   `CORP_NO_PROXY` or an active Tailscale SOCKS5h egress tunnel per client without mutating process env. When
+   `ProxyURL` uses `https://`, `httpx` sets an empty `TLSNextProto` map to force HTTP/1.1 (avoiding Go #26479 HTTP/2
+   proxy framing failures). Response bodies wrap in an activity-extending `InactivityTimeout` reader so active long
+   generations do not hit a fixed wall-clock deadline.
