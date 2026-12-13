@@ -697,8 +697,8 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 	}
 	hop, ok := plan.Primary()
 	if planErr != nil || !ok {
-		return route.Resolved{}, fmt.Errorf("no route for %s on %s·%s: %s%s",
-			agent, lf.provider, lf.profile, cmp.Or(launchHold(plan), plan.Reason, errText(planErr), "no hop"), servedElsewhere(ctx, agent, rf, planErr))
+		return route.Resolved{}, fmt.Errorf("no route for %s%s: %s%s",
+			agent, lf.provider.On(lf.profile), cmp.Or(launchHold(plan), plan.Reason, errText(planErr), "no hop"), servedElsewhere(ctx, agent, rf, planErr))
 	}
 	if widened && hop.Route.Provider == nativeProviderFor(agent) {
 		// The agent's own provider serves it: run on the CLI's own login, as the native binary does, not on a vault key.

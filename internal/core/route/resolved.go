@@ -124,7 +124,26 @@ func (r Resolved) Validate() error {
 		}
 	}
 	slices.Sort(missing)
-	return fmt.Errorf("route %s·%s/%s is missing %s", r.Provider, r.Profile, r.Model, strings.Join(missing, ", "))
+	return fmt.Errorf("route %s/%s is missing %s", r.Provider.Label(r.Profile), r.Model, strings.Join(missing, ", "))
+}
+
+// Label joins the non-empty provider and profile with "·", so a missing side leaves no dangling separator.
+func (provider ProviderID) Label(profile ProfileID) string {
+	parts := make([]string, 0, 2)
+	for _, p := range []string{string(provider), string(profile)} {
+		if p != "" {
+			parts = append(parts, p)
+		}
+	}
+	return strings.Join(parts, "·")
+}
+
+// On is " on <label>" for a message, or "" when both sides are empty.
+func (provider ProviderID) On(profile ProfileID) string {
+	if label := provider.Label(profile); label != "" {
+		return " on " + label
+	}
+	return ""
 }
 
 // Complete is the strict check a stored session route passes: Validate's identity fields, a valid shape, and the
@@ -152,7 +171,7 @@ func (r Resolved) Complete() error {
 		}
 	}
 	slices.Sort(missing)
-	return fmt.Errorf("route %s·%s/%s is missing %s", r.Provider, r.Profile, r.Model, strings.Join(missing, ", "))
+	return fmt.Errorf("route %s/%s is missing %s", r.Provider.Label(r.Profile), r.Model, strings.Join(missing, ", "))
 }
 
 // CLIArg is the model argument the vendor CLI is handed: the one a launch settled, else the served id.
