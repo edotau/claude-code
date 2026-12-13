@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/agents"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dbx"
 	"github.com/edotau/claude-code/internal/gateway"
@@ -25,6 +26,11 @@ import (
 	"github.com/edotau/claude-code/internal/tools/remote"
 	"github.com/edotau/claude-code/internal/verb"
 )
+
+// runConfigureCopy exposes portable settings copy under configure without colliding with memory migrate.
+func runConfigureCopy(ctx context.Context, args []string, streams verb.IO) int {
+	return agents.RunCopyUnder("configure copy")(ctx, args, streams)
+}
 
 // renderPage writes a page result as JSON or as an 80-column table, after any error.
 func renderPage[T any](streams verb.IO, a configureArgs, result T, err error, text func(io.Writer, T)) int {

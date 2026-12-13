@@ -97,7 +97,7 @@ func agentsSpec() verb.Spec {
 			{Name: "status", Group: "QUEUE", Summary: "list dispatch records; --reap marks dead running ones", Run: runAgentsStatus},
 			{Name: "trace", Group: "QUEUE", Summary: "render a span tree with durations and token totals", Run: runAgentsTrace},
 			{Name: "codemode", Group: "SETUP", Summary: "show or pin CODEMODE, run a script (--exec), or serve MCP (--mcp)", Run: runAgentsCodemode},
-			{Name: "migrate", Group: "SETUP", Summary: "convert MCP servers, skills, commands, subagents and rules between agents", Run: runAgentsMigrate},
+			{Name: "copy", Group: "SETUP", Args: "[<from>:<to>]", Summary: "copy MCP servers, skills, commands, subagents and rules between agents", Run: RunCopy, Alias: "migrate"},
 		},
 		Flags: []verb.HelpRow{
 			{Name: "--format", Summary: "output format: text or json"},

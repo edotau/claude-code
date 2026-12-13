@@ -38,7 +38,10 @@ func NewConfigureVerb() verb.Verb {
 	}
 }
 
-var configureValueFlags = []string{"path", "out", "format", "picker-key", "vault", "dir", "agent", "profile", "root"}
+var configureValueFlags = []string{
+	"path", "out", "format", "picker-key", "vault", "dir", "agent", "profile", "root",
+	"from", "to", "kind", "scope", "conflict", "plugin-name", "rollback",
+}
 
 // configureSpec is a function, not a variable: the handlers print usage, which reads this list.
 func configureSpec() verb.Spec {
@@ -47,6 +50,7 @@ func configureSpec() verb.Spec {
 		Synopsis:   []string{"[<page>] [flags]", "<page> -h"},
 		ValueFlags: configureValueFlags,
 		Commands: []verb.Command{
+			{Name: "copy", Group: "EDITORS", Args: "[<from>:<to>]", Summary: "copy MCP servers, skills, commands, subagents and rules between surfaces", Run: runConfigureCopy},
 			{Name: "desktop", Group: "EDITORS", Summary: "list Claude Desktop MCP servers, or set its gateway profile", Run: runConfigureDesktop},
 			{Name: "theme", Group: "EDITORS", Summary: "plan, apply or revert theme files", Run: runConfigureTheme},
 			{Name: "vscode", Group: "EDITORS", Summary: "locate VS Code settings; plan or write the picker", Run: runConfigureVSCode},

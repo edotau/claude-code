@@ -3,6 +3,7 @@ package migrate
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/edotau/claude-code/internal/core/loss"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
@@ -35,6 +36,19 @@ func AllVendors() []Vendor {
 // ValidVendor reports whether v is a known migration vendor.
 func ValidVendor(v Vendor) bool {
 	return slices.Contains(AllVendors(), v)
+}
+
+// ParseVendor resolves canonical vendor IDs and short surface aliases ("desktop", "agy").
+func ParseVendor(raw string) (Vendor, bool) {
+	switch strings.TrimSpace(raw) {
+	case "desktop":
+		return VendorClaudeDesktop, true
+	case "agy":
+		return VendorAntigravity, true
+	default:
+		v := Vendor(strings.TrimSpace(raw))
+		return v, ValidVendor(v)
+	}
 }
 
 // Kind selects one category of agent settings to migrate.
