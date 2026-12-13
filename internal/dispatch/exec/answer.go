@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
 
@@ -12,9 +13,13 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
-// DecodeJSONObject extracts the trailing JSON object from answer, stripping a closing code fence if present.
+// DecodeJSONObject extracts the trailing JSON object from answer; the roster's closing UNFIXED line is not part of it.
 func DecodeJSONObject(answer string) (json.RawMessage, error) {
-	return textx.DecodeJSONObject(answer)
+	text := strings.TrimSpace(answer)
+	if i := strings.LastIndexByte(text, '\n'); i >= 0 && strings.HasPrefix(strings.TrimSpace(text[i+1:]), "UNFIXED:") {
+		text = text[:i] // agents/claude.md ends a hand-back with this line after the JSON object
+	}
+	return textx.DecodeJSONObject(text)
 }
 
 // ValidateAnswer extracts answer's trailing JSON object, validates it against schema when non-empty, and decodes
@@ -86,7 +91,8 @@ func (r *dispatchRun) repairAnswer(ctx context.Context, out hopOutcome, tries []
 		return failSchema(out, firstErr), tries
 	}
 	prevPrompt := r.spec.Prompt
-	r.spec.Prompt = prevPrompt + "\n\nRepair the JSON output only so it matches the required schema. Validation error: " + firstErr.Error()
+	r.spec.Prompt = prevPrompt + "\n\nRepair the JSON output only so it matches the required schema. Validation error: " +
+		firstErr.Error() + "\nRequired schema: " + string(r.spec.OutputSchema)
 	repaired := r.hop(ctx, len(tries)+1, out.try.Route)
 	r.spec.Prompt = prevPrompt
 	repaired.try.Usage = repaired.usage
