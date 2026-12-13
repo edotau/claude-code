@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/assets"
@@ -63,8 +64,26 @@ func filterPromptLexicalHits(
 	if len(lexical) <= 1 {
 		return hits, false
 	}
-	verified, promoted := rerankHits(ctx, client, prompt, lexical)
+	jctx, cancel := jevWindow(ctx, time.Now())
+	defer cancel()
+	verified, promoted := rerankHits(jctx, client, prompt, lexical)
 	return append(keptMapped, verified...), promoted
+}
+
+// stage2Floor is the window left after stage 1 below which the verify call is not started (measured ~210 ms each).
+const stage2Floor = 250 * time.Millisecond
+
+// jevReplyMargin is the part of the module deadline kept for the fail-open reply after Jev gives up.
+const jevReplyMargin = 60 * time.Millisecond
+
+// jevWindow is one deadline for both Jev stages: guideJevTimeout from now, ending jevReplyMargin before the module's
+// own deadline, so a slow Jev falls back to the plain hits instead of the engine dropping the whole reply as overrun.
+func jevWindow(ctx context.Context, now time.Time) (context.Context, context.CancelFunc) {
+	end := now.Add(guideJevTimeout)
+	if dl, ok := ctx.Deadline(); ok && dl.Add(-jevReplyMargin).Before(end) {
+		end = dl.Add(-jevReplyMargin)
+	}
+	return context.WithDeadline(ctx, end)
 }
 
 // rerankHits runs two-stage Jev progressive disclosure on lexical hits and fails open to hits on error.
@@ -83,9 +102,12 @@ func rerankHits(ctx context.Context, client *jev.Client, prompt string, hits []i
 	if !needed || len(shortlisted) == 0 {
 		return nil, false
 	}
+	if dl, ok := ctx.Deadline(); ok && time.Until(dl) < stage2Floor {
+		return shortlisted, false // one Jev call takes ~210 ms: verify cannot finish, so stage 1's ranked cut stands
+	}
 	verified, err := stage2Verify(ctx, client, contract, prompt, shortlisted)
 	if err != nil {
-		return hits, false
+		return shortlisted, false
 	}
 	return verified, len(verified) > 0
 }
