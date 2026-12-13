@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/edotau/claude-code/internal/bank"
@@ -63,8 +64,9 @@ func withProxyExtras(
 		closers = append(closers, closeWorkers)
 	}
 	stateDir := cfg.StateDir
-	if exe, err := os.Executable(); err == nil && stateDir != "" {
+	if exe := resolvedStartExe(); exe != "" && stateDir != "" {
 		cfg.Dispatches = dispatchexec.NewDetachedManager(exe, filepath.Join(stateDir, "dispatch"))
+		cfg.SpawnReplacement = spawnReplacementProxy(stateDir, exe)
 	}
 	if jevUp := strings.TrimSpace(os.Getenv("CLAUDE_JEV_UPSTREAM")); jevUp != "" {
 		cfg.JevUpstream = jevUp
@@ -348,4 +350,55 @@ func awaitProxyHealthy(ctx context.Context, stateDir string, pid int) error {
 		}
 	}
 	return fmt.Errorf("proxy pid %d did not answer /healthz within %s", pid, proxyStartWait)
+}
+
+func resolvedStartExe() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	exe = strings.TrimSuffix(exe, " (deleted)")
+	if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil && resolved != "" {
+		return resolved
+	}
+	return exe
+}
+
+// spawnReplacementProxy launches a detached successor inheriting listenerFile on FD 3 and waits for its /healthz.
+func spawnReplacementProxy(stateDir, exePath string) func(context.Context, *os.File) (int, error) {
+	return func(ctx context.Context, listenerFile *os.File) (int, error) {
+		logFile, err := os.OpenFile(filepath.Join(stateDir, "proxy.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			return 0, err
+		}
+		defer func() { _ = logFile.Close() }()
+		cmd := exec.Command(exePath, "gateway", "proxy", "--serve")
+		cmd.Stdout, cmd.Stderr = logFile, logFile
+		cmd.ExtraFiles = []*os.File{listenerFile}
+		cmd.Env = append(os.Environ(), daemon.InheritListenerFDEnv+"=3")
+		proc.PrepareDetached(cmd)
+		if err := cmd.Start(); err != nil {
+			return 0, err
+		}
+		pid := cmd.Process.Pid
+		start, _ := proc.StartTime(pid)
+		_ = cmd.Process.Release()
+		if err := awaitProxyHealthy(ctx, stateDir, pid); err != nil {
+			terminateFailedReplacement(pid, start)
+			return 0, fmt.Errorf("%w (see %s)", err, logFile.Name())
+		}
+		return pid, nil
+	}
+}
+
+func terminateFailedReplacement(pid int, start string) {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return
+	}
+	_ = p.Signal(syscall.SIGTERM)
+	deadline := time.Now().Add(time.Second)
+	for start != "" && proc.Alive(pid, start) && time.Now().Before(deadline) {
+		time.Sleep(25 * time.Millisecond)
+	}
 }

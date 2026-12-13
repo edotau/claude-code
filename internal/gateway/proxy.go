@@ -44,8 +44,18 @@ func (proxyController) lifecycle() *daemon.Lifecycle {
 	return &daemon.Lifecycle{StateDir: paths.StateDir(), Start: startProxyDaemon}
 }
 
-// Serve runs the daemon in the foreground until ctx ends or SIGINT/SIGTERM arrives.
+// Serve runs the daemon in the foreground until ctx ends, SIGINT/SIGTERM arrives, or a successor takes over :18765.
 func (proxyController) Serve(ctx context.Context, addr string) error {
+	// Claim any inherited listener FD before spawning warm worker pools so children never inherit FD 3 or its env var.
+	inheritedLn, err := daemon.ClaimInheritedListener()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if inheritedLn != nil {
+			_ = inheritedLn.Close()
+		}
+	}()
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	defer holdProxyBoot(ctx, paths.StateDir())() // a starter that sees the mark waits; it does not kill this daemon
@@ -57,6 +67,7 @@ func (proxyController) Serve(ctx context.Context, addr string) error {
 		return err
 	}
 	defer closeDeps()
+	cfg.Listener = inheritedLn
 	srv, err := daemon.New(cfg)
 	if err != nil {
 		return err
@@ -64,6 +75,7 @@ func (proxyController) Serve(ctx context.Context, addr string) error {
 	if err := srv.Listen(ctx); err != nil {
 		return err
 	}
+	inheritedLn = nil // srv now owns closing the listener on shutdown
 	if err := refuseSecondProxy(ctx, srv.Addr(), cfg.Addr); err != nil {
 		return err
 	}
@@ -121,31 +133,58 @@ func (c proxyController) Stop(ctx context.Context) error {
 	return c.lifecycle().Stop(ctx)
 }
 
-// Restart replaces the daemon; with ifChanged it acts only when a live daemon's executable hash differs.
+// Restart replaces the daemon; listener FD handoff transfers :18765 before the old process drains in the background.
 func (c proxyController) Restart(ctx context.Context, ifChanged bool) (string, error) {
 	life := c.lifecycle()
 	st, err := life.Status(ctx)
 	if !ifChanged {
-		if err := life.Stop(ctx); err != nil {
-			return "", err
-		}
-		if err := startProxyDaemon(ctx); err != nil {
-			return "", err
-		}
-		return restartedNote(st), nil
+		return restartProxyNow(ctx, life, st, err)
 	}
 	if err != nil {
 		return "", err
 	}
+	return restartProxyIfChanged(ctx, life, st)
+}
+
+func restartProxyNow(ctx context.Context, life *daemon.Lifecycle, st daemon.Status, statusErr error) (string, error) {
+	if statusErr == nil && st.Recorded && st.Alive && st.Healthy {
+		if _, herr := life.Handoff(ctx); herr == nil {
+			return restartedNote(st), nil
+		} else if !errors.Is(herr, daemon.ErrHandoffUnsupported) {
+			return "", herr
+		}
+	}
+	if err := life.Stop(ctx); err != nil {
+		return "", err
+	}
+	if err := startProxyDaemon(ctx); err != nil {
+		return "", err
+	}
+	return restartedNote(st), nil
+}
+
+func restartProxyIfChanged(ctx context.Context, life *daemon.Lifecycle, st daemon.Status) (string, error) {
 	if !st.Recorded || !st.Alive {
 		return "not running", nil
-	}
-	if busy := busyNote(st.Health); busy != "" {
-		return busy, nil
 	}
 	hash, err := daemon.ExeHash()
 	if err != nil {
 		return "", err
+	}
+	if st.State.Exe == hash {
+		return "unchanged", nil
+	}
+	if st.Health != nil && (st.Health.Leases > 0 || st.Health.Dispatches > 0) {
+		return busyNote(st.Health), nil
+	}
+	if st.Healthy {
+		if _, herr := life.Handoff(ctx); herr == nil {
+			return restartedNote(st), nil
+		} else if !errors.Is(herr, daemon.ErrHandoffUnsupported) {
+			return "", herr
+		} else if busy := busyNote(st.Health); busy != "" {
+			return busy, nil
+		}
 	}
 	acted, err := life.RestartIfChanged(ctx, hash)
 	if err != nil {

@@ -280,11 +280,13 @@ and is tried again after 2 s. Nothing is refused for it.
 
 These still need `claude-code gateway proxy --restart`:
 
-- **Binary and listener:** a new build is served only by a new daemon process. `--restart --if-changed` compares
-  only the exe hash (`Lifecycle.RestartIfChanged`), so live reads do not remove an install's `busy: N in flight`
-  answer. The remaining phase is a handover: the new process must inherit the listener descriptor, because
-  `Server.Listen` falls back to a free port when the address is busy, and the old one must drain without
-  `Lifecycle.Stop`, which sends SIGKILL after 10 s.
+- **Binary and listener:** a new build is served only by a new daemon process. On Unix, `--restart` (and
+  `--restart --if-changed` when no warm `opencode` leases or detached dispatches are active) asks the live daemon over
+  `mask.sock` (`POST /handoff`, same-UID checked) to pass a duplicate of its `:18765` listener descriptor
+  (`CLAUDE_PROXY_INHERIT_FD=3`) to a detached successor (`ClaimInheritedListener` adopts and closes FD 3 at process
+  entry before warm worker pools spawn), waits until the successor reaches `ServerUp` and writes `proxy.json`, and then
+  retires the old daemon (`Server.Retire`) to drain in-flight HTTP/SSE streams in the background (up to 30 m, with no
+  `ECONNREFUSED` gap and no 10 s `SIGKILL`). Legacy daemons without `/handoff` fall back to `Lifecycle.Stop`.
 - **Router secret and session signer:** read once at start; sessions signed under the old secret end with it.
 - **OAuth access token held in memory:** a sign-in from another process is used after the held token expires or an
   upstream 401 or 403 drops it (`lazyVault.Forget`).

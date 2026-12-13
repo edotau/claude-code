@@ -41,6 +41,10 @@ type MaskServer struct {
 	scrubber  atomic.Pointer[redact.Scrubber]
 	ln        net.Listener
 	http      *http.Server
+	boundInfo os.FileInfo
+	handoff   func(context.Context) (int, error)
+	onRetire  func()
+	onFail    func()
 	mu        sync.Mutex
 	reloadMu  sync.Mutex
 	lastStamp string
@@ -58,6 +62,13 @@ func NewMaskServer(path string, secrets SecretSource) (*MaskServer, error) {
 
 // Path is the socket file.
 func (m *MaskServer) Path() string { return m.path }
+
+// SetHandoff registers the same-UID listener handoff callback and retirement/recovery hooks served on POST /handoff.
+func (m *MaskServer) SetHandoff(fn func(context.Context) (int, error), onRetire, onFail func()) {
+	m.mu.Lock()
+	m.handoff, m.onRetire, m.onFail = fn, onRetire, onFail
+	m.mu.Unlock()
+}
 
 // Reload adds current credential literals while retaining prior values for in-flight output across rotations.
 func (m *MaskServer) Reload(ctx context.Context) error {
@@ -126,11 +137,16 @@ func (m *MaskServer) Listen(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if uln, ok := ln.(*net.UnixListener); ok {
+		uln.SetUnlinkOnClose(false) // Close() unlinks only when m.path's inode still matches boundInfo
+	}
 	if err := os.Chmod(m.path, 0o600); err != nil {
 		_ = ln.Close()
 		return err
 	}
+	boundInfo, _ := os.Lstat(m.path)
 	m.mu.Lock()
+	m.boundInfo = boundInfo
 	m.ln = &peerListener{Listener: ln, uid: m.uid}
 	m.http = &http.Server{Handler: http.HandlerFunc(m.serveMask), ReadHeaderTimeout: 5 * time.Second}
 	m.mu.Unlock()
@@ -166,22 +182,52 @@ func (m *MaskServer) Serve() error {
 	return nil
 }
 
-// Close stops the listener and removes the socket file.
+// EnsureBound re-binds and serves the unix socket if an aborted replacement unlinked or replaced this server's file.
+func (m *MaskServer) EnsureBound(ctx context.Context) error {
+	m.mu.Lock()
+	bound, oldSrv := m.boundInfo, m.http
+	m.mu.Unlock()
+	if cur, err := os.Lstat(m.path); err == nil && bound != nil && os.SameFile(bound, cur) {
+		return nil
+	}
+	if err := m.Listen(ctx); err != nil {
+		return err
+	}
+	go func() { _ = m.Serve() }()
+	if oldSrv != nil {
+		go func() {
+			shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = oldSrv.Shutdown(shutCtx)
+			cancel()
+		}()
+	}
+	return nil
+}
+
+// Close gracefully drains active socket calls and removes the socket file only when it still names this server's inode.
 func (m *MaskServer) Close() error {
 	m.mu.Lock()
-	srv := m.http
+	srv, bound := m.http, m.boundInfo
 	m.mu.Unlock()
 	var err error
 	if srv != nil {
-		err = srv.Close()
+		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		err = srv.Shutdown(shutCtx)
+		cancel()
 	}
-	if rmErr := os.Remove(m.path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) && err == nil {
-		err = rmErr
+	if cur, statErr := os.Lstat(m.path); statErr == nil && (bound == nil || os.SameFile(bound, cur)) {
+		if rmErr := os.Remove(m.path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) && err == nil {
+			err = rmErr
+		}
 	}
 	return err
 }
 
 func (m *MaskServer) serveMask(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/handoff" && r.Method == http.MethodPost {
+		m.serveHandoff(w, r)
+		return
+	}
 	if r.URL.Path != "/mask" || r.Method != http.MethodPost {
 		http.NotFound(w, r)
 		return
@@ -213,6 +259,41 @@ func (m *MaskServer) mask(ctx context.Context, text string) (string, int) {
 		return "[REDACTED]", 1
 	}
 	return m.scrubber.Load().Scrub(text)
+}
+
+func (m *MaskServer) serveHandoff(w http.ResponseWriter, r *http.Request) {
+	m.mu.Lock()
+	fn, onRetire, onFail := m.handoff, m.onRetire, m.onFail
+	m.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	if fn == nil {
+		w.WriteHeader(http.StatusNotImplemented)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": ErrHandoffUnsupported.Error()})
+		return
+	}
+	pid, err := fn(r.Context())
+	if err != nil {
+		code := http.StatusServiceUnavailable
+		if errors.Is(err, ErrHandoffUnsupported) {
+			code = http.StatusNotImplemented
+		}
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		if onFail != nil {
+			onFail()
+		}
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "pid": pid})
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	if onRetire != nil {
+		go onRetire()
+	}
 }
 
 // peerListener drops every connection whose peer uid differs from the daemon's.

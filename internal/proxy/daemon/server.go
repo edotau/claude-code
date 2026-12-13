@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,9 +31,10 @@ import (
 
 const (
 	// DefaultAddr is the shared daemon's loopback address; a busy port falls back to a free loopback port.
-	DefaultAddr    = "127.0.0.1:18765"
-	defaultMaxBody = 32 << 20
-	drainTimeout   = 2 * time.Minute
+	DefaultAddr        = "127.0.0.1:18765"
+	defaultMaxBody     = 32 << 20
+	drainTimeout       = 2 * time.Minute
+	retireDrainTimeout = 30 * time.Minute // background stream drain after FD handoff; exits at once when inflight is 0
 )
 
 // PlanInput is what the planner sees of one call; the body is not passed.
@@ -69,39 +71,45 @@ type Sessions interface {
 
 // Config wires a Server; Walker, Planner and Sessions are required.
 type Config struct {
-	Addr            string
-	StateDir        string
-	Walker          Walker
-	Planner         Planner
-	Sessions        Sessions
-	Teams           *team.Teams
-	ReloadTeams     func() (*team.Teams, error) // optional mtime-triggered reloader for proxy-teams overlay
-	ReloadWatchPath string                      // file path watched for mtime changes (e.g. vault-v1.db)
-	Leases          servers.LeaseManager        // C13: the opencode pool, injected; nil when none
-	Workers         WorkerRunner                // persistent RPC worker pool (pi), injected; nil when none
-	Dispatches      DispatchManager             // daemon-owned detached dispatches, injected; nil when none
-	GraphSync       GraphSyncFunc               // debounced background codegraph+memory sync, injected; nil when none
-	GraphDebounce   time.Duration               // quiet window before running a queued graph sync; default 3s
-	JevUpstream     string                      // optional Open-Jev base URL forwarded on loopback /v1/systemone
-	Mask            *MaskServer
-	ExeHash         string
-	BuildStamp      string
-	MaxBody         int64
-	Logf            func(format string, args ...any)
+	Addr             string
+	Listener         net.Listener // pre-adopted inherited loopback listener; nil binds Addr on Listen
+	StateDir         string
+	Walker           Walker
+	Planner          Planner
+	Sessions         Sessions
+	Teams            *team.Teams
+	ReloadTeams      func() (*team.Teams, error) // optional mtime-triggered reloader for proxy-teams overlay
+	ReloadWatchPath  string                      // file path watched for mtime changes (e.g. vault-v1.db)
+	Leases           servers.LeaseManager        // C13: the opencode pool, injected; nil when none
+	Workers          WorkerRunner                // persistent RPC worker pool (pi), injected; nil when none
+	Dispatches       DispatchManager             // daemon-owned detached dispatches, injected; nil when none
+	GraphSync        GraphSyncFunc               // debounced background codegraph+memory sync, injected; nil when none
+	GraphDebounce    time.Duration               // quiet window before running a queued graph sync; default 3s
+	JevUpstream      string                      // optional Open-Jev base URL forwarded on loopback /v1/systemone
+	Mask             *MaskServer
+	SpawnReplacement func(ctx context.Context, listenerFile *os.File) (int, error)
+	ExeHash          string
+	BuildStamp       string
+	MaxBody          int64
+	Logf             func(format string, args ...any)
 }
 
 // Server is one running daemon.
 type Server struct {
-	cfg      Config
-	started  time.Time
-	ln       net.Listener
-	http     *http.Server
-	graph    *graphScheduler
-	jev      *jevForwarder
-	teamsRel *teamReloader
-	inflight atomic.Int64
-	status   atomic.Value // servers.ServerStatus
-	once     sync.Once
+	cfg          Config
+	started      time.Time
+	ln           net.Listener
+	http         *http.Server
+	graph        *graphScheduler
+	jev          *jevForwarder
+	teamsRel     *teamReloader
+	inflight     atomic.Int64
+	status       atomic.Value // servers.ServerStatus
+	handoffMu    sync.Mutex
+	handedOffPID int
+	retireCh     chan struct{}
+	retireOnce   sync.Once
+	once         sync.Once
 }
 
 // New validates cfg; it binds nothing until Listen.
@@ -118,7 +126,10 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Logf == nil {
 		cfg.Logf = func(string, ...any) {}
 	}
-	s := &Server{cfg: cfg}
+	s := &Server{cfg: cfg, retireCh: make(chan struct{})}
+	if cfg.Mask != nil {
+		cfg.Mask.SetHandoff(s.Handoff, s.Retire, func() { s.recoverEndpoints(context.Background()) })
+	}
 	if cfg.GraphSync != nil {
 		s.graph = newGraphScheduler(cfg.GraphSync, cfg.GraphDebounce, cfg.Logf)
 	}
@@ -132,8 +143,18 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// Listen binds the configured loopback address, falling back to a free loopback port when it is busy.
+// Listen adopts cfg.Listener (or InheritListenerFDEnv), else binds the configured loopback address (or a free port).
 func (s *Server) Listen(ctx context.Context) error {
+	if s.cfg.Listener != nil {
+		s.ln = s.cfg.Listener
+		return nil
+	}
+	if inherited, err := ClaimInheritedListener(); err != nil {
+		return err
+	} else if inherited != nil {
+		s.ln = inherited
+		return nil
+	}
 	host, _, err := net.SplitHostPort(s.cfg.Addr)
 	if err != nil || (host != "127.0.0.1" && host != "::1" && host != "localhost") {
 		return fmt.Errorf("daemon: %q is not a loopback address", s.cfg.Addr)
@@ -166,25 +187,33 @@ func (s *Server) Serve(ctx context.Context) error {
 			return err
 		}
 	}
-	s.started = time.Now().UTC()
-	s.http = &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 30 * time.Second}
-	errc := make(chan error, 1)
-	go func() { errc <- s.http.Serve(s.ln) }()
-	if err := s.startMask(ctx); err != nil {
-		_ = s.http.Close()
+	if err := ctx.Err(); err != nil {
+		_ = s.ln.Close()
 		return err
 	}
+	s.started = time.Now().UTC()
+	s.http = &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 30 * time.Second}
+	if err := s.startMask(ctx); err != nil {
+		_ = s.ln.Close()
+		return err
+	}
+	// Mark ServerUp before accepting on s.ln so an inherited shared listener never answers 503 during mask startup.
 	s.status.Store(servers.ServerUp)
+	errc := make(chan error, 1)
+	go func() { errc <- s.http.Serve(s.ln) }()
 	if err := s.writeState(); err != nil {
 		s.cfg.Logf("proxy: write state: %v", err)
 	}
+	drain := drainTimeout
 	select {
 	case <-ctx.Done():
+	case <-s.retireCh:
+		drain = retireDrainTimeout
 	case err := <-errc:
 		s.cleanup()
 		return err
 	}
-	return s.shutdown()
+	return s.shutdown(drain)
 }
 
 func (s *Server) startMask(ctx context.Context) error {
@@ -202,9 +231,9 @@ func (s *Server) startMask(ctx context.Context) error {
 	return nil
 }
 
-func (s *Server) shutdown() error {
+func (s *Server) shutdown(timeout time.Duration) error {
 	s.status.Store(servers.ServerRetiring)
-	ctx, cancel := context.WithTimeout(context.Background(), drainTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	err := s.http.Shutdown(ctx)
 	s.cleanup()
