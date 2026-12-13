@@ -3,6 +3,7 @@ package lane
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -161,6 +162,10 @@ func findReusableLane(ctx context.Context, opts CreateOpts, target string) (suba
 		if existing, _, ok, err := Load(ctx, opts.Repo, opts.Slug); err != nil {
 			return subagents.Lane{}, false, err
 		} else if ok && dirExists(existing.Path) {
+			if mismatchedTarget(opts, existing, target) {
+				return existing, false, fmt.Errorf("lane %s exists with target %s, not %s (%s)", existing.Name,
+					existing.Target, target, existing.Path)
+			}
 			return existing, true, nil
 		}
 	}
@@ -183,6 +188,14 @@ func findReusableLane(ctx context.Context, opts CreateOpts, target string) (suba
 		}
 	}
 	return subagents.Lane{}, false, nil
+}
+
+// mismatchedTarget reports a work lane of the requested name that lands elsewhere; review lanes keep their reuse.
+func mismatchedTarget(opts CreateOpts, existing subagents.Lane, target string) bool {
+	if opts.Role == subagents.LaneReview || IsReviewFixSlug(string(opts.Slug)) {
+		return false
+	}
+	return existing.Target != "" && existing.Target != target
 }
 
 func dirExists(path string) bool {

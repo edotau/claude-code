@@ -263,10 +263,12 @@ func (p *planLanes) sweepPool(ctx context.Context, w io.Writer) {
 	}
 }
 
-// open cuts the order's lane from the collector's tip; it lands on the collector.
+// open cuts the order's lane from the collector's tip, or reuses a kept lane of that name that targets this run's
+// collector with its uncommitted edits; it lands on the collector.
 func (p *planLanes) open(ctx context.Context, ord subagents.Order) (subagents.Lane, error) {
 	ln, err := lane.Create(ctx, lane.CreateOpts{
 		Repo: p.repo, Slug: p.doc.ID.Lane(ord.Key), Target: p.collector.Branch, Owns: ord.Owns,
+		Reuse: true,
 	})
 	if err != nil {
 		return ln, fmt.Errorf("order %s lane: %w", ord.Key, err)
