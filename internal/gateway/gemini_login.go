@@ -149,11 +149,14 @@ func applyAgyBucket(
 	remaining *float64, exhausted *bool, resetUntil, nextReset *time.Time, frac float64, reset string, threshold float64,
 ) {
 	ts, hasTS := time.Parse(time.RFC3339, reset)
-	if frac < *remaining || (frac == *remaining && nextReset.IsZero()) {
+	if frac < *remaining {
 		*remaining = frac
+		*nextReset = time.Time{}
 		if hasTS == nil {
 			*nextReset = ts
 		}
+	} else if frac == *remaining && nextReset.IsZero() && hasTS == nil {
+		*nextReset = ts
 	}
 	if frac > threshold {
 		return

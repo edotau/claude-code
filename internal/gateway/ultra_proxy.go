@@ -56,10 +56,16 @@ func isUltraProfileName(p string) bool {
 }
 
 func isUltraProxyCall(in daemon.PlanInput) bool {
-	if isUltraProfileName(string(in.Profile)) || strings.HasPrefix(string(in.Model), "ultra-rotate") {
-		return true
+	asked := isUltraProfileName(string(in.Profile)) || strings.HasPrefix(string(in.Model), "ultra-rotate") ||
+		(len(in.Claims.Profiles) == 1 && isUltraProfileName(string(in.Claims.Profiles[0])))
+	if !asked {
+		return false
 	}
-	return len(in.Claims.Profiles) == 1 && isUltraProfileName(string(in.Claims.Profiles[0]))
+	return ultraFullPoolAuthorized(in.Claims.Profiles) || len(in.Claims.Profiles) > 1
+}
+
+func ultraFullPoolAuthorized(profiles []route.ProfileID) bool {
+	return len(profiles) == 0 || slices.Contains(profiles, route.ProfileID(vscode.UltraRotateProfile))
 }
 
 func ultraTierForModel(model route.ModelID) route.Tier {
@@ -87,8 +93,14 @@ func ultraHTTPCandidates(ctx context.Context, reg *registry.Registry, tier route
 func planUltraProxyRoute(ctx context.Context, in daemon.PlanInput) (route.RoutePlan, error) {
 	tier := ultraTierForModel(in.Model)
 	cands := ultraHTTPCandidates(ctx, nil, tier)
+	fullPool := ultraFullPoolAuthorized(in.Claims.Profiles)
+	if !fullPool {
+		cands = slices.DeleteFunc(cands, func(c ultraCandidate) bool {
+			return !slices.Contains(in.Claims.Profiles, c.Profile)
+		})
+	}
 	if len(cands) == 0 {
-		return route.RoutePlan{}, errors.New("ultra-rotate: no verified HTTP upstreams available")
+		return route.RoutePlan{}, errors.New("ultra-rotate: no verified HTTP upstreams admitted for this token")
 	}
 	statePath := filepath.Join(paths.StateDir(), "providers", "ultra-rotation.json")
 	picked, err := advanceUltraRotation(ctx, statePath, cands, false)
@@ -104,6 +116,13 @@ func planUltraProxyRoute(ctx context.Context, in daemon.PlanInput) (route.RouteP
 		}
 		if altPlan, err := planOneUltraCandidate(ctx, alt, session, !interactive, interactive); err == nil {
 			plan.Hops = appendUniqueUltraHops(plan.Hops, altPlan.Hops)
+		}
+	}
+	if !fullPool {
+		if gated, err := admitClaimed(plan, in.Claims.Profiles); err == nil {
+			plan = gated
+		} else {
+			return gated, err
 		}
 	}
 	if len(plan.Hops) == 0 {

@@ -3,7 +3,9 @@ package databricks
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -93,10 +95,11 @@ func SubmitOneShotRun(ctx context.Context, reg *registry.Registry, acq *auth.Acq
 	c := apiClient{reg: reg, acq: acq, profile: opts.Profile}
 	slug := runSlug(opts.Name)
 	wsPath := strings.TrimSpace(opts.WorkspacePath)
+	overwrite := wsPath != ""
 	if wsPath == "" {
-		wsPath = c.defaultRunPath(ctx, slug)
+		wsPath = c.defaultRunPath(ctx, uniqueRunName(slug))
 	}
-	if err := c.importNotebook(ctx, wsPath, lang, notebookSource(lang, opts.Source)); err != nil {
+	if err := c.importNotebook(ctx, wsPath, lang, notebookSource(lang, opts.Source), overwrite); err != nil {
 		return RunResult{}, err
 	}
 	runID, err := c.submitRun(ctx, slug, wsPath, opts.Dependencies)
@@ -159,7 +162,13 @@ func (c apiClient) defaultRunPath(ctx context.Context, slug string) string {
 	return path.Join("/Shared/.claude-code/runs", slug)
 }
 
-func (c apiClient) importNotebook(ctx context.Context, wsPath, lang string, src []byte) error {
+func uniqueRunName(slug string) string {
+	var b [3]byte
+	_, _ = rand.Read(b[:])
+	return fmt.Sprintf("%s-%d-%s", slug, time.Now().UTC().UnixMilli(), hex.EncodeToString(b[:]))
+}
+
+func (c apiClient) importNotebook(ctx context.Context, wsPath, lang string, src []byte, overwrite bool) error {
 	dir := map[string]string{"path": path.Dir(wsPath)}
 	if err := c.do(ctx, http.MethodPost, "/api/2.0/workspace/mkdirs", dir, nil); err != nil {
 		return err
@@ -169,7 +178,7 @@ func (c apiClient) importNotebook(ctx context.Context, wsPath, lang string, src 
 		"format":    "SOURCE",
 		"language":  lang,
 		"content":   base64.StdEncoding.EncodeToString(src),
-		"overwrite": true,
+		"overwrite": overwrite,
 	}
 	return c.do(ctx, http.MethodPost, "/api/2.0/workspace/import", body, nil)
 }

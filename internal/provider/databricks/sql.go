@@ -18,6 +18,7 @@ const (
 	sqlWaitDefault  = 30 * time.Second
 	sqlWaitMin      = 5 * time.Second
 	sqlWaitMax      = 50 * time.Second
+	sqlHTTPHeadroom = 15 * time.Second
 	sqlPollInterval = time.Second
 	apiErrSnippet   = 400
 )
@@ -139,17 +140,18 @@ func ExecSQL(ctx context.Context, reg *registry.Registry, acq *auth.Acquirer, op
 	if err != nil {
 		return SQLResult{}, err
 	}
+	wait := clampSQLWait(opts.WaitTimeout)
 	req := sqlStatementRequest{
 		WarehouseID: whID,
 		Statement:   opts.Statement,
-		WaitTimeout: fmt.Sprintf("%ds", int(clampSQLWait(opts.WaitTimeout).Seconds())),
+		WaitTimeout: fmt.Sprintf("%ds", int(wait.Seconds())),
 		Disposition: "INLINE",
 		Format:      "JSON_ARRAY",
 		RowLimit:    opts.RowLimit,
 		Parameters:  opts.Params,
 	}
 	var resp sqlStatementResponse
-	err = apiJSON(ctx, reg, acq, opts.Profile, http.MethodPost, "/api/2.0/sql/statements", req, &resp)
+	err = apiJSONWithTimeout(ctx, reg, acq, opts.Profile, http.MethodPost, "/api/2.0/sql/statements", req, &resp, wait+sqlHTTPHeadroom)
 	if err != nil {
 		return SQLResult{}, err
 	}
@@ -234,6 +236,13 @@ func ResolveProfileID(reg *registry.Registry, profile string) (route.ProfileID, 
 func apiJSON(
 	ctx context.Context, reg *registry.Registry, acq *auth.Acquirer, profile, method, path string, in, out any,
 ) error {
+	return apiJSONWithTimeout(ctx, reg, acq, profile, method, path, in, out, 0)
+}
+
+func apiJSONWithTimeout(
+	ctx context.Context, reg *registry.Registry, acq *auth.Acquirer, profile, method, path string,
+	in, out any, timeout time.Duration,
+) error {
 	var body []byte
 	if in != nil {
 		var err error
@@ -241,7 +250,7 @@ func apiJSON(
 			return fmt.Errorf("databricks: encode %s body: %w", path, err)
 		}
 	}
-	res, err := APIDo(ctx, reg, acq, profile, method, path, body, 0)
+	res, err := APIDo(ctx, reg, acq, profile, method, path, body, timeout)
 	if err != nil {
 		return err
 	}
