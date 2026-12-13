@@ -12,8 +12,14 @@ import (
 // Endpoint is the one upstream base URL definition: host fills the template, then the wire_paths suffix is added.
 func Endpoint(r route.Resolved, provider ProviderSpec, profile ProfileSpec) (string, error) {
 	hopEp := r.EndpointInfo()
-	eff := provider.EffectiveEndpoint(profile).Merge(hopEp)
-	template, host := baseTemplate(r, provider, profile, eff, hopEp)
+	useGateway := r.Surface == route.SurfaceGateway && provider.GatewayEndpoint.BaseURL != "" &&
+		r.Endpoint == "" && hopEp.BaseURL == ""
+	eff := provider.EffectiveEndpoint(profile)
+	if useGateway {
+		eff = provider.EffectiveGatewayEndpoint(profile)
+	}
+	eff = eff.Merge(hopEp)
+	template, host := baseTemplate(r, provider, profile, eff, hopEp, useGateway)
 	if strings.Contains(template, "{host}") && host == "" {
 		return "", fmt.Errorf("no workspace host for %s", r.Login)
 	}
@@ -28,9 +34,9 @@ func Endpoint(r route.Resolved, provider ProviderSpec, profile ProfileSpec) (str
 	return base, nil
 }
 
-// baseTemplate: hop endpoint, else hop EndpointSpec base, else a profile base with a path, else the provider template.
+// baseTemplate: hop endpoint, else hop EndpointSpec base, else gateway surface template, else profile/provider base.
 func baseTemplate(
-	r route.Resolved, provider ProviderSpec, profile ProfileSpec, eff, hopEp route.EndpointSpec,
+	r route.Resolved, provider ProviderSpec, profile ProfileSpec, eff, hopEp route.EndpointSpec, useGateway bool,
 ) (template, host string) {
 	provBase := cmp.Or(provider.Endpoint.BaseURL, provider.BaseURL)
 	profBase := cmp.Or(profile.Endpoint.BaseURL, profile.BaseURL)
@@ -40,6 +46,12 @@ func baseTemplate(
 	}
 	if hopEp.BaseURL != "" {
 		return hopEp.BaseURL, host
+	}
+	if useGateway {
+		if host == "" && profBase != "" && bareHost(profBase) {
+			host = stripScheme(strings.TrimRight(profBase, "/"))
+		}
+		return eff.BaseURL, host
 	}
 	// A bare-host profile base fills a {host} template (an imported workspace); otherwise it is the endpoint.
 	if profBase != "" && (!bareHost(profBase) || !strings.Contains(provBase, "{host}")) {

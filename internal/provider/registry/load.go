@@ -260,28 +260,34 @@ func convertWireRows(wire []wireProvider) ([]ProviderSpec, error) {
 }
 
 type wireAuthSpec struct {
-	Kind            string   `json:"kind,omitempty"`
-	Header          string   `json:"header,omitempty"`
-	Prefix          string   `json:"prefix,omitempty"`
-	EnvKey          string   `json:"env_key,omitempty"`
-	SecretRef       string   `json:"secret_ref,omitempty"`
-	ClientIDRef     string   `json:"client_id_ref,omitempty"`
-	ClientSecretRef string   `json:"client_secret_ref,omitempty"`
-	AuthCommand     []string `json:"auth_command,omitempty"`
-	AccountCommand  []string `json:"account_command,omitempty"`
+	Kind            string                   `json:"kind,omitempty"`
+	Header          string                   `json:"header,omitempty"`
+	Prefix          string                   `json:"prefix,omitempty"`
+	EnvKey          string                   `json:"env_key,omitempty"`
+	SecretRef       string                   `json:"secret_ref,omitempty"`
+	ClientIDRef     string                   `json:"client_id_ref,omitempty"`
+	ClientSecretRef string                   `json:"client_secret_ref,omitempty"`
+	AuthCommand     []string                 `json:"auth_command,omitempty"`
+	AccountCommand  []string                 `json:"account_command,omitempty"`
+	M2M             *route.M2MCredentialSpec `json:"m2m,omitempty"`
+	U2M             *route.U2MCredentialSpec `json:"u2m,omitempty"`
+	PAT             *route.PATCredentialSpec `json:"pat,omitempty"`
 }
 
 func (w wireAuthSpec) toAuthSpec() route.AuthSpec {
-	return route.AuthSpec{
+	return (route.AuthSpec{
 		Kind:            w.Kind,
 		Header:          w.Header,
 		Prefix:          w.Prefix,
 		SecretRef:       cmp.Or(w.SecretRef, w.EnvKey),
 		ClientIDRef:     w.ClientIDRef,
 		ClientSecretRef: w.ClientSecretRef,
-		AuthCommand:     slices.Clone(w.AuthCommand),
-		AccountCommand:  slices.Clone(w.AccountCommand),
-	}
+		AuthCommand:     w.AuthCommand,
+		AccountCommand:  w.AccountCommand,
+		M2M:             w.M2M,
+		U2M:             w.U2M,
+		PAT:             w.PAT,
+	}).Clone()
 }
 
 type wireProvider struct {
@@ -627,8 +633,11 @@ func builtinAIGateway() ProviderSpec {
 func builtinDatabricks() ProviderSpec {
 	return ProviderSpec{
 		ID: route.ProviderDatabricks, Name: "Databricks", Wire: route.WireAnthropic, Surface: route.SurfaceServing,
-		Auth: reach.AuthOAuth, Billing: meter.BillingAPI,
-		AuthSpec: route.AuthSpec{Kind: string(reach.AuthOAuth), Header: "Authorization", Prefix: "Bearer"},
+		Pools:           []route.Pool{route.PoolAuto, route.PoolDatabricks, route.PoolAIGateway, route.PoolClaude, route.PoolHybrid},
+		Auth:            reach.AuthOAuth,
+		Billing:         meter.BillingAPI,
+		AuthSpec:        route.AuthSpec{Kind: string(reach.AuthOAuth), Header: "Authorization", Prefix: "Bearer"},
+		GatewayEndpoint: builtinAIGateway().Endpoint.Clone(),
 		Endpoint: route.EndpointSpec{
 			BaseURL:   "https://{host}/serving-endpoints",
 			WirePaths: map[route.Wire]string{route.WireAnthropic: "/anthropic", route.WireGemini: "/gemini/v1beta"},

@@ -162,6 +162,33 @@ func (p ProviderSpec) EffectiveEndpoint(prof ProfileSpec) route.EndpointSpec {
 	return base.Merge(over)
 }
 
+// EffectiveGatewayEndpoint merges the provider's AI Gateway endpoint spec with prof's workspace host.
+func (p ProviderSpec) EffectiveGatewayEndpoint(prof ProfileSpec) route.EndpointSpec {
+	base := p.Endpoint.Clone()
+	if p.GatewayEndpoint.BaseURL != "" {
+		base = p.GatewayEndpoint.Clone()
+	} else {
+		base.BaseURL = cmp.Or(base.BaseURL, p.BaseURL)
+	}
+	if len(base.HeadersAdd) == 0 && len(p.Headers) > 0 {
+		base.HeadersAdd = maps.Clone(p.Headers)
+	}
+	if len(base.WirePaths) == 0 {
+		base.WirePaths = optionsWirePaths(p.Options)
+	}
+	host := cmp.Or(prof.Endpoint.Host, prof.WorkspaceHost)
+	if host == "" {
+		if raw := cmp.Or(prof.Endpoint.BaseURL, prof.BaseURL); raw != "" && bareHost(raw) {
+			host = stripScheme(strings.TrimRight(raw, "/"))
+		}
+	}
+	return base.Merge(route.EndpointSpec{
+		Host:        host,
+		HeadersAdd:  prof.Endpoint.HeadersAdd,
+		HeadersDrop: prof.Endpoint.HeadersDrop,
+	})
+}
+
 // EffectiveAuth merges provider and profile auth specs, lifting flat struct fields for raw literals.
 func (p ProviderSpec) EffectiveAuth(prof ProfileSpec) route.AuthSpec {
 	base := p.AuthSpec.Clone()
@@ -364,6 +391,118 @@ func AIGatewaySourceProfile(gwProfile route.ProfileID) (route.ProfileID, bool) {
 // DatabricksProfiles returns the enabled Databricks profiles in the registry, whatever they are named.
 func (r *Registry) DatabricksProfiles() []ProfileSpec {
 	return r.enabledProfiles(route.ProviderDatabricks)
+}
+
+// DatabricksPrincipals expands enabled Databricks profiles into ordered runtime principal rows.
+func (r *Registry) DatabricksPrincipals() []ProfileSpec {
+	if r == nil {
+		return nil
+	}
+	dbxProv, ok := r.Provider(route.ProviderDatabricks)
+	if !ok || dbxProv.Disabled {
+		return nil
+	}
+	profiles := r.DatabricksProfiles()
+	if len(profiles) == 0 {
+		return nil
+	}
+	out := make([]ProfileSpec, 0, len(profiles)*2)
+	for _, prof := range profiles {
+		out = append(out, prof.Principals(dbxProv)...)
+	}
+	return out
+}
+
+// Principals expands a Databricks workspace profile into ordered runtime principal clones (m2m, oauth, pat).
+func (p ProfileSpec) Principals(prov ProviderSpec) []ProfileSpec {
+	if p.Provider != route.ProviderDatabricks && prov.ID != route.ProviderDatabricks {
+		return []ProfileSpec{p.Clone()}
+	}
+	eff := prov.EffectiveAuth(p)
+	if eff.M2M == nil && eff.U2M == nil && eff.PAT == nil {
+		return []ProfileSpec{p.Clone()}
+	}
+	var out []ProfileSpec
+	if hasM2MPrincipal(p, eff) {
+		out = append(out, p.m2mPrincipal(prov, eff))
+	}
+	if (eff.M2M != nil || eff.U2M != nil) && (eff.U2M == nil || !eff.U2M.Disabled) {
+		out = append(out, p.oauthPrincipal(prov, eff))
+	}
+	if eff.PAT != nil && !eff.PAT.Disabled && eff.PAT.SecretRef != "" {
+		out = append(out, p.patPrincipal(prov, eff))
+	}
+	return out
+}
+
+func hasM2MPrincipal(p ProfileSpec, eff route.AuthSpec) bool {
+	if eff.M2M == nil || eff.M2M.Disabled {
+		return false
+	}
+	return eff.M2M.ClientID != "" || eff.M2M.ClientSecretRef != "" ||
+		eff.ClientIDRef != "" || eff.ClientSecretRef != "" || p.ClientSecretName != ""
+}
+
+func (p ProfileSpec) m2mPrincipal(prov ProviderSpec, eff route.AuthSpec) ProfileSpec {
+	c := p.Clone()
+	c.Provider = cmp.Or(c.Provider, prov.ID)
+	c.Auth = reach.AuthM2M
+	c.AuthSpec = eff.Clone()
+	c.AuthSpec.Kind = string(reach.AuthM2M)
+	secretRef := cmp.Or(
+		eff.M2M.ClientSecretRef, eff.ClientSecretRef, p.ClientSecretName,
+		SecretName(route.ProviderDatabricks, p.ID, "M2M"),
+	)
+	c.AuthSpec.ClientSecretRef = secretRef
+	c.ClientSecretName = secretRef
+	c.AuthSpec.M2M.ClientSecretRef = secretRef
+	if eff.M2M.ClientID != "" || eff.M2M.SourceSection != "" {
+		if c.Options == nil {
+			c.Options = map[string]any{}
+		}
+		if eff.M2M.ClientID != "" {
+			c.Options["client_id"] = eff.M2M.ClientID
+		}
+		if eff.M2M.SourceSection != "" {
+			c.Options["cli_profile"] = eff.M2M.SourceSection
+		}
+	}
+	return c
+}
+
+func (p ProfileSpec) oauthPrincipal(prov ProviderSpec, eff route.AuthSpec) ProfileSpec {
+	c := p.Clone()
+	c.Provider = cmp.Or(c.Provider, prov.ID)
+	c.Auth = reach.AuthOAuth
+	c.AuthSpec = eff.Clone()
+	c.AuthSpec.Kind = string(reach.AuthOAuth)
+	var u2mSecretRef string
+	if eff.U2M != nil {
+		u2mSecretRef = eff.U2M.SecretRef
+	}
+	secretRef := cmp.Or(
+		u2mSecretRef, eff.SecretRef, p.SecretName,
+		SecretName(route.ProviderDatabricks, p.ID, "OAUTH"),
+	)
+	c.AuthSpec.SecretRef = secretRef
+	c.SecretName = secretRef
+	if c.AuthSpec.U2M == nil {
+		c.AuthSpec.U2M = &route.U2MCredentialSpec{SecretRef: secretRef}
+	} else if c.AuthSpec.U2M.SecretRef == "" {
+		c.AuthSpec.U2M.SecretRef = secretRef
+	}
+	return c
+}
+
+func (p ProfileSpec) patPrincipal(prov ProviderSpec, eff route.AuthSpec) ProfileSpec {
+	c := p.Clone()
+	c.Provider = cmp.Or(c.Provider, prov.ID)
+	c.Auth = reach.AuthPAT
+	c.AuthSpec = eff.Clone()
+	c.AuthSpec.Kind = string(reach.AuthPAT)
+	c.AuthSpec.SecretRef = eff.PAT.SecretRef
+	c.SecretName = eff.PAT.SecretRef
+	return c
 }
 
 // AIGatewayProfiles returns the enabled AI Gateway profiles in the registry.
