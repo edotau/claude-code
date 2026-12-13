@@ -306,12 +306,19 @@ func localFailover(ctx context.Context, r route.Resolved, vaultPath string) rout
 	return ""
 }
 
-// failoverProfile is the routing record's first fallback for agent on the same provider under another profile.
-func failoverProfile(tbl *table.Table, agent route.AgentID, provider route.ProviderID, own route.ProfileID) route.ProfileID {
+// failoverProfile is the routing record's first fallback for agent on the same provider under another profile;
+// a manual-only profile (pools ["manual"], such as anthropic·api) is never moved to unasked.
+func failoverProfile(
+	reg *registry.Registry, tbl *table.Table, agent route.AgentID, provider route.ProviderID, own route.ProfileID,
+) route.ProfileID {
 	for _, pin := range tbl.Fallbacks(agent) {
-		if pin.Provider == provider && pin.Profile != "" && pin.Profile != own {
-			return pin.Profile
+		if pin.Provider != provider || pin.Profile == "" || pin.Profile == own {
+			continue
 		}
+		if _, prof, ok := reg.Profile(provider, pin.Profile); ok && prof.ManualOnly() {
+			continue
+		}
+		return pin.Profile
 	}
 	return ""
 }

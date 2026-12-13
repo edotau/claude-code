@@ -35,7 +35,7 @@ func LeafBilling(ctx context.Context, agent route.AgentID, rf ResolveFlags, now 
 	if p := prefixProviderIn(snap.reg, rf.Model); p != "" && p != pin.Provider {
 		return rf // a provider-prefixed model is not served on the pin's subscription
 	}
-	failover := failoverProfile(snap.tbl, agent, pin.Provider, pin.Profile)
+	failover := failoverProfile(snap.reg, snap.tbl, agent, pin.Provider, pin.Profile)
 	if failover == "" {
 		return rf // the rule is for a subscription with a failover login; other agents keep their route
 	}
@@ -198,7 +198,7 @@ func chainLaunchPlan(
 	steps := []ResolveFlags{}
 	if login, ok := skippedLogin(plan); ok {
 		if snap, err := loadOverlaySnapshot(ctx, rf.VaultPath); err == nil {
-			if fb := failoverProfile(snap.tbl, agent, login.Provider(), login.Profile()); fb != "" {
+			if fb := failoverProfile(snap.reg, snap.tbl, agent, login.Provider(), login.Profile()); fb != "" {
 				same := rf
 				same.Provider, same.Profile = string(login.Provider()), string(fb)
 				steps = append(steps, same)

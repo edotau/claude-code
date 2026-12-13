@@ -242,8 +242,11 @@ What the proxy learns from limits (rules 4-6) is recorded for the next launch. E
   `internal/gateway/billing.go`) and notes `<model> is held on <login>; starting on <next>`. An explicit `--model`
   is kept and noted `running it as asked`.
 - **Launch chain:** when the subscription is still held after the step-down, the launch tries the same provider's
-  metered login (`fallbacks`, such as `anthropic·ultra` to `anthropic·api`), then the Databricks pool, and starts on
-  the first that serves the model (`chainLaunchPlan`).
+  metered login from `fallbacks`, then the Databricks pool, and starts on the first that serves the model
+  (`chainLaunchPlan`).
+- **First-party API key off unless asked (owner, 2026-12-13):** `anthropic·api` ships with `pools: ["manual"]`, so
+  no pool, tier, fallback or launch chain reaches it (`ProfileSpec.ManualOnly`, `failoverProfile`); `--profile api`
+  routes to it.
 - **Claim:** a launch that names no route mints `SessionClaims.Failover` (`sessionFailover`,
   `internal/gateway/session_route.go`): a subscription login gets a local Magnitude profile (`localFailover`),
   planned for Magnitude's own model; a metered Anthropic login gets the first Databricks hop for its model
