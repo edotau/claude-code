@@ -21,9 +21,10 @@ var safeID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 const maxPromptNeighbors = 2
 
-// onPrompt settles a handoff offered at this session's start, then recalls notes for the prompt.
+// onPrompt settles a handoff offered at this session's start, retires its own compaction handoff, then recalls notes.
 func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
-	note, sysMsg := h.settleOffer(in.SessionID)
+	note, sysMsg := h.settleOffer(ctx, in.SessionID)
+	h.retireOwnHandoff(in.SessionID)
 	dec, err := h.recallPrompt(ctx, in)
 	if note != "" {
 		if dec.Action == event.ActionContext {

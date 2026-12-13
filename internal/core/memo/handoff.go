@@ -1,6 +1,7 @@
 package memo
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -32,12 +33,13 @@ type HandoffHeader struct {
 // HookAgent is the value of HARNESS_HOOK_AGENT: empty for Claude Code, else the CLI's dialect name.
 type HookAgent string
 
-// ID maps the hook dialect to the agent; agy is the Gemini CLI, and an unknown dialect (pi, a runner) maps to "".
+// ID maps the hook dialect to the agent; agy (Antigravity) is the Gemini CLI, and an unknown dialect (pi, a runner)
+// maps to "".
 func (a HookAgent) ID() route.AgentID {
 	switch name := strings.ToLower(strings.TrimSpace(string(a))); name {
 	case "":
 		return route.AgentClaude
-	case "agy":
+	case "agy", "antigravity":
 		return route.AgentGemini
 	default:
 		if id := route.AgentID(name); id.Valid() {
@@ -65,6 +67,16 @@ func (h *HandoffHeader) Parse(text string) {
 			return
 		}
 	}
+}
+
+// Owns reports whether line is one of the header's own comments, whatever its value; any other comment in the
+// header block is the writer's own.
+func (HandoffHeader) Owns(line string) bool {
+	line = strings.TrimSpace(line)
+	body, ok := strings.CutSuffix(strings.TrimPrefix(line, "<!--"), "-->")
+	key, _, found := strings.Cut(strings.TrimSpace(body), ":")
+	keys := []string{"schema", "session", "repo", "agent", "claimed", "offered"}
+	return ok && found && strings.HasPrefix(line, "<!--") && slices.Contains(keys, strings.TrimSpace(key))
 }
 
 // comment reads one "<!-- key: value -->" line.

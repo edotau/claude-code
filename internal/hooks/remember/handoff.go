@@ -204,6 +204,72 @@ func renderHandoff(f handoffFacts) string {
 	return b.String()
 }
 
+// stampHandoff fills the header fields a hand-written handoff left out from this session, so by default it loads in
+// the next session of the same agent CLI and repo and never in this one; a field the writer set (agent: gemini) stays.
+func (h *handler) stampHandoff(path, session, repo string) string {
+	unlock, free := fsx.TryLock(path)
+	if !free {
+		return ""
+	}
+	defer unlock()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var hdr memo.HandoffHeader
+	hdr.Parse(headOf(string(raw), autoloadHeadBytes))
+	want := hdr
+	if unsetField(string(hdr.Agent)) {
+		want.Agent = h.sessionAgent()
+	}
+	if unsetField(hdr.Session) {
+		want.Session = session
+	}
+	if unsetField(hdr.Repo) {
+		want.Repo = repo
+	}
+	if want == hdr && hdr.Schema != 0 {
+		return ""
+	}
+	if writeKeepMode(path, withHeader(string(raw), want.Render())) != nil {
+		return ""
+	}
+	msg := fmt.Sprintf("memory: handoff %s addressed to the next %s session in %s", filepath.Base(path), want.Agent,
+		firstNonBlank(want.Repo, "(no repo)"))
+	if !want.Agent.Valid() {
+		msg += fmt.Sprintf("; %q is not an agent CLI, so no session loads it", want.Agent)
+	}
+	return msg + " (header rewritten; read the file again before editing it)"
+}
+
+// unsetField reports a header value the writer left out or copied from the template as a placeholder.
+func unsetField(v string) bool { return v == "" || strings.HasPrefix(v, "<") }
+
+// withHeader puts header in place of the header comments after any frontmatter, keeping the writer's other comments.
+func withHeader(text, header string) string {
+	lines := strings.Split(text, "\n")
+	start := 0
+	if len(lines) > 0 && strings.TrimSpace(lines[0]) == "---" {
+		for i := 1; i < len(lines); i++ {
+			if strings.TrimSpace(lines[i]) == "---" {
+				start = i + 1
+				break
+			}
+		}
+	}
+	for start < len(lines) && strings.TrimSpace(lines[start]) == "" {
+		start++
+	}
+	end, kept := start, []string{}
+	for ; end < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[end]), "<!--"); end++ {
+		if !(memo.HandoffHeader{}).Owns(lines[end]) {
+			kept = append(kept, lines[end])
+		}
+	}
+	head := strings.Split(strings.TrimSuffix(header, "\n"), "\n")
+	return strings.Join(slices.Concat(lines[:start], head, kept, lines[end:]), "\n")
+}
+
 // sessionHandoff is the newest handoff written for this session, or "" when there is none.
 func (h *handler) sessionHandoff(session string) string {
 	if session == "" {

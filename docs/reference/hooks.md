@@ -114,7 +114,9 @@ commits, branch state, latest prompt, and any `ctxstore` indexed source pointers
 that session names the file. `SessionStart` also loads the newest unclaimed handoff addressed to the session's agent
 (`HARNESS_HOOK_AGENT`, empty is Claude) and repo, marks it offered, and surfaces a `systemMessage` telling the user the
 staged handoff will load and execute with their next message; the session's first `UserPromptSubmit` turns the offer
-into the claim (`docs/reference/memory.md`). After a write
+into the claim and drops a claimed handoff from the index. A compacted session's next prompt claims its own handoff,
+and a hand-written handoff gets the header fields it lacks from the writing session (`docs/reference/memory.md`).
+After a write
 under `memory/reports/` it names the report sections the file lacks (`memo.Report.MissingIn`) as a notice.
 
 ## `spawn` module (`internal/hooks/spawn`)

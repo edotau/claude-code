@@ -27,6 +27,12 @@ func (h *handler) onWrite(ctx context.Context, in event.HookInput) (event.HookDe
 		return allow(), nil
 	}
 	root, repo := repoOf(in.CWD)
+	var msgs []string
+	if strings.HasPrefix(rel, handoffsDir+"/") { // before the reindex, which reads the header for a claim
+		if msg := h.stampHandoff(filepath.Join(h.opts.MemoryDir, filepath.FromSlash(rel)), in.SessionID, repo); msg != "" {
+			msgs = append(msgs, msg)
+		}
+	}
 	if sameDir(root, h.opts.MemoryDir) {
 		repo = "" // a session inside the bank's own checkout has no project; its name must not scope the note
 	}
@@ -34,7 +40,6 @@ func (h *handler) onWrite(ctx context.Context, in event.HookInput) (event.HookDe
 	if err != nil {
 		return allow(), err
 	}
-	var msgs []string
 	if res.stats.Changed+res.stats.Moved+res.stats.Removed > 0 || res.wrote {
 		msg := fmt.Sprintf("memory: reindexed %s (%d changed, %d moved, %d removed)", rel, res.stats.Changed,
 			res.stats.Moved, res.stats.Removed)

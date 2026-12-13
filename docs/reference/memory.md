@@ -127,12 +127,18 @@ to invoke a command:
    Its `Recalled` section lists note and guidance pointers shown in the session (at most 20 each, newest last).
    Every handoff carries `<!-- agent: <claude|codex|copilot|gemini|opencode> -->` (the CLI that loads it) and
    `<!-- repo: <name> -->`, in a frontmatter note or a PreCompact one (`memo.HandoffHeader`). PreCompact writes the
-   writing session's own agent; a hand-written handoff "for gemini" names `gemini`. A new session's `SessionStart`
+   writing session's own agent; a hand-written handoff "for gemini" names `gemini` (`agy` and `antigravity` read as
+   `gemini`). A Write or Edit under `memory/handoffs/` fills the `agent`, `session` and `repo` the writer left out or
+   left as template placeholders from the writing session, so by default the next session of the same agent CLI loads
+   it and the writing session never does; a value the writer set stays. A compaction handoff is that session's own
+   resume point: the writing session's next `UserPromptSubmit` claims it in its own name (`retired` in the log), so
+   only a session left right after a compaction hands its work on. A new session's `SessionStart`
    injects the newest unclaimed handoff addressed to its agent and repo, tells it to begin the `Next` items, inserts
    `<!-- offered: <session> <time> -->`, and emits a `systemMessage` telling the user the staged handoff will load and
    execute with their next message; other agents and handoffs without an agent or repo load nothing. A
    dispatched child loads none, and so does a start whose `source` is `resume` or `compact`. The session's first
-   `UserPromptSubmit` replaces the offer with `<!-- claimed: <session> <time> -->`, after which no session loads it.
+   `UserPromptSubmit` replaces the offer with `<!-- claimed: <session> <time> -->`, after which no session loads it;
+   the bank then reindexes, and a claimed handoff is a `record` (`bank.claimedHandoff`), out of `MEMORY.md` and recall.
    Until then a newer start still loads the handoff and replaces the offer with its own, so a start that never
    prompts holds nothing; a session whose offer was replaced, or whose handoff another session claimed, writes no
    claim and gets one context line naming that session. Each write is under a lock taken without waiting

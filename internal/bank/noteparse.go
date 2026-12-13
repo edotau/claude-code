@@ -49,7 +49,7 @@ func parseNote(rel string, raw []byte, info fs.FileInfo) indexed {
 	}
 	kind := kindRecord
 	switch {
-	case n.Frontmatter.Name != "":
+	case n.Frontmatter.Name != "" && !claimedHandoff(rel, body):
 		kind = kindNote
 	case !strings.Contains(rel, "/"):
 		kind = kindBank
@@ -74,6 +74,17 @@ func parseNote(rel string, raw []byte, info fs.FileInfo) indexed {
 	}
 	n.Scopes = frontmatterScopes(n)
 	return indexed{Note: n, kind: kind}
+}
+
+// claimedHandoff reports a handoff a session has already loaded: it leaves MEMORY.md and recall, so the work it
+// carried is not offered again through the index after the next session took it.
+func claimedHandoff(rel, body string) bool {
+	if !strings.HasPrefix(rel, "handoffs/") {
+		return false
+	}
+	var hdr memo.HandoffHeader
+	hdr.Parse(body)
+	return hdr.Claim != nil
 }
 
 // realRef drops placeholders written in prose (`file:line`, `sym:<pkg>.<Name>`): a file or package ref needs a

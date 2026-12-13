@@ -1,6 +1,7 @@
 package remember
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -145,7 +146,7 @@ func (h *handler) offerFile(session string) string {
 
 // settleOffer acts once per offered session, at its first prompt: the offer becomes the claim, or, when a newer start
 // replaced the offer or another session claimed the handoff, it returns context and a user notice naming that session.
-func (h *handler) settleOffer(session string) (string, string) {
+func (h *handler) settleOffer(ctx context.Context, session string) (string, string) {
 	if session == "" {
 		return "", ""
 	}
@@ -154,7 +155,7 @@ func (h *handler) settleOffer(session string) (string, string) {
 	if err != nil {
 		return "", ""
 	}
-	note, sysMsg, done := h.claimOffered(strings.TrimSpace(string(raw)), session)
+	note, sysMsg, done := h.claimOffered(ctx, strings.TrimSpace(string(raw)), session)
 	if done {
 		_ = os.Remove(marker) // a failed remove settles again at the next prompt, which then finds its own claim
 	}
@@ -163,7 +164,7 @@ func (h *handler) settleOffer(session string) (string, string) {
 
 // claimOffered replaces this session's offer with its claim under the handoff's lock; done is false when the lock is
 // busy (with a note to hold the work) or the claim could not be written, so the next prompt tries again.
-func (h *handler) claimOffered(path, session string) (note, sysMsg string, done bool) {
+func (h *handler) claimOffered(ctx context.Context, path, session string) (note, sysMsg string, done bool) {
 	unlock, free := fsx.TryLock(path)
 	for try := 0; !free && try < claimLockTries; try++ { // a header write holds the lock for milliseconds
 		time.Sleep(claimLockWait)
@@ -200,7 +201,44 @@ func (h *handler) claimOffered(path, session string) (note, sysMsg string, done 
 		return "", "", false // the marker stays, so the next prompt writes the claim before a newer start takes the offer
 	}
 	h.autoloadNote("claimed", path, session, string(h.sessionAgent()))
+	h.dropClaimed(ctx, path, session)
 	return "", "", true
+}
+
+// dropClaimed reindexes the bank so a claimed handoff with frontmatter leaves MEMORY.md and recall at once
+// (bank.claimedHandoff); a failure is logged, and the next reindex drops it.
+func (h *handler) dropClaimed(ctx context.Context, path, session string) {
+	if _, err := h.reindex(ctx, handoffsDir+"/"+filepath.Base(path), ""); err != nil {
+		h.autoloadNote("skip", path, session, "reindex after claim: "+err.Error())
+	}
+}
+
+// retireOwnHandoff claims this session's compaction handoff in its own name at a prompt after the compaction: the
+// session kept going, so the handoff was its own resume point and is not left for the next session. A handoff another
+// start was offered stays with that session; a later compaction rewrites the file unclaimed.
+func (h *handler) retireOwnHandoff(session string) {
+	path := h.sessionHandoff(session)
+	if path == "" {
+		return
+	}
+	unlock, free := fsx.TryLock(path)
+	if !free {
+		return // the next prompt retires it
+	}
+	defer unlock()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var hdr memo.HandoffHeader
+	hdr.Parse(headOf(string(raw), autoloadHeadBytes))
+	if hdr.Session != session || hdr.Claim != nil || hdr.Offer != nil {
+		return
+	}
+	claim := memo.HandoffClaim{Session: session, At: h.opts.Now()}
+	if h.rewriteHeader(path, string(raw), session, claim.Line()) {
+		h.autoloadNote("retired", path, session, "its own session continued after the compaction")
+	}
 }
 
 // takenBy names the session holding the handoff instead of this one: its claimant, the logged claimant, or the session
@@ -225,15 +263,20 @@ func (h *handler) rewriteHeader(path, body, session, line string) bool {
 		h.autoloadNote("skip", path, session, "no agent header line to write under")
 		return false
 	}
-	perm := os.FileMode(0o600)
-	if info, err := os.Stat(path); err == nil {
-		perm = info.Mode().Perm() // the header changes by a line; the file keeps the mode its writer gave it
-	}
-	if err := fsx.WriteAtomic(path, []byte(updated), perm); err != nil {
+	if err := writeKeepMode(path, updated); err != nil {
 		h.autoloadNote("skip", path, session, err.Error())
 		return false
 	}
 	return true
+}
+
+// writeKeepMode writes text over path atomically; the header changes by a line, so the file keeps its writer's mode.
+func writeKeepMode(path, text string) error {
+	perm := os.FileMode(0o600)
+	if info, err := os.Stat(path); err == nil {
+		perm = info.Mode().Perm()
+	}
+	return fsx.WriteAtomic(path, []byte(text), perm)
 }
 
 func (h *handler) handoffContext(path string, agent route.AgentID, scrubbed string) string {
