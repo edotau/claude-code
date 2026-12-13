@@ -125,9 +125,18 @@ Two account-level controls share the word "budget"; only one blocks.
 - **Spend limit (blocks):** a call over it gets `403 PERMISSION_DENIED` with
   `Budget "<name>" (<id>) has reached its limit of $<N>. To continue, contact an admin to increase the budget or use a
   different budget.` Our account's limit `all-users-foundation-model` is $100 a month; it answered that 403 on
-  `dev` on 2026-12-13. It counts per principal: on 2026-10-28 service principals got `200` while users got `403`.
-  `/serving-endpoints` (`databricks-<id>`) is outside it and is the route in use. Workspace
-  tokens cannot read it (every budget path is `404`); `ug usage [--all]` lists the limits with the highest use.
+  `dev` on 2026-12-13. It counts per principal across the account (`ALERT_CONFIGURATION_SCOPE_TYPE_PER_USER`): the
+  user login shows one spend on every workspace, and each workspace's service principal has its own. Every gateway
+  path (`anthropic`, `mlflow` chat and responses, `openai` responses and embeddings) counts against it;
+  `/serving-endpoints` (`databricks-<id>`) is outside it and is the route in use. Read the caller's own spend with a
+  workspace token:
+
+  ```bash
+  claude-code databricks env -p <profile> --auth m2m|oauth --exec -- api get /api/ai-gateway/v2/budget-spend-statuses
+  ```
+
+  Each `budget_spend_statuses[]` entry has `name` (`.../<budget-id>`) and `alert_spend_statuses[]` with
+  `scope_type`, `time_period`, `spend`, `threshold` and `percent_consumed` (decimal strings). `ug usage` reads the same.
 - **Budget alert (never blocks):** `databricks account budgets create --json @budget.json --profile <account profile>`
   (`POST /api/2.1/accounts/<account-id>/budgets`, account admin) with `resource_type:
   BUDGET_RESOURCE_TYPE_UNITY_AI_GATEWAY`, filters on `workspace_id` and case-sensitive tags such as
