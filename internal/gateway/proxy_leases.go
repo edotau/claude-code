@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/edotau/claude-code/internal/bank"
@@ -367,12 +366,17 @@ func resolvedStartExe() string {
 // spawnReplacementProxy launches a detached successor inheriting listenerFile on FD 3 and waits for its /healthz.
 func spawnReplacementProxy(stateDir, exePath string) func(context.Context, *os.File) (int, error) {
 	return func(ctx context.Context, listenerFile *os.File) (int, error) {
+		addr, err := daemon.ListenerFileAddr(listenerFile)
+		if err != nil {
+			return 0, err
+		}
 		logFile, err := os.OpenFile(filepath.Join(stateDir, "proxy.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
 			return 0, err
 		}
 		defer func() { _ = logFile.Close() }()
-		cmd := exec.Command(exePath, "gateway", "proxy", "--serve")
+		// --addr names the inherited listener so the successor adopts it rather than binding its default address.
+		cmd := exec.Command(exePath, "gateway", "proxy", "--serve", "--addr", addr)
 		cmd.Stdout, cmd.Stderr = logFile, logFile
 		cmd.ExtraFiles = []*os.File{listenerFile}
 		cmd.Env = append(os.Environ(), daemon.InheritListenerFDEnv+"=3")
@@ -380,25 +384,57 @@ func spawnReplacementProxy(stateDir, exePath string) func(context.Context, *os.F
 		if err := cmd.Start(); err != nil {
 			return 0, err
 		}
+		exited := make(chan struct{})
+		waitCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go func() { _ = cmd.Wait(); close(exited); cancel() }() // reaps the successor whenever it exits: no zombie
 		pid := cmd.Process.Pid
-		start, _ := proc.StartTime(pid)
-		_ = cmd.Process.Release()
-		if err := awaitProxyHealthy(ctx, stateDir, pid); err != nil {
-			terminateFailedReplacement(pid, start)
+		if err := awaitProxyHealthy(waitCtx, stateDir, pid); err != nil {
+			if ctx.Err() == nil && waitCtx.Err() != nil {
+				err = fmt.Errorf("proxy successor pid %d exited before answering /healthz", pid)
+			}
+			if termErr := terminateFailedReplacement(cmd.Process, exited); termErr != nil {
+				err = errors.Join(err, termErr)
+			}
 			return 0, fmt.Errorf("%w (see %s)", err, logFile.Name())
 		}
 		return pid, nil
 	}
 }
 
-func terminateFailedReplacement(pid int, start string) {
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return
+// replacementStopWait bounds each step of stopping a successor that never became healthy.
+const replacementStopWait = time.Second
+
+// terminateFailedReplacement stops a successor that never became healthy and confirms its exit, escalating to
+// SIGKILL, so endpoint recovery never races a successor that is still shutting down.
+func terminateFailedReplacement(p *os.Process, exited <-chan struct{}) error {
+	// The successor leads its own session; a straggler left in it must not keep the shared listener FD open.
+	defer func() { _ = proc.SignalGroup(p, true) }()
+	if exitedWithin(exited, 0) {
+		return nil
 	}
-	_ = p.Signal(syscall.SIGTERM)
-	deadline := time.Now().Add(time.Second)
-	for start != "" && proc.Alive(pid, start) && time.Now().Before(deadline) {
-		time.Sleep(25 * time.Millisecond)
+	if err := proc.SignalGroup(p, false); err != nil {
+		return fmt.Errorf("proxy: stop failed successor pid %d: %w", p.Pid, err)
+	}
+	if exitedWithin(exited, replacementStopWait) {
+		return nil
+	}
+	if err := proc.SignalGroup(p, true); err != nil {
+		return fmt.Errorf("proxy: kill failed successor pid %d: %w", p.Pid, err)
+	}
+	if exitedWithin(exited, replacementStopWait) {
+		return nil
+	}
+	return fmt.Errorf("proxy: failed successor pid %d did not exit after SIGKILL", p.Pid)
+}
+
+func exitedWithin(exited <-chan struct{}, wait time.Duration) bool {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-exited:
+		return true
+	case <-timer.C:
+		return false
 	}
 }

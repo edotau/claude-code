@@ -33,6 +33,16 @@ export type CommandSpec = {
 
 export type CommandResult = { readonly text: string }
 
+// Where a band's lines are drawn (`Host.ui.setBand`).
+export type BandPlace = 'status' | 'prompt'
+
+// How the typeahead presents one slash command (built-in, plugin, skill or MCP); `argumentHint` when it declares one.
+export type CommandUsage = {
+  readonly name: string
+  readonly description: string
+  readonly argumentHint?: string
+}
+
 export type ToolSpec = {
   readonly name: string
   readonly description: string
@@ -230,6 +240,8 @@ export type Host = {
   }
   readonly commands: {
     register(spec: CommandSpec, run: (args: string) => Promise<CommandResult>): Disposable
+    // The command the person can run by `name` (no slash); null when none is listed under it.
+    describe(name: string): Promise<CommandUsage | null>
   }
   readonly tools: {
     register(spec: ToolSpec, run: (input: unknown) => Promise<CommandResult>): ToolHandle
@@ -241,8 +253,9 @@ export type Host = {
     list(): Promise<readonly AgentState[]>
   }
   readonly ui: {
-    // Show (or with null, clear) a named block of lines under the status line; the same key replaces it.
-    setBand(key: string, lines: readonly string[] | null): void
+    // Show (or with null, clear) a named block of lines; the same key replaces it. `status` (the default) draws it under
+    // the status line while there is a row to spare, else above the prompt; `prompt` always draws it above the prompt.
+    setBand(key: string, lines: readonly string[] | null, place?: BandPlace): void
     // Show (or with null, clear) the interactive background-dispatch picker rows below the prompt hint line.
     setDispatches(band: DispatchBand | null): void
     // Append (or with null, clear) additional child rows under each engine agent's native `AgentRow`, by agent id.

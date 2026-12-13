@@ -2,13 +2,18 @@ package gateway
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"os"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/observe/budget"
 	"github.com/edotau/claude-code/internal/ops/usage"
+	"github.com/edotau/claude-code/internal/provider/registry"
+	"github.com/edotau/claude-code/internal/provider/routing/quota"
+	"github.com/edotau/claude-code/internal/provider/routing/table"
 )
 
 // LeafBilling applies billing rule 8 to a dispatch that named no pool, provider or profile: with the routing
@@ -30,7 +35,7 @@ func LeafBilling(ctx context.Context, agent route.AgentID, rf ResolveFlags, now 
 	if p := prefixProviderIn(snap.reg, rf.Model); p != "" && p != pin.Provider {
 		return rf // a provider-prefixed model is not served on the pin's subscription
 	}
-	failover := failoverProfile(snap.tbl, agent, pin.Provider, pin.Profile)
+	failover := failoverProfile(snap.reg, snap.tbl, agent, pin.Provider, pin.Profile)
 	if failover == "" {
 		return rf // the rule is for a subscription with a failover login; other agents keep their route
 	}
@@ -103,4 +108,132 @@ func cmpLogin(l route.LoginID) string {
 		return "standing pool"
 	}
 	return string(l)
+}
+
+// launchTiers is the step-down order for a held model at launch (D2), strongest first.
+var launchTiers = [...]route.Tier{route.TierFrontier, route.TierDeep, route.TierStandard, route.TierFast}
+
+// stepDownLaunch moves a launch whose model is held on a free subscription login to the next lower tier that login
+// serves (D2); a model the caller passed with --model is kept, with a note. false leaves the launch as it was.
+func stepDownLaunch(ctx context.Context, agent route.AgentID, lf launchFlags, plan route.RoutePlan) (launchFlags, bool) {
+	snap, err := loadOverlaySnapshot(ctx, lf.vaultPath)
+	if err != nil {
+		return lf, false
+	}
+	q, now := quotaState(), time.Now()
+	model, ok := snap.cat.Canonical(lf.model) // the default arrives as the alias "opus"; skips name the plain id
+	if !ok {
+		model = route.ModelID(lf.model)
+	}
+	login, held := heldSubscriptionModel(snap.reg, q, plan, model, now)
+	if !held {
+		return lf, false
+	}
+	if !lf.modelDefault {
+		fmt.Fprintf(os.Stderr, "note: %s is held on %s; running it as asked\n", model, login)
+		return lf, false
+	}
+	next, ok := lowerTierModel(snap.tbl, agent, login, model, q, now)
+	if !ok {
+		return lf, false
+	}
+	fmt.Fprintf(os.Stderr, "note: %s is held on %s; starting on %s\n", model, login, next)
+	lf.model = string(next)
+	return lf, true
+}
+
+// heldSubscriptionModel is the subscription login the plan skipped for a hold on the requested model while the login
+// is free; skips of other models (the alias's sibling models) are not this launch's.
+func heldSubscriptionModel(
+	reg *registry.Registry, q quota.Snapshot, plan route.RoutePlan, model route.ModelID, now time.Time,
+) (route.LoginID, bool) {
+	for _, sk := range plan.Skipped {
+		if sk.Gate != "quota" || !sk.Route.Valid() || sk.Route.Model() != model {
+			continue
+		}
+		login := sk.Route.Login()
+		_, prof, found := reg.Profile(login.Provider(), login.Profile())
+		free, _ := q.Available(login, "", now)
+		modelFree, _ := q.Available(login, model, now)
+		if found && subscriptionBilled(prof) && free && !modelFree {
+			return login, true
+		}
+	}
+	return "", false
+}
+
+// lowerTierModel is the first model below model in the routing tiers, on login's provider and profile, that the
+// login has free.
+func lowerTierModel(
+	tbl *table.Table, agent route.AgentID, login route.LoginID, model route.ModelID, q quota.Snapshot, now time.Time,
+) (route.ModelID, bool) {
+	below := false
+	for _, tier := range launchTiers {
+		for _, e := range tierEntries(tbl, tier) {
+			if e.Agent != agent || e.Provider != login.Provider() || (e.Profile != "" && e.Profile != login.Profile()) {
+				continue
+			}
+			if e.Model == model {
+				below = true
+				continue
+			}
+			if free, _ := q.Available(login, e.Model, now); below && free {
+				return e.Model, true
+			}
+		}
+	}
+	return "", false
+}
+
+// tierEntries are one tier's candidates in the pools that list first-party logins.
+func tierEntries(tbl *table.Table, tier route.Tier) []table.TierEntry {
+	return append(tbl.Entries(tier, route.PoolClaude), tbl.Entries(tier, route.PoolNative)...)
+}
+
+// chainLaunchPlan starts a launch whose login is held on the routing record's same-provider fallback login, else on
+// the Databricks pool, for the same model (D10), with a note; false when neither serves it.
+func chainLaunchPlan(
+	ctx context.Context, agent route.AgentID, rf ResolveFlags, plan route.RoutePlan, held string,
+) (route.RoutePlan, bool) {
+	steps := []ResolveFlags{}
+	if login, ok := skippedLogin(plan); ok {
+		if snap, err := loadOverlaySnapshot(ctx, rf.VaultPath); err == nil {
+			if fb := failoverProfile(snap.reg, snap.tbl, agent, login.Provider(), login.Profile()); fb != "" {
+				same := rf
+				same.Provider, same.Profile = string(login.Provider()), string(fb)
+				steps = append(steps, same)
+			}
+		}
+	}
+	dbx := rf
+	dbx.Provider, dbx.Profile, dbx.Pool = "", "", string(route.PoolDatabricks)
+	for _, alt := range append(steps, dbx) {
+		next, err := PlanOrWiden(ctx, agent, alt)
+		hop, ok := next.Primary()
+		if err == nil && ok && (hop.Route.Provider == route.ProviderID(alt.Provider) || hop.Route.Provider.IsDatabricksWorkspace()) {
+			fmt.Fprintf(os.Stderr, "note: %s; starting on %s\n", held, hop.Route.Login)
+			return next, true
+		}
+	}
+	return plan, false
+}
+
+// skippedLogin is the first login the plan skipped for a hold.
+func skippedLogin(plan route.RoutePlan) (route.LoginID, bool) {
+	for _, sk := range plan.Skipped {
+		if sk.Gate == "quota" && sk.Route.Valid() {
+			return sk.Route.Login(), true
+		}
+	}
+	return "", false
+}
+
+// noteHeldMove prints the one-line launch note when a hold moved the launch to another login of its provider (D10).
+func noteHeldMove(plan route.RoutePlan, r route.Resolved) {
+	for _, sk := range plan.Skipped {
+		if sk.Gate == "quota" && sk.Route.Valid() && sk.Route.Login() != r.Login && sk.Route.Login().Provider() == r.Provider {
+			fmt.Fprintf(os.Stderr, "note: %s has an %s; starting on %s\n", sk.Route.Login(), sk.Reason, r.Login)
+			return
+		}
+	}
 }

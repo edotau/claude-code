@@ -96,18 +96,21 @@ func TestSessionCellsAndLoadSessionRoute(t *testing.T) {
 	}
 }
 
-func TestFinishLaunchRouteRefusesAccountMove(t *testing.T) {
+func TestFinishLaunchRouteAllowsAccountMove(t *testing.T) {
 	stored := completeTestRoute("user-dev", "https://dev.example/serving-endpoints")
 	same := stored
 	if _, err := finishLaunchRoute(same, launchFlags{resumed: stored}); err != nil {
 		t.Fatalf("finishLaunchRoute(same) = %v, want nil", err)
 	}
+	// D9 (owner 2026-12-12): a resume may move to another login or endpoint, with a note, instead of being refused.
 	otherLogin := completeTestRoute("user-qa", "https://dev.example/serving-endpoints")
-	if _, err := finishLaunchRoute(otherLogin, launchFlags{resumed: stored, model: "claude-sonnet-5-5"}); err == nil {
-		t.Fatal("finishLaunchRoute(different login) = nil, want refusal")
+	if got, err := finishLaunchRoute(otherLogin, launchFlags{resumed: stored, model: "claude-sonnet-5-5"}); err != nil ||
+		got.Login != otherLogin.Login {
+		t.Fatalf("finishLaunchRoute(different login) = (%s, %v), want (%s, nil)", got.Login, err, otherLogin.Login)
 	}
 	otherEP := completeTestRoute("user-dev", "https://dev.example/ai-gateway")
-	if _, err := finishLaunchRoute(otherEP, launchFlags{resumed: stored, model: "claude-sonnet-5-5"}); err == nil {
-		t.Fatal("finishLaunchRoute(different endpoint) = nil, want refusal")
+	if got, err := finishLaunchRoute(otherEP, launchFlags{resumed: stored, model: "claude-sonnet-5-5"}); err != nil ||
+		got.Endpoint != otherEP.Endpoint {
+		t.Fatalf("finishLaunchRoute(different endpoint) = (%s, %v), want (%s, nil)", got.Endpoint, err, otherEP.Endpoint)
 	}
 }

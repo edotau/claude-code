@@ -155,7 +155,8 @@ func Remove(ctx context.Context, repo, slug string, force bool) error {
 	if err := removeTree(ctx, repo, lane.Path, force); err != nil {
 		return err
 	}
-	if err := removeBranch(ctx, repo, lane.Branch, force); err != nil {
+	// git branch -d judges merged against HEAD; mergedOrForced already judged it against the lane's own target.
+	if err := removeBranch(ctx, repo, lane.Branch, force || lane.Target != ""); err != nil {
 		return err
 	}
 	if err := dropRef(ctx, repo, gitx.ParentRef(name), ""); err != nil {

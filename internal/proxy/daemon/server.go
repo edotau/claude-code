@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"strconv"
@@ -35,6 +36,7 @@ const (
 	defaultMaxBody     = 32 << 20
 	drainTimeout       = 2 * time.Minute
 	retireDrainTimeout = 30 * time.Minute // background stream drain after FD handoff; exits at once when inflight is 0
+	retireIdleGrace    = 2 * time.Second  // keep-alive conns get one Connection: close reply before idle ones are closed
 )
 
 // PlanInput is what the planner sees of one call; the body is not passed.
@@ -77,6 +79,7 @@ type Config struct {
 	StateDir         string
 	Walker           Walker
 	Planner          Planner
+	Pin              func(context.Context) context.Context // one overlay snapshot per call for Planner and Walker
 	Sessions         Sessions
 	Teams            *team.Teams
 	ReloadTeams      func() (*team.Teams, error) // optional mtime-triggered reloader for proxy-teams overlay
@@ -108,6 +111,8 @@ type Server struct {
 	status       atomic.Value // servers.ServerStatus
 	handoffMu    sync.Mutex
 	handedOffPID int
+	admit        admission
+	retiring     atomic.Bool
 	retireCh     chan struct{}
 	retireOnce   sync.Once
 	once         sync.Once
@@ -129,7 +134,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, retireCh: make(chan struct{})}
 	if cfg.Mask != nil {
-		cfg.Mask.SetHandoff(s.Handoff, s.Retire, func() { s.recoverEndpoints(context.Background()) })
+		cfg.Mask.SetHandoff(s.gatedHandoff, s.Retire, func() { s.recoverEndpoints(context.Background()) })
 	}
 	if cfg.GraphSync != nil {
 		s.graph = newGraphScheduler(cfg.GraphSync, cfg.GraphDebounce, cfg.Logf)
@@ -173,6 +178,46 @@ func (s *Server) Listen(ctx context.Context) error {
 	return nil
 }
 
+// AdoptInheritedListener claims InheritListenerFDEnv and keeps it only when it is bound to addr (or addr is empty):
+// the caller's address wins over a stale or foreign inherited FD, which is closed so the daemon binds addr itself.
+func AdoptInheritedListener(addr string, logf func(format string, args ...any)) net.Listener {
+	ln, err := ClaimInheritedListener()
+	if err != nil {
+		logf("ignoring inherited listener: %v", err)
+		return nil
+	}
+	if ln == nil || addr == "" || sameLoopbackAddr(ln.Addr().String(), addr) {
+		return ln
+	}
+	logf("inherited listener %s is not %s; binding %s", ln.Addr(), addr, addr)
+	_ = ln.Close()
+	return nil
+}
+
+// ListenerFileAddr reads the bound address of a listener FD through a throwaway duplicate.
+func ListenerFileAddr(f *os.File) (string, error) {
+	ln, err := net.FileListener(f)
+	if err != nil {
+		return "", fmt.Errorf("daemon: read listener address: %w", err)
+	}
+	defer func() { _ = ln.Close() }()
+	return ln.Addr().String(), nil
+}
+
+// sameLoopbackAddr compares a bound address with a requested one; a requested localhost matches any loopback IP.
+func sameLoopbackAddr(bound, want string) bool {
+	bHost, bPort, bErr := net.SplitHostPort(bound)
+	wHost, wPort, wErr := net.SplitHostPort(want)
+	if bErr != nil || wErr != nil || bPort != wPort {
+		return false
+	}
+	bIP := net.ParseIP(bHost)
+	if strings.EqualFold(wHost, "localhost") {
+		return bIP != nil && bIP.IsLoopback()
+	}
+	return bIP != nil && bIP.Equal(net.ParseIP(wHost))
+}
+
 // Addr is the bound host:port; empty before Listen.
 func (s *Server) Addr() string {
 	if s.ln == nil {
@@ -205,16 +250,16 @@ func (s *Server) Serve(ctx context.Context) error {
 	if err := s.writeState(); err != nil {
 		s.cfg.Logf("proxy: write state: %v", err)
 	}
-	drain := drainTimeout
 	select {
 	case <-ctx.Done():
+		return s.shutdown(drainTimeout, false)
 	case <-s.retireCh:
-		drain = retireDrainTimeout
+		return s.shutdown(retireDrainTimeout, true)
 	case err := <-errc:
+		s.admit.release(false)
 		s.cleanup()
 		return err
 	}
-	return s.shutdown(drain)
 }
 
 func (s *Server) startMask(ctx context.Context) error {
@@ -232,16 +277,106 @@ func (s *Server) startMask(ctx context.Context) error {
 	return nil
 }
 
-func (s *Server) shutdown(timeout time.Duration) error {
-	s.status.Store(servers.ServerRetiring)
+// shutdown drains the HTTP server; a retired daemon first hands the shared listen queue and held admissions over.
+func (s *Server) shutdown(timeout time.Duration, retired bool) error {
+	if retired {
+		// Status stays up: /healthz on an old conn is forwarded from here on, and one read just before must not say 503.
+		_ = s.ln.Close() // only this process's FD; the successor's copy keeps the socket listening
+		s.retiring.Store(true)
+		s.admit.release(true)
+		time.Sleep(retireIdleGrace)
+	} else {
+		s.status.Store(servers.ServerRetiring)
+		s.admit.release(false)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	err := s.http.Shutdown(ctx)
 	s.cleanup()
-	if errors.Is(err, http.ErrServerClosed) {
+	if errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
 		return nil
 	}
 	return err
+}
+
+// gatedHandoff holds new lease and dispatch starts while a successor boots, so a retiring daemon grants none.
+func (s *Server) gatedHandoff(ctx context.Context) (int, error) {
+	s.admit.hold()
+	pid, err := s.Handoff(ctx)
+	if err != nil {
+		s.admit.release(false)
+	}
+	return pid, err // on success shutdown releases the hold once this daemon stops accepting
+}
+
+// isAdmission names the requests that create daemon-owned state a retiring daemon would take with it.
+func isAdmission(r *http.Request) bool {
+	return r.Method == http.MethodPost && (r.URL.Path == leasePathPrefix || r.URL.Path == dispatchPathPrefix)
+}
+
+// admitOrForward serves an admission here, or forwards it to the successor; false means the caller went away.
+func (s *Server) admitOrForward(w http.ResponseWriter, r *http.Request) bool {
+	forward, err := s.admit.wait(r.Context())
+	if err != nil {
+		return false
+	}
+	if !forward {
+		return true
+	}
+	s.forwardToSuccessor(w, r)
+	return false
+}
+
+// forwardToSuccessor relays a request from an old conn; this FD is closed, so a dial reaches only the successor.
+func (s *Server) forwardToSuccessor(w http.ResponseWriter, r *http.Request) {
+	target := &url.URL{Scheme: "http", Host: s.Addr()}
+	rp := &httputil.ReverseProxy{
+		Rewrite:   func(pr *httputil.ProxyRequest) { pr.SetURL(target); pr.Out.Host = pr.In.Host },
+		Transport: httpx.NewLoopbackClient(0).Transport,
+	}
+	rp.ServeHTTP(w, r)
+}
+
+// admission is the hold on lease and dispatch starts during a handoff; forward is set once the successor took over.
+type admission struct {
+	mu      sync.Mutex
+	held    chan struct{} // non-nil while held; closed on release
+	forward bool
+}
+
+func (a *admission) hold() {
+	a.mu.Lock()
+	if a.held == nil && !a.forward {
+		a.held = make(chan struct{})
+	}
+	a.mu.Unlock()
+}
+
+func (a *admission) release(forward bool) {
+	a.mu.Lock()
+	if a.held != nil {
+		a.forward = forward
+		close(a.held)
+		a.held = nil
+	}
+	a.mu.Unlock()
+}
+
+func (a *admission) wait(ctx context.Context) (bool, error) {
+	a.mu.Lock()
+	held, forward := a.held, a.forward
+	a.mu.Unlock()
+	if held == nil {
+		return forward, nil
+	}
+	select {
+	case <-held:
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.forward, nil
 }
 
 func (s *Server) cleanup() {
@@ -260,12 +395,7 @@ func (s *Server) cleanup() {
 // Handler admits loopback Host headers, then routes /healthz and the wire endpoints, optionally tagged (splitDispatch).
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !httpx.IsLoopbackHost(r.Host) {
-			http.Error(w, "loopback host required", http.StatusForbidden)
-			return
-		}
-		if isCrossOriginBrowserRequest(r) {
-			http.Error(w, "cross-origin browser request forbidden", http.StatusForbidden)
+		if !s.admitRequest(w, r) {
 			return
 		}
 		if r.URL.Path == "/healthz" && r.Method == http.MethodGet {
@@ -307,6 +437,26 @@ func (s *Server) Handler() http.Handler {
 			wire: wire, model: model, stream: stream, profile: profile, surface: surface, dispatch: dispatch, slot: slot,
 		})
 	})
+}
+
+// admitRequest refuses non-loopback and cross-origin requests and applies the retirement rules; false means answered.
+func (s *Server) admitRequest(w http.ResponseWriter, r *http.Request) bool {
+	if !httpx.IsLoopbackHost(r.Host) {
+		http.Error(w, "loopback host required", http.StatusForbidden)
+		return false
+	}
+	if isCrossOriginBrowserRequest(r) {
+		http.Error(w, "cross-origin browser request forbidden", http.StatusForbidden)
+		return false
+	}
+	if s.retiring.Load() {
+		w.Header().Set("Connection", "close") // a reused keep-alive conn reconnects to the successor next time
+		if r.URL.Path == "/healthz" {
+			s.forwardToSuccessor(w, r) // the address is served by the successor; this daemon's own 503 would mislead
+			return false
+		}
+	}
+	return !isAdmission(r) || s.admitOrForward(w, r)
 }
 
 type callShape struct {
@@ -402,11 +552,8 @@ func geminiWireOf(path string) (route.Wire, route.ModelID, bool, bool) {
 	return "", "", false, false
 }
 
+// serveCall serves every call this server read, retiring or not: the successor owns only conns accepted after retire.
 func (s *Server) serveCall(w http.ResponseWriter, r *http.Request, shape callShape) {
-	if s.status.Load() != servers.ServerUp {
-		ladder.WriteWireError(w, shape.wire, http.StatusServiceUnavailable, "overloaded_error", "proxy is draining")
-		return
-	}
 	s.inflight.Add(1)
 	defer s.inflight.Add(-1)
 	claims, err := s.cfg.Sessions.Validate(clientToken(r))
@@ -420,8 +567,12 @@ func (s *Server) serveCall(w http.ResponseWriter, r *http.Request, shape callSha
 		return
 	}
 	call, in := s.callOf(r, shape, claims, body)
-	plan, err := s.cfg.Planner.Plan(r.Context(), in)
-	if err != nil && s.writeUnserved(r.Context(), w, shape, in, err) {
+	ctx := r.Context()
+	if s.cfg.Pin != nil {
+		ctx = s.cfg.Pin(ctx)
+	}
+	plan, err := s.cfg.Planner.Plan(ctx, in)
+	if err != nil && s.writeUnserved(ctx, w, shape, in, err) {
 		return
 	}
 	if err != nil {
@@ -432,7 +583,7 @@ func (s *Server) serveCall(w http.ResponseWriter, r *http.Request, shape callSha
 		return
 	}
 	call.Plan = plan
-	res := s.cfg.Walker.Serve(r.Context(), call, w)
+	res := s.cfg.Walker.Serve(ctx, call, w)
 	if t := s.teams(); t != nil {
 		t.Charge(in.Team.Name, res.Usage.TotalTokens())
 	}

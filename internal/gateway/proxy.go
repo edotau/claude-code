@@ -47,18 +47,14 @@ func (proxyController) lifecycle() *daemon.Lifecycle {
 // Serve runs the daemon in the foreground until ctx ends, SIGINT/SIGTERM arrives, or a successor takes over :18765.
 func (proxyController) Serve(ctx context.Context, addr string) error {
 	// Claim any inherited listener FD before spawning warm worker pools so children never inherit FD 3 or its env var.
-	inheritedLn, err := daemon.ClaimInheritedListener()
-	if err != nil {
-		return err
-	}
+	inheritedLn := daemon.AdoptInheritedListener(addr, func(format string, args ...any) {
+		fmt.Fprintf(os.Stderr, "proxy: "+format+"\n", args...)
+	})
 	defer func() {
 		if inheritedLn != nil {
 			_ = inheritedLn.Close()
 		}
 	}()
-	if inheritedLn != nil {
-		addr = inheritedLn.Addr().String()
-	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	defer holdProxyBoot(ctx, paths.StateDir())() // a starter that sees the mark waits; it does not kill this daemon
@@ -397,6 +393,7 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 	}
 	cfg := daemon.Config{
 		Addr: addr, StateDir: stateDir, Walker: walker, Planner: proxyPlanner{cache: newProxyPlanCache()}, Sessions: sessions,
+		Pin:        live.pin,
 		BuildStamp: paths.BuildStamp,
 		Logf:       func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) },
 	}
@@ -419,7 +416,9 @@ func buildProxyWalker(
 	}
 	walkerCfg.Subscription = subscriptionPolicy
 	seeded := withSnapshot(walkerCfg, live.seed, stateDir)
-	seeded.Snapshot = func() ladder.Config { return withSnapshot(walkerCfg, live.snapshot(), stateDir) }
+	seeded.Snapshot = func(ctx context.Context) ladder.Config {
+		return withSnapshot(walkerCfg, live.snapshotFor(ctx), stateDir)
+	}
 	return ladder.NewWalker(seeded)
 }
 
@@ -516,7 +515,7 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	key.failover = string(failover)
 	var snap proxyPlanSnapshot
 	if p.cache != nil {
-		snap = p.cache.snapshot(paths.StateDir(), paths.VaultPath())
+		snap = p.cache.snapshot(ctx, paths.StateDir(), paths.VaultPath())
 		if cached, ok := p.cache.get(snap, key); ok {
 			return admitClaimed(cached, admitted)
 		}

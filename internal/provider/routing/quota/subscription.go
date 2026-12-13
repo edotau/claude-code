@@ -28,35 +28,39 @@ type Subscription struct {
 	// Yield is set by utilization at the bar on an answer the provider still allowed: until then the failover login
 	// leads and this login stays a hop, so a failing failover never strands the session.
 	Yield time.Time `json:"yield,omitzero"`
+	// Model is the model the current hold names (Holds[login][Model]); empty for a login-wide hold (D2).
+	Model route.ModelID `json:"model,omitempty"`
 }
 
 // RecordSubscription applies billing rules 3-5 to one answer from a subscription login and returns the rule that
 // fired, 0 for none. An ordinary answer whose reading has not moved takes a read lock only and writes nothing.
+// model scopes the answer: a limit naming its model holds that model only, empty holds the login (D2); an allowed
+// answer passes the model it served, so it settles a login-wide hold or that model's own.
 func (t *Tracker) RecordSubscription(
-	login route.LoginID, a meter.SubscriptionAnswer, policy meter.SubscriptionPolicy, now time.Time,
+	login route.LoginID, model route.ModelID, a meter.SubscriptionAnswer, policy meter.SubscriptionPolicy, now time.Time,
 ) (int, error) {
 	if t == nil {
 		return 0, nil
 	}
 	limited := a.Limited || a.Limits.Limited(policy.Resolved().HoldAt)
-	if !limited && !t.subscriptionMoved(login, a.Limits) {
+	if !limited && !t.subscriptionMoved(login, model, a.Limits) {
 		return 0, nil
 	}
 	rule := 0
-	err := t.mutate(login, "", now, func(state *Snapshot) bool {
+	err := t.mutate(login, model, now, func(state *Snapshot) bool {
 		sub := state.Subscriptions[login]
 		if a.Limits.Seen() {
 			sub.Limits = a.Limits
 		}
 		switch {
 		case !limited:
-			if free, _ := state.Available(login, "", now); !free {
-				break // a stream that ended inside a hold says nothing about the hold
+			if free, _ := state.Available(login, model, now); !free || !settles(sub, model) {
+				break // a stream that ended inside a hold, or another model's answer, says nothing about the hold
 			}
 			if sub.Rule == meter.BillingRuleHold {
 				rule = meter.BillingRuleProbe
 			}
-			sub.Rule, sub.Strikes, sub.Yield = 0, 0, time.Time{}
+			sub.Rule, sub.Strikes, sub.Yield, sub.Model = 0, 0, time.Time{}, ""
 		case !a.Limited: // an answer that was served never holds the login; the failover only goes first
 			rule, sub.Rule = meter.BillingRuleHold, meter.BillingRuleHold
 			sub.Yield = yieldEnd(a, now)
@@ -64,8 +68,9 @@ func (t *Tracker) RecordSubscription(
 			sub.Short, rule = now, meter.BillingRuleRetry
 		default:
 			rule, sub.Rule = meter.BillingRuleHold, meter.BillingRuleHold
-			until := holdEnd(a, &sub, state.Holds[login][""].Until, now)
-			applyHold(state, login, "", Hold{Until: until, Seen: now, Reason: reasonSubscription})
+			until := holdEnd(a, &sub, state.Holds[login][model].Until, now)
+			applyHold(state, login, model, Hold{Until: until, Seen: now, Reason: reasonSubscription})
+			sub.Model = model
 		}
 		if state.Subscriptions == nil {
 			state.Subscriptions = make(map[route.LoginID]Subscription)
@@ -77,18 +82,23 @@ func (t *Tracker) RecordSubscription(
 }
 
 // subscriptionMoved reports whether an ordinary answer changes what is stored: a probe to settle, or a new reading.
-func (t *Tracker) subscriptionMoved(login route.LoginID, limits meter.SubscriptionLimits) bool {
+func (t *Tracker) subscriptionMoved(login route.LoginID, model route.ModelID, limits meter.SubscriptionLimits) bool {
 	_ = t.Refresh() // another process may have written the hold this answer settles
 	t.mu.RLock()
 	sub := t.state.Subscriptions[login]
 	t.mu.RUnlock()
-	if sub.Rule != 0 || sub.Strikes != 0 {
+	if (sub.Rule != 0 || sub.Strikes != 0) && settles(sub, model) {
 		return true
 	}
 	if !limits.Seen() {
 		return false
 	}
 	return limits.Status != sub.Limits.Status || math.Abs(limits.Peak()-sub.Limits.Peak()) >= utilizationStep
+}
+
+// settles reports whether an answer for model can settle sub's hold: a login-wide one, or that model's own.
+func settles(sub Subscription, model route.ModelID) bool {
+	return sub.Model == "" || sub.Model == model
 }
 
 // shortAnswer is rule 5's trigger: a 429 that states under a minute or nothing, on a login the provider still allows.

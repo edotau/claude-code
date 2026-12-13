@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
@@ -87,6 +88,7 @@ type Caller struct {
 	forget     Forgetter
 	forgetAuth AuthForgetter
 	now        func() time.Time
+	static     sync.Map // route.LoginID -> bool: the last credential Do sent came from a static source (D11)
 }
 
 // NewCaller builds a Caller; credentials and profiles are required.
@@ -166,6 +168,8 @@ func (c *Caller) Do(ctx context.Context, req Request) (*Response, error) {
 	if err != nil {
 		return nil, targetError(t, ErrAuth, "no_credential", "", err)
 	}
+	authKind := cmp.Or(reach.AuthKind(t.PrincipalAuth()), profile.Auth, provider.Auth)
+	c.static.Store(t.Login, staticCredential(authKind, token.Source))
 	eff := effectiveEndpoint(t, provider, profile)
 	targetHost := cmp.Or(profile.WorkspaceHost, profile.BaseURL, eff.Host)
 	if err := token.VerifyBinding(provider.ID, profile.ID, targetHost); err != nil {
@@ -283,8 +287,12 @@ func (c *Caller) DoBuffered(ctx context.Context, req Request, limit int64) ([]by
 }
 
 // Remint drops the cached token of login so the next Do mints a fresh one; false means no re-mint is possible.
+// A static credential is never re-minted: the replay would send the same refused value (D11).
 func (c *Caller) Remint(ctx context.Context, login route.LoginID) bool {
 	if c.forget == nil {
+		return false
+	}
+	if static, ok := c.static.Load(login); ok && static.(bool) {
 		return false
 	}
 	return c.forget(ctx, login) == nil
@@ -293,9 +301,23 @@ func (c *Caller) Remint(ctx context.Context, login route.LoginID) bool {
 // RemintTarget drops only t's auth principal token when ForgetAuth is wired, falling back to login-wide Remint.
 func (c *Caller) RemintTarget(ctx context.Context, t route.Resolved) bool {
 	if kind := reach.AuthKind(t.PrincipalAuth()); kind != "" && c.forgetAuth != nil {
+		if kind != reach.AuthOAuth && kind != reach.AuthM2M {
+			if static, ok := c.static.Load(t.Login); ok && static.(bool) {
+				return false
+			}
+		}
 		return c.forgetAuth(ctx, t.Login, kind) == nil
 	}
 	return c.Remint(ctx, t.Login)
+}
+
+// staticCredential reports a key or PAT read from the process env or a sealed vault entry; OAuth and M2M tokens
+// (even one sealed in the vault) and an auth command's output can change on a fresh acquire.
+func staticCredential(kind reach.AuthKind, source string) bool {
+	if kind == reach.AuthOAuth || kind == reach.AuthM2M {
+		return false
+	}
+	return source == auth.SourceEnv || source == auth.SourceVault
 }
 
 func (c *Caller) send(client *http.Client, hreq *http.Request, t route.Resolved) (*Response, error) {

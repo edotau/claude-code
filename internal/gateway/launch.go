@@ -282,6 +282,7 @@ type launchFlags struct {
 	alias         models.CLIAlias // the CLI's own alias the caller asked by; zero for a model id or catalog alias
 	resumed       route.Resolved  // the session's stored route when it drives this launch; the new route must match
 	resumedCells  []reach.CellID  // the cells the resumed session's credential admitted
+	modelDefault  bool            // no --model given: a held default or resumed model may step down a tier (D2)
 	rest          []string
 }
 
@@ -518,6 +519,7 @@ func claudeLaunchSetup(ctx context.Context, t *launch.Target, vaultPath string, 
 // other agents keep their own login.
 func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (launchFlags, bool, error) {
 	resumed := false
+	lf.modelDefault = lf.model == ""
 	if agent == route.AgentClaude {
 		var err error
 		if lf, resumed, err = resumeRoute(ctx, lf); err != nil {
@@ -565,8 +567,7 @@ func finishLaunchRoute(r route.Resolved, lf launchFlags) (route.Resolved, error)
 	}
 	r.Served, r.CLIModel = route.ModelID(r.DisplayModel()), cliModelArg(r, lf)
 	if rec := lf.resumed; rec.Provider != "" && (r.Login != rec.Login || r.Endpoint != rec.Endpoint) {
-		return route.Resolved{}, fmt.Errorf("this session runs on %s (%s) but %s resolves to %s (%s); "+
-			"pass --provider and --profile to move it", rec.Login, rec.Endpoint, lf.model, r.Login, r.Endpoint)
+		fmt.Fprintf(os.Stderr, "note: this session ran on %s; resuming on %s (D9)\n", rec.Login, r.Login)
 	}
 	if lf.modelProvider != "" && lf.modelProvider != r.Provider {
 		fmt.Fprintf(os.Stderr, "note: %s names %s; running %s on %s·%s\n", lf.model, lf.modelProvider, r.DisplayModel(), r.Provider, r.Profile)
@@ -669,6 +670,9 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 		return route.Resolved{}, err
 	}
 	plan, planErr := pick.Plan(in)
+	if next, ok := stepDownLaunch(ctx, agent, lf, plan); ok {
+		return resolveLaunchRoute(ctx, agent, next)
+	}
 	plan, planErr, widened := maybeWidenLaunchPlan(ctx, agent, lf, rf, pinDriven, plan, planErr)
 	if !widened && len(plan.Hops) > 0 {
 		if reg, rerr := launchRegistry(ctx, lf.vaultPath); rerr == nil {
@@ -680,6 +684,7 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 		return route.Resolved{}, fmt.Errorf("no route for %s%s: %s%s",
 			agent, lf.provider.On(lf.profile), cmp.Or(launchHold(plan), plan.Reason, errText(planErr), "no hop"), servedElsewhere(ctx, agent, rf, planErr))
 	}
+	noteHeldMove(plan, hop.Route)
 	if widened && agent != route.AgentGemini && hop.Route.Provider == nativeProviderFor(agent) {
 		// The agent's own provider serves it: run on the CLI's own login, as the native binary does, not on a vault key.
 		return route.Resolved{}, nil
@@ -691,6 +696,11 @@ func maybeWidenLaunchPlan(
 	ctx context.Context, agent route.AgentID, lf launchFlags, rf ResolveFlags, pinDriven bool,
 	plan route.RoutePlan, planErr error,
 ) (route.RoutePlan, error, bool) {
+	if held := launchHold(plan); pinDriven && held != "" {
+		if next, ok := chainLaunchPlan(ctx, agent, rf, plan, held); ok {
+			return next, nil, false // a chained login runs as itself, never the CLI's own sign-in
+		}
+	}
 	if pinDriven && errors.Is(planErr, models.ErrUnserved) {
 		if wider, werr := PlanOrWiden(ctx, agent, rf); werr == nil {
 			return wider, nil, true

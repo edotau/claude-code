@@ -122,7 +122,7 @@ func (m *MaskServer) mergeScrubberValues(values []string) {
 	}
 }
 
-// Listen loads the secrets and binds the socket with mode 0600 inside a 0700 directory.
+// Listen loads the secrets, binds a 0600 socket beside the path in a 0700 directory, then renames it over the path.
 func (m *MaskServer) Listen(ctx context.Context) error {
 	if err := m.Reload(ctx); err != nil {
 		return err
@@ -130,21 +130,13 @@ func (m *MaskServer) Listen(ctx context.Context) error {
 	if err := os.MkdirAll(filepath.Dir(m.path), 0o700); err != nil {
 		return err
 	}
-	if err := removeStaleSocket(m.path); err != nil {
+	if err := checkSocketPath(m.path); err != nil {
 		return err
 	}
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "unix", m.path)
+	ln, boundInfo, err := bindAndSwap(ctx, m.path)
 	if err != nil {
 		return err
 	}
-	if uln, ok := ln.(*net.UnixListener); ok {
-		uln.SetUnlinkOnClose(false) // Close() unlinks only when m.path's inode still matches boundInfo
-	}
-	if err := os.Chmod(m.path, 0o600); err != nil {
-		_ = ln.Close()
-		return err
-	}
-	boundInfo, _ := os.Lstat(m.path)
 	m.mu.Lock()
 	m.boundInfo = boundInfo
 	m.ln = &peerListener{Listener: ln, uid: m.uid}
@@ -153,8 +145,39 @@ func (m *MaskServer) Listen(ctx context.Context) error {
 	return nil
 }
 
-// removeStaleSocket deletes a leftover socket file but refuses to delete anything that is not a socket.
-func removeStaleSocket(path string) error {
+// bindAndSwap binds at a temporary name and renames it over path, so a live predecessor's path never goes missing.
+func bindAndSwap(ctx context.Context, path string) (net.Listener, os.FileInfo, error) {
+	tmp := filepath.Join(filepath.Dir(path), fmt.Sprintf(".mask.%d.sock", os.Getpid())) // short: sun_path is ~104 bytes
+	if err := removeStaleSocket(tmp); err != nil {
+		return nil, nil, err
+	}
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "unix", tmp)
+	if err != nil {
+		return nil, nil, err
+	}
+	if uln, ok := ln.(*net.UnixListener); ok {
+		uln.SetUnlinkOnClose(false) // Close() unlinks only when the path's inode still matches boundInfo
+	}
+	fail := func(err error) (net.Listener, os.FileInfo, error) {
+		_ = ln.Close()
+		_ = os.Remove(tmp)
+		return nil, nil, err
+	}
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		return fail(err)
+	}
+	boundInfo, err := os.Lstat(tmp)
+	if err != nil {
+		return fail(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fail(err)
+	}
+	return ln, boundInfo, nil
+}
+
+// checkSocketPath refuses to replace anything at path that is not a socket.
+func checkSocketPath(path string) error {
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -165,7 +188,18 @@ func removeStaleSocket(path string) error {
 	if info.Mode()&os.ModeSocket == 0 {
 		return fmt.Errorf("daemon: %s exists and is not a socket", path)
 	}
-	return os.Remove(path)
+	return nil
+}
+
+// removeStaleSocket deletes a leftover socket file but refuses to delete anything that is not a socket.
+func removeStaleSocket(path string) error {
+	if err := checkSocketPath(path); err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // Serve blocks until Close; Listen must have succeeded.

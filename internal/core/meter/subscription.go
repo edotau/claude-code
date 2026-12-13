@@ -16,9 +16,6 @@ const (
 	HeaderUnified7dStatus      = "anthropic-ratelimit-unified-7d-status"
 	HeaderUnified7dUtilization = "anthropic-ratelimit-unified-7d-utilization" // 0..1
 	HeaderUnified7dReset       = "anthropic-ratelimit-unified-7d-reset"
-	HeaderUnified5hStatus      = "anthropic-ratelimit-unified-5h-status"      // unverified: named by analogy with 7d
-	HeaderUnified5hUtilization = "anthropic-ratelimit-unified-5h-utilization" // unverified
-	HeaderUnified5hReset       = "anthropic-ratelimit-unified-5h-reset"       // unverified
 )
 
 // SubscriptionStatus is the value of a unified status header.
@@ -46,7 +43,6 @@ type SubscriptionLimits struct {
 	Status              SubscriptionStatus `json:"status,omitempty"`
 	ResetAt             time.Time          `json:"reset_at,omitzero"`
 	RepresentativeClaim string             `json:"representative_claim,omitempty"` // seven_day observed
-	FiveHour            SubscriptionWindow `json:"five_hour,omitzero"`
 	SevenDay            SubscriptionWindow `json:"seven_day,omitzero"`
 	FallbackPercentage  float64            `json:"fallback_percentage,omitempty"`
 	OverageStatus       SubscriptionStatus `json:"overage_status,omitempty"`
@@ -56,20 +52,17 @@ type SubscriptionLimits struct {
 // Seen reports that the answer carried the unified status header at all.
 func (l SubscriptionLimits) Seen() bool { return l.Status != "" }
 
-// Peak is the highest utilization across the windows that were seen.
+// Peak is the seven-day window's utilization, the one window Anthropic reports (no 5h headers seen, 2026-12-12).
 func (l SubscriptionLimits) Peak() float64 {
-	return max(l.FiveHour.Utilization, l.SevenDay.Utilization)
+	return l.SevenDay.Utilization
 }
 
 // PeakAt is Peak as of now: a window whose reset has passed reads as empty, so a stale reading does not linger.
 func (l SubscriptionLimits) PeakAt(now time.Time) float64 {
-	peak := 0.0
-	for _, w := range []SubscriptionWindow{l.FiveHour, l.SevenDay} {
-		if w.ResetAt.IsZero() || w.ResetAt.After(now) {
-			peak = max(peak, w.Utilization)
-		}
+	if w := l.SevenDay; w.ResetAt.IsZero() || w.ResetAt.After(now) {
+		return w.Utilization
 	}
-	return peak
+	return 0
 }
 
 // Limited reports rule 4's header trigger: a refusing status, or a window at or past holdAt. The warning status is

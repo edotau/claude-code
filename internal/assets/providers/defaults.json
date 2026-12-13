@@ -228,7 +228,7 @@
           "id": "api",
           "provider": "anthropic",
           "account": "",
-          "pools": ["auto", "native", "claude"],
+          "pools": ["manual"],
           "endpoint": {
             "host": "",
             "base_url": "",

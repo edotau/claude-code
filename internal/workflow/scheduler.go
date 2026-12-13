@@ -25,6 +25,8 @@ type Scheduler struct {
 	RunOrder    RunOrder
 	Concurrency int
 	Gates       map[ids.GateKey]status.GateStatus
+	// Land runs after an order passes and before it is recorded; an error records the order failed. Nil skips it.
+	Land func(context.Context, subagents.Order, subagents.Completion) error
 }
 
 type scheduling struct {
@@ -115,9 +117,9 @@ func (r *scheduling) dispatchReadyQueue(ctx context.Context) []error {
 	inFlight := map[ids.OrderKey]bool{}
 	doneCh := make(chan orderDone, max(1, len(r.run.Orders)))
 	var errs []error
-	failed := false
 	for {
-		if !failed && ctx.Err() == nil {
+		// A failed order stops only its dependents (ReadyOrders needs passed deps); skipDependents marks them after.
+		if ctx.Err() == nil {
 			for _, o := range r.readyOrdersFor(states, inFlight) {
 				inFlight[o.Key] = true
 				states[o.Key] = status.WorkRunning
@@ -135,9 +137,6 @@ func (r *scheduling) dispatchReadyQueue(ctx context.Context) []error {
 		states[ev.key] = ev.state
 		if ev.err != nil {
 			errs = append(errs, ev.err)
-			failed = true
-		} else if ev.state != status.WorkPassed {
-			failed = true
 		}
 	}
 	return errs
@@ -233,8 +232,13 @@ func (r *scheduling) runOrder(ctx context.Context, o subagents.Order) (status.Wo
 		return status.WorkCanceled, errors.Join(err, r.record(t, "order", status.WorkCanceled, nil, ""))
 	}
 	c, err := r.scheduler.RunOrder(ctx, o, t)
-	c = failedCompletion(c, t, err)
+	c = answerHandback(failedCompletion(c, t, err))
 	state := CompletionStatus(c, err)
+	if state == status.WorkPassed && r.scheduler.Land != nil {
+		if landErr := r.scheduler.Land(ctx, o, c); landErr != nil {
+			state, err = status.WorkFailed, landErr
+		}
+	}
 	return state, errors.Join(err, r.record(t, "order", state, nil, ""))
 }
 
