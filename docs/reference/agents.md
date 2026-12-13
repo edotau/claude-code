@@ -363,7 +363,8 @@ login and model (route flags given win), resumes its vendor session when every h
 and prefaces the prompt with where the prior stopped. A sweep (`agents status --reap`, `agents wait`, `agents
 dashboard`, the dispatch band's poll) that marks a record `lost` starts one background takeover of it, as the
 prior's owner session so the row shows in that session's band; a takeover is never itself taken over, and a lost
-record with no `session_id` is left to the owner session (owner, 2026-12-13). The record keeps `session_id` from
+record with no `session_id`, or one whose takeover did not start (`<id>.takeover-failed`), is left to the owner
+session (owner, 2026-12-13); a sweep over a non-default `--dir` starts none. The record keeps `session_id` from
 the stream's first mention, so a run killed mid-way can resume.
 
 `agents dispatch --pool-role middle|leaf` runs the dispatch as a tier of the active agent pool: the tier's route

@@ -12,6 +12,10 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 )
 
+// TakeoverFailedSuffix names the marker a sweep writes beside a lost record whose takeover could not start, so the
+// owner's main session is told to finish the run (owner, 2026-12-13, D3).
+const TakeoverFailedSuffix = ".takeover-failed"
+
 // Dispatch records one attempt, not the verdict of its owning step; Limit identifies a reached cap (C8).
 type Dispatch struct {
 	Schema          int                   `json:"schema"`

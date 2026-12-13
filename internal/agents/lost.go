@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
@@ -58,6 +59,9 @@ func applyTakeover(df *dispatchFlags, pos []string) ([]string, error) {
 // takeOverLost starts one background takeover of each record a sweep just marked lost (owner, 2026-12-13, D3).
 // A takeover is never itself taken over, and a record with no session is left for the owner's main session.
 func takeOverLost(dir string, changes []tree.Change) {
+	if filepath.Clean(dir) != filepath.Clean(DispatchDir()) {
+		return // a takeover reads its prior from the default directory; a sweep over another --dir only reports
+	}
 	for _, c := range changes {
 		if c.To != status.DispatchLost || c.Trace.TakeoverOf != "" {
 			continue
@@ -66,8 +70,18 @@ func takeOverLost(dir string, changes []tree.Change) {
 		if err != nil || prev.SessionID == "" || !claimTakeover(dir, c.ID) {
 			continue
 		}
-		startTakeover(prev)
+		if err := startTakeover(prev); err != nil {
+			markTakeoverFailed(dir, prev.ID, err)
+		}
 	}
+}
+
+// markTakeoverFailed writes the failure beside the record and touches the record, so the owner's next stranded scan
+// (hooks/claims) sees it even when that scan ran between the loss and this write.
+func markTakeoverFailed(dir string, id ids.DispatchID, err error) {
+	_ = os.WriteFile(filepath.Join(dir, string(id)+subagents.TakeoverFailedSuffix), []byte(err.Error()+"\n"), 0o600)
+	now := time.Now()
+	_ = os.Chtimes(filepath.Join(dir, string(id)+".json"), now, now)
 }
 
 // claimTakeover creates <id>.takeover once, so sweeps that see the same lost record start one takeover between them.
@@ -82,16 +96,17 @@ func claimTakeover(dir string, id ids.DispatchID) bool {
 
 // startTakeover runs `agents dispatch --background --takeover <id>` detached, as the prior's owner session, so its
 // row shows in that session's dispatch band; the sweep that found the loss does not wait for it.
-func startTakeover(prev subagents.Dispatch) {
+func startTakeover(prev subagents.Dispatch) error {
 	exe, err := os.Executable()
 	if err != nil {
-		return
+		return fmt.Errorf("takeover of %s: %w", prev.ID, err)
 	}
 	cmd := exec.Command(exe, "agents", "dispatch", "--background", "--format", "json", "--takeover", string(prev.ID))
 	cmd.Dir = prev.CWD
 	cmd.Env = append(os.Environ(), hostSessionEnv+"="+prev.Owner, DispatchIDEnv+"=")
 	proc.PrepareDetached(cmd)
-	if cmd.Start() == nil {
-		_ = cmd.Process.Release()
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("takeover of %s: %w", prev.ID, err)
 	}
+	return cmd.Process.Release()
 }

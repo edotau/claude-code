@@ -28,7 +28,7 @@ func (h *handler) stranded(in event.HookInput) string {
 	dir := filepath.Join(h.stateDir, "dispatch")
 	var notes []string
 	for _, d := range changedRecords(dir, filepath.Join(h.stateDir, "claims", "stranded-"+in.SessionID)) {
-		if d.Owner != in.SessionID || !isStranded(d) || !markOnce(filepath.Join(dir, string(d.ID)+".main")) {
+		if d.Owner != in.SessionID || !isStranded(dir, d) || !markOnce(filepath.Join(dir, string(d.ID)+".main")) {
 			continue
 		}
 		notes = append(notes, strandedNote(d))
@@ -36,12 +36,17 @@ func (h *handler) stranded(in event.HookInput) string {
 	return strings.Join(notes, "\n")
 }
 
-// isStranded holds for a takeover that ended lost or failed, and for a lost run that has no session to resume.
-func isStranded(d subagents.Dispatch) bool {
+// isStranded holds for a takeover that ended lost or failed, and for a lost run that has no session to resume or
+// whose takeover could not start.
+func isStranded(dir string, d subagents.Dispatch) bool {
 	if d.Trace.TakeoverOf != "" {
 		return d.Status == status.DispatchLost || d.Status == status.DispatchFailed
 	}
-	return d.Status == status.DispatchLost && d.SessionID == ""
+	if d.Status != status.DispatchLost {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, string(d.ID)+subagents.TakeoverFailedSuffix))
+	return d.SessionID == "" || err == nil
 }
 
 // changedRecords reads the records written since this session's last scan (the first scan looks back
@@ -91,6 +96,9 @@ func markOnce(path string) bool {
 func strandedNote(d subagents.Dispatch) string {
 	var b strings.Builder
 	what := "was lost with no session to resume"
+	if d.SessionID != "" {
+		what = "was lost and its takeover did not start"
+	}
 	if d.Trace.TakeoverOf != "" {
 		what = fmt.Sprintf("is the takeover of %s and ended %s", d.Trace.TakeoverOf, d.Status)
 	}
