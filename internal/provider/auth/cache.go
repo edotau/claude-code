@@ -190,7 +190,7 @@ func (c *Cache) settle(
 	}
 	hadFail := len(entry.fails) > 0
 	if err == nil && slot.SecretName == "" && !hadFail {
-		slog.Info("auth: credential source ran", "login", key.login, "bind", bindLabel(slot.Bind))
+		logSourceRan(key, slot, token)
 		entry.set, entry.bind, entry.token, entry.forgotAt = true, slot.Bind, token, 0
 		return token, nil
 	}
@@ -211,11 +211,19 @@ func (c *Cache) settle(
 		}
 		return Token{}, err
 	}
-	slog.Info("auth: credential source ran", "login", key.login, "bind", bindLabel(slot.Bind))
+	logSourceRan(key, slot, token)
 	c.clearFail(v, entry, key, slot.Bind)
 	entry.set, entry.bind, entry.token, entry.forgotAt = true, slot.Bind, token, 0
 	c.notePersist(errors.Join(verr, c.persist(wctx, v, key.login, slot, token)))
 	return token, nil
+}
+
+// logSourceRan reports a mint that reached a source; serving an already-valid sealed vault token stays quiet.
+func logSourceRan(key cacheKey, slot Slot, token Token) {
+	if token.Source == SourceVault {
+		return
+	}
+	slog.Info("auth: credential source ran", "login", key.login, "bind", bindLabel(slot.Bind))
 }
 
 // lock takes the lane's gate; before blocking it runs wait, so a waiter holds no vault open that the holder needs.

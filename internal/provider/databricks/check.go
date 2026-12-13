@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
@@ -64,17 +65,79 @@ type CheckReport struct {
 	Profiles  []ProfileCheck `json:"profiles"`
 }
 
-// CheckAll checks every configured Databricks workspace profile and caches ready serving and gateway listings.
+// DefaultCheckCacheTTL is how long a stored serving or gateway listing answers a check without a network call.
+const DefaultCheckCacheTTL = 5 * time.Minute
+
+// checkWorkers bounds how many workspace profiles CheckAllWith probes at once.
+const checkWorkers = 4
+
+// CheckOptions tunes one check run; the zero value reuses fresh listings and keeps any OAuth cooldown hold.
+type CheckOptions struct {
+	// ForceRefresh skips the listing cache and allows the one-shot OAuth cooldown retry.
+	ForceRefresh bool
+	// CacheTTL is the listing reuse window; zero selects DefaultCheckCacheTTL unless NoCache is set.
+	CacheTTL time.Duration
+	// NoCache always fetches listings live without clearing an OAuth cooldown hold.
+	NoCache bool
+	// CooldownRetry clears a cooling-down OAuth hold and tries one live refresh, as an explicit check asks.
+	CooldownRetry bool
+}
+
+func (o CheckOptions) listingTTL() time.Duration {
+	if o.ForceRefresh || o.NoCache {
+		return 0
+	}
+	if o.CacheTTL > 0 {
+		return o.CacheTTL
+	}
+	return DefaultCheckCacheTTL
+}
+
+// checker carries one check run's shared acquirer, listing cache, HTTP client and options.
+type checker struct {
+	acq    *auth.Acquirer
+	cache  *inventory.ServedCache
+	client *http.Client
+	ttl    time.Duration
+	retry  bool
+}
+
+type checkJob struct {
+	prov registry.ProviderSpec
+	prof registry.ProfileSpec
+}
+
+func newChecker(acq *auth.Acquirer, servedCache *inventory.ServedCache, opts CheckOptions) *checker {
+	if acq == nil {
+		acq = auth.NewAcquirer(nil, nil)
+	}
+	return &checker{
+		acq:    acq,
+		cache:  servedCache,
+		client: workspaceHTTPClient(apiTimeout),
+		ttl:    opts.listingTTL(),
+		retry:  opts.ForceRefresh || opts.CooldownRetry,
+	}
+}
+
+// CheckAll checks every configured Databricks workspace profile with CheckOptions{}.
 func CheckAll(
 	ctx context.Context,
 	reg *registry.Registry,
 	acq *auth.Acquirer,
 	servedCache *inventory.ServedCache,
 ) ([]ProfileCheck, error) {
-	if acq == nil {
-		acq = auth.NewAcquirer(nil, nil)
-	}
-	prov := databricksProvider(reg)
+	return CheckAllWith(ctx, reg, acq, servedCache, CheckOptions{})
+}
+
+// CheckAllWith checks every workspace profile concurrently and caches ready serving and gateway listings.
+func CheckAllWith(
+	ctx context.Context,
+	reg *registry.Registry,
+	acq *auth.Acquirer,
+	servedCache *inventory.ServedCache,
+	opts CheckOptions,
+) ([]ProfileCheck, error) {
 	profiles, err := ResolveProfiles(reg)
 	if err != nil {
 		return nil, err
@@ -83,26 +146,53 @@ func CheckAll(
 	if err != nil {
 		return nil, err
 	}
-	out := make([]ProfileCheck, 0, len(profiles)+len(gwProfiles))
+	jobs := make([]checkJob, 0, len(profiles)+len(gwProfiles))
+	prov := databricksProvider(reg)
 	for _, prof := range profiles {
-		if err := ctx.Err(); err != nil {
-			return out, err
-		}
-		out = append(out, CheckProfile(ctx, prov, prof, acq, servedCache))
+		jobs = append(jobs, checkJob{prov: prov, prof: prof})
 	}
 	if len(gwProfiles) > 0 {
 		gwProv := aiGatewayProvider(reg)
 		for _, prof := range gwProfiles {
-			if err := ctx.Err(); err != nil {
-				return out, err
-			}
-			out = append(out, CheckProfile(ctx, gwProv, prof, acq, servedCache))
+			jobs = append(jobs, checkJob{prov: gwProv, prof: prof})
 		}
+	}
+	return newChecker(acq, servedCache, opts).all(ctx, jobs)
+}
+
+// all runs jobs on at most checkWorkers goroutines; each writes only its own slot, so order matches jobs.
+func (c *checker) all(ctx context.Context, jobs []checkJob) ([]ProfileCheck, error) {
+	out := make([]ProfileCheck, len(jobs))
+	done := make([]bool, len(jobs))
+	sem := make(chan struct{}, checkWorkers)
+	var wg sync.WaitGroup
+	for i, job := range jobs {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			out[i], done[i] = c.profile(ctx, job.prov, job.prof), true
+		})
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		finished := make([]ProfileCheck, 0, len(out))
+		for i := range out {
+			if done[i] {
+				finished = append(finished, out[i])
+			}
+		}
+		return finished, err
 	}
 	return out, nil
 }
 
-// CheckProfile probes SP M2M, user OAuth, serving endpoints, and AI Gateway models for one workspace profile.
+// CheckProfile checks one workspace profile; an explicit single check retries a cooling-down OAuth hold once.
 func CheckProfile(
 	ctx context.Context,
 	prov registry.ProviderSpec,
@@ -110,9 +200,22 @@ func CheckProfile(
 	acq *auth.Acquirer,
 	servedCache *inventory.ServedCache,
 ) ProfileCheck {
-	if acq == nil {
-		acq = auth.NewAcquirer(nil, nil)
-	}
+	return CheckProfileWith(ctx, prov, prof, acq, servedCache, CheckOptions{CooldownRetry: true})
+}
+
+// CheckProfileWith probes SP M2M, user OAuth, serving endpoints, and AI Gateway models for one workspace profile.
+func CheckProfileWith(
+	ctx context.Context,
+	prov registry.ProviderSpec,
+	prof registry.ProfileSpec,
+	acq *auth.Acquirer,
+	servedCache *inventory.ServedCache,
+	opts CheckOptions,
+) ProfileCheck {
+	return newChecker(acq, servedCache, opts).profile(ctx, prov, prof)
+}
+
+func (c *checker) profile(ctx context.Context, prov registry.ProviderSpec, prof registry.ProfileSpec) ProfileCheck {
 	now := time.Now().UTC()
 	host := WorkspaceHost(prof, auth.DBXSection{})
 	res := ProfileCheck{
@@ -124,8 +227,12 @@ func CheckProfile(
 		Health:    reach.HealthUnknown,
 		CheckedAt: now,
 	}
-	spTok, spStatus := probeAuthKind(ctx, acq, prov, prof, reach.AuthM2M)
-	oauthTok, oauthStatus := probeAuthKind(ctx, acq, prov, prof, reach.AuthOAuth)
+	var spTok auth.Token
+	var spStatus AuthStatus
+	var wg sync.WaitGroup
+	wg.Go(func() { spTok, spStatus = c.probe(ctx, prov, prof, reach.AuthM2M) })
+	oauthTok, oauthStatus := c.probe(ctx, prov, prof, reach.AuthOAuth)
+	wg.Wait()
 	if prof.Auth == reach.AuthOAuth && host != "" &&
 		oauthStatus.Health == reach.HealthUnconfigured && spStatus.Health != reach.HealthOK {
 		// An oauth workspace with no healthy SP and no stored sign-in needs an interactive login.
@@ -134,19 +241,19 @@ func CheckProfile(
 	res.SP = spStatus
 	res.UserOAuth = oauthStatus
 
-	bearer, activeKind, activeStatus := selectBearer(ctx, acq, prov, prof, spTok, spStatus, oauthTok, oauthStatus)
+	bearer, activeKind, activeStatus := c.selectBearer(ctx, prov, prof, spTok, spStatus, oauthTok, oauthStatus)
 	res.Health = activeStatus.Health
 	res.Account = buildAccountBinding(prov, prof, host, activeKind, activeStatus)
 	if bearer == "" {
 		res.Error = activeStatus.Error
-		applyCachedModels(&res, prof, servedCache, now)
+		applyCachedModels(&res, prof, c.cache, now)
 		return res
 	}
 	altBearer := spTok.Value
 	if bearer == spTok.Value {
 		altBearer = oauthTok.Value
 	}
-	populateProfileModels(&res, ctx, prov, prof, host, bearer, altBearer, servedCache, now)
+	c.models(&res, ctx, prov, prof, host, bearer, altBearer, now)
 	return res
 }
 
@@ -168,31 +275,35 @@ func buildAccountBinding(
 	}
 }
 
-func populateProfileModels(
+// models fills listings; serving and workspace gateway run concurrently on copies so neither writes res directly.
+func (c *checker) models(
 	res *ProfileCheck, ctx context.Context, prov registry.ProviderSpec, prof registry.ProfileSpec,
-	host, bearer, altBearer string, servedCache *inventory.ServedCache, now time.Time,
+	host, bearer, altBearer string, now time.Time,
 ) {
-	client := workspaceHTTPClient(apiTimeout)
 	if prov.EffectiveSurface(prof) == route.SurfaceGateway {
-		populateGateway(res, ctx, client, prov, prof, host, bearer, servedCache, now)
+		c.populateGateway(res, ctx, prov, prof, host, bearer, now)
 		return
 	}
-	populateServing(res, ctx, client, prov, host, bearer, servedCache, now)
-	populateWorkspaceGateway(res, ctx, client, prof, host, bearer, altBearer, servedCache, now)
+	served, gw := *res, *res
+	var wg sync.WaitGroup
+	wg.Go(func() { c.populateServing(&served, ctx, prov, host, bearer, now) })
+	c.populateWorkspaceGateway(&gw, ctx, prof, host, bearer, altBearer, now)
+	wg.Wait()
+	*res = served
+	if gw.GatewayModels != nil {
+		res.GatewayModels, res.GatewayEndpoints, res.GatewayReady = gw.GatewayModels, gw.GatewayEndpoints, gw.GatewayReady
+	}
+	res.Cached = served.Cached
 }
 
-func probeAuthKind(
-	ctx context.Context,
-	acq *auth.Acquirer,
-	prov registry.ProviderSpec,
-	prof registry.ProfileSpec,
-	kind reach.AuthKind,
+func (c *checker) probe(
+	ctx context.Context, prov registry.ProviderSpec, prof registry.ProfileSpec, kind reach.AuthKind,
 ) (auth.Token, AuthStatus) {
-	tok, err := acq.AcquireForAuth(ctx, prov, prof, kind)
-	if err != nil && kind == reach.AuthOAuth && strings.Contains(err.Error(), "cooling down") {
-		// One-shot preflight refresh fallback: clear a cached sign-in hold and try one live refresh before giving up.
-		_ = acq.ForgetOAuth(ctx, prof)
-		tok, err = acq.AcquireForAuth(ctx, prov, prof, kind)
+	tok, err := c.acq.AcquireForAuth(ctx, prov, prof, kind)
+	if c.retry && err != nil && kind == reach.AuthOAuth && strings.Contains(err.Error(), "cooling down") {
+		// One-shot refresh only on an explicit check: a routine run keeps the hold so /oidc/v1/token is not spammed.
+		_ = c.acq.ForgetOAuth(ctx, prof)
+		tok, err = c.acq.AcquireForAuth(ctx, prov, prof, kind)
 	}
 	if err == nil && tok.Value != "" {
 		return tok, AuthStatus{
@@ -242,9 +353,8 @@ func checkError(err error) string {
 	return "credential or serving endpoint check failed"
 }
 
-func selectBearer(
+func (c *checker) selectBearer(
 	ctx context.Context,
-	acq *auth.Acquirer,
 	prov registry.ProviderSpec,
 	prof registry.ProfileSpec,
 	spTok auth.Token,
@@ -267,11 +377,11 @@ func selectBearer(
 		return oauthTok.Value, reach.AuthOAuth, oauthStatus
 	}
 	if prof.Auth != "" && prof.Auth != reach.AuthM2M && prof.Auth != reach.AuthOAuth {
-		tok, st := probeAuthKind(ctx, acq, prov, prof, prof.Auth)
+		tok, st := c.probe(ctx, prov, prof, prof.Auth)
 		return tok.Value, prof.Auth, st
 	}
 	if prof.AuthSpec.PAT != nil && !prof.AuthSpec.PAT.Disabled && prof.AuthSpec.PAT.SecretRef != "" {
-		if tok, st := probeAuthKind(ctx, acq, prov, prof, reach.AuthPAT); tok.Value != "" {
+		if tok, st := c.probe(ctx, prov, prof, reach.AuthPAT); tok.Value != "" {
 			return tok.Value, reach.AuthPAT, st
 		}
 	}
@@ -281,25 +391,23 @@ func selectBearer(
 	return "", reach.AuthM2M, spStatus
 }
 
-func populateServing(
-	res *ProfileCheck,
-	ctx context.Context,
-	client *http.Client,
-	prov registry.ProviderSpec,
-	host, bearer string,
-	servedCache *inventory.ServedCache,
-	now time.Time,
+func (c *checker) populateServing(
+	res *ProfileCheck, ctx context.Context, prov registry.ProviderSpec, host, bearer string, now time.Time,
 ) {
 	if host == "" {
 		res.Health = reach.HealthUnconfigured
 		res.Error = "missing workspace host"
 		return
 	}
-	models, err := inventory.FetchDatabricksServing(ctx, client, host, bearer)
+	cached, fresh := c.freshListing(string(res.Login), host, now)
+	models, err := cached, error(nil)
+	if !fresh {
+		models, err = inventory.FetchDatabricksServing(ctx, c.client, host, bearer)
+	}
 	if err != nil {
 		res.Health = reach.HealthError
 		res.Error = checkError(err)
-		applyCachedModels(res, registry.ProfileSpec{ID: res.Profile}, servedCache, now)
+		applyCachedModels(res, registry.ProfileSpec{ID: res.Profile}, c.cache, now)
 		return
 	}
 	for i := range models {
@@ -309,62 +417,79 @@ func populateServing(
 	}
 	res.Health = reach.HealthOK
 	res.Models = models
+	res.Cached = fresh
 	res.TotalEndpoints, res.ReadyEndpoints, res.UpdatingEndpoints = countServingModels(models)
-	if servedCache != nil {
-		_ = servedCache.PutHost(string(res.Login), host, models, now)
+	if c.cache != nil && !fresh {
+		_ = c.cache.PutHost(string(res.Login), host, models, now)
 	}
 }
 
-func populateWorkspaceGateway(
-	res *ProfileCheck,
-	ctx context.Context,
-	client *http.Client,
-	prof registry.ProfileSpec,
-	host, bearer, altBearer string,
-	servedCache *inventory.ServedCache,
-	now time.Time,
+// freshListing returns a non-empty listing stored under key for host and younger than the run's TTL.
+func (c *checker) freshListing(key, host string, now time.Time) ([]reach.ServedModel, bool) {
+	if c.ttl <= 0 || c.cache == nil {
+		return nil, false
+	}
+	entry, ok := c.cache.Entry(key)
+	if !ok || len(entry.Models) == 0 || (entry.Host != "" && entry.Host != host) {
+		return nil, false
+	}
+	if age := now.Sub(entry.FetchedAt); age < 0 || age >= c.ttl {
+		return nil, false
+	}
+	return entry.Models, true
+}
+
+func (c *checker) populateWorkspaceGateway(
+	res *ProfileCheck, ctx context.Context, prof registry.ProfileSpec, host, bearer, altBearer string, now time.Time,
 ) {
 	if host == "" {
 		return
 	}
-	listed, err := inventory.FetchDatabricksGateway(ctx, client, host, bearer)
-	if err != nil && altBearer != "" && altBearer != bearer {
-		listed, err = inventory.FetchDatabricksGateway(ctx, client, host, altBearer)
-	}
 	gwProv := aiGatewayProvider(nil)
-	if err != nil {
-		applyCachedGatewayModels(res, gwProv, prof, host, servedCache, now)
-		return
+	listed, fresh := c.freshListing(gatewayHostCachePrefix+host, host, now)
+	if !fresh {
+		var err error
+		if listed, err = c.fetchGateway(ctx, host, bearer, altBearer); err != nil {
+			applyCachedGatewayModels(res, gwProv, prof, host, c.cache, now)
+			return
+		}
+		if c.cache != nil {
+			_ = c.cache.PutHost(gatewayHostCachePrefix+host, host, listed, now)
+		}
 	}
-	if servedCache != nil {
-		_ = servedCache.PutHost(gatewayHostCachePrefix+host, host, listed, now)
-	}
+	res.Cached = res.Cached || fresh
 	gwModels := selectGatewayModels(gwProv, prof, listed)
 	res.GatewayModels = gwModels
 	res.GatewayEndpoints, res.GatewayReady, _ = countServingModels(gwModels)
 }
 
-func populateGateway(
-	res *ProfileCheck,
-	ctx context.Context,
-	client *http.Client,
-	prov registry.ProviderSpec,
-	prof registry.ProfileSpec,
-	host, bearer string,
-	servedCache *inventory.ServedCache,
-	now time.Time,
+// fetchGateway lists AI Gateway models with bearer, retrying once with the other lane's token.
+func (c *checker) fetchGateway(ctx context.Context, host, bearer, altBearer string) ([]reach.ServedModel, error) {
+	listed, err := inventory.FetchDatabricksGateway(ctx, c.client, host, bearer)
+	if err != nil && altBearer != "" && altBearer != bearer {
+		listed, err = inventory.FetchDatabricksGateway(ctx, c.client, host, altBearer)
+	}
+	return listed, err
+}
+
+func (c *checker) populateGateway(
+	res *ProfileCheck, ctx context.Context, prov registry.ProviderSpec, prof registry.ProfileSpec,
+	host, bearer string, now time.Time,
 ) {
 	if host == "" {
 		res.Health = reach.HealthUnconfigured
 		res.Error = "missing workspace host"
 		return
 	}
-	listed, err := inventory.FetchDatabricksGateway(ctx, client, host, bearer)
-	if err != nil {
-		res.Health = reach.HealthError
-		res.Error = checkError(err)
-		applyCachedModels(res, prof, servedCache, now)
-		return
+	listed, fresh := c.freshListing(gatewayHostCachePrefix+host, host, now)
+	if !fresh {
+		var err error
+		if listed, err = inventory.FetchDatabricksGateway(ctx, c.client, host, bearer); err != nil {
+			res.Health = reach.HealthError
+			res.Error = checkError(err)
+			applyCachedModels(res, prof, c.cache, now)
+			return
+		}
 	}
 	models := selectGatewayModels(prov, prof, listed)
 	res.Health = reach.HealthOK
@@ -372,9 +497,10 @@ func populateGateway(
 	res.GatewayModels = models
 	res.TotalEndpoints, res.ReadyEndpoints, _ = countServingModels(models)
 	res.GatewayEndpoints, res.GatewayReady = res.TotalEndpoints, res.ReadyEndpoints
-	if servedCache != nil {
-		_ = servedCache.PutHost(string(res.Login), host, models, now)
-		_ = servedCache.PutHost(gatewayHostCachePrefix+host, host, listed, now)
+	res.Cached = fresh
+	if c.cache != nil && !fresh {
+		_ = c.cache.PutHost(string(res.Login), host, models, now)
+		_ = c.cache.PutHost(gatewayHostCachePrefix+host, host, listed, now)
 	}
 }
 

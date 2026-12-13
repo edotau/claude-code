@@ -190,6 +190,7 @@ func (a *Acquirer) refreshOAuth(
 		return Token{}, err
 	}
 	tok := oauthToken(provider, profile, next)
+	tok.Source = SourceMint // a live refresh grant ran; settle logs it, unlike a sealed-token vault hit
 	tok.stampExpiry(a.now(), tok.ExpiresAt)
 	return tok, nil
 }
