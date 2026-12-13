@@ -44,9 +44,9 @@ func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.Ho
 			}
 		}
 	}
-	active, loaded := "", ""
+	active, loaded, notice := "", "", ""
 	if !h.opts.Dispatched {
-		loaded = h.autoloadHandoff(in, repo)
+		loaded, notice = h.autoloadHandoff(in, repo)
 		if err := h.hostStatus(ctx, in, repo, &b); err != nil {
 			return allow(), err
 		}
@@ -59,7 +59,14 @@ func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.Ho
 	if active != "" {
 		out = strings.TrimLeft(out+"\n\n<active-context>\n"+active+"\n</active-context>", "\n")
 	}
-	return withContext(out), nil
+	dec = withContext(out)
+	if notice != "" {
+		dec.SystemMessage = notice
+		if dec.Action == event.ActionAllow {
+			dec.Action = event.ActionNotify
+		}
+	}
+	return dec, nil
 }
 
 // hostStatus adds what only a host session acts on: the stale count, the meditate status and its own handoff.

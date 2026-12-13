@@ -120,8 +120,9 @@ to invoke a command:
    Every handoff carries `<!-- agent: <claude|codex|copilot|gemini|opencode> -->` (the CLI that loads it) and
    `<!-- repo: <name> -->`, in a frontmatter note or a PreCompact one (`memo.HandoffHeader`). PreCompact writes the
    writing session's own agent; a hand-written handoff "for gemini" names `gemini`. A new session's `SessionStart`
-   injects the newest unclaimed handoff addressed to its agent and repo, tells it to begin the `Next` items, and
-   inserts `<!-- offered: <session> <time> -->`; other agents and handoffs without an agent or repo load nothing. A
+   injects the newest unclaimed handoff addressed to its agent and repo, tells it to begin the `Next` items, inserts
+   `<!-- offered: <session> <time> -->`, and emits a `systemMessage` telling the user the staged handoff will load and
+   execute with their next message; other agents and handoffs without an agent or repo load nothing. A
    dispatched child loads none, and so does a start whose `source` is `resume` or `compact`. The session's first
    `UserPromptSubmit` replaces the offer with `<!-- claimed: <session> <time> -->`, after which no session loads it.
    Until then a newer start still loads the handoff and replaces the offer with its own, so a start that never
