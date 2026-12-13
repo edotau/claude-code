@@ -51,7 +51,7 @@ export const describeCall = (name: string, input: unknown): DagCall | null => {
   const body = isObject(input) ? input : {}
   if (tool === 'ctx_batch') return { tool, count: arr(body['commands']).length, detail: '' }
   const tasks = arr(body['tasks'])
-  const policy = str(body['policy'], 'fail-fast') || 'fail-fast'
+  const policy = str(body['policy'], 'all') || 'all'
   return { tool, count: tasks.length, detail: `barrier-free, ${policy}${tasks.length > 0 ? `): ${keysOf(tasks)}` : ')'}` }
 }
 

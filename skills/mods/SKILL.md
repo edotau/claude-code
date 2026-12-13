@@ -112,8 +112,8 @@ on("ui.render", { component: "ToolUse" }, async ($, e, next) => {
 
 - **One binding:** `mods/hooks/register.tsx` is the only file importing `claude-code`; each mod is
   `(host: Host) => Disposable` against `mods/shared/host.ts`.
-- **Extend before adding:** read the six in `MODS` (`statusline`, `dispatch-spawn`, `agents-chat`, `codemode`, `slash-usage`,
-  `image-peek`) before adding `mods/<name>/index.ts`, a `MODS` entry, and any new `Host` binding.
+- **Extend before adding:** read the seven in `MODS` (`statusline`, `dispatch-spawn`, `agents-chat`, `codemode`, `dag-flow`,
+  `slash-usage`, `image-peek`) before adding `mods/<name>/index.ts`, a `MODS` entry, and any new `Host` binding.
 - **Data, env, lifecycle:** read harness data via versioned CLI JSON (`runDocument` + `schema`), never `state/`; list
   every env var in `envOf` (`register.tsx`); `-p`/leaf sessions load no mod; start errors toast `harness-mods: <mod>: <err>`.
 - **Verify:** `cd mods && tsc --noEmit -p tsconfig.json`, `claude-code doctor mods`, then a live session.

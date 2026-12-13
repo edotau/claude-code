@@ -99,7 +99,7 @@ harness, prompt assets, editor extensions, themes, and container tooling alongsi
 | `agents/` | Yes | Thin cross-agent subagent wrappers (`claude`, `codex`, `copilot`, `gemini`, `opencode`) |
 | `rules/` | Yes | Harness standards and guidance indexed by [rules/manifest.json](rules/manifest.json) |
 | `skills/` | Yes | Reusable on-demand skills and declarative workflow specs (`SKILL.md`), synced to `~/.agents/skills/` |
-| `mods/` | Yes | TypeScript extensions (`agents-chat`, `codemode`, `dispatch-spawn`, `slash-usage`) |
+| `mods/` | Yes | TypeScript extensions (`agents-chat`, `codemode`, `dag-flow`, `dispatch-spawn`, `image-peek`, `slash-usage`, `statusline`) |
 | `vscode/` | Yes | VS Code extensions: [databricks-models](vscode/databricks-models/README.md) and [agents-view](vscode/agents-view/README.md) |
 | `theme/` | Yes | Shared color palette and themes for OpenCode, Copilot, Gemini, Ghostty, and statusline ([theme/README.md](theme/README.md)) |
 | `container/` | Yes | Ubuntu and nested-Podman container image scripts (`make image`, `make image-audit`) |

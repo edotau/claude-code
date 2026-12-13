@@ -381,14 +381,18 @@ export const clipCells = (text: string, max: number): string => {
 export const formatCompactTokens = (n: number): string =>
   n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n)
 
+// The longest roster agent name, so every row's model id starts in one column.
+const AGENT_COLUMN = 8
+
+// One row in the engine's own agent-row shape: `○ agent   model: task` and the runtime at the right edge.
 export const formatDispatchRow = (item: DispatchItem, active: boolean, cols: number): string => {
   const glyph = active ? '❯ ' : '○ '
-  const parts = [item.agent || '?', item.model || '?', ...(item.provider !== '' ? [item.provider] : [])]
-  const lead = `${glyph}${parts.join(' · ')}`
+  const lead = `${glyph}${(item.agent || '?').padEnd(AGENT_COLUMN)}  ${item.model || '?'}`
   const state = item.stopping ? 'stopping' : item.status || 'running'
-  const age = item.age !== '' ? ` ${item.age}` : ''
-  const tok = item.tokens !== undefined && item.tokens > 0 ? ` · ↓ ${formatCompactTokens(item.tokens)}` : ''
-  const right = clipCells(`${state}${age}${tok}`, Math.max(12, Math.floor(cols * 0.45)))
+  const timing = [state === 'running' ? '' : state, item.age].filter(part => part !== '').join(' ')
+  const tok = item.tokens !== undefined && item.tokens > 0 ? `↓ ${formatCompactTokens(item.tokens)}` : ''
+  const shown = [timing, tok].filter(part => part !== '').join(' · ') || state
+  const right = clipCells(shown, Math.max(12, Math.floor(cols * 0.45)))
   const availLeft = Math.max(12, cols - cellLen(right) - 2)
   const task = item.task.trim()
   const left =

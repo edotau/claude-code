@@ -283,7 +283,7 @@ the proxy reads when the token names no dispatch; the row's agent is then the di
 `mods/` is one Claude Code plugin, `harness-mods` (`mods/.claude-plugin/plugin.json`, `mods/hooks/register.tsx`).
 Each mod is written against the `Host` type of `mods/shared/host.ts` and reads only the CLI's versioned JSON;
 `register.tsx` is the one file that binds `Host` to the engine, and its `MODS` list names the mods it loads:
-`statusline`, `dispatch-spawn`, `agents-chat`, `codemode`, `slash-usage`, and `image-peek`.
+`statusline`, `dispatch-spawn`, `agents-chat`, `codemode`, `dag-flow`, `slash-usage`, and `image-peek`.
 
 - **Status line (`mods/statusline`):** draws `user:short-path | full-model-id · ctx bar | +adds -dels` directly in
   `ui.render` (`StatusLine`) with O(1) frame memoization, live `session.measure` token/window/rate-limit updates (zero

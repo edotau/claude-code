@@ -158,14 +158,15 @@ const servedId = (route: JsonObject): string => {
   const served = str(route['served'])
   if (served !== '') return served
   const model = str(route['model'])
+  const provider = str(route['provider'])
   if (
     model !== '' &&
-    str(route['provider']) === 'databricks' &&
+    (provider === 'databricks' || provider === 'ai-gateway') &&
     !model.startsWith('databricks-') &&
     !model.startsWith('system.ai.') &&
     !model.startsWith('claude-fable-')
   ) {
-    return `${str(route['surface']) === 'gateway' ? 'system.ai.' : 'databricks-'}${model}`
+    return `${provider === 'ai-gateway' || str(route['surface']) === 'gateway' ? 'system.ai.' : 'databricks-'}${model}`
   }
   return model
 }

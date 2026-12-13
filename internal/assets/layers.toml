@@ -335,11 +335,18 @@ reach = "any-lower"
 name   = "agent-views"
 when   = ["internal/dispatch/**", "internal/core/subagents/**", "internal/core/event/stream.go",
           "internal/agents/**"]
-verify = ["mods/dispatch-spawn/**", "mods/agents-chat/**", "mods/codemode/**", "mods/shared/**", "mods/hooks/**",
-          "vscode/agents-view/**"]
+verify = ["mods/dispatch-spawn/**", "mods/agents-chat/**", "mods/codemode/**", "mods/dag-flow/**", "mods/shared/**",
+          "mods/hooks/**", "vscode/agents-view/**"]
 run    = ["tsc -p mods", "claude plugin validate mods", "node --test vscode/agents-view/test",
           "claude-code agents dashboard --tree --format json"]
 why    = "the TUI mods and the VS Code Agents panel parse `agents dispatch|dashboard --tree|msg|codemode` JSON by schema"
+
+[[surface]]
+name   = "rotation-mod"
+when   = ["internal/gateway/ultra_rotate.go"]
+verify = ["mods/dag-flow/**", "skills/ultra-orchestrator/SKILL.md"]
+run    = ["tsc -p mods", "claude-code gateway ultra-rotate --peek --format json"]
+why    = "/ultra-rotate in the dag-flow mod reads the rotation pick's JSON by schema"
 
 [[surface]]
 name   = "usage-mod"
