@@ -151,7 +151,10 @@ the path (`{"schema":1,"path":...}`, written whole, so a later edit replaces it)
 On PreToolUse, PostToolUse and UserPromptSubmit it reports file ownership overlaps and queued lanes as context
 (`docs/reference/workflow.md` → Shared Checkout and Coordination), and unread peer messages for the agent. A room's
 `note` and `done` messages stay in the chatroom (owner, 2026-12-13); questions, answers and messages addressed to
-the agent are sent.
+the agent are sent. On PostToolUse and UserPromptSubmit of the main session (no `agent_id`) it tells the owner
+session, once per record, to finish a run that could not be taken over: a takeover that ended `lost` or `failed`, or
+a `lost` record with no `session_id` (owner, 2026-12-13). It reads only records written since the session's last
+scan (`state/claims/stranded-<session>`) and marks each notice with `state/dispatch/<id>.main`.
 
 ## `mask` module (`internal/hooks/mask`)
 

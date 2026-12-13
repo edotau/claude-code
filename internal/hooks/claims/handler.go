@@ -28,6 +28,7 @@ type Options struct {
 
 type handler struct {
 	store      *coord.Store
+	stateDir   string
 	root       string
 	ownerPID   int
 	agent      string
@@ -38,12 +39,12 @@ type handler struct {
 
 // New defaults the owner to the invoking parent process; hosted runtimes should supply OwnerPID explicitly.
 func New(opts Options) event.HookHandler {
+	state := opts.StateDir
+	if state == "" {
+		state = paths.StateDir()
+	}
 	store := opts.Store
 	if store == nil {
-		state := opts.StateDir
-		if state == "" {
-			state = paths.StateDir()
-		}
 		store = coord.NewStore(state)
 	}
 	pid := opts.OwnerPID
@@ -57,7 +58,7 @@ func New(opts Options) event.HookHandler {
 	if agent == "" {
 		agent = "claude"
 	}
-	return &handler{store: store, root: opts.RepoRoot, ownerPID: pid, agent: agent}
+	return &handler{store: store, stateDir: state, root: opts.RepoRoot, ownerPID: pid, agent: agent}
 }
 
 func (h *handler) ensureOwner() (string, error) {
@@ -101,6 +102,9 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 		if note := h.inbox(in); note != "" {
 			parts = append(parts, note)
 		}
+		if note := h.stranded(in); note != "" {
+			parts = append(parts, note)
+		}
 	case event.UserPromptSubmit:
 		if in.InvocationNum == nil || *in.InvocationNum == 0 {
 			if note := h.queue(ctx, in); note != "" {
@@ -108,6 +112,9 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 			}
 		}
 		if note := h.inbox(in); note != "" {
+			parts = append(parts, note)
+		}
+		if note := h.stranded(in); note != "" {
 			parts = append(parts, note)
 		}
 	}
