@@ -400,10 +400,13 @@ func pruneLegacyDatabricksState(state *Snapshot, keep map[route.ProfileID]bool) 
 }
 
 func isLegacyDatabricksLogin(login route.LoginID, keep map[route.ProfileID]bool) bool {
-	if login.Provider() == route.ProviderAIGateway || strings.HasPrefix(string(login.Profile()), "gw-") {
+	if login.Provider() == route.ProviderAIGateway {
 		return true
 	}
-	return login.Provider() == route.ProviderDatabricks && len(keep) > 0 && !keep[login.Profile()]
+	if login.Provider() != route.ProviderDatabricks {
+		return false // a gw-* profile under another provider is that provider's own
+	}
+	return strings.HasPrefix(string(login.Profile()), "gw-") || (len(keep) > 0 && !keep[login.Profile()])
 }
 
 func (t *Tracker) record(login route.LoginID, model route.ModelID, hold Hold) error {

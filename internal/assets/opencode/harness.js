@@ -102,13 +102,15 @@ export default {
       await ctx.session.hook("prompt", async (event) => {
         const key = event.sessionID ?? ""
         const first = !started.has(key)
-        if (first) {
+        // Turn end clears the session's dispatch, so a later prompt (a new lease) reads it from the title again.
+        const lookup = !process.env.CLAUDE_CODE_DISPATCH_ID && !sessionDispatches.has(key)
+        if (first || lookup) {
           started.add(key)
           // The prompt hook can run before session.created arrives, so the session itself says whether it is a child.
           const info = await Promise.resolve(ctx.session.get({ sessionID: key })).catch(() => null)
           const did = process.env.CLAUDE_CODE_DISPATCH_ID || matchDispatchID(info?.title)
           if (did) sessionDispatches.set(key, did)
-          if (info?.parentID && !children.has(key)) {
+          if (first && info?.parentID && !children.has(key)) {
             children.set(key, { parent: info.parentID, agent: { agent_id: key, agent_type: String(info.agent ?? "") } })
           }
         }

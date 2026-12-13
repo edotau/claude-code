@@ -136,7 +136,7 @@ func (s *Store) Verified(ctx context.Context) ([]reach.Check, error) {
 
 // PurgeLegacyDatabricks deletes retired ai-gateway, gw-*, and unconfigured Databricks profile rows from reach.db.
 func (s *Store) PurgeLegacyDatabricks(ctx context.Context, keep map[route.ProfileID]bool) (int64, error) {
-	res, err := s.db.ExecContext(ctx, "DELETE FROM reach_checks WHERE provider = 'ai-gateway' OR profile LIKE 'gw-%'")
+	res, err := s.db.ExecContext(ctx, "DELETE FROM reach_checks WHERE provider = 'ai-gateway' OR (provider = 'databricks' AND profile LIKE 'gw-%')")
 	if err != nil {
 		return 0, fmt.Errorf("reachdb: purge legacy ai-gateway: %w", err)
 	}
