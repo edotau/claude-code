@@ -36,8 +36,8 @@ func sessionRoutePath(id string) string {
 }
 
 // recordSessionRoute stores the complete route a session launched on and the verified cells its proxy credential
-// admits, so a resume returns to the same route and profiles for the session's life. An incomplete record is refused.
-// A complete record already there is kept, as the session's first route; an incomplete one is replaced.
+// admits, so a flagless resume returns to it. Each launch replaces the record: a resume that named new flags moved
+// the session, and its next flagless resume follows (D9). An incomplete record is refused.
 func recordSessionRoute(id string, r route.Resolved, cells []reach.CellID) error {
 	if !sessionIDPattern.MatchString(id) {
 		return nil
@@ -45,9 +45,6 @@ func recordSessionRoute(id string, r route.Resolved, cells []reach.CellID) error
 	rec := reach.SessionRoute{Schema: reach.MatrixSchema, Route: r, Cells: cells}
 	if err := rec.Complete(); err != nil {
 		return err
-	}
-	if _, found, err := loadSessionRoute(id); found && err == nil {
-		return nil
 	}
 	raw, err := json.Marshal(rec)
 	if err != nil {
@@ -254,9 +251,9 @@ func admittedHold(plan route.RoutePlan, profiles []route.ProfileID) string {
 	return ""
 }
 
-// sessionFailover names the profile a proxied session may fall to when its own login is limited: the routing record's
-// first fallback on the same provider, or for a metered Anthropic login a Databricks profile serving its model
-// (billing rule 7). A launch that named its route gets none and stays one hop (billing rule 1).
+// sessionFailover names the profile a proxied session may fall to when its own login is limited: for a subscription
+// login only the local magnitude model, since a running session never moves to a metered login (D1); for a metered
+// Anthropic login a Databricks profile serving its model (billing rule 7). A named launch gets none (rule 1).
 func sessionFailover(ctx context.Context, r route.Resolved, lf launchFlags) route.ProfileID {
 	named := lf.profile != "" || (lf.provider != "" && !lf.ownLogin) || lf.auth != "" || lf.account != "" ||
 		lf.oauth || lf.apiKey
@@ -272,7 +269,7 @@ func sessionFailover(ctx context.Context, r route.Resolved, lf launchFlags) rout
 	case !ok:
 		return ""
 	case subscriptionBilled(prof):
-		return failoverProfile(snap.tbl, r.Agent, r.Provider, r.Profile)
+		return localFailover(ctx, r, lf.vaultPath)
 	case r.Provider == route.ProviderAnthropic && prof.Billing == meter.BillingAPI:
 		return databricksFailover(ctx, r, lf.vaultPath) // billing rule 7: a refused metered login falls to Databricks
 	}
@@ -289,6 +286,20 @@ func databricksFailover(ctx context.Context, r route.Resolved, vaultPath string)
 	}
 	for _, h := range plan.Hops {
 		if h.Route.Provider.IsDatabricksWorkspace() && h.Route.Model == r.Model {
+			return h.Route.Profile
+		}
+	}
+	return ""
+}
+
+// localFailover names the magnitude profile serving the agent here, "" where none is served (closed list).
+func localFailover(ctx context.Context, r route.Resolved, vaultPath string) route.ProfileID {
+	plan, err := PlanOrWiden(ctx, r.Agent, ResolveFlags{Provider: string(route.ProviderMagnitude), VaultPath: vaultPath})
+	if err != nil {
+		return ""
+	}
+	for _, h := range plan.Hops {
+		if h.Route.Provider == route.ProviderMagnitude {
 			return h.Route.Profile
 		}
 	}
@@ -323,25 +334,17 @@ func claimFailover(profiles []route.ProfileID, failover route.ProfileID, multi b
 	return failover, append(slices.Clone(profiles), failover)
 }
 
-// withFailover adds the session's failover login as a same-model sibling hop, and leads with it while the session's
-// own login is held (billing rule 2). The plan comes back unchanged when the failover serves nothing for the model.
+// withFailover adds the session's failover login as a sibling hop, and leads with it while the session's own login is
+// held (billing rule 2). A local (magnitude) failover runs its own model and only ever goes last (D1); a metered one
+// must serve the same model. The plan comes back unchanged when the failover serves nothing.
 func withFailover(
 	ctx context.Context, agent route.AgentID, rf ResolveFlags, claims []route.ProfileID, failover route.ProfileID,
 	plan route.RoutePlan, planErr error,
 ) (route.RoutePlan, error) {
-	alt := rf
-	alt.Profile = string(failover)
-	if prov, ok := findProfileProvider(ctx, failover); ok {
-		alt.Provider = string(prov)
-	}
-	sib, err := PlanOrWiden(ctx, agent, alt)
-	idx := slices.IndexFunc(sib.Hops, func(h route.Hop) bool {
-		return h.Route.Profile == failover && (rf.Model == "" || string(h.Route.Model) == rf.Model)
-	})
-	if err != nil || idx < 0 {
+	hop, local, ok := failoverHop(ctx, agent, rf, failover)
+	if !ok {
 		return plan, planErr
 	}
-	hop := sib.Hops[idx]
 	if len(plan.Hops) == 0 {
 		held := admittedHold(plan, claims)
 		if held == "" {
@@ -356,15 +359,38 @@ func withFailover(
 		plan.Hops, plan.Reason = []route.Hop{hop}, ""
 		return plan, nil
 	}
-	if hop.Route.Model != plan.Hops[0].Route.Model {
+	if !local && hop.Route.Model != plan.Hops[0].Route.Model {
 		return plan, planErr
 	}
 	hop.Role = route.HopSibling
-	if lead := plan.Hops[0].Route.Login; quotaState().Subscriptions[lead].Yield.After(time.Now()) {
+	if lead := plan.Hops[0].Route.Login; !local && quotaState().Subscriptions[lead].Yield.After(time.Now()) {
 		slog.Info("gateway: billing rule", "rule", meter.BillingRuleHeld, "to", hop.Route.Login, "why", "utilization at the bar")
 		plan.Hops = append([]route.Hop{hop}, plan.Hops...) // the subscription stays a hop behind its failover
 		return plan, planErr
 	}
 	plan.Hops = append(plan.Hops, hop)
 	return plan, planErr
+}
+
+// failoverHop plans the failover profile's hop; a local one is planned for any model it serves (local is true).
+func failoverHop(
+	ctx context.Context, agent route.AgentID, rf ResolveFlags, failover route.ProfileID,
+) (route.Hop, bool, bool) {
+	alt := rf
+	alt.Profile = string(failover)
+	if prov, ok := findProfileProvider(ctx, failover); ok {
+		alt.Provider = string(prov)
+	}
+	local := alt.Provider == string(route.ProviderMagnitude)
+	if local {
+		alt.Model = ""
+	}
+	sib, err := PlanOrWiden(ctx, agent, alt)
+	idx := slices.IndexFunc(sib.Hops, func(h route.Hop) bool {
+		return h.Route.Profile == failover && (local || rf.Model == "" || string(h.Route.Model) == rf.Model)
+	})
+	if err != nil || idx < 0 {
+		return route.Hop{}, false, false
+	}
+	return sib.Hops[idx], local, true
 }
