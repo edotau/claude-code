@@ -13,6 +13,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/agents"
 	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/lane"
@@ -305,8 +306,9 @@ func (p *planLanes) land(ctx context.Context, ord subagents.Order, _ subagents.C
 	return lane.Remove(ctx, p.repo, string(ln.Name), false)
 }
 
-// finish reviews target..collector once and lands the collector on the target when the review ships; open
-// findings are reported and the collector is left for the owner (R40: report, never block).
+// finish reviews target..collector, fixes open MEDIUM+ findings in the collector for up to maxReviewFixRounds rounds
+// (D3), and lands the collector when the review ships; otherwise the last findings are reported and the collector
+// is left for the main session (R40: report, never block).
 func (p *planLanes) finish(ctx context.Context, w io.Writer) error {
 	defer p.sweepPool(context.WithoutCancel(ctx), w)
 	tip, err := gitx.RevParse(ctx, p.repo, "refs/heads/"+p.collector.Branch+"^{commit}")
@@ -316,15 +318,13 @@ func (p *planLanes) finish(ctx context.Context, w io.Writer) error {
 	if done, err := gitx.IsAncestor(ctx, p.repo, tip, "refs/heads/"+p.collector.Target); err != nil || done {
 		return err
 	}
-	cfg := review.Config{Repo: p.repo, Base: p.collector.Target, Head: p.collector.Branch, Rounds: 1,
-		Bar: status.SeverityMedium}
-	rev, err := execReviewLoop(ctx, cfg, 0)
+	rev, err := p.reviewAndFix(ctx, w)
 	if err != nil {
-		return fmt.Errorf("review %s..%s: %w; collector left at %s", cfg.Base, cfg.Head, err, p.collector.Path)
+		return err
 	}
-	if n := len(rev.Rounds); n == 0 || rev.Rounds[n-1].Verdict != status.ReviewShip {
-		fmt.Fprintf(w, "plan run: review of %s..%s has open findings; collector left at %s\n", cfg.Base, cfg.Head,
-			p.collector.Path)
+	if !reviewShipped(rev) {
+		fmt.Fprintf(w, "plan run: review of %s..%s has open findings; collector left at %s\n", p.collector.Target,
+			p.collector.Branch, p.collector.Path)
 		review.FormatText(w, rev)
 		return nil
 	}
@@ -335,4 +335,57 @@ func (p *planLanes) finish(ctx context.Context, w io.Writer) error {
 	}
 	fmt.Fprintf(w, "plan run: landed %s on %s\n", p.collector.Branch, p.collector.Target)
 	return lane.Remove(ctx, p.repo, string(p.collector.Name), false)
+}
+
+// reviewAndFix reviews the collector and, while the verdict is not SHIP, runs one fixer round in the collector and
+// reviews again; it stops at SHIP, after maxReviewFixRounds fix rounds, or when a round changes nothing.
+func (p *planLanes) reviewAndFix(ctx context.Context, w io.Writer) (subagents.Review, error) {
+	cfg := review.Config{Repo: p.repo, Base: p.collector.Target, Head: p.collector.Branch, Rounds: 1,
+		Bar: status.SeverityMedium}
+	for round := 1; ; round++ {
+		rev, err := execReviewLoop(ctx, cfg, 0)
+		if err != nil {
+			return rev, fmt.Errorf("review %s..%s: %w; collector left at %s", cfg.Base, cfg.Head, err, p.collector.Path)
+		}
+		if reviewShipped(rev) || round > maxReviewFixRounds {
+			return rev, nil
+		}
+		changed, err := p.fixCollector(ctx, round)
+		if err != nil || !changed {
+			fmt.Fprintf(w, "plan run: fix round %d/%d left %s unchanged (err=%v)\n", round, maxReviewFixRounds,
+				p.collector.Branch, err)
+			return rev, nil
+		}
+		fmt.Fprintf(w, "plan run: fix round %d/%d committed on %s; reviewing again\n", round, maxReviewFixRounds,
+			p.collector.Branch)
+	}
+}
+
+// fixCollector dispatches one reviewer-fixer into the collector through the review fix path, waits for it, commits
+// its edits there, and reports whether the collector's tip moved.
+func (p *planLanes) fixCollector(ctx context.Context, round int) (bool, error) {
+	ref := "refs/heads/" + p.collector.Branch + "^{commit}"
+	before, err := gitx.RevParse(ctx, p.repo, ref)
+	if err != nil {
+		return false, err
+	}
+	rep, err := dispatchReviewFix(ctx, reviewFixArgs{
+		repo: p.repo, base: p.collector.Target, head: p.collector.Branch, lane: string(p.collector.Name),
+		workdir: p.collector.Path, pool: string(route.PoolDatabricks), level: defaultReviewFixLevel,
+		maxFindings: review.DefaultMaxFindings, maxIter: maxReviewFixRounds, syncRun: true,
+	}, "")
+	if err != nil || !rep.Started {
+		return false, err
+	}
+	msg := textx.Truncate(fmt.Sprintf("fix(plan): %s review round %d", p.doc.ID.Slug(), round), 72)
+	if _, err := lane.Commit(ctx, p.collector.Path, msg); err != nil && !errors.Is(err, lane.ErrNothingToCommit) {
+		return false, err
+	}
+	after, err := gitx.RevParse(ctx, p.repo, ref)
+	return err == nil && after != before, err
+}
+
+func reviewShipped(rev subagents.Review) bool {
+	n := len(rev.Rounds)
+	return n > 0 && rev.Rounds[n-1].Verdict == status.ReviewShip
 }

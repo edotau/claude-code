@@ -47,6 +47,7 @@ type reviewFixArgs struct {
 	checkOverlap bool
 	nextFilesCSV string
 	format       string
+	workdir      string // fix in place in this existing lane worktree: one sync fixer, no lane create, no land
 }
 
 type reviewFixReport struct {
@@ -207,6 +208,9 @@ func dispatchReviewFix(ctx context.Context, a reviewFixArgs, patchID string) (re
 		rep.Note = "no actionable findings; remaining non-blocking items go to memory/techdebt/"
 		return rep, nil
 	}
+	if a.workdir != "" {
+		return runInPlaceFix(ctx, a, rep)
+	}
 	var split review.OverlapSplit
 	rep, split = applyFixOverlapGate(ctx, a, bar, actionable, rep)
 	return startOrRunFixLoop(ctx, a, bar, ledger, rep, split)
@@ -288,6 +292,23 @@ func startOrRunFixLoop(
 		return rep, err
 	}
 	rep.Started, rep.PID = true, pid
+	return rep, nil
+}
+
+// runInPlaceFix dispatches one fixer into an existing lane worktree and waits; the caller commits and lands its edits.
+func runInPlaceFix(ctx context.Context, a reviewFixArgs, rep reviewFixReport) (reviewFixReport, error) {
+	rep.Lane, rep.WorktreeDir, rep.Reused, rep.Async = a.lane, a.workdir, true, false
+	if a.dryRun {
+		return rep, nil
+	}
+	st := review.LoopState{
+		Schema: 1, PatchID: rep.PatchID, Repo: a.repo, Lane: a.lane, WorktreeDir: a.workdir, Level: a.level,
+		Iteration: rep.Round, MaxIterations: a.maxIter, Open: rep.Actionable,
+	}
+	if _, err := runSyncFixDispatch(ctx, a.workdir, a.pool, buildLoopStepPrompt(st, false)); err != nil {
+		return rep, err
+	}
+	rep.Started = true
 	return rep, nil
 }
 
@@ -378,7 +399,7 @@ func makeLoopStepHandler(pool string, bar status.Severity, maxFindings int) revi
 				}
 			}
 		}
-		if _, err := runSyncFixDispatch(ctx, st.WorktreeDir, pool, buildLoopStepPrompt(st)); err != nil {
+		if _, err := runSyncFixDispatch(ctx, st.WorktreeDir, pool, buildLoopStepPrompt(st, true)); err != nil {
 			return st, err
 		}
 		if head, hErr := gitx.RevParse(ctx, st.WorktreeDir, "HEAD"); hErr == nil {
@@ -487,18 +508,24 @@ func partitionFixFindings(
 	return actionable, deferred
 }
 
-func buildLoopStepPrompt(st review.LoopState) string {
+// buildLoopStepPrompt briefs one fixer; land=false leaves committing and landing to the caller (plan run's collector).
+func buildLoopStepPrompt(st review.LoopState, land bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Fix open review findings (%s) for patch %s (iteration %d/%d) inside the single reused worktree %s.\n",
 		cmp.Or(st.Level, defaultReviewFixLevel), st.PatchID, st.Iteration, st.MaxIterations, st.WorktreeDir)
-	b.WriteString("Do NOT create a new worktree; work in this lane and land when verified.\nFindings:\n")
+	b.WriteString("Do NOT create a new worktree; work in this lane.\nFindings:\n")
 	for _, f := range st.Open {
 		fmt.Fprintf(&b, "- [%s] %s (%s:%d): %s\n", f.Severity, f.ID, f.File, f.Line, f.Claim)
 	}
-	fmt.Fprintf(&b, "Verify with claude-code graph check, settle every fixed finding in one call with "+
-		"claude-code review settle %s <id>... --resolution fix --reason <why>, then run "+
-		"claude-code worktree land %s -m <message>: it commits the lane, gates go build ./... and go vet ./..., and lands.\n",
-		st.PatchID, st.Lane)
+	fmt.Fprintf(&b, "Verify with go build ./..., go vet ./... and claude-code graph check, then settle every fixed "+
+		"finding in one call with claude-code review settle %s <id>... --resolution fix --reason <why>.\n", st.PatchID)
+	if !land {
+		b.WriteString("Leave your edits uncommitted: the caller commits them in this lane and reviews again. " +
+			"Do not commit, land or remove the lane.\n")
+		return b.String()
+	}
+	fmt.Fprintf(&b, "Then run claude-code worktree land %s -m <message>: it commits the lane, gates go build ./... "+
+		"and go vet ./..., and lands.\n", st.Lane)
 	return b.String()
 }
 
