@@ -33,15 +33,13 @@ func SyncAgentHarnessWith(root, binDir, backupDir, agentFilter string, replace, 
 	o := Options{BackupDir: backupDir}
 	var steps []Step
 	steps = append(steps, syncInstructions(o, root, home, filter, replace, dryRun)...)
-	var rules []ruleSource
-	if matchAgent(filter, "gemini") || matchAgent(filter, "copilot") {
-		var ruleSteps []Step
-		rules, ruleSteps = loadRuleSources(root)
-		steps = append(steps, ruleSteps...)
-	}
 	if matchAgent(filter, "gemini") {
-		steps = append(steps, syncAntigravityContext(o, root, home, rules, replace, dryRun)...)
+		if s := syncAntigravitySkillsManifest(o, home, dryRun); s != nil {
+			steps = append(steps, *s)
+		}
+		steps = append(steps, retireRedundantAntigravitySkillLinks(o, root, home, dryRun)...)
 		steps = append(steps, retireDeadSkillLinks(root, home, dryRun)...)
+		steps = append(steps, syncAntigravityRules(o, root, home, replace, dryRun)...)
 	}
 	steps = append(steps, syncSubagents(o, root, home, filter, replace, dryRun)...)
 	steps = append(steps, syncHarnessMCPs(o, home, bin, filter, dryRun)...)
@@ -60,7 +58,7 @@ func SyncAgentHarnessWith(root, binDir, backupDir, agentFilter string, replace, 
 		steps = append(steps, syncCodexPlanes(o, root, home, binDir, bin, replace, dryRun)...)
 	}
 	if matchAgent(filter, "copilot") {
-		steps = append(steps, syncCopilotPlanes(o, root, home, binDir, bin, rules, replace, dryRun)...)
+		steps = append(steps, syncCopilotPlanes(o, root, home, binDir, bin, replace, dryRun)...)
 	}
 	if matchAgent(filter, "opencode") {
 		steps = append(steps, syncOpencodePlanes(o, root, home, binDir, bin, replace, dryRun)...)
@@ -70,16 +68,6 @@ func SyncAgentHarnessWith(root, binDir, backupDir, agentFilter string, replace, 
 		steps = append(steps, syncGlobalShims(o, home, binDir, bin, dryRun)...)
 	}
 	return steps
-}
-
-// syncAntigravityContext reconciles what Antigravity loads as context: the skills manifest, skill links and rules.
-func syncAntigravityContext(o Options, root, home string, rules []ruleSource, replace, dryRun bool) []Step {
-	var steps []Step
-	if s := syncAntigravitySkillsManifest(o, home, dryRun); s != nil {
-		steps = append(steps, *s)
-	}
-	steps = append(steps, retireRedundantAntigravitySkillLinks(o, root, home, dryRun)...)
-	return append(steps, syncAntigravityRules(o, rules, home, replace, dryRun)...)
 }
 
 func normalizeAgentFilter(agent string) string {
@@ -112,7 +100,7 @@ func syncInstructions(o Options, root, home, filter string, replace, dryRun bool
 	}{
 		// agy reads ~/.gemini/GEMINI.md as the global rule and again as a parent-folder rule; config/ loads once.
 		{"gemini", filepath.Join(home, ".gemini", "config"), filepath.Join(home, ".gemini", "config", "GEMINI.md"),
-			func() []byte { return vendorcfg.ProjectInstruction("gemini", src) }},
+			func() []byte { return []byte(geminiRulesHeader + string(src)) }},
 		{"codex", paths.CodexHome(), filepath.Join(paths.CodexHome(), "AGENTS.md"),
 			func() []byte { return vendorcfg.ProjectInstruction("codex", src) }},
 		{"opencode", paths.OpencodeConfigDir(), filepath.Join(paths.OpencodeConfigDir(), "AGENTS.md"),
@@ -185,82 +173,73 @@ func syncAntigravitySkillsManifest(o Options, home string, dryRun bool) *Step {
 	return applyHarnessConfigStep(o, "antigravity-skills", path, have, want, os.IsNotExist(readErr), 0o644, dryRun)
 }
 
-type ruleOverride struct {
-	Tier     string   `json:"tier"`
-	Paths    []string `json:"paths"`
-	Skip     bool     `json:"skip"`
-	Priority int      `json:"priority"`
-}
-
 type ruleManifest struct {
-	Overrides map[string]ruleOverride `json:"overrides"`
+	Overrides map[string]struct {
+		Tier  string   `json:"tier"`
+		Paths []string `json:"paths"`
+		Skip  bool     `json:"skip"`
+	} `json:"overrides"`
 }
 
-// ruleSource is one rules/<stem>.md read once and shared by every vendor projection.
-type ruleSource struct {
-	Stem string
-	Raw  []byte
-	ruleOverride
-}
-
-// loadRuleSources reads rules/*.md once, minus manifest skips, highest manifest priority first, then by name.
-func loadRuleSources(root string) ([]ruleSource, []Step) {
+func syncAntigravityRules(o Options, root, home string, replace, dryRun bool) []Step {
+	cfgDir := filepath.Join(home, ".gemini", "config")
+	if !dirExists(cfgDir) {
+		return nil
+	}
 	rulesDir := filepath.Join(root, "rules")
 	entries, err := os.ReadDir(rulesDir)
 	if err != nil {
-		return nil, nil
+		return nil
 	}
 	var manifest ruleManifest
 	if raw, err := os.ReadFile(filepath.Join(rulesDir, "manifest.json")); err == nil {
 		_ = json.Unmarshal(raw, &manifest)
 	}
-	var out []ruleSource
-	var steps []Step
-	for _, e := range entries {
-		ov := manifest.Overrides["rules/"+e.Name()]
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") || ov.Skip {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(rulesDir, e.Name()))
-		if err != nil {
-			steps = append(steps, Step{Name: "rule-source", Path: filepath.Join(rulesDir, e.Name()), Status: Failed, Reason: err.Error()})
-			continue
-		}
-		out = append(out, ruleSource{Stem: strings.TrimSuffix(e.Name(), ".md"), Raw: raw, ruleOverride: ov})
-	}
-	slices.SortStableFunc(out, func(a, b ruleSource) int { return b.Priority - a.Priority })
-	return out, steps
-}
-
-// syncAntigravityRules fills the byte budget in priority order, reports each rule the budget drops, retires stale ones.
-func syncAntigravityRules(o Options, rules []ruleSource, home string, replace, dryRun bool) []Step {
-	cfgDir := filepath.Join(home, ".gemini", "config")
-	if !dirExists(cfgDir) || len(rules) == 0 {
-		return nil
-	}
 	dstDir := filepath.Join(cfgDir, "rules")
 	var steps []Step
-	var wanted []string
+	written := map[string]bool{}
 	usedBytes := 0
-	for _, r := range rules {
-		path := filepath.Join(dstDir, r.Stem+".md")
-		doc, ok, err := vendorcfg.ProjectAntigravityRule(r.Stem, r.Raw, r.Paths, r.Tier == "core")
-		switch {
-		case err != nil:
-			steps = append(steps, Step{Name: "antigravity-rule", Path: path, Status: Failed, Reason: err.Error()})
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
 			continue
-		case !ok:
+		}
+		ov := manifest.Overrides["rules/"+e.Name()]
+		if ov.Skip {
 			continue
-		case usedBytes+len(doc) > agyRuleBudgetBytes:
-			steps = append(steps, Step{Name: "antigravity-rule", Path: path, Status: Skipped,
-				Reason: fmt.Sprintf("over the %d-byte rule budget at priority %d", agyRuleBudgetBytes, r.Priority)})
+		}
+		stem := strings.TrimSuffix(e.Name(), ".md")
+		raw, err := os.ReadFile(filepath.Join(rulesDir, e.Name()))
+		if err != nil {
+			steps = append(steps, Step{Name: "antigravity-rule", Path: filepath.Join(dstDir, e.Name()), Status: Failed, Reason: err.Error()})
+			continue
+		}
+		doc, ok, err := vendorcfg.ProjectAntigravityRule(stem, raw, ov.Paths, ov.Tier == "core")
+		if err != nil || !ok || usedBytes+len(doc) > agyRuleBudgetBytes {
 			continue
 		}
 		usedBytes += len(doc)
-		wanted = append(wanted, r.Stem+".md")
-		steps = append(steps, writeProjectedFile(o, "antigravity-rule", path, doc, replace, dryRun))
+		written[e.Name()] = true
+		steps = append(steps, writeProjectedFile(o, "antigravity-rule", filepath.Join(dstDir, e.Name()), doc, replace, dryRun))
 	}
-	return append(steps, retireStaleProjections(o, "retire-antigravity-rule", dstDir, ".md", wanted, dryRun)...)
+	return append(steps, retireStaleRules(o, dstDir, written, dryRun)...)
+}
+
+// retireStaleRules removes generated rules this sync did not write (source gone, skipped or over budget), so a
+// renamed or dropped rule never loads beside its replacement.
+func retireStaleRules(o Options, dir string, written map[string]bool, dryRun bool) []Step {
+	have, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var steps []Step
+	for _, e := range have {
+		if e.IsDir() || written[e.Name()] || !strings.HasSuffix(e.Name(), ".md") {
+			continue
+		}
+		steps = append(steps, retireGenerated(o, "retire-antigravity-rule", filepath.Join(dir, e.Name()),
+			"no longer synced from ~/.claude/rules", dryRun)...)
+	}
+	return steps
 }
 
 // retireDeadSkillLinks removes ~/.agents/skills links into root/skills whose skill was deleted or moved, so agents
@@ -624,12 +603,12 @@ func syncCodexPlanes(o Options, root, home, binDir, bin string, replace, dryRun 
 }
 
 // syncCopilotPlanes runs Copilot steps: settings baseline, scoped instructions, command skills, stale links, shim.
-func syncCopilotPlanes(o Options, root, home, binDir, bin string, rules []ruleSource, replace, dryRun bool) []Step {
+func syncCopilotPlanes(o Options, root, home, binDir, bin string, replace, dryRun bool) []Step {
 	var steps []Step
 	if s := syncCopilotSafetySettings(o, bin, dryRun); s != nil {
 		steps = append(steps, *s)
 	}
-	steps = append(steps, syncCopilotInstructions(o, rules, replace, dryRun)...)
+	steps = append(steps, syncCopilotInstructions(o, root, replace, dryRun)...)
 	steps = append(steps, retireCopilotSkillLinks(o, root, home, dryRun)...)
 	steps = append(steps, syncCopilotCommands(o, bin, replace, dryRun)...)
 	if s := syncLauncherShim(o, "copilot", "copilot", home, binDir, bin, dryRun); s != nil {
@@ -639,22 +618,36 @@ func syncCopilotPlanes(o Options, root, home, binDir, bin string, rules []ruleSo
 }
 
 // syncCopilotInstructions projects core and path-scoped rules as $COPILOT_HOME/instructions/<name>.instructions.md.
-func syncCopilotInstructions(o Options, rules []ruleSource, replace, dryRun bool) []Step {
+func syncCopilotInstructions(o Options, root string, replace, dryRun bool) []Step {
 	home := paths.CopilotHome()
-	if !dirExists(home) || len(rules) == 0 {
+	entries, err := os.ReadDir(filepath.Join(root, "rules"))
+	if !dirExists(home) || err != nil {
 		return nil
+	}
+	var manifest ruleManifest
+	if raw, err := os.ReadFile(filepath.Join(root, "rules", "manifest.json")); err == nil {
+		_ = json.Unmarshal(raw, &manifest)
 	}
 	dstDir := filepath.Join(home, "instructions")
 	const suffix = ".instructions.md"
 	var steps []Step
 	var wanted []string
-	for _, r := range rules {
-		doc, ok := vendorcfg.ProjectCopilotInstruction(r.Stem, r.Raw, r.Paths, r.Tier == "core")
+	for _, e := range entries {
+		ov := manifest.Overrides["rules/"+e.Name()]
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") || ov.Skip {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(root, "rules", e.Name()))
+		if err != nil {
+			continue
+		}
+		stem := strings.TrimSuffix(e.Name(), ".md")
+		doc, ok := vendorcfg.ProjectCopilotInstruction(stem, raw, ov.Paths, ov.Tier == "core")
 		if !ok {
 			continue
 		}
-		wanted = append(wanted, r.Stem+suffix)
-		steps = append(steps, writeProjectedFile(o, "copilot-instruction", filepath.Join(dstDir, r.Stem+suffix), doc, replace, dryRun))
+		wanted = append(wanted, stem+suffix)
+		steps = append(steps, writeProjectedFile(o, "copilot-instruction", filepath.Join(dstDir, stem+suffix), doc, replace, dryRun))
 	}
 	return append(steps, retireStaleProjections(o, "retire-copilot-instruction", dstDir, suffix, wanted, dryRun)...)
 }
