@@ -77,15 +77,21 @@ func runLaunch(ctx context.Context, args []string, streams verb.IO) int {
 
 // Env is the vault (nil when unavailable and optional) and provider registry a subcommand needs.
 type Env struct {
-	Store *vault.Store
-	Reg   *registry.Registry
+	Store     *vault.Store
+	Reg       *registry.Registry
+	VaultPath string
+	writable  bool
 }
 
-// OpenEnv opens the vault (required only when needVault) and loads the provider registry over it.
-func OpenEnv(ctx context.Context, vaultPath string, needVault bool) (Env, error) {
-	store, err := gateway.OpenVaultStore(ctx, vaultPath)
+// OpenEnv opens the vault (read-write only when needWrite, else read-only) and loads the provider registry.
+func OpenEnv(ctx context.Context, vaultPath string, needWrite bool) (Env, error) {
+	open := gateway.OpenVaultReadOnly
+	if needWrite {
+		open = gateway.OpenVaultStore
+	}
+	store, err := open(ctx, vaultPath)
 	if err != nil {
-		if needVault {
+		if needWrite {
 			return Env{}, fmt.Errorf("open vault: %w", err)
 		}
 		store = nil
@@ -97,7 +103,18 @@ func OpenEnv(ctx context.Context, vaultPath string, needVault bool) (Env, error)
 		}
 		return Env{}, err
 	}
-	return Env{Store: store, Reg: reg}, nil
+	return Env{Store: store, Reg: reg, VaultPath: vaultPath, writable: needWrite && store != nil}, nil
+}
+
+// loadRegistryAndAcquirer reads the registry and drops the vault lock before any network or browser wait begins.
+func loadRegistryAndAcquirer(ctx context.Context, vaultPath string, needWrite bool) (*registry.Registry, *auth.Acquirer, error) {
+	env, err := OpenEnv(ctx, vaultPath, needWrite)
+	if err != nil {
+		return nil, nil, err
+	}
+	reg := env.Reg
+	env.Close()
+	return reg, gateway.NewVaultAcquirer(vaultPath), nil
 }
 
 // Close releases the vault handle, if any.
@@ -197,7 +214,11 @@ func ExecCheckWith(
 	ctx context.Context, env Env, profile string, acq *auth.Acquirer, opts provdbx.CheckOptions,
 ) ([]provdbx.ProfileCheck, error) {
 	if acq == nil {
-		acq = auth.NewAcquirer(env.Store, nil)
+		if env.writable && env.Store != nil {
+			acq = auth.NewAcquirer(env.Store, nil)
+		} else {
+			acq = gateway.NewVaultAcquirer(env.VaultPath)
+		}
 	}
 	cache := servedCache()
 	if profile == "" {
@@ -241,12 +262,11 @@ func runDbxLogin(ctx context.Context, args []string, streams verb.IO) int {
 	defer cancel()
 	closeOpener := configureDbxLoginOpener(ctx, &opts, *paste, *remote, *vaultPath, streams)
 	defer closeOpener()
-	env, err := OpenEnv(ctx, *vaultPath, true)
+	reg, acq, err := loadRegistryAndAcquirer(ctx, *vaultPath, true)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks login", err)
 	}
-	defer env.Close()
-	results, err := provdbx.LoginAll(ctx, env.Reg, auth.NewAcquirer(env.Store, nil), opts)
+	results, err := provdbx.LoginAll(ctx, reg, acq, opts)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks login", err)
 	}
@@ -337,12 +357,11 @@ func runDbxAPI(ctx context.Context, args []string, streams verb.IO) int {
 		fmt.Fprintf(streams.Err, "claude-code databricks api: %v\n", err)
 		return verb.ExitUsage
 	}
-	env, err := OpenEnv(ctx, *vaultPath, false)
+	reg, acq, err := loadRegistryAndAcquirer(ctx, *vaultPath, false)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks api", err)
 	}
-	defer env.Close()
-	res, err := provdbx.APIGet(ctx, env.Reg, auth.NewAcquirer(env.Store, nil), profile, pos[0])
+	res, err := provdbx.APIGet(ctx, reg, acq, profile, pos[0])
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks api", err)
 	}
@@ -375,12 +394,11 @@ func runDbxToken(ctx context.Context, args []string, streams verb.IO) int {
 	if code := verb.CheckTextJSON(streams, "databricks token", pos, *format); code != -1 {
 		return code
 	}
-	env, err := OpenEnv(ctx, *vaultPath, false)
+	reg, acq, err := loadRegistryAndAcquirer(ctx, *vaultPath, false)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks token", err)
 	}
-	defer env.Close()
-	rep, value, err := provdbx.FetchToken(ctx, env.Reg, auth.NewAcquirer(env.Store, nil), profile, reach.AuthKind(*kind))
+	rep, value, err := provdbx.FetchToken(ctx, reg, acq, profile, reach.AuthKind(*kind))
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks token", err)
 	}

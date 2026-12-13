@@ -68,12 +68,11 @@ func runDbxEnv(ctx context.Context, args []string, streams verb.IO) int {
 func resolveDbxEnvForVerb(
 	ctx context.Context, vaultPath, profile, kind, cmdName string, streams verb.IO,
 ) (provdbx.EnvResolution, int) {
-	env, err := OpenEnv(ctx, vaultPath, false)
+	reg, acq, err := loadRegistryAndAcquirer(ctx, vaultPath, false)
 	if err != nil {
 		return provdbx.EnvResolution{}, verb.FailRuntime(streams, cmdName, err)
 	}
-	defer env.Close()
-	res, err := provdbx.ResolveEnv(ctx, env.Reg, auth.NewAcquirer(env.Store, nil), profile, reach.AuthKind(kind))
+	res, err := provdbx.ResolveEnv(ctx, reg, acq, profile, reach.AuthKind(kind))
 	if err != nil {
 		return provdbx.EnvResolution{}, verb.FailRuntime(streams, cmdName, err)
 	}
@@ -174,12 +173,11 @@ func runDbxCredential(ctx context.Context, args []string, streams verb.IO) int {
 		fmt.Fprintf(streams.Err, "claude-code databricks credential: unexpected arguments %q\n", pos)
 		return verb.ExitUsage
 	}
-	env, err := OpenEnv(ctx, *vaultPath, false)
+	reg, acq, err := loadRegistryAndAcquirer(ctx, *vaultPath, false)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks credential", err)
 	}
-	defer env.Close()
-	raw, err := provdbx.CredentialJSON(ctx, env.Reg, auth.NewAcquirer(env.Store, nil), cmp.Or(*hostFlag, profile), reach.AuthKind(*kind))
+	raw, err := provdbx.CredentialJSON(ctx, reg, acq, cmp.Or(*hostFlag, profile), reach.AuthKind(*kind))
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks credential", err)
 	}

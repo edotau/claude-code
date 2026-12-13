@@ -107,7 +107,7 @@ func loadCheckRegistry(
 	if err != nil {
 		return nil, provdbx.ImportReport{}, false, err
 	}
-	defer env.Close()
+	defer func() { env.Close() }()
 	if f.noImport {
 		return env.Reg, provdbx.ImportReport{}, false, nil
 	}
@@ -174,6 +174,9 @@ func maybeAutoImportDbx(
 	if err != nil || !needsDbxAutoImport(cfg, preview, env.Store, env.Reg) {
 		return preview, false, err
 	}
+	if err := promoteEnvWritable(ctx, env, vaultPath); err != nil {
+		return provdbx.ImportReport{}, false, err
+	}
 	applied, err := provdbx.ImportAndSeal(ctx, cfg, env.Store, env.Reg, true)
 	if err != nil {
 		return provdbx.ImportReport{}, false, err
@@ -186,6 +189,19 @@ func maybeAutoImportDbx(
 		_ = os.RemoveAll(filepath.Join(paths.StateDir(), "databricks"))
 	}
 	return applied, true, nil
+}
+
+func promoteEnvWritable(ctx context.Context, env *Env, vaultPath string) error {
+	if env.writable {
+		return nil
+	}
+	env.Close()
+	rwEnv, err := OpenEnv(ctx, vaultPath, true)
+	if err != nil {
+		return err
+	}
+	*env = rwEnv
+	return nil
 }
 
 func needsDbxAutoImport(
