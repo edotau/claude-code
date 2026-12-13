@@ -209,7 +209,7 @@ rtk:  # (install) pinned rtk release in bin/, checked against its checksums.txt;
 # =============================================================================
 # SETUP
 # =============================================================================
-.PHONY: bootstrap toolchain setup-env setup-vscode setup-codex setup-databricks
+.PHONY: bootstrap toolchain setup-env setup-vscode setup-codex setup-databricks desktop-dedupe
 bootstrap:  ## Full setup: toolchain, PATH, install, sync, themes, vscode, codex, proxy, doctor
 	@$(MAKE) --no-print-directory toolchain
 	@$(MAKE) --no-print-directory setup-env
@@ -306,6 +306,14 @@ setup-env:  ## Write the PATH line to the shell rc (top of .bashrc so non-intera
 			echo -e "$(C_OK)appended to $$rc"; \
 		fi; \
 	fi
+
+# A mounted share's own ~/Applications shows in Launchpad as a second handler; removing it there drops that Mac's copy.
+desktop-dedupe:  ## Remove Claude Code URL Handler copies on mounted /Volumes shares; DRY_RUN=1 lists them
+	@found=0; for app in /Volumes/*/Applications/"Claude Code URL Handler.app"; do \
+		[ -d "$$app" ] || continue; found=1; \
+		if [ -n "$(DRY_RUN)" ]; then echo "would remove $$app"; \
+		else rm -rf "$$app" && echo -e "$(C_OK)removed $$app"; fi; \
+	done; [ $$found = 1 ] || echo -e "$(C_NOTE)no URL handler copies on mounted shares"
 
 # =============================================================================
 # QUALITY
