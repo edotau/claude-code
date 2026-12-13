@@ -68,6 +68,7 @@ export type CallOutput = {
   readonly text: string
   readonly background: boolean
   readonly backgroundTaskId?: string
+  readonly isError?: boolean
 }
 export type CallWatcher = (call: WatchedCall) => ((output: CallOutput) => void) | void
 
@@ -239,6 +240,12 @@ export type Host = {
     onStateChange(listener: () => void): Disposable
     // Called whenever a background task notification arrives for this session or one of its subagents.
     onTaskNotification(listener: (taskId: string) => void): Disposable
+    // Triggers conversation compaction between turns; resolves true when compacted, false if skipped or rejected.
+    compact(instructions?: string): Promise<boolean>
+    // Fired once after each completed main-thread turn.
+    onTurnComplete(listener: () => void): Disposable
+    // Fired when the conversation compacts or swaps (/compact, /clear, /resume, /branch).
+    onReset(listener: () => void): Disposable
   }
   readonly commands: {
     register(spec: CommandSpec, run: (args: string) => Promise<CommandResult>): Disposable
@@ -295,10 +302,17 @@ export const disposeAll = (items: readonly Disposable[]): Disposable => ({
 // ---------------------------------------------------------------------------------------------------------
 // CLI
 
-// CLAUDE_CODE_BIN overrides the binary; otherwise `claude-code` is found on PATH. No owner path is assumed.
-export const cliBinary = async (host: Host): Promise<string> => {
-  const override = await host.env.get('CLAUDE_CODE_BIN')
-  return override && override.trim() !== '' ? override.trim() : 'claude-code'
+const cliBinaryCache = new WeakMap<Host, Promise<string>>()
+
+// CLAUDE_CODE_BIN overrides the binary; otherwise `claude-code` is found on PATH. Memoized per Host instance.
+export const cliBinary = (host: Host): Promise<string> => {
+  const cached = cliBinaryCache.get(host)
+  if (cached !== undefined) return cached
+  const pending = host.env.get('CLAUDE_CODE_BIN').then(override =>
+    override && override.trim() !== '' ? override.trim() : 'claude-code',
+  )
+  cliBinaryCache.set(host, pending)
+  return pending
 }
 
 export const DEFAULT_TIMEOUT_MS = 10_000
@@ -375,11 +389,36 @@ export const errorText = (err: unknown): string => (err instanceof Error ? err.m
 
 const MAX_DISPATCH_WINDOW = 8
 
+const WS_CONTROL = /[\r\n\t]/
+
 export const cellsOf = (text: string): readonly string[] => Array.from(text.replace(/[\r\n\t]+/g, ' '))
-export const cellLen = (text: string): number => cellsOf(text).length
+
+// Counts display cells (collapsing control-whitespace runs) without allocating intermediate strings or arrays.
+export const cellLen = (text: string): number => {
+  let count = 0
+  let inCtrl = false
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code === 0x09 || code === 0x0a || code === 0x0d) {
+      if (!inCtrl) {
+        count++
+        inCtrl = true
+      }
+      continue
+    }
+    inCtrl = false
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const low = text.charCodeAt(i + 1)
+      if (low >= 0xdc00 && low <= 0xdfff) i++
+    }
+    count++
+  }
+  return count
+}
 
 export const clipCells = (text: string, max: number): string => {
   if (max <= 0) return ''
+  if (text.length <= max && !WS_CONTROL.test(text)) return text
   const cells = cellsOf(text)
   return cells.length > max ? `${cells.slice(0, Math.max(0, max - 1)).join('')}…` : cells.join('')
 }
@@ -477,14 +516,29 @@ export const renderStatusText = (render: StatusLineRenderer | null, frame: Statu
 const TASK_ID_TAG = /<task-id>([^<\s]+)<\/task-id>/
 
 export const outputOf = (out: unknown): CallOutput => {
-  const o = (out ?? {}) as { readonly result?: unknown; readonly text?: unknown }
-  type BashRecord = { readonly stdout?: unknown; readonly stderr?: unknown; readonly backgroundTaskId?: unknown }
+  const o = (out ?? {}) as {
+    readonly result?: unknown
+    readonly text?: unknown
+    readonly is_error?: unknown
+    readonly isError?: unknown
+  }
+  type BashRecord = {
+    readonly stdout?: unknown
+    readonly stderr?: unknown
+    readonly backgroundTaskId?: unknown
+    readonly is_error?: unknown
+    readonly isError?: unknown
+  }
   const res = (o.result ?? {}) as BashRecord
   const parts = [res.stdout, res.stderr, o.text].filter((p): p is string => typeof p === 'string' && p !== '')
   const bgId = typeof res.backgroundTaskId === 'string' && res.backgroundTaskId !== '' ? res.backgroundTaskId : undefined
-  return bgId !== undefined
-    ? { text: parts.join('\n'), background: true, backgroundTaskId: bgId }
-    : { text: parts.join('\n'), background: false }
+  const isError = o.is_error === true || o.isError === true || res.is_error === true || res.isError === true
+  return {
+    text: parts.join('\n'),
+    background: bgId !== undefined,
+    ...(bgId !== undefined ? { backgroundTaskId: bgId } : {}),
+    ...(isError ? { isError: true } : {}),
+  }
 }
 
 export const notificationTaskId = (content: readonly unknown[]): string | undefined => {

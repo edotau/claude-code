@@ -64,6 +64,8 @@ const NAMING_CALL = /\bagents\s+(?:wait|result)\b/
 const CLAIM_EARLY_MS = 2_000
 const CLAIM_LATE_MS = 120_000
 const CLAIM_TTL_MS = 30 * 60_000
+const MAX_SERVED_CACHE = 256
+const MAX_COMPLETED_TRACKED = 32
 
 export type SpawnRequest = { readonly flags: readonly string[]; readonly task: string }
 
@@ -549,10 +551,18 @@ export const readRecord = async (host: Host, id: string): Promise<TreeRow | null
   }
 }
 
+const hookdBinaryCache = new WeakMap<Host, Promise<string>>()
+
 // `.hookd` sits in `<config dir>/bin`, beside `<config dir>/mods`, the first entry every launch puts in CLAUDE_CODE_PLUGIN_DIRS.
-const hookdBinary = async (host: Host): Promise<string> => {
-  const dirs = (await host.env.get('CLAUDE_CODE_PLUGIN_DIRS'))?.split(/[:,]/)[0]?.trim() ?? ''
-  return dirs === '' ? '' : `${dirs.replace(/\/+$/, '').replace(/\/[^/]*$/, '')}/bin/.hookd`
+const hookdBinary = (host: Host): Promise<string> => {
+  const cached = hookdBinaryCache.get(host)
+  if (cached !== undefined) return cached
+  const pending = host.env.get('CLAUDE_CODE_PLUGIN_DIRS').then(raw => {
+    const dirs = raw?.split(/[:,]/)[0]?.trim() ?? ''
+    return dirs === '' ? '' : `${dirs.replace(/\/+$/, '').replace(/\/[^/]*$/, '')}/bin/.hookd`
+  })
+  hookdBinaryCache.set(host, pending)
+  return pending
 }
 
 // The served model id an Agent call's description lacks, from the rewrite hook's own resolver ('' when it has one).
@@ -601,12 +611,20 @@ const subagentTracker = (host: Host, redraw: () => void) => {
   let live = new Set<string>()
   let agentList: readonly AgentState[] = []
   const served = new Map<string, string>()
+  const setServed = (key: string, model: string): void => {
+    served.delete(key)
+    served.set(key, model)
+    if (served.size > MAX_SERVED_CACHE) {
+      const oldest = served.keys().next().value
+      if (oldest !== undefined) served.delete(oldest)
+    }
+  }
   const dropBg = (taskId: string): void => {
     if (taskId !== '' && bgTasks.delete(taskId)) redraw()
   }
   // The ids a dispatch call printed are exact, so its label needs no read that happened to see it running.
   const learn = async (id: string, agentId: string): Promise<void> => {
-    if ([...labels.values()].some(l => l.dispatchId === id)) return
+    for (const l of labels.values()) if (l.dispatchId === id) return
     const record = await readRecord(host, id)
     if (record !== null) labels = withRecord(labels, agentId, record, Date.now())
   }
@@ -622,10 +640,10 @@ const subagentTracker = (host: Host, redraw: () => void) => {
       const generic = rawType === '' || rawType.toLowerCase() === 'general-purpose'
       void readServedModel(host, call.input).then(model => {
         if (model === '') return
-        served.set(key, model)
+        setServed(key, model)
         if (generic) {
-          served.set(agentKey('claude', desc), model)
-          served.set(agentKey('general-purpose', desc), model)
+          setServed(agentKey('claude', desc), model)
+          setServed(agentKey('general-purpose', desc), model)
         }
       })
       return
@@ -762,6 +780,31 @@ const dispatchSpawn: Mod = host => {
     })()
   }
 
+  const findTracked = (id: string): Tracked | undefined => {
+    const direct = tracked.get(id)
+    if (direct !== undefined) return direct
+    for (const t of tracked.values()) if (t.id === id) return t
+    return undefined
+  }
+
+  const hasRunningLocal = (): boolean => {
+    for (const t of tracked.values()) if (!TERMINAL.includes(t.status)) return true
+    return false
+  }
+
+  const pruneTracked = (): void => {
+    let completed = 0
+    for (const t of tracked.values()) if (TERMINAL.includes(t.status)) completed++
+    if (completed <= MAX_COMPLETED_TRACKED) return
+    for (const [key, t] of tracked) {
+      if (completed <= MAX_COMPLETED_TRACKED) break
+      if (TERMINAL.includes(t.status)) {
+        tracked.delete(key)
+        completed--
+      }
+    }
+  }
+
   const setExpanded = (nextId: string | null): void => {
     if (disposed) return
     expandedId = nextId
@@ -770,7 +813,7 @@ const dispatchSpawn: Mod = host => {
       redraw()
       return
     }
-    const local = tracked.get(nextId) ?? [...tracked.values()].find(t => t.id === nextId)
+    const local = findTracked(nextId)
     const realId = local !== undefined ? local.id : nextId
     if (realId !== '' && !realId.startsWith('local-')) void startTail(realId)
     else stopTail()
@@ -778,7 +821,7 @@ const dispatchSpawn: Mod = host => {
   }
 
   const stopDispatch = async (targetId: string): Promise<string> => {
-    const local = tracked.get(targetId) ?? [...tracked.values()].find(t => t.id === targetId)
+    const local = findTracked(targetId)
     const realId = local !== undefined && local.id !== '' ? local.id : targetId
     stopping.add(targetId)
     if (realId !== '') stopping.add(realId)
@@ -857,7 +900,7 @@ const dispatchSpawn: Mod = host => {
     if (expandedId === null) return undefined
     const active = items.find(i => i.id === expandedId)
     if (active === undefined) return undefined
-    const local = tracked.get(active.id) ?? [...tracked.values()].find(t => t.id === active.id)
+    const local = findTracked(active.id)
     if (local !== undefined && expandedId === local.key && local.id !== '') {
       expandedId = local.id
     }
@@ -933,7 +976,7 @@ const dispatchSpawn: Mod = host => {
       rows = read.ok ? read.value : []
       failure = read.ok ? '' : read.error
       const liveIds = new Set(rows.map(r => r.id))
-      for (const id of [...stopping]) {
+      for (const id of stopping) {
         if (!id.startsWith('local-') && !liveIds.has(id)) stopping.delete(id)
       }
       await tracker.refresh(rows, read.ok)
@@ -948,8 +991,7 @@ const dispatchSpawn: Mod = host => {
   const poller = host.timers.every(POLL_MS, () => void poll())
   const ageTicker = host.timers.every(AGE_TICK_MS, () => {
     if (disposed) return
-    const hasLocal = [...tracked.values()].some(t => !TERMINAL.includes(t.status))
-    if (rows.length > 0 || hasLocal) redraw()
+    if (rows.length > 0 || hasRunningLocal()) redraw()
   })
   void poll()
 
@@ -973,6 +1015,7 @@ const dispatchSpawn: Mod = host => {
     }
     stopping.delete(t.key)
     if (t.id !== '') stopping.delete(t.id)
+    pruneTracked()
     redraw()
     if (!disposed) host.ui.notify(`dispatch ${describe(t)}`)
   }

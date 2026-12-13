@@ -9,15 +9,14 @@
 // `claude-code agents codemode --exec --format json` on stdin and reads one typed result from stdout, so the
 // harness owns the sandbox, the shell decision (raw output, no rtk rewrite) and the record of what ran.
 
+import { renderFleet, renderLane, renderVerify } from '../dag-flow/index'
 import {
   arr,
   bool,
-  cliBinary,
   disposeAll,
   errorText,
   isObject,
   num,
-  parseDocument,
   runDocument,
   str,
   type Disposable,
@@ -184,19 +183,30 @@ export const GOROUTINES_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
           after: { type: 'array', items: { type: 'string' }, description: 'Upstream task keys to wait for' },
           owns: { type: 'array', items: { type: 'string' }, description: 'Write paths; conflicting tasks serialize' },
           read_only: { type: 'boolean', description: 'True when the task makes no file edits' },
+          trigger_rule: {
+            type: 'string',
+            enum: ['all_success', 'all_done', 'one_failed'],
+            description: 'When task runs relative to upstream results (default all_success)',
+          },
+          retries: { type: 'integer', minimum: 0, maximum: 5, description: 'Transient retry attempts beyond initial run' },
+          retry_delay_ms: { type: 'integer', minimum: 0, maximum: 30_000, description: 'Base backoff delay between retries in ms' },
           language: { type: 'string', enum: LANGUAGES, description: 'Script interpreter (default bash)' },
           script: { type: 'string', description: 'Inline script; upstream outputs arrive as JSON in CODEMODE_DEPS' },
           call: { type: 'string', description: 'Upstream MCP tool target as <server>.<tool>' },
           args: { type: 'object', description: 'JSON arguments passed to call' },
           slice: {
             type: 'object',
-            description: 'In-process codegraph slice query ({ targets: [...], grep, max_lines, no_callers })',
+            additionalProperties: false,
+            description: 'In-process codegraph slice query ({ targets: [...], grep, fixed_strings, callers, max_lines, no_callers, tests })',
             properties: {
               targets: { type: 'array', items: { type: 'string' } },
               target: { type: 'string' },
               grep: { type: 'string' },
+              fixed_strings: { type: 'boolean' },
+              callers: { type: 'integer', minimum: 0, maximum: 50 },
               max_lines: { type: 'integer' },
               no_callers: { type: 'boolean' },
+              tests: { type: 'boolean' },
             },
           },
           prompt: { type: 'string', description: 'Direct single-agent model prompt without spawning a CLI subagent' },
@@ -217,7 +227,7 @@ export const goroutinesRequestOf = (input: unknown): Result<{ readonly body: Jso
   return { ok: true, value: { body: input, timeoutMs } }
 }
 
-const formatGoroutinesDoc = (doc: JsonObject): string => {
+export const formatGoroutinesDoc = (doc: JsonObject): string => {
   const tasks = arr(doc['tasks']).filter(isObject)
   const formatted = strList(doc['formatted'])
   const lint = strList(doc['lint'])
@@ -225,7 +235,9 @@ const formatGoroutinesDoc = (doc: JsonObject): string => {
   if (formatted.length > 0) head.push(`formatted=${formatted.join(',')}`)
   const lines: string[] = [head.join(' ')]
   for (const t of tasks) {
-    lines.push(`--- [${str(t['key'])}] status=${str(t['status'])} (${num(t['duration_ms'])}ms) ---`)
+    const attempts = num(t['attempts'], 1)
+    const attemptTag = attempts > 1 ? ` attempts=${attempts}` : ''
+    lines.push(`--- [${str(t['key'])}] status=${str(t['status'])}${attemptTag} (${num(t['duration_ms'])}ms) ---`)
     const err = str(t['error'])
     if (err !== '') lines.push(`error: ${err}`)
     const out = t['output']
@@ -247,18 +259,12 @@ export const executeGoroutines = async (
   body: JsonObject,
   timeoutMs: number,
 ): Promise<Result<string>> => {
-  const argv = [await cliBinary(host), 'agents', 'codemode', '--goroutines', '-']
-  const ran = await host.process.run(argv, { stdin: JSON.stringify(body), timeoutMs: timeoutMs + 10_000 })
-  if (ran.stdout.trim().startsWith('{')) {
-    const parsed = parseDocument(ran.stdout, RESULT_SCHEMAS)
-    if (parsed.ok) return { ok: true, value: formatGoroutinesDoc(parsed.value) }
-  }
-  if (ran.exitCode !== 0) {
-    const why = ran.stderr.trim().split('\n')[0] || ran.stdout.trim().split('\n')[0] || `exit ${ran.exitCode}`
-    return { ok: false, error: why }
-  }
-  const parsed = parseDocument(ran.stdout, RESULT_SCHEMAS)
-  return parsed.ok ? { ok: true, value: formatGoroutinesDoc(parsed.value) } : parsed
+  const doc = await runDocument(host, ['agents', 'codemode', '--goroutines', '-'], RESULT_SCHEMAS, {
+    stdin: JSON.stringify(body),
+    timeoutMs: timeoutMs + 10_000,
+    allowNonZeroExit: true,
+  })
+  return doc.ok ? { ok: true, value: formatGoroutinesDoc(doc.value) } : doc
 }
 
 export const SLICE_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
@@ -635,7 +641,7 @@ const codemode: Mod = async host => {
           if (!argv.ok) return { text: argv.error }
           try {
             const doc = await runDocument(host, argv.value, RESULT_SCHEMAS, { allowNonZeroExit: true, timeoutMs: 180_000 })
-            return { text: doc.ok ? JSON.stringify(doc.value) : `${VERIFY_TOOL_NAME}: ${doc.error}` }
+            return { text: doc.ok ? renderVerify(doc.value) : `${VERIFY_TOOL_NAME}: ${doc.error}` }
           } catch (err) {
             return { text: `${VERIFY_TOOL_NAME}: ${errorText(err)}` }
           }
@@ -652,7 +658,7 @@ const codemode: Mod = async host => {
           if (!argv.ok) return { text: argv.error }
           try {
             const doc = await runDocument(host, argv.value, RESULT_SCHEMAS, { allowNonZeroExit: true, timeoutMs: 180_000 })
-            return { text: doc.ok ? JSON.stringify(doc.value) : `${FLEET_TOOL_NAME}: ${doc.error}` }
+            return { text: doc.ok ? renderFleet(doc.value) : `${FLEET_TOOL_NAME}: ${doc.error}` }
           } catch (err) {
             return { text: `${FLEET_TOOL_NAME}: ${errorText(err)}` }
           }
@@ -669,7 +675,8 @@ const codemode: Mod = async host => {
           if (!argv.ok) return { text: argv.error }
           try {
             const doc = await runDocument(host, argv.value, RESULT_SCHEMAS, { allowNonZeroExit: true, timeoutMs: 180_000 })
-            return { text: doc.ok ? JSON.stringify(doc.value) : `${LANE_TOOL_NAME}: ${doc.error}` }
+            const action = isObject(input) ? str(input['action']) : ''
+            return { text: doc.ok ? renderLane(action, doc.value) : `${LANE_TOOL_NAME}: ${doc.error}` }
           } catch (err) {
             return { text: `${LANE_TOOL_NAME}: ${errorText(err)}` }
           }

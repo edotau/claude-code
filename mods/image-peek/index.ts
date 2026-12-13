@@ -27,8 +27,6 @@ const READ_TIMEOUT_MS = 3000
 const ROOT_NAME = 'claude-image-peek'
 const TOKEN = /\[IMG ([1-9]\d{0,5})\]/g
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const
-// osascript answers `«data PNGf89504E47…»`: the hex digits follow these four bytes.
-const PNGF_TAG = [0x50, 0x4e, 0x47, 0x66] as const
 
 type Marker = { readonly id: number; readonly start: number; readonly end: number }
 // `owned` is false for a file the person dragged in: it is shown where it lies and never removed.
@@ -52,6 +50,7 @@ type Peek = {
   readonly root: string
   readonly entries: Map<Key, Entry>
   readonly dragged: Map<number, Dragged>
+  readonly probing: Set<string>
   dir: string
   sessionId: string
   highest: number
@@ -111,19 +110,25 @@ const startsWith = (bytes: Uint8Array, prefix: readonly number[], at = 0): boole
 const nibble = (c: number): number =>
   c >= 0x30 && c <= 0x39 ? c - 0x30 : c >= 0x41 && c <= 0x46 ? c - 0x37 : c >= 0x61 && c <= 0x66 ? c - 0x57 : -1
 
+// osascript answers `«data PNGf89504E47…»`: hex digits follow ASCII `PNGf` (0x50 0x4e 0x47 0x66).
 export const fromAppleHex = (raw: Uint8Array): Uint8Array => {
-  let at = 0
-  while (at < raw.length && !startsWith(raw, PNGF_TAG, at)) at++
-  at += PNGF_TAG.length
-  const out = new Uint8Array(Math.max(0, (raw.length - at) >> 1))
+  let at = -1
+  for (let i = 0; i + 3 < raw.length; i++) {
+    if (raw[i] === 0x50 && raw[i + 1] === 0x4e && raw[i + 2] === 0x47 && raw[i + 3] === 0x66) {
+      at = i + 4
+      break
+    }
+  }
+  if (at < 0) return new Uint8Array(0)
+  const out = new Uint8Array((raw.length - at) >> 1)
   let size = 0
   for (; at + 1 < raw.length; at += 2) {
     const hi = nibble(raw[at] ?? 0)
     const lo = nibble(raw[at + 1] ?? 0)
     if (hi < 0 || lo < 0) break
-    out[size++] = hi * 16 + lo
+    out[size++] = (hi << 4) | lo
   }
-  return out.slice(0, size)
+  return out.subarray(0, size)
 }
 
 // IHDR is the first chunk: width and height are big-endian at bytes 16 and 20.
@@ -218,12 +223,18 @@ const capture = async (peek: Peek, id: number): Promise<void> => {
 
 // A file in the box is previewed in place: only its header is read, for the pixel size.
 const probe = async (peek: Peek, path: string): Promise<void> => {
+  if (peek.probing.has(path)) return
+  peek.probing.add(path)
   remember(peek, path, { why: 'reading the file' })
-  const head = ['head', '-c', '32', path]
-  const ran = await peek.host.process.bytes(head, { timeoutMs: READ_TIMEOUT_MS, maxBytes: 64 }).catch(() => undefined)
-  const size = ran?.exitCode === 0 ? pngSize(ran.bytes) : undefined
-  const shot = size && { file: path, ...size, size: 0, owned: false }
-  remember(peek, path, shot ? { shot } : { why: 'not a readable PNG file' })
+  try {
+    const head = ['head', '-c', '32', path]
+    const ran = await peek.host.process.bytes(head, { timeoutMs: READ_TIMEOUT_MS, maxBytes: 64 }).catch(() => undefined)
+    const size = ran?.exitCode === 0 ? pngSize(ran.bytes) : undefined
+    const shot = size && { file: path, ...size, size: 0, owned: false }
+    remember(peek, path, shot ? { shot } : { why: 'not a readable PNG file' })
+  } finally {
+    peek.probing.delete(path)
+  }
 }
 
 const sizeText = (bytes: number): string =>
@@ -245,7 +256,9 @@ const wordsOf = (entry: Entry | undefined, title: string, draws: boolean): Pictu
 const show = (peek: Peek): void => {
   const id = peek.enabled ? markerAt(peek.latest) : undefined
   const path = peek.enabled && id === undefined ? (tokenAt(peek, peek.latest) ?? pathAt(peek.latest)) : undefined
-  if (path !== undefined && !peek.entries.has(path)) void probe(peek, path).then(() => show(peek))
+  if (path !== undefined && !peek.entries.has(path) && !peek.probing.has(path)) {
+    void probe(peek, path).then(() => show(peek))
+  }
   const at = id ?? path
   const title = id !== undefined ? `Image #${id}` : (path?.split('/').pop() ?? '')
   const picture = at === undefined ? null : pictureOf(peek.entries.get(at), title, peek.draws, path)
@@ -263,6 +276,7 @@ const restartIfCleared = async (peek: Peek): Promise<void> => {
   peek.sessionId = id
   peek.dir = `${peek.root}/${id}`
   peek.entries.clear()
+  peek.probing.clear()
   peek.highest = 0
   await clearDir(peek.host, old)
 }
@@ -297,6 +311,7 @@ const imagePeek: Mod = async host => {
     dir: `${root}/${sessionId}`,
     entries: new Map(),
     dragged: new Map(),
+    probing: new Set(),
     highest: Math.max(0, ...markersOf(latest.text).map(m => m.id)),
     enabled: true,
     shown: '',

@@ -5,6 +5,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderInput, UiKeyInput } from 'claude-code'
 
 import agentsChat from '../agents-chat/index'
+import autocompact from '../autocompact/index'
 import codemode from '../codemode/index'
 import dagFlow from '../dag-flow/index'
 import dispatchSpawn from '../dispatch-spawn/index'
@@ -71,6 +72,7 @@ const MODS: readonly (readonly [string, Mod])[] = [
   ['dag-flow', dagFlow],
   ['slash-usage', slashUsage],
   ['image-peek', imagePeek],
+  ['autocompact', autocompact],
 ]
 
 // Ends that leave the process and this plugin running (a new conversation follows), so the mods stay loaded.
@@ -104,6 +106,8 @@ type Tools = {
   readonly statusLine: { render: StatusLineRenderer | null }
   readonly measureListeners: Set<(metrics: SessionMetrics) => void>
   readonly stateListeners: Set<() => void>
+  readonly turnListeners: Set<() => void>
+  readonly resetListeners: Set<() => void>
 }
 
 // The one picture a mod shows: `docked` while the pane draws it, `dismissed` once the person closed that pane.
@@ -429,7 +433,7 @@ const pictureTree = (
   const { Box, Text, Image } = $.ui.resolve(e)
   const { file, detail } = picture
   const where =
-    detail === undefined ? [] : [<Text dimColor italic wrap="truncate-end">{detail}</Text>]
+    detail === undefined ? [] : [<Text key="picture-detail" dimColor italic wrap="truncate-end">{detail}</Text>]
   const rows = room.rows - 1 - where.length
   const size = fitCells(picture, room.columns, Math.max(1, rows))
   const image =
@@ -675,6 +679,22 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
         tools.taskNotifiers.add(listener)
         return { dispose: () => void tools.taskNotifiers.delete(listener) }
       },
+      compact: async instructions => {
+        try {
+          const res = await $.session.compact(instructions !== undefined && instructions !== '' ? { instructions } : {})
+          return !('skip' in res)
+        } catch {
+          return false
+        }
+      },
+      onTurnComplete: listener => {
+        tools.turnListeners.add(listener)
+        return { dispose: () => void tools.turnListeners.delete(listener) }
+      },
+      onReset: listener => {
+        tools.resetListeners.add(listener)
+        return { dispose: () => void tools.resetListeners.delete(listener) }
+      },
     },
     commands: {
       register: (spec, runner) => {
@@ -812,6 +832,8 @@ export const register: Register = on => {
     statusLine: { render: null },
     measureListeners: new Set(),
     stateListeners: new Set(),
+    turnListeners: new Set(),
+    resetListeners: new Set(),
   }
   const loaded: Disposable[] = []
 
@@ -835,6 +857,7 @@ export const register: Register = on => {
     if (KEEP_ON_END.has(e.reason)) {
       const out = await next(e)
       notifyState(tools.stateListeners)
+      notifyState(tools.resetListeners)
       return out
     }
     for (const item of loaded.splice(0).reverse()) item.dispose()
@@ -864,6 +887,7 @@ export const register: Register = on => {
   on('turn.complete', async (_$, e, next) => {
     const out = await next(e)
     notifyState(tools.stateListeners)
+    if (e.agentId === undefined && !e.isAborted) notifyState(tools.turnListeners)
     return out
   })
 
@@ -876,12 +900,16 @@ export const register: Register = on => {
   on('session.compact', async (_$, e, next) => {
     const out = await next(e)
     notifyState(tools.stateListeners)
+    if (e.agentId === undefined && e.trigger !== 'precompute' && !('skip' in out)) {
+      notifyState(tools.resetListeners)
+    }
     return out
   })
 
   on('session.load', async (_$, e, next) => {
     const out = await next(e)
     notifyState(tools.stateListeners)
+    if (!('skip' in out)) notifyState(tools.resetListeners)
     return out
   })
 
@@ -948,8 +976,8 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {await next(base)}
-        {shown.map(line => (
-          <Text dimColor>{line}</Text>
+        {shown.map((line, i) => (
+          <Text key={`status-band:${i}`} dimColor>{line}</Text>
         ))}
       </Box>
     )
@@ -1002,8 +1030,8 @@ export const register: Register = on => {
     const drawn = picture === null ? [] : [tree(picture)]
     return (
       <Box flexDirection="column">
-        {lines.map(line => (
-          <Text dimColor>{line}</Text>
+        {lines.map((line, i) => (
+          <Text key={`above-band:${i}`} dimColor>{line}</Text>
         ))}
         {drawn}
       </Box>
@@ -1125,7 +1153,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {rows.map((line, i) => (
-          <Text dimColor wrap="truncate-end">{`${i === 0 ? '  ⎿  ' : '     '}${line}`}</Text>
+          <Text key={`dim-row:${i}`} dimColor wrap="truncate-end">{`${i === 0 ? '  ⎿  ' : '     '}${line}`}</Text>
         ))}
       </Box>
     )
@@ -1149,7 +1177,7 @@ export const register: Register = on => {
       <Box flexDirection="column">
         {await next(e)}
         {extra.map((line, i) => (
-          <Text dimColor>{`${i === extra.length - 1 ? '└' : '├'} ● ${line}`}</Text>
+          <Text key={`agent-extra:${i}`} dimColor>{`${i === extra.length - 1 ? '└' : '├'} ● ${line}`}</Text>
         ))}
       </Box>
     )

@@ -297,13 +297,20 @@ resolves the active lease's `dispatch`, `try`, and `agent_type` per slot.
 `mods/` is one Claude Code plugin, `harness-mods` (`mods/.claude-plugin/plugin.json`, `mods/hooks/register.tsx`).
 Each mod is written against the `Host` type of `mods/shared/host.ts` and reads only the CLI's versioned JSON;
 `register.tsx` is the one file that binds `Host` to the engine, and its `MODS` list names the mods it loads:
-`statusline`, `dispatch-spawn`, `agents-chat`, `codemode`, `dag-flow`, `slash-usage`, and `image-peek`.
+`statusline`, `dispatch-spawn`, `agents-chat`, `codemode`, `dag-flow`, `slash-usage`, `image-peek`, and
+`autocompact`.
 
 - **Status line (`mods/statusline`):** draws `user:short-path | full-model-id · ctx bar | +adds -dels` directly in
   `ui.render` (`StatusLine`) with O(1) frame memoization, live `session.measure` token/window/rate-limit updates (zero
   API tokens), middle-dot level path shortening (`~/·/<base>`, `~/··/<base>`), full served model ids without profile or
   provider labels, and single-flight debounced `claude-code statusline --format json` probes on file/shell mutations.
 
+- **Auto-compaction (`mods/autocompact`):** dual-runtime mod supporting both Claude Code (`Host` via
+  `mods/hooks/register.tsx`) and standalone Pi (`pi -e mods/autocompact/index.ts` via the local zero-dependency
+  `ExtensionAPI`, `ExtensionContext`, and `@earendil-works/pi-ai` `streamSimple`/`completeSimple` contracts in
+  `mods/shared/pi.ts`). Triggers compaction at >=70% context utilization, after a milestone (clean test run, short
+  approval reply, or `/milestone`) above the 25% floor, or after >50 user/assistant messages and 30 minutes without
+  compaction or `/handoff-mark` (2-minute cooldown, reports only, toggled via `/autocompact [status|on|off]`).
 - **Loading:** every Claude launch sets `CLAUDE_CODE_PLUGIN_DIRS` to `<config dir>/mods`: the `anthropic`, `claude`
   and `databricks` verbs and the `bin/claude` shim (`claude-code claude --launcher`), print runs included. A value
   the caller set is kept. A headless session (`-p`, a dispatched leaf) loads the plugin and starts no mod. A session

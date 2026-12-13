@@ -176,14 +176,17 @@ const agentsChat: Mod = host => {
   let isOpen = false
   let statusText: string | undefined
   let stream: StreamHandle | null = null
+  let startingStream = false
+  let renderQueued = false
 
   const sortedMessages = (): readonly ChatMessage[] => [...bySeq.values()].sort((a, b) => a.seq - b.seq)
 
   const ingest = (m: ChatMessage): void => {
     bySeq.set(m.seq, m)
     if (bySeq.size > MAX_BUFFERED_MSGS) {
-      const oldest = Math.min(...bySeq.keys())
-      bySeq.delete(oldest)
+      let oldest = Infinity
+      for (const seq of bySeq.keys()) if (seq < oldest) oldest = seq
+      if (oldest !== Infinity) bySeq.delete(oldest)
     }
   }
 
@@ -221,31 +224,46 @@ const agentsChat: Mod = host => {
     })
   }
 
+  const scheduleRender = (): void => {
+    if (renderQueued || !isOpen) return
+    renderQueued = true
+    void Promise.resolve().then(() => {
+      renderQueued = false
+      if (isOpen) renderPanel(false)
+    })
+  }
+
   const startStream = async (): Promise<void> => {
-    if (stream !== null) return
-    const bin = await cliBinary(host)
-    const handle = host.process.stream([bin, 'chatroom', '--all', '--follow', '--limit', '80', '--format', 'json'])
-    stream = handle
-    void (async () => {
-      try {
-        for await (const line of handle.lines) {
-          if (stream !== handle) break
-          const trimmed = line.trim()
-          if (trimmed === '') continue
-          try {
-            const msg = messageOf(JSON.parse(trimmed))
-            if (msg !== null) {
-              ingest(msg)
-              renderPanel(false)
+    if (stream !== null || startingStream || !isOpen) return
+    startingStream = true
+    try {
+      const bin = await cliBinary(host)
+      if (!isOpen || stream !== null) return
+      const handle = host.process.stream([bin, 'chatroom', '--all', '--follow', '--limit', '80', '--format', 'json'])
+      stream = handle
+      void (async () => {
+        try {
+          for await (const line of handle.lines) {
+            if (stream !== handle) break
+            const trimmed = line.trim()
+            if (trimmed === '') continue
+            try {
+              const msg = messageOf(JSON.parse(trimmed))
+              if (msg !== null) {
+                ingest(msg)
+                scheduleRender()
+              }
+            } catch {
+              // Ignore malformed JSONL lines so a single bad line never stalls the stream.
             }
-          } catch {
-            // Ignore malformed JSONL lines so a single bad line never stalls the stream.
           }
+        } finally {
+          if (stream === handle) stream = null
         }
-      } finally {
-        if (stream === handle) stream = null
-      }
-    })()
+      })()
+    } finally {
+      startingStream = false
+    }
   }
 
   const postAndRefresh = async (to: string, text: string): Promise<Result<readonly ChatMessage[]>> => {

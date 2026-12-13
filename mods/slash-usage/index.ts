@@ -76,27 +76,90 @@ const labelOf = (r: JsonObject): string => {
   return [route, model].filter(p => p !== '').join(' ') || str(r['label'], '(unlabelled)')
 }
 
-const sum = (rows: readonly UsageRow[]): UsageRow => ({
-  label: 'total',
+type MutableUsage = {
+  label: string
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite: number
+  calls: number
+  usdMicros: number
+  shadowMicros: number
+  estimated: boolean
+}
+
+const toUsageRow = (acc: MutableUsage): UsageRow => ({
+  label: acc.label,
   tokens: {
-    input: rows.reduce((n, r) => n + r.tokens.input, 0),
-    output: rows.reduce((n, r) => n + r.tokens.output, 0),
-    cacheRead: rows.reduce((n, r) => n + r.tokens.cacheRead, 0),
-    cacheWrite: rows.reduce((n, r) => n + r.tokens.cacheWrite, 0),
-    calls: rows.reduce((n, r) => n + r.tokens.calls, 0),
+    input: acc.input,
+    output: acc.output,
+    cacheRead: acc.cacheRead,
+    cacheWrite: acc.cacheWrite,
+    calls: acc.calls,
   },
   cost: {
-    usdMicros: rows.reduce((n, r) => n + r.cost.usdMicros, 0),
-    shadowMicros: rows.reduce((n, r) => n + r.cost.shadowMicros, 0),
-    estimated: rows.some(r => r.cost.estimated),
+    usdMicros: acc.usdMicros,
+    shadowMicros: acc.shadowMicros,
+    estimated: acc.estimated,
   },
 })
 
+const addUsage = (acc: MutableUsage, row: UsageRow): void => {
+  acc.input += row.tokens.input
+  acc.output += row.tokens.output
+  acc.cacheRead += row.tokens.cacheRead
+  acc.cacheWrite += row.tokens.cacheWrite
+  acc.calls += row.tokens.calls
+  acc.usdMicros += row.cost.usdMicros
+  acc.shadowMicros += row.cost.shadowMicros
+  if (row.cost.estimated) acc.estimated = true
+}
+
+const sum = (rows: readonly UsageRow[]): UsageRow => {
+  const acc: MutableUsage = {
+    label: 'total',
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    calls: 0,
+    usdMicros: 0,
+    shadowMicros: 0,
+    estimated: false,
+  }
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]
+    if (row !== undefined) addUsage(acc, row)
+  }
+  return toUsageRow(acc)
+}
+
 // Rollups are keyed per day, profile and billing too, so several can share one label.
 const foldByLabel = (rows: readonly UsageRow[]): readonly UsageRow[] => {
-  const groups = new Map<string, UsageRow[]>()
-  for (const row of rows) groups.set(row.label, [...(groups.get(row.label) ?? []), row])
-  return [...groups].map(([label, group]) => ({ ...sum(group), label }))
+  const groups = new Map<string, MutableUsage>()
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]
+    if (row === undefined) continue
+    let acc = groups.get(row.label)
+    if (acc === undefined) {
+      acc = {
+        label: row.label,
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        calls: 0,
+        usdMicros: 0,
+        shadowMicros: 0,
+        estimated: false,
+      }
+      groups.set(row.label, acc)
+    }
+    addUsage(acc, row)
+  }
+  const out: UsageRow[] = []
+  for (const acc of groups.values()) out.push(toUsageRow(acc))
+  return out
 }
 
 const totalOf = (doc: JsonObject, rows: readonly UsageRow[]): UsageRow => {
@@ -249,12 +312,14 @@ const unwrapTokens = (words: readonly string[]): readonly string[] => {
   return rest
 }
 
-// Reports whether a Bash tool call is a single unpiped CLI help invocation (`-h`, `--help`, `help <topic>`).
-export const isHelpBashCall = (call: ToolCall): boolean => {
-  if (call.name !== 'Bash' || !isObject(call.input)) return false
+const unwrapBashWords = (call: ToolCall): readonly string[] | null => {
+  if (call.name !== 'Bash' || !isObject(call.input)) return null
   const cmd = str(call.input['command']).trim()
-  if (cmd === '' || /[|;&\n]/.test(cmd)) return false
-  const words = unwrapTokens(cmd.split(/\s+/).filter(w => w !== '' && !/^\d?>&?\d?$/.test(w)))
+  if (cmd === '' || /[|;&\n]/.test(cmd)) return null
+  return unwrapTokens(cmd.split(/\s+/).filter(w => w !== '' && !/^\d?>&?\d?$/.test(w)))
+}
+
+const isHelpWords = (words: readonly string[]): boolean => {
   const base = baseOf(words[0] ?? '')
   if (base === '') return false
   if (base === 'help') return true
@@ -266,12 +331,14 @@ export const isHelpBashCall = (call: ToolCall): boolean => {
   return rest.slice(0, -1).every(arg => SUBCOMMAND_WORD.test(arg))
 }
 
+// Reports whether a Bash tool call is a single unpiped CLI help invocation (`-h`, `--help`, `help <topic>`).
+export const isHelpBashCall = (call: ToolCall): boolean => {
+  const words = unwrapBashWords(call)
+  return words !== null && isHelpWords(words)
+}
+
 // Reports whether a Bash tool call is a single unpiped read-only verification command whose passing output can dim.
-const isMechanicalVerifyCall = (call: ToolCall): boolean => {
-  if (call.name !== 'Bash' || !isObject(call.input)) return false
-  const cmd = str(call.input['command']).trim()
-  if (cmd === '' || /[|;&\n]/.test(cmd)) return false
-  const words = unwrapTokens(cmd.split(/\s+/).filter(w => w !== '' && !/^\d?>&?\d?$/.test(w)))
+const isMechanicalVerifyWords = (words: readonly string[]): boolean => {
   const base = baseOf(words[0] ?? '')
   const sub = words[1] ?? ''
   const sub2 = words[2] ?? ''
@@ -279,13 +346,16 @@ const isMechanicalVerifyCall = (call: ToolCall): boolean => {
   if (base === 'go' && sub === 'vet') return true
   if (base === 'golangci-lint' && sub === 'run') return true
   if (base === 'mdsmith' && sub === 'check') return true
-  if (base === 'tsc' && words.includes('--noEmit')) return true
+  if (base === 'tsc' && (words.includes('--noEmit') || words.includes('-p') || words.includes('--project'))) return true
   if (base === 'claude-code' && sub === 'graph' && sub2 === 'check') return true
   if (base === 'claude-code' && sub === 'review' && (sub2 === 'simplify' || sub2 === 'verify')) return true
   return false
 }
 
-export const isDimmedBashCall = (call: ToolCall): boolean => isHelpBashCall(call) || isMechanicalVerifyCall(call)
+export const isDimmedBashCall = (call: ToolCall): boolean => {
+  const words = unwrapBashWords(call)
+  return words !== null && (isHelpWords(words) || isMechanicalVerifyWords(words))
+}
 
 const DBX_SCHEMAS = [1] as const
 const CAPS_SCHEMAS = [1] as const
