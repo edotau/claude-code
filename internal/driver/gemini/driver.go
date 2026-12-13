@@ -85,7 +85,18 @@ func Argv(spec subagents.LaunchSpec) []string {
 
 // agySupportsEffort reports false for built-in picker labels that reject --effort (Orchestrator or baked tiers).
 func agySupportsEffort(modelFlag string) bool {
-	return modelFlag == "" || (!strings.HasPrefix(modelFlag, "Orchestrator (") && !strings.HasSuffix(modelFlag, ")"))
+	if strings.HasPrefix(modelFlag, "Orchestrator (") || strings.HasSuffix(modelFlag, ")") {
+		return false
+	}
+	if strings.HasPrefix(modelFlag, "claude-opus-5-5-") || strings.HasPrefix(modelFlag, "claude-sonnet-5-5-") ||
+		strings.HasPrefix(modelFlag, "gemini-4-") {
+		for _, suffix := range []string{"-low", "-medium", "-high", "-xhigh"} {
+			if strings.HasSuffix(modelFlag, suffix) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // agyEffortFlag clamps minimal to low because agy accepts none|low|medium|high|xhigh|max.
@@ -107,6 +118,8 @@ func agyModelFlag(spec subagents.LaunchSpec) string {
 		return dottedVersion(m)
 	}
 	switch m {
+	case "claude-opus-5-5", "claude-sonnet-5-5":
+		return m + agyClaudeTierSuffix(spec.Route.Effort)
 	case "gemini-4-argon":
 		return "Orchestrator (Argon)"
 	case "gemini-4-carbon":
@@ -121,6 +134,17 @@ func agyModelFlag(spec subagents.LaunchSpec) string {
 		return "Gemini 4 Carbon (Low)"
 	default:
 		return m
+	}
+}
+
+func agyClaudeTierSuffix(effort route.Effort) string {
+	switch effort {
+	case route.EffortLow, route.EffortMinimal:
+		return "-low"
+	case route.EffortMedium:
+		return "-medium"
+	default:
+		return "-high"
 	}
 }
 

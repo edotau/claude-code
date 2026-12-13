@@ -447,7 +447,13 @@
         "version_separator": "."
       },
       "model_aliases": {
-        "gemini-4-carbon-high": "gemini-4-carbon"
+        "gemini-4-carbon-high": "gemini-4-carbon",
+        "claude-opus-5-5-low": "claude-opus-5-5",
+        "claude-opus-5-5-medium": "claude-opus-5-5",
+        "claude-opus-5-5-high": "claude-opus-5-5",
+        "claude-sonnet-5-5-low": "claude-sonnet-5-5",
+        "claude-sonnet-5-5-medium": "claude-sonnet-5-5",
+        "claude-sonnet-5-5-high": "claude-sonnet-5-5"
       },
       "last_resort": false,
       "disabled": false,
@@ -481,6 +487,15 @@
         "agy": {
           "id": "agy",
           "provider": "google",
+          "models": [
+            "gemini-4-argon",
+            "gemini-4-carbon",
+            "gemini-4-hydrogen",
+            "gemini-4-neon",
+            "gemini-3-8-flash",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5"
+          ],
           "pools": ["auto", "native"],
           "endpoint": {
             "host": "",
