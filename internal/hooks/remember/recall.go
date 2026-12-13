@@ -23,16 +23,22 @@ const maxPromptNeighbors = 2
 
 // onPrompt settles a handoff offered at this session's start, then recalls notes for the prompt.
 func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
-	note := h.settleOffer(in.SessionID)
+	note, sysMsg := h.settleOffer(in.SessionID)
 	dec, err := h.recallPrompt(ctx, in)
-	switch {
-	case note == "":
-		return dec, err
-	case dec.Action == event.ActionContext:
-		dec.AdditionalContext = note + "\n\n" + dec.AdditionalContext
-		return dec, err
+	if note != "" {
+		if dec.Action == event.ActionContext {
+			dec.AdditionalContext = note + "\n\n" + dec.AdditionalContext
+		} else {
+			dec = withContext(note)
+		}
 	}
-	return withContext(note), err
+	if sysMsg != "" {
+		dec.SystemMessage = strings.TrimSpace(sysMsg + "\n" + dec.SystemMessage)
+		if dec.Action == event.ActionAllow {
+			dec.Action = event.ActionNotify
+		}
+	}
+	return dec, err
 }
 
 // recallPrompt recalls unseen active notes ranked by the prompt's keywords and repo, adding up to 2 graph neighbors
