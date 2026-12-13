@@ -346,6 +346,22 @@ func ChatWireEligible(provider route.ProviderID, w route.Wire) bool {
 }
 
 // filterModelsForAgent restricts Group 1 CLIs to their own model family while keeping Group 2 surfaces open.
+func filterProfileModelsForAgent(
+	spec registry.ProviderSpec, prof registry.ProfileSpec,
+	agent route.AgentID, runner route.Runner, ids []route.ModelID, cat *models.Catalog,
+) []route.ModelID {
+	if agent == route.AgentGemini && runner == route.RunnerCLI && isAgyProfile(spec, prof) {
+		out := make([]route.ModelID, 0, len(ids))
+		for _, id := range ids {
+			if modelFamilyOf(id, cat) == "gemini" || slices.Contains(agyClaudeModels, id) {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	return filterModelsForAgent(agent, runner, ids, cat)
+}
+
 func filterModelsForAgent(agent route.AgentID, runner route.Runner, ids []route.ModelID, cat *models.Catalog) []route.ModelID {
 	want := singleFamilyOf(agent, runner)
 	if want == "" {

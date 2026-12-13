@@ -173,6 +173,13 @@ func maybeApplyAgyGeminiQuota(
 // agyClaudeModels are the Google AI Ultra Claude 3p models agy serves from its Claude bucket.
 var agyClaudeModels = []route.ModelID{"claude-opus-5-5", "claude-sonnet-5-5"}
 
+// isAgyProfile reports whether prof is an enabled Google profile backed by the agy CLI.
+func isAgyProfile(spec registry.ProviderSpec, prof registry.ProfileSpec) bool {
+	eff := spec.EffectiveAuth(prof)
+	return spec.ID == route.ProviderGoogle && !prof.Disabled && statusOnlyCLI(spec, prof) &&
+		len(eff.AuthCommand) > 0 && eff.AuthCommand[0] == "agy"
+}
+
 // agyTargets lists the enabled Google profiles whose status comes from the agy CLI.
 func agyTargets(reg *registry.Registry) []registry.ProfileSpec {
 	spec, ok := reg.Provider(route.ProviderGoogle)
@@ -181,8 +188,7 @@ func agyTargets(reg *registry.Registry) []registry.ProfileSpec {
 	}
 	var targets []registry.ProfileSpec
 	for _, prof := range reg.Accounts(route.ProviderGoogle) {
-		eff := spec.EffectiveAuth(prof)
-		if !prof.Disabled && statusOnlyCLI(spec, prof) && len(eff.AuthCommand) > 0 && eff.AuthCommand[0] == "agy" {
+		if isAgyProfile(spec, prof) {
 			targets = append(targets, prof)
 		}
 	}

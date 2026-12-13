@@ -799,7 +799,7 @@ func appendAgentCellsWith(
 			continue
 		}
 		for _, wg := range byWire {
-			eligible := filterModelsForAgent(agent, runner, wg.models, cat)
+			eligible := filterProfileModelsForAgent(spec, prof, agent, runner, wg.models, cat)
 			if len(eligible) == 0 {
 				continue
 			}
