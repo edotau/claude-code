@@ -75,7 +75,9 @@
   function textDetail(box, t, d) {
     const labeled = [['Command', t.command], ['Task', t.task]].filter((x) => x[1]);
     for (const [l, v] of labeled) box.append(el('div', 'label', l), pre(v));
-    if (t.route) box.append(el('div', 'muted', 'Route: ' + t.route));
+    if (t.error) box.append(el('div', 'label', t.errorKind ? 'Error (' + t.errorKind + ')' : 'Error'), pre(t.error, 'err'));
+    const routeMeta = [t.route, t.runner, t.effort ? 'effort=' + t.effort : ''].filter(Boolean).join(' · ');
+    if (routeMeta) box.append(el('div', 'muted', 'Route: ' + routeMeta));
     if (t.kind === 'dispatch') box.append(el('div', 'muted', 'Usage: ' + fmtTok(t.tokens.in) + ' in / ' + fmtTok(t.tokens.out) + ' out'));
     box.append(el('div', 'label', t.kind === 'shell' ? 'Output (last 40 lines)' : 'Log (tail)'), pre(d.text || '(empty)'));
   }

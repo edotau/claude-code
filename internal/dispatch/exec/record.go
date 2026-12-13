@@ -346,9 +346,26 @@ func hopPlan(tries []HopTry, at time.Time) *route.RoutePlan {
 		if t.ErrorKind != "" {
 			reason += ": " + string(t.ErrorKind)
 		}
+		if snippet := errorSnippet(t.Error, 160); snippet != "" {
+			reason += " — " + snippet
+		}
 		hops[i] = route.Hop{N: t.N, Route: t.Route, Reason: reason}
 	}
 	return &route.RoutePlan{Schema: 1, Hops: hops, DecidedAt: at}
+}
+
+func errorSnippet(s string, maxRunes int) string {
+	for line := range strings.SplitSeq(s, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if runes := []rune(line); len(runes) > maxRunes {
+			return string(runes[:maxRunes-1]) + "…"
+		}
+		return line
+	}
+	return ""
 }
 
 // changed lists paths from git status in the workdir; a workdir outside a git tree has no list.

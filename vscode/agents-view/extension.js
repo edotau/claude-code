@@ -204,7 +204,7 @@ async function showResultTask(t) {
   try {
     OUTPUT.appendLine(await run(['agents', 'result', t.id]));
   } catch (e) {
-    OUTPUT.appendLine('error: ' + e.message);
+    OUTPUT.appendLine(e.stdout && e.stdout.trim() ? e.stdout.trim() : 'error: ' + e.message);
   }
 }
 

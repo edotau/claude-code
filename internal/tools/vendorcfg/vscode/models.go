@@ -16,6 +16,7 @@ import (
 
 type VSCodeModelsResponse struct {
 	Profiles []VSCodeProfileModels `json:"profiles"`
+	Warnings []string              `json:"warnings,omitempty"`
 }
 
 type VSCodeProfileModels struct {
@@ -24,6 +25,7 @@ type VSCodeProfileModels struct {
 	Host    string               `json:"host"`
 	Base    string               `json:"base"`
 	Models  []vscodeModelRecord  `json:"models"`
+	Error   string               `json:"error,omitempty"`
 }
 
 type vscodeModelRecord struct {
@@ -61,12 +63,18 @@ func VSCodeModels(
 		prof := string(ch.Profile)
 		tabSurf := effectiveVSCodeSurface(ch)
 		rows := buildVSCodeModelsForTab(ch, tabSurf, cat, logins[ch.Login], verified, now)
+		profErr := strings.TrimSpace(ch.Error)
+		isDBX := ch.Account.Provider == "" || ch.Account.Provider.IsDatabricksWorkspace()
+		if profErr == "" && isDBX && len(rows) == 0 && len(ch.Models) > 0 && len(verified) == 0 {
+			profErr = "0 verified models in reach.db (run claude-code gateway models --discover)"
+		}
 		out.Profiles = append(out.Profiles, VSCodeProfileModels{
 			Account: ch.Account,
 			Profile: prof,
 			Host:    ch.Host,
 			Base:    "http://" + proxyAddr + "/p/" + prof,
 			Models:  rows,
+			Error:   profErr,
 		})
 	}
 	return out

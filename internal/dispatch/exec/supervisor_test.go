@@ -2,6 +2,7 @@ package exec
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"sync"
@@ -118,8 +119,9 @@ func TestRunRedactsEventsAndCompletion(t *testing.T) {
 		t.Fatalf("status = %s/%s, want failed", res.Record.Status, res.Completion.Status)
 	}
 	assertMaskedResult(t, res, sup)
-	if len(sunk) != 2 || sunk[0].Text != "token is [REDACTED] ok" || string(sunk[0].Raw) != `{"text":"[REDACTED]"}` ||
-		sunk[1].Text != "echo [REDACTED]" {
+	if len(sunk) != 3 || sunk[0].Text != "token is [REDACTED] ok" || string(sunk[0].Raw) != `{"text":"[REDACTED]"}` ||
+		sunk[1].Text != "echo [REDACTED]" || sunk[2].Kind != subagents.StreamError ||
+		!strings.Contains(sunk[2].Text, "upstream echoed [REDACTED]") || strings.Contains(sunk[2].Text, extraSecret) {
 		t.Errorf("sink events not masked cleanly: %+v", sunk)
 	}
 	if names := res.Record.Launch; names == nil || strings.Join(names.EnvNames, ",") != "FIXTURE_OPAQUE,HOME" {
@@ -236,5 +238,30 @@ func TestRunLiveFlushTimerAndImmediateFirstUsageSave(t *testing.T) {
 	}
 	if !usageSaved {
 		t.Fatal("first nonzero usage update was not saved to running record")
+	}
+}
+
+func TestRunPrepareFailureLogsEventAndHopReason(t *testing.T) {
+	dir := t.TempDir()
+	sup := New(dir, fakeDriver{session: &fakeSession{}}, nil).WithPrepare(func(context.Context, subagents.LaunchSpec) (subagents.LaunchSpec, error) {
+		return subagents.LaunchSpec{}, errors.New("vault root key unavailable\nsecond line")
+	})
+	res, err := sup.Run(context.Background(), subagents.LaunchSpec{Trace: subagents.Trace{Dispatch: dispatchID}}, []route.Resolved{hop})
+	if err != nil {
+		t.Fatalf("Run I/O error: %v", err)
+	}
+	if res.Record.Status != status.DispatchFailed || res.Record.Plan == nil || len(res.Record.Plan.Hops) != 1 {
+		t.Fatalf("Record = %+v, want failed with 1 hop", res.Record)
+	}
+	reason := res.Record.Plan.Hops[0].Reason
+	if !strings.Contains(reason, string(status.ErrAuth)) || !strings.Contains(reason, "vault root key unavailable") {
+		t.Fatalf("Plan.Hops[0].Reason = %q, want auth kind and first error line", reason)
+	}
+	raw, err := os.ReadFile(sup.EventsPath(dispatchID))
+	if err != nil {
+		t.Fatalf("read events: %v", err)
+	}
+	if !strings.Contains(string(raw), `"kind":"error"`) || !strings.Contains(string(raw), "vault root key unavailable") {
+		t.Fatalf("events.jsonl = %s, want error event with prepare failure", string(raw))
 	}
 }

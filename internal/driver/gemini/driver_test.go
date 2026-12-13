@@ -45,3 +45,26 @@ func TestDriverMetadataArgvAndStdin(t *testing.T) {
 		t.Fatalf("stdin content = %q, want toolLessPreamble and system+prompt", payload.Message["content"])
 	}
 }
+
+func TestArgvGatewayModelMapping(t *testing.T) {
+	proxySpec := subagents.LaunchSpec{
+		Route: route.Resolved{
+			Agent: route.AgentGemini, Provider: route.ProviderGoogle, Profile: "gemini-api",
+			Model: "gemini-3-8-flash", Effort: route.EffortHigh, ViaProxy: true,
+		},
+	}
+	gotProxy := Argv(proxySpec)
+	if !slices.Contains(gotProxy, "gemini-3.8-flash") || !slices.Contains(gotProxy, "--effort") || !slices.Contains(gotProxy, "high") {
+		t.Fatalf("proxy Argv = %v, want --model gemini-3.8-flash --effort high", gotProxy)
+	}
+	dbxSpec := subagents.LaunchSpec{
+		Route: route.Resolved{
+			Agent: route.AgentGemini, Provider: route.ProviderDatabricks,
+			Model: "databricks-gemini-3-flash",
+		},
+	}
+	gotDBX := Argv(dbxSpec)
+	if !slices.Contains(gotDBX, "gemini-3-flash-preview") {
+		t.Fatalf("databricks Argv = %v, want --model gemini-3-flash-preview", gotDBX)
+	}
+}

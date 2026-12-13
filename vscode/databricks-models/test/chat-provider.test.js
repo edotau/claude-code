@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { vscode } = require('./fake-vscode');
-const { ChatProvider } = require('../lib/chat-provider');
+const { ChatProvider, EMPTY_CACHE_MS } = require('../lib/chat-provider');
 
 const BASE = 'http://127.0.0.1:1/p/dev';
 const HOST = 'https://dev.example.com';
@@ -282,4 +282,31 @@ test('forProfile lists only its own profile with provider/auth glyph and detail'
   assert.deepEqual(gwInfos.map((i) => [i.id, i.name, i.detail]), [['gw-dev/system.ai.gemini-4-carbon', '◆ system.ai.gemini-4-carbon', '◆ [gw-dev] - AI Gateway']]);
   assert.deepEqual(googleInfos.map((i) => [i.id, i.name, i.detail]), [['gemini-api/gemini-4-carbon', '✦⚿ gemini-4-carbon (google)', '✦⚿ [gemini-api] - Google']]);
   assert.deepEqual(await provider.forProfile('missing').provideLanguageModelChatInformation(), []);
+});
+
+test('empty listing logs warnings and profile errors, shares cache within EMPTY_CACHE_MS, and refetches after', async () => {
+  let now = 1000;
+  let calls = 0;
+  const logs = [];
+  const run = async () => {
+    calls++;
+    if (calls === 1) {
+      return JSON.stringify({
+        warnings: ['not verified: run claude-code gateway models --discover'],
+        profiles: [{ profile: 'dev', host: HOST, base: BASE, models: [], error: '0 verified models in reach.db' }],
+      });
+    }
+    return JSON.stringify(LISTING);
+  };
+  const provider = new ChatProvider({ run, log: (l) => logs.push(l), state: fakeState(), now: () => now });
+  assert.deepEqual(await infosOf(provider), []);
+  assert.deepEqual(await infosOf(provider), []);
+  assert.equal(calls, 1, 'empty listing shared during EMPTY_CACHE_MS');
+  assert.ok(logs.some((l) => l.includes('warning: not verified')));
+  assert.ok(logs.some((l) => l.includes('profile dev: 0 verified models')));
+  now += EMPTY_CACHE_MS;
+  assert.equal((await infosOf(provider)).length, 3, 'refetches after EMPTY_CACHE_MS');
+  now += EMPTY_CACHE_MS * 10;
+  assert.equal((await infosOf(provider)).length, 3);
+  assert.equal(calls, 2, 'non-empty listing stays cached for the session');
 });

@@ -137,3 +137,18 @@ test('dispatchTask prefers agent_type over route.agent in row label', () => {
   assert.equal(t.model, 'databricks-claude-haiku-5-5');
   assert.equal(t.description, 'Explore databricks-claude-haiku-5-5: scan repo');
 });
+
+test('dispatchTask carries error, errorKind, runner, and effort metadata', () => {
+  const t = dispatchTask({
+    id: '20261213T004738.667-gemini',
+    status: 'failed',
+    error_kind: 'usage',
+    error: 'invalid model selection',
+    route: { agent: 'gemini', provider: 'google', profile: 'gemini-api', model: 'gemini-3-8-flash', runner: 'cli', effort: 'high' },
+  }, 0);
+  assert.equal(t.route, 'google / gemini-api');
+  assert.equal(t.errorKind, 'usage');
+  assert.equal(t.error, 'invalid model selection');
+  assert.equal(t.runner, 'cli');
+  assert.equal(t.effort, 'high');
+});

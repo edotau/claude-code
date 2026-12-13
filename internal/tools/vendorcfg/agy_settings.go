@@ -486,3 +486,26 @@ func mergeAgyPermissions(existing, mapped map[string]any) agyPermissionsConfig {
 	}
 	return agyPermissionsConfig{Allow: mergeBucket("allow"), Deny: mergeBucket("deny")}
 }
+
+// agyPreviewNames maps dotted Databricks Gemini names to the -preview ids Antigravity recognizes for tools/thinking.
+var agyPreviewNames = map[string]string{
+	"gemini-3-flash":        "gemini-3-flash-preview",
+	"gemini-3.1-flash-lite": "gemini-3.1-flash-lite-preview",
+	"gemini-3.1-pro":        "gemini-3.1-pro-preview",
+}
+
+// AgyGatewayModel maps a Databricks or catalog Gemini model id to Google's canonical name for Antigravity gateway mode.
+func AgyGatewayModel(id string) string {
+	s := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(id), "databricks-"), "system.ai.")
+	b := []byte(s)
+	for i := 1; i+1 < len(b); i++ {
+		if b[i] == '-' && b[i-1] >= '0' && b[i-1] <= '9' && b[i+1] >= '0' && b[i+1] <= '9' {
+			b[i] = '.'
+		}
+	}
+	dotted := string(b)
+	if preview, ok := agyPreviewNames[dotted]; ok {
+		return preview
+	}
+	return dotted
+}

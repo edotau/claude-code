@@ -680,10 +680,14 @@ func runConfigureVSCodeModels(ctx context.Context, streams verb.IO) int {
 	}
 	holds := filepath.Join(paths.StateDir(), "providers", "login-state.json")
 	verified, err := vscode.LoadVSCodeVerified(ctx, filepath.Join(paths.StateDir(), "providers", "reach.db"))
+	var warnings []string
 	if err != nil {
-		fmt.Fprintln(streams.Err, "not verified: run claude-code gateway models --discover")
+		msg := "not verified: run claude-code gateway models --discover"
+		fmt.Fprintln(streams.Err, msg)
+		warnings = append(warnings, msg)
 	}
 	out := vscode.VSCodeModels(checks, cat, verified, holds, resolveVSCodeProxyAddr(ctx), time.Now().UTC())
+	out.Warnings = append(out.Warnings, warnings...)
 	return verb.WriteJSONExit(streams, out)
 }
 

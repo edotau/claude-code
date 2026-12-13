@@ -73,6 +73,7 @@ function dispatchTask(d, depth) {
     id: d.id, kind: 'dispatch', status: mapStatus(d.status), description: dispatchLabel(agent, model, first(d.description, d.task, prompt)) || d.id,
     agent, model, started: t.started, ended: t.ended,
     tokens: tok(d.usage || d.tokens), task: first(d.task, prompt), route: routeLabel, log: first(d.log), depth: depth || 0,
+    error: first(d.error), errorKind: first(d.error_kind), runner: first(r && r.runner), effort: first(r && r.effort),
   };
 }
 

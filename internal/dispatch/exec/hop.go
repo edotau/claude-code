@@ -23,6 +23,7 @@ type stream struct {
 	usage        meter.Usage
 	session      string
 	seen         bool
+	sawError     bool
 	startedAt    time.Time
 	firstTokenMS int64
 	lastAt       time.Time
@@ -53,31 +54,11 @@ func kindOf(err error, fallback status.ErrorKind) status.ErrorKind {
 // hop starts one route's driver and supervises it to a settled outcome.
 func (r *dispatchRun) hop(ctx context.Context, n int, hop route.Resolved) hopOutcome {
 	out := hopOutcome{try: HopTry{N: n, Route: hop, Status: status.DispatchFailed}}
-	drv, ok := r.sup.drivers.Lookup(hop.Agent, hop.Runner)
-	if !ok {
-		out.try.ErrorKind = status.ErrUsage
-		out.try.Error = fmt.Sprintf("no driver for agent %q runner %q", hop.Agent, hop.Runner)
-		return out
-	}
-	spec := r.spec
-	spec.Route, spec.Try = hop, n
 	hctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if r.sup.prepare != nil {
-		prepared, err := r.sup.prepare(hctx, spec)
-		if err != nil {
-			out.try.ErrorKind, out.try.Error = kindOf(err, status.ErrAuth), err.Error()
-			return out
-		}
-		spec = prepared
-		out.try.Route = spec.Route
-		r.scrub = scrubberFor(spec.Env, r.scrub)
-	}
-	hopStart := time.Now()
-	h, err := drv.Start(hctx, spec)
-	if err != nil {
-		// Nothing ran, so the next hop may try; a driver types the failure through Kind() when it knows it.
-		out.try.ErrorKind, out.try.Error = kindOf(err, status.ErrTransient), err.Error()
+	spec, h, hopStart, ok := r.startHop(hctx, hop, n, &out)
+	if !ok {
+		r.logHopFailure(out.try, false)
 		return out
 	}
 	out.try.Started = true
@@ -98,8 +79,68 @@ func (r *dispatchRun) hop(ctx context.Context, n int, hop route.Resolved) hopOut
 		r.collect(h.Close())
 	}
 	r.classify(&out, &st, comp, waitErr, end)
+	r.logHopFailure(out.try, st.sawError)
 	r.recordSession(out.session, out.try.N)
 	return out
+}
+
+func (r *dispatchRun) startHop(
+	ctx context.Context, hop route.Resolved, n int, out *hopOutcome,
+) (subagents.LaunchSpec, subagents.SessionHandle, time.Time, bool) {
+	drv, ok := r.sup.drivers.Lookup(hop.Agent, hop.Runner)
+	if !ok {
+		out.try.ErrorKind = status.ErrUsage
+		out.try.Error = fmt.Sprintf("no driver for agent %q runner %q", hop.Agent, hop.Runner)
+		return subagents.LaunchSpec{}, nil, time.Time{}, false
+	}
+	spec := r.spec
+	spec.Route, spec.Try = hop, n
+	if r.sup.prepare != nil {
+		prepared, err := r.sup.prepare(ctx, spec)
+		if err != nil {
+			out.try.ErrorKind, out.try.Error = kindOf(err, status.ErrAuth), err.Error()
+			return subagents.LaunchSpec{}, nil, time.Time{}, false
+		}
+		spec = prepared
+		out.try.Route = spec.Route
+		r.scrub = scrubberFor(spec.Env, r.scrub)
+	}
+	hopStart := time.Now()
+	h, err := drv.Start(ctx, spec)
+	if err != nil {
+		// Nothing ran, so the next hop may try; a driver types the failure through Kind() when it knows it.
+		out.try.ErrorKind, out.try.Error = kindOf(err, status.ErrTransient), err.Error()
+		return subagents.LaunchSpec{}, nil, time.Time{}, false
+	}
+	return spec, h, hopStart, true
+}
+
+// logHopFailure writes one StreamError event when a hop failed without streaming an error line.
+func (r *dispatchRun) logHopFailure(try HopTry, sawError bool) {
+	if try.Status != status.DispatchFailed || sawError || strings.TrimSpace(try.Error) == "" {
+		return
+	}
+	label := hopLabel(try.Route)
+	r.appendEvent(subagents.StreamMsg{
+		Timestamp: time.Now(),
+		Kind:      subagents.StreamError,
+		Text:      fmt.Sprintf("try %d (%s) %s: %s", try.N, label, try.ErrorKind, try.Error),
+	})
+}
+
+func hopLabel(rt route.Resolved) string {
+	who := string(rt.Provider)
+	if rt.Profile != "" {
+		who += "·" + string(rt.Profile)
+	}
+	if who == "" {
+		who = string(rt.Agent)
+	}
+	model := rt.DisplayModel()
+	if model == "" {
+		return who
+	}
+	return strings.TrimSpace(who + " " + model)
 }
 
 // stopCause says why the event pump ended; the zero value is a stream that closed by itself.
@@ -197,6 +238,10 @@ func (r *dispatchRun) take(m subagents.StreamMsg, st *stream) {
 		st.all.WriteString(m.Text)
 	case subagents.StreamThinking:
 		st.all.WriteString(m.Text)
+	case subagents.StreamError:
+		if strings.TrimSpace(m.Text) != "" {
+			st.sawError = true
+		}
 	}
 	if m.Usage != nil {
 		st.usage = st.usage.Add(*m.Usage)

@@ -13,6 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
 // toolLessPreamble is the only tools-off switch agy has: print mode has no flag that removes its tools.
@@ -118,7 +119,7 @@ func agyEffortFlag(effort route.Effort) string {
 func agyModelFlag(spec subagents.LaunchSpec) string {
 	m := string(spec.Route.Model)
 	if spec.Route.Provider != route.ProviderGoogle || spec.Route.ViaProxy || hasGatewayURL(spec.Env) {
-		return dottedVersion(m)
+		return vendorcfg.AgyGatewayModel(m)
 	}
 	switch m {
 	case "claude-opus-5-5", "claude-sonnet-5-5":
@@ -154,16 +155,6 @@ func agyTierSuffix(effort route.Effort, allowXHigh bool) string {
 	default:
 		return "-high"
 	}
-}
-
-func dottedVersion(id string) string {
-	b := []byte(strings.TrimSpace(id))
-	for i := 1; i+1 < len(b); i++ {
-		if b[i] == '-' && b[i-1] >= '0' && b[i-1] <= '9' && b[i+1] >= '0' && b[i+1] <= '9' {
-			b[i] = '.'
-		}
-	}
-	return string(b)
 }
 
 func hasGatewayURL(env []string) bool {

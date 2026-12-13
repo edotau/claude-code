@@ -11,10 +11,15 @@ const { showModelsPanel } = require('./lib/models-panel');
 const SUBPROCESS_TIMEOUT_MS = 60_000; // bounds a hung claude-code child
 const MAX_BUFFER = 10_485_760;
 
-function runBinary(binary, argv) {
+function runBinary(binary, argv, log) {
   return new Promise((resolve, reject) => {
     execFile(binary, argv, { maxBuffer: MAX_BUFFER, timeout: SUBPROCESS_TIMEOUT_MS }, (err, stdout, stderr) => {
-      if (!err) return resolve(stdout);
+      if (!err) {
+        if (log && stderr && stderr.trim()) {
+          for (const line of stderr.trim().split('\n')) if (line.trim()) log(`[stderr] ${line.trim()}`);
+        }
+        return resolve(stdout);
+      }
       if (err.code === 'ENOENT') return reject(new Error(`binary not found: ${binary}`));
       if (err.killed) return reject(new Error(`${binary} timed out after ${SUBPROCESS_TIMEOUT_MS / 1_000}s`));
       return reject(new Error(stderr && stderr.trim() ? stderr.trim() : err.message));
@@ -41,7 +46,8 @@ function activate(context) {
   if (!vscode.lm || !vscode.lm.registerLanguageModelChatProvider) return;
   const out = vscode.window.createOutputChannel('Databricks Models');
   const binary = harnessBinary();
-  const provider = new ChatProvider({ run: (argv) => runBinary(binary, argv), log: (line) => out.appendLine(line), state: context.globalState });
+  const log = (line) => out.appendLine(line);
+  const provider = new ChatProvider({ run: (argv) => runBinary(binary, argv, log), log, state: context.globalState });
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   item.command = 'databricksModels.showModels';
   item.tooltip = 'Open the Databricks models page: toggle profiles and see their models';

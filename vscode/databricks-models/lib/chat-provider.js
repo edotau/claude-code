@@ -8,6 +8,7 @@ const UNAUTHORIZED = 401;
 const DEFAULT_INPUT = 128000; // when the harness lists no window
 const DEFAULT_OUTPUT = 32000;
 const ERROR_BODY_MAX = 300;
+const EMPTY_CACHE_MS = 5000; // empty listings retry after 5s instead of sticking for the whole session
 const ANTHROPIC_VERSION = '2023-06-01';
 const AGENT_HEADER = { 'X-Claude-Code-Agent': 'vscode' };
 
@@ -320,13 +321,15 @@ function providerBadge(profile, provider, authKind) {
 
 class ChatProvider {
   /** deps: run(argv) -> stdout of the claude-code binary, fetch, log(line), state (globalState-like get/update). */
-  constructor({ run, fetch: fetchFn = globalThis.fetch, log = () => {}, state }) {
+  constructor({ run, fetch: fetchFn = globalThis.fetch, log = () => {}, state, now = Date.now }) {
     this.run = run;
     this.fetch = fetchFn;
     this.log = log;
     this.state = state;
+    this.now = now;
     this.tokens = new ProxyTokens(run, log);
     this.listing = undefined; // session cache of the harness list: Promise<{profiles, models: Map<profile/id, {...}>}>
+    this.emptyUntil = 0;
     this.changed = new vscode.EventEmitter();
     this.onDidChangeLanguageModelChatInformation = this.changed.event;
   }
@@ -334,11 +337,14 @@ class ChatProvider {
   /** Drops the cached model list and asks VS Code to list again. */
   refresh() {
     this.listing = undefined;
+    this.emptyUntil = 0;
     this.changed.fire();
   }
 
   async load() {
-    const raw = JSON.parse(await this.run(['configure', 'vscode', '--models'])).profiles || [];
+    const parsed = JSON.parse(await this.run(['configure', 'vscode', '--models']));
+    const raw = parsed.profiles || [];
+    for (const w of parsed.warnings || []) if (w) this.log(`warning: ${w}`);
     const models = new Map();
     const hosts = {};
     const providers = {};
@@ -347,6 +353,7 @@ class ChatProvider {
       const authKind = (p.account && p.account.auth && p.account.auth.kind) || '';
       hosts[p.profile] = p.host || '';
       providers[p.profile] = { provider: prov, authKind };
+      if (p.error) this.log(`profile ${p.profile}: ${p.error}`);
       for (const m of p.models || []) {
         const id = m.model_id;
         if (id && !isGateway(m)) models.set(modelKey(p.profile, id), { ...m, id, profile: p.profile, provider: prov || m.provider || '', authKind, host: p.host || m.host || '', base: p.base });
@@ -356,13 +363,22 @@ class ChatProvider {
     return { profiles: raw.map((p) => p.profile), hosts, providers, models };
   }
 
-  /** The cached list, loading it once; a failed load is not cached. */
+  /** The cached list, loading it once; failed loads are not cached and empty loads expire after EMPTY_CACHE_MS. */
   async ensure() {
+    if (this.listing && this.emptyUntil > 0 && this.now() >= this.emptyUntil) {
+      this.listing = undefined;
+      this.emptyUntil = 0;
+    }
     const pending = (this.listing ||= this.load());
     try {
-      return await pending;
+      const res = await pending;
+      if (this.listing === pending) this.emptyUntil = res.models.size === 0 ? this.now() + EMPTY_CACHE_MS : 0;
+      return res;
     } catch (err) {
-      if (this.listing === pending) this.listing = undefined;
+      if (this.listing === pending) {
+        this.listing = undefined;
+        this.emptyUntil = 0;
+      }
       throw err;
     }
   }
@@ -497,4 +513,4 @@ class ChatProvider {
   }
 }
 
-module.exports = { VENDOR, WIRES, ENABLED_KEY, modelKey, providerBadge, ChatProvider, ProxyTokens, sseEvents };
+module.exports = { VENDOR, WIRES, ENABLED_KEY, EMPTY_CACHE_MS, modelKey, providerBadge, ChatProvider, ProxyTokens, sseEvents };

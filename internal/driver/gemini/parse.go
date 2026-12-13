@@ -69,17 +69,18 @@ type agyError struct {
 
 // Parser turns agy stdout and stderr lines into normalized events and one outcome; it is not safe for concurrent use.
 type Parser struct {
-	sessionID  string
-	text       strings.Builder
-	streamed   strings.Builder // text and thinking in stream order, kept for partial output
-	usage      meter.Usage
-	toolOpen   bool
-	sawResult  bool
-	resultOK   bool
-	response   string
-	errText    string // the most specific failure text seen: AGY_ERROR, result error, step error, stderr error line
-	errKind    status.ErrorKind
-	stderrTail []string
+	sessionID    string
+	trajectoryID string
+	text         strings.Builder
+	streamed     strings.Builder // text and thinking in stream order, kept for partial output
+	usage        meter.Usage
+	toolOpen     bool
+	sawResult    bool
+	resultOK     bool
+	response     string
+	errText      string // the most specific failure text seen: AGY_ERROR, result error, step error, stderr error line
+	errKind      status.ErrorKind
+	stderrTail   []string
 }
 
 // NewParser returns an empty parser for one agy turn.
@@ -126,8 +127,9 @@ func (p *Parser) step(ev agyEvent) []subagents.StreamMsg {
 		out = append(out, p.tool(u.ToolName, u.State)...)
 	}
 	if u.StepType == "error_message" && len(u.Error) > 0 {
-		p.noteError(rawErrorText(u.Error), false)
-		out = append(out, subagents.StreamMsg{Kind: subagents.StreamError, Text: p.errText})
+		if p.noteError(rawErrorText(u.Error), false) {
+			out = append(out, subagents.StreamMsg{Kind: subagents.StreamError, Text: p.errText})
+		}
 	}
 	if u.StepType == "agent_response" {
 		out = append(out, p.modelStep(u.TextDelta, u.Usage)...)
@@ -188,46 +190,77 @@ func (p *Parser) result(ev agyEvent) []subagents.StreamMsg {
 	usage := p.usage
 	out := []subagents.StreamMsg{{Kind: subagents.StreamUsage, Usage: &usage}}
 	if !p.resultOK {
-		p.noteError(cmp.Or(r.Error, r.Status), false, r.Status)
-		out = append(out, subagents.StreamMsg{Kind: subagents.StreamError, Text: p.errText})
+		if p.noteError(cmp.Or(r.Error, r.Status), false, r.Status) {
+			out = append(out, subagents.StreamMsg{Kind: subagents.StreamError, Text: p.errText})
+		}
 	}
 	return append(out, subagents.StreamMsg{Kind: subagents.StreamDone, Text: strings.ToLower(r.Status), SessionID: p.sessionID})
 }
 
-// Stderr parses one stderr line; agy's AGY_ERROR JSON wins over any plain "error:" line.
+// Stderr parses one stderr line; agy's AGY_ERROR JSON wins over any plain error line.
 func (p *Parser) Stderr(line []byte, now time.Time) []subagents.StreamMsg {
 	s := strings.TrimSpace(string(line))
 	if s == "" {
 		return nil
 	}
 	p.stderrTail = append(p.stderrTail, s)
-	if len(p.stderrTail) > 20 {
+	if len(p.stderrTail) > 64 {
 		p.stderrTail = p.stderrTail[1:]
+	}
+	if id, ok := parseTrajectoryID(s); ok {
+		p.trajectoryID = id
+		return nil
 	}
 	if rest, ok := strings.CutPrefix(s, agyErrorPrefix); ok {
 		var e agyError
 		if err := json.Unmarshal([]byte(rest), &e); err == nil && e.ShortError != "" {
-			p.noteError(e.ShortError, e.Retryable, e.Status, e.Reason)
-			return []subagents.StreamMsg{{Timestamp: now, Kind: subagents.StreamError, Text: e.ShortError, Raw: line}}
+			if p.noteError(e.ShortError, e.Retryable, e.Status, e.Reason) {
+				return []subagents.StreamMsg{{Timestamp: now, Kind: subagents.StreamError, Text: p.errText, Raw: line}}
+			}
 		}
+		return nil
 	}
-	if rest, ok := strings.CutPrefix(s, "error: "); ok {
-		p.noteError(rest, false)
-		return []subagents.StreamMsg{{Timestamp: now, Kind: subagents.StreamError, Text: rest, Raw: line}}
+	if rest, ok := parseStderrErrorPrefix(s); ok {
+		if p.noteError(rest, false) {
+			return []subagents.StreamMsg{{Timestamp: now, Kind: subagents.StreamError, Text: p.errText, Raw: line}}
+		}
 	}
 	return nil
 }
 
-// noteError joins distinct errors; a specific cause beats timeout or fatal (agy's print timeout follows a 503 hang).
-func (p *Parser) noteError(text string, retryable bool, codes ...string) {
+func parseTrajectoryID(s string) (string, bool) {
+	if len(s) < len("trajectory id:") || !strings.EqualFold(s[:len("trajectory id:")], "trajectory id:") {
+		return "", false
+	}
+	id := strings.TrimSpace(s[len("trajectory id:"):])
+	return id, id != ""
+}
+
+func parseStderrErrorPrefix(s string) (string, bool) {
+	for _, prefix := range []string{"error: ", "[error] "} {
+		if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
+			rest := strings.TrimSpace(s[len(prefix):])
+			return rest, rest != ""
+		}
+	}
+	return "", false
+}
+
+// noteError joins distinct errors and reports whether new error text was added.
+func (p *Parser) noteError(text string, retryable bool, codes ...string) bool {
+	text = strings.TrimSpace(text)
 	if text == "" || strings.Contains(p.errText, text) {
-		return
+		return false
+	}
+	if p.trajectoryID != "" && !strings.Contains(p.errText, p.trajectoryID) && !strings.Contains(text, p.trajectoryID) {
+		text = "[trajectory " + p.trajectoryID + "] " + text
 	}
 	kind := Classify(strings.Join(append([]string{text}, codes...), " "), retryable)
 	p.errText = joinText(p.errText, text)
 	if p.errKind == "" || (genericKind(p.errKind) && !genericKind(kind)) {
 		p.errKind = kind
 	}
+	return true
 }
 
 func genericKind(k status.ErrorKind) bool { return k == status.ErrTimeout || k == status.ErrFatal }
@@ -285,7 +318,34 @@ func (p *Parser) tail() string {
 	if len(p.stderrTail) == 0 {
 		return "no stderr"
 	}
+	var summary []string
+	for _, s := range p.stderrTail {
+		low := strings.ToLower(s)
+		if strings.HasPrefix(low, "trajectory id:") || strings.HasPrefix(low, "error:") || strings.HasPrefix(low, "panic:") {
+			summary = append(summary, s)
+		}
+	}
+	if len(summary) > 0 {
+		return strings.Join(summary, "; ")
+	}
+	for i := len(p.stderrTail) - 1; i >= 0; i-- {
+		if !isStackLine(p.stderrTail[i]) {
+			return p.stderrTail[i]
+		}
+	}
 	return p.stderrTail[len(p.stderrTail)-1]
+}
+
+func isStackLine(s string) bool {
+	for _, prefix := range []string{
+		"|", "-- stack trace:", "(1) attached stack trace", "Error types:", "Wraps:",
+		"google3/", "third_party/", "runtime.",
+	} {
+		if strings.HasPrefix(s, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 var httpCode = regexp.MustCompile(`(?i)\b(?:code|http)[ :]+([1-5][0-9]{2})\b`)
@@ -313,7 +373,8 @@ var classRules = []classRule{
 	{kind: status.ErrTimeout, words: []string{"timeout", "deadline_exceeded"}}, // after 5xx: a 504 is transient
 	{kind: status.ErrContext, codes: []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge}, needBoth: true,
 		words: []string{"context length", "context window", "too long", "maximum context", "too many tokens"}},
-	{kind: status.ErrUsage, minCode: http.StatusBadRequest},
+	{kind: status.ErrUsage, minCode: http.StatusBadRequest, words: []string{
+		"invalid model selection", "--effort is not supported", "flags provided but not defined", "unknown flag"}},
 }
 
 func (r classRule) match(code int, low string) bool {
