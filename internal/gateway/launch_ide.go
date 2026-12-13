@@ -220,7 +220,7 @@ func pidAlive(pid int) bool {
 	return proc.PIDAlive(pid)
 }
 
-// prepareIsolatedGUIDir creates a temp user-data-dir seeding non-secret UI prefs so a live window stays untouched.
+// prepareIsolatedGUIDir creates a temp user-data-dir linking UI prefs so a live window stays untouched.
 func prepareIsolatedGUIDir(gui, defaultDir string) (string, []string, error) {
 	tmpDir, err := os.MkdirTemp("", "claude-code-agy-"+gui+"-*")
 	if err != nil {
@@ -253,6 +253,49 @@ func prepareIsolatedGUIDir(gui, defaultDir string) (string, []string, error) {
 	return tmpDir, flags, nil
 }
 
+// signInItems lists the data-dir entries that hold the Google sign-in, so the isolated window starts signed in.
+func signInItems(gui string) []string {
+	items := []string{"Cookies", "Local Storage"}
+	if gui == "desktop" {
+		return append(items, "app_storage.json", "credential-user-scope")
+	}
+	return append(items, filepath.Join("User", "globalStorage", "state.vscdb"), filepath.Join("User", "globalStorage", "storage.json"))
+}
+
+// copySignIn snapshots the sign-in into tmpDir; copies, not links, since two live instances sharing one cookie or
+// state database can corrupt it. Missing items are skipped; the first copy error is returned.
+func copySignIn(gui, defaultDir, tmpDir string) error {
+	if defaultDir == "" {
+		return nil
+	}
+	var first error
+	for _, item := range signInItems(gui) {
+		src, dst := filepath.Join(defaultDir, item), filepath.Join(tmpDir, item)
+		info, err := os.Stat(src)
+		if err != nil {
+			continue
+		}
+		if err = os.MkdirAll(filepath.Dir(dst), 0o700); err == nil {
+			err = copySignInItem(src, dst, info.IsDir())
+		}
+		if err != nil && first == nil {
+			first = fmt.Errorf("%s: %w", item, err)
+		}
+	}
+	return first
+}
+
+func copySignInItem(src, dst string, dir bool) error {
+	if dir {
+		return os.CopyFS(dst, os.DirFS(src))
+	}
+	raw, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, raw, 0o600)
+}
+
 func hasArgPrefix(args []string, prefix string) bool {
 	for _, a := range args {
 		if a == prefix || strings.HasPrefix(a, prefix+"=") {
@@ -274,6 +317,9 @@ func runGeminiGUISession(ctx context.Context, verbName, gui string, plan launch.
 		defer func() { _ = os.RemoveAll(tmpDir) }()
 		args = append(extra, args...)
 		fmt.Fprintln(streams.Err, "note: Antigravity is already running; opening an isolated one-time gateway window alongside it")
+		if err := copySignIn(gui, defaultGeminiGUIDataDir(gui), tmpDir); err != nil {
+			fmt.Fprintf(streams.Err, "note: sign-in not copied (%v); sign in once in the new window\n", err)
+		}
 	}
 	if filepath.Base(plan.Bin) == "antigravity-ide" {
 		if !hasArgPrefix(args, "--wait") && !hasArgPrefix(args, "-w") {
