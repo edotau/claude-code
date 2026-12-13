@@ -303,7 +303,7 @@ func runUsageCredit(ctx context.Context, args []string, streams verb.IO) int {
 	if code := verb.CheckTextJSON(streams, "usage credit", pos, a.format); code != -1 {
 		return code
 	}
-	if a.set != "" || a.rm {
+	if a.set != "" || a.rm || a.expires != "" {
 		if err := changeUsageCredit(ctx, a, time.Now()); err != nil {
 			return verb.FailRuntime(streams, "usage credit", err)
 		}
@@ -317,6 +317,13 @@ func changeUsageCredit(ctx context.Context, a usageCreditArgs, now time.Time) er
 	if a.provider == "" || a.profile == "" || !login.Valid() || (a.set != "" && a.rm) {
 		return fmt.Errorf("--set or --rm needs --provider and --profile, and only one of the two")
 	}
+	grant := meter.Credit{Login: string(login), SetAt: now}
+	var err error
+	if !a.rm || a.expires != "" {
+		if grant, err = usageCreditGrant(a, grant, now); err != nil {
+			return err
+		}
+	}
 	store, err := gateway.OpenVaultStore(ctx, "")
 	if err != nil {
 		return err
@@ -329,18 +336,30 @@ func changeUsageCredit(ctx context.Context, a usageCreditArgs, now time.Time) er
 	if a.rm {
 		return usage.SaveCredits(store, book.Without(string(login)))
 	}
-	grant := meter.Credit{Login: string(login), SetAt: now}
-	if grant.Granted, err = usage.ParseUSD(a.set); err != nil {
-		return err
-	}
-	if a.expires != "" {
-		day, err := time.ParseInLocation("2006-01-02", a.expires, time.Local)
-		if err != nil {
-			return fmt.Errorf("--expires: %w", err)
-		}
-		grant.Expires = day.AddDate(0, 0, 1) // the named day is the last one the grant covers
-	}
 	return usage.SaveCredits(store, book.With(grant))
+}
+
+// usageCreditGrant fills the grant's amount and expiry from the flags, before any vault is opened.
+func usageCreditGrant(a usageCreditArgs, grant meter.Credit, now time.Time) (meter.Credit, error) {
+	if a.set == "" {
+		return grant, fmt.Errorf("--expires needs --set")
+	}
+	var err error
+	if grant.Granted, err = usage.ParseUSD(a.set); err != nil {
+		return grant, err
+	}
+	if a.expires == "" {
+		return grant, nil
+	}
+	day, err := time.ParseInLocation("2006-01-02", a.expires, time.Local)
+	if err != nil {
+		return grant, fmt.Errorf("--expires: %w", err)
+	}
+	grant.Expires = day.AddDate(0, 0, 1) // the named day is the last one the grant covers
+	if !grant.Expires.After(now) {
+		return grant, fmt.Errorf("--expires %s is already past; the grant would be expired", a.expires)
+	}
+	return grant, nil
 }
 
 func showUsageCredit(ctx context.Context, a usageCreditArgs, streams verb.IO) int {

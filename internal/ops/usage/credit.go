@@ -53,10 +53,14 @@ func SaveCredits(store OverlayStore, book meter.CreditBook) error {
 // ParseUSD reads a dollar amount such as 150 or 149.50 into micro-USD; it must be positive.
 func ParseUSD(s string) (meter.MicroUSD, error) {
 	usd, err := strconv.ParseFloat(strings.TrimPrefix(strings.TrimSpace(s), "$"), 64)
-	if err != nil || usd <= 0 || math.IsInf(usd, 0) || usd > 1e9 {
+	if err != nil || !(usd > 0 && usd <= 1e9) { // the negated form also refuses NaN
 		return 0, fmt.Errorf("invalid dollar amount %q", s)
 	}
-	return meter.MicroUSD(math.Round(usd * float64(meter.MicrosPerUSD))), nil
+	micro := meter.MicroUSD(math.Round(usd * float64(meter.MicrosPerUSD)))
+	if micro <= 0 {
+		return 0, fmt.Errorf("dollar amount %q rounds to zero; the smallest accepted amount is $%.6f", s, 1/float64(meter.MicrosPerUSD))
+	}
+	return micro, nil
 }
 
 // CreditSource joins the stored grants with the usage ledger; it satisfies budget.CreditSource.
