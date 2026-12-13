@@ -1,4 +1,4 @@
-package gateway
+package dbx
 
 import (
 	"context"
@@ -10,15 +10,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/host"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/auth"
-	dbx "github.com/edotau/claude-code/internal/provider/databricks"
+	provdbx "github.com/edotau/claude-code/internal/provider/databricks"
 	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/store/vault"
@@ -26,8 +26,8 @@ import (
 	"github.com/edotau/claude-code/internal/verb"
 )
 
-// NewDatabricksVerb returns the top-level "databricks" verb for profile listing, checks and sign-in.
-func NewDatabricksVerb() verb.Verb {
+// NewVerb returns the top-level "databricks" verb for profile listing, checks and sign-in.
+func NewVerb() verb.Verb {
 	return verb.Verb{
 		Name:    "databricks",
 		Summary: "list, check and sign in to Databricks workspace profiles",
@@ -35,23 +35,23 @@ func NewDatabricksVerb() verb.Verb {
 	}
 }
 
-var dbxValueFlags = []string{"profile", "p", "format", "port", "vault", "config", "remote", "out", "auth", "native", "host"}
+var valueFlags = []string{"profile", "p", "format", "port", "vault", "config", "remote", "out", "auth", "native", "host"}
 
 func runDatabricks(ctx context.Context, args []string, streams verb.IO) int {
-	spec := dbxSpec()
+	spec := verbSpec()
 	// A first word that is no subcommand is the model of a launch: `databricks claude-opus-5-5`.
-	sub, _, help := verb.ExtractSubcommand(args, dbxValueFlags)
+	sub, _, help := verb.ExtractSubcommand(args, valueFlags)
 	if _, known := spec.Find(sub); sub != "" && sub != "help" && !help && !known {
-		return runDbxLaunch(ctx, args, streams)
+		return runLaunch(ctx, args, streams)
 	}
 	return verb.Dispatch(ctx, args, streams, spec)
 }
 
-func dbxSpec() verb.Spec {
+func verbSpec() verb.Spec {
 	return verb.Spec{
 		Name:       "databricks",
 		Synopsis:   []string{"[MODEL] [flags] [-- claude args]", "<subcommand> [flags]", "<subcommand> -h"},
-		ValueFlags: dbxValueFlags,
+		ValueFlags: valueFlags,
 		Commands: []verb.Command{
 			{Name: "api", Group: "WORKSPACE", Args: "/api/<path>", Summary: "GET a workspace /api/ path as JSON", Run: runDbxAPI},
 			{Name: "check", Group: "AUTH", Summary: "auto-import config, probe credentials/listings, and verify models", Run: runDbxCheck},
@@ -64,50 +64,51 @@ func dbxSpec() verb.Spec {
 			{Name: "import", Group: "PROFILES", Args: "[<file>]", Summary: "group and seal ~/.databrickscfg into 3 workspace profiles", Run: runDbxImport},
 			{Name: "profiles", Group: "PROFILES", Summary: "list profiles from ~/.databrickscfg and the registry", Run: runDbxProfiles},
 		},
-		Flags:    launchFlagRows(true),
+		Flags:    gateway.LaunchFlagRows(true),
 		Notes:    []string{"Bare, or with a MODEL, starts Claude Code on a Databricks profile."},
-		Fallback: runDbxLaunch,
+		Fallback: runLaunch,
 	}
 }
 
-// DbxEnv is the vault (nil when unavailable and optional) and provider registry a subcommand needs.
-type DbxEnv struct {
+// runLaunch starts Claude Code on a Databricks profile; the help page is this verb's own.
+func runLaunch(ctx context.Context, args []string, streams verb.IO) int {
+	return gateway.RunDatabricksLaunch(ctx, args, streams, verbSpec().Help)
+}
+
+// Env is the vault (nil when unavailable and optional) and provider registry a subcommand needs.
+type Env struct {
 	Store *vault.Store
 	Reg   *registry.Registry
 }
 
-func OpenDbxEnv(ctx context.Context, vaultPath string, needVault bool) (DbxEnv, error) {
-	store, err := OpenVaultStore(ctx, vaultPath)
+// OpenEnv opens the vault (required only when needVault) and loads the provider registry over it.
+func OpenEnv(ctx context.Context, vaultPath string, needVault bool) (Env, error) {
+	store, err := gateway.OpenVaultStore(ctx, vaultPath)
 	if err != nil {
 		if needVault {
-			return DbxEnv{}, fmt.Errorf("open vault: %w", err)
+			return Env{}, fmt.Errorf("open vault: %w", err)
 		}
 		store = nil
 	}
-	reg, err := LoadProviderRegistry(store)
+	reg, err := gateway.LoadProviderRegistry(store)
 	if err != nil {
 		if store != nil {
 			_ = store.Close()
 		}
-		return DbxEnv{}, err
+		return Env{}, err
 	}
-	return DbxEnv{Store: store, Reg: reg}, nil
+	return Env{Store: store, Reg: reg}, nil
 }
 
-func (e DbxEnv) Close() {
+// Close releases the vault handle, if any.
+func (e Env) Close() {
 	if e.Store != nil {
 		_ = e.Store.Close()
 	}
 }
 
-func dbxServedCache() *inventory.ServedCache {
+func servedCache() *inventory.ServedCache {
 	return inventory.NewServedCache(filepath.Join(paths.StateDir(), "providers", "served-cache.json"), 0)
-}
-
-// listedModels is a login's cached listing; nil when nothing is cached, which proves nothing about its models.
-func listedModels(login string) []reach.ServedModel {
-	listing, _, _ := dbxServedCache().Get(login, time.Now())
-	return listing
 }
 
 func runDbxProfiles(ctx context.Context, args []string, streams verb.IO) int {
@@ -124,23 +125,24 @@ func runDbxProfiles(ctx context.Context, args []string, streams verb.IO) int {
 	if code := verb.CheckTextJSON(streams, "databricks profiles", pos, *format); code != -1 {
 		return code
 	}
-	env, err := OpenDbxEnv(ctx, *vaultPath, false)
+	env, err := OpenEnv(ctx, *vaultPath, false)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks profiles", err)
 	}
 	defer env.Close()
-	infos, err := dbx.ProfilesWith(*cfgPath, env.Reg)
+	infos, err := provdbx.ProfilesWith(*cfgPath, env.Reg)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks profiles", err)
 	}
 	if *format == "json" {
 		return verb.WriteJSONExit(streams, map[string]any{"schema": 1, "profiles": verb.NonNilSlice(infos)})
 	}
-	verb.WriteLine(streams.Out, FormatDbxProfiles(infos, ansi.ThemeFor(streams.Out)))
+	verb.WriteLine(streams.Out, FormatProfiles(infos, ansi.ThemeFor(streams.Out)))
 	return verb.ExitOK
 }
 
-func FormatDbxProfiles(infos []dbx.ProfileInfo, theme ansi.Theme) string {
+// FormatProfiles renders profile rows as a table; an empty list is a one-line hint.
+func FormatProfiles(infos []provdbx.ProfileInfo, theme ansi.Theme) string {
 	if len(infos) == 0 {
 		return "no Databricks profiles (add one to ~/.databrickscfg)"
 	}
@@ -151,7 +153,7 @@ func FormatDbxProfiles(infos []dbx.ProfileInfo, theme ansi.Theme) string {
 			state = "off"
 		}
 		rows = append(rows, []string{
-			p.Name, DbxOrDash(p.Host), DbxOrDash(string(p.Auth)), DbxOrDash(string(p.Billing)),
+			p.Name, OrDash(p.Host), OrDash(string(p.Auth)), OrDash(string(p.Billing)),
 			dbxProfileSource(p), state,
 		})
 	}
@@ -165,7 +167,7 @@ func FormatDbxProfiles(infos []dbx.ProfileInfo, theme ansi.Theme) string {
 	return tbl.Render()
 }
 
-func dbxProfileSource(p dbx.ProfileInfo) string {
+func dbxProfileSource(p provdbx.ProfileInfo) string {
 	switch {
 	case p.InConfig && p.InRegistry:
 		return "both"
@@ -175,7 +177,8 @@ func dbxProfileSource(p dbx.ProfileInfo) string {
 	return "config"
 }
 
-func DbxOrDash(s string) string {
+// OrDash trims a URL scheme and stands "-" in for an empty cell.
+func OrDash(s string) string {
 	s = strings.TrimSpace(strings.TrimPrefix(s, "https://"))
 	if s == "" {
 		return "-"
@@ -183,23 +186,35 @@ func DbxOrDash(s string) string {
 	return s
 }
 
-func ExecDbxCheck(ctx context.Context, env DbxEnv, profile string) ([]dbx.ProfileCheck, error) {
-	acq := auth.NewAcquirer(env.Store, nil)
-	cache := dbxServedCache()
-	if profile == "" {
-		return dbx.CheckAll(ctx, env.Reg, acq, cache)
+// ExecCheck checks every workspace (or one profile) with a fresh Acquirer over env's vault.
+func ExecCheck(ctx context.Context, env Env, profile string) ([]provdbx.ProfileCheck, error) {
+	return ExecCheckWith(ctx, env, profile, nil, provdbx.CheckOptions{})
+}
+
+// ExecCheckWith checks through acq when non-nil, so a following discovery reuses its in-memory tokens.
+// A one-profile check retries a cooling-down OAuth hold only when opts asks for it or forces a refresh.
+func ExecCheckWith(
+	ctx context.Context, env Env, profile string, acq *auth.Acquirer, opts provdbx.CheckOptions,
+) ([]provdbx.ProfileCheck, error) {
+	if acq == nil {
+		acq = auth.NewAcquirer(env.Store, nil)
 	}
-	prov, prof, err := dbx.ResolveProfile(env.Reg, route.ProfileID(profile))
+	cache := servedCache()
+	if profile == "" {
+		return provdbx.CheckAllWith(ctx, env.Reg, acq, cache, opts)
+	}
+	prov, prof, err := provdbx.ResolveProfile(env.Reg, route.ProfileID(profile))
 	if err != nil {
 		return nil, err
 	}
-	return []dbx.ProfileCheck{dbx.CheckProfile(ctx, prov, prof, acq, cache)}, nil
+	opts.CooldownRetry = opts.CooldownRetry || opts.ForceRefresh
+	return []provdbx.ProfileCheck{provdbx.CheckProfileWith(ctx, prov, prof, acq, cache, opts)}, nil
 }
 
 func runDbxLogin(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("databricks login", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var opts dbx.LoginOpts
+	var opts provdbx.LoginOpts
 	fs.StringVar(&opts.Profile, "profile", "", "profile to sign in (omit to sign in all workspaces)")
 	fs.StringVar(&opts.Profile, "p", "", "shorthand for --profile")
 	fs.BoolVar(&opts.User, "user", false, "force the user OAuth (PKCE) flow")
@@ -226,21 +241,21 @@ func runDbxLogin(ctx context.Context, args []string, streams verb.IO) int {
 	defer cancel()
 	closeOpener := configureDbxLoginOpener(ctx, &opts, *paste, *remote, *vaultPath, streams)
 	defer closeOpener()
-	env, err := OpenDbxEnv(ctx, *vaultPath, true)
+	env, err := OpenEnv(ctx, *vaultPath, true)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks login", err)
 	}
 	defer env.Close()
-	results, err := dbx.LoginAll(ctx, env.Reg, auth.NewAcquirer(env.Store, nil), opts)
+	results, err := provdbx.LoginAll(ctx, env.Reg, auth.NewAcquirer(env.Store, nil), opts)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks login", err)
 	}
 	return renderDbxLoginResults(streams, results, *format)
 }
 
-func renderDbxLoginResults(streams verb.IO, results []dbx.LoginResult, format string) int {
+func renderDbxLoginResults(streams verb.IO, results []provdbx.LoginResult, format string) int {
 	if format == "json" {
-		data, err := dbx.FormatLoginResultsJSON(results)
+		data, err := provdbx.FormatLoginResultsJSON(results)
 		if err != nil {
 			return verb.FailRuntime(streams, "databricks login", err)
 		}
@@ -256,17 +271,17 @@ func renderDbxLoginResults(streams verb.IO, results []dbx.LoginResult, format st
 	return verb.ExitOK
 }
 
-func renderOneDbxLogin(w io.Writer, res dbx.LoginResult) {
+func renderOneDbxLogin(w io.Writer, res provdbx.LoginResult) {
 	fmt.Fprintf(w, "signed in: %s (%s)  u2m: %s (%s)\n",
-		res.Profile, DbxOrDash(res.Host), DbxOrDash(res.Identity), DbxOrDash(res.Source))
+		res.Profile, OrDash(res.Host), OrDash(res.Identity), OrDash(res.Source))
 	if !res.ExpiresAt.IsZero() {
 		fmt.Fprintf(w, "u2m expires: %s  fingerprint: %s\n",
-			res.ExpiresAt.Local().Format("2006-01-02 15:04"), DbxOrDash(res.Fingerprint))
+			res.ExpiresAt.Local().Format("2006-01-02 15:04"), OrDash(res.Fingerprint))
 	} else if res.Fingerprint != "" {
 		fmt.Fprintf(w, "u2m fingerprint: %s\n", res.Fingerprint)
 	}
 	if res.M2MStatus == "ok" {
-		fmt.Fprintf(w, "m2m: ok (%s)  fingerprint: %s\n", res.M2MProfile, DbxOrDash(res.M2MFingerprint))
+		fmt.Fprintf(w, "m2m: ok (%s)  fingerprint: %s\n", res.M2MProfile, OrDash(res.M2MFingerprint))
 	}
 }
 
@@ -318,16 +333,16 @@ func runDbxAPI(ctx context.Context, args []string, streams verb.IO) int {
 		fmt.Fprintln(streams.Err, "claude-code databricks api: want exactly one /api/<path> argument")
 		return verb.ExitUsage
 	}
-	if err := dbx.ValidateAPIPath(pos[0]); err != nil {
+	if err := provdbx.ValidateAPIPath(pos[0]); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code databricks api: %v\n", err)
 		return verb.ExitUsage
 	}
-	env, err := OpenDbxEnv(ctx, *vaultPath, false)
+	env, err := OpenEnv(ctx, *vaultPath, false)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks api", err)
 	}
 	defer env.Close()
-	res, err := dbx.APIGet(ctx, env.Reg, auth.NewAcquirer(env.Store, nil), profile, pos[0])
+	res, err := provdbx.APIGet(ctx, env.Reg, auth.NewAcquirer(env.Store, nil), profile, pos[0])
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks api", err)
 	}
@@ -360,12 +375,12 @@ func runDbxToken(ctx context.Context, args []string, streams verb.IO) int {
 	if code := verb.CheckTextJSON(streams, "databricks token", pos, *format); code != -1 {
 		return code
 	}
-	env, err := OpenDbxEnv(ctx, *vaultPath, false)
+	env, err := OpenEnv(ctx, *vaultPath, false)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks token", err)
 	}
 	defer env.Close()
-	rep, value, err := dbx.FetchToken(ctx, env.Reg, auth.NewAcquirer(env.Store, nil), profile, reach.AuthKind(*kind))
+	rep, value, err := provdbx.FetchToken(ctx, env.Reg, auth.NewAcquirer(env.Store, nil), profile, reach.AuthKind(*kind))
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks token", err)
 	}
@@ -377,7 +392,7 @@ func runDbxToken(ctx context.Context, args []string, streams verb.IO) int {
 	if *format == "json" {
 		return verb.WriteJSONExit(streams, rep)
 	}
-	fmt.Fprintf(streams.Out, "profile: %s (%s)  auth: %s\n", rep.Profile, DbxOrDash(rep.Host), rep.Auth)
+	fmt.Fprintf(streams.Out, "profile: %s (%s)  auth: %s\n", rep.Profile, OrDash(rep.Host), rep.Auth)
 	if !rep.ExpiresAt.IsZero() {
 		fmt.Fprintf(streams.Out, "expires: %s\n", rep.ExpiresAt.Local().Format("2006-01-02 15:04"))
 	}
@@ -402,16 +417,16 @@ func runDbxExport(ctx context.Context, args []string, streams verb.IO) int {
 		fmt.Fprintf(streams.Err, "claude-code databricks export: unexpected arguments %q\n", pos)
 		return verb.ExitUsage
 	}
-	env, err := OpenDbxEnv(ctx, *vaultPath, false)
+	env, err := OpenEnv(ctx, *vaultPath, false)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks export", err)
 	}
 	defer env.Close()
-	infos, err := dbx.ProfilesWith(*cfgPath, env.Reg)
+	infos, err := provdbx.ProfilesWith(*cfgPath, env.Reg)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks export", err)
 	}
-	text := dbx.ExportConfig(infos)
+	text := provdbx.ExportConfig(infos)
 	if *out == "" {
 		_, _ = io.WriteString(streams.Out, text)
 		return verb.ExitOK
@@ -459,19 +474,19 @@ func runDbxImport(ctx context.Context, args []string, streams verb.IO) int {
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks import", err)
 	}
-	env, err := OpenDbxEnv(ctx, *vaultPath, *apply)
+	env, err := OpenEnv(ctx, *vaultPath, *apply)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks import", err)
 	}
 	defer env.Close()
-	rep, err := dbx.ImportAndSeal(ctx, cfg, env.Store, env.Reg, *apply)
+	rep, err := provdbx.ImportAndSeal(ctx, cfg, env.Store, env.Reg, *apply)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks import", err)
 	}
 	return renderDbxImportReport(streams, rep, *format)
 }
 
-func renderDbxImportReport(streams verb.IO, rep dbx.ImportReport, format string) int {
+func renderDbxImportReport(streams verb.IO, rep provdbx.ImportReport, format string) int {
 	if format == "json" {
 		return verb.WriteJSONExit(streams, rep)
 	}
@@ -485,14 +500,14 @@ func renderDbxImportReport(streams verb.IO, rep dbx.ImportReport, format string)
 			refs = "-"
 		}
 		fmt.Fprintf(streams.Out, "%-7s %-6s  %s  sections=%s  client_id=%s  secrets=[%s]\n",
-			ws.Action, ws.Profile, DbxOrDash(ws.Host), strings.Join(ws.Sections, ","), cid, refs)
+			ws.Action, ws.Profile, OrDash(ws.Host), strings.Join(ws.Sections, ","), cid, refs)
 	}
 	for _, sk := range rep.Skipped {
 		note := ""
 		if sk.Reason != "" {
 			note = "  (" + sk.Reason + ")"
 		}
-		fmt.Fprintf(streams.Out, "%-7s %s  %s%s\n", sk.Action, sk.Name, DbxOrDash(sk.Host), note)
+		fmt.Fprintf(streams.Out, "%-7s %s  %s%s\n", sk.Action, sk.Name, OrDash(sk.Host), note)
 	}
 	if len(rep.PurgedSecrets) > 0 {
 		verbWord := "would purge"

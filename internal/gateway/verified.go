@@ -46,6 +46,9 @@ func walFileStamp(path string) fileStamp {
 	return st
 }
 
+// ResetReachCache drops the in-process reach.db snapshot after a caller outside this package writes it.
+func ResetReachCache() { resetReachCache() }
+
 // resetReachCache drops the in-process reach.db snapshot after a write so same-second reads reload.
 func resetReachCache() {
 	reachCache.mu.Lock()

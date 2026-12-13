@@ -208,6 +208,7 @@ type discoverOpts struct {
 	vaultPath         string
 	allowedPrincipals map[route.ProfileID]map[reach.AuthKind]bool
 	progress          io.Writer
+	acq               *auth.Acquirer // shared with a preceding check so its in-memory tokens are reused; nil mints anew
 }
 
 // discoverRun is the input and caller one run works on.
@@ -257,7 +258,11 @@ func prepareDiscover(
 			return nil, errors.New("no catalog model is named by any profile listing")
 		}
 	}
-	lazy := &lazyVault{acq: auth.NewAcquirer(nil, nil), vaultPath: opt.vaultPath}
+	acq := opt.acq
+	if acq == nil {
+		acq = auth.NewAcquirer(nil, nil)
+	}
+	lazy := &lazyVault{acq: acq, vaultPath: opt.vaultPath}
 	gw, err := discoverGatewayGroup(ctx, reg, lazy, provider, &in, effGroup)
 	if err != nil {
 		return nil, err

@@ -34,6 +34,11 @@ type agyQuotaSnapshot struct {
 	exhausted  bool
 	remaining  float64
 	resetUntil time.Time
+	// Claude 3p bucket (Google AI Ultra): remaining defaults to 1 when agy reports no such bucket.
+	claudeRemaining  float64
+	claudeExhausted  bool
+	claudeResetUntil time.Time
+	claudePresent    bool
 }
 
 // probeAgyUsage executes `agy usage --json`; tests swap it for deterministic quota and sign-in simulation.
@@ -68,7 +73,7 @@ func cachedAgyQuota(ctx context.Context, now time.Time) agyQuotaSnapshot {
 	agyQuotaCache.mu.Unlock()
 
 	raw, ran, err := probeAgyUsage(ctx)
-	snap := agyQuotaSnapshot{probedAt: now}
+	snap := agyQuotaSnapshot{probedAt: now, remaining: 1, claudeRemaining: 1}
 	if ran && err != nil {
 		snap.signedOut = true
 	} else if ran && len(raw) > 0 {
@@ -106,32 +111,47 @@ type agyUsageDoc struct {
 }
 
 func parseAgyUsageQuota(raw []byte, now time.Time, threshold float64) agyQuotaSnapshot {
-	snap := agyQuotaSnapshot{probedAt: now, remaining: 1}
+	snap := agyQuotaSnapshot{probedAt: now, remaining: 1, claudeRemaining: 1}
 	var doc agyUsageDoc
 	if json.Unmarshal(raw, &doc) != nil {
 		return snap
 	}
 	for _, g := range doc.Command.Data.Groups {
-		isGeminiGroup := strings.Contains(strings.ToLower(g.Name), "gemini")
+		name := strings.ToLower(g.Name)
 		for _, b := range g.Buckets {
-			if (!isGeminiGroup && !strings.HasPrefix(strings.ToLower(b.ID), "gemini-")) || b.RemainingFraction == nil {
+			id := strings.ToLower(b.ID)
+			if b.RemainingFraction == nil {
 				continue
 			}
-			if *b.RemainingFraction < snap.remaining {
-				snap.remaining = *b.RemainingFraction
-			}
-			if *b.RemainingFraction <= threshold {
-				snap.exhausted = true
-				if ts, err := time.Parse(time.RFC3339, strings.TrimSpace(b.ResetTime)); err == nil && ts.After(snap.resetUntil) {
-					snap.resetUntil = ts
-				}
+			frac, reset := *b.RemainingFraction, strings.TrimSpace(b.ResetTime)
+			switch {
+			case strings.Contains(name, "gemini") || strings.HasPrefix(id, "gemini-"):
+				applyAgyBucket(&snap.remaining, &snap.exhausted, &snap.resetUntil, frac, reset, threshold)
+			case strings.Contains(name, "claude") || strings.HasPrefix(id, "3p-"):
+				snap.claudePresent = true
+				applyAgyBucket(&snap.claudeRemaining, &snap.claudeExhausted, &snap.claudeResetUntil, frac, reset, threshold)
 			}
 		}
 	}
 	if snap.exhausted && !snap.resetUntil.After(now) {
 		snap.resetUntil = now.Add(defaultAgyHoldWindow)
 	}
+	if snap.claudeExhausted && !snap.claudeResetUntil.After(now) {
+		snap.claudeResetUntil = now.Add(defaultAgyHoldWindow)
+	}
 	return snap
+}
+
+// applyAgyBucket folds one bucket into its quota group: the lowest fraction wins and the latest reset holds.
+func applyAgyBucket(remaining *float64, exhausted *bool, resetUntil *time.Time, frac float64, reset string, threshold float64) {
+	*remaining = min(*remaining, frac)
+	if frac > threshold {
+		return
+	}
+	*exhausted = true
+	if ts, err := time.Parse(time.RFC3339, reset); err == nil && ts.After(*resetUntil) {
+		*resetUntil = ts
+	}
 }
 
 func agyQuotaCached() bool {
@@ -150,14 +170,14 @@ func maybeApplyAgyGeminiQuota(
 	}
 }
 
-// applyAgyGeminiQuota stamps in-memory sign-in or quota holds onto Google agy CLI profiles from `agy usage --json`.
-func applyAgyGeminiQuota(
-	ctx context.Context, reg *registry.Registry, cat *models.Catalog,
-	logins map[route.LoginID]reach.LoginState, now time.Time,
-) {
+// agyClaudeModels are the Google AI Ultra Claude 3p models agy serves from its Claude bucket.
+var agyClaudeModels = []route.ModelID{"claude-opus-5-5", "claude-sonnet-5-5"}
+
+// agyTargets lists the enabled Google profiles whose status comes from the agy CLI.
+func agyTargets(reg *registry.Registry) []registry.ProfileSpec {
 	spec, ok := reg.Provider(route.ProviderGoogle)
 	if !ok || spec.Disabled {
-		return
+		return nil
 	}
 	var targets []registry.ProfileSpec
 	for _, prof := range reg.Accounts(route.ProviderGoogle) {
@@ -166,14 +186,26 @@ func applyAgyGeminiQuota(
 			targets = append(targets, prof)
 		}
 	}
+	return targets
+}
+
+// applyAgyGeminiQuota stamps in-memory sign-in or quota holds onto Google agy CLI profiles from `agy usage --json`.
+func applyAgyGeminiQuota(
+	ctx context.Context, reg *registry.Registry, cat *models.Catalog,
+	logins map[route.LoginID]reach.LoginState, now time.Time,
+) {
+	targets := agyTargets(reg)
 	if len(targets) == 0 {
 		return
 	}
 	snap := cachedAgyQuota(ctx, now)
-	if !snap.signedOut && !snap.exhausted {
+	if !snap.signedOut && !snap.exhausted && !snap.claudeExhausted {
 		return
 	}
-	geminiModels := catalogGeminiModels(cat)
+	var geminiIDs []route.ModelID
+	for _, m := range catalogGeminiModels(cat) {
+		geminiIDs = append(geminiIDs, m.ID)
+	}
 	for _, prof := range targets {
 		login := route.ProviderGoogle.Login(prof.ID)
 		st := logins[login]
@@ -183,17 +215,25 @@ func applyAgyGeminiQuota(
 			logins[login] = st
 			continue
 		}
-		if st.Models == nil {
-			st.Models = make(map[route.ModelID]reach.RouteState, len(geminiModels))
+		if snap.exhausted {
+			holdAgyModels(&st, geminiIDs, snap.resetUntil, now, "agy Gemini quota exhausted")
 		}
-		hold := reach.RouteState{
-			Healthy: false, StatusCode: 429, CooldownUntil: snap.resetUntil.UTC(), UpdatedAt: now.UTC(),
-			Reason: "agy Gemini quota exhausted",
-		}
-		for _, m := range geminiModels {
-			st.Models[m.ID] = hold
+		if snap.claudeExhausted {
+			holdAgyModels(&st, agyClaudeModels, snap.claudeResetUntil, now, "agy Claude 3p quota exhausted")
 		}
 		logins[login] = st
+	}
+}
+
+func holdAgyModels(st *reach.LoginState, ids []route.ModelID, until, now time.Time, reason string) {
+	if st.Models == nil {
+		st.Models = make(map[route.ModelID]reach.RouteState, len(ids))
+	}
+	hold := reach.RouteState{
+		Healthy: false, StatusCode: 429, CooldownUntil: until.UTC(), UpdatedAt: now.UTC(), Reason: reason,
+	}
+	for _, id := range ids {
+		st.Models[id] = hold
 	}
 }
 

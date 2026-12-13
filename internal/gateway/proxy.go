@@ -239,6 +239,13 @@ type lazyVault struct {
 	vaultPath string
 }
 
+// NewVaultAcquirer returns one Acquirer that opens vaultPath per access (shared lock to read, serialized exclusive
+// write) and keeps minted tokens and backoffs in memory, so several checks in one process mint each token once.
+func NewVaultAcquirer(vaultPath string) *auth.Acquirer {
+	lazy := &lazyVault{acq: auth.NewAcquirer(nil, nil), vaultPath: vaultPath}
+	return lazy.acq.Opening(lazy.open)
+}
+
 // open is the daemon's auth.Opener: a read takes the shared file lock, a write the exclusive one under mu.
 func (v *lazyVault) open(ctx context.Context, write bool) (*vault.Store, func(), error) {
 	if !write {

@@ -1,4 +1,4 @@
-package gateway
+package dbx
 
 import (
 	"cmp"
@@ -18,7 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/provider/auth"
-	dbx "github.com/edotau/claude-code/internal/provider/databricks"
+	provdbx "github.com/edotau/claude-code/internal/provider/databricks"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
@@ -67,20 +67,20 @@ func runDbxEnv(ctx context.Context, args []string, streams verb.IO) int {
 
 func resolveDbxEnvForVerb(
 	ctx context.Context, vaultPath, profile, kind, cmdName string, streams verb.IO,
-) (dbx.EnvResolution, int) {
-	env, err := OpenDbxEnv(ctx, vaultPath, false)
+) (provdbx.EnvResolution, int) {
+	env, err := OpenEnv(ctx, vaultPath, false)
 	if err != nil {
-		return dbx.EnvResolution{}, verb.FailRuntime(streams, cmdName, err)
+		return provdbx.EnvResolution{}, verb.FailRuntime(streams, cmdName, err)
 	}
 	defer env.Close()
-	res, err := dbx.ResolveEnv(ctx, env.Reg, auth.NewAcquirer(env.Store, nil), profile, reach.AuthKind(kind))
+	res, err := provdbx.ResolveEnv(ctx, env.Reg, auth.NewAcquirer(env.Store, nil), profile, reach.AuthKind(kind))
 	if err != nil {
-		return dbx.EnvResolution{}, verb.FailRuntime(streams, cmdName, err)
+		return provdbx.EnvResolution{}, verb.FailRuntime(streams, cmdName, err)
 	}
 	return res, -1
 }
 
-func renderDbxEnv(streams verb.IO, res dbx.EnvResolution, format string, doExport bool) int {
+func renderDbxEnv(streams verb.IO, res provdbx.EnvResolution, format string, doExport bool) int {
 	tok := res.Env["DATABRICKS_TOKEN"]
 	if format == "json" {
 		shownEnv := map[string]string{
@@ -118,7 +118,7 @@ func renderDbxEnv(streams verb.IO, res dbx.EnvResolution, format string, doExpor
 }
 
 func execNativeDatabricks(
-	ctx context.Context, nativePath string, res dbx.EnvResolution, argv []string, streams verb.IO,
+	ctx context.Context, nativePath string, res provdbx.EnvResolution, argv []string, streams verb.IO,
 ) int {
 	bin := strings.TrimSpace(nativePath)
 	if bin == "" {
@@ -174,12 +174,12 @@ func runDbxCredential(ctx context.Context, args []string, streams verb.IO) int {
 		fmt.Fprintf(streams.Err, "claude-code databricks credential: unexpected arguments %q\n", pos)
 		return verb.ExitUsage
 	}
-	env, err := OpenDbxEnv(ctx, *vaultPath, false)
+	env, err := OpenEnv(ctx, *vaultPath, false)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks credential", err)
 	}
 	defer env.Close()
-	raw, err := dbx.CredentialJSON(ctx, env.Reg, auth.NewAcquirer(env.Store, nil), cmp.Or(*hostFlag, profile), reach.AuthKind(*kind))
+	raw, err := provdbx.CredentialJSON(ctx, env.Reg, auth.NewAcquirer(env.Store, nil), cmp.Or(*hostFlag, profile), reach.AuthKind(*kind))
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks credential", err)
 	}

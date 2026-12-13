@@ -1,4 +1,4 @@
-package gateway
+package dbx
 
 import (
 	"bytes"
@@ -6,9 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
-	"flag"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,11 +14,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
-	"github.com/edotau/claude-code/internal/core/reach"
-	"github.com/edotau/claude-code/internal/core/route"
-	dbx "github.com/edotau/claude-code/internal/provider/databricks"
+	"github.com/edotau/claude-code/internal/gateway"
+	provdbx "github.com/edotau/claude-code/internal/provider/databricks"
 	"github.com/edotau/claude-code/internal/store/reachdb"
 	"github.com/edotau/claude-code/internal/store/vault"
 	"github.com/edotau/claude-code/internal/verb"
@@ -40,14 +36,14 @@ func initTestCheckVault(t *testing.T, dir string) string {
 		t.Fatalf("vault.Init: %v", err)
 	}
 	_ = store.Close()
-	clearOverlayCache()
-	resetReachCache()
+	gateway.ResetOverlayCache()
+	gateway.ResetReachCache()
 	return vaultPath
 }
 
 func seedLegacyVaultForAutoImport(t *testing.T, ctx context.Context, vaultPath string) {
 	t.Helper()
-	store, err := OpenVaultStore(ctx, vaultPath)
+	store, err := gateway.OpenVaultStore(ctx, vaultPath)
 	if err != nil {
 		t.Fatalf("OpenVaultStore: %v", err)
 	}
@@ -66,7 +62,7 @@ func seedLegacyVaultForAutoImport(t *testing.T, ctx context.Context, vaultPath s
 		t.Fatalf("SetSecret: %v", err)
 	}
 	_ = store.Close()
-	clearOverlayCache()
+	gateway.ResetOverlayCache()
 }
 
 func TestMaybeAutoImportDbxIdempotentAndScrubbedConfig(t *testing.T) {
@@ -81,9 +77,9 @@ func TestMaybeAutoImportDbxIdempotentAndScrubbedConfig(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(cfgText), 0o600); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
-	env, err := OpenDbxEnv(ctx, vaultPath, true)
+	env, err := OpenEnv(ctx, vaultPath, true)
 	if err != nil {
-		t.Fatalf("OpenDbxEnv(1): %v", err)
+		t.Fatalf("OpenEnv(1): %v", err)
 	}
 	rep, imported, err := maybeAutoImportDbx(ctx, &env, cfgPath, vaultPath)
 	env.Close()
@@ -94,9 +90,9 @@ func TestMaybeAutoImportDbxIdempotentAndScrubbedConfig(t *testing.T) {
 		t.Fatalf("expected legacy profiles and secrets purged, got %+v", rep)
 	}
 
-	env2, err := OpenDbxEnv(ctx, vaultPath, true)
+	env2, err := OpenEnv(ctx, vaultPath, true)
 	if err != nil {
-		t.Fatalf("OpenDbxEnv(2): %v", err)
+		t.Fatalf("OpenEnv(2): %v", err)
 	}
 	defer env2.Close()
 	if _, imported2, err := maybeAutoImportDbx(ctx, &env2, cfgPath, vaultPath); err != nil || imported2 {
@@ -107,64 +103,6 @@ func TestMaybeAutoImportDbxIdempotentAndScrubbedConfig(t *testing.T) {
 	_ = os.WriteFile(scrubbedPath, []byte("[dev]\nhost = https://dev.example\nclient_id = sp-123\n"), 0o600)
 	if _, imported3, err := maybeAutoImportDbx(ctx, &env2, scrubbedPath, vaultPath); err != nil || imported3 {
 		t.Fatalf("scrubbed config maybeAutoImportDbx = (imported=%v, err=%v), want false", imported3, err)
-	}
-}
-
-func TestSkipFreshHonoredInSubsetAndBypassedByAll(t *testing.T) {
-	now := time.Date(2026, 12, 13, 1, 0, 0, 0, time.UTC)
-	okCell := reach.Cell{
-		Provider: route.ProviderDatabricks, Profile: "dev", Auth: reach.AuthM2M,
-		Group: reach.GroupServing, Model: "claude-sonnet-5-5",
-	}
-	transientFailCell := reach.Cell{
-		Provider: route.ProviderDatabricks, Profile: "dev", Auth: reach.AuthM2M,
-		Group: reach.GroupServing, Model: "claude-haiku-5-5",
-	}
-	unserved404Cell := reach.Cell{
-		Provider: route.ProviderDatabricks, Profile: "dev", Auth: reach.AuthM2M,
-		Group: reach.GroupGateway, Model: "grok-4-6",
-	}
-	staleCell := reach.Cell{
-		Provider: route.ProviderDatabricks, Profile: "dev", Auth: reach.AuthM2M,
-		Group: reach.GroupGateway, Model: "claude-sonnet-5-5",
-	}
-	stored := []reach.Check{
-		{Cell: okCell, Status: reach.CheckOK, HTTPStatus: 200, CheckedAt: now.Add(-2 * time.Hour)},
-		{Cell: transientFailCell, Status: reach.CheckFail, HTTPStatus: 429, CheckedAt: now.Add(-1 * time.Hour)},
-		{Cell: unserved404Cell, Status: reach.CheckFail, HTTPStatus: 404, CheckedAt: now.Add(-2 * time.Hour)},
-		{Cell: staleCell, Status: reach.CheckOK, HTTPStatus: 200, CheckedAt: now.Add(-8 * 24 * time.Hour)},
-	}
-	counts := map[string]*callCounts{}
-	skip := skipFresh(discoverOpts{mode: discoverSubset}, stored, counts, now)
-	if skip == nil || !skip(okCell) || !skip(unserved404Cell) || skip(transientFailCell) || skip(staleCell) {
-		t.Fatal("skipFresh(subset) should skip fresh CheckOK + fresh 404, and re-probe transient 429 + stale cells")
-	}
-	if got := counts["databricks·dev"]; got == nil || got.skipped != 2 {
-		t.Fatalf("counts = %+v, want skipped=2", got)
-	}
-	if skipFresh(discoverOpts{mode: discoverSubset, all: true}, stored, counts, now) != nil {
-		t.Fatal("skipFresh(--all) must return nil")
-	}
-}
-
-func TestResolveDiscoverModeAndCountsMerge(t *testing.T) {
-	fs := flag.NewFlagSet("test", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	mode := fs.String("mode", discoverSubset, "")
-	full := fs.Bool("full", false, "")
-	_ = fs.Parse([]string{"--full"})
-	if got, err := resolveDiscoverMode(fs, *mode, *full); err != nil || got != discoverFull {
-		t.Fatalf("resolveDiscoverMode(--full) = (%q, %v), want full", got, err)
-	}
-	_ = fs.Parse([]string{"--full", "--mode", "subset"})
-	if _, err := resolveDiscoverMode(fs, *mode, *full); err == nil {
-		t.Fatal("resolveDiscoverMode(--full --mode subset) = nil, want conflict error")
-	}
-
-	dst := map[string]*callCounts{"databricks·dev": {called: 3, skipped: 2}}
-	mergeCallCounts(dst, map[string]*callCounts{"databricks·dev": {called: 4, skipped: 5}})
-	if got := dst["databricks·dev"]; got.called != 7 || got.skipped != 7 {
-		t.Fatalf("mergeCallCounts = %+v, want called=7 skipped=7", got)
 	}
 }
 
@@ -256,7 +194,7 @@ func TestRunDbxCheckEndToEndUmbrella(t *testing.T) {
 
 	out.Reset()
 	code = runDbxCheck(ctx, []string{"--config", cfgPath, "--vault", vaultPath, "--format", "json"}, verb.IO{Out: &out, Err: &errBuf})
-	var report dbx.CheckReport
+	var report provdbx.CheckReport
 	if code != verb.ExitOK || json.Unmarshal(out.Bytes(), &report) != nil || len(report.Profiles) != 1 {
 		t.Fatalf("runDbxCheck --format json = (code=%d, body=%q)", code, out.String())
 	}

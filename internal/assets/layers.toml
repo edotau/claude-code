@@ -310,8 +310,9 @@ within = "isolated"
 
 [[layer]]
 name   = "cli"
-dirs   = ["internal/cli/**", "internal/verb/**", "internal/tui/**", "internal/gateway/**", "internal/agents/**"]
-about  = "verb table, flag parsing, interactive menu and TUI; the verb kit, TUI, and the gateway and agents verb packages"
+dirs   = ["internal/cli/**", "internal/verb/**", "internal/tui/**", "internal/gateway/**", "internal/agents/**",
+          "internal/dbx/**"]
+about  = "verb table, flag parsing, interactive menu and TUI; the verb kit, TUI, and the gateway, dbx and agents verb packages"
 within = "free"
 
 [[layer]]
@@ -350,7 +351,7 @@ why    = "/usage, the status line and the VS Code Usage panel read the usage rep
 [[surface]]
 name   = "databricks-editors"
 when   = ["internal/provider/databricks/**", "internal/provider/**", "internal/assets/providers/**",
-          "internal/assets/routing/**", "internal/gateway/databricks.go", "internal/cli/configure.go",
+          "internal/assets/routing/**", "internal/dbx/**", "internal/cli/configure.go",
           "internal/tools/vendorcfg/vscode/**"]
 verify = ["internal/tools/vendorcfg/vscode/**", "internal/cli/configure.go", "internal/ops/configure/models.go",
           "vscode/databricks-models/**"]

@@ -97,20 +97,21 @@ func runLaunchVerb(ctx context.Context, s launchSpec, args []string, streams ver
 	return runLaunch(ctx, s.verb, s.agent, lf, streams)
 }
 
-// runDbxLaunch is the bare `databricks [MODEL] [flags] [-- args]` form: Claude Code on a Databricks profile.
-func runDbxLaunch(ctx context.Context, args []string, streams verb.IO) int {
+// RunDatabricksLaunch is the bare `databricks [MODEL] [flags] [-- args]` form: Claude Code on a Databricks profile.
+// help paints the databricks verb's usage page, which the caller's spec owns.
+func RunDatabricksLaunch(ctx context.Context, args []string, streams verb.IO, help func(io.Writer)) int {
 	var model string
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		model, args = args[0], args[1:]
 	}
-	lf, help, err := parseLaunchArgs(args)
-	if help {
-		verb.PaintUsage(streams.Out, dbxSpec().Help)
+	lf, wantHelp, err := parseLaunchArgs(args)
+	if wantHelp {
+		verb.PaintUsage(streams.Out, help)
 		return verb.ExitOK
 	}
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code databricks: %v\n", err)
-		verb.PaintUsage(streams.Err, dbxSpec().Help)
+		verb.PaintUsage(streams.Err, help)
 		return verb.ExitUsage
 	}
 	if lf.desktop {
@@ -978,7 +979,7 @@ func printLaunchUsage(w io.Writer, s launchSpec) {
 	if s.verb == "anthropic" {
 		usage = append(usage, "science [--port N] [--dry-run] [claude-science args...]")
 	}
-	verb.WriteHelpPage(w, s.verb, usage, verb.FlagItems(launchFlagRows(false)), []string{
+	verb.WriteHelpPage(w, s.verb, usage, verb.FlagItems(LaunchFlagRows(false)), []string{
 		"With no --profile or --provider the vendor CLI runs on its own login. With one,",
 		"the route comes from the same plan as `gateway resolve`, through the loopback",
 		"proxy or direct as the route says. The first argument the launcher does not own,",
@@ -986,8 +987,8 @@ func printLaunchUsage(w io.Writer, s launchSpec) {
 	})
 }
 
-// launchFlagRows lists the launcher's own flags; they are parsed by hand, so no flag.FlagSet can list them.
-func launchFlagRows(desktop bool) []verb.HelpRow {
+// LaunchFlagRows lists the launcher's own flags; they are parsed by hand, so no flag.FlagSet can list them.
+func LaunchFlagRows(desktop bool) []verb.HelpRow {
 	rows := []verb.HelpRow{
 		{Name: "--account", Summary: "select a profile by account handle (e.g. @edotau)"},
 		{Name: "--ai-gateway", Summary: "shorthand for --provider ai-gateway"},
