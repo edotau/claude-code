@@ -2,6 +2,7 @@ package shared
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -33,6 +34,11 @@ type Frame struct {
 	Data  []byte
 }
 
+var (
+	colon = []byte(":")
+	space = []byte(" ")
+)
+
 // Reader parses SSE frames, retaining the existing 32 MiB line limit.
 type Reader struct {
 	scan   *bufio.Scanner
@@ -48,33 +54,37 @@ func NewReader(r io.Reader) *Reader {
 
 func (r *Reader) Next() (Frame, error) {
 	var frame Frame
-	var data []string
+	hasData := false
 	if r.closed {
 		return frame, io.EOF
 	}
 	for r.scan.Scan() {
-		line := r.scan.Text()
-		if line == "" {
-			if len(data) > 0 {
-				frame.Data = []byte(strings.Join(data, "\n"))
+		line := r.scan.Bytes()
+		if len(line) == 0 {
+			if hasData {
 				return frame, nil
 			}
 			frame = Frame{}
 		}
-		key, value, _ := strings.Cut(line, ":")
-		value = strings.TrimPrefix(value, " ")
-		switch key {
+		key, value, _ := bytes.Cut(line, colon)
+		value = bytes.TrimPrefix(value, space)
+		switch string(key) {
 		case "event":
-			frame.Event = value
+			frame.Event = string(value)
 		case "data":
-			data = append(data, value)
+			if hasData {
+				frame.Data = append(frame.Data, '\n')
+			} else {
+				frame.Data = make([]byte, 0, len(value))
+				hasData = true
+			}
+			frame.Data = append(frame.Data, value...)
 		}
 	}
 	if err := r.scan.Err(); err != nil {
 		return frame, err
 	}
-	if len(data) > 0 {
-		frame.Data = []byte(strings.Join(data, "\n"))
+	if hasData {
 		return frame, nil
 	}
 	return frame, io.EOF
