@@ -94,13 +94,24 @@ func (s *Scrubber) MatchCount(in string) int {
 }
 
 func (s *Scrubber) spans(in string, includeOpenPEM bool) []matchSpan {
+	return s.spansWithTokens(in, includeOpenPEM, tokenMatches(in))
+}
+
+func tokenMatches(in string) [][]int {
+	if !hasAnyTokenPrefix(in) {
+		return nil
+	}
+	return tokenPattern.FindAllStringIndex(in, -1)
+}
+
+func (s *Scrubber) spansWithTokens(in string, includeOpenPEM bool, tokens [][]int) []matchSpan {
 	var spans []matchSpan
 	if strings.Contains(in, pemBeginMarker) {
 		spans = pemSpans(in, includeOpenPEM)
 	}
-	if hasAnyTokenPrefix(in) {
-		for _, pair := range tokenPattern.FindAllStringIndex(in, -1) {
-			spans = append(spans, matchSpan{pair[0], pair[1]})
+	for _, pair := range tokens {
+		if pair[0] < len(in) {
+			spans = append(spans, matchSpan{pair[0], min(pair[1], len(in))})
 		}
 	}
 	if s != nil {

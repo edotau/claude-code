@@ -176,21 +176,38 @@ func (r *Registry) hasLocked(name string) bool {
 
 // Get returns the registered tool by name, materializing a lazy tool on first access.
 func (r *Registry) Get(name string) (capability.FunctionTool, bool) {
-	tool, err := r.resolveTool(strings.TrimSpace(name))
+	name = strings.TrimSpace(name)
+	tool, err := r.resolveTool(name, r.lookupTool(name))
 	return tool, err == nil && tool != nil
 }
 
-func (r *Registry) resolveTool(name string) (capability.FunctionTool, error) {
+type registryTool struct {
+	tool capability.FunctionTool
+	lazy *lazyToolEntry
+	spec capability.ToolSpec
+}
+
+func (r *Registry) lookupTool(name string) registryTool {
 	r.mu.RLock()
-	if tool, ok := r.tools[name]; ok {
-		r.mu.RUnlock()
-		return tool, nil
-	}
-	entry, lazy := r.loaders[name]
+	tool, entry := r.tools[name], r.loaders[name]
 	r.mu.RUnlock()
-	if !lazy {
-		return nil, nil
+	found := registryTool{tool: tool, lazy: entry}
+	if tool != nil {
+		found.spec = tool.Spec()
+		if found.spec.Name == "" {
+			found.spec.Name = name
+		}
+	} else if entry != nil {
+		found.spec = entry.spec
 	}
+	return found
+}
+
+func (r *Registry) resolveTool(name string, found registryTool) (capability.FunctionTool, error) {
+	if found.tool != nil || found.lazy == nil {
+		return found.tool, nil
+	}
+	entry := found.lazy
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 	if entry.tool != nil {
@@ -263,18 +280,17 @@ func isRetryEligibleSpec(spec capability.ToolSpec) bool {
 // CallTool resolves name, applies configured timeout and middleware, and normalizes errors into *capability.ToolError.
 func (r *Registry) CallTool(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
 	trimmed := strings.TrimSpace(name)
-	spec, hasSpec := r.Spec(trimmed)
+	found := r.lookupTool(trimmed)
 	if len(r.middleware) == 0 {
-		return r.invokeSpec(ctx, name, trimmed, spec, hasSpec, args)
+		return r.invokeSpec(ctx, name, trimmed, found, args)
 	}
-	ctx = withSpecRetryAllowed(ctx, hasSpec && isRetryEligibleSpec(spec))
+	ctx = withSpecRetryAllowed(ctx, isRetryEligibleSpec(found.spec))
 	var call CallFunc = func(c context.Context, n string, a map[string]any) (map[string]any, error) {
 		if n == name {
-			return r.invokeSpec(c, n, trimmed, spec, hasSpec, a)
+			return r.invokeSpec(c, n, trimmed, found, a)
 		}
 		t := strings.TrimSpace(n)
-		s, ok := r.Spec(t)
-		return r.invokeSpec(c, n, t, s, ok, a)
+		return r.invokeSpec(c, n, t, r.lookupTool(t), a)
 	}
 	for _, wrap := range slices.Backward(r.middleware) {
 		if wrap != nil {
@@ -285,12 +301,13 @@ func (r *Registry) CallTool(ctx context.Context, name string, args map[string]an
 }
 
 func (r *Registry) invokeSpec(
-	ctx context.Context, name, trimmed string, spec capability.ToolSpec, hasSpec bool, args map[string]any,
+	ctx context.Context, name, trimmed string, found registryTool, args map[string]any,
 ) (map[string]any, error) {
-	cacheable := r.cache != nil && hasSpec && spec.Idempotent && spec.Cacheable
-	var cacheKey string
+	cacheable := r.cache != nil && found.spec.Idempotent && found.spec.Cacheable
+	var buf [256]byte
+	var cacheKey []byte
 	if cacheable {
-		if k, ok := buildCacheKey(trimmed, args); ok {
+		if k, ok := buildCacheKey(buf[:0], trimmed, args); ok {
 			cacheKey = k
 			if hit, found := r.cache.get(cacheKey); found {
 				return hit, nil
@@ -299,7 +316,7 @@ func (r *Registry) invokeSpec(
 			cacheable = false
 		}
 	}
-	tool, err := r.resolveTool(trimmed)
+	tool, err := r.resolveTool(trimmed, found)
 	if err != nil {
 		return nil, err
 	}
@@ -373,28 +390,31 @@ func newToolCache(ttl time.Duration, maxSize int) *toolCache {
 	return &toolCache{ttl: ttl, maxSize: maxSize, entries: make(map[string]cachedToolResult)}
 }
 
-func (c *toolCache) get(key string) (map[string]any, bool) {
+func (c *toolCache) get(key []byte) (map[string]any, bool) {
+	now := time.Now()
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	ent, ok := c.entries[key]
-	if !ok {
-		return nil, false
+	ent, ok := c.entries[string(key)]
+	if ok && now.After(ent.expiresAt) {
+		delete(c.entries, string(key))
+		ok = false
 	}
-	if time.Now().After(ent.expiresAt) {
-		delete(c.entries, key)
+	c.mu.Unlock()
+	if !ok {
 		return nil, false
 	}
 	return cloneMap(ent.value), true
 }
 
-func (c *toolCache) put(key string, val map[string]any) {
+func (c *toolCache) put(key []byte, val map[string]any) {
+	cached := cloneMap(val)
+	storedKey := string(key)
 	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, exists := c.entries[key]; !exists && len(c.entries) >= c.maxSize {
+	if _, exists := c.entries[storedKey]; !exists && len(c.entries) >= c.maxSize {
 		c.evictOneLocked(now)
 	}
-	c.entries[key] = cachedToolResult{value: cloneMap(val), expiresAt: now.Add(c.ttl)}
+	c.entries[storedKey] = cachedToolResult{value: cached, expiresAt: now.Add(c.ttl)}
 }
 
 func (c *toolCache) evictOneLocked(now time.Time) {
@@ -420,78 +440,73 @@ func (c *toolCache) clear() {
 	c.mu.Unlock()
 }
 
-func buildCacheKey(name string, args map[string]any) (string, bool) {
+func buildCacheKey(buf []byte, name string, args map[string]any) ([]byte, bool) {
+	buf = append(append(buf, name...), 0)
 	if len(args) == 0 {
-		return name + "\x00{}", true
+		return append(buf, "{}"...), true
 	}
-	if k, handled, ok := buildPrimitiveCacheKey(name, args); handled {
+	if k, handled, ok := buildPrimitiveCacheKey(buf, args); handled {
 		return k, ok
 	}
 	raw, err := json.Marshal(args)
 	if err != nil {
-		return "", false
+		return nil, false
 	}
-	return name + "\x00" + string(raw), true
+	return append(buf, raw...), true
 }
 
-func buildPrimitiveCacheKey(name string, args map[string]any) (key string, handled, ok bool) {
+func buildPrimitiveCacheKey(buf []byte, args map[string]any) (key []byte, handled, ok bool) {
 	if len(args) > 8 {
-		return "", false, false
+		return nil, false, false
 	}
 	var keyBuf [8]string
 	keys := keyBuf[:0]
 	for k := range args {
 		keys = append(keys, k)
 	}
-	if len(keys) > 1 {
-		slices.Sort(keys)
-	}
-	var b strings.Builder
-	b.Grow(len(name) + 3 + len(keys)*16)
-	b.WriteString(name)
-	b.WriteString("\x00{")
-	var scratch [64]byte
+	slices.Sort(keys)
+	buf = append(buf, '{')
 	for i, k := range keys {
 		if i > 0 {
-			b.WriteByte(',')
+			buf = append(buf, ',')
 		}
-		b.Write(strconv.AppendQuote(scratch[:0], k))
-		b.WriteByte(':')
-		h, valid := writePrimitiveVal(&b, scratch[:0], args[k])
+		buf = strconv.AppendQuote(buf, k)
+		buf = append(buf, ':')
+		var h, valid bool
+		buf, h, valid = appendPrimitiveVal(buf, args[k])
 		if !h {
-			return "", false, false
+			return nil, false, false
 		}
 		if !valid {
-			return "", true, false
+			return nil, true, false
 		}
 	}
-	b.WriteByte('}')
-	return b.String(), true, true
+	return append(buf, '}'), true, true
 }
 
-func writePrimitiveVal(b *strings.Builder, scratch []byte, v any) (handled, ok bool) {
+func appendPrimitiveVal(buf []byte, v any) (out []byte, handled, ok bool) {
 	switch x := v.(type) {
 	case nil:
-		b.WriteString("null")
+		buf = append(buf, "null"...)
 	case bool:
-		b.Write(strconv.AppendBool(scratch, x))
+		buf = strconv.AppendBool(buf, x)
 	case string:
-		b.Write(strconv.AppendQuote(scratch, x))
+		buf = strconv.AppendQuote(buf, x)
 	case int:
-		b.Write(strconv.AppendInt(scratch, int64(x), 10))
+		buf = strconv.AppendInt(buf, int64(x), 10)
 	case int64:
-		b.Write(strconv.AppendInt(scratch, x, 10))
+		buf = strconv.AppendInt(buf, x, 10)
 	case uint64:
-		b.Write(strconv.AppendUint(scratch, x, 10))
+		buf = strconv.AppendUint(buf, x, 10)
 	case float64:
 		if math.IsNaN(x) || math.IsInf(x, 0) {
-			return true, false
+			return nil, true, false
 		}
-		b.Write(strconv.AppendFloat(scratch, x, 'g', -1, 64))
+		buf = strconv.AppendFloat(buf, x, 'g', -1, 64)
 	default:
-		return false, false
+		return nil, false, false
 	}
-	return true, true
+	return buf, true, true
 }
 
 func cloneMap(src map[string]any) map[string]any {

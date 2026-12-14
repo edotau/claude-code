@@ -100,7 +100,7 @@ type adaptiveSample struct {
 	inflight int
 	limit    int
 	waiters  int
-	ok       bool
+	outcome  Outcome
 }
 
 type adaptiveWaiter struct {
@@ -153,6 +153,7 @@ type AdaptiveLimiter struct {
 	trimGradient         float64
 	backoffFactor        float64
 	nowFn                func() time.Time
+	epoch                time.Time
 
 	limitShadow atomic.Int32
 
@@ -175,8 +176,6 @@ type AdaptiveLimiter struct {
 	scaleTotal       int64
 	winTotal         int
 	winOK            int
-	winThrottle      int
-	winErr           int
 	hasScaled        bool
 	lastScaleNano    int64
 	hasThrottled     bool
@@ -209,6 +208,9 @@ func NewAdaptiveLimiter(cfg AdaptiveConfig) *AdaptiveLimiter {
 		cooldownNano: cooldown.Nanoseconds(), throttleCooldownNano: throttleCD.Nanoseconds(),
 		targetGradient: targetG, trimGradient: trimG, backoffFactor: backoff, nowFn: cfg.Now,
 		curLimit: initL, peakLimit: initL, ssthresh: maxL, auto: true, gradient: 1.0,
+	}
+	if cfg.Now == nil {
+		l.epoch = time.Now()
 	}
 	l.limitShadow.Store(int32(initL))
 	return l
@@ -282,10 +284,11 @@ func (l *AdaptiveLimiter) SetAuto(enabled bool) {
 
 // SetManual pins the concurrency limit to n (clamped to [Min .. Max]), waking waiters if raised.
 func (l *AdaptiveLimiter) SetManual(n int) {
+	now := l.nowNano()
 	l.mu.Lock()
 	next := min(l.maxLimit, max(l.minLimit, n))
 	if next != l.curLimit {
-		l.applyScaleLocked(l.nowNano(), next, ScaleManual)
+		l.applyScaleLocked(now, next, ScaleManual)
 	}
 	l.wakeLocked()
 	l.mu.Unlock()
@@ -293,6 +296,7 @@ func (l *AdaptiveLimiter) SetManual(n int) {
 
 // TryAcquire claims a lease immediately without blocking; returns (Lease, true) if capacity is free.
 func (l *AdaptiveLimiter) TryAcquire() (Lease, bool) {
+	start := l.startClock(l.minLimit < l.maxLimit)
 	l.mu.Lock()
 	if l.inflight >= l.curLimit {
 		l.mu.Unlock()
@@ -302,9 +306,8 @@ func (l *AdaptiveLimiter) TryAcquire() (Lease, bool) {
 	if l.inflight > l.peakInflight {
 		l.peakInflight = l.inflight
 	}
-	adaptive := l.auto && l.minLimit < l.maxLimit
 	l.mu.Unlock()
-	return Lease{lim: l, startNano: l.startClock(adaptive)}, true
+	return Lease{lim: l, startNano: start}, true
 }
 
 // Acquire reserves one concurrency lease, blocking FIFO until capacity opens or ctx ends.
@@ -312,15 +315,15 @@ func (l *AdaptiveLimiter) Acquire(ctx context.Context) (Lease, error) {
 	if err := ctx.Err(); err != nil {
 		return Lease{}, err
 	}
+	start := l.startClock(l.minLimit < l.maxLimit)
 	l.mu.Lock()
 	if l.inflight < l.curLimit {
 		l.inflight++
 		if l.inflight > l.peakInflight {
 			l.peakInflight = l.inflight
 		}
-		adaptive := l.auto && l.minLimit < l.maxLimit
 		l.mu.Unlock()
-		return Lease{lim: l, startNano: l.startClock(adaptive)}, nil
+		return Lease{lim: l, startNano: start}, nil
 	}
 	w := acquireWaiter()
 	l.waiters = append(l.waiters, w)
@@ -338,7 +341,7 @@ func (l *AdaptiveLimiter) AcquireFunc(ctx context.Context) (func(), error) {
 	var done atomic.Bool
 	return func() {
 		if done.CompareAndSwap(false, true) {
-			lease.Release(OutcomeOK)
+			lease.Release(OutcomeIgnore)
 		}
 	}, nil
 }
@@ -348,11 +351,12 @@ func (l *AdaptiveLimiter) Observe(dur time.Duration, inflight, waiters int, outc
 	if outcome == OutcomeIgnore {
 		return
 	}
+	now := l.nowNano()
 	l.mu.Lock()
 	if inflight > l.peakInflight {
 		l.peakInflight = inflight
 	}
-	l.recordAndEvaluateLocked(l.nowNano(), dur.Nanoseconds(), inflight, waiters, outcome)
+	l.recordAndEvaluateLocked(now, dur.Nanoseconds(), inflight, waiters, outcome)
 	l.wakeLocked()
 	l.mu.Unlock()
 }
@@ -430,13 +434,13 @@ func (l *AdaptiveLimiter) compactWaitersLocked() {
 }
 
 func (l *AdaptiveLimiter) release(startNano int64, outcome Outcome) {
+	now := l.startClock(outcome != OutcomeIgnore)
 	l.mu.Lock()
 	prevInflight := l.inflight
 	if l.inflight > 0 {
 		l.inflight--
 	}
 	if outcome != OutcomeIgnore {
-		now := l.nowNano()
 		var durNano int64
 		if startNano > 0 && now > startNano {
 			durNano = now - startNano
@@ -458,14 +462,12 @@ func (l *AdaptiveLimiter) recordAndEvaluateLocked(
 		l.updateRTTLocked(durNano)
 	case OutcomeThrottle:
 		l.winOK = 0
-		l.winThrottle++
 		l.throttleTotal++
 	case OutcomeError:
 		l.winOK = 0
-		l.winErr++
 	}
 	l.samples[l.sampleNext] = adaptiveSample{
-		durNano: durNano, inflight: inflight, limit: l.curLimit, waiters: waiters, ok: outcome == OutcomeOK,
+		durNano: durNano, inflight: inflight, limit: l.curLimit, waiters: waiters, outcome: outcome,
 	}
 	l.sampleNext = (l.sampleNext + 1) % adaptiveRingSize
 	if l.sampleCount < adaptiveRingSize {
@@ -497,14 +499,14 @@ func (l *AdaptiveLimiter) updateRTTLocked(durNano int64) {
 	}
 	l.shortEWMA += shortEWMAAlpha * (d - l.shortEWMA)
 	l.longEWMA += longEWMAAlpha * (d - l.longEWMA)
-	if l.okTotal >= 4 && l.shortEWMA > 0 {
-		l.gradient = min(1.0, max(0.5, l.minRTT/l.shortEWMA))
+	if l.longEWMA > 0 && l.shortEWMA > 0 {
+		l.gradient = min(1.0, max(0.5, 1.5*l.longEWMA/l.shortEWMA))
 	}
 }
 
 func (l *AdaptiveLimiter) decideScaleLocked(now int64, waiters int, outcome Outcome) (int, ScaleReason) {
 	cur := l.curLimit
-	errStorm := l.winTotal >= 4 && l.winErr*2 > l.winTotal
+	errStorm := l.recentErrorStormLocked(max(4, cur))
 	if outcome == OutcomeThrottle || errStorm {
 		if l.inThrottleCooldownLocked(now) {
 			return cur, ScaleNone
@@ -536,6 +538,21 @@ func (l *AdaptiveLimiter) decideScaleLocked(now int64, waiters int, outcome Outc
 	return cur, ScaleNone
 }
 
+func (l *AdaptiveLimiter) recentErrorStormLocked(window int) bool {
+	n := min(l.sampleCount, min(window, adaptiveRingSize))
+	if n < 4 {
+		return false
+	}
+	errors := 0
+	for i := 1; i <= n; i++ {
+		idx := (l.sampleNext - i + adaptiveRingSize) % adaptiveRingSize
+		if l.samples[idx].outcome == OutcomeError {
+			errors++
+		}
+	}
+	return errors*2 > n
+}
+
 func (l *AdaptiveLimiter) recentPeakInflightLocked(window int) int {
 	n := min(l.sampleCount, min(window, adaptiveRingSize))
 	peak := l.inflight
@@ -557,10 +574,14 @@ func (l *AdaptiveLimiter) applyScaleLocked(now int64, next int, reason ScaleReas
 	}
 	l.scaleTotal++
 	l.hasScaled, l.lastScaleNano = true, now
-	l.winTotal, l.winOK, l.winThrottle, l.winErr = 0, 0, 0, 0
+	l.winTotal, l.winOK = 0, 0
 	l.peakInflight = l.inflight
+	at := time.Unix(0, now)
+	if l.nowFn == nil {
+		at = l.epoch.Add(time.Duration(now))
+	}
 	l.events[l.eventNext] = ScaleEvent{
-		At: time.Unix(0, now).UTC(), From: prev, To: next, Reason: reason, Gradient: l.gradient,
+		At: at.UTC(), From: prev, To: next, Reason: reason, Gradient: l.gradient,
 	}
 	l.eventNext = (l.eventNext + 1) % adaptiveRingSize
 	if l.eventCount < adaptiveRingSize {
@@ -587,7 +608,7 @@ func (l *AdaptiveLimiter) nowNano() int64 {
 	if l.nowFn != nil {
 		return l.nowFn().UnixNano()
 	}
-	return time.Now().UnixNano()
+	return time.Since(l.epoch).Nanoseconds()
 }
 
 // Stats returns a consistent telemetry snapshot including P95 latency and OLS trends over the sample ring.
@@ -635,7 +656,7 @@ func populateSampleStats(st *AdaptiveStats, samples []adaptiveSample) {
 	var utilSum float64
 	okCount, durCount := 0, 0
 	for i, s := range samples {
-		if s.ok {
+		if s.outcome == OutcomeOK {
 			okCount++
 		}
 		if s.limit > 0 {
@@ -699,12 +720,12 @@ func MapAdaptive[In, Out any](
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if lim == nil {
+		return Map(ctx, 0, items, fn)
+	}
 	out := make([]Out, len(items))
 	if len(items) == 0 {
 		return out, nil
-	}
-	if lim == nil {
-		return Map(ctx, 0, items, fn)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

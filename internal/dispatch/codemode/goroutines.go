@@ -128,6 +128,9 @@ func resolveGoroutinesBounds(req GoroutinesRequest) (minC, initC, maxC int, cool
 	maxC = req.MaxConcurrency
 	if initC <= 0 {
 		initC = min(defaultGoroutinesConcurrency, len(req.Tasks))
+		if maxC > 0 {
+			initC = min(initC, maxC)
+		}
 		if maxC <= 0 && len(req.Tasks) > 4 {
 			maxC = min(16, len(req.Tasks))
 		}
@@ -359,7 +362,7 @@ func goroutinesWorkStatus(records []workflow.ConcurrentTaskRecord, runErr error)
 		return status.WorkFailed
 	}
 	for _, r := range records {
-		if r.Status == status.WorkFailed {
+		if r.Status == status.WorkFailed || r.Status == status.WorkCanceled {
 			return status.WorkFailed
 		}
 	}

@@ -43,7 +43,7 @@ func globMatchSegments(p, v []string) bool {
 	cols := len(v) + 1
 	size := (len(p) + 1) * cols
 	var stack [128]bool
-	dp := stack[:0]
+	var dp []bool
 	if size <= len(stack) {
 		dp = stack[:size]
 	} else {

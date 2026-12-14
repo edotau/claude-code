@@ -222,15 +222,15 @@ func (p *Parser) Stderr(line []byte, now time.Time) []subagents.StreamMsg {
 		}
 		return nil
 	}
-	if rest, ok := parseStderrErrorPrefix(s); ok {
-		if p.noteError(rest, false) {
-			return []subagents.StreamMsg{{Timestamp: now, Kind: subagents.StreamError, Text: p.errText, Raw: line}}
-		}
-	}
 	if tool, ok := parseHeadlessDenied(s); ok {
 		p.permDenied = tool
 		msg := fmt.Sprintf("headless auto-denied tool permission %q", tool)
 		if p.noteError(msg, false) {
+			return []subagents.StreamMsg{{Timestamp: now, Kind: subagents.StreamError, Text: p.errText, Raw: line}}
+		}
+	}
+	if rest, ok := parseStderrErrorPrefix(s); ok {
+		if p.noteError(rest, false) {
 			return []subagents.StreamMsg{{Timestamp: now, Kind: subagents.StreamError, Text: p.errText, Raw: line}}
 		}
 	}

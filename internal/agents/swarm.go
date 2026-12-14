@@ -240,14 +240,17 @@ func executeSwarmLeaves(
 
 func newSwarmLimiter(req SwarmRequest, leaf route.TierPoolSpec, count int) *parallel.AdaptiveLimiter {
 	tierMax := leaf.EffectiveMaxWorkers(12)
-	maxW := min(count, cmp.Or(req.MaxConcurrency, tierMax))
+	maxW := min(count, tierMax)
+	if req.MaxConcurrency > 0 {
+		maxW = min(maxW, req.MaxConcurrency)
+	}
 	if req.Concurrency > 0 && req.MaxConcurrency <= 0 {
-		maxW = min(count, req.Concurrency)
+		maxW = min(maxW, req.Concurrency)
 	}
 	maxW = max(1, maxW)
 	initW := req.Concurrency
 	if initW <= 0 {
-		initW = min(maxW, max(1, min(6, maxW)))
+		initW = min(6, maxW)
 	}
 	initW = min(maxW, max(1, initW))
 	minW := min(initW, max(1, leaf.WarmWorkers))

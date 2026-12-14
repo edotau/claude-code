@@ -230,56 +230,53 @@ func (r *Runner) tryAcquireFast(id ids.DispatchID, sem chan struct{}) (slotLease
 }
 
 func (r *Runner) acquireSlow(ctx context.Context, id ids.DispatchID, sem chan struct{}) (slotLease, error) {
-	t := time.NewTimer(r.cfg.SlotWait)
-	defer t.Stop()
-	// Acquire per-provider bulkhead before global adaptive/slot permits so a saturated provider never starves others.
-	if sem != nil {
-		if err := r.acquireSem(ctx, id, t, sem); err != nil {
-			return slotLease{}, err
-		}
-	}
-	var aLease parallel.Lease
-	if r.adaptive != nil {
-		var err error
-		if aLease, err = r.acquireAdaptive(ctx, id); err != nil {
-			releaseSem(sem)
-			return slotLease{}, err
-		}
-	}
-	select {
-	case i := <-r.slots:
-		return r.claimSlot(i, id, sem, aLease)
-	case <-r.halt.Done():
-		aLease.Release(parallel.OutcomeIgnore)
-		releaseSem(sem)
-		return slotLease{}, ErrStopped
-	case <-ctx.Done():
-		aLease.Release(parallel.OutcomeIgnore)
-		releaseSem(sem)
-		return slotLease{}, ctx.Err()
-	case <-t.C:
-		aLease.Release(parallel.OutcomeIgnore)
-		releaseSem(sem)
-		return slotLease{}, &SlotTimeoutError{ID: id, Wait: r.cfg.SlotWait}
-	}
-}
-
-func (r *Runner) acquireAdaptive(ctx context.Context, id ids.DispatchID) (parallel.Lease, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, r.cfg.SlotWait)
 	defer cancel()
 	stopHalt := context.AfterFunc(r.halt, cancel)
 	defer stopHalt()
-	lease, err := r.adaptive.Acquire(waitCtx)
-	if err == nil {
-		return lease, nil
+	// Provider capacity comes first so a saturated provider never occupies a global permit while waiting.
+	if sem != nil {
+		select {
+		case sem <- struct{}{}:
+		case <-waitCtx.Done():
+			return slotLease{}, r.slotWaitError(ctx, id)
+		}
 	}
+	var aLease parallel.Lease
+	claimed := false
+	defer func() {
+		if !claimed {
+			aLease.Release(parallel.OutcomeIgnore)
+			releaseSem(sem)
+		}
+	}()
+	if r.adaptive != nil {
+		var err error
+		if aLease, err = r.adaptive.Acquire(waitCtx); err != nil {
+			return slotLease{}, r.slotWaitError(ctx, id)
+		}
+	}
+	select {
+	case i := <-r.slots:
+		if waitCtx.Err() != nil {
+			r.slots <- i
+			return slotLease{}, r.slotWaitError(ctx, id)
+		}
+		claimed = true
+		return r.claimSlot(i, id, sem, aLease)
+	case <-waitCtx.Done():
+		return slotLease{}, r.slotWaitError(ctx, id)
+	}
+}
+
+func (r *Runner) slotWaitError(ctx context.Context, id ids.DispatchID) error {
 	if r.halted() {
-		return parallel.Lease{}, ErrStopped
+		return ErrStopped
 	}
 	if ctx.Err() != nil {
-		return parallel.Lease{}, ctx.Err()
+		return ctx.Err()
 	}
-	return parallel.Lease{}, &SlotTimeoutError{ID: id, Wait: r.cfg.SlotWait}
+	return &SlotTimeoutError{ID: id, Wait: r.cfg.SlotWait}
 }
 
 func (r *Runner) claimSlot(i int, id ids.DispatchID, sem chan struct{}, aLease parallel.Lease) (slotLease, error) {
@@ -295,19 +292,6 @@ func (r *Runner) claimSlot(i int, id ids.DispatchID, sem chan struct{}, aLease p
 	r.wg.Add(1)
 	r.stopMu.RUnlock()
 	return slotLease{index: i, sem: sem, lease: aLease, outcome: parallel.OutcomeIgnore}, nil
-}
-
-func (r *Runner) acquireSem(ctx context.Context, id ids.DispatchID, t *time.Timer, sem chan struct{}) error {
-	select {
-	case sem <- struct{}{}:
-		return nil
-	case <-r.halt.Done():
-		return ErrStopped
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return &SlotTimeoutError{ID: id, Wait: r.cfg.SlotWait}
-	}
 }
 
 func releaseSem(sem chan struct{}) {

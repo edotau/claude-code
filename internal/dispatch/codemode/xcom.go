@@ -21,7 +21,8 @@ type spilledDepsEnvelope struct {
 }
 
 func prepareScriptDeps(deps map[string]any, baseEnv []string) ([]string, func(), error) {
-	env := append([]string(nil), baseEnv...)
+	env := make([]string, len(baseEnv), len(baseEnv)+2)
+	copy(env, baseEnv)
 	noop := func() {}
 	if len(deps) == 0 {
 		return env, noop, nil
@@ -39,19 +40,14 @@ func prepareScriptDeps(deps map[string]any, baseEnv []string) ([]string, func(),
 	}
 	path := file.Name()
 	cleanup := func() { _ = os.Remove(path) }
-	if err := file.Chmod(0o600); err != nil {
-		_ = file.Close()
-		cleanup()
-		return env, noop, err
-	}
 	if _, err := file.Write(raw); err != nil {
 		_ = file.Close()
 		cleanup()
-		return env, noop, err
+		return env, noop, fmt.Errorf("write spilled deps file: %w", err)
 	}
 	if err := file.Close(); err != nil {
 		cleanup()
-		return env, noop, err
+		return env, noop, fmt.Errorf("close spilled deps file: %w", err)
 	}
 	keys := make([]string, 0, len(deps))
 	for k := range deps {

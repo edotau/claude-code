@@ -93,21 +93,22 @@ func (w *MaskingWriter) Flush() error {
 // release writes the decided part of pending; a secret still open at the tail is replaced now and then suppressed.
 func (w *MaskingWriter) release() {
 	in := pendingView(w.pending)
+	tokens := tokenMatches(in)
 	if start := openPEMStart(in); start < len(in) {
 		// The tail stays pending for skipPEM: it may hold the first bytes of the END delimiter.
-		w.suppress(in, start, max(start, len(in)-pemEndKeep), maskPEM)
+		w.suppress(in, start, max(start, len(in)-pemEndKeep), maskPEM, tokens)
 		return
 	}
-	if start, end, ok := openTokenTail(in); ok {
+	if start, end, ok := openTokenTail(in, tokens); ok {
 		w.sigOpen = strings.HasPrefix(in[start:], signedPrefix) && !strings.Contains(in[start:end], ".")
-		w.suppress(in, start, end, maskToken)
+		w.suppress(in, start, end, maskToken, tokens)
 		return
 	}
 	cut := bytes.LastIndexByte(w.pending, '\n') + 1
 	if len(w.pending) >= writerWindow {
 		cut = len(w.pending)
 	}
-	spans := w.scrubber.spans(in, false)
+	spans := w.scrubber.spansWithTokens(in, false, tokens)
 	if cut = w.scrubber.safeCutSpans(in, cut, spans); cut > 0 {
 		k := 0
 		for k < len(spans) && spans[k].end <= cut {
@@ -122,8 +123,8 @@ func (w *MaskingWriter) release() {
 }
 
 // suppress masks in[:end] with the open secret at in[start:end] as one more span, then enters state.
-func (w *MaskingWriter) suppress(in string, start, end int, state maskState) {
-	spans := mergeSpans(append(w.scrubber.spans(in[:end], false), matchSpan{start, end}))
+func (w *MaskingWriter) suppress(in string, start, end int, state maskState, tokens [][]int) {
+	spans := mergeSpans(append(w.scrubber.spansWithTokens(in[:end], false, tokens), matchSpan{start, end}))
 	w.emit(replaceSpans(in[:end], spans), end)
 	if w.err == nil {
 		w.state = state
@@ -175,11 +176,7 @@ func isTokenByte(c byte) bool {
 }
 
 // openTokenTail finds a token that reaches the end of in, or a session token stopped at a trailing ".".
-func openTokenTail(in string) (start, end int, ok bool) {
-	if !hasAnyTokenPrefix(in) {
-		return 0, 0, false
-	}
-	pairs := tokenPattern.FindAllStringIndex(in, -1)
+func openTokenTail(in string, pairs [][]int) (start, end int, ok bool) {
 	if len(pairs) == 0 {
 		return 0, 0, false
 	}
@@ -232,6 +229,9 @@ func (w *MaskingWriter) consume(consumed int) {
 	remaining := copy(w.pending, w.pending[consumed:])
 	clear(w.pending[remaining:])
 	w.pending = w.pending[:remaining]
+	if remaining == 0 && cap(w.pending) > 4*writerWindow {
+		w.pending = nil
+	}
 }
 
 // safeCutSpans pulls cut back before anything that the next write could still turn into a secret.

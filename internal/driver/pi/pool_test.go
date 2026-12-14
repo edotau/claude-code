@@ -82,7 +82,7 @@ func TestPoolAcquireLIFOAndSpawningCap(t *testing.T) {
 		p.idle = nil
 		p.busy = map[*worker]struct{}{}
 		p.mu.Unlock()
-		p.Close()
+		_ = p.Close()
 	}()
 	cold := &worker{cwd: "/repo", tools: false, lastUsed: time.Now().Add(-10 * time.Minute)}
 	hot := &worker{cwd: "/repo", tools: false, lastUsed: time.Now().Add(-10 * time.Second)}

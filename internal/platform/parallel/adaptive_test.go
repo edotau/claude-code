@@ -104,8 +104,8 @@ func TestAdaptiveGradientTrimAndIdleDecay(t *testing.T) {
 	})
 	runBatchWithClock(t, lim, clk, 4, 10*time.Millisecond, OutcomeOK)
 	clk.Advance(100 * time.Millisecond)
-	// Latency spikes 5x (queueing) without 429s -> Gradient2 trims by 1.
-	runBatchWithClock(t, lim, clk, 6, 60*time.Millisecond, OutcomeOK)
+	// A 12x latency spike exceeds Gradient2 tolerance and trims one slot without a throttle response.
+	runBatchWithClock(t, lim, clk, 6, 120*time.Millisecond, OutcomeOK)
 	if got := lim.Limit(); got != 5 {
 		t.Fatalf("after latency spike: limit = %d, want 5", got)
 	}

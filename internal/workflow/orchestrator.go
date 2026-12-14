@@ -510,7 +510,18 @@ func hasActiveConflict(states []uint8, staged []int, conflict func(int) bool) bo
 
 func (e *dagExec[S]) conflicts(otherIdx int, cand GoroutineTask[S]) bool {
 	other := e.tasks[otherIdx]
-	return !other.ReadOnly && len(other.Owns) > 0 && len(overlapEvidence(other.Owns, cand.Owns)) > 0
+	return !other.ReadOnly && len(other.Owns) > 0 && ownsOverlap(other.Owns, cand.Owns)
+}
+
+func ownsOverlap(a, b []string) bool {
+	for _, first := range a {
+		for _, second := range b {
+			if PathsOverlap(first, second) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (e *dagExec[S]) skipTask(idx int) {
@@ -686,13 +697,10 @@ func walkPendingSubtree(children [][]int, states []uint8, root int, visit func(i
 
 func (e *dagExec[S]) finish() (S, error) {
 	if len(e.errs) == 0 {
-		return e.live, nil
+		return e.live, context.Cause(e.fanCtx)
 	}
 	if e.cfg.Policy == ParallelBestEffort && e.succeeded > 0 {
 		return e.live, nil
-	}
-	if err := e.fanCtx.Err(); len(e.errs) == 0 && err != nil {
-		return e.live, err
 	}
 	return e.live, errors.Join(e.errs...)
 }

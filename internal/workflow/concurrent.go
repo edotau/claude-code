@@ -132,11 +132,12 @@ type ConcurrentAgentConfig struct {
 
 // ConcurrentAgent executes non-sequential tasks concurrently in Go goroutines for a single agent without subagents.
 type ConcurrentAgent struct {
-	name  string
-	cfg   ConcurrentAgentConfig
-	tasks []ConcurrentTask
-	orch  *GoroutinesOrchestrator[ConcurrentState]
-	mu    sync.RWMutex
+	name       string
+	cfg        ConcurrentAgentConfig
+	taskCount  int
+	orch       *GoroutinesOrchestrator[ConcurrentState]
+	compileErr error
+	mu         sync.RWMutex
 }
 
 // NewConcurrentAgent constructs a single-agent concurrent worker implementing Workflow[ConcurrentState].
@@ -145,36 +146,22 @@ func NewConcurrentAgent(name string, cfg ConcurrentAgentConfig, tasks ...Concurr
 		cfg.Policy = ParallelAllMustPass
 	}
 	n := cmp.Or(strings.TrimSpace(name), "concurrent-agent")
-	cloned := slices.Clone(tasks)
-	orch, _ := compileConcurrentOrchestrator(n, cfg, cloned)
-	return &ConcurrentAgent{name: n, cfg: cfg, tasks: cloned, orch: orch}
+	orch, err := compileConcurrentOrchestrator(n, cfg, tasks)
+	return &ConcurrentAgent{name: n, cfg: cfg, taskCount: len(tasks), orch: orch, compileErr: err}
 }
 
 // Name returns the concurrent agent's identifier, implementing Workflow[ConcurrentState].
 func (a *ConcurrentAgent) Name() string {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
 	return a.name
-}
-
-// RegisterTask appends one concurrent task node to the agent.
-func (a *ConcurrentAgent) RegisterTask(t ConcurrentTask) error {
-	if t.Run == nil {
-		return fmt.Errorf("concurrent agent: nil handler for task %q", t.Key)
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.tasks = append(a.tasks, t)
-	a.orch = nil
-	return nil
 }
 
 // Stop clears registered tasks.
 func (a *ConcurrentAgent) Stop() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.tasks = nil
+	a.taskCount = 0
 	a.orch = nil
+	a.compileErr = fmt.Errorf("concurrent agent %q: no tasks defined", a.name)
 }
 
 // AdaptiveStats returns the latest adaptive limiter metrics when MaxConcurrency > Concurrency was enabled.
@@ -195,7 +182,9 @@ func (a *ConcurrentAgent) Execute(ctx context.Context, vars Vars) (ConcurrentSta
 
 // Dispatch implements Workflow[ConcurrentState] by scheduling tasks through a cached GoroutinesOrchestrator.
 func (a *ConcurrentAgent) Dispatch(ctx context.Context, initial ConcurrentState) (ConcurrentState, error) {
-	orch, taskCount, err := a.orchestrator()
+	a.mu.RLock()
+	orch, taskCount, err := a.orch, a.taskCount, a.compileErr
+	a.mu.RUnlock()
 	if err != nil {
 		return initial, err
 	}
@@ -225,25 +214,6 @@ func (a *ConcurrentAgent) Dispatch(ctx context.Context, initial ConcurrentState)
 	}
 	out.Records = records
 	return out, runErr
-}
-
-func (a *ConcurrentAgent) orchestrator() (*GoroutinesOrchestrator[ConcurrentState], int, error) {
-	a.mu.RLock()
-	orch, n := a.orch, len(a.tasks)
-	a.mu.RUnlock()
-	if orch != nil {
-		return orch, n, nil
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.orch == nil {
-		built, err := compileConcurrentOrchestrator(a.name, a.cfg, a.tasks)
-		if err != nil {
-			return nil, 0, err
-		}
-		a.orch = built
-	}
-	return a.orch, len(a.tasks), nil
 }
 
 func compileConcurrentOrchestrator(

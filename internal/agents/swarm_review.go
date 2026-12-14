@@ -69,6 +69,7 @@ func expandSwarmPreset(req SwarmRequest) (SwarmRequest, error) {
 	if len(req.Tasks) == 0 {
 		req.Tasks = defaultPresetTasks(preset, strings.TrimSpace(req.Context) != "")
 	} else {
+		req.Tasks = slices.Clone(req.Tasks)
 		for i := range req.Tasks {
 			req.Tasks[i].ReadOnly = boolPtr(true)
 		}
@@ -286,6 +287,9 @@ func sameSwarmFinding(a, b SwarmFinding) bool {
 	if !strings.EqualFold(a.File, b.File) {
 		return false
 	}
+	if a.Symbol != "" && b.Symbol != "" && !strings.EqualFold(a.Symbol, b.Symbol) {
+		return false
+	}
 	nearLine := a.Line > 0 && b.Line > 0 && absInt(a.Line-b.Line) <= 3
 	sameSym := a.Symbol != "" && strings.EqualFold(a.Symbol, b.Symbol)
 	if !nearLine && !sameSym {
@@ -299,17 +303,8 @@ func sameNormalizedIssue(a, b string) bool {
 	if len(na) == 0 || len(nb) == 0 {
 		return false
 	}
-	if slices.Equal(na, nb) {
-		return true
-	}
-	shared := 0
-	for _, tok := range na {
-		if slices.Contains(nb, tok) {
-			shared++
-		}
-	}
-	union := len(na) + len(nb) - shared
-	return union > 0 && shared*5 >= union*3
+	// Shared prose is not evidence that two distinct resources or identifiers describe the same defect.
+	return slices.Equal(na, nb)
 }
 
 func normalizeIssueTokens(s string) []string {

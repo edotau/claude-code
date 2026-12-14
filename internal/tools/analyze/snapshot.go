@@ -1,10 +1,10 @@
 package analyze
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
+	"hash"
 	"io"
 	"os"
 	"os/exec"
@@ -34,6 +34,7 @@ type DirtySnapshot struct {
 	before   map[string]fileStamp
 	head     string
 	complete bool
+	baseline bool
 	Files    []string
 }
 
@@ -54,6 +55,8 @@ func SnapshotDirty(ctx context.Context, workdir string) DirtySnapshot {
 	if err := cmd.Run(); err != nil {
 		return snapshot
 	}
+	snapshot.baseline = true
+	hasher := sha256.New()
 	remaining, ok := int64(16<<20), true
 	for record := range strings.SplitSeq(output.data.String(), "\x00") {
 		if strings.HasPrefix(record, "# branch.oid ") {
@@ -63,36 +66,38 @@ func SnapshotDirty(ctx context.Context, workdir string) DirtySnapshot {
 			continue
 		}
 		if len(snapshot.Files) >= 2048 || gctx.Err() != nil {
-			ok = false
+			snapshot.baseline, ok = false, false
 			break
 		}
-		if !snapshot.capture(record, &remaining) {
+		if !snapshot.capture(record, &remaining, hasher) {
 			ok = false
 		}
 	}
-	snapshot.complete = ok && snapshot.head != ""
+	snapshot.complete = ok && snapshot.baseline && snapshot.head != ""
 	return snapshot
 }
 
-type statusBuffer struct{ data bytes.Buffer }
+type statusBuffer struct{ data strings.Builder }
 
 func (buf *statusBuffer) Write(data []byte) (int, error) {
-	if buf.data.Len()+len(data) > 2<<20 {
+	if buf.data.Len()+len(data) >= 2<<20 {
 		return 0, errors.New("workspace status exceeds snapshot budget")
 	}
 	return buf.data.Write(data)
 }
 
-func (snapshot *DirtySnapshot) capture(record string, remaining *int64) bool {
+func (snapshot *DirtySnapshot) capture(record string, remaining *int64, hasher hash.Hash) bool {
 	rel, untracked := strings.CutPrefix(record, "? ")
 	if !untracked {
-		fields := strings.SplitN(record, " ", 9)
-		if len(fields) != 9 || fields[0] != "1" || fields[2] != "N..." {
+		var valid bool
+		rel, valid = statusRecordPath(record)
+		if !valid {
+			snapshot.baseline = false
 			return false
 		}
-		rel = fields[8]
 	}
 	if !filepath.IsLocal(rel) {
+		snapshot.baseline = false
 		return false
 	}
 	abs := filepath.Join(snapshot.Root, rel)
@@ -102,19 +107,31 @@ func (snapshot *DirtySnapshot) capture(record string, remaining *int64) bool {
 	switch {
 	case errors.Is(err, os.ErrNotExist) && !untracked:
 	case err != nil:
+		snapshot.baseline = false
 		return false
 	default:
 		stamp.mode, stamp.size, stamp.modTime = info.Mode(), info.Size(), info.ModTime()
-		fingerprinted = stamp.fingerprint(abs, remaining)
+		fingerprinted = stamp.fingerprint(abs, remaining, hasher)
 	}
 	snapshot.before[abs] = stamp
 	snapshot.Files = append(snapshot.Files, rel)
 	return fingerprinted
 }
 
+func statusRecordPath(record string) (string, bool) {
+	for i := range 8 {
+		field, rest, ok := strings.Cut(record, " ")
+		if !ok || (i == 0 && field != "1") || (i == 2 && field != "N...") {
+			return "", false
+		}
+		record = rest
+	}
+	return record, record != ""
+}
+
 var hashBufPool = sync.Pool{New: func() any { return new([32 << 10]byte) }}
 
-func (stamp *fileStamp) fingerprint(path string, remaining *int64) bool {
+func (stamp *fileStamp) fingerprint(path string, remaining *int64, hasher hash.Hash) bool {
 	if stamp.size > *remaining {
 		return false
 	}
@@ -133,10 +150,10 @@ func (stamp *fileStamp) fingerprint(path string, remaining *int64) bool {
 	}
 	buf := hashBufPool.Get().(*[32 << 10]byte)
 	defer hashBufPool.Put(buf)
-	hash := sha256.New()
-	count, err := io.CopyBuffer(hash, io.LimitReader(file, stamp.size+1), buf[:])
+	hasher.Reset()
+	count, err := io.CopyBuffer(hasher, io.LimitReader(file, stamp.size+1), buf[:])
 	closeErr := file.Close()
-	hash.Sum(stamp.digest[:0])
+	hasher.Sum(stamp.digest[:0])
 	return err == nil && closeErr == nil && count == stamp.size
 }
 
@@ -198,7 +215,7 @@ func (s DirtySnapshot) Touched(ctx context.Context) []string {
 
 // TouchedFromRel filters a git-relative dirty list to only files created or modified since SnapshotDirty.
 func (s DirtySnapshot) TouchedFromRel(relFiles []string) []string {
-	if s.Root == "" || len(relFiles) == 0 {
+	if !s.baseline || s.Root == "" || len(relFiles) == 0 {
 		return nil
 	}
 	var touched []string
