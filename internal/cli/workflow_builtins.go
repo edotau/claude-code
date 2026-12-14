@@ -12,11 +12,14 @@ import (
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dispatch/eval"
 	"github.com/edotau/claude-code/internal/dispatch/lane"
 	"github.com/edotau/claude-code/internal/dispatch/plan"
 	"github.com/edotau/claude-code/internal/dispatch/review"
+	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/tools/analyze"
 	"github.com/edotau/claude-code/internal/tools/browser"
+	"github.com/edotau/claude-code/internal/tools/skilldoc"
 	"github.com/edotau/claude-code/internal/tools/toolset"
 	"github.com/edotau/claude-code/internal/tools/web"
 	"github.com/edotau/claude-code/internal/workflow"
@@ -89,6 +92,12 @@ func registerSharedMemoryAndAnalyzeTools(reg *toolset.Registry) {
 	registerLazyFuncTool(reg, analyze.NewCheckMarkdownTool().Spec(), func() (capability.FunctionTool, error) {
 		return analyze.NewCheckMarkdownTool(), nil
 	})
+	registerLazyFuncTool(reg, analyze.NewBenchTool().Spec(), func() (capability.FunctionTool, error) {
+		return analyze.NewBenchTool(), nil
+	})
+	registerLazyFuncTool(reg, analyze.NewVerifyTool().Spec(), func() (capability.FunctionTool, error) {
+		return analyze.NewVerifyTool(), nil
+	})
 	registerLazyFuncTool(reg, plan.NewCheckPlansTool().Spec(), func() (capability.FunctionTool, error) {
 		return plan.NewCheckPlansTool(), nil
 	})
@@ -152,7 +161,25 @@ func defaultWorkflowBuiltins(gb GraphBackend) *workflow.Registry {
 	workflow.RegisterTyped(reg, "review.async_loop",
 		"spawn detached single-agent review-fix loop in one reused worktree without blocking sequential tasks",
 		runReviewAsyncLoopBuiltin)
+	// Bind bench and verify directly on Builtins so workflow stage timeouts apply instead of SharedToolTimeout (30s).
+	registerFunctionToolBuiltin(reg, analyze.NewBenchTool())
+	registerFunctionToolBuiltin(reg, analyze.NewVerifyTool())
+	eval.RegisterBuiltins(reg, eval.BuiltinDeps{
+		Tools:    sharedToolRegistry(),
+		Resolve:  gateway.ResolveOverlay,
+		Builtins: func() map[string]workflow.Handler { return reg.Handlers() },
+		NewExec: func() (workflow.Executor, func()) {
+			sr := newStepRunner()
+			return sr, sr.Close
+		},
+	})
 	return reg
+}
+
+func registerFunctionToolBuiltin(reg *workflow.Registry, t capability.FunctionTool) {
+	reg.Register(t.Name(), t.Spec().Description, func(ctx context.Context, _ skilldoc.Stage, in workflow.Vars) (any, error) {
+		return t.Call(ctx, map[string]any(in))
+	})
 }
 
 type workflowBuiltinItem struct {

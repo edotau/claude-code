@@ -196,7 +196,7 @@ func executeWorkflowDoc(
 	ctx context.Context, gb GraphBackend, doc *skilldoc.Doc, vars workflow.Vars,
 	opts workflow.RunOpts, streams verb.IO,
 ) int {
-	doc = workflow.ApplyLoopOverrides(doc, opts)
+	doc = workflow.ApplyLoopVars(doc, vars, opts)
 	workdir := workflow.ResolveWorkdir(opts.Workdir)
 	agentsDir := strings.TrimSpace(opts.AgentsDir)
 	if agentsDir == "" {

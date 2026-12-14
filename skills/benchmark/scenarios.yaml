@@ -1,0 +1,108 @@
+schema: 1
+skill: benchmark
+description: Replay evals for Go and universal command benchmark drivers, scenario-eval gating, and convergent loop exit
+scenarios:
+  - scenario_id: go-baseline-driver
+    description: Go benchmark driver measures BenchMetric rows and hotspot summary on a fast core package
+    eval_type: replay
+    step: baseline
+    input:
+      lang: go
+      targets: ./internal/core/ids
+      filter: BenchmarkStepIDIsValid
+      benchtime: 10ms
+      count: 1
+      short: true
+    assertions:
+      - type: schema_valid
+      - type: field
+        path: lang
+        equals: go
+      - type: field
+        path: targets
+        min_items: 1
+      - type: field
+        path: hotspots
+        min_items: 1
+
+  - scenario_id: command-any-language-driver
+    description: Universal command adapter parses benchmark metrics for any language via bench_cmd
+    eval_type: replay
+    step: baseline
+    input:
+      lang: command
+      bench_cmd: "printf 'BenchmarkPolyglot-8\t1000\t42.5 ns/op\t16 B/op\t1 allocs/op\n'"
+      count: 1
+    assertions:
+      - type: schema_valid
+      - type: field
+        path: lang
+        equals: command
+      - type: field
+        path: bench_count
+        equals: 1
+      - type: field
+        path: hotspots
+        min_items: 1
+
+  - scenario_id: eval-gate-reuses-scenarios
+    description: eval.run builtin executes existing scenarios.yaml suites and computes CONVERGED loop exit
+    eval_type: replay
+    step: gate
+    input:
+      skill: codegraph,problem-solving
+      mode: replay
+      compare: none
+      save: false
+      verify_passed: true
+      bench_converged: true
+      bench_regressed: false
+    assertions:
+      - type: schema_valid
+      - type: field
+        path: eval_ok
+        equals: true
+      - type: field
+        path: round_ok
+        equals: true
+      - type: field
+        path: should_stop
+        equals: true
+      - type: field
+        path: verdict
+        equals: CONVERGED
+
+  - scenario_id: readonly-round-early-stop
+    description: Full 5-stage benchmark workflow skips optimize when optimize=false, compares, verifies, and stops on Round 1
+    eval_type: replay
+    input:
+      lang: go
+      targets: ./internal/core/ids
+      filter: BenchmarkStepIDIsValid
+      benchtime: 10ms
+      count: 1
+      short: true
+      optimize: false
+      save_baseline: false
+      eval_skills: codegraph
+      delta_bps: 5000
+      max_regress_bps: 5000
+    assertions:
+      - type: field
+        path: compare.compared
+        equals: true
+      - type: field
+        path: verify.passed
+        equals: true
+      - type: field
+        path: gate.eval_ok
+        equals: true
+      - type: field
+        path: gate.round_ok
+        equals: true
+      - type: field
+        path: gate.should_stop
+        equals: true
+      - type: not_run
+        step: optimize
+        message: optimize must not run when optimize=false

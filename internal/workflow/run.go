@@ -91,6 +91,70 @@ func ApplyLoopOverrides(doc *skilldoc.Doc, opts RunOpts) *skilldoc.Doc {
 	return &cp
 }
 
+// ApplyLoopVars applies CLI loop overrides and, when --max-iter is unset, mode=converge or explicit rounds vars.
+func ApplyLoopVars(doc *skilldoc.Doc, vars Vars, opts RunOpts) *skilldoc.Doc {
+	cp := ApplyLoopOverrides(doc, opts)
+	if opts.MaxIter > 0 || doc == nil {
+		return cp
+	}
+	if strings.EqualFold(loopInputString(doc, vars, "mode"), "converge") {
+		capIter := loopInputInt(doc, vars, "max_converge_rounds", 8)
+		if capIter < 2 {
+			capIter = 8
+		}
+		cp.Front.Loop.MaxIter = capIter
+		return cp
+	}
+	if _, explicit := vars["rounds"]; explicit {
+		if r := loopInputInt(doc, vars, "rounds", 0); r > 0 {
+			cp.Front.Loop.MaxIter = r
+		}
+	}
+	return cp
+}
+
+func loopInputString(doc *skilldoc.Doc, vars Vars, key string) string {
+	if v, ok := vars[key].(string); ok {
+		return strings.TrimSpace(v)
+	}
+	if spec, ok := doc.Front.Inputs[key]; ok {
+		if v, ok := spec.Default.(string); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func loopInputInt(doc *skilldoc.Doc, vars Vars, key string, fallback int) int {
+	if v, ok := vars[key]; ok {
+		if n, parsed := asLoopInt(v); parsed {
+			return n
+		}
+	}
+	if spec, ok := doc.Front.Inputs[key]; ok {
+		if n, parsed := asLoopInt(spec.Default); parsed {
+			return n
+		}
+	}
+	return fallback
+}
+
+func asLoopInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		return int(n), true
+	case string:
+		parsed, err := strconv.Atoi(strings.TrimSpace(n))
+		return parsed, err == nil
+	default:
+		return 0, false
+	}
+}
+
 func ResolveWorkdir(workdir string) string {
 	if strings.TrimSpace(workdir) != "" {
 		return workdir

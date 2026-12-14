@@ -100,6 +100,7 @@ __pycache__/
 
 # Harness skills only; other skill dirs in ~/.claude/skills are user-managed
 /skills/*
+!/skills/benchmark
 !/skills/codegraph
 !/skills/dbx-expert
 !/skills/evaluate-code

@@ -1,6 +1,7 @@
 package analyze
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 
@@ -10,6 +11,10 @@ import (
 const (
 	// ToolNameCheckMarkdown runs report-only Markdown link and frontmatter checks.
 	ToolNameCheckMarkdown = "analyze.check_markdown"
+	// ToolNameBench runs language-agnostic benchmarks, compares deltas, and checks convergence.
+	ToolNameBench = "analyze.bench"
+	// ToolNameVerify runs build, vet, test, and benchmark regression checks.
+	ToolNameVerify = "analyze.verify"
 )
 
 // CheckMarkdownTool adapts CheckMarkdown to capability.FunctionTool.
@@ -56,6 +61,169 @@ func (CheckMarkdownTool) Call(ctx context.Context, args map[string]any) (map[str
 	return encodeAnalyzeFindings(ToolNameCheckMarkdown, findings)
 }
 
+// BenchTool adapts RunBench to capability.FunctionTool.
+type BenchTool struct{}
+
+// NewBenchTool constructs the analyze.bench FunctionTool.
+func NewBenchTool() BenchTool { return BenchTool{} }
+
+func (BenchTool) Name() string { return ToolNameBench }
+
+func (BenchTool) Spec() capability.ToolSpec {
+	return capability.ToolSpec{
+		Name:        ToolNameBench,
+		Description: "run benchmarks (Go or custom command), compare against baselines, and detect convergence",
+		Access:      capability.AccessRead,
+	}
+}
+
+func (BenchTool) InputSchema() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"root":            map[string]any{"type": "string", "description": "repository root directory"},
+			"lang":            map[string]any{"type": "string", "description": "auto|go|typescript|python|rust|command"},
+			"targets":         map[string]any{"description": "target packages/paths (string or array)"},
+			"filter":          map[string]any{"type": "string", "description": "benchmark name filter/regex"},
+			"benchtime":       map[string]any{"type": "string", "description": "per-benchmark duration (e.g. 200ms)"},
+			"bench_cmd":       map[string]any{"type": "string", "description": "optional custom benchmark command for any language"},
+			"count":           map[string]any{"type": "integer", "description": "repetitions per benchmark"},
+			"short":           map[string]any{"type": "boolean", "description": "skip long soak benchmarks"},
+			"delta_bps":       map[string]any{"type": "integer", "description": "convergence band in basis points (150 = +/-1.5%)"},
+			"max_regress_bps": map[string]any{"type": "integer", "description": "max tolerated regression in basis points"},
+			"save":            map[string]any{"type": "boolean", "description": "persist snapshot under state/benchmarks/"},
+		},
+	}
+}
+
+func (BenchTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
+	var in struct {
+		Root            string         `json:"root"`
+		StateDir        string         `json:"state_dir"`
+		Suite           string         `json:"suite"`
+		Lang            string         `json:"lang"`
+		Targets         stringOrSlice  `json:"targets"`
+		Pkgs            stringOrSlice  `json:"pkgs"`
+		Filter          string         `json:"filter"`
+		Bench           string         `json:"bench"`
+		BenchTime       string         `json:"benchtime"`
+		BenchCmd        string         `json:"bench_cmd"`
+		Count           int            `json:"count"`
+		Short           *bool          `json:"short"`
+		ReusePrev       bool           `json:"reuse_prev"`
+		CompareLatest   bool           `json:"compare_latest"`
+		Save            bool           `json:"save"`
+		DeltaBPS        int            `json:"delta_bps"`
+		MaxRegressBPS   int            `json:"max_regress_bps"`
+		BaselineMetrics []BenchMetric  `json:"baseline_metrics"`
+		Prev            map[string]any `json:"prev"`
+	}
+	if err := decodeAnalyzeArgs(ToolNameBench, args, &in); err != nil {
+		return nil, err
+	}
+	short := true
+	if in.Short != nil {
+		short = *in.Short
+	}
+	targets := append([]string(nil), in.Targets...)
+	targets = append(targets, in.Pkgs...)
+	rep, err := RunBench(ctx, BenchOptions{
+		Root: in.Root, StateDir: in.StateDir, Suite: in.Suite, Lang: BenchLang(in.Lang),
+		Targets: targets, Filter: cmp.Or(in.Filter, in.Bench), BenchTime: in.BenchTime, BenchCmd: in.BenchCmd,
+		Count: in.Count, Short: short, ReusePrev: in.ReusePrev, CompareLatest: in.CompareLatest,
+		Save: in.Save, DeltaBPS: in.DeltaBPS, MaxRegressBPS: in.MaxRegressBPS,
+		BaselineMetrics: in.BaselineMetrics, Prev: in.Prev,
+	})
+	if err != nil {
+		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: ToolNameBench, Message: err.Error(), Inner: err}
+	}
+	return encodeAnalyzeStruct(ToolNameBench, rep)
+}
+
+// VerifyTool adapts RunVerify to capability.FunctionTool.
+type VerifyTool struct{}
+
+// NewVerifyTool constructs the analyze.verify FunctionTool.
+func NewVerifyTool() VerifyTool { return VerifyTool{} }
+
+func (VerifyTool) Name() string { return ToolNameVerify }
+
+func (VerifyTool) Spec() capability.ToolSpec {
+	return capability.ToolSpec{
+		Name:        ToolNameVerify,
+		Description: "run build, vet, test, and benchmark regression verification checks",
+		Access:      capability.AccessRead,
+	}
+}
+
+func (VerifyTool) InputSchema() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"root":             map[string]any{"type": "string", "description": "repository root directory"},
+			"lang":             map[string]any{"type": "string", "description": "auto|go|typescript|python|rust|command"},
+			"targets":          map[string]any{"description": "target packages/paths (string or array)"},
+			"verify_cmd":       map[string]any{"type": "string", "description": "optional custom verification command"},
+			"race":             map[string]any{"type": "boolean", "description": "enable race detector when supported"},
+			"short":            map[string]any{"type": "boolean", "description": "pass -short to test runner"},
+			"bench_regressed":  map[string]any{"type": "boolean", "description": "whether benchmark comparison regressed"},
+			"allow_regression": map[string]any{"type": "boolean", "description": "allow passing despite benchmark regression"},
+		},
+	}
+}
+
+func (VerifyTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
+	var in struct {
+		Root            string        `json:"root"`
+		Lang            string        `json:"lang"`
+		Targets         stringOrSlice `json:"targets"`
+		Pkgs            stringOrSlice `json:"pkgs"`
+		VerifyCmd       string        `json:"verify_cmd"`
+		Race            *bool         `json:"race"`
+		Short           *bool         `json:"short"`
+		BenchRegressed  bool          `json:"bench_regressed"`
+		AllowRegression bool          `json:"allow_regression"`
+	}
+	if err := decodeAnalyzeArgs(ToolNameVerify, args, &in); err != nil {
+		return nil, err
+	}
+	race, short := true, true
+	if in.Race != nil {
+		race = *in.Race
+	}
+	if in.Short != nil {
+		short = *in.Short
+	}
+	targets := append([]string(nil), in.Targets...)
+	targets = append(targets, in.Pkgs...)
+	rep, err := RunVerify(ctx, VerifyOptions{
+		Root: in.Root, Lang: BenchLang(in.Lang), Targets: targets, VerifyCmd: in.VerifyCmd,
+		Race: race, Short: short, BenchRegressed: in.BenchRegressed, AllowRegression: in.AllowRegression,
+	})
+	if err != nil {
+		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: ToolNameVerify, Message: err.Error(), Inner: err}
+	}
+	return encodeAnalyzeStruct(ToolNameVerify, rep)
+}
+
+type stringOrSlice []string
+
+func (s *stringOrSlice) UnmarshalJSON(data []byte) error {
+	var arr []string
+	if err := json.Unmarshal(data, &arr); err == nil {
+		*s = arr
+		return nil
+	}
+	var one string
+	if err := json.Unmarshal(data, &one); err != nil {
+		return err
+	}
+	if one != "" {
+		*s = []string{one}
+	}
+	return nil
+}
+
 func decodeAnalyzeArgs(tool string, args map[string]any, dst any) error {
 	if len(args) == 0 {
 		return nil
@@ -74,13 +242,17 @@ func encodeAnalyzeFindings(tool string, findings []Finding) (map[string]any, err
 	if findings == nil {
 		findings = []Finding{}
 	}
-	raw, err := json.Marshal(map[string]any{"count": len(findings), "findings": findings})
+	return encodeAnalyzeStruct(tool, map[string]any{"count": len(findings), "findings": findings})
+}
+
+func encodeAnalyzeStruct(tool string, val any) (map[string]any, error) {
+	raw, err := json.Marshal(val)
 	if err != nil {
-		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: tool, Message: "encode findings", Inner: err}
+		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: tool, Message: "encode output", Inner: err}
 	}
 	var out map[string]any
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: tool, Message: "decode findings", Inner: err}
+		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: tool, Message: "decode output", Inner: err}
 	}
 	return out, nil
 }
