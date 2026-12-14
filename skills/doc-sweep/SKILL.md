@@ -6,9 +6,9 @@ description: >-
   codegraph-connected files and retaining verified gotchas/invariants in memory/.
 schema: 1
 inputs:
-  targets: {type: string, default: "", description: "Comma-separated seed files, directories, or packages"}
-  diff: {type: string, default: "", description: "Optional git diff range to seed targets (e.g. main..HEAD)"}
-  hops: {type: int, default: 1, description: "Codegraph impact expansion depth (0 = seed files only)"}
+  subtree: {type: string, default: "", description: "Comma-separated subtree directories, files, or packages"}
+  diff: {type: string, default: "", description: "Optional git diff range to seed subtree targets (e.g. main..HEAD)"}
+  depth: {type: int, default: 1, description: "Codegraph impact traversal depth (0 = seed subtree only)"}
   max_lanes: {type: int, default: 4, description: "Max concurrent subagent worktree lanes"}
   tag: {type: string, default: "DOC_SWEEP", description: "Custom [TAG] label applied to retained memory report entries"}
   slug: {type: string, default: "", description: "Optional slug for collector lane and report filename"}
@@ -54,12 +54,12 @@ entries in `memory/reports/`, and verifies zero regressions before landing.
   `candidates` list with `[TAG]` and live-code `evidence` for `docsweep.report` validation.
 
 ```bash
-claude-code doc-sweep scan internal/platform/host --hops 1
-claude-code doc-sweep internal/platform/host --hops 1 --tag HOST --dry-run
-claude-code doc-sweep internal/platform/host --hops 1 --tag HOST --max-lanes 4 --land
+claude-code doc-sweep scan internal/platform/host --depth 1
+claude-code doc-sweep --subtree internal/platform/host --depth 1 --tag HOST --dry-run
+claude-code doc-sweep internal/platform/host --depth 1 --tag HOST --max-lanes 4 --land
 ```
 
-### Step scope: Expand graph targets, scan comments, and provision lanes
+### Step scope: Expand subtree via codegraph, scan comments, and provision lanes
 
 ```yaml
 key: scope
@@ -67,9 +67,9 @@ kind: builtin
 use: docsweep.scope
 timeout: 3m
 input_from:
-  targets: inputs.targets
+  subtree: inputs.subtree
   diff: inputs.diff
-  hops: inputs.hops
+  depth: inputs.depth
   max_lanes: inputs.max_lanes
   slug: inputs.slug
   target_branch: inputs.target_branch
@@ -82,6 +82,7 @@ output:
   collector_dir: string
   collector_branch: string
   child_lanes: "[]string"
+  subtree_roots: "[]string"
   touched_files: "[]string"
   dirty_files: "[]string"
   clean_skipped: int
@@ -91,13 +92,13 @@ output:
   slices: "[]Slice"
 ```
 
-### Step sweep: Clean docstrings across disjoint subagent lanes
+### Step sweep: Clean docstrings across disjoint subtree lanes
 
-Inspect the slice's `violations` and `owns` files inside `worktree_dir`. Rewrite declaration docs to fit the 1-line
-`<= 120`-char rule (or Python 1-line summary + `Args:`/`Returns:` `<= 120` chars/line), delete all intermediate,
-trailing, and unstructured multi-line comments, and verify each removed comment against current code to classify it in
-`candidates` as `retain`, `drop_stale`, or `drop_trivial` with a `[TAG]` and concrete `evidence`. Run local build/vet
-and commit only owned files in the lane without AI attribution.
+Inspect the slice's `subtree`, `violations`, and `owns` files inside `worktree_dir`. Rewrite declaration docs to fit
+the 1-line `<= 120`-char rule (or Python 1-line summary + `Args:`/`Returns:` `<= 120` chars/line), delete intermediate,
+trailing, and unstructured multi-line comments, and verify removed comments against live code in `candidates` (`retain`,
+`drop_stale`, `drop_trivial` with `[TAG]` and `evidence`) plus `subtree_index` (`path`, `summary`, `interface`,
+`invariants`, `side_effects` citing `[file:symbol]`). Run local build/vet and commit owned files without AI attribution.
 
 ```yaml
 key: sweep
@@ -112,6 +113,7 @@ output:
   edited_files: "[]path"
   commit_oid: string
   candidates: "[]DocCandidate"
+  subtree_index: "[]SubtreeEntry"
 check: [schema, owns]
 ```
 
@@ -155,6 +157,7 @@ input_from:
   worker_items: sweep.items
 output:
   report_path: string
+  subtree_entries: int
   total_candidates: int
   retained_count: int
   dropped_stale: int

@@ -291,7 +291,7 @@ flowchart TB
   L_ops -->|16| L_provider
   L_ops -->|10| L_observe
   L_ops -->|17| L_store
-  L_ops -->|55| L_core
+  L_ops -->|57| L_core
   L_ops -->|74| L_platform
   L_hooks -->|2| L_dispatch
   L_hooks -->|26| L_tools
@@ -311,7 +311,7 @@ flowchart TB
   L_workflow -->|2| L_observe
   L_workflow -->|2| L_store
   L_workflow -->|58| L_core
-  L_workflow -->|22| L_platform
+  L_workflow -->|23| L_platform
   L_driver -->|2| L_tools
   L_driver -->|81| L_core
   L_driver -->|38| L_platform

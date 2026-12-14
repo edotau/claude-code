@@ -14,6 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
@@ -21,12 +22,13 @@ import (
 // FilterAndWriteReport validates candidates against live code/graph, writes a [TAG] report, and reindexes memory.
 func FilterAndWriteReport(ctx context.Context, q graph.Querier, in ReportIn) (ReportOut, error) {
 	out := ReportOut{TagsUsed: []string{}}
-	if in.EarlyDone && len(in.Candidates) == 0 && len(in.WorkerItems) == 0 {
+	if in.EarlyDone && len(in.Candidates) == 0 && len(in.SubtreeIndex) == 0 && len(in.WorkerItems) == 0 {
 		return out, nil
 	}
 	root := cmp.Or(strings.TrimSpace(in.WorktreeDir), paths.RepoRootOrDir(in.Root))
 	memDir, dbPath := resolveMemoryPaths(in.BankDir, in.DBPath)
-	all := collectCandidates(in.Candidates, in.WorkerItems)
+	all, subtreeCount := collectCandidatesAndSubtrees(in.Candidates, in.SubtreeIndex, in.WorkerItems)
+	out.SubtreeEntries = subtreeCount
 	out.TotalCandidates = len(all)
 	retained, tags := filterCandidates(ctx, q, root, memDir, dbPath, in.CustomTag, all, &out)
 	out.RetainedCount = len(retained)
@@ -48,21 +50,104 @@ func resolveMemoryPaths(bankDir, dbPath string) (string, string) {
 	return cmp.Or(strings.TrimSpace(bankDir), defDir), cmp.Or(strings.TrimSpace(dbPath), defDB)
 }
 
-func collectCandidates(direct []DocCandidate, workerItems []any) []DocCandidate {
+func collectCandidatesAndSubtrees(
+	direct []DocCandidate, directSubtrees []subagents.SubtreeEntry, workerItems []any,
+) ([]DocCandidate, int) {
 	out := append([]DocCandidate(nil), direct...)
+	subtrees := append([]subagents.SubtreeEntry(nil), directSubtrees...)
 	for _, item := range workerItems {
 		raw, err := json.Marshal(item)
 		if err != nil {
 			continue
 		}
 		var wrapped struct {
-			Candidates []DocCandidate `json:"candidates"`
+			Candidates   []DocCandidate           `json:"candidates"`
+			SubtreeIndex []subagents.SubtreeEntry `json:"subtree_index"`
 		}
-		if json.Unmarshal(raw, &wrapped) == nil && len(wrapped.Candidates) > 0 {
+		if json.Unmarshal(raw, &wrapped) == nil {
 			out = append(out, wrapped.Candidates...)
+			subtrees = append(subtrees, wrapped.SubtreeIndex...)
+		}
+	}
+	for _, entry := range subtrees {
+		out = append(out, subtreeEntryCandidates(entry)...)
+	}
+	return out, len(subtrees)
+}
+
+func subtreeEntryCandidates(entry subagents.SubtreeEntry) []DocCandidate {
+	var out []DocCandidate
+	for _, bullet := range entry.Invariants {
+		if cand, ok := candidateFromSubtreeBullet(entry, "[INVARIANT]", bullet); ok {
+			out = append(out, cand)
+		}
+	}
+	for _, bullet := range entry.SideEffects {
+		if cand, ok := candidateFromSubtreeBullet(entry, "[SIDE_EFFECT]", bullet); ok {
+			out = append(out, cand)
 		}
 	}
 	return out
+}
+
+func candidateFromSubtreeBullet(entry subagents.SubtreeEntry, tag, bullet string) (DocCandidate, bool) {
+	trimmed := strings.TrimSpace(bullet)
+	if trimmed == "" || strings.EqualFold(trimmed, "none") {
+		return DocCandidate{}, false
+	}
+	file, symbol, claim := parseSubtreeCitation(entry, trimmed)
+	if claim == "" {
+		return DocCandidate{}, false
+	}
+	return DocCandidate{
+		Symbol:      symbol,
+		File:        file,
+		Tag:         tag,
+		Claim:       claim,
+		Disposition: "retain",
+		Evidence:    strings.TrimSpace("subtree_index " + entry.Path),
+	}, true
+}
+
+func parseSubtreeCitation(entry subagents.SubtreeEntry, bullet string) (string, string, string) {
+	if strings.HasPrefix(bullet, "[") {
+		if closeIdx := strings.IndexByte(bullet, ']'); closeIdx > 1 {
+			ref := bullet[1:closeIdx]
+			rest := strings.TrimSpace(bullet[closeIdx+1:])
+			if filePart, symPart, ok := strings.Cut(ref, ":"); ok {
+				return resolveSubtreeRef(entry, filePart, symPart, rest)
+			}
+		}
+	}
+	file := strings.TrimSpace(entry.Path)
+	if len(entry.KeyFiles) > 0 && strings.TrimSpace(entry.KeyFiles[0]) != "" {
+		file = strings.TrimSpace(entry.KeyFiles[0])
+	}
+	symbol := ""
+	if p := filepath.ToSlash(strings.TrimSpace(entry.Path)); p != "" {
+		symbol = "pkg:" + p
+	}
+	return filepath.ToSlash(file), symbol, bullet
+}
+
+func resolveSubtreeRef(entry subagents.SubtreeEntry, filePart, symPart, rest string) (string, string, string) {
+	file := filepath.ToSlash(strings.TrimSpace(filePart))
+	entryPath := filepath.ToSlash(strings.TrimSpace(entry.Path))
+	if !strings.Contains(file, "/") && entryPath != "" && !strings.HasSuffix(entryPath, ".go") {
+		file = filepath.ToSlash(filepath.Join(entryPath, file))
+	}
+	sym := strings.TrimSpace(symPart)
+	symbol := ""
+	if sym != "" {
+		pkgDir := filepath.ToSlash(filepath.Dir(file))
+		if pkgDir == "." || pkgDir == "" {
+			symbol = "sym:" + sym
+		} else {
+			symbol = "sym:" + pkgDir + "." + sym
+		}
+	}
+	claim := cmp.Or(rest, strings.TrimSpace(entry.Summary))
+	return file, symbol, claim
 }
 
 func filterCandidates(
@@ -147,7 +232,7 @@ func symbolIdent(sym string) string {
 func normalizeDocTag(raw string) string {
 	cleaned := strings.ToUpper(strings.Trim(strings.TrimSpace(raw), "[]"))
 	switch cleaned {
-	case "GOTCHA", "INVARIANT", "WHY", "EDGE_CASE", "PERF", "SECURITY", "TODO", "NOTE":
+	case "GOTCHA", "INVARIANT", "SIDE_EFFECT", "WHY", "EDGE_CASE", "PERF", "SECURITY", "TODO", "NOTE":
 		return "[" + cleaned + "]"
 	default:
 		if cleaned == "" {

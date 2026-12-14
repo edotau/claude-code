@@ -23,13 +23,13 @@ func NewDocSweepVerb(gb GraphBackend) verb.Verb {
 }
 
 var docSweepValueFlags = []string{
-	"diff", "hops", "max-lanes", "tag", "slug", "target", "eval-skills", "format", "workdir", "pool-profile", "agent-type",
+	"subtree", "diff", "depth", "max-lanes", "tag", "slug", "target", "eval-skills", "format", "workdir", "pool-profile", "agent-type",
 }
 
 func docSweepSpec(gb GraphBackend) verb.Spec {
 	return verb.Spec{
 		Name:       "doc-sweep",
-		Synopsis:   []string{"[run|scan] [targets...] [flags]"},
+		Synopsis:   []string{"[run|scan] [subtree...] [flags]"},
 		ValueFlags: docSweepValueFlags,
 		Commands: []verb.Command{
 			{Name: "scan", Group: "AUDIT", Summary: "read-only codegraph-expanded comment and docstring violation scan",
@@ -45,19 +45,21 @@ func docSweepSpec(gb GraphBackend) verb.Spec {
 func runDocSweepScan(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("doc-sweep scan", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	diffRef := fs.String("diff", "", "git diff range to seed targets (e.g. main..HEAD)")
-	hops := fs.Int("hops", 1, "codegraph impact expansion hops (0 = seeds only)")
+	subtreeFlag := fs.String("subtree", "", "comma-separated subtree directories, files, or packages")
+	diffRef := fs.String("diff", "", "git diff range to seed subtree targets (e.g. main..HEAD)")
+	depth := fs.Int("depth", 1, "codegraph impact traversal depth (0 = seed subtree only)")
 	workdir := fs.String("workdir", "", "repository root directory")
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "[targets...]"))
+	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "[subtree...]"))
 	if code != -1 {
 		return code
 	}
 	if code := verb.CheckTextJSON(streams, "doc-sweep scan", nil, *format); code != -1 {
 		return code
 	}
+	subtrees := mergeSubtreeArgs(*subtreeFlag, pos)
 	scope, err := docsweep.BuildScope(ctx, gb, docsweep.ScopeIn{
-		Root: *workdir, Targets: pos, Diff: *diffRef, Hops: hops, DryRun: true,
+		Root: *workdir, Subtree: subtrees, Diff: *diffRef, Depth: depth, DryRun: true,
 	})
 	if err != nil {
 		return verb.FailRuntime(streams, "doc-sweep scan", err)
@@ -94,8 +96,9 @@ func runDocSweepWorkflow(ctx context.Context, gb GraphBackend, args []string, st
 	fs := flag.NewFlagSet("doc-sweep run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var opts workflow.RunOpts
-	diffRef := fs.String("diff", "", "git diff range to seed targets (e.g. main..HEAD)")
-	hops := fs.Int("hops", 1, "codegraph impact expansion hops (0 = seeds only)")
+	subtreeFlag := fs.String("subtree", "", "comma-separated subtree directories, files, or packages")
+	diffRef := fs.String("diff", "", "git diff range to seed subtree targets (e.g. main..HEAD)")
+	depth := fs.Int("depth", 1, "codegraph impact traversal depth (0 = seed subtree only)")
 	maxLanes := fs.Int("max-lanes", 4, "maximum concurrent subagent lanes")
 	tag := fs.String("tag", "DOC_SWEEP", "custom [TAG] added to retained memory report entries")
 	slug := fs.String("slug", "", "optional slug for collector lane and report filename")
@@ -107,7 +110,7 @@ func runDocSweepWorkflow(ctx context.Context, gb GraphBackend, args []string, st
 	fs.StringVar(&opts.Workdir, "workdir", "", "working directory (default: repo root)")
 	fs.StringVar(&opts.PoolProfile, "pool-profile", "", "agent pool profile name")
 	fs.StringVar(&opts.AgentType, "agent-type", "", "default roster agent type for worker stages")
-	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "[targets...]"))
+	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "[subtree...]"))
 	if code != -1 {
 		return code
 	}
@@ -119,10 +122,26 @@ func runDocSweepWorkflow(ctx context.Context, gb GraphBackend, args []string, st
 	if err != nil {
 		return verb.FailRuntime(streams, "doc-sweep", err)
 	}
+	subtrees := mergeSubtreeArgs(*subtreeFlag, pos)
 	vars := workflow.Vars{
-		"targets": strings.Join(pos, ","), "diff": *diffRef, "hops": *hops,
+		"subtree": strings.Join(subtrees, ","), "diff": *diffRef, "depth": *depth,
 		"max_lanes": *maxLanes, "tag": *tag, "slug": *slug, "target_branch": *target,
 		"dry_run": *dryRun, "land": *land, "eval_skills": *evalSkills,
 	}
 	return executeWorkflowDoc(ctx, gb, doc, vars, opts, streams)
+}
+
+func mergeSubtreeArgs(flagVal string, pos []string) []string {
+	var out []string
+	for part := range strings.SplitSeq(flagVal, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	for _, p := range pos {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }

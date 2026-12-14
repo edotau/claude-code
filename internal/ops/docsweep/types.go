@@ -2,6 +2,7 @@
 package docsweep
 
 import (
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/workflow"
 )
 
@@ -19,9 +20,10 @@ type DocCandidate struct {
 // ScopeIn configures graph expansion, comment scanning, and optional lane provisioning.
 type ScopeIn struct {
 	Root         string              `json:"root"`
-	Targets      workflow.StringList `json:"targets"`
+	Subtree      workflow.StringList `json:"subtree"`
+	Targets      workflow.StringList `json:"targets,omitempty"`
 	Diff         string              `json:"diff"`
-	Hops         *int                `json:"hops"`
+	Depth        *int                `json:"depth"`
 	MaxLanes     int                 `json:"max_lanes"`
 	Slug         string              `json:"slug"`
 	TargetBranch string              `json:"target_branch"`
@@ -37,6 +39,7 @@ type ScopeOut struct {
 	CollectorDir    string           `json:"collector_dir"`
 	CollectorBranch string           `json:"collector_branch"`
 	ChildLanes      []string         `json:"child_lanes"`
+	SubtreeRoots    []string         `json:"subtree_roots"`
 	TouchedFiles    []string         `json:"touched_files"`
 	DirtyFiles      []string         `json:"dirty_files"`
 	CleanSkipped    int              `json:"clean_skipped"`
@@ -62,23 +65,25 @@ type MergeLanesOut struct {
 	Summary string `json:"summary"`
 }
 
-// ReportIn carries worker doc candidates for stale filtering, deduplication, and tagged report writing.
+// ReportIn carries worker doc candidates and subtree_index entries for stale filtering and tagged report writing.
 type ReportIn struct {
-	Root        string         `json:"root"`
-	WorktreeDir string         `json:"worktree_dir"`
-	BankDir     string         `json:"bank_dir"`
-	DBPath      string         `json:"db_path"`
-	Slug        string         `json:"slug"`
-	CustomTag   string         `json:"tag"`
-	DryRun      bool           `json:"dry_run"`
-	EarlyDone   bool           `json:"early_done"`
-	WorkerItems []any          `json:"worker_items"`
-	Candidates  []DocCandidate `json:"candidates"`
+	Root         string                   `json:"root"`
+	WorktreeDir  string                   `json:"worktree_dir"`
+	BankDir      string                   `json:"bank_dir"`
+	DBPath       string                   `json:"db_path"`
+	Slug         string                   `json:"slug"`
+	CustomTag    string                   `json:"tag"`
+	DryRun       bool                     `json:"dry_run"`
+	EarlyDone    bool                     `json:"early_done"`
+	WorkerItems  []any                    `json:"worker_items"`
+	Candidates   []DocCandidate           `json:"candidates"`
+	SubtreeIndex []subagents.SubtreeEntry `json:"subtree_index,omitempty"`
 }
 
 // ReportOut summarizes filtered, deduplicated, and indexed [TAG] memory report entries.
 type ReportOut struct {
 	ReportPath      string   `json:"report_path"`
+	SubtreeEntries  int      `json:"subtree_entries"`
 	TotalCandidates int      `json:"total_candidates"`
 	RetainedCount   int      `json:"retained_count"`
 	DroppedStale    int      `json:"dropped_stale"`

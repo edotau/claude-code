@@ -7,8 +7,8 @@ scenarios:
     eval_type: replay
     step: scope
     input:
-      targets: internal/ops/docsweep
-      hops: 0
+      subtree: internal/ops/docsweep
+      depth: 0
       dry_run: true
     assertions:
       - type: schema_valid
@@ -19,13 +19,13 @@ scenarios:
         path: early_done
         equals: true
 
-  - scenario_id: graph-hop-expansion-discovers-neighbors
-    description: 1-hop codegraph expansion from internal/platform/host/pkgmgr.go includes connected importer files
+  - scenario_id: graph-depth-expansion-discovers-neighbors
+    description: Depth-1 codegraph expansion from internal/platform/host/pkgmgr.go includes connected importer files
     eval_type: replay
     step: scope
     input:
-      targets: internal/platform/host/pkgmgr.go
-      hops: 1
+      subtree: internal/platform/host/pkgmgr.go
+      depth: 1
       dry_run: true
     assertions:
       - type: schema_valid
@@ -84,12 +84,43 @@ scenarios:
         path: tags_used
         min_items: 1
 
+  - scenario_id: report-folds-subtree-index
+    description: docsweep.report folds worker subtree_index invariants and side_effects through live-symbol stale filtering
+    eval_type: replay
+    step: report
+    input:
+      dry_run: true
+      tag: SWEEP_SUBTREE
+      slug: subtree-check
+      subtree_index:
+        - path: internal/ops/docsweep
+          summary: Graph-scoped doc-sweep workflow ops
+          invariants:
+            - "[scope.go:BuildScope] Populates disjoint Slice.Workdir per part"
+            - "[scope.go:DeletedGhostSymbol] Stale invariant referencing removed symbol"
+          side_effects:
+            - "[report.go:FilterAndWriteReport] Writes tagged report under memory/reports"
+    assertions:
+      - type: schema_valid
+      - type: field
+        path: subtree_entries
+        equals: 1
+      - type: field
+        path: total_candidates
+        equals: 3
+      - type: field
+        path: retained_count
+        equals: 2
+      - type: field
+        path: dropped_stale
+        equals: 1
+
   - scenario_id: full-dry-run-pipeline
     description: Dry-run workflow skips sweep/merge/report/validate and runs scenario regression gate cleanly
     eval_type: replay
     input:
-      targets: internal/ops/docsweep
-      hops: 0
+      subtree: internal/ops/docsweep
+      depth: 0
       dry_run: true
       eval_skills: codegraph
     assertions:

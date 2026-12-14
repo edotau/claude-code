@@ -18,23 +18,24 @@ import (
 )
 
 const (
-	defaultHops     = 1
+	defaultDepth    = 1
 	defaultMaxLanes = 4
 	maxSweepLanes   = 8
 )
 
-// BuildScope expands targets via codegraph, scans comments, and provisions disjoint worktree lanes when needed.
+// BuildScope expands subtree targets via codegraph, scans comments, and provisions disjoint worktree lanes when needed.
 func BuildScope(ctx context.Context, q graph.Querier, in ScopeIn) (ScopeOut, error) {
 	root := paths.RepoRootOrDir(in.Root)
-	hops := defaultHops
-	if in.Hops != nil {
-		hops = max(0, *in.Hops)
+	depth := defaultDepth
+	if in.Depth != nil {
+		depth = max(0, *in.Depth)
 	}
 	maxLanes := clampLanes(in.MaxLanes)
-	slug := sanitizeSweepSlug(in.Slug, in.Targets)
+	rawTargets := append(append([]string(nil), in.Subtree...), in.Targets...)
+	slug := sanitizeSweepSlug(in.Slug, rawTargets)
 	targetBranch := resolveTargetBranch(ctx, root, in.TargetBranch)
-	seeds := gatherSeedTargets(ctx, root, in.Targets, in.Diff)
-	expanded := expandGraphTargets(ctx, q, root, seeds, hops)
+	seeds := gatherSeedTargets(ctx, root, rawTargets, in.Diff)
+	expanded := expandGraphSubtree(ctx, q, root, seeds, depth)
 	scanRep, err := analyze.ScanComments(ctx, analyze.CommentScanOptions{Root: root, Paths: expanded})
 	if err != nil {
 		return ScopeOut{}, err
@@ -44,6 +45,7 @@ func BuildScope(ctx context.Context, q graph.Querier, in ScopeIn) (ScopeOut, err
 		Slug:           slug,
 		TargetBranch:   targetBranch,
 		ChildLanes:     []string{},
+		SubtreeRoots:   workflow.NonNil(seeds),
 		TouchedFiles:   workflow.NonNil(collectTouchedFiles(scanRep, expanded)),
 		DirtyFiles:     workflow.NonNil(scanRep.DirtyFiles),
 		CleanSkipped:   scanRep.CleanFiles,
@@ -72,10 +74,13 @@ func provisionSweepLanes(
 	byFile := groupViolationsByFile(violations)
 	if len(parts) == 1 {
 		key := sanitizeSliceKey(string(parts[0].ID))
+		sl := buildSlice(key, out.CollectorLane, collector.Path, parts[0].Owns, byFile)
 		out.LaneCount = 1
-		out.Slices = []workflow.Slice{buildSlice(key, out.CollectorLane, collector.Path, parts[0].Owns, byFile)}
+		out.SubtreeRoots = []string{sl.Dir}
+		out.Slices = []workflow.Slice{sl}
 		return out, nil
 	}
+	out.SubtreeRoots = make([]string, 0, len(parts))
 	for _, part := range parts {
 		key := sanitizeSliceKey(string(part.ID))
 		childName := collectorName + "-" + key
@@ -83,8 +88,10 @@ func provisionSweepLanes(
 		if err != nil {
 			return out, fmt.Errorf("create child lane %s: %w", childName, err)
 		}
+		sl := buildSlice(key, string(child.Name), child.Path, part.Owns, byFile)
 		out.ChildLanes = append(out.ChildLanes, string(child.Name))
-		out.Slices = append(out.Slices, buildSlice(key, string(child.Name), child.Path, part.Owns, byFile))
+		out.SubtreeRoots = append(out.SubtreeRoots, sl.Dir)
+		out.Slices = append(out.Slices, sl)
 	}
 	out.LaneCount = len(out.Slices)
 	return out, nil
@@ -95,14 +102,40 @@ func buildSlice(key, laneName, workdir string, owns []string, byFile map[string]
 	for _, f := range owns {
 		items = append(items, byFile[f]...)
 	}
+	sub := commonSubtreeRoot(owns)
 	return workflow.Slice{
 		Key:     key,
+		Dir:     sub,
 		Workdir: workdir,
 		Owns:    owns,
 		Input: map[string]any{
-			"lane": laneName, "worktree_dir": workdir, "owns": owns, "violations": items,
+			"subtree": sub, "lane": laneName, "worktree_dir": workdir, "owns": owns, "violations": items,
 		},
 	}
+}
+
+func commonSubtreeRoot(owns []string) string {
+	if len(owns) == 0 {
+		return "."
+	}
+	prefix := strings.Split(filepath.ToSlash(filepath.Dir(owns[0])), "/")
+	for _, f := range owns[1:] {
+		parts := strings.Split(filepath.ToSlash(filepath.Dir(f)), "/")
+		limit := min(len(prefix), len(parts))
+		idx := 0
+		for idx < limit && prefix[idx] == parts[idx] {
+			idx++
+		}
+		prefix = prefix[:idx]
+		if len(prefix) == 0 {
+			return "."
+		}
+	}
+	joined := strings.Join(prefix, "/")
+	if joined == "" {
+		return "."
+	}
+	return joined
 }
 
 func groupViolationsByFile(violations []analyze.CommentSpan) map[string][]analyze.CommentSpan {
@@ -189,13 +222,13 @@ func gatherSeedTargets(ctx context.Context, root string, targets []string, diffR
 	return out
 }
 
-func expandGraphTargets(ctx context.Context, q graph.Querier, root string, seeds []string, hops int) []string {
+func expandGraphSubtree(ctx context.Context, q graph.Querier, root string, seeds []string, depth int) []string {
 	seen := map[string]bool{}
 	for _, s := range seeds {
 		seen[s] = true
 	}
-	if q != nil && hops > 0 {
-		res, err := q.Query(ctx, graph.Query{Op: graph.OpImpact, Root: root, Targets: seeds, Depth: hops}.Normalized())
+	if q != nil && depth > 0 {
+		res, err := q.Query(ctx, graph.Query{Op: graph.OpImpact, Root: root, Targets: seeds, Depth: depth}.Normalized())
 		if err == nil {
 			for _, hit := range res.Hits {
 				if f := filepath.ToSlash(strings.TrimSpace(hit.Node.File)); f != "" {
