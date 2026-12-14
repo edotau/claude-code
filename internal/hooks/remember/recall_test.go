@@ -15,7 +15,7 @@ const widgetNote = "---\nname: widget-cache\ndescription: The widget cache must 
 	"metadata:\n  type: project\n  about: [file:internal/widget/cache.go]\n---\n\n- Flush the widget cache first.\n"
 
 // memoryFixture is a bank in a temp directory with the given files indexed, as a session finds it.
-func memoryFixture(t *testing.T, files map[string]string) Options {
+func memoryFixture(t testing.TB, files map[string]string) Options {
 	t.Helper()
 	root := t.TempDir()
 	opts := Options{
@@ -44,7 +44,7 @@ func memoryFixture(t *testing.T, files map[string]string) Options {
 	return opts
 }
 
-func writeFile(t *testing.T, path, text string) {
+func writeFile(t testing.TB, path, text string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
