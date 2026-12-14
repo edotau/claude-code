@@ -49,6 +49,7 @@ settings.json
 
 # Claude Code runtime state
 /session-env/
+/rm-guard/
 /todos/
 /statsig/
 /image-cache/
