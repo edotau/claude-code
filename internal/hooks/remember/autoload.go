@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/fsx"
@@ -47,10 +48,11 @@ func (h *handler) autoloadHandoff(in event.HookInput, repo string) (string, stri
 		return "", ""
 	}
 	target := memo.HandoffTarget{Agent: h.sessionAgent(), Provider: h.sessionProvider(in.SessionID)}
+	owner := ownerRef()
 	files, _ := filepath.Glob(filepath.Join(h.handoffFolder(in.CWD), "*.md"))
 	paused := ""
 	for _, path := range newestFirst(files) {
-		_, v, ok := h.verdictFor(path, target, repo, in.SessionID)
+		_, v, ok := h.verdictFor(path, target, owner, repo, in.SessionID)
 		if v.Paused && paused == "" {
 			paused = fmt.Sprintf("handoff: %s paused after two unfinished loads — claude-code memory handoff done %s, "+
 				"or ask for it by name", filepath.Base(path), filepath.Base(path))
@@ -58,7 +60,7 @@ func (h *handler) autoloadHandoff(in event.HookInput, repo string) (string, stri
 		if !ok {
 			continue
 		}
-		if body, v, ok := h.offerHandoff(path, target, repo, in.SessionID); ok {
+		if body, v, ok := h.offerHandoff(path, target, owner, repo, in.SessionID); ok {
 			scrubbed := h.opts.Scrubber.String(strings.TrimSpace(body))
 			return h.handoffContext(path, target.Agent, scrubbed, v), handoffStartNotice(path, scrubbed)
 		}
@@ -86,7 +88,7 @@ func newestFirst(files []string) []string {
 
 // verdictFor reads path and decides whether session, running as target in repo, may load it; ok is true when it may.
 // An unreadable file is logged and skipped.
-func (h *handler) verdictFor(path string, target memo.HandoffTarget, repo, session string) (string, memo.Verdict, bool) {
+func (h *handler) verdictFor(path string, target memo.HandoffTarget, owner ids.TaskRef, repo, session string) (string, memo.Verdict, bool) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		h.autoloadNote("skip", path, session, err.Error())
@@ -94,20 +96,20 @@ func (h *handler) verdictFor(path string, target memo.HandoffTarget, repo, sessi
 	}
 	var hdr memo.HandoffHeader
 	hdr.Parse(headOf(string(raw), autoloadHeadBytes))
-	v := hdr.Verdict(target, repo, session, h.loadAlive)
+	v := hdr.Verdict(target, owner, repo, session, h.loadAlive)
 	return string(raw), v, v.Load
 }
 
 // offerHandoff writes this session's offer in place of any earlier one and returns the text before it. The lock is not
 // waited for, and the file is read again under it, so of several simultaneous starts one offers and the rest move on.
-func (h *handler) offerHandoff(path string, target memo.HandoffTarget, repo, session string) (string, memo.Verdict, bool) {
+func (h *handler) offerHandoff(path string, target memo.HandoffTarget, owner ids.TaskRef, repo, session string) (string, memo.Verdict, bool) {
 	unlock, free := fsx.TryLock(path)
 	if !free {
 		h.autoloadNote("skip", path, session, "another session is writing its header")
 		return "", memo.Verdict{}, false
 	}
 	defer unlock()
-	body, v, ok := h.verdictFor(path, target, repo, session)
+	body, v, ok := h.verdictFor(path, target, owner, repo, session)
 	if !ok {
 		return "", v, false
 	}
