@@ -43,6 +43,7 @@ type scheduling struct {
 	mu        sync.Mutex
 	live      map[ids.OrderKey]status.WorkStatus
 	widened   map[ids.OrderKey][]string
+	parked    map[ids.OrderKey]*parkedOrder
 }
 
 // Run acquires run-level ownership. A live holder is returned as status, without stealing or launching work.
@@ -130,17 +131,7 @@ func (r *scheduling) dispatchReadyQueue(ctx context.Context) []error {
 	for {
 		// A failed order stops only its dependents (ReadyOrders needs passed deps); skipDependents marks them after.
 		if ctx.Err() == nil && len(inFlight) < limit {
-			for _, o := range r.readyOrdersFor(states, inFlight) {
-				if len(inFlight) == limit {
-					break
-				}
-				inFlight[o.Key] = true
-				r.setLive(o.Key, status.WorkRunning)
-				go func(ord subagents.Order) {
-					st, err := r.runOrder(ctx, ord)
-					doneCh <- orderDone{key: ord.Key, state: st, err: err}
-				}(o)
-			}
+			r.fill(ctx, states, inFlight, limit, doneCh)
 		}
 		if len(inFlight) == 0 {
 			break
@@ -155,6 +146,28 @@ func (r *scheduling) dispatchReadyQueue(ctx context.Context) []error {
 	return errs
 }
 
+func (r *scheduling) fill(
+	ctx context.Context, states map[ids.OrderKey]status.WorkStatus, inFlight map[ids.OrderKey]bool, limit int, doneCh chan<- orderDone,
+) {
+	launch := func(key ids.OrderKey, run func() (status.WorkStatus, error)) {
+		inFlight[key] = true
+		r.setLive(key, status.WorkRunning)
+		go func() {
+			st, err := run()
+			doneCh <- orderDone{key: key, state: st, err: err}
+		}()
+	}
+	for _, p := range r.releaseParked(limit - len(inFlight)) {
+		launch(p.order.Key, func() (status.WorkStatus, error) { return r.rerunParked(ctx, p) })
+	}
+	for _, o := range r.readyOrdersFor(states, inFlight) {
+		if len(inFlight) == limit {
+			break
+		}
+		launch(o.Key, func() (status.WorkStatus, error) { return r.runOrder(ctx, o) })
+	}
+}
+
 func (r *scheduling) readyOrdersFor(states map[ids.OrderKey]status.WorkStatus, inFlight map[ids.OrderKey]bool) []subagents.Order {
 	ready := r.graph.ReadyOrders(states, r.scheduler.Gates)
 	selected := map[ids.OrderKey]bool{}
@@ -166,7 +179,7 @@ func (r *scheduling) readyOrdersFor(states map[ids.OrderKey]status.WorkStatus, i
 		}
 	}
 	for _, o := range r.run.Orders {
-		if !selected[o.Key] && !inFlight[o.Key] && states[o.Key] == status.WorkRunning {
+		if !selected[o.Key] && !inFlight[o.Key] && states[o.Key] == status.WorkRunning && !r.isParked(o.Key) {
 			out = append(out, o)
 		}
 	}
@@ -235,36 +248,95 @@ func (r *scheduling) runOrder(ctx context.Context, o subagents.Order) (status.Wo
 	if err := r.start(t, "order"); err != nil {
 		return status.WorkStopped, err
 	}
-	if prepare := r.scheduler.PrepareOrder; prepare != nil && ctx.Err() == nil {
-		prepared, recovered, err := prepare(ctx, o, r.graph.deps[o.Key])
-		if err != nil {
-			state := status.WorkFailed
-			if ctx.Err() != nil {
-				state = status.WorkCanceled
-			}
-			return state, errors.Join(err, r.record(t, "order", state, nil, err.Error()))
-		}
-		if recovered {
-			return status.WorkPassed, r.record(t, "order", status.WorkPassed, nil, "reconciled delivery")
-		}
-		o = prepared
+	o, state, finished, err := r.prepareOrder(ctx, t, o, r.graph.deps[o.Key])
+	if finished {
+		return state, err
 	}
+	return r.execOrder(ctx, t, o, true)
+}
+
+func (r *scheduling) rerunParked(ctx context.Context, p *parkedOrder) (status.WorkStatus, error) {
+	o := p.order
+	t := subagents.Trace{Run: r.run.ID, Order: r.run.ID.Order(o.Key), Lane: o.Lane}
+	if err := r.record(t, "order", status.WorkRunning, nil, "widened owns: "+strings.Join(p.paths, ", ")); err != nil {
+		return status.WorkStopped, err
+	}
+	o, state, finished, err := r.prepareOrder(ctx, t, o, p.deps)
+	if finished {
+		return state, err
+	}
+	return r.execOrder(ctx, t, o, false)
+}
+
+func (r *scheduling) prepareOrder(
+	ctx context.Context, t subagents.Trace, o subagents.Order, deps []ids.OrderKey,
+) (subagents.Order, status.WorkStatus, bool, error) {
+	prepare := r.scheduler.PrepareOrder
+	if prepare == nil || ctx.Err() != nil {
+		return o, "", false, nil
+	}
+	prepared, recovered, err := prepare(ctx, o, deps)
+	if err != nil {
+		state := status.WorkFailed
+		if ctx.Err() != nil {
+			state = status.WorkCanceled
+		}
+		return o, state, true, errors.Join(err, r.record(t, "order", state, nil, err.Error()))
+	}
+	if recovered {
+		return o, status.WorkPassed, true, r.record(t, "order", status.WorkPassed, nil, "reconciled delivery")
+	}
+	return prepared, "", false, nil
+}
+
+func (r *scheduling) execOrder(ctx context.Context, t subagents.Trace, o subagents.Order, mayWiden bool) (status.WorkStatus, error) {
 	if err := ctx.Err(); err != nil {
 		return status.WorkCanceled, errors.Join(err, r.record(t, "order", status.WorkCanceled, nil, ""))
 	}
-	c, err := r.scheduler.RunOrder(ctx, o, t)
-	c = answerHandback(failedCompletion(c, t, err))
-	if widened, ok := r.widen(o, c, err); ok {
-		if err := r.record(t, "order", status.WorkStopped, nil, orderWhy(status.WorkStopped, c, nil)); err != nil {
-			return status.WorkStopped, err
-		}
-		if err := r.record(t, "order", status.WorkRunning, nil, "widened owns: "+strings.Join(c.Handback.NeedsOwns, ", ")); err != nil {
-			return status.WorkStopped, err
-		}
-		o = widened
-		c, err = r.scheduler.RunOrder(ctx, o, t)
-		c = answerHandback(failedCompletion(c, t, err))
+	c, err := r.dispatch(ctx, o, t)
+	if !mayWiden {
+		return r.settle(ctx, t, o, c, err)
 	}
+	widened, owners, ok := r.widen(o, c, err)
+	if !ok {
+		return r.settle(ctx, t, o, c, err)
+	}
+	paths := strings.Join(c.Handback.NeedsOwns, ", ")
+	why := orderWhy(status.WorkStopped, c, nil)
+	if len(owners) > 0 {
+		why = fmt.Sprintf("waiting on %v for owns: %s", owners, paths)
+	}
+	if err := r.record(t, "order", status.WorkStopped, nil, why); err != nil {
+		return status.WorkStopped, err
+	}
+	if len(owners) > 0 {
+		r.park(&parkedOrder{order: widened, deps: slices.Concat(r.graph.deps[o.Key], owners), owners: owners, paths: c.Handback.NeedsOwns})
+		return status.WorkRunning, nil
+	}
+	if err := r.record(t, "order", status.WorkRunning, nil, "widened owns: "+paths); err != nil {
+		return status.WorkStopped, err
+	}
+	c, err = r.dispatch(ctx, widened, t)
+	return r.settle(ctx, t, widened, c, err)
+}
+
+func (r *scheduling) park(p *parkedOrder) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.parked == nil {
+		r.parked = map[ids.OrderKey]*parkedOrder{}
+	}
+	r.parked[p.order.Key] = p
+}
+
+func (r *scheduling) dispatch(ctx context.Context, o subagents.Order, t subagents.Trace) (subagents.Completion, error) {
+	c, err := r.scheduler.RunOrder(ctx, o, t)
+	return answerHandback(failedCompletion(c, t, err)), err
+}
+
+func (r *scheduling) settle(
+	ctx context.Context, t subagents.Trace, o subagents.Order, c subagents.Completion, err error,
+) (status.WorkStatus, error) {
 	state := CompletionStatus(c, err)
 	if state == status.WorkPassed && r.scheduler.Land != nil {
 		if landErr := r.scheduler.Land(ctx, o, c); landErr != nil {
@@ -280,24 +352,33 @@ func (r *scheduling) setLive(key ids.OrderKey, state status.WorkStatus) {
 	r.live[key] = state
 }
 
-// widen returns the order with the paths a NEEDS_CONTEXT hand-back asked for when no other live order owns them.
-func (r *scheduling) widen(o subagents.Order, c subagents.Completion, err error) (subagents.Order, bool) {
+// parkedOrder is an order whose NEEDS_CONTEXT paths are owned by live orders; it reruns widened after they pass.
+type parkedOrder struct {
+	order  subagents.Order
+	deps   []ids.OrderKey
+	owners []ids.OrderKey
+	paths  []string
+}
+
+// widen returns the order with the paths a NEEDS_CONTEXT hand-back asked for and the live orders that still own them.
+func (r *scheduling) widen(o subagents.Order, c subagents.Completion, err error) (subagents.Order, []ids.OrderKey, bool) {
 	if err != nil || c.Status != status.DispatchOK || c.Handback == nil ||
 		c.Handback.Status != status.HandbackNeedsContext || len(c.Handback.NeedsOwns) == 0 {
-		return o, false
+		return o, nil, false
 	}
 	paths, ok := grantablePaths(c.Handback.NeedsOwns)
 	if !ok {
-		return o, false
+		return o, nil, false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	var owners []ids.OrderKey
 	for _, other := range r.run.Orders {
-		if other.Key == o.Key || r.live[other.Key].Terminal() {
+		if other.Key == o.Key || r.live[other.Key].Terminal() || r.followsLocked(other.Key, o.Key, map[ids.OrderKey]bool{}) {
 			continue
 		}
 		if ownsOverlap(append(slices.Clone(other.Owns), r.widened[other.Key]...), paths) {
-			return o, false
+			owners = append(owners, other.Key)
 		}
 	}
 	if r.widened == nil {
@@ -305,7 +386,64 @@ func (r *scheduling) widen(o subagents.Order, c subagents.Completion, err error)
 	}
 	r.widened[o.Key] = append(r.widened[o.Key], paths...)
 	o.Owns = append(slices.Clone(o.Owns), paths...)
-	return o, true
+	return o, owners, true
+}
+
+// followsLocked reports whether key runs after target through dependencies or parked orders' owners.
+func (r *scheduling) followsLocked(key, target ids.OrderKey, seen map[ids.OrderKey]bool) bool {
+	if seen[key] {
+		return false
+	}
+	seen[key] = true
+	next := slices.Clone(r.graph.deps[key])
+	if p := r.parked[key]; p != nil {
+		next = append(next, p.owners...)
+	}
+	for _, dep := range next {
+		if dep == target || r.followsLocked(dep, target, seen) {
+			return true
+		}
+	}
+	return false
+}
+
+// releaseParked returns up to room parked orders whose owners all passed; an owner that did not pass ends the wait.
+func (r *scheduling) releaseParked(room int) []*parkedOrder {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []*parkedOrder
+	for _, o := range r.run.Orders {
+		p := r.parked[o.Key]
+		if p == nil || len(out) == room {
+			continue
+		}
+		pending, failed := false, false
+		for _, owner := range p.owners {
+			switch s := r.live[owner]; {
+			case s == status.WorkPassed:
+			case s.Terminal():
+				failed = true
+			default:
+				pending = true
+			}
+		}
+		if pending && !failed {
+			continue
+		}
+		delete(r.parked, o.Key)
+		if failed {
+			r.live[o.Key] = status.WorkStopped
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func (r *scheduling) isParked(key ids.OrderKey) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.parked[key] != nil
 }
 
 var rootShared = []string{"go.mod", "go.sum", "internal/assets/layers.toml", "README.md", "Makefile", "CLAUDE.md", "internal/cli/root.go"}
