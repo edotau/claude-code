@@ -28,9 +28,6 @@ func ShareBank(ctx context.Context, bankDir, stateDir string, now time.Time) (Sh
 	if _, err := os.Stat(filepath.Join(bankDir, ".git")); err != nil {
 		return ShareReport{Skipped: "not a git checkout"}, nil
 	}
-	if _, err := bankGit(ctx, bankDir, "remote", "get-url", "origin"); err != nil {
-		return ShareReport{Skipped: "no origin remote"}, nil
-	}
 	stamp := filepath.Join(stateDir, "memory", "share.stamp")
 	if fi, err := os.Stat(stamp); err == nil && now.Sub(fi.ModTime()) < ShareMinGap {
 		return ShareReport{Skipped: "ran less than " + ShareMinGap.String() + " ago"}, nil
@@ -46,17 +43,31 @@ func ShareBank(ctx context.Context, bankDir, stateDir string, now time.Time) (Sh
 	return shareRound(ctx, bankDir)
 }
 
+// SettleRepo stages every change in dir and commits it as "settle: <short host>" when the index differs from HEAD.
+func SettleRepo(ctx context.Context, dir string) (bool, error) {
+	if _, err := bankGit(ctx, dir, "add", "-A"); err != nil {
+		return false, err
+	}
+	if _, err := bankGit(ctx, dir, "diff", "--cached", "--quiet"); err == nil {
+		return false, nil
+	}
+	host, _ := os.Hostname()
+	if _, err := bankGit(ctx, dir, "commit", "-q", "-m", "settle: "+strings.Split(host, ".")[0]); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func shareRound(ctx context.Context, bankDir string) (ShareReport, error) {
 	var rep ShareReport
-	if _, err := bankGit(ctx, bankDir, "add", "-A"); err != nil {
+	committed, err := SettleRepo(ctx, bankDir)
+	rep.Committed = committed
+	if err != nil {
 		return rep, err
 	}
-	if _, err := bankGit(ctx, bankDir, "diff", "--cached", "--quiet"); err != nil {
-		host, _ := os.Hostname()
-		if _, err := bankGit(ctx, bankDir, "commit", "-q", "-m", "settle: "+strings.Split(host, ".")[0]); err != nil {
-			return rep, err
-		}
-		rep.Committed = true
+	if _, err := bankGit(ctx, bankDir, "remote", "get-url", "origin"); err != nil {
+		rep.Skipped = "no origin remote"
+		return rep, nil
 	}
 	if _, err := bankGit(ctx, bankDir, "pull", "-q", "--rebase", "origin", "main"); err != nil {
 		_, _ = bankGit(ctx, bankDir, "rebase", "--abort")
