@@ -412,7 +412,7 @@ export const withRecord = (
   return next
 }
 
-// One dispatch record by id, for a dispatch no 5 s read saw running; the verb exits 1 for a failed one and still prints.
+// Fetch by id when polling missed the dispatch; failed dispatches still print a record despite exit 1.
 export const readRecord = async (host: Host, id: string): Promise<TreeRow | null> => {
   try {
     const argv = [await cliBinary(host), 'agents', 'result', '--format', 'json', id]
@@ -429,7 +429,7 @@ export const readRecord = async (host: Host, id: string): Promise<TreeRow | null
 
 const hookdBinaryCache = new WeakMap<Host, Promise<string>>()
 
-// `.hookd` sits in `<config dir>/bin`, beside `<config dir>/mods`, the first entry every launch puts in CLAUDE_CODE_PLUGIN_DIRS.
+// `.hookd` sits beside `mods` in `<config dir>/bin`; launches put `mods` first in CLAUDE_CODE_PLUGIN_DIRS.
 const hookdBinary = (host: Host): Promise<string> => {
   const cached = hookdBinaryCache.get(host)
   if (cached !== undefined) return cached
@@ -513,8 +513,8 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
       if (oldest !== undefined) spawnedToolUses.delete(oldest)
     }
   }
-  const syncModeReceipt = (mode: SubagentRowMode, freshSession = false): void => {
-    const sess = freshSession ? '' : getSession()
+  const syncModeReceipt = (mode: SubagentRowMode): void => {
+    const sess = getSession()
     const write = (sid: string): void => {
       if (sid === '') return
       lastModeTouch = Date.now()
@@ -601,7 +601,6 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     if (rowMode !== 'native') return undefined
     const model = resolvedModelFor(row.id, row.type, row.description, row.model)
     if (model === '') return undefined
-    syncReceipt(row.id, row.type, model, row.description)
     return formatNativeAgentLabel(model, row.type, row.label, row.description)
   }
 
@@ -729,7 +728,7 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     spawnReceipts.clear()
     spawnedToolUses.clear()
     writtenReceipts.clear()
-    syncModeReceipt(rowMode, true)
+    lastModeTouch = 0
   }
   return {
     watcher,
@@ -752,7 +751,7 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
       if (rowMode === 'legacy') {
         for (const a of agentList) {
           if (AGENT_ENDED.includes(a.status)) continue
-          const model = resolvedModelFor(a.id, a.type, a.description, a.model) || served.get(agentKey(a.type, a.description)) || ''
+          const model = resolvedModelFor(a.id, a.type, a.description, a.model)
           if (model !== '') out[a.id] = [model, ...(child[a.id] ?? [])]
         }
         return out
@@ -1122,7 +1121,7 @@ const dispatchSpawn: Mod = host => {
     {
       name: 'dispatch',
       description: 'Start a background dispatch, list, cancel, or toggle subagent row mode',
-      argumentHint: '[list | cancel <id> | mode [native|legacy|off|status] | [--agent <id>] <task>]',
+      argumentHint: '[list | cancel <id> | mode [native|legacy|off|status] | [--agent <id>] [--ability <a>] <task>]',
     },
     async args => {
       const trimmed = args.trim()
@@ -1130,7 +1129,7 @@ const dispatchSpawn: Mod = host => {
         const all = [...tracked.values()]
         return { text: all.length > 0 ? all.map(describe).join('\n') : 'dispatch: none started in this session' }
       }
-      const modeMatch = /^mode(?:\s+(.*))?$/i.exec(trimmed)
+      const modeMatch = /^mode(?:\s+(native|inline|legacy|child|off|stock|status))?$/i.exec(trimmed)
       if (modeMatch !== null) {
         return { text: handleRowMode(modeMatch[1] ?? '') }
       }

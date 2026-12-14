@@ -112,21 +112,22 @@ on("ui.render", { component: "ToolUse" }, async ($, e, next) => {
 
 - **One binding:** `mods/hooks/register.tsx` is the only file importing `claude-code`; each mod is
   `(host: Host) => Disposable` against `mods/shared/host.ts`.
-- **Extend before adding:** read the seven in `MODS` (`statusline`, `dispatch-spawn`, `agents-chat`, `codemode`, `dag-flow`,
-  `slash-usage`, `image-peek`) before adding `mods/<name>/index.ts`, a `MODS` entry, and any new `Host` binding.
+- **Extend before adding:** read the eight in `MODS` (`statusline`, `dispatch-spawn`, `agents-chat`, `codemode`, `dag-flow`,
+  `slash-usage`, `image-peek`, `autocompact`) before adding `mods/<name>/index.ts`, a `MODS` entry, and any new `Host` binding.
+- **Autocompact:** supports both Host and Pi; `pi -e mods/autocompact/index.ts` uses the contracts in `mods/shared/pi.ts`.
 - **Data, env, lifecycle:** read harness data via versioned CLI JSON (`runDocument` + `schema`), never `state/`; list
   every env var in `envOf` (`register.tsx`); `-p`/leaf sessions load no mod; start errors toast `harness-mods: <mod>: <err>`.
 - **Verify:** `cd mods && tsc --noEmit -p tsconfig.json`, `claude-code doctor mods`, then a live session.
 
 ## External CLIs (`agy`, `codex`, `copilot`, `opencode`)
 
-Only Claude Code loads `hooks/hooks.json`; other CLIs cannot run `mods/` directly:
+Only Claude Code loads `hooks/hooks.json`; other CLIs use the adapters below, including autocompact's Pi entry point:
 
 | Scenario | What applies |
 | --- | --- |
 | Dispatched from Claude | Host-side hooks: `Bash` `tool.call`, wrapper `agent.spawn`/`AgentRow`, CLI JSON (`dispatch-spawn`). |
 | External CLI's own session | `claude-code agents sync` writes hook files (`codex`, `copilot`, `gemini`/`agy`) or JS plugin (`opencode`) calling `.hookd`; put shared logic in Go hooks (`rules/hooks.md`). |
-| Any agent on `pi` runner | In-process Pi JS extensions (e.g. `handback`). |
+| Any agent on `pi` runner | In-process Pi JS extensions, including `handback` and `autocompact` (`pi -e mods/autocompact/index.ts`, `mods/shared/pi.ts`). |
 | Routed requests | Loopback proxy (`rules/agents-providers.md`). |
 
 ## Sources

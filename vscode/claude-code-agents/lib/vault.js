@@ -21,9 +21,9 @@ function vaultPath(env) {
  * One name's value via `<binary> vault get --path <vault-v1.db> --export NAME` (prints NAME=value), or null when
  * absent or failing; `plain` reads the vault's non-secret env bucket instead of the sealed one.
  */
-function read(binary, name, execFileImpl, plain) {
+function read(binary, name, execFileImpl, plain, env = process.env) {
   const runExecFile = execFileImpl || require('node:child_process').execFile;
-  const argv = ['vault', 'get', '--path', vaultPath(), ...(plain ? ['--env'] : []), '--export', name];
+  const argv = ['vault', 'get', '--path', vaultPath(env), ...(plain ? ['--env'] : []), '--export', name];
   return new Promise((resolve) => {
     runExecFile(binary, argv, { timeout: VAULT_TIMEOUT_MS }, (err, stdout) => {
       let value = err ? '' : String(stdout).trim();
@@ -45,7 +45,7 @@ async function fill(opts) {
   const { binary, names, env, terminals, execFileImpl } = opts;
   const target = env || process.env;
   const wanted = [...new Set(names || [])].filter((n) => n && !target[n]);
-  const values = await Promise.all(wanted.map((n) => read(binary, n, execFileImpl)));
+  const values = await Promise.all(wanted.map((n) => read(binary, n, execFileImpl, false, target)));
   const set = [];
   wanted.forEach((n, i) => {
     if (!values[i]) return;
@@ -76,7 +76,7 @@ function fromFiles(paths, readFileImpl) {
 async function resolve(opts) {
   const { binary, name, aliases, files, env, terminals, execFileImpl, readFileImpl } = opts;
   const target = env || process.env;
-  const fromVault = await read(binary, name, execFileImpl);
+  const fromVault = await read(binary, name, execFileImpl, false, target);
   if (fromVault) {
     put(name, fromVault, target, terminals);
     return fromVault;

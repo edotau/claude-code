@@ -1,12 +1,13 @@
 // autocompact: triggers conversation compaction at three points, each at most once per cooldown:
 //   context   — usage reaches 70% of the model's window
 //   milestone — tests pass (clean test command with pass marker), short approval reply, or `/milestone` (>=25% floor)
-//   refresh   — more than 50 user/assistant messages and 30 minutes since last compaction, session reset, or `/handoff-mark`
-// Dual-runtime: loads natively in Claude Code (`harness-mods` via `Host`) and directly in Pi (`pi -e mods/autocompact/index.ts`
-// via the local zero-dependency `ExtensionAPI` / `ExtensionContext` contracts in `../shared/pi`). Reports only; never blocks.
+//   refresh   — over 50 user/assistant messages and 30 minutes since compaction, reset, or `/handoff-mark`
+// Loads via Host in Claude Code and `pi -e mods/autocompact/index.ts` in Pi using contracts from `../shared/pi`.
+// Reports only; never blocks.
 
 import {
   disposeAll,
+  errorText,
   isObject,
   str,
   type Disposable,
@@ -105,6 +106,7 @@ const installPi = (pi: ExtensionAPI): void => {
   const reset = (): void => {
     messages = 0
     lastRefresh = Date.now()
+    lastRun = Date.now()
     milestone = false
     busy = false
   }
@@ -113,31 +115,29 @@ const installPi = (pi: ExtensionAPI): void => {
     if (typeof ctx.compact !== 'function') return
     busy = true
     if (ctx.hasUI) ctx.ui.notify(`autocompact: ${reason}`, 'info')
-    const onComplete = (): void => {
-      reset()
-      lastRun = Date.now()
-    }
+    const onComplete = reset
     const onError = (err: { readonly message: string }): void => {
       busy = false
       if (ctx.hasUI) ctx.ui.notify(`autocompact failed: ${err.message}`, 'error')
     }
-    ctx.compact(
-      reason === 'context'
-        ? { onComplete, onError }
-        : { customInstructions: CONSOLIDATE, onComplete, onError },
-    )
+    try {
+      ctx.compact(
+        reason === 'context'
+          ? { onComplete, onError }
+          : { customInstructions: CONSOLIDATE, onComplete, onError },
+      )
+    } catch (err) {
+      onError({ message: errorText(err) })
+    }
   }
 
   pi.on('message_end', event => {
     const role = event.message?.role
-    if (role === 'user' || role === 'assistant') messages++
+    if (role === 'user') messages += 2
   })
   pi.on('session_start', reset)
   pi.on('session_tree', reset)
-  pi.on('session_compact', () => {
-    reset()
-    lastRun = Date.now()
-  })
+  pi.on('session_compact', reset)
   pi.on('session_compact_failed', () => {
     busy = false
   })
@@ -204,6 +204,7 @@ const installHost = (host: Host): Disposable => {
   let milestone = false
   let busy = false
   let disposed = false
+  let turnActive = false
   let pendingTimer: Disposable | null = null
 
   const clearPending = (): void => {
@@ -231,6 +232,7 @@ const installHost = (host: Host): Disposable => {
     lastRun = Date.now()
     milestone = false
     busy = false
+    turnActive = false
   })
   const submitSub = host.prompt.onSubmit(text => {
     if (isApprovalPrompt(text)) milestone = true
@@ -246,7 +248,7 @@ const installHost = (host: Host): Disposable => {
   })
 
   const runCompact = (): void => {
-    if (disposed || busy || !enabled || Date.now() - lastRun < COOLDOWN_MS) return
+    if (disposed || busy || turnActive || !enabled || Date.now() - lastRun < COOLDOWN_MS) return
     const reason = dueReason({
       pct: contextPct,
       milestone,
@@ -272,7 +274,11 @@ const installHost = (host: Host): Disposable => {
       })
   }
 
+  const turnStartSub = host.session.onTurnStart?.(() => {
+    turnActive = true
+  })
   const turnSub = host.session.onTurnComplete(() => {
+    turnActive = false
     messages += 2
     if (!enabled || busy || disposed || Date.now() - lastRun < COOLDOWN_MS) return
     const reason = dueReason({
@@ -334,6 +340,7 @@ const installHost = (host: Host): Disposable => {
     resetSub,
     submitSub,
     watchSub,
+    ...(turnStartSub !== undefined ? [turnStartSub] : []),
     turnSub,
     handoffCmd,
     milestoneCmd,

@@ -265,6 +265,8 @@ export type Host = {
     onTaskNotification(listener: (taskId: string) => void): Disposable
     // Triggers conversation compaction between turns; resolves true when compacted, false if skipped or rejected.
     compact(instructions?: string): Promise<boolean>
+    // Fired when a main-thread turn starts, before between-turn work may run.
+    onTurnStart?(listener: () => void): Disposable
     // Fired once after each completed main-thread turn.
     onTurnComplete(listener: () => void): Disposable
     // Fired when the conversation compacts or swaps (/compact, /clear, /resume, /branch).
@@ -315,6 +317,62 @@ export type Host = {
     every(ms: number, tick: () => void): Disposable
     after(ms: number, tick: () => void): Disposable
   }
+}
+
+export type Runner = (args: string) => Promise<CommandResult>
+
+// What the hooks in `register` consult: runners by command name, tools by the name the engine lists them under
+// (the spec's own name kept beside it, which is what a mod's interceptor sees), and the live interceptors.
+type Served = { readonly name: string; readonly run: (input: unknown) => Promise<CommandResult> }
+export type Tools = {
+  readonly served: Map<string, Served>
+  readonly deciders: Set<(call: ToolCall) => ToolVerdict>
+  readonly watchers: Set<CallWatcher>
+  readonly taskNotifiers: Set<(taskId: string) => void>
+  readonly spawnListeners: Set<(receipt: AgentSpawnReceipt) => void>
+  readonly agentRowLabellers: Set<AgentRowLabeller>
+  readonly labellers: Set<MessageLabeller>
+  readonly dimmers: Set<ToolDimmer>
+  readonly dimmedCalls: Map<string, ToolCall>
+  readonly promptWatchers: Set<(change: PromptChange) => void>
+  // Each command as the typeahead last listed it (`command.describe`), by name without the slash.
+  readonly described: Map<string, CommandUsage>
+  readonly inputRewrites: Set<TextRewrite>
+  readonly submitRewrites: Set<SubmitRewrite>
+  readonly view: View
+  readonly chatroom: ChatroomView
+  readonly dispatches: DispatchView
+  // Where the band's lines are drawn: under the status line while it has a row to spare, else above the prompt.
+  readonly band: { underStatus: boolean }
+  // Band keys set with place `prompt`: always drawn above the prompt, never under the status line.
+  readonly promptBands: Set<string>
+  readonly statusLine: { render: StatusLineRenderer | null }
+  readonly measureListeners: Set<(metrics: SessionMetrics) => void>
+  readonly stateListeners: Set<() => void>
+  readonly turnStartListeners: Set<() => void>
+  readonly turnListeners: Set<() => void>
+  readonly resetListeners: Set<() => void>
+}
+
+// The one picture a mod shows: `docked` while the pane draws it, `dismissed` once the person closed that pane.
+export type View = { picture: Picture | null; docked: boolean; dismissed: Picture | null; queue: Promise<void> }
+
+export type ChatroomView = {
+  pane: ChatroomPane | null
+  open: boolean
+  focusReq: number
+  focusDone: number
+  draftSeq: number
+  title: string
+  queue: Promise<void>
+}
+
+export type DispatchView = {
+  band: DispatchBand | null
+  selectedId: string | null
+  promptEmpty: boolean
+  engineHasManage: boolean
+  footerColumns: number
 }
 
 // A mod's single entry point. It returns what to dispose when the host unloads it.
@@ -621,6 +679,8 @@ export const utf8Bytes = (text: string): Uint8Array => {
       } else {
         out.push(0xef, 0xbf, 0xbd)
       }
+    } else if (code >= 0xd800 && code <= 0xdfff) {
+      out.push(0xef, 0xbf, 0xbd)
     } else {
       out.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f))
     }
@@ -684,3 +744,74 @@ export const rewrittenAsync = async (rewrites: ReadonlySet<SubmitRewrite>, text:
   }
   return out
 }
+
+// A tool call's arguments are the event's fields beside the three the engine reserves.
+export const callOf = (tools: Tools, e: { readonly tool: string }): ToolCall => {
+  const { tool, tool_use_id: _id, agentId: _agent, ...input } = e as Record<string, unknown> & { readonly tool: string }
+  return { name: tools.served.get(tool)?.name ?? tool, input }
+}
+
+// Each watcher sees the call and may hand back what to run on its output; a watcher that throws is skipped alone.
+type CallEvent = { readonly tool: string; readonly tool_use_id?: string; readonly agentId?: string }
+
+export const watchCall = (tools: Tools, e: CallEvent): ((out: unknown) => void) => {
+  const loop = e.agentId !== undefined ? { agentId: e.agentId } : {}
+  const call = { ...callOf(tools, e), id: e.tool_use_id ?? '', ...loop }
+  const ends: ((output: CallOutput) => void)[] = []
+  for (const watcher of tools.watchers) {
+    try {
+      const end = watcher(call)
+      if (end) ends.push(end)
+    } catch {
+      // A broken watcher only loses its own view of this call.
+    }
+  }
+  return (out: unknown): void => {
+    if (ends.length === 0) return
+    const output = outputOf(out)
+    for (const end of ends) {
+      try {
+        end(output)
+      } catch {
+        // As above: the call's result is the engine's either way.
+      }
+    }
+  }
+}
+
+const MAX_DIMMED_CALLS = 512
+
+export const noteDimmed = (tools: Tools, id: string | undefined, call: ToolCall): void => {
+  if (id === undefined || id === '' || tools.dimmers.size === 0 || !shouldDim(tools.dimmers, call)) return
+  tools.dimmedCalls.delete(id)
+  tools.dimmedCalls.set(id, call)
+  if (tools.dimmedCalls.size > MAX_DIMMED_CALLS) {
+    const oldest = tools.dimmedCalls.keys().next().value
+    if (oldest !== undefined) tools.dimmedCalls.delete(oldest)
+  }
+}
+
+// Pure map copy adding or deleting one mod's entry; `update` must take each atom const directly for static checks.
+export function withKey<T>(all: Record<string, T>, key: string, value: T | null): Record<string, T> {
+  const next = { ...all }
+  if (value === null) delete next[key]
+  else next[key] = value
+  return next
+}
+
+// Fits the picture in the box at its aspect; a terminal cell is about twice as tall as it is wide.
+export const fitCells = (picture: Picture, columns: number, rows: number): { columns: number; rows: number } => {
+  const clamp = (n: number): number => Math.max(1, Math.min(255, Math.floor(n)))
+  const scale = Math.min(clamp(columns) / picture.width, (clamp(rows) * 2) / picture.height)
+  return { columns: clamp(picture.width * scale), rows: clamp((picture.height * scale) / 2) }
+}
+
+// The lines of the bands `keep` accepts, in key order.
+export const bandLinesOf = (
+  all: Readonly<Record<string, readonly string[]>>,
+  keep: (key: string) => boolean,
+): readonly string[] =>
+  Object.keys(all)
+    .filter(keep)
+    .sort()
+    .flatMap(key => all[key] ?? [])
