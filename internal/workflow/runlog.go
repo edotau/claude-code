@@ -31,7 +31,25 @@ type Transition struct {
 	SHA         string                `json:"sha,omitempty"`
 	Completion  *subagents.Completion `json:"completion,omitempty"`
 	Disposition status.Disposition    `json:"disposition,omitempty"`
-	Owner       *ResumeOwner          `json:"owner,omitempty"`
+	Runner      *ResumeRunner         `json:"runner,omitempty"`
+}
+
+// UnmarshalJSON reads the legacy owner key into Runner when runner is absent.
+func (t *Transition) UnmarshalJSON(b []byte) error {
+	type plain Transition
+	if err := json.Unmarshal(b, (*plain)(t)); err != nil {
+		return err
+	}
+	var legacy struct {
+		Owner *ResumeRunner `json:"owner"`
+	}
+	if err := json.Unmarshal(b, &legacy); err != nil {
+		return err
+	}
+	if t.Runner == nil {
+		t.Runner = legacy.Owner
+	}
+	return nil
 }
 
 // RunStatus is a rebuildable fold, with owner identity carried by the same log as work transitions.
@@ -40,7 +58,7 @@ type RunStatus struct {
 	Schema      int                             `json:"schema"`
 	Run         ids.RunID                       `json:"run"`
 	Seq         int64                           `json:"seq"`
-	Owner       ResumeOwner                     `json:"owner"`
+	Runner      ResumeRunner                    `json:"runner"`
 	Nodes       map[string]status.WorkStatus    `json:"nodes"`
 	Active      map[string]subagents.Trace      `json:"active"`
 	Completions map[string]subagents.Completion `json:"completions"`
@@ -110,7 +128,7 @@ func (s *RunStore) Append(event Transition) error {
 		if err != nil {
 			return err
 		}
-		if snapshot.Owner.PID != 0 && snapshot.Owner.PID != os.Getpid() {
+		if snapshot.Runner.PID != 0 && snapshot.Runner.PID != os.Getpid() {
 			return errors.New("run is owned by another process")
 		}
 		return s.appendLocked(snapshot, event)
@@ -128,7 +146,7 @@ func (s *RunStore) appendLocked(snapshot RunStatus, event Transition) error {
 		event.From = status.WorkPending
 	}
 	if event.By == "" {
-		event.By = subagents.ActorOwner
+		event.By = subagents.ActorPlan
 	}
 	if err := fold(&snapshot, event); err != nil {
 		return err
@@ -220,10 +238,10 @@ func (s *RunStore) SaveDefinition(run subagents.Run) error {
 		if err != nil {
 			return err
 		}
-		if snapshot.Owner.PID != os.Getpid() {
+		if snapshot.Runner.PID != os.Getpid() {
 			return errors.New("saving a definition requires run ownership")
 		}
-		run.Schema, run.OwnerPID, run.OwnerStart = 1, snapshot.Owner.PID, snapshot.Owner.StartTime
+		run.Schema, run.RunnerPID, run.RunnerStart = 1, snapshot.Runner.PID, snapshot.Runner.StartTime
 		run.Status = snapshot.Nodes[string(run.ID)]
 		raw, err := json.MarshalIndent(run, "", "  ")
 		if err != nil {
@@ -260,8 +278,8 @@ func fold(s *RunStatus, e Transition) error {
 			s.Completions[key] = *e.Completion
 		}
 	}
-	if e.Owner != nil {
-		s.Owner = *e.Owner
+	if e.Runner != nil {
+		s.Runner = *e.Runner
 	}
 	s.Seq, s.Updated = e.Seq, e.At
 	return nil
@@ -278,8 +296,8 @@ func validateEvent(s *RunStatus, e Transition, key string) error {
 	if current != e.From {
 		return fmt.Errorf("event %d: from %s differs from %s", e.Seq, e.From, current)
 	}
-	if e.Owner != nil {
-		if err := validateOwnerEvent(e); err != nil {
+	if e.Runner != nil {
+		if err := validateRunnerEvent(e); err != nil {
 			return err
 		}
 	}
@@ -287,7 +305,7 @@ func validateEvent(s *RunStatus, e Transition, key string) error {
 	if e.Completion != nil {
 		return validateCompletion(s, e, key, current)
 	}
-	if !legalMove(current, e.To, e.Owner != nil) {
+	if !legalMove(current, e.To, e.Runner != nil) {
 		return fmt.Errorf("invalid transition %s -> %s", current, e.To)
 	}
 	return nil
@@ -297,9 +315,9 @@ func eventHeaderValid(s *RunStatus, e Transition) bool {
 	return e.Schema == 1 && e.Seq == s.Seq+1 && e.To.Logged() && e.By.IsValid()
 }
 
-func validateOwnerEvent(e Transition) error {
+func validateRunnerEvent(e Transition) error {
 	if e.Kind != "run" {
-		return errors.New("owner change requires a run event")
+		return errors.New("runner change requires a run event")
 	}
 	if e.To != e.From {
 		return errors.New("ownership events cannot change work state")
@@ -374,29 +392,29 @@ func nodeKey(t subagents.Trace, kind string, run ids.RunID) (string, error) {
 	return found, nil
 }
 
-// ResumeOwner is a process identity, not merely a recyclable PID.
-type ResumeOwner struct {
+// ResumeRunner is a process identity, not merely a recyclable PID.
+type ResumeRunner struct {
 	PID       int    `json:"pid"`
 	StartTime string `json:"start_time"`
 }
 
-func CurrentOwner() (ResumeOwner, error) {
+func CurrentRunner() (ResumeRunner, error) {
 	pid := os.Getpid()
 	start, err := proc.StartTime(pid)
-	return ResumeOwner{PID: pid, StartTime: start}, err
+	return ResumeRunner{PID: pid, StartTime: start}, err
 }
 
-func (o ResumeOwner) Alive() bool { return proc.Alive(o.PID, o.StartTime) }
+func (o ResumeRunner) Alive() bool { return proc.Alive(o.PID, o.StartTime) }
 
 // Ownership reports a live holder without refusing or waiting on it. The caller coordinates with that holder.
 type Ownership struct {
-	Owner     ResumeOwner
+	Runner    ResumeRunner
 	Acquired  bool
 	Inherited bool
 }
 
 // Acquire atomically inherits dead owners; even a second caller in this process cannot steal a live run.
-func (o ResumeOwner) Acquire(s *RunStore) (result Ownership, err error) {
+func (o ResumeRunner) Acquire(s *RunStore) (result Ownership, err error) {
 	if !o.Alive() {
 		return result, errors.New("resume: acquiring owner is not alive")
 	}
@@ -405,8 +423,8 @@ func (o ResumeOwner) Acquire(s *RunStore) (result Ownership, err error) {
 		if err != nil {
 			return err
 		}
-		result.Owner = snap.Owner
-		if snap.Owner.Alive() {
+		result.Runner = snap.Runner
+		if snap.Runner.Alive() {
 			return nil
 		}
 		state := snap.Nodes[string(s.run)]
@@ -414,27 +432,27 @@ func (o ResumeOwner) Acquire(s *RunStore) (result Ownership, err error) {
 			state = status.WorkPending
 		}
 		why := "claim"
-		if snap.Owner.PID != 0 {
+		if snap.Runner.PID != 0 {
 			why = "takeover"
 		}
-		event := Transition{Trace: subagents.Trace{Run: s.run}, Kind: "run", To: state, Why: why, Owner: &o}
+		event := Transition{Trace: subagents.Trace{Run: s.run}, Kind: "run", To: state, Why: why, Runner: &o}
 		if err := s.appendLocked(snap, event); err != nil {
 			return err
 		}
-		result = Ownership{Owner: o, Acquired: true, Inherited: why == "takeover"}
+		result = Ownership{Runner: o, Acquired: true, Inherited: why == "takeover"}
 		return nil
 	})
 	return result, err
 }
 
 // Release changes only matching ownership, leaving work state available to the next owner.
-func (o ResumeOwner) Release(s *RunStore) error {
+func (o ResumeRunner) Release(s *RunStore) error {
 	return s.locked(func() error {
 		snap, err := s.replay()
 		if err != nil {
 			return err
 		}
-		if snap.Owner != o {
+		if snap.Runner != o {
 			return nil
 		}
 		state := snap.Nodes[string(s.run)]
@@ -442,7 +460,7 @@ func (o ResumeOwner) Release(s *RunStore) error {
 			state = status.WorkPending
 		}
 		return s.appendLocked(snap, Transition{Trace: subagents.Trace{Run: s.run}, Kind: "run", To: state,
-			Why: "release", Owner: &ResumeOwner{}})
+			Why: "release", Runner: &ResumeRunner{}})
 	})
 }
 

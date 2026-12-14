@@ -292,7 +292,7 @@ func schemaFailed(result StageReport) bool {
 }
 
 func check(name string, verdict status.Verdict, reason string) subagents.Check {
-	return subagents.Check{Name: name, Verdict: verdict, Reason: reason, By: subagents.ActorOwner, At: time.Now().UTC()}
+	return subagents.Check{Name: name, Verdict: verdict, Reason: reason, By: subagents.ActorPlan, At: time.Now().UTC()}
 }
 
 type compiledSchema struct {

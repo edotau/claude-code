@@ -3,6 +3,7 @@ package subagents
 
 import (
 	"cmp"
+	"encoding/json"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
@@ -92,28 +93,57 @@ func (k RunKind) IsValid() bool {
 
 // Run is a namespace of work; Waves are computed from Edges, never authored.
 type Run struct {
-	Schema     int               `json:"schema"`
-	ID         ids.RunID         `json:"id"`
-	Kind       RunKind           `json:"kind"`
-	Plan       ids.PlanID        `json:"plan,omitempty"`
-	PlanPath   string            `json:"plan_path,omitempty"`
-	Repo       string            `json:"repo"`
-	Base       string            `json:"base"`
-	Owner      string            `json:"owner"`
-	OwnerPID   int               `json:"owner_pid,omitempty"`
-	OwnerStart string            `json:"owner_start,omitempty"`
-	Rev        int               `json:"rev"`
-	Created    time.Time         `json:"created"`
-	Status     status.WorkStatus `json:"status"` // snapshot of the owner's log, not the agent's self-report
-	Route      route.Overlay     `json:"route,omitzero"`
-	Budget     meter.BudgetSpec  `json:"budget,omitzero"`
-	Orders     []Order           `json:"orders"`
-	Edges      []Edge            `json:"edges"`
-	Groups     []Group           `json:"groups,omitempty"`
-	Waves      [][]ids.OrderKey  `json:"waves"`
-	Collectors []Collector       `json:"collectors,omitempty"`
-	Gate       string            `json:"gate,omitempty"`
-	Dirty      map[string]string `json:"dirty,omitempty"`
+	Schema      int               `json:"schema"`
+	ID          ids.RunID         `json:"id"`
+	Kind        RunKind           `json:"kind"`
+	Plan        ids.PlanID        `json:"plan,omitempty"`
+	PlanPath    string            `json:"plan_path,omitempty"`
+	Repo        string            `json:"repo"`
+	Base        string            `json:"base"`
+	Runner      string            `json:"runner"`
+	RunnerPID   int               `json:"runner_pid,omitempty"`
+	RunnerStart string            `json:"runner_start,omitempty"`
+	Rev         int               `json:"rev"`
+	Created     time.Time         `json:"created"`
+	Status      status.WorkStatus `json:"status"` // snapshot of the owner's log, not the agent's self-report
+	Route       route.Overlay     `json:"route,omitzero"`
+	Budget      meter.BudgetSpec  `json:"budget,omitzero"`
+	Orders      []Order           `json:"orders"`
+	Edges       []Edge            `json:"edges"`
+	Groups      []Group           `json:"groups,omitempty"`
+	Waves       [][]ids.OrderKey  `json:"waves"`
+	Collectors  []Collector       `json:"collectors,omitempty"`
+	Gate        string            `json:"gate,omitempty"`
+	Dirty       map[string]string `json:"dirty,omitempty"`
+}
+
+// UnmarshalJSON reads the legacy owner, owner_pid and owner_start keys when the runner keys are absent.
+func (r *Run) UnmarshalJSON(b []byte) error {
+	type plain Run
+	var legacy struct {
+		Owner      *string `json:"owner"`
+		OwnerPID   *int    `json:"owner_pid"`
+		OwnerStart *string `json:"owner_start"`
+		Runner     *string `json:"runner"`
+		RunnerPID  *int    `json:"runner_pid"`
+		RunnerBeg  *string `json:"runner_start"`
+	}
+	if err := json.Unmarshal(b, (*plain)(r)); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(b, &legacy); err != nil {
+		return err
+	}
+	if legacy.Runner == nil && legacy.Owner != nil {
+		r.Runner = *legacy.Owner
+	}
+	if legacy.RunnerPID == nil && legacy.OwnerPID != nil {
+		r.RunnerPID = *legacy.OwnerPID
+	}
+	if legacy.RunnerBeg == nil && legacy.OwnerStart != nil {
+		r.RunnerStart = *legacy.OwnerStart
+	}
+	return nil
 }
 
 // Group records an ownership-overlap component, not a concurrency slot.
@@ -254,7 +284,7 @@ type Actor string
 
 // Actors.
 const (
-	ActorOwner    Actor = "owner"
+	ActorPlan     Actor = "plan"
 	ActorDispatch Actor = "dispatch"
 	ActorReaper   Actor = "reaper"
 	ActorLand     Actor = "land"
@@ -264,10 +294,20 @@ const (
 // IsValid reports a defined actor.
 func (a Actor) IsValid() bool {
 	switch a {
-	case ActorOwner, ActorDispatch, ActorReaper, ActorLand, ActorPerson:
+	case ActorPlan, ActorDispatch, ActorReaper, ActorLand, ActorPerson:
 		return true
 	}
 	return false
+}
+
+// UnmarshalText reads the legacy "owner" actor as ActorPlan.
+func (a *Actor) UnmarshalText(b []byte) error {
+	if string(b) == "owner" {
+		*a = ActorPlan
+		return nil
+	}
+	*a = Actor(b)
+	return nil
 }
 
 // Check is a harness judgment, distinct from an agent's own hand-back; not_run requires Reason.
