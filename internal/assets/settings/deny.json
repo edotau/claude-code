@@ -18,6 +18,13 @@
       ]
     },
     {
+      "id": "ai-attribution-comment",
+      "why": "A write to a Go file that adds a comment saying it was written, generated or created by the harness or an AI agent (Claude, Codex, Copilot, Gemini, OpenCode or another)",
+      "from": "owner, 2026-12-14; rules/standing-requirements.md 15",
+      "verdict": "deny",
+      "check": "ai-attribution-comment"
+    },
+    {
       "id": "restriction-guard",
       "why": "An edit that adds a deny or ask row to settings.json or the seed template, and any edit to the gate's own code",
       "from": "owner, 2026-12-08",

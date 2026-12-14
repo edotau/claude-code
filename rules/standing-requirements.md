@@ -28,7 +28,8 @@ Entries the scan gate enforces or proposes from this file are indexed by id in
 12. **Vocabulary:** agent, runner, provider, profile, plain model id; `pi` is a runner (R §Design rulings).
 13. **`coworker` retired; `opencode serve` is first-class** (R §Design rulings).
 14. **One name, `vault`:** secrets live only in `state/vault.db` or `auth.command` (R §Scope and method; C 4).
-15. **No AI attribution** in commit messages (C 5; scan `ai-attribution`).
+15. **No AI attribution** in commits, pull requests, code comments or generated files, for every provider and agent,
+    external ones included (owner, 2026-12-14; C 5; scan `ai-attribution`, `ai-attribution-comment`).
 16. **Plans by repository:** one resolver, `PLANS_DIR` / `PLAN_DRAFTS_DIR` (R §Where plans live; D C16).
 17. **Plan names:** `YYYY-MM-DD-<slug>.md`; drafts never in the plans directory (R §Plans in this folder).
 18. **Availability is a closed list** from valid credentials and served models (R §Design rulings).

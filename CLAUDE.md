@@ -51,7 +51,10 @@ Dispatch with the roster types in `agents/` rather than generic built-ins (`rule
    block, deny, ask, or wait.
 4. **Secrets live only in `state/vault-v1.db` or a provider's `auth.command`:** never in plain files, `settings.json`,
    commits, or logs.
-5. **Commit messages carry no AI-attribution footers.**
+5. **No AI attribution anywhere:** commits, pull requests, code comments and the files the harness generates carry no
+   co-author trailer or "written/generated/created by" statement naming the harness or any provider or agent
+   (Claude, Anthropic, Codex, OpenAI, Copilot, Gemini, Antigravity, OpenCode), whether this session or an external
+   agent writes them; scan `ai-attribution` and `ai-attribution-comment` deny them.
 6. **Build verification:** while building a feature, verify with `go build ./...`, `go vet ./...`,
    `claude-code graph check` (report-only), and live checks on real input.
 

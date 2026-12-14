@@ -44,8 +44,9 @@ type Options struct {
 type check func(s *source, in event.HookInput, c call) (event.PermissionVerdict, string)
 
 var checks = map[string]check{
-	"restriction-guard": (*source).guardCheck,
-	"tmp":               (*source).tmpCheck,
+	"ai-attribution-comment": (*source).attributionCheck,
+	"restriction-guard":      (*source).guardCheck,
+	"tmp":                    (*source).tmpCheck,
 }
 
 // item is one compiled entry made ready to apply: its rows parsed, or its check resolved.
