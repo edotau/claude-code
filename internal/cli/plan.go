@@ -22,7 +22,7 @@ func NewPlanVerb() verb.Verb {
 	return verb.FromSpec("draft a plan from the template, check its stage, list ready tasks, tick a task", planSpec)
 }
 
-var planValueFlags = []string{"format", "sha", "strike", "plans-dir", "drafts-dir", "root", "title", "concurrency", "workdir", "state-dir"}
+var planValueFlags = []string{"format", "sha", "strike", "plans-dir", "drafts-dir", "root", "title", "concurrency", "workdir", "state-dir", "repo"}
 
 func planSpec() verb.Spec {
 	return verb.Spec{
@@ -37,6 +37,7 @@ func planSpec() verb.Spec {
 			{Name: "ready", Group: "TASKS", Summary: "list tasks whose dependencies are done, in declaration order", Run: runPlanReady},
 			{Name: "run", Group: "TASKS", Summary: "execute ready plan orders through OrderDAG, Scheduler, and RunStore", Run: runPlanRun},
 			{Name: "tick", Group: "TASKS", Summary: "mark a task in progress, done with a commit, or canceled", Run: runPlanTick},
+			{Name: "trace", Group: "TASKS", Summary: "list the dispatches, runs, lanes, commits, handoffs and reviews of one plan task", Run: runPlanTrace},
 		},
 	}
 }
