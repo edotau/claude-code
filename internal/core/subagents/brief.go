@@ -56,8 +56,11 @@ type Brief struct {
 
 // patchContract tells an editing leaf how its work is collected.
 const patchContract = "Edit only inside your working directory. Your edits are collected as a patch against Base; " +
-	"do not write anywhere else. Edit only the paths under Owns. " +
-	"A file you need but do not own is reported in your hand-back, never edited."
+	"do not write anywhere else."
+
+// ownsContract tells an editing leaf what to do with a path it needs outside Owns.
+const ownsContract = "Edit only the paths under Owns. A file you need but do not own is never edited, even when the " +
+	"goal names it: stop before editing it and hand back status NEEDS_CONTEXT with each such path in needs_owns."
 
 // Render writes the brief as labelled lines; empty optional fields are omitted and missing required fields error.
 func (b Brief) Render() (string, error) {
@@ -67,6 +70,9 @@ func (b Brief) Render() (string, error) {
 	patch := ""
 	if !b.ReadOnly && strings.TrimSpace(b.Base) != "" {
 		patch = "\n" + patchContract + "\n"
+	}
+	if !b.ReadOnly && len(b.Owns) > 0 {
+		patch += "\n" + ownsContract + "\n"
 	}
 	var s strings.Builder
 	items := len(b.Owns) + len(b.Context) + len(b.RuledOut)

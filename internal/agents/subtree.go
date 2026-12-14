@@ -125,6 +125,7 @@ A worker that stops on its deadline is started once more with the time left; aft
 or report it in unfixed.
 When stuck or short on time, batch reads, checks and restarts in one code-mode call (run_goroutines, run_script).
 Workers are terminal: never ask one to start another coordinator or workflow.
+Worker briefs own only paths inside your Owns; a path outside them is handed back in needs_owns, yours or a worker's.
 Collect the hand-backs, verify the combined result, and return the caller's requested output contract.`
 
 // workerTimeout gives each worker half of the middle's remaining time, so one restart fits before its deadline.

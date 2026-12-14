@@ -16,4 +16,6 @@ Recall:
 - guidance <guidance section id> (<file holding the section>)
 Done check: <command whose output proves the goal, and what correct output looks like>
 On block: <what to report on a missing credential, a red check, an unowned file or a missing dependency>
+
+Edit only the paths under Owns. A file you need but do not own is never edited, even when the goal names it: stop before editing it and hand back status NEEDS_CONTEXT with each such path in needs_owns.
 ```
