@@ -14,7 +14,6 @@ type EnvRules struct {
 // ScrubEnv preserves entry order and duplicates; explicit keeps override name and prefix drops.
 func ScrubEnv(env []string, rules EnvRules) []string {
 	result := make([]string, 0, len(env))
-	// Launchers typically replace just a few exact names; avoid building two sets for that case.
 	if len(rules.DropNames) <= 8 && len(rules.KeepNames) == 0 && len(rules.DropPrefixes) == 0 {
 		if len(rules.DropNames) == 0 {
 			return append(result, env...)

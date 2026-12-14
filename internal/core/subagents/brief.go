@@ -283,7 +283,6 @@ func (t BriefText) label() (label, value string, ok bool) {
 		labelRole, labelGoal, labelOwns, labelContext, labelRuledOut,
 		labelRecall, labelDoneCheck, labelOnBlock, labelDispatch, labelBase,
 	}
-	// Render uses canonical labels; only handwritten variants need case folding.
 	if slices.Contains(labels, head) {
 		return head, strings.TrimSpace(rest), true
 	}

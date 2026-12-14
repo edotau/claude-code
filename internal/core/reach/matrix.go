@@ -147,7 +147,6 @@ func (in MatrixInput) Complete() error {
 	if err := first.Complete(); err != nil {
 		return err
 	}
-	// The raw id uniquely encodes both group and model, including the gateway prefix.
 	var seen map[route.ModelID]struct{}
 	if len(in.Models) > 16 {
 		seen = make(map[route.ModelID]struct{}, len(in.Models))
@@ -186,7 +185,6 @@ func (in MatrixInput) checkOtherProfiles(first Cell) error {
 	for i := 1; i < len(in.Profiles); i++ {
 		p := in.Profiles[i]
 		c := Cell{Provider: p.Provider, Profile: p.Profile, Host: p.Host, Auth: p.Auth, Group: first.Group, Model: first.Model}
-		// The first cell already validated this group and model.
 		if err := c.complete(true); err != nil {
 			return err
 		}

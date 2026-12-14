@@ -245,7 +245,6 @@ func makeToken(kind TokenKind, s string, start, end int) Token {
 }
 
 func scanWord(s string, start int) (Token, bool, error) {
-	// Bare words need no decoding: Text can share the same bytes as Raw.
 	i := start
 	for i < len(s) && safeBare[s[i]] {
 		i++

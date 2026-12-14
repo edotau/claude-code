@@ -27,7 +27,6 @@ func IsLoopbackHost(host string) bool {
 		return true
 	}
 	ip, err := netip.ParseAddr(host)
-	// Scoped addresses remain excluded, matching net.ParseIP semantics.
 	return err == nil && ip.Zone() == "" && ip.IsLoopback()
 }
 

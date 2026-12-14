@@ -28,7 +28,6 @@ func Join(words []string) string {
 	case 1:
 		return Quote(words[0])
 	}
-	// Reserve separators and a pair of quotes per word; embedded apostrophes may need more space.
 	size := 3*len(words) - 1
 	for _, w := range words {
 		size += len(w)

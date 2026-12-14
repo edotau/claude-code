@@ -119,7 +119,6 @@ func tokenMatches(in string) [][]int {
 		for end < len(in) && isTokenByte(in[end]) {
 			end++
 		}
-		// A session token is cct_<claims>.<hmac>; the separator and signature are part of the secret.
 		if prefix == signedPrefix && end+1 < len(in) && in[end] == '.' && isTokenByte(in[end+1]) {
 			end++
 			for end < len(in) && isTokenByte(in[end]) {
@@ -170,7 +169,6 @@ func hasAnyTokenPrefix(in string) bool {
 				}
 			}
 		}
-		// Checking bytes before each underscore also finds overlapping runs such as "ccct_".
 		off = pos + 1
 	}
 	return strings.Contains(in, "sk-ant-") || strings.Contains(in, "dapi")
