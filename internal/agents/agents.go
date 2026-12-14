@@ -682,6 +682,7 @@ func execDispatch(
 	res, runErr := RunDispatch(ctx, reg, DispatchRun{
 		Plan: preview.Plan, abilities: preview.Abilities, Workdir: workdir, Prompt: df.rf.Task,
 		AgentType: df.agentType, agentsDir: df.agentsDir, Role: subagents.BriefRole(df.role), parent: ids.DispatchID(df.parent),
+		poolRole:  route.PoolRole(df.poolRole),
 		sessionID: df.session, dispatchID: ids.DispatchID(df.dispatchID), takeoverOf: ids.DispatchID(df.takeover),
 		timeout: df.timeout, maxTurns: df.maxTurns, Tools: df.tools, scanGate: df.scanGate, Owns: df.owns, Live: df.live, HoldWait: df.live,
 		retries: dispatchRetries(df.retries, preview.Plan.Request.Overlay.Fallback),

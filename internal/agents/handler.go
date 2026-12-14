@@ -31,6 +31,7 @@ type DispatchRun struct {
 	AgentType    string
 	agentsDir    string
 	Role         subagents.BriefRole
+	poolRole     route.PoolRole
 	parent       ids.DispatchID
 	sessionID    string
 	takeoverOf   ids.DispatchID // set: run as a takeover of that record (exec.Supervisor.Takeover)
@@ -68,6 +69,10 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 		id = NewDispatchID(hops[0].Agent, time.Now())
 	}
 	trace := Nest(subagents.Trace{Dispatch: id, Parent: run.parent, TaskKey: run.taskKey})
+	if run.poolRole == route.PoolRoleMiddle {
+		trace.Level = max(trace.Level, 1)
+	}
+	trace.Worker = run.poolRole == route.PoolRoleLeaf || hops[0].Runner == route.RunnerPi
 	env := withScanGateEnv(ChildEnv(id), run.scanGate)
 	spec := subagents.LaunchSpec{
 		Trace: trace, Route: hops[0],
@@ -79,8 +84,22 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 		MaxTurns:     max(0, run.maxTurns),
 		Budget:       meter.BudgetSpec{Deadline: run.timeout, MaxTurns: max(0, run.maxTurns)},
 	}
+	if run.poolRole == route.PoolRoleMiddle {
+		for _, ability := range spec.Abilities {
+			if ability.Ability == subagents.AbilityFanOut && ability.Applied {
+				spec.SystemPrompt = fmt.Sprintf(poolCoordinatorPrompt, id)
+			}
+		}
+	}
 	return runConfiguredDispatch(ctx, reg, run, hops, spec)
 }
+
+const poolCoordinatorPrompt = `You are the middle coordinator of a two-level dispatch subtree.
+Split the task into bounded worker briefs with disjoint ownership and the caller's done check.
+Run workers with claude-code agents dispatch --pool-role leaf --runner pi --parent %[1]s.
+For agents codemode --swarm, set the request's parent field to %[1]s.
+Workers are terminal: do not ask them to start another coordinator or workflow.
+Collect their handbacks, verify the combined result, and return the caller's requested output contract.`
 
 // hostSessionEnv is the variable Claude Code gives its tool processes: the session a dispatch is started from.
 const hostSessionEnv = "CLAUDE_CODE_SESSION_ID"

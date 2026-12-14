@@ -183,13 +183,15 @@ func defaultAgentsDir(dir string) string {
 	return cmp.Or(strings.TrimSpace(dir), filepath.Join(paths.ConfigDir(), "agents"))
 }
 
-// applyPoolRole fills unset route flags from the active agent pool's tier, so one flag launches a middle or a leaf.
+// applyPoolRole selects the pi subtree tier before roster defaults and route planning.
 func applyPoolRole(ctx context.Context, df *dispatchFlags) error {
 	role := route.PoolRole(strings.TrimSpace(df.poolRole))
-	if role == "" {
+	auto := role == "" && strings.EqualFold(strings.TrimSpace(df.rf.Runner), string(route.RunnerPi)) &&
+		df.session == "" && df.takeover == ""
+	if role == "" && !auto {
 		return nil
 	}
-	if !role.Valid() {
+	if role != "" && !role.Valid() {
 		return fmt.Errorf("invalid --pool-role %q (want middle|leaf)", df.poolRole)
 	}
 	topo, err := gateway.PoolTopologyFor(ctx, df.rf.VaultPath, "")
@@ -199,7 +201,37 @@ func applyPoolRole(ctx context.Context, df *dispatchFlags) error {
 	if topo == nil {
 		return errors.New("--pool-role: the routing table has no agent_pools default")
 	}
-	tier := topo.Tier(role)
+	if auto {
+		role = dispatchPoolRole(*df, *topo)
+		if role == route.PoolRoleMiddle {
+			df.agent, df.rf.Runner = "", ""
+		} else if strings.EqualFold(strings.TrimSpace(df.agent), "auto") {
+			df.agent = ""
+		} else {
+			df.agentType = cmp.Or(df.agentType, strings.TrimSpace(df.agent))
+		}
+	}
+	df.poolRole = string(role)
+	applyPoolTier(df, role, topo.Tier(role))
+	return nil
+}
+
+// dispatchPoolRole keeps fan-outs and worker descendants terminal, leaving room for a middle's pi workers.
+func dispatchPoolRole(df dispatchFlags, topo route.PoolTopology) route.PoolRole {
+	t := Nest(subagents.Trace{Parent: ids.DispatchID(strings.TrimSpace(df.parent))})
+	if isMultiBriefDispatch(df) || !df.tools || t.Level > 1 ||
+		max(t.Level, 1) >= topo.EffectiveMaxLevels() || t.Depth >= topo.EffectiveMaxDepth() {
+		return route.PoolRoleLeaf
+	}
+	if t.Parent != "" {
+		if parent, err := readDispatchFile(DispatchDir(), t.Parent); err == nil && parent.Trace.Worker {
+			return route.PoolRoleLeaf
+		}
+	}
+	return route.PoolRoleMiddle
+}
+
+func applyPoolTier(df *dispatchFlags, role route.PoolRole, tier route.TierPoolSpec) {
 	rf := &df.rf
 	ov := tier.EffectiveOverlay(route.Overlay{
 		Agent: route.AgentID(df.agent), Provider: route.ProviderID(rf.Provider), Profile: route.ProfileID(rf.Profile),
@@ -214,7 +246,16 @@ func applyPoolRole(ctx context.Context, df *dispatchFlags) error {
 	if role == route.PoolRoleLeaf {
 		df.leafTier = tier
 	}
-	return nil
+	for _, plan := range workflow.ParseTierAbilities(tier.Capabilities).AbilityPlans(ov.Runner) {
+		if slices.ContainsFunc(df.abilities, func(a abilityAsk) bool { return a.Ability == plan.Ability }) {
+			continue
+		}
+		via := subagents.ViaHarness
+		if plan.Ability == subagents.AbilityCodeMode && ov.Runner != route.RunnerPi {
+			via = subagents.ViaNative
+		}
+		df.abilities = append(slices.Clip(df.abilities), abilityAsk{Ability: plan.Ability, Via: via})
+	}
 }
 
 func applyDispatchRoster(df *dispatchFlags, errw io.Writer) {
@@ -875,10 +916,13 @@ func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string)
 		if err != nil || len(plan.Hops) == 0 {
 			return subagents.Completion{}, fmt.Errorf("no route: %s", cmp.Or(plan.Reason, errString(err)))
 		}
+		preview := bindAbilities(ctx, reg, plan, df)
 		res, runErr := RunDispatch(ctx, reg, DispatchRun{
-			Plan: plan, Workdir: dir, Prompt: prompt, AgentType: b.AgentType, agentsDir: df.agentsDir, Role: b.Role,
+			Plan: plan, abilities: preview.Abilities, Workdir: dir, Prompt: prompt,
+			AgentType: b.AgentType, agentsDir: df.agentsDir, Role: b.Role,
 			parent: parent, dispatchID: b.ID, taskKey: tKey,
-			timeout: cmp.Or(b.Budget.Deadline, df.timeout), maxTurns: cmp.Or(b.Budget.MaxTurns, df.maxTurns), Tools: df.tools,
+			poolRole: cmp.Or(route.PoolRole(df.poolRole), route.PoolRoleLeaf),
+			timeout:  cmp.Or(b.Budget.Deadline, df.timeout), maxTurns: cmp.Or(b.Budget.MaxTurns, df.maxTurns), Tools: df.tools,
 			OutputSchema: schema, retries: leafRetries(leaf, df.retries, plan.Request.Overlay.Fallback), slotHeld: true,
 		})
 		if runErr != nil && res.Completion.Status == "" {

@@ -362,7 +362,7 @@ func runSwarmLeaf(
 		Plan: plan, Workdir: item.workdir, Prompt: item.prompt,
 		AgentType: cmp.Or(leaf.AgentType, string(route.AgentClaude)),
 		Role:      item.role, ReadOnly: item.readOnly,
-		parent: parent, dispatchID: id, taskKey: item.taskKey,
+		parent: parent, dispatchID: id, taskKey: item.taskKey, poolRole: route.PoolRoleLeaf,
 		Tools: item.tools, OutputSchema: item.schema,
 		maxTurns: item.maxTurns, timeout: item.timeout,
 		retries: 1, slotHeld: spreader.spread,
