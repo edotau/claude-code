@@ -20,20 +20,16 @@ type SplitID string
 
 // Prefix returns the text before the first colon, or "" when there is none.
 func (id NodeID) Prefix() string {
-	p, _, ok := strings.Cut(string(id), ":")
-	if !ok {
+	i := strings.IndexByte(string(id), ':')
+	if i < 0 {
 		return ""
 	}
-	return p
+	return string(id[:i])
 }
 
 // Value returns the text after the first colon; the whole id when there is no colon.
 func (id NodeID) Value() string {
-	_, v, ok := strings.Cut(string(id), ":")
-	if !ok {
-		return string(id)
-	}
-	return v
+	return string(id[strings.IndexByte(string(id), ':')+1:])
 }
 
 // Kind maps the prefix to a node kind; ext ids are packages. Unknown prefixes give "".
@@ -53,11 +49,11 @@ func (id NodeID) Kind() NodeKind {
 
 // IsValid reports a known prefix with a non-empty value.
 func (id NodeID) IsValid() bool {
-	p, v, ok := strings.Cut(string(id), ":")
-	if !ok || v == "" {
+	i := strings.IndexByte(string(id), ':')
+	if i < 0 || i == len(id)-1 {
 		return false
 	}
-	switch p {
+	switch id[:i] {
 	case "mod", "pkg", "ext", "file", "sym":
 		return true
 	}
