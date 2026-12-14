@@ -494,6 +494,9 @@ func (d *OrderDAG) addEdges(edges []subagents.Edge) error {
 func (d *OrderDAG) addOwnershipEdges() {
 	for i, o := range d.orders {
 		for _, prior := range d.orders[:i] {
+			if prior.Status == status.WorkCanceled || o.Status == status.WorkCanceled {
+				continue
+			}
 			evidence := overlapEvidence(prior.Owns, o.Owns)
 			if len(evidence) == 0 {
 				continue
