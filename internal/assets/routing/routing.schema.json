@@ -349,6 +349,10 @@
               "max_depth": {
                 "type": "integer"
               },
+              "max_levels": {
+                "type": "integer",
+                "minimum": 0
+              },
               "cooldown_ms": {
                 "type": "integer"
               }

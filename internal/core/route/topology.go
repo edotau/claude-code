@@ -76,18 +76,19 @@ func (s TierPoolSpec) EffectiveOverlay(delta Overlay) Overlay {
 	return base.Merge(delta)
 }
 
-// PoolTopology pairs a middle coordinator tier with a leaf swarm tier and shared depth/cooldown bounds.
+// PoolTopology pairs coordinator and worker tiers with absolute depth, per-subtree level, and cooldown bounds.
 type PoolTopology struct {
 	Name           string       `json:"name,omitempty"`
 	Middle         TierPoolSpec `json:"middle"`
 	Leaf           TierPoolSpec `json:"leaf"`
 	MaxDepth       int          `json:"max_depth,omitempty"`
+	MaxLevels      int          `json:"max_levels,omitempty"`
 	CooldownMillis int          `json:"cooldown_ms,omitempty"`
 }
 
 // Valid reports whether both tiers and bounds are valid.
 func (p PoolTopology) Valid() bool {
-	return p.Middle.Valid() && p.Leaf.Valid() && p.MaxDepth >= 0 && p.CooldownMillis >= 0
+	return p.Middle.Valid() && p.Leaf.Valid() && p.MaxDepth >= 0 && p.MaxLevels >= 0 && p.CooldownMillis >= 0
 }
 
 // Tier returns the spec for role (middle for PoolRoleMiddle, leaf otherwise).
@@ -104,6 +105,14 @@ func (p PoolTopology) EffectiveMaxDepth() int {
 		return p.MaxDepth
 	}
 	return 3
+}
+
+// EffectiveMaxLevels returns the per-subtree level budget, defaulting to 2 independently of absolute dispatch depth.
+func (p PoolTopology) EffectiveMaxLevels() int {
+	if p.MaxLevels > 0 {
+		return p.MaxLevels
+	}
+	return 2
 }
 
 // Cooldown returns CooldownMillis as a duration, defaulting to 2 seconds.
