@@ -37,7 +37,12 @@ type session struct {
 	done      chan struct{}
 	closed    chan struct{}
 	closeOnce sync.Once
-	wmu       sync.Mutex // serializes stdin writes; never taken by cancel, close or kill paths
+	cmdCh     chan workerCmd
+	quit      chan struct{}
+	mux       *IPCMux
+	scratch   string
+	setupAck  chan struct{}
+	ackOnce   sync.Once
 	mu        sync.Mutex // guards stdinDone and cause; never held across a write
 	stdinDone bool
 	cause     status.ErrorKind // why the run was ended from outside; empty when it ended on its own
@@ -79,14 +84,19 @@ func launch(ctx context.Context, cmd *exec.Cmd, dir string, spec subagents.Launc
 		return nil, fmt.Errorf("pi: stdout: %w", err)
 	}
 	s := &session{cmd: cmd, stdin: stdin, dir: dir, spec: spec, plans: plans, scrub: scrubber(spec.Env),
-		events: make(chan subagents.StreamMsg, 256), done: make(chan struct{}), closed: make(chan struct{})}
+		events: make(chan subagents.StreamMsg, 256), done: make(chan struct{}), closed: make(chan struct{}),
+		cmdCh: make(chan workerCmd), quit: make(chan struct{})}
+	setup, err := s.startIPC(cmd)
+	if err != nil {
+		return nil, err
+	}
 	cmd.Stderr = &s.stderr
 	if err := cmd.Start(); err != nil {
+		s.closeIPC()
 		return nil, fmt.Errorf("pi: start %s: %w", cmd.Path, err)
 	}
-	go func() {
-		_ = s.send(context.Background(), map[string]any{"id": "turn-1", "type": "prompt", "message": promptFor(spec)})
-	}()
+	go s.writeLoop()
+	go s.open(setup)
 	go s.watch(ctx)
 	go s.read(stdout)
 	return s, nil
@@ -103,32 +113,110 @@ func scrubber(env []string) *redact.Scrubber {
 	return redact.NewScrubber(vals...)
 }
 
-// send writes one JSONL command to Pi's stdin; it returns when ctx ends even if the write is stuck.
-// A stuck write finishes or fails in its goroutine once closeStdin closes the pipe.
+// startIPC serves the staged extension's socket and returns the /turn-setup prompt the run sends first.
+func (s *session) startIPC(cmd *exec.Cmd) (string, error) {
+	if s.dir == "" {
+		return "", nil
+	}
+	if _, staged := readIPCStage(s.dir); !staged {
+		return "", nil
+	}
+	setup, err := coldSetupPrompt(s.spec)
+	if err != nil {
+		return "", err
+	}
+	if s.mux, s.scratch, err = startStagedMux(s.dir, IPCHandlers{}); err != nil {
+		return "", err
+	}
+	cmd.Env = append(cmd.Env, s.mux.Env())
+	if setup != "" {
+		s.setupAck = make(chan struct{})
+	}
+	return setup, nil
+}
+
+func (s *session) closeIPC() {
+	if s.mux != nil {
+		_ = s.mux.Close()
+	}
+	if s.scratch != "" {
+		_ = os.RemoveAll(s.scratch)
+	}
+}
+
+// open sends /turn-setup and waits for its answer, so handback and pacing are in place before the prompt runs.
+func (s *session) open(setup string) {
+	if setup != "" {
+		err := s.send(context.Background(), map[string]any{"id": setupID, "type": "prompt", "message": setup})
+		if err == nil {
+			select {
+			case <-s.setupAck:
+			case <-s.done:
+			case <-time.After(workerControlWait):
+			}
+		}
+	}
+	_ = s.send(context.Background(), map[string]any{"id": "turn-1", "type": "prompt", "message": promptFor(s.spec)})
+}
+
+// setupID is the RPC id of a cold run's /turn-setup prompt.
+const setupID = "su-0"
+
+// ackSetup consumes the /turn-setup response line and releases open; false for every other line.
+func (s *session) ackSetup(line []byte) bool {
+	if s.setupAck == nil || !bytes.Contains(line, []byte(`"`+setupID+`"`)) {
+		return false
+	}
+	var ev struct {
+		Type string `json:"type"`
+		ID   string `json:"id"`
+	}
+	if json.Unmarshal(line, &ev) != nil || ev.Type != "response" || ev.ID != setupID {
+		return false
+	}
+	s.ackOnce.Do(func() { close(s.setupAck) })
+	return true
+}
+
+// send hands one JSONL command to writeLoop and waits for the write; it returns when ctx ends even if Pi stalls.
 func (s *session) send(ctx context.Context, cmd map[string]any) error {
 	line, err := json.Marshal(cmd)
 	if err != nil {
 		return err
 	}
-	if s.stdinClosed() {
+	if s.cmdCh == nil || s.stdinClosed() {
 		return errStdinClosed
 	}
-	res := make(chan error, 1)
-	go func() {
-		s.wmu.Lock() // serializes writers only; lifecycle state never waits on it
-		defer s.wmu.Unlock()
-		if s.stdinClosed() {
-			res <- errStdinClosed
-			return
-		}
-		_, err := s.stdin.Write(append(line, '\n'))
-		res <- err
-	}()
+	c := workerCmd{line: append(line, '\n'), done: make(chan error, 1)}
 	select {
-	case err := <-res:
+	case s.cmdCh <- c:
+	case <-s.quit:
+		return errStdinClosed
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case err := <-c.done:
 		return err
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+// writeLoop is the one stdin writer; closeStdin fails a blocked write and then ends the loop.
+func (s *session) writeLoop() {
+	for {
+		select {
+		case c := <-s.cmdCh:
+			if s.stdinClosed() {
+				c.done <- errStdinClosed
+				continue
+			}
+			_, err := s.stdin.Write(c.line)
+			c.done <- err
+		case <-s.quit:
+			return
+		}
 	}
 }
 
@@ -146,7 +234,10 @@ func (s *session) closeStdin() {
 	first := !s.stdinDone
 	s.stdinDone = true
 	s.mu.Unlock()
-	if first {
+	if first && s.quit != nil {
+		close(s.quit)
+	}
+	if first && s.stdin != nil {
 		_ = s.stdin.Close()
 	}
 }
@@ -207,7 +298,7 @@ func (s *session) read(stdout io.Reader) {
 	br := bufio.NewReader(stdout)
 	for {
 		line, err := br.ReadBytes('\n')
-		if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
+		if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 && !s.ackSetup(trimmed) {
 			s.cancelExtensionDialog(trimmed)
 			st.handleEach(trimmed, time.Now(), coal.push)
 		}
@@ -218,6 +309,7 @@ func (s *session) read(stdout io.Reader) {
 	coal.flush()
 	s.closeStdin() // stdin EOF is Pi's request for an orderly exit
 	s.reap()
+	s.closeIPC()
 	s.finish(st)
 }
 
@@ -231,11 +323,9 @@ func (s *session) cancelExtensionDialog(line []byte) {
 		Method string `json:"method"`
 	}
 	if json.Unmarshal(line, &req) == nil && req.Type == "extension_ui_request" && isDialogUIMethod(req.Method) && req.ID != "" {
-		go func(id string) {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			defer cancel()
-			_ = s.send(ctx, map[string]any{"type": "extension_ui_response", "id": id, "cancelled": true})
-		}(req.ID)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = s.send(ctx, map[string]any{"type": "extension_ui_response", "id": req.ID, "cancelled": true})
 	}
 }
 

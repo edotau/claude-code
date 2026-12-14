@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -237,7 +239,7 @@ func poolInput(in []string) []string {
 
 func ptr[T any](v T) *T { return &v }
 
-// WritePoolAgentDir writes a shared models.json into a private temp agent directory.
+// WritePoolAgentDir writes a shared models.json and the staged Pi extension into a private temp agent directory.
 func WritePoolAgentDir(models []byte, hookBin string) (string, error) {
 	dir, err := os.MkdirTemp("", "pi-pool-")
 	if err != nil {
@@ -247,9 +249,9 @@ func WritePoolAgentDir(models []byte, hookBin string) (string, error) {
 		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("pi pool: write models.json: %w", err)
 	}
-	if err := fsx.WriteAtomic(filepath.Join(dir, poolHandbackFile), []byte(poolExtSource(hookBin)), 0o600); err != nil {
+	if _, err := stageExtension(dir, hookBin); err != nil {
 		_ = os.RemoveAll(dir)
-		return "", fmt.Errorf("pi pool: write handback extension: %w", err)
+		return "", fmt.Errorf("pi pool: %w", err)
 	}
 	return dir, nil
 }
@@ -260,6 +262,7 @@ type PoolOptions struct {
 	IdleTTL      time.Duration
 	Logger       *logx.Logger
 	Instructions []string // files appended to a tools-on worker's system prompt
+	IPC          IPCHandlers
 }
 
 // Pool manages pre-warmed `pi --mode rpc --no-session` workers for instant dispatch reuse.
@@ -284,7 +287,22 @@ type Pool struct {
 	misses   atomic.Int64
 	seq      atomic.Int64
 	wg       sync.WaitGroup
+	active   map[string]*worker
+	ipc      IPCHandlers
+	muxOnce  sync.Once
+	mux      *IPCMux
+	scratch  string
 }
+
+// livePools are this process's open pools, so a pooled session can steer the one running its dispatch.
+var livePools = struct {
+	sync.Mutex
+	set map[*Pool]struct{}
+}{set: map[*Pool]struct{}{}}
+
+var errNoActiveTurn = errors.New("pi pool: no active pooled turn for dispatch")
+
+var errWorkerStopped = errors.New("pi pool: worker stopped")
 
 type workerLine struct {
 	line []byte
@@ -303,6 +321,16 @@ type worker struct {
 	lastUsed time.Time
 	dead     atomic.Bool
 	stopOnce sync.Once
+	cmdCh    chan workerCmd
+	ui       func(context.Context, json.RawMessage) (map[string]any, error)
+	life     context.Context
+	end      context.CancelFunc
+}
+
+// workerCmd is one JSONL line for the worker's writer goroutine and the channel that reports its write.
+type workerCmd struct {
+	line []byte
+	done chan error
 }
 
 // NewPool returns a warm Pi RPC worker pool backed by bin and a shared agentDir, configured with opts.
@@ -321,9 +349,12 @@ func NewPool(bin, agentDir, sessionDir string, env []string, maxWorkers int, opt
 	p := &Pool{
 		bin: bin, agentDir: agentDir, sessionDir: sessionDir, env: append([]string{}, env...),
 		maxWorkers: maxWorkers, warmFloor: floor, idleTTL: opts.IdleTTL, logger: logger,
-		instructions: slices.Clone(opts.Instructions),
-		busy:         map[*worker]struct{}{}, done: make(chan struct{}),
+		instructions: slices.Clone(opts.Instructions), ipc: opts.IPC,
+		busy: map[*worker]struct{}{}, done: make(chan struct{}), active: map[string]*worker{},
 	}
+	livePools.Lock()
+	livePools.set[p] = struct{}{}
+	livePools.Unlock()
 	if p.idleTTL > 0 {
 		p.wg.Add(1)
 		go p.trimLoop()
@@ -543,24 +574,29 @@ func (p *Pool) retire(w *worker) {
 	w.stop()
 }
 
-func (p *Pool) spawnWorker(ctx context.Context, cwd string, tools bool) (*worker, error) {
+// workerArgv is a warm worker's Pi command line: RPC mode, isolation, the staged extension and its tool switches.
+func (p *Pool) workerArgv(tools bool) []string {
 	argv := []string{"--mode", "rpc", "--no-session"}
 	if p.sessionDir != "" { // each turn's new_session then writes a file a later cold run can continue
 		argv = []string{"--mode", "rpc", "--session-dir", p.sessionDir}
 	}
 	argv = append(argv, isolation...)
-	argv = append(argv, "-e", filepath.Join(p.agentDir, poolHandbackFile))
+	argv = append(argv, "-e", filepath.Join(p.agentDir, extEntryFile))
 	if !tools { // --no-tools would also keep the handback extension tool from activating
 		argv = append(argv, "--no-builtin-tools")
 	} else {
 		argv = append(argv, "-e", "builtin:codemode")
 		argv = append(argv, instructionArgs(p.instructions)...)
 	}
-	cmd := exec.Command(p.bin, argv...)
+	return argv
+}
+
+func (p *Pool) spawnWorker(ctx context.Context, cwd string, tools bool) (*worker, error) {
+	cmd := exec.Command(p.bin, p.workerArgv(tools)...)
 	if cwd != "" {
 		cmd.Dir = cwd
 	}
-	cmd.Env = append(append([]string{}, p.env...),
+	cmd.Env = append(append(append([]string{}, p.env...), p.ipcEnv()...),
 		"PI_CODING_AGENT_DIR="+p.agentDir, "PI_OFFLINE=1", "PI_SKIP_VERSION_CHECK=1")
 	proc.PrepareGroup(cmd)
 	cmd.WaitDelay = exitGrace
@@ -575,12 +611,16 @@ func (p *Pool) spawnWorker(ctx context.Context, cwd string, tools bool) (*worker
 	w := &worker{
 		cmd: cmd, stdin: stdin, lines: make(chan workerLine, 64), quit: make(chan struct{}),
 		cwd: canonicalDir(cwd), tools: tools, fresh: true, lastUsed: time.Now(),
+		cmdCh: make(chan workerCmd, 16), ui: p.ipc.UI,
 	}
+	w.life, w.end = context.WithCancel(context.Background())
 	cmd.Stderr = &w.stderr
 	if err := cmd.Start(); err != nil {
+		w.end()
 		return nil, fmt.Errorf("pi pool: start: %w", err)
 	}
 	go w.readLoop(stdout)
+	go w.writeLoop()
 	if err := w.control(ctx, map[string]any{"id": "init", "type": "get_state"}); err != nil {
 		msg := w.stderr.String()
 		w.stop()
@@ -636,6 +676,8 @@ func (p *Pool) executeTurn(
 	if err := w.writeJSON(map[string]any{"id": "turn-1", "type": "prompt", "message": req.Prompt}); err != nil {
 		return false, err
 	}
+	p.markActive(req.Dispatch, w)
+	defer p.clearActive(req.Dispatch, w)
 	return w.streamUntilSettled(ctx, emit)
 }
 
@@ -682,7 +724,7 @@ func (w *worker) awaitConfigureTurn(
 				SessionID string `json:"sessionId"`
 			} `json:"data"`
 		}
-		if json.Unmarshal(line, &ev) != nil || w.cancelDialog(ev.Type, ev.Method, ev.ID) || ev.Type != "response" {
+		if json.Unmarshal(line, &ev) != nil || w.cancelDialog(ev.Type, ev.Method, ev.ID, line) || ev.Type != "response" {
 			continue
 		}
 		switch ev.ID {
@@ -732,15 +774,44 @@ func (w *worker) prepareTurn(ctx context.Context, id int64, req PoolRequest) err
 	return w.control(ctx, map[string]any{"id": fmt.Sprintf("su-%d", id), "type": "prompt", "message": msg})
 }
 
-// writeJSON encodes cmd as one JSONL line onto w.stdin.
+// writeJSON queues cmd for the writer goroutine and waits for its write.
+func (w *worker) writeJSON(cmd map[string]any) error { return w.send(context.Background(), cmd) }
 
-func (w *worker) writeJSON(cmd map[string]any) error {
+// send queues one JSONL command; commands from the turn and from Steer pipeline through cmdCh without a lock.
+func (w *worker) send(ctx context.Context, cmd map[string]any) error {
 	raw, err := json.Marshal(cmd)
 	if err != nil {
 		return err
 	}
-	_, err = w.stdin.Write(append(raw, '\n'))
-	return err
+	c := workerCmd{line: append(raw, '\n'), done: make(chan error, 1)}
+	select {
+	case w.cmdCh <- c:
+	case <-w.quit:
+		return errWorkerStopped
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case err := <-c.done:
+		return err
+	case <-w.quit:
+		return errWorkerStopped
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// writeLoop is the worker's one stdin writer; stop closes stdin, which also fails a blocked write.
+func (w *worker) writeLoop() {
+	for {
+		select {
+		case c := <-w.cmdCh:
+			_, err := w.stdin.Write(c.line)
+			c.done <- err
+		case <-w.quit:
+			return
+		}
+	}
 }
 
 func (w *worker) control(ctx context.Context, cmd map[string]any) error {
@@ -766,7 +837,7 @@ func (w *worker) control(ctx context.Context, cmd map[string]any) error {
 		if json.Unmarshal(line, &ev) != nil {
 			continue
 		}
-		if w.cancelDialog(ev.Type, ev.Method, ev.ID) || ev.Type != "response" || ev.ID != wantID {
+		if w.cancelDialog(ev.Type, ev.Method, ev.ID, line) || ev.Type != "response" || ev.ID != wantID {
 			continue
 		}
 		if ev.Success != nil && !*ev.Success {
@@ -800,12 +871,29 @@ func (w *worker) streamUntilSettled(ctx context.Context, emit func([]byte) error
 	}
 }
 
-func (w *worker) cancelDialog(typ, method, id string) bool {
-	if typ == "extension_ui_request" && isDialogUIMethod(method) && id != "" {
-		_ = w.writeJSON(map[string]any{"type": "extension_ui_response", "id": id, "cancelled": true})
-		return true
+// cancelDialog answers an extension_ui_request: a wired UI handler gets each request, else dialogs are cancelled.
+func (w *worker) cancelDialog(typ, method, id string, line []byte) bool {
+	if typ != "extension_ui_request" {
+		return false
 	}
-	return false
+	dialog := isDialogUIMethod(method) && id != ""
+	if w.ui == nil {
+		if dialog {
+			_ = w.writeJSON(map[string]any{"type": "extension_ui_response", "id": id, "cancelled": true})
+		}
+		return dialog
+	}
+	raw := slices.Clone(line)
+	go func() {
+		out := answerUI(w.life, w.ui, raw)
+		if !dialog {
+			return
+		}
+		resp := maps.Clone(out)
+		resp["type"], resp["id"] = "extension_ui_response", id
+		_ = w.writeJSON(resp)
+	}()
+	return dialog
 }
 
 // inspectStreamLine cancels blocking extension UI dialogs and reports whether the turn has settled.
@@ -827,7 +915,7 @@ func (w *worker) inspectStreamLine(line []byte) bool {
 	if json.Unmarshal(line, &ev) != nil {
 		return false
 	}
-	if w.cancelDialog(ev.Type, ev.Method, ev.ID) {
+	if w.cancelDialog(ev.Type, ev.Method, ev.ID, line) {
 		return false
 	}
 	if ev.Type == "agent_settled" {
@@ -859,6 +947,9 @@ func (w *worker) readLineCtx(ctx context.Context) ([]byte, error) {
 func (w *worker) stop() {
 	w.stopOnce.Do(func() {
 		w.dead.Store(true)
+		if w.end != nil {
+			w.end()
+		}
 		if w.quit != nil {
 			close(w.quit)
 		}
@@ -902,10 +993,87 @@ func (p *Pool) Close() error {
 		w.stop()
 	}
 	p.wg.Wait()
+	livePools.Lock()
+	delete(livePools.set, p)
+	livePools.Unlock()
+	p.muxOnce.Do(func() {})
+	if p.mux != nil {
+		_ = p.mux.Close()
+	}
+	if p.scratch != "" {
+		_ = os.RemoveAll(p.scratch)
+	}
 	if p.agentDir != "" {
 		return os.RemoveAll(p.agentDir)
 	}
 	return nil
+}
+
+// ipcEnv starts the pool's IPC mux on first use and returns its HARNESS_PI_IPC_SOCK assignment, if any.
+func (p *Pool) ipcEnv() []string {
+	p.muxOnce.Do(func() {
+		if p.agentDir == "" {
+			return
+		}
+		mux, scratch, err := startStagedMux(p.agentDir, p.ipc)
+		if err != nil {
+			p.logger.Warn("pi ipc mux not started; extensions fail open", "error", err)
+			return
+		}
+		p.mux, p.scratch = mux, scratch
+	})
+	if p.mux == nil {
+		return nil
+	}
+	return []string{p.mux.Env()}
+}
+
+func (p *Pool) markActive(dispatchID string, w *worker) {
+	if dispatchID == "" {
+		return
+	}
+	p.mu.Lock()
+	p.active[dispatchID] = w
+	p.mu.Unlock()
+}
+
+func (p *Pool) clearActive(dispatchID string, w *worker) {
+	p.mu.Lock()
+	if p.active[dispatchID] == w {
+		delete(p.active, dispatchID)
+	}
+	p.mu.Unlock()
+}
+
+func (p *Pool) activeWorker(dispatchID string) *worker {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.active[dispatchID]
+}
+
+// Steer sends a steering message to the worker running dispatchID's turn; it waits only for the stdin write.
+func (p *Pool) Steer(ctx context.Context, dispatchID, message string) error {
+	if dispatchID == "" || strings.TrimSpace(message) == "" {
+		return errors.New("pi pool: steer needs a dispatch id and a message")
+	}
+	w := p.activeWorker(dispatchID)
+	if w == nil {
+		return fmt.Errorf("%w %q", errNoActiveTurn, dispatchID)
+	}
+	return w.send(ctx, map[string]any{"type": "steer", "message": message})
+}
+
+// steerLivePools steers dispatchID on whichever open pool in this process is running it.
+func steerLivePools(ctx context.Context, dispatchID, message string) error {
+	livePools.Lock()
+	pools := slices.Collect(maps.Keys(livePools.set))
+	livePools.Unlock()
+	for _, p := range pools {
+		if p.activeWorker(dispatchID) != nil {
+			return p.Steer(ctx, dispatchID, message)
+		}
+	}
+	return fmt.Errorf("%w %q", errNoActiveTurn, dispatchID)
 }
 
 func canonicalDir(dir string) string {

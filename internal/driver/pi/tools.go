@@ -1,353 +1,401 @@
 package pi
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
-// extraToolsJS registers harness native tools on Pi workers (which run with --no-mcp).
-const extraToolsJS = `  const CC_BIN = process.env.CLAUDE_CODE_BIN || __CC__;
-  const runProc = (bin, argv, stdin, timeout) => new Promise((resolve) => {
-    try {
-      let stdout = "", stderr = "";
-      const child = spawn(bin, argv, { cwd: process.cwd(), env: process.env, stdio: ["pipe", "pipe", "pipe"], timeout });
-      child.stdout.on("data", (c) => (stdout += c));
-      child.stderr.on("data", (c) => (stderr += c));
-      child.on("error", (e) => resolve({ code: -1, stdout, stderr: String(e) }));
-      child.on("close", (code) => resolve({ code: code ?? -1, stdout, stderr }));
-      child.stdin.on("error", () => {});
-      if (stdin !== null) child.stdin.end(stdin); else child.stdin.end();
-    } catch (e) { resolve({ code: -1, stdout: "", stderr: String(e) }); }
-  });
-  const strArr = (v) => Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim()) : [];
-  if (__WANT_SEARCH__) {
-    pi.registerTool({
-      name: "glob",
-      label: "Glob",
-      description: "Fast file pattern matching across the repository respecting .gitignore (e.g. \"**/*.go\", \"agents/*.md\").",
-      promptSnippet: "Match file paths by glob pattern",
-      parameters: {
-        type: "object",
-        required: ["pattern"],
-        properties: {
-          pattern: { type: "string", description: "Glob pattern to match files against" },
-          path: { type: "string", description: "Optional directory to search within (defaults to cwd)" },
-          limit: { type: "integer", description: "Maximum matching paths to return (default 200)" }
-        }
-      },
-      async execute(_id, params) {
-        const pat = String((params && params.pattern) || "*").trim() || "*";
-        const dir = String((params && params.path) || "").trim();
-        const cap = Math.min(Math.max(1, Number(params && params.limit) || 200), 1000);
-        const argv = ["--files", "--hidden", "-g", "!.git", "-g", pat];
-        if (dir) argv.push(dir);
-        const ran = await runProc("rg", argv, null, 15000);
-        if (ran.code !== 0 && ran.code !== 1) {
-          return { content: [{ type: "text", text: (ran.stderr || "").trim() || ("glob exit " + ran.code) }], isError: true };
-        }
-        const all = (ran.stdout || "").split("\n").map((s) => s.trim()).filter(Boolean);
-        const shown = all.slice(0, cap);
-        if (all.length > cap) shown.push("[truncated: showing " + cap + " of " + all.length + " matches]");
-        return { content: [{ type: "text", text: shown.length > 0 ? shown.join("\n") : "no matches" }] };
-      }
-    });
-    pi.registerTool({
-      name: "websearch",
-      label: "Web Search",
-      description: "Search the web via the harness Tavily/Brave router for documentation, releases, issues, and facts.",
-      promptSnippet: "Search public web pages and documentation",
-      parameters: {
-        type: "object",
-        required: ["query"],
-        properties: {
-          query: { type: "string", description: "Search query string" },
-          include_domain: { type: "string", description: "Optional comma-separated domains to restrict results to" },
-          exclude_domain: { type: "string", description: "Optional comma-separated domains to exclude" },
-          max: { type: "integer", description: "Maximum results (default 5)" },
-          answer: { type: "boolean", description: "Include a synthesized summary when supported" }
-        }
-      },
-      async execute(_id, params) {
-        const q = String((params && params.query) || "").trim();
-        if (!q) return { content: [{ type: "text", text: "websearch: query is required" }], isError: true };
-        const argv = ["network", "websearch", q];
-        if (params && params.include_domain) argv.push("--include-domain", String(params.include_domain));
-        if (params && params.exclude_domain) argv.push("--exclude-domain", String(params.exclude_domain));
-        if (params && params.max) argv.push("--max", String(Math.max(1, Number(params.max) || 5)));
-        if (params && params.answer) argv.push("--answer");
-        const ran = await runProc(CC_BIN, argv, null, 30000);
-        const text = (ran.stdout || "").trim() || (ran.stderr || "").trim() || ("exit " + ran.code);
-        return { content: [{ type: "text", text }], isError: ran.code !== 0 };
-      }
-    });
-    pi.registerTool({
-      name: "graph_slice",
-      label: "Graph Slice",
-      description: "Extract complete enclosing Go/Python/TypeScript/Markdown declaration bodies plus direct caller spans in one call.",
-      promptSnippet: "Slice complete symbol or file:line declarations with callers",
-      parameters: {
-        type: "object",
-        properties: {
-          targets: { type: "array", items: { type: "string" }, description: "File:line, file#sym, file path, symbol names, or path scopes when grep is set" },
-          grep: { type: "string", description: "Search pattern whose matching enclosing declarations are sliced in one call" },
-          fixed_strings: { type: "boolean", description: "Treat grep pattern as a literal string" },
-          callers: { type: "integer", description: "Maximum direct callers per symbol (default 5, 0 disables)" },
-          no_callers: { type: "boolean", description: "Omit direct caller spans" },
-          max_lines: { type: "integer", description: "Maximum lines per sliced body (default 160, -1 unbounded)" },
-          tests: { type: "boolean", description: "Include test symbols and test callers" }
-        }
-      },
-      async execute(_id, params) {
-        const p = params || {};
-        const targets = strArr(p.targets);
-        const grep = typeof p.grep === "string" ? p.grep.trim() : "";
-        if (targets.length === 0 && !grep) {
-          return { content: [{ type: "text", text: "graph_slice: provide targets or grep" }], isError: true };
-        }
-        const argv = ["graph", "slice"];
-        if (grep) {
-          argv.push("--grep", grep);
-          if (p.fixed_strings) argv.push("--fixed-strings");
-        }
-        if (p.no_callers) argv.push("--no-callers");
-        else if (typeof p.callers === "number" && Number.isFinite(p.callers)) argv.push("--callers", String(Math.max(0, Math.floor(p.callers))));
-        if (typeof p.max_lines === "number" && Number.isFinite(p.max_lines)) argv.push("--max-lines", String(Math.floor(p.max_lines) < 0 ? 0 : Math.floor(p.max_lines)));
-        if (p.tests) argv.push("--tests");
-        argv.push(...targets);
-        const ran = await runProc(CC_BIN, argv, null, 30000);
-        const text = (ran.stdout || "").trim() || (ran.stderr || "").trim() || ("exit " + ran.code);
-        return { content: [{ type: "text", text }], isError: ran.code !== 0 };
-      }
-    });
-    pi.registerTool({
-      name: "ctx_search",
-      label: "Context Search",
-      description: "Search local SQLite external-content FTS5 (Porter BM25 + Trigram RRF) across spilled outputs, logs, files, directories, and URLs.",
-      promptSnippet: "Search off-context FTS5 spilled outputs, logs, and files",
-      parameters: {
-        type: "object",
-        properties: {
-          queries: { type: "array", items: { type: "string" }, description: "Search queries matched via Porter BM25 + Trigram RRF" },
-          query: { type: "string", description: "Single search query shorthand" },
-          paths: { type: "array", items: { type: "string" }, description: "Files, directories, or URLs to JIT-index and search" },
-          path: { type: "string", description: "Single target path or URL shorthand" },
-          depth: { type: "integer", description: "Directory scan depth (default 2)" },
-          scope: { type: "string", enum: ["worktree", "session", "all"], description: "Search scope when paths are omitted" },
-          limit: { type: "integer", description: "Maximum snippets returned (default 5)" },
-          offset: { type: "integer", description: "Result offset" },
-          reverse: { type: "boolean", description: "Tail-first ordering for logs and traces" }
-        }
-      },
-      async execute(_id, params) {
-        const p = params || {};
-        const queries = [...strArr(p.queries), ...(typeof p.query === "string" && p.query.trim() ? [p.query.trim()] : [])];
-        if (queries.length === 0) return { content: [{ type: "text", text: "ctx_search: provide queries or query" }], isError: true };
-        const paths = [...strArr(p.paths), ...(typeof p.path === "string" && p.path.trim() ? [p.path.trim()] : [])];
-        const argv = ["ctx", "search"];
-        for (const x of paths) argv.push("--path", x);
-        if (typeof p.depth === "number" && Number.isFinite(p.depth)) argv.push("--depth", String(Math.max(0, Math.floor(p.depth))));
-        if (typeof p.scope === "string" && p.scope.trim()) argv.push("--scope", p.scope.trim());
-        if (typeof p.limit === "number" && Number.isFinite(p.limit)) argv.push("--limit", String(Math.max(1, Math.floor(p.limit))));
-        if (typeof p.offset === "number" && Number.isFinite(p.offset)) argv.push("--offset", String(Math.max(0, Math.floor(p.offset))));
-        if (p.reverse) argv.push("--reverse");
-        argv.push("--", ...queries);
-        const ran = await runProc(CC_BIN, argv, null, 30000);
-        const text = (ran.stdout || "").trim() || (ran.stderr || "").trim() || ("exit " + ran.code);
-        return { content: [{ type: "text", text }], isError: ran.code !== 0 };
-      }
-    });
-    if (typeof extraTools !== "undefined") extraTools.push("glob", "websearch", "graph_slice", "ctx_search");
-  }
-  if (__WANT_GOROUTINES__) {
-    pi.registerTool({
-      name: "run_goroutines",
-      label: "Run Goroutines",
-      description: "Run non-sequential tasks concurrently in Go goroutines as a barrier-free DAG inside this single agent (no subagent overhead). Tasks declare key, optional after/owns, and script (reading CODEMODE_DEPS), call (<server>.<tool>), slice, or prompt.",
-      promptSnippet: "Run independent scripts, slices, or tool calls concurrently in Go goroutines",
-      parameters: {
-        type: "object",
-        required: ["tasks"],
-        properties: {
-          concurrency: { type: "integer", description: "Max concurrent goroutines (default 8)" },
-          policy: { type: "string", enum: ["all", "fail_fast", "best_effort"], description: "Failure policy" },
-          timeout_ms: { type: "integer", description: "Overall wall-clock timeout in ms" },
-          tasks: {
-            type: "array",
-            items: {
-              type: "object",
-              required: ["key"],
-              properties: {
-                key: { type: "string" },
-                after: { type: "array", items: { type: "string" } },
-                owns: { type: "array", items: { type: "string" } },
-                read_only: { type: "boolean" },
-                language: { type: "string", enum: ["bash", "sh", "python", "javascript", "go"] },
-                script: { type: "string" },
-                call: { type: "string" },
-                args: { type: "object" },
-                slice: {
-                  type: "object",
-                  properties: {
-                    target: { type: "string" },
-                    targets: { type: "array", items: { type: "string" } },
-                    grep: { type: "string" },
-                    fixed_strings: { type: "boolean" },
-                    limit: { type: "integer" },
-                    max_lines: { type: "integer" },
-                    context_lines: { type: "integer" },
-                    callers: { type: "integer" },
-                    no_callers: { type: "boolean" },
-                    tests: { type: "boolean" }
-                  }
-                },
-                prompt: { type: "string" },
-                system_prompt: { type: "string" },
-                timeout_ms: { type: "integer" }
-              }
-            }
-          }
-        }
-      },
-      async execute(_id, params) {
-        const timeout = Math.min(Math.max(1000, Number(params && params.timeout_ms) || 120000), 600000) + 10000;
-        const ran = await runProc(CC_BIN, ["agents", "codemode", "--goroutines", "-"], JSON.stringify(params || {}), timeout);
-        let text = (ran.stdout || "").trim() || (ran.stderr || "").trim() || ("exit " + ran.code);
-        try {
-          const doc = JSON.parse(ran.stdout);
-          if (doc && Array.isArray(doc.tasks)) {
-            const lines = ["goroutines: status=" + doc.status + " tasks=" + doc.tasks.length + " duration_ms=" + (doc.duration_ms || 0)];
-            for (const t of doc.tasks) {
-              lines.push("--- [" + t.key + "] status=" + t.status + " (" + (t.duration_ms || 0) + "ms) ---");
-              if (t.error) lines.push("error: " + t.error);
-              if (t.output && typeof t.output.stdout === "string" && t.output.stdout.trim()) lines.push(t.output.stdout.trim());
-              else if (t.output !== undefined && t.output !== null) lines.push(JSON.stringify(t.output));
-            }
-            text = lines.join("\n");
-          }
-        } catch {}
-        return { content: [{ type: "text", text }], isError: ran.code !== 0 };
-      }
-    });
-    pi.registerTool({
-      name: "ctx_batch",
-      label: "Context Batch",
-      description: "Run multiple shell commands concurrently, index combined output into ctx_search, and return RRF-filtered snippets or a compact preview.",
-      promptSnippet: "Run shell commands concurrently and index output into ctx_search",
-      parameters: {
-        type: "object",
-        required: ["commands"],
-        properties: {
-          commands: { type: "array", items: { type: "string" }, description: "Shell commands to run concurrently and index" },
-          queries: { type: "array", items: { type: "string" }, description: "Optional RRF queries to filter combined output" },
-          serial: { type: "boolean", description: "Run commands sequentially instead of in parallel" },
-          limit: { type: "integer", description: "Max matched chunks when queries are provided" }
-        }
-      },
-      async execute(_id, params) {
-        const p = params || {};
-        const cmds = strArr(p.commands);
-        if (cmds.length === 0) return { content: [{ type: "text", text: "ctx_batch: provide commands" }], isError: true };
-        const argv = ["ctx", "batch"];
-        for (const q of strArr(p.queries)) argv.push("--query", q);
-        if (p.serial) argv.push("--serial");
-        if (typeof p.limit === "number" && Number.isFinite(p.limit)) argv.push("--limit", String(Math.max(1, Math.floor(p.limit))));
-        argv.push("--", ...cmds);
-        const ran = await runProc(CC_BIN, argv, null, 120000);
-        const text = (ran.stdout || "").trim() || (ran.stderr || "").trim() || ("exit " + ran.code);
-        return { content: [{ type: "text", text }], isError: ran.code !== 0 };
-      }
-    });
-    pi.registerTool({
-      name: "verify_changes",
-      label: "Verify Changes",
-      description: "Run touched-scope gofmt, build, vet, graph check, caps, markdown, mods, and optional tests concurrently.",
-      promptSnippet: "Run parallel touched-scope readiness verification",
-      parameters: {
-        type: "object",
-        properties: {
-          paths: { type: "array", items: { type: "string" }, description: "Optional repo paths instead of git diff" },
-          base: { type: "string", description: "Base git ref for touched discovery (default main)" },
-          all: { type: "boolean", description: "Check entire repo instead of touched files" },
-          test: { type: "boolean", description: "Also run go test -race on touched packages" }
-        }
-      },
-      async execute(_id, params) {
-        const p = params || {};
-        const argv = ["review", "verify"];
-        if (typeof p.base === "string" && p.base.trim()) argv.push("--base", p.base.trim());
-        if (p.all) argv.push("--all");
-        if (p.test) argv.push("--test");
-        argv.push(...strArr(p.paths));
-        const ran = await runProc(CC_BIN, argv, null, 180000);
-        const text = (ran.stdout || "").trim() || (ran.stderr || "").trim() || ("exit " + ran.code);
-        return { content: [{ type: "text", text }], isError: ran.code !== 0 };
-      }
-    });
-    pi.registerTool({
-      name: "run_script",
-      label: "Run Script",
-      description: "Run a bash, sh, python, javascript, or go script through the harness with raw output (no rtk rewrite). Pass read_only: true for inspection scripts.",
-      promptSnippet: "Run a multi-language script with raw output",
-      parameters: {
-        type: "object",
-        required: ["script"],
-        properties: {
-          language: { type: "string", enum: ["bash", "sh", "python", "javascript", "go"], description: "Interpreter for the script (default bash)" },
-          script: { type: "string", description: "Script source" },
-          read_only: { type: "boolean", description: "True when the script makes no file edits (skips post-run format/lint scan)" },
-          timeout_ms: { type: "integer", description: "Wall-clock limit in ms" }
-        }
-      },
-      async execute(_id, params) {
-        const p = params || {};
-        const script = typeof p.script === "string" ? p.script : "";
-        if (!script.trim()) return { content: [{ type: "text", text: "run_script: script is empty" }], isError: true };
-        const timeoutMs = Math.min(Math.max(1000, Number(p.timeout_ms) || 120000), 600000);
-        const req = {
-          schema: 1,
-          ability: "code_mode",
-          session: process.env.CLAUDE_CODE_DISPATCH_ID || "",
-          language: typeof p.language === "string" && p.language.trim() ? p.language.trim() : "bash",
-          script,
-          ...(p.read_only ? { read_only: true } : {}),
-          timeout_ms: timeoutMs
-        };
-        const ran = await runProc(CC_BIN, ["agents", "codemode", "--exec", "--format", "json"], JSON.stringify(req), timeoutMs + 10000);
-        try {
-          const r = JSON.parse(ran.stdout);
-          const parts = [];
-          if (r.stdout) parts.push(String(r.stdout).trimEnd());
-          if (r.stderr) parts.push("[stderr]\n" + String(r.stderr).trimEnd());
-          if (Array.isArray(r.formatted) && r.formatted.length > 0) parts.push("[formatted] " + r.formatted.join(", "));
-          if (Array.isArray(r.lint) && r.lint.length > 0) parts.push("[lint]\n" + r.lint.join("\n"));
-          const tail = ["exit " + (r.exit_code ?? ran.code)];
-          if (r.duration_ms > 0) tail.push(r.duration_ms + "ms");
-          if (r.truncated) tail.push("output truncated");
-          parts.push("[" + tail.join(", ") + "]");
-          return { content: [{ type: "text", text: parts.join("\n") }], isError: (r.exit_code ?? ran.code) !== 0 };
-        } catch {
-          const text = (ran.stdout || "").trim() || (ran.stderr || "").trim() || ("exit " + ran.code);
-          return { content: [{ type: "text", text }], isError: ran.code !== 0 };
-        }
-      }
-    });
-    if (typeof extraTools !== "undefined") extraTools.push("run_goroutines", "ctx_batch", "verify_changes", "run_script");
-  }
-`
+// toolInput is the union of every harness tool's parameters as pi_tools.ts declares them.
+type toolInput struct {
+	Pattern       string   `json:"pattern"`
+	Path          string   `json:"path"`
+	Query         string   `json:"query"`
+	IncludeDomain string   `json:"include_domain"`
+	ExcludeDomain string   `json:"exclude_domain"`
+	Grep          string   `json:"grep"`
+	Scope         string   `json:"scope"`
+	Base          string   `json:"base"`
+	Language      string   `json:"language"`
+	Script        string   `json:"script"`
+	Limit         *float64 `json:"limit"`
+	Max           *float64 `json:"max"`
+	Callers       *float64 `json:"callers"`
+	MaxLines      *float64 `json:"max_lines"`
+	Depth         *float64 `json:"depth"`
+	Offset        *float64 `json:"offset"`
+	TimeoutMS     *float64 `json:"timeout_ms"`
+	Answer        bool     `json:"answer"`
+	FixedStrings  bool     `json:"fixed_strings"`
+	NoCallers     bool     `json:"no_callers"`
+	Tests         bool     `json:"tests"`
+	Reverse       bool     `json:"reverse"`
+	Serial        bool     `json:"serial"`
+	All           bool     `json:"all"`
+	Test          bool     `json:"test"`
+	ReadOnly      bool     `json:"read_only"`
+	Targets       []string `json:"targets"`
+	Queries       []string `json:"queries"`
+	Paths         []string `json:"paths"`
+	Commands      []string `json:"commands"`
+}
 
-func extraToolsSource(hookBin string, wantSearch, wantGoroutines bool) string {
-	if !wantSearch && !wantGoroutines {
-		return ""
+// toolRun is one child run a fallback tool needs: binary, argv, optional stdin, wall-clock limit and output shaper.
+type toolRun struct {
+	bin     string
+	argv    []string
+	stdin   []byte
+	timeout time.Duration
+	shape   func(res proc.Result) IPCToolResult
+}
+
+// harnessBin is the claude-code binary beside hookBin, or the one on PATH.
+func harnessBin(hookBin string) string {
+	if hookBin == "" {
+		return "claude-code"
 	}
-	ccBin := "claude-code"
-	if hookBin != "" {
-		ccBin = filepath.Join(filepath.Dir(hookBin), "claude-code")
+	return filepath.Join(filepath.Dir(hookBin), "claude-code")
+}
+
+// execTool runs a harness tool as a claude-code (or rg) child; it backs a driver with no injected Tool callback.
+func execTool(ccBin string) func(context.Context, IPCToolArgs) (IPCToolResult, error) {
+	return func(ctx context.Context, args IPCToolArgs) (IPCToolResult, error) {
+		var in toolInput
+		if len(args.Input) > 0 && json.Unmarshal(args.Input, &in) != nil {
+			return IPCToolResult{Text: args.Name + ": input does not match the tool schema", IsError: true}, nil
+		}
+		run, refusal := planTool(ccBin, args, in)
+		if refusal != "" {
+			return IPCToolResult{Text: refusal, IsError: true}, nil
+		}
+		cctx, cancel := context.WithTimeout(ctx, run.timeout)
+		defer cancel()
+		spec := proc.Spec{Name: run.bin, Args: run.argv, Env: os.Environ()}
+		if dir, err := os.Getwd(); err == nil {
+			spec.Dir = dir
+		}
+		if run.stdin != nil {
+			spec.Stdin = bytes.NewReader(run.stdin)
+		}
+		res, err := proc.Run(cctx, spec)
+		if err != nil && res.ExitCode < 0 {
+			return IPCToolResult{Text: args.Name + ": " + err.Error(), IsError: true}, nil
+		}
+		return run.shape(res), nil
 	}
-	r := strings.NewReplacer(
-		"__CC__", strconv.Quote(ccBin),
-		"__WANT_SEARCH__", strconv.FormatBool(wantSearch),
-		"__WANT_GOROUTINES__", strconv.FormatBool(wantGoroutines),
-	)
-	return r.Replace(extraToolsJS)
+}
+
+// planTool maps one tool call to its child run; refusal is the error text for a call that cannot run.
+func planTool(cc string, args IPCToolArgs, in toolInput) (toolRun, string) {
+	switch args.Name {
+	case "glob":
+		return globRun(in), ""
+	case "websearch":
+		return websearchRun(cc, in)
+	case "graph_slice":
+		return graphSliceRun(cc, in)
+	case "ctx_search":
+		return ctxSearchRun(cc, in)
+	case "run_goroutines":
+		return goroutinesRun(cc, args.Input, in), ""
+	case "ctx_batch":
+		return ctxBatchRun(cc, in)
+	case "verify_changes":
+		return verifyRun(cc, in), ""
+	case "run_script":
+		return scriptRun(cc, in)
+	}
+	return toolRun{}, args.Name + ": unknown harness tool"
+}
+
+func plainRun(bin string, argv []string, timeout time.Duration) toolRun {
+	return toolRun{bin: bin, argv: argv, timeout: timeout, shape: plainResult}
+}
+
+// plainResult is trimmed stdout, else stderr, else the exit code; a non-zero exit is an error.
+func plainResult(res proc.Result) IPCToolResult {
+	text := cmpText(string(res.Stdout), string(res.Stderr), "exit "+strconv.Itoa(res.ExitCode))
+	return IPCToolResult{Text: text, IsError: res.ExitCode != 0}
+}
+
+func cmpText(parts ...string) string {
+	for _, p := range parts {
+		if t := strings.TrimSpace(p); t != "" {
+			return t
+		}
+	}
+	return ""
+}
+
+func clean(list []string) []string {
+	out := make([]string, 0, len(list))
+	for _, s := range list {
+		if t := strings.TrimSpace(s); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func intOf(v *float64) (int, bool) {
+	if v == nil {
+		return 0, false
+	}
+	return int(*v), true
+}
+
+func globRun(in toolInput) toolRun {
+	pat := cmpText(in.Pattern, "*")
+	limit, _ := intOf(in.Limit)
+	if limit <= 0 {
+		limit = 200
+	}
+	limit = min(limit, 1000)
+	argv := []string{"--files", "--hidden", "-g", "!.git", "-g", pat}
+	if dir := strings.TrimSpace(in.Path); dir != "" {
+		argv = append(argv, dir)
+	}
+	return toolRun{bin: "rg", argv: argv, timeout: 15 * time.Second, shape: func(res proc.Result) IPCToolResult {
+		if res.ExitCode != 0 && res.ExitCode != 1 {
+			return IPCToolResult{Text: cmpText(string(res.Stderr), "glob exit "+strconv.Itoa(res.ExitCode)), IsError: true}
+		}
+		all := clean(strings.Split(string(res.Stdout), "\n"))
+		shown := all[:min(len(all), limit)]
+		if len(all) > limit {
+			shown = append(shown, fmt.Sprintf("[truncated: showing %d of %d matches]", limit, len(all)))
+		}
+		if len(shown) == 0 {
+			return IPCToolResult{Text: "no matches"}
+		}
+		return IPCToolResult{Text: strings.Join(shown, "\n")}
+	}}
+}
+
+func websearchRun(cc string, in toolInput) (toolRun, string) {
+	q := strings.TrimSpace(in.Query)
+	if q == "" {
+		return toolRun{}, "websearch: query is required"
+	}
+	argv := []string{"network", "websearch", q}
+	if in.IncludeDomain != "" {
+		argv = append(argv, "--include-domain", in.IncludeDomain)
+	}
+	if in.ExcludeDomain != "" {
+		argv = append(argv, "--exclude-domain", in.ExcludeDomain)
+	}
+	if n, ok := intOf(in.Max); ok && n != 0 {
+		argv = append(argv, "--max", strconv.Itoa(max(1, n)))
+	}
+	if in.Answer {
+		argv = append(argv, "--answer")
+	}
+	return plainRun(cc, argv, 30*time.Second), ""
+}
+
+func graphSliceRun(cc string, in toolInput) (toolRun, string) {
+	targets, grep := clean(in.Targets), strings.TrimSpace(in.Grep)
+	if len(targets) == 0 && grep == "" {
+		return toolRun{}, "graph_slice: provide targets or grep"
+	}
+	argv := []string{"graph", "slice"}
+	if grep != "" {
+		argv = append(argv, "--grep", grep)
+		if in.FixedStrings {
+			argv = append(argv, "--fixed-strings")
+		}
+	}
+	if n, ok := intOf(in.Callers); in.NoCallers {
+		argv = append(argv, "--no-callers")
+	} else if ok {
+		argv = append(argv, "--callers", strconv.Itoa(max(0, n)))
+	}
+	if n, ok := intOf(in.MaxLines); ok {
+		argv = append(argv, "--max-lines", strconv.Itoa(max(0, n)))
+	}
+	if in.Tests {
+		argv = append(argv, "--tests")
+	}
+	return plainRun(cc, append(argv, targets...), 30*time.Second), ""
+}
+
+func ctxSearchRun(cc string, in toolInput) (toolRun, string) {
+	queries := clean(append(append([]string{}, in.Queries...), in.Query))
+	if len(queries) == 0 {
+		return toolRun{}, "ctx_search: provide queries or query"
+	}
+	argv := []string{"ctx", "search"}
+	for _, p := range clean(append(append([]string{}, in.Paths...), in.Path)) {
+		argv = append(argv, "--path", p)
+	}
+	if n, ok := intOf(in.Depth); ok {
+		argv = append(argv, "--depth", strconv.Itoa(max(0, n)))
+	}
+	if s := strings.TrimSpace(in.Scope); s != "" {
+		argv = append(argv, "--scope", s)
+	}
+	if n, ok := intOf(in.Limit); ok {
+		argv = append(argv, "--limit", strconv.Itoa(max(1, n)))
+	}
+	if n, ok := intOf(in.Offset); ok {
+		argv = append(argv, "--offset", strconv.Itoa(max(0, n)))
+	}
+	if in.Reverse {
+		argv = append(argv, "--reverse")
+	}
+	argv = append(append(argv, "--"), queries...)
+	return plainRun(cc, argv, 30*time.Second), ""
+}
+
+func ctxBatchRun(cc string, in toolInput) (toolRun, string) {
+	cmds := clean(in.Commands)
+	if len(cmds) == 0 {
+		return toolRun{}, "ctx_batch: provide commands"
+	}
+	argv := []string{"ctx", "batch"}
+	for _, q := range clean(in.Queries) {
+		argv = append(argv, "--query", q)
+	}
+	if in.Serial {
+		argv = append(argv, "--serial")
+	}
+	if n, ok := intOf(in.Limit); ok {
+		argv = append(argv, "--limit", strconv.Itoa(max(1, n)))
+	}
+	return plainRun(cc, append(append(argv, "--"), cmds...), 120*time.Second), ""
+}
+
+func verifyRun(cc string, in toolInput) toolRun {
+	argv := []string{"review", "verify"}
+	if b := strings.TrimSpace(in.Base); b != "" {
+		argv = append(argv, "--base", b)
+	}
+	if in.All {
+		argv = append(argv, "--all")
+	}
+	if in.Test {
+		argv = append(argv, "--test")
+	}
+	return plainRun(cc, append(argv, clean(in.Paths)...), 180*time.Second)
+}
+
+// clampTimeout is a timeout_ms parameter bounded to 1s..10m, defaulting to two minutes.
+func clampTimeout(v *float64) time.Duration {
+	ms, ok := intOf(v)
+	if !ok || ms == 0 {
+		ms = 120000
+	}
+	return time.Duration(min(max(1000, ms), 600000)) * time.Millisecond
+}
+
+// goroutinesRun pipes the whole DAG request to codemode, which owns its schema.
+func goroutinesRun(cc string, raw json.RawMessage, in toolInput) toolRun {
+	if len(raw) == 0 {
+		raw = json.RawMessage("{}")
+	}
+	return toolRun{bin: cc, argv: []string{"agents", "codemode", "--goroutines", "-"}, stdin: raw,
+		timeout: clampTimeout(in.TimeoutMS) + 10*time.Second, shape: goroutinesResult}
+}
+
+// goroutinesResult renders the DAG report one task per block; output that is not the report passes through.
+func goroutinesResult(res proc.Result) IPCToolResult {
+	out := plainResult(res)
+	var doc struct {
+		Status     string  `json:"status"`
+		DurationMS float64 `json:"duration_ms"`
+		Tasks      []struct {
+			Key        string          `json:"key"`
+			Status     string          `json:"status"`
+			DurationMS float64         `json:"duration_ms"`
+			Error      string          `json:"error"`
+			Output     json.RawMessage `json:"output"`
+		} `json:"tasks"`
+	}
+	if json.Unmarshal(res.Stdout, &doc) != nil || doc.Tasks == nil {
+		return out
+	}
+	lines := []string{fmt.Sprintf("goroutines: status=%s tasks=%d duration_ms=%v", doc.Status, len(doc.Tasks), doc.DurationMS)}
+	for _, t := range doc.Tasks {
+		lines = append(lines, fmt.Sprintf("--- [%s] status=%s (%vms) ---", t.Key, t.Status, t.DurationMS))
+		if t.Error != "" {
+			lines = append(lines, "error: "+t.Error)
+		}
+		var o struct {
+			Stdout string `json:"stdout"`
+		}
+		if json.Unmarshal(t.Output, &o) == nil && strings.TrimSpace(o.Stdout) != "" {
+			lines = append(lines, strings.TrimSpace(o.Stdout))
+		} else if len(t.Output) > 0 && string(t.Output) != "null" {
+			lines = append(lines, string(t.Output))
+		}
+	}
+	out.Text = strings.Join(lines, "\n")
+	return out
+}
+
+func scriptRun(cc string, in toolInput) (toolRun, string) {
+	if strings.TrimSpace(in.Script) == "" {
+		return toolRun{}, "run_script: script is empty"
+	}
+	limit := clampTimeout(in.TimeoutMS)
+	req := map[string]any{
+		"schema": 1, "ability": "code_mode", "session": os.Getenv(subagents.DispatchIDEnv),
+		"language": cmpText(in.Language, "bash"), "script": in.Script, "timeout_ms": limit.Milliseconds(),
+	}
+	if in.ReadOnly {
+		req["read_only"] = true
+	}
+	raw, _ := json.Marshal(req)
+	return toolRun{bin: cc, argv: []string{"agents", "codemode", "--exec", "--format", "json"}, stdin: raw,
+		timeout: limit + 10*time.Second, shape: scriptResult}, ""
+}
+
+// scriptResult renders a code-mode exec reply: stdout, stderr, formatted files, lint and an exit footer.
+func scriptResult(res proc.Result) IPCToolResult {
+	var r struct {
+		Stdout     string   `json:"stdout"`
+		Stderr     string   `json:"stderr"`
+		Formatted  []string `json:"formatted"`
+		Lint       []string `json:"lint"`
+		ExitCode   *int     `json:"exit_code"`
+		DurationMS int64    `json:"duration_ms"`
+		Truncated  bool     `json:"truncated"`
+	}
+	if json.Unmarshal(res.Stdout, &r) != nil {
+		return plainResult(res)
+	}
+	var parts []string
+	if r.Stdout != "" {
+		parts = append(parts, strings.TrimRight(r.Stdout, " \t\r\n"))
+	}
+	if r.Stderr != "" {
+		parts = append(parts, "[stderr]\n"+strings.TrimRight(r.Stderr, " \t\r\n"))
+	}
+	if len(r.Formatted) > 0 {
+		parts = append(parts, "[formatted] "+strings.Join(r.Formatted, ", "))
+	}
+	if len(r.Lint) > 0 {
+		parts = append(parts, "[lint]\n"+strings.Join(r.Lint, "\n"))
+	}
+	code := res.ExitCode
+	if r.ExitCode != nil {
+		code = *r.ExitCode
+	}
+	tail := []string{"exit " + strconv.Itoa(code)}
+	if r.DurationMS > 0 {
+		tail = append(tail, strconv.FormatInt(r.DurationMS, 10)+"ms")
+	}
+	if r.Truncated {
+		tail = append(tail, "output truncated")
+	}
+	parts = append(parts, "["+strings.Join(tail, ", ")+"]")
+	return IPCToolResult{Text: strings.Join(parts, "\n"), IsError: code != 0}
 }

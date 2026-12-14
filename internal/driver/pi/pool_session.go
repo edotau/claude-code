@@ -200,8 +200,9 @@ func (s *poolSession) markCause(kind status.ErrorKind) {
 
 func (s *poolSession) Events() <-chan subagents.StreamMsg { return s.events }
 
-func (s *poolSession) Steer(context.Context, string) error {
-	return errors.New("pi pool: steer unsupported on pooled turn")
+// Steer delivers msg to the pooled worker running this dispatch's turn through Pool.Steer.
+func (s *poolSession) Steer(ctx context.Context, msg string) error {
+	return steerLivePools(ctx, string(s.spec.Trace.Dispatch), msg)
 }
 
 func (s *poolSession) Cancel(_ context.Context, _ status.CancelPhase) error {
