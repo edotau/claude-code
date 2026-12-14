@@ -15,8 +15,10 @@ import (
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textx"
+	"github.com/edotau/claude-code/internal/store/reachdb"
 	"github.com/edotau/claude-code/internal/tools/ctxstore"
 	"github.com/edotau/claude-code/internal/tools/instruction"
 )
@@ -43,6 +45,8 @@ type handoffFacts struct {
 	branch, head, trigger, repo    string
 	host                           string        // the machine whose ctxstore holds the spilled rows
 	agent                          route.AgentID // the CLI whose next session loads this handoff
+	provider                       route.ProviderID
+	continues                      string
 	dirty                          int
 	at                             time.Time
 }
@@ -57,13 +61,21 @@ type handoffRow struct {
 	} `json:"message"`
 }
 
-// writeHandoff writes memory/handoffs/<date>-session-<id8>.md before a compaction and logs the compaction.
+// writeHandoff writes <plans>/handoffs/<date>-session-<id8>.md before a compaction and supersedes the one it continues.
 func (h *handler) writeHandoff(ctx context.Context, in event.HookInput) (string, error) {
 	facts := h.collectHandoff(ctx, in)
+	dir := h.handoffFolder(in.CWD)
 	name := facts.at.Format("2006-01-02") + "-session-" + sessionSlug(in.SessionID) + ".md"
-	path := filepath.Join(h.opts.MemoryDir, handoffsDir, name)
+	path := filepath.Join(dir, name)
+	facts.provider = h.sessionProvider(in.SessionID)
+	if facts.continues = h.loadedHandoff(dir, in.SessionID); facts.continues == name {
+		facts.continues = ""
+	}
 	if err := fsx.WriteAtomic(path, []byte(renderHandoff(facts)), 0o600); err != nil {
 		return "", fmt.Errorf("write handoff: %w", err)
+	}
+	if facts.continues != "" {
+		h.supersedeHandoff(filepath.Join(dir, facts.continues), in.SessionID, name)
 	}
 	fields := map[string]string{
 		"at": facts.at.UTC().Format(time.RFC3339), "session": in.SessionID, "trigger": facts.trigger, "handoff": name,
@@ -76,6 +88,65 @@ func (h *handler) writeHandoff(ctx context.Context, in event.HookInput) (string,
 		return path, err
 	}
 	return path, appendPrivate(h.memState(compactionsFile), row)
+}
+
+// handoffFolder is the plans handoffs folder of the repository holding cwd (the process's own when cwd is empty).
+func (h *handler) handoffFolder(cwd string) string {
+	root, _ := repoOf(cwd)
+	if cwd == "" {
+		root, _ = paths.RepoRoot("")
+	}
+	return paths.ResolvePlans(root, h.opts.PlansDir, h.opts.DraftsDir, h.opts.VaultEnv).Handoffs
+}
+
+// sessionProvider is the provider the launcher recorded for the session, or "" when there is no record.
+func (h *handler) sessionProvider(session string) route.ProviderID {
+	rec, found, err := reachdb.LoadSessionRoute(h.opts.StateDir, session)
+	if err != nil || !found {
+		return ""
+	}
+	return rec.Route.Provider
+}
+
+// loadedHandoff is the file name in dir of the handoff whose last load line names session, or "" when none does.
+func (h *handler) loadedHandoff(dir, session string) string {
+	if session == "" {
+		return ""
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "*.md"))
+	slices.Sort(files)
+	var name string
+	var latest time.Time
+	for _, path := range files {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var hdr memo.HandoffHeader
+		hdr.Parse(headOf(string(raw), autoloadHeadBytes))
+		for _, l := range hdr.Loads {
+			if l.Session == session && !l.At.Before(latest) {
+				name, latest = filepath.Base(path), l.At
+			}
+		}
+	}
+	return name
+}
+
+// supersedeHandoff marks the handoff at path superseded by the file named next; a locked or unreadable file is skipped.
+func (h *handler) supersedeHandoff(path, session, next string) {
+	unlock, free := fsx.TryLock(path)
+	if !free {
+		return
+	}
+	defer unlock()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	h.rewriteHeader(path, string(raw), session, func(text string) (string, bool) {
+		return memo.WithStatus(text, memo.HandoffSuperseded, next)
+	})
 }
 
 func (h *handler) collectHandoff(ctx context.Context, in event.HookInput) handoffFacts {
@@ -230,7 +301,10 @@ func HandoffExample() string {
 func renderHandoff(f handoffFacts) string {
 	var b strings.Builder
 	// Comments, not frontmatter, so the handoff stays a record and out of recall.
-	b.WriteString(memo.HandoffHeader{Agent: f.agent, Session: f.session, Repo: f.repo}.Render())
+	b.WriteString(memo.HandoffHeader{
+		Agent: f.agent, Target: memo.HandoffTarget{Agent: f.agent, Provider: f.provider}, Status: memo.HandoffOpen,
+		Continues: f.continues, Session: f.session, Repo: f.repo,
+	}.Render())
 	fmt.Fprintf(&b, "# Session %s handoff\n", f.session)
 	section := func(title string, rows []string) {
 		fmt.Fprintf(&b, "\n## %s\n", title)
@@ -343,7 +417,7 @@ func (h *handler) sessionHandoff(session string) string {
 	if session == "" {
 		return ""
 	}
-	matches, _ := filepath.Glob(filepath.Join(h.opts.MemoryDir, handoffsDir, "*-session-"+sessionSlug(session)+".md"))
+	matches, _ := filepath.Glob(filepath.Join(h.handoffFolder(""), "*-session-"+sessionSlug(session)+".md"))
 	if len(matches) == 0 {
 		return ""
 	}

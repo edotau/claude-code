@@ -19,7 +19,7 @@ func memoryFixture(t *testing.T, files map[string]string) Options {
 	t.Helper()
 	root := t.TempDir()
 	opts := Options{
-		MemoryDir: filepath.Join(root, "memory"), StateDir: filepath.Join(root, "state"),
+		MemoryDir: filepath.Join(root, "memory"), StateDir: filepath.Join(root, "state"), PlansDir: filepath.Join(root, "plans"),
 		DBPath: filepath.Join(root, "state", "memory", "memory.db"),
 	}
 	for rel, text := range files {

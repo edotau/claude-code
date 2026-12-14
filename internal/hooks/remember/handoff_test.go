@@ -35,7 +35,7 @@ func compacted(t *testing.T) (opts Options, in event.HookInput, handoff string) 
 		t.Fatal(err)
 	}
 	handle(t, opts, in)
-	return opts, in, filepath.Join(opts.MemoryDir, handoffsDir, "2026-01-02-session-sess1234.md")
+	return opts, in, filepath.Join(opts.PlansDir, handoffsDir, "2026-01-02-session-sess1234.md")
 }
 
 // widgetPrompt is a prompt that shares two words with the widget note.

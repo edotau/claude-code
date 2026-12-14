@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,9 +39,12 @@ const (
 
 // Options configures the module; zero fields take the defaults and the harness memory and state paths.
 type Options struct {
-	MemoryDir       string           // notes directory; default <ConfigDir>/memory
-	DBPath          string           // bank database; default <StateDir>/memory/memory.db
-	StateDir        string           // harness state root; candidates.jsonl and meditate.json live under memory/
+	MemoryDir       string // notes directory; default <ConfigDir>/memory
+	DBPath          string // bank database; default <StateDir>/memory/memory.db
+	StateDir        string // harness state root; candidates.jsonl and meditate.json live under memory/
+	PlansDir        string
+	DraftsDir       string
+	VaultEnv        map[string]string
 	MaxBytes        int              // byte budget for one injected recall block; default 3000
 	IndexBytes      int              // byte budget for the SessionStart MEMORY.md excerpt; default 4000
 	IndexRows       int              // MEMORY.md row cap passed to WriteIndex; 0 keeps every row
@@ -66,6 +70,7 @@ type handler struct {
 func New(opts Options) event.HookHandler {
 	explicitDir := strings.TrimSpace(opts.StateDir)
 	o := withDefaults(opts)
+	o.VaultEnv = maps.Clone(o.VaultEnv)
 	if o.Jev == nil && explicitDir != "" {
 		o.Jev = openRememberJev(explicitDir, rememberJevTimeout)
 	}

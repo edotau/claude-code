@@ -19,6 +19,10 @@ func (h *handler) onWrite(ctx context.Context, in event.HookInput) (event.HookDe
 	if !in.IsWrite() {
 		return allow(), nil
 	}
+	if path := filepath.Clean(toolPath(in)); isPlansHandoff(path) {
+		_, repo := repoOf(in.CWD)
+		return notify(h.stampHandoff(path, in.SessionID, repo)), nil
+	}
 	rel, ok := relUnder(h.opts.MemoryDir, toolPath(in))
 	if !ok || !strings.HasSuffix(rel, ".md") || rel == bank.IndexFile {
 		if root, _ := repoOf(in.CWD); root != "" {
@@ -57,6 +61,13 @@ func (h *handler) onWrite(ctx context.Context, in event.HookInput) (event.HookDe
 		dec.AdditionalContext = res.feedbackNotice
 	}
 	return dec, nil
+}
+
+// isPlansHandoff reports a Markdown file directly inside a plans/<repo>/handoffs folder.
+func isPlansHandoff(path string) bool {
+	dir := filepath.Dir(path)
+	return strings.HasSuffix(path, ".md") && filepath.Base(dir) == handoffsDir &&
+		filepath.Base(filepath.Dir(filepath.Dir(dir))) == "plans"
 }
 
 func formatReindexNotice(rel, repo string, res reindexResult) string {
