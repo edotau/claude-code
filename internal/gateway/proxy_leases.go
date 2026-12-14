@@ -93,8 +93,20 @@ func graphAndBankSync(stateDir string) daemon.GraphSyncFunc {
 		if _, shareErr := bank.ShareBank(ctx, memDir, stateDir, time.Now()); shareErr != nil {
 			err = errors.Join(err, shareErr)
 		}
+		plansDir := filepath.Join(paths.ConfigDir(), "plans")
+		_, settleErr := bank.SettleRepo(ctx, plansDir)
+		return errors.Join(err, settleErr, shadowRepos(ctx, dbPath, stateDir, []string{memDir, plansDir}))
+	}
+}
+
+// shadowRepos bundles the repos one way to the off-disk archive remotes when that archive is enabled.
+func shadowRepos(ctx context.Context, dbPath, stateDir string, repos []string) error {
+	cfg, err := bank.LoadArchiveConfig(bank.DefaultArchiveEnvPath(dbPath), false)
+	if err != nil {
 		return err
 	}
+	_, err = bank.ShadowRepos(ctx, cfg, paths.VaultPath(), stateDir, repos, time.Now())
+	return err
 }
 
 func startDaemonOpencodePool(addr string, store *vault.Store, signer *auth.SessionSigner) *opencode.Pool {
