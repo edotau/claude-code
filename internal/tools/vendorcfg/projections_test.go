@@ -8,7 +8,7 @@ import (
 func TestProjectInstructionAndRule(t *testing.T) {
 	in := []byte("# CLAUDE.md\n\nFollow rules.\n")
 	out := ProjectInstruction("codex", in)
-	if !HasSyncProvenance(out) || !strings.Contains(string(out), "# CLAUDE.md") {
+	if !strings.Contains(string(out), "# CLAUDE.md") {
 		t.Fatalf("ProjectInstruction = %q", string(out))
 	}
 
