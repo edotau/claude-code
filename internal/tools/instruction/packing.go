@@ -16,11 +16,12 @@ const (
 func pack(hits []Hit, budget Budget) Result {
 	result := Result{Budget: budget}
 	remaining := budget.Bytes - len(blockOpen) - len(blockClose)
-	var parts []string
+	result.Hits = make([]Hit, 0, len(hits))
+	var block strings.Builder
 	for _, hit := range hits {
 		header := fmt.Sprintf("[%s § %s] (%s)\n", hit.Section.Source, hit.Section.Title, hit.Reason)
 		sepBytes := 0
-		if len(parts) > 0 {
+		if len(result.Hits) > 0 {
 			sepBytes = len(separator)
 		}
 		room := remaining - sepBytes - len(header)
@@ -33,13 +34,20 @@ func pack(hits []Hit, budget Budget) Result {
 		}
 		hit.Cut = len(body) < len(hit.Section.Body)
 		hit.Section.Body = body
-		hit.Rank = len(parts) + 1
-		parts = append(parts, header+body)
+		hit.Rank = len(result.Hits) + 1
+		if len(result.Hits) == 0 {
+			block.WriteString(blockOpen)
+		} else {
+			block.WriteString(separator)
+		}
+		block.WriteString(header)
+		block.WriteString(body)
 		result.Hits = append(result.Hits, hit)
 		remaining -= sepBytes + len(header) + len(body)
 	}
-	if len(parts) > 0 {
-		result.Block = blockOpen + strings.Join(parts, separator) + blockClose
+	if len(result.Hits) > 0 {
+		block.WriteString(blockClose)
+		result.Block = block.String()
 		result.UsedBytes = len(result.Block)
 	}
 	return result
