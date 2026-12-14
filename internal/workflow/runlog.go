@@ -122,7 +122,6 @@ func TransitionsByOwner(stateDir string, ref ids.TaskRef) ([]Transition, error) 
 		found, err := ownerTransitions(stateDir, id, ref)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", id, err))
-			continue
 		}
 		out = append(out, found...)
 	}
@@ -134,12 +133,8 @@ func ownerTransitions(stateDir string, id ids.RunID, ref ids.TaskRef) ([]Transit
 	if err != nil {
 		return nil, err
 	}
-	state := s.empty()
 	var out []Transition
 	err = statefile.ScanJSONL(filepath.Join(s.dir, "log.jsonl"), func(e Transition) error {
-		if err := fold(&state, e); err != nil {
-			return err
-		}
 		if e.Trace.Owner == ref {
 			out = append(out, e)
 		}

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
@@ -156,7 +157,7 @@ func traceReceipts(_ context.Context, q traceQuery) ([]subagents.OwnerHit, error
 	}
 	now := time.Now().UTC()
 	for m := time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, time.UTC); !m.After(now); m = m.AddDate(0, 1, 0) {
-		if err := gitx.ScanLedger(q.stateDir, filepath.Base(q.repo), m, collect); err != nil {
+		if err := gitx.ScanLedger(q.stateDir, paths.RepoName(q.repo), m, collect); err != nil {
 			return hits, err
 		}
 	}
@@ -174,10 +175,9 @@ func traceCommits(ctx context.Context, q traceQuery) ([]subagents.OwnerHit, erro
 
 func traceHandoffs(ctx context.Context, q traceQuery) ([]subagents.OwnerHit, error) {
 	dir := resolvePlanPaths(ctx, q.repo, "", "").Handoffs
-	files, err := filepath.Glob(filepath.Join(dir, "*.md"))
-	if err != nil {
-		return nil, err
-	}
+	files, _ := filepath.Glob(filepath.Join(dir, "*.md"))
+	archived, _ := filepath.Glob(filepath.Join(filepath.Dir(dir), "archive", "handoffs", "*.md"))
+	files = append(files, archived...)
 	var hits []subagents.OwnerHit
 	for _, file := range files {
 		data, err := os.ReadFile(file)
@@ -190,7 +190,7 @@ func traceHandoffs(ctx context.Context, q traceQuery) ([]subagents.OwnerHit, err
 			continue
 		}
 		hit := subagents.OwnerHit{Kind: subagents.HitHandoff, ID: filepath.Base(file),
-			Detail: fmt.Sprintf("%s for %v", h.Status, h.Target)}
+			Detail: strings.TrimSpace(fmt.Sprintf("%s for %s %s", h.Status, h.Target.Agent, h.Target.Provider))}
 		if info, err := os.Stat(file); err == nil {
 			hit.At = info.ModTime()
 		}
