@@ -411,7 +411,6 @@ func runConfigureDatabricks(ctx context.Context, args []string, streams verb.IO)
 	return renderPage(streams, a, report, err, formatDatabricksText)
 }
 
-// buildDatabricksReport lists profiles (disabled ones only with --all) and probes sign-in; a failed probe is a note.
 // vscodeChecks reads the vault-backed checks, then closes the vault before the Databricks probe can refresh a token.
 func vscodeChecks(ctx context.Context) ([]provdbx.ProfileCheck, *models.Catalog, error) {
 	env, err := openDbxEnv(ctx)
@@ -433,8 +432,9 @@ func vscodeChecks(ctx context.Context) ([]provdbx.ProfileCheck, *models.Catalog,
 // openDbxEnv opens the default vault (optional) and provider registry for the configure pages.
 func openDbxEnv(ctx context.Context) (dbx.Env, error) { return dbx.OpenEnv(ctx, "", false) }
 
-// It takes no vault handle: a probe may refresh an OAuth token under the write lock a caller's read handle blocks.
+// buildDatabricksReport lists profiles (disabled ones only with --all) and probes sign-in; a failed probe is a note.
 func buildDatabricksReport(ctx context.Context, reg *registry.Registry, all bool) (configure.DatabricksReport, error) {
+	// No vault handle: a probe may refresh an OAuth token under the write lock a caller's read handle blocks.
 	report := configure.DatabricksReport{Profiles: []provdbx.ProfileInfo{}, Checks: []provdbx.ProfileCheck{}}
 	infos, err := provdbx.ProfilesWith("", reg)
 	if err != nil {

@@ -163,10 +163,7 @@ func launchModelList(ctx context.Context, r route.Resolved, profiles []route.Pro
 	var ids []route.ModelID
 	for _, c := range rows.checks {
 		cell := c.Cell
-		okRow := cell.Provider == route.ProviderDatabricks && isDatabricksPoolGroup(cell.Group) && slices.Contains(profiles, cell.Profile)
-		if r.Provider == route.ProviderAIGateway {
-			okRow = matchesAIGatewayProfile(cell, profiles)
-		}
+		okRow := matchesVerifiedProfile(cell, r.Provider, r.Surface, profiles)
 		if !okRow || cell.Model == r.Model || slices.Contains(ids, cell.Model) {
 			continue
 		}

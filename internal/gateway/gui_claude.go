@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -43,23 +42,11 @@ func runClaudeDesktopSession(ctx context.Context, verbName string, target launch
 	defer stop()
 	native1P := !target.Routed() || (target.Route.Provider == route.ProviderAnthropic && !target.Route.ViaProxy)
 	if native1P {
-		if active, _, _ := desktop.ThirdPartyStatus(""); active {
-			_ = desktop.ConfigureGateway(desktop.GatewayOptions{Revert: true}, io.Discard)
-		}
-		fmt.Fprintf(streams.Out, "%s — one-time session; opened Claude Desktop on native sign-in\n", launch.Label(target))
-		if runtime.GOOS != "darwin" {
-			return verb.FailRuntime(streams, verbName, fmt.Errorf("launching Claude Desktop is unsupported on %s", runtime.GOOS))
-		}
-		cmd := exec.CommandContext(sigCtx, "open", "-a", target.Bin)
-		cmd.Stderr = streams.Err
-		if err := cmd.Run(); err != nil {
-			return verb.FailRuntime(streams, verbName, fmt.Errorf("open Claude Desktop: %w", err))
-		}
-		return verb.ExitOK
+		return openClaudeNativeDesktop(sigCtx, verbName, target, streams)
 	}
 	deskProfile := string(target.Route.Profile)
 	if deskProfile == "" || (len(target.Cells) > 0 && !slices.Contains(cellProfiles(target.Cells), target.Route.Profile)) {
-		return verb.FailRuntime(streams, verbName, fmt.Errorf("Desktop profile %q is outside the launch scope", deskProfile))
+		return verb.FailRuntime(streams, verbName, fmt.Errorf("desktop profile %q is outside the launch scope", deskProfile))
 	}
 	opts, err := buildDesktopGatewayOptions(ctx, target.Route.Provider, deskProfile, "", false)
 	if err != nil {
@@ -69,6 +56,28 @@ func runClaudeDesktopSession(ctx context.Context, verbName string, target launch
 	if err := desktop.RunSession(sigCtx, opts, streams.Out); err != nil {
 		return verb.FailRuntime(streams, verbName, err)
 	}
+	return verb.ExitOK
+}
+
+func openClaudeNativeDesktop(ctx context.Context, verbName string, target launch.Target, streams verb.IO) int {
+	if runtime.GOOS != "darwin" {
+		return verb.FailRuntime(streams, verbName, fmt.Errorf("launching Claude Desktop is unsupported on %s", runtime.GOOS))
+	}
+	root, err := desktop.GatewayRoot()
+	if err != nil {
+		return verb.FailRuntime(streams, verbName, fmt.Errorf("locate Claude Desktop sign-in: %w", err))
+	}
+	if active, _, _ := desktop.ThirdPartyStatus(root); active {
+		if err := desktop.ConfigureGateway(desktop.GatewayOptions{Root: root, Revert: true}, io.Discard); err != nil {
+			return verb.FailRuntime(streams, verbName, fmt.Errorf("restore Claude Desktop native sign-in: %w", err))
+		}
+	}
+	cmd := exec.CommandContext(ctx, "open", "-a", target.Bin)
+	cmd.Stderr = streams.Err
+	if err := cmd.Run(); err != nil {
+		return verb.FailRuntime(streams, verbName, fmt.Errorf("open Claude Desktop: %w", err))
+	}
+	fmt.Fprintf(streams.Out, "%s — one-time session; opened Claude Desktop on native sign-in\n", launch.Label(target))
 	return verb.ExitOK
 }
 
@@ -202,19 +211,5 @@ func runIsolatedEditorProcess(
 	}
 	args = append(args, flags...)
 	args = append(args, folders...)
-	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	fmt.Fprintf(streams.Out, "%s — one-time session; close window to return to default sign-in\n", label)
-	cmd := exec.CommandContext(sigCtx, bin, args...)
-	cmd.Env, cmd.Stderr = env, streams.Err
-	err = cmd.Run()
-	fmt.Fprintln(streams.Out, "Session closed; default sign-in restored.")
-	if err != nil && sigCtx.Err() == nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			return exitErr.ExitCode()
-		}
-		return verb.FailRuntime(streams, verbName, err)
-	}
-	return verb.ExitOK
+	return superviseGUIProcess(ctx, verbName, bin, args, env, label, "session", streams)
 }

@@ -226,7 +226,7 @@ func PeekModelStream(body []byte) (string, bool) {
 				stream, sawStream = false, true
 			}
 		}
-		return !(sawModel && sawStream)
+		return !sawModel || !sawStream
 	})
 	if sawModel || sawStream {
 		return model, stream

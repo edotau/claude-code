@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/route"
@@ -414,14 +415,16 @@ func runCodexDesktopSession(
 		}
 		defer func() { _ = os.RemoveAll(tmpUserDir) }()
 		args = append([]string{"--user-data-dir=" + tmpUserDir}, args...)
-		env = withEnvOverrides(env, "CODEX_ELECTRON_USER_DATA_PATH", tmpUserDir, "CODEX_APP_SERVER_FORCE_CLI", "1")
+	}
+	if userDir := flagValue(args, "--user-data-dir"); userDir != "" {
+		env = withEnvOverrides(env, "CODEX_ELECTRON_USER_DATA_PATH", userDir, "CODEX_APP_SERVER_FORCE_CLI", "1")
 	}
 	if !hasPositionalDir(args) {
 		if dir := desktopTargetFolder(args); dir != "" {
 			args = append(args, dir)
 		}
 	}
-	return superviseCodexGUI(ctx, verbName, plan.Bin, args, env, plan.Label, "session", streams)
+	return superviseGUIProcess(ctx, verbName, plan.Bin, args, env, plan.Label, "session", streams)
 }
 
 func prepareCodexDesktopUserDir(defaultDir string) (string, error) {
@@ -453,7 +456,7 @@ func hasPositionalDir(args []string) bool {
 	return false
 }
 
-func superviseCodexGUI(
+func superviseGUIProcess(
 	ctx context.Context, verbName, bin string, args, env []string, label, kind string, streams verb.IO,
 ) int {
 	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
@@ -462,7 +465,17 @@ func superviseCodexGUI(
 	cmd := exec.CommandContext(sigCtx, bin, args...)
 	cmd.Env = env
 	cmd.Stderr = streams.Err
+	proc.PrepareGroup(cmd)
+	cmd.Cancel = func() error { return proc.SignalGroup(cmd.Process, false) }
+	cmd.WaitDelay = vscodeDetachThresh
+	start := time.Now()
 	err := cmd.Run()
+	if err == nil && time.Since(start) < vscodeDetachThresh && sigCtx.Err() == nil {
+		waitElectronExit(sigCtx, flagValue(args, "--user-data-dir"))
+	}
+	if sigCtx.Err() != nil {
+		_ = proc.SignalGroup(cmd.Process, false)
+	}
 	fmt.Fprintln(streams.Out, "Session closed; default sign-in restored.")
 	if err != nil && sigCtx.Err() == nil {
 		var exitErr *exec.ExitError
@@ -472,6 +485,23 @@ func superviseCodexGUI(
 		return verb.FailRuntime(streams, verbName, err)
 	}
 	return verb.ExitOK
+}
+
+// Electron launchers can exit before the window acquires its lock; keep session files until the window closes.
+func waitElectronExit(ctx context.Context, dataDir string) {
+	if dataDir == "" {
+		return
+	}
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	deadline := time.Now().Add(vscodeDetachThresh)
+	for electronLocked(dataDir) || time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 type codexIDEHost struct {
@@ -489,14 +519,14 @@ func resolveCodexIDEHost(gui string) (codexIDEHost, error) {
 			return codexIDEHost{
 				name: "Antigravity IDE", bin: p,
 				defaultDataDir: defaultGeminiGUIDataDir("ide"),
-				defaultExtDir:  filepath.Join(home, ".antigravity-ide", "extensions"),
+				defaultExtDir:  codexIDEExtDir(home, ".antigravity-ide"),
 			}, nil
 		}
 		if p, err := cursorIDECLIPath(); err == nil {
 			return codexIDEHost{
 				name: "Cursor", bin: p,
 				defaultDataDir: macOrLinuxDataDir(home, "Cursor"),
-				defaultExtDir:  filepath.Join(home, ".cursor", "extensions"),
+				defaultExtDir:  codexIDEExtDir(home, ".cursor"),
 			}, nil
 		}
 	}
@@ -507,8 +537,15 @@ func resolveCodexIDEHost(gui string) (codexIDEHost, error) {
 	return codexIDEHost{
 		name: "VS Code", bin: codeBin, ipcSock: ipcSock,
 		defaultDataDir: macOrLinuxDataDir(home, "Code"),
-		defaultExtDir:  filepath.Join(home, ".vscode", "extensions"),
+		defaultExtDir:  codexIDEExtDir(home, ".vscode"),
 	}, nil
+}
+
+func codexIDEExtDir(home, editor string) string {
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, editor, "extensions")
 }
 
 func antigravityIDECLIPath() (string, error) {
@@ -565,7 +602,7 @@ func runCodexIDESession(
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 	env := withEnvOverrides(plan.Env, "CODEX_HOME", codexHome)
-	remote := host.ipcSock != "" || os.Getenv("VSCODE_IPC_HOOK_CLI") != ""
+	remote := host.ipcSock != "" || strings.Contains(filepath.ToSlash(host.bin), "/remote-cli/")
 	if host.ipcSock != "" && os.Getenv("VSCODE_IPC_HOOK_CLI") == "" {
 		env = withEnvOverrides(env, "VSCODE_IPC_HOOK_CLI", host.ipcSock)
 	}
@@ -573,10 +610,13 @@ func runCodexIDESession(
 	if err != nil {
 		return verb.FailRuntime(streams, verbName, err)
 	}
-	return superviseCodexGUI(ctx, verbName, host.bin, args, env, plan.Label, host.name+" window", streams)
+	return superviseGUIProcess(ctx, verbName, host.bin, args, env, plan.Label, host.name+" window", streams)
 }
 
 func buildCodexIDEArgs(tmpDir string, host codexIDEHost, flags, folders []string, routed, remote bool) ([]string, error) {
+	if remote && routed {
+		return nil, errors.New("routed Codex IDE sessions require a local editor; remote VS Code cannot isolate the route")
+	}
 	args := make([]string, 0, len(flags)+len(folders)+6)
 	if !remote {
 		extDir, err := ensureCodexIDEExtensions(tmpDir, host.defaultExtDir, defaultCodexExtensionDonors(host.defaultExtDir))
@@ -740,18 +780,18 @@ func prepareCodexIDEUserDir(tmpDir, defaultDataDir string) (string, error) {
 	if err := os.MkdirAll(userDir, 0o700); err != nil {
 		return "", err
 	}
-	srcUser := filepath.Join(defaultDataDir, "User")
+	raw := []byte("{}\n")
 	if defaultDataDir != "" {
+		srcUser := filepath.Join(defaultDataDir, "User")
 		for _, item := range []string{"keybindings.json", "snippets"} {
 			src := filepath.Join(srcUser, item)
 			if _, err := os.Stat(src); err == nil {
 				_ = os.Symlink(src, filepath.Join(userDir, item))
 			}
 		}
-	}
-	raw, err := os.ReadFile(filepath.Join(srcUser, "settings.json"))
-	if err != nil {
-		raw = []byte("{}\n")
+		if existing, err := os.ReadFile(filepath.Join(srcUser, "settings.json")); err == nil {
+			raw = existing
+		}
 	}
 	spliced, err := vendorcfg.SpliceJSON(raw, []string{"chatgpt.openOnStartup"}, true)
 	if err != nil {
