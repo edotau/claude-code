@@ -310,7 +310,6 @@ func (r *scheduling) execOrder(ctx context.Context, t subagents.Trace, o subagen
 		return status.WorkStopped, err
 	}
 	if len(owners) > 0 {
-		r.park(&parkedOrder{order: widened, deps: slices.Concat(r.graph.deps[o.Key], owners), owners: owners, paths: c.Handback.NeedsOwns})
 		return status.WorkRunning, nil
 	}
 	if err := r.record(t, "order", status.WorkRunning, nil, "widened owns: "+paths); err != nil {
@@ -318,15 +317,6 @@ func (r *scheduling) execOrder(ctx context.Context, t subagents.Trace, o subagen
 	}
 	c, err = r.dispatch(ctx, widened, t)
 	return r.settle(ctx, t, widened, c, err)
-}
-
-func (r *scheduling) park(p *parkedOrder) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.parked == nil {
-		r.parked = map[ids.OrderKey]*parkedOrder{}
-	}
-	r.parked[p.order.Key] = p
 }
 
 func (r *scheduling) dispatch(ctx context.Context, o subagents.Order, t subagents.Trace) (subagents.Completion, error) {
@@ -386,6 +376,12 @@ func (r *scheduling) widen(o subagents.Order, c subagents.Completion, err error)
 	}
 	r.widened[o.Key] = append(r.widened[o.Key], paths...)
 	o.Owns = append(slices.Clone(o.Owns), paths...)
+	if len(owners) > 0 {
+		if r.parked == nil {
+			r.parked = map[ids.OrderKey]*parkedOrder{}
+		}
+		r.parked[o.Key] = &parkedOrder{order: o, deps: slices.Concat(r.graph.deps[o.Key], owners), owners: owners, paths: c.Handback.NeedsOwns}
+	}
 	return o, owners, true
 }
 
@@ -448,12 +444,17 @@ func (r *scheduling) isParked(key ids.OrderKey) bool {
 
 var rootShared = []string{"go.mod", "go.sum", "internal/assets/layers.toml", "README.md", "Makefile", "CLAUDE.md", "internal/cli/root.go"}
 
+// coversRootShared reports whether p is a root-shared file or a directory containing one.
+func coversRootShared(p string) bool {
+	return slices.ContainsFunc(rootShared, func(f string) bool { return f == p || strings.HasPrefix(f, p+"/") })
+}
+
 // grantablePaths cleans repo-relative paths; false when one leaves the repository or is root-shared.
 func grantablePaths(paths []string) ([]string, bool) {
 	out := make([]string, 0, len(paths))
 	for _, p := range paths {
 		clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))
-		if clean == "." || filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") || slices.Contains(rootShared, clean) {
+		if clean == "." || filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") || coversRootShared(clean) {
 			return nil, false
 		}
 		out = append(out, clean)
