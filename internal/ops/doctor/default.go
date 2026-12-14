@@ -60,6 +60,8 @@ func Default(o Options) []Check {
 		Memory(o.MemoryDBPath, o.Now),
 		Prompts(o.SkillsDir),
 		Binaries(o.Binaries),
+		HostTools(),
+		CodesignCert(o.Binaries),
 		Mods(o.ConfigDir),
 		ModsTools(o.ConfigDir),
 		Proxy(o.ProxyURL, o.ProxyTimeout),

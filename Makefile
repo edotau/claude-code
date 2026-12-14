@@ -45,6 +45,12 @@ GOVULN_VERSION  ?= v1.8.0
 RTK_VERSION     ?= 1.1.0
 TS_VERSION      ?= 7.0.2
 TS_LOCAL_PREFIX ?= $(HOME)/.local
+RG_VERSION      ?= 14.1.1
+JQ_VERSION      ?= 1.7.1
+GH_VERSION      ?= 2.63.2
+RCLONE_VERSION  ?= 1.68.2
+RESTIC_VERSION  ?= 0.17.3
+TOOLS           ?= rg jq gh rclone restic
 
 # Shell snippets shared by recipes.
 SHA256       = sha256() { if command -v sha256sum >/dev/null; then sha256sum "$$1"; else shasum -a 256 "$$1"; fi | cut -d' ' -f1; };
@@ -209,9 +215,10 @@ rtk:  # (install) pinned rtk release in bin/, checked against its checksums.txt;
 # =============================================================================
 # SETUP
 # =============================================================================
-.PHONY: bootstrap toolchain setup-env setup-vscode setup-codex setup-databricks desktop-dedupe desktop-wrapper
-bootstrap:  ## Full setup: toolchain, PATH, install, sync, themes, vscode, codex, proxy, doctor
+.PHONY: bootstrap deps toolchain setup-env setup-vscode setup-codex setup-databricks desktop-dedupe desktop-wrapper
+bootstrap:  ## Full setup: toolchain, deps, PATH, install, sync, themes, vscode, codex, proxy, doctor
 	@$(MAKE) --no-print-directory toolchain
+	@$(MAKE) --no-print-directory deps
 	@$(MAKE) --no-print-directory setup-env
 	@$(MAKE) --no-print-directory codesign-cert
 	@$(MAKE) --no-print-directory install REPLACE=1
@@ -221,6 +228,103 @@ bootstrap:  ## Full setup: toolchain, PATH, install, sync, themes, vscode, codex
 	@$(RUN) gateway proxy --start || echo -e "$(C_NOTE)proxy did not start (run: claude-code gateway proxy --start)"
 	@$(RUN) doctor
 	@$(RUN) configure models --check || echo -e "$(C_NOTE)models check incomplete (sign in to providers, then re-run)"
+
+deps:  ## Best-attempt install of host CLIs (rg, jq, gh, rclone, restic); DRY_RUN=1
+	@set -u; os="$$(uname -s)"; arch="$$(uname -m)"; \
+	find_tool() { \
+		command -v "$$1" 2>/dev/null && return 0; \
+		for d in "$$HOME/.claude/bin" "$$HOME/.local/bin" /opt/homebrew/bin /home/linuxbrew/.linuxbrew/bin /usr/local/bin /snap/bin /usr/bin /bin; do \
+			[ -x "$$d/$$1" ] && { echo "$$d/$$1"; return 0; }; \
+		done; return 1; \
+	}; \
+	pkg_name() { \
+		case "$$1:$$2" in \
+			*:rg) echo ripgrep;; pacman:gh) echo github-cli;; *:fusermount3) echo fuse3;; *) echo "$$2";; \
+		esac; \
+	}; \
+	detect_pm() { \
+		if [ "$$os" = Darwin ]; then \
+			for pm in brew port; do find_tool "$$pm" >/dev/null && { echo "$$pm"; return 0; }; done; \
+		else \
+			for pm in apt-get dnf pacman zypper apk brew; do find_tool "$$pm" >/dev/null && { echo "$$pm"; return 0; }; done; \
+		fi; echo ""; \
+	}; \
+	hint_cmd() { \
+		local pm="$$1" p="$$(pkg_name "$$1" "$$2")"; \
+		case "$$pm" in \
+			brew) echo "brew install $$p";; port) echo "sudo port install $$p";; \
+			apt-get) echo "sudo apt-get install -y $$p";; dnf) echo "sudo dnf install -y $$p";; \
+			pacman) echo "sudo pacman -S --noconfirm $$p";; zypper) echo "sudo zypper install -y $$p";; \
+			apk) echo "apk add $$p";; *) echo "install $$p manually";; \
+		esac; \
+	}; \
+	brew_bin="$$(find_tool brew 2>/dev/null || true)"; brew_ok=0; \
+	if [ -n "$$brew_bin" ] && [ "$$(id -u)" != 0 ]; then \
+		bp="$$("$$brew_bin" --prefix 2>/dev/null || true)"; [ -n "$$bp" ] && [ -w "$$bp" ] && brew_ok=1; \
+	fi; \
+	pm="$$(detect_pm)"; root_ok=0; \
+	if [ "$$(id -u)" = 0 ] || sudo -n true 2>/dev/null; then root_ok=1; fi; \
+	run_native() { \
+		local t="$$1" p="$$(pkg_name "$$pm" "$$1")" pre=(); \
+		[ "$$(id -u)" = 0 ] || pre=(sudo -n); \
+		case "$$pm" in \
+			apt-get) DEBIAN_FRONTEND=noninteractive "$${pre[@]}" apt-get install -y "$$p" >/dev/null 2>&1 ;; \
+			dnf) "$${pre[@]}" dnf install -y "$$p" >/dev/null 2>&1 ;; \
+			pacman) "$${pre[@]}" pacman -S --noconfirm "$$p" >/dev/null 2>&1 ;; \
+			zypper) "$${pre[@]}" zypper install -y "$$p" >/dev/null 2>&1 ;; \
+			apk) "$${pre[@]}" apk add "$$p" >/dev/null 2>&1 ;; \
+			*) return 1 ;; \
+		esac; \
+	}; \
+	install_local() { \
+		local t="$$1" d="$$(mktemp -d)" goarch="" url="" rc=1; \
+		mkdir -p "$$HOME/.local/bin"; \
+		case "$$arch" in x86_64) goarch=amd64;; aarch64|arm64) goarch=arm64;; *) rm -rf "$$d"; return 1;; esac; \
+		case "$$t:$$os:$$arch" in \
+			rg:Linux:x86_64) url="https://github.com/BurntSushi/ripgrep/releases/download/$(RG_VERSION)/ripgrep-$(RG_VERSION)-x86_64-unknown-linux-musl.tar.gz" ;; \
+			rg:Linux:aarch64|rg:Linux:arm64) url="https://github.com/BurntSushi/ripgrep/releases/download/$(RG_VERSION)/ripgrep-$(RG_VERSION)-aarch64-unknown-linux-gnu.tar.gz" ;; \
+			rg:Darwin:arm64) url="https://github.com/BurntSushi/ripgrep/releases/download/$(RG_VERSION)/ripgrep-$(RG_VERSION)-aarch64-apple-darwin.tar.gz" ;; \
+			rg:Darwin:x86_64) url="https://github.com/BurntSushi/ripgrep/releases/download/$(RG_VERSION)/ripgrep-$(RG_VERSION)-x86_64-apple-darwin.tar.gz" ;; \
+			jq:Linux:*) url="https://github.com/jqlang/jq/releases/download/jq-$(JQ_VERSION)/jq-linux-$$goarch" ;; \
+			jq:Darwin:*) url="https://github.com/jqlang/jq/releases/download/jq-$(JQ_VERSION)/jq-macos-$$goarch" ;; \
+			gh:Linux:*) url="https://github.com/cli/cli/releases/download/v$(GH_VERSION)/gh_$(GH_VERSION)_linux_$${goarch}.tar.gz" ;; \
+			gh:Darwin:*) url="https://github.com/cli/cli/releases/download/v$(GH_VERSION)/gh_$(GH_VERSION)_macOS_$${goarch}.zip" ;; \
+			rclone:Linux:*) url="https://github.com/rclone/rclone/releases/download/v$(RCLONE_VERSION)/rclone-v$(RCLONE_VERSION)-linux-$${goarch}.zip" ;; \
+			rclone:Darwin:*) url="https://github.com/rclone/rclone/releases/download/v$(RCLONE_VERSION)/rclone-v$(RCLONE_VERSION)-osx-$${goarch}.zip" ;; \
+			restic:Linux:*) url="https://github.com/restic/restic/releases/download/v$(RESTIC_VERSION)/restic_$(RESTIC_VERSION)_linux_$${goarch}.bz2" ;; \
+			restic:Darwin:*) url="https://github.com/restic/restic/releases/download/v$(RESTIC_VERSION)/restic_$(RESTIC_VERSION)_darwin_$${goarch}.bz2" ;; \
+		esac; \
+		if [ -n "$$url" ] && command -v curl >/dev/null 2>&1; then \
+			case "$$url" in \
+				*.tar.gz) curl -fsSL -o "$$d/a.tgz" "$$url" && tar -xzf "$$d/a.tgz" -C "$$d" && f="$$(find "$$d" -type f -name "$$t" | head -n 1)" && [ -n "$$f" ] && install -m 0755 "$$f" "$$HOME/.local/bin/$$t" && rc=0 ;; \
+				*.zip) command -v unzip >/dev/null 2>&1 && curl -fsSL -o "$$d/a.zip" "$$url" && unzip -q "$$d/a.zip" -d "$$d" && f="$$(find "$$d" -type f -name "$$t" | head -n 1)" && [ -n "$$f" ] && install -m 0755 "$$f" "$$HOME/.local/bin/$$t" && rc=0 ;; \
+				*.bz2) command -v bunzip2 >/dev/null 2>&1 && curl -fsSL -o "$$d/a.bz2" "$$url" && bunzip2 -c "$$d/a.bz2" > "$$d/$$t" && install -m 0755 "$$d/$$t" "$$HOME/.local/bin/$$t" && rc=0 ;; \
+				*) curl -fsSL -o "$$d/$$t" "$$url" && install -m 0755 "$$d/$$t" "$$HOME/.local/bin/$$t" && rc=0 ;; \
+			esac; \
+		fi; \
+		rm -rf "$$d"; return "$$rc"; \
+	}; \
+	list="$(TOOLS)"; [ "$$os" != Linux ] || list="$$list fusermount3"; \
+	for t in $$list; do \
+		if p="$$(find_tool "$$t" 2>/dev/null)"; then echo -e "$(C_OK)$$t found ($$p)"; continue; fi; \
+		if [ "$$t" = fusermount3 ] && p="$$(find_tool fusermount 2>/dev/null)"; then echo -e "$(C_OK)fusermount found ($$p)"; continue; fi; \
+		if [ -n "$(DRY_RUN)" ]; then \
+			if [ "$$t" != fusermount3 ] && [ "$$brew_ok" = 1 ]; then echo "would install $$t via brew ($$(pkg_name brew "$$t"))"; \
+			elif [ "$$root_ok" = 1 ] && [ -n "$$pm" ] && [ "$$pm" != brew ]; then echo "would install $$t via $$pm ($$(pkg_name "$$pm" "$$t"))"; \
+			elif [ "$$t" != fusermount3 ]; then echo "would install $$t into ~/.local/bin (GitHub release)"; \
+			else echo -e "$(C_NOTE)$$t requires privilege; run: $$(hint_cmd "$$pm" "$$t")"; fi; \
+			continue; \
+		fi; \
+		if [ "$$t" != fusermount3 ] && [ "$$brew_ok" = 1 ] && HOMEBREW_NO_AUTO_UPDATE=1 "$$brew_bin" install "$$(pkg_name brew "$$t")" >/dev/null 2>&1; then \
+			echo -e "$(C_OK)$$t installed via brew"; \
+		elif [ "$$root_ok" = 1 ] && [ -n "$$pm" ] && [ "$$pm" != brew ] && run_native "$$t"; then \
+			echo -e "$(C_OK)$$t installed via $$pm"; \
+		elif [ "$$t" != fusermount3 ] && install_local "$$t"; then \
+			echo -e "$(C_OK)$$t installed -> ~/.local/bin/$$t"; \
+		else \
+			echo -e "$(C_NOTE)$$t unresolved; run: $$(hint_cmd "$$pm" "$$t")"; \
+		fi; \
+	done
 
 setup-vscode:  ## Stage per-profile databricks-models tabs and link into existing VS Code extensions dirs
 	@if [ -x "$(CURDIR)/bin/claude-code" ]; then \

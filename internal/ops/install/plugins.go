@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
+	"github.com/edotau/claude-code/internal/platform/host"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -170,9 +171,17 @@ func missingLSPCommands(ctx context.Context, o Options, id string) []string {
 			continue
 		}
 		for _, srv := range p.LSPServers {
-			if _, err := exec.LookPath(srv.Command); err != nil && srv.Command != "" {
-				missing = append(missing, srv.Command+" not on PATH; "+id+" has no language server")
+			if srv.Command == "" {
+				continue
 			}
+			if found, _ := host.ResolveTool(srv.Command); found != "" {
+				continue
+			}
+			msg := srv.Command + " not on PATH; " + id + " has no language server"
+			if hint := host.FixHint(srv.Command); hint != "" {
+				msg += "; install: " + hint
+			}
+			missing = append(missing, msg)
 		}
 	}
 	slices.Sort(missing)

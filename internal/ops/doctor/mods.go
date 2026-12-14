@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/platform/host"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
@@ -121,9 +121,9 @@ func listedMods(src []byte) map[string]bool {
 
 // modsTool runs one external checker; after is the heading its own findings start under ("" means all output).
 func modsTool(ctx context.Context, dir, name string, args []string, after string) Finding {
-	bin, err := exec.LookPath(name)
-	if err != nil {
-		return finding(StatusSkip, name+" not installed; check not run", "", "")
+	bin, _ := host.ResolveToolIn(UserHome(), dir, name)
+	if bin == "" {
+		return finding(StatusSkip, name+" not installed; check not run", "", host.FixHint(name))
 	}
 	res, err := proc.Run(ctx, proc.Spec{Dir: dir, Name: bin, Args: args})
 	text := string(res.Stdout) + string(res.Stderr)

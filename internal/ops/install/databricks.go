@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/edotau/claude-code/internal/platform/host"
 )
 
 const databricksInstallTag = "Written by claude-code install"
@@ -25,12 +27,8 @@ func FindNativeDatabricks(home, shimDir string) string {
 			return p
 		}
 	}
-	fallbacks := []string{"/opt/homebrew/bin/databricks", "/usr/local/bin/databricks"}
-	if home != "" {
-		fallbacks = append(fallbacks, filepath.Join(home, ".local", "bin", "databricks"))
-	}
-	for _, p := range fallbacks {
-		if isNativeDatabricks(p, cleanShim, claudeBin) {
+	for _, dir := range host.StandardBinDirs(home) {
+		if p := filepath.Join(dir, "databricks"); isNativeDatabricks(p, cleanShim, claudeBin) {
 			return p
 		}
 	}
