@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -14,8 +15,11 @@ import (
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/auth"
+	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/registry"
+	"github.com/edotau/claude-code/internal/provider/routing/pick"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
 
@@ -181,4 +185,81 @@ func canWrite(c capability.Capability) bool {
 // subscriptionBilled reports a profile billed as a subscription; batch calls never widen onto one.
 func subscriptionBilled(prof registry.ProfileSpec) bool {
 	return prof.Billing == meter.BillingSubscription
+}
+
+// ResolveOverlay resolves a workflow stage route overlay into its first reachable hop.
+func ResolveOverlay(ctx context.Context, overlay route.Overlay) (route.Resolved, error) {
+	agent := string(overlay.Agent)
+	if agent == "" {
+		agent = string(route.AgentClaude)
+	}
+	rf := ResolveFlags{
+		Provider: string(overlay.Provider),
+		Profile:  string(overlay.Profile),
+		Model:    string(overlay.Model),
+		Runner:   string(overlay.Runner),
+		Tier:     string(overlay.Tier),
+		Effort:   string(overlay.Effort),
+		Pool:     string(overlay.Pool),
+		Fallback: string(overlay.Fallback),
+		Direct:   overlay.Direct,
+		Task:     "workflow stage",
+	}
+	in, err := LoadPickInput(ctx, agent, WithProfileProvider(ctx, rf))
+	if err != nil {
+		return route.Resolved{}, err
+	}
+	plan, err := pick.Plan(in)
+	if err != nil || len(plan.Hops) == 0 {
+		reason := plan.Reason
+		if reason == "" {
+			reason = "no hop"
+		}
+		return route.Resolved{}, fmt.Errorf("no route: %s", reason)
+	}
+	return plan.Hops[0].Route, nil
+}
+
+// DeadLoginNotes names each provider and profile the workflow routes to that has no usable login. It only informs:
+// runtime preflight still decides, so a mark that has since healed never stops a pipeline here.
+func DeadLoginNotes(ctx context.Context, doc *skilldoc.Doc) []string {
+	routes := Routes(doc)
+	if len(routes) == 0 {
+		return nil
+	}
+	store, _ := OpenVaultStore(ctx, "")
+	if store != nil {
+		defer func() { _ = store.Close() }()
+	}
+	reg, err := LoadProviderRegistry(store)
+	if err != nil {
+		return nil
+	}
+	logins, _ := inventory.NewStateStore(filepath.Join(paths.StateDir(), "providers", "login-state.json")).Load()
+	acq := auth.NewAcquirer(store, nil)
+	var notes []string
+	seen := map[string]bool{}
+	for _, nr := range routes {
+		key := string(nr.Route.Provider)
+		if nr.Route.Profile != "" {
+			key += "/" + string(nr.Route.Profile)
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if why := RouteLoginProblem(ctx, reg, acq, logins, nr.Route); why != "" {
+			notes = append(notes, fmt.Sprintf("%s names %s, which has no usable login: %s", nr.Where, key, why))
+		}
+	}
+	return notes
+}
+
+// ReadOnlyNotesFor names each read_only stage that uses a capability able to write; no capability set means no note.
+func ReadOnlyNotesFor(ctx context.Context, doc *skilldoc.Doc) []string {
+	set, err := LoadCapabilities(ctx)
+	if err != nil {
+		return nil
+	}
+	return ReadOnlyNotes(doc, set)
 }
