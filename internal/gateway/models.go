@@ -189,8 +189,11 @@ func servedRows(reg *registry.Registry, cat *models.Catalog, provider route.Prov
 		rows = appendWorkspaceGatewayModelRows(rows, reg, cat, cache, now, provider, profile)
 	}
 	slices.SortFunc(rows, func(a, b modelRow) int {
-		return strings.Compare(string(a.Provider)+"\x00"+string(a.Profile)+"\x00"+string(a.ModelID)+"\x00"+string(a.Served),
-			string(b.Provider)+"\x00"+string(b.Profile)+"\x00"+string(b.ModelID)+"\x00"+string(b.Served))
+		return cmp.Or(
+			strings.Compare(string(a.Provider), string(b.Provider)),
+			strings.Compare(string(a.Profile), string(b.Profile)),
+			strings.Compare(string(a.ModelID), string(b.ModelID)),
+			strings.Compare(string(a.Served), string(b.Served)))
 	})
 	return rows
 }

@@ -303,8 +303,11 @@ func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 	}
 	dbxModels, gwModels := verifiedWorkspacePoolModels(context.Background(), reg)
 	prices := UsagePriceTable()
-	facts := map[string]pi.PoolModelFacts{}
+	facts := make(map[string]pi.PoolModelFacts, len(allModels))
 	for _, id := range slices.Concat(allModels, dbxModels, gwModels) {
+		if _, done := facts[id]; done {
+			continue
+		}
 		if _, ok := cat.Lookup(route.ModelID(id)); ok {
 			facts[id] = piModelFacts(cat, prices, route.ModelID(id))
 		}
