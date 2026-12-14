@@ -150,8 +150,10 @@ claude-code agents result <id>
 - **Hand-back payload:** one final JSON object in the `Handback` shape of `internal/core/subagents`, then a last
   line `UNFIXED: none` or `UNFIXED: <item>; <item>`. `status` is `DONE`, `DONE_WITH_CONCERNS`, `NEEDS_CONTEXT` or
   `BLOCKED`. `files`, `verify` and `unfixed` are lists of strings (one `verify` string per command with its result;
-  `unfixed` is `[]` when nothing is open). `changes` and `subtree_index` are lists of objects, `[]` when empty, with
-  verified `[file:symbol]` strings in `interface`, `invariants`, `key_files` and `side_effects`:
+  `unfixed` is `[]` when nothing is open). A change that needs a path outside your `owns` stops before editing it and
+  hands back `NEEDS_CONTEXT` with each such path in `needs_owns` (omitted when none); the scheduler widens `owns`.
+  `changes` and `subtree_index` are lists of objects, `[]` when empty, with verified `[file:symbol]` strings in
+  `interface`, `invariants`, `key_files` and `side_effects`:
 
   ```json
   {"status": "DONE", "summary": "...", "files": ["internal/x/y.go"], "verify": ["go vet ./internal/x -> exit 0"],

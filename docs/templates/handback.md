@@ -13,6 +13,9 @@ Written by subagents; read by SubagentStop and the parent agent.
     "<command> -> <result>"
   ],
   "unfixed": [],
+  "needs_owns": [
+    "<path outside owns>"
+  ],
   "changes": [
     {
       "file": "<path>",

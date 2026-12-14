@@ -67,6 +67,7 @@ func HandbackShape() string {
 	err := enc.Encode(subagents.Handback{
 		Status: status.HandbackDone, Summary: "<what was done>", Files: []string{"<path>"},
 		Verify: []string{"<command> -> <result>"}, Unfixed: []string{},
+		NeedsOwns:    []string{"<path outside owns>"},
 		Changes:      []subagents.Change{{File: "<path>", Line: 1, What: "<edit>", Assumption: "<why it is safe>"}},
 		SubtreeIndex: []subagents.SubtreeEntry{{Path: "<dir>", Summary: "<what it does>", Interface: []string{"[file:symbol]"}}},
 	})
