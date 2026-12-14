@@ -47,7 +47,7 @@ func applyAgentModels(ctx context.Context, t *launch.Target) error {
 	if err != nil {
 		return err
 	}
-	verified, err := verifiedFamilyModels(rows.checks, t.Route.Provider, t.Agent, profiles, route.WireResponses)
+	verified, err := verifiedFamilyModels(rows.checks, t.Route.Provider, t.Route.Surface, t.Agent, profiles, route.WireResponses)
 	if err != nil {
 		return err
 	}
@@ -90,7 +90,7 @@ func WriteVerifiedCodexCatalog(ctx context.Context) (string, []route.ModelID, er
 			profiles = append(profiles, c.Cell.Profile)
 		}
 	}
-	verified, err := verifiedFamilyModels(rows.checks, route.ProviderDatabricks, route.AgentCodex, profiles, route.WireResponses)
+	verified, err := verifiedFamilyModels(rows.checks, route.ProviderDatabricks, "", route.AgentCodex, profiles, route.WireResponses)
 	if err != nil {
 		return "", nil, err
 	}
@@ -141,19 +141,16 @@ func disabledDatabricksProfiles(ctx context.Context) map[route.ProfileID]bool {
 	return out
 }
 
-// verifiedFamilyModels lists verified rows on one of profiles, in the agent's family and served on wire, one per
-// plain id (preferring serving-endpoint names when both serving and gateway are verified).
+// Gateway routes retain gateway names; pooled routes prefer serving names when both surfaces verify a model.
 func verifiedFamilyModels(
-	checks []reach.Check, provider route.ProviderID, agent route.AgentID, profiles []route.ProfileID, wire route.Wire,
+	checks []reach.Check, provider route.ProviderID, surface route.Surface,
+	agent route.AgentID, profiles []route.ProfileID, wire route.Wire,
 ) ([]verifiedModel, error) {
 	family := singleFamilyOf(agent, route.RunnerCLI)
 	var out []verifiedModel
 	for _, c := range checks {
 		cell := c.Cell
-		okRow := cell.Provider == route.ProviderDatabricks && isDatabricksPoolGroup(cell.Group) && slices.Contains(profiles, cell.Profile)
-		if provider == route.ProviderAIGateway {
-			okRow = matchesAIGatewayProfile(cell, profiles)
-		}
+		okRow := matchesVerifiedProfile(cell, provider, surface, profiles)
 		if !okRow || modelFamilyOf(cell.Model, nil) != family || c.Wire != wire {
 			continue
 		}
@@ -171,6 +168,13 @@ func verifiedFamilyModels(
 			family, provider, profiles, provider)
 	}
 	return out, nil
+}
+
+func matchesVerifiedProfile(cell reach.Cell, provider route.ProviderID, surface route.Surface, profiles []route.ProfileID) bool {
+	if surface == route.SurfaceGateway || provider == route.ProviderAIGateway {
+		return matchesAIGatewayProfile(cell, profiles)
+	}
+	return cell.Provider == route.ProviderDatabricks && isDatabricksPoolGroup(cell.Group) && slices.Contains(profiles, cell.Profile)
 }
 
 var codexBundledCache = fsx.NewStampCache[[]map[string]any](16, slices.Clone)

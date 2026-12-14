@@ -284,11 +284,7 @@ func completeDesktopChoices(ctx context.Context, ask *desktopAsk, streams verb.I
 		ask.ui = item.Command
 	}
 	if needRoute && !selects(ask.lf) && !ask.lf.databricks && !ask.lf.aiGateway {
-		item, err := tui.Choose(in, streams.Out, "Profile or provider", desktopRouteItems(ctx, ask.agent, ask.lf.vaultPath))
-		if err != nil {
-			return verb.FailRuntime(streams, "desktop", err)
-		}
-		if err := applyDesktopRouteToken(ctx, &ask.lf, item.Command); err != nil {
+		if err := chooseDesktopRoute(ctx, ask, in, streams.Out); err != nil {
 			return verb.FailRuntime(streams, "desktop", err)
 		}
 	}
@@ -311,28 +307,53 @@ func desktopUIItems() []tui.Item {
 	}
 }
 
-func desktopRouteItems(ctx context.Context, agent route.AgentID, vaultPath string) []tui.Item {
-	items := []tui.Item{
-		{Group: "DEFAULT", Command: "default", Summary: "Native own-login sign-in"},
+type desktopRouteItem struct {
+	tui.Item
+	provider route.ProviderID
+	profile  route.ProfileID
+}
+
+func chooseDesktopRoute(ctx context.Context, ask *desktopAsk, in io.Reader, out io.Writer) error {
+	routes := desktopRouteItems(ctx, ask.agent, ask.lf.vaultPath)
+	items := make([]tui.Item, len(routes))
+	for i, item := range routes {
+		items[i] = item.Item
+	}
+	selected, err := tui.Choose(in, out, "Profile or provider", items)
+	if err != nil {
+		return err
+	}
+	item := routes[slices.Index(items, selected)]
+	ask.lf.provider, ask.lf.profile = item.provider, item.profile
+	return nil
+}
+
+func desktopRouteItems(ctx context.Context, agent route.AgentID, vaultPath string) []desktopRouteItem {
+	items := []desktopRouteItem{
+		{Item: tui.Item{Group: "DEFAULT", Command: "default", Summary: "Native own-login sign-in"}},
 	}
 	reg, err := launchRegistry(ctx, vaultPath)
 	if err != nil {
 		return items
 	}
-	var providers, profiles []tui.Item
+	var providers, profiles []desktopRouteItem
 	for _, spec := range reg.AllProviders() {
 		if spec.Disabled || !spec.ID.Valid() || (agent != "" && !slices.Contains(agentsForProvider(spec.ID), agent)) {
 			continue
 		}
-		providers = append(providers, tui.Item{Group: "PROVIDERS", Command: string(spec.ID), Summary: spec.Name})
+		providers = append(providers, desktopRouteItem{
+			Item: tui.Item{Group: "PROVIDERS", Command: string(spec.ID), Summary: spec.Name}, provider: spec.ID,
+		})
 		for _, prof := range reg.Accounts(spec.ID) {
 			if prof.Disabled {
 				continue
 			}
-			profiles = append(profiles, tui.Item{
-				Group:   "PROFILES",
-				Command: string(prof.ID),
-				Summary: fmt.Sprintf("%s·%s (%s)", spec.ID, prof.ID, prof.Billing),
+			profiles = append(profiles, desktopRouteItem{
+				Item: tui.Item{
+					Group: "PROFILES", Command: string(prof.ID),
+					Summary: fmt.Sprintf("%s·%s (%s)", spec.ID, prof.ID, prof.Billing),
+				},
+				provider: spec.ID, profile: prof.ID,
 			})
 		}
 	}
@@ -394,6 +415,9 @@ func buildDesktopDetachArgs(lf launchFlags) []string {
 	if lf.effort != "" {
 		out = append(out, "--effort", string(lf.effort))
 	}
+	if lf.scanGate != "" {
+		out = append(out, "--scan-gate", string(lf.scanGate))
+	}
 	if lf.direct {
 		out = append(out, "--direct")
 	}
@@ -404,8 +428,7 @@ func buildDesktopDetachArgs(lf launchFlags) []string {
 		out = append(out, "--vault", lf.vaultPath)
 	}
 	if len(lf.rest) > 0 {
-		out = append(out, "--")
-		out = append(out, lf.rest...)
+		out = append(append(out, "--"), lf.rest...)
 	}
 	return out
 }

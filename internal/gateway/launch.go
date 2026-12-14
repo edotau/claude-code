@@ -690,7 +690,7 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 		}
 	}
 	if agent == route.AgentGemini && lf.provider == route.ProviderDatabricks && lf.model == "" {
-		lf.model = launch.DefaultDatabricksGeminiModel
+		lf.model, lf.modelDefault = launch.DefaultDatabricksGeminiModel, true
 	}
 	rf := launchResolveFlags(agent, lf)
 	in, err := LoadPickInput(ctx, string(agent), rf)
@@ -698,7 +698,7 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 		return route.Resolved{}, err
 	}
 	plan, planErr := pick.Plan(in)
-	plan, planErr, rf = stepDownDatabricksGeminiDefault(ctx, agent, &lf, rf, plan, planErr)
+	plan, rf, planErr = stepDownDatabricksGeminiDefault(ctx, agent, &lf, rf, plan, planErr)
 	if next, ok := stepDownLaunch(ctx, agent, lf, plan); ok {
 		return resolveLaunchRoute(ctx, agent, next)
 	}

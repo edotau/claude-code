@@ -165,7 +165,7 @@ func resolveDesktopProfile(
 ) (registry.ProviderSpec, registry.ProfileSpec, error) {
 	profile = strings.TrimSpace(profile)
 	if profile == "" {
-		return registry.ProviderSpec{}, registry.ProfileSpec{}, errors.New("Desktop requires a profile")
+		return registry.ProviderSpec{}, registry.ProfileSpec{}, errors.New("desktop requires a profile")
 	}
 	provID, err := launch.FindProfile(reg, provider, route.ProfileID(profile))
 	if err != nil {

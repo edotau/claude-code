@@ -804,6 +804,9 @@ func appendAgentCellsWith(
 			continue
 		}
 		for _, wg := range byWire {
+			if agent == route.AgentCodex && runner == route.RunnerCLI && spec.ID.IsDatabricksWorkspace() && wg.wire != route.WireResponses {
+				continue
+			}
 			eligible := filterProfileModelsForAgent(spec, prof, agent, runner, wg.models, cat)
 			if len(eligible) == 0 {
 				continue

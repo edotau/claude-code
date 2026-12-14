@@ -53,6 +53,7 @@
     {"id": "gemini-4-neon", "family": "gemini", "tier": "deep", "wire": "gemini", "context_window": 1048576, "max_output": 65536, "reasoning": true, "thinking": "level"},
     {"id": "gpt-6-1-terra", "family": "gpt", "tier": "standard", "wire": "responses", "context_window": 1050000, "max_output": 128000, "reasoning": true, "min_effort": "low"},
     {"id": "gpt-6-2-astra", "family": "gpt", "tier": "frontier", "wire": "responses", "context_window": 1050000, "max_output": 128000, "reasoning": true, "min_effort": "low"},
+    {"id": "gpt-6-3-astra", "family": "gpt", "tier": "frontier", "wire": "responses", "context_window": 1050000, "max_output": 128000, "reasoning": true, "min_effort": "low"},
     {"id": "gpt-6-2-sol", "family": "gpt", "tier": "deep", "wire": "responses", "context_window": 1050000, "max_output": 128000, "reasoning": true, "min_effort": "low"},
     {"id": "kimi-k3-1-pro", "family": "kimi", "tier": "deep", "wire": "openai", "context_window": 1048576, "max_output": 131072, "reasoning": true},
     {"id": "kimi-k3-1-pro-fast", "family": "kimi", "tier": "fast", "wire": "openai", "context_window": 1048576, "max_output": 131072, "reasoning": true},

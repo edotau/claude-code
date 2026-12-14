@@ -405,22 +405,24 @@ func widenGeminiLaunchOnGoogle(ctx context.Context, lf launchFlags, rf ResolveFl
 // stepDownDatabricksGeminiDefault clears default Argon when unverified on the profile so existing Gemini models run.
 func stepDownDatabricksGeminiDefault(
 	ctx context.Context, agent route.AgentID, lf *launchFlags, rf ResolveFlags, plan route.RoutePlan, planErr error,
-) (route.RoutePlan, error, ResolveFlags) {
+) (route.RoutePlan, ResolveFlags, error) {
 	if agent != route.AgentGemini || lf.provider != route.ProviderDatabricks || !lf.modelDefault ||
 		lf.model != launch.DefaultDatabricksGeminiModel || (planErr == nil && len(plan.Hops) > 0) {
-		return plan, planErr, rf
+		return plan, rf, planErr
 	}
-	lf.model = ""
-	nextRF := launchResolveFlags(agent, *lf)
+	next := *lf
+	next.model = ""
+	nextRF := launchResolveFlags(agent, next)
 	in, err := LoadPickInput(ctx, string(agent), nextRF)
 	if err != nil {
-		return plan, planErr, rf
+		return plan, rf, planErr
 	}
 	nextPlan, nextErr := pick.Plan(in)
 	if nextErr == nil && len(nextPlan.Hops) > 0 {
-		return nextPlan, nil, nextRF
+		*lf = next
+		return nextPlan, nextRF, nil
 	}
-	return plan, planErr, rf
+	return plan, rf, planErr
 }
 
 // widenGeminiLaunchToDatabricks prefers verified Databricks serving endpoints (Argon first) before AI Gateway failover.

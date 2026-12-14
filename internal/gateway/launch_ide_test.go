@@ -549,7 +549,7 @@ func TestDatabricksConsolidatedServingAndGatewayModelLists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	codexModels, err := verifiedFamilyModels(rows.checks, route.ProviderDatabricks, route.AgentCodex, profiles, route.WireResponses)
+	codexModels, err := verifiedFamilyModels(rows.checks, route.ProviderDatabricks, "", route.AgentCodex, profiles, route.WireResponses)
 	if err != nil || !slices.ContainsFunc(codexModels, func(m verifiedModel) bool { return m.id == "gpt-5-mini" }) ||
 		!slices.ContainsFunc(codexModels, func(m verifiedModel) bool { return m.id == "gpt-6-1-sol" }) {
 		t.Fatalf("verifiedFamilyModels(databricks) = (%+v, err=%v), want both serving and gateway GPT models", codexModels, err)
