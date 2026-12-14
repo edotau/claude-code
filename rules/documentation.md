@@ -18,9 +18,9 @@ Where each kind of document goes. How to write it: `rules/quality.md` → Writin
 | Kind | Home | Notes |
 | --- | --- | --- |
 | Plan | Plans directory (`claude-code paths plans`), `YYYY-MM-DD-<slug>.md` | Listed in its `README.md` |
-| Plan draft | Drafts directory (`claude-code paths plans`) | Plan-mode and design-leaf drafts |
+| Plan draft | `plans/<repo>/drafts/` (`claude-code paths plans`) | Plan-mode and design-leaf drafts |
 | Report | `memory/reports/YYYY-MM-DD-<name>.md` | Review, audit or research output |
-| Handoff | `memory/handoffs/YYYY-MM-DD-<topic>.md` | Session or compaction handoff |
+| Handoff | `plans/<repo>/handoffs/YYYY-MM-DD-<topic>.md` | Session or compaction handoff; older `memory/handoffs/` files stay, unmigrated |
 | Topic note | `memory/<type>/<name>.md` with frontmatter | Layout and format: `rules/memory-graph.md` |
 | Reference | `docs/reference/<topic>.md` | Stable facts a reader looks up (`docs/reference/layers.md`) |
 | Template | `docs/templates/<kind>.md` | Shapes to copy; all but `plan.md` are generated (see below) |
@@ -29,16 +29,20 @@ Where each kind of document goes. How to write it: `rules/quality.md` → Writin
 ## Plans and drafts are filed by repository
 
 - One resolver (`internal/platform/paths.ResolvePlans`) answers for every consumer: CLI verbs, hooks and launchers.
-- Defaults are per repository name: `<config dir>/plans/<repo name>/` and `<config dir>/state/drafts/<repo name>/`.
-  The name is origin's repository name, else the main checkout's folder (`paths.RepoName`), so every linked worktree
-  of one repository files into the same folder.
+- Defaults are per repository name: plans in `<config dir>/plans/<repo name>/`, drafts in its `drafts/` folder and
+  handoffs in its `handoffs/` folder (`PlansPaths.Drafts`, `PlansPaths.Handoffs`). The name is origin's repository
+  name, else the main checkout's folder (`paths.RepoName`), so every linked worktree of one repository files into the
+  same folder.
 - Order: `--plans-dir` / `--drafts-dir` flag, then `PLANS_DIR` / `PLAN_DRAFTS_DIR` in the process environment, then
   the same names in the vault environment, then the defaults. A relative override resolves against the repository root.
+  The handoffs folder follows the plans directory, so a `PLANS_DIR` override carries handoffs with it.
+- `<config dir>/plans/` is its own local git repo (`make install` creates it). The daemon settles it and shadows it
+  as a bundle one way to the archive remotes; it is never pushed (`docs/reference/memory.md` → Bank Sharing).
 - A session resolves both once at launch; a changed variable applies to sessions started afterwards.
 - A file enters the plans directory only under its final dated name. Design leaves write drafts, never plans.
 - A draft starts with `claude-code plan new` and is written by stage against `claude-code plan check`
   (`docs/reference/workflow.md` → Writing a Plan).
-- A plan passes `bin/mdsmith check` before it is handed over: each task's fenced `yaml` block (read by
+- A plan passes `mdsmith check` (by name on `PATH`) before it is handed over: each task's fenced `yaml` block (read by
   `claude-code plan ready|tick`) has a blank line before and after it, and no section is left empty.
 - `claude-code plan lint` and `make docs WHAT=plan` list misnamed files and index rows with no file; both print and exit
   0. The `quality` hook module reports the same after a Write or Edit (`docs/reference/hooks.md`).
@@ -63,9 +67,11 @@ template is injected when a task writes or dispatches its shape.
 
 ## Memory bank documents
 
-Reports, handoffs and notes live in the one shared `memory/` bank under the config directory (`internal/bank`), not
-in a project repository, so they never enter a project's commits. `MEMORY.md` is generated
-(`claude-code memory index --write`); never hand-edit it.
+Reports and notes live in the one shared `memory/` bank under the config directory (`internal/bank`), not in a project
+repository, so they never enter a project's commits. Handoffs live under `plans/<repo>/handoffs/` in the plans repo;
+the bank indexes them in place as its second root, and older `memory/handoffs/` files stay where they are
+(`docs/reference/memory.md` → Handoff lifecycle). `MEMORY.md` is generated (`claude-code memory index --write`);
+never hand-edit it.
 
 ## Root anchors
 

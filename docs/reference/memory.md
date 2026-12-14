@@ -24,7 +24,7 @@ memory/
 ├── feedback/                  # owner corrections and preferences (highest recall/index priority)
 ├── notes/                     # general reference, project, and architecture notes
 ├── techdebt/                  # non-blocking cleanup items by area
-├── handoffs/                  # session and compaction handoffs
+├── handoffs/                  # older session handoffs, unmigrated; new ones live under plans/<repo>/handoffs/
 ├── reports/                   # curated dated reports with native frontmatter (`type: report`)
 ├── archive/                   # rotated history, legacy worktrees, raw report dumps (skipped by Reindex)
 ├── activeContext.md           # rolling session focus, open questions, next steps
@@ -75,8 +75,9 @@ metadata:
 
 - `docs`: tracks `path`, `name`, `description`, `type`, `pinned`, `kind` (`note`, `bank`, `record`), content `hash`,
   `size`, `mod_ns`, and `indexed_at`. `archive/`, legacy `worktrees/`, nested `reports/*/` bundles, and legacy
-  `index.md`/`catalog.md` are skipped during `Reindex`. Un-frontmattered `handoffs/` and raw `reports/` get a
-  fingerprint `record` row only so they add zero noise to recall; curated `reports/` carry native frontmatter
+  `index.md`/`catalog.md` are skipped during `Reindex`. Un-frontmattered `handoffs/` (and the handoffs indexed from
+  `plans/<repo>/handoffs/`, below) and raw `reports/` get a fingerprint `record` row only so they add zero noise to
+  recall; curated `reports/` carry native frontmatter
   (`type: report`), are FTS-searchable on demand, and are capped to 5 per section in `MEMORY.md`.
   Partial indexes (`docs_note_name`, `docs_note_path`, `links_stale`) keep note-graph and stale queries off records.
 - `docs_fts`: FTS5 virtual table (`name, description, body`, `porter unicode61`) for BM25 lexical search.
@@ -126,37 +127,65 @@ to invoke a command:
    `state/memory/candidates.jsonl` for reflection and notifies `/_graph/sync`. A turn with no tagged line is put to
    Open-Jev when it is opted in; on `Stop` that question runs in a detached `.hookd Stop --capture` child (5 s
    limit), so the hook replies without waiting for the model and prints no notice for a row the child adds.
-   `PreCompact` also writes the session's handoff to `memory/handoffs/<date>-session-<id8>.md`, and the session's
-   next `SessionStart` names that file.
-   Its `Recalled` section lists note and guidance pointers shown in the session (at most 20 each, newest last).
-   Every handoff carries `<!-- agent: <claude|codex|copilot|gemini|opencode> -->` (the CLI that loads it) and
-   `<!-- repo: <name> -->`, in a frontmatter note or a PreCompact one (`memo.HandoffHeader`). PreCompact writes the
-   writing session's own agent; a hand-written handoff "for gemini" names `gemini` (`agy` and `antigravity` read as
-   `gemini`). A Write or Edit under `memory/handoffs/` fills the `agent`, `session` and `repo` the writer left out or
-   left as template placeholders from the writing session, so by default the next session of the same agent CLI loads
-   it and the writing session never does; a value the writer set stays. A compaction handoff is that session's own
-   resume point: the writing session's next `UserPromptSubmit` claims it in its own name (`retired` in the log), so
-   only a session left right after a compaction hands its work on. A new session's `SessionStart`
-   injects the newest unclaimed handoff addressed to its agent and repo, tells it to begin the `Next` items, inserts
-   `<!-- offered: <session> <time> -->`, and emits a `systemMessage` telling the user the staged handoff will load and
-   execute with their next message; other agents and handoffs without an agent or repo load nothing. A
-   dispatched child loads none, and so does a start whose `source` is `resume` or `compact`. The session's first
-   `UserPromptSubmit` replaces the offer with `<!-- claimed: <session> <time> -->`, after which no session loads it;
-   the bank then reindexes, and a claimed handoff is a `record` (`bank.claimedHandoff`), out of `MEMORY.md` and recall.
-   Until then a newer start still loads the handoff and replaces the offer with its own, so a start that never
-   prompts holds nothing; a session whose offer was replaced, or whose handoff another session claimed, writes no
-   claim and gets one context line naming that session. Each write is under a lock taken without waiting
-   (`fsx.TryLock`) after a second read, so of several sessions starting at once one loads the handoff and the rest
-   move on to the next unclaimed one. Newest is
-   by modification time, the name breaking ties. The header is the comments before the handoff's own text (after any
-   frontmatter); a start with no session id loads none. The handoff leads the `SessionStart` context, instruction
-   and `Next` section first, so the shared 8192-byte budget cuts the memory index and active context before it.
-   Attempts are logged in `state/memory/handoff-autoload.jsonl`.
-   After the handoff is written, both seen stores reset so the compacted session may receive those pointers again.
-5. **Periodic consolidation (`meditate`):** rotates aged handoffs (`> 14d`) and `sessionHistory.md` overflow to
+   `PreCompact` also writes the session's handoff to `plans/<repo>/handoffs/<date>-session-<id8>.md`, and the
+   session's next `SessionStart` names that file. Its `Recalled` section lists note and guidance pointers shown in
+   the session (at most 20 each, newest last). After the handoff is written, both seen stores reset so the compacted
+   session may receive those pointers again. Writing, loading, lapse and completion: [Handoff lifecycle](#handoff-lifecycle).
+5. **SessionEnd:** when the session loaded a handoff and then edited files or committed, writes its successor
+   handoff and supersedes the loaded one ([Handoff lifecycle](#handoff-lifecycle)); otherwise it does nothing.
+6. **Periodic consolidation (`meditate`):** rotates aged handoffs (`> 14d`) and `sessionHistory.md` overflow to
    `archive/`, reindexes, checks repo-scoped stale citations against `codegraph` (preserving other repos' code flags),
    and surfaces pending `candidates.jsonl` reflection counts plus exact/semantic duplicates and `principles/` /
    structural-hook nominations (spilling long CLI audit/reflect output into `ctxstore`) without ever splitting notes.
+
+## Handoff lifecycle
+
+A handoff is a session's resume point for the next session of one agent in one repo. It lives in the plans repo at
+`<config dir>/plans/<repo>/handoffs/YYYY-MM-DD-<topic>.md` (`paths.ResolvePlans(...).Handoffs`, so a `PLANS_DIR`
+override carries it); files already in `memory/handoffs/` stay there, unmigrated, and are not loaded.
+
+**Second index root.** `Reindex` indexes `plans/<repo>/handoffs/*.md` in place, under the rel key
+`plans/<repo>/handoffs/<file>.md`, next to the `memory/` root; nothing is copied into `memory/handoffs/`. A handoff
+is a `record` row, so it stays out of `MEMORY.md` and recall, and a done or superseded one is marked retired.
+
+**Header (schema 2).** HTML comments before the handoff's own text, read and rewritten by `memo.HandoffHeader`:
+
+| Line | Meaning |
+| --- | --- |
+| `schema: 2` | Header version; a higher one is skipped, not guessed at. A schema-1 header reads as `for` its agent, `done` when it had `claimed:`, else `open`. |
+| `session`, `repo`, `agent` | The writing session, its repo, and the agent CLI that wrote it. |
+| `for: <agent> [<provider>]` | The session that may load it; an empty provider on either side matches. |
+| `status: open\|done\|superseded <next>` | Where it stands; only `open` loads. |
+| `continues: <file>` | The handoff the writing session loaded, which this one supersedes. |
+| `load: <session> <agent> <provider\|-> <pid>:<start> <time>` | One line per loading session. |
+| `offered: <session> <time>` | A start's offer, held until its first prompt. |
+
+**Load is a lease on the loader's process.**
+
+1. `SessionStart` takes the newest open handoff for its agent, provider and repo whose loads are all dead
+   (`HandoffHeader.Verdict`), writes an `offered` line, and tells the user it will load with their next message. A
+   dispatched child, a `resume` or `compact` start, and a session with no id load nothing.
+2. The session's first `UserPromptSubmit` replaces the offer with a `load` line holding the hook's parent pid and
+   its start token. The lease is that process: it lapses when `proc.Alive` finds the pid gone or reused.
+3. While a load's process is alive no other session loads the handoff. Each header write holds `fsx.TryLock` and
+   reads again under it, so of several simultaneous starts one loads and the rest move on to the next handoff.
+4. When every loader is gone the handoff is open again and the next start reloads it, told which session loaded it
+   before and did not finish.
+5. After two lapsed loads the handoff is paused: no start loads it, and each reports one notice naming
+   `claude-code memory handoff done <name>`. Ask for a paused handoff by name to use it anyway.
+
+**Done.** A handoff ends in one of two ways:
+
+- **Successor:** the loader's `PreCompact` or `SessionEnd` writes a new handoff with `continues` naming the loaded
+  one, and the loaded one becomes `superseded <new file>`. `SessionEnd` writes one only when the session edited files
+  or committed since its load, so an idle session chains no empty handoffs.
+- **By hand:** `claude-code memory handoff done <name>` sets `status: done` and reindexes. `memory handoff list`
+  shows each handoff's status, `for`, `continues` and loads with liveness; `memory handoff targets` lists the valid
+  agent and provider names for a `for` line.
+
+**Rotation.** `RotateBank` (run by `meditate`) moves a done or superseded handoff older than 14 days to
+`plans/<repo>/archive/handoffs/` in the same plans repo; an open or paused one never moves. Old `memory/handoffs/`
+files over 14 days go to `memory/archive/handoffs/` as before. Rotation is local; the shadows below carry the result.
 
 ## Working Memory & Optional Backends (`bank.WorkingMemory`, `internal/dbsqlx`)
 
@@ -202,6 +231,18 @@ backed by the `cli:rclone` default capability.
 (it runs `storage serve`, which reads `MEMORY_ARCHIVE_VAULT_KEY` from the vault and execs rclone; log
 `state/storage.log`) and it mounts again at every login; `unmount` stops it and removes its plist.
 
+### Shadows of the memory bank and the plans repo
+
+With off-disk archiving enabled, the same remotes also hold one-way shadows of the two local repos, `memory/` and
+`plans/`: `bank.ShadowRepos` runs `git bundle create <state dir>/shadows/<name>.bundle --all`, `git bundle verify`,
+then `rclone copyto` to `shadows/<name>.bundle` under `MEMORY_ARCHIVE_CACHE_REMOTE` and `MEMORY_ARCHIVE_REMOTE`, and
+checks the remote size with `rclone lsjson`. `<name>` is the repo folder's name plus `.bundle`.
+
+- Runs are at least `ShadowMinGap` (6 hours) apart (`state/memory/shadow.stamp`) under `state/memory/shadow.lock`;
+  with archiving off, the round reports `off-disk archive not enabled` and does nothing.
+- Shadows are never pulled, fetched or merged back: a lost machine is restored by cloning a bundle by hand. A
+  failure is returned per repo and logged by the daemon, with no retry loop.
+
 ## Bank Sharing Across Machines (`bank.ShareBank`)
 
 The bank is a git checkout. When it has an `origin` remote, the proxy daemon's debounced background job (the one
@@ -214,6 +255,11 @@ retried on a later run. Errors are logged by the daemon and never reach a hook.
   `ssh://<host>/<config dir>/state/memory/bank.git` over the tailnet.
 - The bank's `.gitattributes` sets `*.md merge=union`, so appends from two machines keep both sides.
 - `MEMORY.md`, `codegraph/` and `archive/` are per machine and untracked (`.gitignore`).
+- The plans repo is not shared: `<config dir>/plans/` is its own local git repo
+  (`make install` creates it; `.gitignore` excludes it from the config checkout). The same daemon job runs
+  `bank.SettleRepo` on it (`settle: <host>`, no pull and no push, whatever its remotes), then shadows it and the
+  bank as bundles ([Shadows](#shadows-of-the-memory-bank-and-the-plans-repo)). A checkout with no `origin` settles and
+  skips the pull and push.
 - The bank's `pre-push` hook refuses every remote whose URL does not end in `/state/memory/bank.git`.
 
 ## CLI Verbs (`claude-code memory`)
@@ -231,6 +277,9 @@ claude-code memory meditate [--apply] [--promote] [--dry-run] [--root <repo>] [-
 claude-code memory update [--root <repo>] [--cwd <dir>] [--reflect [--apply] [--from-reports]] [--dream] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory remember <text...|-> [--name N] [--type T] [--category C] [--into P] [--repo R] [--global] [--new] [--dry-run] [--description D] [--about kind:target]... [--format text|json]
 claude-code memory search <query...> [--limit N] [--bank <dir>] [--db <path>] [--format text|json]
+claude-code memory handoff list [--repo R] [--all] [--format text|json]
+claude-code memory handoff done <name> [--repo R] [--bank <dir>] [--db <path>]
+claude-code memory handoff targets
 ```
 
 There is no `/memory` slash command of the harness's own (the host's built-in `/memory` is left free); agents run

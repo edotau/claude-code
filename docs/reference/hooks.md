@@ -13,7 +13,7 @@ steps to add, change or remove a module are the rule: [rules/hooks.md](../../rul
 - **Invocation:** `.hookd <Event>` with the agent's hook payload as JSON on stdin.
 - **Listing:** `.hookd --events` prints every event some module declares, one per line: today `SessionStart`,
   `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `SubagentStart`, `SubagentStop`,
-  `PreCompact`, `Stop`, `InstructionsLoaded`.
+  `PreCompact`, `Stop`, `SessionEnd`, `InstructionsLoaded`.
 - **Registration:** `claude-code install` seeds a new `settings.json` with one `.hookd <Event>` entry per listed
   event; in an existing one it adds the entries that are missing and removes `.hookd` entries for events no module
   declares, after a backup (`rules/settings-management.md`).
@@ -108,14 +108,20 @@ prompt and registers `/dag` and `/ultra-rotate`.
 
 `remember` injects the memory index and recall, reindexes, captures and meditates (`docs/reference/memory.md`).
 On `Stop` the Open-Jev capture question runs in a detached `.hookd Stop --capture` child, outside the hook's reply.
-On `PreCompact` it also writes `memory/handoffs/<date>-session-<id8>.md` (first prompt, edited files, the session's
-commits, branch state, latest prompt, and any `ctxstore` indexed source pointers) and appends a row to
-`state/memory/compactions.jsonl`; the next `SessionStart` of
-that session names the file. `SessionStart` also loads the newest unclaimed handoff addressed to the session's agent
-(`HARNESS_HOOK_AGENT`, empty is Claude) and repo, marks it offered, and surfaces a `systemMessage` telling the user the
-staged handoff will load and execute with their next message; the session's first `UserPromptSubmit` turns the offer
-into the claim and drops a claimed handoff from the index. A compacted session's next prompt claims its own handoff,
-and a hand-written handoff gets the header fields it lacks from the writing session (`docs/reference/memory.md`).
+On `PreCompact` it also writes `plans/<repo>/handoffs/<date>-session-<id8>.md` (first prompt, edited files, the
+session's commits, branch state, latest prompt, and any `ctxstore` indexed source pointers) and appends a row to
+`state/memory/compactions.jsonl`; the next `SessionStart` of that session names the file. `SessionStart` also loads
+the newest open handoff addressed to the session's agent (`HARNESS_HOOK_AGENT`, empty is Claude) and repo whose loader
+is gone, marks it offered, and surfaces a `systemMessage` telling the user the staged handoff will load and execute
+with their next message; the session's first `UserPromptSubmit` turns the offer into a load line that leases the
+handoff to the loader's process. A handoff whose last two loads lapsed is paused and yields only a notice. A compacted
+session's next prompt retires its own handoff, and a hand-written handoff gets the header fields it lacks from the
+writing session (`docs/reference/memory.md` → Handoff lifecycle).
+
+On `SessionEnd` it writes a successor handoff when the session loaded one and then edited files or committed; the
+successor names the loaded handoff in `continues` and supersedes it. A session that loaded nothing, or did no work,
+writes none, and its load lapses with its process.
+
 After a write
 under `memory/reports/` it names the report sections the file lacks (`memo.Report.MissingIn`) as a notice.
 

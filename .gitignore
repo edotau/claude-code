@@ -7,7 +7,7 @@ state/
 settings.json
 !mods/settings.json
 
-# Plans stay local: their own git repo in plans/ (like memory/), never pushed
+# Plans stay local: plans/ is its own local git repo (like memory/), shadowed as bundles, never pushed
 /plans/
 
 # Claude Code runtime state when this checkout is ~/.claude (never committed)

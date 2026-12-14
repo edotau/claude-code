@@ -3,10 +3,12 @@
 Written by PreCompact or by hand; the next session of the `agent` CLI in this repo loads it once.
 
 ```markdown
-<!-- schema: 1 -->
+<!-- schema: 2 -->
 <!-- session: <session id> -->
 <!-- repo: <repo> -->
 <!-- agent: <claude|codex|copilot|gemini|opencode> -->
+<!-- for: <claude|codex|copilot|gemini|opencode> -->
+<!-- status: open -->
 # Session <session id> handoff
 
 ## Task
