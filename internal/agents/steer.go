@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/dispatch/coord"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 	"github.com/edotau/claude-code/internal/dispatch/live"
+	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -114,7 +116,7 @@ func SendLiveRequest(sockPath string, req live.Request) ([]event.StreamEnvelope,
 	return out, sc.Err()
 }
 
-func runAgentsSteer(_ context.Context, args []string, streams verb.IO) int {
+func runAgentsSteer(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("agents steer", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	interrupt := fs.Bool("interrupt", false, "interrupt the active turn on the held dispatch")
@@ -141,9 +143,29 @@ func runAgentsSteer(_ context.Context, args []string, streams verb.IO) int {
 	}
 	lines, err := SendLiveRequest(filepath.Join(*dir, string(id)+".sock"), req)
 	if err != nil {
+		if ok, code := trySteerPooled(ctx, id, req, err, *format, streams); ok {
+			return code
+		}
 		return verb.FailRuntime(streams, "agents steer", err)
 	}
 	return writeSteerOutput(streams, *format, lines)
+}
+
+func trySteerPooled(
+	ctx context.Context, id ids.DispatchID, req live.Request, liveErr error, format string, streams verb.IO,
+) (bool, int) {
+	if !errors.Is(liveErr, os.ErrNotExist) || req.Interrupt || !req.Steer || req.Prompt == "" {
+		return false, 0
+	}
+	steerFn := gateway.DaemonPiPoolSteer(ctx)
+	if steerFn == nil {
+		return false, 0
+	}
+	if err := steerFn(ctx, string(id), req.Prompt); err != nil {
+		return false, 0
+	}
+	ev := event.StreamEnvelope{Schema: event.StreamSchema, Kind: subagents.StreamStatus, Text: "steered pooled pi dispatch"}
+	return true, writeSteerOutput(streams, format, []event.StreamEnvelope{ev})
 }
 
 func writeSteerOutput(streams verb.IO, format string, lines []event.StreamEnvelope) int {

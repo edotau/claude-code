@@ -30,6 +30,17 @@ type WarmRequest struct {
 	Tools bool   `json:"tools"`
 }
 
+// SteerRequest delivers a mid-turn steering prompt to an active pooled worker dispatch.
+type SteerRequest struct {
+	DispatchID string `json:"dispatch_id"`
+	Message    string `json:"message"`
+}
+
+// WorkerSteerer is optionally implemented by a WorkerRunner that supports live pooled steering.
+type WorkerSteerer interface {
+	Steer(ctx context.Context, dispatchID, message string) error
+}
+
 // WorkerRunner runs one pooled RPC job and streams raw JSONL records to onLine.
 type WorkerRunner interface {
 	RunStream(ctx context.Context, req json.RawMessage, onLine func(line []byte) error) (warm bool, err error)
@@ -56,6 +67,8 @@ func (s *Server) serveWorkers(w http.ResponseWriter, r *http.Request) {
 		s.handleWorkerRun(w, r)
 	case rest == "/warm" && r.Method == http.MethodPost:
 		s.handleWorkerWarm(w, r)
+	case rest == "/steer" && r.Method == http.MethodPost:
+		s.handleWorkerSteer(w, r)
 	default:
 		http.Error(w, "method or path not allowed", http.StatusMethodNotAllowed)
 	}
@@ -68,6 +81,27 @@ func (s *Server) handleWorkerWarm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.cfg.Workers.Warm(strings.TrimSpace(req.Cwd), req.Tools)
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(`{"ok":true}` + "\n"))
+}
+
+func (s *Server) handleWorkerSteer(w http.ResponseWriter, r *http.Request) {
+	steerer, ok := s.cfg.Workers.(WorkerSteerer)
+	if !ok {
+		http.Error(w, "worker steering unsupported", http.StatusNotImplemented)
+		return
+	}
+	var req SteerRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil ||
+		strings.TrimSpace(req.DispatchID) == "" || strings.TrimSpace(req.Message) == "" {
+		http.Error(w, "invalid steer request", http.StatusBadRequest)
+		return
+	}
+	if err := steerer.Steer(r.Context(), strings.TrimSpace(req.DispatchID), req.Message); err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write([]byte(`{"ok":true}` + "\n"))
@@ -174,6 +208,32 @@ func (c *WorkerClient) Warm(ctx context.Context, cwd string, tools bool) error {
 	if resp.StatusCode/100 != 2 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return errors.New("daemon workers warm: " + strings.TrimSpace(string(msg)))
+	}
+	return nil
+}
+
+// Steer sends a mid-turn steering prompt to dispatchID on the daemon's warm worker pool.
+func (c *WorkerClient) Steer(ctx context.Context, dispatchID, message string) error {
+	raw, err := json.Marshal(SteerRequest{DispatchID: dispatchID, Message: message})
+	if err != nil {
+		return err
+	}
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+workerPathPrefix+"/steer", bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	hreq.Header.Set("Content-Type", "application/json")
+	if c.token != "" {
+		hreq.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(hreq)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return errors.New("daemon workers steer: " + strings.TrimSpace(string(msg)))
 	}
 	return nil
 }

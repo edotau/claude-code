@@ -52,6 +52,10 @@ func (a piPoolAdapter) Stats() daemon.WorkerStats {
 	return daemon.WorkerStats{Workers: st.Workers, Busy: st.Busy, Hits: st.Hits, Misses: st.Misses}
 }
 
+func (a piPoolAdapter) Steer(ctx context.Context, dispatchID, message string) error {
+	return a.pool.Steer(ctx, dispatchID, message)
+}
+
 // piModelsWatchEvery is how often the daemon checks vault-v1.db for a models or providers overlay change.
 const piModelsWatchEvery = 5 * time.Second
 
@@ -422,6 +426,18 @@ func DaemonPiPoolRun(ctx context.Context) pi.PoolRunFunc {
 	client := daemon.NewWorkerClient(addr, tok)
 	return func(ctx context.Context, req pi.PoolRequest, onLine func(line []byte) error) error {
 		return client.RunStream(ctx, req, onLine)
+	}
+}
+
+// DaemonPiPoolSteer returns a PoolSteerFunc backed by the running proxy daemon's warm Pi pool; nil when unreachable.
+func DaemonPiPoolSteer(ctx context.Context) pi.PoolSteerFunc {
+	addr, tok, ok := daemonClientAuth(ctx, route.AgentClaude)
+	if !ok {
+		return nil
+	}
+	client := daemon.NewWorkerClient(addr, tok)
+	return func(ctx context.Context, dispatchID, message string) error {
+		return client.Steer(ctx, dispatchID, message)
 	}
 }
 

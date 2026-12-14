@@ -392,6 +392,11 @@ type ipcStage struct {
 // ipcStageFile is the fallback config written beside the staged extension.
 const ipcStageFile = "ipc.json"
 
+// DefaultToolFunc returns the fallback harness CLI tool runner for tools not handled in-process.
+func DefaultToolFunc(hookBin string) func(context.Context, IPCToolArgs) (IPCToolResult, error) {
+	return execTool(harnessBin(hookBin))
+}
+
 // withFallback fills a nil Hook or Tool with the HookBin child runs, so an unwired driver keeps hooks and tools.
 func (h IPCHandlers) withFallback(hookBin string) IPCHandlers {
 	if h.Hook == nil && hookBin != "" {

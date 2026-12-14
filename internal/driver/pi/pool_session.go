@@ -21,9 +21,13 @@ var poolStatusMarker = []byte(`"pool_status"`)
 // PoolRunFunc executes one pooled Pi RPC request and streams raw JSONL records to onLine.
 type PoolRunFunc func(ctx context.Context, req PoolRequest, onLine func(line []byte) error) error
 
+// PoolSteerFunc delivers a mid-turn steering prompt to an active pooled Pi dispatch.
+type PoolSteerFunc func(ctx context.Context, dispatchID, message string) error
+
 type poolSession struct {
 	spec      subagents.LaunchSpec
 	plans     []subagents.AbilityPlan
+	steer     PoolSteerFunc
 	events    chan subagents.StreamMsg
 	done      chan struct{}
 	closed    chan struct{}
@@ -58,11 +62,11 @@ func poolRouteSurface(r route.Resolved) route.Surface {
 }
 
 func startPooled(
-	ctx context.Context, spec subagents.LaunchSpec, run PoolRunFunc, plans []subagents.AbilityPlan,
+	ctx context.Context, spec subagents.LaunchSpec, run PoolRunFunc, steer PoolSteerFunc, plans []subagents.AbilityPlan,
 ) *poolSession {
 	runCtx, cancel := context.WithCancel(ctx)
 	s := &poolSession{
-		spec: spec, plans: plans, cancel: cancel,
+		spec: spec, plans: plans, steer: steer, cancel: cancel,
 		events: make(chan subagents.StreamMsg, 256),
 		done:   make(chan struct{}), closed: make(chan struct{}),
 	}
@@ -200,9 +204,13 @@ func (s *poolSession) markCause(kind status.ErrorKind) {
 
 func (s *poolSession) Events() <-chan subagents.StreamMsg { return s.events }
 
-// Steer delivers msg to the pooled worker running this dispatch's turn through Pool.Steer.
+// Steer delivers msg to the pooled worker running this dispatch's turn through PoolSteer or Pool.Steer.
 func (s *poolSession) Steer(ctx context.Context, msg string) error {
-	return steerLivePools(ctx, string(s.spec.Trace.Dispatch), msg)
+	id := string(s.spec.Trace.Dispatch)
+	if s.steer != nil {
+		return s.steer(ctx, id, msg)
+	}
+	return steerLivePools(ctx, id, msg)
 }
 
 func (s *poolSession) Cancel(_ context.Context, _ status.CancelPhase) error {

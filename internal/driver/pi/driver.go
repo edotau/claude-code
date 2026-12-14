@@ -18,12 +18,14 @@ import (
 
 // Options tune one driver; every field may be empty.
 type Options struct {
-	CodeModeExt string                             // optional custom code-mode extension; empty uses Pi's builtin:codemode
-	HealthWait  time.Duration                      // how long Start waits for the endpoint to answer; 0 tries once
-	KeyEnv      string                             // name of the credential variable in LaunchSpec.Env; empty picks the first key-like name
-	RunRoot     string                             // parent of the private per-run directories; empty uses the system temp dir
-	SessionDir  string                             // where a named session persists; empty runs every session ephemeral
-	PoolRun     PoolRunFunc                        // optional warm Pi RPC worker pool client hosted by the proxy daemon
+	CodeModeExt string        // optional custom code-mode extension; empty uses Pi's builtin:codemode
+	HealthWait  time.Duration // how long Start waits for the endpoint to answer; 0 tries once
+	KeyEnv      string        // name of the credential variable in LaunchSpec.Env; empty picks the first key-like name
+	RunRoot     string        // parent of the private per-run directories; empty uses the system temp dir
+	SessionDir  string        // where a named session persists; empty runs every session ephemeral
+	PoolRun     PoolRunFunc   // optional warm Pi RPC worker pool client hosted by the proxy daemon
+	PoolSteer   PoolSteerFunc
+	IPC         IPCHandlers
 	Facts       func(route.ModelID) PoolModelFacts // catalog facts for a cold run's models.json; nil means none
 	// Instructions are files appended to a tools-on leaf's system prompt; named files keep --no-context-files.
 	Instructions []string
@@ -89,7 +91,7 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 	if reviewer {
 		spec.ReadOnly, spec.Tools, spec.Abilities, spec.SessionID = true, false, nil, ""
 	} else if canUsePool(d, spec) {
-		return startPooled(ctx, spec, d.opts.PoolRun, resolveAbilities(spec.Abilities, d.opts.CodeModeExt)), nil
+		return startPooled(ctx, spec, d.opts.PoolRun, d.opts.PoolSteer, resolveAbilities(spec.Abilities, d.opts.CodeModeExt)), nil
 	}
 	keyEnv := keyEnvName(d.opts.KeyEnv, spec.Env)
 	var facts PoolModelFacts
@@ -125,7 +127,7 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 		}
 		cmd.Env = append(cmd.Env, "CODEMODE="+mode)
 	}
-	s, err := launch(ctx, cmd, dir, spec, resolveAbilities(spec.Abilities, d.opts.CodeModeExt))
+	s, err := launch(ctx, cmd, dir, spec, resolveAbilities(spec.Abilities, d.opts.CodeModeExt), d.opts.IPC)
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, err

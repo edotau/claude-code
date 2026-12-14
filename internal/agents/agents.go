@@ -133,12 +133,19 @@ func NewDriverRegistry() (*drivers.Registry, func(), error) {
 	}
 	piBin := gateway.VendorBin(gateway.PiBinName)
 	piPool := gateway.DaemonPiPoolRun(context.Background())
+	piSteer := gateway.DaemonPiPoolSteer(context.Background())
+	piIPC, closeIPC := newPiIPCHandlers(gateway.PiHookBin())
+	closeReg = func() {
+		closeIPC()
+		_ = oc.Close()
+	}
 	piFacts := gateway.ColdPiFacts()
 	for _, agent := range []route.AgentID{
 		route.AgentClaude, route.AgentCodex, route.AgentCopilot, route.AgentGemini, route.AgentOpencode,
 	} {
-		d, err := pi.New(agent, piBin, pi.Options{KeyEnv: launch.DispatchTokenEnv, PoolRun: piPool, Facts: piFacts,
-			SessionDir: gateway.PiSessionDir(), Instructions: gateway.PiInstructionFiles(), HookBin: gateway.PiHookBin()})
+		d, err := pi.New(agent, piBin, pi.Options{KeyEnv: launch.DispatchTokenEnv, PoolRun: piPool, PoolSteer: piSteer,
+			IPC: piIPC, Facts: piFacts, SessionDir: gateway.PiSessionDir(), Instructions: gateway.PiInstructionFiles(),
+			HookBin: gateway.PiHookBin()})
 		if err != nil {
 			closeReg()
 			return nil, nil, err

@@ -72,7 +72,9 @@ func (t *tail) String() string {
 }
 
 // launch starts cmd and the goroutines that feed the prompt, read events and watch ctx.
-func launch(ctx context.Context, cmd *exec.Cmd, dir string, spec subagents.LaunchSpec, plans []subagents.AbilityPlan) (*session, error) {
+func launch(
+	ctx context.Context, cmd *exec.Cmd, dir string, spec subagents.LaunchSpec, plans []subagents.AbilityPlan, ipc IPCHandlers,
+) (*session, error) {
 	proc.PrepareGroup(cmd)
 	cmd.WaitDelay = exitGrace
 	stdin, err := cmd.StdinPipe()
@@ -86,7 +88,7 @@ func launch(ctx context.Context, cmd *exec.Cmd, dir string, spec subagents.Launc
 	s := &session{cmd: cmd, stdin: stdin, dir: dir, spec: spec, plans: plans, scrub: scrubber(spec.Env),
 		events: make(chan subagents.StreamMsg, 256), done: make(chan struct{}), closed: make(chan struct{}),
 		cmdCh: make(chan workerCmd), quit: make(chan struct{})}
-	setup, err := s.startIPC(cmd)
+	setup, err := s.startIPC(cmd, ipc)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +116,7 @@ func scrubber(env []string) *redact.Scrubber {
 }
 
 // startIPC serves the staged extension's socket and returns the /turn-setup prompt the run sends first.
-func (s *session) startIPC(cmd *exec.Cmd) (string, error) {
+func (s *session) startIPC(cmd *exec.Cmd, ipc IPCHandlers) (string, error) {
 	if s.dir == "" {
 		return "", nil
 	}
@@ -125,7 +127,7 @@ func (s *session) startIPC(cmd *exec.Cmd) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if s.mux, s.scratch, err = startStagedMux(s.dir, IPCHandlers{}); err != nil {
+	if s.mux, s.scratch, err = startStagedMux(s.dir, ipc); err != nil {
 		return "", err
 	}
 	cmd.Env = append(cmd.Env, s.mux.Env())
