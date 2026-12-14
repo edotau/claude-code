@@ -84,7 +84,8 @@ func TestSupervisorSchemaRepairAndSessionIndex(t *testing.T) {
 	if res.Completion.Status != status.DispatchOK {
 		t.Fatalf("status = %s, want ok (err=%q)", res.Completion.Status, res.Completion.Error)
 	}
-	if len(drv.prompts) != 2 || !strings.Contains(drv.prompts[1], "Repair the JSON output") {
+	if len(drv.prompts) != 2 || !strings.Contains(drv.prompts[1], "does not match the required schema") ||
+		!strings.Contains(drv.prompts[1], "not valid json at all") || strings.Contains(drv.prompts[1], "do the thing") {
 		t.Fatalf("expected 1 repair retry, got %d prompts", len(drv.prompts))
 	}
 	if res.Completion.Handback == nil || res.Completion.Handback.Summary != "repaired" {

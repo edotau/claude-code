@@ -91,8 +91,7 @@ func (r *dispatchRun) repairAnswer(ctx context.Context, out hopOutcome, tries []
 		return failSchema(out, firstErr), tries
 	}
 	prevPrompt := r.spec.Prompt
-	r.spec.Prompt = prevPrompt + "\n\nRepair the JSON output only so it matches the required schema. Validation error: " +
-		firstErr.Error() + "\nRequired schema: " + string(r.spec.OutputSchema)
+	r.spec.Prompt = repairPrompt(out.answer, firstErr, r.spec.OutputSchema)
 	repaired := r.hop(ctx, len(tries)+1, out.try.Route)
 	r.spec.Prompt = prevPrompt
 	repaired.try.Usage = repaired.usage
@@ -106,6 +105,20 @@ func (r *dispatchRun) repairAnswer(ctx context.Context, out hopOutcome, tries []
 	}
 	repaired.structured, repaired.handback = raw, hb
 	return repaired, tries
+}
+
+// maxRepairAnswer bounds the earlier answer a repair turn quotes, so a long transcript cannot crowd out the schema.
+const maxRepairAnswer = 16 << 10
+
+// repairPrompt asks a fresh turn to reshape the earlier answer, which it quotes, and not to redo the task.
+func repairPrompt(answer string, err error, schema []byte) string {
+	if len(answer) > maxRepairAnswer {
+		answer = answer[len(answer)-maxRepairAnswer:]
+	}
+	return "Your previous answer to a task is quoted below. Its final JSON object does not match the required " +
+		"schema. Do not redo the task or change any file: return the same report as one JSON object that matches " +
+		"the schema, moving anything the schema has no field for into summary or unfixed.\nValidation error: " +
+		err.Error() + "\nRequired schema: " + string(schema) + "\nPrevious answer:\n" + answer
 }
 
 func failSchema(out hopOutcome, err error) hopOutcome {
