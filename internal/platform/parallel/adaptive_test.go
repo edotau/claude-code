@@ -445,14 +445,18 @@ func BenchmarkAdaptiveLimiterContended(b *testing.B) {
 func BenchmarkAdaptiveBurstVsStatic(b *testing.B) {
 	up := &simUpstream{capacity: 10, baseDelay: 2 * time.Millisecond, queueStep: time.Millisecond}
 	b.Run("Static5", func(b *testing.B) {
+		var wall time.Duration
 		for b.Loop() {
-			runFixedWorkload(5, 30, up)
+			wall += runFixedWorkload(5, 30, up).wall
 		}
+		b.ReportMetric(float64(wall.Nanoseconds())/float64(b.N), "sim-ns/op")
 	})
 	b.Run("Adaptive2to12", func(b *testing.B) {
+		var wall time.Duration
 		for b.Loop() {
-			runLimiterWorkload(AdaptiveConfig{Min: 2, Initial: 5, Max: 12, Cooldown: time.Millisecond}, 30, up)
+			wall += runLimiterWorkload(AdaptiveConfig{Min: 2, Initial: 5, Max: 12, Cooldown: time.Millisecond}, 30, up).wall
 		}
+		b.ReportMetric(float64(wall.Nanoseconds())/float64(b.N), "sim-ns/op")
 	})
 }
 
@@ -465,20 +469,26 @@ func BenchmarkAdaptiveBrownoutVsStaticAndForge(b *testing.B) {
 		queueStep: 200 * time.Microsecond, throttleWait: 200 * time.Microsecond,
 	}
 	b.Run("Static12", func(b *testing.B) {
+		var wall time.Duration
 		for b.Loop() {
-			runFixedWorkload(12, 18, up)
+			wall += runFixedWorkload(12, 18, up).wall
 		}
+		b.ReportMetric(float64(wall.Nanoseconds())/float64(b.N), "sim-ns/op")
 	})
 	b.Run("Forge1_5x", func(b *testing.B) {
+		var wall time.Duration
 		for b.Loop() {
-			runForgeWorkload(6, 12, 18, up)
+			wall += runForgeWorkload(6, 12, 18, up).wall
 		}
+		b.ReportMetric(float64(wall.Nanoseconds())/float64(b.N), "sim-ns/op")
 	})
 	b.Run("AdaptiveAIMDGradient2", func(b *testing.B) {
+		var wall time.Duration
 		for b.Loop() {
-			runLimiterWorkload(AdaptiveConfig{
+			wall += runLimiterWorkload(AdaptiveConfig{
 				Min: 2, Initial: 6, Max: 12, Cooldown: time.Millisecond, ThrottleCooldown: 500 * time.Microsecond,
-			}, 18, up)
+			}, 18, up).wall
 		}
+		b.ReportMetric(float64(wall.Nanoseconds())/float64(b.N), "sim-ns/op")
 	})
 }
