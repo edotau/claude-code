@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/route"
 )
 
@@ -76,6 +77,7 @@ type HandoffHeader struct {
 	Target    HandoffTarget `json:"target"`
 	Status    HandoffStatus `json:"status"`
 	Continues string        `json:"continues,omitempty"`
+	Owner     ids.TaskRef   `json:"owner,omitempty"`
 	Session   string        `json:"session,omitempty"`
 	Repo      string        `json:"repo,omitempty"`
 	Loads     []HandoffLoad `json:"loads,omitempty"`
@@ -151,7 +153,7 @@ func (h HandoffHeader) walkHeader(lines []string, fn func(i int, line string)) {
 func (h HandoffHeader) Owns(line string) bool {
 	line = strings.TrimSpace(line)
 	key, _, ok := h.commentKV(line)
-	keys := []string{"schema", "session", "repo", "agent", "for", "status", "continues", "load", "claimed", "offered"}
+	keys := []string{"schema", "session", "repo", "agent", "for", "status", "continues", "owner", "load", "claimed", "offered"}
 	return ok && slices.Contains(keys, key)
 }
 
@@ -184,6 +186,10 @@ func (h *HandoffHeader) set(key, val string) {
 		h.Status = HandoffStatus(strings.ToLower(h.firstField(val)))
 	case "continues":
 		h.Continues = val
+	case "owner":
+		if ref := ids.TaskRef(val); ref.IsValid() {
+			h.Owner = ref
+		}
 	case "load":
 		if l, ok := h.parseLoad(val); ok {
 			h.Loads = append(h.Loads, l)
@@ -260,6 +266,9 @@ func (h HandoffHeader) Render() string {
 	}
 	b.WriteString("<!-- agent: " + string(h.Agent) + " -->\n")
 	b.WriteString(h.forLine() + "\n")
+	if h.Owner != "" {
+		b.WriteString("<!-- owner: " + string(h.Owner) + " -->\n")
+	}
 	status := h.Status
 	if status == "" {
 		status = HandoffOpen
@@ -299,8 +308,8 @@ func (c HandoffClaim) OfferLine() string {
 // matches), this session did not write it, it is not already offered to this session, and no load's loader is alive.
 // alive reports a load's loader still running; nil counts every loader as gone. When none is alive the loads are
 // returned as lapsed, and the last two lapsed pause the handoff.
-func (h HandoffHeader) Verdict(t HandoffTarget, repo, session string, alive func(HandoffLoad) bool) Verdict {
-	if reason := h.mismatch(t, repo, session); reason != "" {
+func (h HandoffHeader) Verdict(t HandoffTarget, owner ids.TaskRef, repo, session string, alive func(HandoffLoad) bool) Verdict {
+	if reason := h.mismatch(t, owner, repo, session); reason != "" {
 		return Verdict{Reason: reason}
 	}
 	for _, l := range h.Loads {
@@ -321,7 +330,8 @@ func (h HandoffHeader) Verdict(t HandoffTarget, repo, session string, alive func
 }
 
 // mismatch is the one-word reason the handoff is not for this session, or "" when it addresses it.
-func (h HandoffHeader) mismatch(t HandoffTarget, repo, session string) string {
+func (h HandoffHeader) mismatch(t HandoffTarget, owner ids.TaskRef, repo, session string) string {
+	sameOwner := h.Owner != "" && owner == h.Owner
 	switch {
 	case !t.Valid():
 		return "target"
@@ -331,9 +341,11 @@ func (h HandoffHeader) mismatch(t HandoffTarget, repo, session string) string {
 		return "repo"
 	case h.Status != HandoffOpen:
 		return "status"
-	case h.Target.Agent != t.Agent:
+	case h.Owner != "" && owner != "" && owner != h.Owner:
+		return "owner"
+	case !sameOwner && h.Target.Agent != t.Agent:
 		return "agent"
-	case h.Target.Provider != "" && t.Provider != "" && h.Target.Provider != t.Provider:
+	case !sameOwner && h.Target.Provider != "" && t.Provider != "" && h.Target.Provider != t.Provider:
 		return "provider"
 	case session != "" && h.Session == session:
 		return "writer"

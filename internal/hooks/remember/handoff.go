@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -47,8 +49,17 @@ type handoffFacts struct {
 	agent                          route.AgentID // the CLI whose next session loads this handoff
 	provider                       route.ProviderID
 	continues                      string
+	owner                          ids.TaskRef
 	dirty                          int
 	at                             time.Time
+}
+
+// ownerRef is the plan task this process works on, from the environment; empty when unset or malformed.
+func ownerRef() ids.TaskRef {
+	if ref := ids.TaskRef(strings.TrimSpace(os.Getenv(subagents.OwnerEnv))); ref.IsValid() {
+		return ref
+	}
+	return ""
 }
 
 // handoffRow is the part of one transcript JSONL row a handoff reads.
@@ -149,7 +160,7 @@ func (h *handler) supersedeHandoff(path, session, next string) {
 
 func (h *handler) collectHandoff(ctx context.Context, in event.HookInput) handoffFacts {
 	_, repo := repoOf(in.CWD)
-	f := handoffFacts{session: in.SessionID, at: h.opts.Now(), trigger: in.Trigger, repo: repo, agent: h.sessionAgent()}
+	f := handoffFacts{session: in.SessionID, at: h.opts.Now(), trigger: in.Trigger, repo: repo, agent: h.sessionAgent(), owner: ownerRef()}
 	scrub := func(s string) string { return textx.Truncate(h.opts.Scrubber.String(oneLine(s)), handoffText) }
 	head := transcriptRows(headText(in.TranscriptPath, handoffHead))
 	var firstPrompt, latestPrompt string
@@ -301,7 +312,7 @@ func renderHandoff(f handoffFacts) string {
 	// Comments, not frontmatter, so the handoff stays a record and out of recall.
 	b.WriteString(memo.HandoffHeader{
 		Agent: f.agent, Target: memo.HandoffTarget{Agent: f.agent, Provider: f.provider}, Status: memo.HandoffOpen,
-		Continues: f.continues, Session: f.session, Repo: f.repo,
+		Continues: f.continues, Owner: f.owner, Session: f.session, Repo: f.repo,
 	}.Render())
 	fmt.Fprintf(&b, "# Session %s handoff\n", f.session)
 	section := func(title string, rows []string) {
