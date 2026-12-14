@@ -41,7 +41,11 @@ func (s WorkStatus) Logged() bool { return s.IsValid() && s != WorkReady }
 // CanMoveTo reports whether the state machine has an edge from s to next.
 func (s WorkStatus) CanMoveTo(next WorkStatus) bool {
 	if next == WorkCanceled {
-		return s.IsValid() && !s.Terminal()
+		switch s {
+		case WorkPending, WorkReady, WorkBlocked, WorkRunning:
+			return true
+		}
+		return false
 	}
 	switch s {
 	case WorkPending:

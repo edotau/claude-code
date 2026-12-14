@@ -22,7 +22,13 @@ func (s DispatchStatus) IsValid() bool {
 }
 
 // Terminal reports any status but running; a lost dispatch may still write ok or failed later.
-func (s DispatchStatus) Terminal() bool { return s.IsValid() && s != DispatchRunning }
+func (s DispatchStatus) Terminal() bool {
+	switch s {
+	case DispatchOK, DispatchFailed, DispatchCanceled, DispatchLost:
+		return true
+	}
+	return false
+}
 
 // CanMoveTo reports whether the state machine has an edge from s to next; "" is a record not yet written.
 func (s DispatchStatus) CanMoveTo(next DispatchStatus) bool {
