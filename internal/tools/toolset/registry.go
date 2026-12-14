@@ -384,10 +384,17 @@ type toolCache struct {
 	ttl     time.Duration
 	maxSize int
 	entries map[string]cachedToolResult
+	order   []cacheSlot
+	head    int
+}
+
+type cacheSlot struct {
+	key string
+	exp time.Time
 }
 
 func newToolCache(ttl time.Duration, maxSize int) *toolCache {
-	return &toolCache{ttl: ttl, maxSize: maxSize, entries: make(map[string]cachedToolResult)}
+	return &toolCache{ttl: ttl, maxSize: maxSize, entries: make(map[string]cachedToolResult, maxSize)}
 }
 
 func (c *toolCache) get(key []byte) (map[string]any, bool) {
@@ -409,34 +416,50 @@ func (c *toolCache) put(key []byte, val map[string]any) {
 	cached := cloneMap(val)
 	storedKey := string(key)
 	now := time.Now()
+	exp := now.Add(c.ttl)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if _, exists := c.entries[storedKey]; !exists && len(c.entries) >= c.maxSize {
-		c.evictOneLocked(now)
+		c.evictOneLocked()
 	}
-	c.entries[storedKey] = cachedToolResult{value: cached, expiresAt: now.Add(c.ttl)}
+	c.entries[storedKey] = cachedToolResult{value: cached, expiresAt: exp}
+	c.order = append(c.order, cacheSlot{key: storedKey, exp: exp})
+	if len(c.order)-c.head > 4*c.maxSize+16 {
+		c.compactLocked()
+	}
 }
 
-func (c *toolCache) evictOneLocked(now time.Time) {
-	var oldestKey string
-	var oldestExp time.Time
-	for k, ent := range c.entries {
-		if now.After(ent.expiresAt) {
-			delete(c.entries, k)
-			return
-		}
-		if oldestKey == "" || ent.expiresAt.Before(oldestExp) {
-			oldestKey, oldestExp = k, ent.expiresAt
+func (c *toolCache) evictOneLocked() {
+	for c.head < len(c.order) {
+		slot := c.order[c.head]
+		c.order[c.head] = cacheSlot{}
+		c.head++
+		if ent, ok := c.entries[slot.key]; ok && ent.expiresAt.Equal(slot.exp) {
+			delete(c.entries, slot.key)
+			break
 		}
 	}
-	if oldestKey != "" {
-		delete(c.entries, oldestKey)
+	if c.head == len(c.order) {
+		c.order, c.head = c.order[:0], 0
 	}
+}
+
+func (c *toolCache) compactLocked() {
+	live := c.order[:0]
+	for _, slot := range c.order[c.head:] {
+		if ent, ok := c.entries[slot.key]; ok && ent.expiresAt.Equal(slot.exp) {
+			live = append(live, slot)
+		}
+	}
+	clear(c.order[len(live):])
+	c.order, c.head = live, 0
 }
 
 func (c *toolCache) clear() {
 	c.mu.Lock()
 	clear(c.entries)
+	clear(c.order)
+	c.order, c.head = c.order[:0], 0
 	c.mu.Unlock()
 }
 
