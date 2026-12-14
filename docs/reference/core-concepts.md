@@ -2,7 +2,8 @@
 
 High-level map of the building blocks in `claude-code` and how they compose across the 14-layer architecture
 ([layers.md](layers.md)). For machine setup and config paths, see [setup.md](setup.md); for System One and Jev
-decision architecture, see [system-one.md](system-one.md).
+decision architecture, see [system-one.md](system-one.md); for upstream project credits and adapted vocabulary/schema
+mappings, see [lineage-and-vocabulary.md](lineage-and-vocabulary.md).
 
 ## Components at a Glance
 

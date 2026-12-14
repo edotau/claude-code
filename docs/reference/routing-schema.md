@@ -8,9 +8,9 @@ Reference specification uniting three architectural pillars — **TypeSafe Syste
 routing**, and **AgenticGoKit composable Go concurrency** — with our five typed external agents
 (`agents/*.md`) and a single provider-agnostic payload schema (`provider -> profiles -> agents -> models`).
 
-Related references: [core-concepts.md](core-concepts.md), [providers.md](providers.md),
-[system-one.md](system-one.md), [workflow.md](workflow.md), [agents.md](agents.md), [setup.md](setup.md),
-[layers.md](layers.md).
+Related references: [core-concepts.md](core-concepts.md), [lineage-and-vocabulary.md](lineage-and-vocabulary.md),
+[providers.md](providers.md), [system-one.md](system-one.md), [workflow.md](workflow.md), [agents.md](agents.md),
+[setup.md](setup.md), [layers.md](layers.md).
 
 ---
 
@@ -38,6 +38,9 @@ Related references: [core-concepts.md](core-concepts.md), [providers.md](provide
 | **TypeSafe / System One** | [How to Build with System One](https://docs.typesafe.ai/concepts/how-to-build-with-system-one), [Advanced Structure](https://docs.typesafe.ai/primitives/advanced) | Go owns deterministic control flow, validation, and concurrency; models answer narrow, schema-constrained atomic questions (`Choice`, `Score`, `Noul`) over decomposed JSON state | `internal/platform/jev`, `internal/assets/decisions/defaults.json`, [system-one.md](system-one.md) |
 | **Noodle Routing & Pipelines** | [Model Routing](https://poteto.github.io/noodle/cookbook/model-routing.html), [Multi-Stage Pipeline](https://poteto.github.io/noodle/cookbook/multi-stage-pipeline.html), [noodle repo](https://github.com/poteto/noodle/tree/main) | Baseline default route plus per-stage overrides; sequential stages (`execute -> gate -> review -> land`) share one worktree while independent orders run concurrently | `internal/tools/skilldoc`, `internal/workflow`, `internal/dispatch/lane`, [workflow.md](workflow.md) |
 | **AgenticGoKit Concurrency** | [v1beta/workflow.go](https://github.com/AgenticGoKit/AgenticGoKit/blob/master/v1beta/workflow.go), [agents/parallel.go](https://github.com/AgenticGoKit/AgenticGoKit/blob/master/internal/agents/parallel.go) | Unified `Goroutines`, `ConcurrentAgent`, `Parallel`, `DAG`, and `Loop` modes with explicit exit reasons, non-blocking streams, and clone-on-handoff state isolation | `internal/workflow`, `internal/platform/parallel`, `internal/bank` |
+
+For full upstream credits (including EGM `elephant-goldfish-model` and Go survey projects), adapted schema mappings,
+and verb/flag guardrails, see [lineage-and-vocabulary.md](lineage-and-vocabulary.md).
 
 ### Pillar 1 — TypeSafe / System One (Code Owns Control Flow)
 
