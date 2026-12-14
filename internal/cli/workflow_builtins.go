@@ -17,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/dispatch/plan"
 	"github.com/edotau/claude-code/internal/dispatch/review"
 	"github.com/edotau/claude-code/internal/gateway"
+	"github.com/edotau/claude-code/internal/ops/docsweep"
 	"github.com/edotau/claude-code/internal/tools/analyze"
 	"github.com/edotau/claude-code/internal/tools/browser"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
@@ -98,6 +99,12 @@ func registerSharedMemoryAndAnalyzeTools(reg *toolset.Registry) {
 	registerLazyFuncTool(reg, analyze.NewVerifyTool().Spec(), func() (capability.FunctionTool, error) {
 		return analyze.NewVerifyTool(), nil
 	})
+	registerLazyFuncTool(reg, analyze.NewScanCommentsTool().Spec(), func() (capability.FunctionTool, error) {
+		return analyze.NewScanCommentsTool(), nil
+	})
+	registerLazyFuncTool(reg, analyze.NewCheckCommentsTool().Spec(), func() (capability.FunctionTool, error) {
+		return analyze.NewCheckCommentsTool(), nil
+	})
 	registerLazyFuncTool(reg, plan.NewCheckPlansTool().Spec(), func() (capability.FunctionTool, error) {
 		return plan.NewCheckPlansTool(), nil
 	})
@@ -164,6 +171,9 @@ func defaultWorkflowBuiltins(gb GraphBackend) *workflow.Registry {
 	// Bind bench and verify directly on Builtins so workflow stage timeouts apply instead of SharedToolTimeout (30s).
 	registerFunctionToolBuiltin(reg, analyze.NewBenchTool())
 	registerFunctionToolBuiltin(reg, analyze.NewVerifyTool())
+	registerFunctionToolBuiltin(reg, analyze.NewScanCommentsTool())
+	registerFunctionToolBuiltin(reg, analyze.NewCheckCommentsTool())
+	docsweep.RegisterBuiltins(reg, gb)
 	eval.RegisterBuiltins(reg, eval.BuiltinDeps{
 		Tools:    sharedToolRegistry(),
 		Resolve:  gateway.ResolveOverlay,

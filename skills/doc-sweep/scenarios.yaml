@@ -1,0 +1,110 @@
+schema: 1
+skill: doc-sweep
+description: Replay evals for codegraph comment scope expansion, stale-symbol filtering, and dry-run pipeline execution
+scenarios:
+  - scenario_id: scan-clean-docsweep-package
+    description: Scope dry-run on internal/ops/docsweep reports zero comment violations on our own compliant files
+    eval_type: replay
+    step: scope
+    input:
+      targets: internal/ops/docsweep
+      hops: 0
+      dry_run: true
+    assertions:
+      - type: schema_valid
+      - type: field
+        path: violation_count
+        equals: 0
+      - type: field
+        path: early_done
+        equals: true
+
+  - scenario_id: graph-hop-expansion-discovers-neighbors
+    description: 1-hop codegraph expansion from internal/platform/host/pkgmgr.go includes connected importer files
+    eval_type: replay
+    step: scope
+    input:
+      targets: internal/platform/host/pkgmgr.go
+      hops: 1
+      dry_run: true
+    assertions:
+      - type: schema_valid
+      - type: field
+        path: early_done
+        equals: true
+      - type: field
+        path: touched_files
+        min_items: 2
+
+  - scenario_id: report-filters-stale-and-trivial
+    description: docsweep.report drops nonexistent symbols and trivial claims while retaining verified [TAG] entries
+    eval_type: replay
+    step: report
+    input:
+      dry_run: true
+      tag: SWEEP_TEST
+      slug: replay-check
+      candidates:
+        - symbol: sym:internal/ops/docsweep.BuildScope
+          file: internal/ops/docsweep/scope.go
+          line: 25
+          tag: "[INVARIANT]"
+          disposition: retain
+          claim: Populates disjoint Slice.Workdir per part so fan_out never overlaps workdirs
+          evidence: Verified in scope.go provisionSweepLanes
+        - symbol: sym:internal/ops/docsweep.DeletedGhostFunc
+          file: internal/ops/docsweep/scope.go
+          line: 999
+          tag: "[GOTCHA]"
+          disposition: retain
+          claim: Ghost helper that no longer exists
+          evidence: Old comment
+        - symbol: sym:internal/ops/docsweep.BuildScope
+          file: internal/ops/docsweep/scope.go
+          line: 30
+          tag: "[NOTE]"
+          disposition: drop_trivial
+          claim: Increment counter by one
+          evidence: Narrates code
+    assertions:
+      - type: schema_valid
+      - type: field
+        path: total_candidates
+        equals: 3
+      - type: field
+        path: retained_count
+        equals: 1
+      - type: field
+        path: dropped_stale
+        equals: 1
+      - type: field
+        path: dropped_trivial
+        equals: 1
+      - type: field
+        path: tags_used
+        min_items: 1
+
+  - scenario_id: full-dry-run-pipeline
+    description: Dry-run workflow skips sweep/merge/report/validate and runs scenario regression gate cleanly
+    eval_type: replay
+    input:
+      targets: internal/ops/docsweep
+      hops: 0
+      dry_run: true
+      eval_skills: codegraph
+    assertions:
+      - type: field
+        path: scope.early_done
+        equals: true
+      - type: field
+        path: scope.violation_count
+        equals: 0
+      - type: field
+        path: gate.eval_ok
+        equals: true
+      - type: field
+        path: gate.round_ok
+        equals: true
+      - type: not_run
+        step: sweep
+        message: sweep must not run during dry_run

@@ -103,6 +103,7 @@ __pycache__/
 !/skills/benchmark
 !/skills/codegraph
 !/skills/dbx-expert
+!/skills/doc-sweep
 !/skills/evaluate-code
 !/skills/golang
 !/skills/magnitude

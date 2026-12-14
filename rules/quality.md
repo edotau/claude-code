@@ -53,11 +53,12 @@ A change is lint clean when each of these reports nothing on the files it touche
 Owner, 2026-12-14; scan `stray-comment` denies any other added comment, in every language:
 
 - **Allowed:** one line, `<= 120` characters, directly above the start of a declaration (function, method, type,
-  class, recipe, top-level key or section) or as the package doc, in the language's doc form (Go `//`, Python a
-  one-line `"""docstring"""` inside the `def`/`class`, TS/JS `//` or `/** */`, `#` in shell, Make and YAML). It
-  states the declaration's purpose, args, usage or return value; never narrate what the code already says.
-- **Denied:** comments inside blocks, trailing comments, and comment or docstring blocks over one line. Tool directives
-  (`//go:build`, `//nolint`, `# noqa`, `eslint-disable`, shebangs) are not comments and stay.
+  class, recipe, top-level key or section) or as the package/module doc, in the language's doc form (Go `//`, TS/JS
+  `//` or `/** */`, `#` in shell, Make and YAML). In Python, module docstrings are one line (`<= 120` chars) and
+  `def`/`class` docstrings are either one line (`<= 120` chars) or a one-line summary (`<= 120` chars) followed by
+  `Args:` / `Returns:` / `Raises:` entries (`<= 120` chars per line). Never narrate what the code already says.
+- **Denied:** comments inside blocks, trailing comments, and unstructured multi-line comment or docstring blocks. Tool
+  directives (`//go:build`, `//nolint`, `# noqa`, `eslint-disable`, shebangs) are not comments and stay.
 - **Other context** (why a choice was made, invariants, gotchas) goes in `memory/` notes (`pkg:`, `file:`, `sym:`
   links) or `docs/reference/`.
 - **Existing comments** stay until their code is touched; an edit removes or moves the ones around what it changes.

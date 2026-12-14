@@ -14,7 +14,9 @@ const (
 	// ToolNameBench runs language-agnostic benchmarks, compares deltas, and checks convergence.
 	ToolNameBench = "analyze.bench"
 	// ToolNameVerify runs build, vet, test, and benchmark regression checks.
-	ToolNameVerify = "analyze.verify"
+	ToolNameVerify        = "analyze.verify"
+	ToolNameScanComments  = "analyze.scan_comments"
+	ToolNameCheckComments = "analyze.check_comments"
 )
 
 // CheckMarkdownTool adapts CheckMarkdown to capability.FunctionTool.
@@ -204,6 +206,92 @@ func (VerifyTool) Call(ctx context.Context, args map[string]any) (map[string]any
 		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: ToolNameVerify, Message: err.Error(), Inner: err}
 	}
 	return encodeAnalyzeStruct(ToolNameVerify, rep)
+}
+
+// ScanCommentsTool adapts ScanComments to capability.FunctionTool.
+type ScanCommentsTool struct{}
+
+// NewScanCommentsTool constructs the analyze.scan_comments FunctionTool.
+func NewScanCommentsTool() ScanCommentsTool { return ScanCommentsTool{} }
+
+func (ScanCommentsTool) Name() string { return ToolNameScanComments }
+
+func (ScanCommentsTool) Spec() capability.ToolSpec {
+	return capability.ToolSpec{
+		Name:        ToolNameScanComments,
+		Description: "scan source files for comments, docstrings, and declaration-only compliance",
+		Access:      capability.AccessRead,
+		Idempotent:  true,
+	}
+}
+
+func (ScanCommentsTool) InputSchema() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"root":  map[string]any{"type": "string", "description": "repository root directory"},
+			"paths": map[string]any{"description": "target files or directories (string or array)"},
+		},
+	}
+}
+
+func (ScanCommentsTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
+	return callCommentScanTool(ctx, ToolNameScanComments, args, false)
+}
+
+// CheckCommentsTool adapts CheckComments to capability.FunctionTool.
+type CheckCommentsTool struct{}
+
+// NewCheckCommentsTool constructs the analyze.check_comments FunctionTool.
+func NewCheckCommentsTool() CheckCommentsTool { return CheckCommentsTool{} }
+
+func (CheckCommentsTool) Name() string { return ToolNameCheckComments }
+
+func (CheckCommentsTool) Spec() capability.ToolSpec {
+	return capability.ToolSpec{
+		Name:        ToolNameCheckComments,
+		Description: "check source files for comment and docstring policy violations",
+		Access:      capability.AccessRead,
+		Idempotent:  true,
+	}
+}
+
+func (CheckCommentsTool) InputSchema() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"root":  map[string]any{"type": "string", "description": "repository root directory"},
+			"paths": map[string]any{"description": "target files or directories (string or array)"},
+		},
+	}
+}
+
+func (CheckCommentsTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
+	return callCommentScanTool(ctx, ToolNameCheckComments, args, true)
+}
+
+func callCommentScanTool(ctx context.Context, tool string, args map[string]any, violationsOnly bool) (map[string]any, error) {
+	var in struct {
+		Root  string        `json:"root"`
+		Paths stringOrSlice `json:"paths"`
+	}
+	if err := decodeAnalyzeArgs(tool, args, &in); err != nil {
+		return nil, err
+	}
+	opts := CommentScanOptions{Root: in.Root, Paths: in.Paths}
+	var (
+		rep CommentScanReport
+		err error
+	)
+	if violationsOnly {
+		rep, err = CheckComments(ctx, opts)
+	} else {
+		rep, err = ScanComments(ctx, opts)
+	}
+	if err != nil {
+		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: tool, Message: err.Error(), Inner: err}
+	}
+	return encodeAnalyzeStruct(tool, rep)
 }
 
 type stringOrSlice []string

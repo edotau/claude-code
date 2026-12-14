@@ -259,7 +259,7 @@ func (st commentStyle) declAt(cur []string, i int) bool {
 	return slices.ContainsFunc(st.decl, func(re *regexp.Regexp) bool { return re.MatchString(cur[i]) })
 }
 
-// pyDocstring reports whether line i opens a docstring and, if so, whether it is one line in a def, class or module.
+// pyDocstring checks whether line i opens a valid 1-line module doc or structured def/class docstring.
 func pyDocstring(cur []string, i int) (doc, ok bool) {
 	t := strings.TrimSpace(cur[i])
 	m := pyDocOpen.FindStringSubmatch(t)
@@ -272,7 +272,82 @@ func pyDocstring(cur []string, i int) (doc, ok bool) {
 	}
 	body := t[len(m[0]):]
 	oneLine := len(body) >= 3 && strings.HasSuffix(body, m[1]) && !strings.Contains(body[:len(body)-3], m[1])
-	return true, oneLine && !pyControl.MatchString(prev) && utf8.RuneCountInString(t) <= maxCommentRunes
+	if oneLine {
+		return true, !pyControl.MatchString(prev) && utf8.RuneCountInString(t) <= maxCommentRunes
+	}
+	if prev == "" || pyControl.MatchString(prev) {
+		return true, false
+	}
+	return true, validPyStructuredDoc(cur, i, len(m[0]), m[1])
+}
+
+func validPyStructuredDoc(cur []string, start, openLen int, quote string) bool {
+	end := findPyDocClose(cur, start, quote)
+	if end <= start {
+		return false
+	}
+	firstLine := strings.TrimSpace(cur[start])
+	if utf8.RuneCountInString(firstLine) > maxCommentRunes {
+		return false
+	}
+	summary := strings.TrimSpace(firstLine[openLen:])
+	idx := start + 1
+	if summary == "" {
+		if idx >= end {
+			return false
+		}
+		summary = strings.TrimSpace(cur[idx])
+		if summary == "" || isPyDocSection(summary) || utf8.RuneCountInString(summary) > maxCommentRunes {
+			return false
+		}
+		idx++
+	}
+	return validPyDocBody(cur, idx, end, quote)
+}
+
+func findPyDocClose(cur []string, start int, quote string) int {
+	for k := start + 1; k < len(cur); k++ {
+		if strings.Contains(cur[k], quote) {
+			return k
+		}
+	}
+	return -1
+}
+
+func validPyDocBody(cur []string, from, end int, quote string) bool {
+	sectionIndent, inSection, sawSection := -1, false, false
+	for k := from; k <= end; k++ {
+		raw := cur[k]
+		trimmed := strings.TrimSpace(raw)
+		if utf8.RuneCountInString(trimmed) > maxCommentRunes {
+			return false
+		}
+		if k == end {
+			trimmed = strings.TrimSpace(strings.TrimSuffix(trimmed, quote))
+		}
+		if trimmed == "" {
+			continue
+		}
+		if isPyDocSection(trimmed) {
+			sectionIndent = len(raw) - len(strings.TrimLeft(raw, " \t"))
+			inSection, sawSection = true, true
+			continue
+		}
+		indent := len(raw) - len(strings.TrimLeft(raw, " \t"))
+		if !inSection || indent <= sectionIndent {
+			return false
+		}
+	}
+	return sawSection
+}
+
+func isPyDocSection(trimmed string) bool {
+	switch trimmed {
+	case "Args:", "Returns:", "Raises:", "Yields:", "Attributes:":
+		return true
+	default:
+		return false
+	}
 }
 
 func prevCode(cur []string, i int) string {
