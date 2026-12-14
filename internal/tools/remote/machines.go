@@ -55,6 +55,7 @@ type Machine struct {
 	Self         bool   `json:"self"`          // this node
 	ExitNode     bool   `json:"exit_node"`     // this node's active exit node
 	TailscaleSSH bool   `json:"tailscale_ssh"` // the node advertises Tailscale SSH host keys
+	Gateway      bool   `json:"gateway"`       // serves subnet routes or offers an exit node: network gear, not a harness host
 }
 
 // IsWindows reports whether Tailscale tagged this node's OS as Windows.
@@ -95,6 +96,9 @@ type statusNode struct {
 	Online      bool     `json:"Online"`
 	ExitNode    bool     `json:"ExitNode"`
 	SSHHostKeys []string `json:"sshHostKeys"`
+	// PrimaryRoutes lists the subnet routes this node currently serves; ExitNodeOption means it offers an exit node.
+	PrimaryRoutes  []string `json:"PrimaryRoutes"`
+	ExitNodeOption bool     `json:"ExitNodeOption"`
 }
 
 type status struct {
@@ -127,6 +131,7 @@ func toMachine(n statusNode, self bool) Machine {
 	return Machine{
 		DNSName: dns, Name: name, OS: n.OS, Online: n.Online, Self: self,
 		ExitNode: n.ExitNode && !self, TailscaleSSH: len(n.SSHHostKeys) > 0,
+		Gateway: len(n.PrimaryRoutes) > 0 || n.ExitNodeOption,
 	}
 }
 
