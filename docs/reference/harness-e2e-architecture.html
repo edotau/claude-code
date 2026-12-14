@@ -1,0 +1,1405 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>claude-code Harness — End-to-End Architecture Explorer</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    html, body {
+      background-color: #300a24;
+      color: #f8f8f2;
+      margin: 0;
+      padding: 0;
+    }
+    .harness-gemini-bar {
+      background: linear-gradient(90deg, #f92672 0%, #fd971f 20%, #e6db74 42%, #a6e22e 64%, #66d9ef 82%, #ae81ff 100%);
+    }
+    .h-bg { background-color: #300a24; color: #f8f8f2; }
+    .h-card { background-color: #3b102d; border: 1px solid #5a2248; color: #f8f8f2; }
+    .h-inset { background-color: #220619; border: 1px solid #4a193b; color: #f8f8f2; }
+    .h-panel { background-color: #350d28; border: 1px solid #521d41; color: #f8f8f2; }
+    .h-panel-active { background-color: #471537; border: 1px solid #66d9ef; color: #f8f8f2; }
+    .h-divider { border-color: #5a2248; }
+    .h-muted { color: #c9b8c3; }
+    .h-heading { color: #e6db74; }
+    .h-accent { color: #66d9ef; }
+    .h-primary-txt { color: #f92672; }
+    .h-ok { color: #a6e22e; }
+    .h-warn { color: #fd971f; }
+    .h-err { color: #f92672; }
+    .h-btn { background-color: #3b102d; border: 1px solid #5a2248; color: #f8f8f2; }
+    .h-btn:hover { background-color: #4a1639; border-color: #ae81ff; }
+    .h-btn-active { background-color: #f92672; border: 1px solid #f92672; color: #ffffff; }
+    .h-input { background-color: #220619; border: 1px solid #5a2248; color: #f8f8f2; }
+    .h-input:focus { outline: 1px solid #66d9ef; border-color: #66d9ef; }
+    .h-thead { background-color: #220619; color: #e6db74; }
+    .h-tbody > tr { border-top: 1px solid #4a193b; }
+    .h-tbody > tr:hover { background-color: #431333; }
+    table td, table th { vertical-align: top; }
+  </style>
+</head>
+<body class="h-bg antialiased">
+  <div class="harness-gemini-bar h-1.5 w-full"></div>
+  <div class="max-w-6xl mx-auto px-4 py-5 space-y-5 min-w-0">
+    <!-- Header -->
+    <header class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b h-divider">
+      <div class="space-y-1.5 min-w-0">
+        <div class="text-xs font-mono uppercase tracking-wider h-accent">
+          claude-code Harness · End-to-End Interactive Architecture (#300a24 + Monokai Theme)
+        </div>
+        <h1 class="text-xl sm:text-2xl font-semibold tracking-tight leading-snug">
+          Agents, Strict DAG Mods, Skill Workflows, Proxy Hops, OpenCode/Pi Runners &amp; Subtree Schemas
+        </h1>
+        <p class="text-xs sm:text-sm h-muted leading-relaxed m-0">
+          EGM <span class="font-mono text-[#f8f8f2]">SKILL.md + subtree_index</span> &middot;
+          Noodle <span class="font-mono text-[#f8f8f2]">Stage Routes + Lanes</span> &middot;
+          AgenticGoKit <span class="font-mono text-[#f8f8f2]">Typed Tools + Concurrency</span> &middot;
+          System One <span class="font-mono text-[#f8f8f2]">Semroute + Jev</span>
+        </p>
+      </div>
+      <div class="flex flex-wrap gap-2 text-xs font-mono shrink-0">
+        <span class="h-card px-2.5 py-1 rounded">3 Binaries</span>
+        <span class="h-card px-2.5 py-1 rounded">14 Go Layers</span>
+        <span class="h-card px-2.5 py-1 rounded">8 TS Mods</span>
+        <span class="h-card px-2.5 py-1 rounded">5 Agents / 5 Runners</span>
+      </div>
+    </header>
+
+    <!-- Main Tabs -->
+    <nav class="flex gap-2 overflow-x-auto whitespace-nowrap border-b h-divider pb-2.5" role="tablist">
+      <button type="button" data-tab="e2e" class="tab-btn h-btn-active px-3 py-1.5 rounded text-xs font-medium transition-colors">
+        1. Binaries, 14 Layers &amp; Mods
+      </button>
+      <button type="button" data-tab="dags" class="tab-btn h-btn px-3 py-1.5 rounded text-xs font-medium transition-colors">
+        2. Workflow DAGs, Loops &amp; Lanes
+      </button>
+      <button type="button" data-tab="subtree" class="tab-btn h-btn px-3 py-1.5 rounded text-xs font-medium transition-colors">
+        3. SubtreeIndex &amp; Stale Filter
+      </button>
+      <button type="button" data-tab="matrix" class="tab-btn h-btn px-3 py-1.5 rounded text-xs font-medium transition-colors">
+        4. Row Matrix &amp; JSON Payload
+      </button>
+      <button type="button" data-tab="runners" class="tab-btn h-btn px-3 py-1.5 rounded text-xs font-medium transition-colors">
+        5. Proxy Hops &amp; OpenCode/Pi Pool
+      </button>
+      <button type="button" data-tab="lineage" class="tab-btn h-btn px-3 py-1.5 rounded text-xs font-medium transition-colors">
+        6. Lineage Credits &amp; Vocabulary
+      </button>
+    </nav>
+
+    <!-- TAB 1: Binaries, 14 Layers & TypeScript Mods -->
+    <section id="tab-e2e" class="space-y-4">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3" id="binary-cards"></div>
+
+      <!-- Mods & Hook Chain Explorer -->
+      <div class="h-card rounded-lg p-4 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div class="space-y-0.5 min-w-0">
+            <h2 class="text-sm font-semibold m-0">
+              TypeScript Function-Hook Mods (<span class="font-mono h-accent">mods/hooks/register.tsx</span>) &amp; 5 Chain Tiers
+            </h2>
+            <p class="text-xs h-muted leading-relaxed m-0">
+              One async middleware <span class="font-mono text-[#f8f8f2]">($, e, next)</span> per event across
+              <span class="font-mono text-[#f8f8f2]">prepend &rarr; user &rarr; append &rarr; builtin &rarr; core</span>. Click a mod to inspect events, <span class="font-mono">$</span> nouns, and strict DAG enforcement.
+            </p>
+          </div>
+          <span class="h-inset px-2.5 py-1 rounded text-xs font-mono h-accent shrink-0">
+            Zero-dep Pi 1.6.0 types: mods/shared/pi.ts
+          </span>
+        </div>
+
+        <div id="mod-buttons" class="flex flex-wrap gap-2"></div>
+
+        <div id="mod-detail" class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t h-divider"></div>
+      </div>
+
+      <!-- 14 Strict Downward Layers -->
+      <div class="h-card rounded-lg overflow-hidden">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b h-divider">
+          <div class="text-xs font-semibold uppercase tracking-wider h-heading">
+            14 Strict Downward Layers (internal/assets/layers.toml · enforced by claude-code graph check)
+          </div>
+          <div id="binary-filter-strip" class="flex flex-wrap gap-1.5 text-xs"></div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="h-thead">
+                <th class="py-2.5 px-3 font-medium">Rank &amp; Layer</th>
+                <th class="py-2.5 px-3 font-medium">Packages</th>
+                <th class="py-2.5 px-3 font-medium">Key Types / Contracts</th>
+                <th class="py-2.5 px-3 font-medium">Linked By</th>
+              </tr>
+            </thead>
+            <tbody id="layers-tbody" class="h-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: Workflow DAGs, Loops & Worktree Lanes -->
+    <section id="tab-dags" class="hidden space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div id="wf-selector" class="flex flex-wrap gap-2"></div>
+        <span id="wf-meta-badge" class="h-card px-2.5 py-1 rounded text-xs font-mono h-accent"></span>
+      </div>
+
+      <div class="h-card rounded-lg p-4 space-y-4">
+        <div class="space-y-1.5">
+          <h2 id="wf-title" class="text-sm font-semibold m-0"></h2>
+          <p id="wf-desc" class="text-xs h-muted leading-relaxed m-0"></p>
+          <div id="wf-cli" class="h-inset text-xs font-mono rounded px-3 py-2 overflow-x-auto"></div>
+        </div>
+
+        <div id="wf-stages" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t h-divider">
+          <div class="space-y-2 min-w-0">
+            <div class="text-xs font-semibold uppercase tracking-wider h-heading">
+              Selected Stage Contract (SKILL.md Fenced YAML)
+            </div>
+            <pre id="wf-stage-yaml" class="h-inset p-3 rounded text-xs font-mono leading-relaxed overflow-x-auto m-0"></pre>
+          </div>
+          <div class="space-y-2 min-w-0">
+            <div class="text-xs font-semibold uppercase tracking-wider h-heading">
+              Go Engine, Concurrency &amp; Lock-Free Lane Semantics
+            </div>
+            <div id="wf-stage-semantics" class="h-panel p-3 rounded text-xs leading-relaxed space-y-2"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="h-card rounded-lg p-4 space-y-2">
+          <div class="text-xs font-mono h-accent">INTERNAL/DISPATCH/LANE · SPECULATIVE MERGE TRAIN</div>
+          <h3 class="text-sm font-semibold m-0">Lock-Free Git-Ref CAS State Machine</h3>
+          <ul class="text-xs h-muted leading-relaxed space-y-1.5 list-disc pl-4 m-0">
+            <li><span class="font-mono text-[#f8f8f2]">refs/lanes/&lt;lane&gt;/parent</span> — stacked parent lineage JSON (<span class="font-mono">schema: 1</span>).</li>
+            <li><span class="font-mono text-[#f8f8f2]">refs/land-queue/&lt;target&gt;/&lt;20-digit-ns&gt;-&lt;lane&gt;</span> — FIFO queue stacked via <span class="font-mono">git merge-tree --write-tree</span>.</li>
+            <li><span class="font-mono text-[#f8f8f2]">refs/lanes/&lt;lane&gt;/{landed,ejected}</span> — atomic terminal receipt + monthly JSONL ledger.</li>
+            <li>COW reflink cache seeding (<span class="font-mono">clonefile</span> / <span class="font-mono">FICLONE</span>) under <span class="font-mono">~/worktrees/&lt;repo&gt;/&lt;lane&gt;</span>.</li>
+          </ul>
+        </div>
+        <div class="h-card rounded-lg p-4 space-y-2">
+          <div class="text-xs font-mono h-accent">INTERNAL/WORKFLOW · ENGINE &amp; RUN_GOROUTINES</div>
+          <h3 class="text-sm font-semibold m-0">Airflow Trigger Rules, XCom Spill &amp; Convergent Loops</h3>
+          <ul class="text-xs h-muted leading-relaxed space-y-1.5 list-disc pl-4 m-0">
+            <li><span class="font-mono text-[#f8f8f2]">trigger_rule</span>: <span class="font-mono">none_failed</span> (default), <span class="font-mono">all_success</span>, <span class="font-mono">none_failed_min_one_success</span>, <span class="font-mono">all_done</span>, <span class="font-mono">one_failed</span>.</li>
+            <li><span class="font-mono text-[#f8f8f2]">CODEMODE_DEPS_FILE</span>: automatic XCom-style spill when serialized upstream outputs exceed 16 KiB.</li>
+            <li><span class="font-mono text-[#f8f8f2]">ApplyLoopVars</span>: <span class="font-mono">loop: {max_iter, until, unchanged}</span> with <span class="font-mono">status.LoopExit</span> reasons.</li>
+            <li><span class="font-mono text-[#f8f8f2]">Engine.RunStream</span>: non-blocking coalescing <span class="font-mono">streamSink</span> with <span class="font-mono">ProviderSlots</span> bulkheads.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: SubtreeIndex, Typed Schemas & Stale Filter Simulator -->
+    <section id="tab-subtree" class="hidden space-y-4">
+      <div class="h-card rounded-lg p-4 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div class="space-y-0.5 min-w-0">
+            <h2 class="text-sm font-semibold m-0">
+              Interactive <span class="font-mono h-accent">subagents.Handback</span>, <span class="font-mono h-accent">subtree_index</span> &amp; <span class="font-mono h-accent">docsweep.report</span> Stale-Filter Simulator
+            </h2>
+            <p class="text-xs h-muted leading-relaxed m-0">
+              Toggle worker candidates and <span class="font-mono text-[#f8f8f2]">subtree_index</span> bullets to watch
+              <span class="font-mono text-[#f8f8f2]">candidateStillValid()</span> + <span class="font-mono text-[#f8f8f2]">bank.Recall</span>
+              classify live vs stale items and render the indexed <span class="font-mono text-[#f8f8f2]">[TAG]</span> memory report.
+            </p>
+          </div>
+          <label class="flex items-center gap-2 text-xs font-mono shrink-0">
+            <span class="h-muted">--tag</span>
+            <input id="inp-sweep-tag" type="text" value="DOC_SWEEP" class="h-input w-28 rounded px-2 py-1 text-xs font-mono" />
+          </label>
+        </div>
+
+        <div id="cand-toggles" class="grid grid-cols-1 md:grid-cols-2 gap-2.5"></div>
+        <div id="report-counters" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5"></div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="space-y-1.5 min-w-0">
+            <div class="text-xs font-semibold uppercase tracking-wider h-heading">
+              Typed Worker Return (internal/core/subagents/handback.go)
+            </div>
+            <pre id="handback-json" class="h-inset p-3 rounded text-xs font-mono leading-relaxed overflow-x-auto m-0"></pre>
+          </div>
+          <div class="space-y-1.5 min-w-0">
+            <div class="text-xs font-semibold uppercase tracking-wider h-heading">
+              Generated memory/reports/2026-12-14-doc-sweep-ops.md (Reindexed for recall)
+            </div>
+            <pre id="report-md" class="h-inset p-3 rounded text-xs font-mono leading-relaxed overflow-x-auto m-0"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: Row Matrix & Traveling JSON Payload -->
+    <section id="tab-matrix" class="hidden space-y-4">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 h-card rounded-lg p-4">
+        <label class="space-y-1 text-xs min-w-0">
+          <span class="block font-medium h-muted">Pool Role</span>
+          <select id="sel-pool-role" class="h-input w-full rounded px-2.5 py-1.5 text-xs">
+            <option value="none">none (direct)</option>
+            <option value="middle">middle (opencode serve)</option>
+            <option value="leaf">leaf (pi --mode rpc)</option>
+          </select>
+        </label>
+        <label class="space-y-1 text-xs min-w-0">
+          <span class="block font-medium h-muted">Pool (--pool)</span>
+          <select id="sel-pool" class="h-input w-full rounded px-2.5 py-1.5 text-xs">
+            <option value="auto">auto (all providers)</option>
+            <option value="claude">claude (anthropic + dbx)</option>
+            <option value="native">native (1st-party)</option>
+            <option value="databricks" selected>databricks (3 workspaces)</option>
+            <option value="hybrid">hybrid (opencode + copilot)</option>
+          </select>
+        </label>
+        <label class="space-y-1 text-xs min-w-0">
+          <span class="block font-medium h-muted">Provider</span>
+          <select id="sel-provider" class="h-input w-full rounded px-2.5 py-1.5 text-xs"></select>
+        </label>
+        <label class="space-y-1 text-xs min-w-0">
+          <span class="block font-medium h-muted">Profile / Account</span>
+          <select id="sel-profile" class="h-input w-full rounded px-2.5 py-1.5 text-xs"></select>
+        </label>
+        <label class="space-y-1 text-xs min-w-0">
+          <span class="block font-medium h-muted">External Agent</span>
+          <select id="sel-agent" class="h-input w-full rounded px-2.5 py-1.5 text-xs"></select>
+        </label>
+        <label class="space-y-1 text-xs min-w-0">
+          <span class="block font-medium h-muted">Runner Adapter</span>
+          <select id="sel-runner" class="h-input w-full rounded px-2.5 py-1.5 text-xs"></select>
+        </label>
+        <label class="space-y-1 text-xs min-w-0">
+          <span class="block font-medium h-muted">Model ID</span>
+          <select id="sel-model" class="h-input w-full rounded px-2.5 py-1.5 text-xs"></select>
+        </label>
+      </div>
+
+      <div id="matrix-banner" class="grid grid-cols-1 md:grid-cols-3 gap-3"></div>
+
+      <div class="h-card rounded-lg overflow-hidden">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b h-divider">
+          <div class="flex flex-wrap gap-2">
+            <button type="button" data-json-mode="row" class="json-mode-btn h-btn-active px-2.5 py-1 rounded text-xs font-medium">
+              Traveling Row + Stage Payload
+            </button>
+            <button type="button" data-json-mode="tree" class="json-mode-btn h-btn px-2.5 py-1 rounded text-xs font-medium">
+              Hierarchical Schema (provider &rarr; profiles &rarr; agents &rarr; models)
+            </button>
+            <button type="button" data-json-mode="empty" class="json-mode-btn h-btn px-2.5 py-1 rounded text-xs font-medium">
+              Empty Uniform Template
+            </button>
+          </div>
+          <button type="button" id="btn-copy-json" class="h-btn px-2.5 py-1 rounded text-xs font-mono">
+            Copy JSON
+          </button>
+        </div>
+        <pre id="json-preview" class="h-inset p-4 text-xs font-mono leading-relaxed overflow-x-auto m-0 border-0"></pre>
+      </div>
+
+      <div class="h-card rounded-lg overflow-hidden">
+        <div class="px-4 py-2.5 border-b h-divider text-xs font-semibold uppercase tracking-wider h-heading">
+          Typed External Agents (agents/*.md) &amp; Runner Adapter Map
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="h-thead">
+                <th class="py-2.5 px-3 font-medium">Agent / Runner</th>
+                <th class="py-2.5 px-3 font-medium">Group</th>
+                <th class="py-2.5 px-3 font-medium">Wrapper Model</th>
+                <th class="py-2.5 px-3 font-medium">Self-Relay Guard</th>
+                <th class="py-2.5 px-3 font-medium">Routed Launch Wire</th>
+                <th class="py-2.5 px-3 font-medium">Driver Package</th>
+              </tr>
+            </thead>
+            <tbody id="agents-tbody" class="h-tbody font-mono"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: Bidirectional Proxy Hops & OpenCode-Pi Two-Tier Swarm Simulator -->
+    <section id="tab-runners" class="hidden space-y-4">
+      <div class="h-card rounded-lg p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap gap-2">
+            <button type="button" data-dir="dbx-to-fable" class="dir-btn h-btn-active px-3 py-1.5 rounded text-xs font-medium">
+              Direction A: Databricks Session &rarr; Fable (Anthropic via Proxy)
+            </button>
+            <button type="button" data-dir="anth-to-dbx" class="dir-btn h-btn px-3 py-1.5 rounded text-xs font-medium">
+              Direction B: Anthropic Session &rarr; Databricks Pool Fan-Out (M2M + OAuth)
+            </button>
+          </div>
+          <button type="button" id="btn-reset-endpoint" class="h-btn px-2.5 py-1 rounded text-xs font-mono">
+            Reset Defaults
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <label class="space-y-1 min-w-0">
+            <span class="block h-muted font-mono">endpoint.host</span>
+            <input id="inp-host" type="text" class="h-input w-full rounded px-2.5 py-1.5 font-mono text-xs" />
+          </label>
+          <label class="space-y-1 min-w-0">
+            <span class="block h-muted font-mono">endpoint.base_url</span>
+            <input id="inp-baseurl" type="text" class="h-input w-full rounded px-2.5 py-1.5 font-mono text-xs" />
+          </label>
+          <label class="space-y-1 min-w-0">
+            <span class="block h-muted font-mono">endpoint.wire_paths[wire]</span>
+            <input id="inp-wirepath" type="text" class="h-input w-full rounded px-2.5 py-1.5 font-mono text-xs" />
+          </label>
+        </div>
+
+        <div id="proxy-steps" class="grid grid-cols-1 md:grid-cols-4 gap-3"></div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="space-y-1.5 min-w-0">
+            <div class="text-xs font-semibold uppercase tracking-wider h-heading">
+              Resolved Upstream HTTP Request (internal/proxy/upstream + ladder Hops)
+            </div>
+            <pre id="proxy-upstream-out" class="h-inset p-3 rounded text-xs font-mono leading-relaxed overflow-x-auto m-0"></pre>
+          </div>
+          <div class="space-y-1.5 min-w-0">
+            <div class="text-xs font-semibold uppercase tracking-wider h-heading">
+              Isolated Child Launch Env &amp; Scrubbed Vars (internal/dispatch/launch)
+            </div>
+            <pre id="proxy-env-out" class="h-inset p-3 rounded text-xs font-mono leading-relaxed overflow-x-auto m-0"></pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="h-card rounded-lg p-4 space-y-2">
+          <div class="text-xs font-mono h-accent">MIDDLE TIER · PoolRoleMiddle (warm opencode serve)</div>
+          <h3 class="text-sm font-semibold m-0">Stateful Lane &amp; Swarm Coordinator</h3>
+          <p class="text-xs h-muted leading-relaxed m-0">
+            Leased from daemon <span class="font-mono text-[#f8f8f2]">/_leases</span>
+            (<span class="font-mono text-[#f8f8f2]">warm=2, max=4, ttl=900s</span>).
+            Injects <span class="font-mono text-[#f8f8f2]">/s/&lt;slot&gt;</span> into
+            <span class="font-mono text-[#f8f8f2]">OPENCODE_CONFIG_CONTENT</span> so proxy calls bind to
+            <span class="font-mono text-[#f8f8f2]">dispatch</span> + <span class="font-mono text-[#f8f8f2]">agent: opencode</span>.
+          </p>
+        </div>
+        <div class="h-card rounded-lg p-4 space-y-2">
+          <div class="text-xs font-mono h-accent">LEAF TIER · PoolRoleLeaf (warm pi --mode rpc)</div>
+          <h3 class="text-sm font-semibold m-0">Cross-Agent Persistent RPC Swarm Pool</h3>
+          <p class="text-xs h-muted leading-relaxed m-0">
+            Hosted at <span class="font-mono text-[#f8f8f2]">/_workers/run</span>
+            (<span class="font-mono text-[#f8f8f2]">warm=2, max=12, ttl=600s</span> timer trim). Speaks
+            Anthropic/OpenAI/Responses/Gemini wires, resumes via <span class="font-mono text-[#f8f8f2]">switch_session</span>,
+            validates JSON-Schema <span class="font-mono text-[#f8f8f2]">handback</span> + <span class="font-mono text-[#f8f8f2]">subtree_index</span>.
+          </p>
+        </div>
+      </div>
+
+      <div class="h-card rounded-lg p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <h3 class="text-sm font-semibold m-0">
+            Interactive OpenCode-Pi Swarm, Dispatch Depth Cap &amp; Parent-Keyed Recovery Simulator
+          </h3>
+          <span id="orch-status-pill" class="h-inset px-2.5 py-1 rounded text-xs font-mono h-ok"></span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+          <label class="space-y-1.5 min-w-0">
+            <div class="flex justify-between h-muted">
+              <span>Swarm Leaf Tasks</span>
+              <span id="lbl-leaves" class="font-mono text-[#f8f8f2]">6 leaves</span>
+            </div>
+            <input id="rng-leaves" type="range" min="1" max="12" value="6" class="w-full accent-[#f92672]" />
+          </label>
+          <label class="space-y-1.5 min-w-0">
+            <div class="flex justify-between h-muted">
+              <span>CLAUDE_CODE_DISPATCH_DEPTH</span>
+              <span id="lbl-depth" class="font-mono text-[#f8f8f2]">depth 1 / max 3</span>
+            </div>
+            <input id="rng-depth" type="range" min="0" max="4" value="1" class="w-full accent-[#f92672]" />
+          </label>
+          <label class="flex items-center gap-2.5 pt-4 cursor-pointer">
+            <input id="chk-rerun" type="checkbox" class="accent-[#f92672]" />
+            <span>Simulate Middle Restart (Run 2 parent-keyed recovery)</span>
+          </label>
+        </div>
+
+        <div id="orch-metrics" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+        <div id="orch-leaf-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"></div>
+      </div>
+    </section>
+
+    <!-- TAB 6: Upstream Lineage Credits & Canonical Vocabulary -->
+    <section id="tab-lineage" class="hidden space-y-4">
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3" id="pillar-cards"></div>
+
+      <div class="h-card rounded-lg overflow-hidden">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 border-b h-divider">
+          <div class="text-xs font-semibold uppercase tracking-wider h-heading">
+            Canonical Vocabulary &amp; Naming Guardrails (docs/reference/lineage-and-vocabulary.md)
+          </div>
+          <input id="vocab-search" type="text" placeholder="Filter terms (subtree, depth, hops, vault...)" class="h-input w-full sm:w-64 rounded px-2.5 py-1.5 text-xs" />
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="h-thead">
+                <th class="py-2.5 px-3 font-medium">Upstream / Legacy Term</th>
+                <th class="py-2.5 px-3 font-medium">Harness Canonical Name</th>
+                <th class="py-2.5 px-3 font-medium">Go / CLI / YAML Surface</th>
+                <th class="py-2.5 px-3 font-medium">Guardrail / Do Not Introduce</th>
+              </tr>
+            </thead>
+            <tbody id="vocab-tbody" class="h-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const BINARIES = [
+      {
+        id: "claude-code",
+        name: "cmd/claude-code",
+        budget: "Full CLI · Proxy · MCP",
+        desc: "Hosts all owner and agent CLI verbs, workflow engine, loopback proxy (127.0.0.1:18765), codegraph SQLite DB, worktree lanes, and harness CodeMode MCP server.",
+        key: "cli.DefaultApp · gateway · workflow.Engine · bank"
+      },
+      {
+        id: "hookd",
+        name: "cmd/hookd (bin/.hookd)",
+        budget: "<= 27 MiB (16.7 MiB)",
+        desc: "Standalone hook daemon never linking cli or vendor SDKs. Runs scan (sole R40 PreToolUse gate), guide (dagComplexityTier + semroute -> Open-Jev), remember, spawn, quality, claims, and mask.",
+        key: "hooks/scan · hooks/guide · platform/semroute · hooks/mask"
+      },
+      {
+        id: "rtkwrap",
+        name: "cmd/rtkwrap (bin/.rtkwrap)",
+        budget: "< 5 ms startup",
+        desc: "Compiled static Go rule-table PATH shim compacting shell output while keeping S3 pattern/machine outputs and go test raw, plus CODEMODE stripping.",
+        key: "tools/shellwrap/table_gen.go · S3 uncut · CODEMODE strip"
+      }
+    ];
+
+    const MODS = [
+      {
+        name: "statusline",
+        file: "mods/statusline/index.ts",
+        events: ["ui.render", "session.measure", "turn.complete"],
+        nouns: ["$.ui", "$.session", "$.process"],
+        summary: "Renders concurrent statusline telemetry (Nord + Gemini gradient, active workspace, context bar, diff stats) above the prompt.",
+        backing: "claude-code statusline --format json (internal/ops/statusline)"
+      },
+      {
+        name: "dispatch-spawn",
+        file: "mods/dispatch-spawn/index.ts",
+        events: ["tool.call", "agent.spawn", "ui.render"],
+        nouns: ["$.ui", "$.process", "$.state"],
+        summary: "Tracks active dispatched subagents as live interactive rows/bands above the prompt with model, provider·profile, and duration.",
+        backing: "claude-code agents dashboard --tree --format json (internal/dispatch/tree)"
+      },
+      {
+        name: "agents-chat",
+        file: "mods/agents-chat/index.ts",
+        events: ["ui.open", "command.run", "session.receive"],
+        nouns: ["$.ui", "$.process"],
+        summary: "Opens the live peer agent chatroom pane so concurrent lanes and subagents exchange messages without blocking.",
+        backing: "claude-code chatroom + MCP chatroom_send / chatroom_read (internal/dispatch/coord)"
+      },
+      {
+        name: "codemode",
+        file: "mods/codemode/index.ts",
+        events: ["tool.call", "prompt.context", "session.start"],
+        nouns: ["$.env", "$.tool", "$.mcp"],
+        summary: "Coordinates CODEMODE raw stdout behavior with .rtkwrap and exposes progressive-disclosure harness MCP script tools.",
+        backing: "internal/dispatch/codemode (run_script, run_goroutines, ctx_batch, ctx_search)"
+      },
+      {
+        name: "dag-flow",
+        file: "mods/dag-flow/index.ts",
+        events: ["prompt.submit", "tool.call", "command.run", "turn.complete", "ui.render"],
+        nouns: ["$.prompt", "$.tool", "$.ui", "$.process", "$.session"],
+        summary: "Classifies prompt complexity (MEDIUM/HIGH), injects <dag-enforced>, keeps the DAG band sticky across run_goroutines/ctx_batch/workflow CLI runs, and intercepts redundant sequential fan-out loops in strict mode (/dag mode strict|advisory|off).",
+        backing: "internal/workflow + hooks/guide/dag.go + gateway ultra-rotate + graph slice/impact"
+      },
+      {
+        name: "slash-usage",
+        file: "mods/slash-usage/index.ts",
+        events: ["command.run", "ui.open"],
+        nouns: ["$.command", "$.ui", "$.process"],
+        summary: "Provides interactive quota, spend, and provider hold summaries inline via slash command.",
+        backing: "claude-code usage --format json (internal/ops/usage, internal/observe/budget)"
+      },
+      {
+        name: "image-peek",
+        file: "mods/image-peek/index.ts",
+        events: ["tool.call", "ui.open", "ui.render"],
+        nouns: ["$.ui", "$.fs"],
+        summary: "Displays referenced screenshots and generated visual assets in a dedicated picture pane.",
+        backing: "mods/shared/base64.ts + $.ui.blit"
+      },
+      {
+        name: "autocompact",
+        file: "mods/autocompact/index.ts",
+        events: ["session.measure", "turn.complete"],
+        nouns: ["$.session", "$.ui"],
+        summary: "Monitors session token budget and triggers orderly context compaction with handoff retention.",
+        backing: "$.session.compact + hooks/remember"
+      }
+    ];
+
+    const LAYERS_META = [
+      { rank: "0 platform", pkgs: "internal/platform/{fsx,paths,proc,textx,ansi,parallel,httpx,redact,shell,host,jev,logx,semroute}, internal/assets", types: "paths.ResolvePlans, parallel.Map, jev.Client, semroute.Gate", bins: ["claude-code", "hookd", "rtkwrap"] },
+      { rank: "1 core", pkgs: "internal/core/{graph,ids,status,route,meter,subagents,reach,capability,memo,event,servers,loss}", types: "route.Overlay, subagents.Handback, SubtreeEntry, capability.FunctionTool", bins: ["claude-code", "hookd", "rtkwrap"] },
+      { rank: "2 store", pkgs: "internal/store/{sqlite,statefile,vault,ledger,reachdb}", types: "vault.Store (vault-v1.db), statefile.Registry, ledger.Store", bins: ["claude-code", "hookd"] },
+      { rank: "3 observe", pkgs: "internal/observe/{telemetry,price,budget,usageimport,audit}", types: "meter.Budget reserve/settle, telemetry timings, audit log", bins: ["claude-code", "hookd"] },
+      { rank: "4 provider", pkgs: "internal/provider/{registry,auth,inventory,routing,databricks}", types: "ProviderSpec, ProfileSpec, pick.Plan (RoutePlan.Hops), Databricks 3-workspace", bins: ["claude-code"] },
+      { rank: "5 proxy", pkgs: "internal/proxy/{msg,dialect,upstream,ladder,builtin,team,session,daemon}", types: "daemon.Server (:18765), VerifyBinding, ladder failover, /_leases, /_workers/run", bins: ["claude-code"] },
+      { rank: "6 tools", pkgs: "internal/tools/{toolset,codegraph,skilldoc,analyze,shellwrap,ctxstore,gitx,remote,web,browser,pki,vendorcfg}, internal/bank, internal/dbsqlx", types: "toolset.Registry, analyze.{Bench,Verify,ScanComments}, bank.Store, WorkingMemory", bins: ["claude-code", "hookd", "rtkwrap"] },
+      { rank: "7 driver", pkgs: "internal/driver/{registry,claude,codex,copilot,gemini,opencode,pi}", types: "subagents.Driver, opencode.Pool (serve), pi.Pool (--mode rpc)", bins: ["claude-code"] },
+      { rank: "8 workflow", pkgs: "internal/workflow", types: "workflow.Engine, DAG, fan_out, ApplyLoopVars, RunStream, ProviderSlots, RegisterTyped", bins: ["claude-code"] },
+      { rank: "9 dispatch", pkgs: "internal/dispatch/{launch,exec,tree,live,contract,codemode,coord,lane,plan,review,eval}", types: "lane.RunTrain (git merge-tree CAS), eval.run, codemode MCP, review settle", bins: ["claude-code"] },
+      { rank: "10 hooks", pkgs: "internal/hooks/{scan,rewrite,guide,remember,spawn,quality,claims,mask}", types: "scan (R40 sole gate + stray-comment + Python Args), guide (dagComplexityTier + semroute -> Jev)", bins: ["claude-code", "hookd"] },
+      { rank: "11 ops", pkgs: "internal/ops/{docsweep,doctor,configure,install,migrate,usage,statusline,templates,devices}", types: "docsweep.{BuildScope,MergeChildLanes,FilterAndWriteReport,FinishSweep}", bins: ["claude-code"] },
+      { rank: "12 cli", pkgs: "internal/cli, internal/verb, internal/tui, internal/gateway, internal/agents, internal/dbx", types: "cli.DefaultApp, NewDocSweepVerb, NewGraphVerb, NewWorkflowVerb, dbx.NewVerb", bins: ["claude-code"] },
+      { rank: "13 cmd", pkgs: "cmd/claude-code, cmd/hookd (<=27MiB), cmd/rtkwrap (<5ms)", types: "Isolated main entrypoints; slim binaries never link cli or vendor SDKs", bins: ["claude-code", "hookd", "rtkwrap"] }
+    ];
+
+    const WORKFLOWS = {
+      "doc-sweep": {
+        name: "doc-sweep",
+        badge: "6-Stage Multi-Lane DAG · skills/doc-sweep/SKILL.md",
+        title: "Graph-Scoped Docstring & Comment Sweep with Stale-Filtered [TAG] Memory Reports",
+        desc: "Expands --subtree via codegraph --depth, partitions dirty files into disjoint worktree lanes, folds worker candidates + subtree_index through live AST/graph stale filtering, writes memory/reports/, and validates zero regressions.",
+        cli: "claude-code doc-sweep --subtree internal/platform/host --depth 1 --tag HOST --max-lanes 4 --land",
+        stages: [
+          { key: "scope", kind: "builtin", use: "docsweep.scope", needs: [], badge: "Scope & Split", yaml: `key: scope\nkind: builtin\nuse: docsweep.scope\ninput_from:\n  subtree: inputs.subtree\n  diff: inputs.diff\n  depth: inputs.depth\n  max_lanes: inputs.max_lanes\noutput:\n  collector_lane, child_lanes, subtree_roots\n  dirty_files, violation_count, early_done, slices`, semantics: ["Calls graph.OpImpact with Depth = --depth (0 = seed subtree only, 1 = direct neighbors).", "Runs analyze.ScanComments across Go AST, Python structured docstrings (1-line + Args/Returns), and JS/TS/Rust/Shell.", "Partitions dirty files with graph.OpSplit and provisions disjoint collector + child worktree lanes so every fan_out Slice has a unique Workdir, Owns, and subtree root."] },
+          { key: "sweep", kind: "fan_out", use: "performer: worker", needs: ["scope"], badge: "Parallel Lanes", yaml: `key: sweep\nkind: fan_out\nperformer: worker\ncontext: fresh\nneeds: [scope]\nwhen: scope.early_done != true\nover: scope.slices\noutput:\n  edited_files: "[]path"\n  commit_oid: string\n  candidates: "[]DocCandidate"\n  subtree_index: "[]SubtreeEntry"\ncheck: [schema, owns]`, semantics: ["Fans out up to --max-lanes fresh-context workers across disjoint worktree directories.", "Workers obey 1-line <=120-char declaration docs (or Python 1-line + Args/Returns) and strip intermediate/trailing comments.", "Every worker emits both removed-comment candidates and [file:symbol]-cited subtree_index entries."] },
+          { key: "merge", kind: "builtin", use: "docsweep.merge_lanes", needs: ["scope", "sweep"], badge: "Merge Train", yaml: `key: merge\nkind: builtin\nuse: docsweep.merge_lanes\nneeds: [scope, sweep]\nwhen: scope.early_done != true\ninput_from:\n  collector_branch: scope.collector_branch\n  child_lanes: scope.child_lanes\noutput:\n  merged: int\n  ejected: int\n  passed: bool`, semantics: ["Enqueues every child lane onto scope.collector_branch via lane.EnqueueOn.", "Runs lane.RunTrain using in-memory git merge-tree --write-tree speculative rungs.", "Cleans landed child worktrees while preserving any ejected lane for inspection."] },
+          { key: "report", kind: "builtin", use: "docsweep.report", needs: ["scope", "sweep", "merge"], badge: "Stale Filter + Bank", yaml: `key: report\nkind: builtin\nuse: docsweep.report\nneeds: [scope, sweep, merge]\nwhen: scope.early_done != true\ninput_from:\n  worktree_dir: scope.collector_dir\n  tag: inputs.tag\n  worker_items: sweep.items\noutput:\n  report_path, subtree_entries, retained_count\n  dropped_stale, dropped_trivial, deduplicated, indexed`, semantics: ["Unwraps both candidates[] and subtree_index[] (invariants -> [INVARIANT], side_effects -> [SIDE_EFFECT]).", "Runs candidateStillValid against post-edit files and codegraph OpSlice, dropping ghost/deleted symbols as dropped_stale.", "Deduplicates against memory/ via bank.OpenReadOnlyContext, writes memory/reports/YYYY-MM-DD-doc-sweep-<slug>.md, and calls bank.Reindex."] },
+          { key: "validate", kind: "builtin", use: "docsweep.finish", needs: ["scope", "merge", "report"], badge: "Verify + Land", yaml: `key: validate\nkind: builtin\nuse: docsweep.finish\nneeds: [scope, merge, report]\nholds: [gate]\nwhen: scope.early_done != true\ninput_from:\n  collector_dir: scope.collector_dir\n  dirty_files: scope.dirty_files\n  land: inputs.land\noutput:\n  passed, remaining_violations, verify_ok, landed, receipt_ref`, semantics: ["Runs analyze.CheckComments on post-sweep dirty_files to prove remaining_violations == 0.", "Runs analyze.RunVerify (go build + go vet + go test -race -short) inside the collector worktree.", "When --land is set and checks pass, fast-forwards target_branch via lane.RunTrain and records refs/lanes/<lane>/landed."] },
+          { key: "gate", kind: "builtin", use: "eval.run", needs: ["scope"], badge: "Scenario Evals", yaml: `key: gate\nkind: builtin\nuse: eval.run\nneeds: [scope]\ninput_from:\n  skills: inputs.eval_skills\n  compare: none\noutput:\n  eval_ok: bool\n  round_ok: bool\n  summary: string`, semantics: ["Reuses internal/dispatch/eval scenarios.yaml replay suites (5/5 doc-sweep, 14/14 overall).", "Held by validate.holds during real runs; executes immediately during --dry-run to confirm pipeline integrity."] }
+        ]
+      },
+      "benchmark": {
+        name: "benchmark",
+        badge: "Convergent Loop DAG · skills/benchmark/SKILL.md",
+        title: "Language-Agnostic Benchmark & Scenario-Eval Optimization Loop (Go First + Command Adapter)",
+        desc: "Wraps baseline -> optimize -> measure -> verify -> gate inside a declarative loop: with Round-1 early-stop within +/-1.5% (delta_bps=150), explicit N rounds, or --var mode=converge until plateau (safety cap 8).",
+        cli: "claude-code workflow run benchmark --var targets=./internal/workflow --var mode=converge --format tree",
+        stages: [
+          { key: "baseline", kind: "builtin", use: "analyze.bench", needs: [], badge: "Baseline Stats", yaml: `key: baseline\nkind: builtin\nuse: analyze.bench\noutput:\n  lang, ns_per_op, bytes_per_op, allocs_per_op, raw`, semantics: ["Auto-detects Go (go test -bench -benchmem) or invokes universal commandBenchDriver for Python/TS/Rust.", "Captures structured ns/op, B/op, and allocs/op metrics for delta comparison."] },
+          { key: "optimize", kind: "agent", use: "performer: worker", needs: ["baseline"], badge: "Targeted Edit", yaml: `key: optimize\nkind: agent\nperformer: worker\nneeds: [baseline]\nwhen: inputs.read_only != true\noutput:\n  edited_files, hypothesis, commit_oid`, semantics: ["Receives previous iteration metrics via loop vars (iteration, prev) and targets top allocation/latency hotspots.", "Skipped cleanly during read_only baseline checks."] },
+          { key: "measure", kind: "builtin", use: "analyze.bench", needs: ["optimize"], badge: "Delta Compare", yaml: `key: measure\nkind: builtin\nuse: analyze.bench\nneeds: [optimize]\noutput:\n  delta_bps, improved, plateau, summary`, semantics: ["Computes signed basis-point improvement (delta_bps) against baseline.", "Sets plateau=true when improvement falls within +/-1.5% threshold."] },
+          { key: "verify", kind: "builtin", use: "analyze.verify", needs: ["measure"], badge: "Correctness", yaml: `key: verify\nkind: builtin\nuse: analyze.verify\nneeds: [measure]\noutput:\n  passed, summary`, semantics: ["Runs go build, go vet, and -race tests (or language adapter verify command) so speedups never break behavior."] },
+          { key: "gate", kind: "builtin", use: "eval.run", needs: ["verify"], badge: "Loop Exit Gate", yaml: `key: gate\nkind: builtin\nuse: eval.run\nneeds: [verify]\noutput:\n  eval_ok, round_ok, early_stop`, semantics: ["Evaluates scenarios.yaml regression suites and resolves ApplyLoopVars stop condition.", "Exits loop with status.LoopExit (until, unchanged, or max_iter)."] }
+        ]
+      },
+      "codegraph": {
+        name: "codegraph",
+        badge: "Wave-Ordered Worktree Pipeline · skills/codegraph/SKILL.md",
+        title: "Codegraph Partitioning, Worktree Lane Seeding & Speculative Merge Train",
+        desc: "Partitions targets by import level (intra_wave_edges: 0), seeds linked worktrees with COW reflinks, runs scoped build/vet readiness gates, and lands lock-free through git-ref CAS.",
+        cli: "claude-code graph split internal/ops internal/cli --by level --format json",
+        stages: [
+          { key: "split", kind: "builtin", use: "graph.split", needs: [], badge: "0 Intra-Wave Edges", yaml: `key: split\nkind: builtin\nuse: graph.split\noutput:\n  waves: int\n  intra_wave_edges: int\n  parts: "[]Part"\n  slices: "[]Slice"`, semantics: ["Computes topological import levels using layers.toml and SQLite codegraph edges.", "Every Part has disjoint Owns and depends only on lower waves."] },
+          { key: "create", kind: "builtin", use: "lane.create", needs: ["split"], badge: "COW Reflink Seed", yaml: `key: create\nkind: builtin\nuse: lane.create\nneeds: [split]\noutput:\n  worktree_dir, branch, target, parent_ref`, semantics: ["Creates ~/worktrees/<repo>/<lane> and clones heavy untracked caches via clonefile (macOS) / FICLONE (Linux).", "Writes refs/lanes/<lane>/parent when stacked."] },
+          { key: "execute", kind: "agent", use: "performer: worker", needs: ["create"], badge: "Isolated Edit", yaml: `key: execute\nkind: agent\nperformer: worker\ncontext: fresh\nneeds: [create]\ncheck: [schema, cites, owns, command]`, semantics: ["Edits only owned files, verifies downward layers with graph check, and commits with zero AI attribution."] },
+          { key: "lane-gate", kind: "builtin", use: "lane.gate", needs: ["execute"], badge: "Scoped Gate", yaml: `key: lane-gate\nkind: builtin\nuse: lane.gate\nneeds: [execute]\noutput:\n  passed, exit_code, output`, semantics: ["Runs go build ./... && go vet ./... across changed packages and direct codegraph importers in a pooled verification slot."] },
+          { key: "enqueue", kind: "builtin", use: "lane.train", needs: ["lane-gate"], badge: "Speculative Ladder", yaml: `key: enqueue\nkind: builtin\nuse: lane.train\nneeds: [lane-gate]\nwhen: lane-gate.passed == true\noutput:\n  result: "landed | ejected"\n  receipt_ref, ledger_path`, semantics: ["Stacks queued lanes via git merge-tree --write-tree, verifies prefix rungs in parallel, and fast-forwards target atomically.", "Records terminal receipt at refs/lanes/<lane>/landed and StateDir/lanes/<repo>/landed-YYYYMM.jsonl."] }
+        ]
+      },
+      "evaluate-code": {
+        name: "evaluate-code",
+        badge: "Cross-Family Review DAG · skills/evaluate-code/SKILL.md",
+        title: "Single-Pass Static + Cross-Family Model Review & Finding Settlement",
+        desc: "Runs fast static checks first, slices diff hunks, fans out cross-family reviewers with quorum/hedging, triages findings, and settles at the MEDIUM+ fix bar.",
+        cli: "claude-code review run --reviewers 2 --require-all",
+        stages: [
+          { key: "scope", kind: "builtin", use: "review.scope", needs: [], badge: "Diff & Surfaces", yaml: `key: scope\nkind: builtin\nuse: review.scope\noutput:\n  files, diff_stat, surfaces`, semantics: ["Collects changed files and evaluates [[surface]] triggers in layers.toml (agent-views, usage-mod, databricks-editors, databricks-agents)."] },
+          { key: "staticreview", kind: "builtin", use: "review.static", needs: ["scope"], badge: "~50ms Go Pre-Pass", yaml: `key: staticreview\nkind: builtin\nuse: review.static\nneeds: [scope]\noutput:\n  findings, clean`, semantics: ["Runs pure-Go graph check, go vet, and static lints before spending model tokens."] },
+          { key: "review", kind: "fan_out", use: "performer: reviewer", needs: ["staticreview"], badge: "Cross-Family Quorum", yaml: `key: review\nkind: fan_out\nperformer: reviewer\ncontext: fresh\nneeds: [staticreview]\noutput:\n  findings, coverage`, semantics: ["Runs independent model families per shard; failed reviewers record not_run (never zero findings)."] },
+          { key: "settle", kind: "builtin", use: "review.settle", needs: ["review"], badge: "MEDIUM+ Fix Bar", yaml: `key: settle\nkind: builtin\nuse: review.settle\nneeds: [review]\noutput:\n  settled, unfixed`, semantics: ["Deduplicates overlapping findings, enforces CRITICAL/HIGH/MEDIUM settlement, and emits UNFIXED ledger."] }
+        ]
+      }
+    };
+
+    const SAMPLE_ITEMS = [
+      { id: "inv-valid", source: "subtree_index.invariants", enabled: true, tag: "[INVARIANT]", file: "internal/ops/docsweep/scope.go", symbol: "sym:internal/ops/docsweep.BuildScope", rawBullet: "[scope.go:BuildScope] Populates disjoint Slice.Workdir and subtree per fan_out part", claim: "Populates disjoint Slice.Workdir and subtree per fan_out part", verdict: "retain", reason: "Verified live in scope.go (symbol BuildScope exists)" },
+      { id: "se-valid", source: "subtree_index.side_effects", enabled: true, tag: "[SIDE_EFFECT]", file: "internal/ops/docsweep/report.go", symbol: "sym:internal/ops/docsweep.FilterAndWriteReport", rawBullet: "[report.go:FilterAndWriteReport] Writes atomic [TAG] report under memory/reports/ and reindexes bank", claim: "Writes atomic [TAG] report under memory/reports/ and reindexes bank", verdict: "retain", reason: "Verified live in report.go (symbol FilterAndWriteReport exists)" },
+      { id: "inv-stale", source: "subtree_index.invariants", enabled: true, tag: "[INVARIANT]", file: "internal/ops/docsweep/scope.go", symbol: "sym:internal/ops/docsweep.DeletedGhostSymbol", rawBullet: "[scope.go:DeletedGhostSymbol] Old lockfile mutex required before splitting parts", claim: "Old lockfile mutex required before splitting parts", verdict: "drop_stale", reason: "Rejected by candidateStillValid(): DeletedGhostSymbol absent from file and codegraph OpSlice" },
+      { id: "cand-gotcha", source: "candidates[] (removed comment)", enabled: true, tag: "[GOTCHA]", file: "internal/cli/docsweep.go", symbol: "sym:internal/cli.runDocSweepScan", rawBullet: "Guard analyze.CheckComments with len(scope.DirtyFiles) > 0 so empty slice never scans whole repo", claim: "Guard analyze.CheckComments with len(scope.DirtyFiles) > 0 so empty slice never scans whole repo", verdict: "retain", reason: "Verified live in docsweep.go (symbol runDocSweepScan exists)" },
+      { id: "cand-trivial", source: "candidates[] (removed comment)", enabled: true, tag: "[NOTE]", file: "internal/ops/docsweep/scope.go", symbol: "sym:internal/ops/docsweep.clampLanes", rawBullet: "Clamp max lanes between defaultMaxLanes and maxSweepLanes", claim: "Clamp max lanes between defaultMaxLanes and maxSweepLanes", verdict: "drop_trivial", reason: "Worker marked disposition: drop_trivial (narrates obvious code)" },
+      { id: "cand-dup", source: "candidates[] (removed comment)", enabled: false, tag: "[WHY]", file: "internal/hooks/scan/comments.go", symbol: "sym:internal/hooks/scan.validPyStructuredDoc", rawBullet: "Python def/class docstrings allow 1-line summary plus Args/Returns/Raises <= 120 chars/line", claim: "Python def/class docstrings allow 1-line summary plus Args/Returns/Raises <= 120 chars/line", verdict: "dedup", reason: "Matched existing note via bank.OpenReadOnlyContext Recall" }
+    ];
+
+    const PROVIDERS = {
+      anthropic: {
+        id: "anthropic", name: "Anthropic (subscription & Messages API)", surface: "direct", wire: "anthropic", billing: "api", host: "api.anthropic.com", base_url: "https://{host}", wire_paths: { anthropic: "", openai: "", responses: "", gemini: "" }, http_version: "1.1", headers_add: {}, headers_drop: [], served_template: "{model}", version_separator: "-",
+        profiles: {
+          api: { auth_kind: "key", header: "x-api-key", prefix: "", env_key: "ANTHROPIC_API_KEY", secret_ref: "ANTHROPIC_API_KEY", billing: "api", headers_add: {} },
+          ultra: { auth_kind: "cli", header: "Authorization", prefix: "Bearer", env_key: "CLAUDE_CODE_OAUTH_TOKEN", secret_ref: "CLAUDE_CODE_OAUTH_TOKEN", billing: "subscription", headers_add: { "anthropic-beta": "oauth-2025-04-20" } },
+          max: { auth_kind: "cli", header: "Authorization", prefix: "Bearer", env_key: "CLAUDE_CODE_OAUTH_TOKEN", secret_ref: "ANTHROPIC_MAX_OAUTH_TOKEN", billing: "subscription", headers_add: { "anthropic-beta": "oauth-2025-04-20" } }
+        },
+        agents: ["claude", "opencode"],
+        models: [
+          { id: "claude-haiku-5-5", family: "claude", tier: "fast", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive" },
+          { id: "claude-sonnet-5-5", family: "claude", tier: "standard", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive_only" },
+          { id: "claude-opus-5-5", family: "claude", tier: "deep", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive_only" },
+          { id: "claude-fable-5-2", family: "claude", tier: "frontier", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive" }
+        ]
+      },
+      databricks: {
+        id: "databricks", name: "Databricks 3-Workspace Serving & AI Gateway", surface: "serving", wire: "anthropic", billing: "api", host: "<workspace-host>", base_url: "https://{host}/serving-endpoints", wire_paths: { anthropic: "/anthropic", openai: "", responses: "", gemini: "/gemini/v1beta" }, http_version: "auto", headers_add: {}, headers_drop: ["anthropic-beta:context-1m-2025-08-07", "anthropic-beta:interleaved-thinking-2025-05-14"], served_template: "databricks-{model}", version_separator: "-",
+        profiles: {
+          "sp-prod": { auth_kind: "m2m", header: "Authorization", prefix: "Bearer", env_key: "DATABRICKS_TOKEN", secret_ref: "DATABRICKS_SP_PROD_SECRET", billing: "api", headers_add: {} },
+          "sp-qa": { auth_kind: "m2m", header: "Authorization", prefix: "Bearer", env_key: "DATABRICKS_TOKEN", secret_ref: "DATABRICKS_SP_QA_SECRET", billing: "api", headers_add: {} },
+          "sp-dev": { auth_kind: "m2m", header: "Authorization", prefix: "Bearer", env_key: "DATABRICKS_TOKEN", secret_ref: "DATABRICKS_SP_DEV_SECRET", billing: "api", headers_add: {} },
+          prod: { auth_kind: "oauth", header: "Authorization", prefix: "Bearer", env_key: "DATABRICKS_TOKEN", secret_ref: "DATABRICKS_PROD_OAUTH_TOKEN", billing: "api", headers_add: {} },
+          qa: { auth_kind: "oauth", header: "Authorization", prefix: "Bearer", env_key: "DATABRICKS_TOKEN", secret_ref: "DATABRICKS_QA_OAUTH_TOKEN", billing: "api", headers_add: {} },
+          dev: { auth_kind: "oauth", header: "Authorization", prefix: "Bearer", env_key: "DATABRICKS_TOKEN", secret_ref: "DATABRICKS_DEV_OAUTH_TOKEN", billing: "api", headers_add: {} }
+        },
+        agents: ["claude", "codex", "copilot", "gemini", "opencode"],
+        models: [
+          { id: "claude-haiku-5-5", family: "claude", tier: "fast", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive" },
+          { id: "claude-sonnet-5-5", family: "claude", tier: "standard", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive_only" },
+          { id: "claude-opus-5-5", family: "claude", tier: "deep", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive_only" },
+          { id: "claude-fable-5-2", family: "claude", tier: "frontier", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive", unserved_on_dbx: true },
+          { id: "gpt-6-1-sol", family: "gpt", tier: "standard", wire: "responses", ctx: 1050000, max_out: 128000, thinking: "" },
+          { id: "gpt-6-astra", family: "gpt", tier: "frontier", wire: "responses", ctx: 1050000, max_out: 128000, thinking: "" },
+          { id: "gemini-3-8-flash", family: "gemini", tier: "fast", wire: "gemini", ctx: 1048576, max_out: 65536, thinking: "" },
+          { id: "gemini-4-argon", family: "gemini", tier: "frontier", wire: "gemini", ctx: 1048576, max_out: 65536, thinking: "level" },
+          { id: "qwen35-122b-a10b", family: "qwen", tier: "standard", wire: "openai", ctx: 262144, max_out: 25000, thinking: "" }
+        ]
+      },
+      github: {
+        id: "github", name: "GitHub Copilot", surface: "cli", wire: "openai", billing: "subscription", host: "api.githubcopilot.com", base_url: "https://{host}", wire_paths: { anthropic: "", openai: "", responses: "", gemini: "" }, http_version: "auto", headers_add: { "Copilot-Integration-Id": "copilot-developer-cli", "Editor-Version": "vscode/1.99.0" }, headers_drop: [], served_template: "{model}", version_separator: ".",
+        profiles: { account: { auth_kind: "cli", header: "Authorization", prefix: "Bearer", env_key: "COPILOT_GITHUB_TOKEN", secret_ref: "COPILOT_GITHUB_TOKEN", billing: "subscription", headers_add: {} } },
+        agents: ["copilot", "opencode"],
+        models: [
+          { id: "claude-haiku-5-5", family: "claude", tier: "fast", wire: "openai", ctx: 1000000, max_out: 128000, thinking: "" },
+          { id: "claude-sonnet-5-5", family: "claude", tier: "standard", wire: "openai", ctx: 1000000, max_out: 128000, thinking: "" },
+          { id: "claude-opus-5-5", family: "claude", tier: "deep", wire: "openai", ctx: 1000000, max_out: 128000, thinking: "" },
+          { id: "gpt-6-astra", family: "gpt", tier: "frontier", wire: "responses", ctx: 1050000, max_out: 128000, thinking: "" }
+        ]
+      },
+      magnitude: {
+        id: "magnitude", name: "Magnitude Local Inference", surface: "direct", wire: "openai", billing: "free", host: "127.0.0.1:10100", base_url: "http://{host}/inference", wire_paths: { anthropic: "/anthropic", openai: "/v1", responses: "/v1", gemini: "" }, http_version: "auto", headers_add: {}, headers_drop: [], served_template: "{model}", version_separator: "-",
+        profiles: { magnitude: { auth_kind: "none", header: "", prefix: "", env_key: "", secret_ref: "", billing: "free", headers_add: {} } },
+        agents: ["claude", "codex", "copilot", "gemini", "opencode"],
+        models: [{ id: "qwen3-8-27b", family: "qwen", tier: "standard", wire: "openai", ctx: 262144, max_out: 32768, thinking: "" }]
+      }
+    };
+
+    const AGENTS_META = [
+      { agent: "claude", group: 1, model: "sonnet", guard: "ends with -claude", wire: "ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN, --model", pkg: "internal/driver/claude", runners: ["pi", "cli"] },
+      { agent: "codex", group: 1, model: "haiku (wrapper)", guard: "host codex / -codex", wire: "OPENAI_API_KEY, -c model_provider=claude-code", pkg: "internal/driver/codex", runners: ["pi", "cli"] },
+      { agent: "copilot", group: 2, model: "haiku (wrapper)", guard: "host copilot / -copilot", wire: "COPILOT_PROVIDER_BASE_URL, COPILOT_MODEL, BEARER_TOKEN", pkg: "internal/driver/copilot", runners: ["pi", "sdk"] },
+      { agent: "gemini", group: 1, model: "haiku (wrapper)", guard: "host gemini|agy / -gemini", wire: "AGY_LLM_GATEWAY_URL, WIRE_PROTOCOL, MODELS, API_KEY", pkg: "internal/driver/gemini", runners: ["pi", "cli"] },
+      { agent: "opencode", group: 2, model: "haiku (wrapper)", guard: "host opencode / -opencode", wire: "OPENCODE_CONFIG_CONTENT, OPENCODE_API_KEY", pkg: "internal/driver/opencode", runners: ["serve", "pi", "cli"] },
+      { agent: "pi (runner)", group: 2, model: "caller agent", guard: "reports caller AgentID", wire: "models.json (providers.run), X-Harness-Dispatch/Agent-Type", pkg: "internal/driver/pi", runners: ["pi"] }
+    ];
+
+    const DIR_PRESETS = {
+      "dbx-to-fable": {
+        host: "api.anthropic.com", base_url: "https://{host}", wire_path: "", wire_suffix: "/v1/messages", model: "claude-fable-5-2", served: "claude-fable-5-2",
+        steps: [
+          { n: "1", title: "Databricks Host Session", body: "Parent holds ANTHROPIC_BASE_URL=proxy/p/prod and servingEnv aliases." },
+          { n: "2", title: "Group 1 Native Widening", body: "claude-fable-5-2 is absent on Databricks; planner widens to anthropic·ultra." },
+          { n: "3", title: "launch.claudeWiring Scrub", body: "Drops ANTHROPIC_DEFAULT_*_MODEL & DISABLE_EXPERIMENTAL_BETAS; binds /p/ultra + cct_." },
+          { n: "4", title: "Proxy Upstream (HTTP/1.1)", body: "VerifyBinding(anthropic, ultra), injects CLAUDE_CODE_OAUTH_TOKEN + oauth-2025-04-20." }
+        ],
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer <vault:CLAUDE_CODE_OAUTH_TOKEN>", "anthropic-beta": "oauth-2025-04-20", "HTTP-Transport": "HTTP/1.1 (clientFor anthropic)" },
+        env: { SET: { ANTHROPIC_BASE_URL: "http://127.0.0.1:18765/p/ultra", ANTHROPIC_AUTH_TOKEN: "cct_<ephemeral-session-token>" }, UNSET: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"] }
+      },
+      "anth-to-dbx": {
+        host: "<workspace-host>", base_url: "https://{host}/serving-endpoints", wire_path: "/anthropic", wire_suffix: "/v1/messages", model: "claude-sonnet-5-5", served: "databricks-claude-sonnet-5-5",
+        steps: [
+          { n: "1", title: "Anthropic Host Session", body: "Host uses own login; agents/*.md thin wrapper relays --pool databricks." },
+          { n: "2", title: "M2M -> OAuth Ladder Hops", body: "Ladder tries paired M2M service principals (sp-prod/qa/dev) before user OAuth cells." },
+          { n: "3", title: "Isolated Child Wiring", body: "Binds child to /p/sp-prod (or /s/<slot> / X-Harness-Dispatch) with scoped cct_ token." },
+          { n: "4", title: "Proxy Upstream & Fit", body: "VerifyBinding(databricks, sp-prod, host), drops rejected betas, fits ThinkingMode." }
+        ],
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer <vault:DATABRICKS_SP_PROD_SECRET>", "Dropped-Betas": "context-1m-2025-08-07, interleaved-thinking-2025-05-14", "Wire-Fit": "FitThinking(adaptive_only) + CapTokens(128000)" },
+        env: { SET: { ANTHROPIC_BASE_URL: "http://127.0.0.1:18765/p/sp-prod", ANTHROPIC_AUTH_TOKEN: "cct_<ephemeral-session-token>", ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5", ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-5", ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5", CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: "1" }, UNSET: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] }
+      }
+    };
+
+    const PILLARS = [
+      { tag: "PILLAR 1 · EGM (GOOGLE)", title: "Elephant-and-Goldfish Model", credit: "google/elephant-goldfish-model (Apache-2.0)", body: "Origin of SKILL.md workflows, scenarios.yaml evals, fresh-context workers, [file:symbol] subtree_index contracts, doc-to-code drift filtering, and not_run verdicts.", home: "internal/tools/skilldoc · internal/ops/docsweep · internal/core/subagents" },
+      { tag: "PILLAR 2 · NOODLE & BRAINMAXXING", title: "Stage Routes, Lanes & Memory Bank", credit: "poteto/noodle & brainmaxxing (MIT · Lauren Tan)", body: "Declarative baseline route + per-stage overrides, multi-stage worktree pipelines, [[wikilink]] notes, and reflect/meditate/dream passes adapted into memory/ and git-ref CAS lanes.", home: "internal/bank · internal/hooks/remember · internal/dispatch/lane" },
+      { tag: "PILLAR 3 · AGENTICGOKIT", title: "Typed Tool & Concurrency Shapes", credit: "AgenticGoKit/AgenticGoKit", body: "FunctionTool, ToolSpec, Registry (RegisterLazy, TTL cache, middleware), DAG/Parallel/Loop/Goroutines, RunStream coalescing, and COW WorkingMemory via explicit constructors.", home: "internal/core/capability · internal/tools/toolset · internal/workflow" },
+      { tag: "PILLAR 4 · SYSTEM ONE & ATLAS", title: "Code Control Flow + Semroute/Jev", credit: "TypeSafe System One · agulli/atlas-agents", body: "Go owns control flow and deterministic rule tables; static int8 embedding cosine gates (semroute) precede fail-open Open-Jev /v1/systemone atomic choice/score/noul primitives.", home: "internal/platform/semroute · internal/platform/jev · docs/reference/system-one.md" }
+    ];
+
+    const VOCAB_ROWS = [
+      { upstream: "EGM path + sub_tree_root", canonical: "subtree / subtree_roots", surface: "--subtree, [subtree...], inputs.subtree, ScopeIn.Subtree, Slice.Dir", guard: "Never add sub_tree_root, dir_root, or target_tree" },
+      { upstream: "EGM worker-return subtree_index", canonical: "subtree_index", surface: "subagents.Handback.SubtreeIndex ([]SubtreeEntry)", guard: "Always cite [file:symbol]; folded into docsweep.report stale filter" },
+      { upstream: "EGM is_worker + Step 0..5 prose", canonical: "performer + StageKey", surface: "performer: root|worker|scout, ### Step <key>: YAML Stage", guard: "Keep control flow in fenced YAML + Go builtins, not prose branching" },
+      { upstream: "Ad-hoc graph --hops", canonical: "depth (--depth)", surface: "graph.Query.Depth, graph impact|callers --depth, doc-sweep --depth", guard: "Collision boundary: never use --hops for graph/tree distance" },
+      { upstream: "Provider failover tries", canonical: "hops", surface: "RoutePlan.Hops, plan.hops, internal/proxy/ladder", guard: "Collision boundary: reserve hops exclusively for routing failover" },
+      { upstream: "Vendor CLI vs transport", canonical: "agent vs runner", surface: "agent: claude|codex|copilot|gemini|opencode; runner: cli|serve|pi|sdk|http", guard: "pi is always a runner, never an agent; coworker is retired" },
+      { upstream: "Prefixed model strings (provider/model)", canonical: "provider + profile + model", surface: "route.Overlay, route.Resolved (--pool, --tier, --fallback)", guard: "model is always a plain ID with zero route prefix" },
+      { upstream: "Noodle brain/ + <50-line split", canonical: "memory/ + MEMORY.md", surface: "claude-code memory, internal/bank, hooks/remember", guard: "Never split a note by length; keep YAML frontmatter + pkg:/file:/sym:" },
+      { upstream: "Noodle brain/plans/<id>-<slug>/", canonical: "PLANS_DIR & PLAN_DRAFTS_DIR", surface: "paths.ResolvePlans (claude-code paths plans)", guard: "One resolver across CLI/hooks/launchers; drafts stay in state/drafts/" },
+      { upstream: "Worktree lockfiles / ad-hoc branches", canonical: "lane", surface: "claude-code worktree, internal/dispatch/lane, refs/lanes/<lane>/*", guard: "Zero lock files; use atomic git update-ref --stdin CAS" },
+      { upstream: "Legacy secrets / secrets-out / doctor secrets", canonical: "vault & mask", surface: "store/vault (vault-v1.db), hooks/mask, platform/redact, doctor mask", guard: "vault is the sole store name; secret is only one sealed value" },
+      { upstream: "Legacy safety-scan / blocking tool gates", canonical: "scan (R40 sole gate)", surface: "internal/hooks/scan, docs/reference/scan.md", guard: "No new blocking/denying hooks without explicit owner ruling (R40)" },
+      { upstream: "AgenticGoKit blank-import init()", canonical: "Explicit constructor wiring", surface: "cli.DefaultApp, workflow_builtins.go, cmd/hookd", guard: "Enforced by claude-code graph check (blank_import)" },
+      { upstream: "Legacy commands/*.md (/plan, /review, /graph)", canonical: "Retired (commands/ empty)", surface: "skills/<name>/SKILL.md, mods/, claude-code <verb>", guard: "Never shadow native host slash commands" }
+    ];
+
+    let activeMod = "dag-flow";
+    let activeBinFilter = "all";
+
+    function renderTab1() {
+      document.getElementById("binary-cards").innerHTML = BINARIES.map((b) => `
+        <article class="h-card rounded-lg p-4 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-sm font-semibold font-mono">${b.name}</span>
+            <span class="h-inset px-2 py-0.5 rounded text-xs font-mono h-accent">${b.budget}</span>
+          </div>
+          <p class="text-xs h-muted leading-relaxed m-0">${b.desc}</p>
+          <div class="pt-2 border-t h-divider text-xs font-mono break-words">${b.key}</div>
+        </article>
+      `).join("");
+
+      const modBtns = document.getElementById("mod-buttons");
+      modBtns.innerHTML = MODS.map((m, i) => `
+        <button type="button" data-mod="${m.name}" class="px-2.5 py-1 rounded text-xs font-mono transition-colors ${
+          m.name === activeMod ? "h-btn-active" : "h-btn"
+        }">${i + 1}. ${m.name}</button>
+      `).join("");
+      modBtns.querySelectorAll("button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeMod = btn.dataset.mod;
+          renderTab1();
+        });
+      });
+
+      const cur = MODS.find((m) => m.name === activeMod) || MODS[0];
+      document.getElementById("mod-detail").innerHTML = `
+        <div class="space-y-2 min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-sm font-semibold font-mono">${cur.name}</span>
+            <span class="text-xs font-mono h-muted">${cur.file}</span>
+          </div>
+          <p class="text-xs leading-relaxed m-0">${cur.summary}</p>
+          <div class="text-xs h-muted leading-relaxed">
+            Go CLI / MCP backing: <span class="font-mono text-[#f8f8f2] break-words">${cur.backing}</span>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div class="h-panel rounded p-3 space-y-2">
+            <div class="font-semibold h-heading uppercase">Watched Events</div>
+            <div class="flex flex-wrap gap-1.5 font-mono">
+              ${cur.events.map((ev) => `<span class="h-inset px-2 py-0.5 rounded">${ev}</span>`).join("")}
+            </div>
+          </div>
+          <div class="h-panel rounded p-3 space-y-2">
+            <div class="font-semibold h-heading uppercase">Engine $ Nouns</div>
+            <div class="flex flex-wrap gap-1.5 font-mono">
+              ${cur.nouns.map((n) => `<span class="h-inset px-2 py-0.5 rounded h-accent">${n}</span>`).join("")}
+            </div>
+          </div>
+        </div>
+      `;
+
+      const filters = ["all", "claude-code", "hookd", "rtkwrap"];
+      const strip = document.getElementById("binary-filter-strip");
+      strip.innerHTML = filters.map((f) => `
+        <button type="button" data-bf="${f}" class="px-2 py-0.5 rounded font-mono ${
+          f === activeBinFilter ? "h-btn-active" : "h-btn"
+        }">${f === "all" ? "all layers" : f}</button>
+      `).join("");
+      strip.querySelectorAll("button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeBinFilter = btn.dataset.bf;
+          renderTab1();
+        });
+      });
+
+      const filtered = activeBinFilter === "all" ? LAYERS_META : LAYERS_META.filter((l) => l.bins.includes(activeBinFilter));
+      document.getElementById("layers-tbody").innerHTML = filtered.map((l) => `
+        <tr>
+          <td class="py-2.5 px-3 font-mono h-accent whitespace-nowrap">${l.rank}</td>
+          <td class="py-2.5 px-3 font-mono leading-relaxed">${l.pkgs}</td>
+          <td class="py-2.5 px-3 font-mono h-muted leading-relaxed">${l.types}</td>
+          <td class="py-2.5 px-3 font-mono whitespace-nowrap">${l.bins.join(", ")}</td>
+        </tr>
+      `).join("");
+    }
+
+    let activeWf = "doc-sweep";
+    let activeStageIdx = 0;
+
+    function renderTab2() {
+      const wf = WORKFLOWS[activeWf];
+      if (activeStageIdx >= wf.stages.length) activeStageIdx = 0;
+
+      const sel = document.getElementById("wf-selector");
+      sel.innerHTML = Object.keys(WORKFLOWS).map((k) => `
+        <button type="button" data-wf="${k}" class="px-3 py-1.5 rounded text-xs font-mono transition-colors ${
+          k === activeWf ? "h-btn-active" : "h-btn"
+        }">${k}</button>
+      `).join("");
+      sel.querySelectorAll("button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeWf = btn.dataset.wf;
+          activeStageIdx = 0;
+          renderTab2();
+        });
+      });
+
+      document.getElementById("wf-meta-badge").textContent = wf.badge;
+      document.getElementById("wf-title").textContent = wf.title;
+      document.getElementById("wf-desc").textContent = wf.desc;
+      document.getElementById("wf-cli").textContent = "$ " + wf.cli;
+
+      const stagesEl = document.getElementById("wf-stages");
+      stagesEl.innerHTML = wf.stages.map((st, idx) => `
+        <button type="button" data-sidx="${idx}" class="text-left rounded-lg p-3 transition-colors space-y-1.5 ${
+          idx === activeStageIdx ? "h-panel-active" : "h-panel"
+        }">
+          <div class="flex items-center justify-between gap-2 text-xs font-mono">
+            <span class="font-semibold">${idx + 1}. ${st.key}</span>
+            <span class="h-inset px-1.5 py-0.5 rounded h-accent">${st.kind}</span>
+          </div>
+          <div class="text-xs font-mono h-muted">${st.use}</div>
+          <div class="flex items-center justify-between gap-2 text-xs h-muted">
+            <span>${st.badge}</span>
+            <span class="font-mono">${st.needs.length ? "needs: " + st.needs.join(",") : "root"}</span>
+          </div>
+        </button>
+      `).join("");
+      stagesEl.querySelectorAll("button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeStageIdx = Number(btn.dataset.sidx);
+          renderTab2();
+        });
+      });
+
+      const st = wf.stages[activeStageIdx];
+      document.getElementById("wf-stage-yaml").textContent = st.yaml;
+      document.getElementById("wf-stage-semantics").innerHTML = `
+        <div class="font-mono h-accent font-semibold">${wf.name} / ${st.key} (${st.kind})</div>
+        <ul class="list-disc pl-4 space-y-1.5 leading-relaxed m-0">
+          ${st.semantics.map((line) => `<li>${line}</li>`).join("")}
+        </ul>
+      `;
+    }
+
+    function renderTab3() {
+      const customTagRaw = (document.getElementById("inp-sweep-tag").value || "DOC_SWEEP").trim().toUpperCase().replace(/^\[+|\]+$/g, "");
+      const customTag = customTagRaw ? `[${customTagRaw}]` : "";
+
+      const togglesEl = document.getElementById("cand-toggles");
+      togglesEl.innerHTML = SAMPLE_ITEMS.map((item, idx) => {
+        const badgeColor = item.verdict === "retain" ? "h-ok" : item.verdict === "drop_stale" ? "h-err" : "h-warn";
+        return `
+          <label class="h-panel flex items-start gap-2.5 p-3 rounded-lg cursor-pointer text-xs">
+            <input type="checkbox" data-cidx="${idx}" ${item.enabled ? "checked" : ""} class="mt-0.5 accent-[#f92672] shrink-0" />
+            <div class="space-y-1 min-w-0">
+              <div class="flex flex-wrap items-center gap-1.5 font-mono">
+                <span class="font-semibold">${item.tag}</span>
+                <span class="h-muted">${item.source}</span>
+                <span class="${badgeColor} font-semibold">&rarr; ${item.verdict}</span>
+              </div>
+              <div class="break-words leading-relaxed">${item.rawBullet}</div>
+              <div class="h-muted leading-relaxed">${item.reason}</div>
+            </div>
+          </label>
+        `;
+      }).join("");
+
+      togglesEl.querySelectorAll("input[type=checkbox]").forEach((cb) => {
+        cb.addEventListener("change", () => {
+          SAMPLE_ITEMS[Number(cb.dataset.cidx)].enabled = cb.checked;
+          renderTab3();
+        });
+      });
+
+      const activeItems = SAMPLE_ITEMS.filter((it) => it.enabled);
+      const retained = activeItems.filter((it) => it.verdict === "retain");
+      const droppedStale = activeItems.filter((it) => it.verdict === "drop_stale").length;
+      const droppedTrivial = activeItems.filter((it) => it.verdict === "drop_trivial").length;
+      const dedup = activeItems.filter((it) => it.verdict === "dedup").length;
+      const hasSubtree = activeItems.some((it) => it.source.startsWith("subtree_index"));
+      const subtreeEntries = hasSubtree ? 1 : 0;
+
+      const counters = [
+        { label: "subtree_entries", val: subtreeEntries, cls: "" },
+        { label: "total_candidates", val: activeItems.length, cls: "" },
+        { label: "retained_count", val: retained.length, cls: "h-ok" },
+        { label: "dropped_stale", val: droppedStale, cls: "h-err" },
+        { label: "dropped_trivial", val: droppedTrivial, cls: "h-warn" },
+        { label: "deduplicated", val: dedup, cls: "h-warn" }
+      ];
+      document.getElementById("report-counters").innerHTML = counters.map((c) => `
+        <div class="h-panel rounded p-2.5 text-xs space-y-0.5">
+          <div class="font-mono h-muted">${c.label}</div>
+          <div class="text-base font-semibold font-mono ${c.cls}">${c.val}</div>
+        </div>
+      `).join("");
+
+      const subtreeInv = activeItems.filter((i) => i.source === "subtree_index.invariants").map((i) => i.rawBullet);
+      const subtreeSE = activeItems.filter((i) => i.source === "subtree_index.side_effects").map((i) => i.rawBullet);
+      const directCands = activeItems.filter((i) => !i.source.startsWith("subtree_index")).map((i) => ({
+        symbol: i.symbol, file: i.file, tag: i.tag, claim: i.claim, disposition: i.verdict === "drop_trivial" ? "drop_trivial" : "retain"
+      }));
+
+      const handback = {
+        status: "DONE",
+        summary: "Swept comments in internal/ops/docsweep and verified citations.",
+        changes: [{ file: "internal/ops/docsweep/scope.go", line: 27, what: "Cleaned inline notes to 1-line decl docs" }],
+        subtree_index: hasSubtree ? [{
+          path: "internal/ops/docsweep",
+          summary: "Graph-scoped doc-sweep workflow ops",
+          interface: ["[scope.go:BuildScope]", "[report.go:FilterAndWriteReport]"],
+          invariants: subtreeInv,
+          side_effects: subtreeSE,
+          key_files: ["internal/ops/docsweep/scope.go", "internal/ops/docsweep/report.go"]
+        }] : [],
+        candidates: directCands,
+        unfixed: []
+      };
+      document.getElementById("handback-json").textContent = JSON.stringify(handback, null, 2);
+
+      const tagsUsed = [...new Set(retained.map((r) => r.tag).concat(customTag ? [customTag] : []))].sort();
+      const about = [...new Set(retained.flatMap((r) => [r.symbol, "file:" + r.file]))].sort();
+      const mdLines = [
+        "---",
+        "name: doc-sweep-ops-2026-12-14",
+        `description: Validated doc-sweep entries (${retained.length} retained) extracted from cleaned code comments`,
+        "metadata:",
+        "  schema: 1",
+        "  type: report",
+        "  repo: claude-code",
+        `  keywords: [doc-sweep${tagsUsed.map((t) => ", " + t.replace(/^\[|\]$/g, "").toLowerCase()).join("")}]`,
+        `  about: [${about.slice(0, 4).join(", ")}${about.length > 4 ? ", ..." : ""}]`,
+        "---",
+        "",
+        "# Doc-Sweep Report: ops (2026-12-14)",
+        ""
+      ];
+      if (retained.length === 0) {
+        mdLines.push("(No retained entries; report file not written.)");
+      } else {
+        retained.forEach((r) => {
+          const prefix = customTag && customTag !== r.tag ? `${customTag} ${r.tag}` : r.tag;
+          mdLines.push(`- **${prefix}** \`${r.symbol}\` (\`${r.file}\`) — ${r.claim}`);
+        });
+      }
+      document.getElementById("report-md").textContent = mdLines.join("\n");
+    }
+
+    let currentJsonMode = "row";
+    const selPoolRole = document.getElementById("sel-pool-role");
+    const selPool = document.getElementById("sel-pool");
+    const selProvider = document.getElementById("sel-provider");
+    const selProfile = document.getElementById("sel-profile");
+    const selAgent = document.getElementById("sel-agent");
+    const selRunner = document.getElementById("sel-runner");
+    const selModel = document.getElementById("sel-model");
+    const jsonPreview = document.getElementById("json-preview");
+    const matrixBanner = document.getElementById("matrix-banner");
+
+    function fillSelect(el, items, current) {
+      el.innerHTML = "";
+      items.forEach((item) => {
+        const opt = document.createElement("option");
+        opt.value = item.value ?? item;
+        opt.textContent = item.label ?? item;
+        el.appendChild(opt);
+      });
+      if (current && [...el.options].some((o) => o.value === current)) el.value = current;
+    }
+
+    function formatServed(prov, modelId) {
+      let id = modelId;
+      if (prov.version_separator === ".") id = id.replace(/-(\d+)-(\d+)$/, "-$1.$2");
+      return prov.served_template.replace("{model}", id);
+    }
+
+    function rowInPool(pool, provId, agent, family) {
+      if (pool === "auto") return true;
+      if (pool === "databricks") return provId === "databricks";
+      if (pool === "native") return ["anthropic", "openai", "google"].includes(provId);
+      if (pool === "claude") return (provId === "anthropic" || provId === "databricks") && family === "claude";
+      if (pool === "hybrid") return agent === "opencode" || agent === "copilot";
+      return true;
+    }
+
+    function poolsForRow(provId, agent, family) {
+      return ["auto", "claude", "native", "databricks", "hybrid"].filter((p) => rowInPool(p, provId, agent, family));
+    }
+
+    function countPoolRows(pool) {
+      let total = 0;
+      Object.values(PROVIDERS).forEach((prov) => {
+        const pCount = Object.keys(prov.profiles).length;
+        prov.agents.forEach((ag) => {
+          prov.models.forEach((m) => {
+            if (m.unserved_on_dbx) return;
+            if (ag === "claude" && m.family !== "claude") return;
+            if (rowInPool(pool, prov.id, ag, m.family)) total += pCount;
+          });
+        });
+      });
+      return total;
+    }
+
+    function renderPoolProviders() {
+      const pool = selPool.value;
+      const eligible = Object.values(PROVIDERS)
+        .filter((prov) => prov.agents.some((ag) => prov.models.some((m) => rowInPool(pool, prov.id, ag, m.family))))
+        .map((prov) => prov.id);
+      fillSelect(selProvider, eligible, selProvider.value);
+      renderSelectors(true);
+    }
+
+    function renderSelectors(resetChildren) {
+      const pool = selPool.value;
+      const prov = PROVIDERS[selProvider.value] || PROVIDERS.databricks;
+      fillSelect(selProfile, Object.keys(prov.profiles), resetChildren ? null : selProfile.value);
+      const agents = prov.agents.filter((ag) => prov.models.some((m) => rowInPool(pool, prov.id, ag, m.family)));
+      fillSelect(selAgent, agents.length ? agents : prov.agents, resetChildren ? null : selAgent.value);
+      const agMeta = AGENTS_META.find((a) => a.agent === selAgent.value) || AGENTS_META[0];
+      fillSelect(selRunner, agMeta.runners, resetChildren ? null : selRunner.value);
+      const models = prov.models.filter((m) => rowInPool(pool, prov.id, selAgent.value, m.family));
+      fillSelect(
+        selModel,
+        (models.length ? models : prov.models).map((m) => ({
+          value: m.id,
+          label: m.unserved_on_dbx ? `${m.id} (widens -> anthropic)` : m.id
+        })),
+        resetChildren ? null : selModel.value
+      );
+      renderMatrixView();
+    }
+
+    function applyPoolRolePreset() {
+      const role = selPoolRole.value;
+      if (role === "middle") {
+        selPool.value = "databricks";
+        renderPoolProviders();
+        selProvider.value = "databricks";
+        renderSelectors(true);
+        selAgent.value = "opencode";
+        renderSelectors(false);
+        selRunner.value = "serve";
+        selModel.value = "claude-sonnet-5-5";
+        renderMatrixView();
+      } else if (role === "leaf") {
+        selPool.value = "databricks";
+        renderPoolProviders();
+        selProvider.value = "databricks";
+        renderSelectors(true);
+        selAgent.value = "claude";
+        renderSelectors(false);
+        selRunner.value = "pi";
+        selModel.value = "claude-haiku-5-5";
+        renderMatrixView();
+      } else {
+        renderMatrixView();
+      }
+    }
+
+    function renderMatrixView() {
+      const pool = selPool.value;
+      const askedProv = PROVIDERS[selProvider.value];
+      const askedModel = askedProv.models.find((m) => m.id === selModel.value) || askedProv.models[0];
+      const widened = Boolean(askedModel.unserved_on_dbx);
+      const effProv = widened ? PROVIDERS.anthropic : askedProv;
+      const effProfileKey = widened ? "ultra" : selProfile.value;
+      const effProf = effProv.profiles[effProfileKey] || Object.values(effProv.profiles)[0];
+      const agent = selAgent.value;
+      const runner = widened ? "cli" : selRunner.value;
+      const agMeta = AGENTS_META.find((a) => a.agent === agent) || AGENTS_META[0];
+      const served = formatServed(effProv, askedModel.id);
+      const wirePath = effProv.wire_paths[askedModel.wire] || "";
+      const profileCount = Object.keys(askedProv.profiles).length;
+      const servedModelCount = askedProv.models.filter((m) => !m.unserved_on_dbx && (agent !== "claude" || m.family === "claude")).length;
+      const rowPools = poolsForRow(effProv.id, agent, askedModel.family);
+      const totalPoolRows = countPoolRows(pool);
+
+      matrixBanner.innerHTML = `
+        <div class="h-card rounded-lg p-3 space-y-1">
+          <div class="text-xs h-muted">Pool "${pool}" &amp; Provider Matrix</div>
+          <div class="text-base font-semibold font-mono">${totalPoolRows} pool rows · ${profileCount}&times;${servedModelCount}=${profileCount * servedModelCount} (${askedProv.id}/${agent})</div>
+          <div class="text-xs h-muted">Row pools: ${rowPools.join(", ")}</div>
+        </div>
+        <div class="h-card rounded-lg p-3 space-y-1">
+          <div class="text-xs h-muted">Effective Route Resolution</div>
+          <div class="text-base font-semibold font-mono ${widened ? "h-warn" : "h-ok"}">
+            ${agent}@${effProv.id}&middot;${effProfileKey}/${runner}
+          </div>
+          <div class="text-xs h-muted">
+            ${widened ? "Group 1 native widening: fable unserved on Databricks -> anthropic·ultra" : `Served as ${served} (${askedModel.wire} wire)`}
+          </div>
+        </div>
+        <div class="h-card rounded-lg p-3 space-y-1">
+          <div class="text-xs h-muted">Atomic Account Binding</div>
+          <div class="text-xs font-mono break-all">${effProv.id} &middot; ${effProfileKey} &middot; ${effProf.auth_kind} &rarr; ${effProv.host}</div>
+          <div class="text-xs h-muted">Verified by loopback proxy before every upstream hop</div>
+        </div>
+      `;
+
+      let payload;
+      if (currentJsonMode === "empty") {
+        payload = {
+          schema: 1,
+          default_pool: "auto | claude | native | databricks | hybrid",
+          providers: {
+            "<provider_id>": {
+              id: "<provider_id>", surface: "direct | serving | cli | proxy", wire: "anthropic | openai | responses | gemini",
+              endpoint: { host: "", base_url: "https://{host}/...", wire_paths: { anthropic: "", openai: "", responses: "", gemini: "" } },
+              auth: { kind: "cli | oauth | m2m | key | pat | none", header: "Authorization", prefix: "Bearer", secret_ref: "" },
+              profiles: { "<profile_id>": { agents: { "<agent_id>": { runners: { default: "pi", allowed: ["pi", "cli", "serve", "sdk"] }, models: { "<model_id>": { id: "<model_id>", served: "<wire_model_id>", tier: "fast | standard | deep | frontier" } } } } } }
+            }
+          }
+        };
+      } else if (currentJsonMode === "tree") {
+        payload = {
+          schema: 1, default_pool: pool,
+          providers: {
+            [effProv.id]: {
+              id: effProv.id, name: effProv.name, surface: effProv.surface, wire: effProv.wire,
+              endpoint: { host: effProv.host, base_url: effProv.base_url, wire_paths: effProv.wire_paths },
+              profiles: {
+                [effProfileKey]: {
+                  auth: { kind: effProf.auth_kind, header: effProf.header, secret_ref: effProf.secret_ref },
+                  agents: {
+                    [agent]: {
+                      group: agMeta.group, runners: { default: runner, allowed: agMeta.runners },
+                      models: { [askedModel.id]: { id: askedModel.id, served, family: askedModel.family, tier: askedModel.tier, wire: askedModel.wire } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        };
+      } else {
+        const role = selPoolRole.value;
+        const proxyPath = role === "middle" ? `http://127.0.0.1:18765/p/${effProfileKey}/s/slot-4f162239` : `http://127.0.0.1:18765/p/${effProfileKey}`;
+        payload = {
+          schema: 1,
+          row: {
+            pool, provider: effProv.id, profile: effProfileKey, agent, runner, model: askedModel.id, served, tier: askedModel.tier, wire: askedModel.wire,
+            endpoint: { host: effProv.host, base_url: effProv.base_url.replace("{host}", effProv.host), wire_path: wirePath, proxy_url: proxyPath },
+            auth: { kind: effProf.auth_kind, secret_ref: effProf.secret_ref, binding: { provider: effProv.id, profile: effProfileKey, host_url: `https://${effProv.host}`, auth: effProf.auth_kind } }
+          },
+          stage: {
+            key: role === "middle" ? "coordinate" : "sweep", performer: role === "middle" ? "root" : "worker", subtree: "internal/ops/docsweep", depth: 1,
+            workdir: "~/worktrees/claude-code/doc-sweep-ops", owns: ["internal/ops/docsweep/**"], output_schema: "Handback (with subtree_index)",
+            trace: { dispatch: `20261214T140000.000-${role === "leaf" ? "leaf" : agent}`, depth: role === "leaf" ? 2 : 1 }
+          }
+        };
+      }
+      jsonPreview.textContent = JSON.stringify(payload, null, 2);
+    }
+
+    document.getElementById("agents-tbody").innerHTML = AGENTS_META.map((a) => `
+      <tr>
+        <td class="py-2.5 px-3 font-medium">${a.agent}</td>
+        <td class="py-2.5 px-3 h-muted">Group ${a.group}</td>
+        <td class="py-2.5 px-3">${a.model}</td>
+        <td class="py-2.5 px-3 h-muted">${a.guard}</td>
+        <td class="py-2.5 px-3 leading-relaxed">${a.wire}</td>
+        <td class="py-2.5 px-3 h-muted">${a.pkg}</td>
+      </tr>
+    `).join("");
+
+    let currentDir = "dbx-to-fable";
+    const inpHost = document.getElementById("inp-host");
+    const inpBase = document.getElementById("inp-baseurl");
+    const inpWirePath = document.getElementById("inp-wirepath");
+
+    function loadDirPreset(dir) {
+      currentDir = dir;
+      const p = DIR_PRESETS[dir];
+      inpHost.value = p.host;
+      inpBase.value = p.base_url;
+      inpWirePath.value = p.wire_path;
+      document.querySelectorAll(".dir-btn").forEach((b) => {
+        b.className = `dir-btn px-3 py-1.5 rounded text-xs font-medium ${b.dataset.dir === dir ? "h-btn-active" : "h-btn"}`;
+      });
+      renderProxyOutput();
+    }
+
+    function renderProxyOutput() {
+      const p = DIR_PRESETS[currentDir];
+      const host = inpHost.value.trim() || "<host>";
+      const base = inpBase.value.trim().replace(/\{host\}/g, host).replace(/\/+$/, "");
+      const wp = inpWirePath.value.trim();
+      const fullUrl = `${base}${wp}${p.wire_suffix}`;
+
+      document.getElementById("proxy-steps").innerHTML = p.steps.map((s) => `
+        <div class="h-panel rounded-lg p-3 space-y-1">
+          <div class="text-xs font-mono h-accent">HOP / STEP ${s.n}</div>
+          <div class="text-xs font-semibold">${s.title}</div>
+          <p class="text-xs h-muted leading-relaxed m-0">${s.body}</p>
+        </div>
+      `).join("");
+
+      document.getElementById("proxy-upstream-out").textContent = JSON.stringify({
+        method: "POST", resolved_url: fullUrl, catalog_model: p.model, served_model: p.served, headers: p.headers
+      }, null, 2);
+      document.getElementById("proxy-env-out").textContent = JSON.stringify(p.env, null, 2);
+    }
+
+    const rngLeaves = document.getElementById("rng-leaves");
+    const rngDepth = document.getElementById("rng-depth");
+    const chkRerun = document.getElementById("chk-rerun");
+
+    function renderOrchSim() {
+      const n = Number(rngLeaves.value);
+      const depth = Number(rngDepth.value);
+      const rerun = chkRerun.checked;
+      const maxDepth = 3;
+      const fanOutAllowed = depth < maxDepth;
+      const activePiWorkers = rerun || !fanOutAllowed ? 2 : Math.max(2, Math.min(12, n));
+      const profiles = ["sp-prod", "sp-qa", "sp-dev", "prod", "qa", "dev"];
+
+      document.getElementById("lbl-leaves").textContent = `${n} ${n === 1 ? "leaf" : "leaves"}`;
+      document.getElementById("lbl-depth").textContent = `depth ${depth} / max ${maxDepth}`;
+
+      const pill = document.getElementById("orch-status-pill");
+      if (!fanOutAllowed) {
+        pill.textContent = `depth ${depth + 1} > max_depth ${maxDepth} · fan_out applied: false (terminal leaf)`;
+        pill.className = "h-inset px-2.5 py-1 rounded text-xs font-mono h-warn";
+      } else if (rerun) {
+        pill.textContent = `Run 2 recovery · ok=${n}, reused=${n}, spawned=0`;
+        pill.className = "h-inset px-2.5 py-1 rounded text-xs font-mono h-ok";
+      } else {
+        pill.textContent = `Run 1 live · opencode /s/slot-a -> ${n} pi leaves (${activePiWorkers} workers)`;
+        pill.className = "h-inset px-2.5 py-1 rounded text-xs font-mono h-ok";
+      }
+
+      document.getElementById("orch-metrics").innerHTML = `
+        <div class="h-panel rounded p-3 space-y-1">
+          <div class="text-xs h-muted">Middle Lease Slot</div>
+          <div class="text-sm font-mono font-semibold">/s/slot-4f162239</div>
+          <div class="text-xs h-muted">opencode serve · warm 2 / max 4</div>
+        </div>
+        <div class="h-panel rounded p-3 space-y-1">
+          <div class="text-xs h-muted">Pi Leaf Workers</div>
+          <div class="text-sm font-mono font-semibold">${activePiWorkers} active (floor 2 / cap 12)</div>
+          <div class="text-xs h-muted">timer reaps idle &gt; 600s to floor 2</div>
+        </div>
+        <div class="h-panel rounded p-3 space-y-1">
+          <div class="text-xs h-muted">Profile Spread</div>
+          <div class="text-sm font-mono font-semibold">${Math.min(n, profiles.length)} cells</div>
+          <div class="text-xs h-muted">M2M SPs ahead of OAuth dev/qa/prod</div>
+        </div>
+        <div class="h-panel rounded p-3 space-y-1">
+          <div class="text-xs h-muted">state/dispatch Recovery</div>
+          <div class="text-sm font-mono font-semibold">${rerun && fanOutAllowed ? `${n} reused · 0 spawned` : fanOutAllowed ? `${n} persisted` : "blocked by depth"}</div>
+          <div class="text-xs h-muted">keyed by (trace.parent, trace.task_key)</div>
+        </div>
+      `;
+
+      const cards = [];
+      for (let i = 0; i < n; i++) {
+        const prof = profiles[i % profiles.length];
+        const key = String.fromCharCode(97 + i);
+        const stateText = !fanOutAllowed ? "skipped (terminal leaf)" : rerun ? "reused from state/dispatch" : `pi-worker-${(i % activePiWorkers) + 1} · ok`;
+        cards.push(`
+          <div class="h-panel rounded p-2.5 text-xs font-mono space-y-1">
+            <div class="flex justify-between gap-2">
+              <span class="font-semibold">leaf-${key}</span>
+              <span class="${!fanOutAllowed ? "h-warn" : "h-ok"}">${stateText}</span>
+            </div>
+            <div class="h-muted">databricks&middot;${prof} · claude-haiku-5-5</div>
+            <div class="h-muted">X-Harness-Agent-Type: claude · depth ${depth + 1}</div>
+          </div>
+        `);
+      }
+      document.getElementById("orch-leaf-grid").innerHTML = cards.join("");
+    }
+
+    function renderTab6() {
+      document.getElementById("pillar-cards").innerHTML = PILLARS.map((p) => `
+        <article class="h-card rounded-lg p-4 space-y-2">
+          <div class="text-xs font-mono h-accent">${p.tag}</div>
+          <h3 class="text-sm font-semibold m-0">${p.title}</h3>
+          <div class="text-xs font-mono h-muted">${p.credit}</div>
+          <p class="text-xs leading-relaxed m-0">${p.body}</p>
+          <div class="pt-2 border-t h-divider text-xs font-mono h-muted break-words">${p.home}</div>
+        </article>
+      `).join("");
+      renderVocabTable();
+    }
+
+    function renderVocabTable() {
+      const q = (document.getElementById("vocab-search").value || "").trim().toLowerCase();
+      const rows = q ? VOCAB_ROWS.filter((r) => (r.upstream + " " + r.canonical + " " + r.surface + " " + r.guard).toLowerCase().includes(q)) : VOCAB_ROWS;
+      document.getElementById("vocab-tbody").innerHTML = rows.map((r) => `
+        <tr>
+          <td class="py-2.5 px-3 h-muted leading-relaxed">${r.upstream}</td>
+          <td class="py-2.5 px-3 font-mono font-semibold h-accent whitespace-nowrap">${r.canonical}</td>
+          <td class="py-2.5 px-3 font-mono leading-relaxed">${r.surface}</td>
+          <td class="py-2.5 px-3 leading-relaxed">${r.guard}</td>
+        </tr>
+      `).join("");
+    }
+
+    const TAB_IDS = ["e2e", "dags", "subtree", "matrix", "runners", "lineage"];
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = btn.dataset.tab;
+        document.querySelectorAll(".tab-btn").forEach((b) => {
+          b.className = `tab-btn px-3 py-1.5 rounded text-xs font-medium transition-colors ${b.dataset.tab === target ? "h-btn-active" : "h-btn"}`;
+        });
+        TAB_IDS.forEach((id) => {
+          document.getElementById(`tab-${id}`).classList.toggle("hidden", id !== target);
+        });
+      });
+    });
+
+    document.querySelectorAll(".json-mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        currentJsonMode = btn.dataset.jsonMode;
+        document.querySelectorAll(".json-mode-btn").forEach((b) => {
+          b.className = `json-mode-btn px-2.5 py-1 rounded text-xs font-medium ${b.dataset.jsonMode === currentJsonMode ? "h-btn-active" : "h-btn"}`;
+        });
+        renderMatrixView();
+      });
+    });
+
+    document.getElementById("btn-copy-json").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      try {
+        await navigator.clipboard.writeText(jsonPreview.textContent);
+        btn.textContent = "Copied";
+        setTimeout(() => (btn.textContent = "Copy JSON"), 1200);
+      } catch {
+        btn.textContent = "Select & Copy";
+        setTimeout(() => (btn.textContent = "Copy JSON"), 1200);
+      }
+    });
+
+    document.getElementById("inp-sweep-tag").addEventListener("input", renderTab3);
+    document.getElementById("vocab-search").addEventListener("input", renderVocabTable);
+    selPoolRole.addEventListener("change", applyPoolRolePreset);
+    selPool.addEventListener("change", renderPoolProviders);
+    selProvider.addEventListener("change", () => renderSelectors(true));
+    selAgent.addEventListener("change", () => renderSelectors(false));
+    [selProfile, selRunner, selModel].forEach((el) => el.addEventListener("change", renderMatrixView));
+    document.querySelectorAll(".dir-btn").forEach((btn) => btn.addEventListener("click", () => loadDirPreset(btn.dataset.dir)));
+    document.getElementById("btn-reset-endpoint").addEventListener("click", () => loadDirPreset(currentDir));
+    [inpHost, inpBase, inpWirePath].forEach((el) => el.addEventListener("input", renderProxyOutput));
+    [rngLeaves, rngDepth, chkRerun].forEach((el) => el.addEventListener("input", renderOrchSim));
+
+    renderTab1();
+    renderTab2();
+    renderTab3();
+    renderPoolProviders();
+    loadDirPreset("dbx-to-fable");
+    renderOrchSim();
+    renderTab6();
+  </script>
+</body>
+</html>
