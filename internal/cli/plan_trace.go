@@ -209,5 +209,8 @@ func traceReviews(_ context.Context, q traceQuery) ([]subagents.OwnerHit, error)
 		}
 		hits = append(hits, subagents.OwnerHit{Kind: subagents.HitReview, ID: l.PatchID, At: l.Updated, Detail: detail})
 	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		err = fmt.Errorf("%d review ledgers unreadable, first: %w", len(joined.Unwrap()), joined.Unwrap()[0])
+	}
 	return hits, err
 }
