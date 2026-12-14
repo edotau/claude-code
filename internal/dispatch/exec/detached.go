@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -101,7 +100,6 @@ func detachedChildEnv(req daemon.DetachedStart) []string {
 	if req.Parent != "" {
 		env = setEnv(env, subagents.DispatchIDEnv, string(req.Parent))
 	}
-	env = setEnv(env, subagents.DispatchDepthEnv, strconv.Itoa(req.Depth)) // the daemon's own depth is not the asker's
 	return env
 }
 
