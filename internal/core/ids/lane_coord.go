@@ -60,7 +60,7 @@ func (id AskID) Session() string {
 // IsValid reports a non-empty session slug of [a-z0-9-] and four lower-case hex digits.
 func (id AskID) IsValid() bool {
 	session, hex, ok := text(id).cutLast("#")
-	return ok && session != "" && session.isWord("-") && hex.isHex(4)
+	return ok && session != "" && session.isWord(false) && hex.isHex(4)
 }
 
 // QueueRef is "refs/land-queue/<target>/<20-digit ns>-<lane>": one queued lane tip, ordered by time.

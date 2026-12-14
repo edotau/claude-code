@@ -3,8 +3,8 @@ package textx
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -82,8 +82,13 @@ func FormatByteCount(n int) string {
 	if n == 1 {
 		return "1 byte"
 	}
+	return formatByteCount(n)
+}
+
+// Keep the constant singular case free of the allocating formatter's stack frame.
+func formatByteCount(n int) string {
 	if n < 1024 {
-		return fmt.Sprintf("%d bytes", n)
+		return strconv.Itoa(n) + " bytes"
 	}
 	units := []string{"KiB", "MiB", "GiB", "TiB", "PiB", "EiB"}
 	v := float64(n) / 1024
@@ -92,5 +97,5 @@ func FormatByteCount(n int) string {
 		v /= 1024
 		i++
 	}
-	return fmt.Sprintf("%.1f %s", v, units[i])
+	return strconv.FormatFloat(v, 'f', 1, 64) + " " + units[i]
 }

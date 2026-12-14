@@ -17,7 +17,6 @@ func makeCleanLines(size int) []byte {
 func BenchmarkScrubberBytesClean32K(b *testing.B) {
 	s := redact.NewScrubber(longSecret, otherSecret)
 	in := makeCleanLines(32 * 1024)
-	b.SetBytes(int64(len(in)))
 	b.ReportAllocs()
 	for b.Loop() {
 		out := s.Bytes(in)
@@ -31,7 +30,6 @@ func BenchmarkScrubberBytesMatch4K(b *testing.B) {
 	s := redact.NewScrubber(longSecret, otherSecret)
 	in := makeCleanLines(4096)
 	in = append(in[:1200], append([]byte(" token=ghp_0123456789abcdef secret="+longSecret+" "), in[1200:]...)...)
-	b.SetBytes(int64(len(in)))
 	b.ReportAllocs()
 	for b.Loop() {
 		out := s.Bytes(in)
@@ -44,7 +42,6 @@ func BenchmarkScrubberBytesMatch4K(b *testing.B) {
 func BenchmarkMaskingWriterClean32K(b *testing.B) {
 	s := redact.NewScrubber(longSecret, otherSecret)
 	chunk := makeCleanLines(4096)
-	b.SetBytes(int64(8 * len(chunk)))
 	b.ReportAllocs()
 	for b.Loop() {
 		w := redact.NewMaskingWriter(io.Discard, s)

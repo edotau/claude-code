@@ -149,8 +149,11 @@ func (r RosterEntry) withoutSections(titles ...string) string {
 	return strings.TrimSpace(b.String())
 }
 
-func (RosterEntry) nextFence(line string, curChar byte, curLen int) (byte, int) {
-	trimmed := strings.TrimLeft(line, " \t")
+func (*RosterEntry) nextFence(line string, curChar byte, curLen int) (byte, int) {
+	trimmed := line
+	for len(trimmed) > 0 && (trimmed[0] == ' ' || trimmed[0] == '\t') {
+		trimmed = trimmed[1:]
+	}
 	if len(trimmed) < 3 || (trimmed[0] != '`' && trimmed[0] != '~') {
 		return curChar, curLen
 	}

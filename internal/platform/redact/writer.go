@@ -268,6 +268,9 @@ func suffixPrefixStart(in, secret string) int {
 }
 
 func unfinishedHeaderStart(in string) int {
+	if !strings.Contains(in, pemBeginMarker) {
+		return len(in)
+	}
 	start := strings.LastIndex(in, pemBeginMarker)
 	if start < 0 {
 		return len(in)
