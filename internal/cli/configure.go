@@ -41,6 +41,7 @@ func NewConfigureVerb() verb.Verb {
 var configureValueFlags = []string{
 	"path", "format", "picker-key", "vault", "dir", "agent", "profile", "root",
 	"from", "to", "kind", "scope", "conflict", "plugin-name", "rollback",
+	"provider", "remote", "peers", "port",
 }
 
 // configureSpec is a function, not a variable: the handlers print usage, which reads this list.

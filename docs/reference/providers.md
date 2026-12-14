@@ -97,9 +97,12 @@ facts only and no tier ask selects it. Facts, each measured as HTTP 200 or 400 a
 - `schema_drop`: JSON Schema keywords the model rejects in tool `parameters` (for example `["pattern", "format"]`);
   the openai codec removes them at every depth (`ladder.Config.SchemaDrop`, `openai.Codec.DropSchemaKeywords`) with
   one `dropped` loss per request. Property names under `properties` are kept.
-- `min_effort` / `no_store`: the warm Pi pool's models.json marks levels below `min_effort` unsupported
-  (`thinkingLevelMap`, so Pi clamps up instead of sending effort `none`) and sets `compat.supportsStore: false` for
-  `no_store` chat models (`pi.PoolModelFacts`, `poolModel`).
+- `min_effort` / `no_store` / strict Pi `models.json`: Go generates `models.json` with strict Pi 1.6.0 fields
+  (`$schema`, `type: "chat"`, `name`, catalog `reasoning`, `input`, explicit `contextWindow`/`maxTokens`,
+  non-omitempty `cost` USD/Mtok from `observe/price`, and per-wire `compat` including `supportsTemperature`,
+  `supportsStore`, and `supportsMidConvoEffort`) under the existing `wire-profile[-g]` provider keys, marks levels below
+  `min_effort` unsupported (`thinkingLevelMap`), and atomically rewrites `models.json` via `(*pi.Pool).UpdateModels`
+  whenever the vault `models` or `providers` `overlayDigest` changes (`pi.PoolModelFacts`, `poolModel`).
 - `content_parts`: the chat endpoint answers with `content` as an array of typed parts (`reasoning` with `summary`
   entries, `text`) where clients expect a string. For a same-wire reply the proxy decodes it and writes it again
   (`ladder.Config.ContentParts`, `dialect.NormalizeResponse` / `NormalizeStream`): text parts become the `content`
@@ -342,6 +345,12 @@ These still need `claude-code gateway proxy --restart`:
   retires the old daemon (`Server.Retire`) to drain in-flight HTTP/SSE streams in the background (up to 30 m, with no
   `ECONNREFUSED` gap and no 10 s `SIGKILL`). Legacy daemons without `/handoff` fall back to `Lifecycle.Stop`.
 - **Router secret and session signer:** read once at start; sessions signed under the old secret end with it.
+- **Direct-to-vault login & Tailscale peer sync (`mask.sock` + `configure login`):** same-UID callers can seal
+  credentials directly into `state/vault-v1.db` through `mask.sock` (`POST /vault/seal`, `POST /auth/login`), which
+  triggers `MaskServer.Reload` and `lazyVault.Forget` immediately with zero secret bytes echoed. `claude-code configure
+  login --provider P [--profile ID] [--remote HOST] [--peers H1,H2]` combines direct-to-vault secret/PKCE capture with
+  shared Tailscale `OpenURLForward` reverse-tunnel browser login (`remote.ConfigureLoginOpener`) and concurrent stdin
+  vault sync (`remote.PushVaultEntries`).
 - **OAuth access token held in memory:** a sign-in from another process is used after the held token expires or an
   upstream 401 or 403 drops it (`lazyVault.Forget`).
 - **Credentials read from the daemon's environment:** an env value wins over the vault and is fixed at start.

@@ -47,10 +47,14 @@ coordinator.
 Heavy runs (capacity benchmarks, long soaks, timing gates) belong on another host over Tailscale (`claude-code remote`)
 or in a container, never where active sessions work.
 
-A plan task that benchmarks is sized for the time it takes (owner, 2026-12-14):
+A plan task that benchmarks or runs regression suites is sized for the time it takes (owner, 2026-12-14):
 
 - `go test` stops at 10 minutes by default; a done check that runs a slow suite or benchmark passes an explicit
   `-timeout` (for example `-timeout 30m`) sized to a measured run.
+- Orders whose `verify`, `owns`, or `brief` includes regression suites (`*_regression_test.go`, `Regression`, `-race`,
+  or `workflow eval`) automatically extend the default `plan run` order deadline from `30m` to `45m` (`orderDeadline`)
+  and the merge-train wait from `10m` to `20m` (`orderLandWait`), and background session watchers extend wait timers
+  accordingly (`>= 1800s–2700s`).
 - A package whose own tests or benchmarks run for minutes (`internal/platform/parallel` brownout: 43-76 s per sample)
   gets its own task, or the task is split so each one owns one package with a gate that finishes in a few minutes.
 - Timing gates run one at a time with no other lane active; a gate measured beside running lanes is a retry, not a

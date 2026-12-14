@@ -45,6 +45,9 @@ Read each reference when the step requires it:
 - `docs/reference/layers.md` — 14-layer downward import rules (`internal/assets/layers.toml`) and `graph check`.
 - `rules/memory-graph.md` and `docs/reference/codegraph.md` — `claude-code graph` verbs, confidence tiers, and
   MCP tools.
+- `docs/reference/lineage-and-vocabulary.md` and `docs/reference/harness-e2e-architecture.html` — canonical verb, flag,
+  stage-key, and schema vocabulary guardrails; check before naming or adding any new surface so existing or similar
+  entries are reused or extended.
 - `docs/reference/workflow.md` — scope tiers, `graph split` waves, and worktree lane merge train.
 - `rules/documentation.md` — where a plan, a draft and any document a phase writes are filed.
 - `skills/codegraph/SKILL.md` — `claude-code graph` partitioning, layer checks, and wave-ordered lanes.
@@ -115,6 +118,8 @@ rtk go list ./...
    packages; guessed structure makes a wrong plan.
    - Record every assumption in the **Target shape** table (`Holds`, `**Wrong**`, or `Partly`) with exact `file:line`
      or command output evidence. A **Wrong** row changes the design before any phase is written.
+   - Check `docs/reference/lineage-and-vocabulary.md` and `docs/reference/harness-e2e-architecture.html` before
+     introducing any CLI verb, flag, stage key, or Go type so matching or similar surfaces are reused or extended.
    - Verify package placement against `internal/assets/layers.toml` (`0 platform` .. `13 cmd`) so no planned import goes
      upward or sideways across isolated siblings.
    - Use `claude-code graph split <paths> --format json` to partition packages into import-level waves with

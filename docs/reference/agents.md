@@ -105,11 +105,13 @@ scheduler reads the field, never the summary; the widening rule is in
 `driver/registry.New(drivers...)` indexes drivers by agent and runner; two drivers for one pair is an error. It
 imports no driver package: the caller builds each driver with its constructor and passes it in.
 
-A stage `output` schema (`LaunchSpec.OutputSchema`) on runner `pi` loads a per-run `-e handback.js` extension whose
-`handback` tool takes the schema as parameters; its arguments become `Completion.Answer`. On the warm pool the
-worker's own extension does the same per turn: `PoolRequest.Schema` registers `handback` and `PoolRequest.System`
-appends the system prompt (`before_agent_start`), and the next `new_session` drops both. Other runners, and a Pi
-model that skips the tool, return through trailing JSON (`workflow.DecodeHandback`).
+A stage `output` schema (`LaunchSpec.OutputSchema`) on runner `pi` stages the zero-dependency TypeScript SDK units
+(`mods/shared/{pi,pi_ipc,pi_tools,pi_turn}.ts`) and talks over a same-UID `0600` Unix socket (`HARNESS_PI_IPC_SOCK`,
+`pi.IPCMux`) backed by bounded Go worker goroutines (0 child `.hookd`/`claude-code` spawns per tool call). The
+`handback` tool takes the schema as parameters; its arguments become `Completion.Answer`. On the warm pool `pi_turn.ts`
+handles `/turn-setup` (`PoolRequest.Schema` and `PoolRequest.System`), routes isolated `"harness-ops"` classifier calls
+fail-open to Open-Jev (R40), and the next `new_session` drops turn state. Other runners, and a Pi model that skips the
+tool, return through trailing JSON (`workflow.DecodeHandback`).
 
 A Pi run keeps a session like the other runners: its record carries `session_id`, the file lives under
 `state/pi/sessions/`, and `--session <id>` from the same working directory continues it (a warm worker's turn and a
@@ -120,7 +122,8 @@ The daemon's warm Pi pool reads its bounds from the active agent pool's leaf tie
 by a timer until `warm_workers` (2) are left. A burst above the cap still starts a worker for each turn and stops
 the extra ones on release. A pooled turn with `--session <id>` loads that session's file through Pi's
 `switch_session` when the file exists; an id with no file starts cold under that id. A session change an extension
-cancels fails the turn. `Steer` is not supported on a pooled turn.
+cancels fails the turn. Live `Steer` is supported on both cold and pooled turns via per-worker `cmdCh` writer
+goroutines, `Pool.Steer`, and `POST /_workers/steer` (`claude-code agents steer <dispatch-id> "<prompt>"`).
 
 **When Pi may be a cell's default runner.** `--runner pi` is opt-in. A cell (agent, provider, model family) gets Pi as
 its default only after `claude-code doctor live --cell <agent>@<provider>/pi --runs 50 [--model M]` reports it

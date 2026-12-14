@@ -31,8 +31,10 @@ Vocabulary.
   adjacent comments, or bundle opportunistic refactors. Remove only dead code or orphans your change created.
 - **Simplicity first** — no single-use abstractions, speculative flags, or impossible-state checks. Edit existing
   files in place and extend the closest verb, package, flag, or typed `route.Overlay` field.
-- **Search before naming** — query `claude-code graph symbol`, `claude-code vault ls env`, and `rules/` before
-  introducing a new symbol, flag, or environment key. State what you reused in the hand-back.
+- **Search before naming** — check [docs/reference/lineage-and-vocabulary.md](../docs/reference/lineage-and-vocabulary.md)
+  and [docs/reference/harness-e2e-architecture.html](../docs/reference/harness-e2e-architecture.html) alongside
+  `claude-code graph symbol`, `claude-code vault ls env`, and `rules/` before introducing a new verb, symbol, flag,
+  stage key, or environment key. State what you reused in the hand-back.
 - **Downward layering** — imports flow strictly downward through `internal/assets/layers.toml` (`0 platform` ..
   `13 cmd`). Sibling packages in `isolated` layers communicate through `internal/core/*` interfaces wired by explicit
   constructors, never blank-import side effects.
@@ -49,7 +51,9 @@ Vocabulary.
 - **Feedback becomes a hook** — a correction or repeated review finding that a program can check or apply is
   considered for a hook module first (`rules/hooks.md` → Authoring a module); it reports or rewrites and never
   blocks. Prose guidance is what remains when no program can do it.
-- **Extend before adding** — before a new hook module, mod, verb, package, type or catalog row, read the existing
+- **Extend before adding** — before a new hook module, mod, verb, package, type or catalog row, read
+  [docs/reference/lineage-and-vocabulary.md](../docs/reference/lineage-and-vocabulary.md),
+  [docs/reference/harness-e2e-architecture.html](../docs/reference/harness-e2e-architecture.html), and the existing
   catalog of that kind (`rules/hooks.md` → Modules and events, `mods/`, `claude-code -h`, `claude-code graph symbol`)
   and extend the entry that already owns the event or concern. Add a new one only after showing that none fits, and
   name the entries considered and why each was ruled out in the plan and the hand-back.

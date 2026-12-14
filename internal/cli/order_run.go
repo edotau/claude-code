@@ -210,10 +210,55 @@ func renderPlanResult(streams verb.IO, format string, id ids.PlanID, out workflo
 	return verb.ExitOK
 }
 
+const (
+	defaultOrderDeadline    = 30 * time.Minute
+	regressionOrderDeadline = 45 * time.Minute
+	defaultOrderLandWait    = 10 * time.Minute
+	regressionOrderLandWait = 20 * time.Minute
+)
+
+// orderHasRegressionTests reports whether ord runs regression, race, or workflow eval suites that need longer timers.
+func orderHasRegressionTests(ord subagents.Order) bool {
+	signals := []string{"_regression_test.go", "regression", "-race", "workflow eval"}
+	fields := []string{ord.Verify}
+	fields = append(fields, ord.Owns...)
+	if ord.Brief != nil {
+		fields = append(fields, ord.Brief.Goal, ord.Brief.DoneCheck)
+	}
+	for _, field := range fields {
+		lower := strings.ToLower(field)
+		for _, sig := range signals {
+			if strings.Contains(lower, sig) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// orderDeadline extends the default order timeout when an order includes regression, race, or workflow eval suites.
+func orderDeadline(ord subagents.Order) time.Duration {
+	if ord.Budget.Deadline > 0 {
+		return ord.Budget.Deadline
+	}
+	if orderHasRegressionTests(ord) {
+		return regressionOrderDeadline
+	}
+	return defaultOrderDeadline
+}
+
+// orderLandWait extends the merge-train wait timeout when an order's verify gate includes regression or race suites.
+func orderLandWait(ord subagents.Order) time.Duration {
+	if orderHasRegressionTests(ord) {
+		return regressionOrderLandWait
+	}
+	return defaultOrderLandWait
+}
+
 func runScheduledOrder(
 	ctx context.Context, reg *agents.DriverRegistry, workdir string, ord subagents.Order,
 ) (subagents.Completion, error) {
-	ctx, cancel := context.WithTimeout(ctx, cmp.Or(ord.Budget.Deadline, 30*time.Minute))
+	ctx, cancel := context.WithTimeout(ctx, orderDeadline(ord))
 	defer cancel()
 	task := orderPrompt(ord)
 	rp, sub, err := planOrderRoute(ctx, ord, task)
@@ -488,6 +533,7 @@ func (p *planLanes) land(ctx context.Context, ord subagents.Order, completion su
 	}
 	deliverySummary(&item, ord, completion)
 	d, err := lane.Deliver(ctx, lane.DeliverOpts{Repo: p.repo, Lane: ln, Message: msg, Gate: ord.Verify,
+		Wait: orderLandWait(ord),
 		BeforeEnqueue: func(tip string) error {
 			item.Tip = tip
 			return p.saveEvidence(item)
