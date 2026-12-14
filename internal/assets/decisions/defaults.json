@@ -243,7 +243,8 @@
       "thresholds": {
         "needs_skill_min": 0.4,
         "fits_min": 0.55,
-        "shortlist": 3
+        "shortlist": 3,
+        "semantic_shortlist": 1
       }
     },
     "memory_filter": {

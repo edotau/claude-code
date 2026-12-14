@@ -227,7 +227,7 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	}
 	promoted := false
 	if in.Event == event.UserPromptSubmit && h.jev != nil {
-		res.Hits, promoted = filterPromptLexicalHits(ctx, h.jev, req.Text, res.Hits)
+		res.Hits, promoted = filterPromptLexicalHits(ctx, h.jev, semanticTable(h.stateDir), req.Text, res.Hits)
 		if len(res.Hits) == 0 {
 			return withExtraGuidance(allow, extra), nil
 		}

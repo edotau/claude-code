@@ -95,6 +95,7 @@ func fillInstallDefaults(a *installArgs) error {
 	}
 	a.opts.BackupDir = filepath.Join(a.opts.ConfigDir, "state", "backups", "settings")
 	a.opts.Plugins = install.TemplatePlugins()
+	a.opts.SemanticTable = true
 	if a.opts.ConfigDir == filepath.Join(home, ".claude") {
 		a.opts.AgentHooks = agentHookFiles()
 	}

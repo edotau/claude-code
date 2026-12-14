@@ -29,6 +29,8 @@ func buildIndex(ctx context.Context, o Options, s *Step) error {
 		return buildCodegraphIndex(ctx, o, s)
 	case "memory":
 		return buildMemoryIndex(ctx, o, s)
+	case "semantic":
+		return buildSemanticTable(ctx, s)
 	default:
 		return buildGuidanceIndex(ctx, o, s)
 	}

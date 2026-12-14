@@ -13,6 +13,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/platform/jev"
+	"github.com/edotau/claude-code/internal/platform/semroute"
 	"github.com/edotau/claude-code/internal/tools/instruction"
 )
 
@@ -46,9 +47,10 @@ var loadSkillContract = sync.OnceValues(func() (jev.Contract, error) {
 	return contract, nil
 })
 
-// filterPromptLexicalHits keeps path/trigger hits intact and runs two-stage Jev on multi-hit lexical rows.
+// filterPromptLexicalHits keeps path/trigger hits intact and runs two-stage disclosure on multi-hit lexical rows; with
+// the semantic table installed, cosine ranking takes the place of stage 1's Jev call.
 func filterPromptLexicalHits(
-	ctx context.Context, client *jev.Client, prompt string, hits []instruction.Hit,
+	ctx context.Context, client *jev.Client, table *semroute.Table, prompt string, hits []instruction.Hit,
 ) ([]instruction.Hit, bool) {
 	if client == nil || strings.TrimSpace(prompt) == "" {
 		return hits, false
@@ -66,8 +68,28 @@ func filterPromptLexicalHits(
 	}
 	jctx, cancel := jevWindow(ctx, time.Now())
 	defer cancel()
+	if contract, err := loadSkillContract(); err == nil {
+		if shortlist, ok := semanticShortlist(table, contract, prompt, lexical); ok {
+			verified, promoted := verifyShortlist(jctx, client, contract, prompt, shortlist)
+			return append(keptMapped, verified...), promoted
+		}
+	}
 	verified, promoted := rerankHits(jctx, client, prompt, lexical)
 	return append(keptMapped, verified...), promoted
+}
+
+// verifyShortlist is stage 2 alone on a shortlist cut without Jev; a failed or late verify keeps the shortlist.
+func verifyShortlist(
+	ctx context.Context, client *jev.Client, contract jev.Contract, prompt string, shortlist []instruction.Hit,
+) ([]instruction.Hit, bool) {
+	if dl, ok := ctx.Deadline(); ok && time.Until(dl) < stage2Floor {
+		return shortlist, false
+	}
+	verified, err := stage2Verify(ctx, client, contract, prompt, shortlist)
+	if err != nil {
+		return shortlist, false
+	}
+	return verified, len(verified) > 0
 }
 
 // stage2Floor is the window left after stage 1 below which the verify call is not started (measured ~210 ms each).

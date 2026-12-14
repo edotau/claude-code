@@ -82,6 +82,8 @@ type Options struct {
 	SeedContent []byte       // default is generated: hook bindings from the hook binary plus the status line
 	AgentHooks  []AgentHooks // other agents' hook files; each is synced when its agent's directory exists
 	Plugins     []string     // Claude Code plugin ids to install (TemplatePlugins); none plans no plugin step
+	// SemanticTable plans the pinned static embedding table for the hooks' semantic gate (network on first install).
+	SemanticTable bool
 }
 
 func (o Options) binaries() []Binary {
@@ -111,6 +113,7 @@ func Plan(o Options) []Step {
 	steps = append(steps, planSettings(o))
 	steps = append(steps, planPlugins(o)...)
 	steps = append(steps, planIndexes(o)...)
+	steps = append(steps, planSemanticTable(o)...)
 	steps = append(steps, planAgentHooks(context.Background(), o)...)
 	return append(steps, PlanLinks(o.Root, o.Links, o.Replace)...)
 }
