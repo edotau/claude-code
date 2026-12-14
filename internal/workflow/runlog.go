@@ -103,6 +103,54 @@ func (s *RunStore) AppendFinish(start time.Time, ev FinishEvent) error {
 	return statefile.AppendJSONL(filepath.Join(s.dir, "finish.jsonl"), ev, 0o600)
 }
 
+// TransitionsByOwner returns every logged transition under stateDir/runs whose trace owner is ref, reading only.
+func TransitionsByOwner(stateDir string, ref ids.TaskRef) ([]Transition, error) {
+	entries, err := os.ReadDir(filepath.Join(stateDir, "runs"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []Transition
+	var errs []error
+	for _, e := range entries {
+		id := ids.RunID(e.Name())
+		if !e.IsDir() || !id.IsValid() {
+			continue
+		}
+		found, err := ownerTransitions(stateDir, id, ref)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", id, err))
+			continue
+		}
+		out = append(out, found...)
+	}
+	return out, errors.Join(errs...)
+}
+
+func ownerTransitions(stateDir string, id ids.RunID, ref ids.TaskRef) ([]Transition, error) {
+	s, err := NewRunStore(stateDir, id)
+	if err != nil {
+		return nil, err
+	}
+	state := s.empty()
+	var out []Transition
+	err = statefile.ScanJSONL(filepath.Join(s.dir, "log.jsonl"), func(e Transition) error {
+		if err := fold(&state, e); err != nil {
+			return err
+		}
+		if e.Trace.Owner == ref {
+			out = append(out, e)
+		}
+		return nil
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	return out, err
+}
+
 func (s *RunStore) empty() RunStatus {
 	return RunStatus{Schema: 1, Run: s.run, Nodes: map[string]status.WorkStatus{},
 		Active: map[string]subagents.Trace{}, Completions: map[string]subagents.Completion{}}

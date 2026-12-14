@@ -197,6 +197,14 @@ func (r *scheduling) orderStates() map[ids.OrderKey]status.WorkStatus {
 	return out
 }
 
+func (r *scheduling) orderTrace(key ids.OrderKey) subagents.Trace {
+	t := subagents.Trace{Run: r.run.ID, Order: r.run.ID.Order(key)}
+	if r.run.Plan.IsValid() {
+		t.Owner = r.run.Plan.Task(key)
+	}
+	return t
+}
+
 func (r *scheduling) skipDependents() error {
 	states := r.orderStates()
 	for range len(r.run.Orders) {
@@ -208,7 +216,7 @@ func (r *scheduling) skipDependents() error {
 				if !states[dep].Terminal() || states[dep] == status.WorkPassed {
 					continue
 				}
-				t := subagents.Trace{Run: r.run.ID, Order: r.run.ID.Order(o.Key)}
+				t := r.orderTrace(o.Key)
 				if err := r.record(t, "order", status.WorkSkipped, nil, "dep-failed"); err != nil {
 					return err
 				}
@@ -244,7 +252,8 @@ func (r *scheduling) finalState(ctx context.Context) status.WorkStatus {
 }
 
 func (r *scheduling) runOrder(ctx context.Context, o subagents.Order) (status.WorkStatus, error) {
-	t := subagents.Trace{Run: r.run.ID, Order: r.run.ID.Order(o.Key), Lane: o.Lane}
+	t := r.orderTrace(o.Key)
+	t.Lane = o.Lane
 	if err := r.start(t, "order"); err != nil {
 		return status.WorkStopped, err
 	}
@@ -257,7 +266,8 @@ func (r *scheduling) runOrder(ctx context.Context, o subagents.Order) (status.Wo
 
 func (r *scheduling) rerunParked(ctx context.Context, p *parkedOrder) (status.WorkStatus, error) {
 	o := p.order
-	t := subagents.Trace{Run: r.run.ID, Order: r.run.ID.Order(o.Key), Lane: o.Lane}
+	t := r.orderTrace(o.Key)
+	t.Lane = o.Lane
 	if err := r.record(t, "order", status.WorkRunning, nil, "widened owns: "+strings.Join(p.paths, ", ")); err != nil {
 		return status.WorkStopped, err
 	}
