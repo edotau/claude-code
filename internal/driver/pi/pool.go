@@ -203,11 +203,7 @@ func poolModel(wire route.Wire, id string, f PoolModelFacts) poolModelJSON {
 		Compat:        poolCompat(wire, f),
 	}
 	if n := slices.Index(piLevels, string(f.MinEffort)); wire == route.WireResponses && n > 0 {
-		levels := make(map[string]any, n)
-		for _, lvl := range piLevels[:n] {
-			levels[lvl] = nil // Pi treats a null level as unsupported and clamps to the next supported one
-		}
-		model.ThinkingLevelMap = levels
+		model.ThinkingLevelMap = unsupportedLevels(n)
 	}
 	return model
 }
@@ -218,26 +214,56 @@ func poolCompat(wire route.Wire, f PoolModelFacts) *poolCompatJSON {
 	switch wire {
 	case route.WireAnthropic:
 		return &poolCompatJSON{
-			SupportsEagerToolInputStreaming: ptr(false),
-			ForceAdaptiveThinking:           ptr(adaptive),
-			SupportsTemperature:             ptr(!adaptive),
+			SupportsEagerToolInputStreaming: flag(false),
+			ForceAdaptiveThinking:           flag(adaptive),
+			SupportsTemperature:             flag(!adaptive),
 		}
 	case route.WireOpenAI:
-		return &poolCompatJSON{SupportsStore: ptr(!f.NoStore), SupportsStrictMode: ptr(!f.NoStore)}
+		return &poolCompatJSON{SupportsStore: flag(!f.NoStore), SupportsStrictMode: flag(!f.NoStore)}
 	case route.WireResponses:
-		return &poolCompatJSON{SupportsMidConvoEffort: ptr(true)}
+		return &poolCompatJSON{SupportsMidConvoEffort: flag(true)}
 	}
 	return nil
 }
 
+var defaultPoolInput = []string{"text"}
+
+// poolInput returns the model's input kinds; the result is only marshaled and must not be mutated.
 func poolInput(in []string) []string {
 	if len(in) == 0 {
-		return []string{"text"}
+		return defaultPoolInput
 	}
-	return slices.Clone(in)
+	return in
 }
 
-func ptr[T any](v T) *T { return &v }
+var (
+	levelMu    sync.Mutex
+	levelCache [8]map[string]any
+)
+
+// unsupportedLevels is the shared null-level map for the n lowest Pi levels; Pi clamps a null level upward.
+func unsupportedLevels(n int) map[string]any {
+	levelMu.Lock()
+	defer levelMu.Unlock()
+	if levelCache[n] == nil {
+		levels := make(map[string]any, n)
+		for _, lvl := range piLevels[:n] {
+			levels[lvl] = nil
+		}
+		levelCache[n] = levels
+	}
+	return levelCache[n]
+}
+
+var flagTrue, flagFalse = true, false
+
+// flag returns a shared read-only pointer to b; compat flags are only marshaled and must not be mutated.
+func flag(b bool) *bool {
+	if b {
+		return &flagTrue
+	}
+	return &flagFalse
+}
 
 // WritePoolAgentDir writes a shared models.json and the staged Pi extension into a private temp agent directory.
 func WritePoolAgentDir(models []byte, hookBin string) (string, error) {
