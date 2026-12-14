@@ -48,6 +48,7 @@ type MaskServer struct {
 	mu        sync.Mutex
 	reloadMu  sync.Mutex
 	lastStamp string
+	vaultAuth VaultAuthHandler
 }
 
 // NewMaskServer prepares the socket at path; secrets may be nil, leaving only the built-in patterns.
@@ -260,6 +261,10 @@ func (m *MaskServer) Close() error {
 func (m *MaskServer) serveMask(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/handoff" && r.Method == http.MethodPost {
 		m.serveHandoff(w, r)
+		return
+	}
+	if (r.URL.Path == "/vault/seal" || r.URL.Path == "/auth/login") && r.Method == http.MethodPost {
+		m.serveVaultAuth(w, r)
 		return
 	}
 	if r.URL.Path != "/mask" || r.Method != http.MethodPost {
