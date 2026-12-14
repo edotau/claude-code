@@ -98,6 +98,8 @@ claude-code plan check <draft> [--format json]    # stage (context|decide|tasks|
 - **Stage from the file alone:** `plan check` reads a draft against the template (`plan.ShapeOf`, `plan.Check`):
   frontmatter keys, required sections, template lines left in place, task blocks without `owns` or `verify`,
   undeclared gates. A template edit changes the check with no build, and nothing is stored beside the draft.
+- **Verify commands:** a task's `verify` that starts a command by a relative path git does not track (`bin/mdsmith`,
+  `./bin/mdsmith`; `bin/` is git-ignored) is reported low, since lane worktrees lack it; call it by name on `PATH`.
 
 ## Widening an order's owns (`needs_owns`)
 

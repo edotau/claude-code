@@ -120,6 +120,31 @@ func ShapeFromConfig() (Shape, error) {
 	return ShapeOf(template)
 }
 
+// trackedFiles lists the files git tracks in the plan's repository; nil when it cannot be read.
+func trackedFiles(ctx context.Context, planPath string) map[string]struct{} {
+	root := ""
+	if abs, err := filepath.Abs(planPath); err == nil {
+		root, _ = paths.RepoRoot(filepath.Dir(abs))
+	}
+	if root == "" {
+		var err error
+		if root, err = RepoOrCwd(""); err != nil {
+			return nil
+		}
+	}
+	out, err := proc.Git(ctx, root, "ls-files", "-z")
+	if err != nil {
+		return nil
+	}
+	tracked := map[string]struct{}{}
+	for name := range strings.SplitSeq(out, "\x00") {
+		if name != "" {
+			tracked[name] = struct{}{}
+		}
+	}
+	return tracked
+}
+
 // CheckFile reports one plan against the template: its stage, what is open, and each finding with its line.
 func CheckFile(ctx context.Context, path string, preflight PreflightFunc) (Report, error) {
 	shape, err := ShapeFromConfig()
@@ -130,7 +155,7 @@ func CheckFile(ctx context.Context, path string, preflight PreflightFunc) (Repor
 	if err != nil {
 		return Report{}, fmt.Errorf("read plan: %w", err)
 	}
-	rep := Check(shape, path, src)
+	rep := CheckTracked(shape, path, src, trackedFiles(ctx, path))
 	if (rep.Stage == StageTasks || rep.Stage == StageReady) && preflight != nil {
 		rep = preflight(ctx, rep)
 	}

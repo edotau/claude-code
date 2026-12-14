@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"iter"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -236,6 +237,7 @@ type checker struct {
 	path     string
 	seen     map[string]bool
 	context  bool
+	tracked  map[string]struct{}
 	findings []analyze.Finding
 }
 
@@ -245,8 +247,13 @@ func (c *checker) add(line int, rule string, sev status.Severity, msg string) {
 
 // Check reads src once against the template's shape; it reports and never fails, a broken plan is a finding.
 func Check(shape Shape, path string, src []byte) Report {
+	return CheckTracked(shape, path, src, nil)
+}
+
+// CheckTracked is Check with the repository's tracked files; nil falls back to treating a leading bin/ as untracked.
+func CheckTracked(shape Shape, path string, src []byte, tracked map[string]struct{}) Report {
 	raw := unix(string(src))
-	c := &checker{shape: shape, path: path, seen: map[string]bool{}}
+	c := &checker{shape: shape, path: path, seen: map[string]bool{}, tracked: tracked}
 	c.front(raw)
 	doc, err := Parse(path, src)
 	if err != nil {
@@ -326,8 +333,14 @@ func (c *checker) tasks(doc PlanDoc) {
 	for _, t := range doc.Tasks {
 		byID[t.ID] = t
 	}
+	audit := completed(doc.Tasks)
 	for _, t := range doc.Tasks {
-		if st := NormalizeStatus(t.Status); st != status.WorkPending && st != status.WorkRunning {
+		st := NormalizeStatus(t.Status)
+		active := st == status.WorkPending || st == status.WorkRunning
+		if active || (audit && st != status.WorkCanceled) {
+			c.verifyPaths(t)
+		}
+		if !active {
 			continue
 		}
 		if !t.Manual && len(t.Owns) == 0 {
@@ -347,6 +360,78 @@ func (c *checker) tasks(doc PlanDoc) {
 			}
 		}
 	}
+}
+
+// completed reports a plan whose every task is passed or canceled, with at least one passed.
+func completed(tasks []Task) bool {
+	passed := false
+	for _, t := range tasks {
+		switch NormalizeStatus(t.Status) {
+		case status.WorkPassed:
+			passed = true
+		case status.WorkCanceled:
+		default:
+			return false
+		}
+	}
+	return passed
+}
+
+// verifyPaths reports each command in a task's verify that a lane worktree lacks: a relative path that is untracked.
+func (c *checker) verifyPaths(t Task) {
+	seen := map[string]bool{}
+	for _, word := range verifyWords(t.Verify) {
+		if seen[word] || !c.untracked(word) {
+			continue
+		}
+		seen[word] = true
+		c.add(t.Line, "plan-task", status.SeverityLow, fmt.Sprintf(
+			"task %s verify runs %s, which lane worktrees do not have (untracked); call it by name on PATH", t.ID, word))
+	}
+}
+
+// untracked reports a relative command path that git does not track; without a tracked set only bin/ counts.
+func (c *checker) untracked(word string) bool {
+	if !strings.Contains(word, "/") || path.IsAbs(word) || strings.ContainsAny(word[:1], "~$") {
+		return false
+	}
+	rel := path.Clean(word)
+	if rel == ".." || strings.HasPrefix(rel, "../") {
+		return false
+	}
+	if c.tracked == nil {
+		return rel == "bin" || strings.HasPrefix(rel, "bin/")
+	}
+	_, ok := c.tracked[rel]
+	return !ok
+}
+
+// verifyWords is the first command word of each &&, ||, ; or | segment of verify, past leading KEY=VALUE words.
+func verifyWords(verify string) []string {
+	r := strings.NewReplacer("&&", ";", "||", ";", "|", ";", "\n", ";")
+	var words []string
+	for seg := range strings.SplitSeq(r.Replace(verify), ";") {
+		for _, f := range strings.Fields(seg) {
+			if name, _, ok := strings.Cut(f, "="); ok && isName(name) {
+				continue
+			}
+			words = append(words, strings.Trim(f, "\"'"))
+			break
+		}
+	}
+	return words
+}
+
+func isName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i, r := range s {
+		if r != '_' && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') && (i == 0 || r < '0' || r > '9') {
+			return false
+		}
+	}
+	return true
 }
 
 // parked reports a task no dispatch will finish: canceled, held or manual, and not already done.
