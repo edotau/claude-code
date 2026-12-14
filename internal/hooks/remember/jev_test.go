@@ -121,8 +121,8 @@ func assertFilteredOrder(t *testing.T, got []memo.RecallHit, currentOrigDesc, or
 
 func assertFilterRequestShape(t *testing.T, req jev.Request) {
 	t.Helper()
-	if len(req.Questions) != 20 {
-		t.Fatalf("questions count = %d, want 20 (5*4)", len(req.Questions))
+	if want := 5 * len(filterQuestionNames); len(req.Questions) != want {
+		t.Fatalf("questions count = %d, want %d (5 candidates x %d questions)", len(req.Questions), want, len(filterQuestionNames))
 	}
 	stateMap, _ := req.State.(map[string]any)
 	cands, _ := stateMap["candidates"].([]any)

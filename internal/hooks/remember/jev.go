@@ -19,7 +19,7 @@ import (
 const (
 	memoryFilterContract     = "memory_filter"
 	memoryCaptureContract    = "memory_capture"
-	maxFilterCandidates      = 3 // the model answers one request at a time: 6 took 449 ms idle, 3 takes 268 ms
+	maxFilterCandidates      = 3 // Jev answers one request at a time: 3 candidates x 2 questions took 365 ms (2026-12-14)
 	maxCandidateBodyRunes    = 500
 	maxCaptureUserRunes      = 500
 	maxCaptureAssistantRunes = 2000
@@ -31,7 +31,9 @@ const (
 	defaultChoiceMinProb     = 0.6
 )
 
-var filterQuestionNames = []string{"relevant", "actionable", "contradicts_premise", "prompt_injection"}
+// filterQuestionNames are asked per candidate. actionable and contradicts_premise were dropped on 2026-12-14: with
+// them the batch took ~615 ms and timed out behind guide; relevance and injection screening fit in ~365 ms.
+var filterQuestionNames = []string{"relevant", "prompt_injection"}
 
 var loadMemoryRegistry = sync.OnceValues(func() (*jev.Registry, error) {
 	return jev.LoadRegistry(assets.DecisionDefaults())
