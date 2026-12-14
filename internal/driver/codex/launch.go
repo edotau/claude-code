@@ -88,6 +88,10 @@ func outputSchemaFile(schema []byte) (string, error) {
 	if len(schema) == 0 {
 		return "", nil
 	}
+	schema, err := strictSchema(schema)
+	if err != nil {
+		return "", fmt.Errorf("codex output schema: %w", err)
+	}
 	f, err := os.CreateTemp("", "codex-schema-*.json")
 	if err != nil {
 		return "", fmt.Errorf("codex output schema: %w", err)
