@@ -52,14 +52,19 @@ func withProxyExtras(
 		return team.Load(nil, ov)
 	}
 	if mask, err := daemon.NewMaskServer(MaskSockPath(), lazy); err == nil {
+		mask.SetVaultAuth(newGatewayVaultAuth(lazy))
 		cfg.Mask = mask
+	}
+	if jevUp := proxyJevUpstream(store); jevUp != "" {
+		cfg.JevUpstream = jevUp
 	}
 	var closers []func()
 	if pool := startDaemonOpencodePool(cfg.Addr, store, signer); pool != nil {
 		cfg.Leases = pool
 		closers = append(closers, func() { _ = pool.Close() })
 	}
-	if workers, closeWorkers := startDaemonPiPool(cfg.Addr, store, signer); workers != nil {
+	ipc := piIPCHandlers(cfg.JevUpstream)
+	if workers, closeWorkers := startDaemonPiPool(cfg.Addr, store, signer, ipc); workers != nil {
 		cfg.Workers = workers
 		closers = append(closers, closeWorkers)
 	}
@@ -68,17 +73,104 @@ func withProxyExtras(
 		cfg.Dispatches = dispatchexec.NewDetachedManager(exe, filepath.Join(stateDir, "dispatch"))
 		cfg.SpawnReplacement = spawnReplacementProxy(stateDir, exe)
 	}
-	if jevUp := strings.TrimSpace(os.Getenv("CLAUDE_JEV_UPSTREAM")); jevUp != "" {
-		cfg.JevUpstream = jevUp
-	} else if jevUp, ok, _ := store.GetEnv("CLAUDE_JEV_UPSTREAM"); ok && strings.TrimSpace(jevUp) != "" {
-		cfg.JevUpstream = strings.TrimSpace(jevUp)
-	}
 	cfg.GraphSync = graphAndBankSync(stateDir)
 	return cfg, func() {
 		for _, fn := range closers {
 			fn()
 		}
 	}
+}
+
+// proxyJevUpstream is CLAUDE_JEV_UPSTREAM from the process env, else from the vault env bucket; "" when unset.
+func proxyJevUpstream(store *vault.Store) string {
+	if jevUp := strings.TrimSpace(os.Getenv("CLAUDE_JEV_UPSTREAM")); jevUp != "" {
+		return jevUp
+	}
+	if jevUp, ok, _ := store.GetEnv("CLAUDE_JEV_UPSTREAM"); ok {
+		return strings.TrimSpace(jevUp)
+	}
+	return ""
+}
+
+// gatewayVaultAuth serves the mask socket's /vault/seal and /auth/login against the daemon's lazy vault.
+type gatewayVaultAuth struct {
+	lazy   *lazyVault
+	forget func(context.Context, route.LoginID) error
+}
+
+func newGatewayVaultAuth(lazy *lazyVault) *gatewayVaultAuth {
+	return &gatewayVaultAuth{lazy: lazy, forget: lazy.Forget}
+}
+
+// Seal stores req.Value as a sealed secret, then drops the cached token of every login that reads that name.
+func (g *gatewayVaultAuth) Seal(ctx context.Context, req daemon.SealRequest) error {
+	var logins []route.LoginID
+	err := g.lazy.with(ctx, func(store *vault.Store) error {
+		if err := store.SetSecret(ctx, req.Name, req.Value); err != nil {
+			return err
+		}
+		if reg, err := LoadProviderRegistry(store); err == nil {
+			logins = loginsReadingSecret(reg, req.Name)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, login := range logins {
+		err = errors.Join(err, g.forget(ctx, login))
+	}
+	return err
+}
+
+// Login drops the profile's cached token and mints a fresh one; the reply names the outcome, never the token.
+func (g *gatewayVaultAuth) Login(ctx context.Context, req daemon.LoginRequest) (daemon.LoginReply, error) {
+	reply := daemon.LoginReply{Provider: req.Provider, Profile: req.Profile}
+	if reply.Profile == "" {
+		reply.Profile = req.Provider
+	}
+	var reg *registry.Registry
+	err := g.lazy.with(ctx, func(store *vault.Store) (err error) {
+		reg, err = LoadProviderRegistry(store)
+		return err
+	})
+	if err != nil {
+		return reply, err
+	}
+	spec, prof, ok := reg.Profile(route.ProviderID(reply.Provider), route.ProfileID(reply.Profile))
+	if !ok {
+		reply.Status = "unknown_profile"
+		return reply, nil
+	}
+	if err := g.forget(ctx, prof.Login()); err != nil {
+		return reply, err
+	}
+	switch _, err := g.lazy.Acquire(ctx, spec, prof); {
+	case errors.Is(err, auth.ErrNeedsLogin):
+		reply.Status = "needs_login"
+	case err != nil:
+		reply.Status = "failed"
+	default:
+		reply.OK, reply.Status = true, "ok"
+	}
+	return reply, nil
+}
+
+// loginsReadingSecret lists the logins whose profile names secret as its key, client id or client secret.
+func loginsReadingSecret(reg *registry.Registry, secret string) []route.LoginID {
+	var out []route.LoginID
+	for _, spec := range reg.AllProviders() {
+		for _, prof := range reg.AllProfiles(spec.ID) {
+			for _, ref := range []string{prof.SecretName, prof.ClientSecretName, prof.ClientIDSecret,
+				prof.AuthSpec.SecretRef, prof.AuthSpec.ClientSecretRef} {
+				if ref == secret {
+					out = append(out, prof.Login())
+					break
+				}
+			}
+		}
+	}
+	return out
 }
 
 // graphAndBankSync is the daemon's debounced background job; the bank rides it, pulling at session start and

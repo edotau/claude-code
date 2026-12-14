@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"os/exec"
@@ -16,6 +17,8 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/driver/pi"
+	"github.com/edotau/claude-code/internal/observe/price"
+	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/logx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/auth"
@@ -49,7 +52,12 @@ func (a piPoolAdapter) Stats() daemon.WorkerStats {
 	return daemon.WorkerStats{Workers: st.Workers, Busy: st.Busy, Hits: st.Hits, Misses: st.Misses}
 }
 
-func startDaemonPiPool(addr string, store *vault.Store, signer *auth.SessionSigner) (daemon.WorkerRunner, func()) {
+// piModelsWatchEvery is how often the daemon checks vault-v1.db for a models or providers overlay change.
+const piModelsWatchEvery = 5 * time.Second
+
+func startDaemonPiPool(
+	addr string, store *vault.Store, signer *auth.SessionSigner, ipc pi.IPCHandlers,
+) (daemon.WorkerRunner, func()) {
 	resolved, err := exec.LookPath(VendorBin(PiBinName))
 	if err != nil {
 		return nil, func() {}
@@ -57,8 +65,8 @@ func startDaemonPiPool(addr string, store *vault.Store, signer *auth.SessionSign
 	if addr == "" {
 		addr = DefaultProxyAddr
 	}
-	specs := buildPiPoolSpecs(addr, store)
-	modelsBytes, err := pi.BuildPoolModelsJSON(piPoolTokenEnv, specs)
+	watch := newPiModelsWatch(paths.VaultPath(), addr)
+	modelsBytes, err := watch.prime(store)
 	if err != nil {
 		return nil, func() {}
 	}
@@ -71,17 +79,131 @@ func startDaemonPiPool(addr string, store *vault.Store, signer *auth.SessionSign
 		env = append(env, piPoolTokenEnv+"="+tok)
 	}
 	topo := activePoolTopology(store)
+	log := logx.Default().Component("pi.pool")
 	pool := pi.NewPool(resolved, agentDir, PiSessionDir(), env, topo.Leaf.EffectiveMaxWorkers(12), pi.PoolOptions{
 		WarmFloor:    topo.Leaf.WarmWorkers,
 		IdleTTL:      topo.Leaf.IdleTTL(),
-		Logger:       logx.Default().Component("pi.pool"),
+		Logger:       log,
 		Instructions: PiInstructionFiles(),
+		IPC:          ipc,
 	})
+	watch.update = pool.UpdateModels
+	stopWatch := watch.start(piModelsWatchEvery, log)
 	pool.Warm(paths.ConfigDir(), false)
 	for range max(1, topo.Leaf.WarmWorkers) {
 		pool.Warm(paths.ConfigDir(), true)
 	}
-	return piPoolAdapter{pool: pool}, func() { _ = pool.Close() }
+	return piPoolAdapter{pool: pool}, func() { stopWatch(); _ = pool.Close() }
+}
+
+// piModelsWatch rewrites the warm pool's models.json when the vault's models or providers overlay changes.
+type piModelsWatch struct {
+	vaultPath string
+	addr      string
+	update    func(models []byte) error
+	mod       time.Time
+	size      int64
+	digest    string
+	models    string
+}
+
+func newPiModelsWatch(vaultPath, addr string) *piModelsWatch {
+	return &piModelsWatch{vaultPath: vaultPath, addr: addr}
+}
+
+// prime records the boot vault's stamp and overlay digest and returns the models.json built from it.
+func (w *piModelsWatch) prime(store *vault.Store) ([]byte, error) {
+	if info, err := os.Stat(w.vaultPath); err == nil {
+		w.mod, w.size = info.ModTime(), info.Size()
+	}
+	w.digest = overlayDigest(store)
+	models, err := pi.BuildPoolModelsJSON(piPoolTokenEnv, buildPiPoolSpecs(w.addr, store))
+	w.models = string(models)
+	return models, err
+}
+
+// check rebuilds models.json once vault-v1.db changed and its overlay digest moved; true when the file was rewritten.
+func (w *piModelsWatch) check(ctx context.Context) (bool, error) {
+	info, err := os.Stat(w.vaultPath)
+	if err != nil {
+		return false, err
+	}
+	if info.ModTime().Equal(w.mod) && info.Size() == w.size {
+		return false, nil
+	}
+	store, err := OpenVaultReadOnly(ctx, w.vaultPath)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = store.Close() }()
+	w.mod, w.size = info.ModTime(), info.Size()
+	digest := overlayDigest(store)
+	if digest != "" && digest == w.digest {
+		return false, nil
+	}
+	models, err := pi.BuildPoolModelsJSON(piPoolTokenEnv, buildPiPoolSpecs(w.addr, store))
+	if err != nil {
+		return false, err
+	}
+	if string(models) == w.models {
+		w.digest = digest
+		return false, nil
+	}
+	if err := w.update(models); err != nil {
+		return false, err
+	}
+	w.digest, w.models = digest, string(models)
+	return true, nil
+}
+
+// start polls check every interval until the returned stop runs; stop waits for an in-flight rewrite.
+func (w *piModelsWatch) start(every time.Duration, log *logx.Logger) func() {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(every)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+			if changed, err := w.check(ctx); err != nil {
+				log.Warn("pi models.json not refreshed", "err", err)
+			} else if changed {
+				log.Info("pi models.json refreshed from vault overlays")
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
+}
+
+// errNoVerdict is returned when Jev answers without the classify question, so the IPC mux fails open.
+var errNoVerdict = errors.New("jev: no classify verdict")
+
+// piIPCHandlers routes a Pi extension's classify op to Jev; hook and tool fall back to the staged hook binary.
+func piIPCHandlers(jevEndpoint string) pi.IPCHandlers {
+	client, err := jev.NewClient(jevEndpoint, 0)
+	if err != nil {
+		if client, err = jev.NewClient("", 0); err != nil {
+			return pi.IPCHandlers{}
+		}
+	}
+	return pi.IPCHandlers{Classify: func(ctx context.Context, args pi.IPCClassifyArgs) (jev.Answer, error) {
+		resp, err := client.Ask(ctx, jev.Request{
+			State: args.Text, Questions: map[string]jev.Question{"classify": jev.Noul(args.System, nil)},
+		})
+		if err != nil {
+			return jev.Answer{}, err
+		}
+		ans, ok := resp.Answers["classify"]
+		if !ok {
+			return jev.Answer{}, errNoVerdict
+		}
+		return ans, nil
+	}}
 }
 
 // PiHookBin is the installed hook binary a Pi leaf sends its tool calls through; "" when it is not installed.
@@ -115,19 +237,39 @@ func activePoolTopology(store *vault.Store) route.PoolTopology {
 // PiSessionDir is where Pi runs keep their session files, warm or cold, so `--session <id>` can continue one.
 func PiSessionDir() string { return filepath.Join(paths.StateDir(), "pi", "sessions") }
 
-// piModelFacts are the catalog facts that shape Pi's request for one model; the warm pool and a cold run share them.
-func piModelFacts(cat *models.Catalog, id route.ModelID) pi.PoolModelFacts {
-	meta, _ := cat.Lookup(id)
-	return pi.PoolModelFacts{
+// piModelFacts are the catalog and list-price facts shaping Pi's request for one model; warm and cold runs share them.
+func piModelFacts(cat *models.Catalog, prices *price.Table, id route.ModelID) pi.PoolModelFacts {
+	meta, ok := cat.Lookup(id)
+	facts := pi.PoolModelFacts{
+		Name:          string(id),
+		Input:         []string{"text"},
+		Cost:          piModelCost(prices, id),
 		Thinking:      meta.Thinking,
 		MinEffort:     meta.MinEffort,
 		NoStore:       meta.NoStore,
 		ContextWindow: meta.ContextWindow,
 		MaxTokens:     meta.MaxOutput,
 	}
+	if ok {
+		reasoning := meta.Reasoning
+		facts.Reasoning = &reasoning
+	}
+	return facts
 }
 
-// ColdPiFacts reads the catalog once, and only when a cold Pi run asks for a model's facts.
+// piModelCost converts the list price from micro-USD to USD per million tokens; an unpriced model costs an explicit 0.
+func piModelCost(prices *price.Table, id route.ModelID) pi.PoolModelCost {
+	row, ok := prices.Lookup("", string(id), time.Now())
+	if !ok {
+		return pi.PoolModelCost{}
+	}
+	return pi.PoolModelCost{
+		Input: row.InputPerMTok.Dollars(), Output: row.OutputPerMTok.Dollars(),
+		CacheRead: row.CacheReadPerMTok.Dollars(), CacheWrite: row.CacheWritePerMTok.Dollars(),
+	}
+}
+
+// ColdPiFacts reads the catalog and price table once, and only when a cold Pi run asks for a model's facts.
 func ColdPiFacts() func(route.ModelID) pi.PoolModelFacts {
 	catalog := sync.OnceValue(func() *models.Catalog {
 		store, err := OpenVaultReadOnly(context.Background(), "")
@@ -138,7 +280,8 @@ func ColdPiFacts() func(route.ModelID) pi.PoolModelFacts {
 		cat, _ := LoadModelCatalog(store)
 		return cat
 	})
-	return func(id route.ModelID) pi.PoolModelFacts { return piModelFacts(catalog(), id) }
+	prices := sync.OnceValue(UsagePriceTable)
+	return func(id route.ModelID) pi.PoolModelFacts { return piModelFacts(catalog(), prices(), id) }
 }
 
 func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
@@ -155,10 +298,11 @@ func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 		return nil
 	}
 	dbxModels, gwModels := verifiedWorkspacePoolModels(context.Background(), reg)
+	prices := UsagePriceTable()
 	facts := map[string]pi.PoolModelFacts{}
 	for _, id := range slices.Concat(allModels, dbxModels, gwModels) {
 		if _, ok := cat.Lookup(route.ModelID(id)); ok {
-			facts[id] = piModelFacts(cat, route.ModelID(id))
+			facts[id] = piModelFacts(cat, prices, route.ModelID(id))
 		}
 	}
 	wires := []route.Wire{route.WireAnthropic, route.WireResponses, route.WireOpenAI, route.WireGemini}
