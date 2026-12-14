@@ -26,8 +26,8 @@ Current status: Features 0–11 built and live-verified across all 14 layers and
 - `jev` = local Open-Jev System One decision primitive (`127.0.0.1:11401`, `/v1/systemone`: `choice`, `score`, `noul`);
   advisory/routing only and fail-open per R40 ([docs/reference/system-one.md](docs/reference/system-one.md)).
 - `PLANS_DIR` / `PLAN_DRAFTS_DIR` = resolved in one place (`internal/platform/paths.ResolvePlans`); defaults
-  `<config dir>/plans/<repo name>/` and `state/drafts/<repo name>/` (origin's repository name, else the checkout
-  folder's name; `claude-code paths plans` prints both).
+  `<config dir>/plans/<repo name>/` with its `drafts/` and `handoffs/` folders (origin's repository name, else the
+  checkout folder's name; `claude-code paths plans` prints them).
 
 ## Agent Roster (`agents/`)
 
@@ -78,7 +78,7 @@ Dispatch with the roster types in `agents/` rather than generic built-ins (`rule
   when no active or in-flight processes are using it (`claude-code gateway proxy --status` shows `inflight=0 leases=0`
   and `claude-code agents dashboard --tree --status running` reports no running dispatches; if busy, commit/land first
   and hold `make install` until idle). Do not push unless asked.
-- Every plan file in `plans/<repo name>/` uses `YYYY-MM-DD-<slug>.md` (drafts go under `state/drafts/<repo name>/`).
+- Every plan file in `plans/<repo name>/` uses `YYYY-MM-DD-<slug>.md` (drafts go under `plans/<repo name>/drafts/`).
 - For Jev / System One integrations, keep control flow and deterministic checks in Go, send lean structured JSON
   (`what`/`not_for`/`examples` criteria) in one prefix-cached batch, and threshold calibrated probabilities rather than
   training single-head LoRAs upfront ([docs/reference/system-one.md](docs/reference/system-one.md)).
