@@ -159,6 +159,12 @@ is a `record` row, so it stays out of `MEMORY.md` and recall, and a done or supe
 | `continues: <file>` | The handoff the writing session loaded, which this one supersedes. |
 | `load: <session> <agent> <provider\|-> <pid>:<start> <time>` | One line per loading session. |
 | `offered: <session> <time>` | A start's offer, held until its first prompt. |
+| `owner: <ref>` | The plan task (`<plan id>/<task id>`) the writing session worked on; see the D5 rule below. |
+
+**Owner and the D5 rule.** A handoff written inside a plan task carries `<!-- owner: <ref> -->`, the task's
+`<plan id>/<task id>` (`HandoffHeader.Owner`). When the loading session has the same owner, the handoff loads
+whatever its agent or provider. When both sides have an owner and they differ, it does not load. When either side has
+no owner, the `for:` match decides.
 
 **Load is a lease on the loader's process.**
 

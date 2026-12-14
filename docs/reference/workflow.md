@@ -36,6 +36,21 @@ By default a slower reviewer can be hedged once a peer judged the shard, but a g
 Open findings above the selected bar and interruptions take precedence over a clean vote. Round `coverage` lists
 families, lenses, failures and hedges. Test-change advisories identify candidates for inspection, not findings.
 
+### Task owner and `plan trace`
+
+`plan run` sets `subagents.Trace.Owner` to the `ids.TaskRef` `<plan id>/<task id>` for every order. The owner is
+stable across reruns of the same plan; `Trace.Order` is per run. It reaches child processes as `CLAUDE_CODE_OWNER`.
+A session outside a plan task has no owner.
+
+- **Records that carry it:** dispatch records, run logs, lane records, land receipts, review ledgers (owner
+  `<plan id>/review`), file claims and proxy leases.
+- **Commit trailer:** lane commits and review-fix commits carry `Owner: <ref>`.
+- **Listing:** `claude-code plan trace <ref> [--state-dir D] [--repo R] [--format text|json]` lists the dispatches,
+  runs, lanes, receipts, commits, handoffs and reviews that name the ref.
+- **Renames:** the `owner` actor is `ActorPlan` (`plan`); `Run.Owner*` is `Run.Runner`, `Run.RunnerPID` and
+  `Run.RunnerStart`; the run log's process identity is `ResumeRunner`; `Claim.OwnerStart` is `Claim.HolderStart`.
+  Rows written under the old names still decode.
+
 ## Workflow
 
 Classify -> review -> intel -> research + plan -> refine -> dispatch -> lane gate -> land -> clean/push.
