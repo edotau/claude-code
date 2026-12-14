@@ -21,6 +21,8 @@ import {
   type JsonObject,
   type Mod,
   type SubmitRewrite,
+  type ToolCall,
+  type ToolVerdict,
 } from '../shared/host'
 
 const DAG_BAND = 'dag-flow'
@@ -85,7 +87,114 @@ export type DagHistoryEntry = {
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
 
-// The tool name as the model called it may carry an MCP prefix (`mcp__harness__run_goroutines`).
+export type DagComplexityTier = 'low' | 'medium' | 'high'
+export type DagEnforceMode = 'strict' | 'advisory' | 'off'
+
+export type DagComplexity = {
+  readonly tier: DagComplexityTier
+  readonly score: number
+  readonly reasons: readonly string[]
+}
+
+const DAG_LINGER_MS = 4_000
+const DAG_PATH_RE = /(?:internal|cmd|mods|skills|rules|docs|agents)\/[A-Za-z0-9_./*-]+|\b[A-Za-z0-9_-]+\.(?:go|ts|tsx|py|yaml|md)\b|@(?:slice|impact):[A-Za-z0-9_./:#-]+/g
+const DAG_SIGNALS: readonly string[] = [
+  'in parallel',
+  'concurrently',
+  'dag',
+  'goroutines',
+  'refactor',
+  'sweep',
+  'implement',
+  'migrate',
+  'fan out',
+  'fan-out',
+  'audit',
+  'evaluate',
+  'benchmark',
+  'across ',
+  'wave',
+  'lanes',
+  'worktrees',
+  'subagents',
+  'followed by',
+  ' && ',
+]
+
+// Classifies prompt complexity into low, medium, or high for automatic DAG enforcement.
+export const classifyDagComplexity = (prompt: string): DagComplexity => {
+  const cleaned = stripCodeSpans(prompt).trim()
+  if (cleaned.length < 50 || cleaned.startsWith('/')) return { tier: 'low', score: 0, reasons: [] }
+  let score = 0
+  const reasons: string[] = []
+  let listLines = 0
+  for (const rawLine of cleaned.split('\n')) {
+    const line = rawLine.trim()
+    if (/^(?:[-*]|\d+[.)])\s+/.test(line)) listLines++
+  }
+  if (listLines >= 4) {
+    score += 3
+    reasons.push(`${listLines} list steps`)
+  } else if (listLines >= 2) {
+    score += 2
+    reasons.push(`${listLines} list steps`)
+  }
+  const paths = new Set<string>()
+  for (const m of cleaned.matchAll(DAG_PATH_RE)) {
+    const tok = m[0]
+    if (tok !== undefined && tok !== '') paths.add(tok)
+  }
+  if (paths.size >= 4) {
+    score += 3
+    reasons.push(`${paths.size} targets`)
+  } else if (paths.size >= 2) {
+    score += 2
+    reasons.push(`${paths.size} targets`)
+  } else if (paths.size === 1) {
+    score += 1
+  }
+  const lower = cleaned.toLowerCase()
+  let sigHits = 0
+  for (let i = 0; i < DAG_SIGNALS.length; i++) {
+    const sig = DAG_SIGNALS[i] ?? ''
+    if (sig !== '' && lower.includes(sig)) sigHits++
+  }
+  if (sigHits >= 2) {
+    score += 2
+    reasons.push(`${sigHits} multi-step signals`)
+  } else if (sigHits === 1) {
+    score += 1
+    reasons.push('multi-step signal')
+  }
+  const tier: DagComplexityTier = score >= 5 ? 'high' : score >= 3 ? 'medium' : 'low'
+  return { tier, score, reasons }
+}
+
+const cliDagCommand = (cmd: string): string | null => {
+  const m = /\bclaude-code\s+(workflow\s+run|doc-sweep|plan\s+run|review\s+run|graph\s+split|agents\s+dispatch)\b/.exec(cmd)
+  if (m === null) return null
+  const sub = m[1] ?? ''
+  if (sub === 'agents dispatch' && !cmd.includes('--mode goroutines') && !cmd.includes('--brief')) return null
+  return sub
+}
+
+const isDagToolName = (name: string): boolean => {
+  const base = name.includes('__') ? (name.slice(name.lastIndexOf('__') + 2)) : name
+  return (
+    base === 'run_goroutines' ||
+    base === 'ctx_batch' ||
+    base === 'run_script' ||
+    base === 'verify_changes' ||
+    base === 'worktree_lane' ||
+    base === 'fleet_sync'
+  )
+}
+
+const isSequentialLookupCommand = (cmd: string): boolean => {
+  if (cmd.includes('claude-code')) return false
+  return /^(?:rtk\s+)?(?:rg|grep|git\s+grep|find|go\s+test|git\s+log)\b/.test(cmd.trim())
+}
+
 const toolOf = (name: string): 'run_goroutines' | 'ctx_batch' | null => {
   if (name === 'run_goroutines' || name.endsWith('__run_goroutines')) return 'run_goroutines'
   if (name === 'ctx_batch' || name.endsWith('__ctx_batch')) return 'ctx_batch'
@@ -222,9 +331,15 @@ export const analyzeDagTasks = (tasks: readonly unknown[]): DagTopology => {
 }
 
 export const describeCall = (name: string, input: unknown): DagCall | null => {
+  const body = isObject(input) ? input : {}
+  if (name === 'Bash') {
+    const cmd = str(body['command'])
+    const sub = cliDagCommand(cmd)
+    if (sub === null) return null
+    return { tool: 'workflow', count: 1, detail: `claude-code ${sub}` }
+  }
   const tool = toolOf(name)
   if (tool === null) return null
-  const body = isObject(input) ? input : {}
   if (tool === 'ctx_batch') return { tool, count: arr(body['commands']).length, detail: '' }
   const tasks = arr(body['tasks'])
   const policy = str(body['policy'], 'all') || 'all'
@@ -244,10 +359,11 @@ export const describeCall = (name: string, input: unknown): DagCall | null => {
   }
 }
 
-const summaryLine = (call: DagCall): string =>
-  call.tool === 'ctx_batch'
-    ? `dag · ctx_batch: ${plural(call.count, 'command')} running concurrently`
-    : `dag · run_goroutines: ${plural(call.count, 'task')} running concurrently (${call.detail}`
+const summaryLine = (call: DagCall): string => {
+  if (call.tool === 'ctx_batch') return `dag · ctx_batch: ${plural(call.count, 'command')} running concurrently`
+  if (call.tool === 'workflow') return `dag · ${call.detail} running`
+  return `dag · run_goroutines: ${plural(call.count, 'task')} running concurrently (${call.detail}`
+}
 
 export const parseRunOutcome = (text: string, background: boolean, fallbackMs: number): Omit<DagHistoryEntry, 'tool' | 'count' | 'flow'> => {
   let status = background ? 'background' : 'done'
@@ -287,43 +403,160 @@ const historyLine = (entry: DagHistoryEntry): string => {
 const statusText = (
   active: ReadonlyMap<string, { readonly call: DagCall; readonly startedAt: number }>,
   history: readonly DagHistoryEntry[],
+  mode: DagEnforceMode,
+  turnTier: DagComplexityTier,
 ): string => {
   const live = active.size === 0 ? 'no DAG calls in flight' : [...active.values()].map(a => summaryLine(a.call)).join('\n')
   const recent = history.length === 0 ? '' : `\nrecent DAG runs (${history.length}):\n${history.map(historyLine).join('\n')}`
-  return `${live}${recent}\n${SETUP}`
+  return `${live}  [mode=${mode}, turn=${turnTier}]${recent}\n${SETUP}`
 }
 
-const dagTracker = (host: Host): Disposable & { status(): string } => {
+type DagController = Disposable & {
+  status(): string
+  mode(): DagEnforceMode
+  setMode(next: DagEnforceMode): void
+  onPromptComplexity(cx: DagComplexity): void
+}
+
+const dagTracker = (host: Host): DagController => {
   const active = new Map<string, { readonly call: DagCall; readonly startedAt: number }>()
   const history: DagHistoryEntry[] = []
-  const paint = (): void => {
-    const lines = [...active.values()].map(a => summaryLine(a.call))
-    host.ui.setBand(DAG_BAND, lines.length > 0 ? lines : null, 'prompt')
+  let enforceMode: DagEnforceMode = 'strict'
+  let turnTier: DagComplexityTier = 'low'
+  let dagSatisfied = false
+  let enforcedOnce = false
+  let agentSpawns = 0
+  let seqLookups = 0
+  let lastFinishedLine: string | null = null
+  let lingerTimer: Disposable | null = null
+
+  const clearLinger = (): void => {
+    if (lingerTimer !== null) {
+      lingerTimer.dispose()
+      lingerTimer = null
+    }
   }
+
+  const paint = (): void => {
+    if (active.size > 0) {
+      host.ui.setBand(DAG_BAND, [...active.values()].map(a => summaryLine(a.call)), 'prompt')
+      return
+    }
+    if (lastFinishedLine !== null) {
+      host.ui.setBand(DAG_BAND, [lastFinishedLine], 'prompt')
+      return
+    }
+    if (turnTier !== 'low' && enforceMode !== 'off') {
+      const label = dagSatisfied ? 'active' : `${enforceMode} enforced`
+      host.ui.setBand(DAG_BAND, [`dag · ${turnTier} complexity (${label}) — run_goroutines / ctx_batch / workflow`], 'prompt')
+      return
+    }
+    host.ui.setBand(DAG_BAND, null, 'prompt')
+  }
+
+  const resetTurn = (): void => {
+    clearLinger()
+    turnTier = 'low'
+    dagSatisfied = false
+    enforcedOnce = false
+    agentSpawns = 0
+    seqLookups = 0
+    lastFinishedLine = null
+    paint()
+  }
+
+  const decide = (call: ToolCall): ToolVerdict => {
+    const body = isObject(call.input) ? call.input : {}
+    if (isDagToolName(call.name) || (call.name === 'Bash' && cliDagCommand(str(body['command'])) !== null)) {
+      dagSatisfied = true
+      return { allow: true }
+    }
+    if (enforceMode !== 'strict' || turnTier === 'low' || dagSatisfied || enforcedOnce) return { allow: true }
+    const agentLimit = turnTier === 'high' ? 2 : 3
+    const lookupLimit = turnTier === 'high' ? 3 : 4
+    if (call.name === 'Agent' || call.name === 'Task') {
+      agentSpawns++
+      if (agentSpawns >= agentLimit) {
+        enforcedOnce = true
+        return {
+          allow: false,
+          reason: `dag-flow (strict): ${turnTier}-complexity task requires DAG execution — batch independent steps in mcp__harness__run_goroutines (or ctx_batch / claude-code graph split / workflow run / agents dispatch --mode goroutines) instead of sequential subagent spawns.`,
+        }
+      }
+      return { allow: true }
+    }
+    const isLookup =
+      call.name === 'Grep' ||
+      call.name === 'Glob' ||
+      (call.name === 'Bash' && isSequentialLookupCommand(str(body['command'])))
+    if (isLookup) {
+      seqLookups++
+      if (seqLookups >= lookupLimit) {
+        enforcedOnce = true
+        return {
+          allow: false,
+          reason: `dag-flow (strict): ${turnTier}-complexity task requires DAG execution — batch independent searches and checks in mcp__harness__run_goroutines (read_only: true) or ctx_batch instead of sequential single calls.`,
+        }
+      }
+    }
+    return { allow: true }
+  }
+
   const watcher: CallWatcher = call => {
     const info = describeCall(call.name, call.input)
     if (info === null) return
+    dagSatisfied = true
+    clearLinger()
     const startedAt = Date.now()
     active.set(call.id, { call: info, startedAt })
     paint()
     return output => {
       active.delete(call.id)
       const outcome = parseRunOutcome(output.text, output.background, Math.max(0, Date.now() - startedAt))
-      history.unshift({
+      const entry: DagHistoryEntry = {
         tool: info.tool,
         count: info.count,
-        flow: info.topology?.flow ?? '',
+        flow: info.topology?.flow ?? (info.tool === 'workflow' ? info.detail : ''),
         ...outcome,
-      })
+      }
+      history.unshift(entry)
       if (history.length > MAX_HISTORY) history.length = MAX_HISTORY
+      lastFinishedLine = `dag · last:${historyLine(entry).trim()}`
       paint()
     }
   }
+
   const watch = host.tools.watch(watcher)
+  const intercept = host.tools.intercept(decide)
+  const onTurnEnd = host.session.onTurnComplete(() => {
+    clearLinger()
+    lingerTimer = host.timers.after(DAG_LINGER_MS, resetTurn)
+  })
+  const onReset = host.session.onReset(resetTurn)
+
   return {
-    status: () => statusText(active, history),
+    status: () => statusText(active, history, enforceMode, turnTier),
+    mode: () => enforceMode,
+    setMode(next: DagEnforceMode) {
+      enforceMode = next
+      paint()
+    },
+    onPromptComplexity(cx: DagComplexity) {
+      clearLinger()
+      turnTier = cx.tier
+      dagSatisfied = false
+      enforcedOnce = false
+      agentSpawns = 0
+      seqLookups = 0
+      lastFinishedLine = null
+      paint()
+    },
     dispose() {
+      clearLinger()
       watch.dispose()
+      intercept.dispose()
+      onTurnEnd.dispose()
+      onReset.dispose()
       active.clear()
       history.length = 0
       host.ui.setBand(DAG_BAND, null, 'prompt')
@@ -333,11 +566,22 @@ const dagTracker = (host: Host): Disposable & { status(): string } => {
 
 export const parseDagArgs = (
   args: string,
-): { readonly action: 'status' | 'plan' | 'workflow' | 'split'; readonly argv: readonly string[]; readonly band?: string } | { readonly error: string } => {
+):
+  | { readonly action: 'status' | 'plan' | 'workflow' | 'split'; readonly argv: readonly string[]; readonly band?: string }
+  | { readonly action: 'mode'; readonly value?: DagEnforceMode }
+  | { readonly error: string } => {
   const tokens = args.trim() === '' ? [] : args.trim().split(/\s+/)
   const action = tokens[0] ?? 'status'
   const rest = tokens.slice(1)
   if (action === 'status') return { action: 'status', argv: [] }
+  if (action === 'mode') {
+    const next = rest[0]
+    if (next === undefined) return { action: 'mode' }
+    if (rest.length > 1 || (next !== 'strict' && next !== 'advisory' && next !== 'off')) {
+      return { error: 'usage: /dag mode [strict|advisory|off]' }
+    }
+    return { action: 'mode', value: next }
+  }
   if (action === 'plan') {
     const file = rest[0] ?? ''
     if (file === '' || rest.length > 1 || !TOKEN_SAFE.test(file)) return { error: 'usage: /dag plan <file>' }
@@ -366,7 +610,7 @@ export const parseDagArgs = (
       band: `dag · computing layer DAG split for ${rest.length} target(s)…`,
     }
   }
-  return { error: 'usage: /dag [status | plan <file> | workflow [<skill>] | split <path>...]' }
+  return { error: 'usage: /dag [status | mode [strict|advisory|off] | plan <file> | workflow [<skill>] | split <path>...]' }
 }
 
 export const renderDagPreview = (action: 'plan' | 'workflow' | 'split', doc: JsonObject): string => {
@@ -648,28 +892,43 @@ export const findGraphTokens = (text: string): readonly { readonly kind: 'slice'
   return out
 }
 
-const graphSubmitRewriter = (host: Host): SubmitRewrite => async text => {
+const graphSubmitRewriter = (host: Host, tracker: DagController): SubmitRewrite => async text => {
+  const cx = classifyDagComplexity(text)
+  tracker.onPromptComplexity(cx)
+  const parts: string[] = []
   const tokens = findGraphTokens(text)
-  if (tokens.length === 0) return undefined
-  const bin = await cliBinary(host)
-  const blocks = await Promise.all(
-    tokens.map(async tok => {
-      const argv =
-        tok.kind === 'slice'
-          ? [bin, 'graph', 'slice', '--no-callers', '--max-lines', '80', tok.target]
-          : [bin, 'graph', 'impact', tok.target]
-      const ran = await host.process.run(argv, { timeoutMs: EXPAND_TIMEOUT_MS }).catch(() => null)
-      if (ran === null || ran.exitCode !== 0) return null
-      const body = ran.stdout.trim()
-      if (body === '' || body === 'none') return null
-      const clipped = body.length > MAX_EXPANSION_CHARS ? `${body.slice(0, MAX_EXPANSION_CHARS)}\n…[truncated]` : body
-      return `### @${tok.kind}:${tok.target}\n${clipped}`
-    }),
-  )
-  const kept = blocks.filter((b): b is string => b !== null)
-  if (kept.length === 0) return undefined
-  host.ui.notify(`expanded ${kept.length} codegraph token(s)`)
-  return `${text}\n\n<codegraph-context>\n${kept.join('\n\n')}\n</codegraph-context>`
+  if (tokens.length > 0) {
+    const bin = await cliBinary(host)
+    const blocks = await Promise.all(
+      tokens.map(async tok => {
+        const argv =
+          tok.kind === 'slice'
+            ? [bin, 'graph', 'slice', '--no-callers', '--max-lines', '80', tok.target]
+            : [bin, 'graph', 'impact', tok.target]
+        const ran = await host.process.run(argv, { timeoutMs: EXPAND_TIMEOUT_MS }).catch(() => null)
+        if (ran === null || ran.exitCode !== 0) return null
+        const body = ran.stdout.trim()
+        if (body === '' || body === 'none') return null
+        const clipped = body.length > MAX_EXPANSION_CHARS ? `${body.slice(0, MAX_EXPANSION_CHARS)}\n…[truncated]` : body
+        return `### @${tok.kind}:${tok.target}\n${clipped}`
+      }),
+    )
+    const kept = blocks.filter((b): b is string => b !== null)
+    if (kept.length > 0) {
+      host.ui.notify(`expanded ${kept.length} codegraph token(s)`)
+      parts.push(`<codegraph-context>\n${kept.join('\n\n')}\n</codegraph-context>`)
+    }
+  }
+  if (cx.tier !== 'low' && tracker.mode() !== 'off' && !text.includes('<dag-enforced') && !text.includes('<dag-execution')) {
+    const why = cx.reasons.length > 0 ? cx.reasons.join(', ') : `score=${cx.score}`
+    parts.push(
+      `<dag-enforced tier="${cx.tier}" mode="${tracker.mode()}">\n` +
+        `Complexity threshold reached (${why}): execute independent lookups, slices, checks, and edits as a barrier-free DAG via mcp__harness__run_goroutines (or ctx_batch / run_script), or partition multi-package edits with claude-code graph split into disjoint worktree lanes / claude-code workflow run / agents dispatch --mode goroutines. Avoid sequential single-target loops.\n` +
+        `</dag-enforced>`,
+    )
+  }
+  if (parts.length === 0) return undefined
+  return `${text}\n\n${parts.join('\n\n')}`
 }
 
 const dagFlow: Mod = host => {
@@ -677,13 +936,17 @@ const dagFlow: Mod = host => {
   const dag = host.commands.register(
     {
       name: 'dag',
-      description: 'In-flight DAG calls, barrier-free setup, and DAG previews',
-      argumentHint: '[status | plan <file> | workflow [<skill>] | split <path>...]',
+      description: 'In-flight DAG calls, complexity enforcement mode, and DAG previews',
+      argumentHint: '[status | mode [strict|advisory|off] | plan <file> | workflow [<skill>] | split <path>...]',
     },
     async args => {
       const parsed = parseDagArgs(args)
       if ('error' in parsed) return { text: `dag: ${parsed.error}` }
       if (parsed.action === 'status') return { text: tracker.status() }
+      if (parsed.action === 'mode') {
+        if (parsed.value !== undefined) tracker.setMode(parsed.value)
+        return { text: `dag enforcement mode: ${tracker.mode()}` }
+      }
       const action = parsed.action
       const run = () => runDocument(host, parsed.argv, DAG_SCHEMAS, { timeoutMs: OPS_TIMEOUT_MS })
       const doc = parsed.band !== undefined ? await withOpsBand(host, parsed.band, run) : await run()
@@ -755,7 +1018,7 @@ const dagFlow: Mod = host => {
       return { text: doc.ok ? renderLane(parsed.action, doc.value) : `lane: ${doc.error}` }
     },
   )
-  const expand = host.prompt.onSubmit(graphSubmitRewriter(host))
+  const expand = host.prompt.onSubmit(graphSubmitRewriter(host, tracker))
   return disposeAll([tracker, dag, rotate, verify, fleet, laneCmd, expand])
 }
 

@@ -61,10 +61,14 @@ Dispatch with the roster types in `agents/` rather than generic built-ins (`rule
 ## Working guidelines
 
 - Lead with the result; no filler, praise, or hyperbole. State exact file paths, commands, and observations.
-- For 2+ independent in-session lookups, code slices, or scripts, batch them in `harness` MCP `run_goroutines`
-  (barrier-free Go DAG, zero subagent cold-start) or `run_script` (`read_only: true` for single-pass raw inspection);
-  use `verify_changes`, `fleet_sync`, and `worktree_lane` (or `/verify`, `/caps`, `/fleet`, `/lane`, `/dbx`,
-  `@slice:<sym>`, `@impact:<target>` in `mods/`) for deterministic readiness, rollout, and lane actions.
+- **Mandatory DAG execution above `LOW` complexity (`mods/dag-flow` strict mode + `hooks/guide`):** for 2+ independent
+  in-session lookups, code slices, or checks — and strictly for any `MEDIUM` (2+ packages or 3+ steps) or `HIGH`
+  (3+ packages, multi-wave edits, sweeps) task — execute as a barrier-free Go DAG via `harness` MCP `run_goroutines`
+  (`ctx_batch` or `run_script` with `read_only: true` for single-pass raw inspection), `claude-code graph split` +
+  disjoint worktree lanes, `claude-code workflow run`, or `claude-code agents dispatch --mode goroutines` (inspect or
+  toggle via `/dag [status | mode strict|advisory]`); use `verify_changes`, `fleet_sync`, and `worktree_lane`
+  (`/verify`, `/fleet`, `/lane`, `/ultra-rotate`, `@slice:<sym>`, `@impact:<target>` in `mods/`) for deterministic
+  readiness, rollout, and lane actions.
 - Keep functions <= 50 lines, files <= 1200 lines, imports <= 25, nesting <= 4. A comment is one line <= 120 chars
   directly above a declaration (or the package doc), in the language's doc form; nothing inside blocks, trailing or
   multi-line (scan `stray-comment`). Other context goes in `memory/` or `docs/`.
