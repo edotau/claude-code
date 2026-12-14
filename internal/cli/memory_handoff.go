@@ -230,9 +230,13 @@ func setHandoffDone(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	out, changed := memo.WithStatus(string(raw), memo.HandoffDone, "")
+	out, changed := memo.HandoffHeader{}.WithStatus(string(raw), memo.HandoffDone, "")
 	if !changed {
 		return false, nil
 	}
-	return true, fsx.WriteAtomic(path, []byte(out), 0o644)
+	mode := os.FileMode(0o600)
+	if fi, err := os.Stat(path); err == nil {
+		mode = fi.Mode().Perm()
+	}
+	return true, fsx.WriteAtomic(path, []byte(out), mode)
 }

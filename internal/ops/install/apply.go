@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -35,7 +36,7 @@ func settlePlans(ctx context.Context, configDir string) *Step {
 	s := &Step{Kind: KindSettle, Name: "plans", Path: dir, Status: Unchanged}
 	start := time.Now()
 	defer func() { s.Duration = time.Since(start) }()
-	if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+	if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil && gitIn(ctx, dir, "rev-parse", "--verify", "-q", "HEAD") == nil {
 		return s
 	}
 	if err := initPlansRepo(ctx, dir); err != nil {
@@ -46,28 +47,49 @@ func settlePlans(ctx context.Context, configDir string) *Step {
 	return s
 }
 
+// gitIn runs git with args in dir and returns its error.
+func gitIn(ctx context.Context, dir string, args ...string) error {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("git %s: %w: %s", args[len(args)-1], err, tail(out))
+	}
+	return nil
+}
+
+// ignoreDSStore adds .DS_Store to dir's .gitignore, keeping any existing rules.
+func ignoreDSStore(dir string) error {
+	path := filepath.Join(dir, ".gitignore")
+	raw, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if slices.Contains(strings.Split(string(raw), "\n"), ".DS_Store") {
+		return nil
+	}
+	if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+		raw = append(raw, '\n')
+	}
+	return os.WriteFile(path, append(raw, ".DS_Store\n"...), 0o644)
+}
+
 func initPlansRepo(ctx context.Context, dir string) error {
 	host, _ := os.Hostname()
 	host, _, _ = strings.Cut(host, ".")
-	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(".DS_Store\n"), 0o644); err != nil {
+	if err := ignoreDSStore(dir); err != nil {
+		return err
+	}
+	if err := gitIn(ctx, dir, "init", "-q", "-b", "main"); err != nil {
+		return err
+	}
+	if err := gitIn(ctx, dir, "add", "-A"); err != nil {
 		return err
 	}
 	identity := []string{"-c", "commit.gpgsign=false"}
-	if exec.CommandContext(ctx, "git", "config", "user.email").Run() != nil {
+	if gitIn(ctx, dir, "config", "user.email") != nil {
 		identity = append(identity, "-c", "user.name=claude-code", "-c", "user.email=claude-code@localhost")
 	}
-	for _, args := range [][]string{
-		{"init", "-q", "-b", "main"},
-		{"add", "-A"},
-		append(identity, "commit", "-q", "-m", "settle: "+host),
-	} {
-		cmd := exec.CommandContext(ctx, "git", args...)
-		cmd.Dir = dir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("git %s: %w: %s", args[len(args)-1], err, tail(out))
-		}
-	}
-	return nil
+	return gitIn(ctx, dir, append(identity, "commit", "-q", "-m", "settle: "+host)...)
 }
 
 // ApplyLinks plans and applies only the given links.

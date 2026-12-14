@@ -115,7 +115,7 @@ func (a HookAgent) ID() route.AgentID {
 // in a fenced block for one, addresses nothing. A schema-1 header reads as a target of its agent, done when it was
 // claimed, else open.
 func (h *HandoffHeader) Parse(text string) {
-	walkHeader(strings.Split(text, "\n"), func(_ int, line string) { h.comment(line) })
+	h.walkHeader(strings.Split(text, "\n"), func(_ int, line string) { h.comment(line) })
 	if h.Target.Agent == "" {
 		h.Target.Agent = h.Agent
 	}
@@ -128,7 +128,7 @@ func (h *HandoffHeader) Parse(text string) {
 }
 
 // walkHeader calls fn with the index and trimmed text of each comment line in the header block of lines.
-func walkHeader(lines []string, fn func(i int, line string)) {
+func (h HandoffHeader) walkHeader(lines []string, fn func(i int, line string)) {
 	inFront, started := false, false
 	for i, raw := range lines {
 		line := strings.TrimSpace(raw)
@@ -147,15 +147,15 @@ func walkHeader(lines []string, fn func(i int, line string)) {
 
 // Owns reports whether line is one of the header's own comments, whatever its value; any other comment in the
 // header block is the writer's own.
-func (HandoffHeader) Owns(line string) bool {
+func (h HandoffHeader) Owns(line string) bool {
 	line = strings.TrimSpace(line)
-	key, _, ok := commentKV(line)
+	key, _, ok := h.commentKV(line)
 	keys := []string{"schema", "session", "repo", "agent", "for", "status", "continues", "load", "claimed", "offered"}
 	return ok && slices.Contains(keys, key)
 }
 
 // commentKV splits one "<!-- key: value -->" line.
-func commentKV(line string) (key, val string, ok bool) {
+func (HandoffHeader) commentKV(line string) (key, val string, ok bool) {
 	body, closed := strings.CutSuffix(strings.TrimPrefix(line, "<!--"), "-->")
 	key, val, found := strings.Cut(strings.TrimSpace(body), ":")
 	return strings.TrimSpace(key), strings.TrimSpace(val), closed && found && strings.HasPrefix(line, "<!--")
@@ -163,7 +163,7 @@ func commentKV(line string) (key, val string, ok bool) {
 
 // comment reads one "<!-- key: value -->" line.
 func (h *HandoffHeader) comment(line string) {
-	if key, val, ok := commentKV(line); ok {
+	if key, val, ok := h.commentKV(line); ok {
 		h.set(key, val)
 	}
 }
@@ -178,13 +178,13 @@ func (h *HandoffHeader) set(key, val string) {
 			h.Agent = id // a header may name the dialect (agy) as a session does
 		}
 	case "for":
-		h.Target = parseTarget(val)
+		h.Target = h.parseTarget(val)
 	case "status":
-		h.Status = HandoffStatus(strings.ToLower(firstField(val)))
+		h.Status = HandoffStatus(strings.ToLower(h.firstField(val)))
 	case "continues":
 		h.Continues = val
 	case "load":
-		if l, ok := parseLoad(val); ok {
+		if l, ok := h.parseLoad(val); ok {
 			h.Loads = append(h.Loads, l)
 		}
 	case "session":
@@ -198,13 +198,13 @@ func (h *HandoffHeader) set(key, val string) {
 	}
 }
 
-func firstField(val string) string {
+func (h HandoffHeader) firstField(val string) string {
 	f, _, _ := strings.Cut(strings.TrimSpace(val), " ")
 	return f
 }
 
 // parseTarget reads a "for" value, "<agent> [<provider>]".
-func parseTarget(val string) HandoffTarget {
+func (h HandoffHeader) parseTarget(val string) HandoffTarget {
 	fields := strings.Fields(strings.ToLower(val))
 	var t HandoffTarget
 	if len(fields) > 0 {
@@ -220,7 +220,7 @@ func parseTarget(val string) HandoffTarget {
 }
 
 // parseLoad reads a load value, "<session> <agent> <provider|-> <pid>:<start> <RFC3339 time>".
-func parseLoad(val string) (HandoffLoad, bool) {
+func (h HandoffHeader) parseLoad(val string) (HandoffLoad, bool) {
 	f := strings.Fields(val)
 	if len(f) != 5 {
 		return HandoffLoad{}, false
@@ -342,10 +342,10 @@ func (h HandoffHeader) mismatch(t HandoffTarget, repo, session string) string {
 }
 
 // headerLines is where a header block's own comments sit in its lines, by key.
-func headerLines(lines []string) map[string][]int {
+func (h HandoffHeader) headerLines(lines []string) map[string][]int {
 	at := map[string][]int{}
-	walkHeader(lines, func(i int, line string) {
-		if key, _, ok := commentKV(line); ok && (HandoffHeader{}).Owns(line) {
+	h.walkHeader(lines, func(i int, line string) {
+		if key, _, ok := h.commentKV(line); ok && h.Owns(line) {
 			at[key] = append(at[key], i)
 		}
 	})
@@ -355,9 +355,9 @@ func headerLines(lines []string) map[string][]int {
 // WithStatus returns text with the header's status line set to s, replacing an existing one or inserting it after the
 // agent line; a superseded status also names continuedBy, the handoff that took over. It reports false, with text
 // unchanged, when there is no agent line to anchor on or the line already reads so.
-func WithStatus(text string, s HandoffStatus, continuedBy string) (string, bool) {
+func (h HandoffHeader) WithStatus(text string, s HandoffStatus, continuedBy string) (string, bool) {
 	lines := strings.Split(text, "\n")
-	at := headerLines(lines)
+	at := h.headerLines(lines)
 	value := string(s)
 	if s == HandoffSuperseded && continuedBy != "" {
 		value += " " + continuedBy
@@ -378,9 +378,9 @@ func WithStatus(text string, s HandoffStatus, continuedBy string) (string, bool)
 
 // WithLoad returns text with l's load line added after the last load line, or after the agent line when there is
 // none, and the offer line dropped. It reports false, with text unchanged, when there is no agent line to anchor on.
-func WithLoad(text string, l HandoffLoad) (string, bool) {
+func (h HandoffHeader) WithLoad(text string, l HandoffLoad) (string, bool) {
 	lines := strings.Split(text, "\n")
-	at := headerLines(lines)
+	at := h.headerLines(lines)
 	if len(at["agent"]) == 0 {
 		return text, false
 	}

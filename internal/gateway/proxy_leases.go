@@ -105,8 +105,14 @@ func shadowRepos(ctx context.Context, dbPath, stateDir string, repos []string) e
 	if err != nil {
 		return err
 	}
-	_, err = bank.ShadowRepos(ctx, cfg, paths.VaultPath(), stateDir, repos, time.Now())
-	return err
+	rep, err := bank.ShadowRepos(ctx, cfg, paths.VaultPath(), stateDir, repos, time.Now())
+	errs := []error{err}
+	for _, r := range rep.Repos {
+		if r.Error != "" {
+			errs = append(errs, fmt.Errorf("shadow %s: %s", r.Repo, r.Error))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func startDaemonOpencodePool(addr string, store *vault.Store, signer *auth.SessionSigner) *opencode.Pool {

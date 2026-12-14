@@ -145,7 +145,7 @@ func (h *handler) supersedeHandoff(path, session, next string) {
 		return
 	}
 	h.rewriteHeader(path, string(raw), session, func(text string) (string, bool) {
-		return memo.WithStatus(text, memo.HandoffSuperseded, next)
+		return memo.HandoffHeader{}.WithStatus(text, memo.HandoffSuperseded, next)
 	})
 }
 

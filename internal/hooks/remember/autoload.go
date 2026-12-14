@@ -177,7 +177,7 @@ func (h *handler) claimOffered(path, session string) (note, sysMsg string, done 
 	if hdr.Status != memo.HandoffOpen || slices.ContainsFunc(hdr.Loads, func(l memo.HandoffLoad) bool { return l.Session == session }) {
 		return "", "", true
 	}
-	if !h.rewriteHeader(path, string(raw), session, func(text string) (string, bool) { return memo.WithLoad(text, h.newLoad(session)) }) {
+	if !h.rewriteHeader(path, string(raw), session, func(text string) (string, bool) { return memo.HandoffHeader{}.WithLoad(text, h.newLoad(session)) }) {
 		return "", "", false
 	}
 	h.autoloadNote("loaded", path, session, string(h.sessionAgent()))
@@ -222,11 +222,12 @@ func (h *handler) retireOwnHandoff(session string) {
 	}
 	var hdr memo.HandoffHeader
 	hdr.Parse(headOf(string(raw), autoloadHeadBytes))
-	if hdr.Session != session || hdr.Status != memo.HandoffOpen || hdr.Offer != nil {
+	if hdr.Session != session || hdr.Status != memo.HandoffOpen || hdr.Offer != nil ||
+		otherLoader(hdr.Loads, session) != "" {
 		return
 	}
 	self := func(text string) (string, bool) {
-		return memo.WithStatus(text, memo.HandoffSuperseded, filepath.Base(path))
+		return memo.HandoffHeader{}.WithStatus(text, memo.HandoffSuperseded, filepath.Base(path))
 	}
 	if h.rewriteHeader(path, string(raw), session, self) {
 		h.autoloadNote("retired", path, session, "its own session continued after the compaction")
