@@ -2,6 +2,7 @@
 package registry
 
 import (
+	"context"
 	"fmt"
 	"slices"
 
@@ -67,6 +68,36 @@ func (g *Registry) Abilities() []AgentRows {
 	out := make([]AgentRows, 0, len(g.agents))
 	for _, a := range g.agents {
 		out = append(out, AgentRows{Agent: a, Rows: append([]subagents.AbilityRow(nil), g.rows[a]...)})
+	}
+	return out
+}
+
+// SignInDriver returns the agent's driver that reports and starts its own CLI login.
+func (g *Registry) SignInDriver(agent route.AgentID) (subagents.SignInDriver, bool) {
+	for k, d := range g.byKey {
+		if k.agent != agent {
+			continue
+		}
+		if sd, ok := d.(subagents.SignInDriver); ok {
+			return sd, true
+		}
+	}
+	return nil, false
+}
+
+// SignIns asks each agent's driver for its login state, in agent order; a driver that errors reports unknown.
+func (g *Registry) SignIns(ctx context.Context) []subagents.SignIn {
+	out := make([]subagents.SignIn, 0, len(g.agents))
+	for _, agent := range g.agents {
+		sd, ok := g.SignInDriver(agent)
+		if !ok {
+			continue
+		}
+		si, err := sd.SignIn(ctx)
+		if err != nil {
+			si = subagents.SignIn{Schema: subagents.SignInSchema, Agent: agent, Status: subagents.Unknown, Detail: err.Error()}
+		}
+		out = append(out, si)
 	}
 	return out
 }

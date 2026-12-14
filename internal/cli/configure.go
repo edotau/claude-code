@@ -39,7 +39,7 @@ func NewConfigureVerb() verb.Verb {
 }
 
 var configureValueFlags = []string{
-	"path", "out", "format", "picker-key", "vault", "dir", "agent", "profile", "root",
+	"path", "format", "picker-key", "vault", "dir", "agent", "profile", "root",
 	"from", "to", "kind", "scope", "conflict", "plugin-name", "rollback",
 }
 
@@ -50,6 +50,7 @@ func configureSpec() verb.Spec {
 		Synopsis:   []string{"[<page>] [flags]", "<page> -h"},
 		ValueFlags: configureValueFlags,
 		Commands: []verb.Command{
+			{Name: "login", Group: "AUTH", Args: "[<agent>]", Summary: "each agent's own sign-in; <agent> starts its login, --check sends one prompt", Run: runConfigureLogin},
 			{Name: "copy", Group: "EDITORS", Args: "[<from>:<to>]", Summary: "copy MCP servers, skills, commands, subagents and rules between surfaces", Run: runConfigureCopy},
 			{Name: "desktop", Group: "EDITORS", Summary: "list Claude Desktop MCP servers, or set its gateway profile", Run: runConfigureDesktop},
 			{Name: "theme", Group: "EDITORS", Summary: "plan, apply or revert theme files", Run: runConfigureTheme},
@@ -123,7 +124,6 @@ func parseConfigure(name string, args []string, streams verb.IO) (configureArgs,
 	a := configureArgs{name: name}
 	settings := filepath.Join(paths.ConfigDir(), "settings.json")
 	fs.StringVar(&a.path, "path", settings, "settings file")
-	fs.StringVar(&a.path, "out", settings, "settings file (alias for --path)")
 	fs.StringVar(&a.format, "format", "text", "output format (text|json)")
 	fs.StringVar(&a.pickerKey, "picker-key", "", "VS Code setting that holds the model picker")
 	fs.StringVar(&a.agent, "agent", "", "agent to show or edit (name or all)")
@@ -149,9 +149,9 @@ func parseConfigure(name string, args []string, streams verb.IO) (configureArgs,
 
 // configurePageFlags names the shared flags each page reads: -h lists only these, the parser accepts them all.
 var configurePageFlags = map[string][]string{
-	"agents": {"agent", "dry-run"}, "backup": {"out", "path"}, "databricks": {"all", "dry-run", "only", "revert"},
-	"fmt": {"check", "out", "path"}, "history": {"diff", "out", "path", "snapshot"}, "models": {"all", "check"},
-	"provider": {"all", "check"}, "restore": {"out", "path"}, "revert": {"dry-run"}, "routing": {"dry-run"},
+	"agents": {"agent", "dry-run"}, "backup": {"path"}, "databricks": {"all", "dry-run", "only", "revert"},
+	"fmt": {"check", "path"}, "history": {"diff", "path", "snapshot"}, "models": {"all", "check"},
+	"login": {"check"}, "provider": {"all", "check"}, "restore": {"path"}, "revert": {"dry-run"}, "routing": {"dry-run"},
 	"vscode": {"apply", "models", "picker-key"},
 }
 
