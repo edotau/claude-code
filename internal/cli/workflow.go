@@ -9,21 +9,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/edotau/claude-code/internal/agents"
-	"github.com/edotau/claude-code/internal/core/event"
-	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/eval"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
-	drivers "github.com/edotau/claude-code/internal/driver/registry"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/provider/routing/pick"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 	"github.com/edotau/claude-code/internal/verb"
 	"github.com/edotau/claude-code/internal/workflow"
@@ -102,11 +96,11 @@ func runWorkflowInspect(gb GraphBackend, args []string, streams verb.IO) int {
 		return verb.FailRuntime(streams, "workflow inspect", err)
 	}
 	rep := inspectWorkflowDoc(doc, defaultWorkflowBuiltins(gb).Handlers())
-	rep.Notes = deadLoginNotes(context.Background(), doc)
+	rep.Notes = gateway.DeadLoginNotes(context.Background(), doc)
 	for _, f := range doc.Validate() {
 		rep.Notes = append(rep.Notes, fmt.Sprintf("%s:%d %s %s %s", f.Path, f.Line, f.Rule, f.Level, f.Msg))
 	}
-	rep.Notes = append(rep.Notes, readOnlyNotes(context.Background(), doc)...)
+	rep.Notes = append(rep.Notes, gateway.ReadOnlyNotesFor(context.Background(), doc)...)
 	if *format == "json" {
 		return verb.WriteJSONExit(streams, rep)
 	}
@@ -211,9 +205,9 @@ func executeWorkflowDoc(
 	roster := workflow.LoadRosterDir(agentsDir)
 	sharedMem, closeMem := eval.OpenMemory(ctx, opts.Session)
 	defer closeMem()
-	tools, closeMCP := mountWorkflowMCPTools(ctx, doc, workdir, roster, opts.AgentType, sharedToolRegistry())
+	tools, closeMCP := agents.MountWorkflowMCP(ctx, doc, workdir, roster, opts.AgentType, sharedToolRegistry())
 	defer closeMCP()
-	stepExec := &cliStepExecutor{}
+	stepExec := newStepRunner()
 	defer stepExec.Close()
 	if strings.TrimSpace(opts.Session) != "" {
 		ctx = workflow.WithSession(ctx, opts.Session)
@@ -234,7 +228,7 @@ func executeWorkflowDoc(
 		AutoMemory:     opts.AutoMemory,
 		Memory:         sharedMem,
 		Tools:          tools,
-		Resolve:        cliRouteResolver,
+		Resolve:        gateway.ResolveOverlay,
 		Builtins:       defaultWorkflowBuiltins(gb).Handlers(),
 		Load:           func(_ context.Context, name string) (*skilldoc.Doc, error) { return workflow.LoadDoc(name) },
 	}
@@ -245,48 +239,18 @@ func executeWorkflowDoc(
 	return renderSingleWorkflowExit(rep, err, opts.Format, streams)
 }
 
-// cliStepExecutor lazily creates a driver registry on first agent stage and bridges live driver events.
-type cliStepExecutor struct {
-	mu       sync.Mutex
-	reg      *drivers.Registry
-	closeReg func()
+func newStepRunner() *dispatchexec.StepRunner {
+	return dispatchexec.NewStepRunner(dispatchexec.StepDeps{
+		Dir: agents.DispatchDir(),
+		Open: func() (dispatchexec.Drivers, func(), error) {
+			return agents.NewDriverRegistry()
+		},
+		Stamp:   stampWorkflowStep,
+		Prepare: gateway.PrepareDispatchHop,
+	})
 }
 
-func (e *cliStepExecutor) drivers() (*drivers.Registry, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.reg != nil {
-		return e.reg, nil
-	}
-	reg, closeReg, err := agents.NewDriverRegistry()
-	if err != nil {
-		return nil, err
-	}
-	e.reg, e.closeReg = reg, closeReg
-	return reg, nil
-}
-
-func (e *cliStepExecutor) Close() {
-	e.mu.Lock()
-	fn := e.closeReg
-	e.reg, e.closeReg = nil, nil
-	e.mu.Unlock()
-	if fn != nil {
-		fn()
-	}
-}
-
-func (e *cliStepExecutor) RunStep(ctx context.Context, spec subagents.LaunchSpec) (subagents.Completion, error) {
-	return e.RunStepStream(ctx, spec, nil)
-}
-
-func (e *cliStepExecutor) RunStepStream(
-	ctx context.Context, spec subagents.LaunchSpec, onMsg func(subagents.StreamMsg),
-) (subagents.Completion, error) {
-	reg, err := e.drivers()
-	if err != nil {
-		return subagents.Completion{}, err
-	}
+func stampWorkflowStep(ctx context.Context, spec subagents.LaunchSpec) subagents.LaunchSpec {
 	if spec.Trace.Dispatch == "" {
 		spec.Trace.Dispatch = agents.NewDispatchID(spec.Route.Agent, time.Now())
 	}
@@ -294,52 +258,7 @@ func (e *cliStepExecutor) RunStepStream(
 		spec.Env, spec.Trace.Depth = agents.ChildEnv(spec.Trace.Dispatch)
 		spec.Abilities = agents.CapDepth(ctx, spec.Abilities, spec.Trace.Depth, os.Stderr)
 	}
-	var sink dispatchexec.Sink
-	var finished atomic.Bool
-	defer finished.Store(true)
-	if onMsg != nil {
-		sink = func(env event.StreamEnvelope) {
-			if !finished.Load() {
-				onMsg(env.StreamMsg)
-			}
-		}
-	}
-	res, err := dispatchexec.New(agents.DispatchDir(), reg, sink).WithPrepare(gateway.PrepareDispatchHop).Run(
-		ctx, spec, []route.Resolved{spec.Route},
-	)
-	return res.Completion, err
-}
-
-func cliRouteResolver(ctx context.Context, overlay route.Overlay) (route.Resolved, error) {
-	agent := string(overlay.Agent)
-	if agent == "" {
-		agent = string(route.AgentClaude)
-	}
-	rf := gateway.ResolveFlags{
-		Provider: string(overlay.Provider),
-		Profile:  string(overlay.Profile),
-		Model:    string(overlay.Model),
-		Runner:   string(overlay.Runner),
-		Tier:     string(overlay.Tier),
-		Effort:   string(overlay.Effort),
-		Pool:     string(overlay.Pool),
-		Fallback: string(overlay.Fallback),
-		Direct:   overlay.Direct,
-		Task:     "workflow stage",
-	}
-	in, err := gateway.LoadPickInput(ctx, agent, gateway.WithProfileProvider(ctx, rf))
-	if err != nil {
-		return route.Resolved{}, err
-	}
-	plan, err := pick.Plan(in)
-	if err != nil || len(plan.Hops) == 0 {
-		reason := plan.Reason
-		if reason == "" {
-			reason = "no hop"
-		}
-		return route.Resolved{}, fmt.Errorf("no route: %s", reason)
-	}
-	return plan.Hops[0].Route, nil
+	return spec
 }
 
 func renderSingleWorkflowExit(rep workflow.RunReport, err error, format string, streams verb.IO) int {
@@ -459,11 +378,11 @@ func runWorkflowEval(ctx context.Context, gb GraphBackend, args []string, stream
 	if err != nil {
 		return verb.FailRuntime(streams, "workflow eval", err)
 	}
-	stepExec := &cliStepExecutor{}
+	stepExec := newStepRunner()
 	defer stepExec.Close()
 	eng, closeMem := eval.NewEngine(
 		ctx, subagents.LaunchSpec{Workdir: *workdir, Owner: agents.HostSession()},
-		sharedToolRegistry(), cliRouteResolver, defaultWorkflowBuiltins(gb).Handlers(),
+		sharedToolRegistry(), gateway.ResolveOverlay, defaultWorkflowBuiltins(gb).Handlers(),
 	)
 	defer closeMem()
 	outputs, allPassed, err := eval.ExecuteEvalDocs(ctx, eng, stepExec, docs, *mode, *compare, *save)

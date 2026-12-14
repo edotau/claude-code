@@ -9,7 +9,6 @@ import (
 	"net/mail"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/subagents"
@@ -104,23 +103,6 @@ type worktreeGateOut struct {
 	Output     string `json:"output,omitempty"`
 }
 
-func createOrReuseLane(
-	ctx context.Context, repo, slug, base, root, role string, reuse bool, parents []string,
-) (subagents.Lane, bool, error) {
-	opts := lane.CreateOpts{
-		Repo: repo, Slug: ids.LaneName(slug), Base: base, Root: root,
-		Role: subagents.LaneRole(strings.TrimSpace(role)), Reuse: reuse,
-	}
-	for _, parent := range parents {
-		opts.Parents = append(opts.Parents, ids.LaneName(parent))
-	}
-	if opts.Reuse || opts.Role == subagents.LaneReview || lane.IsReviewFixSlug(slug) {
-		return lane.Ensure(ctx, opts)
-	}
-	ln, err := lane.Create(ctx, opts)
-	return ln, false, err
-}
-
 func runWorktreeCreate(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("worktree create", flag.ContinueOnError)
 	base := fs.String("base", "", "revision the lane branch starts at (default: the current branch)")
@@ -133,7 +115,7 @@ func runWorktreeCreate(ctx context.Context, args []string, streams verb.IO) int 
 	if code != -1 {
 		return code
 	}
-	ln, reused, err := createOrReuseLane(ctx, parsed.repo, parsed.pos[0], *base, *root, *role, *reuse, parents)
+	ln, reused, err := lane.CreateOrReuse(ctx, parsed.repo, parsed.pos[0], *base, *root, *role, *reuse, parents)
 	if err != nil {
 		return verb.FailRuntime(streams, "worktree create", err)
 	}
@@ -317,7 +299,7 @@ func laneStaticFindings(ctx context.Context, ln subagents.Lane) []subagents.Find
 	if err != nil || len(files) == 0 {
 		return nil
 	}
-	findings, _ := collectStaticReviewFindings(ctx, ln.Path, files, defaultGraphBackend(), nil)
+	findings, _ := review.CollectStatic(ctx, ln.Path, files, defaultGraphBackend(), nil)
 	return findings
 }
 
@@ -331,27 +313,6 @@ func setCommitAuthor(author string) error {
 		return fmt.Errorf("--author %q: want \"Name <email>\"", author)
 	}
 	return errors.Join(os.Setenv("GIT_AUTHOR_NAME", addr.Name), os.Setenv("GIT_AUTHOR_EMAIL", addr.Address))
-}
-
-// enqueueLane queues on the lane's recorded target via lane.Enqueue; another --target queues the same tip there.
-func enqueueLane(ctx context.Context, repo, laneName, target string) (gitx.QueueEntry, error) {
-	if target == "" {
-		return lane.Enqueue(ctx, repo, laneName)
-	}
-	name := ids.LaneName(laneName)
-	record, _, ok, err := lane.Load(ctx, repo, name)
-	if err != nil {
-		return gitx.QueueEntry{}, err
-	}
-	if !ok || record.Target == target {
-		return lane.Enqueue(ctx, repo, laneName)
-	}
-	tip, err := gitx.RevParse(ctx, repo, "refs/heads/"+record.Branch+"^{commit}")
-	if err != nil {
-		return gitx.QueueEntry{}, err
-	}
-	ref, err := gitx.Enqueue(ctx, repo, target, name, tip, time.Now())
-	return gitx.QueueEntry{Ref: ref, TipOID: tip}, err
 }
 
 // commitAndEnqueue commits the lane first when msg is set; a lane with nothing new to commit still queues its tip.
@@ -368,7 +329,7 @@ func commitAndEnqueue(ctx context.Context, repo, laneName, target, msg string) (
 			return gitx.QueueEntry{}, err
 		}
 	}
-	return enqueueLane(ctx, repo, laneName, target)
+	return lane.EnqueueOn(ctx, repo, laneName, target)
 }
 
 func runWorktreeEnqueue(ctx context.Context, args []string, streams verb.IO) int {
@@ -378,7 +339,7 @@ func runWorktreeEnqueue(ctx context.Context, args []string, streams verb.IO) int
 	if code != -1 {
 		return code
 	}
-	entry, err := enqueueLane(ctx, parsed.repo, parsed.pos[0], strings.TrimPrefix(*target, "refs/heads/"))
+	entry, err := lane.EnqueueOn(ctx, parsed.repo, parsed.pos[0], strings.TrimPrefix(*target, "refs/heads/"))
 	if err != nil {
 		return verb.FailRuntime(streams, "worktree enqueue", err)
 	}
@@ -419,7 +380,7 @@ func runWorktreeLand(ctx context.Context, args []string, streams verb.IO) int {
 		releaseHeldFixes(ctx, parsed.repo, result.Before, result.After, streams.Err)
 	}
 	if err == nil && *clean {
-		cleanLandedLanes(ctx, parsed.repo, result.Landed, &result.Warnings)
+		lane.CleanLanded(ctx, parsed.repo, result.Landed, &result.Warnings)
 	}
 	if parsed.format == "json" {
 		_ = verb.WriteJSON(streams.Out, result)
@@ -430,14 +391,6 @@ func runWorktreeLand(ctx context.Context, args []string, streams verb.IO) int {
 		return verb.FailRuntime(streams, "worktree land", err)
 	}
 	return landExit(result, laneName)
-}
-
-func cleanLandedLanes(ctx context.Context, repo string, landed []subagents.LandReceipt, warnings *[]string) {
-	for _, receipt := range landed {
-		if err := lane.Remove(ctx, repo, string(receipt.Lane), false); err != nil && warnings != nil {
-			*warnings = append(*warnings, fmt.Sprintf("clean %s: %v", receipt.Lane, err))
-		}
-	}
 }
 
 // landExit fails the command when the lane it was asked to land was ejected; other lanes' ejections only report.

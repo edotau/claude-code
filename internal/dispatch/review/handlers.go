@@ -256,10 +256,11 @@ func runReviewRunBuiltin(
 	if err != nil {
 		return RunOut{}, err
 	}
-	return buildReviewRunOut(ctx, rev, in.CheckOverlap, in.NextFiles, deps.Querier), nil
+	return BuildRunOut(ctx, rev, in.CheckOverlap, in.NextFiles, deps.Querier), nil
 }
 
-func buildReviewRunOut(
+// BuildRunOut projects a completed review run into the structured workflow builtin output with overlap counts.
+func BuildRunOut(
 	ctx context.Context, rev subagents.Review, checkOverlap bool, nextFiles []string, q graph.Querier,
 ) RunOut {
 	out := RunOut{

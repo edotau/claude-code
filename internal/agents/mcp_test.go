@@ -1,4 +1,4 @@
-package cli
+package agents
 
 import (
 	"context"
@@ -7,24 +7,24 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/edotau/claude-code/internal/agents"
 	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/tools/mcp"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
+	"github.com/edotau/claude-code/internal/tools/toolset"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestWorkflowLazyMCPMounting(t *testing.T) {
 	noMCP := &skilldoc.Doc{Name: "plain", Front: skilldoc.Frontmatter{Uses: []string{"cli:graph"}}}
-	if got := agents.RequestedMCPServers(noMCP); len(got) != 0 {
+	if got := RequestedMCPServers(noMCP); len(got) != 0 {
 		t.Fatalf("collectRequestedMCPServers(noMCP) = %v, want empty", got)
 	}
-	base := sharedToolRegistry()
-	inv, closeNoop := mountWorkflowMCPTools(t.Context(), noMCP, "", nil, "", base)
+	base := toolset.NewRegistry()
+	inv, closeNoop := MountWorkflowMCP(t.Context(), noMCP, "", nil, "", base)
 	closeNoop()
 	if inv != base {
-		t.Fatal("mountWorkflowMCPTools wrapped base when no mcp:* was requested")
+		t.Fatal("MountWorkflowMCP wrapped base when no mcp:* was requested")
 	}
 	// Verify repo .mcp.json resolution uses workdir (not process cwd) via vendorcfg.NewClaude().
 	repoDir := t.TempDir()
@@ -47,12 +47,12 @@ func TestWorkflowLazyMCPMounting(t *testing.T) {
 		}},
 	}
 	want := []string{"mcp:graph", "mcp:custom"}
-	if got := agents.RequestedMCPServers(withMCP); !reflect.DeepEqual(got, want) {
+	if got := RequestedMCPServers(withMCP); !reflect.DeepEqual(got, want) {
 		t.Fatalf("collectRequestedMCPServers = %v, want %v", got, want)
 	}
 	roster := subagents.Roster{{Name: "claude", Uses: []string{"cli:graph", "mcp:codemode"}}}
 	agentDoc := &skilldoc.Doc{Name: "ag", Stages: []skilldoc.Stage{{Key: "s1", Kind: skilldoc.StageAgent, AgentType: "claude"}}}
-	if got := agents.RequestedMCPServersWithRoster(agentDoc, roster, ""); !reflect.DeepEqual(got, []string{"mcp:codemode"}) {
+	if got := RequestedMCPServersWithRoster(agentDoc, roster, ""); !reflect.DeepEqual(got, []string{"mcp:codemode"}) {
 		t.Fatalf("RequestedMCPServersWithRoster = %v, want [mcp:codemode]", got)
 	}
 	verifyInMemoryMCPMount(t, base)
@@ -77,7 +77,7 @@ func verifyInMemoryMCPMount(t *testing.T, base capability.ToolInvoker) {
 	connect := func(ctx context.Context, _ mcp.ServerConfig) (*sdkmcp.ClientSession, error) {
 		return sdkmcp.NewClient(&sdkmcp.Implementation{Name: "cli", Version: "1.0.0"}, nil).Connect(ctx, ct, nil)
 	}
-	inv, closeMCP := agents.MountMCPServers(t.Context(), []mcp.ServerConfig{{Name: "mcp:test"}}, base, connect)
+	inv, closeMCP := MountMCPServers(t.Context(), []mcp.ServerConfig{{Name: "mcp:test"}}, base, connect)
 	defer closeMCP()
 	out, err := inv.CallTool(t.Context(), "ping_echo", map[string]any{"msg": "hi"})
 	if err != nil || out["echo"] != "hi" {

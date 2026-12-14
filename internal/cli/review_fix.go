@@ -26,6 +26,7 @@ import (
 	"github.com/edotau/claude-code/internal/store/statefile"
 	"github.com/edotau/claude-code/internal/tools/gitx"
 	"github.com/edotau/claude-code/internal/verb"
+	"github.com/edotau/claude-code/internal/workflow"
 )
 
 const (
@@ -77,18 +78,18 @@ type reviewFixReport struct {
 }
 
 type reviewAsyncLoopIn struct {
-	Repo          string     `json:"repo"`
-	PatchID       string     `json:"patch_id"`
-	Base          string     `json:"base"`
-	Head          string     `json:"head"`
-	Lane          string     `json:"lane"`
-	Pool          string     `json:"pool"`
-	Level         string     `json:"level"`
-	MaxFindings   int        `json:"max_findings"`
-	MaxIterations int        `json:"max_iterations"`
-	DryRun        bool       `json:"dry_run"`
-	CheckOverlap  bool       `json:"check_overlap"`
-	NextFiles     stringList `json:"next_files"`
+	Repo          string              `json:"repo"`
+	PatchID       string              `json:"patch_id"`
+	Base          string              `json:"base"`
+	Head          string              `json:"head"`
+	Lane          string              `json:"lane"`
+	Pool          string              `json:"pool"`
+	Level         string              `json:"level"`
+	MaxFindings   int                 `json:"max_findings"`
+	MaxIterations int                 `json:"max_iterations"`
+	DryRun        bool                `json:"dry_run"`
+	CheckOverlap  bool                `json:"check_overlap"`
+	NextFiles     workflow.StringList `json:"next_files"`
 }
 
 type reviewAsyncLoopOut struct {

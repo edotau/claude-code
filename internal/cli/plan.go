@@ -5,17 +5,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/dispatch/plan"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/analyze"
 	"github.com/edotau/claude-code/internal/verb"
@@ -187,17 +183,7 @@ func runPlanPaths(ctx context.Context, args []string, streams verb.IO) int {
 }
 
 func planRepoRoot(flagRoot string) (string, error) {
-	if flagRoot != "" {
-		return flagRoot, nil
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-	if root, err := paths.RepoRoot(cwd); err == nil {
-		return root, nil
-	}
-	return cwd, nil
+	return plan.RepoOrCwd(flagRoot)
 }
 
 func runPlanTick(_ context.Context, args []string, streams verb.IO) int {
@@ -250,7 +236,7 @@ func runPlanArchive(ctx context.Context, args []string, streams verb.IO) int {
 		verb.PaintUsage(streams.Err, verb.SubUsage(fs, "[<file>]"))
 		return verb.ExitUsage
 	}
-	entries, err := archivePlanTargets(ctx, pos, *root, *plansDir, *dryRun)
+	entries, err := plan.ArchiveTargets(ctx, pos, *root, *plansDir, *dryRun, resolvePlanPaths)
 	if err != nil {
 		return verb.FailRuntime(streams, "plan archive", err)
 	}
@@ -268,66 +254,10 @@ func runPlanArchive(ctx context.Context, args []string, streams verb.IO) int {
 	return verb.ExitOK
 }
 
-func archivePlanTargets(ctx context.Context, pos []string, root, plansDir string, dryRun bool) ([]plan.ArchiveEntry, error) {
-	if len(pos) == 1 {
-		entry, ok, err := plan.ArchiveSingle(pos[0], dryRun)
-		if err != nil || !ok {
-			return nil, err
-		}
-		return []plan.ArchiveEntry{entry}, nil
-	}
-	repoRoot, err := planRepoRoot(root)
-	if err != nil {
-		return nil, err
-	}
-	resolved := resolvePlanPaths(ctx, repoRoot, plansDir, "")
-	return plan.ArchiveCompleted(resolved.Plans, dryRun)
-}
-
-// planScaffoldIn is the input of `plan new` and the plan.scaffold builtin.
-type planScaffoldIn struct {
-	Slug      string `json:"slug"`
-	Title     string `json:"title"`
-	Root      string `json:"root"`
-	DraftsDir string `json:"drafts_dir"`
-}
-
-// planScaffoldOut names the draft; Created is false when the file was already there and left as it was.
-type planScaffoldOut struct {
-	Path     string     `json:"path"`
-	ID       ids.PlanID `json:"id"`
-	Created  bool       `json:"created"`
-	Snapshot string     `json:"snapshot,omitempty"`
-}
-
-// scaffoldPlan fills the template in Go, so the id, date, snapshot and repository are never typed by a model.
-func scaffoldPlan(ctx context.Context, in planScaffoldIn) (planScaffoldOut, error) {
-	repoRoot, err := planRepoRoot(in.Root)
-	if err != nil {
-		return planScaffoldOut{}, err
-	}
-	template, err := plan.ReadTemplate(paths.ConfigDir())
-	if err != nil {
-		return planScaffoldOut{}, err
-	}
-	// Outside a repository there is no commit; the snapshot slot stays and `plan check` reports it.
-	sha, _ := proc.Git(ctx, repoRoot, "rev-parse", "--short", "HEAD")
-	meta := plan.Meta{Slug: strings.TrimSpace(in.Slug), Title: in.Title, Repo: paths.RepoName(repoRoot),
-		Snapshot: strings.TrimSpace(sha), Created: time.Now()}
-	text, err := plan.Scaffold(template, meta)
-	if err != nil {
-		return planScaffoldOut{}, err
-	}
-	drafts := resolvePlanPaths(ctx, repoRoot, "", in.DraftsDir).Drafts
-	out := planScaffoldOut{Path: filepath.Join(drafts, string(meta.ID())+".md"), ID: meta.ID(), Snapshot: meta.Snapshot}
-	out.Created, err = plan.Create(out.Path, text)
-	return out, err
-}
-
 func runPlanNew(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("plan new", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var in planScaffoldIn
+	var in plan.ScaffoldIn
 	fs.StringVar(&in.Title, "title", "", "plan title (one line)")
 	fs.StringVar(&in.DraftsDir, "drafts-dir", "", "drafts directory override")
 	fs.StringVar(&in.Root, "root", "", "checkout root (default: the current checkout)")
@@ -341,7 +271,7 @@ func runPlanNew(ctx context.Context, args []string, streams verb.IO) int {
 		return verb.ExitUsage
 	}
 	in.Slug = pos[0]
-	out, err := scaffoldPlan(ctx, in)
+	out, err := plan.ScaffoldDraft(ctx, in, resolvePlanPaths)
 	if err != nil {
 		return verb.FailRuntime(streams, "plan new", err)
 	}
@@ -354,28 +284,6 @@ func runPlanNew(ctx context.Context, args []string, streams verb.IO) int {
 	}
 	fmt.Fprintf(streams.Out, "%s %s\nnext: claude-code plan check %s\n", did, out.Path, out.Path)
 	return verb.ExitOK
-}
-
-// planCheckIn is the input of the plan.check builtin.
-type planCheckIn struct {
-	Path string `json:"path"`
-}
-
-// checkPlan reports one plan against the template: its stage, what is open and each finding with its line.
-func checkPlan(ctx context.Context, in planCheckIn) (plan.Report, error) {
-	shape, err := planShape()
-	if err != nil {
-		return plan.Report{}, err
-	}
-	src, err := os.ReadFile(in.Path)
-	if err != nil {
-		return plan.Report{}, fmt.Errorf("read plan: %w", err)
-	}
-	rep := plan.Check(shape, in.Path, src)
-	if rep.Stage == plan.StageTasks || rep.Stage == plan.StageReady {
-		rep = withPreflight(ctx, rep)
-	}
-	return rep, nil
 }
 
 // withPreflight resolves every open task's route while planning (owner, 2026-12-13): a task with no route is a
@@ -408,15 +316,6 @@ func withPreflight(ctx context.Context, rep plan.Report) plan.Report {
 	return rep
 }
 
-// planShape reads what docs/templates/plan.md fixes for every plan; a template edit changes the check with no build.
-func planShape() (plan.Shape, error) {
-	template, err := plan.ReadTemplate(paths.ConfigDir())
-	if err != nil {
-		return plan.Shape{}, err
-	}
-	return plan.ShapeOf(template)
-}
-
 func runPlanCheck(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("plan check", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -429,7 +328,7 @@ func runPlanCheck(ctx context.Context, args []string, streams verb.IO) int {
 		verb.PaintUsage(streams.Err, verb.SubUsage(fs, "<file>"))
 		return verb.ExitUsage
 	}
-	rep, err := checkPlan(ctx, planCheckIn{Path: pos[0]})
+	rep, err := plan.CheckFile(ctx, pos[0], withPreflight)
 	if err != nil {
 		return verb.FailRuntime(streams, "plan check", err)
 	}

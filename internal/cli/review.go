@@ -3,19 +3,13 @@ package cli
 import (
 	"cmp"
 	"context"
-	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/edotau/claude-code/internal/agents"
-	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/review"
@@ -26,7 +20,6 @@ import (
 	"github.com/edotau/claude-code/internal/provider/routing/pick"
 	"github.com/edotau/claude-code/internal/tools/gitx"
 	"github.com/edotau/claude-code/internal/verb"
-	"github.com/edotau/claude-code/internal/workflow"
 )
 
 // NewReviewVerb returns the top-level "review" verb: patch assembly, single-pass review, and finding settlement.
@@ -248,7 +241,7 @@ func runReviewLoop(ctx context.Context, args []string, streams verb.IO) int {
 	}
 	code = finishReviewOutput(streams, a.format, rev)
 	if code != verb.ExitOK && a.asyncFix {
-		out := buildReviewRunOut(ctx, rev, a.checkOverlap, verb.SplitCSV(a.nextFilesCSV), defaultGraphBackend())
+		out := review.BuildRunOut(ctx, rev, a.checkOverlap, verb.SplitCSV(a.nextFilesCSV), defaultGraphBackend())
 		if out.BlockingCount == 0 && out.AsyncCount+out.HeldCount > 0 {
 			return autoDispatchAsyncReviewFix(ctx, a, rev, streams)
 		}
@@ -301,7 +294,7 @@ func execReviewLoopWith(
 		if err != nil {
 			return subagents.Review{}, err
 		}
-		cfg.StaticFindings, cfg.Check = collectStaticReviewFindings(ctx, repo, files, gb, cfg.OnEvent)
+		cfg.StaticFindings, cfg.Check = review.CollectStatic(ctx, repo, files, gb, cfg.OnEvent)
 	}
 	cfg.Repo, cfg.StateDir, cfg.Querier = repo, paths.StateDir(), gb
 	if cfg.Jev == nil {
@@ -323,51 +316,6 @@ func execReviewLoopWith(
 	}
 	cfg.Families, cfg.Exec = reachable, disp
 	return review.Run(ctx, cfg)
-}
-
-// collectStaticReviewFindings runs quality caps, Markdown lint, and layer checks concurrently on changed files.
-func collectStaticReviewFindings(
-	ctx context.Context, repo string, files []string, gb GraphBackend, emit func(review.ReviewEvent),
-) ([]subagents.Finding, *graph.CheckReport) {
-	started := time.Now()
-	var (
-		wg       sync.WaitGroup
-		simpOut  []subagents.Finding
-		layerOut []subagents.Finding
-		check    *graph.CheckReport
-	)
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		raw, err := review.SimplifyFindings(ctx, repo, files)
-		if err != nil {
-			simpOut = append(simpOut, subagents.Finding{
-				Severity: status.SeverityMedium, File: repo, Line: 1,
-				Claim: fmt.Sprintf("[static:simplify] check failed: %v", err),
-			})
-			return
-		}
-		for _, f := range raw {
-			simpOut = append(simpOut, subagents.Finding{
-				Severity: review.NormalizeStaticSeverity(f.Severity),
-				File:     f.File, Line: max(f.Line, 1),
-				Claim: fmt.Sprintf("[%s] %s", f.Rule, f.Message),
-			})
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		layerOut, check = collectLayerViolations(ctx, repo, files, gb)
-	}()
-	wg.Wait()
-	out := append(simpOut, layerOut...)
-	if emit != nil {
-		emit(review.ReviewEvent{
-			Kind: "static_done", Stage: "static", Findings: len(out),
-			ElapsedMS: float64(time.Since(started)) / float64(time.Millisecond), At: time.Now().UTC(),
-		})
-	}
-	return out, check
 }
 
 // reviewDispatcher reuses pre-resolved plans across all concurrent shard calls and applies strict JSON Schema.
@@ -499,276 +447,4 @@ func runReviewSettle(_ context.Context, args []string, streams verb.IO) int {
 		fmt.Fprintf(streams.Out, "settled %s [%s] %s (%s)\n", one.ID, one.Severity, one.Resolution, one.Reason)
 	}
 	return verb.ExitOK
-}
-
-// stringList decodes either a JSON string array or a comma-separated string.
-type stringList []string
-
-func (s *stringList) UnmarshalJSON(data []byte) error {
-	var arr []string
-	if err := json.Unmarshal(data, &arr); err == nil {
-		*s = arr
-		return nil
-	}
-	var raw string
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	*s = verb.SplitCSV(raw)
-	return nil
-}
-
-type reviewScopeIn struct {
-	Repo         string     `json:"repo"`
-	Base         string     `json:"base"`
-	Head         string     `json:"head"`
-	AuthorFamily string     `json:"author_family"`
-	Reviewers    int        `json:"reviewers"`
-	Families     stringList `json:"families"`
-}
-
-type reviewRunIn struct {
-	Quorum       int        `json:"quorum"`
-	RequireAll   bool       `json:"require_all"`
-	Repo         string     `json:"repo"`
-	Base         string     `json:"base"`
-	Head         string     `json:"head"`
-	AuthorFamily string     `json:"author_family"`
-	Bar          string     `json:"bar"`
-	Level        string     `json:"level"`
-	MaxFindings  int        `json:"max_findings"`
-	Reviewers    int        `json:"reviewers"`
-	Families     stringList `json:"families"`
-	Focus        stringList `json:"focus"`
-	Rounds       int        `json:"rounds"`
-	NoLLM        bool       `json:"no_llm"`
-	Final        bool       `json:"final"`
-	CheckOverlap bool       `json:"check_overlap"`
-	NextFiles    stringList `json:"next_files"`
-}
-
-func registerReviewBuiltins(reg *workflow.Registry, gb GraphBackend) {
-	cache := review.NewPreflightCache()
-	workflow.RegisterTyped(reg, "review.scope", "compute patch id, changed files, static pre-pass findings, and reviewers",
-		func(ctx context.Context, in reviewScopeIn) (review.ScopeOut, error) {
-			return runReviewScopeBuiltin(ctx, in, gb, cache)
-		})
-	workflow.RegisterTyped(reg, "review.triage", "deduplicate, severity-filter, and cap review findings into one verdict",
-		func(ctx context.Context, in review.TriageIn) (review.TriageOut, error) {
-			return runReviewTriageBuiltin(ctx, in, gb)
-		})
-	workflow.RegisterTyped(reg, "review.stamp", "write advisory refs/lanes-review/<patch-id> receipt for a SHIP ledger",
-		runReviewStampBuiltin)
-	workflow.RegisterTyped(reg, "review.run", "run single-pass static pre-pass + parallel other-family review",
-		func(ctx context.Context, in reviewRunIn) (review.RunOut, error) {
-			return runReviewRunBuiltin(ctx, in, gb, cache)
-		})
-	workflow.RegisterTyped(reg, "review.async_loop",
-		"spawn detached single-agent review-fix loop in one reused worktree without blocking sequential tasks",
-		runReviewAsyncLoopBuiltin)
-}
-
-func runReviewScopeBuiltin(
-	ctx context.Context, in reviewScopeIn, gb GraphBackend, cache *review.PreflightCache,
-) (review.ScopeOut, error) {
-	repo, err := resolveRepoOrErr(in.Repo)
-	if err != nil {
-		return review.ScopeOut{}, err
-	}
-	cfg, files, err := review.ResolveDefaults(ctx, repo, review.Config{
-		Repo: repo, Base: in.Base, Head: in.Head, AuthorFamily: in.AuthorFamily, Families: in.Families,
-	})
-	if err != nil {
-		return review.ScopeOut{}, err
-	}
-	key, headSHA := review.PreflightCacheKey(ctx, repo, cfg.Base, cfg.Head)
-	if cached := cache.Get(key); cached != nil {
-		return scopeOutFromPreflight(cached, in, cfg.AuthorFamily), nil
-	}
-	var (
-		wg      sync.WaitGroup
-		patchID string
-		patchEr error
-		static  []subagents.Finding
-		check   *graph.CheckReport
-	)
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		patchID, patchEr = gitx.PatchID(ctx, repo, cfg.Base, cfg.Head)
-	}()
-	go func() {
-		defer wg.Done()
-		static, check = collectStaticReviewFindings(ctx, repo, files, gb, nil)
-	}()
-	wg.Wait()
-	if patchEr != nil {
-		return review.ScopeOut{}, patchEr
-	}
-	pre := &review.Preflight{
-		Repo: repo, Base: cfg.Base, Head: cfg.Head, HeadSHA: headSHA,
-		PatchID: patchID, Files: verb.NonNilSlice(files), StaticFindings: verb.NonNilSlice(static), Check: check,
-	}
-	cache.Put(key, pre)
-	return scopeOutFromPreflight(pre, in, cfg.AuthorFamily), nil
-}
-
-func scopeOutFromPreflight(pre *review.Preflight, in reviewScopeIn, author string) review.ScopeOut {
-	want := review.ResolveReviewerCount(in.Reviewers, in.Families, pre.Files)
-	reviewers := verb.NonNilSlice(review.SelectScopeReviewers(in.Families, author, want))
-	return review.ScopeOut{
-		PatchID: pre.PatchID, Base: pre.Base, Head: pre.Head,
-		Files: pre.Files, Reviewers: reviewers, StaticFindings: pre.StaticFindings,
-	}
-}
-
-func runReviewTriageBuiltin(ctx context.Context, in review.TriageIn, gb GraphBackend) (review.TriageOut, error) {
-	bar, err := review.ParseSeverityBar(in.Bar, in.Level)
-	if err != nil {
-		return review.TriageOut{}, err
-	}
-	maxF := in.MaxFindings
-	if maxF == 0 {
-		maxF = review.DefaultMaxFindings
-	}
-	repo, _ := resolveRepoOrErr(in.Repo)
-	triaged := verb.NonNilSlice(review.TriageAndVerifyInRepo(
-		ctx, review.OpenOptInJev(paths.StateDir()), repo, in.Head, in.Findings, bar, maxF,
-	))
-	verdict, open := review.VerdictFromFindings(triaged, bar)
-	split := review.SplitFindingsWithOverlap(ctx, review.OverlapInput{
-		Enabled: in.CheckOverlap, Repo: repo, Findings: triaged, Bar: bar, NextFiles: in.NextFiles, Querier: gb,
-	})
-	stop := "clean"
-	if len(split.Blocking) > 0 {
-		stop = "handover"
-	} else if len(split.Async)+len(split.Held) > 0 {
-		stop = "async_loop"
-	}
-	return review.TriageOut{
-		Verdict: verdict, Findings: triaged, OpenCount: open,
-		BlockingCount: len(split.Blocking), AsyncCount: len(split.Async),
-		OverlapChecked: in.CheckOverlap, HeldCount: len(split.Held), OverlappingFiles: split.OverlappingFiles,
-		Unblocked: len(split.Blocking) == 0, LoopCompleted: open == 0,
-		Stop: stop, Converged: verdict == string(status.ReviewShip) && open == 0,
-	}, nil
-}
-
-func runReviewStampBuiltin(ctx context.Context, in review.StampIn) (review.StampOut, error) {
-	repo, err := resolveRepoOrErr(in.Repo)
-	if err != nil {
-		return review.StampOut{}, err
-	}
-	if strings.TrimSpace(in.PatchID) == "" {
-		return review.StampOut{}, errors.New("review.stamp requires patch_id")
-	}
-	ref, err := review.Stamp(ctx, paths.StateDir(), repo, in.PatchID)
-	if err != nil {
-		return review.StampOut{}, err
-	}
-	return review.StampOut{Ref: ref, PatchID: in.PatchID, Verdict: string(status.ReviewShip)}, nil
-}
-
-func runReviewRunBuiltin(
-	ctx context.Context, in reviewRunIn, gb GraphBackend, cache *review.PreflightCache,
-) (review.RunOut, error) {
-	bar, err := review.ParseSeverityBar(in.Bar, in.Level)
-	if err != nil {
-		return review.RunOut{}, err
-	}
-	maxF := in.MaxFindings
-	if maxF == 0 {
-		maxF = review.DefaultMaxFindings
-	}
-	cfg := review.Config{
-		Repo: in.Repo, Base: in.Base, Head: in.Head, AuthorFamily: in.AuthorFamily,
-		Bar: bar, MaxFindings: maxF, Families: in.Families, Focus: in.Focus,
-		Quorum: in.Quorum, RequireAll: in.RequireAll,
-		Rounds: in.Rounds, NoLLM: in.NoLLM, FinalPhase: in.Final,
-		ReviewerTimeout: review.ReviewerTimeSlow, // the longest typed reviewer time; RunReview applies each agent's own
-		Limiter:         workflow.LimiterFromContext(ctx),
-		OnEvent: func(ev review.ReviewEvent) {
-			workflow.EmitEvent(ctx, workflow.StreamEvent{
-				Kind:      workflow.EventStageDelta,
-				Stage:     cmp.Or(ev.Stage, "review"),
-				Delta:     review.FormatEventDelta(ev),
-				ElapsedMS: ev.ElapsedMS,
-				Error:     ev.Error,
-				At:        ev.At,
-			})
-		},
-	}
-	var pre *review.Preflight
-	if repo, repoErr := resolveRepoOrErr(in.Repo); repoErr == nil && in.Base != "" {
-		key, _ := review.PreflightCacheKey(ctx, repo, in.Base, in.Head)
-		pre = cache.Get(key)
-	}
-	rev, err := execReviewLoopWith(ctx, cfg, in.Reviewers, gb, pre)
-	if err != nil {
-		return review.RunOut{}, err
-	}
-	return buildReviewRunOut(ctx, rev, in.CheckOverlap, in.NextFiles, gb), nil
-}
-
-func buildReviewRunOut(
-	ctx context.Context, rev subagents.Review, checkOverlap bool, nextFiles []string, gb GraphBackend,
-) review.RunOut {
-	out := review.RunOut{
-		ID: string(rev.ID), Verdict: string(status.ReviewUnjudged),
-		Findings: []subagents.Finding{}, Review: rev,
-	}
-	if n := len(rev.Rounds); n > 0 {
-		last := rev.Rounds[n-1]
-		out.PatchID = last.ReviewedPatchID
-		out.Verdict = string(last.Verdict)
-		out.Findings = verb.NonNilSlice(last.Findings)
-		split := review.SplitFindingsWithOverlap(ctx, review.OverlapInput{
-			Enabled: checkOverlap, Repo: rev.Repo, Findings: last.Findings, Bar: rev.Bar, NextFiles: nextFiles, Querier: gb,
-		})
-		out.BlockingCount = len(split.Blocking)
-		out.AsyncCount = len(split.Async)
-		out.OverlapChecked = checkOverlap
-		out.HeldCount = len(split.Held)
-		out.OverlappingFiles = split.OverlappingFiles
-		out.OpenCount = out.BlockingCount + out.AsyncCount + out.HeldCount
-		out.Unblocked = out.BlockingCount == 0
-		out.LoopCompleted = out.OpenCount == 0
-		out.Converged = out.Verdict == string(status.ReviewShip) && out.OpenCount == 0
-	}
-	return out
-}
-
-func collectLayerViolations(ctx context.Context, repo string, files []string, gb GraphBackend) ([]subagents.Finding, *graph.CheckReport) {
-	if gb == nil || len(files) == 0 {
-		return nil, nil
-	}
-	res, err := gb.Query(ctx, graph.Query{Op: graph.OpCheck, Root: repo}.Normalized())
-	if noRules := (*graph.NoRulesError)(nil); errors.As(err, &noRules) {
-		return nil, nil // the review context notes the skipped layer check
-	}
-	if err != nil {
-		return []subagents.Finding{{
-			Severity: status.SeverityMedium, File: repo, Line: 1,
-			Claim: fmt.Sprintf("[static:layers] check failed: %v", err),
-		}}, nil
-	}
-	if res.Check == nil {
-		return nil, nil
-	}
-	changed := map[string]bool{}
-	for _, f := range files {
-		changed[filepath.ToSlash(f)] = true
-	}
-	var out []subagents.Finding
-	for _, v := range res.Check.Violations {
-		rel := filepath.ToSlash(v.File)
-		if rel != "" && !changed[rel] {
-			continue
-		}
-		out = append(out, subagents.Finding{
-			Severity: status.SeverityHigh, File: cmp.Or(rel, string(v.From)), Line: max(v.Line, 1),
-			Claim: fmt.Sprintf("[layer:%s] %s (%s) -> %s (%s)", v.Kind, v.From, v.FromLayer, v.To, v.ToLayer),
-		})
-	}
-	return out, res.Check
 }
