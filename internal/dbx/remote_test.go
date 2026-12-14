@@ -9,55 +9,71 @@ import (
 	"sync/atomic"
 	"testing"
 
+	provdbx "github.com/edotau/claude-code/internal/provider/databricks"
 	"github.com/edotau/claude-code/internal/tools/remote"
 	"github.com/edotau/claude-code/internal/verb"
 )
-
-func TestResolveLoginMachineUsesTailscaleSelfAndNickname(t *testing.T) {
-	origLookup, origHost := lookupMachineFn, localHostnameFn
-	t.Cleanup(func() {
-		lookupMachineFn = origLookup
-		localHostnameFn = origHost
-	})
-
-	ctx := context.Background()
-	client := remote.New(remote.Options{})
-
-	// Tailscale resolves wks to Self -> local browser path (no SSH loop).
-	lookupMachineFn = func(_ context.Context, _ *remote.Client, host string) (remote.Machine, error) {
-		if host == "wks" {
-			return remote.Machine{Name: "wks0003289670-1", DNSName: "wks0003289670-1.tailbb611b.ts.net", OS: "windows", Self: true}, nil
-		}
-		return remote.Machine{}, errors.New("not found")
-	}
-	if _, ok := resolveLoginMachine(ctx, client, "wks", false, ""); ok {
-		t.Fatal("resolveLoginMachine(Self) = true, want false")
-	}
-
-	// Tailscale resolves wks on Mac Studio to online Windows peer -> remote browser forward.
-	lookupMachineFn = func(_ context.Context, _ *remote.Client, host string) (remote.Machine, error) {
-		if host == "wks" {
-			return remote.Machine{Name: "wks0003289670-1", DNSName: "wks0003289670-1.tailbb611b.ts.net", OS: "windows", Online: true}, nil
-		}
-		return remote.Machine{}, errors.New("not found")
-	}
-	m, ok := resolveLoginMachine(ctx, client, "wks", false, "")
-	if !ok || m.Name != "wks0003289670-1" || !m.IsWindows() {
-		t.Fatalf("resolveLoginMachine(wks peer) = (%+v, %v), want online Windows peer", m, ok)
-	}
-
-	// Paste/no-browser flow ignores ambient REMOTE_HOST unless --remote is explicit.
-	t.Setenv(loginRemoteVar, "wks")
-	if _, ok := resolveLoginMachine(ctx, client, "", true, ""); ok {
-		t.Fatal("resolveLoginMachine(otherFlow without explicit --remote) = true, want false")
-	}
-}
 
 type closerFunc func() error
 
 func (f closerFunc) Close() error { return f() }
 
-func TestRemoteOpenSessionExtractsDynamicBoundPortAndClosesPrevious(t *testing.T) {
+func setLoginSeams(t *testing.T, seams remote.LoginMode) {
+	t.Helper()
+	orig := loginSeams
+	t.Cleanup(func() { loginSeams = orig })
+	loginSeams = seams
+}
+
+func noEgress(context.Context, remote.Machine) (*remote.Tunnel, error) {
+	return nil, errors.New("no egress in test")
+}
+
+func TestLoginOpenerUsesTailscaleSelfAndNickname(t *testing.T) {
+	ctx := context.Background()
+	var forwards atomic.Int32
+	openFwd := func(context.Context, remote.Machine, int, string, io.Writer) (io.Closer, error) {
+		forwards.Add(1)
+		return closerFunc(func() error { return nil }), nil
+	}
+	lookup := func(self bool) func(context.Context, *remote.Client, string) (remote.Machine, error) {
+		return func(_ context.Context, _ *remote.Client, host string) (remote.Machine, error) {
+			if host == "wks" {
+				return remote.Machine{Name: "wks0003289670-1", DNSName: "wks0003289670-1.tailbb611b.ts.net", OS: "windows", Online: true, Self: self}, nil
+			}
+			return remote.Machine{}, errors.New("not found")
+		}
+	}
+	run := func(flag string, paste bool) {
+		var errBuf bytes.Buffer
+		opts := &provdbx.LoginOpts{}
+		cleanup := configureDbxLoginOpener(ctx, opts, paste, flag, "", verb.IO{Out: io.Discard, Err: &errBuf})
+		defer cleanup()
+		if err := opts.OpenURL("https://dev.example/oidc/v1/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A8023"); err != nil {
+			t.Fatalf("OpenURL: %v", err)
+		}
+	}
+
+	setLoginSeams(t, remote.LoginMode{Lookup: lookup(true), OpenForward: openFwd, Egress: noEgress})
+	run("wks", true)
+	if forwards.Load() != 0 {
+		t.Fatalf("forwards after Self = %d, want 0", forwards.Load())
+	}
+
+	setLoginSeams(t, remote.LoginMode{Lookup: lookup(false), OpenForward: openFwd, Egress: noEgress})
+	run("wks", true)
+	if forwards.Load() != 1 {
+		t.Fatalf("forwards after peer = %d, want 1", forwards.Load())
+	}
+
+	t.Setenv(loginRemoteVar, "wks")
+	run("", true)
+	if forwards.Load() != 1 {
+		t.Fatalf("paste flow without --remote forwarded; forwards = %d, want 1", forwards.Load())
+	}
+}
+
+func TestLoginOpenerExtractsDynamicBoundPortAndClosesPrevious(t *testing.T) {
 	ctx := context.Background()
 	var active, maxConcurrent atomic.Int32
 	var seenPorts []int
@@ -75,17 +91,17 @@ func TestRemoteOpenSessionExtractsDynamicBoundPortAndClosesPrevious(t *testing.T
 			return nil
 		}), nil
 	}
-	var errBuf bytes.Buffer
-	mode := dbxLoginMode{
-		hasRemote: true,
-		machine:   remote.Machine{Name: "wks0003289670-1", DNSName: "wks0003289670-1.tail.ts.net", OS: "windows"},
-		openFwdFn: openFwd,
+	lookup := func(context.Context, *remote.Client, string) (remote.Machine, error) {
+		return remote.Machine{Name: "wks0003289670-1", DNSName: "wks0003289670-1.tail.ts.net", OS: "windows", Online: true}, nil
 	}
-	openFn, closeFn := mode.opener(ctx, verb.IO{Out: io.Discard, Err: &errBuf})
-	if err := openFn("https://dev.example/oidc/v1/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A8023&state=1"); err != nil {
+	setLoginSeams(t, remote.LoginMode{Lookup: lookup, OpenForward: openFwd, Egress: noEgress})
+	var errBuf bytes.Buffer
+	opts := &provdbx.LoginOpts{}
+	closeFn := configureDbxLoginOpener(ctx, opts, false, "wks", "", verb.IO{Out: io.Discard, Err: &errBuf})
+	if err := opts.OpenURL("https://dev.example/oidc/v1/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A8023&state=1"); err != nil {
 		t.Fatalf("openFn(dev): %v", err)
 	}
-	if err := openFn("https://prod.example/oidc/v1/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A8024&state=2"); err != nil {
+	if err := opts.OpenURL("https://prod.example/oidc/v1/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A8024&state=2"); err != nil {
 		t.Fatalf("openFn(prod): %v", err)
 	}
 	closeFn()
