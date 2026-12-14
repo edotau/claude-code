@@ -29,19 +29,19 @@ func (t text) isHex(n int) bool {
 
 // isSlug reports [a-z][a-z0-9-]*, the form of a stage key, step key and ad-hoc order key.
 func (t text) isSlug() bool {
-	return t != "" && t[0] >= 'a' && t[0] <= 'z' && t.isWord("-")
+	return t != "" && t[0] >= 'a' && t[0] <= 'z' && t.isWord(false)
 }
 
 // isName reports [a-z0-9][a-z0-9._-]{0,63}, the form of a lane, a chat and a dispatch's agent segment.
 func (t text) isName() bool {
-	return t != "" && len(t) <= 64 && strings.IndexByte("._-", t[0]) < 0 && t.isWord("._-")
+	return t != "" && len(t) <= 64 && t[0] != '.' && t[0] != '_' && t[0] != '-' && t.isWord(true)
 }
 
-// isWord reports that every byte is a lower-case letter, a digit or one of extra.
-func (t text) isWord(extra string) bool {
+// isWord accepts lower-case letters, digits and dashes; names also allow dots and underscores.
+func (t text) isWord(name bool) bool {
 	for i := 0; i < len(t); i++ {
 		c := t[i]
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && strings.IndexByte(extra, c) < 0 {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && (!name || (c != '.' && c != '_')) {
 			return false
 		}
 	}

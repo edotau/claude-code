@@ -28,7 +28,7 @@ func (id PlanID) IsValid() bool {
 		return false
 	}
 	d, slug := text(id[:planDateLen]), text(id[planDateLen+1:])
-	return d[:4].isDigits() && d[5:7].isDigits() && d[8:].isDigits() && slug[0] != '-' && slug.isWord("-")
+	return d[:4].isDigits() && d[5:7].isDigits() && d[8:].isDigits() && slug[0] != '-' && slug.isWord(false)
 }
 
 // Lane builds the lane name of one of this plan's orders: "<plan slug>-<order key>".

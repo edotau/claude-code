@@ -123,4 +123,7 @@ func (s Severity) Rank() int {
 func (s Severity) IsValid() bool { return s.Rank() > 0 }
 
 // AtLeast reports that s is a known severity at or above bar.
-func (s Severity) AtLeast(bar Severity) bool { return s.IsValid() && s.Rank() >= bar.Rank() }
+func (s Severity) AtLeast(bar Severity) bool {
+	rank := s.Rank()
+	return rank > 0 && rank >= bar.Rank()
+}
