@@ -21,7 +21,7 @@ func (h *handler) claim(in event.HookInput) string {
 	if strings.TrimSpace(in.SessionID) == "" {
 		return "File claim advisory: no session_id supplied; claim not recorded and edit is unaffected."
 	}
-	ownerStart, ownerErr := h.ensureOwner()
+	holderStart, ownerErr := h.ensureOwner()
 	if ownerErr != nil {
 		return fmt.Sprintf("File claim advisory: owner identity unavailable: %v; edit is unaffected.", ownerErr)
 	}
@@ -31,7 +31,7 @@ func (h *handler) claim(in event.HookInput) string {
 	}
 	claim := subagents.Claim{
 		Kind: subagents.ClaimFile, Subject: subject,
-		Holder: fmt.Sprintf("%d:%s", h.ownerPID, in.SessionID), AgentID: in.AgentID, OwnerStart: ownerStart,
+		Holder: fmt.Sprintf("%d:%s", h.ownerPID, in.SessionID), AgentID: in.AgentID, HolderStart: holderStart,
 	}
 	peers, err := h.store.Claim(claim)
 	if err != nil {
