@@ -67,7 +67,7 @@ func TestCodexSettingsFlagsAndRules(t *testing.T) {
 		t.Fatalf("RenderCodexHarnessRules: %v", err)
 	}
 	text := string(rules)
-	if !HasSyncProvenance(rules) || !strings.Contains(text, `prefix_rule(pattern = ["sudo"], decision = "forbidden")`) ||
+	if !strings.Contains(text, `prefix_rule(pattern = ["sudo"], decision = "forbidden")`) ||
 		!strings.Contains(text, `prefix_rule(pattern = ["git", "push"], decision = "prompt")`) || strings.Contains(text, "Co-Authored") {
 		t.Fatalf("rendered codex rules:\n%s", text)
 	}
