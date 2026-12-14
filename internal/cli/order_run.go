@@ -234,7 +234,7 @@ func runScheduledOrder(
 }
 
 func planOrderRoute(ctx context.Context, ord subagents.Order, task string) (route.RoutePlan, error) {
-	runner := cmp.Or(ord.Route.Runner, route.RunnerPi)
+	runner := ord.Route.Runner
 	reviewer := ord.Brief != nil && ord.Brief.Role == subagents.RoleReviewer
 	if reviewer {
 		if runner != "" && runner != subagents.ReviewerRunner {
@@ -242,6 +242,7 @@ func planOrderRoute(ctx context.Context, ord subagents.Order, task string) (rout
 		}
 		runner = subagents.ReviewerRunner
 	}
+	runner = cmp.Or(runner, route.RunnerPi)
 	flags := gateway.ResolveFlags{
 		Provider: string(ord.Route.Provider), Profile: string(ord.Route.Profile),
 		Model: string(ord.Route.Model), Runner: string(runner),
