@@ -433,6 +433,13 @@ func (d Discovery) Discover(includeDrafts bool) ([]string, error) {
 	return out, nil
 }
 
+const (
+	draftsDirName   = "drafts"
+	handoffsDirName = "handoffs"
+)
+
+var skippedDirs = map[string]bool{draftsDirName: true, handoffsDirName: true}
+
 func discoverRoot(root string, found map[string]bool) error {
 	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) && path == root {
@@ -442,7 +449,7 @@ func discoverRoot(root string, found map[string]bool) error {
 			return err
 		}
 		if entry.IsDir() {
-			if entry.Name() == ArchiveDirName {
+			if entry.Name() == ArchiveDirName || (path != root && skippedDirs[entry.Name()]) {
 				return filepath.SkipDir
 			}
 			return nil
