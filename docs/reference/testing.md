@@ -59,10 +59,12 @@ A plan task that benchmarks or runs regression suites is sized for the time it t
   `*_regression_test.go`, or `-race`) automatically extend the default `plan run` order deadline from `30m` to `45m`
   (`orderDeadline`) and the merge-train wait from `10m` to `20m` (`orderLandWait`), and background session watchers
   extend wait timers accordingly (`>= 1800s–2700s`).
-- A package whose own tests or benchmarks run for minutes (`internal/platform/parallel` brownout: 43-76 s per sample)
-  gets its own task, or the task is split so each one owns one package with a gate that finishes in a few minutes.
+- A package whose own tests or benchmarks run for minutes gets its own task, or the task is split so each one owns one
+  package with a gate that finishes in a few minutes (the `internal/platform/parallel` brownout test takes 1.16 s under
+  `-race -short` since `864d1e7fc`).
 - Timing gates run one at a time with no other lane active; a gate measured beside running lanes is a retry, not a
-  verdict.
+  verdict. The `benchmark` workflow marks such a run `contended` and its gate reports `CONTENDED`; every `go test`
+  and test-binary call it makes carries its own timeout under the stage cap.
 
 ## What gets a test, and what never does
 

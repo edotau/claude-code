@@ -93,8 +93,8 @@ func registerSharedMemoryAndAnalyzeTools(reg *toolset.Registry) {
 	registerLazyFuncTool(reg, analyze.NewCheckMarkdownTool().Spec(), func() (capability.FunctionTool, error) {
 		return analyze.NewCheckMarkdownTool(), nil
 	})
-	registerLazyFuncTool(reg, analyze.NewBenchTool().Spec(), func() (capability.FunctionTool, error) {
-		return analyze.NewBenchTool(), nil
+	registerLazyFuncTool(reg, analyze.NewBenchTool(nil).Spec(), func() (capability.FunctionTool, error) {
+		return analyze.NewBenchTool(benchHostProbe), nil
 	})
 	registerLazyFuncTool(reg, analyze.NewVerifyTool().Spec(), func() (capability.FunctionTool, error) {
 		return analyze.NewVerifyTool(), nil
@@ -169,7 +169,7 @@ func defaultWorkflowBuiltins(gb GraphBackend) *workflow.Registry {
 		"spawn detached single-agent review-fix loop in one reused worktree without blocking sequential tasks",
 		runReviewAsyncLoopBuiltin)
 	// Bind bench and verify directly on Builtins so workflow stage timeouts apply instead of SharedToolTimeout (30s).
-	registerFunctionToolBuiltin(reg, analyze.NewBenchTool())
+	registerFunctionToolBuiltin(reg, analyze.NewBenchTool(benchHostProbe))
 	registerFunctionToolBuiltin(reg, analyze.NewVerifyTool())
 	registerFunctionToolBuiltin(reg, analyze.NewScanCommentsTool())
 	registerFunctionToolBuiltin(reg, analyze.NewCheckCommentsTool())

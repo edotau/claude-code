@@ -2,6 +2,7 @@ package analyze
 
 import (
 	"context"
+	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
@@ -16,6 +17,7 @@ type VerifyOptions struct {
 	Short           bool
 	BenchRegressed  bool
 	AllowRegression bool
+	Timeout         time.Duration
 }
 
 // VerifyReport summarizes language build/vet/test correctness and benchmark regression gating.

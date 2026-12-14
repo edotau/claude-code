@@ -28,20 +28,57 @@ func (goBenchDriver) Detect(root string, targets []string) bool {
 	return err == nil
 }
 
-func (goBenchDriver) RunBench(ctx context.Context, root string, opts BenchOptions) ([]string, []BenchMetric, error) {
-	pkgs := opts.Targets
-	if len(pkgs) == 0 {
-		var err error
-		pkgs, err = discoverGoBenchPkgs(root)
-		if err != nil {
-			return nil, nil, err
-		}
-		if len(pkgs) == 0 {
-			return nil, nil, fmt.Errorf("analyze.bench: no Benchmark* functions found under %s", root)
-		}
+func (goBenchDriver) RunBench(ctx context.Context, root string, opts BenchOptions) (BenchRun, error) {
+	pkgs, err := goBenchTargets(root, opts.Targets)
+	if err != nil {
+		return BenchRun{}, err
 	}
+	dir := benchBinDir(opts)
+	baseDir := filepath.Join(dir, "base")
+	if opts.buildsBase() {
+		if _, err := buildTestBinaries(ctx, root, pkgs, baseDir); err != nil {
+			return BenchRun{}, err
+		}
+		one := opts
+		one.Count = 1
+		head, err := runGoBench(ctx, root, pkgs, one)
+		return BenchRun{Targets: pkgs, Head: head, BaseBinDir: baseDir}, err
+	}
+	if len(opts.BaselineMetrics) == 0 {
+		_ = os.RemoveAll(baseDir)
+	} else if base, ok := existingTestBinaries(ctx, root, pkgs, baseDir); ok {
+		head, err := buildTestBinaries(ctx, root, pkgs, filepath.Join(dir, "head"))
+		if err != nil {
+			return BenchRun{}, err
+		}
+		run, err := runInterleaved(ctx, opts, base, head)
+		run.Targets, run.BaseBinDir = pkgs, baseDir
+		return run, err
+	}
+	head, err := runGoBench(ctx, root, pkgs, opts)
+	return BenchRun{Targets: pkgs, Head: head}, err
+}
+
+func goBenchTargets(root string, targets []string) ([]string, error) {
+	if len(targets) > 0 {
+		return targets, nil
+	}
+	pkgs, err := discoverGoBenchPkgs(root)
+	if err != nil {
+		return nil, err
+	}
+	if len(pkgs) == 0 {
+		return nil, fmt.Errorf("analyze.bench: no Benchmark* functions found under %s", root)
+	}
+	return pkgs, nil
+}
+
+func runGoBench(ctx context.Context, root string, pkgs []string, opts BenchOptions) ([]BenchMetric, error) {
 	filter := cmp.Or(strings.TrimSpace(opts.Filter), ".")
-	args := []string{"test", "-run=^$", "-bench=" + filter, "-benchmem", fmt.Sprintf("-count=%d", opts.Count)}
+	args := []string{
+		"test", "-run=^$", "-bench=" + filter, "-benchmem", fmt.Sprintf("-count=%d", opts.Count),
+		"-timeout=" + invocationTimeout(ctx, opts.Timeout, defaultBenchTimeout).String(),
+	}
 	if opts.Short {
 		args = append(args, "-short")
 	}
@@ -51,9 +88,9 @@ func (goBenchDriver) RunBench(ctx context.Context, root string, opts BenchOption
 	args = append(args, pkgs...)
 	res, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "go", Args: args})
 	if err != nil {
-		return nil, nil, fmt.Errorf("go bench failed: %s", tailProcOutput(res, err))
+		return nil, fmt.Errorf("go bench failed: %s", tailProcOutput(res, err))
 	}
-	return pkgs, parseGoBenchOutput(string(res.Stdout)), nil
+	return parseGoBenchOutput(string(res.Stdout)), nil
 }
 
 func (goBenchDriver) RunVerify(ctx context.Context, root string, opts VerifyOptions) (VerifyReport, error) {
@@ -75,7 +112,7 @@ func (goBenchDriver) RunVerify(ctx context.Context, root string, opts VerifyOpti
 		return rep, ctx.Err()
 	}
 	rep.VetOK = true
-	testArgs := []string{"test", "-count=1"}
+	testArgs := []string{"test", "-count=1", "-timeout=" + invocationTimeout(ctx, opts.Timeout, defaultVerifyTimeout).String()}
 	if opts.Race {
 		testArgs = append(testArgs, "-race")
 	}
@@ -196,9 +233,8 @@ func averageBenchMetrics(samples []BenchMetric) []BenchMetric {
 	type acc struct {
 		target string
 		name   string
-		n      int64
 		iters  int64
-		ns     float64
+		ns     []float64
 		bytes  int64
 		allocs int64
 	}
@@ -212,9 +248,8 @@ func averageBenchMetrics(samples []BenchMetric) []BenchMetric {
 			grouped[k] = a
 			order = append(order, k)
 		}
-		a.n++
 		a.iters += s.Iterations
-		a.ns += s.NsPerOp
+		a.ns = append(a.ns, s.NsPerOp)
 		a.bytes += s.BytesPerOp
 		a.allocs += s.AllocsPerOp
 	}
@@ -222,16 +257,30 @@ func averageBenchMetrics(samples []BenchMetric) []BenchMetric {
 	out := make([]BenchMetric, 0, len(order))
 	for _, k := range order {
 		a := grouped[k]
+		n := int64(len(a.ns))
+		var sum float64
+		for _, v := range a.ns {
+			sum += v
+		}
 		out = append(out, BenchMetric{
-			Target:      a.target,
-			Name:        a.name,
-			Iterations:  a.iters / a.n,
-			NsPerOp:     round2(a.ns / float64(a.n)),
-			BytesPerOp:  a.bytes / a.n,
-			AllocsPerOp: a.allocs / a.n,
+			Target: a.target, Name: a.name, Iterations: a.iters / n, NsPerOp: round2(sum / float64(n)),
+			BytesPerOp: a.bytes / n, AllocsPerOp: a.allocs / n, SamplesNs: a.ns, MedianNsOp: round2(medianFloat(a.ns)),
 		})
 	}
 	return out
+}
+
+func medianFloat(xs []float64) float64 {
+	if len(xs) == 0 {
+		return 0
+	}
+	s := append([]float64(nil), xs...)
+	sort.Float64s(s)
+	mid := len(s) / 2
+	if len(s)%2 == 1 {
+		return s[mid]
+	}
+	return (s[mid-1] + s[mid]) / 2
 }
 
 func elapsedMS(started time.Time) float64 {

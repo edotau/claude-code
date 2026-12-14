@@ -24,6 +24,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/store/statefile"
+	"github.com/edotau/claude-code/internal/tools/codegraph/layers"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 	"github.com/edotau/claude-code/internal/workflow"
 )
@@ -376,6 +377,35 @@ func ResolveEvalDocs(target string) ([]*skilldoc.Doc, error) {
 		return nil, err
 	}
 	return []*skilldoc.Doc{doc}, nil
+}
+
+// ResolveTouchedEvalDocs keeps the scenario skills whose metadata.paths match a changed file, minus exclude.
+func ResolveTouchedEvalDocs(changed []string, exclude string) ([]*skilldoc.Doc, error) {
+	if len(changed) == 0 {
+		return nil, nil
+	}
+	all, err := discoverEvalDocs()
+	if err != nil {
+		return nil, err
+	}
+	var out []*skilldoc.Doc
+	for _, d := range all {
+		if d.Name != exclude && docTouched(d, changed) {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+func docTouched(d *skilldoc.Doc, changed []string) bool {
+	for _, pattern := range d.Front.Metadata.Paths {
+		for _, f := range changed {
+			if layers.MatchGlob(pattern, f) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func discoverEvalDocs() ([]*skilldoc.Doc, error) {

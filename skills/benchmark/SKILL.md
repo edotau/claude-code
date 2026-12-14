@@ -12,7 +12,7 @@ inputs:
   bench_cmd: {type: string, default: "", description: "Optional custom benchmark command for any language"}
   verify_cmd: {type: string, default: "", description: "Optional custom build+test verification command for any language"}
   benchtime: {type: string, default: "200ms", description: "Per-benchmark duration (Go -benchtime)"}
-  count: {type: int, default: 1, description: "Benchmark repetitions per stage"}
+  count: {type: int, default: 6, description: "Samples per side; 4 or more enables the significance test"}
   short: {type: bool, default: true, description: "Pass -short to skip multi-minute soak benchmarks"}
   mode: {type: string, default: "default", enum: ["default", "rounds", "converge"], description: "Loop policy: default (2 rounds), rounds (run inputs.rounds, e.g. 3 or 4), converge (loop until delta <= delta_bps)"}
   rounds: {type: int, default: 2, description: "Round cap for default (2) or explicit rounds mode (1, 2, 3, 4)"}
@@ -20,10 +20,12 @@ inputs:
   delta_bps: {type: int, default: 150, description: "Convergence band in basis points (150 = +/-1.5%, 100 = +/-1.0%)"}
   max_regress_bps: {type: int, default: 300, description: "Max tolerated regression in basis points (300 = +3.0%)"}
   early_stop: {type: bool, default: true, description: "Stop early when improvement falls within +/- delta_bps"}
-  baseline_reuse: {type: bool, default: true, description: "Reuse previous verified compare snapshot as next round baseline"}
   optimize: {type: bool, default: true, description: "Run worker optimization agent between baseline and compare"}
-  eval_skills: {type: string, default: "all", description: "Scenario eval suite(s) for regression gating (all, none, or skill names)"}
+  eval_skills: {type: string, default: "touched", description: "Scenario eval suites: touched (skills whose metadata.paths match compare.changed_files), all, none, or skill names"}
   save_baseline: {type: bool, default: true, description: "Persist verified benchmark snapshot under state/benchmarks/"}
+  timeout: {type: string, default: "", description: "Go duration per go test or test-binary call (empty = 3m bench, 8m verify)"}
+  quiesce_wait: {type: string, default: "60s", description: "Bounded wait for an idle host before measuring"}
+  build_base: {type: bool, default: true, description: "Compile pre-edit test binaries in baseline so compare interleaves base and head"}
 loop:
   max_iter: 2
   until:
@@ -56,18 +58,36 @@ first native driver (`go test -bench -benchmem` + `go build/vet/test -race`) and
 
 ## Round structure & loop modes
 
-One round runs `baseline -> optimize -> compare -> verify -> gate` (reusing `prev.compare` as `baseline` on Round 2+):
+One round runs `baseline -> optimize -> compare -> verify -> gate -> persist`:
+
+- **Interleaved samples:** `baseline` compiles pre-edit test binaries (`build_base`); `compare` builds the edited ones
+  and alternates base and head one sample at a time in ABBA order, so page cache and thermal drift hit both sides.
+  Every round rebuilds its base from the current tree, so Round 2 measures against Round 1's edit.
+- **Significance:** a benchmark regresses when its median delta is over `max_regress_bps` and the Mann-Whitney U
+  p-value is under `0.05`; fewer than 4 samples per side falls back to the delta alone. Over the threshold without
+  significance is `inconclusive`, and one confirmation pass re-samples those benchmarks.
+- **Touched vs untouched:** only benchmarks whose package or dependency closure holds a changed file can fail a round;
+  untouched ones over the threshold are listed in `untouched_noisy`.
+- **Contended:** `compare` waits at most `quiesce_wait` for an idle host (no proxy leases or other running
+  dispatches; in-flight model requests are reported but do not count), reruns once when other work overlapped it, and
+  otherwise reports `contended: true`; the gate then says `CONTENDED`, never `REGRESSED`, and nothing is saved.
+- **Timeouts:** every `go test` and test-binary call carries its own timeout under the stage cap, so Go names a stuck
+  test before the stage is killed. Pass `targets`: a full-repo compare is 37 packages and 141 benchmarks.
+- **Persist:** `latest.json` is written by `persist` only after `gate.round_ok`.
 
 - **Default (`2` rounds recommended):** runs on every invocation, stopping after Round 1 if delta is already within
   `+/- 1.5%` (`delta_bps: 150`).
-- **Explicit 3 or 4 rounds:** `--var rounds=3` or `--var rounds=4` (or `--max-iter 4`; pass `--var mode=rounds --var early_stop=false` to force all rounds).
-- **Converge until plateau:** `--var mode=converge` loops until improvement is within `+/- delta_bps` (including Round 1; `--var delta_bps=100` for `+/- 1.0%`), capped by `max_converge_rounds` (`8`).
+- **Explicit 3 or 4 rounds:** `--var rounds=3` or `--var rounds=4` (or `--max-iter 4`; pass
+  `--var mode=rounds --var early_stop=false` to force all rounds).
+- **Converge until plateau:** `--var mode=converge` loops until improvement is within `+/- delta_bps` (including
+  Round 1; `--var delta_bps=100` for `+/- 1.0%`), capped by `max_converge_rounds` (`8`).
 
 ```bash
 claude-code workflow run benchmark --var targets=./internal/bank --format tree
 claude-code workflow run benchmark --var targets=./internal/bank --var rounds=4 --format tree
 claude-code workflow run benchmark --var targets=./internal/bank --var mode=converge --var delta_bps=100
 claude-code workflow run benchmark --var lang=command --var bench_cmd="..." --var verify_cmd="..." --var eval_skills=none
+claude-code workflow run benchmark --var targets=./internal/bank --var quiesce_wait=5m
 ```
 
 ### Step baseline: Run pre-round benchmarks
@@ -76,7 +96,7 @@ claude-code workflow run benchmark --var lang=command --var bench_cmd="..." --va
 key: baseline
 kind: builtin
 use: analyze.bench
-timeout: 5m
+timeout: 10m
 input_from:
   lang: inputs.lang
   targets: inputs.targets
@@ -85,7 +105,8 @@ input_from:
   benchtime: inputs.benchtime
   count: inputs.count
   short: inputs.short
-  reuse_prev: inputs.baseline_reuse
+  build_base: inputs.build_base
+  timeout: inputs.timeout
   delta_bps: inputs.delta_bps
   max_regress_bps: inputs.max_regress_bps
 output:
@@ -93,7 +114,6 @@ output:
   suite: string
   targets: "[]string"
   bench_count: int
-  reused_prev: bool
   geomean_ns_op: number
   total_bytes_op: int
   total_allocs_op: int
@@ -136,7 +156,7 @@ key: compare
 kind: builtin
 use: analyze.bench
 needs: [baseline]
-timeout: 5m
+timeout: 25m
 input_from:
   lang: inputs.lang
   targets: inputs.targets
@@ -148,7 +168,8 @@ input_from:
   baseline_metrics: baseline.metrics
   delta_bps: inputs.delta_bps
   max_regress_bps: inputs.max_regress_bps
-  save: inputs.save_baseline
+  timeout: inputs.timeout
+  quiesce_wait: inputs.quiesce_wait
 output:
   lang: string
   suite: string
@@ -163,7 +184,15 @@ output:
   improved_any: bool
   converged: bool
   regressed: bool
-  saved_path: string
+  interleaved: bool
+  changed_files: "[]path"
+  comparisons: "[]BenchComparison"
+  untouched_noisy: "[]string"
+  inconclusive: "[]string"
+  confirmed: bool
+  contended: bool
+  contended_reason: string
+  metrics: "[]BenchMetric"
 ```
 
 ### Step verify: Check build, vet, test correctness, and regression guard
@@ -173,12 +202,13 @@ key: verify
 kind: builtin
 use: analyze.verify
 needs: [compare]
-timeout: 5m
+timeout: 10m
 input_from:
   lang: compare.lang
   targets: compare.targets
   verify_cmd: inputs.verify_cmd
   bench_regressed: compare.regressed
+  timeout: inputs.timeout
 output:
   lang: string
   targets: "[]string"
@@ -197,7 +227,7 @@ key: gate
 kind: builtin
 use: eval.run
 needs: [compare, verify]
-timeout: 3m
+timeout: 5m
 input_from:
   skill: inputs.eval_skills
   loop_mode: inputs.mode
@@ -205,6 +235,8 @@ input_from:
   verify_passed: verify.passed
   bench_converged: compare.converged
   bench_regressed: compare.regressed
+  bench_contended: compare.contended
+  changed_files: compare.changed_files
 output:
   skills_run: int
   total: int
@@ -216,7 +248,27 @@ output:
   verify_ok: bool
   bench_regressed: bool
   bench_converged: bool
+  bench_contended: bool
   round_ok: bool
   should_stop: bool
   verdict: string
+```
+
+### Step persist: Save the verified snapshot after the gate passes
+
+```yaml
+key: persist
+kind: builtin
+use: analyze.bench
+needs: [compare, gate]
+timeout: 1m
+when: inputs.save_baseline == true && gate.round_ok == true
+input_from:
+  lang: compare.lang
+  suite: compare.suite
+  targets: compare.targets
+  persist_metrics: compare.metrics
+  save: inputs.save_baseline
+output:
+  saved_path: string
 ```

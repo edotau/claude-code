@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/capability"
 )
@@ -63,11 +65,11 @@ func (CheckMarkdownTool) Call(ctx context.Context, args map[string]any) (map[str
 	return encodeAnalyzeFindings(ToolNameCheckMarkdown, findings)
 }
 
-// BenchTool adapts RunBench to capability.FunctionTool.
-type BenchTool struct{}
+// BenchTool adapts RunBench to capability.FunctionTool; probe reads host load around each measurement.
+type BenchTool struct{ probe HostProbe }
 
-// NewBenchTool constructs the analyze.bench FunctionTool.
-func NewBenchTool() BenchTool { return BenchTool{} }
+// NewBenchTool constructs the analyze.bench FunctionTool; a nil probe never marks a run contended.
+func NewBenchTool(probe HostProbe) BenchTool { return BenchTool{probe: probe} }
 
 func (BenchTool) Name() string { return ToolNameBench }
 
@@ -94,52 +96,79 @@ func (BenchTool) InputSchema() map[string]any {
 			"delta_bps":       map[string]any{"type": "integer", "description": "convergence band in basis points (150 = +/-1.5%)"},
 			"max_regress_bps": map[string]any{"type": "integer", "description": "max tolerated regression in basis points"},
 			"save":            map[string]any{"type": "boolean", "description": "persist snapshot under state/benchmarks/"},
+			"timeout":         map[string]any{"type": "string", "description": "Go duration per go test or test-binary call"},
+			"build_base":      map[string]any{"type": "boolean", "description": "compile pre-edit test binaries, take one hotspot sample"},
+			"changed_files":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "overrides git-derived changes"},
+			"quiesce_wait":    map[string]any{"type": "string", "description": "Go duration bounding the wait for an idle host"},
+			"persist_metrics": map[string]any{"type": "array", "description": "BenchMetric rows to save instead of measuring"},
 		},
 	}
 }
 
-func (BenchTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
-	var in struct {
-		Root            string         `json:"root"`
-		StateDir        string         `json:"state_dir"`
-		Suite           string         `json:"suite"`
-		Lang            string         `json:"lang"`
-		Targets         stringOrSlice  `json:"targets"`
-		Pkgs            stringOrSlice  `json:"pkgs"`
-		Filter          string         `json:"filter"`
-		Bench           string         `json:"bench"`
-		BenchTime       string         `json:"benchtime"`
-		BenchCmd        string         `json:"bench_cmd"`
-		Count           int            `json:"count"`
-		Short           *bool          `json:"short"`
-		ReusePrev       bool           `json:"reuse_prev"`
-		CompareLatest   bool           `json:"compare_latest"`
-		Save            bool           `json:"save"`
-		DeltaBPS        int            `json:"delta_bps"`
-		MaxRegressBPS   int            `json:"max_regress_bps"`
-		BaselineMetrics []BenchMetric  `json:"baseline_metrics"`
-		Prev            map[string]any `json:"prev"`
-	}
+// benchArgs is the decoded analyze.bench argument object.
+type benchArgs struct {
+	Root            string        `json:"root"`
+	StateDir        string        `json:"state_dir"`
+	Suite           string        `json:"suite"`
+	Lang            string        `json:"lang"`
+	Targets         stringOrSlice `json:"targets"`
+	Pkgs            stringOrSlice `json:"pkgs"`
+	Filter          string        `json:"filter"`
+	Bench           string        `json:"bench"`
+	BenchTime       string        `json:"benchtime"`
+	BenchCmd        string        `json:"bench_cmd"`
+	Count           int           `json:"count"`
+	Short           *bool         `json:"short"`
+	CompareLatest   bool          `json:"compare_latest"`
+	Save            bool          `json:"save"`
+	DeltaBPS        int           `json:"delta_bps"`
+	MaxRegressBPS   int           `json:"max_regress_bps"`
+	BaselineMetrics []BenchMetric `json:"baseline_metrics"`
+	Timeout         string        `json:"timeout"`
+	BuildBase       bool          `json:"build_base"`
+	ChangedFiles    []string      `json:"changed_files"`
+	QuiesceWait     string        `json:"quiesce_wait"`
+	PersistMetrics  []BenchMetric `json:"persist_metrics"`
+}
+
+func (t BenchTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
+	var in benchArgs
 	if err := decodeAnalyzeArgs(ToolNameBench, args, &in); err != nil {
 		return nil, err
 	}
-	short := true
-	if in.Short != nil {
-		short = *in.Short
+	timeout, err := parseToolDuration(ToolNameBench, "timeout", in.Timeout)
+	if err != nil {
+		return nil, err
 	}
-	targets := append([]string(nil), in.Targets...)
-	targets = append(targets, in.Pkgs...)
+	wait, err := parseToolDuration(ToolNameBench, "quiesce_wait", in.QuiesceWait)
+	if err != nil {
+		return nil, err
+	}
+	short := in.Short == nil || *in.Short
+	targets := append(append([]string(nil), in.Targets...), in.Pkgs...)
 	rep, err := RunBench(ctx, BenchOptions{
 		Root: in.Root, StateDir: in.StateDir, Suite: in.Suite, Lang: BenchLang(in.Lang),
 		Targets: targets, Filter: cmp.Or(in.Filter, in.Bench), BenchTime: in.BenchTime, BenchCmd: in.BenchCmd,
-		Count: in.Count, Short: short, ReusePrev: in.ReusePrev, CompareLatest: in.CompareLatest,
-		Save: in.Save, DeltaBPS: in.DeltaBPS, MaxRegressBPS: in.MaxRegressBPS,
-		BaselineMetrics: in.BaselineMetrics, Prev: in.Prev,
+		Count: in.Count, Short: short, CompareLatest: in.CompareLatest,
+		Save: in.Save, DeltaBPS: in.DeltaBPS, MaxRegressBPS: in.MaxRegressBPS, BaselineMetrics: in.BaselineMetrics,
+		Timeout: timeout, BuildBase: in.BuildBase, ChangedFiles: in.ChangedFiles, QuiesceWait: wait,
+		PersistMetrics: in.PersistMetrics, Probe: t.probe,
 	})
 	if err != nil {
 		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: ToolNameBench, Message: err.Error(), Inner: err}
 	}
 	return encodeAnalyzeStruct(ToolNameBench, rep)
+}
+
+func parseToolDuration(tool, key, raw string) (time.Duration, error) {
+	if strings.TrimSpace(raw) == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(strings.TrimSpace(raw))
+	if err != nil {
+		return 0, &capability.ToolError{Code: capability.ErrInvalidArgs, Tool: tool, Message: key + ": " + err.Error(), Inner: err}
+	}
+	return d, nil
 }
 
 // VerifyTool adapts RunVerify to capability.FunctionTool.
@@ -170,6 +199,7 @@ func (VerifyTool) InputSchema() map[string]any {
 			"short":            map[string]any{"type": "boolean", "description": "pass -short to test runner"},
 			"bench_regressed":  map[string]any{"type": "boolean", "description": "whether benchmark comparison regressed"},
 			"allow_regression": map[string]any{"type": "boolean", "description": "allow passing despite benchmark regression"},
+			"timeout":          map[string]any{"type": "string", "description": "Go duration for the go test call (default 8m)"},
 		},
 	}
 }
@@ -185,8 +215,13 @@ func (VerifyTool) Call(ctx context.Context, args map[string]any) (map[string]any
 		Short           *bool         `json:"short"`
 		BenchRegressed  bool          `json:"bench_regressed"`
 		AllowRegression bool          `json:"allow_regression"`
+		Timeout         string        `json:"timeout"`
 	}
 	if err := decodeAnalyzeArgs(ToolNameVerify, args, &in); err != nil {
+		return nil, err
+	}
+	timeout, err := parseToolDuration(ToolNameVerify, "timeout", in.Timeout)
+	if err != nil {
 		return nil, err
 	}
 	race, short := true, true
@@ -201,6 +236,7 @@ func (VerifyTool) Call(ctx context.Context, args map[string]any) (map[string]any
 	rep, err := RunVerify(ctx, VerifyOptions{
 		Root: in.Root, Lang: BenchLang(in.Lang), Targets: targets, VerifyCmd: in.VerifyCmd,
 		Race: race, Short: short, BenchRegressed: in.BenchRegressed, AllowRegression: in.AllowRegression,
+		Timeout: timeout,
 	})
 	if err != nil {
 		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: ToolNameVerify, Message: err.Error(), Inner: err}

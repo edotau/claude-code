@@ -25,18 +25,20 @@ type BuiltinDeps struct {
 
 // EvalBuiltinIn configures scenario evaluation and optional benchmark round convergence gating.
 type EvalBuiltinIn struct {
-	Skill          string `json:"skill"`
-	EvalMode       string `json:"eval_mode"`
-	Mode           string `json:"mode"`
-	Compare        string `json:"compare"`
-	Save           bool   `json:"save"`
-	Workdir        string `json:"workdir"`
-	ExcludeSkill   string `json:"exclude_skill"`
-	LoopMode       string `json:"loop_mode"`
-	EarlyStop      *bool  `json:"early_stop"`
-	VerifyPassed   *bool  `json:"verify_passed"`
-	BenchConverged bool   `json:"bench_converged"`
-	BenchRegressed bool   `json:"bench_regressed"`
+	Skill          string   `json:"skill"`
+	EvalMode       string   `json:"eval_mode"`
+	Mode           string   `json:"mode"`
+	Compare        string   `json:"compare"`
+	Save           bool     `json:"save"`
+	Workdir        string   `json:"workdir"`
+	ExcludeSkill   string   `json:"exclude_skill"`
+	LoopMode       string   `json:"loop_mode"`
+	EarlyStop      *bool    `json:"early_stop"`
+	VerifyPassed   *bool    `json:"verify_passed"`
+	BenchConverged bool     `json:"bench_converged"`
+	BenchRegressed bool     `json:"bench_regressed"`
+	BenchContended bool     `json:"bench_contended"`
+	ChangedFiles   []string `json:"changed_files"`
 }
 
 // EvalBuiltinOut summarizes scenario eval pass/regression metrics and loop stop verdict.
@@ -52,6 +54,7 @@ type EvalBuiltinOut struct {
 	VerifyOK        bool     `json:"verify_ok"`
 	BenchRegressed  bool     `json:"bench_regressed"`
 	BenchConverged  bool     `json:"bench_converged"`
+	BenchContended  bool     `json:"bench_contended"`
 	RoundOK         bool     `json:"round_ok"`
 	ShouldStop      bool     `json:"should_stop"`
 	Verdict         string   `json:"verdict"`
@@ -72,6 +75,7 @@ func runEvalBuiltin(ctx context.Context, deps BuiltinDeps, in EvalBuiltinIn) (Ev
 		VerifyOK:       in.VerifyPassed == nil || *in.VerifyPassed,
 		BenchRegressed: in.BenchRegressed,
 		BenchConverged: in.BenchConverged,
+		BenchContended: in.BenchContended,
 	}
 	skillArg := strings.TrimSpace(in.Skill)
 	if skillArg == "" {
@@ -82,9 +86,14 @@ func runEvalBuiltin(ctx context.Context, deps BuiltinDeps, in EvalBuiltinIn) (Ev
 		out.PassRate = 100
 		return finalizeEvalDecision(out, in), nil
 	}
-	docs, err := resolveTargetEvalDocs(skillArg, cmp.Or(strings.TrimSpace(in.ExcludeSkill), "benchmark"))
+	docs, err := resolveTargetEvalDocs(skillArg, cmp.Or(strings.TrimSpace(in.ExcludeSkill), "benchmark"), in.ChangedFiles)
 	if err != nil {
 		return out, err
+	}
+	if len(docs) == 0 {
+		out.EvalOK = true
+		out.PassRate = 100
+		return finalizeEvalDecision(out, in), nil
 	}
 	var stepExec workflow.Executor
 	if deps.NewExec != nil {
@@ -121,7 +130,7 @@ func resolveEvalMode(evalMode, mode string) string {
 	}
 }
 
-func resolveTargetEvalDocs(raw, exclude string) ([]*skilldoc.Doc, error) {
+func resolveTargetEvalDocs(raw, exclude string, changed []string) ([]*skilldoc.Doc, error) {
 	var docs []*skilldoc.Doc
 	seen := map[string]bool{}
 	for item := range strings.SplitSeq(raw, ",") {
@@ -129,7 +138,13 @@ func resolveTargetEvalDocs(raw, exclude string) ([]*skilldoc.Doc, error) {
 		if name == "" {
 			continue
 		}
-		found, err := ResolveEvalDocs(name)
+		var found []*skilldoc.Doc
+		var err error
+		if strings.EqualFold(name, "touched") {
+			found, err = ResolveTouchedEvalDocs(changed, exclude)
+		} else {
+			found, err = ResolveEvalDocs(name)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -168,12 +183,18 @@ func aggregateEvalOutputs(out *EvalBuiltinOut, outputs []EvalRunOutput, allPasse
 
 func finalizeEvalDecision(out EvalBuiltinOut, in EvalBuiltinIn) EvalBuiltinOut {
 	earlyStop := in.EarlyStop == nil || *in.EarlyStop
-	out.RoundOK = out.EvalOK && out.VerifyOK && !out.BenchRegressed
+	out.RoundOK = out.EvalOK && out.VerifyOK && !out.BenchRegressed && !out.BenchContended
 	switch {
 	case !out.VerifyOK:
 		out.Verdict = "VERIFY_FAILED"
 		out.ShouldStop = true
-	case !out.EvalOK || out.BenchRegressed:
+	case !out.EvalOK:
+		out.Verdict = "REGRESSED"
+		out.ShouldStop = true
+	case out.BenchContended:
+		out.Verdict = "CONTENDED"
+		out.ShouldStop = true
+	case out.BenchRegressed:
 		out.Verdict = "REGRESSED"
 		out.ShouldStop = true
 	case out.BenchConverged:

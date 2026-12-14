@@ -73,7 +73,7 @@ scenarios:
         equals: CONVERGED
 
   - scenario_id: readonly-round-early-stop
-    description: Full 5-stage benchmark workflow skips optimize when optimize=false, compares, verifies, and stops on Round 1
+    description: Full 6-stage benchmark workflow skips optimize when optimize=false, compares, verifies, and stops on Round 1
     eval_type: replay
     input:
       lang: go
