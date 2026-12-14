@@ -71,7 +71,7 @@ func touchedBenchPackages(ctx context.Context, root string, pkgs, changed []stri
 
 func listBenchPackages(ctx context.Context, root string, pkgs []string) ([]benchPackage, error) {
 	format := "{{.ImportPath}}\t{{.Dir}}\t{{join .Deps \" \"}}"
-	res, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "go", Args: append([]string{"list", "-f", format}, pkgs...)})
+	res, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "go", Args: append([]string{"list", "-test", "-f", format}, pkgs...)})
 	if err != nil {
 		return nil, fmt.Errorf("go list failed: %s", tailProcOutput(res, err))
 	}
@@ -80,9 +80,14 @@ func listBenchPackages(ctx context.Context, root string, pkgs []string) ([]bench
 		byDir[realDir(filepath.Join(root, p))] = p
 	}
 	var out []benchPackage
+	testDeps := map[string][]string{}
 	for line := range strings.SplitSeq(string(res.Stdout), "\n") {
 		f := strings.SplitN(strings.TrimRight(line, "\r"), "\t", 3)
-		if len(f) != 3 {
+		if len(f) != 3 || strings.Contains(f[0], " [") {
+			continue
+		}
+		if base, ok := strings.CutSuffix(f[0], ".test"); ok {
+			testDeps[base] = normalizeTestDeps(strings.Fields(f[2]))
 			continue
 		}
 		arg, ok := byDir[realDir(f[1])]
@@ -91,18 +96,31 @@ func listBenchPackages(ctx context.Context, root string, pkgs []string) ([]bench
 		}
 		out = append(out, benchPackage{arg: arg, importPath: f[0], dir: f[1], deps: strings.Fields(f[2])})
 	}
+	for i := range out {
+		out[i].deps = append(out[i].deps, testDeps[out[i].importPath]...)
+	}
 	return out, nil
 }
 
+func normalizeTestDeps(deps []string) []string {
+	out := make([]string, 0, len(deps))
+	for _, d := range deps {
+		base, _, _ := strings.Cut(d, " [")
+		out = append(out, base)
+	}
+	return out
+}
+
 func closureDirs(ctx context.Context, root string, pkgs []string) (map[string]string, error) {
-	args := append([]string{"list", "-deps", "-f", "{{if not .Standard}}{{.Dir}}\t{{.ImportPath}}{{end}}"}, pkgs...)
+	args := append([]string{"list", "-deps", "-test", "-f", "{{if not .Standard}}{{.Dir}}\t{{.ImportPath}}{{end}}"}, pkgs...)
 	res, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "go", Args: args})
 	if err != nil {
 		return nil, fmt.Errorf("go list -deps failed: %s", tailProcOutput(res, err))
 	}
 	dirs := map[string]string{}
 	for line := range strings.SplitSeq(string(res.Stdout), "\n") {
-		if dir, ip, ok := strings.Cut(strings.TrimSpace(line), "\t"); ok {
+		dir, ip, ok := strings.Cut(strings.TrimSpace(line), "\t")
+		if ok && !strings.Contains(ip, " [") && !strings.HasSuffix(ip, ".test") && !strings.HasSuffix(ip, "_test") {
 			dirs[realDir(dir)] = ip
 		}
 	}

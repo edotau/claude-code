@@ -583,12 +583,14 @@ func confirmInconclusive(
 	again := opts
 	again.Targets = pkgs
 	again.Filter = "^(" + strings.Join(names, "|") + ")$"
-	extra, err := driver.RunBench(ctx, opts.Root, again)
-	if err != nil || !extra.Interleaved {
+	extra, err := measureWatched(ctx, opts.Probe, opts.QuiesceWait, func() (BenchRun, error) {
+		return driver.RunBench(ctx, opts.Root, again)
+	})
+	if err != nil || extra.contended || !extra.run.Interleaved {
 		return rep
 	}
-	run.Head = mergeBenchSamples(run.Head, extra.Head)
-	run.Base = mergeBenchSamples(run.Base, extra.Base)
+	run.Head = mergeBenchSamples(run.Head, extra.run.Head)
+	run.Base = mergeBenchSamples(run.Base, extra.run.Base)
 	out := assembleBenchReport(lang, opts, run, touched, started)
 	out.Confirmed = true
 	return out
