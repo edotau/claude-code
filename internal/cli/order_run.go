@@ -217,9 +217,9 @@ const (
 	regressionOrderLandWait = 20 * time.Minute
 )
 
-// orderHasRegressionTests reports whether ord runs regression, race, or workflow eval suites that need longer timers.
+// orderHasRegressionTests reports whether ord runs tagged regression or race suites that need longer timers.
 func orderHasRegressionTests(ord subagents.Order) bool {
-	signals := []string{"_regression_test.go", "regression", "-race", "workflow eval"}
+	signals := []string{"-tags=regression", "-tags regression", "_regression_test.go", "-race"}
 	fields := []string{ord.Verify}
 	fields = append(fields, ord.Owns...)
 	if ord.Brief != nil {
@@ -236,7 +236,7 @@ func orderHasRegressionTests(ord subagents.Order) bool {
 	return false
 }
 
-// orderDeadline extends the default order timeout when an order includes regression, race, or workflow eval suites.
+// orderDeadline extends the default order timeout when an order runs tagged regression or race suites.
 func orderDeadline(ord subagents.Order) time.Duration {
 	if ord.Budget.Deadline > 0 {
 		return ord.Budget.Deadline
@@ -455,7 +455,20 @@ func newPlanLanes(ctx context.Context, repo string, doc plan.PlanDoc) (*planLane
 		}
 		p.poolKnown = err == nil
 	}
+	p.syncCollector(ctx)
 	return p, nil
+}
+
+// syncCollector fast-forwards or cleanly merges target into the collector without failing a passed task (R40).
+func (p *planLanes) syncCollector(ctx context.Context) {
+	start := time.Now()
+	res, err := lane.SyncTarget(ctx, p.repo, p.collector, p.collector.Target)
+	changed := res.Action == "fast_forwarded" || res.Action == "merged_target"
+	reason := ""
+	if res.Action == "conflict_deferred" {
+		reason = "conflict deferred: " + strings.Join(res.ConflictedFiles, ", ")
+	}
+	p.note(start, workflow.FinishEvent{Phase: "sync", Changed: changed, Error: errText(err, reason)})
 }
 
 // sweepPool removes the pool trees the train created during this run; failures are reported, never returned (R40).
@@ -549,7 +562,9 @@ func (p *planLanes) land(ctx context.Context, ord subagents.Order, completion su
 	if err := p.completeOrder(item); err != nil {
 		return err
 	}
-	return lane.Remove(ctx, p.repo, string(ln.Name), false)
+	err = lane.Remove(ctx, p.repo, string(ln.Name), false)
+	p.syncCollector(ctx)
+	return err
 }
 
 // finish reviews target..collector, fixes open MEDIUM+ findings in the collector for up to maxReviewFixRounds rounds
@@ -557,6 +572,7 @@ func (p *planLanes) land(ctx context.Context, ord subagents.Order, completion su
 // is left for the main session (R40: report, never block).
 func (p *planLanes) finish(ctx context.Context, w io.Writer) error {
 	defer p.sweepPool(context.WithoutCancel(ctx), w)
+	p.syncCollector(ctx)
 	tip, err := gitx.RevParse(ctx, p.repo, "refs/heads/"+p.collector.Branch+"^{commit}")
 	if err != nil {
 		return err

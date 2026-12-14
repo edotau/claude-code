@@ -459,7 +459,7 @@ func (st *RunState) publishRound(ctx context.Context) error {
 		return err
 	}
 	if exists {
-		if latest.Repo != st.Config.Repo || latest.Bar != st.Config.Bar {
+		if !sameReviewRepo(latest.Repo, st.Config.Repo) || latest.Bar != st.Config.Bar {
 			return errors.New("review ledger: repository or severity bar differs from existing review")
 		}
 		st.Ledger = latest

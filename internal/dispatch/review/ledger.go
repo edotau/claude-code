@@ -195,12 +195,22 @@ func validJudgment(judgment Judgment) error {
 	return nil
 }
 
+// sameReviewRepo reports whether two checkout paths belong to the same git repository via their shared git directory.
+func sameReviewRepo(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ca, errA := paths.GitCommonDir(a)
+	cb, errB := paths.GitCommonDir(b)
+	return errA == nil && errB == nil && ca != "" && ca == cb
+}
+
 func openLedger(cfg Config, patchID string) (Ledger, error) {
 	ledger, exists, err := ReadLedger(cfg.StateDir, patchID)
 	if err != nil {
 		return ledger, err
 	}
-	if exists && (ledger.Repo != cfg.Repo || ledger.Bar != cfg.Bar) {
+	if exists && (!sameReviewRepo(ledger.Repo, cfg.Repo) || ledger.Bar != cfg.Bar) {
 		return ledger, errors.New("review ledger: repository or severity bar differs from existing review")
 	}
 	if !exists {

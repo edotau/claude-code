@@ -3,6 +3,7 @@ package lane
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -50,6 +51,82 @@ func Ensure(ctx context.Context, opts CreateOpts) (subagents.Lane, bool, error) 
 	}
 	lane, err := createNew(ctx, opts)
 	return lane, false, err
+}
+
+// SyncTarget fast-forwards or cleanly merges target into ln under the branch leader, preserving landed SHAs.
+func SyncTarget(ctx context.Context, repo string, ln subagents.Lane, target string) (RestackResult, error) {
+	target = strings.TrimPrefix(cmp.Or(target, ln.Target), "refs/heads/")
+	if target == "" {
+		var err error
+		if target, err = currentBranch(ctx, repo); err != nil {
+			return RestackResult{}, err
+		}
+	}
+	if ln.Branch == "" {
+		return RestackResult{Action: "up_to_date"}, nil
+	}
+	leader, _, err := AcquireLeader(ctx, repo, ln.Branch)
+	if errors.Is(err, ErrLeaderBusy) {
+		return RestackResult{Action: "leader_busy"}, nil
+	}
+	if err != nil {
+		return RestackResult{}, err
+	}
+	defer func() { _ = leader.Release(context.WithoutCancel(ctx)) }()
+	return syncTargetLocked(ctx, repo, ln, target)
+}
+
+func syncTargetLocked(ctx context.Context, repo string, ln subagents.Lane, target string) (RestackResult, error) {
+	laneRef := "refs/heads/" + ln.Branch
+	laneTip, err := gitx.RevParse(ctx, repo, laneRef+"^{commit}")
+	if err != nil {
+		return RestackResult{}, err
+	}
+	targetTip, err := gitx.RevParse(ctx, repo, "refs/heads/"+target+"^{commit}")
+	if err != nil {
+		return RestackResult{}, err
+	}
+	base, err := gitx.MergeBase(ctx, repo, laneTip, targetTip)
+	if err != nil || base == targetTip {
+		return RestackResult{Action: "up_to_date", BeforeOID: laneTip, AfterOID: laneTip}, err
+	}
+	if dirExists(ln.Path) {
+		if entries, err := gitx.StatusPorcelain(ctx, ln.Path); err != nil || len(entries) > 0 {
+			return RestackResult{Action: "dirty_skipped", BeforeOID: laneTip, AfterOID: laneTip}, err
+		}
+	}
+	nextTip, action, overlap, err := nextSyncCommit(ctx, repo, ln.Branch, target, base, laneTip, targetTip)
+	if err != nil || action == "conflict_deferred" {
+		return RestackResult{Action: action, BeforeOID: laneTip, AfterOID: laneTip, ConflictedFiles: overlap}, err
+	}
+	if err := gitx.CAS(ctx, repo, laneRef, nextTip, laneTip); err != nil {
+		return RestackResult{}, err
+	}
+	if dirExists(ln.Path) {
+		if _, err := proc.Git(ctx, ln.Path, "read-tree", "-m", "-u", laneTip, nextTip); err != nil {
+			return RestackResult{}, err
+		}
+	}
+	return RestackResult{Action: action, BeforeOID: laneTip, AfterOID: nextTip}, nil
+}
+
+func nextSyncCommit(
+	ctx context.Context, repo, branch, target, base, laneTip, targetTip string,
+) (string, string, []string, error) {
+	if base == laneTip {
+		return targetTip, "fast_forwarded", nil, nil
+	}
+	merged, err := gitx.MergeTree(ctx, repo, laneTip, targetTip)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if merged.Conflicted {
+		targetFiles, _ := gitx.DiffNames(ctx, repo, base, targetTip)
+		laneFiles, _ := gitx.DiffNames(ctx, repo, base, laneTip)
+		return "", "conflict_deferred", intersectFiles(targetFiles, laneFiles), nil
+	}
+	nextTip, err := commitTree(ctx, repo, merged.Tree, laneTip, targetTip, "Sync "+branch+" with "+target)
+	return nextTip, "merged_target", nil, err
 }
 
 // Restack aligns a clean lane with target using FastForward, MergeTree+RebaseOnto, or clean conflict-drop onto target.

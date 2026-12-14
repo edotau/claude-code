@@ -128,6 +128,10 @@ Parallel tasks and isolated edits run in linked git worktrees under `~/worktrees
 
 - **Seeding (`dispatch/lane`):** worktrees clone heavy untracked directories (`node_modules`, `.venv`, build caches)
   via copy-on-write reflinks (`clonefile` on macOS, `FICLONE` on Linux) and reserve non-colliding loopback ports.
+- **Per-task collector sync (`lane.SyncTarget`):** after each plan order lands on `<slug>-collector` (and when opening
+  or finishing the collector), `planLanes.syncCollector` fast-forwards or cleanly merges the target branch into the
+  collector under the branch leader (`fast_forwarded`, `merged_target`, or report-only `conflict_deferred`), keeping
+  landed task SHAs intact ahead of the single shared end-of-plan review.
 - **Lock-free git-ref CAS state machine (`dispatch/gitx`):** all queue, stacking, review, and receipt transitions use
   atomic `git update-ref --stdin` compare-and-swap with zero filesystem lock files (R40):
   - `refs/lanes/<lane>/parent` — JSON `{schema: 1, parents: []LaneName}` for stacked lanes.

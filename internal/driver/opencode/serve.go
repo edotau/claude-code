@@ -21,10 +21,12 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
+// Silence windows bound how long readStream waits without any SSE bytes between events, steps, or tool calls.
 const (
-	streamSilence = 45 * time.Second // the event stream sends heartbeats; this long without a byte is a dropped stream
-	toolSilence   = 5 * time.Minute  // active tool calls (builds, test suites) may stay quiet past streamSilence
-	lineMax       = 8 << 20          // largest single event line accepted
+	streamSilence = 45 * time.Second
+	stepSilence   = 3 * time.Minute
+	toolSilence   = 5 * time.Minute
+	lineMax       = 8 << 20
 )
 
 var sseDataPrefix = []byte("data: ")
@@ -32,13 +34,14 @@ var sseDataPrefix = []byte("data: ")
 // serveRun is one prompt on a leased session, followed through the server's event stream.
 type serveRun struct {
 	*run
-	leases   servers.LeaseManager
-	grant    servers.LeaseGrant
-	srv      *server // client view of the leased server: base and password only
-	ctx      context.Context
-	stop     context.CancelFunc
-	loopDone chan struct{}
-	tools    map[string]string // call id -> tool name; only tool.input.started carries the name
+	leases     servers.LeaseManager
+	grant      servers.LeaseGrant
+	srv        *server
+	ctx        context.Context
+	stop       context.CancelFunc
+	loopDone   chan struct{}
+	tools      map[string]string
+	stepActive bool
 }
 
 var _ subagents.SessionHandle = (*serveRun)(nil)
@@ -109,6 +112,7 @@ func (d *Driver) startServe(ctx context.Context, spec subagents.LaunchSpec, mode
 	if !grant.Warm {
 		notes = d.versionNotes(ctx)
 	}
+	s.stepActive = true
 	go s.loop(body, notes)
 	return s, nil
 }
@@ -157,7 +161,7 @@ func (s *serveRun) prompt(ctx context.Context, text string) error {
 	return s.srv.call(ctx, http.MethodPost, path, map[string]string{"text": text}, nil)
 }
 
-// loop follows the stream; a dropped stream re-reads the session once and reconnects at most once.
+// loop follows the stream, reconnecting while the session stays busy and failing after two unreachable drops.
 func (s *serveRun) loop(body io.ReadCloser, notes []string) {
 	defer close(s.loopDone)
 	defer s.release()
@@ -165,7 +169,7 @@ func (s *serveRun) loop(body io.ReadCloser, notes []string) {
 	for _, note := range notes {
 		s.emitKind(subagents.StreamStatus, note, nil)
 	}
-	for attempt := 0; ; attempt++ {
+	for unreachable := 0; ; {
 		if s.readStream(body) {
 			return
 		}
@@ -174,11 +178,14 @@ func (s *serveRun) loop(body io.ReadCloser, notes []string) {
 			return
 		}
 		s.emitKind(subagents.StreamStatus, "event stream dropped; re-reading the session", nil)
-		if s.reconcile() {
+		settled, busy := s.reconcile()
+		if settled {
 			return
 		}
-		if attempt >= 1 {
-			s.finish(status.DispatchFailed, status.ErrTransient, "event stream dropped twice; the session is still busy", "")
+		if busy {
+			unreachable = 0
+		} else if unreachable++; unreachable >= 2 {
+			s.finish(status.DispatchFailed, status.ErrTransient, "event stream dropped twice; session unreachable", "")
 			return
 		}
 		var err error
@@ -212,10 +219,10 @@ func (s *serveRun) readStream(body io.ReadCloser) bool {
 			if !ok {
 				return false
 			}
-			timer.Reset(s.silenceWindow())
-			if s.handleLine(line) {
+			if len(line) > 0 && s.handleLine(line) {
 				return true
 			}
+			timer.Reset(s.silenceWindow())
 		case <-flush.C:
 			s.flushPending()
 		case <-timer.C:
@@ -230,25 +237,33 @@ func (s *serveRun) silenceWindow() time.Duration {
 	if len(s.tools) > 0 {
 		return toolSilence
 	}
+	if s.stepActive {
+		return stepSilence
+	}
 	return streamSilence
 }
 
+// scanLines forwards SSE data lines and emits nil heartbeats for comments or headers without cloning.
 func scanLines(r io.Reader, out chan<- []byte, quit <-chan struct{}) {
 	defer close(out)
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), lineMax)
 	for sc.Scan() {
 		raw := sc.Bytes()
-		if !bytes.HasPrefix(raw, sseDataPrefix) {
-			continue // skip SSE keep-alives, blank separators, and event headers without cloning
+		if len(raw) == 0 {
+			continue
+		}
+		var msg []byte
+		if bytes.HasPrefix(raw, sseDataPrefix) {
+			msg = bytes.Clone(raw)
 		}
 		select {
-		case out <- bytes.Clone(raw):
+		case out <- msg:
 		case <-quit:
 			return
 		}
 	}
-	_ = sc.Err() // a read error ends the stream like EOF: the closed channel is the only signal the caller takes
+	_ = sc.Err()
 }
 
 func (s *serveRun) handleLine(line []byte) bool {
@@ -289,6 +304,7 @@ func (s *serveRun) handleProgress(ev serveEvent, raw []byte) {
 	case "session.reasoning.delta":
 		s.addThinking(ev.Data.Delta, raw)
 	case "session.step.ended":
+		s.stepActive = false
 		if ev.Data.Tokens != nil {
 			s.addUsage(ev.Data.Tokens.meter(), raw)
 		}
@@ -298,6 +314,9 @@ func (s *serveRun) handleProgress(ev serveEvent, raw []byte) {
 		}
 		s.tools[ev.Data.ID] = ev.Data.Name
 	default:
+		if ev.Type == "session.step.started" {
+			s.stepActive = true
+		}
 		if kind, ok := passKinds[ev.Type]; ok {
 			toolName := firstOf(ev.Data.Name, ev.Data.Tool, s.tools[ev.Data.ID])
 			s.trackTool(ev.Type, ev.Data.ID, toolName)
@@ -335,16 +354,20 @@ func toolText(ev serveEvent) string {
 func (s *serveRun) handleEnd(ev serveEvent) bool {
 	switch ev.Type {
 	case "session.execution.succeeded":
+		s.stepActive = false
 		s.terminal = true
 		s.finish(status.DispatchOK, "", "", s.text.String())
 	case "session.execution.failed":
+		s.stepActive = false
 		s.terminal = true
 		s.finishError(ev.Data.Error)
 	case "session.execution.interrupted":
+		s.stepActive = false
 		s.terminal = true
 		s.canceled.Store(true)
 		s.finish(status.DispatchCanceled, status.ErrCanceled, "interrupted: "+ev.Data.Reason, "")
 	case "session.deleted":
+		s.stepActive = false
 		s.finish(status.DispatchFailed, status.ErrFatal, "the session was deleted on the server", "")
 	default:
 		return false
@@ -369,8 +392,8 @@ func (s *serveRun) endStopped() {
 	s.finish(status.DispatchCanceled, status.ErrCanceled, "stopped before the run ended", "")
 }
 
-// reconcile re-reads the session after a dropped stream; true when that settled the run.
-func (s *serveRun) reconcile() bool {
+// reconcile re-reads the session after a dropped stream, reporting whether it settled or is still busy.
+func (s *serveRun) reconcile() (bool, bool) {
 	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
 	defer cancel()
 	var got struct {
@@ -380,16 +403,17 @@ func (s *serveRun) reconcile() bool {
 	}
 	if err := s.srv.call(ctx, http.MethodGet, "/api/session/"+url.PathEscape(s.sessionID), nil, &got); err != nil {
 		s.emitKind(subagents.StreamStatus, "re-reading the session failed: "+err.Error(), nil)
-		return false
+		return false, false
 	}
 	if got.Data.Outcome == "" {
-		return false
+		return false, true
 	}
 	text, failure := s.lastReply(ctx)
 	if len(text) > s.text.Len() {
 		s.text.Reset()
 		s.text.WriteString(text)
 	}
+	s.stepActive = false
 	s.terminal = true
 	switch got.Data.Outcome {
 	case "succeeded":
@@ -400,7 +424,7 @@ func (s *serveRun) reconcile() bool {
 	default:
 		s.finishError(failure)
 	}
-	return true
+	return true, false
 }
 
 // lastReply is the text and error of the newest assistant message; a read failure leaves both empty.
