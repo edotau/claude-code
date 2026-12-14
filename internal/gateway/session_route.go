@@ -1,18 +1,12 @@
 package gateway
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
-	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -20,62 +14,11 @@ import (
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
-	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/quota"
 	"github.com/edotau/claude-code/internal/provider/routing/table"
 )
-
-// sessionIDPattern is Claude's session id shape; anything else never becomes a file name.
-var sessionIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-
-// sessionRoutePath is where the launcher keeps one Claude session's route, keyed by Claude's own session id.
-func sessionRoutePath(id string) string {
-	return filepath.Join(paths.StateDir(), "launch", id+".json")
-}
-
-// recordSessionRoute stores the complete route a session launched on and the verified cells its proxy credential
-// admits, so a flagless resume returns to it. Each launch replaces the record: a resume that named new flags moved
-// the session, and its next flagless resume follows (D9). An incomplete record is refused.
-func recordSessionRoute(id string, r route.Resolved, cells []reach.CellID) error {
-	if !sessionIDPattern.MatchString(id) {
-		return nil
-	}
-	rec := reach.SessionRoute{Schema: reach.MatrixSchema, Route: r, Cells: cells}
-	if err := rec.Complete(); err != nil {
-		return err
-	}
-	raw, err := json.Marshal(rec)
-	if err != nil {
-		return err
-	}
-	return fsx.WriteAtomic(sessionRoutePath(id), raw, 0o600)
-}
-
-// loadSessionRoute reads a session's stored route and cells. found is false when the session has none: it predates
-// records, or the id is not one. A stored record that is unreadable, old-shaped or incomplete is an error.
-func loadSessionRoute(id string) (rec reach.SessionRoute, found bool, err error) {
-	if !sessionIDPattern.MatchString(id) {
-		return rec, false, nil
-	}
-	raw, err := os.ReadFile(sessionRoutePath(id))
-	if errors.Is(err, fs.ErrNotExist) {
-		return rec, false, nil
-	}
-	if err != nil {
-		return rec, true, err
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields() // a bare route from before session cells has no "route" key
-	if err := dec.Decode(&rec); err != nil {
-		return reach.SessionRoute{}, true, fmt.Errorf("session %s: stored route is not a session route: %w", id, err)
-	}
-	if err := rec.Complete(); err != nil {
-		return rec, true, fmt.Errorf("session %s: stored %w", id, err)
-	}
-	return rec, true, nil
-}
 
 // routeGroup is the endpoint group a route's surface reaches: the AI Gateway group, else model serving.
 func routeGroup(r route.Resolved) reach.Group {

@@ -24,6 +24,7 @@ import (
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/provider/routing/pick"
+	"github.com/edotau/claude-code/internal/store/reachdb"
 	"github.com/edotau/claude-code/internal/store/vault"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -528,7 +529,7 @@ func claudeLaunchSetup(ctx context.Context, t *launch.Target, vaultPath string, 
 	}
 	var id string
 	if id, t.Args = launchSessionID(t.Args); id != "" && t.Routed() {
-		if err := recordSessionRoute(id, t.Route, t.Cells); err != nil { // an unrecorded session could not resume on its own route
+		if err := reachdb.RecordSessionRoute(paths.StateDir(), id, t.Route, t.Cells); err != nil { // an unrecorded session could not resume on its own route
 			return fmt.Errorf("session route not recorded: %w", err)
 		}
 	}
@@ -636,7 +637,7 @@ func resumeRoute(ctx context.Context, lf launchFlags) (launchFlags, bool, error)
 	if id == "" {
 		return lf, false, nil
 	}
-	rec, found, err := loadSessionRoute(id)
+	rec, found, err := reachdb.LoadSessionRoute(paths.StateDir(), id)
 	if lf.model == "" && found && err == nil { // an overriding selector still keeps the session's model
 		lf.model, lf.window = sessionModel(ctx, lf.vaultPath, rec.Route, model), longContext(rec.Route.CLIModel)
 	}

@@ -9,7 +9,9 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
+	"github.com/edotau/claude-code/internal/store/reachdb"
 )
 
 func TestResumeFlagsAndCLIModelArg(t *testing.T) {
@@ -76,22 +78,22 @@ func TestSessionCellsAndLoadSessionRoute(t *testing.T) {
 	}
 
 	id := "11111111-2222-4333-8444-555555555555"
-	if err := recordSessionRoute(id, r, all); err != nil {
+	if err := reachdb.RecordSessionRoute(paths.StateDir(), id, r, all); err != nil {
 		t.Fatalf("recordSessionRoute: %v", err)
 	}
-	rec, found, err := loadSessionRoute(id)
+	rec, found, err := reachdb.LoadSessionRoute(paths.StateDir(), id)
 	if !found || err != nil || len(rec.Cells) != 2 || rec.Route.Login != r.Login {
 		t.Fatalf("loadSessionRoute(valid) = (%+v, %v, %v)", rec, found, err)
 	}
 	oldID := "11111111-2222-4333-8444-666666666666"
 	rawOld, _ := json.Marshal(r)
-	_ = os.WriteFile(sessionRoutePath(oldID), rawOld, 0o600)
-	if _, found, err := loadSessionRoute(oldID); !found || err == nil {
+	_ = os.WriteFile(reachdb.SessionRoutePath(paths.StateDir(), oldID), rawOld, 0o600)
+	if _, found, err := reachdb.LoadSessionRoute(paths.StateDir(), oldID); !found || err == nil {
 		t.Fatalf("loadSessionRoute(old shape) = (found=%v, err=%v), want error", found, err)
 	}
 	badID := "11111111-2222-4333-8444-777777777777"
-	_ = os.WriteFile(sessionRoutePath(badID), []byte(`{"schema":1,"route":{},"cells":[]}`), 0o600)
-	if _, found, err := loadSessionRoute(badID); !found || err == nil {
+	_ = os.WriteFile(reachdb.SessionRoutePath(paths.StateDir(), badID), []byte(`{"schema":1,"route":{},"cells":[]}`), 0o600)
+	if _, found, err := reachdb.LoadSessionRoute(paths.StateDir(), badID); !found || err == nil {
 		t.Fatalf("loadSessionRoute(incomplete) = (found=%v, err=%v), want error", found, err)
 	}
 }
