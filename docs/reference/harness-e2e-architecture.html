@@ -49,7 +49,7 @@
           claude-code Harness · End-to-End Interactive Architecture (#300a24 + Monokai Theme)
         </div>
         <h1 class="text-xl sm:text-2xl font-semibold tracking-tight leading-snug">
-          Agents, Strict DAG Mods, Skill Workflows, Proxy Hops, OpenCode/Pi Runners &amp; Subtree Schemas
+          Agents, Strict DAG Mods, Skill Workflows, Proxy Routing, OpenCode/Pi Runners &amp; Subtree Schemas
         </h1>
         <p class="text-xs sm:text-sm h-muted leading-relaxed m-0">
           EGM <span class="font-mono text-[#f8f8f2]">SKILL.md + subtree_index</span> &middot;
@@ -81,7 +81,7 @@
         4. Row Matrix &amp; JSON Payload
       </button>
       <button type="button" data-tab="runners" class="tab-btn h-btn px-3 py-1.5 rounded text-xs font-medium transition-colors">
-        5. Proxy Hops &amp; OpenCode/Pi Pool
+        5. Proxy Routing &amp; OpenCode/Pi Subtree
       </button>
       <button type="button" data-tab="lineage" class="tab-btn h-btn px-3 py-1.5 rounded text-xs font-medium transition-colors">
         6. Lineage Credits &amp; Vocabulary
@@ -105,13 +105,22 @@
             </p>
           </div>
           <span class="h-inset px-2.5 py-1 rounded text-xs font-mono h-accent shrink-0">
-            Zero-dep Pi 1.6.0 types: mods/shared/pi.ts
+            4 Zero-dep Pi 1.6.0 SDK units: mods/shared/pi*.ts
           </span>
         </div>
 
         <div id="mod-buttons" class="flex flex-wrap gap-2"></div>
 
         <div id="mod-detail" class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t h-divider"></div>
+      </div>
+
+      <!-- Zero-Dep Pi 1.6.0 TypeScript SDK Units -->
+      <div class="h-card rounded-lg p-4 space-y-3">
+        <h2 class="text-sm font-semibold m-0">
+          Zero-Dep Pi 1.6.0 TypeScript SDK Units (<span class="font-mono h-accent">mods/shared/pi*.ts</span>)
+        </h2>
+        <div id="pi-unit-buttons" class="flex flex-wrap gap-2"></div>
+        <div id="pi-unit-detail" class="h-panel rounded p-3 space-y-2 text-xs"></div>
       </div>
 
       <!-- 14 Strict Downward Layers -->
@@ -291,6 +300,9 @@
             <button type="button" data-json-mode="empty" class="json-mode-btn h-btn px-2.5 py-1 rounded text-xs font-medium">
               Empty Uniform Template
             </button>
+            <button type="button" data-json-mode="pi-models" class="json-mode-btn h-btn px-2.5 py-1 rounded text-xs font-medium">
+              Strict Pi 1.6.0 models.json + harness-ops
+            </button>
           </div>
           <button type="button" id="btn-copy-json" class="h-btn px-2.5 py-1 rounded text-xs font-mono">
             Copy JSON
@@ -321,7 +333,7 @@
       </div>
     </section>
 
-    <!-- TAB 5: Bidirectional Proxy Hops & OpenCode-Pi Two-Tier Swarm Simulator -->
+    <!-- TAB 5: Bidirectional Proxy Routing & OpenCode-Pi Two-Tier Swarm Simulator (RoutePlan.Hops = provider failover tries) -->
     <section id="tab-runners" class="hidden space-y-4">
       <div class="h-card rounded-lg p-4 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -358,7 +370,7 @@
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div class="space-y-1.5 min-w-0">
             <div class="text-xs font-semibold uppercase tracking-wider h-heading">
-              Resolved Upstream HTTP Request (internal/proxy/upstream + ladder Hops)
+              Resolved Upstream HTTP Request (internal/proxy/upstream + ladder: RoutePlan.Hops = provider failover tries)
             </div>
             <pre id="proxy-upstream-out" class="h-inset p-3 rounded text-xs font-mono leading-relaxed overflow-x-auto m-0"></pre>
           </div>
@@ -393,6 +405,17 @@
             validates JSON-Schema <span class="font-mono text-[#f8f8f2]">handback</span> + <span class="font-mono text-[#f8f8f2]">subtree_index</span>.
           </p>
         </div>
+      </div>
+
+      <div class="h-card rounded-lg p-4 space-y-3">
+        <div class="text-xs font-mono h-accent">AUTH PLANE · mask.sock + Tailscale</div>
+        <h3 class="text-sm font-semibold m-0">Direct-to-Vault mask.sock &amp; Tailscale Cross-Machine Auth Plane</h3>
+        <ul class="text-xs h-muted leading-relaxed m-0 pl-4 list-disc space-y-1">
+          <li><span class="font-mono text-[#f8f8f2]">POST /vault/seal</span>: seals a value into the vault via MaskServer behind the same-UID peerListener.</li>
+          <li><span class="font-mono text-[#f8f8f2]">POST /auth/login</span>: stores the login and calls <span class="font-mono text-[#f8f8f2]">MaskServer.Reload</span> immediately; replies echo 0 secret bytes.</li>
+          <li><span class="font-mono text-[#f8f8f2]">remote.ConfigureLoginOpener</span>: reverse-tunnel <span class="font-mono text-[#f8f8f2]">OpenURLForward</span> opens login URLs in the local browser.</li>
+          <li><span class="font-mono text-[#f8f8f2]">PushVaultEntries</span>: concurrent per-host push over stdin, so no secret reaches argv.</li>
+        </ul>
       </div>
 
       <div class="h-card rounded-lg p-4 space-y-4">
@@ -555,11 +578,11 @@
       { rank: "2 store", pkgs: "internal/store/{sqlite,statefile,vault,ledger,reachdb}", types: "vault.Store (vault-v1.db), statefile.Registry, ledger.Store", bins: ["claude-code", "hookd"] },
       { rank: "3 observe", pkgs: "internal/observe/{telemetry,price,budget,usageimport,audit}", types: "meter.Budget reserve/settle, telemetry timings, audit log", bins: ["claude-code", "hookd"] },
       { rank: "4 provider", pkgs: "internal/provider/{registry,auth,inventory,routing,databricks}", types: "ProviderSpec, ProfileSpec, pick.Plan (RoutePlan.Hops), Databricks 3-workspace", bins: ["claude-code"] },
-      { rank: "5 proxy", pkgs: "internal/proxy/{msg,dialect,upstream,ladder,builtin,team,session,daemon}", types: "daemon.Server (:18765), VerifyBinding, ladder failover, /_leases, /_workers/run", bins: ["claude-code"] },
-      { rank: "6 tools", pkgs: "internal/tools/{toolset,codegraph,skilldoc,analyze,shellwrap,ctxstore,gitx,remote,web,browser,pki,vendorcfg}, internal/bank, internal/dbsqlx", types: "toolset.Registry, analyze.{Bench,Verify,ScanComments}, bank.Store, WorkingMemory", bins: ["claude-code", "hookd", "rtkwrap"] },
-      { rank: "7 driver", pkgs: "internal/driver/{registry,claude,codex,copilot,gemini,opencode,pi}", types: "subagents.Driver, opencode.Pool (serve), pi.Pool (--mode rpc)", bins: ["claude-code"] },
+      { rank: "5 proxy", pkgs: "internal/proxy/{msg,dialect,upstream,ladder,builtin,team,session,daemon}", types: "daemon.Server (:18765), VerifyBinding, ladder failover, /_leases, /_workers/run, MaskServer /vault/seal & /auth/login (immediate Reload)", bins: ["claude-code"] },
+      { rank: "6 tools", pkgs: "internal/tools/{toolset,codegraph,skilldoc,analyze,shellwrap,ctxstore,gitx,remote,web,browser,pki,vendorcfg}, internal/bank, internal/dbsqlx", types: "toolset.Registry, analyze.{Bench,Verify,ScanComments}, bank.Store, WorkingMemory, remote.ConfigureLoginOpener & PushVaultEntries", bins: ["claude-code", "hookd", "rtkwrap"] },
+      { rank: "7 driver", pkgs: "internal/driver/{registry,claude,codex,copilot,gemini,opencode,pi}", types: "subagents.Driver, opencode.Pool (serve), pi.Pool (--mode rpc; strict Pi 1.6.0 models.json + UpdateModels)", bins: ["claude-code"] },
       { rank: "8 workflow", pkgs: "internal/workflow", types: "workflow.Engine, DAG, fan_out, ApplyLoopVars, RunStream, ProviderSlots, RegisterTyped", bins: ["claude-code"] },
-      { rank: "9 dispatch", pkgs: "internal/dispatch/{launch,exec,tree,live,contract,codemode,coord,lane,plan,review,eval}", types: "lane.RunTrain (git merge-tree CAS), eval.run, codemode MCP, review settle", bins: ["claude-code"] },
+      { rank: "9 dispatch", pkgs: "internal/dispatch/{launch,exec,tree,live,contract,codemode,coord,lane,plan,review,eval}", types: "lane.RunTrain (git merge-tree CAS), eval.run, codemode MCP, review settle, plan check untracked verify paths", bins: ["claude-code"] },
       { rank: "10 hooks", pkgs: "internal/hooks/{scan,rewrite,guide,remember,spawn,quality,claims,mask}", types: "scan (R40 sole gate + stray-comment + Python Args), guide (dagComplexityTier + semroute -> Jev)", bins: ["claude-code", "hookd"] },
       { rank: "11 ops", pkgs: "internal/ops/{docsweep,doctor,configure,install,migrate,usage,statusline,templates,devices}", types: "docsweep.{BuildScope,MergeChildLanes,FilterAndWriteReport,FinishSweep}", bins: ["claude-code"] },
       { rank: "12 cli", pkgs: "internal/cli, internal/verb, internal/tui, internal/gateway, internal/agents, internal/dbx", types: "cli.DefaultApp, NewDocSweepVerb, NewGraphVerb, NewWorkflowVerb, dbx.NewVerb", bins: ["claude-code"] },
@@ -717,7 +740,7 @@
         host: "<workspace-host>", base_url: "https://{host}/serving-endpoints", wire_path: "/anthropic", wire_suffix: "/v1/messages", model: "claude-sonnet-5-5", served: "databricks-claude-sonnet-5-5",
         steps: [
           { n: "1", title: "Anthropic Host Session", body: "Host uses own login; agents/*.md thin wrapper relays --pool databricks." },
-          { n: "2", title: "M2M -> OAuth Ladder Hops", body: "Ladder tries paired M2M service principals (sp-prod/qa/dev) before user OAuth cells." },
+          { n: "2", title: "M2M -> OAuth Ladder Failover Tries (RoutePlan.Hops)", body: "Ladder tries paired M2M service principals (sp-prod/qa/dev) before user OAuth cells." },
           { n: "3", title: "Isolated Child Wiring", body: "Binds child to /p/sp-prod (or /s/<slot> / X-Harness-Dispatch) with scoped cct_ token." },
           { n: "4", title: "Proxy Upstream & Fit", body: "VerifyBinding(databricks, sp-prod, host), drops rejected betas, fits ThinkingMode." }
         ],
@@ -753,7 +776,27 @@
     let activeMod = "dag-flow";
     let activeBinFilter = "all";
 
+    const PI_UNITS = [
+      { file: "pi.ts", summary: "Zero-dependency Pi 1.6.0 type surface shared by the other three units.", points: ["Types only; no runtime imports"] },
+      { file: "pi_ipc.ts", summary: "HarnessIPCClient over the HARNESS_PI_IPC_SOCK unix socket; frames pair with Go IPCMux in internal/driver/pi.", points: ["Env: HARNESS_PI_IPC_SOCK", "Ops: tool / hook / classify"] },
+      { file: "pi_tools.ts", summary: "Dual-runtime installPiTools registers 8 harness tools for both the Pi extension and SDK hosts.", points: ["installPiTools: 8 tools", "Dual-runtime (extension + SDK)"] },
+      { file: "pi_turn.ts", summary: "Turn orchestration: /turn-setup, handback, isolated 'harness-ops' R40 classifier, virtual-model phase switching.", points: ["/turn-setup command", "handback + subtree_index", "'harness-ops' classifier (R40, report-only)", "Virtual-model phase switching"] }
+    ];
+    let activePiUnit = PI_UNITS[0].file;
+
+    function renderPiUnits() {
+      const btns = document.getElementById("pi-unit-buttons");
+      btns.innerHTML = PI_UNITS.map((u) => `<button type="button" data-pi-unit="${u.file}" class="px-2.5 py-1 rounded text-xs font-mono ${u.file === activePiUnit ? "h-btn-active" : "h-btn"}">${u.file}</button>`).join("");
+      btns.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { activePiUnit = b.dataset.piUnit; renderPiUnits(); }));
+      const u = PI_UNITS.find((x) => x.file === activePiUnit) || PI_UNITS[0];
+      document.getElementById("pi-unit-detail").innerHTML = `
+        <div class="font-mono h-accent">mods/shared/${u.file}</div>
+        <p class="leading-relaxed m-0">${u.summary}</p>
+        <div class="flex flex-wrap gap-1.5 font-mono">${u.points.map((p) => `<span class="h-inset px-2 py-0.5 rounded">${p}</span>`).join("")}</div>`;
+    }
+
     function renderTab1() {
+      renderPiUnits();
       document.getElementById("binary-cards").innerHTML = BINARIES.map((b) => `
         <article class="h-card rounded-lg p-4 space-y-2.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1160,6 +1203,27 @@
             }
           }
         };
+      } else if (currentJsonMode === "pi-models") {
+        payload = {
+          $schema: "https://pi.dev/schemas/models.json",
+          providers: {
+            "wire-profile": {
+              models: [{
+                type: "chat", name: askedModel.id, reasoning: true, input: ["text", "image"], contextWindow: 200000, maxTokens: 64000,
+                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, unit: "USD/Mtok" },
+                compat: { supportsTemperature: false, supportsMidConvoEffort: true }
+              }]
+            },
+            "wire-profile-g": {
+              models: [{
+                type: "chat", name: askedModel.id, reasoning: false, input: ["text"], contextWindow: 128000, maxTokens: 16000,
+                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, unit: "USD/Mtok" },
+                compat: { supportsTemperature: true, supportsMidConvoEffort: false }
+              }]
+            },
+            "harness-ops": { models: [{ type: "classifier", name: "harness-ops" }] }
+          }
+        };
       } else if (currentJsonMode === "tree") {
         payload = {
           schema: 1, default_pool: pool,
@@ -1238,7 +1302,7 @@
 
       document.getElementById("proxy-steps").innerHTML = p.steps.map((s) => `
         <div class="h-panel rounded-lg p-3 space-y-1">
-          <div class="text-xs font-mono h-accent">HOP / STEP ${s.n}</div>
+          <div class="text-xs font-mono h-accent">STEP ${s.n}</div>
           <div class="text-xs font-semibold">${s.title}</div>
           <p class="text-xs h-muted leading-relaxed m-0">${s.body}</p>
         </div>
