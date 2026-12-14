@@ -45,6 +45,7 @@ type DispatchRun struct {
 	scanGate     string
 	OutputSchema []byte
 	Owns         []string
+	Owner        ids.TaskRef
 	ContractDir  string
 	Live         bool
 	LiveDir      string
@@ -69,9 +70,9 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 	if id == "" {
 		id = NewDispatchID(hops[0].Agent, time.Now())
 	}
-	trace := placeInSubtree(Nest(subagents.Trace{Dispatch: id, Parent: run.parent, TaskKey: run.taskKey}),
+	trace := placeInSubtree(Nest(subagents.Trace{Dispatch: id, Parent: run.parent, TaskKey: run.taskKey, Owner: run.Owner}),
 		run.subtree.Role, hops[0].Runner)
-	env := withScanGateEnv(ChildEnv(id), run.scanGate)
+	env := withOwnerEnv(withScanGateEnv(ChildEnv(id), run.scanGate), trace.Owner)
 	spec := subagents.LaunchSpec{
 		Trace: trace, Route: hops[0],
 		Prompt: run.Prompt, Workdir: run.Workdir, Env: env, Tools: run.Tools,
@@ -86,6 +87,16 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 		spec.SystemPrompt = coordinatorPrompt(id, run.subtree.Worker, workerTimeout(ctx, run.timeout))
 	}
 	return runConfiguredDispatch(ctx, reg, run, hops, spec)
+}
+
+// withOwnerEnv replaces any owner entry in env with the plan task's ref when it is valid.
+func withOwnerEnv(env []string, owner ids.TaskRef) []string {
+	if !owner.IsValid() {
+		return env
+	}
+	prefix := subagents.OwnerEnv + "="
+	out := slices.DeleteFunc(slices.Clone(env), func(e string) bool { return strings.HasPrefix(e, prefix) })
+	return append(out, prefix+string(owner))
 }
 
 // placeInSubtree roots a middle's own sub-tree at level 1 and marks a leaf or pi run as a worker.
