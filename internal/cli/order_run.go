@@ -212,6 +212,8 @@ func renderPlanResult(streams verb.IO, format string, id ids.PlanID, out workflo
 func runScheduledOrder(
 	ctx context.Context, reg *agents.DriverRegistry, workdir string, ord subagents.Order,
 ) (subagents.Completion, error) {
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(ord.Budget.Deadline, 30*time.Minute))
+	defer cancel()
 	task := orderPrompt(ord)
 	rp, err := planOrderRoute(ctx, ord, task)
 	if err != nil {
@@ -232,7 +234,7 @@ func runScheduledOrder(
 }
 
 func planOrderRoute(ctx context.Context, ord subagents.Order, task string) (route.RoutePlan, error) {
-	runner := ord.Route.Runner
+	runner := cmp.Or(ord.Route.Runner, route.RunnerPi)
 	reviewer := ord.Brief != nil && ord.Brief.Role == subagents.RoleReviewer
 	if reviewer {
 		if runner != "" && runner != subagents.ReviewerRunner {
