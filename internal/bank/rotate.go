@@ -53,6 +53,12 @@ func RotateBank(bankDir string, now time.Time, opts RotateOptions) (RotateReport
 	if rep.HandoffsRotated, rep.HandoffsBytes, err = rotateHandoffs(bankDir, now, opts.HandoffMaxAge, opts.DryRun); err != nil {
 		return rep, err
 	}
+	n, size, err := rotatePlanHandoffs(bankDir, now, opts.HandoffMaxAge, opts.DryRun)
+	rep.HandoffsRotated += n
+	rep.HandoffsBytes += size
+	if err != nil {
+		return rep, err
+	}
 	if rep.HistorySectionsRotated, rep.HistoryArchiveFiles, err = rotateSessionHistory(bankDir, now, opts.HistoryMaxBytes, opts.DryRun); err != nil {
 		return rep, err
 	}
@@ -92,6 +98,37 @@ func rotateHandoffs(bankDir string, now time.Time, maxAge time.Duration, dryRun 
 		dst := uniqueArchiveTarget(dstDir, e.Name(), info.ModTime())
 		if err := movePreserveModTime(filepath.Join(srcDir, e.Name()), dst, info.ModTime()); err != nil {
 			return count, total, err
+		}
+		count++
+		total += info.Size()
+	}
+	return count, total, nil
+}
+
+// rotatePlanHandoffs archives retired plans/<repo>/handoffs files older than maxAge; open handoffs never move.
+func rotatePlanHandoffs(bankDir string, now time.Time, maxAge time.Duration, dryRun bool) (int, int64, error) {
+	cutoff := now.Add(-maxAge)
+	var count int
+	var total int64
+	for _, rel := range planHandoffs(bankDir) {
+		src := resolveRel(bankDir, rel)
+		info, err := os.Stat(src)
+		if err != nil || !info.Mode().IsRegular() || info.ModTime().After(cutoff) {
+			continue
+		}
+		raw, err := os.ReadFile(src)
+		if err != nil || !retiredHandoff(rel, string(raw)) {
+			continue
+		}
+		if !dryRun {
+			dstDir := filepath.Join(filepath.Dir(filepath.Dir(src)), "archive", "handoffs")
+			if err := os.MkdirAll(dstDir, 0o755); err != nil {
+				return count, total, fmt.Errorf("bank: create archive handoffs dir: %w", err)
+			}
+			dst := uniqueArchiveTarget(dstDir, filepath.Base(src), info.ModTime())
+			if err := movePreserveModTime(src, dst, info.ModTime()); err != nil {
+				return count, total, err
+			}
 		}
 		count++
 		total += info.Size()

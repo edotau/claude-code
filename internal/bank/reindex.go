@@ -119,7 +119,18 @@ func (s *Store) scanNotes(have map[string]docStat) ([]indexed, map[string]bool, 
 	var changed []indexed
 	var seen map[string]bool
 	scanned := 0
-	// Skip archive, legacy worktrees, and nested report bundles so memory.db stays focused on active notes.
+	visit := func(rel string, info fs.FileInfo) error {
+		scanned++
+		if old, ok := have[rel]; ok && old.size == info.Size() && old.modNS == info.ModTime().UnixNano() {
+			return nil
+		}
+		raw, err := os.ReadFile(s.abs(rel))
+		if err != nil {
+			return err
+		}
+		changed = append(changed, parseNote(rel, raw, info))
+		return nil
+	}
 	err := fsx.Walk(s.dir, []string{"archive", "worktrees"}, func(rel string, d fs.DirEntry) error {
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
@@ -131,24 +142,22 @@ func (s *Store) scanNotes(have map[string]docStat) ([]indexed, map[string]bool, 
 		if !strings.HasSuffix(rel, ".md") || isIndexFile(rel) {
 			return nil
 		}
-		scanned++
 		info, err := d.Info()
 		if err != nil {
 			return err
 		}
-		if old, ok := have[rel]; ok && old.size == info.Size() && old.modNS == info.ModTime().UnixNano() {
-			if seen != nil {
-				seen[rel] = true
-			}
-			return nil
-		}
-		raw, err := os.ReadFile(filepath.Join(s.dir, rel))
-		if err != nil {
-			return err
-		}
-		changed = append(changed, parseNote(rel, raw, info))
-		return nil
+		return visit(rel, info)
 	})
+	for _, rel := range planHandoffs(s.dir) {
+		if err != nil {
+			break
+		}
+		info, statErr := os.Stat(s.abs(rel))
+		if statErr != nil {
+			continue
+		}
+		err = visit(rel, info)
+	}
 	return changed, seen, scanned, err
 }
 
@@ -167,6 +176,9 @@ func (s *Store) collectSeenPaths() map[string]bool {
 		}
 		return nil
 	})
+	for _, rel := range planHandoffs(s.dir) {
+		seen[rel] = true
+	}
 	return seen
 }
 
@@ -181,7 +193,7 @@ func (s *Store) syncPathsHeld(ctx context.Context, paths []string) (ReindexStats
 			continue
 		}
 		seen[rel] = true
-		abs := filepath.Join(s.dir, filepath.FromSlash(rel))
+		abs := s.abs(rel)
 		info, err := os.Stat(abs)
 		if errors.Is(err, os.ErrNotExist) {
 			toDelete = append(toDelete, rel)
