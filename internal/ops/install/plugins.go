@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
+	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
 // claudePlugin is one row of `claude plugin list --json`.
@@ -62,7 +63,7 @@ func nativeClaude() string {
 	if err != nil {
 		return ""
 	}
-	return findNativeBinary("claude", filepath.Join(home, ".claude", "bin"))
+	return paths.NativeBinary("claude", filepath.Join(home, ".claude", "bin"))
 }
 
 // claudeCLI runs native claude on the install's config directory within limit; the default directory sets no

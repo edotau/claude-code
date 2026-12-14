@@ -48,13 +48,12 @@ func DefaultItems() []Item {
 	return []Item{
 		{Group: "PROVIDERS", Command: "anthropic", Summary: "start Claude Code on Anthropic or an Anthropic profile"},
 		{Group: "PROVIDERS", Command: "databricks", Summary: "Databricks profiles, check and login"},
-		{Group: "PROVIDERS", Command: "gateway", Summary: "resolve model routes and loopback proxy"},
 		{Group: "AGENTS", Command: "claude", Summary: "start Claude Code on its own login or a provider profile"},
 		{Group: "AGENTS", Command: "codex", Summary: "start the Codex CLI on its own login or a provider profile"},
 		{Group: "AGENTS", Command: "copilot", Summary: "start the Copilot CLI on its own login or a provider profile"},
-		{Group: "AGENTS", Command: "desktop", Summary: "open Claude Code, Antigravity or Codex in Desktop, IDE or VS Code"},
 		{Group: "AGENTS", Command: "gemini", Summary: "start agy (Gemini) on its own login or a provider profile"},
 		{Group: "AGENTS", Command: "opencode", Summary: "start OpenCode on its own login or a provider profile"},
+		{Group: "AUTH", Command: "gateway", Summary: "resolve model routes and loopback proxy"},
 		{Group: "AUTH", Command: "network", Summary: "web search, page fetch and browser open/status"},
 		{Group: "AUTH", Command: "remote", Summary: "list, probe and run commands over tailnet ssh"},
 		{Group: "AUTH", Command: "tailscale", Summary: "tailnet status, machines, exit node and routes"},
@@ -65,6 +64,7 @@ func DefaultItems() []Item {
 		{Group: "SETTINGS", Command: "configure", Summary: "settings fmt/backup/restore, theme, editors"},
 		{Group: "SETTINGS", Command: "install", Summary: "build binaries, seed settings and create links"},
 		{Group: "SETTINGS", Command: "storage", Summary: "mount the encrypted Drive vault read-only"},
+		{Group: DefaultGroup, Command: "desktop", Summary: "open Claude Code, Antigravity or Codex in Desktop, IDE or VS Code"},
 	}
 }
 

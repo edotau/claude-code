@@ -19,63 +19,26 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
+	"github.com/edotau/claude-code/internal/driver/gemini"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
-// lookVendor skips <config dir>/bin on PATH and prefers the auto-managed ~/.gemini/bin/agy hub binary for agy.
+// lookVendor finds the native binary past every harness shim; agy prefers the auto-managed ~/.gemini/bin/agy hub.
 func lookVendor(name string) (string, error) {
-	pathFound := lookVendorOnPath(name)
+	var found string
 	if name == "agy" {
-		if hub := agyManagedHubBin(); hub != "" && (pathFound == "" || isUnderUserHome(pathFound)) {
-			return hub, nil
-		}
+		home, _ := os.UserHomeDir()
+		found = gemini.NativeBinary(home)
+	} else {
+		found = paths.NativeBinary(name)
 	}
-	if pathFound != "" {
-		return pathFound, nil
+	if found != "" {
+		return found, nil
 	}
 	return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
-}
-
-func lookVendorOnPath(name string) string {
-	shimDir := filepath.Join(paths.ConfigDir(), "bin")
-	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		if !filepath.IsAbs(dir) || filepath.Clean(dir) == shimDir {
-			continue
-		}
-		path, err := exec.LookPath(filepath.Join(dir, name))
-		if err != nil {
-			continue
-		}
-		if real, err := filepath.EvalSymlinks(path); err == nil && filepath.Dir(real) == shimDir {
-			continue
-		}
-		return path
-	}
-	return ""
-}
-
-func agyManagedHubBin() string {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return ""
-	}
-	p := filepath.Join(home, ".gemini", "bin", "agy")
-	if isExecutableFile(p) {
-		return p
-	}
-	return ""
-}
-
-func isUnderUserHome(path string) bool {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return false
-	}
-	rel, err := filepath.Rel(filepath.Clean(home), filepath.Clean(path))
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func (lf launchFlags) guiKind() string {

@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
+	"github.com/edotau/claude-code/internal/driver/gemini"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
@@ -955,8 +955,8 @@ func retireOpencodeBuiltin(o Options, agentDir, stem string, dryRun bool) []Step
 	return steps
 }
 
-// shimMarker opens every launcher shim this install writes; a file without it is someone else's and is moved aside.
-const shimMarker = "#!/bin/sh\n# Written by claude-code install"
+// shimMarker opens every launcher shim this install writes; a file without it is someone else's.
+const shimMarker = paths.ShimMarker
 
 // syncLauncherShim writes <binDir>/<name>, a script that re-enters `claude-code <verb> --launcher`.
 func syncLauncherShim(o Options, name, verb, home, binDir, bin string, dryRun bool) *Step {
@@ -984,6 +984,10 @@ func syncLauncherShim(o Options, name, verb, home, binDir, bin string, dryRun bo
 	switch {
 	case err == nil && !foreign && string(prev) == want:
 		step.Status = Unchanged
+		return &step
+	case foreign && cleanBin != filepath.Join(home, ".claude", "bin"):
+		// A vendor binary outside the harness bin is the native one; moving it aside left no native to run.
+		step.Status, step.Reason = Unchanged, "kept native "+name+" at "+step.Path
 		return &step
 	case foreign:
 		step.Reason += "; the " + name + " found there moves to " + shimBackupDir(o)
@@ -1044,31 +1048,12 @@ func writeLauncherShim(o Options, step Step, want []byte, foreign bool) *Step {
 	return &step
 }
 
+// findNativeBinaryForHome skips skipDir and every harness shim, so a shim never names another shim as native.
 func findNativeBinaryForHome(name, home, skipDir string) string {
-	if name == "agy" && home != "" {
-		hub := filepath.Join(home, ".gemini", "bin", "agy")
-		if info, err := os.Stat(hub); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
-			return hub
-		}
+	if name == "agy" {
+		return gemini.NativeBinary(home, skipDir)
 	}
-	return findNativeBinary(name, skipDir)
-}
-
-func findNativeBinary(name, skipDir string) string {
-	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		if !filepath.IsAbs(dir) || filepath.Clean(dir) == skipDir {
-			continue
-		}
-		p, err := exec.LookPath(filepath.Join(dir, name))
-		if err != nil {
-			continue
-		}
-		if real, err := filepath.EvalSymlinks(p); err == nil && filepath.Clean(filepath.Dir(real)) == skipDir {
-			continue
-		}
-		return p
-	}
-	return ""
+	return paths.NativeBinary(name, skipDir)
 }
 
 func writeProjectedFile(o Options, name, path string, want []byte, replace, dryRun bool) Step {

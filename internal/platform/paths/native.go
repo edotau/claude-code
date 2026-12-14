@@ -1,0 +1,57 @@
+package paths
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// ShimMarker opens every launcher shim `claude-code install` writes; resolvers treat such a file as not native.
+const ShimMarker = "#!/bin/sh\n# Written by claude-code install"
+
+// shimMaxBytes is larger than any shim install writes; vendor binaries at the same paths run to hundreds of MB.
+const shimMaxBytes = 4096
+
+// NativeBinary finds name on PATH as its vendor installed it, or "" when none is there. It skips <config dir>/bin,
+// each of skipDirs, links resolving into those directories and every harness shim, so a shim in one directory never
+// names a shim in another as the native binary (that loop execs the launcher forever).
+func NativeBinary(name string, skipDirs ...string) string {
+	skip := map[string]bool{filepath.Join(ConfigDir(), "bin"): true}
+	for _, d := range skipDirs {
+		if d != "" {
+			skip[filepath.Clean(d)] = true
+		}
+	}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if !filepath.IsAbs(dir) || skip[filepath.Clean(dir)] {
+			continue
+		}
+		p, err := exec.LookPath(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		if real, err := filepath.EvalSymlinks(p); err == nil && skip[filepath.Dir(real)] {
+			continue
+		}
+		if IsHarnessShim(p) {
+			continue
+		}
+		return p
+	}
+	return ""
+}
+
+// IsHarnessShim reports whether path, after links, is a launcher shim written by `claude-code install`.
+func IsHarnessShim(path string) bool {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(real)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > shimMaxBytes {
+		return false
+	}
+	data, err := os.ReadFile(real)
+	return err == nil && strings.HasPrefix(string(data), ShimMarker)
+}
