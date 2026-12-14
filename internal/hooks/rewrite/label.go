@@ -13,6 +13,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/provider/routing/classify"
@@ -135,7 +136,11 @@ func jevRosterAdvisory(ctx context.Context, stateDir, subagent, prompt string) s
 	if !active {
 		return ""
 	}
-	v, err := classify.ClassifyAgent(ctx, ep, jevRosterBudget, classify.AgentRequest{Prompt: prompt})
+	v, err := classify.ClassifyAgent(ctx, ep, jevRosterBudget, classify.AgentRequest{
+		Prompt:    prompt,
+		Table:     classify.OpenSemanticTable(stateDir),
+		AgentsDir: filepath.Join(paths.ConfigDir(), "agents"),
+	})
 	if err != nil || !v.Advisory || strings.EqualFold(v.AgentType, "claude") {
 		return ""
 	}

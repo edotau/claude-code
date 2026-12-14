@@ -245,14 +245,27 @@ func applyDispatchRoster(df *dispatchFlags, errw io.Writer) {
 	df.agent = cmp.Or(strings.TrimSpace(df.agent), string(route.AgentClaude))
 }
 
-// applyJevAgentSelect runs the opt-in System One agent_select classifier and fails open to the default agent.
+// applyJevAgentSelect runs semantic gating then opt-in System One agent_select, failing open to the default agent.
 func applyJevAgentSelect(df *dispatchFlags, explicitAuto bool, errw io.Writer) {
 	stateDir := paths.StateDir()
+	req := classify.AgentRequest{
+		Prompt:    df.rf.Task,
+		Role:      df.role,
+		Table:     classify.OpenSemanticTable(stateDir),
+		AgentsDir: filepath.Join(paths.ConfigDir(), "agents"),
+	}
 	ep, active, _ := proc.JevGuard(stateDir, "agent-routing")
-	if !active {
-		if !explicitAuto {
-			return
+	if !active && !explicitAuto {
+		return
+	}
+	if v, ok := classify.ClassifyAgentSemantic(req); ok {
+		df.agentType, df.agent = v.AgentType, string(v.Agent)
+		if errw != nil {
+			fmt.Fprintf(errw, "claude-code agents dispatch: semantic agent_select -> %s (cos=%.2f)\n", v.AgentType, v.TopProb)
 		}
+		return
+	}
+	if !active {
 		if _, held := proc.ActiveTrainingHold(proc.TrainingHoldPath(stateDir)); held {
 			return
 		}
@@ -260,9 +273,8 @@ func applyJevAgentSelect(df *dispatchFlags, explicitAuto bool, errw io.Writer) {
 			ep = opt.Endpoint
 		}
 	}
-	v, err := classify.ClassifyAgent(context.Background(), ep, classify.DefaultAgentTimeout, classify.AgentRequest{
-		Prompt: df.rf.Task, Role: df.role,
-	})
+	req.Table = nil // semantic gate already ran above
+	v, err := classify.ClassifyAgent(context.Background(), ep, classify.DefaultAgentTimeout, req)
 	if err != nil || !v.Accepted {
 		return
 	}

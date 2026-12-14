@@ -182,7 +182,10 @@
         "noul_yes": 0.7,
         "noul_no": 0.3,
         "deep_score_min": 0.65,
-        "fast_score_min": 0.7
+        "fast_score_min": 0.7,
+        "semantic_confident_min": 0.55,
+        "semantic_margin_min": 0.15,
+        "semantic_fallback_min": 0.42
       }
     },
     "skill_suggest": {
@@ -548,7 +551,9 @@
         "risk_flag_min": 0.45,
         "bug_min": 0.3,
         "style_match_min": 0.5,
-        "dedupe_min": 0.75
+        "dedupe_min": 0.75,
+        "semantic_pair_min": 0.12,
+        "semantic_dedupe_min": 0.88
       }
     },
     "handback_verify": {
@@ -945,7 +950,10 @@
         "needs_specialist_min": 0.7,
         "choice_min_prob": 0.75,
         "advisory_min_prob": 0.8,
-        "margin_min": 1.5
+        "margin_min": 1.5,
+        "semantic_confident_min": 0.55,
+        "semantic_margin_min": 0.15,
+        "semantic_advisory_min": 0.65
       }
     }
   }

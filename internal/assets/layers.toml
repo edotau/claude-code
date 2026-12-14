@@ -50,6 +50,9 @@ external = "std"
   dir   = "internal/platform/logx"
   about = "structured slog wrapper, level control, and canonical agent/dispatch log attributes"
   [[layer.sub]]
+  dir   = "internal/platform/semroute"
+  about = "WordPiece tokenizer, SEMT1 int8 static embedding reader, and cosine route gate"
+  [[layer.sub]]
   dir   = "internal/assets"
   about = "embedded data (defaults, templates, rule files)"
 

@@ -476,7 +476,7 @@ func DedupeSemantic(ctx context.Context, client *jev.Client, findings []subagent
 	}
 	dedupeMin := contract.Threshold("dedupe_min", defaultDedupeMin)
 	droppedLists, err := parallel.Map(ctx, verifyWorkers, groups, func(c context.Context, g fileGroup) ([]int, error) {
-		return dedupeFileGroup(c, client, sameQ, dedupeMin, g), nil
+		return dedupeFileGroup(c, client, contract, sameQ, dedupeMin, g), nil
 	})
 	if err != nil {
 		return ordered
@@ -605,9 +605,12 @@ func groupByFile(ordered []subagents.Finding) []fileGroup {
 }
 
 func dedupeFileGroup(
-	ctx context.Context, client *jev.Client, sameQ jev.Question, dedupeMin float64, g fileGroup,
+	ctx context.Context, client *jev.Client, contract jev.Contract, sameQ jev.Question, dedupeMin float64, g fileGroup,
 ) []int {
-	pairs := buildPairs(len(g.findings), maxDedupePairs)
+	pairs, autoDropped := prefilterDedupePairs(ctx, contract, g)
+	if len(pairs) == 0 {
+		return autoDropped
+	}
 	questions := make(map[string]jev.Question, len(pairs))
 	for idx, p := range pairs {
 		questions[sameIssueKey(idx)] = pairQuestion(sameQ, g.findings[p.i], g.findings[p.j])
@@ -621,9 +624,9 @@ func dedupeFileGroup(
 	}
 	resp, err := client.Ask(ctx, req)
 	if err != nil {
-		return nil
+		return autoDropped
 	}
-	return collectDropped(g.indices, pairs, resp.Answers, dedupeMin)
+	return append(autoDropped, collectDropped(g.indices, pairs, resp.Answers, dedupeMin)...)
 }
 
 func buildPairs(n, limit int) []indexPair {

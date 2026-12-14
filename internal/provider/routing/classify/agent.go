@@ -11,6 +11,7 @@ import (
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/jev"
+	"github.com/edotau/claude-code/internal/platform/semroute"
 )
 
 // DefaultAgentTimeout bounds System One roster classification so interactive hooks and dispatches fail open fast.
@@ -34,6 +35,8 @@ type AgentRequest struct {
 	Role      string
 	HostAgent string
 	Files     []string
+	Table     *semroute.Table
+	AgentsDir string
 }
 
 // AgentVerdict holds the calibrated roster selection and advisory gates from agent_select.
@@ -57,6 +60,9 @@ func ClassifyAgent(
 	contract, err := loadAgentContract()
 	if err != nil {
 		return AgentVerdict{}, err
+	}
+	if v, ok := ClassifyAgentSemantic(req); ok {
+		return v, nil
 	}
 	client, err := jev.NewClient(cmp.Or(endpoint, DefaultJevEndpoint), cmp.Or(timeout, DefaultAgentTimeout))
 	if err != nil {

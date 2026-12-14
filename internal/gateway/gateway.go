@@ -302,7 +302,7 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 // jevClassifyTimeout matches jev.DefaultTimeout (1500ms) while keeping gateway.go within the 25-import cap.
 const jevClassifyTimeout = 1500 * time.Millisecond
 
-// classifyTaskTier routes non-empty tasks through System One when "jev" is configured, failing open to FastHeuristic.
+// classifyTaskTier routes non-empty tasks through System One when "jev" is configured, failing open to semantic/fast.
 func classifyTaskTier(ctx context.Context, tbl *table.Table, endpoint, task string) route.Tier {
 	if tbl == nil || !slices.Contains(tbl.Classifier(), "jev") || strings.TrimSpace(task) == "" {
 		return ""
@@ -317,7 +317,7 @@ func classifyTaskTier(ctx context.Context, tbl *table.Table, endpoint, task stri
 	if err != nil {
 		return ""
 	}
-	return classify.NewClassifier(jc).Classify(ctx, task).Tier
+	return classify.NewClassifier(jc).WithSemantic(classify.OpenSemanticTable(paths.StateDir())).Classify(ctx, task).Tier
 }
 
 func overlayFromFlags(agent string, rf ResolveFlags) route.Overlay {
