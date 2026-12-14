@@ -39,10 +39,14 @@ func (r BriefRole) IsValid() bool {
 // DispatchIDEnv names the dispatch a process runs inside; its record holds the trace and depth.
 const DispatchIDEnv = "CLAUDE_CODE_DISPATCH_ID"
 
-// Trace retains work IDs, absolute dispatch ancestry, subtree-local level, and the executing worker identity.
+// OwnerEnv names the plan task a process works on; a session outside a plan task has none.
+const OwnerEnv = "CLAUDE_CODE_OWNER"
+
+// Trace retains work IDs, the plan task (Owner) stable across reruns, dispatch ancestry, level, and worker identity.
 type Trace struct {
 	Run        ids.RunID      `json:"run,omitempty"`
 	Order      ids.OrderID    `json:"order,omitempty"`
+	Owner      ids.TaskRef    `json:"owner,omitempty"`
 	Stage      ids.StageID    `json:"stage,omitempty"`
 	Step       ids.StepID     `json:"step,omitempty"`
 	Dispatch   ids.DispatchID `json:"dispatch,omitempty"`
@@ -68,6 +72,44 @@ func (t Trace) Child(dispatch ids.DispatchID) Trace {
 	t.Worker = false
 	t.TakeoverOf = ""
 	return t
+}
+
+// HitKind names the record type an OwnerHit points at.
+type HitKind string
+
+// Owner hit kinds.
+const (
+	HitDispatch HitKind = "dispatch"
+	HitRun      HitKind = "run"
+	HitLane     HitKind = "lane"
+	HitReceipt  HitKind = "receipt"
+	HitCommit   HitKind = "commit"
+	HitHandoff  HitKind = "handoff"
+	HitReview   HitKind = "review"
+)
+
+// IsValid reports a defined hit kind.
+func (k HitKind) IsValid() bool {
+	switch k {
+	case HitDispatch, HitRun, HitLane, HitReceipt, HitCommit, HitHandoff, HitReview:
+		return true
+	}
+	return false
+}
+
+// OwnerHit is one record that carries the owner it was found under.
+type OwnerHit struct {
+	Kind   HitKind   `json:"kind"`
+	ID     string    `json:"id"`
+	At     time.Time `json:"at,omitzero"`
+	Detail string    `json:"detail,omitempty"`
+}
+
+// OwnerTrace is the output of plan trace: every record found for one plan task.
+type OwnerTrace struct {
+	Schema int         `json:"schema"`
+	Owner  ids.TaskRef `json:"owner"`
+	Hits   []OwnerHit  `json:"hits"`
 }
 
 // RunKind names the source of a run's work definitions.
