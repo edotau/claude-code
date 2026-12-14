@@ -25,7 +25,7 @@ const maxPromptNeighbors = 2
 // onPrompt settles a handoff offered at this session's start, retires its own compaction handoff, then recalls notes.
 func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
 	note, sysMsg := h.settleOffer(ctx, in.SessionID)
-	h.retireOwnHandoff(in.SessionID)
+	h.retireOwnHandoff(in.SessionID, in.CWD)
 	dec, err := h.recallPrompt(ctx, in)
 	if note != "" {
 		if dec.Action == event.ActionContext {

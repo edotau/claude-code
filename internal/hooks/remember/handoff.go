@@ -411,11 +411,11 @@ func withHeader(text, header string) string {
 }
 
 // sessionHandoff is the newest handoff written for this session, or "" when there is none.
-func (h *handler) sessionHandoff(session string) string {
+func (h *handler) sessionHandoff(session, cwd string) string {
 	if session == "" {
 		return ""
 	}
-	matches, _ := filepath.Glob(filepath.Join(h.handoffFolder(""), "*-session-"+sessionSlug(session)+".md"))
+	matches, _ := filepath.Glob(filepath.Join(h.handoffFolder(cwd), "*-session-"+sessionSlug(session)+".md"))
 	if len(matches) == 0 {
 		return ""
 	}

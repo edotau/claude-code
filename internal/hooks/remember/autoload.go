@@ -174,7 +174,14 @@ func (h *handler) claimOffered(path, session string) (note, sysMsg string, done 
 		sysMsg = fmt.Sprintf("handoff: %s was taken by session %s; skipping", filepath.Base(path), sessionSlug(taker))
 		return note, sysMsg, true
 	}
-	if hdr.Status != memo.HandoffOpen || slices.ContainsFunc(hdr.Loads, func(l memo.HandoffLoad) bool { return l.Session == session }) {
+	if hdr.Status != memo.HandoffOpen {
+		h.autoloadNote("skip", path, session, "status "+string(hdr.Status))
+		note = fmt.Sprintf("The handoff loaded at this session's start (%s) is now %s; do not run its Next items.",
+			path, hdr.Status)
+		sysMsg = fmt.Sprintf("handoff: %s is %s; skipping", filepath.Base(path), hdr.Status)
+		return note, sysMsg, true
+	}
+	if slices.ContainsFunc(hdr.Loads, func(l memo.HandoffLoad) bool { return l.Session == session }) {
 		return "", "", true
 	}
 	if !h.rewriteHeader(path, string(raw), session, func(text string) (string, bool) { return memo.HandoffHeader{}.WithLoad(text, h.newLoad(session)) }) {
@@ -206,8 +213,8 @@ func (h *handler) newLoad(session string) memo.HandoffLoad {
 // retireOwnHandoff marks this session's compaction handoff superseded by itself at a prompt after the compaction: the
 // session kept going, so the handoff was its own resume point and is not left for the next session. A handoff another
 // start was offered stays with that session; a later compaction rewrites the file open.
-func (h *handler) retireOwnHandoff(session string) {
-	path := h.sessionHandoff(session)
+func (h *handler) retireOwnHandoff(session, cwd string) {
+	path := h.sessionHandoff(session, cwd)
 	if path == "" {
 		return
 	}

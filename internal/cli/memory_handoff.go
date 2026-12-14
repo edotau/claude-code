@@ -81,10 +81,11 @@ func runHandoffTargets(args []string, streams verb.IO) int {
 }
 
 func handoffDir(repo string) string {
-	if repo != "" {
+	res := paths.ResolvePlans(paths.RepoRootOrDir(""), "", "", nil)
+	if repo != "" && res.PlansSource == paths.SourceDefault {
 		return filepath.Join(paths.ConfigDir(), "plans", repo, "handoffs")
 	}
-	return paths.ResolvePlans(paths.RepoRootOrDir(""), "", "", nil).Handoffs
+	return res.Handoffs
 }
 
 func runHandoffList(args []string, streams verb.IO) int {
