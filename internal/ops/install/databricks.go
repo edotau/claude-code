@@ -9,9 +9,8 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/host"
+	"github.com/edotau/claude-code/internal/platform/paths"
 )
-
-const databricksInstallTag = "Written by claude-code install"
 
 // FindNativeDatabricks resolves the vendor databricks CLI on PATH or standard install prefixes, skipping harness shims.
 func FindNativeDatabricks(home, shimDir string) string {
@@ -39,7 +38,7 @@ func FindNativeDatabricks(home, shimDir string) string {
 func RenderDatabricksShim(claudeCodeBin, nativeDatabricksBin string) []byte {
 	cc := shDoubleQuote(claudeCodeBin)
 	native := shDoubleQuote(nativeDatabricksBin)
-	script := fmt.Sprintf(shimMarker+" (edits are overwritten); native databricks is %s.\n"+
+	script := fmt.Sprintf(shimHead+"native databricks is %s.\n"+
 		"export DATABRICKS_CLI_DISABLE_TELEMETRY=\"${DATABRICKS_CLI_DISABLE_TELEMETRY:-1}\"\n"+
 		"cc=%s\n"+
 		"case \"${1:-}\" in\n"+
@@ -72,14 +71,14 @@ func syncGlobalShims(o Options, home, binDir, bin string, dryRun bool) []Step {
 
 // RenderDesktopShim returns the POSIX shell wrapper delegating `desktop` to `claude-code desktop`.
 func RenderDesktopShim(claudeCodeBin string) []byte {
-	script := fmt.Sprintf("%s unified desktop UI launcher.\n"+
+	script := fmt.Sprintf(shimHead+"unified desktop UI launcher.\n"+
 		"cc=%s\n"+
 		"if [ ! -x \"$cc\" ]; then\n"+
 		"  echo \"desktop: $cc is missing\" >&2\n"+
 		"  exit 1\n"+
 		"fi\n"+
 		"exec \"$cc\" desktop \"$@\"\n",
-		shimMarker, shDoubleQuote(claudeCodeBin))
+		shDoubleQuote(claudeCodeBin))
 	return []byte(script)
 }
 
@@ -190,18 +189,7 @@ func isNativeDatabricks(path, cleanShim, claudeBin string) bool {
 	if real, err := filepath.EvalSymlinks(path); err == nil && isSkippedShimDir(filepath.Dir(real), cleanShim, claudeBin) {
 		return false
 	}
-	return !fileHeadContains(path, databricksInstallTag)
-}
-
-func fileHeadContains(path, needle string) bool {
-	f, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = f.Close() }()
-	var buf [4096]byte
-	n, _ := io.ReadFull(f, buf[:])
-	return n > 0 && bytes.Contains(buf[:n], []byte(needle))
+	return !paths.IsHarnessShim(path)
 }
 
 // isCompiledBinary checks ELF, Mach-O (32/64/universal), and PE headers so a real vendor binary is never replaced.

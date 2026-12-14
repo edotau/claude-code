@@ -22,9 +22,9 @@ const (
 
 var reArgPositional = regexp.MustCompile(`\$[1-9]\b`)
 
-// IsMigratedMirror reports whether raw carries a claude-code migration or agents-sync provenance header.
+// IsMigratedMirror reports whether raw opens with the header RenderRule writes; a mirror is never read as a source.
 func IsMigratedMirror(raw []byte) bool {
-	return vendorcfg.HasSyncProvenance(raw)
+	return strings.HasPrefix(strings.TrimSpace(string(raw)), provenancePrefix)
 }
 
 // ParseSkillMarkdown parses a SKILL.md document into a neutral Skill.

@@ -159,7 +159,7 @@ func installSteps(ctx context.Context, a installArgs) []install.Step {
 		}
 	}
 	if liveSync {
-		steps = append(steps, install.SyncAgentHarnessWith(a.opts.Root, a.opts.BinDir, a.opts.BackupDir, "all", a.opts.Replace, a.dryRun)...)
+		steps = append(steps, install.SyncAgentHarnessWith(a.opts.Root, a.opts.BinDir, a.opts.BackupDir, "all", a.dryRun)...)
 		steps = append(steps, syncDatabricksVendorSteps(ctx, "all", a.dryRun, false)...)
 	}
 	return steps
@@ -270,7 +270,7 @@ func runAgentsSync(ctx context.Context, args []string, streams verb.IO) int {
 	if err != nil {
 		return verb.FailRuntime(streams, "agents sync", err)
 	}
-	steps = append(steps, install.SyncAgentHarnessWith(root, binDir, filepath.Join(root, "state", "backups", "settings"), *agent, *replace, *dryRun)...)
+	steps = append(steps, install.SyncAgentHarnessWith(root, binDir, filepath.Join(root, "state", "backups", "settings"), *agent, *dryRun)...)
 	steps = append(steps, syncDatabricksVendorSteps(ctx, *agent, *dryRun, false)...)
 	hooks, err := agentHookSteps(ctx, root, *agent, *dryRun)
 	if err != nil {

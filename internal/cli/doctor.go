@@ -257,7 +257,7 @@ func checkAgentSync(ctx context.Context) []doctor.Finding {
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.StatusWarn, Summary: "agent sync not checked", Detail: err.Error()}}
 	}
-	steps := install.SyncAgentHarnessWith(root, binDir, filepath.Join(root, "state", "backups", "settings"), "all", false, true)
+	steps := install.SyncAgentHarnessWith(root, binDir, filepath.Join(root, "state", "backups", "settings"), "all", true)
 	steps = append(steps, syncDatabricksVendorSteps(ctx, "all", true, false)...)
 	var drifted []string
 	for _, s := range steps {

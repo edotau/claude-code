@@ -50,16 +50,16 @@ func mustWrite(t *testing.T, path, content string) {
 
 func TestSyncAgentHarnessIdempotentAndProvenance(t *testing.T) {
 	home, root, binDir, backupDir := seedSyncTestHome(t)
-	steps := SyncAgentHarnessWith(root, binDir, backupDir, "all", false, false)
+	steps := SyncAgentHarnessWith(root, binDir, backupDir, "all", false)
 	for _, s := range steps {
 		if s.Status == Failed {
 			t.Fatalf("step %s (%s) failed: %s", s.Name, s.Path, s.Reason)
 		}
 	}
-	// Hand-authored ~/.codex/AGENTS.md is kept without --replace.
+	// Sync owns its target paths (owner, 2026-12-14): a differing ~/.codex/AGENTS.md is overwritten.
 	codexRules, _ := os.ReadFile(filepath.Join(home, ".codex", "AGENTS.md"))
-	if strings.TrimSpace(string(codexRules)) != "hand authored" {
-		t.Fatalf("hand-authored codex AGENTS.md overwritten without --replace: %q", string(codexRules))
+	if strings.TrimSpace(string(codexRules)) == "hand authored" {
+		t.Fatalf("codex AGENTS.md was not synced: %q", string(codexRules))
 	}
 	// Dead ~/.gemini/agents/stale.md is retired and self-relay gemini.md is omitted.
 	if _, err := os.Stat(filepath.Join(home, ".gemini", "agents", "stale.md")); !os.IsNotExist(err) {
@@ -71,9 +71,8 @@ func TestSyncAgentHarnessIdempotentAndProvenance(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".gemini", "config", "agents", "claude.md")); err != nil {
 		t.Fatalf("missing ~/.gemini/config/agents/claude.md: %v", err)
 	}
-	// --replace overwrites hand-authored mirror, then dry-run reports all Unchanged.
-	SyncAgentHarnessWith(root, binDir, backupDir, "all", true, false)
-	dry := SyncAgentHarnessWith(root, binDir, backupDir, "all", false, true)
+	// A second run, dry, reports every step Unchanged.
+	dry := SyncAgentHarnessWith(root, binDir, backupDir, "all", true)
 	for _, s := range dry {
 		if s.Status != Unchanged {
 			t.Fatalf("second run not idempotent: %s (%s) = %s (%s)", s.Name, s.Path, s.Status, s.Reason)
@@ -83,7 +82,7 @@ func TestSyncAgentHarnessIdempotentAndProvenance(t *testing.T) {
 
 func TestSyncAgentHarnessMCPAllFiveConfigs(t *testing.T) {
 	home, root, binDir, backupDir := seedSyncTestHome(t)
-	SyncAgentHarnessWith(root, binDir, backupDir, "all", true, false)
+	SyncAgentHarnessWith(root, binDir, backupDir, "all", false)
 	checks := []struct {
 		path string
 		want string
@@ -117,7 +116,7 @@ func TestSyncAgentHarnessRespectsCodexHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustWrite(t, coworker, "name = \"coworker\"\n")
-	steps := SyncAgentHarnessWith(root, binDir, backupDir, "codex", true, false)
+	steps := SyncAgentHarnessWith(root, binDir, backupDir, "codex", false)
 	for _, s := range steps {
 		if s.Status == Failed {
 			t.Fatalf("step %s (%s) failed: %s", s.Name, s.Path, s.Reason)

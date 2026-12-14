@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-// ShimMarker opens every launcher shim `claude-code install` writes; resolvers treat such a file as not native.
-const ShimMarker = "#!/bin/sh\n# Written by claude-code install"
+// ShimExec starts the line every shim `claude-code install` writes re-enters the launcher with (`exec "$cc" <verb>`).
+const ShimExec = `exec "$cc" `
 
 // shimMaxBytes is larger than any shim install writes; vendor binaries at the same paths run to hundreds of MB.
 const shimMaxBytes = 4096
@@ -42,7 +42,7 @@ func NativeBinary(name string, skipDirs ...string) string {
 	return ""
 }
 
-// IsHarnessShim reports whether path, after links, is a launcher shim written by `claude-code install`.
+// IsHarnessShim reports whether path, after links, is a small POSIX script that re-enters `claude-code`.
 func IsHarnessShim(path string) bool {
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -53,5 +53,11 @@ func IsHarnessShim(path string) bool {
 		return false
 	}
 	data, err := os.ReadFile(real)
-	return err == nil && strings.HasPrefix(string(data), ShimMarker)
+	return err == nil && IsShimScript(data)
+}
+
+// IsShimScript reports whether data is a `#!/bin/sh` script that execs `"$cc" <verb>`; vendor scripts have no `$cc`.
+func IsShimScript(data []byte) bool {
+	s := string(data)
+	return strings.HasPrefix(s, "#!/bin/sh\n") && strings.Contains(s, ShimExec)
 }

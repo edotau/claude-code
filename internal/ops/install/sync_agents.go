@@ -23,7 +23,7 @@ import (
 const agyRuleBudgetBytes = 80 * 1024
 
 // SyncAgentHarnessWith reconciles instructions, rules, subagents, MCP configs, and launcher shims for agentFilter.
-func SyncAgentHarnessWith(root, binDir, backupDir, agentFilter string, replace, dryRun bool) []Step {
+func SyncAgentHarnessWith(root, binDir, backupDir, agentFilter string, dryRun bool) []Step {
 	filter := normalizeAgentFilter(agentFilter)
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
@@ -32,16 +32,16 @@ func SyncAgentHarnessWith(root, binDir, backupDir, agentFilter string, replace, 
 	bin := filepath.Join(binDir, "claude-code")
 	o := Options{BackupDir: backupDir}
 	var steps []Step
-	steps = append(steps, syncInstructions(o, root, home, filter, replace, dryRun)...)
+	steps = append(steps, syncInstructions(o, root, home, filter, dryRun)...)
 	if matchAgent(filter, "gemini") {
 		if s := syncAntigravitySkillsManifest(o, home, dryRun); s != nil {
 			steps = append(steps, *s)
 		}
 		steps = append(steps, retireRedundantAntigravitySkillLinks(o, root, home, dryRun)...)
 		steps = append(steps, retireDeadSkillLinks(root, home, dryRun)...)
-		steps = append(steps, syncAntigravityRules(o, root, home, replace, dryRun)...)
+		steps = append(steps, syncAntigravityRules(o, root, home, dryRun)...)
 	}
-	steps = append(steps, syncSubagents(o, root, home, filter, replace, dryRun)...)
+	steps = append(steps, syncSubagents(o, root, home, filter, dryRun)...)
 	steps = append(steps, syncHarnessMCPs(o, home, bin, filter, dryRun)...)
 	if matchAgent(filter, "gemini") {
 		if s := syncAntigravityCLISettings(o, home, bin, dryRun); s != nil {
@@ -55,13 +55,13 @@ func SyncAgentHarnessWith(root, binDir, backupDir, agentFilter string, replace, 
 		}
 	}
 	if matchAgent(filter, "codex") {
-		steps = append(steps, syncCodexPlanes(o, root, home, binDir, bin, replace, dryRun)...)
+		steps = append(steps, syncCodexPlanes(o, root, home, binDir, bin, dryRun)...)
 	}
 	if matchAgent(filter, "copilot") {
-		steps = append(steps, syncCopilotPlanes(o, root, home, binDir, bin, replace, dryRun)...)
+		steps = append(steps, syncCopilotPlanes(o, root, home, binDir, bin, dryRun)...)
 	}
 	if matchAgent(filter, "opencode") {
-		steps = append(steps, syncOpencodePlanes(o, root, home, binDir, bin, replace, dryRun)...)
+		steps = append(steps, syncOpencodePlanes(o, root, home, binDir, bin, dryRun)...)
 	}
 	steps = append(steps, retireCoworkerFiles(o, home, dryRun)...)
 	if filter == "all" {
@@ -87,7 +87,7 @@ func dirExists(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-func syncInstructions(o Options, root, home, filter string, replace, dryRun bool) []Step {
+func syncInstructions(o Options, root, home, filter string, dryRun bool) []Step {
 	src, err := os.ReadFile(filepath.Join(root, "CLAUDE.md"))
 	if err != nil {
 		return []Step{{Name: "instructions", Path: filepath.Join(root, "CLAUDE.md"), Status: Failed, Reason: err.Error()}}
@@ -115,27 +115,10 @@ func syncInstructions(o Options, root, home, filter string, replace, dryRun bool
 		if !matchAgent(filter, t.agent) || !dirExists(t.dir) {
 			continue
 		}
-		steps = append(steps, writeProjectedFile(o, t.agent+"-rules", t.path, t.render(), replace, dryRun))
-		if t.agent == "gemini" {
-			steps = append(steps, retireGenerated(o, "retire-gemini-rules", filepath.Join(home, ".gemini", "GEMINI.md"),
-				"loaded twice by agy; now ~/.gemini/config/GEMINI.md", dryRun)...)
-		}
+		steps = append(steps, writeProjectedFile(o, t.agent+"-rules", t.path, t.render(), dryRun))
 	}
 	return steps
 }
-
-// retireGenerated retires path only when agents sync wrote it; a hand-written file is never touched.
-func retireGenerated(o Options, name, path, reason string, dryRun bool) []Step {
-	raw, err := os.ReadFile(path)
-	if err != nil || !vendorcfg.HasSyncProvenance(raw) {
-		return nil
-	}
-	if s := retireFile(o, name, path, reason, dryRun); s != nil {
-		return []Step{*s}
-	}
-	return nil
-}
-
 func syncAntigravitySkillsManifest(o Options, home string, dryRun bool) *Step {
 	cfgDir := filepath.Join(home, ".gemini", "config")
 	if !dirExists(cfgDir) {
@@ -181,7 +164,7 @@ type ruleManifest struct {
 	} `json:"overrides"`
 }
 
-func syncAntigravityRules(o Options, root, home string, replace, dryRun bool) []Step {
+func syncAntigravityRules(o Options, root, home string, dryRun bool) []Step {
 	cfgDir := filepath.Join(home, ".gemini", "config")
 	if !dirExists(cfgDir) {
 		return nil
@@ -197,7 +180,6 @@ func syncAntigravityRules(o Options, root, home string, replace, dryRun bool) []
 	}
 	dstDir := filepath.Join(cfgDir, "rules")
 	var steps []Step
-	written := map[string]bool{}
 	usedBytes := 0
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
@@ -218,26 +200,7 @@ func syncAntigravityRules(o Options, root, home string, replace, dryRun bool) []
 			continue
 		}
 		usedBytes += len(doc)
-		written[e.Name()] = true
-		steps = append(steps, writeProjectedFile(o, "antigravity-rule", filepath.Join(dstDir, e.Name()), doc, replace, dryRun))
-	}
-	return append(steps, retireStaleRules(o, dstDir, written, dryRun)...)
-}
-
-// retireStaleRules removes generated rules this sync did not write (source gone, skipped or over budget), so a
-// renamed or dropped rule never loads beside its replacement.
-func retireStaleRules(o Options, dir string, written map[string]bool, dryRun bool) []Step {
-	have, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	var steps []Step
-	for _, e := range have {
-		if e.IsDir() || written[e.Name()] || !strings.HasSuffix(e.Name(), ".md") {
-			continue
-		}
-		steps = append(steps, retireGenerated(o, "retire-antigravity-rule", filepath.Join(dir, e.Name()),
-			"no longer synced from ~/.claude/rules", dryRun)...)
+		steps = append(steps, writeProjectedFile(o, "antigravity-rule", filepath.Join(dstDir, e.Name()), doc, dryRun))
 	}
 	return steps
 }
@@ -277,7 +240,7 @@ func removeLink(name, path, reason string, dryRun bool) Step {
 	return step
 }
 
-func syncSubagents(o Options, root, home, filter string, replace, dryRun bool) []Step {
+func syncSubagents(o Options, root, home, filter string, dryRun bool) []Step {
 	entries, err := os.ReadDir(filepath.Join(root, "agents"))
 	if err != nil {
 		return nil
@@ -300,7 +263,7 @@ func syncSubagents(o Options, root, home, filter string, replace, dryRun bool) [
 		}
 		for _, e := range entries {
 			if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
-				steps = append(steps, projectAgentFile(o, root, t.agent, t.agentDir, e.Name(), replace, dryRun)...)
+				steps = append(steps, projectAgentFile(o, root, t.agent, t.agentDir, e.Name(), dryRun)...)
 			}
 		}
 		if s := retireFile(o, "retire-self-agent", filepath.Join(t.agentDir, t.selfFile), "remove self-relay agent", dryRun); s != nil {
@@ -314,14 +277,14 @@ func syncSubagents(o Options, root, home, filter string, replace, dryRun bool) [
 }
 
 // projectAgentFile writes one agents/<file> in agent's own format; a self-relay or an OpenCode built-in id is not.
-func projectAgentFile(o Options, root, agent, agentDir, file string, replace, dryRun bool) []Step {
+func projectAgentFile(o Options, root, agent, agentDir, file string, dryRun bool) []Step {
 	stem := strings.TrimSuffix(file, ".md")
 	if strings.EqualFold(stem, agent) {
 		return nil
 	}
 	if agent == "opencode" && vendorcfg.OpencodeBuiltinAgent(stem) {
 		// OpenCode ships its own plan and explore; a file with that id would replace or shadow them.
-		return retireOpencodeBuiltin(o, agentDir, stem, dryRun)
+		return nil
 	}
 	raw, err := os.ReadFile(filepath.Join(root, "agents", file))
 	if err != nil {
@@ -331,7 +294,7 @@ func projectAgentFile(o Options, root, agent, agentDir, file string, replace, dr
 	if err != nil {
 		return []Step{{Name: agent + "-agent", Path: filepath.Join(agentDir, outName), Status: Failed, Reason: err.Error()}}
 	}
-	return []Step{writeProjectedFile(o, agent+"-agent", filepath.Join(agentDir, outName), doc, replace, dryRun)}
+	return []Step{writeProjectedFile(o, agent+"-agent", filepath.Join(agentDir, outName), doc, dryRun)}
 }
 
 func retireDeadGeminiAgents(o Options, home string, dryRun bool) []Step {
@@ -537,7 +500,7 @@ func syncCodexConfig(o Options, dryRun bool) *Step {
 	return step
 }
 
-func syncCodexHarnessRules(o Options, replace, dryRun bool) *Step {
+func syncCodexHarnessRules(o Options, dryRun bool) *Step {
 	codexDir := paths.CodexHome()
 	if !dirExists(codexDir) {
 		return nil
@@ -555,7 +518,7 @@ func syncCodexHarnessRules(o Options, replace, dryRun bool) *Step {
 		return nil
 	}
 	path := filepath.Join(codexDir, "rules", "claude-code-harness.rules")
-	step := writeProjectedFile(o, "codex-rules", path, want, replace, dryRun)
+	step := writeProjectedFile(o, "codex-rules", path, want, dryRun)
 	return &step
 }
 
@@ -585,17 +548,17 @@ func syncCopilotSafetySettings(o Options, bin string, dryRun bool) *Step {
 }
 
 // syncCodexPlanes runs Codex's own steps: config.toml baseline, exec-policy rules, command skills, launcher shim.
-func syncCodexPlanes(o Options, root, home, binDir, bin string, replace, dryRun bool) []Step {
+func syncCodexPlanes(o Options, root, home, binDir, bin string, dryRun bool) []Step {
 	var steps []Step
 	for _, s := range []*Step{
 		syncCodexConfig(o, dryRun),
-		syncCodexHarnessRules(o, replace, dryRun),
+		syncCodexHarnessRules(o, dryRun),
 	} {
 		if s != nil {
 			steps = append(steps, *s)
 		}
 	}
-	steps = append(steps, syncCodexCommands(o, bin, replace, dryRun)...)
+	steps = append(steps, syncCodexCommands(o, bin, dryRun)...)
 	if s := syncLauncherShim(o, "codex", "codex", home, binDir, bin, dryRun); s != nil {
 		steps = append(steps, *s)
 	}
@@ -603,14 +566,14 @@ func syncCodexPlanes(o Options, root, home, binDir, bin string, replace, dryRun 
 }
 
 // syncCopilotPlanes runs Copilot steps: settings baseline, scoped instructions, command skills, stale links, shim.
-func syncCopilotPlanes(o Options, root, home, binDir, bin string, replace, dryRun bool) []Step {
+func syncCopilotPlanes(o Options, root, home, binDir, bin string, dryRun bool) []Step {
 	var steps []Step
 	if s := syncCopilotSafetySettings(o, bin, dryRun); s != nil {
 		steps = append(steps, *s)
 	}
-	steps = append(steps, syncCopilotInstructions(o, root, replace, dryRun)...)
+	steps = append(steps, syncCopilotInstructions(o, root, dryRun)...)
 	steps = append(steps, retireCopilotSkillLinks(o, root, home, dryRun)...)
-	steps = append(steps, syncCopilotCommands(o, bin, replace, dryRun)...)
+	steps = append(steps, syncCopilotCommands(o, bin, dryRun)...)
 	if s := syncLauncherShim(o, "copilot", "copilot", home, binDir, bin, dryRun); s != nil {
 		steps = append(steps, *s)
 	}
@@ -618,7 +581,7 @@ func syncCopilotPlanes(o Options, root, home, binDir, bin string, replace, dryRu
 }
 
 // syncCopilotInstructions projects core and path-scoped rules as $COPILOT_HOME/instructions/<name>.instructions.md.
-func syncCopilotInstructions(o Options, root string, replace, dryRun bool) []Step {
+func syncCopilotInstructions(o Options, root string, dryRun bool) []Step {
 	home := paths.CopilotHome()
 	entries, err := os.ReadDir(filepath.Join(root, "rules"))
 	if !dirExists(home) || err != nil {
@@ -631,7 +594,6 @@ func syncCopilotInstructions(o Options, root string, replace, dryRun bool) []Ste
 	dstDir := filepath.Join(home, "instructions")
 	const suffix = ".instructions.md"
 	var steps []Step
-	var wanted []string
 	for _, e := range entries {
 		ov := manifest.Overrides["rules/"+e.Name()]
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") || ov.Skip {
@@ -646,30 +608,7 @@ func syncCopilotInstructions(o Options, root string, replace, dryRun bool) []Ste
 		if !ok {
 			continue
 		}
-		wanted = append(wanted, stem+suffix)
-		steps = append(steps, writeProjectedFile(o, "copilot-instruction", filepath.Join(dstDir, stem+suffix), doc, replace, dryRun))
-	}
-	return append(steps, retireStaleProjections(o, "retire-copilot-instruction", dstDir, suffix, wanted, dryRun)...)
-}
-
-// retireStaleProjections removes synced files in dir whose source is gone; a hand-authored file is never touched.
-func retireStaleProjections(o Options, name, dir, suffix string, wanted []string, dryRun bool) []Step {
-	have, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	var steps []Step
-	for _, e := range have {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), suffix) || slices.Contains(wanted, e.Name()) {
-			continue
-		}
-		path := filepath.Join(dir, e.Name())
-		if raw, err := os.ReadFile(path); err != nil || !vendorcfg.HasSyncProvenance(raw) {
-			continue
-		}
-		if s := retireFile(o, name, path, "source rule no longer projected", dryRun); s != nil {
-			steps = append(steps, *s)
-		}
+		steps = append(steps, writeProjectedFile(o, "copilot-instruction", filepath.Join(dstDir, stem+suffix), doc, dryRun))
 	}
 	return steps
 }
@@ -755,7 +694,7 @@ func realAndRaw(p string) []string {
 }
 
 // syncOpencodePlanes runs OpenCode's own steps: instructions array, cli.json baseline, slash commands, launcher shim.
-func syncOpencodePlanes(o Options, root, home, binDir, bin string, replace, dryRun bool) []Step {
+func syncOpencodePlanes(o Options, root, home, binDir, bin string, dryRun bool) []Step {
 	var steps []Step
 	for _, s := range []*Step{
 		syncOpencodeInstructions(o, root, dryRun), syncOpencodeCLI(o, root, dryRun),
@@ -764,7 +703,7 @@ func syncOpencodePlanes(o Options, root, home, binDir, bin string, replace, dryR
 			steps = append(steps, *s)
 		}
 	}
-	steps = append(steps, syncOpencodeCommands(o, bin, replace, dryRun)...)
+	steps = append(steps, syncOpencodeCommands(o, bin, dryRun)...)
 	if s := syncLauncherShim(o, "opencode", "opencode", home, binDir, bin, dryRun); s != nil {
 		steps = append(steps, *s)
 	}
@@ -772,86 +711,46 @@ func syncOpencodePlanes(o Options, root, home, binDir, bin string, replace, dryR
 }
 
 // syncOpencodeCommands writes harness slash commands under $OPENCODE_CONFIG_DIR/commands/<name>.md.
-func syncOpencodeCommands(o Options, bin string, replace, dryRun bool) []Step {
+func syncOpencodeCommands(o Options, bin string, dryRun bool) []Step {
 	cfgDir := paths.OpencodeConfigDir()
 	if !dirExists(cfgDir) {
 		return nil
 	}
 	dstDir := filepath.Join(cfgDir, "commands")
 	var steps []Step
-	var wanted []string
 	for _, cmd := range vendorcfg.ProjectOpencodeCommands(bin) {
-		wanted = append(wanted, cmd.File)
-		steps = append(steps, writeProjectedFile(o, "opencode-command", filepath.Join(dstDir, cmd.File), cmd.Data, replace, dryRun))
+		steps = append(steps, writeProjectedFile(o, "opencode-command", filepath.Join(dstDir, cmd.File), cmd.Data, dryRun))
 	}
-	return append(steps, retireStaleProjections(o, "retire-opencode-command", dstDir, ".md", wanted, dryRun)...)
+	return steps
 }
 
 // syncCopilotCommands writes explicit-only harness slash-command skills under $COPILOT_HOME/skills/<name>/SKILL.md.
-func syncCopilotCommands(o Options, bin string, replace, dryRun bool) []Step {
+func syncCopilotCommands(o Options, bin string, dryRun bool) []Step {
 	home := paths.CopilotHome()
 	if !dirExists(home) {
 		return nil
 	}
 	dstDir := filepath.Join(home, "skills")
 	var steps []Step
-	var wanted []string
 	for _, cmd := range vendorcfg.ProjectCopilotCommandSkills(bin) {
-		wanted = append(wanted, cmd.Name)
 		path := filepath.Join(dstDir, cmd.Name, cmd.File)
-		steps = append(steps, writeProjectedFile(o, "copilot-command", path, cmd.Data, replace, dryRun))
+		steps = append(steps, writeProjectedFile(o, "copilot-command", path, cmd.Data, dryRun))
 	}
-	return append(steps, retireStaleCommandSkills(o, "retire-copilot-command", dstDir, wanted, dryRun)...)
+	return steps
 }
 
 // syncCodexCommands writes explicit-only harness slash-command skills under $CODEX_HOME/skills/<name>/.
-func syncCodexCommands(o Options, bin string, replace, dryRun bool) []Step {
+func syncCodexCommands(o Options, bin string, dryRun bool) []Step {
 	home := paths.CodexHome()
 	if !dirExists(home) {
 		return nil
 	}
 	dstDir := filepath.Join(home, "skills")
 	var steps []Step
-	var wanted []string
 	for _, sk := range vendorcfg.ProjectCodexCommandSkills(bin) {
-		wanted = append(wanted, sk.Name)
 		dir := filepath.Join(dstDir, sk.Name)
-		steps = append(steps, writeProjectedFile(o, "codex-command", filepath.Join(dir, "SKILL.md"), sk.SkillMD, replace, dryRun))
-		steps = append(steps, writeProjectedFile(o, "codex-command-meta", filepath.Join(dir, "agents", "openai.yaml"), sk.AgentYAML, replace, dryRun))
-	}
-	return append(steps, retireStaleCommandSkills(o, "retire-codex-command", dstDir, wanted, dryRun)...)
-}
-
-// retireStaleCommandSkills removes synced command-skill directories no longer projected; hand-authored skills stay.
-func retireStaleCommandSkills(o Options, name, dir string, wanted []string, dryRun bool) []Step {
-	have, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	var steps []Step
-	for _, e := range have {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || slices.Contains(wanted, e.Name()) {
-			continue
-		}
-		skillDir := filepath.Join(dir, e.Name())
-		skillFile := filepath.Join(skillDir, "SKILL.md")
-		raw, err := os.ReadFile(skillFile)
-		if err != nil || !vendorcfg.HasSyncProvenance(raw) {
-			continue
-		}
-		if s := retireFile(o, name, skillFile, "command skill no longer projected", dryRun); s != nil {
-			steps = append(steps, *s)
-		}
-		metaFile := filepath.Join(skillDir, "agents", "openai.yaml")
-		if meta, err := os.ReadFile(metaFile); err == nil && vendorcfg.HasSyncProvenance(meta) {
-			if s := retireFile(o, name, metaFile, "command skill metadata no longer projected", dryRun); s != nil {
-				steps = append(steps, *s)
-			}
-		}
-		if !dryRun {
-			_ = os.Remove(filepath.Join(skillDir, "agents"))
-			_ = os.Remove(skillDir)
-		}
+		steps = append(steps, writeProjectedFile(o, "codex-command", filepath.Join(dir, "SKILL.md"), sk.SkillMD, dryRun))
+		steps = append(steps, writeProjectedFile(o, "codex-command-meta", filepath.Join(dir, "agents", "openai.yaml"), sk.AgentYAML, dryRun))
 	}
 	return steps
 }
@@ -933,30 +832,8 @@ func spliceCLIKeys(doc []byte, unset map[string]any) ([]byte, error) {
 	return doc, nil
 }
 
-// retireOpencodeBuiltin removes a generated agent file named after an OpenCode built-in, whatever its case on disk.
-func retireOpencodeBuiltin(o Options, agentDir, stem string, dryRun bool) []Step {
-	entries, err := os.ReadDir(agentDir)
-	if err != nil {
-		return nil
-	}
-	var steps []Step
-	for _, e := range entries {
-		if e.IsDir() || !strings.EqualFold(e.Name(), stem+".md") {
-			continue
-		}
-		path := filepath.Join(agentDir, e.Name())
-		if raw, err := os.ReadFile(path); err != nil || !vendorcfg.HasSyncProvenance(raw) {
-			continue
-		}
-		if s := retireFile(o, "retire-opencode-builtin", path, "OpenCode ships its own "+strings.ToLower(stem), dryRun); s != nil {
-			steps = append(steps, *s)
-		}
-	}
-	return steps
-}
-
-// shimMarker opens every launcher shim this install writes; a file without it is someone else's.
-const shimMarker = paths.ShimMarker
+// shimHead opens every launcher shim this install writes; readShim knows one by its `exec "$cc"` line.
+const shimHead = "#!/bin/sh\n# "
 
 // syncLauncherShim writes <binDir>/<name>, a script that re-enters `claude-code <verb> --launcher`.
 func syncLauncherShim(o Options, name, verb, home, binDir, bin string, dryRun bool) *Step {
@@ -974,7 +851,7 @@ func syncLauncherShim(o Options, name, verb, home, binDir, bin string, dryRun bo
 		return nil
 	}
 	step := Step{Name: name + "-shim", Path: filepath.Join(cleanBin, name), Reason: "native " + name + " -> " + native}
-	want := fmt.Sprintf(shimMarker+" (edits are overwritten); native %[1]s is %[2]s.\n"+
+	want := fmt.Sprintf(shimHead+"native %[1]s is %[2]s.\n"+
 		"cc=%[3]s\n"+
 		"[ -x \"$cc\" ] && exec \"$cc\" %[4]s --launcher \"$@\"\n"+
 		"echo \"%[1]s: $cc is missing; running native %[1]s without the harness overlay\" >&2\n"+
@@ -1013,7 +890,7 @@ func readShim(path string) (content []byte, foreign bool, err error) {
 		return nil, true, nil
 	}
 	content, err = os.ReadFile(path)
-	return content, err == nil && !strings.HasPrefix(string(content), shimMarker), err
+	return content, err == nil && !paths.IsShimScript(content), err
 }
 
 func shimBackupDir(o Options) string { return filepath.Join(filepath.Dir(o.BackupDir), "bin") }
@@ -1056,7 +933,8 @@ func findNativeBinaryForHome(name, home, skipDir string) string {
 	return paths.NativeBinary(name, skipDir)
 }
 
-func writeProjectedFile(o Options, name, path string, want []byte, replace, dryRun bool) Step {
+// writeProjectedFile writes a synced target; a differing file is backed up first, as sync owns every target path.
+func writeProjectedFile(o Options, name, path string, want []byte, dryRun bool) Step {
 	prev, err := os.ReadFile(path)
 	created := os.IsNotExist(err)
 	if err != nil && !created {
@@ -1064,13 +942,6 @@ func writeProjectedFile(o Options, name, path string, want []byte, replace, dryR
 	}
 	if !created && bytes.Equal(prev, want) {
 		return Step{Name: name, Path: path, Status: Unchanged}
-	}
-	if !created && !replace && !vendorcfg.HasSyncProvenance(prev) {
-		status := Kept
-		if dryRun {
-			status = Keep
-		}
-		return Step{Name: name, Path: path, Status: status, Reason: "hand-authored file kept (pass --replace to overwrite)"}
 	}
 	reason := fmt.Sprintf("%d -> %d bytes", len(prev), len(want))
 	if dryRun {
