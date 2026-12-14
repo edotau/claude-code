@@ -17,9 +17,6 @@ const signedPrefix = "cct_"
 // maxPEMLabel bounds a PEM label so a streaming writer can hold an unfinished delimiter in constant memory.
 const maxPEMLabel = 64
 
-// A session token is cct_<claims>.<hmac>; the separator and signature are part of the secret.
-var tokenPattern = regexp.MustCompile(
-	`cct_[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)?|(?:cck_|ccp_|ccd_|sk-ant-|dapi|ghp_|gho_|github_pat_)[A-Za-z0-9_-]*`)
 var pemBeginPattern = regexp.MustCompile(`-----BEGIN (?:[^\r\n]{0,64} )?PRIVATE KEY-----`)
 var pemEndPattern = regexp.MustCompile(`-----END (?:[^\r\n]{0,64} )?PRIVATE KEY-----`)
 
@@ -101,7 +98,38 @@ func tokenMatches(in string) [][]int {
 	if !hasAnyTokenPrefix(in) {
 		return nil
 	}
-	return tokenPattern.FindAllStringIndex(in, -1)
+	var matches [][]int
+	for offset := 0; offset < len(in); {
+		i := strings.IndexAny(in[offset:], "csgd")
+		if i < 0 {
+			break
+		}
+		start, prefix := offset+i, ""
+		for _, candidate := range tokenPrefixes {
+			if strings.HasPrefix(in[start:], candidate) {
+				prefix = candidate
+				break
+			}
+		}
+		if prefix == "" {
+			offset = start + 1
+			continue
+		}
+		end := start + len(prefix)
+		for end < len(in) && isTokenByte(in[end]) {
+			end++
+		}
+		// A session token is cct_<claims>.<hmac>; the separator and signature are part of the secret.
+		if prefix == signedPrefix && end+1 < len(in) && in[end] == '.' && isTokenByte(in[end+1]) {
+			end++
+			for end < len(in) && isTokenByte(in[end]) {
+				end++
+			}
+		}
+		matches = append(matches, []int{start, end})
+		offset = end
+	}
+	return matches
 }
 
 func (s *Scrubber) spansWithTokens(in string, includeOpenPEM bool, tokens [][]int) []matchSpan {
@@ -126,45 +154,26 @@ func (s *Scrubber) spansWithTokens(in string, includeOpenPEM bool, tokens [][]in
 }
 
 func hasAnyTokenPrefix(in string) bool {
-	if hasCCPrefix(in) || hasGHPrefix(in) {
-		return true
-	}
-	return strings.Contains(in, "sk-ant-") || strings.Contains(in, "dapi") || strings.Contains(in, "github_pat_")
-}
-
-func hasCCPrefix(in string) bool {
-	for off := 0; off+3 < len(in); {
-		i := strings.Index(in[off:], "cc")
+	for off := 0; off < len(in); {
+		i := strings.IndexByte(in[off:], '_')
 		if i < 0 {
-			return false
+			break
 		}
 		pos := off + i
-		if pos+3 < len(in) && in[pos+3] == '_' {
-			switch in[pos+2] {
-			case 't', 'k', 'p', 'd':
+		if pos >= 3 {
+			switch in[pos-3 : pos] {
+			case "cct", "cck", "ccp", "ccd", "ghp", "gho":
 				return true
+			case "pat":
+				if strings.HasSuffix(in[:pos], "github_pat") {
+					return true
+				}
 			}
 		}
-		// Advance by one byte so overlapping runs like "ccct_" still match "cct_".
+		// Checking bytes before each underscore also finds overlapping runs such as "ccct_".
 		off = pos + 1
 	}
-	return false
-}
-
-func hasGHPrefix(in string) bool {
-	for off := 0; off+3 < len(in); {
-		i := strings.Index(in[off:], "gh")
-		if i < 0 {
-			return false
-		}
-		pos := off + i
-		if pos+3 < len(in) && in[pos+3] == '_' && (in[pos+2] == 'p' || in[pos+2] == 'o') {
-			return true
-		}
-		// Advance by one byte so overlapping runs like "ccct_" still match "cct_".
-		off = pos + 1
-	}
-	return false
+	return strings.Contains(in, "sk-ant-") || strings.Contains(in, "dapi")
 }
 
 func appendLiteralSpans(spans []matchSpan, in, value string) []matchSpan {
