@@ -24,19 +24,24 @@ type PlansPaths struct {
 
 // ResolvePlans snapshots configuration once; callers retain the result for the session's lifetime.
 func ResolvePlans(repoRoot, flagPlans, flagDrafts string, vaultEnv map[string]string) PlansPaths {
-	// Plans and drafts are filed per repository under the config directory, so one harness serves many repos.
-	name := RepoName(repoRoot)
-	defaultPlans := filepath.Join(ConfigDir(), "plans", name)
-	defaultDrafts := filepath.Join(StateDir(), "drafts", name)
-	plans, plansSource := resolvePlanPath(repoRoot, flagPlans, "PLANS_DIR", vaultEnv, defaultPlans)
-	drafts, draftsSource := resolvePlanPath(repoRoot, flagDrafts, "PLAN_DRAFTS_DIR", vaultEnv, defaultDrafts)
-	return PlansPaths{
-		Plans: plans, Drafts: drafts,
-		PlansSource: plansSource, DraftsSource: draftsSource,
+	var result PlansPaths
+	result.Plans, result.PlansSource = resolvePlanPath(repoRoot, flagPlans, "PLANS_DIR", vaultEnv)
+	result.Drafts, result.DraftsSource = resolvePlanPath(repoRoot, flagDrafts, "PLAN_DRAFTS_DIR", vaultEnv)
+	if result.PlansSource != SourceDefault && result.DraftsSource != SourceDefault {
+		return result
 	}
+	// Plans and drafts are filed per repository under the config directory, so one harness serves many repos.
+	name, config := RepoName(repoRoot), ConfigDir()
+	if result.PlansSource == SourceDefault {
+		result.Plans = filepath.Join(config, "plans", name)
+	}
+	if result.DraftsSource == SourceDefault {
+		result.Drafts = filepath.Join(config, "state", "drafts", name)
+	}
+	return result
 }
 
-func resolvePlanPath(root, flag, envName string, vaultEnv map[string]string, fallback string) (string, PathSource) {
+func resolvePlanPath(root, flag, envName string, vaultEnv map[string]string) (string, PathSource) {
 	candidates := []struct {
 		value  string
 		source PathSource
@@ -55,7 +60,7 @@ func resolvePlanPath(root, flag, envName string, vaultEnv map[string]string, fal
 		}
 		return value, candidate.source
 	}
-	return fallback, SourceDefault
+	return "", SourceDefault
 }
 
 func expandHome(path string) string {

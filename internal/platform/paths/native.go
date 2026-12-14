@@ -31,10 +31,8 @@ func NativeBinary(name string, skipDirs ...string) string {
 		if err != nil {
 			continue
 		}
-		if real, err := filepath.EvalSymlinks(p); err == nil && skip[filepath.Dir(real)] {
-			continue
-		}
-		if IsHarnessShim(p) {
+		real, err := filepath.EvalSymlinks(p)
+		if err == nil && (skip[filepath.Dir(real)] || isResolvedShim(real)) {
 			continue
 		}
 		return p
@@ -45,9 +43,10 @@ func NativeBinary(name string, skipDirs ...string) string {
 // IsHarnessShim reports whether path, after links, is a small POSIX script that re-enters `claude-code`.
 func IsHarnessShim(path string) bool {
 	real, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return false
-	}
+	return err == nil && isResolvedShim(real)
+}
+
+func isResolvedShim(real string) bool {
 	info, err := os.Stat(real)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > shimMaxBytes {
 		return false
