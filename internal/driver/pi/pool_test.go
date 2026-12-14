@@ -35,14 +35,16 @@ func TestNormalizeEndpointPreventsDoubledSegments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildPoolModelsJSON: %v", err)
 	}
-	var doc map[string]map[string]map[string]any
+	var doc struct {
+		Providers map[string]map[string]any `json:"providers"`
+	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("unmarshal pool models: %v", err)
 	}
-	if got := doc["providers"][PoolProviderName(route.WireGemini, "prod")]["baseUrl"]; got != "http://127.0.0.1:18765/p/prod/v1beta" {
+	if got := doc.Providers[PoolProviderName(route.WireGemini, "prod")]["baseUrl"]; got != "http://127.0.0.1:18765/p/prod/v1beta" {
 		t.Fatalf("gemini pool baseUrl = %v, want single /v1beta", got)
 	}
-	if got := doc["providers"][PoolProviderName(route.WireResponses, "prod")]["baseUrl"]; got != "http://127.0.0.1:18765/p/prod/v1" {
+	if got := doc.Providers[PoolProviderName(route.WireResponses, "prod")]["baseUrl"]; got != "http://127.0.0.1:18765/p/prod/v1" {
 		t.Fatalf("responses pool baseUrl = %v, want /v1 without /responses", got)
 	}
 }

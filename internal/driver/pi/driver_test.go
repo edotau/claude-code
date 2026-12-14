@@ -30,11 +30,17 @@ func TestDriverNewConfigAndArgv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("modelsJSON: %v", err)
 	}
-	var doc map[string]map[string]map[string]any
+	var doc struct {
+		Schema    string                    `json:"$schema"`
+		Providers map[string]map[string]any `json:"providers"`
+	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("unmarshal modelsJSON: %v", err)
 	}
-	prov := doc["providers"][providerName]
+	if doc.Schema != poolModelsSchema {
+		t.Fatalf("modelsJSON $schema = %q, want %q", doc.Schema, poolModelsSchema)
+	}
+	prov := doc.Providers[providerName]
 	if prov["baseUrl"] != "https://devhost/gemini/v1beta" || prov["apiKey"] != "$GEMINI_API_KEY" {
 		t.Fatalf("provider config = %+v, want /v1beta suffix and env-var reference", prov)
 	}

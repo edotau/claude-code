@@ -25,9 +25,12 @@ import (
 )
 
 const (
-	defaultPiPoolMax  = 12
-	workerReadyWait   = 15 * time.Second
-	workerControlWait = 5 * time.Second
+	poolModelsSchema       = "https://pi.dev/schemas/models.schema.json"
+	defaultPiContextWindow = 128000
+	defaultPiMaxTokens     = 16384
+	defaultPiPoolMax       = 12
+	workerReadyWait        = 15 * time.Second
+	workerControlWait      = 5 * time.Second
 )
 
 // PoolRequest is one RPC turn executed on a pooled warm Pi worker.
@@ -77,8 +80,20 @@ type PoolProviderSpec struct {
 	Facts   map[string]PoolModelFacts // catalog facts by model id; a model without an entry gets Pi's defaults
 }
 
+// PoolModelCost is a model's price in USD per million tokens, as Pi's models.json carries it.
+type PoolModelCost struct {
+	Input      float64 `json:"input"`
+	Output     float64 `json:"output"`
+	CacheRead  float64 `json:"cacheRead"`
+	CacheWrite float64 `json:"cacheWrite"`
+}
+
 // PoolModelFacts are the catalog facts that change the request body Pi sends for one model.
 type PoolModelFacts struct {
+	Name          string
+	Reasoning     *bool
+	Input         []string
+	Cost          PoolModelCost
 	Thinking      route.ThinkingMode // adaptive: Pi sends effort and never a token budget
 	MinEffort     route.Effort       // levels below it are unsupported, so Pi clamps up instead of sending effort "none"
 	NoStore       bool               // the chat endpoint answers 400 to `store`
@@ -108,6 +123,7 @@ func PoolProviderNameForSurface(wire route.Wire, profile route.ProfileID, surfac
 }
 
 type poolDocJSON struct {
+	Schema    string                      `json:"$schema"`
 	Providers map[string]poolProviderJSON `json:"providers"`
 }
 
@@ -120,21 +136,25 @@ type poolProviderJSON struct {
 
 type poolCompatJSON struct {
 	SupportsEagerToolInputStreaming *bool `json:"supportsEagerToolInputStreaming,omitempty"`
-	ForceAdaptiveThinking           bool  `json:"forceAdaptiveThinking,omitempty"`
+	ForceAdaptiveThinking           *bool `json:"forceAdaptiveThinking,omitempty"`
+	SupportsTemperature             *bool `json:"supportsTemperature,omitempty"`
 	SupportsStore                   *bool `json:"supportsStore,omitempty"`
 	SupportsStrictMode              *bool `json:"supportsStrictMode,omitempty"`
+	SupportsMidConvoEffort          *bool `json:"supportsMidConvoEffort,omitempty"`
 }
 
 type poolModelJSON struct {
 	ID               string          `json:"id"`
+	Type             string          `json:"type"`
+	Name             string          `json:"name"`
 	Reasoning        bool            `json:"reasoning"`
-	ContextWindow    int             `json:"contextWindow,omitempty"`
-	MaxTokens        int             `json:"maxTokens,omitempty"`
+	Input            []string        `json:"input"`
+	Cost             PoolModelCost   `json:"cost"`
+	ContextWindow    int             `json:"contextWindow"`
+	MaxTokens        int             `json:"maxTokens"`
 	Compat           *poolCompatJSON `json:"compat,omitempty"`
 	ThinkingLevelMap map[string]any  `json:"thinkingLevelMap,omitempty"`
 }
-
-var boolFalse = false
 
 // BuildPoolModelsJSON builds a multi-provider models.json for warm Pi RPC workers.
 func BuildPoolModelsJSON(keyEnv string, specs []PoolProviderSpec) ([]byte, error) {
@@ -160,7 +180,7 @@ func BuildPoolModelsJSON(keyEnv string, specs []PoolProviderSpec) ([]byte, error
 	if len(providers) == 0 {
 		return nil, errors.New("pi pool: no providers with models")
 	}
-	return json.MarshalIndent(poolDocJSON{Providers: providers}, "", " ")
+	return json.MarshalIndent(poolDocJSON{Schema: poolModelsSchema, Providers: providers}, "", " ")
 }
 
 // piLevels is Pi's thinking scale, lowest first; "off" is what the pool sets for a request without an effort.
@@ -171,20 +191,14 @@ var piLevels = []string{"off", string(route.EffortMinimal), string(route.EffortL
 func poolModel(wire route.Wire, id string, f PoolModelFacts) poolModelJSON {
 	model := poolModelJSON{
 		ID:            id,
-		Reasoning:     true,
-		ContextWindow: f.ContextWindow,
-		MaxTokens:     f.MaxTokens,
-	}
-	if wire == route.WireAnthropic {
-		model.Compat = &poolCompatJSON{
-			SupportsEagerToolInputStreaming: &boolFalse,
-			ForceAdaptiveThinking:           f.Thinking.Adaptive(),
-		}
-	} else if wire == route.WireOpenAI && f.NoStore {
-		model.Compat = &poolCompatJSON{
-			SupportsStore:      &boolFalse,
-			SupportsStrictMode: &boolFalse,
-		}
+		Type:          "chat",
+		Name:          cmp.Or(f.Name, id),
+		Reasoning:     f.Reasoning == nil || *f.Reasoning,
+		Input:         poolInput(f.Input),
+		Cost:          f.Cost,
+		ContextWindow: cmp.Or(f.ContextWindow, defaultPiContextWindow),
+		MaxTokens:     cmp.Or(f.MaxTokens, defaultPiMaxTokens),
+		Compat:        poolCompat(wire, f),
 	}
 	if n := slices.Index(piLevels, string(f.MinEffort)); wire == route.WireResponses && n > 0 {
 		levels := make(map[string]any, n)
@@ -195,6 +209,33 @@ func poolModel(wire route.Wire, id string, f PoolModelFacts) poolModelJSON {
 	}
 	return model
 }
+
+// poolCompat is the explicit per-wire compat block, or nil for a wire with no Pi compat switches.
+func poolCompat(wire route.Wire, f PoolModelFacts) *poolCompatJSON {
+	adaptive := f.Thinking.Adaptive()
+	switch wire {
+	case route.WireAnthropic:
+		return &poolCompatJSON{
+			SupportsEagerToolInputStreaming: ptr(false),
+			ForceAdaptiveThinking:           ptr(adaptive),
+			SupportsTemperature:             ptr(!adaptive),
+		}
+	case route.WireOpenAI:
+		return &poolCompatJSON{SupportsStore: ptr(!f.NoStore), SupportsStrictMode: ptr(!f.NoStore)}
+	case route.WireResponses:
+		return &poolCompatJSON{SupportsMidConvoEffort: ptr(true)}
+	}
+	return nil
+}
+
+func poolInput(in []string) []string {
+	if len(in) == 0 {
+		return []string{"text"}
+	}
+	return slices.Clone(in)
+}
+
+func ptr[T any](v T) *T { return &v }
 
 // WritePoolAgentDir writes a shared models.json into a private temp agent directory.
 func WritePoolAgentDir(models []byte, hookBin string) (string, error) {
@@ -288,6 +329,20 @@ func NewPool(bin, agentDir, sessionDir string, env []string, maxWorkers int, opt
 		go p.trimLoop()
 	}
 	return p
+}
+
+// UpdateModels atomically rewrites the shared models.json that workers read when they start.
+func (p *Pool) UpdateModels(models []byte) error {
+	if p.agentDir == "" {
+		return errors.New("pi pool: no agent dir")
+	}
+	if !json.Valid(models) {
+		return errors.New("pi pool: models.json is not valid JSON")
+	}
+	if err := fsx.WriteAtomic(filepath.Join(p.agentDir, "models.json"), models, 0o600); err != nil {
+		return fmt.Errorf("pi pool: update models.json: %w", err)
+	}
+	return nil
 }
 
 // trimLoop reaps expired idle workers on a timer: acquire and release alone never run in a pool that went quiet.
