@@ -335,12 +335,17 @@ func ChildEnv(id ids.DispatchID) []string {
 // Nest places t one depth and level under its parent's record (this process's dispatch when unset), else at a root.
 func Nest(t subagents.Trace) subagents.Trace {
 	t.Parent = cmp.Or(t.Parent, ids.DispatchID(strings.TrimSpace(os.Getenv(DispatchIDEnv))))
+	envOwner := ids.TaskRef(strings.TrimSpace(os.Getenv(subagents.OwnerEnv)))
 	if t.Parent != "" {
 		if p, err := readDispatchFile(DispatchDir(), t.Parent); err == nil {
+			t.Owner = cmp.Or(t.Owner, p.Trace.Owner)
 			c := p.Trace.Child(t.Dispatch)
 			t.Root, t.Depth, t.Level = c.Root, max(c.Depth, 2), c.Level
 			return t
 		}
+	}
+	if t.Owner == "" && envOwner.IsValid() {
+		t.Owner = envOwner
 	}
 	t.Root, t.Depth, t.Level = cmp.Or(t.Root, t.Dispatch), 1, 0
 	return t

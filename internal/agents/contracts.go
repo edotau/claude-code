@@ -42,7 +42,7 @@ func openDispatchContract(
 	cid := id.Contract()
 	ag := contract.Contract{
 		ID:    cid,
-		Trace: subagents.Trace{Dispatch: id, Parent: run.parent, TaskKey: run.taskKey},
+		Trace: subagents.Trace{Dispatch: id, Parent: run.parent, TaskKey: run.taskKey, Owner: run.Owner},
 		Scope: contract.Scope{
 			Unit: cmp.Or(run.taskKey, string(id)), Kind: contract.KindTask, Own: slices.Clone(run.Owns),
 		},
