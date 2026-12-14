@@ -252,7 +252,7 @@ func (s *serveRun) silenceWindow() time.Duration {
 func scanLines(r io.Reader, out chan<- []byte, quit <-chan struct{}) {
 	defer close(out)
 	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64<<10), lineMax)
+	sc.Buffer(make([]byte, 0, 4<<10), lineMax)
 	for sc.Scan() {
 		raw := sc.Bytes()
 		if len(raw) == 0 {
@@ -272,7 +272,7 @@ func scanLines(r io.Reader, out chan<- []byte, quit <-chan struct{}) {
 }
 
 func (s *serveRun) handleLine(line []byte) bool {
-	data, ok := bytes.CutPrefix(line, []byte("data: "))
+	data, ok := bytes.CutPrefix(line, sseDataPrefix)
 	if !ok {
 		return false
 	}
