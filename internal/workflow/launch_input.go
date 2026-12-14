@@ -59,7 +59,6 @@ func (r *execution) launchSpec(ctx context.Context, st skilldoc.Stage, item *Sli
 		return spec, err
 	}
 	overlay := r.doc.Front.Route.Merge(st.Route)
-	caps := r.applyPoolTier(st, &overlay, &spec)
 	if entry, ok := r.resolveRoster(st, overlay, spec); ok {
 		applyRosterOverlay(entry, &overlay, &st, &spec)
 		wantContract := st.Performer != "" || st.Output.Path != "" || len(st.Output.Fields) > 0
@@ -69,7 +68,6 @@ func (r *execution) launchSpec(ctx context.Context, st skilldoc.Stage, item *Sli
 	if err != nil {
 		return spec, err
 	}
-	caps.ApplyToSpec(&spec)
 	spec.AgentType = cmp.Or(strings.TrimSpace(st.AgentType), spec.AgentType, string(spec.Route.Agent))
 	spec.Trace = stageTrace(spec.Trace, st.Key, item)
 	r.logRoute(ctx, st.Key, spec)
@@ -159,22 +157,6 @@ func (r *execution) outputContract(st skilldoc.Stage, spec subagents.LaunchSpec,
 	return spec, nil
 }
 
-// applyPoolTier puts the stage's pool tier under its overlay; its capabilities are applied once the route is known.
-func (r *execution) applyPoolTier(st skilldoc.Stage, overlay *route.Overlay, spec *subagents.LaunchSpec) TierAbilities {
-	if r.engine.Pool == nil || st.PoolRole == "" {
-		return TierAbilities{}
-	}
-	tier := r.engine.Pool.Tier(st.PoolRole)
-	if !tier.Valid() {
-		return TierAbilities{}
-	}
-	*overlay = tier.EffectiveOverlay(*overlay)
-	if spec.AgentType == "" {
-		spec.AgentType = strings.TrimSpace(tier.AgentType)
-	}
-	return ParseTierAbilities(tier.Capabilities)
-}
-
 func (r *execution) logRoute(ctx context.Context, stageKey string, spec subagents.LaunchSpec) {
 	if r.engine.Logger == nil {
 		return
@@ -213,8 +195,7 @@ func applyRosterOverlay(entry subagents.RosterEntry, overlay *route.Overlay, st 
 			overlay.Agent = ag
 		}
 	}
-	rosterModel := st.PoolRole == "" && !entry.OmitClaudeMd // a pool tier names its own model or tier
-	if overlay.Model == "" && entry.Model != "" && rosterModel && !strings.EqualFold(strings.TrimSpace(entry.Model), "inherit") {
+	if overlay.Model == "" && entry.Model != "" && !entry.OmitClaudeMd && !strings.EqualFold(strings.TrimSpace(entry.Model), "inherit") {
 		overlay.Model = route.ModelID(entry.Model)
 	}
 	if overlay.Provider == "" && entry.Provider != "" {

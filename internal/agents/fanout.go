@@ -183,78 +183,47 @@ func defaultAgentsDir(dir string) string {
 	return cmp.Or(strings.TrimSpace(dir), filepath.Join(paths.ConfigDir(), "agents"))
 }
 
-// applyPoolRole selects the pi subtree tier before roster defaults and route planning.
-func applyPoolRole(ctx context.Context, df *dispatchFlags) error {
-	role := route.PoolRole(strings.TrimSpace(df.poolRole))
-	auto := role == "" && strings.EqualFold(strings.TrimSpace(df.rf.Runner), string(route.RunnerPi)) &&
-		df.session == "" && df.takeover == ""
-	if role == "" && !auto {
-		return nil
+// applySubtree puts a --runner pi dispatch on its pool tier before roster defaults and route planning.
+func applySubtree(ctx context.Context, df *dispatchFlags) error {
+	rf := &df.rf
+	ask := route.Overlay{
+		Agent: route.AgentID(df.agent), Provider: route.ProviderID(rf.Provider), Profile: route.ProfileID(rf.Profile),
+		Model: route.ModelID(rf.Model), Runner: route.Runner(strings.ToLower(strings.TrimSpace(rf.Runner))),
+		Tier: route.Tier(rf.Tier), Effort: route.Effort(rf.Effort), Pool: route.Pool(rf.Pool),
+		Fallback: route.FallbackMode(rf.Fallback), Surface: rf.Surface,
 	}
-	if role != "" && !role.Valid() {
-		return fmt.Errorf("invalid --pool-role %q (want middle|leaf)", df.poolRole)
+	if strings.EqualFold(string(ask.Agent), "auto") {
+		ask.Agent = ""
 	}
-	topo, err := gateway.PoolTopologyFor(ctx, df.rf.VaultPath, "")
-	if err != nil {
+	sub, ok, err := ChooseSubtree(ctx, SubtreeAsk{
+		Route: ask, Parent: ids.DispatchID(strings.TrimSpace(df.parent)), Vault: rf.VaultPath, Tools: df.tools,
+		Multi: isMultiBriefDispatch(*df), Resume: df.session != "" || df.takeover != "",
+	})
+	if err != nil || !ok {
 		return err
 	}
-	if topo == nil && auto {
-		return nil
+	df.subtree = sub
+	ov := sub.Overlay(ask)
+	callerType := strings.TrimSpace(df.agentType)
+	df.agent, df.agentType = string(ov.Agent), sub.Tier.AgentType
+	if sub.Role == route.PoolRoleLeaf {
+		df.agentType, df.leafTier = cmp.Or(callerType, string(sub.Worker.Agent)), sub.Tier
 	}
-	if topo == nil {
-		return errors.New("--pool-role: the routing table has no agent_pools default")
-	}
-	if auto {
-		role = dispatchPoolRole(*df, *topo)
-		if role == route.PoolRoleMiddle {
-			df.agent, df.rf.Runner = "", ""
-		} else if strings.EqualFold(strings.TrimSpace(df.agent), "auto") {
-			df.agent = ""
-		} else {
-			df.agentType = cmp.Or(df.agentType, strings.TrimSpace(df.agent))
-		}
-	}
-	df.poolRole = string(role)
-	applyPoolTier(df, role, topo.Tier(role))
-	return nil
-}
-
-// dispatchPoolRole keeps fan-outs and worker descendants terminal, leaving room for a middle's pi workers.
-func dispatchPoolRole(df dispatchFlags, topo route.PoolTopology) route.PoolRole {
-	t := Nest(subagents.Trace{Parent: ids.DispatchID(strings.TrimSpace(df.parent))})
-	if isMultiBriefDispatch(df) || !df.tools || t.Level > 1 ||
-		max(t.Level, 1) >= topo.EffectiveMaxLevels() || t.Depth >= topo.EffectiveMaxDepth() {
-		return route.PoolRoleLeaf
-	}
-	if t.Parent != "" {
-		if parent, err := readDispatchFile(DispatchDir(), t.Parent); err == nil && parent.Trace.Worker {
-			return route.PoolRoleLeaf
-		}
-	}
-	return route.PoolRoleMiddle
-}
-
-func applyPoolTier(df *dispatchFlags, role route.PoolRole, tier route.TierPoolSpec) {
-	rf := &df.rf
-	ov := tier.EffectiveOverlay(route.Overlay{
-		Agent: route.AgentID(df.agent), Provider: route.ProviderID(rf.Provider), Profile: route.ProfileID(rf.Profile),
-		Model: route.ModelID(rf.Model), Runner: route.Runner(rf.Runner), Tier: route.Tier(rf.Tier),
-		Effort: route.Effort(rf.Effort), Pool: route.Pool(rf.Pool), Fallback: route.FallbackMode(rf.Fallback),
-		Surface: rf.Surface,
-	})
-	df.agent, df.agentType = string(ov.Agent), cmp.Or(df.agentType, tier.AgentType)
 	rf.Provider, rf.Profile, rf.Model, rf.Runner = string(ov.Provider), string(ov.Profile), string(ov.Model), string(ov.Runner)
 	rf.Tier, rf.Effort, rf.Pool, rf.Fallback = string(ov.Tier), string(ov.Effort), string(ov.Pool), string(ov.Fallback)
 	rf.Surface = ov.Surface
-	if role == route.PoolRoleLeaf {
-		df.leafTier = tier
-	}
-	for _, plan := range workflow.ParseTierAbilities(tier.Capabilities).AbilityPlans(ov.Runner) {
+	addTierAbilities(df, sub.Tier, ov.Runner)
+	return nil
+}
+
+// addTierAbilities asks for each tier capability the caller did not already ask for.
+func addTierAbilities(df *dispatchFlags, tier route.TierPoolSpec, runner route.Runner) {
+	for _, plan := range workflow.ParseTierAbilities(tier.Capabilities).AbilityPlans(runner) {
 		if slices.ContainsFunc(df.abilities, func(a abilityAsk) bool { return a.Ability == plan.Ability }) {
 			continue
 		}
 		via := subagents.ViaHarness
-		if plan.Ability == subagents.AbilityCodeMode && ov.Runner != route.RunnerPi {
+		if plan.Ability == subagents.AbilityCodeMode && runner != route.RunnerPi {
 			via = subagents.ViaNative
 		}
 		df.abilities = append(slices.Clip(df.abilities), abilityAsk{Ability: plan.Ability, Via: via})
@@ -266,7 +235,7 @@ func applyDispatchRoster(df *dispatchFlags, errw io.Writer) {
 	if explicitAuto {
 		df.agent = ""
 	}
-	if df.agent == "" && df.agentType == "" && df.role == "" && df.poolRole == "" && strings.TrimSpace(df.rf.Task) != "" {
+	if df.agent == "" && df.agentType == "" && df.role == "" && df.subtree.Role == "" && strings.TrimSpace(df.rf.Task) != "" {
 		applyJevAgentSelect(df, explicitAuto, errw)
 	}
 	if entry := rosterEntry(*df, defaultAgentsDir(df.agentsDir)); entry != nil {
@@ -359,9 +328,9 @@ func loadMultiBriefGroups(df dispatchFlags, agentsDir, workdir string, streams v
 	return [][]subagents.Brief{g}, g, nil
 }
 
-// rosterEntry is the roster row whose defaults fill the dispatch; a pool tier (--pool-role) stands in for it.
+// rosterEntry is the roster row whose defaults fill the dispatch; a pool tier stands in for it.
 func rosterEntry(df dispatchFlags, agentsDir string) *subagents.RosterEntry {
-	if df.poolRole != "" {
+	if df.subtree.Role != "" {
 		return nil
 	}
 	return lookupRosterRole(agentsDir, cmp.Or(strings.TrimSpace(df.agentType), strings.TrimSpace(df.role)))
@@ -924,8 +893,8 @@ func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string)
 			Plan: plan, abilities: preview.Abilities, Workdir: dir, Prompt: prompt,
 			AgentType: b.AgentType, agentsDir: df.agentsDir, Role: b.Role,
 			parent: parent, dispatchID: b.ID, taskKey: tKey,
-			poolRole: cmp.Or(route.PoolRole(df.poolRole), route.PoolRoleLeaf),
-			timeout:  cmp.Or(b.Budget.Deadline, df.timeout), maxTurns: cmp.Or(b.Budget.MaxTurns, df.maxTurns), Tools: df.tools,
+			subtree: Subtree{Role: route.PoolRoleLeaf, Worker: df.subtree.Worker},
+			timeout: cmp.Or(b.Budget.Deadline, df.timeout), maxTurns: cmp.Or(b.Budget.MaxTurns, df.maxTurns), Tools: df.tools,
 			OutputSchema: schema, retries: leafRetries(leaf, df.retries, plan.Request.Overlay.Fallback), slotHeld: true,
 		})
 		if runErr != nil && res.Completion.Status == "" {

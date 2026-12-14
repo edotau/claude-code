@@ -215,7 +215,7 @@ func runScheduledOrder(
 	ctx, cancel := context.WithTimeout(ctx, cmp.Or(ord.Budget.Deadline, 30*time.Minute))
 	defer cancel()
 	task := orderPrompt(ord)
-	rp, err := planOrderRoute(ctx, ord, task)
+	rp, sub, err := planOrderRoute(ctx, ord, task)
 	if err != nil {
 		return subagents.Completion{Status: status.DispatchFailed, Error: err.Error()}, err
 	}
@@ -227,39 +227,53 @@ func runScheduledOrder(
 	if err != nil {
 		return subagents.Completion{Status: status.DispatchFailed, Error: err.Error()}, err
 	}
-	res, err := agents.RunDispatch(ctx, reg, agents.DispatchRun{
+	run := agents.DispatchRun{
 		Plan: rp, Workdir: workdir, Prompt: task, Owns: ord.Owns, Role: role, Tools: role != subagents.RoleReviewer, OutputSchema: schema,
-	})
+	}
+	if sub.Role != "" {
+		run = run.InSubtree(reg, sub)
+	}
+	res, err := agents.RunDispatch(ctx, reg, run)
 	return res.Completion, err
 }
 
-func planOrderRoute(ctx context.Context, ord subagents.Order, task string) (route.RoutePlan, error) {
-	runner := ord.Route.Runner
+// planOrderRoute plans an order's route; on runner pi a non-reviewer takes the sub-tree's middle tier.
+func planOrderRoute(ctx context.Context, ord subagents.Order, task string) (route.RoutePlan, agents.Subtree, error) {
+	ask := ord.Route
 	reviewer := ord.Brief != nil && ord.Brief.Role == subagents.RoleReviewer
 	if reviewer {
-		if runner != "" && runner != subagents.ReviewerRunner {
-			return route.RoutePlan{}, fmt.Errorf("read-only reviewer requires the %s runner; got %q", subagents.ReviewerRunner, runner)
+		if ask.Runner != "" && ask.Runner != subagents.ReviewerRunner {
+			return route.RoutePlan{}, agents.Subtree{}, reviewerRunnerErr(ask.Runner)
 		}
-		runner = subagents.ReviewerRunner
+		ask.Runner = subagents.ReviewerRunner
 	}
-	runner = cmp.Or(runner, route.RunnerPi)
+	ask.Runner = cmp.Or(ask.Runner, route.RunnerPi)
+	sub, inSubtree, err := agents.ChooseSubtree(ctx, agents.SubtreeAsk{Route: ask, Tools: !reviewer})
+	if err != nil {
+		return route.RoutePlan{}, agents.Subtree{}, err
+	}
+	if inSubtree {
+		ask = sub.Overlay(ask)
+	}
 	flags := gateway.ResolveFlags{
-		Provider: string(ord.Route.Provider), Profile: string(ord.Route.Profile),
-		Model: string(ord.Route.Model), Runner: string(runner),
-		Tier: string(ord.Route.Tier), Effort: string(ord.Route.Effort),
-		Pool: string(ord.Route.Pool), Fallback: string(ord.Route.Fallback),
-		Direct: ord.Route.Direct, Batch: true, Task: task,
+		Provider: string(ask.Provider), Profile: string(ask.Profile), Model: string(ask.Model), Runner: string(ask.Runner),
+		Tier: string(ask.Tier), Effort: string(ask.Effort), Pool: string(ask.Pool), Fallback: string(ask.Fallback),
+		Surface: ask.Surface, Direct: ask.Direct, Batch: true, Task: task,
 	}
-	resolved, err := gateway.PlanOrWiden(ctx, ord.Route.Agent, gateway.WithProfileProvider(ctx, flags))
+	resolved, err := gateway.PlanOrWiden(ctx, ask.Agent, gateway.WithProfileProvider(ctx, flags))
 	if err != nil || !reviewer {
-		return resolved, err
+		return resolved, sub, err
 	}
 	for _, hop := range resolved.Hops {
 		if hop.Route.Runner != subagents.ReviewerRunner {
-			return route.RoutePlan{}, fmt.Errorf("read-only reviewer requires the %s runner; got %q", subagents.ReviewerRunner, hop.Route.Runner)
+			return route.RoutePlan{}, agents.Subtree{}, reviewerRunnerErr(hop.Route.Runner)
 		}
 	}
-	return resolved, nil
+	return resolved, sub, nil
+}
+
+func reviewerRunnerErr(got route.Runner) error {
+	return fmt.Errorf("read-only reviewer requires the %s runner; got %q", subagents.ReviewerRunner, got)
 }
 
 // preflightOrders plans each order not passed or struck as runScheduledOrder will, so a missing route shows first.
@@ -270,7 +284,7 @@ func preflightOrders(ctx context.Context, orders []subagents.Order, states map[i
 			continue
 		}
 		row := preflightRow{Order: ord.Key, Agent: ord.Route.Agent}
-		rp, err := planOrderRoute(ctx, ord, orderPrompt(ord))
+		rp, _, err := planOrderRoute(ctx, ord, orderPrompt(ord))
 		hop, ok := rp.Primary()
 		switch {
 		case err != nil:

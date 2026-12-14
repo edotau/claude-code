@@ -313,7 +313,6 @@ type DocStep struct {
 	Include    string
 	Prose      string
 	AgentType  string
-	PoolRole   route.PoolRole
 	ReadOnly   bool
 	Route      route.Overlay
 	Timeout    time.Duration
@@ -370,8 +369,8 @@ func DAG(name string, steps ...DocStep) (*skilldoc.Doc, map[string]Handler) {
 		}
 		st := skilldoc.Stage{
 			Key: s.Key, Kind: kind, Use: use, Include: s.Include, Prose: s.Prose,
-			AgentType: s.AgentType, PoolRole: s.PoolRole,
-			ReadOnly: s.ReadOnly, Route: s.Route, Timeout: s.Timeout, AutoMemory: s.AutoMemory,
+			AgentType: s.AgentType,
+			ReadOnly:  s.ReadOnly, Route: s.Route, Timeout: s.Timeout, AutoMemory: s.AutoMemory,
 			Uses: slices.Clone(s.Uses), Needs: slices.Clone(s.Needs), When: s.When,
 			InputFrom: maps.Clone(s.InputFrom), OnFail: s.OnFail,
 		}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,7 +32,7 @@ type DispatchRun struct {
 	AgentType    string
 	agentsDir    string
 	Role         subagents.BriefRole
-	poolRole     route.PoolRole
+	subtree      Subtree
 	parent       ids.DispatchID
 	sessionID    string
 	takeoverOf   ids.DispatchID // set: run as a takeover of that record (exec.Supervisor.Takeover)
@@ -68,11 +69,8 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 	if id == "" {
 		id = NewDispatchID(hops[0].Agent, time.Now())
 	}
-	trace := Nest(subagents.Trace{Dispatch: id, Parent: run.parent, TaskKey: run.taskKey})
-	if run.poolRole == route.PoolRoleMiddle {
-		trace.Level = max(trace.Level, 1)
-	}
-	trace.Worker = run.poolRole == route.PoolRoleLeaf || hops[0].Runner == route.RunnerPi
+	trace := placeInSubtree(Nest(subagents.Trace{Dispatch: id, Parent: run.parent, TaskKey: run.taskKey}),
+		run.subtree.Role, hops[0].Runner)
 	env := withScanGateEnv(ChildEnv(id), run.scanGate)
 	spec := subagents.LaunchSpec{
 		Trace: trace, Route: hops[0],
@@ -84,22 +82,28 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 		MaxTurns:     max(0, run.maxTurns),
 		Budget:       meter.BudgetSpec{Deadline: run.timeout, MaxTurns: max(0, run.maxTurns)},
 	}
-	if run.poolRole == route.PoolRoleMiddle {
-		for _, ability := range spec.Abilities {
-			if ability.Ability == subagents.AbilityFanOut && ability.Applied {
-				spec.SystemPrompt = fmt.Sprintf(poolCoordinatorPrompt, id)
-			}
-		}
+	if run.subtree.Role == route.PoolRoleMiddle && !fanOutCapped(spec.Abilities) {
+		spec.SystemPrompt = coordinatorPrompt(id, run.subtree.Worker, workerTimeout(ctx, run.timeout))
 	}
 	return runConfiguredDispatch(ctx, reg, run, hops, spec)
 }
 
-const poolCoordinatorPrompt = `You are the middle coordinator of a two-level dispatch subtree.
-Split the task into bounded worker briefs with disjoint ownership and the caller's done check.
-Run workers with claude-code agents dispatch --pool-role leaf --runner pi --parent %[1]s.
-For agents codemode --swarm, set the request's parent field to %[1]s.
-Workers are terminal: do not ask them to start another coordinator or workflow.
-Collect their handbacks, verify the combined result, and return the caller's requested output contract.`
+// placeInSubtree roots a middle's own sub-tree at level 1 and marks a leaf or pi run as a worker.
+func placeInSubtree(t subagents.Trace, role route.PoolRole, runner route.Runner) subagents.Trace {
+	if role == route.PoolRoleMiddle {
+		t.Root, t.Level, t.Worker = t.Dispatch, 1, false
+		return t
+	}
+	t.Worker = role == route.PoolRoleLeaf || runner == route.RunnerPi
+	return t
+}
+
+// fanOutCapped reports a fan_out ability CapDepth turned off, so the dispatch runs as a leaf.
+func fanOutCapped(plans []subagents.AbilityPlan) bool {
+	return slices.ContainsFunc(plans, func(p subagents.AbilityPlan) bool {
+		return p.Ability == subagents.AbilityFanOut && !p.Applied
+	})
+}
 
 // hostSessionEnv is the variable Claude Code gives its tool processes: the session a dispatch is started from.
 const hostSessionEnv = "CLAUDE_CODE_SESSION_ID"

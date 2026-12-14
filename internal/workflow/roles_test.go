@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/edotau/claude-code/internal/core/route"
-	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/workflow"
 )
 
@@ -28,16 +27,14 @@ func TestLoadRosterDirAllSevenAgents(t *testing.T) {
 	}
 }
 
-func TestTierAbilitiesApplyToSpec(t *testing.T) {
+func TestTierAbilitiesAbilityPlans(t *testing.T) {
 	caps := workflow.ParseTierAbilities([]string{"code_mode", "fan_out"})
-	spec := subagents.LaunchSpec{Route: route.Resolved{Runner: route.RunnerPi}}
-	caps.ApplyToSpec(&spec)
-	if !spec.Tools || len(spec.Abilities) != 2 || !spec.Abilities[0].Applied || !spec.Abilities[1].Applied {
-		t.Fatalf("ApplyToSpec(pi) = %+v", spec)
+	pi := caps.AbilityPlans(route.RunnerPi)
+	if !caps.Tools || len(pi) != 2 || !pi[0].Applied || !pi[1].Applied {
+		t.Fatalf("AbilityPlans(pi) = %+v", pi)
 	}
-	cliSpec := subagents.LaunchSpec{Route: route.Resolved{Runner: route.RunnerCLI}}
-	caps.ApplyToSpec(&cliSpec)
-	if cliSpec.Abilities[0].Applied || !cliSpec.Abilities[1].Applied {
-		t.Fatalf("ApplyToSpec(cli) = %+v, want code_mode unapplied and fan_out applied", cliSpec.Abilities)
+	cli := caps.AbilityPlans(route.RunnerCLI)
+	if cli[0].Applied || !cli[1].Applied {
+		t.Fatalf("AbilityPlans(cli) = %+v, want code_mode unapplied and fan_out applied", cli)
 	}
 }

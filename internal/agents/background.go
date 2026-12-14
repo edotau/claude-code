@@ -290,6 +290,7 @@ type bgDispatchReport struct {
 }
 
 func buildChildDispatchArgs(df dispatchFlags, id ids.DispatchID, workdir string) []string {
+	df = askedRoute(df)
 	args := []string{"agents", "dispatch", "--dispatch-id", string(id), "--agent", df.agent, "--workdir", workdir}
 	pairs := [][2]string{
 		{"--provider", df.rf.Provider}, {"--profile", df.rf.Profile}, {"--model", df.rf.Model},
@@ -297,7 +298,6 @@ func buildChildDispatchArgs(df dispatchFlags, id ids.DispatchID, workdir string)
 		{"--pool", df.rf.Pool}, {"--fallback", df.rf.Fallback}, {"--vault", df.rf.VaultPath},
 		{"--surface", string(df.rf.Surface)},
 		{"--role", df.role}, {"--agent-type", df.agentType}, {"--agents-dir", df.agentsDir},
-		{"--pool-role", df.poolRole},
 		{"--parent", cmp.Or(df.parent, os.Getenv(DispatchIDEnv))},
 		{"--session", df.session},
 		{"--takeover", df.takeover},
@@ -503,4 +503,16 @@ func launchViaDaemon(
 		Model: route.ModelID(primary.Route.DisplayModel()), Status: cmp.Or(string(info.Status), "running"),
 		PID: info.PID, LogPath: info.LogPath, Detached: true,
 	}, true
+}
+
+// askedRoute puts the caller's own route back on a sub-tree dispatch, so the detached child picks its tier again.
+func askedRoute(df dispatchFlags) dispatchFlags {
+	if df.subtree.Role == "" {
+		return df
+	}
+	w := df.subtree.Worker
+	df.agent, df.rf.Runner = string(w.Agent), string(route.RunnerPi)
+	df.rf.Provider, df.rf.Profile, df.rf.Model = string(w.Provider), string(w.Profile), string(w.Model)
+	df.rf.Tier, df.rf.Effort = string(w.Tier), string(w.Effort)
+	return df
 }

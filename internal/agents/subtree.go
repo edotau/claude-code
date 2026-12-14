@@ -1,0 +1,142 @@
+package agents
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/gateway"
+	"github.com/edotau/claude-code/internal/workflow"
+)
+
+// Subtree is the pool tier a --runner pi dispatch takes and the route its pi workers run on.
+type Subtree struct {
+	Role   route.PoolRole
+	Tier   route.TierPoolSpec
+	Worker route.Overlay
+}
+
+// SubtreeAsk is what picks a --runner pi dispatch's tier: its route, parent, tools and shape.
+type SubtreeAsk struct {
+	Route  route.Overlay
+	Parent ids.DispatchID
+	Vault  string
+	Tools  bool
+	Multi  bool
+	Resume bool
+}
+
+// ChooseSubtree puts a --runner pi dispatch on the middle tier at a sub-tree root and on the leaf tier under a middle.
+func ChooseSubtree(ctx context.Context, ask SubtreeAsk) (Subtree, bool, error) {
+	if ask.Route.Runner != route.RunnerPi || ask.Resume {
+		return Subtree{}, false, nil
+	}
+	topo, err := gateway.PoolTopologyFor(ctx, ask.Vault, "")
+	if err != nil || topo == nil {
+		return Subtree{}, false, err
+	}
+	worker := ask.Route
+	if strings.EqualFold(string(worker.Agent), "auto") {
+		worker.Agent = ""
+	}
+	worker.Agent = cmp.Or(worker.Agent, route.AgentID(topo.Leaf.AgentType))
+	role := subtreeRole(ask, *topo)
+	return Subtree{Role: role, Tier: topo.Tier(role), Worker: worker}, true, nil
+}
+
+// subtreeRole runs a worker of a middle as a leaf; any other --runner pi dispatch opens a new sub-tree (D1).
+func subtreeRole(ask SubtreeAsk, topo route.PoolTopology) route.PoolRole {
+	t := Nest(subagents.Trace{Parent: ask.Parent})
+	if !ask.Tools || ask.Multi || t.Depth >= topo.EffectiveMaxDepth() {
+		return route.PoolRoleLeaf
+	}
+	if t.Parent == "" {
+		return route.PoolRoleMiddle
+	}
+	if p, err := readDispatchFile(DispatchDir(), t.Parent); err == nil && isMiddle(p.Trace) {
+		return route.PoolRoleLeaf
+	}
+	return route.PoolRoleMiddle
+}
+
+// isMiddle reports a sub-tree's coordinator: the root of its own sub-tree at level 1, not a worker.
+func isMiddle(t subagents.Trace) bool {
+	return t.Root == t.Dispatch && t.Level == 1 && !t.Worker
+}
+
+// Overlay is the route this dispatch runs on: the tier under the caller's ask, which a middle keeps only pool-wide.
+func (s Subtree) Overlay(ask route.Overlay) route.Overlay {
+	if s.Role == route.PoolRoleMiddle {
+		ask = route.Overlay{Pool: ask.Pool, Fallback: ask.Fallback, Surface: ask.Surface, Direct: ask.Direct}
+	}
+	ov := s.Tier.EffectiveOverlay(ask)
+	if s.Role == route.PoolRoleLeaf {
+		ov.Runner = route.RunnerPi
+	}
+	return ov
+}
+
+// AbilityPlans are the tier's capabilities, bound for the route this dispatch runs on.
+func (s Subtree) AbilityPlans(reg *DriverRegistry, hop route.Resolved) []subagents.AbilityPlan {
+	var out []subagents.AbilityPlan
+	for _, plan := range workflow.ParseTierAbilities(s.Tier.Capabilities).AbilityPlans(hop.Runner) {
+		via := subagents.ViaHarness
+		if plan.Ability == subagents.AbilityCodeMode && hop.Runner != route.RunnerPi {
+			via = subagents.ViaNative
+		}
+		out = append(out, reg.Bind(plan.Ability, via, hop))
+	}
+	return out
+}
+
+// InSubtree runs the dispatch as s's tier; a middle gets the coordinator brief and its abilities.
+func (r DispatchRun) InSubtree(reg *DriverRegistry, s Subtree) DispatchRun {
+	r.subtree = s
+	if len(r.Plan.Hops) > 0 && len(r.abilities) == 0 {
+		r.abilities = s.AbilityPlans(reg, r.Plan.Hops[0].Route)
+	}
+	return r
+}
+
+// coordinatorPrompt briefs a middle: split into pi workers on the caller's route, restart a timed-out one once.
+func coordinatorPrompt(id ids.DispatchID, w route.Overlay, workerTimeout time.Duration) string {
+	flags := []string{"--agent " + string(w.Agent), "--runner pi", "--parent " + string(id),
+		"--timeout " + workerTimeout.String()}
+	for _, kv := range [][2]string{{"--pool", string(w.Pool)}, {"--provider", string(w.Provider)},
+		{"--profile", string(w.Profile)}, {"--model", string(w.Model)}, {"--tier", string(w.Tier)},
+		{"--effort", string(w.Effort)}} {
+		if kv[1] != "" {
+			flags = append(flags, kv[0]+" "+kv[1])
+		}
+	}
+	return fmt.Sprintf(coordinatorBrief, strings.Join(flags, " "))
+}
+
+// coordinatorBrief is the middle's system prompt; %s is the worker dispatch flags.
+const coordinatorBrief = `You are the middle coordinator of a two-level dispatch sub-tree.
+Do a small task yourself. Split a larger one into worker briefs with disjoint owned files and the caller's done check.
+Start each worker with: claude-code agents dispatch %s -- <brief>
+A worker that stops on its deadline is started once more with the time left; after a second timeout, split its part
+or report it in unfixed.
+When stuck or short on time, batch reads, checks and restarts in one code-mode call (run_goroutines, run_script).
+Workers are terminal: never ask one to start another coordinator or workflow.
+Collect the hand-backs, verify the combined result, and return the caller's requested output contract.`
+
+// workerTimeout gives each worker half of the middle's remaining time, so one restart fits before its deadline.
+func workerTimeout(ctx context.Context, total time.Duration) time.Duration {
+	if dl, ok := ctx.Deadline(); ok {
+		left := time.Until(dl)
+		if total <= 0 || left < total {
+			total = left
+		}
+	}
+	if total <= 0 {
+		total = 30 * time.Minute
+	}
+	return max(total/2, time.Minute).Round(time.Second)
+}

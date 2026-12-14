@@ -400,8 +400,8 @@ type dispatchFlags struct {
 	loopTimeout   time.Duration
 	fanOutTimeout time.Duration
 	providerSlots string
-	poolRole      string
-	leafTier      route.TierPoolSpec // set by --pool-role leaf: the fan-out's cap, retry and profile spread
+	subtree       Subtree
+	leafTier      route.TierPoolSpec
 	collector     string
 	briefText     string
 	parent        string
@@ -427,7 +427,7 @@ const agentsDispatchLine = "claude-code agents dispatch [--agent A] [--provider 
 	"       [--brief <file|->]... [--wave <a,b>]... [--mode fan-out|goroutines|tournament|loop]\n" +
 	"       [--max-iter N] [--until EXPR] [--loop-timeout D] [--fanout-timeout D]\n" +
 	"       [--policy fail-fast|collect-all|best-effort] [--min-success N]\n" +
-	"       [--provider-slots P=N,...] [--pool-role middle|leaf] [--collector D]\n" +
+	"       [--provider-slots P=N,...] [--collector D]\n" +
 	"       [--parent ID] [--session ID] [--takeover ID] [--timeout D] [--max-turns N] [--background] [--direct]\n" +
 	"       [--scan-gate M] [--tools=true|false] [--workdir D] [--context NAME]... [--ability K[=V]]...\n" +
 	"       [--dry-run] [--stream] [--format text|json|stream] -- <task|->"
@@ -487,7 +487,6 @@ func bindMultiBriefFlags(fs *flag.FlagSet, df *dispatchFlags) {
 	fs.StringVar(&df.policy, "policy", "fail-fast", "multi-brief policy (fail-fast|collect-all|best-effort)")
 	fs.IntVar(&df.minSuccess, "min-success", 0, "minimum succeeded leaves required under --policy best-effort")
 	fs.StringVar(&df.providerSlots, "provider-slots", "", "per-provider concurrency caps (e.g. databricks=2,anthropic=4)")
-	fs.StringVar(&df.poolRole, "pool-role", "", "run as a tier of the active agent pool (middle|leaf); its route fills unset route flags")
 	fs.StringVar(&df.collector, "collector", "", "clean collector worktree path for multi-brief consolidation")
 }
 
@@ -514,7 +513,7 @@ func runAgentsDispatch(ctx context.Context, args []string, streams verb.IO) int 
 		}
 		df.scanGate = mode
 	}
-	if err := applyPoolRole(ctx, &df); err != nil {
+	if err := applySubtree(ctx, &df); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
 		return verb.ExitUsage
 	}
@@ -558,7 +557,7 @@ func hasCallerAgent(df dispatchFlags) bool {
 	return (agent != "" && !strings.EqualFold(agent, "auto")) ||
 		strings.TrimSpace(df.agentType) != "" ||
 		strings.TrimSpace(df.role) != "" ||
-		strings.TrimSpace(df.poolRole) != ""
+		df.subtree.Role != ""
 }
 
 func planAgentsDispatch(ctx context.Context, df *dispatchFlags, callerNamedAgent bool) (route.RoutePlan, error) {
@@ -682,7 +681,7 @@ func execDispatch(
 	res, runErr := RunDispatch(ctx, reg, DispatchRun{
 		Plan: preview.Plan, abilities: preview.Abilities, Workdir: workdir, Prompt: df.rf.Task,
 		AgentType: df.agentType, agentsDir: df.agentsDir, Role: subagents.BriefRole(df.role), parent: ids.DispatchID(df.parent),
-		poolRole:  route.PoolRole(df.poolRole),
+		subtree:   df.subtree,
 		sessionID: df.session, dispatchID: ids.DispatchID(df.dispatchID), takeoverOf: ids.DispatchID(df.takeover),
 		timeout: df.timeout, maxTurns: df.maxTurns, Tools: df.tools, scanGate: df.scanGate, Owns: df.owns, Live: df.live, HoldWait: df.live,
 		retries: dispatchRetries(df.retries, preview.Plan.Request.Overlay.Fallback),

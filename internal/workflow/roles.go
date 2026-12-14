@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/route"
@@ -71,20 +70,4 @@ func (c TierAbilities) AbilityPlans(runner route.Runner) []subagents.AbilityPlan
 		add(subagents.AbilityCodeOnly, runner == route.RunnerPi)
 	}
 	return plans
-}
-
-// ApplyToSpec merges c's tools and abilities onto spec, whose route is resolved; an ability already declared stays.
-func (c TierAbilities) ApplyToSpec(spec *subagents.LaunchSpec) {
-	if spec == nil {
-		return
-	}
-	if c.Tools {
-		spec.Tools = true
-	}
-	for _, plan := range c.AbilityPlans(spec.Route.Runner) {
-		if !slices.ContainsFunc(spec.Abilities, func(p subagents.AbilityPlan) bool { return p.Ability == plan.Ability }) {
-			// Clip first: spec is a shallow copy of the engine's base, and stages running at once share its array.
-			spec.Abilities = append(slices.Clip(spec.Abilities), plan)
-		}
-	}
 }
