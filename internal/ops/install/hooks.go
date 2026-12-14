@@ -34,11 +34,11 @@ const hookPlaceholder = "__HOOK_BINARY__"
 var agentEvents = map[route.AgentID][]event.HookEvent{
 	route.AgentCodex: {
 		event.SessionStart, event.UserPromptSubmit, event.PreToolUse, event.PostToolUse,
-		event.SubagentStart, event.SubagentStop, event.PreCompact, event.Stop,
+		event.SubagentStart, event.SubagentStop, event.PreCompact, event.Stop, event.SessionEnd,
 	},
 	route.AgentCopilot: {
 		event.SessionStart, event.UserPromptSubmit, event.PreToolUse, event.PostToolUse, event.PostToolUseFailure,
-		event.SubagentStart, event.SubagentStop, event.PreCompact, event.Stop,
+		event.SubagentStart, event.SubagentStop, event.PreCompact, event.Stop, event.SessionEnd,
 	},
 }
 

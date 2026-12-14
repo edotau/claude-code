@@ -94,7 +94,7 @@ func (h *handler) verdictFor(path string, target memo.HandoffTarget, repo, sessi
 	}
 	var hdr memo.HandoffHeader
 	hdr.Parse(headOf(string(raw), autoloadHeadBytes))
-	v := hdr.Verdict(target, repo, session, func(l memo.HandoffLoad) bool { return proc.Alive(l.PID, l.Start) })
+	v := hdr.Verdict(target, repo, session, h.loadAlive)
 	return string(raw), v, v.Load
 }
 
@@ -168,7 +168,7 @@ func (h *handler) claimOffered(path, session string) (note, sysMsg string, done 
 	}
 	var hdr memo.HandoffHeader
 	hdr.Parse(headOf(string(raw), autoloadHeadBytes))
-	if taker := takenBy(hdr, session); taker != "" {
+	if taker := h.takenBy(hdr, session); taker != "" {
 		h.autoloadNote("skip", path, session, "taken by "+taker)
 		note = fmt.Sprintf("The handoff loaded at this session's start (%s) was taken by session %s; leave its Next "+
 			"items to that session.", path, taker)
@@ -202,12 +202,13 @@ func lockWithin(path string) (func(), bool) {
 	return unlock, free
 }
 
-// newLoad is this session's load of a handoff: its host process (the hook's parent) holds the lease.
+// newLoad is this session's load of a handoff: its host process (hostPID) holds the lease.
 func (h *handler) newLoad(session string) memo.HandoffLoad {
-	ppid := os.Getppid()
-	start, _ := proc.StartTime(ppid)
+	pid := hostPID()
+	start, _ := proc.StartTime(pid)
+	h.touchSeen(session)
 	return memo.HandoffLoad{
-		Session: session, Agent: h.sessionAgent(), Provider: h.sessionProvider(session), PID: ppid, Start: start, At: h.opts.Now(),
+		Session: session, Agent: h.sessionAgent(), Provider: h.sessionProvider(session), PID: pid, Start: start, At: h.opts.Now(),
 	}
 }
 
@@ -231,7 +232,7 @@ func (h *handler) retireOwnHandoff(session, cwd string) {
 	var hdr memo.HandoffHeader
 	hdr.Parse(headOf(string(raw), autoloadHeadBytes))
 	if hdr.Session != session || hdr.Status != memo.HandoffOpen || hdr.Offer != nil ||
-		otherLoader(hdr.Loads, session) != "" {
+		h.otherLoader(hdr.Loads, session) != "" {
 		return
 	}
 	self := func(text string) (string, bool) {
@@ -244,12 +245,12 @@ func (h *handler) retireOwnHandoff(session, cwd string) {
 
 // takenBy names the session holding the handoff instead of this one: its schema-1 claimant, a loader still running,
 // or the session whose newer start replaced this one's offer; "" when this session may load it.
-func takenBy(hdr memo.HandoffHeader, session string) string {
+func (h *handler) takenBy(hdr memo.HandoffHeader, session string) string {
 	switch {
 	case hdr.Claim != nil && hdr.Claim.Session != session:
 		return hdr.Claim.Session
-	case otherLoader(hdr.Loads, session) != "":
-		return otherLoader(hdr.Loads, session)
+	case h.otherLoader(hdr.Loads, session) != "":
+		return h.otherLoader(hdr.Loads, session)
 	case hdr.Offer != nil && hdr.Offer.Session != session:
 		return hdr.Offer.Session
 	}
@@ -257,9 +258,9 @@ func takenBy(hdr memo.HandoffHeader, session string) string {
 }
 
 // otherLoader is the session of the first load not made by session whose loader is still running, or "".
-func otherLoader(loads []memo.HandoffLoad, session string) string {
+func (h *handler) otherLoader(loads []memo.HandoffLoad, session string) string {
 	for _, l := range loads {
-		if l.Session != session && proc.Alive(l.PID, l.Start) {
+		if l.Session != session && h.loadAlive(l) {
 			return l.Session
 		}
 	}

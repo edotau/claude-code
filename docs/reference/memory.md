@@ -165,8 +165,10 @@ is a `record` row, so it stays out of `MEMORY.md` and recall, and a done or supe
 1. `SessionStart` takes the newest open handoff for its agent, provider and repo whose loads are all dead
    (`HandoffHeader.Verdict`), writes an `offered` line, and tells the user it will load with their next message. A
    dispatched child, a `resume` or `compact` start, and a session with no id load nothing.
-2. The session's first `UserPromptSubmit` replaces the offer with a `load` line holding the hook's parent pid and
-   its start token. The lease is that process: it lapses when `proc.Alive` finds the pid gone or reused.
+2. The session's first `UserPromptSubmit` replaces the offer with a `load` line holding the host CLI's pid (the
+   hook's parent, past any shell wrapper) and its start token. The lease is that process: it lapses when
+   `proc.Alive` finds the pid gone or reused. On a shared host (agy, opencode) it also lapses after two hours with no
+   prompt or stop from that session (`docs/reference/hooks.md` → Handoffs on each agent).
 3. While a load's process is alive no other session loads the handoff. Each header write holds `fsx.TryLock` and
    reads again under it, so of several simultaneous starts one loads and the rest move on to the next handoff.
 4. When every loader is gone the handoff is open again and the next start reloads it, told which session loaded it

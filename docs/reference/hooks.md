@@ -50,7 +50,7 @@ whose config directory exists. Each entry sets `HARNESS_HOOK_AGENT=<agent>`, whi
 
 | Agent | File | Sync owns | Events | Reply the agent uses |
 | --- | --- | --- | --- | --- |
-| codex | `~/.codex/hooks.json` | handlers that run `.hookd`; other handlers stay | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, SubagentStop, PreCompact, Stop | Claude's document; a rewrite adds `permissionDecision: "allow"`, every `"deny"` carries a non-empty reason, no `updatedToolOutput` |
+| codex | `~/.codex/hooks.json` | handlers that run `.hookd`; other handlers stay | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, SubagentStop, PreCompact, Stop, SessionEnd | Claude's document; a rewrite adds `permissionDecision: "allow"`, every `"deny"` carries a non-empty reason, no `updatedToolOutput` |
 | copilot | `~/.copilot/hooks/claude-code-harness.json` | the whole file | codex's plus PostToolUseFailure; PascalCase keys, so copilot sends Claude's payload | `additionalContext` (folding `systemMessage` on SessionStart, UserPromptSubmit, PostToolUse, and PostToolUseFailure) |
 | gemini | `~/.gemini/config/hooks.json` | the `claude-code` key | SessionStart, PreToolUse, PostToolUse, Stop | Antigravity's |
 | opencode | `~/.config/opencode/plugins/claude-code-harness.js` | the whole file (`internal/assets/opencode/harness.js`) | a session's first prompt as SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PreCompact, Stop; for a child session SubagentStart and SubagentStop instead of SessionStart, UserPromptSubmit and Stop | session/prompt/tool context pushed onto `system` each model step, `updatedInput`, `updatedToolOutput`, deny, ask |
@@ -67,6 +67,27 @@ whose config directory exists. Each entry sets `HARNESS_HOOK_AGENT=<agent>`, whi
   `HARNESS_HOOK_AGENT=pi` (a deny or ask verdict blocks the call with the gate's reason, `updatedInput` rewrites it)
   and whose `tool_result` listener runs `PostToolUse` or `PostToolUseFailure` (a masked result replaces the output and
   non-empty `PreToolUse`/`PostToolUse` hook context is appended to the tool result). The `handback` tool is not sent.
+
+### Handoffs on each agent
+
+Checked 2026-12-14 against codex-cli 0.174.0, GitHub Copilot CLI 1.0.126, agy 1.5.30, opencode v2.4.4 and pi 1.6.0.
+Every `remember` handler is built with the session's `HARNESS_HOOK_AGENT`, so loads and handoffs name the right agent.
+
+| Agent | Writes a handoff at | Lease host (`hostPID`) | Lease lapses when | Provider in `for` |
+| --- | --- | --- | --- | --- |
+| claude | PreCompact, SessionEnd | the `claude` process (the hook's parent) | the process exits | from `state/launch/<session>.json` |
+| codex | PreCompact, SessionEnd | the `codex` process, past the `sh -c` wrapper | the process exits | none recorded: agent match only |
+| copilot | PreCompact, SessionEnd | the `copilot` process, past the `bash` wrapper | the process exits | none recorded: agent match only |
+| gemini (agy) | none: agy fires no PreCompact or SessionEnd; an agent-written file is stamped | Antigravity's shared `language_server` | the host exits or the session has no prompt or stop for 2 h | none recorded: agent match only |
+| opencode | PreCompact (plugin); no SessionEnd | the `opencode` process, shared by `opencode serve` | the host exits or the session has no prompt or stop for 2 h | none recorded: agent match only |
+| pi (runner) | never: its extension runs only PreToolUse and PostToolUse | none: `HARNESS_HOOK_AGENT=pi` maps to no agent, so a pi worker loads no handoff | n/a | n/a |
+
+- A shared-host session stamps `state/memory/handoff-seen/<session>` at each UserPromptSubmit and Stop; its lease
+  needs the host alive and that stamp under two hours old (`sharedHostIdle`).
+- `hostPID` walks up from the hook's parent past `sh`, `bash`, `zsh`, `dash` and `fish`, since codex, copilot and agy
+  run the hook command through a shell that exits when the hook does.
+- An agy or opencode handoff ends by `claude-code memory handoff done`, a successor written by hand, or a lapsed
+  lease; agy has no event that writes a successor.
 
 ## `rewrite` module (`internal/hooks/rewrite`)
 

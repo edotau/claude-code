@@ -174,6 +174,9 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 
 // dispatch picks the handler for the event.
 func (h *handler) dispatch(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
+	if in.Event == event.UserPromptSubmit || in.Event == event.Stop {
+		h.touchSeen(in.SessionID)
+	}
 	switch in.Event {
 	case event.SessionStart:
 		return h.onStart(ctx, in)

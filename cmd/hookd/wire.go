@@ -58,7 +58,7 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 		return preToolHandlers(stateDir, agent)
 	case event.PostToolUse:
 		return []event.HookHandler{
-			remember.New(remember.Options{StateDir: stateDir}),
+			remember.New(remember.Options{StateDir: stateDir, Agent: agent}),
 			quality.New(quality.Options{StateDir: stateDir}),
 			claims.New(claims.Options{StateDir: stateDir, Agent: agent}),
 			mask.New(mask.Options{StateDir: stateDir}),
@@ -68,7 +68,7 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 	case event.UserPromptSubmit:
 		return []event.HookHandler{
 			guide.New(guide.Options{StateDir: stateDir}),
-			remember.New(remember.Options{StateDir: stateDir}),
+			remember.New(remember.Options{StateDir: stateDir, Agent: agent}),
 			claims.New(claims.Options{StateDir: stateDir, Agent: agent}),
 		}
 	case event.SessionStart:
@@ -80,7 +80,7 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 	case event.SubagentStart:
 		return []event.HookHandler{
 			guide.New(guide.Options{StateDir: stateDir}),
-			remember.New(remember.Options{StateDir: stateDir}),
+			remember.New(remember.Options{StateDir: stateDir, Agent: agent}),
 			spawn.New(spawn.Options{}),
 		}
 	case event.SubagentStop:
@@ -89,7 +89,7 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 		return []event.HookHandler{remember.New(remember.Options{StateDir: stateDir, Agent: agent}), spawn.New(spawn.Options{})}
 	case event.Stop:
 		return []event.HookHandler{
-			remember.New(remember.Options{StateDir: stateDir, Resolver: codegraph.NewService(stateDir), DetachCapture: detachCapture}),
+			remember.New(remember.Options{StateDir: stateDir, Agent: agent, Resolver: codegraph.NewService(stateDir), DetachCapture: detachCapture}),
 			spawn.New(spawn.Options{}),
 			quality.New(quality.Options{StateDir: stateDir}),
 			mask.New(mask.Options{StateDir: stateDir}),
@@ -106,7 +106,7 @@ func preToolHandlers(stateDir, agent string) []event.HookHandler {
 	return []event.HookHandler{
 		rewrite.New(rewrite.Options{StateDir: stateDir}),
 		guide.New(guide.Options{StateDir: stateDir}),
-		remember.New(remember.Options{StateDir: stateDir}),
+		remember.New(remember.Options{StateDir: stateDir, Agent: agent}),
 		claims.New(claims.Options{StateDir: stateDir, Agent: agent}),
 	}
 }
