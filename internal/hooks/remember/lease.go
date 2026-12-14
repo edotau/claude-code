@@ -68,21 +68,29 @@ func commandName(command string) string {
 // loadAlive reports a load's lease still held: its host process runs and, on a shared host, its session was active
 // within sharedHostIdle.
 func (h *handler) loadAlive(l memo.HandoffLoad) bool {
+	return LeaseHeld(h.opts.StateDir, l, h.opts.Now())
+}
+
+// LeaseHeld is the lease rule autoload and memory handoff list share: host running, shared-host session recent.
+func LeaseHeld(stateDir string, l memo.HandoffLoad, now time.Time) bool {
 	if !proc.Alive(l.PID, l.Start) {
 		return false
 	}
-	return !sharedHost(l.Agent) || h.sessionActive(l.Session)
+	if !sharedHost(l.Agent) {
+		return true
+	}
+	info, err := os.Stat(leaseSeenPath(stateDir, l.Session))
+	return err == nil && now.Sub(info.ModTime()) < sharedHostIdle
 }
 
-// seenFile is the stamp a shared-host session touches at each prompt and stop.
+// leaseSeenPath is the stamp a shared-host session touches at each prompt and stop.
+func leaseSeenPath(stateDir, session string) string {
+	return filepath.Join(stateDir, "memory", "handoff-seen", safeName(session))
+}
+
+// leaseSeenFile is this handler's stamp for session.
 func (h *handler) leaseSeenFile(session string) string {
-	return h.memState(filepath.Join("handoff-seen", safeName(session)))
-}
-
-// sessionActive reports a stamp touched within sharedHostIdle.
-func (h *handler) sessionActive(session string) bool {
-	info, err := os.Stat(h.leaseSeenFile(session))
-	return err == nil && h.opts.Now().Sub(info.ModTime()) < sharedHostIdle
+	return leaseSeenPath(h.opts.StateDir, session)
 }
 
 // touchSeen stamps a shared-host session's activity; other agents' leases end with their process, so they write none.

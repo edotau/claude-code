@@ -9,12 +9,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/hooks/remember"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
@@ -158,7 +159,7 @@ func handoffRowOf(repo, name, text string) handoffRow {
 	}
 	row := handoffRow{Repo: repo, Name: name, Status: string(h.Status), For: target, Continues: h.Continues}
 	for _, l := range h.Loads {
-		row.Loads = append(row.Loads, handoffLoadRow{Session: l.Session, Agent: string(l.Agent), Alive: proc.Alive(l.PID, l.Start)})
+		row.Loads = append(row.Loads, handoffLoadRow{Session: l.Session, Agent: string(l.Agent), Alive: remember.LeaseHeld(paths.StateDir(), l, time.Now())})
 	}
 	return row
 }
