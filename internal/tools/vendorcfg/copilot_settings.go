@@ -15,7 +15,7 @@ var copilotSettingsGaps = []note{
 	{"tui", "copilot has no fullscreen renderer setting"},
 	{"spinnerTipsEnabled", "copilot has no tips setting"},
 	{"enabledPlugins", "mods need Claude Code's function-hook module"},
-	{"theme", "written by claude-code configure theme"},
+	{"theme", "copilot has no theme setting"},
 	{"hooks", "copilot hooks live in $COPILOT_HOME/hooks/*.json"},
 	{"permissions", "projected as launch flags, not settings"},
 }
