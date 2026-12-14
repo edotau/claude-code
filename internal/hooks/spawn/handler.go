@@ -64,14 +64,17 @@ func (h *handler) Name() string { return "spawn" }
 func (h *handler) Concurrent() bool { return true }
 
 func (h *handler) Budget(ev event.HookEvent) time.Duration {
-	if h.jev != nil && ev == event.SubagentStop {
+	switch {
+	case h.jev != nil && ev == event.SubagentStop:
 		return spawnJevTimeout + 200*time.Millisecond
+	case ev == event.Stop || ev == event.SessionEnd:
+		return shellTableWait + 500*time.Millisecond
 	}
 	return 0
 }
 
 func (h *handler) Events() []event.HookEvent {
-	return []event.HookEvent{event.SubagentStart, event.SubagentStop, event.Stop}
+	return []event.HookEvent{event.SubagentStart, event.SubagentStop, event.Stop, event.SessionEnd}
 }
 
 func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
@@ -79,11 +82,19 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	switch in.Event {
 	case event.SubagentStart:
 		decision.AdditionalContext = h.dispatchContext(ctx, in)
-	case event.SubagentStop, event.Stop:
+	case event.SubagentStop:
 		decision.AdditionalContext = h.handback(ctx, in)
+	case event.Stop:
+		decision.AdditionalContext = h.handback(ctx, in)
+		decision.SystemMessage = shellReport(toolShells(ctx))
+	case event.SessionEnd:
+		reapShells(toolShells(ctx), h.logger)
 	}
-	if decision.AdditionalContext != "" {
+	switch {
+	case decision.AdditionalContext != "":
 		decision.Action = event.ActionContext
+	case decision.SystemMessage != "":
+		decision.Action = event.ActionNotify
 	}
 	return decision, nil
 }

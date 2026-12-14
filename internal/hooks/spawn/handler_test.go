@@ -21,8 +21,8 @@ func TestSpawnDispatchContextAndRecall(t *testing.T) {
 			return "decision: keep hooks advisory", nil
 		},
 	})
-	if h.Name() != "spawn" || len(h.Events()) != 3 {
-		t.Fatalf("handler metadata = (%q, %d events), want (spawn, 3)", h.Name(), len(h.Events()))
+	if h.Name() != "spawn" || len(h.Events()) != 4 {
+		t.Fatalf("handler metadata = (%q, %d events), want (spawn, 4)", h.Name(), len(h.Events()))
 	}
 	ctx := context.Background()
 

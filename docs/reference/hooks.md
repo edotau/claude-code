@@ -129,6 +129,14 @@ transcript (`agent_transcript_path`); that event has no context channel, so its 
 `systemMessage`. When the supplied brief requests a done check, a completed hand-back listing `changes` without
 verification also gets an advisory. A `files` list alone can describe inspection and does not trigger this notice.
 
+`spawn` also keeps a session's background shells from outliving it (owner, 2026-12-14; `shells.go`). A tool shell is
+a direct child of the session's `claude` process that runs the host's shell snapshot (`/shell-snapshots/snapshot-`)
+in its own process group: a background Bash task or a Monitor; MCP servers and the host's own git calls are not. At
+`Stop` it lists the ones still running (pid, uptime, command) as a `systemMessage`, so finished ones get stopped and
+live watches are kept on purpose; it stops nothing. At `SessionEnd` it sends `SIGTERM` to each one's process group
+(`proc.SignalGroup`) and logs it. A `.hookd` started from a tool shell, such as a `doctor hooks` probe, finds a tool
+shell between itself and `claude` and acts on nothing. The process table is one `ps` read (`proc.Table`, 2 s cap).
+
 ## `quality` module (`internal/hooks/quality`)
 
 `quality` keeps the files a session wrote in `state/quality/<session>.q/`, one row file per path, named by a hash of

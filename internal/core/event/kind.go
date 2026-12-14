@@ -17,6 +17,7 @@ const (
 	SubagentStop       HookEvent = "SubagentStop"
 	PreCompact         HookEvent = "PreCompact"
 	Stop               HookEvent = "Stop"
+	SessionEnd         HookEvent = "SessionEnd"
 	Notification       HookEvent = "Notification"
 	// InstructionsLoaded is observe-only: the host tells which instruction file it loaded itself, and why.
 	InstructionsLoaded HookEvent = "InstructionsLoaded"
@@ -26,7 +27,7 @@ const (
 func (HookEvent) Known() []HookEvent {
 	return []HookEvent{
 		SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure,
-		SubagentStart, SubagentStop, PreCompact, Stop, Notification, InstructionsLoaded,
+		SubagentStart, SubagentStop, PreCompact, Stop, SessionEnd, Notification, InstructionsLoaded,
 	}
 }
 

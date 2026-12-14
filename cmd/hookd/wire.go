@@ -79,7 +79,7 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 			remember.New(remember.Options{StateDir: stateDir}),
 			spawn.New(spawn.Options{}),
 		}
-	case event.SubagentStop:
+	case event.SubagentStop, event.SessionEnd:
 		return []event.HookHandler{spawn.New(spawn.Options{})}
 	case event.Stop:
 		return []event.HookHandler{
