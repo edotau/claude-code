@@ -6,7 +6,6 @@ import (
 	"math"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -197,22 +196,18 @@ func TestAdaptiveManualAutoRingStatsAndMap(t *testing.T) {
 	}
 }
 
+const maxSimAttempts = 64
+
 type simUpstream struct {
 	capacity     int
 	throttleAt   int
 	baseDelay    time.Duration
 	queueStep    time.Duration
 	throttleWait time.Duration
-	inflight     atomic.Int32
-	throttles    atomic.Int64
 }
 
-func (u *simUpstream) call() (time.Duration, Outcome) {
-	cur := int(u.inflight.Add(1))
-	defer u.inflight.Add(-1)
+func (u *simUpstream) call(cur int) (time.Duration, Outcome) {
 	if u.throttleAt > 0 && cur > u.throttleAt {
-		u.throttles.Add(1)
-		time.Sleep(u.throttleWait)
 		return u.throttleWait, OutcomeThrottle
 	}
 	d := u.baseDelay
@@ -220,7 +215,6 @@ func (u *simUpstream) call() (time.Duration, Outcome) {
 		extra := cur - u.capacity
 		d += time.Duration(extra*extra) * u.queueStep
 	}
-	time.Sleep(d)
 	return d, OutcomeOK
 }
 
@@ -228,94 +222,152 @@ type workloadMetrics struct {
 	wall      time.Duration
 	p95       time.Duration
 	throttles int64
+	abandoned int64
+}
+
+type simTask struct {
+	idx      int
+	start    time.Time
+	attempts int
+}
+
+type simCall struct {
+	end   time.Time
+	task  *simTask
+	lease Lease
+	out   Outcome
+}
+
+// simRun is a single-goroutine, virtual-time replay of workers contending for a limiter and an upstream.
+type simRun struct {
+	clk        *fakeClock
+	lim        *AdaptiveLimiter
+	up         *simUpstream
+	total      int
+	nextIdx    int
+	upInflight int
+	calls      []simCall
+	waiting    []*simTask
+	latencies  []time.Duration
+	throttles  int64
+	abandoned  int64
+	release    func(r *simRun, c simCall)
+}
+
+func newSimRun(cfg AdaptiveConfig, total int, up *simUpstream) *simRun {
+	clk := newFakeClock()
+	cfg.Now = clk.Now
+	return &simRun{
+		clk: clk, lim: NewAdaptiveLimiter(cfg), up: up, total: total,
+		latencies: make([]time.Duration, total),
+		release:   func(_ *simRun, c simCall) { c.lease.Release(c.out) },
+	}
+}
+
+func (r *simRun) enqueueNext() {
+	if r.nextIdx >= r.total {
+		return
+	}
+	r.waiting = append(r.waiting, &simTask{idx: r.nextIdx, start: r.clk.Now()})
+	r.nextIdx++
+}
+
+func (r *simRun) drain() {
+	for len(r.waiting) > 0 {
+		lease, ok := r.lim.TryAcquire()
+		if !ok {
+			return
+		}
+		t := r.waiting[0]
+		r.waiting = r.waiting[1:]
+		r.upInflight++
+		d, out := r.up.call(r.upInflight)
+		if out == OutcomeThrottle {
+			r.throttles++
+		}
+		t.attempts++
+		r.calls = append(r.calls, simCall{end: r.clk.Now().Add(d), task: t, lease: lease, out: out})
+	}
+}
+
+func (r *simRun) popEarliest() simCall {
+	best := 0
+	for i := 1; i < len(r.calls); i++ {
+		if r.calls[i].end.Before(r.calls[best].end) {
+			best = i
+		}
+	}
+	c := r.calls[best]
+	r.calls = slices.Delete(r.calls, best, best+1)
+	return c
+}
+
+func (r *simRun) finish(c simCall) {
+	r.upInflight--
+	r.release(r, c)
+	if c.out == OutcomeThrottle && c.task.attempts < maxSimAttempts {
+		r.waiting = append(r.waiting, c.task)
+		return
+	}
+	if c.out == OutcomeThrottle {
+		r.abandoned++
+	}
+	r.latencies[c.task.idx] = r.clk.Now().Sub(c.task.start)
+	r.enqueueNext()
+}
+
+func (r *simRun) run(workers int) workloadMetrics {
+	start := r.clk.Now()
+	for range min(workers, r.total) {
+		r.enqueueNext()
+	}
+	r.drain()
+	for len(r.calls) > 0 {
+		c := r.popEarliest()
+		r.clk.Advance(max(0, c.end.Sub(r.clk.Now())))
+		r.finish(c)
+		r.drain()
+	}
+	return summarizeWorkload(r.clk.Now().Sub(start), r.latencies, r.throttles, r.abandoned)
 }
 
 func runFixedWorkload(workers, total int, up *simUpstream) workloadMetrics {
-	lim := NewAdaptiveLimiter(AdaptiveConfig{Min: workers, Initial: workers, Max: workers, Cooldown: -1})
-	return runLimiterWorkload(lim, total, up)
+	return runLimiterWorkload(AdaptiveConfig{Min: workers, Initial: workers, Max: workers, Cooldown: -1}, total, up)
 }
 
-func runLimiterWorkload(lim *AdaptiveLimiter, total int, up *simUpstream) workloadMetrics {
-	up.throttles.Store(0)
-	latencies := make([]time.Duration, total)
-	start := time.Now()
-	var next atomic.Int64
-	var wg sync.WaitGroup
-	for range min(lim.Max(), total) {
-		wg.Go(func() {
-			for {
-				idx := int(next.Add(1) - 1)
-				if idx >= total {
-					return
-				}
-				taskStart := time.Now()
-				for {
-					lease, _ := lim.Acquire(context.Background())
-					_, out := up.call()
-					lease.Release(out)
-					if out != OutcomeThrottle {
-						latencies[idx] = time.Since(taskStart)
-						break
-					}
-				}
-			}
-		})
-	}
-	wg.Wait()
-	return summarizeWorkload(time.Since(start), latencies, up.throttles.Load())
+func runLimiterWorkload(cfg AdaptiveConfig, total int, up *simUpstream) workloadMetrics {
+	r := newSimRun(cfg, total, up)
+	return r.run(r.lim.Max())
 }
 
 // runForgeWorkload models forge-core's queue-depth-only 1.5x rule (active/cur > 0.8 && queue > cur).
 func runForgeWorkload(initial, maxW, total int, up *simUpstream) workloadMetrics {
-	up.throttles.Store(0)
-	lim := NewAdaptiveLimiter(AdaptiveConfig{Min: 1, Initial: initial, Max: maxW, Cooldown: -1})
-	lim.SetAuto(false)
-	latencies := make([]time.Duration, total)
-	start := time.Now()
-	var next atomic.Int64
-	var scaled atomic.Bool
-	var wg sync.WaitGroup
-	for range min(maxW, total) {
-		wg.Go(func() {
-			for {
-				idx := int(next.Add(1) - 1)
-				if idx >= total {
-					return
-				}
-				taskStart := time.Now()
-				for {
-					lease, _ := lim.Acquire(context.Background())
-					_, out := up.call()
-					cur := lim.Limit()
-					queued := total - idx
-					if lim.Inflight()*10 > cur*8 && queued > cur && scaled.CompareAndSwap(false, true) {
-						lim.SetManual(min(maxW, int(math.Ceil(float64(cur)*1.5))))
-					}
-					lease.Release(OutcomeIgnore)
-					if out != OutcomeThrottle {
-						latencies[idx] = time.Since(taskStart)
-						break
-					}
-				}
-			}
-		})
+	r := newSimRun(AdaptiveConfig{Min: 1, Initial: initial, Max: maxW, Cooldown: -1}, total, up)
+	r.lim.SetAuto(false)
+	scaled := false
+	r.release = func(r *simRun, c simCall) {
+		cur := r.lim.Limit()
+		if !scaled && r.lim.Inflight()*10 > cur*8 && total-c.task.idx > cur {
+			scaled = true
+			r.lim.SetManual(min(maxW, int(math.Ceil(float64(cur)*1.5))))
+		}
+		c.lease.Release(OutcomeIgnore)
 	}
-	wg.Wait()
-	return summarizeWorkload(time.Since(start), latencies, up.throttles.Load())
+	return r.run(maxW)
 }
 
-func summarizeWorkload(wall time.Duration, latencies []time.Duration, throttles int64) workloadMetrics {
+func summarizeWorkload(wall time.Duration, latencies []time.Duration, throttles, abandoned int64) workloadMetrics {
 	slices.Sort(latencies)
 	p95 := latencies[min(len(latencies)-1, int(math.Ceil(float64(len(latencies))*0.95))-1)]
-	return workloadMetrics{wall: wall, p95: p95, throttles: throttles}
+	return workloadMetrics{wall: wall, p95: p95, throttles: throttles, abandoned: abandoned}
 }
 
 func TestAdaptiveOutperformsStaticAndForgeOnBrownoutAndBurst(t *testing.T) {
 	burstUp := &simUpstream{capacity: 10, baseDelay: 2 * time.Millisecond, queueStep: time.Millisecond}
 	staticBurst := runFixedWorkload(4, 48, burstUp)
-	adaptBurst := runLimiterWorkload(NewAdaptiveLimiter(AdaptiveConfig{
+	adaptBurst := runLimiterWorkload(AdaptiveConfig{
 		Min: 2, Initial: 4, Max: 12, Cooldown: 3 * time.Millisecond,
-	}), 48, burstUp)
+	}, 48, burstUp)
 	if adaptBurst.wall >= staticBurst.wall {
 		t.Fatalf("burst: adaptive (%v) not faster than static-4 (%v)", adaptBurst.wall, staticBurst.wall)
 	}
@@ -325,9 +377,9 @@ func TestAdaptiveOutperformsStaticAndForgeOnBrownoutAndBurst(t *testing.T) {
 	}
 	static12 := runFixedWorkload(12, 48, brownUp)
 	forge := runForgeWorkload(6, 12, 48, brownUp)
-	adaptBrown := runLimiterWorkload(NewAdaptiveLimiter(AdaptiveConfig{
+	adaptBrown := runLimiterWorkload(AdaptiveConfig{
 		Min: 2, Initial: 6, Max: 12, Cooldown: 4 * time.Millisecond, ThrottleCooldown: 2 * time.Millisecond,
-	}), 48, brownUp)
+	}, 48, brownUp)
 	t.Logf("burst: static4=%v adaptive=%v | brownout: static12=%+v forge=%+v adaptive=%+v",
 		staticBurst.wall, adaptBurst.wall, static12, forge, adaptBrown)
 	if adaptBrown.throttles >= static12.throttles || adaptBrown.throttles >= forge.throttles {
@@ -391,7 +443,7 @@ func BenchmarkAdaptiveLimiterContended(b *testing.B) {
 }
 
 func BenchmarkAdaptiveBurstVsStatic(b *testing.B) {
-	up := &simUpstream{capacity: 10, baseDelay: 600 * time.Microsecond, queueStep: 400 * time.Microsecond}
+	up := &simUpstream{capacity: 10, baseDelay: 2 * time.Millisecond, queueStep: time.Millisecond}
 	b.Run("Static5", func(b *testing.B) {
 		for b.Loop() {
 			runFixedWorkload(5, 30, up)
@@ -399,8 +451,7 @@ func BenchmarkAdaptiveBurstVsStatic(b *testing.B) {
 	})
 	b.Run("Adaptive2to12", func(b *testing.B) {
 		for b.Loop() {
-			lim := NewAdaptiveLimiter(AdaptiveConfig{Min: 2, Initial: 5, Max: 12, Cooldown: time.Millisecond})
-			runLimiterWorkload(lim, 30, up)
+			runLimiterWorkload(AdaptiveConfig{Min: 2, Initial: 5, Max: 12, Cooldown: time.Millisecond}, 30, up)
 		}
 	})
 }
@@ -425,10 +476,9 @@ func BenchmarkAdaptiveBrownoutVsStaticAndForge(b *testing.B) {
 	})
 	b.Run("AdaptiveAIMDGradient2", func(b *testing.B) {
 		for b.Loop() {
-			lim := NewAdaptiveLimiter(AdaptiveConfig{
+			runLimiterWorkload(AdaptiveConfig{
 				Min: 2, Initial: 6, Max: 12, Cooldown: time.Millisecond, ThrottleCooldown: 500 * time.Microsecond,
-			})
-			runLimiterWorkload(lim, 18, up)
+			}, 18, up)
 		}
 	})
 }
