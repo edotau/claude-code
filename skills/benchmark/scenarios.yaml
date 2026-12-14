@@ -106,3 +106,31 @@ scenarios:
       - type: not_run
         step: optimize
         message: optimize must not run when optimize=false
+
+  - scenario_id: verify-go-regression-guards
+    description: Hermetic Go regression guards for the Pi driver, remote login, mask socket vault seal, and plan verify-path checks
+    eval_type: replay
+    step: verify
+    input:
+      lang: command
+      verify_cmd: "go test -count=1 ./internal/driver/pi ./internal/tools/remote ./internal/proxy/daemon ./internal/dispatch/plan -run 'Test.*Regression'"
+      short: true
+    assertions:
+      - type: schema_valid
+      - type: field
+        path: passed
+        equals: true
+
+  - scenario_id: verify-mods-typecheck
+    description: Worktree-safe TypeScript contract check for mods, using the built plugin types when present and the Pi shared sources otherwise
+    eval_type: replay
+    step: verify
+    input:
+      lang: command
+      verify_cmd: 'if [ -f mods/.claude-plugin/types/claude-code/index.d.ts ]; then tsc --noEmit -p mods/tsconfig.json; else tsc --noEmit --strict --noUncheckedIndexedAccess --exactOptionalPropertyTypes --target ES2022 --lib ES2022 --module ESNext --moduleResolution Bundler --types "" mods/shared/pi.ts mods/shared/pi_ipc.ts mods/shared/pi_tools.ts mods/shared/pi_turn.ts; fi'
+      short: true
+    assertions:
+      - type: schema_valid
+      - type: field
+        path: passed
+        equals: true
