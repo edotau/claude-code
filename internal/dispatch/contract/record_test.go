@@ -48,7 +48,7 @@ func TestStoreLifecycleAndReassign(t *testing.T) {
 	if _, err := store.Reassign(id, "20261204T120003.000-gemini"); !errors.As(err, &transErr) {
 		t.Fatalf("second Reassign err = %v, want *TransitionError", err)
 	}
-	checks := []subagents.Check{{Name: "vet", Verdict: status.VerdictPass, By: subagents.ActorOwner}}
+	checks := []subagents.Check{{Name: "vet", Verdict: status.VerdictPass, By: subagents.ActorPlan}}
 	if _, err := store.Verify(id, hb, checks); err != nil {
 		t.Fatalf("Verify: %v", err)
 	}

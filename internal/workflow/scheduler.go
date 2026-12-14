@@ -52,7 +52,7 @@ func (s *Scheduler) Run(ctx context.Context, run subagents.Run) (out RunStatus, 
 	if err != nil {
 		return out, err
 	}
-	owner, err := CurrentOwner()
+	owner, err := CurrentRunner()
 	if err != nil {
 		return out, err
 	}
