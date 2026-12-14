@@ -198,6 +198,9 @@ func applyPoolRole(ctx context.Context, df *dispatchFlags) error {
 	if err != nil {
 		return err
 	}
+	if topo == nil && auto {
+		return nil
+	}
 	if topo == nil {
 		return errors.New("--pool-role: the routing table has no agent_pools default")
 	}
