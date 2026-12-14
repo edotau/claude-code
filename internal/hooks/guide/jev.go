@@ -47,8 +47,8 @@ var loadSkillContract = sync.OnceValues(func() (jev.Contract, error) {
 	return contract, nil
 })
 
-// filterPromptLexicalHits keeps path/trigger hits intact and runs two-stage disclosure on multi-hit lexical rows; with
-// the semantic table installed, cosine ranking takes the place of stage 1's Jev call.
+// filterPromptLexicalHits keeps path/trigger hits intact; with the semantic table installed, multi-hit lexical rows
+// are cut to the cosine shortlist (Jev verify only when skill_suggest.semantic_verify is set), else two-stage Jev.
 func filterPromptLexicalHits(
 	ctx context.Context, client *jev.Client, table *semroute.Table, prompt string, hits []instruction.Hit,
 ) ([]instruction.Hit, bool) {
@@ -70,6 +70,11 @@ func filterPromptLexicalHits(
 	defer cancel()
 	if contract, err := loadSkillContract(); err == nil {
 		if shortlist, ok := semanticShortlist(table, contract, prompt, lexical); ok {
+			if contract.Threshold("semantic_verify", 0) <= 0 {
+				// Jev cannot verify inside the window (measured 2026-12-14: 323-481 ms per stage-2 call against a
+				// 400 ms window), so the cosine shortlist is the answer and Jev stays free for remember's filter.
+				return append(keptMapped, shortlist...), false
+			}
 			verified, promoted := verifyShortlist(jctx, client, contract, prompt, shortlist)
 			return append(keptMapped, verified...), promoted
 		}
@@ -92,7 +97,8 @@ func verifyShortlist(
 	return verified, len(verified) > 0
 }
 
-// stage2Floor is the window left after stage 1 below which the verify call is not started (measured ~210 ms each).
+// stage2Floor is the window left after stage 1 below which the verify call is not started (one call measured 210 ms on
+// 2026-12-04 and 323-481 ms on 2026-12-14).
 const stage2Floor = 250 * time.Millisecond
 
 // jevReplyMargin is the part of the module deadline kept for the fail-open reply after Jev gives up.
