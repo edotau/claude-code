@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
@@ -60,6 +61,45 @@ func Commit(ctx context.Context, worktree, message string) (string, error) {
 		return "", err
 	}
 	return RevParse(ctx, worktree, "HEAD^{commit}")
+}
+
+// TrailerCommit is one commit whose message carries a matching trailer.
+type TrailerCommit struct {
+	SHA     string    `json:"sha"`
+	At      time.Time `json:"at"`
+	Subject string    `json:"subject"`
+}
+
+// TrailerCommits lists commits on any ref whose key trailer equals value exactly, newest first as git prints them.
+func TrailerCommits(ctx context.Context, repo, key, value string) ([]TrailerCommit, error) {
+	format := "--format=%H%x1f%cI%x1f%s%x1f%(trailers:key=" + key + ",valueonly,separator=%x1e)"
+	out, err := proc.Git(ctx, repo, "--no-optional-locks", "log", "--all", "--fixed-strings",
+		"--grep="+key+": "+value, format)
+	if err != nil {
+		return nil, err
+	}
+	var found []TrailerCommit
+	for line := range strings.SplitSeq(out, "\n") {
+		fields := strings.Split(line, "\x1f")
+		if len(fields) != 4 || !hasTrailerValue(fields[3], value) {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, fields[1])
+		if err != nil {
+			return nil, fmt.Errorf("parse commit time %q: %w", fields[1], err)
+		}
+		found = append(found, TrailerCommit{SHA: fields[0], At: at, Subject: fields[2]})
+	}
+	return found, nil
+}
+
+func hasTrailerValue(joined, value string) bool {
+	for v := range strings.SplitSeq(joined, "\x1e") {
+		if strings.TrimSpace(v) == value {
+			return true
+		}
+	}
+	return false
 }
 
 // Restore resets index and checkout to commit, which also drops files a failed apply added to the index.
