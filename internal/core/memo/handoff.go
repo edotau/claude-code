@@ -1,6 +1,7 @@
 package memo
 
 import (
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -49,14 +50,14 @@ type HandoffLoad struct {
 	At       time.Time        `json:"at"`
 }
 
-// Line is the load as a header comment.
+// Line is the load as a header comment; the start token is path-escaped, since macOS tokens are dates with spaces.
 func (l HandoffLoad) Line() string {
 	provider := string(l.Provider)
 	if provider == "" {
 		provider = "-"
 	}
 	return "<!-- load: " + l.Session + " " + string(l.Agent) + " " + provider + " " + strconv.Itoa(l.PID) + ":" +
-		l.Start + " " + l.At.UTC().Format(time.RFC3339) + " -->"
+		url.PathEscape(l.Start) + " " + l.At.UTC().Format(time.RFC3339) + " -->"
 }
 
 // HandoffClaim records, as an offer, which session's start loaded a handoff and has yet to send its first prompt; as
@@ -225,10 +226,11 @@ func (h HandoffHeader) parseLoad(val string) (HandoffLoad, bool) {
 	if len(f) != 5 {
 		return HandoffLoad{}, false
 	}
-	pid, start, _ := strings.Cut(f[3], ":")
+	pid, escaped, _ := strings.Cut(f[3], ":")
+	start, serr := url.PathUnescape(escaped)
 	n, err := strconv.Atoi(pid)
 	at, terr := time.Parse(time.RFC3339, f[4])
-	if err != nil || terr != nil {
+	if err != nil || terr != nil || serr != nil {
 		return HandoffLoad{}, false
 	}
 	l := HandoffLoad{Session: f[0], Agent: route.AgentID(strings.ToLower(f[1])), PID: n, Start: start, At: at}
@@ -368,14 +370,12 @@ func (h HandoffHeader) WithStatus(text string, s HandoffStatus, continuedBy stri
 			return text, false
 		}
 		lines[idx[0]] = line
-		h.upgradeSchema(lines, at)
-		return strings.Join(lines, "\n"), true
+		return strings.Join(h.upgradeSchema(lines), "\n"), true
 	}
 	if len(at["agent"]) == 0 {
 		return text, false
 	}
-	h.upgradeSchema(lines, at)
-	return strings.Join(slices.Insert(lines, at["agent"][0]+1, line), "\n"), true
+	return strings.Join(h.upgradeSchema(slices.Insert(lines, at["agent"][0]+1, line)), "\n"), true
 }
 
 // WithLoad returns text with l's load line added after the last load line, or after the agent line when there is
@@ -386,7 +386,6 @@ func (h HandoffHeader) WithLoad(text string, l HandoffLoad) (string, bool) {
 	if len(at["agent"]) == 0 {
 		return text, false
 	}
-	h.upgradeSchema(lines, at)
 	after := at["agent"][0]
 	if loads := at["load"]; len(loads) > 0 {
 		after = loads[len(loads)-1]
@@ -400,12 +399,26 @@ func (h HandoffHeader) WithLoad(text string, l HandoffLoad) (string, bool) {
 			out = append(out, l.Line())
 		}
 	}
-	return strings.Join(out, "\n"), true
+	return strings.Join(h.upgradeSchema(out), "\n"), true
 }
 
-// upgradeSchema rewrites an older schema line to HandoffSchema so an older client skips a header it would misread.
-func (HandoffHeader) upgradeSchema(lines []string, at map[string][]int) {
+// upgradeSchema sets the header's schema line to HandoffSchema, inserting one before the first header comment when
+// there is none, so an older client skips a header it would misread.
+func (h HandoffHeader) upgradeSchema(lines []string) []string {
+	at := h.headerLines(lines)
+	line := "<!-- schema: " + strconv.Itoa(HandoffSchema) + " -->"
 	if idx := at["schema"]; len(idx) > 0 {
-		lines[idx[0]] = "<!-- schema: " + strconv.Itoa(HandoffSchema) + " -->"
+		lines[idx[0]] = line
+		return lines
 	}
+	first := -1
+	for _, idx := range at {
+		if len(idx) > 0 && (first < 0 || idx[0] < first) {
+			first = idx[0]
+		}
+	}
+	if first < 0 {
+		return lines
+	}
+	return slices.Insert(lines, first, line)
 }

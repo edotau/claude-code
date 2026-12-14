@@ -48,10 +48,11 @@ func (h *handler) autoloadHandoff(in event.HookInput, repo string) (string, stri
 	}
 	target := memo.HandoffTarget{Agent: h.sessionAgent(), Provider: h.sessionProvider(in.SessionID)}
 	files, _ := filepath.Glob(filepath.Join(h.handoffFolder(in.CWD), "*.md"))
+	paused := ""
 	for _, path := range newestFirst(files) {
 		_, v, ok := h.verdictFor(path, target, repo, in.SessionID)
-		if v.Paused {
-			return "", fmt.Sprintf("handoff: %s paused after two unfinished loads — claude-code memory handoff done %s, "+
+		if v.Paused && paused == "" {
+			paused = fmt.Sprintf("handoff: %s paused after two unfinished loads — claude-code memory handoff done %s, "+
 				"or ask for it by name", filepath.Base(path), filepath.Base(path))
 		}
 		if !ok {
@@ -62,7 +63,7 @@ func (h *handler) autoloadHandoff(in event.HookInput, repo string) (string, stri
 			return h.handoffContext(path, target.Agent, scrubbed, v), handoffStartNotice(path, scrubbed)
 		}
 	}
-	return "", ""
+	return "", paused
 }
 
 // newestFirst orders handoffs by modification time, newest first; names only order by day, so they break ties.

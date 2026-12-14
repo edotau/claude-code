@@ -49,6 +49,9 @@ func runMemoryHandoff(ctx context.Context, args []string, streams verb.IO) int {
 		return runHandoffDone(ctx, args[1:], streams)
 	case "targets":
 		return runHandoffTargets(args[1:], streams)
+	case "-h", "--help", "help":
+		verb.UsageLine(memoryHandoffLine)(streams.Out)
+		return verb.ExitOK
 	}
 	fmt.Fprintf(streams.Err, "claude-code memory handoff: unknown subcommand %q\n", args[0])
 	verb.UsageLine(memoryHandoffLine)(streams.Err)
@@ -105,7 +108,9 @@ func runHandoffList(args []string, streams verb.IO) int {
 		return verb.ExitUsage
 	}
 	repos := []string{repo}
-	if all {
+	if all && paths.ResolvePlans(paths.RepoRootOrDir(""), "", "", nil).PlansSource != paths.SourceDefault {
+		repos = []string{""}
+	} else if all {
 		var err error
 		if repos, err = paths.PlanRepos(paths.ConfigDir()); err != nil {
 			return verb.FailRuntime(streams, "memory handoff list", err)
