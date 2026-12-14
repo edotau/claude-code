@@ -174,7 +174,7 @@ func takeNativeClaude(args []string) (string, []string) {
 	if len(args) == 0 || !filepath.IsAbs(args[0]) {
 		return "", args
 	}
-	if strings.TrimSuffix(filepath.Base(args[0]), ".exe") != "claude" {
+	if !isNativeClaudeName(args[0]) {
 		return "", args
 	}
 	shimDir := filepath.Clean(filepath.Join(paths.ConfigDir(), "bin"))
@@ -189,6 +189,15 @@ func takeNativeClaude(args []string) (string, []string) {
 		return "", args
 	}
 	return args[0], args[1:]
+}
+
+// isNativeClaudeName accepts `claude` and the installer's `claude/versions/<v>`, as the engine re-runs itself.
+func isNativeClaudeName(path string) bool {
+	if strings.TrimSuffix(filepath.Base(path), ".exe") == "claude" {
+		return true
+	}
+	dir := filepath.Dir(path)
+	return filepath.Base(dir) == "versions" && filepath.Base(filepath.Dir(dir)) == "claude"
 }
 
 // isNativeClaudeSubcommand reports whether args invoke a non-model claude subcommand or version/help probe.
