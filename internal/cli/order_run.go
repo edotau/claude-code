@@ -259,12 +259,11 @@ func planOrderRoute(ctx context.Context, ord subagents.Order, task string) (rout
 	return resolved, nil
 }
 
-// preflightOrders plans every order not yet passed the way runScheduledOrder will, widening as it does, so a
-// missing route shows before any order spends work.
+// preflightOrders plans each order not passed or struck as runScheduledOrder will, so a missing route shows first.
 func preflightOrders(ctx context.Context, orders []subagents.Order, states map[ids.OrderKey]status.WorkStatus) []preflightRow {
 	var rows []preflightRow
 	for _, ord := range orders {
-		if states[ord.Key] == status.WorkPassed {
+		if st := states[ord.Key]; st == status.WorkPassed || st == status.WorkCanceled {
 			continue
 		}
 		row := preflightRow{Order: ord.Key, Agent: ord.Route.Agent}
