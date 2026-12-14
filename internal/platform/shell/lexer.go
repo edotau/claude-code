@@ -110,8 +110,11 @@ func SplitWords(cmd string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var words []string
-	for _, seg := range segments {
+	if len(segments) == 0 {
+		return nil, nil
+	}
+	words := segments[0].Words
+	for _, seg := range segments[1:] {
 		words = append(words, seg.Words...)
 	}
 	return words, nil
@@ -242,9 +245,17 @@ func makeToken(kind TokenKind, s string, start, end int) Token {
 }
 
 func scanWord(s string, start int) (Token, bool, error) {
-	var buf strings.Builder
-	hasSubshell := false
+	// Bare words need no decoding: Text can share the same bytes as Raw.
 	i := start
+	for i < len(s) && safeBare[s[i]] {
+		i++
+	}
+	if i == len(s) || isWordBoundary(s, i) {
+		return makeToken(TokenWord, s, start, i), false, nil
+	}
+	var buf strings.Builder
+	buf.WriteString(s[start:i])
+	hasSubshell := false
 	for i < len(s) && !isWordBoundary(s, i) {
 		next, sub, err := scanWordPart(s, i, &buf)
 		if err != nil {
