@@ -210,7 +210,7 @@ const filesOf = ($: EngineInterface): Host['files'] => ({
   remove: path => $.fs.remove(path),
   list: async dir =>
     (await $.fs.list(dir).catch(() => [])).map(f => ({ name: f.name, kind: f.kind, mtimeMs: f.mtimeMs })),
-  pluginRoot: () => $.plugin?.root ?? '',
+  pluginRoot: () => $.plugin.root,
 })
 
 // A pane is tried for a drawable picture; where none is placed (narrow, or unasked below 144 columns) it is closed
