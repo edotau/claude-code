@@ -1,7 +1,9 @@
 // Pure helpers for dual-mode (`native` | `legacy` | `off`) subagent AgentRow formatting and
 // `.runtime/agent-names/` receipt persistence consumed by `bin/.hookd --subagent-statusline`.
 
-import { isObject, num, str, utf8Bytes, type Host, type JsonObject, type Result } from '../shared/host'
+import {
+  cellLen, clipCells, isObject, num, str, utf8Bytes, type AgentRowLine, type Host, type JsonObject, type Result,
+} from '../shared/host'
 
 export type SubagentRowMode = 'native' | 'legacy' | 'off'
 
@@ -95,22 +97,34 @@ export const formatNativeAgentLabel = (
 }
 
 // Agent-type column width: one tab stop past the longest roster name (`opencode`), so every row's model lines up.
-const TYPE_COLUMN = 10
+export const TYPE_COLUMN = 10
 
-// One agent row drawn whole: `<type>` padded to a tab stop, `<model>: <activity>`, then tokens and age.
+// `name` padded to the agent-type column, so a row and the lines under it start their model at one place.
+export const typeColumn = (name: string): string => {
+  const shown = name.trim() || '?'
+  return shown.padEnd(Math.max(TYPE_COLUMN, shown.length + 1))
+}
+
+// `left` then `right` flush to `width` cells, `left` cut to make room; with no width they join as ` · `.
+export const alignRight = (left: string, right: string, width?: number): string => {
+  if (right === '') return left
+  if (width === undefined || width <= 0) return `${left} · ${right}`
+  const room = Math.max(1, width - cellLen(right) - 2)
+  const head = cellLen(left) > room ? clipCells(left, room) : left
+  return `${head}${' '.repeat(Math.max(2, width - cellLen(head) - cellLen(right)))}${right}`
+}
+
+// One agent row drawn whole: `<type>` at a tab stop, `<model>: <activity>`, tokens, and the age flush right.
 export const formatAgentRowBody = (
   agentType: string,
   label: string,
   tokens: number,
   startedAt: number,
   now: number,
+  width?: number,
 ): string => {
-  const type = agentType.trim() || '?'
-  const parts = [`${type.padEnd(Math.max(TYPE_COLUMN, type.length + 1))}${label}`]
-  if (tokens > 0) parts.push(`${tokens.toLocaleString('en-US')} tokens`)
-  const age = startedAt > 0 ? formatAge(now - startedAt) : ''
-  if (age !== '') parts.push(age)
-  return parts.join(' · ')
+  const left = `${typeColumn(agentType)}${label}${tokens > 0 ? ` · ${tokens.toLocaleString('en-US')} tokens` : ''}`
+  return alignRight(left, startedAt > 0 ? formatAge(now - startedAt) : '', width)
 }
 
 export const receiptDirOf = (host: Host): string => {
@@ -301,4 +315,66 @@ export const visibleTailLines = (buf: TailBuffer): readonly string[] => {
   const tail = squashSpaces(buf.partialText)
   const all = tail !== '' ? [...buf.lines, clipLine(tail, 180)] : buf.lines
   return all.slice(-MAX_DRAWER_LINES)
+}
+
+// A dispatch under its agent's row: the dispatched agent at the type column, then `<model>: <task>`; age flush right.
+export const childLine = (
+  r: { readonly agent: string; readonly model: string; readonly description: string; readonly startedAt: number },
+  now: number,
+): AgentRowLine => {
+  const task = squashSpaces(r.description)
+  return {
+    text: `${typeColumn(r.agent)}${r.model || '?'}${task !== '' ? `: ${task}` : ''}`,
+    ...(r.startedAt > 0 ? { age: formatAge(now - r.startedAt) } : {}),
+  }
+}
+
+// A background shell command under its agent's row, named `shell` in the type column.
+export const bgLine = (
+  task: { readonly id: string; readonly label: string; readonly startedAt: number },
+  now: number,
+): AgentRowLine => ({
+  text: `${typeColumn('shell')}${squashSpaces(task.label) || task.id}`,
+  ...(task.startedAt > 0 ? { age: formatAge(now - task.startedAt) } : {}),
+})
+
+// A dispatch record may land slightly before the call hook that started it fires.
+export const CLAIM_EARLY_MS = 2_000
+// The main loop's id in a call window: a dispatch started under its window and a subagent's stays the main loop's.
+export const MAIN_LOOP = ''
+// A dispatch a script starts can land in its record a moment after the call that ran the script returns.
+const WINDOW_SLACK_MS = 2_000
+
+// One Bash call's span: open until it returns, or, sent to the background, until its task is done.
+export type CallWindow = {
+  readonly agentId: string
+  readonly at: number
+  readonly end?: number
+  readonly taskId?: string
+}
+
+type WindowRow = { readonly id: string; readonly status: string; readonly startedAt: number; readonly owner: string }
+
+// Binds each unclaimed running dispatch of this session that started inside exactly one subagent's open Bash call.
+export const linkWindows = (
+  rows: readonly WindowRow[],
+  windows: readonly CallWindow[],
+  bound: ReadonlyMap<string, string>,
+  scope: { readonly session: string; readonly own: ReadonlySet<string> },
+  now: number,
+): Map<string, string> => {
+  const next = new Map(bound)
+  if (scope.session === '') return next
+  for (const r of rows) {
+    if (r.status !== 'running' || r.startedAt === 0 || r.owner !== scope.session) continue
+    if (next.has(r.id) || scope.own.has(r.id)) continue
+    const agents = new Set(
+      windows
+        .filter(w => r.startedAt >= w.at - CLAIM_EARLY_MS && r.startedAt <= (w.end ?? now) + WINDOW_SLACK_MS)
+        .map(w => w.agentId),
+    )
+    const [only] = agents
+    if (agents.size === 1 && only !== undefined && only !== MAIN_LOOP) next.set(r.id, only)
+  }
+  return next
 }

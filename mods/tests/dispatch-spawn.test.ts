@@ -109,7 +109,7 @@ describe('dispatch-spawn agent_type and served model labels', () => {
     expect(linked.bound.get('20261211T050005.000-claude')).toBe('sub-1')
 
     const child = agentChildRows(rows, linked.bound, new Map(), new Set(['sub-1']), startedAt + 4000)
-    expect(child['sub-1']).toEqual(['Explore databricks-claude-haiku-5-5: scan repo 4s'])
+    expect(child['sub-1']).toEqual([{ text: 'Explore   databricks-claude-haiku-5-5: scan repo', age: '4s' }])
   })
 
   test('modelRows attaches served model id for Explore and normalized general-purpose/claude agents', () => {

@@ -14,6 +14,7 @@ import slashUsage from '../slash-usage/index'
 import statusline from '../statusline/index'
 import { decodeBase64, encodeBase64, joinBytes } from '../shared/base64'
 import type {
+  AgentRowLine,
   AgentSpawnReceipt,
   BytesOptions,
   BytesResult,
@@ -1108,12 +1109,13 @@ export const register: Register = on => {
             status: e.props.status,
             tokens: e.props.tokenCount,
             startedAt: e.props.startTime,
+            ...(e.props.columns !== undefined ? { width: e.props.columns - (e.props.parentId !== undefined ? 2 : 0) } : {}),
             ...(liveModel !== undefined && liveModel !== '' ? { model: liveModel } : {}),
           })
         : undefined
     const body = text?.body !== undefined && e.props.body === undefined ? { body: text.body } : {}
     const base = text !== undefined ? { ...e, props: { ...e.props, label: text.label, ...body } } : e
-    let extra: readonly string[] = []
+    let extra: readonly AgentRowLine[] = []
     try {
       const all = await read($, agentRows)
       extra = Object.keys(all)
@@ -1128,7 +1130,10 @@ export const register: Register = on => {
       <Box flexDirection="column">
         {await next(base)}
         {extra.map((line, i) => (
-          <Text key={`agent-extra:${i}`} dimColor>{`${i === extra.length - 1 ? '└' : '├'} ● ${line}`}</Text>
+          <Box key={`agent-extra:${i}`} flexDirection="row" justifyContent="space-between">
+            <Text dimColor wrap="truncate-end">{`${i === extra.length - 1 ? '└' : '├'} ${line.text}`}</Text>
+            {line.age !== undefined && line.age !== '' ? <Text dimColor>{`  ${line.age}`}</Text> : null}
+          </Box>
         ))}
       </Box>
     )

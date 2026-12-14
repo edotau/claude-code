@@ -102,7 +102,11 @@ export type AgentRowView = {
   readonly model?: string
   readonly tokens: number
   readonly startedAt: number
+  // Cells the row's body may fill; absent where the surface does not measure it.
+  readonly width?: number
 }
+// One line drawn beneath an agent's row; `age` is drawn flush right.
+export type AgentRowLine = { readonly text: string; readonly age?: string }
 // `body`, when set, replaces the engine's columns (name, label, tokens, age) with one line of the mod's own.
 export type AgentRowText = { readonly label: string; readonly body?: string }
 export type AgentRowLabeller = (row: AgentRowView) => AgentRowText | undefined
@@ -300,7 +304,7 @@ export type Host = {
     setDispatches(band: DispatchBand | null): void
     // Append (or with null, clear) additional child rows under each engine agent's native `AgentRow`, by agent id.
     // The native row itself stays untouched; a later call with the same key replaces the whole set.
-    setAgentRows(key: string, rows: Readonly<Record<string, readonly string[]>> | null): void
+    setAgentRows(key: string, rows: Readonly<Record<string, readonly AgentRowLine[]>> | null): void
     // Rewrites the inline `label` shown beside an engine agent's name on its native `AgentRow`; undefined keeps native.
     labelAgentRows(labeller: AgentRowLabeller): Disposable
     // Labels the one-line row of a message another agent sent; the expanded row is always the engine's own.

@@ -19,6 +19,7 @@ import {
   runDocument,
   str,
   type AgentRowLabeller,
+  type AgentRowLine,
   type AgentSpawnReceipt,
   type AgentState,
   type CallWatcher,
@@ -34,7 +35,8 @@ import {
 } from '../shared/host'
 import {
   formatAge, formatAgentRowBody, formatNativeAgentLabel, idsIn, ingestTailDoc, newTailBuffer, parseRowMode, parseSpawn,
-  readFailure, resolveTierModel, sweepAgentReceipts, THIN_WRAPPERS, visibleTailLines, writeAgentReceipt, writeModeReceipt,
+  readFailure, resolveTierModel, sweepAgentReceipts, bgLine, childLine, CLAIM_EARLY_MS, linkWindows, MAIN_LOOP,
+  type CallWindow, THIN_WRAPPERS, visibleTailLines, writeAgentReceipt, writeModeReceipt,
   type SpawnRequest, type SubagentRowMode, type TailBuffer, type TierDefaults,
 } from './rows'
 
@@ -57,7 +59,6 @@ const AGENT_ENDED: readonly string[] = ['completed', 'failed', 'killed']
 const DISPATCH_CALL = /\bagents\s+(?:dispatch|ask)\b/
 const NAMING_CALL = /\bagents\s+(?:wait|result)\b/
 // A record may land slightly before the call hook fires, or late on a slow launch.
-const CLAIM_EARLY_MS = 2_000
 const CLAIM_LATE_MS = 120_000
 const CLAIM_TTL_MS = 30 * 60_000
 const MAX_SERVED_CACHE = 256
@@ -172,9 +173,6 @@ const evidenceText = (r: TreeRow, now: number): string => {
 
 export const rowText = (r: TreeRow, now: number): string =>
   withAge(label(r.agent, r.model, r.description || r.id), r.startedAt, now) + evidenceText(r, now)
-
-export const bgTaskText = (task: BgTask, now: number): string =>
-  withAge(`bg: ${clip(squash(task.label), TASK_CLIP) || task.id}`, task.startedAt, now)
 
 export const describe = (t: Tracked): string => {
   const out = t.tokensOut > 0 ? ` ${t.tokensOut} out` : ''
@@ -341,26 +339,27 @@ export const agentChildRows = (
   bgTasks: ReadonlyMap<string, BgTask>,
   live: ReadonlySet<string>,
   now: number,
-): Readonly<Record<string, readonly string[]>> => {
-  const by = new Map<string, { readonly startedAt: number; readonly text: string }[]>()
-  const push = (agentId: string, startedAt: number, text: string): void => {
+): Readonly<Record<string, readonly AgentRowLine[]>> => {
+  const by = new Map<string, { readonly startedAt: number; readonly line: AgentRowLine }[]>()
+  const push = (agentId: string, startedAt: number, line: AgentRowLine): void => {
     if (!live.has(agentId)) return
     let list = by.get(agentId)
     if (!list) {
       list = []
       by.set(agentId, list)
     }
-    list.push({ startedAt, text })
+    list.push({ startedAt, line })
   }
   for (const r of rows) {
     const agentId = bound.get(r.id)
-    if (r.status === 'running' && agentId !== undefined) push(agentId, r.startedAt, rowText(r, now))
+    if (r.status === 'running' && agentId !== undefined) push(agentId, r.startedAt, childLine(r, now))
   }
-  for (const task of bgTasks.values()) push(task.agentId, task.startedAt, bgTaskText(task, now))
-  const out: Record<string, readonly string[]> = {}
+  for (const task of bgTasks.values()) push(task.agentId, task.startedAt, bgLine(task, now))
+  const out: Record<string, readonly AgentRowLine[]> = {}
   for (const [agentId, entries] of by) {
     entries.sort((a, b) => b.startedAt - a.startedAt)
-    out[agentId] = capRows(entries.map(e => e.text))
+    const lines = entries.map(e => e.line)
+    out[agentId] = lines.length > MAX_ROWS ? [...lines.slice(0, MAX_ROWS), { text: `… ${lines.length - MAX_ROWS} more` }] : lines
   }
   return out
 }
@@ -484,6 +483,13 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
   let bound = new Map<string, string>()
   let labels = new Map<string, LastLabel>()
   const bgTasks = new Map<string, BgTask>()
+  const windows = new Map<number, CallWindow>()
+  let windowSeq = 0
+  const closeWindow = (key: number, taskId: string | undefined): void => {
+    const w = windows.get(key)
+    if (w === undefined) return
+    windows.set(key, taskId !== undefined && taskId !== '' ? { ...w, taskId } : { ...w, end: Date.now() })
+  }
   let live = new Set<string>()
   let agentList: readonly AgentState[] = []
   let latestRows: readonly TreeRow[] = []
@@ -602,7 +608,7 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     const model = resolvedModelFor(row.id, row.type, row.description, row.model)
     if (model === '') return undefined
     const label = formatNativeAgentLabel(model, row.type, row.label, row.description)
-    return { label, body: formatAgentRowBody(row.type, label, row.tokens, row.startedAt, Date.now()) }
+    return { label, body: formatAgentRowBody(row.type, label, row.tokens, row.startedAt, Date.now(), row.width) }
   }
 
   const setRowMode = (next: SubagentRowMode): string => {
@@ -625,7 +631,9 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     `subagent-row: mode=${rowMode} (spawn receipts=${spawnReceipts.size}) · switch anytime with /subagent-row native|legacy|off`
 
   const dropBg = (taskId: string): void => {
-    if (taskId !== '' && bgTasks.delete(taskId)) redraw()
+    if (taskId === '') return
+    for (const [key, w] of windows) if (w.taskId === taskId) windows.set(key, { ...w, end: Date.now() })
+    if (bgTasks.delete(taskId)) redraw()
   }
   // The ids a dispatch call printed are exact, so its label needs no read that happened to see it running.
   const learn = async (id: string, agentId: string): Promise<void> => {
@@ -672,7 +680,10 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
         if (call.id === '' || !spawnedToolUses.has(call.id)) lookupServed()
       }
     }
-    if (call.name !== 'Bash' || call.agentId === undefined) return
+    if (call.name !== 'Bash') return
+    const windowKey = ++windowSeq
+    windows.set(windowKey, { agentId: call.agentId ?? MAIN_LOOP, at: Date.now() })
+    if (call.agentId === undefined) return out => closeWindow(windowKey, out.backgroundTaskId)
     const agentId = call.agentId
     const command = isObject(call.input) ? str(call.input['command']) : ''
     const description = isObject(call.input) ? str(call.input['description']) : ''
@@ -686,6 +697,7 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     if (claim) claims.push(claim)
     const detached = isDispatch && /--background\b/.test(command)
     return out => {
+      closeWindow(windowKey, out.backgroundTaskId)
       if (detached) for (const id of idsIn(out.text)) if (!bound.has(id)) bound.set(id, agentId)
       if (isDispatch) for (const id of idsIn(out.text)) void learn(id, agentId)
       if (claim && !out.background) claims = claims.filter(c => c !== claim)
@@ -695,15 +707,16 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
       redraw()
     }
   }
-  const refresh = async (rows: readonly TreeRow[], readOK: boolean): Promise<void> => {
+  const refresh = async (rows: readonly TreeRow[], readOK: boolean, own: ReadonlySet<string>): Promise<void> => {
     latestRows = rows
     const cutoff = Date.now() - CLAIM_TTL_MS
     if (readOK) {
       const linked = linkClaims(rows, claims, bound)
-      bound = linked.bound
+      bound = linkWindows(rows, [...windows.values()], linked.bound, { session: getSession(), own }, Date.now())
       claims = linked.remaining
     }
     claims = claims.filter(c => c.at > cutoff)
+    for (const [key, w] of windows) if ((w.end ?? w.at) <= cutoff) windows.delete(key)
     let agents: readonly AgentState[] | null = null
     try {
       agents = await host.agents.list()
@@ -748,18 +761,18 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     rows: (rows: readonly TreeRow[], now: number) => {
       const child = agentChildRows(rows, bound, bgTasks, live, now)
       if (rowMode === 'off') return child
-      const out: Record<string, readonly string[]> = { ...child }
+      const out: Record<string, readonly AgentRowLine[]> = { ...child }
       if (rowMode === 'legacy') {
         for (const a of agentList) {
           if (AGENT_ENDED.includes(a.status)) continue
           const model = resolvedModelFor(a.id, a.type, a.description, a.model)
-          if (model !== '') out[a.id] = [model, ...(child[a.id] ?? [])]
+          if (model !== '') out[a.id] = [{ text: model }, ...(child[a.id] ?? [])]
         }
         return out
       }
       const fallbackAgents = agentList.filter(a => resolvedModelFor(a.id, a.type, a.description, a.model) === '')
       const models = modelRows(served, fallbackAgents)
-      for (const [id, model] of Object.entries(models)) out[id] = [...model, ...(child[id] ?? [])]
+      for (const [id, model] of Object.entries(models)) out[id] = [...model.map(text => ({ text })), ...(child[id] ?? [])]
       return out
     },
     messageDetail: (row: MessageRow): string | undefined => messageDetail(labels, row),
@@ -1036,7 +1049,7 @@ const dispatchSpawn: Mod = host => {
       for (const id of stopping) {
         if (!id.startsWith('local-') && !liveIds.has(id)) stopping.delete(id)
       }
-      await tracker.refresh(rows, read.ok)
+      await tracker.refresh(rows, read.ok, new Set([...tracked.values()].map(t => t.id).filter(id => id !== '')))
     } catch (err) {
       rows = []
       failure = errorText(err)
