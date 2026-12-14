@@ -4,6 +4,7 @@ package ansi
 import (
 	"io"
 	"os"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -44,19 +45,29 @@ func forced(name string) bool {
 
 // Strip removes CSI (incl. SGR), OSC and two-byte ESC sequences, leaving only printable text.
 func Strip(s string) string {
-	if !hasEsc(s) {
+	for len(s) > 0 && s[0] == esc {
+		s = s[escLen(s, 0):]
+	}
+	i := strings.IndexByte(s, esc)
+	if i < 0 {
 		return s
 	}
-	out := make([]byte, 0, len(s))
-	for i := 0; i < len(s); {
-		if n := escLen(s, i); n > 0 {
-			i += n
-			continue
-		}
-		out = append(out, s[i])
-		i++
+	end := i + escLen(s, i)
+	if end == len(s) {
+		return s[:i]
 	}
-	return string(out)
+	var out strings.Builder
+	out.Grow(len(s))
+	for i >= 0 {
+		out.WriteString(s[:i])
+		s = s[end:]
+		i = strings.IndexByte(s, esc)
+		if i >= 0 {
+			end = i + escLen(s, i)
+		}
+	}
+	out.WriteString(s)
+	return out.String()
 }
 
 // VisibleLen is the rune count of s once escape sequences are removed.
@@ -65,12 +76,7 @@ func VisibleLen(s string) int {
 }
 
 func hasEsc(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] == esc {
-			return true
-		}
-	}
-	return false
+	return strings.IndexByte(s, esc) >= 0
 }
 
 // escLen is the byte length of the escape at i (0 if none); unterminated ones consume the rest of s.
