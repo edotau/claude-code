@@ -368,11 +368,13 @@ func (h HandoffHeader) WithStatus(text string, s HandoffStatus, continuedBy stri
 			return text, false
 		}
 		lines[idx[0]] = line
+		h.upgradeSchema(lines, at)
 		return strings.Join(lines, "\n"), true
 	}
 	if len(at["agent"]) == 0 {
 		return text, false
 	}
+	h.upgradeSchema(lines, at)
 	return strings.Join(slices.Insert(lines, at["agent"][0]+1, line), "\n"), true
 }
 
@@ -384,6 +386,7 @@ func (h HandoffHeader) WithLoad(text string, l HandoffLoad) (string, bool) {
 	if len(at["agent"]) == 0 {
 		return text, false
 	}
+	h.upgradeSchema(lines, at)
 	after := at["agent"][0]
 	if loads := at["load"]; len(loads) > 0 {
 		after = loads[len(loads)-1]
@@ -398,4 +401,11 @@ func (h HandoffHeader) WithLoad(text string, l HandoffLoad) (string, bool) {
 		}
 	}
 	return strings.Join(out, "\n"), true
+}
+
+// upgradeSchema rewrites an older schema line to HandoffSchema so an older client skips a header it would misread.
+func (HandoffHeader) upgradeSchema(lines []string, at map[string][]int) {
+	if idx := at["schema"]; len(idx) > 0 {
+		lines[idx[0]] = "<!-- schema: " + strconv.Itoa(HandoffSchema) + " -->"
+	}
 }

@@ -2,6 +2,8 @@ package bank
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,6 +42,9 @@ func ShadowRepos(ctx context.Context, cfg ArchiveConfig, vaultPath, stateDir str
 		return ShadowReport{}, err
 	}
 	defer unlock()
+	if fi, err := os.Stat(stamp); err == nil && now.Sub(fi.ModTime()) < ShadowMinGap {
+		return ShadowReport{Skipped: "ran less than " + ShadowMinGap.String() + " ago"}, nil
+	}
 	if err := touchStamp(stamp, now); err != nil {
 		return ShadowReport{}, err
 	}
@@ -59,7 +64,8 @@ func ShadowRepos(ctx context.Context, cfg ArchiveConfig, vaultPath, stateDir str
 }
 
 func shadowOne(ctx context.Context, cfg ArchiveConfig, env []string, stateDir, repo string, res *ShadowResult) error {
-	name := filepath.Base(filepath.Clean(repo)) + ".bundle"
+	sum := sha256.Sum256([]byte(filepath.Clean(repo)))
+	name := filepath.Base(filepath.Clean(repo)) + "-" + hex.EncodeToString(sum[:4]) + ".bundle"
 	path := filepath.Join(stateDir, "shadows", name)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("bank: shadow dir: %w", err)

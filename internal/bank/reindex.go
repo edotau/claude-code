@@ -134,7 +134,7 @@ func (s *Store) scanNotes(have map[string]docStat) ([]indexed, map[string]bool, 
 	err := fsx.Walk(s.dir, []string{"archive", "worktrees"}, func(rel string, d fs.DirEntry) error {
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if strings.HasPrefix(rel, "reports/") {
+			if rel == "plans" || strings.HasPrefix(rel, "reports/") {
 				return fs.SkipDir
 			}
 			return nil
@@ -166,7 +166,7 @@ func (s *Store) collectSeenPaths() map[string]bool {
 	_ = fsx.Walk(s.dir, []string{"archive", "worktrees"}, func(rel string, d fs.DirEntry) error {
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if strings.HasPrefix(rel, "reports/") {
+			if rel == "plans" || strings.HasPrefix(rel, "reports/") {
 				return fs.SkipDir
 			}
 			return nil

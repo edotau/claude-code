@@ -204,10 +204,6 @@ func runHandoffDone(ctx context.Context, args []string, streams verb.IO) int {
 	if err != nil {
 		return verb.FailRuntime(streams, "memory handoff done", err)
 	}
-	if !changed {
-		fmt.Fprintf(streams.Out, "%s: already done\n", path)
-		return verb.ExitOK
-	}
 	store, err := openBank(ctx, bf.bankDir, bf.dbPath)
 	if err != nil {
 		return verb.FailRuntime(streams, "memory handoff done", err)
@@ -215,6 +211,10 @@ func runHandoffDone(ctx context.Context, args []string, streams verb.IO) int {
 	defer func() { _ = store.Close() }()
 	if _, err := store.Reindex(ctx); err != nil {
 		return verb.FailRuntime(streams, "memory handoff done", err)
+	}
+	if !changed {
+		fmt.Fprintf(streams.Out, "%s: already done\n", path)
+		return verb.ExitOK
 	}
 	fmt.Fprintf(streams.Out, "%s: done\n", path)
 	return verb.ExitOK

@@ -124,10 +124,8 @@ func (h *handler) loadedHandoff(dir, session string) string {
 		}
 		var hdr memo.HandoffHeader
 		hdr.Parse(headOf(string(raw), autoloadHeadBytes))
-		for _, l := range hdr.Loads {
-			if l.Session == session && !l.At.Before(latest) {
-				name, latest = filepath.Base(path), l.At
-			}
+		if n := len(hdr.Loads); n > 0 && hdr.Loads[n-1].Session == session && !hdr.Loads[n-1].At.Before(latest) {
+			name, latest = filepath.Base(path), hdr.Loads[n-1].At
 		}
 	}
 	return name

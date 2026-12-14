@@ -94,7 +94,10 @@ func graphAndBankSync(stateDir string) daemon.GraphSyncFunc {
 			err = errors.Join(err, shareErr)
 		}
 		plansDir := filepath.Join(paths.ConfigDir(), "plans")
-		_, settleErr := bank.SettleRepo(ctx, plansDir)
+		var settleErr error
+		if _, err := os.Stat(filepath.Join(plansDir, ".git")); err == nil {
+			_, settleErr = bank.SettleRepo(ctx, plansDir)
+		}
 		return errors.Join(err, settleErr, shadowRepos(ctx, dbPath, stateDir, []string{memDir, plansDir}))
 	}
 }
