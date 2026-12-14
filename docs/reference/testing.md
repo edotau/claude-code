@@ -38,11 +38,23 @@ test.** A test written first pins a guess, not behavior.
 ## Several worktrees: test once, at head
 
 Subagents and worktree leaves validate their owned work with static checks only: `go build <pkgs>`, `go vet <pkgs>`,
-`gofmt -l`, and `claude-code graph check --exit-code`. Leaves run no `go test` of any shape; the coordinating session
-runs `go test` once at the working-branch head after landing (and reports any package over 5 s as slow).
+`gofmt -l`, and `claude-code graph check --exit-code`. By default leaves run no `go test` of any shape; the
+coordinating session runs `go test` once at the working-branch head after landing (and reports any package over 5 s as
+slow). A task whose done check names `go test`, a benchmark or a timing gate overrides that default: the leaf runs
+those commands as written, scoped to its owned packages, and does not hand back `BLOCKED` to leave them to the
+coordinator.
 
 Heavy runs (capacity benchmarks, long soaks, timing gates) belong on another host over Tailscale (`claude-code remote`)
 or in a container, never where active sessions work.
+
+A plan task that benchmarks is sized for the time it takes (owner, 2026-12-14):
+
+- `go test` stops at 10 minutes by default; a done check that runs a slow suite or benchmark passes an explicit
+  `-timeout` (for example `-timeout 30m`) sized to a measured run.
+- A package whose own tests or benchmarks run for minutes (`internal/platform/parallel` brownout: 43-76 s per sample)
+  gets its own task, or the task is split so each one owns one package with a gate that finishes in a few minutes.
+- Timing gates run one at a time with no other lane active; a gate measured beside running lanes is a retry, not a
+  verdict.
 
 ## What gets a test, and what never does
 

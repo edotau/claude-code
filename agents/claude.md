@@ -90,7 +90,9 @@ claude-code graph check
 ```
 
 Then run the task's live check on real input against its expected output and its negative control. Run no `go test`
-and write no test: tests are the coordinating session's (`docs/reference/testing.md` → Several worktrees). Findings
+and write no test unless the done check names one: tests are otherwise the coordinating session's
+(`docs/reference/testing.md` → Several worktrees). A done check that lists `go test`, a benchmark or a gate is run as
+written on the owned packages; never hand back `BLOCKED` to leave it to the coordinator. Findings
 at or above the brief's fix bar (default `MEDIUM+`) are fixed in place, or contested with an exact `file:line` proof.
 
 ### Research
