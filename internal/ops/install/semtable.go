@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
@@ -47,6 +48,7 @@ func planSemanticTable(o Options) []Step {
 // is skipped with a note, never failed, and the hooks keep their Jev path).
 func buildSemanticTable(ctx context.Context, s *Step) error {
 	client := httpx.NewClient(httpx.Options{Timeout: semTableTimeout})
+	client.CheckRedirect = hubRedirect
 	got := make(map[string][]byte, len(semTableFiles))
 	for _, f := range semTableFiles {
 		raw, err := fetchPinned(ctx, client, f.name, f.sha256)
@@ -69,6 +71,18 @@ func buildSemanticTable(ctx context.Context, s *Step) error {
 		return err
 	}
 	s.Bytes, s.Reason = int64(len(table)), fmt.Sprintf("potion-base-8M %s, %d tokens", semTableRevision[:12], len(vocab))
+	return nil
+}
+
+// hubRedirect lets a download follow the hub's redirect to its CDN (https, *.huggingface.co or *.hf.co) and nowhere
+// else; the sha256 pin is what proves the bytes, the host list only keeps the request on the hub's own servers.
+func hubRedirect(req *http.Request, via []*http.Request) error {
+	host := req.URL.Hostname()
+	hub := host == "huggingface.co" || strings.HasSuffix(host, ".huggingface.co") || host == "hf.co" ||
+		strings.HasSuffix(host, ".hf.co")
+	if req.URL.Scheme != "https" || !hub || len(via) >= 5 {
+		return fmt.Errorf("redirect to %s refused", host)
+	}
 	return nil
 }
 
