@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -109,7 +110,7 @@ func CollectSnapshot(in Input, includeGit bool) Snapshot {
 	cw := in.ContextWindow
 	if cw.ContextWindowSize > 0 || cw.UsedPercentage > 0 || cw.CurrentContextTokens > 0 || cw.CurrentUsage != nil {
 		ctx := in.Context()
-		s.HasContext, s.WindowTokens, s.UsedTokens, s.ContextPct = true, cw.ContextWindowSize, ctx.UsedTokens, ctx.Pct
+		s.HasContext, s.WindowTokens, s.UsedTokens, s.ContextPct = true, ctx.WindowTokens, ctx.UsedTokens, ctx.Pct
 	}
 	if routed {
 		s.Limits = billingSegment(rawProfile, time.Now())
@@ -246,9 +247,31 @@ func routedModelPrefix(profile string, routed bool) string {
 	}
 }
 
+var quotaTrackers sync.Map // path -> *quota.Tracker
+
+func cachedQuotaTracker(path string) (*quota.Tracker, error) {
+	if v, ok := quotaTrackers.Load(path); ok {
+		tr := v.(*quota.Tracker)
+		if err := tr.Refresh(); err != nil {
+			return nil, err
+		}
+		return tr, nil
+	}
+	tr, err := quota.NewTracker(path)
+	if err != nil {
+		return nil, err
+	}
+	actual, loaded := quotaTrackers.LoadOrStore(path, tr)
+	if loaded {
+		tr = actual.(*quota.Tracker)
+		_ = tr.Refresh()
+	}
+	return tr, nil
+}
+
 // billingSegment shows weekly remaining subscription quota as 7d:N% (plus failover/hold windows when active).
 func billingSegment(profile string, now time.Time) string {
-	tracker, err := quota.NewTracker(filepath.Join(paths.StateDir(), "providers", "quota.json"))
+	tracker, err := cachedQuotaTracker(filepath.Join(paths.StateDir(), "providers", "quota.json"))
 	if err != nil {
 		return ""
 	}
@@ -344,14 +367,16 @@ func profileProvider(profile string) route.ProviderID {
 // databricksPrefix returns "system.ai." when profile's cached served rows use AI Gateway ids, else "databricks-".
 func databricksPrefix(profile string) string {
 	cache := inventory.NewServedCache(filepath.Join(paths.StateDir(), "providers", "served-cache.json"), 0)
-	if entry, ok := cache.Entry(string(route.ProviderDatabricks.Login(route.ProfileID(profile)))); ok {
+	prefix := "databricks-"
+	cache.VisitEntry(string(route.ProviderDatabricks.Login(route.ProfileID(profile))), func(entry inventory.ServedEntry) {
 		for _, m := range entry.Models {
 			if strings.HasPrefix(string(m.Served), "system.ai.") {
-				return "system.ai."
+				prefix = "system.ai."
+				return
 			}
 		}
-	}
-	return "databricks-"
+	})
+	return prefix
 }
 
 // modelSegment resolves the full served model id without [1m], falling back to DisplayName only when ID is absent.
@@ -410,17 +435,21 @@ func cachedServedModel(profile, prefix, id string) (string, bool) {
 	}
 	canon := strings.TrimSuffix(id, "-high")
 	for _, key := range keys {
-		entry, ok := cache.Entry(key)
-		if !ok {
-			continue
-		}
-		for _, m := range entry.Models {
-			if string(m.ID) == id || string(m.ID) == canon || string(m.Served) == id {
-				if m.Served != "" {
-					return string(m.Served), true
+		var matched string
+		cache.VisitEntry(key, func(entry inventory.ServedEntry) {
+			for _, m := range entry.Models {
+				if string(m.ID) == id || string(m.ID) == canon || string(m.Served) == id {
+					if m.Served != "" {
+						matched = string(m.Served)
+					} else {
+						matched = string(m.ID)
+					}
+					return
 				}
-				return string(m.ID), true
 			}
+		})
+		if matched != "" {
+			return matched, true
 		}
 	}
 	return "", false

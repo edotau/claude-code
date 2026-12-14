@@ -3,6 +3,7 @@ package statusline
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/meter"
+	"github.com/edotau/claude-code/internal/provider/routing/models"
 )
 
 // maxInputBytes bounds statusline stdin JSON payloads to 1 MiB.
@@ -198,6 +200,9 @@ func (in Input) WorkspaceBasename() string {
 func (in Input) Context() meter.Context {
 	cw := in.ContextWindow
 	win := max(cw.ContextWindowSize, 0)
+	if win <= 0 {
+		win = int64(models.DefaultContextWindow(cmp.Or(in.Model.ID, in.Model.DisplayName)))
+	}
 	ctx := meter.Context{
 		Model:        in.ModelLabel(),
 		WindowTokens: win,

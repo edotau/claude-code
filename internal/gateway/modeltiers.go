@@ -93,30 +93,3 @@ func sameTierModel(a, b modelRow) bool {
 	return a.Tier == b.Tier && a.Provider == b.Provider && a.ModelID == b.ModelID &&
 		modelRowSurface(a) == modelRowSurface(b)
 }
-
-func extraDatabricksModelRows() []models.ModelMeta {
-	return []models.ModelMeta{
-		{ID: "claude-opus-4-8", Family: "claude", Tier: route.TierDeep, Wire: route.WireAnthropic, ContextWindow: 1000000, MaxOutput: 128000, Reasoning: true, Thinking: route.ThinkingAdaptive},
-		{ID: "claude-opus-4-7", Family: "claude", Tier: route.TierDeep, Wire: route.WireAnthropic, ContextWindow: 1000000, MaxOutput: 128000, Reasoning: true, Thinking: route.ThinkingAdaptive},
-		{ID: "gpt-6-sol", Family: "gpt", Tier: route.TierDeep, Wire: route.WireResponses, ContextWindow: 1050000, MaxOutput: 128000, Reasoning: true, MinEffort: route.EffortLow},
-		{ID: "gpt-6-luna", Family: "gpt", Tier: route.TierDeep, Wire: route.WireResponses, ContextWindow: 1050000, MaxOutput: 128000, Reasoning: true, MinEffort: route.EffortLow},
-		{ID: "gpt-5-5-pro", Family: "gpt", Tier: route.TierDeep, Wire: route.WireResponses, ContextWindow: 400000, MaxOutput: 128000, Reasoning: true, MinEffort: route.EffortLow},
-		{ID: "glm-5-4", Family: "glm", Tier: route.TierDeep, Wire: route.WireOpenAI, ContextWindow: 1048576, MaxOutput: 131072, Reasoning: true},
-		{ID: "claude-sonnet-4-6", Family: "claude", Tier: route.TierStandard, Wire: route.WireAnthropic, ContextWindow: 1000000, MaxOutput: 64000, Reasoning: true, Thinking: route.ThinkingAdaptive},
-		{ID: "gemini-3-7-flash", Family: "gemini", Tier: route.TierStandard, Wire: route.WireGemini, ContextWindow: 1048576, Reasoning: true},
-		{ID: "gemini-3-6-flash", Family: "gemini", Tier: route.TierStandard, Wire: route.WireGemini, ContextWindow: 1048576, Reasoning: true},
-		{ID: "gpt-5-6-sol", Family: "gpt", Tier: route.TierStandard, Wire: route.WireResponses, ContextWindow: 400000, MaxOutput: 128000, Reasoning: true, MinEffort: route.EffortLow},
-		{ID: "gpt-5-6-luna", Family: "gpt", Tier: route.TierStandard, Wire: route.WireResponses, ContextWindow: 400000, MaxOutput: 128000, Reasoning: true, MinEffort: route.EffortLow},
-		{ID: "gpt-5-6-terra", Family: "gpt", Tier: route.TierStandard, Wire: route.WireResponses, ContextWindow: 400000, MaxOutput: 128000, Reasoning: true, MinEffort: route.EffortLow},
-		{ID: "gpt-5-5", Family: "gpt", Tier: route.TierStandard, Wire: route.WireResponses, ContextWindow: 400000, MaxOutput: 128000, Reasoning: true, MinEffort: route.EffortLow},
-		{ID: "gpt-5-4", Family: "gpt", Tier: route.TierStandard, Wire: route.WireResponses, ContextWindow: 400000, MaxOutput: 128000, Reasoning: true, MinEffort: route.EffortLow},
-		{ID: "gpt-oss-120b", Family: "gpt", Tier: route.TierStandard, Wire: route.WireOpenAI, MaxOutput: 32768, Reasoning: true, NoStore: true},
-		{ID: "gemini-3-5-flash", Family: "gemini", Tier: route.TierFast, Wire: route.WireGemini, ContextWindow: 1048576, Reasoning: true},
-		{ID: "gemini-3-1-flash-lite", Family: "gemini", Tier: route.TierFast, Wire: route.WireGemini, ContextWindow: 1048576},
-		{ID: "glm-5-3-flash", Family: "glm", Tier: route.TierFast, Wire: route.WireOpenAI, ContextWindow: 1048576, MaxOutput: 65536, Reasoning: true},
-		{ID: "gpt-5-4-mini", Family: "gpt", Tier: route.TierFast, Wire: route.WireResponses, ContextWindow: 400000, MaxOutput: 128000, Reasoning: true, MinEffort: route.EffortLow},
-		{ID: "gpt-5-4-nano", Family: "gpt", Tier: route.TierFast, Wire: route.WireResponses, ContextWindow: 400000, MaxOutput: 64000, Reasoning: true, MinEffort: route.EffortLow},
-		{ID: "gpt-5-mini", Family: "gpt", Tier: route.TierFast, Wire: route.WireResponses, ContextWindow: 400000, MaxOutput: 64000, Reasoning: true, MinEffort: route.EffortLow},
-		{ID: "gpt-5-nano", Family: "gpt", Tier: route.TierFast, Wire: route.WireResponses, ContextWindow: 400000, MaxOutput: 64000, Reasoning: true, MinEffort: route.EffortLow},
-	}
-}

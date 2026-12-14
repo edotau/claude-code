@@ -277,10 +277,19 @@ func (r *Runner) fold(
 			Overrun:    sr.run.Overrun,
 			Error:      sr.out.health,
 			Detail:     errorDetail(sr.run.Error),
-			Session:    in.SessionID,
+			Session:    windowTelemetrySession(in),
 		})
 	}
 	return res, timings
+}
+
+// windowTelemetrySession isolates subagent windows so repeat counts track one context window.
+func windowTelemetrySession(in event.HookInput) string {
+	sid := strings.TrimSpace(in.SessionID)
+	if agent := strings.TrimSpace(in.AgentID); sid != "" && agent != "" {
+		return sid + "-agent-" + agent
+	}
+	return sid
 }
 
 // repoName is the telemetry row's repo: paths.RepoName of the hook's checkout, or "" outside one.

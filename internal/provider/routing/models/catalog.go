@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
+	"sync"
 
 	"github.com/google/jsonschema-go/jsonschema"
 
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/route"
 )
 
@@ -235,4 +238,42 @@ func (c *Catalog) Canonical(name string) (route.ModelID, bool) {
 	}
 	id, ok := c.aliases[name]
 	return id, ok
+}
+
+var defaultCatalog = sync.OnceValues(func() (*Catalog, error) {
+	return LoadJSON(assets.ModelDefaults())
+})
+
+// DefaultCatalog returns the process-wide embedded model catalog (immutable after construction).
+func DefaultCatalog() (*Catalog, error) {
+	return defaultCatalog()
+}
+
+// DefaultContextWindow resolves a model's context window from the embedded catalog, handling route/display affixes.
+func DefaultContextWindow(raw string) int {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0
+	}
+	lower := strings.ToLower(s)
+	has1M := strings.Contains(lower, "[1m]") || strings.Contains(lower, "(1m context)")
+	if head, _, ok := strings.Cut(s, " · "); ok {
+		s = strings.TrimSpace(head)
+	}
+	s = strings.TrimSpace(strings.ReplaceAll(strings.TrimSuffix(s, "[1m]"), "(1M context)", ""))
+	s = strings.TrimPrefix(strings.TrimPrefix(s, "databricks-"), "system.ai.")
+	cat, err := DefaultCatalog()
+	if err == nil && cat != nil {
+		for _, candidate := range []string{s, strings.TrimSuffix(s, "-high")} {
+			if id, ok := cat.Canonical(candidate); ok {
+				if meta, ok := cat.Lookup(id); ok && meta.ContextWindow > 0 {
+					return meta.ContextWindow
+				}
+			}
+		}
+	}
+	if has1M {
+		return 1_000_000
+	}
+	return 0
 }

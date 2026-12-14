@@ -113,6 +113,21 @@ func (c *ServedCache) Entry(key string) (ServedEntry, bool) {
 	return entry, ok
 }
 
+// VisitEntry passes the cached listing under key to fn without cloning Models; callers must not mutate entry.Models.
+func (c *ServedCache) VisitEntry(key string, fn func(ServedEntry)) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entries, err := c.loadReadOnly()
+	if err != nil {
+		return false
+	}
+	entry, ok := entries[key]
+	if ok {
+		fn(entry)
+	}
+	return ok
+}
+
 // Put stores models under key with no recorded host.
 func (c *ServedCache) Put(key string, models []reach.ServedModel, now time.Time) error {
 	return c.PutHost(key, "", models, now)

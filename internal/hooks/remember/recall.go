@@ -56,10 +56,11 @@ func (h *handler) recallPrompt(ctx context.Context, in event.HookInput) (event.H
 	if err != nil || len(res.Hits) == 0 {
 		return allow(), err
 	}
-	candidates := orderSemanticCandidates(h.semanticTable(), in.TypedPrompt(), h.unseen(in.SessionID, selectPromptHits(res.Hits, words)))
+	win := windowID(in)
+	candidates := orderSemanticCandidates(h.semanticTable(), in.TypedPrompt(), h.unseen(win, selectPromptHits(res.Hits, words)))
 	filtered := filterPromptHits(ctx, h.opts.Jev, in.TypedPrompt(), in.CWD, candidates)
 	res.Hits = capHits(filtered, h.opts.Limit)
-	return h.offer(in.SessionID, "memory-recall", res, h.opts.MaxBytes)
+	return h.offer(win, "memory-recall", res, h.opts.MaxBytes)
 }
 
 // onTool injects notes linked to a repo file the tool reads or edits, each note once per session. Disables scope and
@@ -81,11 +82,12 @@ func (h *handler) onTool(ctx context.Context, in event.HookInput) (event.HookDec
 	if err != nil {
 		return allow(), err
 	}
-	res.Hits = capHits(h.unseen(in.SessionID, linked(res.Hits)), h.opts.Limit)
+	win := windowID(in)
+	res.Hits = capHits(h.unseen(win, linked(res.Hits)), h.opts.Limit)
 	if len(res.Hits) == 0 {
 		return allow(), nil
 	}
-	return h.offer(in.SessionID, "memory-code", res, h.opts.MaxBytes)
+	return h.offer(win, "memory-code", res, h.opts.MaxBytes)
 }
 
 // onSubagent gives a starting subagent a short repo-scoped recall keyed by its prompt and agent name.
@@ -107,9 +109,10 @@ func (h *handler) onSubagent(ctx context.Context, in event.HookInput) (event.Hoo
 	if len(words) > 0 {
 		hits = selectPromptHits(hits, words)
 	}
-	candidates := orderSemanticCandidates(h.semanticTable(), in.Prompt, h.unseen(in.SessionID, hits))
+	win := windowID(in)
+	candidates := orderSemanticCandidates(h.semanticTable(), in.Prompt, h.unseen(win, hits))
 	res.Hits = filterPromptHits(ctx, h.opts.Jev, in.Prompt, in.CWD, candidates)
-	return h.offer(in.SessionID, "memory-recall", res, subagentBytes)
+	return h.offer(win, "memory-recall", res, subagentBytes)
 }
 
 // selectPromptHits keeps active direct matches first; only if at least one direct match exists does it append up to
@@ -295,6 +298,15 @@ func (h *handler) markSeen(session string, hits []memo.RecallHit) error {
 		b.WriteByte('\n')
 	}
 	return fsx.AppendLine(h.seenFile(session), []byte(b.String()), 0o644)
+}
+
+// windowID isolates subagent recall-seen state from the parent session while keeping host sessions keyed by SessionID.
+func windowID(in event.HookInput) string {
+	sid := strings.TrimSpace(in.SessionID)
+	if agent := strings.TrimSpace(in.AgentID); sid != "" && agent != "" {
+		return sid + "-agent-" + agent
+	}
+	return sid
 }
 
 // safeName maps a session id to a file name; ids with other characters, or overlong ones, fall back to a hash.

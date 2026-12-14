@@ -171,9 +171,18 @@ type SessionStat struct {
 // sessionRows is how many sessions the summary lists; the totals line covers the rest.
 const sessionRows = 5
 
-// AddSessionSample folds one hook row into its session; a row with no session id or no context is not an injection.
+// AddSessionSample folds one hook row into its session; PreCompact clears offered items for the compacted window.
 func AddSessionSample(sessions map[string]*SessionStat, e telemetry.Event, items []string) {
-	if e.Session == "" || e.Bytes == 0 {
+	if e.Session == "" {
+		return
+	}
+	if e.SubKind == "PreCompact" {
+		if st := sessions[e.Session]; st != nil {
+			clear(st.offered)
+		}
+		return
+	}
+	if e.Bytes == 0 {
 		return
 	}
 	st := sessions[e.Session]

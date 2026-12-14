@@ -59,6 +59,7 @@ func (s *Store) Index(ctx context.Context) (memo.NoteIndex, error) {
 		if err := rows.Scan(&row.Path, &row.Name, &row.Description, &typ); err != nil {
 			return memo.NoteIndex{}, err
 		}
+		row.Description = oneLine(row.Description)
 		row.Type = memo.NoteType(typ)
 		row.Links = noteGraph[row.Path]
 		placeIndexRow(sections, reportCounts, row, reposByDoc[row.Path], projsByDoc[row.Path])
@@ -169,9 +170,10 @@ func fitIndex(idx memo.NoteIndex, maxRows, sizeHint int, fold bool) string {
 		limit = hostIndexBytes
 	}
 	var b strings.Builder
+	growHint := max(sizeHint, 4096)
 	for _, descCap := range indexDescCaps {
 		b.Reset()
-		b.Grow(sizeHint)
+		b.Grow(growHint)
 		renderIndex(&b, idx, maxRows, descCap, fold)
 		if b.Len() <= limit {
 			break
@@ -278,7 +280,15 @@ func renderIndexRow(b *strings.Builder, row memo.IndexRow, descCap int) {
 }
 
 // oneLine folds a description onto one line so a pointer never spans two.
-func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+func oneLine(s string) string {
+	if s == "" {
+		return ""
+	}
+	if s[0] != ' ' && s[len(s)-1] != ' ' && !strings.ContainsAny(s, "\r\n\t") && !strings.Contains(s, "  ") {
+		return s
+	}
+	return strings.Join(strings.Fields(s), " ")
+}
 
 // manualTailMarker separates the generated pointer index from owner-maintained text below it.
 const manualTailMarker = "<!-- end of generated text -->"

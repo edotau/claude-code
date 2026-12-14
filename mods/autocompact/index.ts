@@ -80,16 +80,35 @@ const formatStatus = (
   )
 }
 
+const defaultContextWindow = (model: string): number => {
+  const s = model.trim().toLowerCase()
+  if (s === '') return 0
+  if (s.includes('[1m]') || s.includes('(1m context)')) return 1_000_000
+  const clean = s.replace(/^(?:databricks-|system\.ai\.)/, '').replace(/-high$/, '')
+  if (/^claude-(?:fable|opus|sonnet|haiku)-5\b|^claude-(?:opus|sonnet)-4-[678]\b|^amazon-ergo\b/.test(clean)) {
+    return 1_000_000
+  }
+  if (/^gpt-6\b/.test(clean)) return 1_050_000
+  if (/^(?:gemini-[34]|kimi-k3|glm-5|qwen4)\b/.test(clean)) return 1_048_576
+  if (/^gpt-5\b/.test(clean)) return 400_000
+  if (/^qwen3-8\b/.test(clean)) return 262_144
+  if (/^deepseek-v4\b/.test(clean)) return 131_072
+  if (/^claude-haiku-4-5\b/.test(clean)) return 200_000
+  return 0
+}
+
 const contextPercentOf = (ctx: ExtensionContext): number | null => {
   const u = ctx.getContextUsage()
   if (!u) return null
   if (typeof u.percent === 'number' && Number.isFinite(u.percent)) return u.percent
-  return u.tokens != null && u.contextWindow ? (u.tokens / u.contextWindow) * 100 : null
+  const win = u.contextWindow || ctx.model?.contextWindow || defaultContextWindow(ctx.model?.id ?? '')
+  return u.tokens != null && win > 0 ? (u.tokens / win) * 100 : null
 }
 
-const metricsPercentOf = (m: SessionMetrics): number | null => {
-  if (m.contextTokens !== undefined && m.contextWindow > 0) {
-    return (Math.max(0, m.contextTokens) / m.contextWindow) * 100
+const metricsPercentOf = (m: SessionMetrics, model = ''): number | null => {
+  const win = m.contextWindow > 0 ? m.contextWindow : defaultContextWindow(model)
+  if (m.contextTokens !== undefined && win > 0) {
+    return (Math.max(0, m.contextTokens) / win) * 100
   }
   if (m.contextPercent !== undefined && Number.isFinite(m.contextPercent)) return m.contextPercent
   return null
@@ -198,6 +217,7 @@ const installPi = (pi: ExtensionAPI): void => {
 const installHost = (host: Host): Disposable => {
   let enabled = true
   let contextPct: number | null = null
+  let sessionModel = ''
   let messages = 0
   let lastRefresh = Date.now()
   let lastRun = 0
@@ -213,14 +233,17 @@ const installHost = (host: Host): Disposable => {
   }
 
   const onMetrics = (m: SessionMetrics): void => {
-    const pct = metricsPercentOf(m)
+    const pct = metricsPercentOf(m, sessionModel)
     if (pct !== null) contextPct = pct
   }
 
   void host.session
     .snapshot()
     .then(s => {
-      if (!disposed) onMetrics(s.metrics)
+      if (!disposed) {
+        sessionModel = s.model
+        onMetrics(s.metrics)
+      }
     })
     .catch(() => undefined)
 

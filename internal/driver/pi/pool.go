@@ -109,9 +109,38 @@ func PoolProviderNameForSurface(wire route.Wire, profile route.ProfileID, surfac
 	return PoolProviderName(wire, profile)
 }
 
+type poolDocJSON struct {
+	Providers map[string]poolProviderJSON `json:"providers"`
+}
+
+type poolProviderJSON struct {
+	BaseURL string          `json:"baseUrl"`
+	API     string          `json:"api"`
+	APIKey  string          `json:"apiKey"`
+	Models  []poolModelJSON `json:"models"`
+}
+
+type poolCompatJSON struct {
+	SupportsEagerToolInputStreaming *bool `json:"supportsEagerToolInputStreaming,omitempty"`
+	ForceAdaptiveThinking           bool  `json:"forceAdaptiveThinking,omitempty"`
+	SupportsStore                   *bool `json:"supportsStore,omitempty"`
+	SupportsStrictMode              *bool `json:"supportsStrictMode,omitempty"`
+}
+
+type poolModelJSON struct {
+	ID               string          `json:"id"`
+	Reasoning        bool            `json:"reasoning"`
+	ContextWindow    int             `json:"contextWindow,omitempty"`
+	MaxTokens        int             `json:"maxTokens,omitempty"`
+	Compat           *poolCompatJSON `json:"compat,omitempty"`
+	ThinkingLevelMap map[string]any  `json:"thinkingLevelMap,omitempty"`
+}
+
+var boolFalse = false
+
 // BuildPoolModelsJSON builds a multi-provider models.json for warm Pi RPC workers.
 func BuildPoolModelsJSON(keyEnv string, specs []PoolProviderSpec) ([]byte, error) {
-	providers := map[string]any{}
+	providers := make(map[string]poolProviderJSON, len(specs))
 	key := noKey
 	if keyEnv != "" {
 		key = "$" + keyEnv
@@ -122,18 +151,18 @@ func BuildPoolModelsJSON(keyEnv string, specs []PoolProviderSpec) ([]byte, error
 			continue
 		}
 		base := normalizeEndpoint(sp.Wire, sp.BaseURL)
-		models := make([]any, 0, len(sp.Models))
-		for _, id := range sp.Models {
-			models = append(models, poolModel(sp.Wire, id, sp.Facts[id]))
+		models := make([]poolModelJSON, len(sp.Models))
+		for i, id := range sp.Models {
+			models[i] = poolModel(sp.Wire, id, sp.Facts[id])
 		}
-		providers[PoolProviderNameForSurface(sp.Wire, sp.Profile, sp.Surface)] = map[string]any{
-			"baseUrl": base, "api": api, "apiKey": key, "models": models,
+		providers[PoolProviderNameForSurface(sp.Wire, sp.Profile, sp.Surface)] = poolProviderJSON{
+			BaseURL: base, API: api, APIKey: key, Models: models,
 		}
 	}
 	if len(providers) == 0 {
 		return nil, errors.New("pi pool: no providers with models")
 	}
-	return json.MarshalIndent(map[string]any{"providers": providers}, "", " ")
+	return json.MarshalIndent(poolDocJSON{Providers: providers}, "", " ")
 }
 
 // piLevels is Pi's thinking scale, lowest first; "off" is what the pool sets for a request without an effort.
@@ -141,34 +170,30 @@ var piLevels = []string{"off", string(route.EffortMinimal), string(route.EffortL
 	string(route.EffortHigh), string(route.EffortXHigh), "max"}
 
 // poolModel is one models.json entry shaped by the model's catalog facts for the provider's wire.
-func poolModel(wire route.Wire, id string, f PoolModelFacts) map[string]any {
-	model := map[string]any{"id": id, "reasoning": true}
-	if f.ContextWindow > 0 {
-		model["contextWindow"] = f.ContextWindow
+func poolModel(wire route.Wire, id string, f PoolModelFacts) poolModelJSON {
+	model := poolModelJSON{
+		ID:            id,
+		Reasoning:     true,
+		ContextWindow: f.ContextWindow,
+		MaxTokens:     f.MaxTokens,
 	}
-	if f.MaxTokens > 0 {
-		model["maxTokens"] = f.MaxTokens
-	}
-	compat := map[string]any{}
 	if wire == route.WireAnthropic {
-		compat["supportsEagerToolInputStreaming"] = false
-		if f.Thinking.Adaptive() {
-			compat["forceAdaptiveThinking"] = true
+		model.Compat = &poolCompatJSON{
+			SupportsEagerToolInputStreaming: &boolFalse,
+			ForceAdaptiveThinking:           f.Thinking.Adaptive(),
+		}
+	} else if wire == route.WireOpenAI && f.NoStore {
+		model.Compat = &poolCompatJSON{
+			SupportsStore:      &boolFalse,
+			SupportsStrictMode: &boolFalse,
 		}
 	}
-	if wire == route.WireOpenAI && f.NoStore {
-		compat["supportsStore"] = false
-		compat["supportsStrictMode"] = false
-	}
-	if len(compat) > 0 {
-		model["compat"] = compat
-	}
 	if n := slices.Index(piLevels, string(f.MinEffort)); wire == route.WireResponses && n > 0 {
-		levels := map[string]any{}
+		levels := make(map[string]any, n)
 		for _, lvl := range piLevels[:n] {
 			levels[lvl] = nil // Pi treats a null level as unsupported and clamps to the next supported one
 		}
-		model["thinkingLevelMap"] = levels
+		model.ThinkingLevelMap = levels
 	}
 	return model
 }

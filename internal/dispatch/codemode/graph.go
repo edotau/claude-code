@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -171,24 +173,50 @@ func execSlice(ctx context.Context, in mcpGraphSliceArgs) (graph.Result, error) 
 		Limit:        in.Limit,
 		ReadOnlySync: true,
 	}
-	keyBytes, kerr := json.Marshal(q)
-	key := stateDir + "\x00" + string(keyBytes)
+	key := sliceCacheKey(stateDir, q)
 	now := time.Now()
-	if kerr == nil {
-		if cached, ok := defaultSliceCache.get(key, now); ok {
-			return cached, nil
-		}
+	if cached, ok := defaultSliceCache.get(key, now); ok {
+		return cached, nil
 	}
 	res, err := codegraph.NewService(stateDir).Query(ctx, q)
 	if err != nil {
 		return res, err
 	}
-	if kerr == nil && len(res.Slices) > 0 {
+	if len(res.Slices) > 0 {
 		if stamps := buildSliceStamps(stateDir, root, res); len(stamps) > 0 {
 			defaultSliceCache.put(key, now, stamps, res)
 		}
 	}
 	return res, nil
+}
+
+func sliceCacheKey(stateDir string, q graph.Query) string {
+	var b strings.Builder
+	b.Grow(len(stateDir) + len(q.Root) + len(q.Grep) + 64)
+	b.WriteString(stateDir)
+	b.WriteByte(0)
+	b.WriteString(q.Root)
+	b.WriteByte(0)
+	b.WriteString(q.Grep)
+	for _, t := range q.Targets {
+		b.WriteByte(0)
+		b.WriteString(t)
+	}
+	b.WriteByte(1)
+	b.WriteString(strconv.FormatBool(q.FixedStrings))
+	b.WriteByte(',')
+	b.WriteString(strconv.Itoa(q.Callers))
+	b.WriteByte(',')
+	b.WriteString(strconv.FormatBool(q.NoCallers))
+	b.WriteByte(',')
+	b.WriteString(strconv.FormatBool(q.Tests))
+	b.WriteByte(',')
+	b.WriteString(strconv.Itoa(q.MaxLines))
+	b.WriteByte(',')
+	b.WriteString(strconv.Itoa(q.ContextLines))
+	b.WriteByte(',')
+	b.WriteString(strconv.Itoa(q.Limit))
+	return b.String()
 }
 
 func (h *Hub) handleRPCSlice(w http.ResponseWriter, r *http.Request) {

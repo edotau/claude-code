@@ -41,9 +41,9 @@ func modelsJSON(r route.Resolved, keyEnv string, facts PoolModelFacts) ([]byte, 
 		key = "$" + keyEnv
 	}
 	model := poolModel(r.Wire, string(r.Model), facts) // the cold run sends what the warm pool would for this model
-	model["reasoning"] = r.Effort != ""
-	prov := map[string]any{"baseUrl": base, "api": api, "apiKey": key, "models": []any{model}}
-	return json.MarshalIndent(map[string]any{"providers": map[string]any{providerName: prov}}, "", " ")
+	model.Reasoning = r.Effort != ""
+	prov := poolProviderJSON{BaseURL: base, API: api, APIKey: key, Models: []poolModelJSON{model}}
+	return json.MarshalIndent(poolDocJSON{Providers: map[string]poolProviderJSON{providerName: prov}}, "", " ")
 }
 
 // normalizeEndpoint prevents doubled version or leaf wire segments in Pi's provider baseUrl.

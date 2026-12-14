@@ -406,6 +406,9 @@ func BenchmarkAdaptiveBurstVsStatic(b *testing.B) {
 }
 
 func BenchmarkAdaptiveBrownoutVsStaticAndForge(b *testing.B) {
+	if testing.Short() {
+		b.Skip("skipping brownout throttle storm simulation in -short mode")
+	}
 	up := &simUpstream{
 		capacity: 3, throttleAt: 5, baseDelay: 250 * time.Microsecond,
 		queueStep: 200 * time.Microsecond, throttleWait: 200 * time.Microsecond,

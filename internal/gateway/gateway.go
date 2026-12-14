@@ -362,56 +362,10 @@ func LoadModelCatalog(store *vault.Store) (*models.Catalog, error) {
 			}
 		}
 	}
-	if cat, err := models.LoadJSON(assets.ModelDefaults()); err == nil {
+	if cat, err := models.DefaultCatalog(); err == nil {
 		return cat, nil
 	}
-	if cat, err := models.LoadJSON(assets.RoutingDefaults()); err == nil {
-		return cat, nil
-	}
-	return models.NewCatalog(defaultModelRowsWithExtra())
-}
-
-func defaultModelRows() []models.ModelMeta {
-	return []models.ModelMeta{
-		{ID: "claude-fable-5-2", Family: "claude", Tier: route.TierFrontier, Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly},
-		{ID: "claude-opus-5-5", Family: "claude", Tier: route.TierDeep, Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly, Aliases: []string{"claude-opus5-5", "opus5-5", "opus-5-5"}},
-		{ID: "claude-sonnet-5-5", Family: "claude", Tier: route.TierStandard, Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly, Aliases: []string{"claude-sonnet5-5", "sonnet5-5", "sonnet-5-5"}},
-		{ID: "claude-haiku-5-5", Family: "claude", Tier: route.TierFast, Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingAdaptive, Aliases: []string{"claude-haiku5-5", "haiku5-5", "haiku-5-5"}},
-		{ID: "claude-opus-5", Family: "claude", Wire: route.WireAnthropic, Thinking: route.ThinkingAdaptive},
-		{ID: "claude-sonnet-5", Family: "claude", Wire: route.WireAnthropic, Thinking: route.ThinkingAdaptive},
-		{ID: "claude-haiku-4-5", Family: "claude", Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingBudget},
-		{ID: "gpt-6-astra", Family: "gpt", Tier: route.TierDeep, Wire: route.WireResponses, Reasoning: true},
-		{ID: "gpt-6-1-sol", Family: "gpt", Tier: route.TierStandard, Wire: route.WireResponses, Reasoning: true},
-		{ID: "gemini-4-argon", Family: "gemini", Tier: route.TierDeep, Wire: route.WireGemini, Reasoning: true, Thinking: route.ThinkingLevel},
-		{ID: "gemini-3-8-flash", Family: "gemini", Tier: route.TierFast, Wire: route.WireGemini, Reasoning: true},
-		{ID: "kimi-k3", Family: "kimi", Tier: route.TierStandard, Wire: route.WireOpenAI, Reasoning: true},
-		{ID: "glm-5-3", Family: "glm", Tier: route.TierStandard, Wire: route.WireOpenAI, Reasoning: true},
-		{ID: "gemma-3-12b", Family: "gemma", Wire: route.WireOpenAI, MaxOutput: 8192, SchemaDrop: []string{"pattern", "format", "minimum", "exclusiveMinimum", "maximum", "exclusiveMaximum", "minLength", "maxLength", "minItems", "maxItems", "uniqueItems", "propertyNames", "minProperties", "maxProperties", "patternProperties"}},
-		{ID: "gpt-oss-20b", Family: "gpt", Wire: route.WireOpenAI, MaxOutput: 25000},
-		{ID: "grok-4-6", Family: "grok", Wire: route.WireOpenAI, MaxOutput: 524288},
-		{ID: "grok-4-7", Family: "grok", Tier: route.TierStandard, Wire: route.WireOpenAI, MaxOutput: 524288},
-		{ID: "llama-4-maverick", Family: "llama", Wire: route.WireOpenAI, MaxOutput: 8192, SchemaDrop: []string{"pattern", "format", "uniqueItems", "propertyNames", "minProperties", "maxProperties", "patternProperties"}},
-		{ID: "meta-llama-3-1-8b-instruct", Family: "llama", Wire: route.WireOpenAI, MaxOutput: 8192, SchemaDrop: []string{"pattern", "format"}},
-		{ID: "meta-llama-3-3-70b-instruct", Family: "llama", Wire: route.WireOpenAI, MaxOutput: 8192, SchemaDrop: []string{"pattern", "format"}},
-		{ID: "qwen3-next-80b-a3b-instruct", Family: "qwen", Wire: route.WireOpenAI, Reasoning: true, MaxOutput: 10000, SchemaDrop: []string{"pattern", "format", "uniqueItems", "propertyNames", "minProperties", "maxProperties", "patternProperties"}},
-		{ID: "qwen35-122b-a10b", Family: "qwen", Tier: route.TierStandard, Wire: route.WireOpenAI, Reasoning: true, MaxOutput: 25000, ContentParts: true},
-		{ID: "amazon-ergo-1-0", Family: "amazon", Tier: route.TierStandard, Wire: route.WireResponses, ContextWindow: 1000000, MaxOutput: 128000, Reasoning: true, MinEffort: route.EffortLow},
-		{ID: "claude-fable-5-1-pre-efs-zdr", Family: "claude", Tier: route.TierFrontier, Wire: route.WireAnthropic, ContextWindow: 1000000, MaxOutput: 128000, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly},
-		{ID: "claude-fable-5-2-pre-efs-zdr", Family: "claude", Tier: route.TierFrontier, Wire: route.WireAnthropic, ContextWindow: 1000000, MaxOutput: 128000, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly},
-		{ID: "deepseek-v4-1-flash-1017", Family: "deepseek", Tier: route.TierFast, Wire: route.WireOpenAI, ContextWindow: 131072, MaxOutput: 65536, Reasoning: true},
-		{ID: "gemini-4-carbon", Family: "gemini", Tier: route.TierFrontier, Wire: route.WireGemini, ContextWindow: 1048576, MaxOutput: 65536, Reasoning: true, Thinking: route.ThinkingLevel, Aliases: []string{"carrbon"}},
-		{ID: "gemini-4-hydrogen", Family: "gemini", Tier: route.TierStandard, Wire: route.WireGemini, ContextWindow: 1048576, MaxOutput: 65536, Reasoning: true, Thinking: route.ThinkingLevel, ContentParts: true},
-		{ID: "gemini-4-neon", Family: "gemini", Tier: route.TierDeep, Wire: route.WireGemini, ContextWindow: 1048576, MaxOutput: 65536, Reasoning: true, Thinking: route.ThinkingLevel},
-		{ID: "gpt-6-1-terra", Family: "gpt", Tier: route.TierStandard, Wire: route.WireResponses, ContextWindow: 1050000, MaxOutput: 128000, Reasoning: true, MinEffort: route.EffortLow},
-		{ID: "gpt-6-2-astra", Family: "gpt", Tier: route.TierFrontier, Wire: route.WireResponses, ContextWindow: 1050000, MaxOutput: 128000, Reasoning: true, MinEffort: route.EffortLow},
-		{ID: "gpt-6-2-sol", Family: "gpt", Tier: route.TierDeep, Wire: route.WireResponses, ContextWindow: 1050000, MaxOutput: 128000, Reasoning: true, MinEffort: route.EffortLow},
-		{ID: "kimi-k3-1-pro", Family: "kimi", Tier: route.TierDeep, Wire: route.WireOpenAI, ContextWindow: 1048576, MaxOutput: 131072, Reasoning: true},
-		{ID: "kimi-k3-1-pro-fast", Family: "kimi", Tier: route.TierFast, Wire: route.WireOpenAI, ContextWindow: 1048576, MaxOutput: 131072, Reasoning: true},
-	}
-}
-
-func defaultModelRowsWithExtra() []models.ModelMeta {
-	return append(defaultModelRows(), extraDatabricksModelRows()...)
+	return models.LoadJSON(assets.RoutingDefaults())
 }
 
 func LoadRoutingTable(store *vault.Store) (*table.Table, error) {

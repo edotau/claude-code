@@ -26,7 +26,7 @@ import (
 const (
 	moduleName             = "remember"
 	defaultMaxBytes        = 2400 // shared per-prompt budget (keeps recall concise)
-	defaultIndexBytes      = 3000
+	defaultIndexBytes      = 2000
 	defaultLimit           = 5
 	defaultMeditateEvery   = 24 * time.Hour
 	defaultMeditateTimeout = 3 * time.Second
