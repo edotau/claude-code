@@ -145,7 +145,7 @@ func (h *handler) Budget(ev event.HookEvent) time.Duration {
 		return 0
 	}
 	switch ev {
-	case event.UserPromptSubmit, event.SubagentStart, event.Stop, event.PreCompact:
+	case event.UserPromptSubmit, event.SubagentStart, event.Stop, event.PreCompact, event.SessionEnd:
 		return rememberJevTimeout + 250*time.Millisecond
 	default:
 		return 0
@@ -156,7 +156,7 @@ func (h *handler) Budget(ev event.HookEvent) time.Duration {
 func (h *handler) Events() []event.HookEvent {
 	return []event.HookEvent{
 		event.SessionStart, event.UserPromptSubmit, event.PreToolUse, event.PostToolUse,
-		event.SubagentStart, event.Stop, event.PreCompact,
+		event.SubagentStart, event.Stop, event.PreCompact, event.SessionEnd,
 	}
 }
 
@@ -187,6 +187,8 @@ func (h *handler) dispatch(ctx context.Context, in event.HookInput) (event.HookD
 		return h.onSubagent(ctx, in)
 	case event.Stop, event.PreCompact:
 		return h.onCapture(ctx, in)
+	case event.SessionEnd:
+		return h.onSessionEnd(ctx, in)
 	}
 	return allow(), nil
 }

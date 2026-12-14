@@ -42,6 +42,15 @@ func telemetryPath(stateDir string, now time.Time) string {
 	return filepath.Join(stateDir, "telemetry", "telemetry-"+now.UTC().Format("20060102")+".jsonl")
 }
 
+// sessionStartHandlers builds the SessionStart modules; a dispatched child carries its id in the environment.
+func sessionStartHandlers(stateDir, agent string) []event.HookHandler {
+	dispatched := os.Getenv(subagents.DispatchIDEnv) != ""
+	return []event.HookHandler{
+		remember.New(remember.Options{StateDir: stateDir, Agent: agent, Dispatched: dispatched}),
+		quality.New(quality.Options{StateDir: stateDir}),
+	}
+}
+
 // handlersForEvent constructs the hook modules active on ev; guide, remember, and spawn open Jev when opted in.
 func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHandler {
 	switch ev {
@@ -63,12 +72,7 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 			claims.New(claims.Options{StateDir: stateDir, Agent: agent}),
 		}
 	case event.SessionStart:
-		// A dispatch sets its id in the child's environment; hookd runs inside that child, so it sees it here.
-		dispatched := os.Getenv(subagents.DispatchIDEnv) != ""
-		return []event.HookHandler{
-			remember.New(remember.Options{StateDir: stateDir, Agent: agent, Dispatched: dispatched}),
-			quality.New(quality.Options{StateDir: stateDir}),
-		}
+		return sessionStartHandlers(stateDir, agent)
 	case event.PreCompact:
 		return []event.HookHandler{remember.New(remember.Options{StateDir: stateDir, Agent: agent})}
 	case event.InstructionsLoaded:
@@ -79,8 +83,10 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 			remember.New(remember.Options{StateDir: stateDir}),
 			spawn.New(spawn.Options{}),
 		}
-	case event.SubagentStop, event.SessionEnd:
+	case event.SubagentStop:
 		return []event.HookHandler{spawn.New(spawn.Options{})}
+	case event.SessionEnd:
+		return []event.HookHandler{remember.New(remember.Options{StateDir: stateDir, Agent: agent}), spawn.New(spawn.Options{})}
 	case event.Stop:
 		return []event.HookHandler{
 			remember.New(remember.Options{StateDir: stateDir, Resolver: codegraph.NewService(stateDir), DetachCapture: detachCapture}),
