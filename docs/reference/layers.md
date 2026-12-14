@@ -75,7 +75,7 @@ claude-code memory graph [--root <dir>]   # sync per-repo map into memory/codegr
 Generated from [internal/assets/layers.toml](../../internal/assets/layers.toml) and the working tree; regenerate with
 `make docs WHAT=structure FIX=1`, never by hand.
 
-<!-- graph:structure:begin rules=969cfb8febfd tree=82b1eb2b7569 -->
+<!-- graph:structure:begin rules=cbd1894b879f tree=82b1eb2b7569 -->
 
 ```text
 layers.toml (lowest rank first; [x] = holds code)
@@ -93,7 +93,7 @@ layers.toml (lowest rank first; [x] = holds code)
 │   │   ├── [x] internal/platform/host/  clipboard, launchd plist helpers (OS-specific, stdlib only)
 │   │   ├── [x] internal/platform/jev/  loopback Open-Jev /v1/systemone client, typed primitives, decision contracts
 │   │   ├── [x] internal/platform/logx/  structured slog wrapper, level control, and canonical agent/dispatch log attributes
-│   │   └── [x] internal/platform/semroute/
+│   │   └── [x] internal/platform/semroute/  WordPiece tokenizer, SEMT1 int8 static embedding reader, and cosine route gate
 │   └── [x] internal/assets/**
 │       └── [x] internal/assets/  embedded data (defaults, templates, rule files)
 ├── core  rank 1  types and interfaces only; standard library only
@@ -296,14 +296,14 @@ flowchart TB
   L_hooks -->|1| L_observe
   L_hooks -->|2| L_store
   L_hooks -->|56| L_core
-  L_hooks -->|62| L_platform
+  L_hooks -->|63| L_platform
   L_dispatch -->|10| L_workflow
-  L_dispatch -->|52| L_tools
+  L_dispatch -->|53| L_tools
   L_dispatch -->|3| L_proxy
   L_dispatch -->|3| L_provider
   L_dispatch -->|8| L_store
-  L_dispatch -->|178| L_core
-  L_dispatch -->|79| L_platform
+  L_dispatch -->|179| L_core
+  L_dispatch -->|82| L_platform
   L_workflow -->|11| L_tools
   L_workflow -->|2| L_observe
   L_workflow -->|2| L_store
@@ -320,8 +320,8 @@ flowchart TB
   L_proxy -->|93| L_core
   L_proxy -->|16| L_platform
   L_provider -->|8| L_store
-  L_provider -->|78| L_core
-  L_provider -->|23| L_platform
+  L_provider -->|79| L_core
+  L_provider -->|27| L_platform
   L_observe -->|1| L_store
   L_observe -->|24| L_core
   L_observe -->|10| L_platform
