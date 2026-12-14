@@ -15,16 +15,13 @@ import (
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
-const (
-	antigravityRuleLimit = 24 * 1024
-	provenancePrefix     = "<!-- migrated-by: claude-code"
-)
+const antigravityRuleLimit = 24 * 1024
 
 var reArgPositional = regexp.MustCompile(`\$[1-9]\b`)
 
 // IsMigratedMirror reports whether raw opens with the header RenderRule writes; a mirror is never read as a source.
 func IsMigratedMirror(raw []byte) bool {
-	return strings.HasPrefix(strings.TrimSpace(string(raw)), provenancePrefix)
+	return strings.HasPrefix(strings.TrimSpace(string(raw)), vendorcfg.MirrorPrefix)
 }
 
 // ParseSkillMarkdown parses a SKILL.md document into a neutral Skill.
@@ -362,7 +359,7 @@ func RenderRule(target Vendor, r Rule) ([]byte, []loss.Loss) {
 			out = []byte(r.Body)
 		}
 	default:
-		header := fmt.Sprintf("%s from=%s -->\n\n", provenancePrefix, r.Source)
+		header := vendorcfg.MirrorPrefix + string(r.Source) + " -->\n\n"
 		out = []byte(header + r.Body)
 	}
 	return out, items

@@ -13,10 +13,10 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
-const (
-	migratedMirrorPrefix = "<!-- migrated-by: claude-code"
-	antigravityRuleLimit = 24 * 1024
-)
+// MirrorPrefix opens the header of a rule mirrored from another vendor's file: "<!-- mirror from=<source> -->".
+const MirrorPrefix = "<!-- mirror from="
+
+const antigravityRuleLimit = 24 * 1024
 
 var reBraceGlob = regexp.MustCompile(`\{([^{}]+)\}`)
 
@@ -361,7 +361,7 @@ func FormatFrontmatter(fm map[string]any, body string) ([]byte, error) {
 
 func stripLeadingProvenance(s string) string {
 	trimmed := strings.TrimLeft(s, "\r\n")
-	if strings.HasPrefix(trimmed, migratedMirrorPrefix) {
+	if strings.HasPrefix(trimmed, MirrorPrefix) {
 		if idx := strings.Index(trimmed, "-->"); idx >= 0 {
 			return strings.TrimLeft(trimmed[idx+3:], "\r\n")
 		}
