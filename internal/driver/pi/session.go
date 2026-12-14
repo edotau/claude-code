@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +24,9 @@ import (
 const exitGrace = 3 * time.Second
 
 const stderrKeep = 2048
+
+// extensionLoadError starts Pi's stderr line for an extension that failed to load; it fails every start the same way.
+const extensionLoadError = `Error: Extension "`
 
 // session owns one Pi child; the reader goroutine is its only writer of comp.
 type session struct {
@@ -358,6 +362,9 @@ func (s *session) finish(st *state) {
 	if stat == status.DispatchFailed && kind == status.ErrTransient && st.rejected == "" {
 		if tl := s.scrub.String(s.stderr.String()); tl != "" {
 			msg += ": " + tl
+			if strings.Contains(tl, extensionLoadError) {
+				kind = status.ErrFatal
+			}
 		}
 	}
 	comp := subagents.Completion{Trace: s.spec.Trace, Status: stat, ErrorKind: kind, Error: msg, Route: s.spec.Route,

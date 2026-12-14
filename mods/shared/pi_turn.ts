@@ -38,6 +38,9 @@ export const OPS_PROVIDER = 'harness-ops'
 /** Model id of the ops classifier inside OPS_PROVIDER. */
 export const OPS_CLASSIFIER = 'classifier'
 
+/** Placeholder endpoint Pi requires for custom models; streamSimple answers over the harness IPC, never this URL. */
+export const OPS_BASE_URL = 'harness-ipc://ops'
+
 /** One /turn-setup payload as the Go driver marshals it. */
 export type TurnConfig = {
   readonly system?: string | undefined
@@ -343,6 +346,7 @@ const registerClassifier = (pi: ExtensionAPI, client: HarnessIPCClient): void =>
   if (typeof pi.registerProvider !== 'function') return
   pi.registerProvider(OPS_PROVIDER, {
     api: OPS_PROVIDER,
+    baseUrl: OPS_BASE_URL,
     models: [{ id: OPS_CLASSIFIER, name: 'Harness ops classifier', reasoning: false }],
     streamSimple: (_model, context) => classifierStream(client, context),
   })
