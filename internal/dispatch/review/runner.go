@@ -51,6 +51,7 @@ type Config struct {
 	Check           *graph.CheckReport // the static pre-pass's layer check, reused so the context step does not repeat it
 	OnEvent         func(ReviewEvent)
 	StateDir        string
+	Owner           ids.TaskRef
 	Querier         graph.Querier
 	Exec            ReviewerExec
 	Jev             *jev.Client
