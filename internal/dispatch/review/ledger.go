@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,6 +73,32 @@ func ledgerPath(stateDir, patchID string) (string, error) {
 		stateDir = paths.StateDir()
 	}
 	return filepath.Join(stateDir, "reviews", patchID+".json"), nil
+}
+
+// LedgersByOwner returns the ledgers owned by ref, oldest update first, joining errors from undecodable files.
+func LedgersByOwner(stateDir string, ref ids.TaskRef) ([]Ledger, error) {
+	if stateDir == "" {
+		stateDir = paths.StateDir()
+	}
+	files, err := filepath.Glob(filepath.Join(stateDir, LedgerPattern))
+	if err != nil {
+		return nil, err
+	}
+	var out []Ledger
+	var errs []error
+	for _, file := range files {
+		patchID := strings.TrimSuffix(filepath.Base(file), ".json")
+		ledger, _, err := ReadLedger(stateDir, patchID)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", file, err))
+			continue
+		}
+		if ledger.Trace.Owner == ref {
+			out = append(out, ledger)
+		}
+	}
+	slices.SortFunc(out, func(a, b Ledger) int { return a.Updated.Compare(b.Updated) })
+	return out, errors.Join(errs...)
 }
 
 func withLedgerLock(stateDir, patchID string, update func() error) error {
@@ -218,7 +245,10 @@ func openLedger(cfg Config, patchID string) (Ledger, error) {
 		id := ids.RunID("run-" + at.Format("20060102T150405.000") + "-" + patchID[:6])
 		ledger.PatchID = patchID
 		ledger.Review = subagents.Review{Schema: 1, ID: id}
-		ledger.Trace = subagents.Trace{Run: id, Order: id.Order("review"), Stage: id.Order("review").Stage("review")}
+		ledger.Trace = subagents.Trace{Run: id, Order: id.Order("review"), Stage: id.Order("review").Stage("review"), Owner: cfg.Owner}
+	}
+	if ledger.Trace.Owner == "" {
+		ledger.Trace.Owner = cfg.Owner
 	}
 	ledger.Repo, ledger.Base, ledger.Head = cfg.Repo, cfg.Base, cfg.Head
 	ledger.Bar, ledger.Cap = cfg.Bar, cfg.Rounds
