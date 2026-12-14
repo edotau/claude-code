@@ -162,12 +162,12 @@ func executePlanRun(
 	sched := &workflow.Scheduler{
 		PrepareOrder: lanes.prepareOrder,
 		Store:        store, Concurrency: concurrency, Gates: doc.Gates, Land: lanes.land,
-		RunOrder: func(octx context.Context, ord subagents.Order, _ subagents.Trace) (subagents.Completion, error) {
+		RunOrder: func(octx context.Context, ord subagents.Order, t subagents.Trace) (subagents.Completion, error) {
 			ln, err := lanes.open(octx, ord)
 			if err != nil {
 				return subagents.Completion{Status: status.DispatchFailed, Error: err.Error()}, err
 			}
-			return runScheduledOrder(octx, reg, ln.Path, ord)
+			return runScheduledOrder(octx, reg, ln.Path, ord, t.Owner)
 		},
 	}
 	out, err := sched.Run(ctx, subagents.Run{Schema: 1, ID: runID, Plan: doc.ID, Orders: orders})
@@ -256,7 +256,7 @@ func orderLandWait(ord subagents.Order) time.Duration {
 }
 
 func runScheduledOrder(
-	ctx context.Context, reg *agents.DriverRegistry, workdir string, ord subagents.Order,
+	ctx context.Context, reg *agents.DriverRegistry, workdir string, ord subagents.Order, owner ids.TaskRef,
 ) (subagents.Completion, error) {
 	ctx, cancel := context.WithTimeout(ctx, orderDeadline(ord))
 	defer cancel()
@@ -274,7 +274,7 @@ func runScheduledOrder(
 		return subagents.Completion{Status: status.DispatchFailed, Error: err.Error()}, err
 	}
 	run := agents.DispatchRun{
-		Plan: rp, Workdir: workdir, Prompt: task, Owns: ord.Owns, Role: role, Tools: role != subagents.RoleReviewer, OutputSchema: schema,
+		Plan: rp, Workdir: workdir, Prompt: task, Owner: owner, Owns: ord.Owns, Role: role, Tools: role != subagents.RoleReviewer, OutputSchema: schema,
 	}
 	if sub.Role != "" {
 		run = run.InSubtree(reg, sub)
@@ -499,7 +499,7 @@ func (p *planLanes) sweepPool(ctx context.Context, w io.Writer) {
 func (p *planLanes) open(ctx context.Context, ord subagents.Order) (subagents.Lane, error) {
 	ln, err := lane.Create(ctx, lane.CreateOpts{
 		Repo: p.repo, Slug: p.doc.ID.Lane(ord.Key), Target: p.collector.Branch, Owns: ord.Owns,
-		Reuse: true,
+		Reuse: true, Trace: subagents.Trace{Owner: p.doc.ID.Task(ord.Key), Lane: p.doc.ID.Lane(ord.Key)},
 	})
 	if err != nil {
 		return ln, fmt.Errorf("order %s lane: %w", ord.Key, err)
@@ -539,7 +539,7 @@ func (p *planLanes) land(ctx context.Context, ord subagents.Order, completion su
 	if !ok {
 		return fmt.Errorf("order %s has no lane", ord.Key)
 	}
-	msg := textx.Truncate(fmt.Sprintf("chore(plan): %s %s %s", p.doc.ID.Slug(), ord.Key, ord.Title), 72)
+	msg := textx.Truncate(fmt.Sprintf("chore(plan): %s %s %s", p.doc.ID.Slug(), ord.Key, ord.Title), 72) + "\n\n" + p.doc.ID.Task(ord.Key).Trailer()
 	item, err := p.evidence(ord)
 	if err != nil {
 		return err
@@ -625,7 +625,8 @@ func (p *planLanes) reviewAndFix(ctx context.Context, w io.Writer) (subagents.Re
 		return subagents.Review{}, err
 	}
 	// Reviewed from the collector's own tree: the static pre-pass reads files on disk, and p.repo's are the target's.
-	cfg := review.Config{Repo: p.collector.Path, Base: base, Head: p.collector.Branch, Rounds: 1, Bar: status.SeverityMedium}
+	cfg := review.Config{Repo: p.collector.Path, Base: base, Head: p.collector.Branch, Rounds: 1, Bar: status.SeverityMedium,
+		Owner: p.doc.ID.Task("review")}
 	for round := 1; ; round++ {
 		start := time.Now()
 		rev, err := execReviewLoop(ctx, cfg, 0)
@@ -665,7 +666,7 @@ func (p *planLanes) fixCollector(ctx context.Context, base string, round int) (b
 	if err != nil || !rep.Started {
 		return false, err
 	}
-	msg := textx.Truncate(fmt.Sprintf("fix(plan): %s review round %d", p.doc.ID.Slug(), round), 72)
+	msg := textx.Truncate(fmt.Sprintf("fix(plan): %s review round %d", p.doc.ID.Slug(), round), 72) + "\n\n" + p.doc.ID.Task("review").Trailer()
 	if _, err := lane.Commit(ctx, p.collector.Path, msg); err != nil && !errors.Is(err, lane.ErrNothingToCommit) {
 		return false, err
 	}
