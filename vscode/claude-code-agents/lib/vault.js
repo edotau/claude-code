@@ -3,14 +3,29 @@
 
 const VAULT_TIMEOUT_MS = 15000; // a hung vault must not block the env/file fallback
 
+/** The harness vault as `paths.VaultPath` resolves it: $CLAUDE_CONFIG_DIR or $HOME/.claude, symlinks resolved. */
+function vaultPath(env) {
+  const path = require('node:path');
+  const target = env || process.env;
+  const dir = path.resolve(target.CLAUDE_CONFIG_DIR || path.join(target.HOME || require('node:os').homedir(), '.claude'));
+  let root = dir;
+  try {
+    root = require('node:fs').realpathSync(dir);
+  } catch {
+    // not created yet: the harness uses the absolute path as is
+  }
+  return path.join(root, 'state', 'vault-v1.db');
+}
+
 /**
- * One name's value via `<binary> vault get --export NAME` (prints NAME=value), or null when absent or failing;
- * `plain` reads the vault's non-secret env bucket instead of the sealed one.
+ * One name's value via `<binary> vault get --path <vault-v1.db> --export NAME` (prints NAME=value), or null when
+ * absent or failing; `plain` reads the vault's non-secret env bucket instead of the sealed one.
  */
 function read(binary, name, execFileImpl, plain) {
   const runExecFile = execFileImpl || require('node:child_process').execFile;
+  const argv = ['vault', 'get', '--path', vaultPath(), ...(plain ? ['--env'] : []), '--export', name];
   return new Promise((resolve) => {
-    runExecFile(binary, ['vault', 'get', ...(plain ? ['--env'] : []), '--export', name], { timeout: VAULT_TIMEOUT_MS }, (err, stdout) => {
+    runExecFile(binary, argv, { timeout: VAULT_TIMEOUT_MS }, (err, stdout) => {
       let value = err ? '' : String(stdout).trim();
       // Why: a token pasted as `NAME=value` is stored with the name; strip it so the vault entry works as stored.
       while (value.startsWith(`${name}=`)) value = value.slice(name.length + 1).trim();
@@ -74,4 +89,4 @@ async function resolve(opts) {
   throw new Error(`no token: ${name} is not set`);
 }
 
-module.exports = { read, put, fill, resolve };
+module.exports = { vaultPath, read, put, fill, resolve };

@@ -134,11 +134,7 @@ function createClient(opts) {
   return { search, issue, comments, addComment, transitions, transition, update, priorities, boardStatusOrder, favouriteFilters, assign, assignable, myself };
 }
 
-/** JIRA_TOKEN for `vault.resolve`: ATLASSIAN_TOKEN as an env alias, then the skill's token files. */
-const TOKEN = {
-  name: 'JIRA_TOKEN',
-  aliases: ['ATLASSIAN_TOKEN'],
-  files: (env, home) => [env.JIRA_TOKEN_FILE, `${home}/.ssh/atlassian-ci-pat`, `${home}/.ssh/jira-ci-pat`],
-};
+/** JIRA_TOKEN for `vault.resolve`: the vault, then the env (ATLASSIAN_TOKEN as an alias); no token files. */
+const TOKEN = { name: 'JIRA_TOKEN', aliases: ['ATLASSIAN_TOKEN'] };
 
 module.exports = { createClient, TOKEN };

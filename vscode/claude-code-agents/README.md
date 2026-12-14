@@ -20,9 +20,10 @@ editor tab moved with "Move Editor into New Window").
 VS Code decides the floating window's size and remembers the last size you gave it; the page fills whatever it
 gets (board columns stretch to the width). Tasks is live in one place at a time: the Panel copy
 closes while the tab or window owns it and shows "Bring back here", and closing the tab/window returns it. No Go: the
-harness only supplies the Bitbucket and Jira
-credentials through `lib/vault.js` (`<binary> vault get --export BITBUCKET_TOKEN` / `JIRA_TOKEN` via `execFile`, then
-the `BITBUCKET_TOKEN` / `JIRA_TOKEN` (or `ATLASSIAN_TOKEN`) env vars, then the token files), cached for the session and
+harness only supplies the Bitbucket, Jira and Jenkins
+credentials through `lib/vault.js` (`<binary> vault get --path <vault> --export NAME` via `execFile`, where `<vault>` is
+the harness's `state/vault-v1.db` under `$CLAUDE_CONFIG_DIR` or `~/.claude`; then the env var of the same name, plus
+`ATLASSIAN_TOKEN` for Jira; Bitbucket alone still falls back to its token files), cached for the session and
 re-resolved once on a 401/403. At startup every `claudeCodeAgents.vaultEnv` name (default `JIRA_TOKEN`,
 `BITBUCKET_TOKEN`, `CONFLUENCE_TOKEN`, `TAVILY_API_KEY`, `NVIDIA_API_KEY`) that the env lacks is set from the vault in
 the extension host env (shared with other extensions) and the integrated terminals; nothing is written to disk. A model
