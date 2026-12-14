@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -135,6 +136,29 @@ func Load(ctx context.Context, repo string, lane ids.LaneName) (subagents.Lane, 
 	}
 	oid, ok, err := gitx.ReadJSON(ctx, repo, MetaRef(lane), &record)
 	return record, oid, ok, err
+}
+
+// ByOwner returns the lane records whose trace names the plan task, sorted by lane name.
+func ByOwner(ctx context.Context, repo string, ref ids.TaskRef) ([]subagents.Lane, error) {
+	refs, err := gitx.ListRefs(ctx, repo, gitx.LanesPrefix)
+	if err != nil {
+		return nil, err
+	}
+	var lanes []subagents.Lane
+	for name := range refs {
+		if !strings.HasSuffix(name, "/meta") {
+			continue
+		}
+		var record subagents.Lane
+		if _, _, err := gitx.ReadJSON(ctx, repo, name, &record); err != nil {
+			return nil, err
+		}
+		if record.Trace.Owner == ref {
+			lanes = append(lanes, record)
+		}
+	}
+	sort.Slice(lanes, func(i, j int) bool { return lanes[i].Name < lanes[j].Name })
+	return lanes, nil
 }
 
 // Remove deletes the lane's worktree, branch and refs. Without force it keeps dirty trees and unmerged branches.

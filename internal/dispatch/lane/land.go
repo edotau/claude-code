@@ -28,7 +28,9 @@ func (t *train) record(ctx context.Context, base string, out outcome) error {
 }
 
 func (t *train) receipt(it trainItem, base string) subagents.LandReceipt {
-	return subagents.LandReceipt{Schema: 1, Trace: subagents.Trace{Lane: it.lane}, Ref: it.entry.Ref,
+	trace := it.trace
+	trace.Lane = it.lane
+	return subagents.LandReceipt{Schema: 1, Trace: trace, Ref: it.entry.Ref,
 		Lane: it.lane, TipOID: it.entry.TipOID, BeforeOID: base, At: nowUTC()}
 }
 
