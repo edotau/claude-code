@@ -2,6 +2,7 @@
 package subagents
 
 import (
+	"cmp"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
@@ -51,24 +52,22 @@ type Trace struct {
 	Root       ids.DispatchID `json:"root,omitempty"`
 	Depth      int            `json:"depth,omitempty"`
 	Level      int            `json:"level,omitempty"`
-	Worker     string         `json:"worker,omitempty"`
+	Worker     bool           `json:"worker,omitempty"`
 	Lane       ids.LaneName   `json:"lane,omitempty"`
 	TaskKey    string         `json:"task_key,omitempty"`
 	TakeoverOf ids.DispatchID `json:"takeover_of,omitempty"`
 }
 
-// Child advances absolute ancestry by value; the subtree coordinator assigns levels and the runtime assigns workers.
+// Child advances depth and level by value under the same sub-tree root; the caller marks workers.
 func (t Trace) Child(dispatch ids.DispatchID) Trace {
 	if t.Root == "" {
-		t.Root = t.Dispatch
-		if t.Root == "" {
-			t.Root = dispatch
-		}
+		t.Root = cmp.Or(t.Dispatch, dispatch)
 	}
 	t.Parent = t.Dispatch
 	t.Dispatch = dispatch
 	t.Depth++
-	t.Worker = ""
+	t.Level++
+	t.Worker = false
 	t.TakeoverOf = ""
 	return t
 }

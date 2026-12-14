@@ -101,7 +101,7 @@ func detachedChildEnv(req daemon.DetachedStart) []string {
 	if req.Parent != "" {
 		env = setEnv(env, subagents.DispatchIDEnv, string(req.Parent))
 	}
-	env = setEnv(env, subagents.DispatchDepthEnv, strconv.Itoa(req.Depth+1))
+	env = setEnv(env, subagents.DispatchDepthEnv, strconv.Itoa(req.Depth))
 	return env
 }
 
