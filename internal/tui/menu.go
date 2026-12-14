@@ -64,6 +64,7 @@ func DefaultItems() []Item {
 		{Group: "DIAGNOSTICS", Command: "usage", Summary: "token/cost ledger reports and transcript sync"},
 		{Group: "SETTINGS", Command: "configure", Summary: "settings fmt/backup/restore, theme, editors"},
 		{Group: "SETTINGS", Command: "install", Summary: "build binaries, seed settings and create links"},
+		{Group: "SETTINGS", Command: "storage", Summary: "mount the encrypted Drive vault read-only"},
 	}
 }
 

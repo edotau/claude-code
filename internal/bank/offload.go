@@ -368,8 +368,8 @@ func parseMinAge(raw string) (time.Duration, error) {
 	return dur, nil
 }
 
-// rcloneEnv injects RCLONE_CONFIG_PASS into the child env from vault when no rclone password env is already set.
-func rcloneEnv(ctx context.Context, cfg ArchiveConfig, vaultPath string) ([]string, error) {
+// RcloneEnv injects RCLONE_CONFIG_PASS into the child env from vault when no rclone password env is already set.
+func RcloneEnv(ctx context.Context, cfg ArchiveConfig, vaultPath string) ([]string, error) {
 	env := os.Environ()
 	if os.Getenv("RCLONE_CONFIG_PASS") != "" || os.Getenv("RCLONE_PASSWORD_COMMAND") != "" || cfg.VaultKey == "" {
 		return env, nil
@@ -459,7 +459,7 @@ func OffloadArchive(ctx context.Context, opts ArchiveOptions) (ArchiveReport, er
 	if err != nil || len(files) == 0 || opts.DryRun {
 		return rep, err
 	}
-	env, err := rcloneEnv(ctx, s.cfg, s.vaultPath)
+	env, err := RcloneEnv(ctx, s.cfg, s.vaultPath)
 	if err != nil {
 		return rep, err
 	}
@@ -795,7 +795,7 @@ func ListArchives(ctx context.Context, opts ArchiveOptions) (ArchiveListReport, 
 	if err := requireOffDiskEnabled(s.cfg); err != nil {
 		return ArchiveListReport{}, err
 	}
-	env, err := rcloneEnv(ctx, s.cfg, s.vaultPath)
+	env, err := RcloneEnv(ctx, s.cfg, s.vaultPath)
 	if err != nil {
 		return ArchiveListReport{}, err
 	}
@@ -842,7 +842,7 @@ func RestoreArchive(ctx context.Context, opts ArchiveOptions, name string) (Arch
 		return ArchiveRestoreReport{}, err
 	}
 	defer unlock()
-	env, err := rcloneEnv(ctx, s.cfg, s.vaultPath)
+	env, err := RcloneEnv(ctx, s.cfg, s.vaultPath)
 	if err != nil {
 		return ArchiveRestoreReport{}, err
 	}

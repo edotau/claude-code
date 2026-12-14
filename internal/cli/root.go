@@ -64,6 +64,7 @@ func DefaultApp(gb GraphBackend) *App {
 		NewDoctorVerb(),
 		NewInstallVerb(),
 		NewConfigureVerb(),
+		NewStorageVerb(),
 		NewRemoteVerb(),
 		NewNetworkVerb(),
 		NewCleanVerb(),

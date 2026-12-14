@@ -196,6 +196,12 @@ configured.
 Agents and workflows can invoke the same engine via the `memory.archive` function tool (`offload`, `list`, `restore`)
 backed by the `cli:rclone` default capability.
 
+`claude-code storage [status|mount|unmount] [--remote R] [--dir D]` mounts the parent of `MEMORY_ARCHIVE_REMOTE`
+(`gdrive_crypt:vault`) read-only at `~/DriveVault` through `rclone nfsmount`, so archives and cached models are one
+`ls` away and nothing can be deleted through the mount. `mount` installs the `com.claude-code.storage` LaunchAgent
+(it runs `storage serve`, which reads `MEMORY_ARCHIVE_VAULT_KEY` from the vault and execs rclone; log
+`state/storage.log`) and it mounts again at every login; `unmount` stops it and removes its plist.
+
 ## Bank Sharing Across Machines (`bank.ShareBank`)
 
 The bank is a git checkout. When it has an `origin` remote, the proxy daemon's debounced background job (the one
