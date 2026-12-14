@@ -1,4 +1,4 @@
-// Persistent NDJSON client for the harness IPC socket (HARNESS_PI_IPC_SOCK); zero dependencies, node:net loaded lazily.
+// Persistent NDJSON client for the harness IPC socket (HARNESS_PI_IPC_SOCK); the socket transport is injected.
 
 /** One request frame: a JSON line carrying a numeric correlation id, an operation, and its arguments. */
 export type PiIPCRequest = {
@@ -39,19 +39,8 @@ export type PiSocketTransport = {
 /** Options of one client: socket path, transport and default per-call timeout in milliseconds. */
 export type PiIPCOptions = {
   readonly path?: string | undefined
-  readonly transport?: PiSocketTransport | undefined
+  readonly transport: PiSocketTransport
   readonly timeoutMs?: number | undefined
-}
-
-type NodeSocket = {
-  write(data: string): unknown
-  destroy(): unknown
-  setEncoding(encoding: string): unknown
-  on(event: string, listener: (arg: unknown) => void): unknown
-}
-
-type NodeNetModule = {
-  createConnection(path: string): NodeSocket
 }
 
 type Pending = {
@@ -68,9 +57,11 @@ type Timers = {
 /** Default ceiling for one IPC call; the longest harness tool runs up to ten minutes. */
 export const DEFAULT_IPC_TIMEOUT_MS = 700_000
 
-/** The process environment as a plain record; empty when the runtime exposes none. */
+const ownEnv: Record<string, string | undefined> = {}
+
+/** The process environment as a plain record; one module-level record when the runtime exposes none. */
 export const harnessEnv = (): Record<string, string | undefined> =>
-  (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}
+  (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? ownEnv
 
 /** The Unix-socket path the Go harness serves IPC on, or '' when unset. */
 export const ipcSocketPath = (env: Readonly<Record<string, string | undefined>> = harnessEnv()): string =>
@@ -82,41 +73,6 @@ export const asError = (value: unknown): Error => (value instanceof Error ? valu
 /** The value as a plain record, or an empty record for anything else. */
 export const recordOf = (value: unknown): Readonly<Record<string, unknown>> =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
-
-const wrapNodeSocket = (socket: NodeSocket): PiSocket => ({
-  write: line => {
-    socket.write(line)
-  },
-  close: () => {
-    socket.destroy()
-  },
-  onData: listener => {
-    socket.on('data', chunk => listener(String(chunk)))
-  },
-  onClose: listener => {
-    let done = false
-    const once = (reason?: Error): void => {
-      if (done) return
-      done = true
-      listener(reason)
-    }
-    socket.on('error', error => once(asError(error)))
-    socket.on('close', () => once())
-  },
-})
-
-/** Transport backed by a lazy dynamic import of node:net, typed against a local structural interface. */
-export const nodeSocketTransport: PiSocketTransport = {
-  async connect(path) {
-    const net = (await import('node:' + 'net')) as NodeNetModule
-    return new Promise<PiSocket>((resolve, reject) => {
-      const socket = net.createConnection(path)
-      socket.setEncoding('utf8')
-      socket.on('connect', () => resolve(wrapNodeSocket(socket)))
-      socket.on('error', error => reject(asError(error)))
-    })
-  },
-}
 
 const parseReply = (line: string): PiIPCReply | undefined => {
   if (line.trim() === '') return undefined
@@ -150,7 +106,7 @@ export class HarnessIPCClient {
   private buffer = ''
   private link: Promise<PiSocket> | undefined
 
-  constructor(options: PiIPCOptions = {}) {
+  constructor(options: PiIPCOptions) {
     this.options = options
   }
 
@@ -193,7 +149,7 @@ export class HarnessIPCClient {
     if (this.link !== undefined) return this.link
     const path = this.options.path ?? ipcSocketPath()
     if (path === '') return Promise.reject(new Error('ipc: HARNESS_PI_IPC_SOCK is not set'))
-    const link: Promise<PiSocket> = (this.options.transport ?? nodeSocketTransport).connect(path).then(socket => {
+    const link: Promise<PiSocket> = this.options.transport.connect(path).then(socket => {
       this.buffer = ''
       socket.onData(chunk => this.onData(chunk))
       socket.onClose(reason => this.onClose(link, reason))
@@ -237,12 +193,4 @@ export class HarnessIPCClient {
     if (error !== undefined) entry.reject(error)
     else entry.resolve(value)
   }
-}
-
-let shared: HarnessIPCClient | undefined
-
-/** The process-wide client every Pi extension shares, created on first use. */
-export const defaultIPCClient = (): HarnessIPCClient => {
-  shared ??= new HarnessIPCClient()
-  return shared
 }

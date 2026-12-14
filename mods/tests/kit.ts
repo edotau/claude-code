@@ -44,6 +44,9 @@ export const expect = (actual: unknown) => ({
   toEqual: (want: unknown): void => {
     if (!equal(actual, want)) fail(`expected ${show(actual)} to equal ${show(want)}`)
   },
+  toBeUndefined: (): void => {
+    if (actual !== undefined) fail(`expected ${show(actual)} to be undefined`)
+  },
   toHaveLength: (want: number): void => {
     const got = (actual as { readonly length?: unknown } | null | undefined)?.length
     if (got !== want) fail(`expected length ${want}, got ${show(got)} for ${show(actual)}`)

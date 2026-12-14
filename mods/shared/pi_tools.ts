@@ -2,7 +2,7 @@
 
 import { disposeAll, type Disposable, type Host } from './host'
 import { isPiExtensionAPI, type ExtensionAPI, type PiToolDefinition, type PiToolResult } from './pi'
-import { asError, defaultIPCClient, recordOf, type HarnessIPCClient, type PiIPCToolResult } from './pi_ipc'
+import { asError, recordOf, type HarnessIPCClient, type PiIPCToolResult } from './pi_ipc'
 
 type Input = Readonly<Record<string, unknown>>
 
@@ -260,11 +260,11 @@ export const piToolDefinition = (spec: PiToolSpec, client: HarnessIPCClient): Pi
 })
 
 /** Registers the eight harness tools with a Claude Code Host or a Pi ExtensionAPI over one IPC client. */
-export function installPiTools(host: Host, client?: HarnessIPCClient): Disposable
-export function installPiTools(pi: ExtensionAPI, client?: HarnessIPCClient): void
+export function installPiTools(host: Host, client: HarnessIPCClient): Disposable
+export function installPiTools(pi: ExtensionAPI, client: HarnessIPCClient): void
 export function installPiTools(
   target: Host | ExtensionAPI,
-  client: HarnessIPCClient = defaultIPCClient(),
+  client: HarnessIPCClient,
 ): Disposable | void {
   if (isPiExtensionAPI(target)) {
     for (const spec of PI_TOOL_SPECS) target.registerTool(piToolDefinition(spec, client))
@@ -277,9 +277,4 @@ export function installPiTools(
     ),
   )
   return disposeAll(handles)
-}
-
-/** Pi entry point for `pi -e mods/shared/pi_tools.ts`. */
-export default function piTools(pi: ExtensionAPI): void {
-  installPiTools(pi)
 }

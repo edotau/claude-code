@@ -17,7 +17,7 @@ import {
   type PiTurnEndEvent,
   type PiVirtualModelSpec,
 } from './pi'
-import { asError, defaultIPCClient, harnessEnv, recordOf, type HarnessIPCClient } from './pi_ipc'
+import { asError, harnessEnv, recordOf, type HarnessIPCClient } from './pi_ipc'
 import { PI_EXEC_TOOLS, PI_SEARCH_TOOLS } from './pi_tools'
 
 /** Name of the worker command that sets the current turn's system text, headers, tools, pacing and handback. */
@@ -66,7 +66,7 @@ export type TurnState = {
 
 /** Injectable collaborators of one install. */
 export type PiTurnOptions = {
-  readonly client?: HarnessIPCClient | undefined
+  readonly client: HarnessIPCClient
   readonly now?: (() => number) | undefined
 }
 
@@ -390,11 +390,11 @@ const registerListeners = (rt: Runtime): void => {
 }
 
 /** Installs the per-turn extension on a Pi ExtensionAPI. */
-export const installPiTurn = (pi: ExtensionAPI, options: PiTurnOptions = {}): void => {
+export const installPiTurn = (pi: ExtensionAPI, options: PiTurnOptions): void => {
   const now = options.now ?? Date.now
   const rt: Runtime = {
     pi,
-    client: options.client ?? defaultIPCClient(),
+    client: options.client,
     now,
     state: emptyState(now()),
     baseTools: undefined,
@@ -402,9 +402,4 @@ export const installPiTurn = (pi: ExtensionAPI, options: PiTurnOptions = {}): vo
   registerCommands(rt)
   registerListeners(rt)
   registerClassifier(pi, rt.client)
-}
-
-/** Pi entry point for `pi -e mods/shared/pi_turn.ts`. */
-export default function piTurn(pi: ExtensionAPI): void {
-  installPiTurn(pi)
 }
