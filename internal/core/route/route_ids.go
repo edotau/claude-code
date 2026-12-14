@@ -129,20 +129,27 @@ type ModelID string
 
 // Valid permits vendor model namespaces but rejects route prefixes and the client-only [1m] marker.
 func (id ModelID) Valid() bool {
-	value := string(id)
-	if !modelText(value).plain() || strings.ContainsAny(value, ":@·[]\\") {
+	if !modelText(id).plain() {
 		return false
 	}
-	prefix, _, namespaced := strings.Cut(value, "/")
-	if namespaced && ProviderID(prefix).Valid() {
-		return false
-	}
-	for part := range strings.SplitSeq(value, "/") {
-		if part == "" || part == "." || part == ".." {
+	start := 0
+	for i, c := range id {
+		switch c {
+		case ':', '@', '·', '[', ']', '\\':
 			return false
+		case '/':
+			part := id[start:i]
+			if !part.validSegment() || (start == 0 && ProviderID(part).Valid()) {
+				return false
+			}
+			start = i + 1
 		}
 	}
-	return true
+	return id[start:].validSegment()
+}
+
+func (id ModelID) validSegment() bool {
+	return id != "" && id != "." && id != ".."
 }
 
 // String preserves the stored spelling, including invalid input.
@@ -182,7 +189,7 @@ func (t modelText) plain() bool {
 		return false
 	}
 	for _, c := range t {
-		if unicode.IsSpace(c) || unicode.IsControl(c) {
+		if c <= ' ' || c == '\x7f' || (c >= utf8.RuneSelf && (unicode.IsSpace(c) || unicode.IsControl(c))) {
 			return false
 		}
 	}

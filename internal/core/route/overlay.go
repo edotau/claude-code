@@ -1,9 +1,6 @@
 package route
 
-import (
-	"cmp"
-	"maps"
-)
+import "maps"
 
 // Overlay is the shared launch and dispatch request schema; empty selectors defer to the resolver.
 type Overlay struct {
@@ -47,28 +44,48 @@ func (o Overlay) Valid() bool {
 
 // Merge applies non-empty delta selectors onto o; changing Provider or Profile clears stale identity fields.
 func (o Overlay) Merge(delta Overlay) Overlay {
-	out := o.Clone()
-	out.Agent = cmp.Or(delta.Agent, out.Agent)
+	if delta.Agent != "" {
+		o.Agent = delta.Agent
+	}
 	if delta.Provider != "" || delta.Profile != "" {
-		out.Provider, out.Profile, out.Account, out.Auth = delta.Provider, delta.Profile, "", ""
+		o.Provider, o.Profile, o.Account, o.Auth = delta.Provider, delta.Profile, "", ""
 	}
-	out.Account = cmp.Or(delta.Account, out.Account)
-	out.Auth = cmp.Or(delta.Auth, out.Auth)
-	out.Surface = cmp.Or(delta.Surface, out.Surface)
-	out.Model = cmp.Or(delta.Model, out.Model)
-	out.Runner = cmp.Or(delta.Runner, out.Runner)
-	out.Tier = cmp.Or(delta.Tier, out.Tier)
-	out.Effort = cmp.Or(delta.Effort, out.Effort)
-	out.Pool = cmp.Or(delta.Pool, out.Pool)
-	out.Fallback = cmp.Or(delta.Fallback, out.Fallback)
-	out.Direct = out.Direct || delta.Direct
+	if delta.Account != "" {
+		o.Account = delta.Account
+	}
+	if delta.Auth != "" {
+		o.Auth = delta.Auth
+	}
+	if delta.Surface != "" {
+		o.Surface = delta.Surface
+	}
+	if delta.Model != "" {
+		o.Model = delta.Model
+	}
+	if delta.Runner != "" {
+		o.Runner = delta.Runner
+	}
+	if delta.Tier != "" {
+		o.Tier = delta.Tier
+	}
+	if delta.Effort != "" {
+		o.Effort = delta.Effort
+	}
+	if delta.Pool != "" {
+		o.Pool = delta.Pool
+	}
+	if delta.Fallback != "" {
+		o.Fallback = delta.Fallback
+	}
+	o.Direct = o.Direct || delta.Direct
+	o.Env = maps.Clone(o.Env)
 	if len(delta.Env) > 0 {
-		if out.Env == nil {
-			out.Env = make(map[string]string, len(delta.Env))
+		if o.Env == nil {
+			o.Env = make(map[string]string, len(delta.Env))
 		}
-		maps.Copy(out.Env, delta.Env)
+		maps.Copy(o.Env, delta.Env)
 	}
-	return out
+	return o
 }
 
 // IsZero reports whether no selector or env override is set on o.
