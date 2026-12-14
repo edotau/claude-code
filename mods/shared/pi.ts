@@ -169,6 +169,7 @@ export type PiInputEvent = {
 
 export type PiToolResultEvent = {
   readonly toolName?: string | undefined
+  readonly toolCallId?: string | undefined
   readonly isError?: boolean | undefined
   readonly input?: Readonly<Record<string, unknown>> | undefined
   readonly content?: readonly { readonly type?: string | undefined; readonly text?: string | undefined }[] | undefined
@@ -185,6 +186,39 @@ export type PiCompactEvent = {
   readonly errorMessage?: string | undefined
 }
 
+export type PiToolCallEvent = {
+  readonly toolName: string
+  readonly toolCallId?: string | undefined
+  readonly input: Record<string, unknown>
+}
+
+export type PiToolCallVerdict = { readonly block: true; readonly reason: string }
+
+export type PiBeforeAgentStartEvent = {
+  readonly systemPrompt: string
+}
+
+export type PiProviderHeadersEvent = {
+  readonly headers: Record<string, string>
+}
+
+export type PiTurnStartEvent = {
+  readonly turnIndex?: number | undefined
+}
+
+export type PiSessionEntry = {
+  readonly type: string
+  readonly customType?: string | undefined
+  readonly content?: string | undefined
+  readonly display?: boolean | undefined
+}
+
+export type PiTurnEndEvent = {
+  readonly turnIndex?: number | undefined
+  readonly toolResults?: readonly unknown[] | undefined
+  readonly entries?: readonly PiSessionEntry[] | undefined
+}
+
 export type PiEventMap = {
   readonly session_start: Readonly<Record<string, unknown>>
   readonly session_before_compact: Readonly<Record<string, unknown>>
@@ -195,13 +229,78 @@ export type PiEventMap = {
   readonly input: PiInputEvent
   readonly message_end: PiMessageEndEvent
   readonly tool_result: PiToolResultEvent
-  readonly turn_end: Readonly<Record<string, unknown>>
+  readonly turn_start: PiTurnStartEvent
+  readonly turn_end: PiTurnEndEvent
+  readonly tool_call: PiToolCallEvent
+  readonly before_agent_start: PiBeforeAgentStartEvent
+  readonly before_provider_headers: PiProviderHeadersEvent
   readonly agent_settled: PiAgentSettledEvent
 }
 
 export type PiCommandSpec = {
   readonly description: string
   readonly handler: (args: string, ctx: ExtensionContext) => Promise<void> | void
+}
+
+export type PiToolContent = {
+  readonly type: 'text'
+  readonly text: string
+}
+
+export type PiToolResult = {
+  readonly content: readonly PiToolContent[]
+  readonly isError?: boolean | undefined
+  readonly details?: unknown
+  readonly terminate?: boolean | undefined
+}
+
+export type PiToolDefinition = {
+  readonly name: string
+  readonly label?: string | undefined
+  readonly description: string
+  readonly promptSnippet?: string | undefined
+  readonly promptGuidelines?: readonly string[] | undefined
+  readonly parameters: Readonly<Record<string, unknown>>
+  execute(
+    id: string,
+    params: Readonly<Record<string, unknown>>,
+    signal?: PiAbortSignal,
+  ): Promise<PiToolResult> | PiToolResult
+}
+
+export type PiModelRef = {
+  readonly provider: string
+  readonly model: string
+}
+
+export type PiProviderModel = {
+  readonly id: string
+  readonly name?: string | undefined
+  readonly reasoning?: boolean | undefined
+  readonly contextWindow?: number | undefined
+  readonly maxTokens?: number | undefined
+}
+
+export type PiProviderConfig = {
+  readonly api: string
+  readonly baseUrl?: string | undefined
+  readonly apiKey?: string | undefined
+  readonly models: readonly PiProviderModel[]
+  readonly streamSimple?:
+    | ((model: PiModel, context: PiLlmContext, options?: PiSimpleOptions) => PiAssistantEventStream)
+    | undefined
+}
+
+export type PiVirtualModelSpec = {
+  readonly id: string
+  readonly name?: string | undefined
+  readonly phase: string
+  readonly phases: Readonly<Record<string, PiModelRef>>
+  readonly compaction?: PiModelRef | undefined
+}
+
+export type PiCompactRoute = {
+  readonly model?: PiModelRef | undefined
 }
 
 export interface ExtensionAPI {
@@ -211,6 +310,12 @@ export interface ExtensionAPI {
   ): void
   on(event: string, handler: (event: unknown, ctx: ExtensionContext) => Promise<unknown> | unknown): void
   registerCommand(name: string, spec: PiCommandSpec): void
+  registerTool(definition: PiToolDefinition): void
+  registerProvider(name: string, config: PiProviderConfig): void
+  registerVirtualModel?(spec: PiVirtualModelSpec): void
+  setVirtualPhase?(id: string, phase: string): boolean | void
+  getActiveTools(): readonly string[]
+  setActiveTools(names: readonly string[]): void
 }
 
 // Runtime guard distinguishing Pi's `ExtensionAPI` from the Claude Code mod `Host`.
