@@ -443,7 +443,7 @@ FMT_WHAT   := go settings memory docs index graph skills
 FMT_KINDS  := $(filter-out $(subst $(C_COMMA), ,$(SKIP)),$(if $(filter all,$(WHAT)),$(FMT_WHAT),$(if $(filter md,$(WHAT)),docs,$(subst $(C_COMMA), ,$(WHAT)))))
 LINT_PRE   := $(if $(AUDIT_INNER),,compile)
 
-.PHONY: format lint vet test test-mods bench docs
+.PHONY: format lint vet test test-regression test-mods bench docs
 format: BIN := $(LINT_BIN)
 format: compile  ## Refresh go, settings, memory, docs, index, graph, skills (no gate)
 	@for kind in $(FMT_KINDS); do case "$$kind" in \
@@ -489,6 +489,12 @@ TEST_FLAGS ?= -race -count=1
 
 test:  ## Run Go tests with -race across all packages (PKGS=... TEST_FLAGS=...)
 	@$(GO) test $(TEST_FLAGS) $(PKGS)
+
+REGRESSION_FLAGS ?= -tags=regression -race -count=1 -run 'Test.*Regression'
+
+# Manual-only regression suites gated behind //go:build regression (PKGS=... REGRESSION_FLAGS=...).
+test-regression:
+	@$(GO) test $(REGRESSION_FLAGS) $(PKGS)
 
 # claude plugin test cannot start in 2.1.347 (session token); tests/kit.ts stands in for its kit, engine tests skip.
 test-mods:  ## Run mods/ tests under Node with a stand-in testing kit (FILES=name filters)
