@@ -18,6 +18,7 @@ const (
 type PlansPaths struct {
 	Plans        string     `json:"plans"`
 	Drafts       string     `json:"drafts"`
+	Handoffs     string     `json:"handoffs"`
 	PlansSource  PathSource `json:"plans_source"`
 	DraftsSource PathSource `json:"drafts_source"`
 }
@@ -27,17 +28,13 @@ func ResolvePlans(repoRoot, flagPlans, flagDrafts string, vaultEnv map[string]st
 	var result PlansPaths
 	result.Plans, result.PlansSource = resolvePlanPath(repoRoot, flagPlans, "PLANS_DIR", vaultEnv)
 	result.Drafts, result.DraftsSource = resolvePlanPath(repoRoot, flagDrafts, "PLAN_DRAFTS_DIR", vaultEnv)
-	if result.PlansSource != SourceDefault && result.DraftsSource != SourceDefault {
-		return result
-	}
-	// Plans and drafts are filed per repository under the config directory, so one harness serves many repos.
-	name, config := RepoName(repoRoot), ConfigDir()
 	if result.PlansSource == SourceDefault {
-		result.Plans = filepath.Join(config, "plans", name)
+		result.Plans = filepath.Join(ConfigDir(), "plans", RepoName(repoRoot))
 	}
 	if result.DraftsSource == SourceDefault {
-		result.Drafts = filepath.Join(config, "state", "drafts", name)
+		result.Drafts = filepath.Join(result.Plans, "drafts")
 	}
+	result.Handoffs = filepath.Join(result.Plans, "handoffs")
 	return result
 }
 

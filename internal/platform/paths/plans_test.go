@@ -72,8 +72,11 @@ func TestResolvePlansDefaultsFileUnderRepoName(t *testing.T) {
 	if want := filepath.Join(paths.ConfigDir(), "plans", "widget"); got.Plans != want || got.PlansSource != paths.SourceDefault {
 		t.Fatalf("Plans = %q (%s); want %q (default)", got.Plans, got.PlansSource, want)
 	}
-	if want := filepath.Join(paths.StateDir(), "drafts", "widget"); got.Drafts != want {
+	if want := filepath.Join(paths.ConfigDir(), "plans", "widget", "drafts"); got.Drafts != want {
 		t.Fatalf("Drafts = %q; want %q", got.Drafts, want)
+	}
+	if want := filepath.Join(paths.ConfigDir(), "plans", "widget", "handoffs"); got.Handoffs != want {
+		t.Fatalf("Handoffs = %q; want %q", got.Handoffs, want)
 	}
 }
 
