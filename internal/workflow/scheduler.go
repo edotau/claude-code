@@ -14,6 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/parallel"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 // Executor aliases subagents.StepExecutor as the dispatch boundary; implementations honor cancellation.
@@ -254,7 +255,36 @@ func (r *scheduling) runOrder(ctx context.Context, o subagents.Order) (status.Wo
 			state, err = status.WorkFailed, landErr
 		}
 	}
-	return state, errors.Join(err, r.record(t, "order", state, nil, ""))
+	return state, errors.Join(err, r.record(t, "order", state, nil, orderWhy(state, c, err)))
+}
+
+// maxWhyRunes bounds a transition's reason so one long hand-back line cannot bloat the run log.
+const maxWhyRunes = 300
+
+// orderWhy names what kept an order out of passed so the run log carries the reason; "" when it passed.
+func orderWhy(state status.WorkStatus, c subagents.Completion, err error) string {
+	if state == status.WorkPassed {
+		return ""
+	}
+	var why string
+	switch {
+	case err != nil:
+		why = err.Error()
+	case c.Error != "":
+		why = c.Error
+	case c.Verify != nil && c.Verify.Verdict != status.VerdictPass:
+		why = fmt.Sprintf("verify %s %s: %s", c.Verify.Name, c.Verify.Verdict, c.Verify.Reason)
+	case c.FindingsOpen != nil && *c.FindingsOpen > 0:
+		why = fmt.Sprintf("%d findings open", *c.FindingsOpen)
+	case c.Handback == nil:
+		why = "no hand-back"
+	default:
+		why = "hand-back " + string(c.Handback.Status) + ": " + c.Handback.Summary
+		if len(c.Handback.Unfixed) > 0 {
+			why = "hand-back " + string(c.Handback.Status) + ": " + c.Handback.Unfixed[0]
+		}
+	}
+	return textx.Truncate(why, maxWhyRunes)
 }
 
 func failedCompletion(c subagents.Completion, trace subagents.Trace, err error) subagents.Completion {
