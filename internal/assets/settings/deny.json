@@ -25,6 +25,13 @@
       "check": "ai-attribution-comment"
     },
     {
+      "id": "stray-comment",
+      "why": "A write to a code file (any language) that adds a comment or docstring other than one line of at most 120 characters directly above a declaration (function, type, class, recipe, top-level key) or the package doc; comments inside blocks, trailing comments and multi-line comments go to memory/ or docs/",
+      "from": "owner, 2026-12-14",
+      "verdict": "deny",
+      "check": "stray-comment"
+    },
+    {
       "id": "restriction-guard",
       "why": "An edit that adds a deny or ask row to settings.json or the seed template, and any edit to the gate's own code",
       "from": "owner, 2026-12-08",

@@ -45,6 +45,7 @@ type check func(s *source, in event.HookInput, c call) (event.PermissionVerdict,
 
 var checks = map[string]check{
 	"ai-attribution-comment": (*source).attributionCheck,
+	"stray-comment":          (*source).commentCheck,
 	"restriction-guard":      (*source).guardCheck,
 	"tmp":                    (*source).tmpCheck,
 }

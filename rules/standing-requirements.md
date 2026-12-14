@@ -41,3 +41,5 @@ Entries the scan gate enforces or proposes from this file are indexed by id in
 24. **When unclear and the owner is idle:** keep the old behaviour in the new types (R §Default when unclear).
 25. **Typed schemas first; feedback becomes a hook:** agentic inputs and outputs get Go types (R §Design rulings).
 26. **Extend before adding:** check the existing modules, mods, verbs and types before a new one (R §Design rulings).
+27. **Comments are one-line declaration docs:** <= 120 chars above a declaration or the package doc, every language;
+    other context goes to `memory/` or `docs/` (owner, 2026-12-14; `rules/quality.md` → Comments; scan `stray-comment`).

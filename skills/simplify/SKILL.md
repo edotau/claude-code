@@ -84,7 +84,8 @@ State which checks ran (`graph check`, `go vet`, the live check) and which did n
 ## Gotchas
 
 - Never commit; the caller decides.
-- Never cut gotcha comments, error context (`%w`), cleanup, copy boundaries or guards you cannot prove unreachable;
-  they hold behavior you cannot see from the diff.
+- Never cut error context (`%w`), cleanup, copy boundaries or guards you cannot prove unreachable; they hold
+  behavior you cannot see from the diff. A gotcha comment inside a block moves to a `memory/` note (`sym:` link)
+  before it is cut (`rules/quality.md` → Comments).
 - Revert a failed edit by hand; other work may share the checkout.
 - The graph reports do not establish behavioral equivalence; only the assumption and the live check do.

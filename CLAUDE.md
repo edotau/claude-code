@@ -65,8 +65,9 @@ Dispatch with the roster types in `agents/` rather than generic built-ins (`rule
   (barrier-free Go DAG, zero subagent cold-start) or `run_script` (`read_only: true` for single-pass raw inspection);
   use `verify_changes`, `fleet_sync`, and `worktree_lane` (or `/verify`, `/caps`, `/fleet`, `/lane`, `/dbx`,
   `@slice:<sym>`, `@impact:<target>` in `mods/`) for deterministic readiness, rollout, and lane actions.
-- Keep functions <= 50 lines, files <= 1200 lines, imports <= 25, nesting <= 4; one-line comments <= 120 chars
-  explaining why, invariants, or gotchas.
+- Keep functions <= 50 lines, files <= 1200 lines, imports <= 25, nesting <= 4. A comment is one line <= 120 chars
+  directly above a declaration (or the package doc), in the language's doc form; nothing inside blocks, trailing or
+  multi-line (scan `stray-comment`). Other context goes in `memory/` or `docs/`.
 - Edit in disjoint worktrees when running parallel lanes; root-shared files (`go.mod`, `go.sum`, `internal/assets/layers.toml`,
   `README.md`, `Makefile`, `CLAUDE.md`, `internal/cli/root.go`) are owned by the root coordinator.
 - Unless told otherwise, after verifying a change, automatically commit it (or land the lane) and run `make install`
