@@ -29,7 +29,12 @@ const (
 	lineMax       = 8 << 20
 )
 
-var sseDataPrefix = []byte("data: ")
+var (
+	sseDataPrefix    = []byte("data: ")
+	streamSilenceDur = streamSilence
+	stepSilenceDur   = stepSilence
+	toolSilenceDur   = toolSilence
+)
 
 // serveRun is one prompt on a leased session, followed through the server's event stream.
 type serveRun struct {
@@ -235,12 +240,12 @@ func (s *serveRun) readStream(body io.ReadCloser) bool {
 
 func (s *serveRun) silenceWindow() time.Duration {
 	if len(s.tools) > 0 {
-		return toolSilence
+		return toolSilenceDur
 	}
 	if s.stepActive {
-		return stepSilence
+		return stepSilenceDur
 	}
-	return streamSilence
+	return streamSilenceDur
 }
 
 // scanLines forwards SSE data lines and emits nil heartbeats for comments or headers without cloning.

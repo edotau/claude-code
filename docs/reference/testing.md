@@ -20,7 +20,7 @@ A test file is named after the one source file it tests, and a source file has a
 | --- | --- |
 | `<source>_test.go` | tests of `<source>.go` |
 | `<source>_benchmark_test.go` | its `Benchmark*` functions |
-| `<source>_regression_test.go` | tests that pin a fixed bug (`Test*Regression*`) |
+| `<source>_regression_test.go` | manual-only tests pinning a fixed bug (`//go:build regression`, `Test*Regression*`; run via `make test-regression`) |
 
 No `integrity_test.go`, no file named after the package, no other suffix. A test goes with the source file whose
 symbols it calls most; a helper sits in the test file that uses it most. A new source file's tests start a new file.
@@ -51,6 +51,10 @@ A plan task that benchmarks or runs regression suites is sized for the time it t
 
 - `go test` stops at 10 minutes by default; a done check that runs a slow suite or benchmark passes an explicit
   `-timeout` (for example `-timeout 30m`) sized to a measured run.
+- Regression test files (`*_regression_test.go`) carry `//go:build regression` so default `go test`, `make test`,
+  `go vet`, and `workflow eval` skip them completely (zero compile or run overhead); run them manually via
+  `make test-regression`. Keep every regression suite fast (`<= 2s`, hermetic) — long-running regression suites do not
+  belong on the local working tree.
 - Orders whose `verify`, `owns`, or `brief` includes explicit regression or race suites (`-tags=regression`,
   `*_regression_test.go`, or `-race`) automatically extend the default `plan run` order deadline from `30m` to `45m`
   (`orderDeadline`) and the merge-train wait from `10m` to `20m` (`orderLandWait`), and background session watchers
