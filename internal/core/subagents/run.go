@@ -34,13 +34,13 @@ func (r BriefRole) IsValid() bool {
 	return false
 }
 
-// Trace uses full path IDs; standalone dispatches may omit the run, order, stage and step.
-// The environment a dispatch's child processes carry: the dispatch they run inside and its depth.
+// Dispatch environment keys identify the enclosing dispatch and its absolute depth.
 const (
 	DispatchIDEnv    = "CLAUDE_CODE_DISPATCH_ID"
 	DispatchDepthEnv = "CLAUDE_CODE_DISPATCH_DEPTH"
 )
 
+// Trace retains work IDs, absolute dispatch ancestry, subtree-local level, and the executing worker identity.
 type Trace struct {
 	Run        ids.RunID      `json:"run,omitempty"`
 	Order      ids.OrderID    `json:"order,omitempty"`
@@ -48,16 +48,27 @@ type Trace struct {
 	Step       ids.StepID     `json:"step,omitempty"`
 	Dispatch   ids.DispatchID `json:"dispatch,omitempty"`
 	Parent     ids.DispatchID `json:"parent,omitempty"`
-	Depth      int            `json:"depth,omitempty"` // dispatches above this one plus one; 1 is started by a root session
+	Root       ids.DispatchID `json:"root,omitempty"`
+	Depth      int            `json:"depth,omitempty"`
+	Level      int            `json:"level,omitempty"`
+	Worker     string         `json:"worker,omitempty"`
 	Lane       ids.LaneName   `json:"lane,omitempty"`
 	TaskKey    string         `json:"task_key,omitempty"`
 	TakeoverOf ids.DispatchID `json:"takeover_of,omitempty"`
 }
 
-// Child derives a sub-dispatch trace by value, retaining the owning step and lane.
+// Child advances absolute ancestry by value; the subtree coordinator assigns levels and the runtime assigns workers.
 func (t Trace) Child(dispatch ids.DispatchID) Trace {
+	if t.Root == "" {
+		t.Root = t.Dispatch
+		if t.Root == "" {
+			t.Root = dispatch
+		}
+	}
 	t.Parent = t.Dispatch
 	t.Dispatch = dispatch
+	t.Depth++
+	t.Worker = ""
 	t.TakeoverOf = ""
 	return t
 }
