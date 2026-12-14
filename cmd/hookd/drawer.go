@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"cmp"
 	"encoding/json"
 	"fmt"
@@ -92,7 +93,8 @@ func renderSubagentStatusLine(stdin io.Reader, stdout io.Writer, dir string, now
 	if !subagentNativeEnabled(dir, payload.SessionID) {
 		return nil
 	}
-	enc := json.NewEncoder(stdout)
+	buf := bufio.NewWriter(stdout)
+	enc := json.NewEncoder(buf)
 	enc.SetEscapeHTML(false)
 	for _, task := range payload.Tasks {
 		if task.Type != "local_agent" || task.ID == "" {
@@ -109,6 +111,9 @@ func renderSubagentStatusLine(stdin io.Reader, stdout io.Writer, dir string, now
 		if err := enc.Encode(subagentDrawerRow{ID: task.ID, Content: content}); err != nil {
 			return fmt.Errorf("write row: %w", err)
 		}
+	}
+	if err := buf.Flush(); err != nil {
+		return fmt.Errorf("flush rows: %w", err)
 	}
 	return nil
 }
@@ -145,7 +150,7 @@ func formatSubagentDrawerContent(task subagentDrawerTask, saved subagentSavedRec
 		head = model + ": " + activity
 	}
 	parts := []string{head}
-	if task.TokenCount != nil && !math.IsNaN(*task.TokenCount) && !math.IsInf(*task.TokenCount, 0) && *task.TokenCount >= 0 {
+	if task.TokenCount != nil && *task.TokenCount >= 0 && *task.TokenCount < float64(math.MaxInt64) {
 		parts = append(parts, formatIntCommas(int64(*task.TokenCount))+" tokens")
 	}
 	if task.Status == "running" && task.StartTime != nil && !math.IsNaN(*task.StartTime) && !math.IsInf(*task.StartTime, 0) {

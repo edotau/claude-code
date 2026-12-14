@@ -581,6 +581,8 @@ const statuslineMod: Mod = async (host: Host): Promise<Disposable> => {
       if (!disposed && res.ok && applyProbeDoc(state, res.value, rawAtCall)) {
         bump()
       }
+    } catch {
+      // Keep the last snapshot when environment resolution or the probe rejects.
     } finally {
       probeInFlight = false
       if (probePending && !disposed) {

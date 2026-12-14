@@ -22,7 +22,7 @@ export const encodeBase64 = (bytes: Uint8Array): string => {
   return out.join('')
 }
 
-// Characters outside the alphabet (padding, newlines) are skipped, so a wrapped or padded text decodes whole.
+// Padding resets each chunk's carry bits so concatenated padded chunks decode independently; other noise is skipped.
 export const decodeBase64 = (text: string): Uint8Array => {
   const out = new Uint8Array(Math.floor((text.length * 3) / 4))
   let size = 0
@@ -30,6 +30,11 @@ export const decodeBase64 = (text: string): Uint8Array => {
   let bits = 0
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i)
+    if (code === 0x3d) {
+      bits = 0
+      word = 0
+      continue
+    }
     if (code >= 128) continue
     const value = DECODE_TABLE[code] ?? -1
     if (value < 0) continue

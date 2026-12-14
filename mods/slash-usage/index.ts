@@ -346,7 +346,7 @@ const isMechanicalVerifyWords = (words: readonly string[]): boolean => {
   if (base === 'go' && sub === 'vet') return true
   if (base === 'golangci-lint' && sub === 'run') return true
   if (base === 'mdsmith' && sub === 'check') return true
-  if (base === 'tsc' && (words.includes('--noEmit') || words.includes('-p') || words.includes('--project'))) return true
+  if (base === 'tsc' && words.includes('--noEmit')) return true
   if (base === 'claude-code' && sub === 'graph' && sub2 === 'check') return true
   if (base === 'claude-code' && sub === 'review' && (sub2 === 'simplify' || sub2 === 'verify')) return true
   return false

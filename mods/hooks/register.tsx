@@ -14,52 +14,49 @@ import slashUsage from '../slash-usage/index'
 import statusline from '../statusline/index'
 import { decodeBase64, encodeBase64, joinBytes } from '../shared/base64'
 import type {
-  AgentRowLabeller,
   AgentSpawnReceipt,
   BytesOptions,
   BytesResult,
-  CallOutput,
-  CallWatcher,
   ChatroomPane,
-  CommandResult,
+  ChatroomView,
   CommandUsage,
   DispatchBand,
   DispatchDetail,
+  DispatchView,
   Disposable,
   Host,
-  MessageLabeller,
   Mod,
   Picture,
   ProcessResult,
-  PromptChange,
   RunOptions,
-  SessionMetrics,
-  StatusLineRenderer,
+  Runner,
   StreamHandle,
-  SubmitRewrite,
-  TextRewrite,
-  ToolCall,
-  ToolDimmer,
-  ToolVerdict,
+  Tools,
+  View,
 } from '../shared/host'
 import {
   agentRowLabelOf,
+  bandLinesOf,
+  callOf,
   clipCells,
   dispatchFallbackLines,
   dispatchWindow,
   errorText,
+  fitCells,
   formatDispatchRow,
   labelOf,
   metricsOf,
+  noteDimmed,
   notificationTaskId,
   notifyState,
-  outputOf,
   renderStatusText,
   resultLinesOf,
   rewritten,
   rewrittenAsync,
   shouldDim,
   tellAll,
+  watchCall,
+  withKey,
 } from '../shared/host'
 import type { AgentRows, Bands } from '../types'
 
@@ -81,62 +78,9 @@ const MODS: readonly (readonly [string, Mod])[] = [
 // Ends that leave the process and this plugin running (a new conversation follows), so the mods stay loaded.
 const KEEP_ON_END: ReadonlySet<string> = new Set(['clear', 'resume', 'logout'])
 
-type Runner = (args: string) => Promise<CommandResult>
-
-// What the hooks in `register` consult: runners by command name, tools by the name the engine lists them under
-// (the spec's own name kept beside it, which is what a mod's interceptor sees), and the live interceptors.
-type Served = { readonly name: string; readonly run: (input: unknown) => Promise<CommandResult> }
-type Tools = {
-  readonly served: Map<string, Served>
-  readonly deciders: Set<(call: ToolCall) => ToolVerdict>
-  readonly watchers: Set<CallWatcher>
-  readonly taskNotifiers: Set<(taskId: string) => void>
-  readonly spawnListeners: Set<(receipt: AgentSpawnReceipt) => void>
-  readonly agentRowLabellers: Set<AgentRowLabeller>
-  readonly labellers: Set<MessageLabeller>
-  readonly dimmers: Set<ToolDimmer>
-  readonly dimmedCalls: Map<string, ToolCall>
-  readonly promptWatchers: Set<(change: PromptChange) => void>
-  // Each command as the typeahead last listed it (`command.describe`), by name without the slash.
-  readonly described: Map<string, CommandUsage>
-  readonly inputRewrites: Set<TextRewrite>
-  readonly submitRewrites: Set<SubmitRewrite>
-  readonly view: View
-  readonly chatroom: ChatroomView
-  readonly dispatches: DispatchView
-  // Where the band's lines are drawn: under the status line while it has a row to spare, else above the prompt.
-  readonly band: { underStatus: boolean }
-  // Band keys set with place `prompt`: always drawn above the prompt, never under the status line.
-  readonly promptBands: Set<string>
-  readonly statusLine: { render: StatusLineRenderer | null }
-  readonly measureListeners: Set<(metrics: SessionMetrics) => void>
-  readonly stateListeners: Set<() => void>
-  readonly turnListeners: Set<() => void>
-  readonly resetListeners: Set<() => void>
-}
-
-// The one picture a mod shows: `docked` while the pane draws it, `dismissed` once the person closed that pane.
-type View = { picture: Picture | null; docked: boolean; dismissed: Picture | null; queue: Promise<void> }
 const PICTURE_PANE = 'image-peek'
-
-type ChatroomView = {
-  pane: ChatroomPane | null
-  open: boolean
-  focusReq: number
-  focusDone: number
-  draftSeq: number
-  title: string
-  queue: Promise<void>
-}
 const CHATROOM_PANE = 'chatroom'
-
-type DispatchView = {
-  band: DispatchBand | null
-  selectedId: string | null
-  promptEmpty: boolean
-  engineHasManage: boolean
-  footerColumns: number
-}
+const DIMMED_PREVIEW_LINES = 3
 
 const childInit = (options: RunOptions): { cwd?: string; env?: Record<string, string> } => ({
   ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
@@ -230,60 +174,6 @@ const bytes = async ($: EngineInterface, argv: readonly string[], options: Bytes
   }
 }
 
-// A tool call's arguments are the event's fields beside the three the engine reserves.
-const callOf = (tools: Tools, e: { readonly tool: string }): ToolCall => {
-  const { tool, tool_use_id: _id, agentId: _agent, ...input } = e as Record<string, unknown> & { readonly tool: string }
-  return { name: tools.served.get(tool)?.name ?? tool, input }
-}
-
-// Each watcher sees the call and may hand back what to run on its output; a watcher that throws is skipped alone.
-type CallEvent = { readonly tool: string; readonly tool_use_id?: string; readonly agentId?: string }
-
-const watchCall = (tools: Tools, e: CallEvent): ((out: unknown) => void) => {
-  const loop = e.agentId !== undefined ? { agentId: e.agentId } : {}
-  const call = { ...callOf(tools, e), id: e.tool_use_id ?? '', ...loop }
-  const ends: ((output: CallOutput) => void)[] = []
-  for (const watcher of tools.watchers) {
-    try {
-      const end = watcher(call)
-      if (end) ends.push(end)
-    } catch {
-      // A broken watcher only loses its own view of this call.
-    }
-  }
-  return (out: unknown): void => {
-    if (ends.length === 0) return
-    const output = outputOf(out)
-    for (const end of ends) {
-      try {
-        end(output)
-      } catch {
-        // As above: the call's result is the engine's either way.
-      }
-    }
-  }
-}
-
-const MAX_DIMMED_CALLS = 512
-const DIMMED_PREVIEW_LINES = 3
-
-const noteDimmed = (tools: Tools, id: string | undefined, call: ToolCall): void => {
-  if (id === undefined || id === '' || tools.dimmers.size === 0 || !shouldDim(tools.dimmers, call)) return
-  tools.dimmedCalls.delete(id)
-  tools.dimmedCalls.set(id, call)
-  if (tools.dimmedCalls.size > MAX_DIMMED_CALLS) {
-    const oldest = tools.dimmedCalls.keys().next().value
-    if (oldest !== undefined) tools.dimmedCalls.delete(oldest)
-  }
-}
-
-// Pure map copy adding or deleting one mod's entry; `update` must take each atom const directly for static checks.
-function withKey<T>(all: Record<string, T>, key: string, value: T | null): Record<string, T> {
-  const next = { ...all }
-  if (value === null) delete next[key]
-  else next[key] = value
-  return next
-}
 // Every variable a mod reads; the engine refuses a non-literal name, so each entry spells its own call.
 const envOf = ($: EngineInterface): ReadonlyMap<string, () => Promise<string | undefined>> =>
   new Map([
@@ -427,13 +317,6 @@ const chatroomTree = (
   )
 }
 
-// Fits the picture in the box at its aspect; a terminal cell is about twice as tall as it is wide.
-const fitCells = (picture: Picture, columns: number, rows: number): { columns: number; rows: number } => {
-  const clamp = (n: number): number => Math.max(1, Math.min(255, Math.floor(n)))
-  const scale = Math.min(clamp(columns) / picture.width, (clamp(rows) * 2) / picture.height)
-  return { columns: clamp(picture.width * scale), rows: clamp((picture.height * scale) / 2) }
-}
-
 // The picture's text line, its file's path on one cut row, then the image where it has a file and a row is left.
 const pictureTree = (
   $: EngineInterface,
@@ -459,13 +342,6 @@ const pictureTree = (
     </Box>
   )
 }
-
-// The lines of the bands `keep` accepts, in key order.
-const bandLinesOf = (all: Bands, keep: (key: string) => boolean): readonly string[] =>
-  Object.keys(all)
-    .filter(keep)
-    .sort()
-    .flatMap(key => all[key] ?? [])
 
 const setDispatches = ($: EngineInterface, view: DispatchView, band: DispatchBand | null): void => {
   view.band = band
@@ -698,6 +574,10 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
           return false
         }
       },
+      onTurnStart: listener => {
+        tools.turnStartListeners.add(listener)
+        return { dispose: () => void tools.turnStartListeners.delete(listener) }
+      },
       onTurnComplete: listener => {
         tools.turnListeners.add(listener)
         return { dispose: () => void tools.turnListeners.delete(listener) }
@@ -863,6 +743,7 @@ export const register: Register = on => {
     statusLine: { render: null },
     measureListeners: new Set(),
     stateListeners: new Set(),
+    turnStartListeners: new Set(),
     turnListeners: new Set(),
     resetListeners: new Set(),
   }
@@ -910,6 +791,7 @@ export const register: Register = on => {
   })
 
   on('turn.start', async (_$, e, next) => {
+    if (e.agentId === undefined) notifyState(tools.turnStartListeners)
     const out = await next(e)
     notifyState(tools.stateListeners)
     return out
@@ -1167,7 +1049,7 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // Dim collapsed tool-output rows for calls matched by a mod's dimmer (e.g. Bash --help); ctrl+o and errors stay native.
+  // Dim matched collapsed tool output (e.g. Bash --help); expanded and errored rows stay native.
   on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
     const call = tools.dimmedCalls.get(e.props.tool_use_id)
     if (tools.dimmers.size === 0 || e.props.isErrored || e.props.isExpanded || call === undefined || !shouldDim(tools.dimmers, call)) {

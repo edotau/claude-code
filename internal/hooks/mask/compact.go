@@ -242,12 +242,11 @@ func dropPassingNoise(lines []string) ([]string, int) {
 func collectDiagnosticLines(middle []string, limit int) []string {
 	var out []string
 	for _, line := range middle {
-		low := strings.ToLower(line)
-		if strings.Contains(low, "fail") ||
-			strings.Contains(low, "error") ||
-			strings.Contains(low, "panic") ||
-			strings.Contains(low, "fatal") ||
-			strings.Contains(low, "warn") {
+		if containsASCIIFold(line, "fail") ||
+			containsASCIIFold(line, "error") ||
+			containsASCIIFold(line, "panic") ||
+			containsASCIIFold(line, "fatal") ||
+			containsASCIIFold(line, "warn") {
 			out = append(out, line)
 			if len(out) >= limit {
 				break
@@ -255,6 +254,27 @@ func collectDiagnosticLines(middle []string, limit int) []string {
 		}
 	}
 	return out
+}
+
+// Diagnostic keywords are lowercase ASCII, so folding bytes avoids allocating a lowercase copy of each output line.
+func containsASCIIFold(text, lower string) bool {
+	for i := 0; i <= len(text)-len(lower); i++ {
+		j := 0
+		for j < len(lower) {
+			c := text[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != lower[j] {
+				break
+			}
+			j++
+		}
+		if j == len(lower) {
+			return true
+		}
+	}
+	return false
 }
 
 func joinedLen(lines []string) int {

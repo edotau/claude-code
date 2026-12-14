@@ -87,12 +87,13 @@ func modsWired(dir string) []Finding {
 		return []Finding{finding(StatusFail, "mods folder unreadable", err.Error(), "")}
 	}
 	var out []Finding
+	listed := listedMods(src)
 	for _, e := range entries {
 		if _, err := os.Stat(filepath.Join(dir, e.Name(), "index.ts")); err != nil {
 			continue // not a mod: shared code, hooks, types
 		}
 		status, summary := StatusOK, "mod loaded by the plugin: "+e.Name()
-		if !modListed(src, e.Name()) {
+		if !listed[e.Name()] {
 			status, summary = StatusWarn, "mod not in the MODS list of hooks/register.tsx, so no session loads it: "+e.Name()
 		}
 		out = append(out, finding(status, summary, "", ""))
@@ -103,15 +104,19 @@ func modsWired(dir string) []Finding {
 // modsList is the MODS array literal of register.tsx: the one list of the mods a session loads.
 var modsList = regexp.MustCompile(`(?s)\bconst MODS\b[^=]*=\s*\[(.*?)\n\]`)
 
-// modListed reports that the MODS list names the mod; tsc fails when a listed mod is not imported, so the list is
-// the structured source and no import statement is parsed.
-func modListed(src []byte, name string) bool {
+var modsEntry = regexp.MustCompile(`(?m)^\s*\[\s*['"]([^'"]+)['"]\s*,`)
+
+// The MODS array is the wiring source; tsc already rejects listed mods that are not imported.
+func listedMods(src []byte) map[string]bool {
+	listed := make(map[string]bool)
 	m := modsList.FindSubmatch(src)
 	if m == nil {
-		return false
+		return listed
 	}
-	entry := regexp.MustCompile(`(?m)^\s*\[\s*['"]` + regexp.QuoteMeta(name) + `['"]\s*,`)
-	return entry.Match(m[1])
+	for _, entry := range modsEntry.FindAllSubmatch(m[1], -1) {
+		listed[string(entry[1])] = true
+	}
+	return listed
 }
 
 // modsTool runs one external checker; after is the heading its own findings start under ("" means all output).
@@ -122,7 +127,10 @@ func modsTool(ctx context.Context, dir, name string, args []string, after string
 	}
 	res, err := proc.Run(ctx, proc.Spec{Dir: dir, Name: bin, Args: args})
 	text := string(res.Stdout) + string(res.Stderr)
-	label := name + " " + strings.Join(args[:len(args)-1], " ")
+	label := name
+	if len(args) > 0 {
+		label += " " + strings.Join(args[:len(args)-1], " ")
+	}
 	if after != "" {
 		section, rest, found := strings.Cut(text, after)
 		if !found { // the tool stopped before its findings: a launch failure, a cancel or a crash is not "clean"
