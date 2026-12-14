@@ -333,11 +333,11 @@ func (s *Store) upsertDoc(ctx context.Context, tx *sql.Tx, n indexed) error {
 	if err != nil {
 		return fmt.Errorf("bank: index %s: %w", n.Path, err)
 	}
-	stmts := []stmt{
-		{`DELETE FROM docs_fts WHERE rowid = (SELECT id FROM docs WHERE path = ?)`, []any{n.Path}},
-		{`DELETE FROM links WHERE doc = ? AND source = 'note'`, []any{n.Path}},
-		{`DELETE FROM doc_scopes WHERE doc = ? AND source = 'frontmatter'`, []any{n.Path}},
-	}
+	stmts := make([]stmt, 0, 5+len(n.CodeLinks)+len(n.WikiLinks)+len(n.Scopes))
+	stmts = append(stmts,
+		stmt{`DELETE FROM docs_fts WHERE rowid = (SELECT id FROM docs WHERE path = ?)`, []any{n.Path}},
+		stmt{`DELETE FROM links WHERE doc = ? AND source = 'note'`, []any{n.Path}},
+		stmt{`DELETE FROM doc_scopes WHERE doc = ? AND source = 'frontmatter'`, []any{n.Path}})
 	if f.Repo != "" { // the note names its repo, so the guess taken from a session's working directory is dropped
 		stmts = append(stmts, stmt{
 			`DELETE FROM doc_scopes WHERE doc = ? AND scope_kind = 'repo' AND source = 'cwd'`, []any{n.Path}})
