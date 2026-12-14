@@ -43,6 +43,7 @@ type TrainResult struct {
 type trainItem struct {
 	entry gitx.QueueEntry
 	lane  ids.LaneName
+	trace subagents.Trace
 }
 
 // train is the state of one leader's run; verdicts are memoized by tree so bisection never re-gates content.
@@ -160,7 +161,8 @@ func (t *train) pick(ctx context.Context) ([]trainItem, error) {
 			continue
 		}
 		seen[lane] = true
-		batch = append(batch, trainItem{entry: entry, lane: lane})
+		record, _, _, _ := Load(ctx, t.opts.Repo, lane)
+		batch = append(batch, trainItem{entry: entry, lane: lane, trace: record.Trace})
 	}
 	return batch, nil
 }
