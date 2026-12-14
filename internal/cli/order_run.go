@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -445,9 +446,29 @@ func (p *planLanes) open(ctx context.Context, ord subagents.Order) (subagents.La
 	if err != nil {
 		return ln, fmt.Errorf("order %s lane: %w", ord.Key, err)
 	}
+	if ln, err = p.syncOwns(ctx, ln, ord.Owns); err != nil {
+		return ln, fmt.Errorf("order %s lane owns: %w", ord.Key, err)
+	}
 	p.mu.Lock()
 	p.lanes[ord.Key] = ln
 	p.mu.Unlock()
+	return ln, nil
+}
+
+// syncOwns rewrites a reused lane's recorded Owns to the re-dispatched order's, so a widened order lands what it edited.
+func (p *planLanes) syncOwns(ctx context.Context, ln subagents.Lane, owns []string) (subagents.Lane, error) {
+	if slices.Equal(ln.Owns, owns) {
+		return ln, nil
+	}
+	record, oid, ok, err := lane.Load(ctx, p.repo, ln.Name)
+	if err != nil || !ok {
+		return ln, err
+	}
+	record.Owns = slices.Clone(owns)
+	if _, err := gitx.WriteJSON(ctx, p.repo, lane.MetaRef(ln.Name), record, oid); err != nil {
+		return ln, err
+	}
+	ln.Owns = record.Owns
 	return ln, nil
 }
 
