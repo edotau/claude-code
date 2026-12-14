@@ -50,8 +50,6 @@ type PoolRequest struct {
 	CodeMode string `json:"codemode,omitempty"`
 	// Session is the id of an earlier turn's session to continue; empty starts a fresh one.
 	Session string `json:"session,omitempty"`
-	// Depth is the dispatch's depth; with Dispatch it is the environment the turn's child processes get.
-	Depth int `json:"depth,omitempty"`
 	// TargetProfile names a rotated workspace profile (e.g. qa/prod/dev) when dialing a shared gateway endpoint.
 	TargetProfile string `json:"target_profile,omitempty"`
 	// ReadOnly, AllowedTools, DisallowedTools, MaxTurns, and DeadlineMS enforce per-turn caps and pacing on warm workers.

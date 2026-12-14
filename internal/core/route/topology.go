@@ -104,7 +104,7 @@ func (p PoolTopology) EffectiveMaxDepth() int {
 	if p.MaxDepth > 0 {
 		return p.MaxDepth
 	}
-	return 3
+	return 6
 }
 
 // EffectiveMaxLevels returns the per-subtree level budget, defaulting to 2 independently of absolute dispatch depth.

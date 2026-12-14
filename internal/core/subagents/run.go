@@ -35,11 +35,8 @@ func (r BriefRole) IsValid() bool {
 	return false
 }
 
-// Dispatch environment keys identify the enclosing dispatch and its absolute depth.
-const (
-	DispatchIDEnv    = "CLAUDE_CODE_DISPATCH_ID"
-	DispatchDepthEnv = "CLAUDE_CODE_DISPATCH_DEPTH"
-)
+// DispatchIDEnv names the dispatch a process runs inside; its record holds the trace and depth.
+const DispatchIDEnv = "CLAUDE_CODE_DISPATCH_ID"
 
 // Trace retains work IDs, absolute dispatch ancestry, subtree-local level, and the executing worker identity.
 type Trace struct {

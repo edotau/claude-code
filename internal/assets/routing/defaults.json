@@ -104,7 +104,7 @@
           "spread_profiles": true,
           "capabilities": ["code_mode"]
         },
-        "max_depth": 3,
+        "max_depth": 6,
         "max_levels": 2,
         "cooldown_ms": 2000
       },
@@ -127,7 +127,7 @@
           "spread_profiles": false,
           "capabilities": ["code_mode"]
         },
-        "max_depth": 3,
+        "max_depth": 6,
         "max_levels": 2,
         "cooldown_ms": 1000
       }

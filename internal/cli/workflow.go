@@ -255,8 +255,9 @@ func stampWorkflowStep(ctx context.Context, spec subagents.LaunchSpec) subagents
 		spec.Trace.Dispatch = agents.NewDispatchID(spec.Route.Agent, time.Now())
 	}
 	if len(spec.Env) == 0 {
-		spec.Env, spec.Trace.Depth = agents.ChildEnv(spec.Trace.Dispatch)
-		spec.Abilities = agents.CapDepth(ctx, spec.Abilities, spec.Trace.Depth, os.Stderr)
+		spec.Trace = agents.Nest(spec.Trace)
+		spec.Env = agents.ChildEnv(spec.Trace.Dispatch)
+		spec.Abilities = agents.CapDepth(ctx, spec.Abilities, spec.Trace, os.Stderr)
 	}
 	return spec
 }

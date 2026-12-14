@@ -31,9 +31,7 @@ import (
 
 const (
 	DispatchIDEnv = subagents.DispatchIDEnv
-	// DispatchDepthEnv is the depth of the dispatch DispatchIDEnv names; a root session has neither.
-	DispatchDepthEnv = subagents.DispatchDepthEnv
-	bgRecordWait     = 2 * time.Second
+	bgRecordWait  = 2 * time.Second
 )
 
 func readDispatchTask(pos []string, in io.Reader) (string, error) {
@@ -495,7 +493,6 @@ func launchViaDaemon(
 		ID: id, Agent: primary.Route.Agent, Model: primary.Route.Model,
 		Workdir: workdir, Task: df.rf.Task, Args: childArgs,
 		Owner: HostSession(), Parent: ids.DispatchID(cmp.Or(df.parent, os.Getenv(DispatchIDEnv))),
-		Depth: DispatchDepth(),
 	})
 	if err != nil {
 		return bgDispatchReport{}, false

@@ -36,8 +36,8 @@ func TestPoolTopologyAndCatalog(t *testing.T) {
 	if !ok || active.Name != "opencode-pi" {
 		t.Fatalf("Active() = (%+v, %v), want opencode-pi", active, ok)
 	}
-	if active.EffectiveMaxDepth() != 3 || active.Cooldown() != 2*time.Second {
-		t.Fatalf("defaults = (depth=%d, cooldown=%s), want (3, 2s)", active.EffectiveMaxDepth(), active.Cooldown())
+	if active.EffectiveMaxDepth() != 6 || active.EffectiveMaxLevels() != 2 || active.Cooldown() != 2*time.Second {
+		t.Fatalf("defaults = (depth=%d, cooldown=%s), want (6, 2s)", active.EffectiveMaxDepth(), active.Cooldown())
 	}
 	if active.Middle.IdleTTL() != 900*time.Second || active.Leaf.EffectiveMaxWorkers(4) != 12 {
 		t.Fatalf("tier bounds = (%s, %d)", active.Middle.IdleTTL(), active.Leaf.EffectiveMaxWorkers(4))

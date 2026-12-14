@@ -274,7 +274,7 @@ func poolSetupPrompt(req PoolRequest) (string, error) {
 			setup.Headers[servers.HeaderDispatch] = req.Dispatch
 			setup.Headers[servers.HeaderTry] = strconv.Itoa(req.Try)
 			setup.Env = map[string]string{
-				subagents.DispatchIDEnv: req.Dispatch, subagents.DispatchDepthEnv: strconv.Itoa(req.Depth),
+				subagents.DispatchIDEnv: req.Dispatch,
 			}
 		}
 		if req.AgentType != "" {

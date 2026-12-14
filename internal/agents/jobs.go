@@ -11,7 +11,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -328,28 +327,43 @@ func renderDispatchResult(streams verb.IO, res dispatchResult, format string) in
 
 func DispatchDir() string { return filepath.Join(paths.StateDir(), "dispatch") }
 
-// DispatchDepth is the depth of the dispatch this process runs inside; 0 in a root session.
-func DispatchDepth() int {
-	n, _ := strconv.Atoi(strings.TrimSpace(os.Getenv(DispatchDepthEnv)))
-	return max(n, 0)
+// ChildEnv is this process's environment for a dispatch it starts; the child's record, not the env, holds its depth.
+func ChildEnv(id ids.DispatchID) []string {
+	return append(os.Environ(), DispatchIDEnv+"="+string(id))
 }
 
-// ChildEnv is this process's environment for a dispatch it starts, naming the child's id and depth.
-func ChildEnv(id ids.DispatchID) ([]string, int) {
-	depth := DispatchDepth() + 1
-	return append(os.Environ(), DispatchIDEnv+"="+string(id), DispatchDepthEnv+"="+strconv.Itoa(depth)), depth
+// Nest places t one depth and level under its parent's record (this process's dispatch when unset), else at a root.
+func Nest(t subagents.Trace) subagents.Trace {
+	t.Parent = cmp.Or(t.Parent, ids.DispatchID(strings.TrimSpace(os.Getenv(DispatchIDEnv))))
+	if t.Parent != "" {
+		if p, err := readDispatchFile(DispatchDir(), t.Parent); err == nil {
+			c := p.Trace.Child(t.Dispatch)
+			t.Root, t.Depth, t.Level = c.Root, max(c.Depth, 2), c.Level
+			return t
+		}
+	}
+	t.Root, t.Depth, t.Level = cmp.Or(t.Root, t.Dispatch), 1, 0
+	return t
 }
 
-// CapDepth reports a dispatch nested past the pool's max_depth and runs it as a leaf: its fan_out is not applied.
-func CapDepth(ctx context.Context, plans []subagents.AbilityPlan, depth int, errw io.Writer) []subagents.AbilityPlan {
-	if depth <= 1 { // a root session's own dispatch is never past the cap; skip the table read
+// CapDepth runs a dispatch past agent_pools max_depth or its sub-tree's max_levels as a leaf: fan_out is not applied.
+func CapDepth(ctx context.Context, plans []subagents.AbilityPlan, t subagents.Trace, errw io.Writer) []subagents.AbilityPlan {
+	if t.Depth <= 1 && t.Level <= 1 {
 		return plans
 	}
 	topo, err := gateway.PoolTopologyFor(ctx, "", "")
-	if err != nil || topo == nil || depth <= topo.EffectiveMaxDepth() {
+	if err != nil || topo == nil {
 		return plans
 	}
-	why := fmt.Sprintf("dispatch depth %d is past agent_pools max_depth %d", depth, topo.EffectiveMaxDepth())
+	var why string
+	switch {
+	case t.Depth > topo.EffectiveMaxDepth():
+		why = fmt.Sprintf("dispatch depth %d is past agent_pools max_depth %d", t.Depth, topo.EffectiveMaxDepth())
+	case t.Level > topo.EffectiveMaxLevels():
+		why = fmt.Sprintf("sub-tree level %d is past agent_pools max_levels %d", t.Level, topo.EffectiveMaxLevels())
+	default:
+		return plans
+	}
 	fmt.Fprintf(errw, "claude-code agents dispatch: %s; it runs as a leaf\n", why)
 	out := slices.Clone(plans)
 	for i := range out {

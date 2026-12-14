@@ -67,16 +67,12 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 	if id == "" {
 		id = NewDispatchID(hops[0].Agent, time.Now())
 	}
-	parent := run.parent
-	if parent == "" {
-		parent = ids.DispatchID(strings.TrimSpace(os.Getenv(DispatchIDEnv)))
-	}
-	env, depth := ChildEnv(id)
-	env = withScanGateEnv(env, run.scanGate)
+	trace := Nest(subagents.Trace{Dispatch: id, Parent: run.parent, TaskKey: run.taskKey})
+	env := withScanGateEnv(ChildEnv(id), run.scanGate)
 	spec := subagents.LaunchSpec{
-		Trace: subagents.Trace{Dispatch: id, Parent: parent, Depth: depth, TaskKey: run.taskKey}, Route: hops[0],
+		Trace: trace, Route: hops[0],
 		Prompt: run.Prompt, Workdir: run.Workdir, Env: env, Tools: run.Tools,
-		Abilities: CapDepth(ctx, run.abilities, depth, os.Stderr), AgentType: cmp.Or(run.AgentType, string(hops[0].Agent)),
+		Abilities: CapDepth(ctx, run.abilities, trace, os.Stderr), AgentType: cmp.Or(run.AgentType, string(hops[0].Agent)),
 		Role: run.Role, ReadOnly: run.ReadOnly || run.Role == subagents.RoleReviewer, SessionID: run.sessionID,
 		Owner:        HostSession(),
 		OutputSchema: run.OutputSchema,

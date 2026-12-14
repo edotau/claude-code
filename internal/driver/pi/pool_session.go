@@ -84,7 +84,6 @@ func startPooled(
 		Try:             spec.Try,
 		CodeMode:        codeMode,
 		Session:         spec.SessionID,
-		Depth:           spec.Trace.Depth,
 		TargetProfile:   "",
 		ReadOnly:        spec.ReadOnly,
 		AllowedTools:    spec.AllowedTools,
