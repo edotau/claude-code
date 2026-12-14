@@ -70,7 +70,9 @@ then `CONTEXT_MODE_*` environment keys (`internal/tools/ctxstore/config.go`).
 With the `output_compact` reducer on (`claude-code review reducers on --features output_compact`), `mask` trims an
 oversized Bash output (over 80 lines or 6144 bytes), writes the full masked text as a `spill:bash-<ms>` source within
 120 ms, and appends `full output indexed at <path>` to the note. An output whose spill cannot be written is passed
-on whole. `remember` lists a session's five most recent sources in its compaction handoff.
+on whole. `remember` lists a session's five most recent sources under `## Spilled (ctxstore on <host>)` in its
+compaction handoff; a first or latest prompt cut at 400 runes is stored whole (scrubbed) as
+`spill:handoff-<id8>-<first|latest>-<ms>` within 120 ms and the cut line ends in `(full: ctx_search:<path>)`.
 
 The shell rule table (`shellwrap.Decide`, [rtk.md](rtk.md)) decides how much may be cut (`cutModeFor`):
 

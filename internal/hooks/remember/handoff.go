@@ -28,6 +28,7 @@ const (
 	handoffText     = 400      // runes kept of one prompt
 	handoffRows     = 20       // rows kept per section
 	handoffGitWait  = 300 * time.Millisecond
+	handoffSpill    = 120 * time.Millisecond // budget to store the full text of a cut prompt in ctxstore
 	handoffsDir     = "handoffs"
 	compactionsFile = "compactions.jsonl"
 )
@@ -38,7 +39,9 @@ type handoffFacts struct {
 	files, discoveries, done, next []string
 	commits                        []string // made since the session began, oldest first
 	recalled, guidance             []string
+	spilled                        []string // ctx_search pointers: recent ctxstore sources and cut prompts
 	branch, head, trigger, repo    string
+	host                           string        // the machine whose ctxstore holds the spilled rows
 	agent                          route.AgentID // the CLI whose next session loads this handoff
 	dirty                          int
 	at                             time.Time
@@ -80,12 +83,15 @@ func (h *handler) collectHandoff(ctx context.Context, in event.HookInput) handof
 	f := handoffFacts{session: in.SessionID, at: h.opts.Now(), trigger: in.Trigger, repo: repo, agent: h.sessionAgent()}
 	scrub := func(s string) string { return textx.Truncate(h.opts.Scrubber.String(oneLine(s)), handoffText) }
 	head := transcriptRows(headText(in.TranscriptPath, handoffHead))
+	var firstPrompt, latestPrompt string
 	if first := typedPrompts(head); len(first) > 0 {
-		f.task = scrub(first[0])
+		firstPrompt = first[0]
+		f.task = scrub(firstPrompt)
 	}
 	rows := transcriptRows(fsx.Tail(in.TranscriptPath, handoffTail)) // parsed once: the tail is the costly read
 	if prompts := typedPrompts(rows); len(prompts) > 0 {
-		f.latest = scrub(prompts[len(prompts)-1])
+		latestPrompt = prompts[len(prompts)-1]
+		f.latest = scrub(latestPrompt)
 	}
 	for _, row := range rows {
 		f.files = appendUnique(f.files, editedFiles(row.Message.Content)...)
@@ -101,7 +107,60 @@ func (h *handler) collectHandoff(ctx context.Context, in event.HookInput) handof
 	slices.Reverse(commits) // git lists newest first; every section reads oldest to newest
 	f.commits = commits
 	f.recalled, f.guidance = h.recalledPointers(in.SessionID)
+	f.spilled = h.ctxStorePointers(in.SessionID)
+	f.host = shortHost()
+	h.spillCutPrompts(ctx, in, &f, firstPrompt, latestPrompt)
 	return f
+}
+
+// spillCutPrompts stores the scrubbed full text of a prompt the handoff cut, so the next session can read it with
+// ctx_search; a store that does not answer leaves the cut text as it was (R40: the handoff never waits or fails).
+func (h *handler) spillCutPrompts(ctx context.Context, in event.HookInput, f *handoffFacts, first, latest string) {
+	full := func(s string) string { return strings.TrimSpace(h.opts.Scrubber.String(s)) }
+	cut := func(s string) bool {
+		line := h.opts.Scrubber.String(oneLine(s)) // the same text collectHandoff truncated
+		return line != "" && textx.Truncate(line, handoffText) != line
+	}
+	firstCut, latestCut := cut(first), cut(latest) && latest != first
+	if strings.TrimSpace(h.opts.StateDir) == "" || (!firstCut && !latestCut) {
+		return
+	}
+	sctx, cancel := context.WithTimeout(ctx, handoffSpill)
+	defer cancel()
+	st, err := ctxstore.Open(sctx, ctxstore.Options{StateDir: h.opts.StateDir, Workdir: in.CWD})
+	if err != nil {
+		return
+	}
+	defer func() { _ = st.Close() }()
+	store := func(which, text string) string {
+		idx, err := st.Index(sctx, memo.CtxIndexRequest{
+			Schema: memo.CtxSchema, SessionID: in.SessionID, Worktree: in.CWD, Agent: in.AgentName,
+			Kind: "spill", Label: "handoff " + which + " prompt", Content: text,
+			Path: fmt.Sprintf("spill:handoff-%s-%s-%d", sessionSlug(in.SessionID), which, h.opts.Now().UnixMilli()),
+		})
+		if err != nil {
+			return ""
+		}
+		ptr := fmt.Sprintf("ctx_search:%s (spill, %s)", idx.Path, ctxstore.FormatBytes(int64(len(text))))
+		f.spilled = appendUnique(f.spilled, ptr)
+		return " (full: ctx_search:" + idx.Path + ")"
+	}
+	if firstCut {
+		f.task += store("first", full(first))
+	}
+	if latestCut {
+		f.latest += store("latest", full(latest))
+	}
+}
+
+// shortHost names this machine without its domain, so a handoff read elsewhere says where its spills live.
+func shortHost() string {
+	name, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+	name, _, _ = strings.Cut(name, ".")
+	return name
 }
 
 // recalledPointers carries identities only because compaction must not copy note or guidance bodies.
@@ -118,7 +177,6 @@ func (h *handler) recalledPointers(session string) (notes, guidance []string) {
 	for _, id := range instruction.LoadSeen(h.opts.StateDir, session) {
 		guidance = appendUnique(guidance, string(id))
 	}
-	notes = appendUnique(notes, h.ctxStorePointers(session)...)
 	return lastRows(notes, handoffRows), lastRows(guidance, handoffRows)
 }
 
@@ -164,6 +222,7 @@ func HandoffExample() string {
 		done: []string{"<DECISION line>"}, next: []string{"<NEXT line>"}, commits: []string{"<sha> <subject>"},
 		agent: "<claude|codex|copilot|gemini|opencode>", branch: "<branch>", head: "<sha>", trigger: "<auto|manual>",
 		recalled: []string{"<recalled note path>"}, guidance: []string{"<guidance section id>"},
+		spilled: []string{"ctx_search:<spill path> (<kind>, <size>)"}, host: "<host>",
 		at: time.Date(2006, 1, 2, 15, 4, 5, 0, time.UTC), // fixed, so the generated template never drifts by date
 	})
 }
@@ -186,6 +245,12 @@ func renderHandoff(f handoffFacts) string {
 	section("Files", f.files)
 	section("Discoveries", f.discoveries)
 	section("Recalled", append(slices.Clone(lastRows(f.recalled, handoffRows)), lastRows(f.guidance, handoffRows)...))
+	// Spills get their own section so ctxstore pointers never push recalled notes out of the Recalled cap.
+	spilledTitle := "Spilled"
+	if f.host != "" {
+		spilledTitle += " (ctxstore on " + f.host + ")"
+	}
+	section(spilledTitle, f.spilled)
 	// Commits and decisions are capped apart, so many of one never push the other out of the handoff.
 	section("Work done", append(lastRows(f.commits, handoffRows), lastRows(f.done, handoffRows)...))
 	status := []string{"at " + firstNonBlank(f.head, "(no commit)") + " " + f.at.Format(time.RFC3339)}

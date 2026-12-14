@@ -24,6 +24,9 @@ Written by PreCompact or by hand; the next session of the `agent` CLI in this re
 - <recalled note path>
 - <guidance section id>
 
+## Spilled (ctxstore on <host>)
+- ctx_search:<spill path> (<kind>, <size>)
+
 ## Work done
 - <sha> <subject>
 - <DECISION line>
