@@ -205,16 +205,12 @@ func notify(text string) event.HookDecision {
 	return event.HookDecision{Action: event.ActionNotify, SystemMessage: text}
 }
 
-// openRead opens the bank read-only and attaches the shared semroute table when installed; missing DB skips quietly.
+// openRead opens the bank read-only; missing DB skips quietly. Callers that run semantic recall attach semroute lazily.
 func (h *handler) openRead() (*bank.Store, error) {
 	if _, err := os.Stat(h.opts.DBPath); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
-	store, err := bank.OpenReadOnly(h.opts.MemoryDir, h.opts.DBPath)
-	if err == nil && store != nil {
-		store.SetSemroute(h.semanticTable())
-	}
-	return store, err
+	return bank.OpenReadOnly(h.opts.MemoryDir, h.opts.DBPath)
 }
 
 func (h *handler) semanticTable() *semroute.Table {

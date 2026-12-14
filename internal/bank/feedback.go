@@ -80,6 +80,7 @@ type feedbackRecord struct {
 	titleTerms  map[string]bool
 	detailTerms map[string]bool
 	links       map[string]bool
+	vec         []float32
 }
 
 var feedbackStopwords = map[string]bool{
@@ -129,15 +130,21 @@ func hasExplicitValidCategory(fm string) bool {
 func (s *Store) ResolveFeedbackTarget(
 	ctx context.Context, candidate memo.Note, excludePath string,
 ) (FeedbackResolution, error) {
+	records, err := s.loadFeedbackRecords(ctx, excludePath)
+	if err != nil {
+		return FeedbackResolution{}, err
+	}
+	return s.resolveFeedbackWithRecords(ctx, candidate, records, true), nil
+}
+
+func (s *Store) resolveFeedbackWithRecords(
+	ctx context.Context, candidate memo.Note, records []feedbackRecord, useJev bool,
+) FeedbackResolution {
 	cat := candidate.Frontmatter.Category
 	inferred := false
 	if !cat.IsValid() {
 		cat = candidate.Frontmatter.ClassifyFeedback(candidate.Body)
 		inferred = true
-	}
-	records, err := s.loadFeedbackRecords(ctx, excludePath)
-	if err != nil {
-		return FeedbackResolution{}, err
 	}
 	catCounts := map[memo.FeedbackCategory]int{}
 	for _, r := range records {
@@ -153,10 +160,10 @@ func (s *Store) ResolveFeedbackTarget(
 		}
 	}
 	res := FeedbackResolution{Category: cat, Inferred: inferred, TargetPath: targetPath, Matches: matches}
-	if s.jev != nil {
+	if useJev && s.jev != nil {
 		res = refineFeedbackWithJev(ctx, s.jev, candidate, res)
 	}
-	return res, nil
+	return res
 }
 
 func (s *Store) scoreFeedbackMatches(
@@ -170,7 +177,11 @@ func (s *Store) scoreFeedbackMatches(
 	for _, rec := range records {
 		m := scoreFeedbackMatch(candRec, rec, cat, singleton)
 		if len(candVec) > 0 && sameFeedbackRepo(candRec.note, rec.note) {
-			if cos := semroute.Cosine(candVec, s.sem.Embed(feedbackEmbedText(rec.note))); cos >= 0.60 {
+			recVec := rec.vec
+			if len(recVec) == 0 && s.sem != nil {
+				recVec = s.sem.Embed(feedbackEmbedText(rec.note))
+			}
+			if cos := semroute.Cosine(candVec, recVec); cos >= 0.60 {
 				m.Score += cos * 4.0
 			}
 		}
@@ -197,10 +208,17 @@ func pickFeedbackTarget(matches []FeedbackMatch, cat memo.FeedbackCategory) (str
 func (s *Store) RememberFeedback(
 	ctx context.Context, note memo.Note, intoPath string, forceNew, dryRun bool,
 ) (FeedbackWriteResult, error) {
-	res, err := s.ResolveFeedbackTarget(ctx, note, "")
+	records, err := s.loadFeedbackRecords(ctx, "")
 	if err != nil {
 		return FeedbackWriteResult{}, err
 	}
+	return s.rememberFeedbackWithRecords(ctx, note, records, intoPath, forceNew, dryRun, true)
+}
+
+func (s *Store) rememberFeedbackWithRecords(
+	ctx context.Context, note memo.Note, records []feedbackRecord, intoPath string, forceNew, dryRun, useJev bool,
+) (FeedbackWriteResult, error) {
+	res := s.resolveFeedbackWithRecords(ctx, note, records, useJev)
 	note.Frontmatter.Category = res.Category
 	targetRel := strings.TrimSpace(filepath.ToSlash(intoPath))
 	if targetRel == "" && !forceNew {
@@ -398,7 +416,11 @@ func (s *Store) loadFeedbackRecords(ctx context.Context, excludePath string) ([]
 			continue
 		}
 		note, explicit := ParseFeedbackNote(rel, raw)
-		out = append(out, buildFeedbackRecord(note, explicit))
+		rec := buildFeedbackRecord(note, explicit)
+		if s.sem != nil {
+			rec.vec = s.sem.Embed(feedbackEmbedText(note))
+		}
+		out = append(out, rec)
 	}
 	return out, nil
 }

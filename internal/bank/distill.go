@@ -457,13 +457,14 @@ func (s *Store) Reflect(ctx context.Context, opts ReflectOptions) (ReflectReport
 		st.ReportHashes = map[string]string{}
 	}
 	existingVecs := s.loadExistingNoteVecs(ctx)
+	fbRecords, _ := s.loadFeedbackRecords(ctx, "")
 	rows := readCandidateRows(opts.StateDir)
 	for _, row := range rows {
 		if row.Hash == "" || seen[row.Hash] {
 			continue
 		}
 		rep.CandidatesRead++
-		act := s.routeCandidate(ctx, row, existingVecs, opts)
+		act := s.routeCandidate(ctx, row, existingVecs, &fbRecords, opts)
 		if act.Kind == "skip" {
 			rep.Skipped++
 		}
@@ -472,7 +473,7 @@ func (s *Store) Reflect(ctx context.Context, opts ReflectOptions) (ReflectReport
 		st.Hashes = append(st.Hashes, row.Hash)
 	}
 	if opts.FromReports {
-		if err := s.reflectReports(ctx, &st, existingVecs, opts, &rep); err != nil {
+		if err := s.reflectReports(ctx, &st, existingVecs, &fbRecords, opts, &rep); err != nil {
 			return rep, err
 		}
 	}
@@ -487,7 +488,7 @@ func (s *Store) Reflect(ctx context.Context, opts ReflectOptions) (ReflectReport
 }
 
 func (s *Store) reflectReports(
-	ctx context.Context, st *ReflectState, existingVecs [][]float32, opts ReflectOptions, rep *ReflectReport,
+	ctx context.Context, st *ReflectState, existingVecs [][]float32, fbRecords *[]feedbackRecord, opts ReflectOptions, rep *ReflectReport,
 ) error {
 	rows, err := s.db.QueryContext(ctx, `SELECT path, hash FROM docs WHERE kind = 'note' AND (type = 'report' OR path LIKE 'reports/%') ORDER BY mod_ns DESC LIMIT 10`)
 	if err != nil {
@@ -517,7 +518,7 @@ func (s *Store) reflectReports(
 		note, _ := ParseFeedbackNote(d.path, raw)
 		for _, bullet := range extractReportFindings(note.Body) {
 			row := candidateRow{Tag: "BUG", Repo: note.Frontmatter.Repo, Text: bullet, At: s.now().UTC().Format("2006-01-02")}
-			act := s.routeCandidate(ctx, row, existingVecs, opts)
+			act := s.routeCandidate(ctx, row, existingVecs, fbRecords, opts)
 			act.Source = d.path
 			if act.Kind == "skip" {
 				rep.Skipped++
@@ -550,7 +551,7 @@ func extractReportFindings(body string) []string {
 }
 
 func (s *Store) routeCandidate(
-	ctx context.Context, row candidateRow, existingVecs [][]float32, opts ReflectOptions,
+	ctx context.Context, row candidateRow, existingVecs [][]float32, fbRecords *[]feedbackRecord, opts ReflectOptions,
 ) ReflectAction {
 	summary := textx.Truncate(strings.Join(strings.Fields(row.Text), " "), 180)
 	act := ReflectAction{Source: candidatesLogFile, Tag: row.Tag, Repo: row.Repo, Summary: summary}
@@ -564,16 +565,16 @@ func (s *Store) routeCandidate(
 	}
 	switch strings.ToUpper(row.Tag) {
 	case "NOTE":
-		return s.routeFeedbackCandidate(ctx, row, act, links, opts.Apply)
+		return s.routeFeedbackCandidate(ctx, row, act, links, fbRecords, opts.Apply)
 	case "DECISION":
 		return s.routeDecisionCandidate(ctx, row, act, opts.Apply)
 	default:
-		return s.routeBugCandidate(ctx, row, act, links, opts.Apply)
+		return s.routeBugCandidate(ctx, row, act, links, fbRecords, opts.Apply)
 	}
 }
 
 func (s *Store) routeFeedbackCandidate(
-	ctx context.Context, row candidateRow, act ReflectAction, links []memo.LinkRef, apply bool,
+	ctx context.Context, row candidateRow, act ReflectAction, links []memo.LinkRef, fbRecords *[]feedbackRecord, apply bool,
 ) ReflectAction {
 	slug := distillSlug(row.Text)
 	note := memo.Note{
@@ -582,10 +583,15 @@ func (s *Store) routeFeedbackCandidate(
 		Body:        row.Text + "\n",
 		CodeLinks:   links,
 	}
-	res, err := s.RememberFeedback(ctx, note, "", false, !apply)
+	res, err := s.rememberFeedbackWithRecords(ctx, note, *fbRecords, "", false, !apply, false)
 	if err != nil {
 		act.Kind = "skip"
 		return act
+	}
+	if apply && res.Action != "unchanged" {
+		if fresh, loadErr := s.loadFeedbackRecords(ctx, ""); loadErr == nil {
+			*fbRecords = fresh
+		}
 	}
 	act.Kind, act.TargetPath, act.Title, act.Applied = "feedback", res.Path, slug, apply && res.Action != "unchanged"
 	return act
@@ -616,10 +622,10 @@ func (s *Store) routeDecisionCandidate(ctx context.Context, row candidateRow, ac
 }
 
 func (s *Store) routeBugCandidate(
-	ctx context.Context, row candidateRow, act ReflectAction, links []memo.LinkRef, apply bool,
+	ctx context.Context, row candidateRow, act ReflectAction, links []memo.LinkRef, fbRecords *[]feedbackRecord, apply bool,
 ) ReflectAction {
 	if len(links) == 0 {
-		return s.routeFeedbackCandidate(ctx, row, act, nil, apply)
+		return s.routeFeedbackCandidate(ctx, row, act, nil, fbRecords, apply)
 	}
 	slug := distillSlug(row.Text)
 	rel := "notes/" + slug + ".md"

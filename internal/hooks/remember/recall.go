@@ -57,7 +57,10 @@ func (h *handler) recallPrompt(ctx context.Context, in event.HookInput) (event.H
 		return allow(), err
 	}
 	win := windowID(in)
-	candidates := orderSemanticCandidates(h.semanticTable(), in.TypedPrompt(), h.unseen(win, selectPromptHits(res.Hits, words)))
+	candidates := h.unseen(win, selectPromptHits(res.Hits, words))
+	if h.opts.Jev != nil && len(candidates) > maxFilterCandidates {
+		candidates = orderSemanticCandidates(h.semanticTable(), in.TypedPrompt(), candidates)
+	}
 	filtered := filterPromptHits(ctx, h.opts.Jev, in.TypedPrompt(), in.CWD, candidates)
 	res.Hits = capHits(filtered, h.opts.Limit)
 	return h.offer(win, "memory-recall", res, h.opts.MaxBytes)
@@ -100,17 +103,28 @@ func (h *handler) onSubagent(ctx context.Context, in event.HookInput) (event.Hoo
 	if repo == "" && len(words) == 0 {
 		return allow(), nil
 	}
-	req := memo.RecallRequest{Query: strings.Join(words, " "), Repo: repo, Limit: subagentLimit}
+	req := memo.RecallRequest{
+		Query: strings.Join(words, " "), Repo: repo, Limit: subagentLimit,
+		Weights: memo.RecallWeights{Semantic: -1},
+	}
 	res, err := h.recall(ctx, req)
-	if err != nil || len(res.Hits) == 0 {
+	if err != nil {
 		return allow(), err
 	}
 	hits := res.Hits
 	if len(words) > 0 {
 		hits = selectPromptHits(hits, words)
 	}
+	if len(words) > 0 && len(hits) == 0 {
+		if semRes, semErr := h.recall(ctx, memo.RecallRequest{Query: req.Query, Repo: repo, Limit: subagentLimit}); semErr == nil {
+			res, hits = semRes, selectPromptHits(semRes.Hits, words)
+		}
+	}
+	if len(hits) == 0 {
+		return allow(), nil
+	}
 	win := windowID(in)
-	candidates := orderSemanticCandidates(h.semanticTable(), in.Prompt, h.unseen(win, hits))
+	candidates := h.unseen(win, hits)
 	res.Hits = filterPromptHits(ctx, h.opts.Jev, in.Prompt, in.CWD, candidates)
 	return h.offer(win, "memory-recall", res, subagentBytes)
 }
@@ -166,6 +180,7 @@ func (h *handler) recall(ctx context.Context, req memo.RecallRequest) (res memo.
 	}
 	defer closeStore(store, &err)
 	if strings.TrimSpace(req.Query) != "" && len(req.SemanticHits) == 0 && req.Weights.Effective().Semantic > 0 {
+		store.SetSemroute(h.semanticTable())
 		if semHits, _ := store.SemanticRank(ctx, req.Query, req.Repo, max(req.Limit+2, 6), 0.52); len(semHits) > 0 {
 			req.SemanticHits = semHits
 		}
