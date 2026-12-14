@@ -235,11 +235,12 @@ it (`shippedRunnerDefaults`).
 
 **Agent pools.** The routing document may carry `agent_pools` (`route.PoolCatalog`): a `default` profile name and
 `profiles`, each a `route.PoolTopology` with a `middle` and a `leaf` tier (`agent_type`, `route` overlay,
-`warm_workers`, `max_workers`, `idle_ttl_seconds`, `spread_profiles`, `capabilities`), `max_depth` and
-`cooldown_ms`. The shipped `opencode-pi` profile puts the middle on `opencode` / `databricks` / `claude-sonnet-5-5`
-/ `serve` and the leaf on runner `pi`, pool `databricks`, tier `fast`. A vault `routing` overlay with no
-`agent_pools` inherits the shipped one (`gateway.ResolvePoolTopology`). Readers: the daemon's Pi and opencode pools
-(worker bounds), `agents dispatch --pool-role` and a workflow stage's `pool_role` (the tier's route), and the
+`warm_workers`, `max_workers`, `idle_ttl_seconds`, `spread_profiles`, `capabilities`), `max_depth` (absolute trace
+depth cap, default 6), `max_levels` (levels inside one sub-tree, default 2) and `cooldown_ms`. The shipped
+`opencode-pi` profile puts the middle on `opencode` / `databricks` / `claude-sonnet-5-5` / `serve` and the leaf on
+runner `pi`, pool `databricks`, tier `fast`. A vault `routing` overlay with no `agent_pools` inherits the shipped one
+(`gateway.ResolvePoolTopology`). Readers: the daemon's Pi and opencode pools (worker bounds), `agents dispatch
+--runner pi` (the tier is chosen from the trace by `ChooseSubtree`) and `plan run` orders, and the
 dispatch depth report (`docs/reference/agents.md`). Pool and driver log lines (`internal/platform/logx`, text, level
 info and above) go to the process's stderr: for the daemon that is `state/proxy.log`.
 

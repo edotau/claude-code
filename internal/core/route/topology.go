@@ -99,7 +99,7 @@ func (p PoolTopology) Tier(role PoolRole) TierPoolSpec {
 	return p.Leaf
 }
 
-// EffectiveMaxDepth returns MaxDepth when positive, otherwise 3 (root -> lane -> middle -> leaf).
+// EffectiveMaxDepth returns MaxDepth when positive, otherwise 6: three nested sub-trees of middle and worker.
 func (p PoolTopology) EffectiveMaxDepth() int {
 	if p.MaxDepth > 0 {
 		return p.MaxDepth

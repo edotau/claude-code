@@ -126,7 +126,8 @@ so validation, diffing, code generation, and row expansion operate on one fixed 
     "profiles": {
       "<pool_profile>": {
         "name": "<pool_profile>",
-        "max_depth": 3,
+        "max_depth": 6,
+        "max_levels": 2,
         "cooldown_ms": 2000,
         "middle": {
           "agent_type": "opencode",
@@ -342,7 +343,6 @@ plus its endpoint/auth/model facts. Dispatch and `workflow.Engine` carry that ex
     "key": "execute",
     "role": "author",
     "pool_profile": "opencode-pi",
-    "pool_role": "leaf",
     "route": {
       "pool": "databricks",
       "tier": "standard"
@@ -509,7 +509,7 @@ only supplies tier overlays, worker bounds, depth caps, and cooldowns.
 ```mermaid
 flowchart TD
   R["Root Session (depth 0)<br/>claude / agy · plans &amp; owns root files"] --> M["Middle Tier (PoolRoleMiddle, depth 1..2)<br/>warm opencode serve · /_leases · /s/&lt;slot&gt;<br/>warm=2, max=4, ttl=900s · code_mode + fan_out"]
-  M -->|"fanout.go (--pool-role leaf --brief)<br/>or codemode --swarm / /swarm RPC"| L1["Leaf 1 (PoolRoleLeaf, depth 2..3)<br/>warm pi --mode rpc · databricks·dev<br/>X-Harness-Dispatch + Handback JSON"]
+  M -->|"fanout.go (--runner pi --brief)<br/>or codemode --swarm / /swarm RPC"| L1["Leaf 1 (PoolRoleLeaf, depth 2..3)<br/>warm pi --mode rpc · databricks·dev<br/>X-Harness-Dispatch + Handback JSON"]
   M --> L2["Leaf 2 (PoolRoleLeaf, depth 2..3)<br/>warm pi --mode rpc · databricks·qa<br/>X-Harness-Dispatch + Handback JSON"]
   M --> L3["Leaf N (up to max_workers=12)<br/>warm pi --mode rpc · databricks·prod<br/>X-Harness-Dispatch + Handback JSON"]
   L1 --> D["state/dispatch/ (trace.parent + trace.task_key)<br/>Parent-keyed recovery on restart (reused = N)"]
@@ -524,7 +524,7 @@ flowchart TD
 | `leaf` (`PoolRoleLeaf`) | `agent_type: claude`, `runner: pi`, `pool: databricks`, `tier: fast`, `spread_profiles: true` | `warm_workers: 2`, `max_workers: 12`, `idle_ttl_seconds: 600` | Pooled Pi turn headers (`X-Harness-Dispatch`, `X-Harness-Try`, `X-Harness-Agent-Type`) attribute `-leaf` rows to `agent: claude` and the leaf ID | `code_mode` |
 
 - **Two fan-out surfaces over one leaf pool:**
-  - Multi-brief CLI fan-out: `claude-code agents dispatch --pool-role leaf --brief ...`
+  - Multi-brief CLI fan-out: `claude-code agents dispatch --runner pi --brief ...`
     ([fanout.go](../../internal/agents/fanout.go)) spreads leaves across logins (`routing/slots`), retries failed
     leaves once after `cooldown_ms` (`2000ms`), and attaches each leaf's `handback` to the consolidated report.
   - Batch codemode swarm: `claude-code agents codemode --swarm @tasks.json` / `--swarm-status <parent-id>`
@@ -532,12 +532,23 @@ flowchart TD
     fans out up to `EffectiveMaxWorkers(12)` warm Pi leaves and keys completed records in `state/dispatch/` by
     `(trace.parent, trace.task_key)` so a restarted middle coordinator reuses finished leaves (`reused = N`) with zero
     duplicate spawns.
-- **Nesting depth guard (`CLAUDE_CODE_DISPATCH_DEPTH`):** propagated beside `CLAUDE_CODE_DISPATCH_ID`. When depth
-  exceeds `PoolTopology.EffectiveMaxDepth()` (default `3`: root -> lane -> middle -> leaf), `fan_out` is marked
-  `applied: false` and the worker executes strictly as a terminal leaf.
+- **Tier choice (`--runner pi`):** `ChooseSubtree` and `subtreeRole` ([subtree.go](../../internal/agents/subtree.go))
+  pick the tier from the trace. At a sub-tree root a tools-on, single-brief dispatch runs as the opencode middle
+  (level 1); under a middle it runs as a pi worker (level 2, `worker: true`, `agent_type` = the caller's `--agent`); a
+  worker's own `--runner pi` opens a new sub-tree. Multi-brief fan-out takes the leaf tier's caps. `plan run` orders
+  default to `runner: pi` and use the same choice (`planOrderRoute` in `internal/cli/order_run.go`), each with a 30m
+  default deadline (`runScheduledOrder`). The middle's prompt (`coordinatorBrief`) names the caller's `--agent`, route
+  flags and `--parent <middle id>`, gives each worker half the middle's remaining time (`workerTimeout`), restarts a
+  timed-out worker once, then splits or reports it unfixed.
+- **Nesting bounds (trace, not environment):** a child process gets only `CLAUDE_CODE_DISPATCH_ID`
+  (`ChildEnv`); `Nest` reads the parent's record and derives the child with `subagents.Trace.Child` (depth + 1,
+  level + 1, same `root`). `PoolTopology.EffectiveMaxDepth()` (`max_depth`, default `6`) caps trace depth and
+  `EffectiveMaxLevels()` (`max_levels`, default `2`) caps the level inside one sub-tree. `CapDepth` marks `fan_out`
+  `applied: false` past either, and the worker executes strictly as a terminal leaf.
 - **Workflow binding (`internal/workflow`):** `workflow.PoolFromTopology` and `RoleConfigFromTier`
-  ([roles.go](../../internal/workflow/roles.go)) bind `Stage.PoolRole` (`middle` | `leaf`), `Stage.AgentType`,
-  and CLI overrides (`claude-code workflow run --pool-profile opencode-pi --max-depth 3`) directly onto
+  ([roles.go](../../internal/workflow/roles.go)) bind `Stage.AgentType`
+  (a stage has no pool-role field; the tier follows `ChooseSubtree`), and CLI overrides
+  (`claude-code workflow run --pool-profile opencode-pi --max-depth 3`) directly onto
   `subagents.LaunchSpec`.
 
 ---
@@ -583,7 +594,7 @@ schema layer maps to its owning Go package and types:
 | `8 workflow` | [engine.go](../../internal/workflow/engine.go), [launch_input.go](../../internal/workflow/launch_input.go), [roles.go](../../internal/workflow/roles.go), [logins.go](../../internal/gateway/logins.go), `internal/dispatch/lane` | `workflow.Engine`, `workflow.PoolFromTopology`, `workflow.RoleConfig`, `workflow.BoundedExecutor`, `lane/train` | Noodle stage overrides + worktree pipelines; `Goroutines`/`ConcurrentAgent`/`Parallel`/`DAG`/`Loop` + clone isolation |
 | `9 dispatch` | [env.go](../../internal/dispatch/launch/env.go), `internal/dispatch/exec` | `launch.routeWiring`, `launch.claudeWiring`, `launch.AgentEndpoint` | Scrub inherited host vars (`servingEnv`), bind proxy endpoint + `cct_` token, enforce env isolation |
 | `11 gateway` | `internal/gateway/gateway.go`, `internal/gateway/proxy_leases.go`, `internal/gateway/proxy_pi.go` | `gateway.Resolve`, `ResolvePoolTopology`, `appendAgentCells`, `mintDaemonPoolToken` | Assemble closed inventory cells and wire daemon `opencode` + `pi` warm pools with agent-scoped tokens |
-| `12 agents` | [fanout.go](../../internal/agents/fanout.go), [swarm.go](../../internal/agents/swarm.go), [codemode.go](../../internal/agents/codemode.go) | `runMultiBriefDispatch`, `RunSwarm`, `ListSwarmChildren`, `/swarm` RPC | Multi-brief `--pool-role leaf` fan-out and parent-keyed `codemode --swarm` recovery over `state/dispatch/` |
+| `12 agents` | [fanout.go](../../internal/agents/fanout.go), [swarm.go](../../internal/agents/swarm.go), [codemode.go](../../internal/agents/codemode.go) | `runMultiBriefDispatch`, `RunSwarm`, `ListSwarmChildren`, `/swarm` RPC | Multi-brief `--runner pi` fan-out and parent-keyed `codemode --swarm` recovery over `state/dispatch/` |
 
 ---
 

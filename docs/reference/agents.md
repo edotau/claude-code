@@ -376,7 +376,7 @@ claude-code agents abilities [--format text|json]                    # native ro
 claude-code agents dispatch [--background] [--agent A] [--provider P] [--profile P] [--model M] [--runner R]
   [--tier T] [--effort E] [--pool P] [--fallback F] [--direct] [--role R] [--session ID] [--takeover ID] [--retries N] [--timeout D]
   [--ability K[=V]]... [--workdir D] [--brief <file|->]... [--policy fail-fast|collect-all] [--collector D]
-  [--pool-role middle|leaf] [--peer NAME] [--dry-run] [--format text|json] -- <task>
+  [--peer NAME] [--dry-run] [--format text|json] -- <task>
 claude-code agents wait [--timeout D] [--peer NAME] <id>...
 claude-code agents tail [-f] [--text-only] [--tools] <id>
 claude-code agents result [--format text|json] <id>
@@ -402,19 +402,35 @@ record with no `session_id`, or one whose takeover did not start (`<id>.takeover
 session (owner, 2026-12-13); a sweep over a non-default `--dir` starts none. The record keeps `session_id` from
 the stream's first mention, so a run killed mid-way can resume.
 
-`agents dispatch --pool-role middle|leaf` runs the dispatch as a tier of the active agent pool: the tier's route
-(`opencode` on `serve` for the middle, runner `pi` on the Databricks pool at tier `fast` for a leaf) fills every route
-flag the call leaves unset, and the roster's default model is not applied. With two or more `--brief` files and
-`--pool-role leaf` the fan-out runs at most the leaf tier's `max_workers` leaves at once, tries a failed leaf once
-more after the cooldown, and, when the tier sets `spread_profiles`, counts each running leaf against its login so
-the next leaf is planned on the least loaded one. The report's `leaves` rows each carry the leaf's own `handback`.
-Each leaf record carries `trace.parent`, so `agents trace <middle id>` lists a middle's leaves after a restart and
-`agents result <leaf id>` prints each answer.
+`agents dispatch --runner pi` picks its tier of the active agent pool from the trace
+(`internal/agents/subtree.go` `ChooseSubtree`, `subtreeRole`); there is no `--pool-role` flag. At a sub-tree root (no
+parent, or a parent that is a worker or a plain dispatch) a tools-on, single-brief `--runner pi` dispatch runs as the
+opencode middle (`runner: serve`), which roots its own sub-tree at level 1. A `--runner pi` dispatch whose parent is a
+middle runs as a pi worker (level 2, `worker: true`) with `agent_type` set to the caller's `--agent`. A worker's own
+`--runner pi` opens a new sub-tree, under the absolute depth cap. The tier's route (runner `pi` on the Databricks pool
+at tier `fast` for a worker) fills every route flag the call leaves unset, and the roster's default model is not
+applied. With two or more `--brief` files on `--runner pi` the fan-out takes the leaf tier's caps: at most its
+`max_workers` leaves at once, a failed leaf tried once more after the cooldown, and, when the tier sets
+`spread_profiles`, each running leaf counted against its login so the next leaf is planned on the least loaded one.
+The report's `leaves` rows each carry the leaf's own `handback`. Each leaf record carries `trace.parent`, so
+`agents trace <middle id>` lists a middle's leaves after a restart and `agents result <leaf id>` prints each answer.
 
-A dispatch counts its depth: `CLAUDE_CODE_DISPATCH_DEPTH` travels with `CLAUDE_CODE_DISPATCH_ID`, a root session's
-dispatch is depth 1, and the record keeps it as `trace.depth`. A warm Pi worker sets both for the turn it runs. A
-dispatch deeper than the pool's `max_depth` (3) is reported on stderr and still runs, as a leaf: its `fan_out` plan
-reads `applied: false` with the reason.
+The middle's system prompt (`coordinatorPrompt`, `coordinatorBrief`) gives the worker dispatch command with the
+caller's `--agent`, its route flags and `--parent <middle id>`, and a per-worker `--timeout` of half the middle's
+remaining time (`workerTimeout`: minimum 1m, 30m total when the middle has no deadline). A worker that times out is
+restarted once; after a second timeout the middle splits its part or reports it unfixed. When stuck it batches work in
+code mode. The records show the shape: the middle is an `opencode` record on `serve`, and each worker is a child
+record with `parent` set to the middle and `agent_type` set to the `--agent` (a codex worker reads `agent_type
+codex`, runner `pi`, level 2, `worker: true`).
+
+A dispatch's depth comes from the trace, not the environment. A child process gets only `CLAUDE_CODE_DISPATCH_ID`
+(`internal/agents/jobs.go` `ChildEnv`); `Nest` reads the parent's record (`state/dispatch/<id>.json`) and derives the
+child with `subagents.Trace.Child` (depth + 1, level + 1, same `root`; `internal/core/subagents/run.go`). A root
+session's dispatch is depth 1, and the record keeps `trace.depth`, `trace.root`, `trace.level` and `trace.worker`.
+Two `agent_pools` bounds apply: `max_depth` is the absolute cap on trace depth (default 6,
+`route.PoolTopology.EffectiveMaxDepth`), and `max_levels` bounds the level inside one sub-tree (default 2,
+`EffectiveMaxLevels`). `CapDepth(ctx, plans, trace, errw)` turns `fan_out` off past either: the dispatch is reported on
+stderr and still runs, as a leaf, and its `fan_out` plan reads `applied: false` with the reason.
 
 `agents dashboard` is the one agents view (dispatch tree, sessions, lanes, proxy and vault, usage); `--tree` prints the
 dispatch tree alone (`--status` or `--owner` imply it), and a row matching both keeps its subtree and ancestors.
