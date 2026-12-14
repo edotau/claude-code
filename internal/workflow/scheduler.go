@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,9 @@ type scheduling struct {
 	run       subagents.Run
 	graph     *OrderDAG
 	snapshot  RunStatus
+	mu        sync.Mutex
+	live      map[ids.OrderKey]status.WorkStatus
+	widened   map[ids.OrderKey][]string
 }
 
 // Run acquires run-level ownership. A live holder is returned as status, without stealing or launching work.
@@ -118,6 +122,7 @@ func (r *scheduling) execute(ctx context.Context) error {
 
 func (r *scheduling) dispatchReadyQueue(ctx context.Context) []error {
 	states := r.orderStates()
+	r.live = states
 	inFlight := map[ids.OrderKey]bool{}
 	limit := max(1, min(r.scheduler.Concurrency, len(r.run.Orders)))
 	doneCh := make(chan orderDone, limit)
@@ -130,7 +135,7 @@ func (r *scheduling) dispatchReadyQueue(ctx context.Context) []error {
 					break
 				}
 				inFlight[o.Key] = true
-				states[o.Key] = status.WorkRunning
+				r.setLive(o.Key, status.WorkRunning)
 				go func(ord subagents.Order) {
 					st, err := r.runOrder(ctx, ord)
 					doneCh <- orderDone{key: ord.Key, state: st, err: err}
@@ -142,7 +147,7 @@ func (r *scheduling) dispatchReadyQueue(ctx context.Context) []error {
 		}
 		ev := <-doneCh
 		delete(inFlight, ev.key)
-		states[ev.key] = ev.state
+		r.setLive(ev.key, ev.state)
 		if ev.err != nil {
 			errs = append(errs, ev.err)
 		}
@@ -249,6 +254,17 @@ func (r *scheduling) runOrder(ctx context.Context, o subagents.Order) (status.Wo
 	}
 	c, err := r.scheduler.RunOrder(ctx, o, t)
 	c = answerHandback(failedCompletion(c, t, err))
+	if widened, ok := r.widen(o, c, err); ok {
+		if err := r.record(t, "order", status.WorkStopped, nil, orderWhy(status.WorkStopped, c, nil)); err != nil {
+			return status.WorkStopped, err
+		}
+		if err := r.record(t, "order", status.WorkRunning, nil, "widened owns: "+strings.Join(c.Handback.NeedsOwns, ", ")); err != nil {
+			return status.WorkStopped, err
+		}
+		o = widened
+		c, err = r.scheduler.RunOrder(ctx, o, t)
+		c = answerHandback(failedCompletion(c, t, err))
+	}
 	state := CompletionStatus(c, err)
 	if state == status.WorkPassed && r.scheduler.Land != nil {
 		if landErr := r.scheduler.Land(ctx, o, c); landErr != nil {
@@ -256,6 +272,55 @@ func (r *scheduling) runOrder(ctx context.Context, o subagents.Order) (status.Wo
 		}
 	}
 	return state, errors.Join(err, r.record(t, "order", state, nil, orderWhy(state, c, err)))
+}
+
+func (r *scheduling) setLive(key ids.OrderKey, state status.WorkStatus) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.live[key] = state
+}
+
+// widen returns the order with the paths a NEEDS_CONTEXT hand-back asked for when no other live order owns them.
+func (r *scheduling) widen(o subagents.Order, c subagents.Completion, err error) (subagents.Order, bool) {
+	if err != nil || c.Status != status.DispatchOK || c.Handback == nil ||
+		c.Handback.Status != status.HandbackNeedsContext || len(c.Handback.NeedsOwns) == 0 {
+		return o, false
+	}
+	paths, ok := grantablePaths(c.Handback.NeedsOwns)
+	if !ok {
+		return o, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, other := range r.run.Orders {
+		if other.Key == o.Key || r.live[other.Key].Terminal() {
+			continue
+		}
+		if ownsOverlap(append(slices.Clone(other.Owns), r.widened[other.Key]...), paths) {
+			return o, false
+		}
+	}
+	if r.widened == nil {
+		r.widened = map[ids.OrderKey][]string{}
+	}
+	r.widened[o.Key] = append(r.widened[o.Key], paths...)
+	o.Owns = append(slices.Clone(o.Owns), paths...)
+	return o, true
+}
+
+var rootShared = []string{"go.mod", "go.sum", "internal/assets/layers.toml", "README.md", "Makefile", "CLAUDE.md", "internal/cli/root.go"}
+
+// grantablePaths cleans repo-relative paths; false when one leaves the repository or is root-shared.
+func grantablePaths(paths []string) ([]string, bool) {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))
+		if clean == "." || filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") || slices.Contains(rootShared, clean) {
+			return nil, false
+		}
+		out = append(out, clean)
+	}
+	return out, true
 }
 
 // maxWhyRunes bounds a transition's reason so one long hand-back line cannot bloat the run log.
