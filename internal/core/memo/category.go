@@ -272,8 +272,8 @@ func (f Frontmatter) ClassifyFeedback(body string) FeedbackCategory {
 }
 
 func (c FeedbackCategory) hasSlugWord(word string) bool {
-	left, right, ok := strings.Cut(string(c), "-")
-	return ok && (word == left || word == right)
+	i := strings.IndexByte(string(c), '-')
+	return i >= 0 && (word == string(c[:i]) || word == string(c[i+1:]))
 }
 
 func (c FeedbackCategory) hasTerm(tok string) bool {
