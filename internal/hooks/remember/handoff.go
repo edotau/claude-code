@@ -283,17 +283,20 @@ func (h *handler) stampHandoff(path, session, repo string) string {
 	}
 	var hdr memo.HandoffHeader
 	hdr.Parse(headOf(string(raw), autoloadHeadBytes))
-	want := hdr
+	want, changed := hdr, false
 	if unsetField(string(hdr.Agent)) {
-		want.Agent = h.sessionAgent()
+		want.Agent, changed = h.sessionAgent(), true
+		if hdr.Target.Agent == hdr.Agent {
+			want.Target.Agent = want.Agent
+		}
 	}
 	if unsetField(hdr.Session) {
-		want.Session = session
+		want.Session, changed = session, true
 	}
 	if unsetField(hdr.Repo) {
-		want.Repo = repo
+		want.Repo, changed = repo, true
 	}
-	if want == hdr && hdr.Schema != 0 {
+	if !changed && hdr.Schema != 0 {
 		return ""
 	}
 	if writeKeepMode(path, withHeader(string(raw), want.Render())) != nil {

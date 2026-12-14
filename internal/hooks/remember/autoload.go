@@ -91,7 +91,7 @@ func (h *handler) loadableHandoff(path string, agent route.AgentID, repo, sessio
 	}
 	var hdr memo.HandoffHeader
 	hdr.Parse(headOf(string(raw), autoloadHeadBytes))
-	return string(raw), hdr.LoadableBy(agent, repo, session) && h.loggedClaim(path) == ""
+	return string(raw), hdr.Verdict(memo.HandoffTarget{Agent: agent}, repo, session, nil).Load && h.loggedClaim(path) == ""
 }
 
 // loggedClaim is the session of the autoload log's first "claimed" row for this handoff, or "". A rewrite of the note
@@ -131,7 +131,7 @@ func (h *handler) offerHandoff(path string, agent route.AgentID, repo, session s
 		return "", false
 	}
 	offer := memo.HandoffClaim{Session: session, At: h.opts.Now()}
-	if !h.rewriteHeader(path, body, session, offer.OfferLine()) {
+	if !h.rewriteHeader(path, body, session, func(text string) (string, bool) { return withHeaderLine(text, offer.OfferLine()) }) {
 		_ = os.Remove(marker)
 		return "", false
 	}
@@ -193,11 +193,11 @@ func (h *handler) claimOffered(ctx context.Context, path, session string) (note,
 		sysMsg = fmt.Sprintf("handoff: %s was taken by session %s; skipping", filepath.Base(path), sessionSlug(taker))
 		return note, sysMsg, true
 	}
-	if hdr.Claim != nil { // this session's own claim, from a settle whose marker removal failed
+	if hdr.Status != memo.HandoffOpen {
 		return "", "", true
 	}
-	claim := memo.HandoffClaim{Session: session, At: h.opts.Now()}
-	if !h.rewriteHeader(path, string(raw), session, claim.Line()) {
+	load := memo.HandoffLoad{Session: session, Agent: h.sessionAgent(), PID: os.Getppid(), At: h.opts.Now()}
+	if !h.rewriteHeader(path, string(raw), session, func(text string) (string, bool) { return claimText(text, load) }) {
 		return "", "", false // the marker stays, so the next prompt writes the claim before a newer start takes the offer
 	}
 	h.autoloadNote("claimed", path, session, string(h.sessionAgent()))
@@ -232,11 +232,11 @@ func (h *handler) retireOwnHandoff(session string) {
 	}
 	var hdr memo.HandoffHeader
 	hdr.Parse(headOf(string(raw), autoloadHeadBytes))
-	if hdr.Session != session || hdr.Claim != nil || hdr.Offer != nil {
+	if hdr.Session != session || hdr.Status != memo.HandoffOpen || hdr.Offer != nil {
 		return
 	}
-	claim := memo.HandoffClaim{Session: session, At: h.opts.Now()}
-	if h.rewriteHeader(path, string(raw), session, claim.Line()) {
+	done := func(text string) (string, bool) { return memo.WithStatus(text, memo.HandoffDone, "") }
+	if h.rewriteHeader(path, string(raw), session, done) {
 		h.autoloadNote("retired", path, session, "its own session continued after the compaction")
 	}
 }
@@ -247,6 +247,8 @@ func (h *handler) takenBy(hdr memo.HandoffHeader, path, session string) string {
 	switch {
 	case hdr.Claim != nil && hdr.Claim.Session != session:
 		return hdr.Claim.Session
+	case otherLoader(hdr.Loads, session) != "":
+		return otherLoader(hdr.Loads, session)
 	case hdr.Offer != nil && hdr.Offer.Session != session:
 		return hdr.Offer.Session
 	}
@@ -256,9 +258,29 @@ func (h *handler) takenBy(hdr memo.HandoffHeader, path, session string) string {
 	return ""
 }
 
-// rewriteHeader replaces any offer line in body's header with line and writes the file, keeping its mode.
-func (h *handler) rewriteHeader(path, body, session, line string) bool {
-	updated, ok := withHeaderLine(body, line)
+// otherLoader is the session of the first load not made by session, or "".
+func otherLoader(loads []memo.HandoffLoad, session string) string {
+	for _, l := range loads {
+		if l.Session != session {
+			return l.Session
+		}
+	}
+	return ""
+}
+
+// claimText records l as a load, drops the offer line and marks the handoff done, so no later start loads it.
+func claimText(text string, l memo.HandoffLoad) (string, bool) {
+	loaded, ok := memo.WithLoad(text, l)
+	if !ok {
+		return text, false
+	}
+	done, _ := memo.WithStatus(loaded, memo.HandoffDone, "")
+	return done, true
+}
+
+// rewriteHeader applies edit to body's header and writes the file, keeping its mode.
+func (h *handler) rewriteHeader(path, body, session string, edit func(string) (string, bool)) bool {
+	updated, ok := edit(body)
 	if !ok {
 		h.autoloadNote("skip", path, session, "no agent header line to write under")
 		return false
