@@ -25,6 +25,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/redact"
 	"github.com/edotau/claude-code/internal/tools/analyze"
+	"github.com/edotau/claude-code/internal/tools/gitx"
 )
 
 // gitWait bounds the end-of-dispatch git status so a canceled caller still gets its changed list.
@@ -41,7 +42,7 @@ func baseRecord(spec subagents.LaunchSpec, first route.Resolved, start time.Time
 		Schema: RecordSchema, ID: spec.Trace.Dispatch, Trace: spec.Trace, Time: start,
 		Status: status.DispatchRunning, Route: first, Budget: spec.Budget, Abilities: spec.Abilities,
 		AgentType: cmp.Or(spec.AgentType, string(first.Agent)),
-		Role:      spec.Role, SessionID: spec.SessionID, CWD: spec.Workdir, Live: spec.Live,
+		Role:      spec.Role, SessionID: spec.SessionID, CWD: spec.Workdir, Harness: paths.BuildStamp, Live: spec.Live,
 		Owner: spec.Owner, Detached: envValue(spec.Env, DetachedEnv) == "1", Description: describeTask(spec.Prompt, scrub),
 	}
 	if names := envNames(spec.Env); len(names) > 0 {
@@ -52,6 +53,23 @@ func baseRecord(spec subagents.LaunchSpec, first route.Resolved, start time.Time
 	token, err := proc.StartTime(rec.PID)
 	rec.PIDStart = token
 	return rec, err
+}
+
+// headTimeout bounds the rev-parse that stamps Head; a slow or missing repository leaves Head empty.
+const headTimeout = 2 * time.Second
+
+// workdirHead is dir's git HEAD, "" outside a repository; a failure here never fails the dispatch.
+func workdirHead(ctx context.Context, dir string) string {
+	if dir == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, headTimeout)
+	defer cancel()
+	head, err := gitx.RevParse(ctx, dir, "HEAD")
+	if err != nil {
+		return ""
+	}
+	return head
 }
 
 // descriptionRunes bounds the label a view shows for a dispatch; the full prompt never enters the record.

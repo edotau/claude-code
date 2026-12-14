@@ -148,6 +148,7 @@ func (s *Supervisor) Run(ctx context.Context, spec subagents.LaunchSpec, hops []
 	start := time.Now()
 	scrub := scrubberFor(spec.Env, s.scrub)
 	rec, err := baseRecord(spec, hops[0], start, scrub)
+	rec.Head = workdirHead(ctx, spec.Workdir)
 	r := &dispatchRun{
 		sup: s, spec: spec, log: log, logBuf: bufio.NewWriterSize(log, 16<<10), lastProgressSave: start,
 		lastFlush: start, rec: rec, scrub: scrub,

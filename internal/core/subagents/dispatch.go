@@ -69,6 +69,8 @@ type Dispatch struct {
 	ReportedModel   string                `json:"reported_model,omitempty"`
 	SessionID       string                `json:"session_id,omitempty"`
 	CWD             string                `json:"cwd,omitempty"`
+	Harness         string                `json:"harness,omitempty"` // the harness build revision, so a label can be tied to code
+	Head            string                `json:"head,omitempty"`    // CWD's git HEAD when the dispatch started
 	PID             int                   `json:"pid,omitempty"`
 	PIDStart        string                `json:"pid_start,omitempty"`
 	Owner           string                `json:"owner,omitempty"`
