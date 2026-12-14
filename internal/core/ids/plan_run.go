@@ -3,6 +3,9 @@ package ids
 // PlanID is "YYYY-MM-DD-<slug>": the plan file's stem, also stored in its frontmatter.
 type PlanID string
 
+// OwnerTrailer is the git trailer key that names the plan task a commit carries out.
+const OwnerTrailer = "Owner"
+
 // planDateLen is the byte length of the "YYYY-MM-DD" prefix.
 const planDateLen = len("2006-01-02")
 
@@ -36,9 +39,39 @@ func (id PlanID) Lane(key OrderKey) LaneName {
 	return LaneName(id.Slug() + "-" + string(key))
 }
 
+// Task builds the reference of one of this plan's tasks: "<PlanID>/<OrderKey>".
+func (id PlanID) Task(key OrderKey) TaskRef {
+	return TaskRef(string(id) + "/" + string(key))
+}
+
 // Gate builds the id of one of this plan's decisions: "<PlanID>#<GateKey>".
 func (id PlanID) Gate(key GateKey) GateID {
 	return GateID(string(id) + "#" + string(key))
+}
+
+// TaskRef is "<PlanID>/<OrderKey>": one plan task, the same across reruns and agents.
+type TaskRef string
+
+// Plan returns the plan part.
+func (r TaskRef) Plan() PlanID {
+	plan, _, _ := text(r).cutLast("/")
+	return PlanID(plan)
+}
+
+// Key returns the order key part.
+func (r TaskRef) Key() OrderKey {
+	_, key, _ := text(r).cutLast("/")
+	return OrderKey(key)
+}
+
+// IsValid reports a valid plan and a valid key.
+func (r TaskRef) IsValid() bool {
+	return r.Plan().IsValid() && r.Key().IsValid()
+}
+
+// Trailer returns the git trailer line "Owner: <TaskRef>".
+func (r TaskRef) Trailer() string {
+	return OwnerTrailer + ": " + string(r)
 }
 
 // RunID is "run-<stamp>-<6hex>": the root of one execution of a plan, a batch, a loop or a review.
