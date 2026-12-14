@@ -404,6 +404,11 @@
             Anthropic/OpenAI/Responses/Gemini wires, resumes via <span class="font-mono text-[#f8f8f2]">switch_session</span>,
             validates JSON-Schema <span class="font-mono text-[#f8f8f2]">handback</span> + <span class="font-mono text-[#f8f8f2]">subtree_index</span>.
           </p>
+          <ul class="text-xs h-muted leading-relaxed m-0 pl-4 list-disc space-y-1">
+            <li><span class="font-mono text-[#f8f8f2]">IPCMux</span> telemetry: 0 child subprocess spawns per tool call over the same-UID 0600 <span class="font-mono text-[#f8f8f2]">proc.PeerUID</span> unix socket (<span class="font-mono text-[#f8f8f2]">HARNESS_PI_IPC_SOCK</span>), down from 3 legacy <span class="font-mono text-[#f8f8f2]">.hookd</span>/<span class="font-mono text-[#f8f8f2]">claude-code</span> spawns.</li>
+            <li>Dedicated per-worker <span class="font-mono text-[#f8f8f2]">cmdCh</span> writer goroutine serializes commands to each worker.</li>
+            <li>Live <span class="font-mono text-[#f8f8f2]">Pool.Steer</span> on active pooled turns; only selected <span class="font-mono text-[#f8f8f2]">extension_ui_request</span> frames are forwarded.</li>
+          </ul>
         </div>
       </div>
 
@@ -447,7 +452,7 @@
           </label>
         </div>
 
-        <div id="orch-metrics" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+        <div id="orch-metrics" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3"></div>
         <div id="orch-leaf-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"></div>
       </div>
     </section>
@@ -580,7 +585,7 @@
       { rank: "4 provider", pkgs: "internal/provider/{registry,auth,inventory,routing,databricks}", types: "ProviderSpec, ProfileSpec, pick.Plan (RoutePlan.Hops), Databricks 3-workspace", bins: ["claude-code"] },
       { rank: "5 proxy", pkgs: "internal/proxy/{msg,dialect,upstream,ladder,builtin,team,session,daemon}", types: "daemon.Server (:18765), VerifyBinding, ladder failover, /_leases, /_workers/run, MaskServer /vault/seal & /auth/login (immediate Reload)", bins: ["claude-code"] },
       { rank: "6 tools", pkgs: "internal/tools/{toolset,codegraph,skilldoc,analyze,shellwrap,ctxstore,gitx,remote,web,browser,pki,vendorcfg}, internal/bank, internal/dbsqlx", types: "toolset.Registry, analyze.{Bench,Verify,ScanComments}, bank.Store, WorkingMemory, remote.ConfigureLoginOpener & PushVaultEntries", bins: ["claude-code", "hookd", "rtkwrap"] },
-      { rank: "7 driver", pkgs: "internal/driver/{registry,claude,codex,copilot,gemini,opencode,pi}", types: "subagents.Driver, opencode.Pool (serve), pi.Pool (--mode rpc; strict Pi 1.6.0 models.json + UpdateModels)", bins: ["claude-code"] },
+      { rank: "7 driver", pkgs: "internal/driver/{registry,claude,codex,copilot,gemini,opencode,pi}", types: "subagents.Driver, opencode.Pool (serve), pi.Pool (--mode rpc; strict Pi 1.6.0 models.json + UpdateModels; live Pool.Steer), pi.IPCMux (same-UID 0600 proc.PeerUID unix socket; per-worker cmdCh writer goroutine; selective extension_ui_request forwarding)", bins: ["claude-code"] },
       { rank: "8 workflow", pkgs: "internal/workflow", types: "workflow.Engine, DAG, fan_out, ApplyLoopVars, RunStream, ProviderSlots, RegisterTyped", bins: ["claude-code"] },
       { rank: "9 dispatch", pkgs: "internal/dispatch/{launch,exec,tree,live,contract,codemode,coord,lane,plan,review,eval}", types: "lane.RunTrain (git merge-tree CAS), eval.run, codemode MCP, review settle, plan check untracked verify paths", bins: ["claude-code"] },
       { rank: "10 hooks", pkgs: "internal/hooks/{scan,rewrite,guide,remember,spawn,quality,claims,mask}", types: "scan (R40 sole gate + stray-comment + Python Args), guide (dagComplexityTier + semroute -> Jev)", bins: ["claude-code", "hookd"] },
@@ -721,7 +726,7 @@
       { agent: "copilot", group: 2, model: "haiku (wrapper)", guard: "host copilot / -copilot", wire: "COPILOT_PROVIDER_BASE_URL, COPILOT_MODEL, BEARER_TOKEN", pkg: "internal/driver/copilot", runners: ["pi", "sdk"] },
       { agent: "gemini", group: 1, model: "haiku (wrapper)", guard: "host gemini|agy / -gemini", wire: "AGY_LLM_GATEWAY_URL, WIRE_PROTOCOL, MODELS, API_KEY", pkg: "internal/driver/gemini", runners: ["pi", "cli"] },
       { agent: "opencode", group: 2, model: "haiku (wrapper)", guard: "host opencode / -opencode", wire: "OPENCODE_CONFIG_CONTENT, OPENCODE_API_KEY", pkg: "internal/driver/opencode", runners: ["serve", "pi", "cli"] },
-      { agent: "pi (runner)", group: 2, model: "caller agent", guard: "reports caller AgentID", wire: "models.json (providers.run), X-Harness-Dispatch/Agent-Type", pkg: "internal/driver/pi", runners: ["pi"] }
+      { agent: "pi (runner)", group: 2, model: "caller agent", guard: "reports caller AgentID", wire: "models.json (providers.run), X-Harness-Dispatch/Agent-Type, HARNESS_PI_IPC_SOCK (mods/shared/{pi_turn,pi_tools}.ts over IPCMux)", pkg: "internal/driver/pi", runners: ["pi"] }
     ];
 
     const DIR_PRESETS = {
@@ -1362,6 +1367,11 @@
           <div class="text-xs h-muted">state/dispatch Recovery</div>
           <div class="text-sm font-mono font-semibold">${rerun && fanOutAllowed ? `${n} reused · 0 spawned` : fanOutAllowed ? `${n} persisted` : "blocked by depth"}</div>
           <div class="text-xs h-muted">keyed by (trace.parent, trace.task_key)</div>
+        </div>
+        <div class="h-panel rounded p-3 space-y-1">
+          <div class="text-xs h-muted">IPCMux Telemetry</div>
+          <div class="text-sm font-mono font-semibold">0 spawns / tool call (was 3)</div>
+          <div class="text-xs h-muted">0600 proc.PeerUID socket · ${activePiWorkers} cmdCh writers · Pool.Steer live${fanOutAllowed ? "" : " (idle)"} · selective extension_ui_request</div>
         </div>
       `;
 
