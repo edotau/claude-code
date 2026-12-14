@@ -315,6 +315,10 @@ func (r *scheduling) execOrder(ctx context.Context, t subagents.Trace, o subagen
 	if err := r.record(t, "order", status.WorkRunning, nil, "widened owns: "+paths); err != nil {
 		return status.WorkStopped, err
 	}
+	widened, state, finished, err := r.prepareOrder(ctx, t, widened, r.graph.deps[o.Key])
+	if finished {
+		return state, err
+	}
 	c, err = r.dispatch(ctx, widened, t)
 	return r.settle(ctx, t, widened, c, err)
 }
