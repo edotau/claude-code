@@ -18,8 +18,10 @@ import (
 	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/semroute"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/codegraph"
+	"github.com/edotau/claude-code/internal/tools/ctxstore"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
@@ -90,6 +92,9 @@ func openBank(ctx context.Context, bankFlag, dbFlag string) (*bank.Store, error)
 				return nil
 			}))
 		}
+	}
+	if tbl, sErr := semroute.Shared(semroute.DefaultPath(stateDir)); sErr == nil {
+		store.SetSemroute(tbl)
 	}
 	return store, nil
 }
@@ -182,7 +187,7 @@ func runMemoryRecall(ctx context.Context, args []string, streams verb.IO) int {
 	defer func() { _ = store.Close() }()
 	var semNote string
 	if rf.withSemantic && strings.TrimSpace(req.Query) != "" {
-		req.SemanticHits, semNote = runSemanticSignal(ctx, store, req.Query, max(rf.limit*2, 10))
+		req.SemanticHits, semNote = runSemanticSignal(ctx, store, req.Query, req.Repo, max(rf.limit*2, 10))
 	}
 	res, err := store.Recall(ctx, req)
 	if err != nil {
@@ -227,10 +232,16 @@ func parseRecallRequest(args []string, streams verb.IO) (recallFlags, memo.Recal
 	}, -1
 }
 
-func runSemanticSignal(ctx context.Context, store *bank.Store, query string, limit int) ([]string, string) {
+func runSemanticSignal(ctx context.Context, store *bank.Store, query, repo string, limit int) ([]string, string) {
 	_, embedCfg, ok := dbsqlx.ProbeLocalEmbedder(ctx)
 	if !ok {
-		return nil, "semantic recall skipped: no local embedding endpoint (Magnitude/Ollama/llama.cpp or CLAUDE_EMBED_*)"
+		if hits, err := store.SemanticRank(ctx, query, repo, limit, 0.48); err == nil && len(hits) > 0 {
+			return hits, ""
+		}
+		if _, err := semroute.Shared(semroute.DefaultPath(paths.StateDir())); err == nil {
+			return nil, ""
+		}
+		return nil, "semantic recall skipped: no local embedding endpoint (Magnitude/Ollama/llama.cpp or semroute table)"
 	}
 	idx, err := store.Index(ctx)
 	if err != nil {
@@ -584,23 +595,25 @@ func runMemorySearch(ctx context.Context, args []string, streams verb.IO) int {
 }
 
 const memoryRememberLine = "claude-code memory remember <text...|-> [--name N] [--type T] [--category C]\n" +
-	"       [--into P] [--new] [--dry-run] [--description D] [--about kind:target]...\n" +
+	"       [--into P] [--repo R] [--global] [--new] [--dry-run] [--description D] [--about kind:target]...\n" +
 	"       [--bank <dir>] [--db <path>] [--format text|json]"
 
 type rememberFlags struct {
 	bankFlags
-	name, kind, category, into, description string
-	forceNew, dryRun                        bool
-	about                                   verb.MultiStringFlag
+	name, kind, category, into, repo, description string
+	forceNew, dryRun, global                      bool
+	about                                         verb.MultiStringFlag
 }
 
 func runMemoryRemember(ctx context.Context, args []string, streams verb.IO) int {
 	var rf rememberFlags
 	fs := newBankFlagSet("memory remember", &rf.bankFlags)
 	fs.StringVar(&rf.name, "name", "", "note name and file slug (default: from the text)")
-	fs.StringVar(&rf.kind, "type", string(memo.NoteProject), "note type (user|feedback|project|reference|principle|topic)")
+	fs.StringVar(&rf.kind, "type", string(memo.NoteProject), "note type (user|feedback|project|reference|principle|report|topic)")
 	fs.StringVar(&rf.category, "category", "", "feedback category (auto-inferred for --type feedback when omitted)")
 	fs.StringVar(&rf.into, "into", "", "existing memory-relative feedback file to append into")
+	fs.StringVar(&rf.repo, "repo", "", "scope the note to one repo name")
+	fs.BoolVar(&rf.global, "global", false, "mark frontmatter scope: global so every repo recalls this note")
 	fs.BoolVar(&rf.forceNew, "new", false, "create a new feedback file even when an existing one matches")
 	fs.BoolVar(&rf.dryRun, "dry-run", false, "resolve category and target feedback file without writing")
 	fs.StringVar(&rf.description, "description", "", "one-line description (default: the text's first line)")
@@ -661,7 +674,7 @@ func rememberText(pos []string, in io.Reader) (string, error) {
 	return strings.TrimSpace(string(raw)), err
 }
 
-// buildRememberNote files feedback under feedback/ and every other type under notes/, as the bank already does.
+// buildRememberNote files feedback, principles, and reports under their native folders and others under notes/.
 func buildRememberNote(rf rememberFlags, cat memo.FeedbackCategory, text string) (memo.Note, bool) {
 	kind := memo.NoteType(rf.kind)
 	firstLine, _, _ := strings.Cut(text, "\n")
@@ -670,13 +683,23 @@ func buildRememberNote(rf rememberFlags, cat memo.FeedbackCategory, text string)
 		return memo.Note{}, false
 	}
 	dir := "notes"
-	if kind == memo.NoteFeedback {
+	switch kind {
+	case memo.NoteFeedback:
 		dir = "feedback"
+	case memo.NotePrinciple:
+		dir = "principles"
+	case memo.NoteReport:
+		dir = "reports"
+	}
+	scope := ""
+	if rf.global {
+		scope = "global"
 	}
 	note := memo.Note{
 		Path: dir + "/" + slug + ".md",
 		Frontmatter: memo.Frontmatter{
-			Name: slug, Type: kind, Category: cat, Description: textx.Truncate(cmp.Or(rf.description, firstLine), 150),
+			Name: slug, Type: kind, Category: cat, Repo: strings.TrimSpace(rf.repo), Scope: scope,
+			Description: textx.Truncate(cmp.Or(rf.description, firstLine), 150),
 		},
 		Body: text + "\n",
 	}
@@ -754,14 +777,18 @@ type memoryUpdateReport struct {
 	Stale        []memo.StaleLink `json:"stale"`
 }
 
-const memoryUpdateLine = "claude-code memory update [--root <repo>] [--cwd <dir>] [--dream] [--trigger <name>] [--bank <dir>] [--db <path>] [--format text|json]"
+const memoryUpdateLine = "claude-code memory update [--root <repo>] [--cwd <dir>] [--reflect [--apply] [--from-reports]]\n" +
+	"       [--dream] [--trigger <name>] [--bank <dir>] [--db <path>] [--format text|json]"
 
 func runMemoryUpdate(ctx context.Context, args []string, streams verb.IO) int {
 	var bf bankFlags
 	fs := newBankFlagSet("memory update", &bf)
 	rootFlag := fs.String("root", "", "repository root directory")
 	cwdFlag := fs.String("cwd", "", "alias for --root (LaunchAgent compatibility)")
-	_ = fs.Bool("dream", false, "scheduled dream pass flag (compatibility)")
+	reflectFlag := fs.Bool("reflect", false, "preview (or --apply) captured learnings from candidates.jsonl and reports/")
+	applyFlag := fs.Bool("apply", false, "with --reflect, write reflected notes/feedback and advance reflect.json")
+	fromReports := fs.Bool("from-reports", true, "with --reflect, also extract findings from recent curated reports/")
+	dream := fs.Bool("dream", false, "run scheduled meditate --apply consolidation pass")
 	_ = fs.String("trigger", "", "trigger source label (compatibility)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(memoryUpdateLine))
 	if code != -1 {
@@ -770,11 +797,36 @@ func runMemoryUpdate(ctx context.Context, args []string, streams verb.IO) int {
 	if code := verb.CheckTextJSON(streams, "memory update", pos, bf.format); code != -1 {
 		return code
 	}
+	root := paths.RepoRootOrDir(cmp.Or(*rootFlag, *cwdFlag))
+	if *dream {
+		return forwardMemoryDream(ctx, bf, root, streams)
+	}
 	store, err := openBank(ctx, bf.bankDir, bf.dbPath)
 	if err != nil {
 		return verb.FailRuntime(streams, "memory update", err)
 	}
 	defer func() { _ = store.Close() }()
+	if *reflectFlag {
+		return execMemoryReflect(ctx, store, root, *applyFlag, *fromReports, bf.format, streams)
+	}
+	return execMemoryUpdate(ctx, store, root, bf.format, streams)
+}
+
+func forwardMemoryDream(ctx context.Context, bf bankFlags, root string, streams verb.IO) int {
+	margs := []string{"--apply", "--format", bf.format}
+	if root != "" {
+		margs = append(margs, "--root", root)
+	}
+	if bf.bankDir != "" {
+		margs = append(margs, "--bank", bf.bankDir)
+	}
+	if bf.dbPath != "" {
+		margs = append(margs, "--db", bf.dbPath)
+	}
+	return runMemoryMeditate(ctx, margs, streams)
+}
+
+func execMemoryUpdate(ctx context.Context, store *bank.Store, root, format string, streams verb.IO) int {
 	stats, err := store.Reindex(ctx)
 	if err != nil {
 		return verb.FailRuntime(streams, "memory update", err)
@@ -785,11 +837,11 @@ func runMemoryUpdate(ctx context.Context, args []string, streams verb.IO) int {
 		return verb.FailRuntime(streams, "memory update", err)
 	}
 	svc := codegraph.NewService(paths.StateDir())
-	if report.Stale, err = store.MarkStale(ctx, svc, paths.RepoRootOrDir(cmp.Or(*rootFlag, *cwdFlag))); err != nil {
+	if report.Stale, err = store.MarkStale(ctx, svc, root); err != nil {
 		return verb.FailRuntime(streams, "memory update", err)
 	}
 	report.Stale = verb.NonNilSlice(report.Stale)
-	if bf.format == "json" {
+	if format == "json" {
 		return verb.WriteJSONExit(streams, report)
 	}
 	fmt.Fprintf(streams.Out, "indexed: %d  unchanged: %d  moved: %d  removed: %d  index written: %t\n",
@@ -798,36 +850,51 @@ func runMemoryUpdate(ctx context.Context, args []string, streams verb.IO) int {
 	return renderStaleLinks(streams, report.Stale, "text")
 }
 
-// memoryIndexLineCap is how many MEMORY.md lines Claude Code loads into a session; later rows are never seen.
-const memoryIndexLineCap = 200
-
-// meditateReport lists candidates only; meditate never edits or deletes a note.
-type meditateReport struct {
-	DryRun     bool               `json:"dry_run"`
-	Duplicates []duplicateGroup   `json:"duplicates"`
-	Stale      []memo.StaleLink   `json:"stale,omitempty"`
-	StaleCount int                `json:"stale_count"`
-	IndexLines int                `json:"index_lines"`
-	IndexCap   int                `json:"index_cap"`
-	Overflow   []memo.IndexRow    `json:"overflow"` // rows rendered past the line cap
-	Feedback   bank.FeedbackAudit `json:"feedback,omitzero"`
-	Rotation   bank.RotateReport  `json:"rotation,omitzero"`
+func execMemoryReflect(ctx context.Context, store *bank.Store, root string, apply, fromReports bool, format string, streams verb.IO) int {
+	rep, err := store.Reflect(ctx, bank.ReflectOptions{
+		StateDir: paths.StateDir(), Root: root, Resolver: codegraph.NewService(paths.StateDir()),
+		Apply: apply, FromReports: fromReports,
+	})
+	if err != nil {
+		return verb.FailRuntime(streams, "memory update", err)
+	}
+	var buf strings.Builder
+	formatReflectText(&buf, rep)
+	if rep.SpillPath = spillMemoryText(ctx, root, "memory-reflect", buf.String(), 32); rep.SpillPath != "" && format != "json" {
+		writeCompactSpill(streams.Out, buf.String(), rep.SpillPath, 24)
+		return verb.ExitOK
+	}
+	if format == "json" {
+		return verb.WriteJSONExit(streams, rep)
+	}
+	fmt.Fprint(streams.Out, buf.String())
+	return verb.ExitOK
 }
 
-// duplicateGroup is two or more notes sharing a name or a description, case-insensitively.
-type duplicateGroup struct {
-	Key   string   `json:"key"`
-	Paths []string `json:"paths"`
+func formatReflectText(w io.Writer, r bank.ReflectReport) {
+	mode := "dry-run"
+	if !r.DryRun {
+		mode = "applied"
+	}
+	fmt.Fprintf(w, "reflect (%s): candidates=%d  reports=%d  actions=%d  skipped=%d\n",
+		mode, r.CandidatesRead, r.ReportsRead, len(r.Actions)-r.Skipped, r.Skipped)
+	for _, a := range r.Actions {
+		if a.Kind == "skip" {
+			continue
+		}
+		fmt.Fprintln(w, textx.Truncate(fmt.Sprintf("  [%s] %s -> %s (%s)", a.Kind, a.Tag, a.TargetPath, a.Summary), 110))
+	}
 }
 
-const memoryMeditateLine = "claude-code memory meditate [--apply] [--dry-run] [--root <repo>] [--bank <dir>] [--db <path>]\n" +
+const memoryMeditateLine = "claude-code memory meditate [--apply] [--promote] [--dry-run] [--root <repo>] [--bank <dir>] [--db <path>]\n" +
 	"       [--format text|json]"
 
-// runMemoryMeditate reindexes and re-marks stale citations first; --apply rotates aged handoffs and history overflow.
+// runMemoryMeditate audits duplicates, stale links, feedback overlaps, and nominations; --apply rotates archive.
 func runMemoryMeditate(ctx context.Context, args []string, streams verb.IO) int {
 	var bf bankFlags
 	fs := newBankFlagSet("memory meditate", &bf)
 	apply := fs.Bool("apply", false, "rotate aged handoffs (>14d) and sessionHistory.md overflow into memory/archive/")
+	promote := fs.Bool("promote", false, "with --apply, materialize up to 3 principle nominations under memory/principles/")
 	dryRun := fs.Bool("dry-run", false, "read the stored index without reindexing or re-marking")
 	rootFlag := fs.String("root", "", "repository root directory")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(memoryMeditateLine))
@@ -847,91 +914,42 @@ func runMemoryMeditate(ctx context.Context, args []string, streams verb.IO) int 
 		return verb.FailRuntime(streams, "memory meditate", err)
 	}
 	defer func() { _ = store.Close() }()
-	report, err := buildMeditateReport(ctx, store, *dryRun, paths.RepoRootOrDir(*rootFlag))
+	root := paths.RepoRootOrDir(*rootFlag)
+	report, err := store.AuditMeditate(ctx, bank.MeditateAuditOptions{
+		DryRun: *dryRun, Root: root, StateDir: paths.StateDir(),
+		Resolver: codegraph.NewService(paths.StateDir()), PromotePrinciples: *promote && *apply,
+	})
 	if err != nil {
 		return verb.FailRuntime(streams, "memory meditate", err)
 	}
 	report.Rotation = rot
+	var buf strings.Builder
+	formatMeditateText(&buf, report)
+	if report.SpillPath = spillMemoryText(ctx, root, "memory-meditate", buf.String(), 40); report.SpillPath != "" && bf.format != "json" {
+		writeCompactSpill(streams.Out, buf.String(), report.SpillPath, 30)
+		return verb.ExitOK
+	}
 	if bf.format == "json" {
 		return verb.WriteJSONExit(streams, report)
 	}
-	formatMeditateText(streams.Out, report)
+	fmt.Fprint(streams.Out, buf.String())
 	return verb.ExitOK
 }
 
-func buildMeditateReport(ctx context.Context, store *bank.Store, dryRun bool, root string) (meditateReport, error) {
-	report := meditateReport{DryRun: dryRun, IndexCap: memoryIndexLineCap}
-	var err error
-	if dryRun {
-		report.StaleCount, err = store.StaleCount(ctx)
-	} else if _, err = store.Reindex(ctx); err == nil {
-		report.Stale, err = store.MarkStale(ctx, codegraph.NewService(paths.StateDir()), root)
-		report.StaleCount = len(report.Stale)
-	}
-	if err != nil {
-		return report, err
-	}
-	idx, err := store.Index(ctx)
-	if err != nil {
-		return report, err
-	}
-	report.IndexLines = strings.Count(bank.RenderIndex(idx, 0), "\n")
-	report.Duplicates, report.Overflow = duplicateNotes(idx), overflowRows(idx, report.IndexLines)
-	if report.Feedback, err = store.AuditFeedback(ctx); err != nil {
-		return report, err
-	}
-	return report, nil
-}
-
-// duplicateNotes groups rows by lowercased name and by lowercased description.
-func duplicateNotes(idx memo.NoteIndex) []duplicateGroup {
-	byKey := map[string][]string{}
-	var order []string
-	for _, sec := range idx.Sections {
-		for _, row := range sec.Rows {
-			for _, kv := range [][2]string{{"name", row.Name}, {"description", row.Description}} {
-				value := strings.ToLower(strings.TrimSpace(kv[1]))
-				k := kv[0] + ": " + value
-				if value == "" || slices.Contains(byKey[k], row.Path) {
-					continue
-				}
-				if byKey[k] == nil {
-					order = append(order, k)
-				}
-				byKey[k] = append(byKey[k], row.Path)
-			}
-		}
-	}
-	groups := []duplicateGroup{}
-	for _, k := range order {
-		if len(byKey[k]) > 1 {
-			groups = append(groups, duplicateGroup{Key: k, Paths: byKey[k]})
-		}
-	}
-	return groups
-}
-
-// overflowRows returns the last rows of the index, one per line past the cap, as the rows a session never sees.
-func overflowRows(idx memo.NoteIndex, lines int) []memo.IndexRow {
-	var rows []memo.IndexRow
-	for _, sec := range idx.Sections {
-		rows = append(rows, sec.Rows...)
-	}
-	over := min(len(rows), max(0, lines-memoryIndexLineCap))
-	return verb.NonNilSlice(rows[len(rows)-over:])
-}
-
-func formatMeditateText(w io.Writer, r meditateReport) {
+func formatMeditateText(w io.Writer, r bank.MeditateAudit) {
 	if r.DryRun {
 		fmt.Fprintln(w, "dry run: stored index only, nothing reindexed or re-marked")
 	}
-	fmt.Fprintf(w, "duplicates: %d  stale citations: %d  MEMORY.md lines: %d of %d\n",
-		len(r.Duplicates), r.StaleCount, r.IndexLines, r.IndexCap)
+	fmt.Fprintf(w, "duplicates: %d  near-dups: %d  stale citations: %d  MEMORY.md lines: %d of %d  nominations: %d  pending-reflect: %d\n",
+		len(r.Duplicates), len(r.NearDuplicates), r.StaleCount, r.IndexLines, r.IndexCap, len(r.Nominations), r.PendingCandidates)
 	for _, g := range r.Duplicates {
 		fmt.Fprintln(w, textx.Truncate("  dup "+g.Key, 80))
 		for _, p := range g.Paths {
 			fmt.Fprintln(w, textx.Truncate("      "+p, 80))
 		}
+	}
+	for _, nd := range r.NearDuplicates {
+		fmt.Fprintln(w, textx.Truncate(fmt.Sprintf("  near-dup %.2f %s <-> %s", nd.Cosine, nd.Left, nd.Right), 100))
 	}
 	for _, s := range r.Stale {
 		fmt.Fprintln(w, textx.Truncate(fmt.Sprintf("  stale %s:%d  %s", s.Path, s.Line, s.Ref.String()), 80))
@@ -945,6 +963,9 @@ func formatMeditateText(w io.Writer, r meditateReport) {
 	for _, o := range r.Feedback.Overlaps {
 		fmt.Fprintln(w, textx.Truncate(fmt.Sprintf("  feedback-overlap %.1f %s <-> %s (%s)", o.Score, o.Left, o.Right, o.Category), 80))
 	}
+	for _, n := range r.Nominations {
+		fmt.Fprintln(w, textx.Truncate(fmt.Sprintf("  nominate [%s] %s -> %s (%s)", n.Kind, n.Slug, n.Target, n.Reason), 100))
+	}
 	if rot := r.Rotation; rot.HandoffsRotated > 0 || rot.HistorySectionsRotated > 0 || len(rot.MisplacedRootNotes) > 0 {
 		tag := "rotated"
 		if rot.DryRun {
@@ -956,6 +977,36 @@ func formatMeditateText(w io.Writer, r meditateReport) {
 			fmt.Fprintln(w, textx.Truncate("  misplaced-root "+p, 80))
 		}
 	}
+}
+
+// spillMemoryText indexes oversized meditate/reflect reports into ctxstore so CLI output stays compact.
+func spillMemoryText(ctx context.Context, root, label, text string, maxLines int) string {
+	if strings.Count(text, "\n") <= maxLines {
+		return ""
+	}
+	sctx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+	defer cancel()
+	st, err := ctxstore.Open(sctx, ctxstore.Options{StateDir: paths.StateDir(), Workdir: root})
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = st.Close() }()
+	path := fmt.Sprintf("spill:%s-%d", label, time.Now().UTC().UnixMilli())
+	if _, err := st.Index(sctx, memo.CtxIndexRequest{
+		Worktree: root, Kind: "spill", Label: label, Path: path, Content: text,
+	}); err != nil {
+		return ""
+	}
+	return path
+}
+
+func writeCompactSpill(w io.Writer, text, spillPath string, keepLines int) {
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	limit := min(keepLines, len(lines))
+	for _, line := range lines[:limit] {
+		fmt.Fprintln(w, line)
+	}
+	fmt.Fprintf(w, "... (%d more lines; full output indexed at ctx_search:%s)\n", len(lines)-limit, spillPath)
 }
 
 func runMemoryMigrate(ctx context.Context, args []string, streams verb.IO) int {

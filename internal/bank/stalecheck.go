@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/platform/parallel"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/store/sqlite"
 )
 
@@ -21,11 +23,37 @@ func (s *Store) CheckStale(ctx context.Context, resolver graph.Resolver, root st
 	if err != nil {
 		return nil, err
 	}
+	docRepos, err := s.loadDocRepoScopes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	repo := repoScopeFor(root)
+	all, err := s.loadAllLinks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	reasons, err := parallel.Map(ctx, 4, all, func(c context.Context, l memo.StaleLink) (string, error) {
+		return staleReason(c, resolver, root, repo, names, docRepos, l), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	var stale []memo.StaleLink
+	for i, l := range all {
+		if reasons[i] != "" {
+			l.Reason, l.Ref.Stale, l.Ref.Reason = reasons[i], true, reasons[i]
+			stale = append(stale, l)
+		}
+	}
+	return stale, nil
+}
+
+func (s *Store) loadAllLinks(ctx context.Context) ([]memo.StaleLink, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT doc, kind, target, line FROM links ORDER BY doc, kind, target`)
 	if err != nil {
 		return nil, fmt.Errorf("bank: read links: %w", err)
 	}
-	var all, stale []memo.StaleLink
+	var all []memo.StaleLink
 	for rows.Next() {
 		var l memo.StaleLink
 		var kind string
@@ -39,19 +67,34 @@ func (s *Store) CheckStale(ctx context.Context, resolver graph.Resolver, root st
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, fmt.Errorf("bank: read links: %w", err)
 	}
-	reasons, err := parallel.Map(ctx, 4, all, func(c context.Context, l memo.StaleLink) (string, error) {
-		return staleReason(c, resolver, root, names, l), nil
-	})
+	return all, nil
+}
+
+func (s *Store) loadDocRepoScopes(ctx context.Context) (map[string][]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT doc, scope_val FROM doc_scopes WHERE scope_kind = 'repo'`)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("bank: read repo scopes: %w", err)
 	}
-	for i, l := range all {
-		if reasons[i] != "" {
-			l.Reason, l.Ref.Stale, l.Ref.Reason = reasons[i], true, reasons[i]
-			stale = append(stale, l)
+	defer func() { _ = rows.Close() }()
+	out := map[string][]string{}
+	for rows.Next() {
+		var doc, val string
+		if err := rows.Scan(&doc, &val); err != nil {
+			return nil, err
 		}
+		out[doc] = append(out[doc], val)
 	}
-	return stale, nil
+	return out, rows.Err()
+}
+
+func repoScopeFor(root string) string {
+	if strings.TrimSpace(root) == "" {
+		return ""
+	}
+	if r, err := paths.RepoRoot(root); err == nil {
+		return paths.RepoName(r)
+	}
+	return ""
 }
 
 // MarkStale checks every citation and persists stale flags onto link rows; requires a read-write store.
@@ -68,7 +111,7 @@ func (s *Store) MarkStale(ctx context.Context, resolver graph.Resolver, root str
 	if err != nil {
 		return nil, err
 	}
-	return stale, s.markStale(ctx, stale)
+	return stale, s.markStale(ctx, stale, resolver != nil, repoScopeFor(root))
 }
 
 // StaleCount is how many citations the last CheckStale marked; it only reads, so it works on a read-only store.
@@ -97,14 +140,20 @@ func (s *Store) RepoStaleCount(ctx context.Context, repo string) (int, error) {
 	return n, nil
 }
 
-// staleReason returns why a link does not resolve, or "" when it does or cannot be checked.
-func staleReason(ctx context.Context, resolver graph.Resolver, root string, names map[string]bool, l memo.StaleLink) string {
+// staleReason returns why a link does not resolve, or "" when it does or belongs to another repo.
+func staleReason(
+	ctx context.Context, resolver graph.Resolver, root, repo string,
+	names map[string]bool, docRepos map[string][]string, l memo.StaleLink,
+) string {
 	switch {
 	case l.Ref.Kind == memo.LinkNote:
 		if !names[l.Ref.Target] && !names[strings.TrimSuffix(path.Base(l.Ref.Target), ".md")] {
 			return "no note has this name or path"
 		}
 	case l.Ref.Kind.IsCode() && resolver != nil:
+		if repo != "" && !slices.Contains(docRepos[l.Path], repo) {
+			return ""
+		}
 		if _, ok := resolver.Resolve(ctx, root, l.Ref.String()); !ok {
 			return "not in the code graph"
 		}
@@ -130,11 +179,24 @@ func (s *Store) noteNames(ctx context.Context) (map[string]bool, error) {
 	return out, rows.Err()
 }
 
-// markStale stores the result on the link rows so recall can leave stale notes out without re-checking.
-func (s *Store) markStale(ctx context.Context, stale []memo.StaleLink) error {
+// markStale persists stale flags while keeping other repos' code marks intact (and all code marks if resolver is nil).
+func (s *Store) markStale(ctx context.Context, stale []memo.StaleLink, hasResolver bool, repo string) error {
 	return sqlite.WithTx(ctx, s.db, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE links SET stale = 0, reason = '' WHERE stale = 1`); err != nil {
-			return fmt.Errorf("bank: clear stale marks: %w", err)
+		if _, err := tx.ExecContext(ctx, `UPDATE links SET stale = 0, reason = '' WHERE stale = 1 AND kind = 'note'`); err != nil {
+			return fmt.Errorf("bank: clear stale note marks: %w", err)
+		}
+		if hasResolver {
+			var err error
+			if repo == "" {
+				_, err = tx.ExecContext(ctx, `UPDATE links SET stale = 0, reason = '' WHERE stale = 1 AND kind IN ('pkg','file','sym')`)
+			} else {
+				_, err = tx.ExecContext(ctx, `UPDATE links SET stale = 0, reason = ''
+					WHERE stale = 1 AND kind IN ('pkg','file','sym')
+					  AND doc IN (SELECT doc FROM doc_scopes WHERE scope_kind = 'repo' AND scope_val = ?)`, repo)
+			}
+			if err != nil {
+				return fmt.Errorf("bank: clear stale code marks: %w", err)
+			}
 		}
 		for _, l := range stale {
 			_, err := tx.ExecContext(ctx, `UPDATE links SET stale = 1, reason = ? WHERE doc = ? AND kind = ? AND target = ?`,

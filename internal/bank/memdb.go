@@ -13,6 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/semroute"
 	"github.com/edotau/claude-code/internal/store/sqlite"
 )
 
@@ -90,6 +91,7 @@ type Store struct {
 	lockPath string // advisory lock file beside the database; empty for a read-only store
 	now      func() time.Time
 	jev      *jev.Client
+	sem      *semroute.Table
 	statMu   sync.Mutex
 	statVer  int64
 	statHave map[string]docStat
@@ -99,6 +101,13 @@ type Store struct {
 func (s *Store) SetJev(client *jev.Client) {
 	if s != nil {
 		s.jev = client
+	}
+}
+
+// SetSemroute attaches an optional in-process static embedding table for fast semantic recall, dedup, and clustering.
+func (s *Store) SetSemroute(table *semroute.Table) {
+	if s != nil {
+		s.sem = table
 	}
 }
 

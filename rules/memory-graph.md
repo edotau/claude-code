@@ -60,6 +60,7 @@ consolidates it, so no command has to be run. Store, hook steps and flags:
   `owner-workflow`, `project-specific`). Add feedback via `claude-code memory remember <text> --type feedback`
   (`--dry-run` checks target file first; matching topics append instead of adding redundant files; `--new` forces new).
 - **No splitting by length (owner ruling, 2026-12-04):** one topic per file; a note is never split for its length.
-- **Verbs:** `claude-code memory recall <terms> [--category C] [--graph]`,
-  `memory remember <text> [--type T] [--category C] [--into P] [--new] [--dry-run] [--about kind:target]`,
+- **Verbs:** `claude-code memory recall <terms> [--category C] [--graph] [--semantic]`,
+  `memory remember <text> [--type T] [--category C] [--into P] [--repo R] [--global] [--new] [--dry-run] [--about kind:target]`,
+  `memory update [--reflect [--apply]] [--dream]`, `memory meditate [--apply] [--promote]`,
   `memory stale`, `memory archive [--list|--dry-run]`; `claude-code memory -h` lists the rest.

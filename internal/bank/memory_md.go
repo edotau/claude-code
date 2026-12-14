@@ -23,6 +23,8 @@ const (
 	maxIndexBytes = 24000
 	// hostIndexBytes is the folded MEMORY.md target: the host loads it into every session of every repo.
 	hostIndexBytes = 12000
+	// HostIndexLineCap is the line ceiling Claude Code's native MEMORY.md loader reads before truncating.
+	HostIndexLineCap = 200
 )
 
 // indexDescCaps are the description widths tried widest first until the rendered index fits maxIndexBytes.
@@ -42,7 +44,7 @@ func (s *Store) Index(ctx context.Context) (memo.NoteIndex, error) {
 		FROM docs d WHERE d.kind <> 'record' AND d.path NOT LIKE 'archive/%'
 		ORDER BY d.pinned DESC,
 		  (d.path LIKE 'codegraph/%') DESC,
-		  (d.type = 'feedback' OR d.path LIKE 'feedback/%') DESC,
+		  (d.type IN ('feedback','principle') OR d.path LIKE 'feedback/%' OR d.path LIKE 'principles/%') DESC,
 		  (d.type = 'report' OR d.path LIKE 'reports/%') ASC,
 		  d.mod_ns DESC, d.path`)
 	if err != nil {
@@ -154,6 +156,11 @@ func RenderIndex(idx memo.NoteIndex, maxRows int) string {
 	return fitIndex(idx, maxRows, 0, false)
 }
 
+// RenderHostIndex renders the folded MEMORY.md form that WriteIndex persists for the host's 200-line loader.
+func RenderHostIndex(idx memo.NoteIndex, maxRows int) string {
+	return fitIndex(idx, maxRows, 0, true)
+}
+
 // fitIndex renders with the widest description cap whose output fits maxIndexBytes, else the narrowest cap.
 // With fold set, every section but Global is one count line: the host loads this one file for every repo.
 func fitIndex(idx memo.NoteIndex, maxRows, sizeHint int, fold bool) string {
@@ -175,10 +182,12 @@ func fitIndex(idx memo.NoteIndex, maxRows, sizeHint int, fold bool) string {
 
 // renderIndex accepts a sized builder so repeated writes can reuse the previous output size estimate.
 func renderIndex(b *strings.Builder, idx memo.NoteIndex, maxRows, descCap int, fold bool) {
-	total := 0
+	total, nonGlobal := 0, 0
 	for _, sec := range idx.Sections {
 		if !fold || sec.Title == globalTitle {
 			total += len(sec.Rows)
+		} else {
+			nonGlobal++
 		}
 	}
 	b.WriteString("# Memory\n")
@@ -194,6 +203,11 @@ func renderIndex(b *strings.Builder, idx memo.NoteIndex, maxRows, descCap int, f
 		keep := len(sec.Rows)
 		if maxRows > 0 && total > maxRows {
 			keep = max(1, len(sec.Rows)*maxRows/total)
+		}
+		if fold && sec.Title == globalTitle {
+			if capRows := max(1, HostIndexLineCap-5-4*nonGlobal); keep > capRows {
+				keep = capRows
+			}
 		}
 		renderSectionRows(b, sec.Rows, keep, descCap)
 	}

@@ -220,5 +220,8 @@ func (h *handler) meditateStatus() string {
 	if h.meditateDue(st, ok) {
 		b.WriteString("Memory meditate is due; it runs at the end of the next turn.\n")
 	}
+	if pending := bank.PendingCandidates(h.opts.StateDir); pending > 0 {
+		fmt.Fprintf(&b, "%d captured learnings await reflection: `claude-code memory update --reflect`\n", pending)
+	}
 	return b.String()
 }

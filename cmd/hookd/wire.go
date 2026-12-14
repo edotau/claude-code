@@ -22,6 +22,7 @@ import (
 	"github.com/edotau/claude-code/internal/observe/telemetry"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/tools/codegraph"
 )
 
 // wireRunnerForEvent builds only the handlers registered for ev, avoiding unused init work per invocation.
@@ -82,7 +83,7 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 		return []event.HookHandler{spawn.New(spawn.Options{})}
 	case event.Stop:
 		return []event.HookHandler{
-			remember.New(remember.Options{StateDir: stateDir, DetachCapture: detachCapture}),
+			remember.New(remember.Options{StateDir: stateDir, Resolver: codegraph.NewService(stateDir), DetachCapture: detachCapture}),
 			spawn.New(spawn.Options{}),
 			quality.New(quality.Options{StateDir: stateDir}),
 			mask.New(mask.Options{StateDir: stateDir}),

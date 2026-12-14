@@ -13,6 +13,7 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/platform/semroute"
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
@@ -143,24 +144,8 @@ func (s *Store) ResolveFeedbackTarget(
 		catCounts[r.note.Frontmatter.Category]++
 	}
 	candRec := buildFeedbackRecord(candidate, !inferred)
-	var matches []FeedbackMatch
-	for _, rec := range records {
-		m := scoreFeedbackMatch(candRec, rec, cat, catCounts[cat] == 1)
-		if m.Score > 3.0 {
-			matches = append(matches, m)
-		}
-	}
-	slices.SortFunc(matches, func(a, b FeedbackMatch) int {
-		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.Path, b.Path))
-	})
-	targetPath := ""
-	var targetMatch FeedbackMatch
-	for _, m := range matches {
-		if m.Score >= feedbackTargetThreshold && (m.Category == cat || len(m.SharedLinks) > 0) {
-			targetPath, targetMatch = m.Path, m
-			break
-		}
-	}
+	matches := s.scoreFeedbackMatches(candRec, records, cat, catCounts[cat] == 1)
+	targetPath, targetMatch := pickFeedbackTarget(matches, cat)
 	if len(matches) > maxFeedbackMatches {
 		matches = matches[:maxFeedbackMatches]
 		if targetPath != "" && !slices.ContainsFunc(matches, func(m FeedbackMatch) bool { return m.Path == targetPath }) {
@@ -172,6 +157,40 @@ func (s *Store) ResolveFeedbackTarget(
 		res = refineFeedbackWithJev(ctx, s.jev, candidate, res)
 	}
 	return res, nil
+}
+
+func (s *Store) scoreFeedbackMatches(
+	candRec feedbackRecord, records []feedbackRecord, cat memo.FeedbackCategory, singleton bool,
+) []FeedbackMatch {
+	var candVec []float32
+	if s.sem != nil {
+		candVec = s.sem.Embed(feedbackEmbedText(candRec.note))
+	}
+	var matches []FeedbackMatch
+	for _, rec := range records {
+		m := scoreFeedbackMatch(candRec, rec, cat, singleton)
+		if len(candVec) > 0 && sameFeedbackRepo(candRec.note, rec.note) {
+			if cos := semroute.Cosine(candVec, s.sem.Embed(feedbackEmbedText(rec.note))); cos >= 0.60 {
+				m.Score += cos * 4.0
+			}
+		}
+		if m.Score > 3.0 {
+			matches = append(matches, m)
+		}
+	}
+	slices.SortFunc(matches, func(a, b FeedbackMatch) int {
+		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.Path, b.Path))
+	})
+	return matches
+}
+
+func pickFeedbackTarget(matches []FeedbackMatch, cat memo.FeedbackCategory) (string, FeedbackMatch) {
+	for _, m := range matches {
+		if m.Score >= feedbackTargetThreshold && (m.Category == cat || len(m.SharedLinks) > 0) {
+			return m.Path, m
+		}
+	}
+	return "", FeedbackMatch{}
 }
 
 // RememberFeedback classifies a feedback note, appends to a matching existing file (unless forceNew), or creates it.
@@ -402,9 +421,16 @@ func buildFeedbackRecord(n memo.Note, explicit bool) feedbackRecord {
 	}
 }
 
+func sameFeedbackRepo(a, b memo.Note) bool {
+	return a.Frontmatter.Repo == "" || b.Frontmatter.Repo == "" || a.Frontmatter.Repo == b.Frontmatter.Repo
+}
+
+func feedbackEmbedText(n memo.Note) string {
+	return n.Frontmatter.Name + " " + n.Frontmatter.Description + " " + headingText(n.Body)
+}
+
 func scoreFeedbackMatch(cand, existing feedbackRecord, targetCat memo.FeedbackCategory, singleton bool) FeedbackMatch {
-	if cand.note.Frontmatter.Repo != "" && existing.note.Frontmatter.Repo != "" &&
-		cand.note.Frontmatter.Repo != existing.note.Frontmatter.Repo {
+	if !sameFeedbackRepo(cand.note, existing.note) {
 		return FeedbackMatch{}
 	}
 	score := 0.0

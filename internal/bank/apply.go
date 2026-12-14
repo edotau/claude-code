@@ -150,6 +150,9 @@ func RenderNote(n memo.Note) string {
 	if f.Project != "" {
 		meta["project"] = f.Project
 	}
+	if f.Scope != "" {
+		meta["scope"] = f.Scope
+	}
 	set("tags", f.Tags)
 	set("keywords", f.Keywords)
 	var about []string
@@ -175,7 +178,7 @@ type InitResult struct {
 	FilesCreated int `json:"files_created"`
 }
 
-var coreLayoutDirs = []string{"feedback", "notes", "reports", "techdebt", "handoffs", "codegraph"}
+var coreLayoutDirs = []string{"principles", "feedback", "notes", "reports", "techdebt", "handoffs", "codegraph"}
 
 var starterBankFiles = []struct{ name, body string }{
 	{"activeContext.md", "# Active Context\n"},

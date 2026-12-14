@@ -96,7 +96,8 @@ func runClaudeEditorSession(ctx context.Context, verbName string, target launch.
 	if err != nil {
 		return verb.FailRuntime(streams, verbName, err)
 	}
-	overrides := map[string]any{"claudeCode.claudeProcessWrapper": wrapperPath}
+	overrides := editorBashProfileOverrides()
+	overrides["claudeCode.claudeProcessWrapper"] = wrapperPath
 	if target.Routed() {
 		overrides["claudeCode.disableLoginPrompt"] = true
 	}

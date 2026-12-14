@@ -21,6 +21,9 @@ apply it. Rule table, evaluation order, shimmed tools and the decision log:
 - **Truncated output:** when `rtk` prints `[full output: rtk recall <hash>]`, read it with `rtk recall <hash>` or run
   `rtk bypass <cmd>` rather than re-running the wrapped command.
 - **Single files:** use `Read`, not `cat` or `head`.
+- **Shell (`bash` / `sh` only):** harness shell execution standardizes on `bash` or POSIX `sh` (never `zsh`); in hosts
+  whose built-in command tool defaults to `zsh`, wrap commands in `bash -c '...'` / `sh -c '...'` or use MCP
+  `run_script` / `ctx_execute` (`language: "bash"` or `"sh"`).
 - **Code mode** (`CODEMODE=on|only`, `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=on`, `OPENCODE_FLAGS=full_codemode`) turns
   wrapping off for the session and strips typed `rtk` prefixes, so scripts receive exact stdout.
 

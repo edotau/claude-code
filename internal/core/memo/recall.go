@@ -73,6 +73,10 @@ type RecallHit struct {
 	RecencyScore  float64          `json:"recency_score,omitempty"`
 	SessionScore  float64          `json:"session_score,omitempty"`
 	MatchedLinks  []LinkRef        `json:"matched_links,omitempty"`
+	Section       string           `json:"section,omitempty"`
+	StartLine     int              `json:"start_line,omitempty"`
+	EndLine       int              `json:"end_line,omitempty"`
+	Size          int64            `json:"size,omitempty"`
 	Stale         bool             `json:"stale,omitempty"`
 }
 
@@ -159,7 +163,13 @@ func (h RecallHit) Relevant(words []string) bool {
 			}
 		}
 	}
-	if len(matched) == 0 || !h.Category.InferredFor(words) {
+	if len(matched) == 0 {
+		return false
+	}
+	if h.SemanticScore > 0 {
+		return true
+	}
+	if !h.Category.InferredFor(words) {
 		return false
 	}
 	for _, word := range matched {

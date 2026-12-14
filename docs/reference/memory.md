@@ -89,13 +89,15 @@ metadata:
   `testing-verification`, `review-release`, `plans-memory`, `owner-workflow`, `project-specific`).
 
 `doc_scopes` and `links` drive both the repo-sectioned index (`## Global`, `## <repo>`, ordered
-`pinned` → `codegraph/<repo>.md` → `feedback/` → `notes/`/`techdebt/` → curated `reports/` capped at 5, with 1-hop `→`
-links) and Reciprocal Rank Fusion (`internal/bank/recall_rrf.go`, `graph.go`) combining lexical BM25, active
-`file:`/`pkg:`/`sym:` code links, 1-hop graph neighbors, repo/project/category scope boosts, and `feedback` priority
-weighting. When writing new feedback via `memory remember --type feedback`, `bank.Store.ResolveFeedbackTarget`
-classifies the category and checks existing feedback notes by category, code links, and domain token overlap so
-matching topics append a new section to the existing file instead of creating duplicates; direct `Write`/`Edit` to
-`memory/feedback/*.md` gets an advisory R40 `PostToolUse` notice naming a missing category or overlapping target file.
+`pinned` → `codegraph/<repo>.md` → `feedback/` + `principles/` → `notes/`/`techdebt/` → curated `reports/` capped at 5,
+with 1-hop `→` links and a hard 200-line folded host cap) and Reciprocal Rank Fusion (`internal/bank/recall_rrf.go`,
+`graph.go`) combining lexical BM25, in-process `semroute` static embeddings (`state/semroute/potion-base-8M.semt`),
+active `file:`/`pkg:`/`sym:` code links, 1-hop graph neighbors, repo/project/category scope boosts, and
+`feedback`/`principle` priority weighting (`1.15`). When writing new feedback via `memory remember --type feedback`,
+`bank.Store.ResolveFeedbackTarget` classifies the category and checks existing feedback notes by category, code links,
+`semroute` cosine, and domain token overlap so matching topics append a new section to the existing file instead of
+creating duplicates; direct `Write`/`Edit` to `memory/feedback/*.md` gets an advisory R40 `PostToolUse` notice naming a
+missing category or overlapping target file.
 
 ## Hook-Automated Upkeep (`hooks/remember`)
 
@@ -111,13 +113,15 @@ to invoke a command:
    expansion (at most 2 active neighbors, only when at least one direct hit is relevant; `archive/` excluded),
    deduplicated per session across prompt, tool, and subagent recall. Prompt recall uses only typed text; background
    notifications add nothing. Prompt hits need two keywords (one for a single-keyword prompt) in their name,
-   description or snippet, or a code link to the task; a repo scope alone is no match. A subagent prompt already
-   carrying a recall index adds nothing. Recall injects pointers only. With Open-Jev opted in, the top 3 hits are
-   screened in one request (relevant, actionable, contradicts the premise, prompt injection) and only screened hits
-   are offered; the model answers one request at a time, so the batch is kept small (6 hits took 449 ms idle, 3
-   take 268 ms) and a timeout offers the unscreened hits.
-3. **PostToolUse (`Edit|Write`):** incrementally reindexes changed `memory/**` notes into `state/memory/memory.db` and
-   atomically rewrites `memory/MEMORY.md`; edits to repo code files trigger a debounced background `/_graph/sync`.
+   description or snippet, a `semroute` semantic match with a shared domain word, or a code link to the task; a repo
+   scope alone is no match. A subagent prompt already carrying a recall index adds nothing. Recall injects pointers
+   only, including matched `#L<start>-L<end>` section spans (`[§ <heading>]`) and `[ctx_search]` markers on oversized
+   reports/feedback (`> 4 KiB`). With Open-Jev opted in, the top 3 semantically ordered hits are screened in one
+   request (`relevant` and `prompt_injection`, with `rankFilteredHits` also honoring `actionable` and
+   `contradicts_premise` when present) and only screened hits are offered; a timeout offers the unscreened hits.
+3. **PostToolUse (`Edit|Write`):** incrementally reindexes changed `memory/**` notes into `state/memory/memory.db`,
+   atomically rewrites `memory/MEMORY.md`, and spills oversized `reports/`/`feedback/` notes (`> 4 KiB`) into `ctxstore`
+   for section-level `ctx_search`; edits to repo code files trigger a debounced background `/_graph/sync`.
 4. **Stop / PreCompact (capture):** appends the turn's lines tagged `DECISION`, `BUG`, `NEXT` or `NOTE` to
    `state/memory/candidates.jsonl` for reflection and notifies `/_graph/sync`. A turn with no tagged line is put to
    Open-Jev when it is opted in; on `Stop` that question runs in a detached `.hookd Stop --capture` child (5 s
@@ -149,8 +153,10 @@ to invoke a command:
    and `Next` section first, so the shared 8192-byte budget cuts the memory index and active context before it.
    Attempts are logged in `state/memory/handoff-autoload.jsonl`.
    After the handoff is written, both seen stores reset so the compacted session may receive those pointers again.
-5. **Periodic consolidation (`meditate`):** checks stale citations against `codegraph`, merges exact duplicates, and
-   rotates `sessionHistory.md` overflow to `archive/` without ever splitting notes by length.
+5. **Periodic consolidation (`meditate`):** rotates aged handoffs (`> 14d`) and `sessionHistory.md` overflow to
+   `archive/`, reindexes, checks repo-scoped stale citations against `codegraph` (preserving other repos' code flags),
+   and surfaces pending `candidates.jsonl` reflection counts plus exact/semantic duplicates and `principles/` /
+   structural-hook nominations (spilling long CLI audit/reflect output into `ctxstore`) without ever splitting notes.
 
 ## Working Memory & Optional Backends (`bank.WorkingMemory`, `internal/dbsqlx`)
 
@@ -215,9 +221,9 @@ claude-code memory graph [--root <dir>] [--bank <dir>] [--db <path>] [--format t
 claude-code memory migrate [--apply] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory stale [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory index [--write] [--scopes [--apply]] [--bank <dir>] [--db <path>] [--max-rows N] [--format text|json]
-claude-code memory meditate [--dry-run] [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]
-claude-code memory update [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]
-claude-code memory remember <text...|-> [--name N] [--type T] [--category C] [--into P] [--new] [--dry-run] [--description D] [--about kind:target]... [--format text|json]
+claude-code memory meditate [--apply] [--promote] [--dry-run] [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]
+claude-code memory update [--root <repo>] [--cwd <dir>] [--reflect [--apply] [--from-reports]] [--dream] [--bank <dir>] [--db <path>] [--format text|json]
+claude-code memory remember <text...|-> [--name N] [--type T] [--category C] [--into P] [--repo R] [--global] [--new] [--dry-run] [--description D] [--about kind:target]... [--format text|json]
 claude-code memory search <query...> [--limit N] [--bank <dir>] [--db <path>] [--format text|json]
 ```
 

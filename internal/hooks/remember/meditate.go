@@ -26,14 +26,16 @@ type meditateState struct {
 	Changed    int       `json:"changed"`
 	Rewrote    bool      `json:"rewrote_index"`
 	StaleLinks int       `json:"stale_links"`
+	Rotated    int       `json:"rotated,omitempty"`
 	Error      string    `json:"error,omitempty"`
 }
 
 // meditateReport is what one pass found.
 type meditateReport struct {
-	stats bank.ReindexStats
-	wrote bool
-	stale int
+	stats   bank.ReindexStats
+	wrote   bool
+	stale   int
+	rotated int
 }
 
 // readMeditate loads meditate.json; ok is false when it is missing or unreadable.
@@ -82,7 +84,7 @@ func (h *handler) meditate(ctx context.Context, in event.HookInput) (string, err
 	root, _ := repoOf(in.CWD)
 	rep, runErr := h.meditatePass(runCtx, root)
 	st.LastRun, st.Error = h.opts.Now().UTC(), ""
-	st.Scanned, st.Changed, st.Rewrote, st.StaleLinks = rep.stats.Scanned, rep.stats.Changed, rep.wrote, rep.stale
+	st.Scanned, st.Changed, st.Rewrote, st.StaleLinks, st.Rotated = rep.stats.Scanned, rep.stats.Changed, rep.wrote, rep.stale, rep.rotated
 	if runErr != nil {
 		st.Error = runErr.Error()
 	}
@@ -93,6 +95,9 @@ func (h *handler) meditate(ctx context.Context, in event.HookInput) (string, err
 		return "memory meditate failed: " + st.Error, runErr
 	}
 	msg := fmt.Sprintf("memory meditate: %d notes scanned, %d changed", rep.stats.Scanned, rep.stats.Changed)
+	if rep.rotated > 0 {
+		msg += fmt.Sprintf(", %d rotated", rep.rotated)
+	}
 	if rep.wrote {
 		msg += ", MEMORY.md regenerated"
 	}
@@ -102,13 +107,17 @@ func (h *handler) meditate(ctx context.Context, in event.HookInput) (string, err
 	return msg, nil
 }
 
-// meditatePass reindexes, rewrites MEMORY.md and checks every citation; code links need Options.Resolver.
+// meditatePass rotates aged handoffs/history, reindexes, rewrites MEMORY.md, and checks repo-scoped citations.
 func (h *handler) meditatePass(ctx context.Context, root string) (rep meditateReport, err error) {
+	if rot, rotErr := bank.RotateBank(h.opts.MemoryDir, h.opts.Now().UTC(), bank.RotateOptions{DryRun: false}); rotErr == nil {
+		rep.rotated = rot.HandoffsRotated + rot.HistorySectionsRotated
+	}
 	store, err := bank.Open(ctx, h.opts.MemoryDir, h.opts.DBPath)
 	if err != nil {
 		return rep, err
 	}
 	defer closeStore(store, &err)
+	store.SetSemroute(h.semanticTable())
 	if rep.stats, err = store.Reindex(ctx); err != nil {
 		return rep, err
 	}

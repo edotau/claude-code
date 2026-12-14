@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/tools/ctxstore"
 )
 
 // onWrite reindexes the bank after memory/ edits, or triggers a background codegraph sync after repo code edits.
@@ -40,15 +42,7 @@ func (h *handler) onWrite(ctx context.Context, in event.HookInput) (event.HookDe
 	if err != nil {
 		return allow(), err
 	}
-	if res.stats.Changed+res.stats.Moved+res.stats.Removed > 0 || res.wrote {
-		msg := fmt.Sprintf("memory: reindexed %s (%d changed, %d moved, %d removed)", rel, res.stats.Changed,
-			res.stats.Moved, res.stats.Removed)
-		if res.scoped {
-			msg += "; scoped to repo " + repo + " (frontmatter `scope: global` keeps a note in every repo)"
-		}
-		if res.wrote {
-			msg += "; MEMORY.md regenerated"
-		}
+	if msg := formatReindexNotice(rel, repo, res); msg != "" {
 		msgs = append(msgs, msg)
 	}
 	if notice := h.reportNotice(rel); notice != "" {
@@ -57,6 +51,7 @@ func (h *handler) onWrite(ctx context.Context, in event.HookInput) (event.HookDe
 	if res.feedbackNotice != "" {
 		msgs = append(msgs, res.feedbackNotice)
 	}
+	h.indexLargeNote(ctx, rel, root, in.SessionID)
 	dec := notify(strings.Join(msgs, "; "))
 	if res.feedbackNotice != "" {
 		dec.AdditionalContext = res.feedbackNotice
@@ -64,11 +59,49 @@ func (h *handler) onWrite(ctx context.Context, in event.HookInput) (event.HookDe
 	return dec, nil
 }
 
+func formatReindexNotice(rel, repo string, res reindexResult) string {
+	if res.stats.Changed+res.stats.Moved+res.stats.Removed == 0 && !res.wrote {
+		return ""
+	}
+	msg := fmt.Sprintf("memory: reindexed %s (%d changed, %d moved, %d removed)", rel, res.stats.Changed,
+		res.stats.Moved, res.stats.Removed)
+	if res.scoped {
+		msg += "; scoped to repo " + repo + " (frontmatter `scope: global` keeps a note in every repo)"
+	}
+	if res.wrote {
+		msg += "; MEMORY.md regenerated"
+	}
+	return msg
+}
+
 type reindexResult struct {
 	stats          bank.ReindexStats
 	scoped         bool
 	wrote          bool
 	feedbackNotice string
+}
+
+// indexLargeNote spills oversized reports/ and feedback/ notes into ctxstore for section-level ctx_search.
+func (h *handler) indexLargeNote(ctx context.Context, rel, root, sessionID string) {
+	if h.opts.StateDir == "" || (!strings.HasPrefix(rel, "reports/") && !strings.HasPrefix(rel, "feedback/")) {
+		return
+	}
+	full := filepath.Join(h.opts.MemoryDir, filepath.FromSlash(rel))
+	raw, err := os.ReadFile(full)
+	if err != nil || len(raw) <= 4096 {
+		return
+	}
+	sctx, cancel := context.WithTimeout(ctx, 120*time.Millisecond)
+	defer cancel()
+	st, err := ctxstore.Open(sctx, ctxstore.Options{StateDir: h.opts.StateDir, Workdir: root})
+	if err != nil {
+		return
+	}
+	defer func() { _ = st.Close() }()
+	_, _ = st.Index(sctx, memo.CtxIndexRequest{
+		SessionID: sessionID, Worktree: root, Agent: h.opts.Agent,
+		Kind: "memory-note", Label: rel, Path: full, Content: h.opts.Scrubber.String(string(raw)),
+	})
 }
 
 // reportNotice names the memo.Report sections a file under reports/ lacks; it never changes or rejects the file.

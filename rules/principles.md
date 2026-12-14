@@ -57,5 +57,9 @@ Vocabulary.
   (`agent`, `provider`, `profile`, `model`, `runner`, `tier`, `effort`, `pool`, `fallback`, `direct`, `env`).
 - **Goal-driven verification** — define done as an observable `go build ./...`, `go vet ./...`,
   `claude-code graph check`, and live command check on real input with a negative control.
+- **Idempotent operations** — installs, schema reconciliations, indexers, and state writers converge to the same state
+  when re-run after interruption.
+- **Migrate callers, delete shims** — trace callers with `claude-code graph callers` and update them in the same change
+  rather than leaving compatibility adapters behind.
 - **Maintenance and cleanup** — delete exact duplicates, fold near-duplicates without dropping owner rulings, repoint
   all links, and keep `memory/` notes synchronized via `claude-code memory reindex`.

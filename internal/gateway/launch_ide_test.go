@@ -367,8 +367,10 @@ func TestGeminiShellSetupAndGhosttyArgs(t *testing.T) {
 	}
 	ct := launch.Target{Agent: route.AgentClaude}
 	geminiLaunchSetup(&ct, []string{"SHELL=/bin/zsh"}, true)
-	if len(ct.CapEnv) != 0 {
-		t.Fatalf("geminiLaunchSetup touched non-gemini agent: %v", ct.CapEnv)
+	if lookupEnvValue(ct.CapEnv, "SHELL") != bashBin ||
+		lookupEnvValue(ct.CapEnv, "CLAUDE_CODE_SHELL") != bashBin ||
+		lookupEnvValue(ct.CapEnv, "BASH_ENV") == "" {
+		t.Fatalf("geminiLaunchSetup(claude) CapEnv = %v, want SHELL, CLAUDE_CODE_SHELL, and BASH_ENV", ct.CapEnv)
 	}
 	stripped := stripGhosttyFlag([]string{"--ghostty", "--databricks", "--ghostty=true", "--", "--ghostty"})
 	if !slices.Equal(stripped, []string{"--databricks", "--", "--ghostty"}) {

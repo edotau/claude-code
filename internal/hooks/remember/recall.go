@@ -13,6 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/semroute"
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
@@ -55,7 +56,7 @@ func (h *handler) recallPrompt(ctx context.Context, in event.HookInput) (event.H
 	if err != nil || len(res.Hits) == 0 {
 		return allow(), err
 	}
-	candidates := h.unseen(in.SessionID, selectPromptHits(res.Hits, words))
+	candidates := orderSemanticCandidates(h.semanticTable(), in.TypedPrompt(), h.unseen(in.SessionID, selectPromptHits(res.Hits, words)))
 	filtered := filterPromptHits(ctx, h.opts.Jev, in.TypedPrompt(), in.CWD, candidates)
 	res.Hits = capHits(filtered, h.opts.Limit)
 	return h.offer(in.SessionID, "memory-recall", res, h.opts.MaxBytes)
@@ -106,7 +107,8 @@ func (h *handler) onSubagent(ctx context.Context, in event.HookInput) (event.Hoo
 	if len(words) > 0 {
 		hits = selectPromptHits(hits, words)
 	}
-	res.Hits = filterPromptHits(ctx, h.opts.Jev, in.Prompt, in.CWD, h.unseen(in.SessionID, hits))
+	candidates := orderSemanticCandidates(h.semanticTable(), in.Prompt, h.unseen(in.SessionID, hits))
+	res.Hits = filterPromptHits(ctx, h.opts.Jev, in.Prompt, in.CWD, candidates)
 	return h.offer(in.SessionID, "memory-recall", res, subagentBytes)
 }
 
@@ -153,14 +155,42 @@ func (h *handler) offer(session, tag string, res memo.RecallResult, budget int) 
 	return dec, h.markSeen(session, shown)
 }
 
-// recall runs one read-only query; a missing bank yields an empty result.
+// recall runs one read-only query, enriching with in-process semroute hits when available.
 func (h *handler) recall(ctx context.Context, req memo.RecallRequest) (res memo.RecallResult, err error) {
 	store, err := h.openRead()
 	if err != nil || store == nil {
 		return res, err
 	}
 	defer closeStore(store, &err)
+	if strings.TrimSpace(req.Query) != "" && len(req.SemanticHits) == 0 && req.Weights.Effective().Semantic > 0 {
+		if semHits, _ := store.SemanticRank(ctx, req.Query, req.Repo, max(req.Limit+2, 6), 0.52); len(semHits) > 0 {
+			req.SemanticHits = semHits
+		}
+	}
 	return store.Recall(ctx, req)
+}
+
+// orderSemanticCandidates brings the semantically closest hits first so Jev's 3-hit batch screens the best candidates.
+func orderSemanticCandidates(tbl *semroute.Table, prompt string, hits []memo.RecallHit) []memo.RecallHit {
+	if tbl == nil || len(hits) <= 1 || strings.TrimSpace(prompt) == "" {
+		return hits
+	}
+	q := tbl.Embed(prompt)
+	if q == nil {
+		return hits
+	}
+	byPath := make(map[string]memo.RecallHit, len(hits))
+	routes := make([]semroute.Route, 0, len(hits))
+	for _, hit := range hits {
+		byPath[hit.Path] = hit
+		routes = append(routes, semroute.Route{Key: hit.Path, Vec: tbl.Embed(hit.Name + " " + hit.Description + " " + hit.Section)})
+	}
+	ranked := semroute.Rank(q, routes)
+	out := make([]memo.RecallHit, 0, len(ranked))
+	for _, sc := range ranked {
+		out = append(out, byPath[sc.Key])
+	}
+	return out
 }
 
 // linked keeps the hits that cite the touched code or link directly from a cited note.
@@ -200,12 +230,22 @@ func (h *handler) render(tag string, res memo.RecallResult, budget int) (string,
 	return b.String(), shown
 }
 
-// hitLine is one concise pointer: name, path, truncated description, and minimal link/stale tags.
+// hitLine is one concise pointer: name, path (+ matched line span), section, truncated description, and minimal tags.
 func (h *handler) hitLine(hit memo.RecallHit) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "- %s · %s", hit.Name, filepath.Join(h.opts.MemoryDir, filepath.FromSlash(hit.Path)))
+	loc := filepath.Join(h.opts.MemoryDir, filepath.FromSlash(hit.Path))
+	if hit.StartLine > 0 && hit.EndLine >= hit.StartLine {
+		loc = fmt.Sprintf("%s#L%d-L%d", loc, hit.StartLine, hit.EndLine)
+	}
+	fmt.Fprintf(&b, "- %s · %s", hit.Name, loc)
+	if hit.Section != "" {
+		fmt.Fprintf(&b, " [§ %s]", textx.Truncate(strings.Join(strings.Fields(hit.Section), " "), 40))
+	}
 	if hit.Description != "" {
 		fmt.Fprintf(&b, " — %s", textx.Truncate(strings.Join(strings.Fields(hit.Description), " "), 140))
+	}
+	if hit.Size > 4096 {
+		b.WriteString(" [ctx_search]")
 	}
 	if hit.LexScore == 0 && hit.GraphScore > 0 {
 		b.WriteString(" [linked]")

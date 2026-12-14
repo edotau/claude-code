@@ -869,7 +869,7 @@ func ghosttyLaunchArgs(agent route.AgentID, workDir, innerCmd string) ([]string,
 		}
 		return ghosttyDirectArgs(workDir, bashBin, rcPath, innerCmd), nil
 	}
-	shell := os.Getenv("SHELL")
+	shell, _ := resolveHarnessShell()
 	if shell == "" {
 		shell = "/bin/sh"
 	}

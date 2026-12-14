@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/shell"
 )
 
@@ -259,7 +260,13 @@ func (idx *Index) workdirInHarness(workdir string) bool {
 	}
 	dir := resolveRealPath(workdir)
 	rel, err := filepath.Rel(root, dir)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return true
+	}
+	// Linked git worktrees outside the main checkout share the harness git common dir.
+	commonWork, errW := paths.GitCommonDir(dir)
+	commonRoot, errR := paths.GitCommonDir(root)
+	return errW == nil && errR == nil && resolveRealPath(commonWork) == resolveRealPath(commonRoot)
 }
 
 func (idx *Index) inScope(s Section, workdir string) bool {

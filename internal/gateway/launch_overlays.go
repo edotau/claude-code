@@ -324,17 +324,32 @@ func ensureAgyBashScripts(stateDir string) (string, string, error) {
 	return envPath, rcPath, nil
 }
 
-// geminiLaunchSetup wires SHELL and BASH_ENV exclusively on Antigravity sessions so bash loads OS rc/profile files.
+// resolveHarnessShell picks bash when available, falling back to /bin/sh on non-Windows so launches never use zsh.
+func resolveHarnessShell() (string, bool) {
+	if b := resolveAgyBash(); b != "" {
+		return b, true
+	}
+	if runtime.GOOS != "windows" && isExecutableFile("/bin/sh") {
+		return "/bin/sh", false
+	}
+	return "", false
+}
+
+// geminiLaunchSetup wires SHELL, CLAUDE_CODE_SHELL (on Claude) and BASH_ENV so launched agents always use bash or sh.
 func geminiLaunchSetup(t *launch.Target, parentEnv []string, dryRun bool) {
-	if t.Agent != route.AgentGemini {
+	shellLaunchSetup(t, parentEnv, dryRun)
+}
+
+func shellLaunchSetup(t *launch.Target, parentEnv []string, dryRun bool) {
+	shellBin, isBash := resolveHarnessShell()
+	if shellBin == "" {
 		return
 	}
-	bashBin := resolveAgyBash()
-	if bashBin == "" {
-		return
+	t.CapEnv = append(t.CapEnv, "SHELL="+shellBin)
+	if t.Agent == route.AgentClaude && lookupEnvValue(parentEnv, "CLAUDE_CODE_SHELL") == "" {
+		t.CapEnv = append(t.CapEnv, "CLAUDE_CODE_SHELL="+shellBin)
 	}
-	t.CapEnv = append(t.CapEnv, "SHELL="+bashBin)
-	if lookupEnvValue(parentEnv, "BASH_ENV") != "" {
+	if !isBash || lookupEnvValue(parentEnv, "BASH_ENV") != "" {
 		return
 	}
 	if dryRun {

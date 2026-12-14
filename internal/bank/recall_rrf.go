@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/platform/semroute"
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
@@ -83,6 +86,7 @@ func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.Recall
 		return res, err
 	}
 	applyRecallBudget(&res, req)
+	s.fillSectionSpans(res.Hits, terms, req.Query)
 	return res, nil
 }
 
@@ -428,13 +432,13 @@ func (s *Store) finish(
 	kept := make(map[string]bool, len(cands))
 	for rows.Next() {
 		var p, name, desc, typ, cat string
-		var modNS int64
+		var modNS, size int64
 		var isStale, otherRepo, matchRepo, matchProj bool
-		if err := rows.Scan(&p, &name, &desc, &typ, &cat, &modNS, &isStale, &otherRepo, &matchRepo, &matchProj); err != nil {
+		if err := rows.Scan(&p, &name, &desc, &typ, &cat, &modNS, &size, &isStale, &otherRepo, &matchRepo, &matchProj); err != nil {
 			return 0, err
 		}
 		have := cands[p]
-		have.hit.Name, have.hit.Description, have.typ, have.modNS, have.hit.Stale = name, desc, memo.NoteType(typ), modNS, isStale
+		have.hit.Name, have.hit.Description, have.typ, have.modNS, have.hit.Size, have.hit.Stale = name, desc, memo.NoteType(typ), modNS, size, isStale
 		chosenCat, matchesExplicit := selectDocCategory(cat, req.Category, inferred)
 		have.hit.Category = chosenCat
 		kept[p] = true
@@ -467,7 +471,7 @@ func finishQuery(req memo.RecallRequest, cands map[string]*candidate, boostScope
 		for p := range cands {
 			args = append(args, p)
 		}
-		return `SELECT d.path, d.name, d.description, d.type, ` + catExpr + `, d.mod_ns,
+		return `SELECT d.path, d.name, d.description, d.type, ` + catExpr + `, d.mod_ns, d.size,
 			EXISTS(SELECT 1 FROM links WHERE doc = d.path AND stale = 1),
 			EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo')
 			  AND NOT EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?),
@@ -479,7 +483,7 @@ func finishQuery(req memo.RecallRequest, cands map[string]*candidate, boostScope
 	for p := range cands {
 		args = append(args, p)
 	}
-	return `SELECT d.path, d.name, d.description, d.type, ` + catExpr + `, d.mod_ns,
+	return `SELECT d.path, d.name, d.description, d.type, ` + catExpr + `, d.mod_ns, d.size,
 		EXISTS(SELECT 1 FROM links WHERE doc = d.path AND stale = 1),
 		EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo')
 		  AND NOT EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?),
@@ -611,16 +615,172 @@ func categoryScale(have memo.FeedbackCategory, inferred []memo.FeedbackCategory)
 	return 1.0
 }
 
-// typeScale favors standing owner feedback over ephemeral reports when lexical and graph scores are close.
+// typeScale favors standing owner feedback and principles over ephemeral reports when scores are close.
 func typeScale(t memo.NoteType) float64 {
 	switch t {
-	case memo.NoteFeedback:
+	case memo.NoteFeedback, memo.NotePrinciple:
 		return 1.15
 	case memo.NoteReport:
 		return 0.85
 	default:
 		return 1.0
 	}
+}
+
+// SemanticRank ranks active notes in repo (plus Global) by semroute cosine similarity, keeping scores >= minCosine.
+func (s *Store) SemanticRank(ctx context.Context, query, repo string, limit int, minCosine float64) ([]string, error) {
+	if s == nil || s.sem == nil || strings.TrimSpace(query) == "" {
+		return nil, nil
+	}
+	q := s.sem.Embed(query)
+	if q == nil {
+		return nil, nil
+	}
+	if minCosine <= 0 {
+		minCosine = 0.52
+	}
+	if limit <= 0 {
+		limit = defaultLimit
+	}
+	rows, err := s.semanticDocRows(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	var routes []semroute.Route
+	for _, r := range rows {
+		if vec := s.sem.Embed(r.text); vec != nil {
+			routes = append(routes, semroute.Route{Key: r.path, Vec: vec})
+		}
+	}
+	ranked := semroute.Rank(q, routes)
+	out := make([]string, 0, min(limit, len(ranked)))
+	for _, sc := range ranked {
+		if sc.Score < minCosine || len(out) >= limit {
+			break
+		}
+		out = append(out, sc.Key)
+	}
+	return out, nil
+}
+
+type semDocRow struct{ path, text string }
+
+func (s *Store) semanticDocRows(ctx context.Context, repo string) ([]semDocRow, error) {
+	q := `SELECT d.path, d.name, d.description FROM docs d WHERE d.kind = 'note' AND d.path NOT LIKE 'archive/%'`
+	var args []any
+	if repo != "" {
+		q += ` AND (NOT EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo')
+		  OR EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?))`
+		args = append(args, repo)
+	}
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("bank: semantic docs: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []semDocRow
+	for rows.Next() {
+		var p, name, desc string
+		if err := rows.Scan(&p, &name, &desc); err != nil {
+			return nil, err
+		}
+		out = append(out, semDocRow{path: p, text: name + " " + desc})
+	}
+	return out, rows.Err()
+}
+
+// fillSectionSpans attaches the best-matching ## section heading and line span for multi-section or large notes.
+func (s *Store) fillSectionSpans(hits []memo.RecallHit, terms []string, query string) {
+	if s.dir == "" || (len(terms) == 0 && strings.TrimSpace(query) == "") {
+		return
+	}
+	var qVec []float32
+	if s.sem != nil && strings.TrimSpace(query) != "" {
+		qVec = s.sem.Embed(query)
+	}
+	for i := range hits {
+		h := &hits[i]
+		if h.Size <= 4096 && !strings.HasPrefix(h.Path, "feedback/") &&
+			!strings.HasPrefix(h.Path, "reports/") && !strings.HasPrefix(h.Path, "principles/") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(s.dir, filepath.FromSlash(h.Path)))
+		if err != nil {
+			continue
+		}
+		h.Section, h.StartLine, h.EndLine = bestMarkdownSection(string(raw), terms, qVec, s.sem)
+	}
+}
+
+type mdSection struct {
+	heading    string
+	start, end int
+	body       string
+}
+
+func bestMarkdownSection(raw string, terms []string, qVec []float32, sem *semroute.Table) (string, int, int) {
+	secs := splitMarkdownSections(raw)
+	if len(secs) == 0 {
+		return "", 0, 0
+	}
+	bestIdx, bestScore := -1, 0.0
+	for i, sec := range secs {
+		sc := scoreSectionMatch(sec, terms, qVec, sem)
+		if sc > bestScore {
+			bestIdx, bestScore = i, sc
+		}
+	}
+	if bestIdx < 0 {
+		return "", 0, 0
+	}
+	return secs[bestIdx].heading, secs[bestIdx].start, secs[bestIdx].end
+}
+
+func splitMarkdownSections(raw string) []mdSection {
+	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	var secs []mdSection
+	var cur *mdSection
+	var buf strings.Builder
+	fenced := false
+	for i, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			fenced = !fenced
+		}
+		if !fenced && (strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### ")) {
+			if cur != nil {
+				cur.end, cur.body = i, buf.String()
+				secs = append(secs, *cur)
+				buf.Reset()
+			}
+			cur = &mdSection{heading: strings.TrimSpace(strings.TrimLeft(line, "# ")), start: i + 1}
+		}
+		if cur != nil {
+			buf.WriteString(line)
+			buf.WriteByte('\n')
+		}
+	}
+	if cur != nil {
+		cur.end, cur.body = len(lines), buf.String()
+		secs = append(secs, *cur)
+	}
+	return secs
+}
+
+func scoreSectionMatch(sec mdSection, terms []string, qVec []float32, sem *semroute.Table) float64 {
+	low := strings.ToLower(sec.heading + "\n" + sec.body)
+	score := 0.0
+	for _, t := range terms {
+		if strings.Contains(low, t) {
+			score += 1.0
+		}
+	}
+	if sem != nil && len(qVec) > 0 {
+		excerpt := sec.heading + " " + textx.Truncate(sec.body, 400)
+		if cos := semroute.Cosine(qVec, sem.Embed(excerpt)); cos >= 0.45 {
+			score += cos * 2.5
+		}
+	}
+	return score
 }
 
 // recencyDecay halves a note's recency weight every recencyHalfLifeHours of age; a future mtime counts as new.

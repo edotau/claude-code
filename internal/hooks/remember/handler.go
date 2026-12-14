@@ -19,6 +19,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/redact"
+	"github.com/edotau/claude-code/internal/platform/semroute"
 )
 
 // Defaults for the zero fields of Options.
@@ -204,12 +205,27 @@ func notify(text string) event.HookDecision {
 	return event.HookDecision{Action: event.ActionNotify, SystemMessage: text}
 }
 
-// openRead opens the bank read-only; a missing database returns nil, nil so callers skip quietly.
+// openRead opens the bank read-only and attaches the shared semroute table when installed; missing DB skips quietly.
 func (h *handler) openRead() (*bank.Store, error) {
 	if _, err := os.Stat(h.opts.DBPath); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
-	return bank.OpenReadOnly(h.opts.MemoryDir, h.opts.DBPath)
+	store, err := bank.OpenReadOnly(h.opts.MemoryDir, h.opts.DBPath)
+	if err == nil && store != nil {
+		store.SetSemroute(h.semanticTable())
+	}
+	return store, err
+}
+
+func (h *handler) semanticTable() *semroute.Table {
+	if h.opts.StateDir == "" {
+		return nil
+	}
+	tbl, err := semroute.Shared(semroute.DefaultPath(h.opts.StateDir))
+	if err != nil {
+		return nil
+	}
+	return tbl
 }
 
 // memState is <StateDir>/memory, where the module's own files live beside memory.db.
