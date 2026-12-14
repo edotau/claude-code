@@ -99,6 +99,27 @@ claude-code plan check <draft> [--format json]    # stage (context|decide|tasks|
   frontmatter keys, required sections, template lines left in place, task blocks without `owns` or `verify`,
   undeclared gates. A template edit changes the check with no build, and nothing is stored beside the draft.
 
+## Widening an order's owns (`needs_owns`)
+
+A plan order edits only the paths in its `owns`. When a change needs another path (a signature change reaching a
+caller outside `owns`), the leaf stops before editing it and hands back `NEEDS_CONTEXT` with the paths in
+`needs_owns` (`subagents.Handback.NeedsOwns`). `internal/workflow` acts on that field once per order per run; the
+summary text is never parsed:
+
+| Requested paths | Result |
+| --- | --- |
+| Repository-relative, not root-shared, and no live order owns an overlapping path | `Order.Owns` gains the paths and the same order is dispatched again once; the run log records `widened owns: <paths>` |
+| A pending, ready or running order owns an overlapping path | The order is recorded as `stopped` with `waiting on [<orders>] for owns: <paths>`, then runs again widened once every owner has passed |
+| A root-shared path (`go.mod`, `go.sum`, `internal/assets/layers.toml`, `README.md`, `Makefile`, `CLAUDE.md`, `internal/cli/root.go`), a path outside the repository, or a second request in the same run | The order stops with the reason naming the paths, as for any `NEEDS_CONTEXT` hand-back |
+
+- An owner that ends without passing ends the wait and the waiting order stays stopped.
+- A path owned only by an order that already follows the requester (through dependencies or another wait) is granted,
+  since that order has not run yet and the wait would deadlock.
+- The second dispatch reuses the order's lane and metadata ref instead of creating one, and the lane's recorded
+  `Owns` is rewritten to the widened set (`planLanes.syncOwns`, `internal/cli/order_run.go`), so the landing commits
+  the added files.
+- The field's contract and the leaf's side of it: [agents.md](agents.md#the-one-contract-internalcoresubagents).
+
 ## Worktree Lanes & Speculative Merge Train (`internal/dispatch/lane`)
 
 Parallel tasks and isolated edits run in linked git worktrees under `~/worktrees/<repo>/<lane>`:

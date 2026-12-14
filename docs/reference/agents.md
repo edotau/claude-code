@@ -84,6 +84,12 @@ Every driver implements `Driver`:
 `LaunchSpec` is fully resolved: route, workdir, prompt, tools, live, budget, ability plans. A driver selects no route
 and reads no credential; `Env` is launch-only and never reaches a record. `Wait` returns partial output on failure.
 
+A hand-back (`subagents.Handback`) whose change needs a path outside its order's `owns` stops before editing that
+path and returns status `NEEDS_CONTEXT` with each repo-relative path in `needs_owns` (omitted otherwise).
+`HandbackShape` shows the field to the leaf and the Report Contract in `agents/claude.md` states the rule. The
+scheduler reads the field, never the summary; the widening rule is in
+[workflow.md](workflow.md#widening-an-orders-owns-needs_owns).
+
 ## Drivers and their runners (`internal/driver/*`)
 
 | Package | Agent | Runners | Mechanism |
