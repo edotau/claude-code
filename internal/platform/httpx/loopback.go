@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 )
@@ -14,8 +15,10 @@ var ErrNonLoopback = errors.New("non-loopback HTTP destination")
 
 // IP literals are checked without DNS; the whole IPv4 loopback range and mapped IPv6 forms are local.
 func IsLoopbackHost(host string) bool {
-	if name, _, err := net.SplitHostPort(host); err == nil {
-		host = name
+	if strings.Contains(host, ":") {
+		if name, _, err := net.SplitHostPort(host); err == nil {
+			host = name
+		}
 	}
 	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
 		host = host[1 : len(host)-1]
@@ -23,8 +26,9 @@ func IsLoopbackHost(host string) bool {
 	if isLocalhost(host) {
 		return true
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	ip, err := netip.ParseAddr(host)
+	// Scoped addresses remain excluded, matching net.ParseIP semantics.
+	return err == nil && ip.Zone() == "" && ip.IsLoopback()
 }
 
 func NewLoopbackClient(timeout time.Duration) *http.Client {
