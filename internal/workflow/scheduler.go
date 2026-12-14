@@ -157,7 +157,7 @@ func (r *scheduling) fill(
 			doneCh <- orderDone{key: key, state: st, err: err}
 		}()
 	}
-	for _, p := range r.releaseParked(limit - len(inFlight)) {
+	for _, p := range r.releaseParked(inFlight, limit-len(inFlight)) {
 		launch(p.order.Key, func() (status.WorkStatus, error) { return r.rerunParked(ctx, p) })
 	}
 	for _, o := range r.readyOrdersFor(states, inFlight) {
@@ -403,14 +403,14 @@ func (r *scheduling) followsLocked(key, target ids.OrderKey, seen map[ids.OrderK
 	return false
 }
 
-// releaseParked returns up to room parked orders whose owners all passed; an owner that did not pass ends the wait.
-func (r *scheduling) releaseParked(room int) []*parkedOrder {
+// releaseParked returns up to room parked orders not in flight whose owners all passed; a failed owner ends the wait.
+func (r *scheduling) releaseParked(inFlight map[ids.OrderKey]bool, room int) []*parkedOrder {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []*parkedOrder
 	for _, o := range r.run.Orders {
 		p := r.parked[o.Key]
-		if p == nil || len(out) == room {
+		if p == nil || inFlight[o.Key] || len(out) == room {
 			continue
 		}
 		pending, failed := false, false
