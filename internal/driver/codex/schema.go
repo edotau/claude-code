@@ -5,8 +5,7 @@ import (
 	"slices"
 )
 
-// strictSchema rewrites a JSON Schema into the form codex's --output-schema sends with strict mode on: every object
-// lists all its properties as required, and a property that was optional becomes nullable.
+// strictSchema makes every property required and the optional ones nullable, as codex strict output needs.
 func strictSchema(raw []byte) ([]byte, error) {
 	var s map[string]any
 	if err := json.Unmarshal(raw, &s); err != nil {
@@ -65,8 +64,7 @@ func nullable(p map[string]any) {
 	}
 }
 
-// relaxAnswer drops the null values strict mode made codex write for optional properties, so the answer validates
-// against the caller's original schema; an answer or schema that does not parse is returned unchanged.
+// relaxAnswer drops the nulls strict mode wrote for optional properties so the answer fits the original schema.
 func relaxAnswer(schema []byte, answer string) string {
 	var s map[string]any
 	var v any
