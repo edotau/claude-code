@@ -50,6 +50,7 @@ func memorySpec() verb.Spec {
 			{Name: "reindex", Group: "INDEX", Summary: "scan the notes directory and update memory.db and MEMORY.md", Run: runMemoryReindex},
 			{Name: "update", Group: "INDEX", Summary: "reindex, rewrite MEMORY.md and report stale citations", Run: runMemoryUpdate},
 			{Name: "archive", Group: "NOTES", Summary: "offload, list or restore memory/archive bundles via rclone", Run: runMemoryArchive},
+			{Name: "handoff", Group: "NOTES", Summary: "list, close or address plan handoffs (list|done|targets)", Run: runMemoryHandoff},
 			{Name: "recall", Group: "NOTES", Summary: "search and rank notes by lexical, code-link and scope signals", Run: runMemoryRecall},
 			{Name: "remember", Group: "NOTES", Summary: "save a note and reindex", Run: runMemoryRemember},
 			{Name: "search", Group: "NOTES", Summary: "ranked note search", Run: runMemorySearch},
