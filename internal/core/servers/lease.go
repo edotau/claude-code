@@ -15,11 +15,12 @@ const (
 	HeaderTargetProfile = "X-Harness-Target-Profile"
 )
 
-// Lease is one use of a leased server, seen from the server side.
+// Lease is one use of a leased server, seen from the server side; Owner is the plan task the dispatch works on.
 type Lease struct {
-	ID        string         `json:"id"`                   // the server's session id
-	Lease     string         `json:"lease"`                // the lease tag; the proxy path /d/<tag> maps to Dispatch
-	Dispatch  ids.DispatchID `json:"dispatch"`             // the dispatch this lease serves
+	ID        string         `json:"id"`       // the server's session id
+	Lease     string         `json:"lease"`    // the lease tag; the proxy path /d/<tag> maps to Dispatch
+	Dispatch  ids.DispatchID `json:"dispatch"` // the dispatch this lease serves
+	Owner     ids.TaskRef    `json:"owner,omitempty"`
 	Try       int            `json:"try,omitempty"`        // dispatch retry attempt
 	AgentType string         `json:"agent_type,omitempty"` // canonical roster agent type for logs and views
 	Profile   string         `json:"profile,omitempty"`    // target route profile for warm-slot proxy routing
@@ -29,9 +30,10 @@ type Lease struct {
 	Path      LeasePath      `json:"path,omitempty"` // leased on a warm server, or cold after a warm miss
 }
 
-// LeaseRequest asks for a guarded server session for one run.
+// LeaseRequest asks for a guarded server session for one run; Owner is the plan task the dispatch works on.
 type LeaseRequest struct {
 	Dispatch  ids.DispatchID  `json:"dispatch"`
+	Owner     ids.TaskRef     `json:"owner,omitempty"`
 	Try       int             `json:"try,omitempty"`
 	AgentType string          `json:"agent_type,omitempty"`
 	Profile   string          `json:"profile,omitempty"` // target route profile carried into the granted Lease
