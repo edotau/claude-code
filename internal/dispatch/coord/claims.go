@@ -121,16 +121,16 @@ func normalizeClaim(c subagents.Claim) (subagents.Claim, error) {
 	} else {
 		c.At = c.At.UTC()
 	}
-	c.Holder, c.OwnerStart = ensureHolderIdentity(c.Holder, c.OwnerStart)
+	c.Holder, c.HolderStart = ensureHolderIdentity(c.Holder, c.HolderStart)
 	return c, nil
 }
 
-func ensureHolderIdentity(holder, ownerStart string) (string, string) {
+func ensureHolderIdentity(holder, holderStart string) (string, string) {
 	holder = strings.TrimSpace(holder)
-	ownerStart = strings.TrimSpace(ownerStart)
+	holderStart = strings.TrimSpace(holderStart)
 	pid, hasPID := parseHolderPID(holder)
 	if !hasPID {
-		if pidFromStart, _, ok := splitPIDStart(ownerStart); ok {
+		if pidFromStart, _, ok := splitPIDStart(holderStart); ok {
 			pid, hasPID = pidFromStart, true
 		}
 	}
@@ -141,20 +141,20 @@ func ensureHolderIdentity(holder, ownerStart string) (string, string) {
 			hasPID = true
 		}
 	}
-	if ownerStart == "" && pid > 0 {
+	if holderStart == "" && pid > 0 {
 		if token, err := proc.StartTime(pid); err == nil {
 			if hasPID {
-				ownerStart = token
+				holderStart = token
 			} else {
-				ownerStart = strconv.Itoa(pid) + "@" + token
+				holderStart = strconv.Itoa(pid) + "@" + token
 			}
 		}
 	}
-	return holder, ownerStart
+	return holder, holderStart
 }
 
-func splitPIDStart(ownerStart string) (int, string, bool) {
-	prefix, rest, ok := strings.Cut(strings.TrimSpace(ownerStart), "@")
+func splitPIDStart(holderStart string) (int, string, bool) {
+	prefix, rest, ok := strings.Cut(strings.TrimSpace(holderStart), "@")
 	if !ok || rest == "" {
 		return 0, "", false
 	}
@@ -182,7 +182,7 @@ func parseHolderPID(holder string) (int, bool) {
 }
 
 func claimHolderAlive(c subagents.Claim) bool {
-	if pid, start, ok := splitPIDStart(c.OwnerStart); ok {
+	if pid, start, ok := splitPIDStart(c.HolderStart); ok {
 		return proc.Alive(pid, start)
 	}
 	pid, ok := parseHolderPID(c.Holder)
@@ -192,7 +192,7 @@ func claimHolderAlive(c subagents.Claim) bool {
 	if !ok {
 		return true
 	}
-	start := strings.TrimSpace(c.OwnerStart)
+	start := strings.TrimSpace(c.HolderStart)
 	if start == "" {
 		start, _ = proc.StartTime(pid)
 	}

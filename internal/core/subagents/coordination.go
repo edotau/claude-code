@@ -1,6 +1,7 @@
 package subagents
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
@@ -22,15 +23,31 @@ func (k ClaimKind) IsValid() bool { return k == ClaimFile || k == ClaimOrder || 
 
 // Claim reports who is working on a subject; it never reserves or counts a concurrency slot.
 type Claim struct {
-	Schema     int       `json:"schema"`
-	Kind       ClaimKind `json:"kind"`
-	Subject    string    `json:"subject"`
-	Holder     string    `json:"holder"`
-	AgentID    string    `json:"agent_id,omitempty"` // opaque subagent or dispatch ID, not route.AgentID
-	Trace      *Trace    `json:"trace,omitempty"`
-	At         time.Time `json:"at"`
-	OwnerStart string    `json:"owner_start,omitempty"`
-	Released   bool      `json:"released,omitempty"` // releases the earlier matching kind, subject and holder
+	Schema      int       `json:"schema"`
+	Kind        ClaimKind `json:"kind"`
+	Subject     string    `json:"subject"`
+	Holder      string    `json:"holder"`
+	AgentID     string    `json:"agent_id,omitempty"` // opaque subagent or dispatch ID, not route.AgentID
+	Trace       *Trace    `json:"trace,omitempty"`
+	At          time.Time `json:"at"`
+	HolderStart string    `json:"holder_start,omitempty"`
+	Released    bool      `json:"released,omitempty"` // releases the earlier matching kind, subject and holder
+}
+
+// UnmarshalJSON decodes a claim and maps a legacy owner_start row onto HolderStart.
+func (c *Claim) UnmarshalJSON(b []byte) error {
+	type plain Claim
+	aux := struct {
+		*plain
+		LegacyOwnerStart string `json:"owner_start,omitempty"`
+	}{plain: (*plain)(c)}
+	if err := json.Unmarshal(b, &aux); err != nil {
+		return err
+	}
+	if c.HolderStart == "" {
+		c.HolderStart = aux.LegacyOwnerStart
+	}
+	return nil
 }
 
 // MessageType identifies a coordination message's purpose.
