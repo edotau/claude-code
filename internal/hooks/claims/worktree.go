@@ -2,11 +2,13 @@ package claims
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 )
@@ -32,6 +34,9 @@ func (h *handler) claim(in event.HookInput) string {
 	claim := subagents.Claim{
 		Kind: subagents.ClaimFile, Subject: subject,
 		Holder: fmt.Sprintf("%d:%s", h.ownerPID, in.SessionID), AgentID: in.AgentID, HolderStart: holderStart,
+	}
+	if ref := ids.TaskRef(strings.TrimSpace(os.Getenv(subagents.OwnerEnv))); ref.IsValid() {
+		claim.Trace = &subagents.Trace{Owner: ref}
 	}
 	peers, err := h.store.Claim(claim)
 	if err != nil {
@@ -62,6 +67,9 @@ func overlapNote(subject string, claims []subagents.Claim) string {
 		peer := claim.Holder
 		if claim.AgentID != "" {
 			peer += " (agent " + claim.AgentID + ")"
+		}
+		if claim.Trace != nil && claim.Trace.Owner != "" {
+			peer += " on " + string(claim.Trace.Owner)
 		}
 		peers = append(peers, peer)
 	}
