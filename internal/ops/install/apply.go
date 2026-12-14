@@ -13,7 +13,61 @@ import (
 
 // Apply runs Plan and returns one result per step; a failed step does not stop later ones.
 func Apply(ctx context.Context, o Options) []Step {
-	return execute(ctx, o, Plan(o))
+	steps := execute(ctx, o, Plan(o))
+	if s := settlePlans(ctx, o.ConfigDir); s != nil {
+		steps = append(steps, *s)
+	}
+	return steps
+}
+
+// KindSettle is the step that gives an existing <config>/plans directory its local git history.
+const KindSettle Kind = "settle"
+
+// settlePlans runs git init, writes .gitignore and makes one commit in <config>/plans when it has no .git.
+func settlePlans(ctx context.Context, configDir string) *Step {
+	dir := filepath.Join(configDir, "plans")
+	if configDir == "" {
+		return nil
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return nil
+	}
+	s := &Step{Kind: KindSettle, Name: "plans", Path: dir, Status: Unchanged}
+	start := time.Now()
+	defer func() { s.Duration = time.Since(start) }()
+	if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+		return s
+	}
+	if err := initPlansRepo(ctx, dir); err != nil {
+		s.Status, s.Reason = Failed, err.Error()
+		return s
+	}
+	s.Status, s.Reason = Installed, "git init, first commit"
+	return s
+}
+
+func initPlansRepo(ctx context.Context, dir string) error {
+	host, _ := os.Hostname()
+	host, _, _ = strings.Cut(host, ".")
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(".DS_Store\n"), 0o644); err != nil {
+		return err
+	}
+	identity := []string{"-c", "commit.gpgsign=false"}
+	if exec.CommandContext(ctx, "git", "config", "user.email").Run() != nil {
+		identity = append(identity, "-c", "user.name=claude-code", "-c", "user.email=claude-code@localhost")
+	}
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"},
+		{"add", "-A"},
+		append(identity, "commit", "-q", "-m", "settle: "+host),
+	} {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("git %s: %w: %s", args[len(args)-1], err, tail(out))
+		}
+	}
+	return nil
 }
 
 // ApplyLinks plans and applies only the given links.
