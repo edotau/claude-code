@@ -1098,7 +1098,7 @@ export const register: Register = on => {
   // native `AgentRow`, and optionally prefix `props.label` inline while leaving the native row interactive.
   on('ui.render', { component: 'AgentRow' }, async ($, e, next) => {
     const liveModel = e.props.lastRequest?.model ?? e.props.model
-    const nextLabel =
+    const text =
       tools.agentRowLabellers.size > 0
         ? agentRowLabelOf(tools.agentRowLabellers, {
             id: e.props.id,
@@ -1106,10 +1106,13 @@ export const register: Register = on => {
             description: e.props.description,
             label: e.props.label,
             status: e.props.status,
+            tokens: e.props.tokenCount,
+            startedAt: e.props.startTime,
             ...(liveModel !== undefined && liveModel !== '' ? { model: liveModel } : {}),
           })
         : undefined
-    const base = nextLabel !== undefined && nextLabel !== e.props.label ? { ...e, props: { ...e.props, label: nextLabel } } : e
+    const body = text?.body !== undefined && e.props.body === undefined ? { body: text.body } : {}
+    const base = text !== undefined ? { ...e, props: { ...e.props, label: text.label, ...body } } : e
     let extra: readonly string[] = []
     try {
       const all = await read($, agentRows)

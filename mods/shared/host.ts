@@ -100,8 +100,12 @@ export type AgentRowView = {
   readonly label: string
   readonly status: string
   readonly model?: string
+  readonly tokens: number
+  readonly startedAt: number
 }
-export type AgentRowLabeller = (row: AgentRowView) => string | undefined
+// `body`, when set, replaces the engine's columns (name, label, tokens, age) with one line of the mod's own.
+export type AgentRowText = { readonly label: string; readonly body?: string }
+export type AgentRowLabeller = (row: AgentRowView) => AgentRowText | undefined
 
 // A collapsed message row from another party, as a labeller sees it: the sender the row names and the body it carries.
 // A labeller answers what to show after the sender's name; undefined leaves the engine's row as it is.
@@ -649,11 +653,14 @@ export const labelOf = (labellers: ReadonlySet<MessageLabeller>, row: MessageRow
   return undefined
 }
 
-export const agentRowLabelOf = (labellers: ReadonlySet<AgentRowLabeller>, row: AgentRowView): string | undefined => {
+export const agentRowLabelOf = (
+  labellers: ReadonlySet<AgentRowLabeller>,
+  row: AgentRowView,
+): AgentRowText | undefined => {
   for (const labeller of labellers) {
     try {
-      const label = labeller(row)
-      if (label !== undefined && label !== '') return label
+      const text = labeller(row)
+      if (text !== undefined && text.label !== '') return text
     } catch {
       // A broken agent-row labeller leaves the engine's native label intact (R40).
     }

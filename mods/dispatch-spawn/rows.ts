@@ -94,6 +94,25 @@ export const formatNativeAgentLabel = (
   return body === '' ? cleanModel : `${cleanModel}: ${body}`
 }
 
+// Agent-type column width: one tab stop past the longest roster name (`opencode`), so every row's model lines up.
+const TYPE_COLUMN = 10
+
+// One agent row drawn whole: `<type>` padded to a tab stop, `<model>: <activity>`, then tokens and age.
+export const formatAgentRowBody = (
+  agentType: string,
+  label: string,
+  tokens: number,
+  startedAt: number,
+  now: number,
+): string => {
+  const type = agentType.trim() || '?'
+  const parts = [`${type.padEnd(Math.max(TYPE_COLUMN, type.length + 1))}${label}`]
+  if (tokens > 0) parts.push(`${tokens.toLocaleString('en-US')} tokens`)
+  const age = startedAt > 0 ? formatAge(now - startedAt) : ''
+  if (age !== '') parts.push(age)
+  return parts.join(' · ')
+}
+
 export const receiptDirOf = (host: Host): string => {
   const root = host.files.pluginRoot().replace(/\/+$/, '')
   return root === '' ? '' : `${root}/.runtime/agent-names`

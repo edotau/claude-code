@@ -33,8 +33,8 @@ import {
   type StreamHandle,
 } from '../shared/host'
 import {
-  formatAge, formatNativeAgentLabel, idsIn, ingestTailDoc, newTailBuffer, parseRowMode, parseSpawn, readFailure,
-  resolveTierModel, sweepAgentReceipts, THIN_WRAPPERS, visibleTailLines, writeAgentReceipt, writeModeReceipt,
+  formatAge, formatAgentRowBody, formatNativeAgentLabel, idsIn, ingestTailDoc, newTailBuffer, parseRowMode, parseSpawn,
+  readFailure, resolveTierModel, sweepAgentReceipts, THIN_WRAPPERS, visibleTailLines, writeAgentReceipt, writeModeReceipt,
   type SpawnRequest, type SubagentRowMode, type TailBuffer, type TierDefaults,
 } from './rows'
 
@@ -601,7 +601,8 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     if (rowMode !== 'native') return undefined
     const model = resolvedModelFor(row.id, row.type, row.description, row.model)
     if (model === '') return undefined
-    return formatNativeAgentLabel(model, row.type, row.label, row.description)
+    const label = formatNativeAgentLabel(model, row.type, row.label, row.description)
+    return { label, body: formatAgentRowBody(row.type, label, row.tokens, row.startedAt, Date.now()) }
   }
 
   const setRowMode = (next: SubagentRowMode): string => {
