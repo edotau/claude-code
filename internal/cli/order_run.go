@@ -455,7 +455,7 @@ func (p *planLanes) open(ctx context.Context, ord subagents.Order) (subagents.La
 	return ln, nil
 }
 
-// syncOwns rewrites a reused lane's recorded Owns to the re-dispatched order's, so a widened order lands what it edited.
+// syncOwns rewrites a reused lane's recorded Owns to the re-dispatched order's so a widened order lands its edits.
 func (p *planLanes) syncOwns(ctx context.Context, ln subagents.Lane, owns []string) (subagents.Lane, error) {
 	if slices.Equal(ln.Owns, owns) {
 		return ln, nil
