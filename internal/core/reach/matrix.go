@@ -104,12 +104,16 @@ func (c Cell) PrincipalID() CellID {
 
 // Complete refuses a cell with any coordinate unset or malformed.
 func (c Cell) Complete() error {
+	return c.complete(false)
+}
+
+func (c Cell) complete(modelChecked bool) error {
 	pOK := c.Provider.Valid()
 	profOK := c.Profile.Valid()
 	hostOK := strings.TrimSpace(c.Host) != ""
 	authOK := c.Auth.Valid()
 	grpOK := c.Group == GroupServing || c.Group == GroupGateway
-	modOK := c.Model.Valid()
+	modOK := modelChecked || c.Model.Valid()
 	if pOK && profOK && hostOK && authOK && grpOK && modOK {
 		return nil
 	}
@@ -119,9 +123,12 @@ func (c Cell) Complete() error {
 	}.err("cell " + string(c.ID()))
 }
 
-type cellModelNorm struct {
-	group Group
-	model route.ModelID
+func (p ProfileRef) cell(m route.ModelID) Cell {
+	group := GroupServing
+	if rest, ok := strings.CutPrefix(string(m), "system.ai."); ok {
+		group, m = GroupGateway, route.ModelID(rest)
+	}
+	return Cell{Provider: p.Provider, Profile: p.Profile, Host: p.Host, Auth: p.Auth, Group: group, Model: m}
 }
 
 type profileKey struct {
@@ -135,52 +142,38 @@ func (in MatrixInput) Complete() error {
 	if in.Schema != MatrixSchema || len(in.Profiles) == 0 || len(in.Models) == 0 {
 		return fmt.Errorf("matrix input: want schema %d, at least one profile and one model", MatrixSchema)
 	}
-	var stackNorms [16]cellModelNorm
-	norms := stackNorms[:0]
-	if len(in.Models) > len(stackNorms) {
-		norms = make([]cellModelNorm, 0, len(in.Models))
-	}
-	for _, m := range in.Models {
-		group := GroupServing
-		if rest, ok := strings.CutPrefix(string(m), "system.ai."); ok {
-			group, m = GroupGateway, route.ModelID(rest)
-		}
-		norms = append(norms, cellModelNorm{group: group, model: m})
-	}
-	if err := in.checkFirstProfileModels(norms); err != nil {
+	p := in.Profiles[0]
+	first := p.cell(in.Models[0])
+	if err := first.Complete(); err != nil {
 		return err
 	}
-	return in.checkOtherProfiles(norms[0])
-}
-
-func (in MatrixInput) checkFirstProfileModels(norms []cellModelNorm) error {
-	p0 := in.Profiles[0]
-	var seenMap map[cellModelNorm]struct{}
-	if len(norms) > 16 {
-		seenMap = make(map[cellModelNorm]struct{}, len(norms))
+	// The raw id uniquely encodes both group and model, including the gateway prefix.
+	var seen map[route.ModelID]struct{}
+	if len(in.Models) > 16 {
+		seen = make(map[route.ModelID]struct{}, len(in.Models))
+		seen[in.Models[0]] = struct{}{}
 	}
-	for j, nm := range norms {
-		c := Cell{Provider: p0.Provider, Profile: p0.Profile, Host: p0.Host, Auth: p0.Auth, Group: nm.group, Model: nm.model}
-		if err := c.Complete(); err != nil {
-			return err
+	for i := 1; i < len(in.Models); i++ {
+		m := in.Models[i]
+		c := p.cell(m)
+		if !c.Model.Valid() {
+			return c.Complete()
 		}
-		if seenMap != nil {
-			if _, dup := seenMap[nm]; dup {
-				return fmt.Errorf("matrix input: %s is listed twice", c.ID())
-			}
-			seenMap[nm] = struct{}{}
-			continue
+		var dup bool
+		if seen == nil {
+			dup = slices.Contains(in.Models[:i], m)
+		} else {
+			_, dup = seen[m]
+			seen[m] = struct{}{}
 		}
-		for k := range j {
-			if norms[k] == nm {
-				return fmt.Errorf("matrix input: %s is listed twice", c.ID())
-			}
+		if dup {
+			return fmt.Errorf("matrix input: %s is listed twice", c.ID())
 		}
 	}
-	return nil
+	return in.checkOtherProfiles(first)
 }
 
-func (in MatrixInput) checkOtherProfiles(first cellModelNorm) error {
+func (in MatrixInput) checkOtherProfiles(first Cell) error {
 	if len(in.Profiles) <= 1 {
 		return nil
 	}
@@ -192,8 +185,9 @@ func (in MatrixInput) checkOtherProfiles(first cellModelNorm) error {
 	}
 	for i := 1; i < len(in.Profiles); i++ {
 		p := in.Profiles[i]
-		c := Cell{Provider: p.Provider, Profile: p.Profile, Host: p.Host, Auth: p.Auth, Group: first.group, Model: first.model}
-		if err := c.Complete(); err != nil {
+		c := Cell{Provider: p.Provider, Profile: p.Profile, Host: p.Host, Auth: p.Auth, Group: first.Group, Model: first.Model}
+		// The first cell already validated this group and model.
+		if err := c.complete(true); err != nil {
 			return err
 		}
 		key := profileKey{p.Provider, p.Profile, p.Auth}
@@ -218,11 +212,7 @@ func (in MatrixInput) Cells() []Cell {
 	cells := make([]Cell, 0, len(in.Profiles)*len(in.Models))
 	for _, p := range in.Profiles {
 		for _, m := range in.Models {
-			group := GroupServing
-			if rest, ok := strings.CutPrefix(string(m), "system.ai."); ok {
-				group, m = GroupGateway, route.ModelID(rest)
-			}
-			cells = append(cells, Cell{Provider: p.Provider, Profile: p.Profile, Host: p.Host, Auth: p.Auth, Group: group, Model: m})
+			cells = append(cells, p.cell(m))
 		}
 	}
 	return cells
