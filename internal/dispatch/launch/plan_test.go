@@ -272,11 +272,13 @@ func checkPiDrivers(t *testing.T, access Access, post func(name, rawURL string, 
 		if err != nil {
 			t.Fatalf("pi %s: BuildPoolModelsJSON: %v", tc.wire, err)
 		}
-		var doc map[string]map[string]map[string]any
+		var doc struct {
+			Providers map[string]map[string]any `json:"providers"`
+		}
 		if err := json.Unmarshal(raw, &doc); err != nil {
 			t.Fatalf("pi %s: unmarshal: %v", tc.wire, err)
 		}
-		base, _ := doc["providers"][pi.PoolProviderName(tc.wire, "prod")]["baseUrl"].(string)
+		base, _ := doc.Providers[pi.PoolProviderName(tc.wire, "prod")]["baseUrl"].(string)
 		post("pi-"+string(tc.wire), base+tc.suffix, tc.wire)
 	}
 }
