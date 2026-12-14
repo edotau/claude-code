@@ -388,11 +388,11 @@ func (w *wavesStep[T]) Run(ctx context.Context, b Brief[T]) (Result[T], error) {
 		touched = appendUnique(touched, res.Touched...)
 		overall = worse(overall, res.Status)
 		last = res
-		last.Leaves = concatLeaves(allLeaves...)
-		last.Touched = slices.Clone(touched)
 		last.Status = overall
 		last.ID = ""
 		if err != nil || res.Status == status.ResultFailed {
+			last.Leaves = concatLeaves(allLeaves...)
+			last.Touched = slices.Clone(touched)
 			return last, err
 		}
 		in = res.Output
@@ -400,6 +400,8 @@ func (w *wavesStep[T]) Run(ctx context.Context, b Brief[T]) (Result[T], error) {
 			nextBase, err := w.opts.NextBase(ctx, i, res)
 			if err != nil {
 				last.Status = status.ResultFailed
+				last.Leaves = concatLeaves(allLeaves...)
+				last.Touched = slices.Clone(touched)
 				return last, fmt.Errorf("pattern: wave %d next base: %w", i, err)
 			}
 			if nextBase != "" {
@@ -407,6 +409,8 @@ func (w *wavesStep[T]) Run(ctx context.Context, b Brief[T]) (Result[T], error) {
 			}
 		}
 	}
+	last.Leaves = concatLeaves(allLeaves...)
+	last.Touched = slices.Clone(touched)
 	return last, nil
 }
 
@@ -918,7 +922,7 @@ func (p *poolRun[T]) appendParentContext(nodeRun *subagents.Brief, parents []int
 		}
 	}
 	if len(extra) > 0 {
-		nodeRun.Context = append(append([]string(nil), nodeRun.Context...), extra...)
+		nodeRun.Context = slices.Concat(nodeRun.Context, extra)
 	}
 }
 
