@@ -3,6 +3,7 @@ package subagents
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/ids"
@@ -63,8 +64,13 @@ func (b Brief) Render() (string, error) {
 	if miss := b.Missing(); len(miss) > 0 {
 		return "", fmt.Errorf("brief is missing: %s", strings.Join(miss, ", "))
 	}
+	patch := ""
+	if !b.ReadOnly && strings.TrimSpace(b.Base) != "" {
+		patch = "\n" + patchContract + "\n"
+	}
 	var s strings.Builder
-	s.Grow(256 + len(b.Goal) + len(b.DoneCheck) + len(b.Owns)*32 + len(b.Context)*32)
+	items := len(b.Owns) + len(b.Context) + len(b.RuledOut)
+	s.Grow(256 + len(b.Goal) + len(b.DoneCheck) + len(b.OnBlock) + len(patch) + 32*items)
 	b.writeField(&s, labelGoal, b.Goal)
 	b.writeField(&s, labelRole, string(b.Role))
 	b.writeField(&s, labelDispatch, string(b.ID))
@@ -86,15 +92,11 @@ func (b Brief) Render() (string, error) {
 	}
 	b.writeField(&s, labelDoneCheck, b.DoneCheck)
 	b.writeField(&s, labelOnBlock, b.OnBlock)
-	if !b.ReadOnly && strings.TrimSpace(b.Base) != "" {
-		s.WriteByte('\n')
-		s.WriteString(patchContract)
-		s.WriteByte('\n')
-	}
+	s.WriteString(patch)
 	return s.String(), nil
 }
 
-func (Brief) writeField(s *strings.Builder, label, value string) {
+func (*Brief) writeField(s *strings.Builder, label, value string) {
 	if value = strings.TrimSpace(value); value != "" {
 		s.WriteString(label)
 		s.WriteString(": ")
@@ -103,7 +105,7 @@ func (Brief) writeField(s *strings.Builder, label, value string) {
 	}
 }
 
-func (Brief) writeList(s *strings.Builder, label string, items []string) {
+func (*Brief) writeList(s *strings.Builder, label string, items []string) {
 	if len(items) == 0 {
 		return
 	}
@@ -173,12 +175,16 @@ func (t BriefText) Brief() Brief {
 	cur := ""
 	for raw := range strings.SplitSeq(string(t), "\n") {
 		line := strings.TrimSpace(raw)
+		if line == "" {
+			cur = ""
+			continue
+		}
 		if label, value, ok := BriefText(line).label(); ok {
 			cur, line = label, value
-		} else if line == "" {
-			cur = ""
 		}
-		line = strings.TrimSpace(strings.TrimPrefix(line, "- "))
+		if item, ok := strings.CutPrefix(line, "- "); ok {
+			line = strings.TrimSpace(item)
+		}
 		if cur != "" && line != "" {
 			t.appendField(&b, &sc, cur, line)
 		}
@@ -266,14 +272,22 @@ func (t BriefText) containsFold(sub string) bool {
 
 // label splits a "Label: value" line for one of the brief's labels, whatever its case.
 func (t BriefText) label() (label, value string, ok bool) {
+	if strings.HasPrefix(string(t), "- ") {
+		return "", "", false
+	}
 	head, rest, found := strings.Cut(string(t), ":")
 	if !found || len(head) > len(labelDoneCheck) {
 		return "", "", false
 	}
-	for _, l := range [...]string{
+	labels := []string{
 		labelRole, labelGoal, labelOwns, labelContext, labelRuledOut,
 		labelRecall, labelDoneCheck, labelOnBlock, labelDispatch, labelBase,
-	} {
+	}
+	// Render uses canonical labels; only handwritten variants need case folding.
+	if slices.Contains(labels, head) {
+		return head, strings.TrimSpace(rest), true
+	}
+	for _, l := range labels {
 		if strings.EqualFold(head, l) {
 			return l, strings.TrimSpace(rest), true
 		}
@@ -332,8 +346,8 @@ func (t RecallText) Ref() RecallRef {
 			r.Kind, rest = k, after
 		}
 	}
-	if head, why, ok := strings.Cut(rest, "): "); ok {
-		rest, r.Why = head+")", why
+	if i := strings.Index(rest, "): "); i >= 0 {
+		rest, r.Why = rest[:i+1], rest[i+3:]
 	}
 	if i := strings.LastIndex(rest, " ("); i >= 0 && strings.HasSuffix(rest, ")") {
 		r.Path, rest = rest[i+2:len(rest)-1], rest[:i]
