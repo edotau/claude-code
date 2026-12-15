@@ -16,6 +16,9 @@ import (
 // strandedWindow bounds the first scan: the dispatch directory keeps thousands of finished records.
 const strandedWindow = 24 * time.Hour
 
+// strandedGrace re-reads records staged just before the mark and renamed in after it; markOnce drops repeats.
+const strandedGrace = 2 * time.Second
+
 // strandedTail is how much of a stranded run's partial output the notice quotes: the tail is where it stopped.
 const strandedTail = 400
 
@@ -49,35 +52,34 @@ func isStranded(dir string, d subagents.Dispatch) bool {
 	return d.SessionID == "" || err == nil
 }
 
-// changedRecords reads records written since the scan mark, moving it on a first scan, a newer record or a future mark.
+// changedRecords reads records written since the scan mark; a folder untouched since the mark holds none.
 func changedRecords(dir, mark string) []subagents.Dispatch {
-	since := time.Now().Add(-strandedWindow)
-	info, markErr := os.Stat(mark)
-	if markErr == nil {
-		since = info.ModTime()
-	}
 	now := time.Now()
+	since := now.Add(-strandedWindow)
+	if last, err := os.Stat(mark); err == nil && !last.ModTime().After(now) {
+		since = last.ModTime().Add(-strandedGrace)
+		if folder, err := os.Stat(dir); err != nil || folder.ModTime().Before(last.ModTime()) {
+			return nil
+		}
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
 	var out []subagents.Dispatch
-	advance := markErr != nil || since.After(now)
 	for _, e := range entries {
-		name := e.Name()
-		if !strings.HasSuffix(name, ".json") {
+		if !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
 		if info, err := e.Info(); err != nil || info.ModTime().Before(since) {
 			continue
 		}
-		advance = true
 		var d subagents.Dispatch
-		if raw, err := os.ReadFile(filepath.Join(dir, name)); err == nil && json.Unmarshal(raw, &d) == nil {
+		if raw, err := os.ReadFile(filepath.Join(dir, e.Name())); err == nil && json.Unmarshal(raw, &d) == nil {
 			out = append(out, d)
 		}
 	}
-	if advance && os.MkdirAll(filepath.Dir(mark), 0o700) == nil {
+	if os.MkdirAll(filepath.Dir(mark), 0o700) == nil {
 		_ = os.WriteFile(mark, nil, 0o600)
 		_ = os.Chtimes(mark, now, now)
 	}
