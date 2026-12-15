@@ -202,12 +202,12 @@ files over 14 days go to `memory/archive/handoffs/` as before. Rotation is local
   with session-scoped scratch entries (`Remember`/`Recall`/`ClearSession`), LRU root-session eviction
   (`SetMaxSessions`), and copy-on-write `ForkSession`/`CommitSession` so parallel workflow `fan_out` slices isolate
   writes until they pass (`workflow run --auto-memory --session <id>`).
-- **Pluggable backends (`internal/dbsqlx`):** `dbsqlx.Open` and `dbsqlx.OpenWith` provide optional `sqlite`, `chromem`,
-  `pgvector`, and `memory` backends with OpenAI/Ollama embedders, document ingestion, token-budgeted `BuildContext`,
-  and bounded `GetHistory` (selected in workflow runs via `CLAUDE_CODE_MEMORY_PROVIDER`,
-  `CLAUDE_CODE_MEMORY_CONNECTION` and `CLAUDE_EMBED_*`). Backends implement `memo.SchemaInitializer` (`InitSchema`), expose handle getters (`DB()`,
-  `Schema()`, `Pool()`), and honor `memo.BackendConfig.Setup` (`memo.BackendSetup` / `dbsqlx.SetupHook`) for custom
-  post-open setup or overriding schema migrations.
+- **Pluggable backends (`internal/dbsqlx`):** `dbsqlx.Open` and `dbsqlx.OpenWith` provide optional `sqlite`,
+  `chromem`, `pgvector`, and `memory` backends with OpenAI/Ollama embedders, document ingestion, token-budgeted
+  `BuildContext`, and bounded `GetHistory` (selected in workflow runs via `CLAUDE_CODE_MEMORY_PROVIDER`,
+  `CLAUDE_CODE_MEMORY_CONNECTION` and `CLAUDE_EMBED_*`). Backends implement `memo.SchemaInitializer` (`InitSchema`),
+  expose handle getters (`DB()`, `Schema()`, `Pool()`), and honor `memo.BackendConfig.Setup` (`memo.BackendSetup` /
+  `dbsqlx.SetupHook`) for custom post-open setup or overriding schema migrations.
 - **Open-Jev feedback refinement (`internal/bank/feedback_jev.go`):** when loopback Open-Jev is running,
   `Store.ResolveFeedbackTarget` optionally refines inferred `FeedbackCategory` (`feedback_classify`) and top-3 target
   matching (`feedback_dedup`) in one prefix-cached `/v1/systemone` batch, failing open to deterministic Go (R40).
