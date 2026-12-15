@@ -1,28 +1,4 @@
----
-name: using-git-worktrees
-description: >-
-  Run isolated git worktree lanes (~/worktrees/<repo>/<lane>), readiness gates, speculative merge train, receipts,
-  and sweep. Use when creating, stacking, gating, landing, or cleaning worktree lanes and parallel branches.
-schema: 1
-route:
-  pool: auto
-  tier: standard
-  runner: cli
-writes:
-  - "**"
-uses:
-  - cli:graph
-  - cli:rg
-metadata:
-  scope: harness
-  paths:
-    - "internal/tools/gitx/**"
-    - "internal/dispatch/lane/**"
-    - "skills/using-git-worktrees/**"
-  version: "2.0.0"
----
-
-# Using Git Worktrees
+# Worktree Lanes
 
 A lane is a linked worktree on its own branch. All lane state lives in git refs and an untracked monthly log, never
 in tracked Markdown or per-lane JSON files. Policy (when to use a lane, wave sizing) lives in `docs/reference/workflow.md`

@@ -27,7 +27,7 @@ func TestFeedbackCategoryValidationParseAndInfer(t *testing.T) {
 		t.Fatal("Parse(unknown-domain) = true, want false")
 	}
 
-	inferred := memo.FeedbackCategory("").Infer([]string{"worktree", "lane"}, []string{"skills/using-git-worktrees"}, "claude-code")
+	inferred := memo.FeedbackCategory("").Infer([]string{"worktree", "lane"}, []string{"skills/subagent-workflows/references/worktrees"}, "claude-code")
 	if !slices.Contains(inferred, memo.CategoryWorktreesGit) {
 		t.Fatalf("Infer(worktree/lane) = %v, want %q", inferred, memo.CategoryWorktreesGit)
 	}

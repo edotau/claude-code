@@ -60,8 +60,9 @@ runners, the dispatch record and flags: [docs/reference/agents.md](../docs/refer
   name again or the whole task.
 - An edit or review request authorizes no commit. A change you did not make is the owner's or a peer's: never
   revert or overwrite it. Stage named files only; no AI-attribution footer.
-- Skills: `skills/subagent-workflows/SKILL.md` (fan-out, briefs, hand-backs), `skills/using-git-worktrees/SKILL.md`
-  (lanes), `skills/simplify/SKILL.md` (tighten a diff), `skills/evaluate-code/SKILL.md` (review).
+- Skills: `skills/subagent-workflows/SKILL.md` (fan-out, briefs, hand-backs; lanes in
+  `skills/subagent-workflows/references/worktrees.md`), `skills/simplify/SKILL.md` (tighten a diff),
+  `skills/evaluate-code/SKILL.md` (review).
 
 ## Providers and routing
 

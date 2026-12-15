@@ -1,9 +1,19 @@
 ---
 name: subagent-workflows
 description: >-
-  Orchestrate multi-agent work (fan-out, lanes, waves, tournament): briefs, dispatch, fan-in, and hand-back. Use for
-  fanning out tasks, dispatching agents, running plans, or choosing agent shapes.
+  Orchestrate multi-agent work (fan-out, lanes, waves, tournament): briefs, dispatch, fan-in, hand-back, and git
+  worktree lanes (create, stack, readiness gate, merge train, receipts, sweep). Use for fanning out tasks,
+  dispatching agents, running plans, choosing agent shapes, or creating, landing, or cleaning worktree lanes.
 schema: 1
+route:
+  pool: auto
+  tier: standard
+  runner: cli
+writes:
+  - "**"
+uses:
+  - cli:graph
+  - cli:rg
 metadata:
   scope: harness
   paths:
@@ -11,9 +21,10 @@ metadata:
     - "internal/dispatch/**"
     - "internal/driver/**"
     - "internal/workflow/**"
+    - "internal/tools/gitx/**"
     - "agents/**"
     - "skills/subagent-workflows/**"
-  version: "2.0.0"
+  version: "2.1.0"
 ---
 
 # Subagent Workflows
@@ -97,6 +108,7 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
 | Same question, many angles · other route | Separate leaves; choose each [route](references/agent-verbs.md#overlay) |
 | Goroutines DAG · plan · tournament | [patterns.md](references/patterns.md) |
 | A plan's tasks | `claude-code plan run <plan>`; [lane-orchestrator.md](references/lane-orchestrator.md) |
+| Worktree lanes: create, seed, stack, gate, land, inspect, sweep | [worktrees.md](references/worktrees.md) |
 | Records, events, messages, live sessions | [agent-runtime.md](references/agent-runtime.md) |
 | Route keys, fallback, abilities, efficiency | [agent-verbs.md](references/agent-verbs.md#overlay) |
 | Latency eval loop, levers, Anthropic vs Databricks wire matrix | [latency-optimization.md](references/latency-optimization.md) |

@@ -51,8 +51,9 @@ judge, plan, and skill audits never edit. Severity levels and the fix bar: `rule
 
 ## When to use
 
-Use for a lane/branch diff before landing (`skills/using-git-worktrees/SKILL.md`), a PR, a plan, a `SKILL.md`, a
-done claim, or a package tech-debt audit. Skip for one-line typos where `go build ./... && go vet ./...` suffices.
+Use for a lane/branch diff before landing (`skills/subagent-workflows/references/worktrees.md`), a PR, a plan, a
+`SKILL.md`, a done claim, or a package tech-debt audit. Skip for one-line typos where
+`go build ./... && go vet ./...` suffices.
 
 | Input | Path | Verdict vocabulary |
 | --- | --- | --- |

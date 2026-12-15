@@ -373,7 +373,7 @@ func (c FeedbackCategory) pathHints() []string {
 	case CategoryAgentsDispatch:
 		return []string{"internal/agents", "internal/dispatch", "internal/core/subagents", "agents/"}
 	case CategoryWorktreesGit:
-		return []string{"internal/ops/worktree", "skills/using-git-worktrees"}
+		return []string{"internal/ops/worktree", "skills/subagent-workflows/references/worktrees"}
 	case CategoryTestingVerification:
 		return []string{"_test.go", "internal/ops/doctor"}
 	case CategoryReviewRelease:

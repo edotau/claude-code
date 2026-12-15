@@ -40,7 +40,7 @@ phases:
     produces: [brief, diff]
   - key: lane-gate
     title: Build, vet and review-loop each lane
-    workflow: using-git-worktrees
+    workflow: subagent-workflows
     consumes: [diff]
     produces: [review-ledger, report]
   - key: land
@@ -50,6 +50,6 @@ phases:
     produces: [commit, test-result]
   - key: clean-push
     title: Sweep lanes and push
-    workflow: using-git-worktrees
+    workflow: subagent-workflows
     consumes: [commit]
     produces: [report]
