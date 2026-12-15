@@ -112,7 +112,6 @@ func NewDriverRegistry() (*drivers.Registry, func(), error) {
 		Provider: gateway.OpencodeProvider,
 		Leases:   gateway.DaemonLeaseClient(context.Background()),
 	})
-	closeReg := func() { _ = oc.Close() }
 	list := []subagents.Driver{
 		claude.New(gateway.VendorBin("claude")),
 		codex.New(gateway.VendorBin("codex")),
@@ -124,7 +123,7 @@ func NewDriverRegistry() (*drivers.Registry, func(), error) {
 	piPool := gateway.DaemonPiPoolRun(context.Background())
 	piSteer := gateway.DaemonPiPoolSteer(context.Background())
 	piIPC, closeIPC := newPiIPCHandlers(gateway.PiHookBin())
-	closeReg = func() {
+	closeReg := func() {
 		closeIPC()
 		_ = oc.Close()
 	}

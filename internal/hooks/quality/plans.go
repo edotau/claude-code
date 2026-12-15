@@ -32,11 +32,7 @@ func editedPaths(in event.HookInput, root string) []string {
 	return out
 }
 
-// editedPath names the first file the session wrote, resolving symlinks before "..".
-func editedPath(in event.HookInput, root string) string {
-	return resolveEditedPath(in.ToolPath(), in.CWD, root)
-}
-
+// resolveEditedPath makes one written path absolute, resolving symlinks before "..".
 func resolveEditedPath(file, cwd, root string) string {
 	if file == "" {
 		return ""

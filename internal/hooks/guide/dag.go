@@ -44,11 +44,6 @@ func (h *handler) dagGuidance(in event.HookInput, _ string, _ []instruction.Sect
 	return `<dag-execution tier="` + tier + `">` + "\n" + dagBlockBody + "</dag-execution>"
 }
 
-// needsDAGGuidance reports whether an interactive prompt exceeds the low-complexity DAG threshold.
-func needsDAGGuidance(prompt string) bool {
-	return dagComplexityTier(prompt) != ""
-}
-
 // dagComplexityTier mirrors mods/dag-flow's classifyDagComplexity, with empty denoting low (no guidance).
 func dagComplexityTier(prompt string) string {
 	s := strings.Trim(stripCodeSpans(prompt), dagWhitespace)

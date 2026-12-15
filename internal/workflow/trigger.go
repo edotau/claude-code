@@ -50,10 +50,6 @@ func ParseTriggerRule(raw string) (TriggerRule, error) {
 	}
 }
 
-func evalTrigger(rule TriggerRule, parents []int, states []uint8) uint8 {
-	return evalTriggerQuorum(rule, 0, parents, states)
-}
-
 func evalTriggerQuorum(rule TriggerRule, quorum int, parents []int, states []uint8) uint8 {
 	if len(parents) == 0 {
 		if rule == TriggerOneFailed || rule == TriggerOneFailedEager {
