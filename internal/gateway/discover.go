@@ -196,6 +196,7 @@ type discoverOpts struct {
 // discoverRun is the input and caller one run works on.
 type discoverRun struct {
 	in     reach.MatrixInput
+	listed []route.ModelID // every model the covered listings name, before the catalog narrows it
 	group  string
 	caller *discoverCaller
 }
@@ -235,6 +236,7 @@ func prepareDiscover(
 	if provider == route.ProviderAIGateway {
 		effGroup = discoverGateway
 	}
+	listed := slices.Clone(in.Models)
 	if opt.mode == discoverSubset && effGroup != discoverGateway {
 		if in.Models = catalogSubset(in.Models, cat); len(in.Models) == 0 {
 			return nil, errors.New("no catalog model is named by any profile listing")
@@ -248,6 +250,9 @@ func prepareDiscover(
 	gw, err := discoverGatewayGroup(ctx, reg, lazy, provider, &in, effGroup)
 	if err != nil {
 		return nil, err
+	}
+	if effGroup == discoverGateway {
+		listed = slices.Clone(in.Models)
 	}
 	if opt.mode == discoverSubset && effGroup == discoverGateway && cat != nil {
 		if in.Models = gatewayCatalogSubset(in.Models, cat); len(in.Models) == 0 {
@@ -264,7 +269,7 @@ func prepareDiscover(
 		reg: reg, lazy: lazy, up: up, lists: lists,
 		wires: listedWires(reg, in, lists), gw: gw, vaultPath: opt.vaultPath,
 	}
-	return &discoverRun{in: in, group: effGroup, caller: caller}, nil
+	return &discoverRun{in: in, listed: listed, group: effGroup, caller: caller}, nil
 }
 
 // discoverRows runs discovery and returns the stored rows of the profiles and group it covered with per-login counts.
@@ -298,6 +303,7 @@ func discoverRows(
 	if opt.progress != nil {
 		fmt.Fprintf(opt.progress, "[done] discover checked=%d\n", len(run))
 	}
+	run = append(run, delistedChecks(stored, r, time.Now().UTC())...)
 	if len(run) == 0 {
 		return filterDiscoverRows(slices.Clone(stored), r.in, r.group), counts, nil
 	}
@@ -317,6 +323,26 @@ func discoverRows(
 		return nil, nil, err
 	}
 	return filterDiscoverRows(all, r.in, r.group), counts, nil
+}
+
+// delistedChecks turns stored ok rows whose model no covered listing names any more into unserved rows.
+func delistedChecks(stored []reach.Check, r *discoverRun, now time.Time) []reach.Check {
+	if len(r.listed) == 0 {
+		return nil
+	}
+	named := make(map[route.ModelID]bool, len(r.listed))
+	for _, id := range r.listed {
+		named[route.ModelID(strings.TrimPrefix(string(id), gatewayServedPrefix))] = true
+	}
+	var out []reach.Check
+	for _, c := range stored {
+		if c.Status != reach.CheckOK || named[c.Cell.Model] || !coversProfile(r.in, c.Cell) || !coversGroup(r.group, c.Cell) {
+			continue
+		}
+		c.Status, c.HTTPStatus, c.ErrorKind, c.CheckedAt = reach.CheckFail, 0, string(inventory.ErrUnserved), now
+		out = append(out, c)
+	}
+	return out
 }
 
 func discoverCallbacks(
