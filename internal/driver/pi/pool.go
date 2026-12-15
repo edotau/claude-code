@@ -21,6 +21,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/servers"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/logx"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -282,6 +283,7 @@ type PoolOptions struct {
 	Logger       *logx.Logger
 	Instructions []string
 	IPC          IPCHandlers
+	Records      string
 }
 
 // Pool manages pre-warmed `pi --mode rpc --no-session` workers for instant dispatch reuse.
@@ -308,6 +310,8 @@ type Pool struct {
 	wg       sync.WaitGroup
 	active   map[string]*worker
 	ipc      IPCHandlers
+	records  string
+	holder   servers.Holder
 	muxOnce  sync.Once
 	mux      *IPCMux
 	scratch  string
@@ -344,6 +348,7 @@ type worker struct {
 	ui       func(context.Context, json.RawMessage) (map[string]any, error)
 	life     context.Context
 	end      context.CancelFunc
+	rec      *workerRecord
 }
 
 // workerCmd is one JSONL line for the worker's writer goroutine and the channel that reports its write.
@@ -368,7 +373,7 @@ func NewPool(bin, agentDir, sessionDir string, env []string, maxWorkers int, opt
 	p := &Pool{
 		bin: bin, agentDir: agentDir, sessionDir: sessionDir, env: append([]string{}, env...),
 		maxWorkers: maxWorkers, warmFloor: floor, idleTTL: opts.IdleTTL, logger: logger,
-		instructions: slices.Clone(opts.Instructions), ipc: opts.IPC,
+		instructions: slices.Clone(opts.Instructions), ipc: opts.IPC, records: opts.Records, holder: holderSelf(),
 		busy: map[*worker]struct{}{}, done: make(chan struct{}), active: map[string]*worker{},
 	}
 	livePools.Lock()
@@ -475,7 +480,9 @@ func (p *Pool) Run(ctx context.Context, req PoolRequest, emit func(line []byte) 
 	}
 	turnLog := p.logger.DispatchAttrs(req.logValue()).With("try", req.Try, "warm", warm)
 	turnLog.Debug("pi turn started")
+	w.rec.lease(w.leaseFor(req, p.holder))
 	clean, runErr := p.executeTurn(ctx, w, req, warm, emit)
+	w.rec.lease(nil)
 	if clean {
 		p.release(w)
 		turnLog.Debug("pi turn finished", "error", runErr)
@@ -617,6 +624,10 @@ func (p *Pool) spawnWorker(ctx context.Context, cwd string, tools bool) (*worker
 	}
 	cmd.Env = append(append(append([]string{}, p.env...), p.ipcEnv()...),
 		"PI_CODING_AGENT_DIR="+p.agentDir, "PI_OFFLINE=1", "PI_SKIP_VERSION_CHECK=1")
+	sid := p.newServerID()
+	if sid != "" {
+		cmd.Env = append(cmd.Env, servers.ServerIDEnv+"="+string(sid))
+	}
 	proc.PrepareGroup(cmd)
 	cmd.WaitDelay = exitGrace
 	stdin, err := cmd.StdinPipe()
@@ -638,6 +649,7 @@ func (p *Pool) spawnWorker(ctx context.Context, cwd string, tools bool) (*worker
 		w.end()
 		return nil, fmt.Errorf("pi pool: start: %w", err)
 	}
+	w.rec = p.recordWorker(sid, cmd.Process.Pid)
 	go w.readLoop(stdout)
 	go w.writeLoop()
 	if err := w.control(ctx, map[string]any{"id": "init", "type": "get_state"}); err != nil {
@@ -987,6 +999,7 @@ func (w *worker) stop() {
 			}
 			_ = proc.SignalGroup(w.cmd.Process, true)
 		}
+		w.rec.remove()
 	})
 }
 
