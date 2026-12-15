@@ -37,11 +37,6 @@ func ResolveColumns(cols int) int {
 	return DefaultColumns
 }
 
-// Render formats a single-line ANSI/NO_COLOR-aware statusline fitting within cols (default 120).
-func Render(in Input, state State, cols int) string {
-	return RenderWithTheme(in, state, cols, ansi.DefaultTheme())
-}
-
 // RenderWithTheme formats a single-line statusline using the provided ansi.Theme and column budget.
 func RenderWithTheme(in Input, state State, cols int, theme ansi.Theme) string {
 	limit := ResolveColumns(cols)
