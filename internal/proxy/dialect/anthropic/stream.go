@@ -33,8 +33,9 @@ type frame struct {
 func (*Codec) NewStreamDecoder(r io.Reader) shared.StreamDecoder {
 	rep := &loss.Report{}
 	var current usage
+	var one [1]msg.StreamEvent
 	decode := func(f shared.Frame) ([]msg.StreamEvent, error) {
-		events, err := decodeFrame(f, rep)
+		events, err := decodeFrame(f, rep, &one)
 		for i := range events {
 			if events[i].Usage == nil {
 				continue
@@ -65,7 +66,7 @@ func (*Codec) NewStreamDecoder(r io.Reader) shared.StreamDecoder {
 
 var framePool = sync.Pool{New: func() any { return new(frame) }}
 
-func decodeFrame(f shared.Frame, rep *loss.Report) ([]msg.StreamEvent, error) {
+func decodeFrame(f shared.Frame, rep *loss.Report, one *[1]msg.StreamEvent) ([]msg.StreamEvent, error) {
 	v := framePool.Get().(*frame)
 	defer func() {
 		*v = frame{}
@@ -77,10 +78,10 @@ func decodeFrame(f shared.Frame, rep *loss.Report) ([]msg.StreamEvent, error) {
 	if v.Type == "" {
 		v.Type = f.Event
 	}
-	return decodedFrame(*v, rep)
+	return decodedFrame(*v, rep, one)
 }
 
-func decodedFrame(v frame, rep *loss.Report) ([]msg.StreamEvent, error) {
+func decodedFrame(v frame, rep *loss.Report, one *[1]msg.StreamEvent) ([]msg.StreamEvent, error) {
 	ev := msg.StreamEvent{Index: v.Index}
 	switch v.Type {
 	case "message_start":
@@ -92,7 +93,7 @@ func decodedFrame(v frame, rep *loss.Report) ([]msg.StreamEvent, error) {
 	case "content_block_start":
 		return startBlock(v.Index, v.Block, rep)
 	case "content_block_delta":
-		return deltaBlock(v, rep), nil
+		return deltaBlock(v, rep, one), nil
 	case "content_block_stop":
 		ev.Kind = msg.EventContentStop
 	case "message_delta":
@@ -111,7 +112,8 @@ func decodedFrame(v frame, rep *loss.Report) ([]msg.StreamEvent, error) {
 		shared.Note(rep, wire, "stream."+v.Type, loss.Dropped, "unknown event")
 		return nil, nil
 	}
-	return []msg.StreamEvent{ev}, nil
+	one[0] = ev
+	return one[:], nil
 }
 
 func startBlock(index int, raw json.RawMessage, rep *loss.Report) ([]msg.StreamEvent, error) {
@@ -143,7 +145,7 @@ func startBlock(index int, raw json.RawMessage, rep *loss.Report) ([]msg.StreamE
 	return []msg.StreamEvent{ev}, nil
 }
 
-func deltaBlock(v frame, rep *loss.Report) []msg.StreamEvent {
+func deltaBlock(v frame, rep *loss.Report, one *[1]msg.StreamEvent) []msg.StreamEvent {
 	ev := msg.StreamEvent{Index: v.Index}
 	switch v.Delta.Type {
 	case "text_delta":
@@ -162,7 +164,8 @@ func deltaBlock(v frame, rep *loss.Report) []msg.StreamEvent {
 		shared.Note(rep, wire, "stream.delta."+v.Delta.Type, loss.Dropped, "unrecognized content delta")
 		return nil
 	}
-	return []msg.StreamEvent{ev}
+	one[0] = ev
+	return one[:]
 }
 
 type streamWriter struct {
