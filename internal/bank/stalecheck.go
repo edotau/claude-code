@@ -113,7 +113,22 @@ func (s *Store) MarkStale(ctx context.Context, resolver graph.Resolver, root str
 	if err != nil {
 		return nil, err
 	}
-	return stale, s.markStale(ctx, stale, resolver != nil, repoScopeFor(root))
+	repo := repoScopeFor(root)
+	if resolver != nil && repo == "" {
+		return stale, s.markStale(ctx, noteLinks(stale), false, "")
+	}
+	return stale, s.markStale(ctx, stale, resolver != nil, repo)
+}
+
+// noteLinks keeps the note citations: code marks from a root outside any repository cannot be scoped, so none persist.
+func noteLinks(stale []memo.StaleLink) []memo.StaleLink {
+	var out []memo.StaleLink
+	for _, l := range stale {
+		if l.Ref.Kind == memo.LinkNote {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // StaleCount is how many citations the last CheckStale marked; it only reads, so it works on a read-only store.

@@ -18,7 +18,8 @@ func TestCheckStaleAndNotesFor(t *testing.T) {
 	putNote(t, s, "cites.md", recallNote("alpha", "[[Design]] `file:internal/cache/cache.go` `sym:internal/cache.Load`"))
 	reindexBank(t, s, 1, 1, 0, 0)
 	resolver := memoryResolver{"file:internal/cache/cache.go": true}
-	stale, err := s.MarkStale(t.Context(), resolver, s.Dir())
+	root := alphaRepo(t)
+	stale, err := s.MarkStale(t.Context(), resolver, root)
 	if err != nil || len(stale) != 2 {
 		t.Fatalf("MarkStale = %+v, %v", stale, err)
 	}
@@ -43,7 +44,7 @@ func TestCheckStaleAndNotesFor(t *testing.T) {
 	resolver["sym:internal/cache.Load"] = true
 	putNote(t, s, "design.md", "---\nname: Design\n---\nRestored target.\n")
 	reindexBank(t, s, 2, 1, 0, 0)
-	if stale, err := s.MarkStale(t.Context(), resolver, s.Dir()); err != nil || len(stale) != 0 {
+	if stale, err := s.MarkStale(t.Context(), resolver, root); err != nil || len(stale) != 0 {
 		t.Fatalf("repaired links still stale: %+v, %v", stale, err)
 	}
 	if count, err := s.StaleCount(t.Context()); err != nil || count != 0 {

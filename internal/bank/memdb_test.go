@@ -3,6 +3,7 @@ package bank
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -221,6 +222,16 @@ func (r memoryResolver) Resolve(_ context.Context, _ string, ref string) (graph.
 	return graph.Node{ID: graph.NodeID(ref)}, r[ref]
 }
 
+// alphaRepo is a git checkout named alpha, the repository root that alpha-scoped stale marks are kept for.
+func alphaRepo(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "alpha")
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	return dir
+}
+
 func recallNote(repo, body string) string {
 	return "---\nname: Cache\ndescription: Cache guidance\nmetadata:\n  repo: " + repo + "\n---\n" + body + "\n"
 }
@@ -234,7 +245,7 @@ func TestRecallFusesTextScopeAndCodeLinks(t *testing.T) {
 	putNote(t, s, "stale.md", recallNote("alpha", "`sym:internal/cache.Missing`"))
 	reindexBank(t, s, 4, 4, 0, 0)
 	resolver := memoryResolver{"file:internal/cache/cache.go": true, "pkg:internal/cache": true, "sym:internal/cache.Load": true}
-	stale, err := s.MarkStale(t.Context(), resolver, s.Dir())
+	stale, err := s.MarkStale(t.Context(), resolver, alphaRepo(t))
 	if err != nil || len(stale) != 1 || stale[0].Path != "stale.md" {
 		t.Fatalf("MarkStale = %+v, %v", stale, err)
 	}
