@@ -22,54 +22,69 @@ import (
 
 const (
 	defaultPoolSize = 2
-	healthEvery     = 30 * time.Second // GET /api/info spacing; two misses in a row replace the server
-	holderEvery     = 2 * time.Second  // how often a lease's holder process is checked for life
-	healthStrikes   = 2
-	idleAfter       = 15 * time.Minute // warm servers stop after this long with no leased session
-	backoffBase     = 5 * time.Second  // first pause before another warm spawn after a failed start; doubles
-	backoffMax      = 2 * time.Minute
+	// GET /api/info spacing; two misses in a row replace the server
+	healthEvery = 30 * time.Second
+	// how often a lease's holder process is checked for life
+	holderEvery   = 2 * time.Second
+	healthStrikes = 2
+	// warm servers stop after this long with no leased session
+	idleAfter = 15 * time.Minute
+	// first pause before another warm spawn after a failed start; doubles
+	backoffBase = 5 * time.Second
+	backoffMax  = 2 * time.Minute
 )
 
 // carriedNames and carriedPrefixes are the environment a warm server runs with; the rest goes to each session.
 var (
 	carriedNames    = []string{"HOME", "PATH", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG"}
 	carriedPrefixes = []string{"OPENCODE_", "XDG_"}
-	// Session environment delivery lets callers share servers despite different shell settings.
+	// specNames are delivered per session so callers with different shell settings can share servers.
 	specNames = []string{"HOME", "USER"}
 )
 
 // Pool keeps warm `opencode serve` processes and leases one session per seat; it implements servers.LeaseManager.
 type Pool struct {
-	bin     string
-	size    int
-	mu      sync.Mutex
-	slots   []*slot
-	leases  map[string]*held    // by lease tag
-	busy    bool                // a warm server is spawning; one spawns at a time
-	lastErr error               // latest background failure, reported by LastError
-	warmed  map[string][]string // spawn env Warm used per spec key; every refill of that key reuses it
-	lastUse time.Time           // latest lease or release; the idle stop counts from here
-	asleep  bool                // the idle stop emptied the pool; the next lease or Warm refills it
-	failed  int                 // warm spawns that failed or never passed a health check in a row; sets the backoff
-	retryAt time.Time           // no warm spawn starts before this; leases in the meantime take the cold path
+	bin    string
+	size   int
+	mu     sync.Mutex
+	slots  []*slot
+	leases map[string]*held
+	// a warm server is spawning; one spawns at a time
+	busy bool
+	// latest background failure, reported by LastError
+	lastErr error
+	// spawn env Warm used per spec key; every refill of that key reuses it
+	warmed map[string][]string
+	// latest lease or release; the idle stop counts from here
+	lastUse time.Time
+	// the idle stop emptied the pool; the next lease or Warm refills it
+	asleep bool
+	// warm spawns that failed or never passed a health check in a row; sets the backoff
+	failed int
+	// no warm spawn starts before this; leases in the meantime take the cold path
+	retryAt time.Time
 	life    context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 	logger  *logx.Logger
-	recDir  string         // coworker record directory; empty disables records
-	holder  servers.Holder // this process, named as the holder of every record
+	// coworker record directory; empty disables records
+	recDir string
+	// this process, named as the holder of every record
+	holder servers.Holder
 }
 
 // slot is one warm server; it seats one session at a time.
 type slot struct {
-	tag     string
-	key     string // digest of the bin and server-specific environment it serves
-	spec    warmSpec
-	srv     *server
-	status  servers.ServerStatus
-	seated  bool
-	misses  int
-	healthy bool // passed a health check; only then does the spawn backoff clear
+	tag string
+	// digest of the bin and server-specific environment it serves
+	key    string
+	spec   warmSpec
+	srv    *server
+	status servers.ServerStatus
+	seated bool
+	misses int
+	// passed a health check; only then does the spawn backoff clear
+	healthy bool
 }
 
 // held is one granted lease and the server it lives on; slot is nil for a cold per-run server.
@@ -159,9 +174,9 @@ func (p *Pool) lease(ctx context.Context, req servers.LeaseRequest, opts session
 	p.wake()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	defer context.AfterFunc(p.life, cancel)() // Close ends an acquisition still spawning or creating
+	defer context.AfterFunc(p.life, cancel)()
 	if req.Bin != "" && !sameBin(req.Bin, p.bin) {
-		opts.Cold = true // another binary is never served by this pool's warm servers
+		opts.Cold = true
 	}
 	var warmErr error
 	if !opts.Cold {
@@ -209,7 +224,7 @@ func (p *Pool) leaseWarm(ctx context.Context, req servers.LeaseRequest, opts ses
 
 func (p *Pool) leaseCold(ctx context.Context, req servers.LeaseRequest, opts sessionOpts) (servers.LeaseGrant, error) {
 	if err := ctx.Err(); err != nil {
-		return servers.LeaseGrant{}, err // a lease cut short by Close never spawns a cold server
+		return servers.LeaseGrant{}, err
 	}
 	bin := p.bin
 	if req.Bin != "" {
@@ -244,7 +259,7 @@ func (p *Pool) grant(req servers.LeaseRequest, sid string, srv *server, s *slot)
 	p.mu.Lock()
 	logger := p.logger
 	if p.life.Err() != nil {
-		p.mu.Unlock() // Close already took the leases; this one would outlive the pool
+		p.mu.Unlock()
 		return servers.LeaseGrant{}, errors.Join(errClosed, p.free(h))
 	}
 	p.leases[h.rec.Lease] = h

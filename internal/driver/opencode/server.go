@@ -23,11 +23,16 @@ import (
 )
 
 const (
-	passwordEnv = "OPENCODE_SERVER_PASSWORD" // serve requires it and every client call sends it as Basic auth
-	listenWait  = 30 * time.Second           // how long a fresh serve may take to print its listening line
-	tailBytes   = 4096                       // stderr kept per child for failure reasons
-	errBodyMax  = 300                        // reply bytes quoted in an HTTP error
-	replyMax    = 32 << 20                   // largest reply body read from the server
+	// serve requires it and every client call sends it as Basic auth
+	passwordEnv = "OPENCODE_SERVER_PASSWORD"
+	// how long a fresh serve may take to print its listening line
+	listenWait = 30 * time.Second
+	// stderr kept per child for failure reasons
+	tailBytes = 4096
+	// reply bytes quoted in an HTTP error
+	errBodyMax = 300
+	// largest reply body read from the server
+	replyMax = 32 << 20
 )
 
 // errTeardown marks a session whose deletion was not confirmed, so its server may still be running it.
@@ -41,16 +46,20 @@ type server struct {
 	base     string
 	password string
 	pid      int
-	start    string // process start token
+	start    string
 	started  time.Time
 	cmd      *exec.Cmd
 	exited   chan struct{}
 	stderr   *tail
 	stopOnce sync.Once
-	id       servers.ServerID // coworker id carried in the child env; empty when the server is not recorded
-	onStop   func()           // runs once after the process group is gone
-	recMu    sync.Mutex       // orders record writes against the removal
-	recGone  bool             // the record was removed; later writes are skipped
+	// coworker id carried in the child env; empty when the server is not recorded
+	id servers.ServerID
+	// runs once after the process group is gone
+	onStop func()
+	// orders record writes against the removal
+	recMu sync.Mutex
+	// the record was removed; later writes are skipped
+	recGone bool
 }
 
 // tail keeps the last bytes a child wrote so a failure can say why without keeping the whole log.
@@ -83,8 +92,7 @@ func randHex(n int) (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// spawnServer starts `opencode serve` on a loopback port in its own process group and waits for its URL.
-// A non-empty id is passed to the child as servers.ServerIDEnv.
+// spawnServer starts `opencode serve` on loopback in its own process group; a non-empty id goes to the child env.
 func spawnServer(ctx context.Context, bin, dir string, env []string, id servers.ServerID) (*server, error) {
 	password, err := randHex(16)
 	if err != nil {
@@ -108,7 +116,7 @@ func spawnServer(ctx context.Context, bin, dir string, env []string, id servers.
 	srv.pid = cmd.Process.Pid
 	urls := make(chan string, 1)
 	go scanListening(stdout, urls)
-	go func() { _ = cmd.Wait(); close(srv.exited) }() // the exit itself is the signal; its error carries nothing more
+	go func() { _ = cmd.Wait(); close(srv.exited) }()
 	if err := srv.awaitURL(ctx, urls); err != nil {
 		return nil, errors.Join(err, srv.stop())
 	}
@@ -145,7 +153,7 @@ func scanListening(r io.Reader, out chan<- string) {
 			sent = true
 		}
 	}
-	_ = sc.Err() // stdout is only drained here; the caller's own wait reports a server that never listened
+	_ = sc.Err()
 }
 
 // stop ends the server's whole process group: TERM, then KILL after a short grace.
@@ -157,7 +165,6 @@ func (s *server) stop() error {
 		case <-s.exited:
 		case <-time.After(3 * time.Second):
 		}
-		// the leader may exit before its children, so the group is killed either way
 		err = errors.Join(err, proc.SignalGroup(s.cmd.Process, true))
 		<-s.exited
 		if s.onStop != nil {
@@ -248,7 +255,8 @@ type sessionOpts struct {
 	Title       string
 	Model       *modelRef
 	Permissions []permissionRule
-	Cold        bool // an explicit session id or the caller's choice keeps the run off the warm servers
+	// an explicit session id or the caller's choice keeps the run off the warm servers
+	Cold bool
 }
 
 type modelRef struct {
@@ -325,7 +333,6 @@ func (s *server) deleteSession(id string) error {
 		return fmt.Errorf("opencode DELETE %s: %w", path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	// a 404 confirms the session is already gone, so the server need not be retired
 	if resp.StatusCode/100 == 2 || resp.StatusCode == http.StatusNotFound {
 		return nil
 	}

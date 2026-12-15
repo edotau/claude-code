@@ -24,7 +24,7 @@ func (p *Pool) fill(key, dir string) {
 	defer p.mu.Unlock()
 	env, ok := p.warmed[key]
 	if !ok {
-		return // only Warm registers an environment with the provider config a warm server needs
+		return
 	}
 	spec := warmSpec{key: key, env: env, dir: dir}
 	if p.busy || p.asleep || p.life.Err() != nil || time.Now().Before(p.retryAt) {
@@ -56,7 +56,7 @@ func (p *Pool) retireIdleLocked(key string) bool {
 	victim.status = servers.ServerRetiring
 	p.slots = slices.Delete(p.slots, i, i+1)
 	p.wg.Go(func() {
-		if err := victim.srv.stop(); err != nil { // a clean replacement is no error; only a failed stop is noted
+		if err := victim.srv.stop(); err != nil {
 			p.note(fmt.Errorf("opencode pool: stop replaced idle server %s (spec %s, wanted %s): %w", victim.tag, victim.key, key, err))
 		}
 	})
@@ -158,7 +158,7 @@ func (p *Pool) watchExit(s *slot) {
 	p.mu.Lock()
 	s.status = servers.ServerDown
 	if !s.healthy {
-		p.backoffLocked() // died before one health check passed; same backoff as a failed spawn
+		p.backoffLocked()
 	}
 	p.slots = slices.DeleteFunc(p.slots, func(x *slot) bool { return x == s })
 	p.mu.Unlock()
@@ -241,7 +241,7 @@ func (p *Pool) checkHealth() {
 		p.mu.Lock()
 		if err == nil {
 			s.misses, s.healthy = 0, true
-			p.failed, p.retryAt = 0, time.Time{} // a server that answers clears the spawn backoff
+			p.failed, p.retryAt = 0, time.Time{}
 			p.mu.Unlock()
 			continue
 		}
@@ -253,7 +253,7 @@ func (p *Pool) checkHealth() {
 		}
 		p.mu.Unlock()
 		if strike {
-			p.note(s.srv.stop()) // watchExit removes the slot and refills
+			p.note(s.srv.stop())
 		}
 	}
 }
