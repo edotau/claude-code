@@ -52,7 +52,7 @@ func ReadTemplate(configDir string) ([]byte, error) {
 	return src, nil
 }
 
-// Scaffold fills the template's identity slots for one plan; every other placeholder stays for the author.
+// Scaffold fills the template's identity slots; the dated id is listed before its parts so one pass replaces it whole.
 func Scaffold(template []byte, m Meta) ([]byte, error) {
 	id, title := m.ID(), strings.TrimSpace(m.Title)
 	if !id.IsValid() {
@@ -61,7 +61,6 @@ func Scaffold(template []byte, m Meta) ([]byte, error) {
 	if title == "" || strings.ContainsAny(title, "\r\n") {
 		return nil, errors.New("plan title: want one non-empty line")
 	}
-	// The dated id is listed before its parts, so one pass fills it whole and never half-replaces it.
 	pairs := []string{"YYYY-MM-DD-<slug>", string(id), "YYYY-MM-DD", m.Created.Format(time.DateOnly),
 		"<slug>", m.Slug, "<Title of the change>", title}
 	if m.Snapshot != "" {
@@ -114,13 +113,13 @@ func Create(path string, text []byte) (created bool, err error) {
 
 // Shape is what the template fixes for every plan: frontmatter keys, sections and the lines an author must replace.
 type Shape struct {
-	Front    []string // frontmatter keys, in template order
-	Required []string // level-2 sections every plan carries
-	Optional []string // level-2 sections the template marks "(when ...)"
+	Front    []string
+	Required []string
+	Optional []string
 	holders  map[string]struct{}
 }
 
-// ShapeOf reads the plan contract from the template text, so a template edit changes the check with no code change.
+// ShapeOf reads the plan contract from the template text; a column-naming table header is not a placeholder.
 func ShapeOf(template []byte) (Shape, error) {
 	text := unix(string(template))
 	fm, _, has := textx.SplitFrontmatter(text)
@@ -138,14 +137,13 @@ func ShapeOf(template []byte) (Shape, error) {
 		}
 	}
 	lines := strings.Split(text, "\n")
-	walk(strings.SplitSeq(text, "\n"), func(n int, line string, fenced bool) {
+	walk(slices.Values(lines), func(n int, line string, fenced bool) {
 		trimmed := strings.TrimSpace(line)
 		if name, optional, ok := section(line, fenced); ok && optional {
 			shape.Optional = append(shape.Optional, name)
 		} else if ok {
 			shape.Required = append(shape.Required, name)
 		}
-		// A table header names its columns with tokens and is kept as written, so it is not a placeholder.
 		header := n+1 < len(lines) && tableRule(lines[n+1])
 		if placeholder.MatchString(trimmed) && !header {
 			shape.holders[trimmed] = struct{}{}
@@ -245,12 +243,7 @@ func (c *checker) add(line int, rule string, sev status.Severity, msg string) {
 	c.findings = append(c.findings, analyze.Finding{File: c.path, Line: line, Rule: rule, Severity: sev, Message: msg})
 }
 
-// Check reads src once against the template's shape; it reports and never fails, a broken plan is a finding.
-func Check(shape Shape, path string, src []byte) Report {
-	return CheckTracked(shape, path, src, nil)
-}
-
-// CheckTracked is Check with the repository's tracked files; nil falls back to treating a leading bin/ as untracked.
+// CheckTracked reads src against the template's shape; nil tracked treats a leading bin/ as untracked.
 func CheckTracked(shape Shape, path string, src []byte, tracked map[string]struct{}) Report {
 	raw := unix(string(src))
 	c := &checker{shape: shape, path: path, seen: map[string]bool{}, tracked: tracked}

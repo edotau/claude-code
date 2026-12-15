@@ -229,11 +229,7 @@ func geminiWiring(r route.Resolved, a Access, models []string, gui bool) wiring 
 	if !r.ViaProxy && a.SignIn && a.Token == "" {
 		var flags []string
 		if !gui {
-			native := agyNativeModel(model)
-			flags = []string{"--model", native}
-			if effort := agyEffort(r.Effort); effort != "" && agySupportsEffort(native) {
-				flags = append(flags, "--effort", effort)
-			}
+			flags = agyModelFlags(agyNativeModel(model), r.Effort)
 		}
 		return wiring{unset: slices.Clone(routeEnv[route.AgentGemini]), flags: flags}
 	}
@@ -246,10 +242,7 @@ func geminiWiring(r route.Resolved, a Access, models []string, gui bool) wiring 
 	agyModel := AgyGatewayModelForEffort(model, r.Effort)
 	var flags []string
 	if !gui {
-		flags = []string{"--model", agyModel}
-		if effort := agyEffort(r.Effort); effort != "" && agySupportsEffort(agyModel) {
-			flags = append(flags, "--effort", effort)
-		}
+		flags = agyModelFlags(agyModel, r.Effort)
 	}
 	var unset []string
 	if r.ViaProxy {
@@ -261,6 +254,15 @@ func geminiWiring(r route.Resolved, a Access, models []string, gui bool) wiring 
 		{"AGY_LLM_GATEWAY_MODELS", agyModelList(model, r.Effort, models)},
 		{"AGY_LLM_GATEWAY_API_KEY", a.Token},
 	}, unset: unset, flags: flags}
+}
+
+// agyModelFlags names the model and, when the label allows it, the effort flags of one CLI gemini launch.
+func agyModelFlags(model string, effort route.Effort) []string {
+	flags := []string{"--model", model}
+	if e := effortFlag(effort); e != "" && agySupportsEffort(model) {
+		flags = append(flags, "--effort", e)
+	}
+	return flags
 }
 
 // agyModelList puts the active launch model+effort first, then (High) tiers of verified models, then (Medium) bases.
@@ -306,7 +308,7 @@ func codexWiring(r route.Resolved, a Access, gui bool) wiring {
 		}
 		flags := []string{codexTrustHooks, "-m", model}
 		if r.Effort != "" {
-			flags = append(flags, "-c", "model_reasoning_effort="+strconv.Quote(codexEffort(r.Effort)))
+			flags = append(flags, "-c", "model_reasoning_effort="+strconv.Quote(effortFlag(r.Effort)))
 		}
 		return wiring{unset: slices.Clone(routeEnv[route.AgentCodex]), flags: flags}
 	}
@@ -461,12 +463,12 @@ func claudeWiring(r route.Resolved, a Access, gui bool) wiring {
 	var w wiring
 	if gui {
 		w.vars = append(w.vars, envVar{"ANTHROPIC_MODEL", r.CLIArg()})
-		if effort := claudeEffort(r.Effort); effort != "" {
+		if effort := effortFlag(r.Effort); effort != "" {
 			w.vars = append(w.vars, envVar{"CLAUDE_CODE_EFFORT_LEVEL", effort})
 		}
 	} else {
 		w = wiring{flags: []string{"--model", r.CLIArg()}, unset: []string{"ANTHROPIC_MODEL"}}
-		if effort := claudeEffort(r.Effort); effort != "" {
+		if effort := effortFlag(r.Effort); effort != "" {
 			w.flags = append(w.flags, "--effort", effort)
 		}
 	}
@@ -638,13 +640,13 @@ func ownLoginFlags(agent route.AgentID, model string, effort route.Effort) []str
 			flags = append(flags, "-m", model)
 		}
 		if effort != "" {
-			flags = append(flags, "-c", "model_reasoning_effort="+strconv.Quote(codexEffort(effort)))
+			flags = append(flags, "-c", "model_reasoning_effort="+strconv.Quote(effortFlag(effort)))
 		}
 	case route.AgentClaude:
 		if model != "" {
 			flags = append(flags, "--model", model)
 		}
-		if e := claudeEffort(effort); e != "" {
+		if e := effortFlag(effort); e != "" {
 			flags = append(flags, "--effort", e)
 		}
 	case route.AgentGemini:
@@ -652,7 +654,7 @@ func ownLoginFlags(agent route.AgentID, model string, effort route.Effort) []str
 		if rendered != "" {
 			flags = append(flags, "--model", rendered)
 		}
-		if e := agyEffort(effort); e != "" && agySupportsEffort(rendered) {
+		if e := effortFlag(effort); e != "" && agySupportsEffort(rendered) {
 			flags = append(flags, "--effort", e)
 		}
 	case route.AgentCopilot:
@@ -685,7 +687,7 @@ func codexFlags(base, model string, effort route.Effort) []string {
 		"-m", model,
 	}
 	if effort != "" {
-		flags = append(flags, "-c", "model_reasoning_effort="+strconv.Quote(codexEffort(effort)))
+		flags = append(flags, "-c", "model_reasoning_effort="+strconv.Quote(effortFlag(effort)))
 	}
 	return flags
 }
@@ -782,21 +784,8 @@ func agySupportsEffort(modelFlag string) bool {
 	return modelFlag == "" || (!strings.HasPrefix(modelFlag, "Orchestrator (") && !strings.HasSuffix(modelFlag, ")"))
 }
 
-func codexEffort(effort route.Effort) string {
-	if effort == route.EffortMinimal {
-		return string(route.EffortLow)
-	}
-	return string(effort)
-}
-
-func agyEffort(effort route.Effort) string {
-	if effort == route.EffortMinimal {
-		return string(route.EffortLow)
-	}
-	return string(effort)
-}
-
-func claudeEffort(effort route.Effort) string {
+// effortFlag renders an effort as one vendor flag value; every vendor maps minimal onto low.
+func effortFlag(effort route.Effort) string {
 	if effort == route.EffortMinimal {
 		return string(route.EffortLow)
 	}

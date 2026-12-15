@@ -94,8 +94,8 @@ wave never import each other, and `depends_on` points only to earlier waves):
   `<= 120` chars (`rules/quality.md`).
 - Run `go build ./... && go vet ./...` and `claude-code graph check`, then execute the phase's live check on real input
   (`archive/2026-12-04-rulings.md`).
-- Hand back `status`, `summary`, `changes`, `subtree_index` (with verified `[file:symbol]` citations), and `unfixed`
-  (`UNFIXED: none`).
+- Hand back `status`, `summary`, `files`, `verify`, `changes`, `subtree_index` (with verified `[file:symbol]`
+  citations), and `unfixed` (`UNFIXED: none`).
 
 ## Risks
 
@@ -130,8 +130,9 @@ Every owner choice lives here as a checkbox item with a fenced `yaml` block (`op
 ## Tasks
 
 Each task line uses `- [ ] <OrderKey> — <title>` (`- [x] <OrderKey> — <title> (<sha>)` when landed, `— IN_PROGRESS`
-while active) followed by one fenced `yaml` block decoded strictly into `Order` (`owns`, `after`, `gates`, `hold`,
-`flow`, `route`, `verify`, `findings`, `brief`, `manual`, `inline`).
+while active) followed by one fenced `yaml` block decoded strictly into a task (`id`, `title`, `owns`, `after`,
+`blocked_by`, `gates`, `agent`, `tier`, `route`, `status`, `hold`, `flow`, `verify`, `findings`, `brief`, `manual`,
+`inline`, `sha`, `reason`).
 
 - [ ] 1.1 — <Add foundational types or store primitives>
 

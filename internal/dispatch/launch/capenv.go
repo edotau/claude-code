@@ -3,6 +3,7 @@ package launch
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/edotau/claude-code/internal/core/capability"
@@ -28,13 +29,8 @@ func CapEnv(ctx context.Context, set capability.Set, agent route.AgentID, runner
 	if secrets == nil {
 		return nil, fmt.Errorf("launch: capability secrets need the vault, which is not open")
 	}
-	names := make([]string, 0, len(byEnv))
-	for env := range byEnv {
-		names = append(names, env)
-	}
-	slices.Sort(names)
-	out := make([]string, 0, len(names))
-	for _, env := range names {
+	out := make([]string, 0, len(byEnv))
+	for _, env := range slices.Sorted(maps.Keys(byEnv)) {
 		val, err := secrets.GetSecret(ctx, byEnv[env])
 		if err != nil {
 			return nil, fmt.Errorf("launch: capability env %s: secret %q: %w", env, byEnv[env], err)

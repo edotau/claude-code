@@ -287,11 +287,7 @@ func proxyRootURL(addr string) string {
 
 // ProxyBase is the loopback root with the /p/<profile> tag the daemon strips before routing.
 func ProxyBase(addr string, profile route.ProfileID) string {
-	root := strings.TrimRight(addr, "/")
-	if !strings.Contains(root, "://") {
-		root = "http://" + root
-	}
-	return root + "/p/" + string(profile)
+	return proxyRootURL(addr) + "/p/" + string(profile)
 }
 
 // ProxyBaseForSurface appends the /g surface tag to ProxyBase when surface is SurfaceGateway.

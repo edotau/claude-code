@@ -87,7 +87,7 @@ func ArchiveTargets(
 	return ArchiveCompleted(resolved.Plans, dryRun)
 }
 
-// ScaffoldDraft fills the template in Go, so the id, date, snapshot and repository are never typed by a model.
+// ScaffoldDraft fills the template in Go, never a model; outside a repository the snapshot stays for plan check.
 func ScaffoldDraft(ctx context.Context, in ScaffoldIn, resolve PathsFunc) (ScaffoldOut, error) {
 	repoRoot, err := RepoOrCwd(in.Root)
 	if err != nil {
@@ -97,7 +97,6 @@ func ScaffoldDraft(ctx context.Context, in ScaffoldIn, resolve PathsFunc) (Scaff
 	if err != nil {
 		return ScaffoldOut{}, err
 	}
-	// Outside a repository there is no commit; the snapshot slot stays and `plan check` reports it.
 	sha, _ := proc.Git(ctx, repoRoot, "rev-parse", "--short", "HEAD")
 	meta := Meta{Slug: strings.TrimSpace(in.Slug), Title: in.Title, Repo: paths.RepoName(repoRoot),
 		Snapshot: strings.TrimSpace(sha), Created: time.Now()}

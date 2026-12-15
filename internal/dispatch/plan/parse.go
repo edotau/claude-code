@@ -6,11 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 
@@ -21,17 +19,8 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/fsx"
-	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/workflow"
-)
-
-// Projection status names use the shared work vocabulary, not a second runtime state machine.
-const (
-	StatusOpen       = status.WorkPending
-	StatusInProgress = status.WorkRunning
-	StatusDone       = status.WorkPassed
-	StatusCanceled   = status.WorkCanceled
 )
 
 // Task keeps its source line for projection; ID is an authored key, never a list position.
@@ -108,7 +97,7 @@ var checkbox = regexp.MustCompile(`^(\s*[-*] \[)([ xX])(\]\s+)(.*)$`)
 var taskHead = regexp.MustCompile(`^(?:Phase\s+)?([0-9]+\.[0-9]+[a-z]?|R[0-9]+|[a-z][a-z0-9-]*)(?:[\s:]+|$)(.*)$`)
 var trailingSHA = regexp.MustCompile(`\s+\(([0-9a-fA-F]{7,64})\)\s*$`)
 
-// Read reads a specific plan; discovery is exclusively through Discovery.
+// Read reads one specific plan file.
 func Read(path string) (PlanDoc, error) {
 	src, err := os.ReadFile(path)
 	if err != nil {
@@ -355,6 +344,7 @@ func taskSequence(n *yaml.Node) []*yaml.Node {
 	return nil
 }
 
+// strictNode decodes one YAML node into dst with unknown keys an error.
 func strictNode(n *yaml.Node, dst any) error {
 	raw, err := yaml.Marshal(n)
 	if err != nil {
@@ -362,16 +352,7 @@ func strictNode(n *yaml.Node, dst any) error {
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
-	if err := dec.Decode(dst); err != nil {
-		return err
-	}
-	var extra any
-	if err := dec.Decode(&extra); err == nil {
-		return errors.New("task block contains multiple documents")
-	} else if err != io.EOF {
-		return err
-	}
-	return nil
+	return dec.Decode(dst)
 }
 
 // NormalizeStatus maps a plan's status words (open, done, in_progress) onto status.WorkStatus values.
@@ -407,62 +388,6 @@ func validate(d PlanDoc) error {
 
 func validTask(t Task) bool {
 	return t.ID.IsValid() && t.Title != "" && t.Status.IsValid() && t.Order().Route.Valid()
-}
-
-// Discovery retains the single plan resolver's snapshot, including explicit, environment and vault overrides.
-type Discovery struct{ Paths paths.PlansPaths }
-
-func NewDiscovery(repo, plans, drafts string, vaultEnv map[string]string) Discovery {
-	return Discovery{Paths: paths.ResolvePlans(repo, plans, drafts, vaultEnv)}
-}
-
-// Discover returns sorted Markdown plan paths; absent plan roots are empty, other I/O errors are reported.
-func (d Discovery) Discover(includeDrafts bool) ([]string, error) {
-	roots := []string{d.Paths.Plans}
-	if includeDrafts {
-		roots = append(roots, d.Paths.Drafts)
-	}
-	found := map[string]bool{}
-	for _, root := range roots {
-		err := discoverRoot(root, found)
-		if err != nil {
-			return nil, err
-		}
-	}
-	out := make([]string, 0, len(found))
-	for path := range found {
-		out = append(out, path)
-	}
-	sort.Strings(out)
-	return out, nil
-}
-
-const (
-	draftsDirName   = "drafts"
-	handoffsDirName = "handoffs"
-)
-
-var skippedDirs = map[string]bool{draftsDirName: true, handoffsDirName: true}
-
-func discoverRoot(root string, found map[string]bool) error {
-	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if errors.Is(err, fs.ErrNotExist) && path == root {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			if entry.Name() == ArchiveDirName || (path != root && skippedDirs[entry.Name()]) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if strings.HasSuffix(entry.Name(), ".md") && entry.Name() != "README.md" {
-			found[path] = true
-		}
-		return nil
-	})
 }
 
 // Ready delegates to workflow.OrderDAG so authored dependencies, gates, and ownership overlap share one scheduler.

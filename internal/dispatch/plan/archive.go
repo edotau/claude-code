@@ -24,7 +24,7 @@ type ArchiveEntry struct {
 	Archived bool   `json:"archived"`
 }
 
-// IsCompletelyTicked reports whether src has at least one task/checkbox and zero open or in-progress items.
+// IsCompletelyTicked reports at least one ticked item and zero open ones; a parser-rejected all-ticked plan is done.
 func IsCompletelyTicked(src []byte) (int, bool) {
 	openBoxes, doneBoxes, _ := tally(string(src))
 	if openBoxes > 0 {
@@ -32,7 +32,6 @@ func IsCompletelyTicked(src []byte) (int, bool) {
 	}
 	doc, err := Parse("plan.md", src)
 	if err != nil {
-		// A plan the task parser rejects (an old attribute, two YAML documents) is still done when every box is ticked.
 		return doneBoxes, doneBoxes > 0
 	}
 	if len(doc.Tasks) > 0 {
@@ -123,7 +122,7 @@ func repointLinks(dir, name, dest string) error {
 				switch {
 				case file == dest:
 					return fromArchive(dir, archiveDir, target)
-				case folder == dir && path.Clean(target) == name: // "./name" is the same sibling
+				case folder == dir && path.Clean(target) == name:
 					return ArchiveDirName + "/" + moved
 				case folder == archiveDir && path.Clean(target) == "../"+name:
 					return moved
@@ -137,13 +136,13 @@ func repointLinks(dir, name, dest string) error {
 	return nil
 }
 
-// fromArchive rebases one link of a plan now in the archive; the target it had from its old directory wins.
+// fromArchive rebases one link of a plan now in the archive; a target with no file at its old spot stays as written.
 func fromArchive(dir, archiveDir, target string) string {
 	if rest, ok := strings.CutPrefix(target, ArchiveDirName+"/"); ok {
 		return rest
 	}
 	if _, err := os.Stat(filepath.Join(dir, target)); err != nil {
-		return target // nothing there before the move: a plan archived beside this one, or a link already broken
+		return target
 	}
 	rel, err := filepath.Rel(archiveDir, filepath.Join(dir, target))
 	if err != nil {
@@ -227,14 +226,18 @@ func ArchiveSingle(path string, dryRun bool) (ArchiveEntry, bool, error) {
 
 // archive moves one plan, or under dryRun names where it would go.
 func archive(src string, done int, dryRun bool) (ArchiveEntry, error) {
-	dest, err := uniqueArchiveDest(filepath.Join(filepath.Dir(src), ArchiveDirName), filepath.Base(src))
-	if err == nil && !dryRun {
-		dest, err = ArchiveFile(src)
+	if !dryRun {
+		dest, err := ArchiveFile(src)
+		if err != nil {
+			return ArchiveEntry{}, err
+		}
+		return ArchiveEntry{From: src, To: dest, Done: done, Archived: true}, nil
 	}
+	dest, err := uniqueArchiveDest(filepath.Join(filepath.Dir(src), ArchiveDirName), filepath.Base(src))
 	if err != nil {
 		return ArchiveEntry{}, err
 	}
-	return ArchiveEntry{From: src, To: dest, Done: done, Archived: !dryRun}, nil
+	return ArchiveEntry{From: src, To: dest, Done: done}, nil
 }
 
 func uniqueArchiveDest(dir, name string) (string, error) {
