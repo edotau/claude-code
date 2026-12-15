@@ -49,7 +49,7 @@ func isStranded(dir string, d subagents.Dispatch) bool {
 	return d.SessionID == "" || err == nil
 }
 
-// changedRecords reads records written since the scan mark, moving it on the first scan or when a record is newer.
+// changedRecords reads records written since the scan mark, moving it on a first scan, a newer record or a future mark.
 func changedRecords(dir, mark string) []subagents.Dispatch {
 	since := time.Now().Add(-strandedWindow)
 	info, markErr := os.Stat(mark)
@@ -62,7 +62,7 @@ func changedRecords(dir, mark string) []subagents.Dispatch {
 		return nil
 	}
 	var out []subagents.Dispatch
-	advance := markErr != nil
+	advance := markErr != nil || since.After(now)
 	for _, e := range entries {
 		name := e.Name()
 		if !strings.HasSuffix(name, ".json") {
