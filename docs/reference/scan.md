@@ -37,6 +37,7 @@ until the installed `.hookd` holds the scan: `.hookd --describe` then lists `sca
 | `ai-attribution` | A commit with a Claude, Copilot, Codex or Gemini co-author trailer or "Generated with"; a pull request with "Generated with" | compiled rows (8); 0 also in `settings.json` | rules/standing-requirements.md 15 | yes |
 | `ai-attribution-comment` | A write to a Go file that adds a comment saying it was written, generated or created by the harness or an AI agent (Claude, Codex, Copilot, Gemini, OpenCode or another) | compiled check | owner, 2026-12-14; rules/standing-requirements.md 15 | yes |
 | `stray-comment` | A write to a code file (any language) that adds a comment or docstring other than one line of at most 120 characters directly above a declaration (function, type, class, recipe, top-level key) or the package doc; comments inside blocks, trailing comments and multi-line comments go to memory/ or docs/ | compiled check | owner, 2026-12-14 | yes |
+| `read-only` | A call from a read-only dispatch (CLAUDE_CODE_READ_ONLY=1 or permission_mode plan) that edits a file or runs a shell command that writes outside /tmp | compiled check | owner, 2026-12-15 | yes |
 
 ## Ask list
 

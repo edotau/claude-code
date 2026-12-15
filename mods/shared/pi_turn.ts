@@ -65,6 +65,7 @@ export type TurnState = {
   startedAt: number
   turnIndex: number
   virtual: Omit<PiVirtualModelSpec, 'name'> | undefined
+  readOnly: boolean
 }
 
 /** Injectable collaborators of one install. */
@@ -93,6 +94,7 @@ const emptyState = (now: number): TurnState => ({
   startedAt: now,
   turnIndex: 0,
   virtual: undefined,
+  readOnly: false,
 })
 
 /** Parses the JSON argument of /turn-setup; throws on anything that is not a JSON object. */
@@ -193,6 +195,7 @@ const applySetup = (rt: Runtime, cfg: TurnConfig, ctx: ExtensionContext): void =
     env: cfg.env ?? {},
     maxTurns: Math.max(0, cfg.max_turns ?? 0),
     deadlineMs: Math.max(0, cfg.deadline_ms ?? 0),
+    readOnly: cfg.disallow_write === true,
   }
   const env = harnessEnv()
   Object.assign(env, rt.state.env)
@@ -246,7 +249,12 @@ const runHook = async (
   ctx: ExtensionContext,
   timeoutMs: number,
 ): Promise<Readonly<Record<string, unknown>>> => {
-  const base = { hook_event_name: event, session_id: harnessEnv()['CLAUDE_CODE_DISPATCH_ID'] ?? '', cwd: ctx.cwd }
+  const base = {
+    hook_event_name: event,
+    session_id: harnessEnv()['CLAUDE_CODE_DISPATCH_ID'] ?? '',
+    cwd: ctx.cwd,
+    ...(rt.state.readOnly ? { permission_mode: 'plan' } : {}),
+  }
   try {
     return await rt.client.hook(event, { ...base, ...payload }, timeoutMs)
   } catch (error) {

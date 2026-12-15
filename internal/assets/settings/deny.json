@@ -37,6 +37,13 @@
       "from": "owner, 2026-12-08",
       "verdict": "ask",
       "check": "restriction-guard"
+    },
+    {
+      "id": "read-only",
+      "why": "A call from a read-only dispatch (CLAUDE_CODE_READ_ONLY=1 or permission_mode plan) that edits a file or runs a shell command that writes outside /tmp",
+      "from": "owner, 2026-12-15",
+      "verdict": "deny",
+      "check": "read-only"
     }
   ],
   "allow": [
