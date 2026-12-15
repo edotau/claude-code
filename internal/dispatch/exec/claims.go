@@ -44,6 +44,8 @@ func (r *dispatchRun) correctReport(ctx context.Context, c *subagents.Completion
 	}
 	if note := r.missingEdits(ctx, hb, c.Evidence); note != "" {
 		hb.Unfixed = append(slices.Clone(hb.Unfixed), note)
+	} else if c.Evidence.NoEdit && len(hb.Unfixed) == 0 {
+		hb.Unfixed = []string{"no file changed: the run owned files to edit and left the workdir unchanged"}
 	}
 	if slices.Equal(hb.Verify, c.Handback.Verify) && len(hb.Unfixed) == len(c.Handback.Unfixed) {
 		return

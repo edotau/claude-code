@@ -896,7 +896,7 @@ func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string)
 		preview := bindAbilities(ctx, reg, plan, df)
 		res, runErr := RunDispatch(ctx, reg, DispatchRun{
 			Plan: plan, abilities: preview.Abilities, Workdir: dir, Prompt: prompt,
-			AgentType: b.AgentType, agentsDir: df.agentsDir, Role: b.Role,
+			AgentType: b.AgentType, agentsDir: df.agentsDir, Role: b.Role, Owns: b.Owns,
 			parent: parent, dispatchID: b.ID, taskKey: tKey,
 			subtree: Subtree{Role: route.PoolRoleLeaf, Worker: df.subtree.Worker},
 			timeout: cmp.Or(b.Budget.Deadline, df.timeout), maxTurns: cmp.Or(b.Budget.MaxTurns, df.maxTurns), Tools: df.tools,
