@@ -187,7 +187,7 @@ export const classifyDagComplexity = (prompt: string): DagComplexity => {
 }
 
 const cliDagCommand = (cmd: string): string | null => {
-  const m = /\bclaude-code\s+(workflow\s+run|clean\s[^\n]*--doc-sweep|review\s+simplify\s[^\n]*--doc-sweep|plan\s+run|review\s+run|graph\s+split|agents\s+dispatch)\b/.exec(cmd)
+  const m = /\bclaude-code\s+(workflow\s+run|clean\s[^\n]*--doc-sweep|plan\s+run|review\s+run|graph\s+split|agents\s+dispatch)\b/.exec(cmd)
   if (m === null) return null
   const sub = m[1] ?? ''
   if (sub === 'agents dispatch' && !cmd.includes('--mode goroutines') && !cmd.includes('--brief')) return null

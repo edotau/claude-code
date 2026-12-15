@@ -33,7 +33,7 @@ var reviewValueFlags = []string{
 	"base", "head", "author-family", "rounds", "bar", "max-findings",
 	"reviewers", "quorum", "families", "focus", "root", "format", "shard-bytes",
 	"resolution", "cite", "reason", "lane", "fix-lane", "pool", "max-iter", "next-files",
-	"features", "max-lines", "max-bytes", "depth", "tag", "max-lanes", "max-async-rounds",
+	"features", "max-lines", "max-bytes", "max-async-rounds",
 	"lang", "targets", "filter", "bench-cmd", "verify-cmd", "benchtime", "count", "mode",
 	"max-converge-rounds", "delta-bps", "max-regress-bps", "max-token-regress-bps",
 	"profile", "eval-skills", "timeout", "quiesce-wait", "workdir", "pool-profile", "agent-type",
@@ -46,7 +46,7 @@ func reviewSpec() verb.Spec {
 		Commands: []verb.Command{
 			{Name: "audit", Group: "REVIEW", Summary: "audit a plan, SKILL.md, tech-debt hotspots, or --benchmark baseline", Run: runReviewAudit},
 			{Name: "diff", Group: "INPUT", Summary: "list the committed file diffs, patch id and reviewer shards", Run: runReviewDiff},
-			{Name: "simplify", Group: "INPUT", Summary: "report size, nesting, comment and Markdown findings (or --doc-sweep)", Run: runReviewSimplify},
+			{Name: "simplify", Group: "INPUT", Summary: "report size, nesting, comment and Markdown findings", Run: runReviewSimplify},
 			{Name: "verify", Group: "INPUT", Summary: "run touched-scope build, vet, graph, caps, markdown and mod checks concurrently", Run: runReviewVerify},
 			{Name: "run", Group: "REVIEW", Summary: "static+LLM review (--fix for blocking+async loop, --benchmark for bench loop)", Run: runReviewLoop},
 			{Name: "fix", Group: "REVIEW", Summary: "reuse one review-fix worktree and dispatch async fixes (3-round cap)", Run: runReviewFix},
@@ -131,7 +131,7 @@ func formatReviewDiffText(w io.Writer, r review.DiffReport) {
 	}
 }
 
-const reviewSimplifyLine = "claude-code review simplify [<paths>...] [--base REF] [--root R] [--doc-sweep [--fix] [--land]] [--format text|json]"
+const reviewSimplifyLine = "claude-code review simplify [<paths>...] [--base REF] [--root R] [--format text|json]"
 
 // runReviewSimplify checks named paths, or every file changed since the merge base with --base (tree included).
 func runReviewSimplify(ctx context.Context, args []string, streams verb.IO) int {
@@ -140,18 +140,9 @@ func runReviewSimplify(ctx context.Context, args []string, streams verb.IO) int 
 	base := fs.String("base", "main", "compare the working tree with the merge base of this ref and HEAD")
 	repo := fs.String("root", "", "checkout root (default: the current checkout)")
 	format := fs.String("format", "text", "output format (text|json)")
-	docSweep := fs.Bool("doc-sweep", false, "run codegraph-expanded comment/docstring scan (or cleanup with --fix)")
-	fix := fs.Bool("fix", false, "run multi-lane doc-sweep cleanup workflow when --doc-sweep is set")
-	land := fs.Bool("land", false, "fast-forward verified doc-sweep collector when --doc-sweep --fix is set")
-	depth := fs.Int("depth", 1, "codegraph expansion depth when --doc-sweep is set")
-	tag := fs.String("tag", "DOC_SWEEP", "custom [TAG] for retained memory report entries")
-	maxLanes := fs.Int("max-lanes", 4, "max concurrent lanes when --doc-sweep --fix is set")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(reviewSimplifyLine))
 	if code != -1 {
 		return code
-	}
-	if *docSweep {
-		return runReviewSimplifyDocSweep(ctx, *repo, *base, *format, *tag, *depth, *maxLanes, *fix || *land, *land, pos, streams)
 	}
 	if code := verb.CheckTextJSON(streams, "review simplify", nil, *format); code != -1 {
 		return code
@@ -181,26 +172,6 @@ func runReviewSimplify(ctx context.Context, args []string, streams verb.IO) int 
 		fmt.Fprintln(streams.Out, textx.Truncate(line, 80))
 	}
 	return verb.ExitOK
-}
-
-func runReviewSimplifyDocSweep(
-	ctx context.Context, repo, base, format, tag string, depth, maxLanes int, runFix, land bool,
-	pos []string, streams verb.IO,
-) int {
-	root, err := planRepoRoot(repo)
-	if err != nil {
-		return verb.FailRuntime(streams, "review simplify", err)
-	}
-	diffArg := ""
-	if len(pos) == 0 {
-		if mb, mbErr := gitx.MergeBase(ctx, root, base, "HEAD"); mbErr == nil && mb != "" {
-			diffArg = mb + "..HEAD"
-		}
-	}
-	return dispatchCleanDocSweep(ctx, defaultGraphBackend(), cleanDocSweepArgs{
-		dryRun: !runFix, diffRef: diffArg, depth: depth, maxLanes: maxLanes, tag: tag,
-		land: land, evalSkills: "codegraph,problem-solving", format: format, workdir: root, pos: pos,
-	}, streams)
 }
 
 type reviewLoopArgs struct {

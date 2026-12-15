@@ -132,7 +132,7 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
   ([prompts.md](references/prompts.md)); send gaps to live owners or continue cut-off work from its files.
 - **Review & land:** `claude-code review run --base <b> --head <h> --author-family <f>`, then `worktree land --clean`.
   Past round 3 only `CRITICAL` and concrete bugs block; defer the rest to `memory/techdebt/`.
-- **Doc-sweep & benchmark:** run `clean --doc-sweep --dry-run --diff <base>..HEAD` (or `review simplify --doc-sweep --fix`
+- **Doc-sweep & benchmark:** run `clean --doc-sweep --dry-run --diff <base>..HEAD` (or `clean --doc-sweep`
   / `CLAUDE_CODE_DOC_SWEEP=on|auto`); measure perf/tokens via `agents review audit|run --benchmark`
   (`docs/reference/benchmark.md`, `docs/reference/review.md`).
 

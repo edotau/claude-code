@@ -39,29 +39,46 @@ func stripBenchmarkFlag(args []string) []string {
 	return out
 }
 
+type benchBaseFlags struct {
+	lang        string
+	targets     string
+	filter      string
+	benchCmd    string
+	benchtime   string
+	count       int
+	short       bool
+	trackTokens bool
+	profile     string
+	timeout     string
+}
+
+func bindBenchBaseFlags(fs *flag.FlagSet, f *benchBaseFlags) {
+	fs.StringVar(&f.lang, "lang", "auto", "language driver (auto|go|typescript|python|rust|command)")
+	fs.StringVar(&f.targets, "targets", "", "comma-separated packages, directories, or files")
+	fs.StringVar(&f.filter, "filter", "", "benchmark name filter/regex")
+	fs.StringVar(&f.benchCmd, "bench-cmd", "", "custom benchmark command for any language")
+	fs.StringVar(&f.benchtime, "benchtime", "200ms", "per-benchmark duration (Go -benchtime)")
+	fs.IntVar(&f.count, "count", 6, "samples per side (4+ enables significance testing)")
+	fs.BoolVar(&f.short, "short", true, "pass -short to skip soak benchmarks")
+	fs.BoolVar(&f.trackTokens, "track-tokens", false, "track and gate token usage metrics")
+	fs.StringVar(&f.profile, "profile", "auto", "profile cards (off|auto|deep|ai)")
+	fs.StringVar(&f.timeout, "timeout", "", "per-command Go duration timeout")
+}
+
 type benchRunFlags struct {
-	lang               string
-	targets            string
-	filter             string
-	benchCmd           string
+	benchBaseFlags
 	verifyCmd          string
-	benchtime          string
-	count              int
-	short              bool
 	mode               string
 	rounds             int
 	maxConvergeRounds  int
 	deltaBPS           int
 	maxRegressBPS      int
-	trackTokens        bool
 	maxTokenRegressBPS int
-	profile            string
 	earlyStop          bool
 	optimize           bool
 	evalSkills         string
 	saveBaseline       bool
 	buildBase          bool
-	timeout            string
 	quiesceWait        string
 	opts               workflow.RunOpts
 }
@@ -70,28 +87,19 @@ func newBenchRunFlagSet(name string, f *benchRunFlags) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.Bool("benchmark", true, "run benchmark optimization and regression loop")
-	fs.StringVar(&f.lang, "lang", "auto", "language driver (auto|go|typescript|python|rust|command)")
-	fs.StringVar(&f.targets, "targets", "", "comma-separated packages, directories, or files")
-	fs.StringVar(&f.filter, "filter", "", "benchmark name filter/regex")
-	fs.StringVar(&f.benchCmd, "bench-cmd", "", "custom benchmark command for any language")
+	bindBenchBaseFlags(fs, &f.benchBaseFlags)
 	fs.StringVar(&f.verifyCmd, "verify-cmd", "", "custom build+test verification command")
-	fs.StringVar(&f.benchtime, "benchtime", "200ms", "per-benchmark duration (Go -benchtime)")
-	fs.IntVar(&f.count, "count", 6, "samples per side (4+ enables significance testing)")
-	fs.BoolVar(&f.short, "short", true, "pass -short to skip soak benchmarks")
 	fs.StringVar(&f.mode, "mode", "default", "loop policy (default|rounds|converge)")
 	fs.IntVar(&f.rounds, "rounds", 2, "round cap for default or rounds mode")
 	fs.IntVar(&f.maxConvergeRounds, "max-converge-rounds", 8, "safety cap when mode=converge")
 	fs.IntVar(&f.deltaBPS, "delta-bps", 150, "convergence band in basis points (150 = 1.5%)")
 	fs.IntVar(&f.maxRegressBPS, "max-regress-bps", 300, "max tolerated regression in basis points")
-	fs.BoolVar(&f.trackTokens, "track-tokens", false, "track and gate token usage metrics")
 	fs.IntVar(&f.maxTokenRegressBPS, "max-token-regress-bps", 0, "max tolerated token regression in basis points")
-	fs.StringVar(&f.profile, "profile", "auto", "profile cards (off|auto|deep|ai)")
 	fs.BoolVar(&f.earlyStop, "early-stop", true, "stop early when delta stays within delta-bps")
 	fs.BoolVar(&f.optimize, "optimize", true, "run optimization worker between baseline and compare")
 	fs.StringVar(&f.evalSkills, "eval-skills", "touched", "scenario eval suites (touched|all|none|names)")
 	fs.BoolVar(&f.saveBaseline, "save-baseline", true, "persist verified snapshot under state/benchmarks/")
 	fs.BoolVar(&f.buildBase, "build-base", true, "compile pre-edit binaries for ABBA interleaving")
-	fs.StringVar(&f.timeout, "timeout", "", "per-command Go duration timeout")
 	fs.StringVar(&f.quiesceWait, "quiesce-wait", "60s", "bounded wait for an idle host before measuring")
 	fs.StringVar(&f.opts.Format, "format", "tree", "output format (tree|text|json|stream)")
 	fs.StringVar(&f.opts.Workdir, "workdir", "", "working directory (default: repo root)")
@@ -132,16 +140,8 @@ func runReviewBenchmarkAudit(ctx context.Context, args []string, streams verb.IO
 	fs := flag.NewFlagSet("review audit --benchmark", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.Bool("benchmark", true, "run single-pass read-only benchmark baseline and hotspot audit")
-	lang := fs.String("lang", "auto", "language driver (auto|go|typescript|python|rust|command)")
-	targets := fs.String("targets", "", "comma-separated packages, directories, or files")
-	filter := fs.String("filter", "", "benchmark name filter/regex")
-	benchCmd := fs.String("bench-cmd", "", "custom benchmark command for any language")
-	benchtime := fs.String("benchtime", "200ms", "per-benchmark duration (Go -benchtime)")
-	count := fs.Int("count", 6, "samples per benchmark")
-	short := fs.Bool("short", true, "pass -short to skip soak benchmarks")
-	trackTokens := fs.Bool("track-tokens", false, "extract token usage metrics")
-	profile := fs.String("profile", "auto", "profile cards (off|auto|deep|ai)")
-	timeout := fs.String("timeout", "", "per-command Go duration timeout")
+	var base benchBaseFlags
+	bindBenchBaseFlags(fs, &base)
 	workdir := fs.String("workdir", "", "working directory (default: repo root)")
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := verb.ParseFlags(fs, stripBenchmarkFlag(args), streams, verb.SubUsage(fs, "[targets...]"))
@@ -152,9 +152,9 @@ func runReviewBenchmarkAudit(ctx context.Context, args []string, streams verb.IO
 		return code
 	}
 	callArgs := map[string]any{
-		"lang": *lang, "targets": strings.Join(mergeSubtreeArgs(*targets, pos), ","), "filter": *filter,
-		"bench_cmd": *benchCmd, "benchtime": *benchtime, "count": *count, "short": *short,
-		"track_tokens": *trackTokens, "profile": *profile, "timeout": *timeout, "workdir": *workdir,
+		"lang": base.lang, "targets": strings.Join(mergeSubtreeArgs(base.targets, pos), ","), "filter": base.filter,
+		"bench_cmd": base.benchCmd, "benchtime": base.benchtime, "count": base.count, "short": base.short,
+		"track_tokens": base.trackTokens, "profile": base.profile, "timeout": base.timeout, "workdir": *workdir,
 	}
 	out, err := analyze.NewBenchTool(benchHostProbe).Call(ctx, callArgs)
 	if err != nil {

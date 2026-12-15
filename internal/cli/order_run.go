@@ -624,10 +624,10 @@ func (p *planLanes) checkOrSweepDocs(ctx context.Context, w io.Writer) {
 		return
 	}
 	sweepStart := time.Now()
-	code := runDocSweepWorkflow(ctx, defaultGraphBackend(), []string{
-		"--diff", base + ".." + p.collector.Branch, "--depth", "1",
-		"--target", p.collector.Branch, "--land", "--workdir", p.collector.Path, "--format", "text",
-	}, verb.IO{Out: w, Err: w})
+	ds := defaultDocSweepFlags()
+	ds.diffRef, ds.target, ds.land = base+".."+p.collector.Branch, p.collector.Branch, true
+	ds.opts = workflow.RunOpts{Format: "text", Workdir: p.collector.Path}
+	code := runDocSweep(ctx, defaultGraphBackend(), ds, verb.IO{Out: w, Err: w})
 	reason := ""
 	if code != verb.ExitOK {
 		reason = fmt.Sprintf("exit %d", code)

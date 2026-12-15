@@ -33,7 +33,6 @@ func planSpec() verb.Spec {
 			{Name: "check", Group: "PLANS", Summary: "report a draft's workflow stage and findings against the template (never fails on findings)", Run: runPlanCheck},
 			{Name: "lint", Group: "PLANS", Summary: "report plan naming and index findings (never fails on findings)", Run: runPlanLint},
 			{Name: "new", Group: "PLANS", Summary: "create a dated draft from docs/templates/plan.md in the drafts directory", Run: runPlanNew},
-			{Name: "paths", Group: "PLANS", Summary: "print the resolved plans and drafts directories and their sources", Run: runPlanPaths},
 			{Name: "ready", Group: "TASKS", Summary: "list tasks whose dependencies are done, in declaration order", Run: runPlanReady},
 			{Name: "run", Group: "TASKS", Summary: "execute ready plan orders through OrderDAG, Scheduler, and RunStore", Run: runPlanRun},
 			{Name: "tick", Group: "TASKS", Summary: "mark a task in progress, done with a commit, or canceled", Run: runPlanTick},
@@ -155,32 +154,6 @@ func resolvePlanPaths(ctx context.Context, repoRoot, flagPlans, flagDrafts strin
 		_ = store.Close()
 	}
 	return paths.ResolvePlans(repoRoot, flagPlans, flagDrafts, vaultEnv)
-}
-
-func runPlanPaths(ctx context.Context, args []string, streams verb.IO) int {
-	fs := flag.NewFlagSet("plan paths", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	plansDir := fs.String("plans-dir", "", "plans directory override")
-	root := fs.String("root", "", "checkout root (default: the current checkout)")
-	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, ""))
-	if code != -1 {
-		return code
-	}
-	if code := verb.CheckTextJSON(streams, "plan paths", pos, *format); code != -1 {
-		return code
-	}
-	repoRoot, err := planRepoRoot(*root)
-	if err != nil {
-		return verb.FailRuntime(streams, "plan paths", err)
-	}
-	resolved := resolvePlanPaths(ctx, repoRoot, *plansDir, "")
-	if *format == "json" {
-		return verb.WriteJSONExit(streams, resolved)
-	}
-	fmt.Fprintf(streams.Out, "plans:  %s (%s)\n", resolved.Plans, resolved.PlansSource)
-	fmt.Fprintf(streams.Out, "drafts: %s (%s)\n", resolved.Drafts, resolved.DraftsSource)
-	return verb.ExitOK
 }
 
 func planRepoRoot(flagRoot string) (string, error) {

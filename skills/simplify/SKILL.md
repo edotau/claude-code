@@ -19,7 +19,7 @@ metadata:
 # Simplify
 
 Review what changed, then apply only the fixes you can show are safe. Single-pass review (`claude-code review run`,
-`docs/reference/review.md`) runs static `review simplify` checks first; pass `review simplify --doc-sweep [--fix]` for
+`docs/reference/review.md`) runs static `review simplify` checks first; use `clean --doc-sweep [--dry-run]` for
 comment cleanup or `review audit --benchmark` (`docs/reference/benchmark.md`) to measure hot-path cuts. Apply rules
 live in Gate below.
 

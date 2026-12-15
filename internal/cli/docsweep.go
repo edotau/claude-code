@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/ops/docsweep"
@@ -13,24 +12,57 @@ import (
 	"github.com/edotau/claude-code/internal/workflow"
 )
 
-func runDocSweepScan(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
-	fs := flag.NewFlagSet("clean --doc-sweep --dry-run", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	subtreeFlag := fs.String("subtree", "", "comma-separated subtree directories, files, or packages")
-	diffRef := fs.String("diff", "", "git diff range to seed subtree targets (e.g. main..HEAD)")
-	depth := fs.Int("depth", 1, "codegraph impact traversal depth (0 = seed subtree only)")
-	workdir := fs.String("workdir", "", "repository root directory")
-	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "[subtree...]"))
-	if code != -1 {
+type docSweepFlags struct {
+	dryRun     bool
+	subtree    string
+	diffRef    string
+	depth      int
+	maxLanes   int
+	tag        string
+	slug       string
+	target     string
+	land       bool
+	evalSkills string
+	opts       workflow.RunOpts
+	pos        []string
+}
+
+func defaultDocSweepFlags() docSweepFlags {
+	return docSweepFlags{
+		depth: 1, maxLanes: 4, tag: "DOC_SWEEP", evalSkills: "codegraph,problem-solving",
+	}
+}
+
+func bindDocSweepFlags(fs *flag.FlagSet, f *docSweepFlags) {
+	fs.StringVar(&f.subtree, "subtree", f.subtree, "comma-separated subtree targets for --doc-sweep")
+	fs.StringVar(&f.diffRef, "diff", f.diffRef, "git diff range for --doc-sweep (e.g. main..HEAD)")
+	fs.IntVar(&f.depth, "depth", f.depth, "codegraph impact depth for --doc-sweep")
+	fs.IntVar(&f.maxLanes, "max-lanes", f.maxLanes, "max concurrent lanes for --doc-sweep")
+	fs.StringVar(&f.tag, "tag", f.tag, "custom [TAG] label for --doc-sweep memory reports")
+	fs.StringVar(&f.slug, "slug", f.slug, "optional collector slug for --doc-sweep")
+	fs.StringVar(&f.target, "target", f.target, "target branch for --doc-sweep")
+	fs.BoolVar(&f.land, "land", f.land, "fast-forward verified --doc-sweep collector onto target")
+	fs.StringVar(&f.evalSkills, "eval-skills", f.evalSkills, "scenario eval suites for --doc-sweep")
+	fs.StringVar(&f.opts.Workdir, "workdir", f.opts.Workdir, "working directory for --doc-sweep")
+	fs.StringVar(&f.opts.PoolProfile, "pool-profile", f.opts.PoolProfile, "agent pool profile for --doc-sweep")
+	fs.StringVar(&f.opts.AgentType, "agent-type", f.opts.AgentType, "default worker agent type for --doc-sweep")
+}
+
+func runDocSweep(ctx context.Context, gb GraphBackend, f docSweepFlags, streams verb.IO) int {
+	if f.dryRun {
+		return runDocSweepScan(ctx, gb, f, streams)
+	}
+	return runDocSweepWorkflow(ctx, gb, f, streams)
+}
+
+func runDocSweepScan(ctx context.Context, gb GraphBackend, f docSweepFlags, streams verb.IO) int {
+	if code := verb.CheckTextJSON(streams, "clean --doc-sweep --dry-run", nil, f.opts.Format); code != -1 {
 		return code
 	}
-	if code := verb.CheckTextJSON(streams, "clean --doc-sweep --dry-run", nil, *format); code != -1 {
-		return code
-	}
-	subtrees := mergeSubtreeArgs(*subtreeFlag, pos)
+	subtrees := mergeSubtreeArgs(f.subtree, f.pos)
+	depth := f.depth
 	scope, err := docsweep.BuildScope(ctx, gb, docsweep.ScopeIn{
-		Root: *workdir, Subtree: subtrees, Diff: *diffRef, Depth: depth, DryRun: true,
+		Root: f.opts.Workdir, Subtree: subtrees, Diff: f.diffRef, Depth: &depth, DryRun: true,
 	})
 	if err != nil {
 		return verb.FailRuntime(streams, "clean --doc-sweep --dry-run", err)
@@ -44,7 +76,7 @@ func runDocSweepScan(ctx context.Context, gb GraphBackend, args []string, stream
 			return verb.FailRuntime(streams, "clean --doc-sweep --dry-run", err)
 		}
 	}
-	return writeDocSweepScan(streams, *format, scope, checkRep)
+	return writeDocSweepScan(streams, f.opts.Format, scope, checkRep)
 }
 
 func writeDocSweepScan(streams verb.IO, format string, scope docsweep.ScopeOut, rep analyze.CommentScanReport) int {
@@ -63,42 +95,22 @@ func writeDocSweepScan(streams verb.IO, format string, scope docsweep.ScopeOut, 
 	return verb.ExitOK
 }
 
-func runDocSweepWorkflow(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
-	fs := flag.NewFlagSet("clean --doc-sweep", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	var opts workflow.RunOpts
-	subtreeFlag := fs.String("subtree", "", "comma-separated subtree directories, files, or packages")
-	diffRef := fs.String("diff", "", "git diff range to seed subtree targets (e.g. main..HEAD)")
-	depth := fs.Int("depth", 1, "codegraph impact traversal depth (0 = seed subtree only)")
-	maxLanes := fs.Int("max-lanes", 4, "maximum concurrent subagent lanes")
-	tag := fs.String("tag", "DOC_SWEEP", "custom [TAG] added to retained memory report entries")
-	slug := fs.String("slug", "", "optional slug for collector lane and report filename")
-	target := fs.String("target", "", "target branch for collector lane and optional landing")
-	land := fs.Bool("land", false, "fast-forward verified collector lane onto target branch")
-	evalSkills := fs.String("eval-skills", "codegraph,problem-solving", "scenario eval suite(s) for regression validation")
-	fs.StringVar(&opts.Format, "format", "tree", "output format (text|tree|json|stream)")
-	fs.StringVar(&opts.Workdir, "workdir", "", "working directory (default: repo root)")
-	fs.StringVar(&opts.PoolProfile, "pool-profile", "", "agent pool profile name")
-	fs.StringVar(&opts.AgentType, "agent-type", "", "default roster agent type for worker stages")
-	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "[subtree...]"))
-	if code != -1 {
-		return code
-	}
-	if opts.Format != "text" && opts.Format != "tree" && opts.Format != "json" && opts.Format != "stream" {
-		fmt.Fprintf(streams.Err, "claude-code clean --doc-sweep: unsupported --format %q\n", opts.Format)
+func runDocSweepWorkflow(ctx context.Context, gb GraphBackend, f docSweepFlags, streams verb.IO) int {
+	if f.opts.Format != "text" && f.opts.Format != "tree" && f.opts.Format != "json" && f.opts.Format != "stream" {
+		fmt.Fprintf(streams.Err, "claude-code clean --doc-sweep: unsupported --format %q\n", f.opts.Format)
 		return verb.ExitUsage
 	}
 	doc, err := loadWorkflowProgram("doc-sweep")
 	if err != nil {
 		return verb.FailRuntime(streams, "clean --doc-sweep", err)
 	}
-	subtrees := mergeSubtreeArgs(*subtreeFlag, pos)
+	subtrees := mergeSubtreeArgs(f.subtree, f.pos)
 	vars := workflow.Vars{
-		"subtree": strings.Join(subtrees, ","), "diff": *diffRef, "depth": *depth,
-		"max_lanes": *maxLanes, "tag": *tag, "slug": *slug, "target_branch": *target,
-		"dry_run": false, "land": *land, "eval_skills": *evalSkills,
+		"subtree": strings.Join(subtrees, ","), "diff": f.diffRef, "depth": f.depth,
+		"max_lanes": f.maxLanes, "tag": f.tag, "slug": f.slug, "target_branch": f.target,
+		"dry_run": false, "land": f.land, "eval_skills": f.evalSkills,
 	}
-	return executeWorkflowDoc(ctx, gb, doc, vars, opts, streams)
+	return executeWorkflowDoc(ctx, gb, doc, vars, f.opts, streams)
 }
 
 func mergeSubtreeArgs(flagVal string, pos []string) []string {

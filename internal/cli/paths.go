@@ -21,12 +21,12 @@ func pathsSpec() verb.Spec {
 		ValueFlags: []string{"plans-dir", "drafts-dir", "root", "format"},
 		Commands: []verb.Command{
 			{Name: "plans", Group: "PLANS", Summary: "print resolved plans and drafts directories and their source",
-				Run: func(_ context.Context, a []string, s verb.IO) int { return runPathsPlans(a, s) }},
+				Run: runPathsPlans},
 		},
 	}
 }
 
-func runPathsPlans(args []string, streams verb.IO) int {
+func runPathsPlans(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("paths plans", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var flagPlans, flagDrafts, flagRoot, format string
@@ -39,23 +39,14 @@ func runPathsPlans(args []string, streams verb.IO) int {
 	if code != -1 {
 		return code
 	}
-	if len(pos) > 0 {
-		fmt.Fprintf(streams.Err, "claude-code paths plans: unexpected arguments: %v\n", pos)
-		return verb.ExitUsage
-	}
-	if format != "text" && format != "json" {
-		fmt.Fprintf(streams.Err, "claude-code paths plans: invalid --format %q (want text|json)\n", format)
-		return verb.ExitUsage
+	if code := verb.CheckTextJSON(streams, "paths plans", pos, format); code != -1 {
+		return code
 	}
 
 	repoRoot := paths.RepoRootOrDir(flagRoot)
-	resolved := paths.ResolvePlans(repoRoot, flagPlans, flagDrafts, nil)
+	resolved := resolvePlanPaths(ctx, repoRoot, flagPlans, flagDrafts)
 	if format == "json" {
-		if err := verb.WriteJSON(streams.Out, resolved); err != nil {
-			fmt.Fprintf(streams.Err, "claude-code paths plans: %v\n", err)
-			return verb.ExitRuntime
-		}
-		return verb.ExitOK
+		return verb.WriteJSONExit(streams, resolved)
 	}
 	fmt.Fprintf(streams.Out, "plans:  %s (%s)\n", resolved.Plans, resolved.PlansSource)
 	fmt.Fprintf(streams.Out, "drafts: %s (%s)\n", resolved.Drafts, resolved.DraftsSource)
