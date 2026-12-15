@@ -345,12 +345,13 @@ These still need `claude-code gateway proxy --restart`:
   retires the old daemon (`Server.Retire`) to drain in-flight HTTP/SSE streams in the background (up to 30 m, with no
   `ECONNREFUSED` gap and no 10 s `SIGKILL`). Legacy daemons without `/handoff` fall back to `Lifecycle.Stop`.
 - **Router secret and session signer:** read once at start; sessions signed under the old secret end with it.
-- **Direct-to-vault login & Tailscale peer sync (`mask.sock` + `configure login`):** same-UID callers can seal
-  credentials directly into `state/vault-v1.db` through `mask.sock` (`POST /vault/seal`, `POST /auth/login`), which
-  triggers `MaskServer.Reload` and `lazyVault.Forget` immediately with zero secret bytes echoed. `claude-code configure
-  login --provider P [--profile ID] [--remote HOST] [--peers H1,H2]` combines direct-to-vault secret/PKCE capture with
-  shared Tailscale `OpenURLForward` reverse-tunnel browser login (`remote.ConfigureLoginOpener`) and concurrent stdin
-  vault sync (`remote.PushVaultEntries`).
+- **Direct-to-vault login & per-entry Tailscale transfer (`mask.sock` + `configure login`):** same-UID callers can seal
+  credentials, fetch the active vault root key over ssh when the macOS keychain is locked, and trigger provider logins
+  through `mask.sock` (`POST /vault/seal`, `POST /vault/key`, `POST /auth/login`), triggering `MaskServer.Reload` and
+  `lazyVault.Forget` on writes with zero secret bytes logged. `claude-code configure login --provider P [--profile ID]
+  [--remote HOST] [--peers H1,H2]` combines direct-to-vault secret/PKCE capture with shared Tailscale `OpenURLForward`
+  reverse-tunnel browser login (`remote.ConfigureLoginOpener`) and named-entry transfer (`remote.PushVaultEntries`,
+  `remote.PullVaultEntries`; machine-scoped entries like `REMOTE_HOST` are never bulk-synced).
 - **OAuth access token held in memory:** a sign-in from another process is used after the held token expires or an
   upstream 401 or 403 drops it (`lazyVault.Forget`).
 - **Credentials read from the daemon's environment:** an env value wins over the vault and is fixed at start.

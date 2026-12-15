@@ -60,6 +60,7 @@ func vaultSpec() verb.Spec {
 			{Name: "overlay", Group: "OVERLAYS", Summary: "get, set or remove a named JSON overlay", Run: runVaultOverlay},
 			{Name: "export", Group: "TRANSFER", Summary: "write entries to a new vault database that import accepts", Run: runVaultExport},
 			{Name: "import", Group: "TRANSFER", Summary: "copy entries from another vault database", Run: runVaultImport},
+			{Name: "pull", Alias: "fetch", Group: "TRANSFER", Summary: "fetch named entries from another tailnet machine's vault", Run: runVaultPull},
 			{Name: "push", Group: "TRANSFER", Summary: "seal named entries in other tailnet machines' vaults", Run: runVaultPush},
 		},
 		// Bare vault (or flags only, e.g. --format json) lists every bucket, as the old harness did.
@@ -75,12 +76,16 @@ func DefaultVaultPath(flagPath string) string {
 }
 
 func OpenVaultStore(ctx context.Context, flagPath string) (*vault.Store, error) {
-	return vault.Open(ctx, vault.Options{Path: DefaultVaultPath(flagPath), Timeout: vaultLockTimeout})
+	return vault.Open(ctx, vault.Options{
+		Path: DefaultVaultPath(flagPath), Timeout: vaultLockTimeout, KeyProvider: gatewayKeyProvider(flagPath),
+	})
 }
 
 // OpenVaultReadOnly takes a shared file lock so concurrent dispatch planners never block each other on vault reads.
 func OpenVaultReadOnly(ctx context.Context, flagPath string) (*vault.Store, error) {
-	return vault.OpenReadOnly(ctx, vault.Options{Path: DefaultVaultPath(flagPath), Timeout: vaultLockTimeout})
+	return vault.OpenReadOnly(ctx, vault.Options{
+		Path: DefaultVaultPath(flagPath), Timeout: vaultLockTimeout, KeyProvider: gatewayKeyProvider(flagPath),
+	})
 }
 
 func runVaultInit(ctx context.Context, args []string, streams verb.IO) int {
@@ -100,7 +105,9 @@ func runVaultInit(ctx context.Context, args []string, streams verb.IO) int {
 		fmt.Fprintln(streams.Err, "claude-code vault init: unexpected arguments or invalid --format")
 		return verb.ExitUsage
 	}
-	store, minted, source, err := vault.Init(ctx, vault.Options{Path: DefaultVaultPath(dbPath)})
+	store, minted, source, err := vault.Init(ctx, vault.Options{
+		Path: DefaultVaultPath(dbPath), KeyProvider: gatewayKeyProvider(dbPath),
+	})
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code vault init: %v\n", err)
 		return verb.ExitRuntime
@@ -186,26 +193,25 @@ func resolveValueArg(pos []string, in io.Reader) (string, error) {
 }
 
 func execVaultSet(ctx context.Context, dbPath, name, val string, envBucket bool, streams verb.IO) int {
+	if !envBucket {
+		if err := setVaultSecret(ctx, dbPath, name, val); err != nil {
+			fmt.Fprintf(streams.Err, "claude-code vault set: %v\n", err)
+			return verb.ExitRuntime
+		}
+		fmt.Fprintf(streams.Out, "set secret %s\n", name)
+		return verb.ExitOK
+	}
 	store, err := OpenVaultStore(ctx, dbPath)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code vault set: %v\n", err)
 		return verb.ExitRuntime
 	}
 	defer func() { _ = store.Close() }()
-
-	if envBucket {
-		if err := store.SetEnv(name, val); err != nil {
-			fmt.Fprintf(streams.Err, "claude-code vault set: %v\n", err)
-			return verb.ExitRuntime
-		}
-		fmt.Fprintf(streams.Out, "set env %s\n", name)
-		return verb.ExitOK
-	}
-	if err := store.SetSecret(ctx, name, val); err != nil {
+	if err := store.SetEnv(name, val); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code vault set: %v\n", err)
 		return verb.ExitRuntime
 	}
-	fmt.Fprintf(streams.Out, "set secret %s\n", name)
+	fmt.Fprintf(streams.Out, "set env %s\n", name)
 	return verb.ExitOK
 }
 
@@ -680,7 +686,7 @@ func execVaultImport(ctx context.Context, dstPath, srcPath string, names []strin
 	if len(names) == 0 {
 		names = discovered
 	}
-	dst, _, _, err := vault.Init(ctx, vault.Options{Path: dstPath})
+	dst, _, _, err := vault.Init(ctx, vault.Options{Path: dstPath, KeyProvider: gatewayKeyProvider(dstPath)})
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code vault import: %v\n", err)
 		return verb.ExitRuntime
@@ -701,14 +707,15 @@ func execVaultImport(ctx context.Context, dstPath, srcPath string, names []strin
 }
 
 func inspectImportSource(ctx context.Context, srcPath string, discoverNames bool) ([]byte, []string, error) {
-	src, err := vault.Open(ctx, vault.Options{Path: srcPath})
+	kp := gatewayKeyProvider(srcPath)
+	src, err := vault.Open(ctx, vault.Options{Path: srcPath, KeyProvider: kp})
 	if err != nil {
 		return nil, nil, err
 	}
 	defer func() { _ = src.Close() }()
 
 	meta := src.Meta()
-	srcKey, _, _ := vault.DefaultKeyProvider("").Get(ctx, meta.VaultID, meta.KID)
+	srcKey, _, _ := kp.Get(ctx, meta.VaultID, meta.KID)
 	if !discoverNames {
 		return srcKey, nil, nil
 	}
@@ -742,7 +749,7 @@ func runVaultExport(ctx context.Context, args []string, streams verb.IO) int {
 		fmt.Fprintln(streams.Err, "claude-code vault export: require --out <new-vault.db>")
 		return verb.ExitUsage
 	}
-	src, err := vault.OpenReadOnly(ctx, vault.Options{Path: DefaultVaultPath(dbPath)})
+	src, err := OpenVaultReadOnly(ctx, dbPath)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code vault export: %v\n", err)
 		return verb.ExitRuntime
@@ -803,16 +810,20 @@ func runVaultRotateSecret(ctx context.Context, args []string, streams verb.IO) i
 		fmt.Fprintf(streams.Err, "claude-code vault rotate-secret: %v\n", err)
 		return verb.ExitRuntime
 	}
-	defer func() { _ = store.Close() }()
-	if names, err := store.ListSecrets(); err != nil || !slices.Contains(names, pos[0]) {
+	names, listErr := store.ListSecrets()
+	kid := store.Meta().KID
+	if listErr != nil || !slices.Contains(names, pos[0]) {
+		_ = store.Close()
 		fmt.Fprintf(streams.Err, "claude-code vault rotate-secret: secret %q: %v\n", pos[0], vault.ErrNotFound)
 		return verb.ExitRuntime
 	}
-	if err := store.SetSecret(ctx, pos[0], val); err != nil {
-		fmt.Fprintf(streams.Err, "claude-code vault rotate-secret: %v\n", err)
+	setErr := store.SetSecret(ctx, pos[0], val)
+	_ = store.Close()
+	if setErr != nil && (inProxyDaemon.Load() || !isDefaultVaultPath(dbPath) || sealViaMaskSock(ctx, pos[0], val) != nil) {
+		fmt.Fprintf(streams.Err, "claude-code vault rotate-secret: %v\n", setErr)
 		return verb.ExitRuntime
 	}
-	fmt.Fprintf(streams.Out, "rotated %s  bytes: %d  generation: %s\n", pos[0], len(val), store.Meta().KID)
+	fmt.Fprintf(streams.Out, "rotated %s  bytes: %d  generation: %s\n", pos[0], len(val), kid)
 	return verb.ExitOK
 }
 

@@ -1,8 +1,10 @@
 package remote
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -329,6 +331,13 @@ func pushEntries(ctx context.Context, c *Client, m Machine, entries []VaultEntry
 		if err != nil {
 			return pushed, fmt.Errorf("vault set %s on %s: %w", e.Name, m.DNSName, err)
 		}
+		if !e.Env && !res.SSHFailed && res.ExitCode != 0 && strings.Contains(stderr.String(), "security exited 36") {
+			if err := pushEntryViaRemoteMaskSock(ctx, c, m, e); err != nil {
+				return pushed, err
+			}
+			pushed = append(pushed, e.Name)
+			continue
+		}
 		if res.SSHFailed || res.ExitCode != 0 {
 			reason := lastLine(stderr.String(), "exit "+strconv.Itoa(res.ExitCode))
 			return pushed, errors.New("vault set " + e.Name + " on " + m.DNSName + ": " + reason)
@@ -336,4 +345,129 @@ func pushEntries(ctx context.Context, c *Client, m Machine, entries []VaultEntry
 		pushed = append(pushed, e.Name)
 	}
 	return pushed, nil
+}
+
+const remoteMaskSealCmd = `curl -fsS --max-time 5 --unix-socket "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/state/mask.sock" -H "Content-Type: application/json" -X POST http://localhost/vault/seal --data-binary @- >/dev/null`
+
+func pushEntryViaRemoteMaskSock(ctx context.Context, c *Client, m Machine, e VaultEntry) error {
+	payload, err := json.Marshal(struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
+	}{Name: e.Name, Value: string(e.Value)})
+	if err != nil {
+		return fmt.Errorf("vault set %s on %s via mask.sock: %w", e.Name, m.DNSName, err)
+	}
+	defer clear(payload)
+	var stderr cappedBuffer
+	res, err := c.Run(ctx, m, []string{"sh", "-c", remoteMaskSealCmd}, Streams{Stdin: bytes.NewReader(payload), Stderr: &stderr})
+	if err != nil {
+		return fmt.Errorf("vault set %s on %s via mask.sock: %w", e.Name, m.DNSName, err)
+	}
+	if res.SSHFailed || res.ExitCode != 0 {
+		reason := lastLine(stderr.String(), "exit "+strconv.Itoa(res.ExitCode))
+		return errors.New("vault set " + e.Name + " on " + m.DNSName + " via mask.sock: " + reason)
+	}
+	return nil
+}
+
+// PullHostResult is how one peer pull fared; Pulled lists entry names and never values.
+type PullHostResult struct {
+	Host    string        `json:"host"`
+	Pulled  []string      `json:"pulled,omitempty"`
+	Skipped string        `json:"skipped,omitempty"`
+	Error   string        `json:"error,omitempty"`
+	Elapsed time.Duration `json:"elapsed"`
+}
+
+// PullVaultEntries fetches only the explicitly named entries from host over ssh stdout; values stay in memory only.
+func PullVaultEntries(ctx context.Context, c *Client, host string, names []string) (PullHostResult, []VaultEntry, error) {
+	for _, name := range names {
+		if err := validateEntryName(name); err != nil {
+			return PullHostResult{}, nil, err
+		}
+	}
+	machines, err := c.Machines(ctx)
+	if err != nil {
+		return PullHostResult{}, nil, err
+	}
+	started := time.Now()
+	res := PullHostResult{Host: strings.TrimSpace(host)}
+	defer func() { res.Elapsed = time.Since(started) }()
+	m, err := findPushTarget(machines, res.Host)
+	switch {
+	case err != nil:
+		res.Error = err.Error()
+		return res, nil, nil
+	case m.Self:
+		res.Skipped = "self"
+		return res, nil, nil
+	case !m.Online:
+		res.Skipped = "offline"
+		return res, nil, nil
+	}
+	entries, err := pullEntries(ctx, c, m, names)
+	if err != nil {
+		for i := range entries {
+			clear(entries[i].Value)
+		}
+		res.Error = err.Error()
+		return res, nil, nil
+	}
+	for _, e := range entries {
+		res.Pulled = append(res.Pulled, e.Name)
+	}
+	return res, entries, nil
+}
+
+func pullEntries(ctx context.Context, c *Client, m Machine, names []string) ([]VaultEntry, error) {
+	entries := make([]VaultEntry, 0, len(names))
+	for _, name := range names {
+		entry, err := pullOneEntry(ctx, c, m, name)
+		if err != nil {
+			return entries, err
+		}
+		entries = append(entries, entry)
+	}
+	return entries, nil
+}
+
+func pullOneEntry(ctx context.Context, c *Client, m Machine, name string) (VaultEntry, error) {
+	var stdout bytes.Buffer
+	defer clear(stdout.Bytes())
+	var stderr cappedBuffer
+	res, err := c.Harness(ctx, m, Streams{Stdout: &stdout, Stderr: &stderr}, "vault", "get", name, "--export")
+	if err != nil {
+		return VaultEntry{}, fmt.Errorf("vault get %s on %s: %w", name, m.DNSName, err)
+	}
+	if !res.SSHFailed && res.ExitCode == 0 {
+		raw := strings.TrimRight(stdout.String(), "\r\n")
+		val, ok := strings.CutPrefix(raw, name+"=")
+		if !ok {
+			return VaultEntry{}, fmt.Errorf("vault get %s on %s: unexpected export output", name, m.DNSName)
+		}
+		return VaultEntry{Name: name, Value: []byte(val)}, nil
+	}
+	if !res.SSHFailed && strings.Contains(strings.ToLower(stderr.String()), "not found") {
+		return pullEnvEntry(ctx, c, m, name)
+	}
+	reason := lastLine(stderr.String(), "exit "+strconv.Itoa(res.ExitCode))
+	return VaultEntry{}, errors.New("vault get " + name + " on " + m.DNSName + ": " + reason)
+}
+
+func pullEnvEntry(ctx context.Context, c *Client, m Machine, name string) (VaultEntry, error) {
+	var stdout bytes.Buffer
+	defer clear(stdout.Bytes())
+	var stderr cappedBuffer
+	res, err := c.Harness(ctx, m, Streams{Stdout: &stdout, Stderr: &stderr}, "vault", "get", name, "--env")
+	if err != nil {
+		return VaultEntry{}, fmt.Errorf("vault get %s --env on %s: %w", name, m.DNSName, err)
+	}
+	if !res.SSHFailed && res.ExitCode == 0 {
+		return VaultEntry{Name: name, Value: []byte(strings.TrimRight(stdout.String(), "\r\n")), Env: true}, nil
+	}
+	if !res.SSHFailed && strings.Contains(strings.ToLower(stderr.String()), "not found") {
+		return VaultEntry{}, fmt.Errorf("%q is in neither the secrets nor the env bucket on %s", name, m.DNSName)
+	}
+	reason := lastLine(stderr.String(), "exit "+strconv.Itoa(res.ExitCode))
+	return VaultEntry{}, errors.New("vault get " + name + " --env on " + m.DNSName + ": " + reason)
 }

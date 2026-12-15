@@ -357,12 +357,23 @@ func (v *lazyVault) SnapshotSecrets(ctx context.Context, prevStamp string) ([]st
 
 // loadProxyConfig reads the startup facts under one vault open and releases the file before serving.
 func loadProxyConfig(ctx context.Context, addr string) (cfg daemon.Config, closeDeps func(), err error) {
+	leave := enterProxyDaemon()
 	lazy := &lazyVault{acq: auth.NewAcquirer(nil, nil)}
 	err = lazy.with(ctx, func(store *vault.Store) error {
 		cfg, closeDeps, err = proxyConfig(ctx, store, lazy, addr)
 		return err
 	})
-	return cfg, closeDeps, err
+	if err != nil {
+		leave()
+		return daemon.Config{}, nil, err
+	}
+	inner := closeDeps
+	return cfg, func() {
+		if inner != nil {
+			inner()
+		}
+		leave()
+	}, nil
 }
 
 // proxyConfig builds every daemon dependency from the vault and the state dir; the closer releases them.
