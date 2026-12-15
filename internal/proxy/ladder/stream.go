@@ -294,7 +294,7 @@ func writeError(out *clientWriter, wire route.Wire, ce *upstream.CallError) {
 	if ce.Message != "" {
 		message += ": " + ce.Message
 	}
-	body := errorBody(wire, string(ce.Kind), message)
+	body := errorBody(wire, string(ce.Kind), upstream.OverflowWording(ce, message))
 	if out.sentHead { // early headers opened an SSE stream: the error is its last event, and the ledger keeps the code
 		body = append(append([]byte(sseErrorPrefix(wire)), body...), "\n\n"...)
 		out.status = code

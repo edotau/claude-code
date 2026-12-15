@@ -326,12 +326,15 @@ func copilotWiring(r route.Resolved, a Access) wiring {
 		}
 		return w
 	}
+	typ, api, base := copilotProvider(r, a)
 	w := wiring{vars: []envVar{
-		{"COPILOT_PROVIDER_BASE_URL", AgentEndpoint(r, a)}, {"COPILOT_PROVIDER_TYPE", "openai"},
-		{"COPILOT_PROVIDER_WIRE_API", "completions"}, {"COPILOT_MODEL", model},
+		{"COPILOT_PROVIDER_BASE_URL", base}, {"COPILOT_PROVIDER_TYPE", typ}, {"COPILOT_MODEL", model},
 		{"COPILOT_PROVIDER_MODEL_ID", copilotModelID(model)}, {"COPILOT_PROVIDER_WIRE_MODEL", model},
 		{"COPILOT_PROVIDER_BEARER_TOKEN", a.Token},
 	}}
+	if api != "" {
+		w.vars = append(w.vars, envVar{"COPILOT_PROVIDER_WIRE_API", api})
+	}
 	w.vars = append(w.vars, copilotLimits(model)...)
 	for _, name := range routeEnv[route.AgentCopilot] {
 		if !slices.ContainsFunc(w.vars, func(v envVar) bool { return v.name == name }) {
@@ -342,6 +345,17 @@ func copilotWiring(r route.Resolved, a Access) wiring {
 		w.flags = append(w.flags, "--reasoning-effort", string(r.Effort))
 	}
 	return w
+}
+
+// copilotProvider picks Copilot's BYOK type, wire API and base URL from the route's own wire: Claude speaks anthropic.
+func copilotProvider(r route.Resolved, a Access) (typ, api, base string) {
+	switch r.Wire {
+	case route.WireAnthropic:
+		return "anthropic", "", strings.TrimRight(a.BaseURL, "/")
+	case route.WireResponses:
+		return "openai", "responses", AgentEndpoint(r, a)
+	}
+	return "openai", "completions", AgentEndpoint(r, a)
 }
 
 // copilotLimits sizes Copilot's prompt and output from the catalog, so it compacts at the model's real window.
