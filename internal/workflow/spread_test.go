@@ -85,7 +85,7 @@ func TestWavesThreadsOutputAndNextBaseAndChecksOwnsUpfront(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := step.Run(t.Context(), Brief[wavePayload]{Brief: subagents.Brief{Base: "rev0"}, Input: wavePayload{Items: []string{"seed"}}})
+	res, err := step.Run(t.Context(), Brief[wavePayload]{Base: "rev0", Input: wavePayload{Items: []string{"seed"}}})
 	if err != nil || res.Status != status.ResultOK {
 		t.Fatalf("Waves.Run = (%+v, %v), want ResultOK", res, err)
 	}

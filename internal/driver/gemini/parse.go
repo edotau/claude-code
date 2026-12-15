@@ -361,9 +361,9 @@ func (p *Parser) tail() string {
 	if len(summary) > 0 {
 		return strings.Join(summary, "; ")
 	}
-	for i := len(p.stderrTail) - 1; i >= 0; i-- {
-		if !isStackLine(p.stderrTail[i]) {
-			return p.stderrTail[i]
+	for _, v := range slices.Backward(p.stderrTail) {
+		if !isStackLine(v) {
+			return v
 		}
 	}
 	return p.stderrTail[len(p.stderrTail)-1]

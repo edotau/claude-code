@@ -320,8 +320,7 @@ func (m *MaskServer) serveHandoff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pid, err := fn(r.Context(), req)
-	var busy *BusyError
-	if errors.As(err, &busy) {
+	if busy, ok := errors.AsType[*BusyError](err); ok {
 		w.WriteHeader(http.StatusConflict)
 		_ = json.NewEncoder(w).Encode(handoffReply{Error: busy.Error(), Busy: &busy.Busy})
 		return // nothing was spawned or clobbered, so the endpoints need no recovery

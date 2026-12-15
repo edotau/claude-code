@@ -51,13 +51,13 @@ func globMatchSegments(p, v []string) bool {
 		dp = make([]bool, size)
 	}
 	dp[len(p)*cols+len(v)] = true
-	for i := len(p) - 1; i >= 0; i-- {
+	for i, pat := range slices.Backward(p) {
 		for j := len(v); j >= 0; j-- {
 			switch {
-			case p[i] == "**":
+			case pat == "**":
 				dp[i*cols+j] = dp[(i+1)*cols+j] || (j < len(v) && dp[i*cols+j+1])
 			case j < len(v):
-				hit, err := path.Match(p[i], v[j])
+				hit, err := path.Match(pat, v[j])
 				dp[i*cols+j] = err == nil && hit && dp[(i+1)*cols+j+1]
 			}
 		}

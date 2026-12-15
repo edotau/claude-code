@@ -159,8 +159,7 @@ func mcpLaneCreate(ctx context.Context, repo string, in mcpWorktreeLaneArgs) (mc
 	}
 	opts := lane.CreateOpts{Repo: repo, Slug: ids.LaneName(slug), Base: in.Base, Reuse: in.Reuse}
 	got, reused, err := lane.Start(ctx, opts, subagents.LaneStart(strings.ToLower(strings.TrimSpace(in.From))))
-	var need *lane.NeedStartError
-	if errors.As(err, &need) {
+	if need, ok := errors.AsType[*lane.NeedStartError](err); ok {
 		text := need.Choice.Question() + "\nNothing was created. Ask the user which one, then call again with from=main or from=current."
 		return mcpLaneResult{Schema: 1, Action: "create", Text: text, Data: need.Choice}, nil
 	}

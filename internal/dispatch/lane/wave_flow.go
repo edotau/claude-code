@@ -100,7 +100,7 @@ func codegraphScenarios() *skilldoc.ScenarioFile {
 				Assertions: []skilldoc.Assertion{
 					{Type: skilldoc.AssertSchema},
 					{Type: skilldoc.AssertField, Path: "intra_wave_edges", Equals: 0},
-					{Type: skilldoc.AssertField, Path: "parts", MinItems: workflow.IntPtr(1)},
+					{Type: skilldoc.AssertField, Path: "parts", MinItems: new(1)},
 				},
 			},
 		},

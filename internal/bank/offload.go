@@ -778,8 +778,8 @@ func removeArchivedLocal(archiveDir string, files []archiveCandidate) (int, erro
 		}
 		return nil
 	})
-	for i := len(dirs) - 1; i >= 0; i-- {
-		_ = os.Remove(dirs[i]) // succeeds only when empty; non-empty subdirs with fresh files stay
+	for _, dir := range slices.Backward(dirs) {
+		_ = os.Remove(dir) // succeeds only when empty; non-empty subdirs with fresh files stay
 	}
 	_ = os.Remove(archiveDir) // removes archiveDir only when all local archive files have been offloaded
 	return removed, nil

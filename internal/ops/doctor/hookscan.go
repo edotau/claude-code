@@ -61,9 +61,7 @@ func (h *HookTelemetry) scanFiles() [][]telemetry.Event {
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, hookScanWorkers)
 	for i, file := range h.files {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			h.scans[i], h.errs[i] = telemetry.NewRecorder(file).Scan(h.built, func(e telemetry.Event) {
@@ -71,7 +69,7 @@ func (h *HookTelemetry) scanFiles() [][]telemetry.Event {
 					events[i] = append(events[i], e)
 				}
 			})
-		}()
+		})
 	}
 	wg.Wait()
 	return events

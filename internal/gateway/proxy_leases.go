@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -171,12 +172,9 @@ func loginsReadingSecret(reg *registry.Registry, secret string) []route.LoginID 
 	var out []route.LoginID
 	for _, spec := range reg.AllProviders() {
 		for _, prof := range reg.AllProfiles(spec.ID) {
-			for _, ref := range []string{prof.SecretName, prof.ClientSecretName, prof.ClientIDSecret,
-				prof.AuthSpec.SecretRef, prof.AuthSpec.ClientSecretRef} {
-				if ref == secret {
-					out = append(out, prof.Login())
-					break
-				}
+			if slices.Contains([]string{prof.SecretName, prof.ClientSecretName, prof.ClientIDSecret,
+				prof.AuthSpec.SecretRef, prof.AuthSpec.ClientSecretRef}, secret) {
+				out = append(out, prof.Login())
 			}
 		}
 	}

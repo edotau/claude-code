@@ -178,10 +178,9 @@ func restartProxyIfChanged(ctx context.Context, life *daemon.Lifecycle, st daemo
 	}
 	if st.Healthy {
 		// IfIdle makes the old daemon recount its work when it serves the request, closing the gap after st.Health.
-		var busy *daemon.BusyError
 		if _, herr := life.Handoff(ctx, daemon.HandoffRequest{IfIdle: true}); herr == nil {
 			return restartedNote(st), nil
-		} else if errors.As(herr, &busy) {
+		} else if busy, ok := errors.AsType[*daemon.BusyError](herr); ok {
 			b := busy.Busy
 			return busyNote(&daemon.Health{Inflight: b.Inflight, Leases: b.Leases, Dispatches: b.Dispatches}), nil
 		} else if !errors.Is(herr, daemon.ErrHandoffUnsupported) {

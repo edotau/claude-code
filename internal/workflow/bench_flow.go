@@ -216,8 +216,8 @@ func benchScenarioGoBaseline() skilldoc.Scenario {
 		Assertions: []skilldoc.Assertion{
 			{Type: skilldoc.AssertSchema},
 			{Type: skilldoc.AssertField, Path: "lang", Equals: "go"},
-			{Type: skilldoc.AssertField, Path: "targets", MinItems: IntPtr(1)},
-			{Type: skilldoc.AssertField, Path: "hotspots", MinItems: IntPtr(1)},
+			{Type: skilldoc.AssertField, Path: "targets", MinItems: new(1)},
+			{Type: skilldoc.AssertField, Path: "hotspots", MinItems: new(1)},
 		},
 	}
 }
@@ -234,7 +234,7 @@ func benchScenarioCommandDriver() skilldoc.Scenario {
 			{Type: skilldoc.AssertSchema},
 			{Type: skilldoc.AssertField, Path: "lang", Equals: "command"},
 			{Type: skilldoc.AssertField, Path: "bench_count", Equals: 1},
-			{Type: skilldoc.AssertField, Path: "hotspots", MinItems: IntPtr(1)},
+			{Type: skilldoc.AssertField, Path: "hotspots", MinItems: new(1)},
 		},
 	}
 }

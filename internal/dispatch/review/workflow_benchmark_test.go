@@ -345,15 +345,13 @@ func BenchmarkSettleAndSuppressRound(b *testing.B) {
 	}
 	for b.Loop() {
 		seed := Ledger{
-			Review: subagents.Review{
-				Schema: 1, ID: id, Repo: "/repo", Bar: status.SeverityMedium,
-				Trace: subagents.Trace{Run: id, Order: id.Order("review"), Stage: stage},
-				Rounds: []subagents.ReviewRound{{
-					N: 1, Verdict: status.ReviewFixRequired,
-					Reviewers: []subagents.ReviewerRun{{Step: "gpt-correctness-shard-1", Shard: "shard-1", Status: status.ReviewerJudged}},
-					Findings:  []subagents.Finding{f1},
-				}},
-			},
+			Schema: 1, ID: id, Repo: "/repo", Bar: status.SeverityMedium,
+			Trace: subagents.Trace{Run: id, Order: id.Order("review"), Stage: stage},
+			Rounds: []subagents.ReviewRound{{
+				N: 1, Verdict: status.ReviewFixRequired,
+				Reviewers: []subagents.ReviewerRun{{Step: "gpt-correctness-shard-1", Shard: "shard-1", Status: status.ReviewerJudged}},
+				Findings:  []subagents.Finding{f1},
+			}},
 			PatchID: patchID,
 		}
 		if err := WriteLedger(stateDir, seed); err != nil {

@@ -234,19 +234,19 @@ func readVendorSubagents(env Env, v Vendor, scope Scope) ([]Subagent, []loss.Los
 func agentNameFor(v Vendor, base string) (string, bool) {
 	switch v {
 	case VendorCodex:
-		if strings.HasSuffix(base, ".toml") {
-			return strings.TrimSuffix(base, ".toml"), true
+		if before, ok := strings.CutSuffix(base, ".toml"); ok {
+			return before, true
 		}
 	case VendorCopilot, VendorVSCode:
-		if strings.HasSuffix(base, ".agent.md") {
-			return strings.TrimSuffix(base, ".agent.md"), true
+		if before, ok := strings.CutSuffix(base, ".agent.md"); ok {
+			return before, true
 		}
-		if strings.HasSuffix(base, ".md") {
-			return strings.TrimSuffix(base, ".md"), true
+		if before, ok := strings.CutSuffix(base, ".md"); ok {
+			return before, true
 		}
 	default:
-		if strings.HasSuffix(base, ".md") {
-			return strings.TrimSuffix(base, ".md"), true
+		if before, ok := strings.CutSuffix(base, ".md"); ok {
+			return before, true
 		}
 	}
 	return "", false
@@ -291,16 +291,16 @@ func readVendorRules(env Env, v Vendor, scope Scope) []Rule {
 func ruleNameFor(v Vendor, base string) (string, bool) {
 	switch v {
 	case VendorCursor:
-		if strings.HasSuffix(base, ".mdc") {
-			return strings.TrimSuffix(base, ".mdc"), true
+		if before, ok := strings.CutSuffix(base, ".mdc"); ok {
+			return before, true
 		}
 	case VendorCopilot, VendorVSCode:
-		if strings.HasSuffix(base, ".instructions.md") {
-			return strings.TrimSuffix(base, ".instructions.md"), true
+		if before, ok := strings.CutSuffix(base, ".instructions.md"); ok {
+			return before, true
 		}
 	default:
-		if strings.HasSuffix(base, ".md") {
-			return strings.TrimSuffix(base, ".md"), true
+		if before, ok := strings.CutSuffix(base, ".md"); ok {
+			return before, true
 		}
 	}
 	return "", false

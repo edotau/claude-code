@@ -477,8 +477,7 @@ func superviseGUIProcess(
 	}
 	fmt.Fprintln(streams.Out, "Session closed; default sign-in restored.")
 	if err != nil && sigCtx.Err() == nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			return exitErr.ExitCode()
 		}
 		return verb.FailRuntime(streams, verbName, err)

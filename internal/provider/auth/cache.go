@@ -279,8 +279,8 @@ func (c *Cache) ForgetLogin(ctx context.Context, login route.LoginID) error {
 	kinds := c.loginKinds(login)
 	locked := make([]*cacheEntry, 0, len(kinds))
 	defer func() {
-		for i := len(locked) - 1; i >= 0; i-- {
-			locked[i].unlock()
+		for _, l := range slices.Backward(locked) {
+			l.unlock()
 		}
 	}()
 	for _, kind := range kinds {

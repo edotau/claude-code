@@ -144,12 +144,12 @@ func renderRecordTailFallback(streams verb.IO, dir string, id ids.DispatchID, as
 		enc := json.NewEncoder(streams.Out)
 		if text != "" {
 			_ = enc.Encode(event.StreamEnvelope{Schema: event.StreamSchema, Trace: d.Trace,
-				StreamMsg: subagents.StreamMsg{Timestamp: d.Time, Kind: subagents.StreamText, Text: text}})
+				Timestamp: d.Time, Kind: subagents.StreamText, Text: text})
 		}
 		_ = enc.Encode(event.StreamEnvelope{
 			Schema:    event.StreamSchema,
 			Trace:     d.Trace,
-			StreamMsg: subagents.StreamMsg{Timestamp: d.Time, Kind: subagents.StreamDone},
+			Timestamp: d.Time, Kind: subagents.StreamDone,
 			Result: &subagents.Envelope{
 				Evidence: d.Evidence,
 				Schema:   event.StreamSchema, Trace: d.Trace, Status: d.Status,

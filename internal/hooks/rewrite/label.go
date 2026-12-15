@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,9 +71,7 @@ func (h *handler) handleAgent(ctx context.Context, in event.HookInput) event.Hoo
 	effective := in
 	if subChanged {
 		clone := make(map[string]any, len(in.ToolInput)+1)
-		for k, v := range in.ToolInput {
-			clone[k] = v
-		}
+		maps.Copy(clone, in.ToolInput)
 		clone["subagent_type"] = normSub
 		effective.ToolInput = clone
 	}
@@ -369,7 +368,7 @@ func readRosterFrontmatter(configDir, subagent string) (string, bool) {
 
 func yamlScalar(frontmatter, key string) string {
 	prefix := strings.ToLower(key) + ":"
-	for _, line := range strings.Split(frontmatter, "\n") {
+	for line := range strings.SplitSeq(frontmatter, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if len(trimmed) > len(prefix) && strings.EqualFold(trimmed[:len(prefix)], prefix) {
 			val := strings.TrimSpace(trimmed[len(prefix):])
@@ -461,7 +460,7 @@ func extractFlag(prompt, flagName string) string {
 }
 
 func clipPromptTask(prompt string) string {
-	for _, line := range strings.Split(prompt, "\n") {
+	for line := range strings.SplitSeq(prompt, "\n") {
 		s := squashWords(line)
 		if s == "" {
 			continue

@@ -537,7 +537,7 @@ func runDbxImport(ctx context.Context, args []string, streams verb.IO) int {
 		fmt.Fprintf(streams.Err, "claude-code databricks import: invalid --format %q (want text|json)\n", *format)
 		return verb.ExitUsage
 	}
-	cfgPath := ""
+	var cfgPath string
 	if len(pos) == 1 {
 		cfgPath = pos[0]
 	} else {

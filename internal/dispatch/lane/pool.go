@@ -436,7 +436,7 @@ func (m *Pool) Discard(ctx context.Context, keep map[string]bool) (removed []str
 	var slots []PoolSlot
 	var drop []string
 	for _, slot := range state.Slots {
-		reason := ""
+		var reason string
 		switch {
 		case keep[slot.Path]:
 			slots = append(slots, slot)

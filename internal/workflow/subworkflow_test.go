@@ -163,7 +163,7 @@ func runParentAround(t *testing.T, step workflow.Step[subIn, subOut]) []workflow
 		ReadOnly: true,
 		Handler: func(ctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			res, runErr := step.Run(ctx, workflow.Brief[subIn]{
-				Brief: subagents.Brief{ID: ids.DispatchID("d-parent-1")},
+				ID:    ids.DispatchID("d-parent-1"),
 				Input: subIn{Topic: "tracing"},
 			})
 			if runErr != nil || res.Status != status.ResultOK {

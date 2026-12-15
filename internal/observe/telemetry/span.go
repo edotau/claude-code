@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -151,8 +152,7 @@ func (b *SpanBridge) endSpanLocked(key string, ev StageEvent) {
 }
 
 func (b *SpanBridge) closeAllLocked() {
-	for i := len(b.order) - 1; i >= 0; i-- {
-		k := b.order[i]
+	for _, k := range slices.Backward(b.order) {
 		if cur, ok := b.open[k]; ok {
 			cur.span.End()
 			delete(b.open, k)

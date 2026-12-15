@@ -261,7 +261,7 @@ func (s smokeRun) foldedTree(
 	if fold.Tip == "" {
 		return errors.Join(errs, errors.New("the fan-out folded no tree"))
 	}
-	if _, err := proc.Git(ctx, dir, "checkout", "-q", string(fold.Tip)); err != nil {
+	if _, err := proc.Git(ctx, dir, "checkout", "-q", fold.Tip); err != nil {
 		return errors.Join(errs, err)
 	}
 	for i, p := range programs {

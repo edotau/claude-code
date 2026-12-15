@@ -44,7 +44,7 @@ func hookCatalog(ctx context.Context, o Options) (event.HookCatalog, bool) {
 	defer cancel()
 	out, err := exec.CommandContext(ctx, o.installedPath("hookd"), "--events").Output()
 	cat := event.HookCatalog{Schema: event.HookCatalogSchema}
-	for _, name := range strings.Fields(string(out)) {
+	for name := range strings.FieldsSeq(string(out)) {
 		cat.Events = append(cat.Events, event.CatalogEvent{Event: event.HookEvent(name)})
 	}
 	return cat, err == nil && len(cat.Events) > 0

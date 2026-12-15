@@ -404,7 +404,7 @@ func verifyWords(verify string) []string {
 	r := strings.NewReplacer("&&", ";", "||", ";", "|", ";", "\n", ";")
 	var words []string
 	for seg := range strings.SplitSeq(r.Replace(verify), ";") {
-		for _, f := range strings.Fields(seg) {
+		for f := range strings.FieldsSeq(seg) {
 			if name, _, ok := strings.Cut(f, "="); ok && isName(name) {
 				continue
 			}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"time"
@@ -402,9 +403,7 @@ func (bt goroutineBoundTask) execCall(
 		return nil, fmt.Errorf("invalid call %q (want <server>.<tool>)", bt.spec.Call)
 	}
 	args := make(map[string]any, len(bt.spec.Args)+2)
-	for k, v := range bt.spec.Args {
-		args[k] = v
-	}
+	maps.Copy(args, bt.spec.Args)
 	if len(in.Deps) > 0 && args["_deps"] == nil {
 		args["_deps"] = in.Deps
 	}

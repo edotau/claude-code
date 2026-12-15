@@ -393,7 +393,7 @@ func appendStreamPreview(lines []string, text *strings.Builder, env event.Stream
 		}
 		lines = append(lines, "[tool] "+env.ToolName)
 	case subagents.StreamStatus, subagents.StreamError:
-		lines = append(lines, "["+string(env.Kind)+"] "+strings.TrimSpace(env.Text))
+		lines = append(lines, "["+env.Kind+"] "+strings.TrimSpace(env.Text))
 	}
 	return lines
 }

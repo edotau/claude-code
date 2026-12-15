@@ -330,7 +330,7 @@ func chooseDesktopRoute(ctx context.Context, ask *desktopAsk, in io.Reader, out 
 
 func desktopRouteItems(ctx context.Context, agent route.AgentID, vaultPath string) []desktopRouteItem {
 	items := []desktopRouteItem{
-		{Item: tui.Item{Group: "DEFAULT", Command: "default", Summary: "Native own-login sign-in"}},
+		{Group: "DEFAULT", Command: "default", Summary: "Native own-login sign-in"},
 	}
 	reg, err := launchRegistry(ctx, vaultPath)
 	if err != nil {
@@ -342,17 +342,15 @@ func desktopRouteItems(ctx context.Context, agent route.AgentID, vaultPath strin
 			continue
 		}
 		providers = append(providers, desktopRouteItem{
-			Item: tui.Item{Group: "PROVIDERS", Command: string(spec.ID), Summary: spec.Name}, provider: spec.ID,
+			Group: "PROVIDERS", Command: string(spec.ID), Summary: spec.Name, provider: spec.ID,
 		})
 		for _, prof := range reg.Accounts(spec.ID) {
 			if prof.Disabled {
 				continue
 			}
 			profiles = append(profiles, desktopRouteItem{
-				Item: tui.Item{
-					Group: "PROFILES", Command: string(prof.ID),
-					Summary: fmt.Sprintf("%s·%s (%s)", spec.ID, prof.ID, prof.Billing),
-				},
+				Group: "PROFILES", Command: string(prof.ID),
+				Summary:  fmt.Sprintf("%s·%s (%s)", spec.ID, prof.ID, prof.Billing),
 				provider: spec.ID, profile: prof.ID,
 			})
 		}

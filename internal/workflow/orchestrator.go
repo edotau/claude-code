@@ -539,12 +539,7 @@ func hasActiveConflict(states []uint8, staged []int, conflict func(int) bool) bo
 			return true
 		}
 	}
-	for _, sIdx := range staged {
-		if conflict(sIdx) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(staged, conflict)
 }
 
 func (e *dagExec[S]) conflicts(otherIdx int, cand GoroutineTask[S]) bool {

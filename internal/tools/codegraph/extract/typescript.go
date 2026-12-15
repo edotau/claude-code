@@ -222,7 +222,7 @@ func addScriptImport(f *FileFacts, root, imp string, line int) graph.NodeID {
 }
 
 func bindScriptImports(imp *tsImports, stmt string, to graph.NodeID) {
-	pkgDir := ""
+	var pkgDir string
 	switch to.Prefix() {
 	case "file":
 		pkgDir = path.Dir(to.Value())

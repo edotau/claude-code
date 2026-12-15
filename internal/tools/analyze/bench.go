@@ -1020,8 +1020,8 @@ func round4(v float64) float64 { return math.Round(v*10000) / 10000 }
 func tailProcOutput(res proc.Result, err error) string {
 	combined := strings.TrimSpace(string(res.Stderr) + "\n" + string(res.Stdout))
 	lines := strings.Split(combined, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if s := strings.TrimSpace(lines[i]); s != "" {
+	for _, line := range slices.Backward(lines) {
+		if s := strings.TrimSpace(line); s != "" {
 			return s
 		}
 	}

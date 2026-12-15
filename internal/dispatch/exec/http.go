@@ -114,7 +114,10 @@ func (h *HTTP) Start(ctx context.Context, spec subagents.LaunchSpec) (subagents.
 		return nil, err
 	}
 	s := &httpSession{events: make(chan subagents.StreamMsg, 64), cancel: cancel, done: make(chan struct{})}
-	go s.pump(rctx, codec.NewStreamDecoder(resp.Body))
+	go func() {
+		defer func() { _ = resp.Body.Close() }()
+		s.pump(rctx, codec.NewStreamDecoder(resp.Body))
+	}()
 	return s, nil
 }
 

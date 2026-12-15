@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -259,9 +260,7 @@ func cloneFitsQuestion(fits jev.Question, index int, cand candidateMeta) jev.Que
 	out := fits
 	inst := make(map[string]any)
 	if src, ok := fits.Instructions.(map[string]any); ok {
-		for k, v := range src {
-			inst[k] = v
-		}
+		maps.Copy(inst, src)
 	}
 	inst["candidate_index"] = index
 	inst["candidate"] = cand

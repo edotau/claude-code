@@ -278,9 +278,8 @@ func (p *prober) send(ctx context.Context, target route.Resolved, side *reach.Pr
 	resp, err := p.up.Do(ctx, upstream.Request{Target: target, Body: minimalBody(target.Wire, target.Served)})
 	if err != nil {
 		clock.fill(side, time.Now())
-		var ce *upstream.CallError
 		side.ErrorKind = "transport"
-		if errors.As(err, &ce) {
+		if ce, ok := errors.AsType[*upstream.CallError](err); ok {
 			side.HTTPStatus, side.ErrorKind = ce.StatusCode, cmp.Or(ce.Reason, string(ce.Kind), "transport")
 		}
 		return

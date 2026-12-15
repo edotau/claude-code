@@ -194,7 +194,7 @@ func Matches(ctx context.Context, db *sql.DB, s Schema) bool {
 				}
 			}
 		}
-		matched := false
+		var matched bool
 		if storeDir := resolveStoreMigrationsDir(s); storeDir != "" && fastPathSynced(ctx, db, storeDir, targetHash) {
 			matched = true
 		} else {

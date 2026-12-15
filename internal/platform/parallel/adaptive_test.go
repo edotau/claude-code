@@ -144,9 +144,7 @@ func TestAdaptiveCancelWaiterForwardsPermit(t *testing.T) {
 	lim := NewAdaptiveLimiter(AdaptiveConfig{Min: 1, Initial: 1, Max: 1, Cooldown: -1})
 	var wg sync.WaitGroup
 	for range 60 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Microsecond)
 			defer cancel()
 			lease, err := lim.Acquire(ctx)
@@ -155,7 +153,7 @@ func TestAdaptiveCancelWaiterForwardsPermit(t *testing.T) {
 			}
 			time.Sleep(50 * time.Microsecond)
 			lease.Release(OutcomeOK)
-		}()
+		})
 	}
 	wg.Wait()
 	if lim.Inflight() != 0 || lim.Waiters() != 0 {

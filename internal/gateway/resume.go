@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/route"
@@ -126,8 +127,8 @@ func newestTranscript(projects string) string {
 // lastAssistantModel scans transcript lines from the end for the latest assistant message with a real model id.
 func lastAssistantModel(raw []byte) string {
 	lines := bytes.Split(raw, []byte("\n"))
-	for i := len(lines) - 1; i >= 0; i-- {
-		if !bytes.Contains(lines[i], []byte(`"assistant"`)) {
+	for _, line := range slices.Backward(lines) {
+		if !bytes.Contains(line, []byte(`"assistant"`)) {
 			continue
 		}
 		var entry struct {
@@ -136,7 +137,7 @@ func lastAssistantModel(raw []byte) string {
 				Model string `json:"model"`
 			} `json:"message"`
 		}
-		if json.Unmarshal(lines[i], &entry) != nil || entry.Type != "assistant" {
+		if json.Unmarshal(line, &entry) != nil || entry.Type != "assistant" {
 			continue
 		}
 		if m := entry.Message.Model; m != "" && !strings.HasPrefix(m, "<") { // "<synthetic>" marks harness-made turns

@@ -219,8 +219,8 @@ func parseIndexFile(text string, res *noteResolver) []indexEntry {
 	section := ""
 	for line := range strings.SplitSeq(text, "\n") {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "## ") {
-			section = repoHeading(strings.TrimSpace(strings.TrimPrefix(trimmed, "## ")))
+		if after, ok := strings.CutPrefix(trimmed, "## "); ok {
+			section = repoHeading(strings.TrimSpace(after))
 			continue
 		}
 		m := indexEntryRe.FindStringSubmatch(line)

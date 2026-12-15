@@ -2,6 +2,7 @@ package memo
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/graph"
@@ -172,12 +173,7 @@ func (h RecallHit) Relevant(words []string) bool {
 	if !h.Category.InferredFor(words) {
 		return false
 	}
-	for _, word := range matched {
-		if h.Category.HasTriggerTerm(word) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(matched, h.Category.HasTriggerTerm)
 }
 
 func (h RecallHit) matchesWord(word string, asciiHit bool, joinedLower *string) bool {

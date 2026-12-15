@@ -22,9 +22,10 @@ func Truncate(s string, maxRunes int) string {
 	}
 	kept, cut := 0, 0
 	for i := range s {
-		if kept == maxRunes-1 {
+		switch kept {
+		case maxRunes - 1:
 			cut = i
-		} else if kept == maxRunes {
+		case maxRunes:
 			return s[:cut] + ellipsis
 		}
 		kept++

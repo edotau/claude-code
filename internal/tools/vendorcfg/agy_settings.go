@@ -407,8 +407,8 @@ func translateAgyRule(rule, home string, widen bool) []string {
 	if strings.HasPrefix(r, "mcp(") && strings.HasSuffix(r, ")") {
 		return []string{r}
 	}
-	if strings.HasPrefix(r, "mcp__") {
-		parts := strings.SplitN(strings.TrimPrefix(r, "mcp__"), "__", 2)
+	if after, ok := strings.CutPrefix(r, "mcp__"); ok {
+		parts := strings.SplitN(after, "__", 2)
 		if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
 			return []string{"mcp(" + parts[0] + "/" + parts[1] + ")"}
 		}
@@ -476,8 +476,8 @@ func expandAgyPathRules(action, arg, home string, widen bool) []string {
 			return nil
 		}
 	}
-	if strings.HasSuffix(p, "/state/vault.db") {
-		p = strings.TrimSuffix(p, "/state/vault.db") + "/state/vault-v1.db"
+	if before, ok := strings.CutSuffix(p, "/state/vault.db"); ok {
+		p = before + "/state/vault-v1.db"
 	}
 	return []string{action + "(" + p + ")"}
 }

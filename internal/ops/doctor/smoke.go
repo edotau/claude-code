@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,9 +50,7 @@ func SmokePrograms() ([]SmokeProgram, error) {
 // SmokeRepo commits files into a new Go module repository at dir.
 func SmokeRepo(ctx context.Context, dir string, files map[string]string) error {
 	all := map[string]string{"go.mod": "module example.com/smoke\n\ngo 1.24\n"}
-	for name, text := range files {
-		all[name] = text
-	}
+	maps.Copy(all, files)
 	for name, text := range all {
 		path := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

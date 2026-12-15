@@ -391,7 +391,7 @@ func summarizeSkips(skips []route.SkipReason) string {
 	counts := map[string]int{}
 	var order []string
 	for _, s := range skips {
-		g := cmp.Or(string(s.Gate), "other")
+		g := cmp.Or(s.Gate, "other")
 		if counts[g] == 0 {
 			order = append(order, g)
 		}
@@ -731,7 +731,7 @@ func mergeSharedIDs(listed []reach.ServedModel) []reach.ServedModel {
 
 func localBuildGB(raw string) int {
 	low := strings.ToLower(raw)
-	for _, part := range strings.Split(low, "-") {
+	for part := range strings.SplitSeq(low, "-") {
 		num, ok := strings.CutSuffix(part, "gb")
 		if !ok || num == "" {
 			continue

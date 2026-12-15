@@ -684,8 +684,7 @@ func runGeminiGUISession(ctx context.Context, verbName, gui string, plan launch.
 	err = cmd.Run()
 	fmt.Fprintln(streams.Out, "Session closed; default sign-in restored.")
 	if err != nil && sigCtx.Err() == nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			return exitErr.ExitCode()
 		}
 		return verb.FailRuntime(streams, verbName, err)
@@ -755,8 +754,7 @@ func reportDetachedGUI(pid int, logPath string, offset int64, exited <-chan erro
 		select {
 		case err := <-exited:
 			fmt.Fprint(streams.Err, detachedLogTail(logPath, offset))
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) {
+			if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 				return exitErr.ExitCode()
 			}
 			return verb.ExitOK

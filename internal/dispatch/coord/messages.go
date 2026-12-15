@@ -25,7 +25,7 @@ type RoomSummary struct {
 	Kind     string    `json:"kind"`
 	Messages int       `json:"messages"`
 	LastSeq  int64     `json:"last_seq"`
-	LastAt   time.Time `json:"last_at,omitempty"`
+	LastAt   time.Time `json:"last_at"`
 	LastFrom string    `json:"last_from,omitempty"`
 	LastText string    `json:"last_text,omitempty"`
 }

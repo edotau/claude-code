@@ -191,7 +191,7 @@ func docSweepScenarioDepth() skilldoc.Scenario {
 		Assertions: []skilldoc.Assertion{
 			{Type: skilldoc.AssertSchema},
 			{Type: skilldoc.AssertField, Path: "early_done", Equals: true},
-			{Type: skilldoc.AssertField, Path: "touched_files", MinItems: IntPtr(2)},
+			{Type: skilldoc.AssertField, Path: "touched_files", MinItems: new(2)},
 		},
 	}
 }
@@ -226,7 +226,7 @@ func docSweepScenarioReportFilter() skilldoc.Scenario {
 			{Type: skilldoc.AssertField, Path: "retained_count", Equals: 1},
 			{Type: skilldoc.AssertField, Path: "dropped_stale", Equals: 1},
 			{Type: skilldoc.AssertField, Path: "dropped_trivial", Equals: 1},
-			{Type: skilldoc.AssertField, Path: "tags_used", MinItems: IntPtr(1)},
+			{Type: skilldoc.AssertField, Path: "tags_used", MinItems: new(1)},
 		},
 	}
 }

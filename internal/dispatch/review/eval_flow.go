@@ -162,7 +162,7 @@ func evaluateScenarios() *skilldoc.ScenarioFile {
 				Assertions: []skilldoc.Assertion{
 					{Type: skilldoc.AssertSchema},
 					{Type: skilldoc.AssertField, Path: "patch_id", Matches: "^[0-9a-f]{40}$"},
-					{Type: skilldoc.AssertField, Path: "reviewers", MinItems: workflow.IntPtr(1)},
+					{Type: skilldoc.AssertField, Path: "reviewers", MinItems: new(1)},
 				},
 			},
 		},

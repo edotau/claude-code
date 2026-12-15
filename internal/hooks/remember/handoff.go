@@ -252,7 +252,7 @@ func (h *handler) recalledPointers(session string) (notes, guidance []string) {
 		return nil, nil
 	}
 	raw, _ := os.ReadFile(h.seenFile(session))
-	for _, path := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+	for path := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
 		if path != "" {
 			notes = appendUnique(notes, filepath.Join(h.opts.MemoryDir, filepath.FromSlash(path)))
 		}

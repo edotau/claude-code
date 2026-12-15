@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -241,8 +242,8 @@ func Rollback(backupDir string) error {
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		return fmt.Errorf("parse rollback manifest: %w", err)
 	}
-	for i := len(manifest.Entries) - 1; i >= 0; i-- {
-		if err := rollbackOne(manifest.Entries[i]); err != nil {
+	for _, v := range slices.Backward(manifest.Entries) {
+		if err := rollbackOne(v); err != nil {
 			return err
 		}
 	}

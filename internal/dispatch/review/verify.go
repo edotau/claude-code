@@ -393,8 +393,8 @@ func clipVerifyTail(s string) string {
 		return s
 	}
 	cut := s[len(s)-verifyOutputCap:]
-	if i := strings.IndexByte(cut, '\n'); i >= 0 {
-		return cut[i+1:]
+	if _, after, ok := strings.Cut(cut, "\n"); ok {
+		return after
 	}
 	return cut
 }

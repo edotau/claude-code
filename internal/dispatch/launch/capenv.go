@@ -19,9 +19,7 @@ type SecretReader interface {
 func CapEnv(ctx context.Context, set capability.Set, agent route.AgentID, runner route.Runner, secrets SecretReader) ([]string, error) {
 	byEnv := map[string]string{}
 	for _, c := range set.For(agent, runner) {
-		for env, name := range c.SecretRefs() {
-			byEnv[env] = name
-		}
+		maps.Copy(byEnv, c.SecretRefs())
 	}
 	if len(byEnv) == 0 {
 		return nil, nil

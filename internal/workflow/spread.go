@@ -166,7 +166,7 @@ func (f *fanOut[In, Out]) spread(ctx context.Context, run subagents.Brief, rawIn
 	var briefs []Brief[In]
 	var sharedLeaf Brief[In]
 	if allAcceptRawInput(f.steps) {
-		sharedLeaf = Brief[In]{Brief: subagents.Brief{ID: run.ID, Base: run.Base}, rawInput: rawInput}
+		sharedLeaf = Brief[In]{ID: run.ID, Base: run.Base, rawInput: rawInput}
 	} else {
 		var err error
 		if briefs, err = prepareMemberBriefs(f.steps, run, rawInput); err != nil {

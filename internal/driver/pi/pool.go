@@ -237,10 +237,7 @@ func NewPool(bin, agentDir, sessionDir string, env []string, maxWorkers int, opt
 	if maxWorkers <= 0 {
 		maxWorkers = defaultPiPoolMax
 	}
-	floor := max(opts.WarmFloor, 0)
-	if floor > maxWorkers {
-		floor = maxWorkers
-	}
+	floor := min(max(opts.WarmFloor, 0), maxWorkers)
 	logger := opts.Logger
 	if logger == nil {
 		logger = logx.Default().Component("pi.pool")
@@ -347,9 +344,7 @@ func (p *Pool) startLocked(spot workerSpot) bool {
 	}
 	p.spawning++
 	p.starting[spot]++
-	p.wg.Add(1)
-	go func() {
-		defer p.wg.Done()
+	p.wg.Go(func() {
 		defer p.startedOne(spot)
 		ctx, cancel := context.WithTimeout(context.Background(), workerReadyWait)
 		defer cancel()
@@ -362,7 +357,7 @@ func (p *Pool) startLocked(spot workerSpot) bool {
 			return
 		}
 		p.returnWarmIdle(w)
-	}()
+	})
 	return true
 }
 
@@ -433,8 +428,7 @@ func (p *Pool) acquire(ctx context.Context, cwd string, tools bool) (*worker, bo
 	}
 	expired := p.takeExpiredIdleLocked(time.Now())
 	var picked *worker
-	for i := len(p.idle) - 1; i >= 0; i-- {
-		w := p.idle[i]
+	for i, w := range slices.Backward(p.idle) {
 		if w.tools != tools || w.dead.Load() {
 			continue
 		}

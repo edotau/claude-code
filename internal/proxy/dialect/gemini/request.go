@@ -168,7 +168,7 @@ func encodeChoice(c *msg.ToolChoice) calling {
 	return calling{Mode: "AUTO"}
 }
 func encodeThinking(t *msg.ThinkingConfig, rep *loss.Report) *thinking {
-	level := ""
+	var level string
 	switch t.Effort {
 	case route.EffortMinimal:
 		level = "LOW"

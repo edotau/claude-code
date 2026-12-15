@@ -59,8 +59,8 @@ func SnapshotDirty(ctx context.Context, workdir string) DirtySnapshot {
 	hasher := sha256.New()
 	remaining, ok := int64(16<<20), true
 	for record := range strings.SplitSeq(output.data.String(), "\x00") {
-		if strings.HasPrefix(record, "# branch.oid ") {
-			snapshot.head = strings.TrimPrefix(record, "# branch.oid ")
+		if after, found := strings.CutPrefix(record, "# branch.oid "); found {
+			snapshot.head = after
 		}
 		if record == "" || strings.HasPrefix(record, "# ") {
 			continue

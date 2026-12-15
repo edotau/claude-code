@@ -362,8 +362,8 @@ func FormatFrontmatter(fm map[string]any, body string) ([]byte, error) {
 func stripLeadingProvenance(s string) string {
 	trimmed := strings.TrimLeft(s, "\r\n")
 	if strings.HasPrefix(trimmed, MirrorPrefix) {
-		if idx := strings.Index(trimmed, "-->"); idx >= 0 {
-			return strings.TrimLeft(trimmed[idx+3:], "\r\n")
+		if _, after, ok := strings.Cut(trimmed, "-->"); ok {
+			return strings.TrimLeft(after, "\r\n")
 		}
 	}
 	return trimmed
@@ -396,7 +396,7 @@ func ExpandGlobBraces(pattern string) []string {
 	}
 	prefix, suffix := pattern[:loc[0]], pattern[loc[1]:]
 	var out []string
-	for _, alt := range strings.Split(pattern[loc[2]:loc[3]], ",") {
+	for alt := range strings.SplitSeq(pattern[loc[2]:loc[3]], ",") {
 		out = append(out, ExpandGlobBraces(prefix+strings.TrimSpace(alt)+suffix)...)
 	}
 	return out
@@ -417,7 +417,7 @@ func ruleDescription(name, body string, core bool) string {
 
 // FirstParagraph returns the first non-heading, non-comment prose line in body.
 func FirstParagraph(body string) string {
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		s := strings.TrimSpace(line)
 		if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, "<!--") || strings.HasPrefix(s, "---") {
 			continue

@@ -125,8 +125,7 @@ func inspectDispatchSegment(words []string) (isDispatch, isFanOut, hasTarget boo
 	}
 	briefs := 0
 	args := u.Args[2:]
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
+	for i, arg := range args {
 		if arg == "--" {
 			break
 		}

@@ -374,7 +374,7 @@ func emitRecordFallback(rec *subagents.Dispatch, onLine func([]byte) error) erro
 		raw, err := json.Marshal(event.StreamEnvelope{
 			Schema:    event.StreamSchema,
 			Trace:     rec.Trace,
-			StreamMsg: subagents.StreamMsg{Timestamp: rec.Time, Kind: subagents.StreamText, Text: text},
+			Timestamp: rec.Time, Kind: subagents.StreamText, Text: text,
 		})
 		if err != nil {
 			return err
@@ -386,7 +386,7 @@ func emitRecordFallback(rec *subagents.Dispatch, onLine func([]byte) error) erro
 	doneRaw, err := json.Marshal(event.StreamEnvelope{
 		Schema:    event.StreamSchema,
 		Trace:     rec.Trace,
-		StreamMsg: subagents.StreamMsg{Timestamp: time.Now().UTC(), Kind: subagents.StreamDone},
+		Timestamp: time.Now().UTC(), Kind: subagents.StreamDone,
 		Result: &subagents.Envelope{
 			Evidence: rec.Evidence,
 			Schema:   event.StreamSchema, Trace: rec.Trace, Status: rec.Status,

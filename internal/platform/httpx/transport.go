@@ -298,7 +298,7 @@ func (r *inactivityRoundTripper) RoundTrip(req *http.Request) (*http.Response, e
 	}
 	state.touch()
 	if rwc, ok := resp.Body.(io.ReadWriteCloser); ok {
-		resp.Body = &respActivityReadWriteCloser{respActivityBody: respActivityBody{rc: resp.Body, state: state}, w: rwc}
+		resp.Body = &respActivityReadWriteCloser{rc: resp.Body, state: state, w: rwc}
 		return resp, nil
 	}
 	resp.Body = &respActivityBody{rc: resp.Body, state: state}

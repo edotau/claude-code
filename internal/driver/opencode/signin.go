@@ -49,7 +49,7 @@ func (d *Driver) SignIn(ctx context.Context) (subagents.SignIn, error) {
 
 // storedCredentials counts `provider  method  stored` rows of `auth list` and returns their distinct methods.
 func storedCredentials(text string) (methods []string, stored int) {
-	for _, line := range strings.Split(ansiRE.ReplaceAllString(text, ""), "\n") {
+	for line := range strings.SplitSeq(ansiRE.ReplaceAllString(text, ""), "\n") {
 		cols := columnRE.Split(strings.TrimSpace(line), -1)
 		if len(cols) != 3 || cols[2] != "stored" {
 			continue

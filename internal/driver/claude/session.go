@@ -255,11 +255,9 @@ func (s *Session) Cancel(ctx context.Context, phase status.CancelPhase) error {
 		_ = proc.SignalGroup(s.cmd.Process, true)
 		return nil
 	}
-	s.stopWG.Add(1)
-	go func() {
-		defer s.stopWG.Done()
+	s.stopWG.Go(func() {
 		s.stop(context.Canceled)
-	}()
+	})
 	return nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,7 +60,7 @@ func applyAgentModels(ctx context.Context, t *launch.Target) error {
 	if err != nil {
 		return err
 	}
-	path, listed, err := writeCodexCatalog(bin, cat, verified)
+	path, listed, err := writeCodexCatalog(ctx, bin, cat, verified)
 	if err != nil {
 		return err
 	}
@@ -102,7 +103,7 @@ func WriteVerifiedCodexCatalog(ctx context.Context) (string, []route.ModelID, er
 	if err != nil {
 		return "", nil, err
 	}
-	return writeCodexCatalog(bin, cat, verified)
+	return writeCodexCatalog(ctx, bin, cat, verified)
 }
 
 // VerifiedDatabricksModels returns sorted unique verified Databricks serving model IDs usable by OpenCode.
@@ -179,7 +180,7 @@ func matchesVerifiedProfile(cell reach.Cell, provider route.ProviderID, surface 
 
 var codexBundledCache = fsx.NewStampCache[[]map[string]any](16, slices.Clone)
 
-func readCodexBundledModels(bin string) ([]map[string]any, error) {
+func readCodexBundledModels(ctx context.Context, bin string) ([]map[string]any, error) {
 	resolved := bin
 	if real, err := filepath.EvalSymlinks(bin); err == nil && real != "" {
 		resolved = real
@@ -190,7 +191,7 @@ func readCodexBundledModels(bin string) ([]map[string]any, error) {
 			return cached, nil
 		}
 	}
-	raw, err := exec.Command(bin, "debug", "models", "--bundled").Output()
+	raw, err := exec.CommandContext(ctx, bin, "debug", "models", "--bundled").Output()
 	if err != nil {
 		return nil, fmt.Errorf("codex bundled catalog: %w", err)
 	}
@@ -209,8 +210,8 @@ func readCodexBundledModels(bin string) ([]map[string]any, error) {
 // writeCodexCatalog writes the catalog codex reads from model_catalog_json and returns the ids it lists. A model's
 // limits and reasoning range come from the harness catalog; the fields only codex knows come from codex's bundled entry
 // of the same model. A model missing either is left out and logged. The file name carries a hash of the content.
-func writeCodexCatalog(bin string, cat *models.Catalog, verified []verifiedModel) (string, []route.ModelID, error) {
-	bundledModels, err := readCodexBundledModels(bin)
+func writeCodexCatalog(ctx context.Context, bin string, cat *models.Catalog, verified []verifiedModel) (string, []route.ModelID, error) {
+	bundledModels, err := readCodexBundledModels(ctx, bin)
 	if err != nil {
 		return "", nil, err
 	}
@@ -254,9 +255,7 @@ func codexEntry(v verifiedModel, cat *models.Catalog, bundled []map[string]any, 
 		return nil, err
 	}
 	e := make(map[string]any, len(src))
-	for k, val := range src {
-		e[k] = val
-	}
+	maps.Copy(e, src)
 	e["slug"], e["display_name"] = string(v.id), string(v.id)
 	e["description"] = "Databricks endpoint " + string(v.served)
 	if meta.ContextWindow > 0 {

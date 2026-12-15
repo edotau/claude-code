@@ -213,8 +213,7 @@ func runWrappedTraining(ctx context.Context, holdPath, label string, argv []stri
 	if err == nil {
 		return verb.ExitOK
 	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return exitErr.ExitCode()
 	}
 	return verb.FailRuntime(streams, "gateway training", err)

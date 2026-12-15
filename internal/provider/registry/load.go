@@ -428,9 +428,7 @@ func decodeProfileAgents(
 		if err := unmarshalStrict(raw, &m); err != nil {
 			return nil, nil, fmt.Errorf("agents: %w", err)
 		}
-		for k, v := range extra {
-			m[k] = v
-		}
+		maps.Copy(m, extra)
 		return nil, m, nil
 	}
 	return nil, nil, errors.New("agents must be a list or agent-binding map")

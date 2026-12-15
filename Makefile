@@ -463,6 +463,8 @@ lint-%: $(LINT_PRE)
 			$(GO) vet $(PKGS); \
 			cross=linux; [ "$$(uname -s)" = Linux ] && cross=darwin; \
 			CGO_ENABLED=0 GOOS="$$cross" $(GO) vet $(PKGS); \
+			if command -v golangci-lint >/dev/null; then golangci-lint run $(PKGS); \
+			else echo -e "$(C_NOTE)golangci-lint not installed; skipped"; fi; \
 		else gofmt -w cmd internal; fi ;; \
 	quality) $(RUN) graph check --exit-code ;; \
 	mods) $(RUN) doctor mods mods-tools ;; \

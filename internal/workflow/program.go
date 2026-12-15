@@ -62,11 +62,6 @@ func SchemaFields(fields map[string]string) skilldoc.SchemaRef {
 	return skilldoc.SchemaRef{Fields: fields}
 }
 
-// IntPtr returns a pointer to n for optional scenario assertions such as MinItems.
-func IntPtr(n int) *int {
-	return &n
-}
-
 // CorePrograms returns the built-in Go workflow programs defined directly in package workflow.
 func CorePrograms() []*skilldoc.Doc {
 	return []*skilldoc.Doc{

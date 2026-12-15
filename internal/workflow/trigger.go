@@ -162,11 +162,7 @@ func runWithRetries[S any](
 	ctx context.Context, retries int, delay time.Duration, fn func() (S, error),
 ) (S, int, error) {
 	capped := min(max(0, retries), maxTaskRetries)
-	base := cmp.Or(delay, defaultRetryDelay)
-	if base < 0 {
-		base = 0
-	}
-	base = min(base, maxRetryDelay)
+	base := min(max(cmp.Or(delay, defaultRetryDelay), 0), maxRetryDelay)
 	var out S
 	var err error
 	for attempt := 1; attempt <= capped+1; attempt++ {

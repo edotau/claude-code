@@ -58,13 +58,11 @@ func seedReviewFixLedger(t *testing.T, stateDir, repo, patchID string, rounds in
 		})
 	}
 	ledger := review.Ledger{
-		Review: subagents.Review{
-			Schema: 1,
-			ID:     ids.RunID("run-20261209T120000.000-010203"),
-			Repo:   repo,
-			Bar:    status.SeverityMedium,
-			Rounds: rs,
-		},
+		Schema:  1,
+		ID:      ids.RunID("run-20261209T120000.000-010203"),
+		Repo:    repo,
+		Bar:     status.SeverityMedium,
+		Rounds:  rs,
 		PatchID: patchID,
 	}
 	if err := review.WriteLedger(stateDir, ledger); err != nil {

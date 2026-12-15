@@ -159,7 +159,9 @@ func (s *Store) PurgeLegacyDatabricks(ctx context.Context, keep map[route.Profil
 			drop = append(drop, prof)
 		}
 	}
-	_ = rows.Close()
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return removed, fmt.Errorf("reachdb: list databricks profiles: %w", err)
+	}
 	for _, prof := range drop {
 		r, err := s.db.ExecContext(ctx, "DELETE FROM reach_checks WHERE provider = ? AND profile = ?",
 			string(route.ProviderDatabricks), prof)

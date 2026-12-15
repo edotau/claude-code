@@ -160,8 +160,8 @@ func translateCopilotRule(row, toolFlag, urlFlag, allURLFlag, home string) (stri
 	case "WebFetch":
 		return allURLFlag, ""
 	}
-	if strings.HasPrefix(r, "mcp__") {
-		srv, tool, ok := strings.Cut(strings.TrimPrefix(r, "mcp__"), "__")
+	if after, ok := strings.CutPrefix(r, "mcp__"); ok {
+		srv, tool, ok := strings.Cut(after, "__")
 		if !ok || srv == "" {
 			return "", ""
 		}

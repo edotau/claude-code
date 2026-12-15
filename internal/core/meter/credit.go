@@ -1,6 +1,9 @@
 package meter
 
-import "time"
+import (
+	"maps"
+	"time"
+)
 
 // CreditSchema versions the CreditBook document.
 const CreditSchema = 1
@@ -22,9 +25,7 @@ type CreditBook struct {
 // With returns a copy of the book holding c under its login, replacing any earlier grant there.
 func (b CreditBook) With(c Credit) CreditBook {
 	out := CreditBook{Schema: CreditSchema, Grants: make(map[string]Credit, len(b.Grants)+1)}
-	for login, grant := range b.Grants {
-		out.Grants[login] = grant
-	}
+	maps.Copy(out.Grants, b.Grants)
 	out.Grants[c.Login] = c
 	return out
 }
