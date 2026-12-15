@@ -50,7 +50,7 @@ func (s *Server) writeState() error {
 		return err
 	}
 	rt := servers.ServerRuntime{
-		Schema: stateSchema, ID: servers.KindProxy.ID(), Kind: servers.KindProxy, PID: pid, Start: start,
+		Schema: stateSchema, ID: servers.ProcProxy.ID(), Kind: servers.ProcProxy, PID: pid, Start: start,
 		Endpoints: []servers.Endpoint{{Link: servers.LinkLoopback, Addr: s.Addr()}},
 		Started:   s.started, Build: s.cfg.BuildStamp, Exe: s.cfg.ExeHash, Status: servers.ServerUp,
 	}

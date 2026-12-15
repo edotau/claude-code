@@ -77,7 +77,7 @@ func (c *Client) Egress(ctx context.Context, m Machine) (*Tunnel, error) {
 	return &Tunnel{
 		Path: servers.EgressSSHSocks,
 		Runtime: servers.ServerRuntime{
-			Schema: runtimeSchema, ID: servers.KindEgress.Instance(m.Name + "-" + port), Kind: servers.KindEgress,
+			Schema: runtimeSchema, ID: servers.ProcEgress.Instance(m.Name + "-" + port), Kind: servers.ProcEgress,
 			PID: ch.cmd.Process.Pid, Start: token, Started: started, Status: servers.ServerUp, EgressHost: m.DNSName,
 			Endpoints: []servers.Endpoint{
 				{Link: servers.LinkLoopback, Addr: addr},

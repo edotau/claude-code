@@ -320,7 +320,7 @@ func (p *Pool) Servers() []servers.ServerRuntime {
 		if s.seated {
 			seats = 1
 		}
-		out = append(out, servers.ServerRuntime{ID: servers.KindOpencode.Instance(s.tag), Kind: servers.KindOpencode,
+		out = append(out, servers.ServerRuntime{ID: servers.ProcCoworker.Instance(s.tag), Kind: servers.ProcCoworker,
 			PID: s.srv.pid, Start: s.srv.start, Started: s.srv.started, Status: s.status, Seats: seats, SpecKey: s.key,
 			Endpoints: []servers.Endpoint{{Link: servers.LinkLoopback, Addr: strings.TrimPrefix(s.srv.base, "http://")}}})
 	}

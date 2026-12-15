@@ -1,37 +1,37 @@
 // Package servers describes every listener the harness runs or leases (standard library only).
 package servers
 
-// ServerKind names one kind of listener.
-type ServerKind string
+// ProcKind names one kind of listener.
+type ProcKind string
 
 // Server kinds.
 const (
-	KindProxy         ServerKind = "proxy"          // the shared model proxy daemon
-	KindProxyScope    ServerKind = "proxy-scope"    // a scoped proxy: phase, ask or standing
-	KindMask          ServerKind = "mask"           // the output-masking socket
-	KindLive          ServerKind = "live"           // a held agent session's socket
-	KindOpencode      ServerKind = "opencode"       // one opencode serve process: warm slot or cold per-run server
-	KindMCP           ServerKind = "mcp"            // a stdio MCP server the harness serves
-	KindEgress        ServerKind = "egress"         // an ssh SOCKS5 tunnel through another machine
-	KindOAuthCallback ServerKind = "oauth-callback" // a login's loopback callback
-	KindClip          ServerKind = "clip"           // the macOS clipboard bridge socket
+	ProcProxy         ProcKind = "proxy"          // the shared model proxy daemon
+	ProcProxyScope    ProcKind = "proxy-scope"    // a scoped proxy: phase, ask or standing
+	ProcMask          ProcKind = "mask"           // the output-masking socket
+	ProcLive          ProcKind = "live"           // a held agent session's socket
+	ProcCoworker      ProcKind = "coworker"       // one pooled worker process: an opencode serve slot or a pi rpc worker
+	ProcMCP           ProcKind = "mcp"            // a stdio MCP server the harness serves
+	ProcEgress        ProcKind = "egress"         // an ssh SOCKS5 tunnel through another machine
+	ProcOAuthCallback ProcKind = "oauth-callback" // a login's loopback callback
+	ProcClip          ProcKind = "clip"           // the macOS clipboard bridge socket
 )
 
 // IsValid reports one of the nine values.
-func (k ServerKind) IsValid() bool {
+func (k ProcKind) IsValid() bool {
 	switch k {
-	case KindProxy, KindProxyScope, KindMask, KindLive, KindOpencode,
-		KindMCP, KindEgress, KindOAuthCallback, KindClip:
+	case ProcProxy, ProcProxyScope, ProcMask, ProcLive, ProcCoworker,
+		ProcMCP, ProcEgress, ProcOAuthCallback, ProcClip:
 		return true
 	}
 	return false
 }
 
 // ID returns the id of this kind's singleton.
-func (k ServerKind) ID() ServerID { return ServerID(k) }
+func (k ProcKind) ID() ServerID { return ServerID(k) }
 
 // Instance returns the id of one instance: "<kind>:<instance>".
-func (k ServerKind) Instance(instance string) ServerID {
+func (k ProcKind) Instance(instance string) ServerID {
 	return ServerID(string(k) + ":" + instance)
 }
 

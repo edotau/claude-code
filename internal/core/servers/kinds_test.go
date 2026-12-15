@@ -9,14 +9,14 @@ import (
 )
 
 func TestServerIDParsingAndValidation(t *testing.T) {
-	singleton := servers.KindProxy.ID()
-	if !singleton.IsValid() || singleton.Kind() != servers.KindProxy || singleton.Instance() != "" {
+	singleton := servers.ProcProxy.ID()
+	if !singleton.IsValid() || singleton.Kind() != servers.ProcProxy || singleton.Instance() != "" {
 		t.Fatalf("singleton ServerID = %q (kind=%q inst=%q valid=%v)",
 			singleton, singleton.Kind(), singleton.Instance(), singleton.IsValid())
 	}
 
-	inst := servers.KindOpencode.Instance("slot:1")
-	if !inst.IsValid() || inst.Kind() != servers.KindOpencode || inst.Instance() != "slot:1" {
+	inst := servers.ProcCoworker.Instance("slot:1")
+	if !inst.IsValid() || inst.Kind() != servers.ProcCoworker || inst.Instance() != "slot:1" {
 		t.Fatalf("instance ServerID = %q (kind=%q inst=%q valid=%v)",
 			inst, inst.Kind(), inst.Instance(), inst.IsValid())
 	}
@@ -42,8 +42,8 @@ func TestServerEnumsAndRuntimeJSON(t *testing.T) {
 
 	rt := servers.ServerRuntime{
 		Schema:    1,
-		ID:        servers.KindProxy.ID(),
-		Kind:      servers.KindProxy,
+		ID:        servers.ProcProxy.ID(),
+		Kind:      servers.ProcProxy,
 		PID:       42,
 		Start:     "tok-1",
 		Endpoints: []servers.Endpoint{{Link: servers.LinkLoopback, Addr: "127.0.0.1:8787"}},
