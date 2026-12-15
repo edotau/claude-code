@@ -26,6 +26,9 @@ func IsLoopbackHost(host string) bool {
 	if isLocalhost(host) {
 		return true
 	}
+	if host == "" || (host[0] < '0' || host[0] > ':') && !strings.Contains(host, ":") {
+		return false
+	}
 	ip, err := netip.ParseAddr(host)
 	return err == nil && ip.Zone() == "" && ip.IsLoopback()
 }
