@@ -307,7 +307,7 @@ func succeeded[Out any](id ids.DispatchID, c subagents.Completion, out Out, patc
 
 // failed builds the failure value of one leaf.
 func failed[Out any](id ids.DispatchID, kind status.ErrorKind, err error) Result[Out] {
-	e := subagents.DispatchError{ID: id, Kind: kind, Message: err.Error()}
+	e := subagents.DispatchError{ID: id, Kind: kind, Message: err.Error(), Cause: err}
 	leafErr := e
 	o := subagents.LeafOutcome{ID: id, Status: status.ResultFailed, Apply: status.ApplyEmpty, Err: &leafErr}
 	return Result[Out]{ID: id, Status: status.ResultFailed, Err: &e, Leaves: []subagents.LeafOutcome{o}}

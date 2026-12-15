@@ -218,7 +218,11 @@ func (r *scheduling) skipDependents() error {
 					continue
 				}
 				t := r.orderTrace(o.Key)
-				if err := r.record(t, "order", status.WorkSkipped, nil, "dep-failed"); err != nil {
+				why := "dep-failed"
+				if states[dep] == status.WorkCanceled {
+					why = "dep-canceled"
+				}
+				if err := r.record(t, "order", status.WorkSkipped, nil, why); err != nil {
 					return err
 				}
 				states[o.Key], r.snapshot.Nodes[string(t.Order)] = status.WorkSkipped, status.WorkSkipped

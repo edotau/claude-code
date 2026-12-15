@@ -28,7 +28,6 @@ type DeliverOpts struct {
 type Delivery struct {
 	Tip     string `json:"tip,omitempty"`
 	Ejected bool   `json:"ejected,omitempty"`
-	Commit  string `json:"commit,omitempty"`
 	Landed  bool   `json:"landed"`
 	Reason  string `json:"reason,omitempty"`
 }
@@ -55,7 +54,7 @@ func Deliver(ctx context.Context, o DeliverOpts) (Delivery, error) {
 		if out := outsideOwns(o.Lane.Owns, files); len(out) > 0 {
 			return Delivery{Reason: "edited outside owns: " + strings.Join(out, ", ")}, nil
 		}
-		if d.Commit, err = Commit(ctx, o.Lane.Path, o.Message); err != nil {
+		if _, err = Commit(ctx, o.Lane.Path, o.Message); err != nil {
 			return d, err
 		}
 	}

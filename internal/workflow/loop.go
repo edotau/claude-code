@@ -127,24 +127,32 @@ func (o *LoopOrchestrator[S]) Dispatch(ctx context.Context, initial S) (S, error
 	}
 	state := applyNormalize(hooks, initial, maxIter)
 	if hooks.IsDone != nil && hooks.IsDone(state) {
-		return finishLoopState(hooks, state, hooks.OnComplete), nil
+		return finishLoopState(hooks, state, hooks.OnComplete)
 	}
 	for iter := 1; iter <= maxIter; iter++ {
 		if ctx.Err() != nil {
-			return failLoopState(hooks, state, ctx.Err(), hooks.OnCancel), ctx.Err()
+			state, err := failLoopState(hooks, state, ctx.Err(), hooks.OnCancel)
+			return state, errors.Join(ctx.Err(), err)
 		}
-		state = startLoopRound(hooks, state, iter)
+		var err error
+		state, err = startLoopRound(hooks, state, iter)
+		if err != nil {
+			return state, fmt.Errorf("loop agent %s (iteration %d) persist running state: %w", name, iter, err)
+		}
 		next, err := handler(ctx, state)
 		if err != nil {
 			return failLoopIter(hooks, name, state, iter, err)
 		}
 		next = applyNormalize(hooks, next, maxIter)
 		if hooks.IsDone != nil && hooks.IsDone(next) {
-			return finishLoopState(hooks, next, hooks.OnComplete), nil
+			return finishLoopState(hooks, next, hooks.OnComplete)
 		}
-		state = persistState(hooks, next)
+		state, err = persistState(hooks, next)
+		if err != nil {
+			return state, fmt.Errorf("loop agent %s (iteration %d) persist state: %w", name, iter, err)
+		}
 	}
-	return finishLoopState(hooks, state, hooks.OnMaxIterations), nil
+	return finishLoopState(hooks, state, hooks.OnMaxIterations)
 }
 
 func applyNormalize[S any](hooks LoopHooks[S], state S, maxIter int) S {
@@ -154,21 +162,21 @@ func applyNormalize[S any](hooks LoopHooks[S], state S, maxIter int) S {
 	return state
 }
 
-func startLoopRound[S any](hooks LoopHooks[S], state S, iter int) S {
+func startLoopRound[S any](hooks LoopHooks[S], state S, iter int) (S, error) {
 	if hooks.OnRunning != nil {
 		state = hooks.OnRunning(state, iter)
 	}
 	return persistState(hooks, state)
 }
 
-func finishLoopState[S any](hooks LoopHooks[S], state S, transform func(S) S) S {
+func finishLoopState[S any](hooks LoopHooks[S], state S, transform func(S) S) (S, error) {
 	if transform != nil {
 		state = transform(state)
 	}
 	return persistState(hooks, state)
 }
 
-func failLoopState[S any](hooks LoopHooks[S], state S, err error, transform func(S, error) S) S {
+func failLoopState[S any](hooks LoopHooks[S], state S, err error, transform func(S, error) S) (S, error) {
 	if transform != nil {
 		state = transform(state, err)
 	}
@@ -179,15 +187,19 @@ func failLoopIter[S any](hooks LoopHooks[S], name string, state S, iter int, err
 	if hooks.OnFailed != nil {
 		state = hooks.OnFailed(state, iter, err)
 	}
-	state = persistState(hooks, state)
-	return state, fmt.Errorf("loop agent %s (iteration %d) failed: %w", name, iter, err)
+	state, persistErr := persistState(hooks, state)
+	failErr := fmt.Errorf("loop agent %s (iteration %d) failed: %w", name, iter, err)
+	if persistErr != nil {
+		persistErr = fmt.Errorf("loop agent %s (iteration %d) persist failed state: %w", name, iter, persistErr)
+	}
+	return state, errors.Join(failErr, persistErr)
 }
 
-func persistState[S any](hooks LoopHooks[S], state S) S {
+func persistState[S any](hooks LoopHooks[S], state S) (S, error) {
 	if hooks.Persist != nil {
-		_ = hooks.Persist(state)
+		return state, hooks.Persist(state)
 	}
-	return state
+	return state, nil
 }
 
 // WriteStateJSON atomically persists any JSON-serializable loop state at path.

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -146,17 +147,21 @@ func runnerFailure(key string, c subagents.Completion, err error) StageReport {
 func completionOutput(c subagents.Completion) (map[string]any, error) {
 	output, err := DecodeHandback(c.Answer)
 	if err != nil && len(c.Structured) > 0 {
-		err = json.Unmarshal(c.Structured, &output)
+		if structuredErr := json.Unmarshal(c.Structured, &output); structuredErr == nil {
+			err = nil
+		} else {
+			err = errors.Join(err, structuredErr)
+		}
 	}
 	if err == nil || c.Handback == nil {
 		return output, err
 	}
-	raw, err := json.Marshal(c.Handback)
-	if err != nil {
-		return nil, err
+	raw, marshalErr := json.Marshal(c.Handback)
+	if marshalErr != nil {
+		return nil, errors.Join(err, marshalErr)
 	}
-	err = json.Unmarshal(raw, &output)
-	return output, err
+	decodeErr := json.Unmarshal(raw, &output)
+	return output, errors.Join(err, decodeErr)
 }
 
 // answerHandback recovers a missing plan-order hand-back from a successful completion answer.
@@ -258,7 +263,7 @@ func (r *execution) extraChecks(ctx context.Context, st skilldoc.Stage, result S
 	checks, err := r.engine.Check(ctx, st, result.Output)
 	result.Checks = append(result.Checks, checks...)
 	if err != nil {
-		result.Status, result.Error = status.WorkFailed, err.Error()
+		result.Status, result.Error, result.Cause = status.WorkFailed, err.Error(), err
 	}
 	byName := map[string]subagents.Check{}
 	for _, c := range checks {
@@ -274,7 +279,9 @@ func (r *execution) extraChecks(ctx context.Context, st skilldoc.Stage, result S
 			result.Checks = append(result.Checks, c)
 		}
 		if c.Verdict != status.VerdictPass {
-			result.Status, result.Error = status.WorkFailed, c.Name+": "+c.Reason
+			result.Status = status.WorkFailed
+			result.Cause = errors.Join(result.Cause, errors.New(c.Name+": "+c.Reason))
+			result.Error = result.Cause.Error()
 		}
 	}
 	return result

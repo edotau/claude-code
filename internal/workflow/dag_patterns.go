@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -209,10 +210,10 @@ func awaitHedgedPair(
 		cancelLoser(second.backup, cancelP, cancelB)
 		return second.val, second.backup, nil
 	}
-	if !first.backup {
-		return first.val, false, first.err
+	if first.backup {
+		first, second = second, first
 	}
-	return second.val, false, second.err
+	return first.val, false, errors.Join(first.err, fmt.Errorf("backup: %w", second.err))
 }
 
 func cancelLoser(backupWon bool, cancelP, cancelB context.CancelFunc) {

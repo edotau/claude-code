@@ -349,11 +349,11 @@ func adaptConcurrentTask(key string, t ConcurrentTask, autoMem bool) GoroutineTa
 			deps := snapshotConcurrentDeps(st, after)
 			in := ConcurrentTaskInput{Key: key, Vars: st.Vars, Deps: deps, Caps: st.caps}
 			out, hedged, deduped, err := execConcurrentLeaf(ctx, st, dedupeKey, hedgeAfter, fn, hedgeFn, in)
+			st.hedged, st.deduplicated = hedged, deduped
 			if err != nil && !errors.Is(err, ErrEarlyExit) {
 				return st, err
 			}
 			st.outKey, st.outVal, st.hasOut = key, out, true
-			st.hedged, st.deduplicated = hedged, deduped
 			if remember {
 				rememberConcurrentOutput(ctx, st.caps, key, out)
 			}

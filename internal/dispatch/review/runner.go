@@ -224,7 +224,7 @@ func runReviewer(ctx context.Context, exec ReviewerExec, prompt ReviewPrompt, st
 			prompt.Instructions += instrRetry
 		}
 		if err := ctx.Err(); err != nil {
-			result.judgment.Error = err.Error()
+			result.judgment.Error = strings.TrimSpace(strings.Join([]string{result.judgment.Error, err.Error()}, "\n"))
 			result.canceledByCtx = errors.Is(err, context.Canceled)
 			break
 		}
@@ -246,7 +246,7 @@ func runReviewer(ctx context.Context, exec ReviewerExec, prompt ReviewPrompt, st
 		if err != nil {
 			ctxErr := ctx.Err()
 			joined := errors.Join(err, ctxErr)
-			result.judgment.Error = joined.Error()
+			result.judgment.Error = strings.TrimSpace(strings.Join([]string{result.judgment.Error, joined.Error()}, "\n"))
 			result.canceledByCtx = errors.Is(ctxErr, context.Canceled)
 			if errors.Is(joined, context.DeadlineExceeded) || errors.Is(joined, context.Canceled) {
 				break

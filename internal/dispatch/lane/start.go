@@ -107,8 +107,8 @@ func startReal(ctx context.Context, opts CreateOpts) (subagents.Lane, error) {
 	}
 	ref := "refs/heads/" + string(opts.Slug)
 	if err := gitx.CASUpdate(ctx, opts.Repo, ref, opts.Base, ""); errors.Is(err, gitx.ErrStale) {
-		return subagents.Lane{}, fmt.Errorf("branch %s already exists: pick another name, or continue it with base %s",
-			opts.Slug, opts.Slug)
+		return subagents.Lane{}, fmt.Errorf("branch %s already exists: pick another name, or continue it with base %s: %w",
+			opts.Slug, opts.Slug, err)
 	} else if err != nil {
 		return subagents.Lane{}, err
 	}

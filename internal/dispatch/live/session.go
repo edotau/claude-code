@@ -151,7 +151,10 @@ func (s *Session) receive(msg subagents.StreamMsg) {
 		t.thinking.WriteString(msg.Text)
 	}
 	if msg.Kind == subagents.StreamError {
-		t.failure = "driver reported an error"
+		t.failure = strings.TrimSpace(strings.Join([]string{t.failure, msg.Text}, "\n"))
+		if t.failure == "" {
+			t.failure = "driver reported an error"
+		}
 	}
 	s.appendLocked(t, event.StreamEnvelope{Schema: event.StreamSchema, Trace: s.trace, StreamMsg: msg})
 }
@@ -160,6 +163,9 @@ func (s *Session) ended() {
 	completion, err := s.handle.Wait(s.ctx)
 	s.mu.Lock()
 	if s.active != nil {
+		if completion.Error != "" {
+			err = errors.Join(err, errors.New(completion.Error))
+		}
 		if err == nil {
 			err = errors.New("live event stream ended before turn done")
 		}
@@ -182,7 +188,7 @@ func (s *Session) finishLocked(t *turn, err error) {
 	}
 	result := &subagents.Envelope{Schema: 2, Trace: s.trace, Status: status.DispatchOK, Answer: t.text.String()}
 	if err != nil {
-		t.failure = err.Error()
+		t.failure = strings.TrimSpace(strings.Join([]string{t.failure, err.Error()}, "\n"))
 	}
 	if t.failure != "" {
 		result.Status, result.ErrorKind, result.Error = status.DispatchFailed, status.ErrTransient, t.failure

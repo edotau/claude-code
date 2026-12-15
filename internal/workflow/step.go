@@ -80,6 +80,7 @@ func copyBrief(b subagents.Brief) subagents.Brief {
 	b.Context = slices.Clone(b.Context)
 	b.RuledOut = slices.Clone(b.RuledOut)
 	b.Recall = slices.Clone(b.Recall)
+	b.ShellContexts = slices.Clone(b.ShellContexts)
 	if len(b.Route.Env) > 0 {
 		b.Route.Env = maps.Clone(b.Route.Env)
 	}

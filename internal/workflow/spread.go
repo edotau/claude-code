@@ -231,8 +231,8 @@ func gather[Out any](results []Result[Out], errs []error) Result[Out] {
 		}
 		if r.Status != status.ResultFailed {
 			res.Touched = appendUnique(res.Touched, r.Touched...)
-		} else if res.Err == nil {
-			res.Err = memberErr(r, errs[i])
+		} else if e := memberErr(r, errs[i]); res.Err == nil || (res.Err.Kind == status.ErrCanceled && e.Kind != status.ErrCanceled) {
+			res.Err = e
 		}
 		res.Done = res.Done && r.Done && r.Status != status.ResultFailed
 	}

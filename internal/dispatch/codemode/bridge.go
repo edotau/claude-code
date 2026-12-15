@@ -163,6 +163,7 @@ func (h *Hub) Close() error {
 	h.mu.Lock()
 	srv, helperDir := h.rpcSrv, h.helperDir
 	h.rpcSrv, h.helperDir, h.conns = nil, "", map[string]*upstreamConn{}
+	h.rpcURL, h.rpcToken = "", ""
 	h.mu.Unlock()
 	var errs []error
 	if srv != nil {
