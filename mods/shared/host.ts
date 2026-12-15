@@ -250,6 +250,7 @@ export type Host = {
   }
   readonly session: {
     id(): Promise<string>
+    model(): Promise<string>
     snapshot(): Promise<SessionSnapshot>
     onMeasure(listener: (metrics: SessionMetrics) => void): Disposable
     onStateChange(listener: () => void): Disposable

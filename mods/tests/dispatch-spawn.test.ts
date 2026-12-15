@@ -171,6 +171,83 @@ describe('agent line keeps the engine shape: model id first, no agent id or type
   })
 })
 
+describe('agent line as the engine draws it', () => {
+  test('a subagent row and a main-session background row show model ids, never an agent type', async ($, on) => {
+    const clock = mock.clock(on)
+    mock.env(on, { CLAUDE_CODE_PLUGIN_DIRS: '/tmp/cfg/mods' })
+    mock.store(on)
+    const sub = {
+      id: 'ag-7',
+      type: 'Explore',
+      name: 'Explore',
+      description: 'scan repo',
+      status: 'running' as const,
+      kind: 'local_agent' as const,
+      taskStatus: 'running' as const,
+      label: 'scan repo',
+      startTime: 1_000,
+      cwd: '/tmp',
+      tokenCount: 211_021,
+      tokenSamples: [] as number[],
+      hasRow: true,
+    }
+    on('session.start', async (_$, e) => ({ cwd: e.cwd }))
+    on('session.end', async () => ({ sessionId: 'sess-visual' }))
+    on('command.register', async (_$, e) => ({ value: { command: e.name } }))
+    on('tool.register', async (_$, e) => ({ value: { tool: e.name } }))
+    on('session.id', async () => ({ value: 'sess-visual' }))
+    on('session.model', async () => ({ value: 'databricks-claude-opus-5-5' }))
+    on('session.machine', async () => ({
+      value: { sysname: 'Darwin', release: '24.0.0', machine: 'arm64', packageManagers: [], runtimes: ['node'] },
+    }))
+    on('session.surfaces', async () => ({ value: ['terminal'] }))
+    on('agent.list', async () => ({ value: [sub] }))
+    on('process.run', async (_$, e) => ({
+      value: {
+        exitCode: 0,
+        stdout: e.argv.includes('--served-model') ? 'databricks-claude-haiku-5-5\n' : JSON.stringify({ schema: 1, groups: [] }),
+        stderr: '',
+        isStdoutTruncated: false,
+        isStderrTruncated: false,
+      },
+    }))
+    on('fs.list', async () => ({ value: [] }))
+    on('ui.toast', async () => ({ value: undefined }))
+    on('tool.call', async (_$, e) =>
+      e.tool === 'Bash'
+        ? { result: { stdout: '', stderr: '', backgroundTaskId: 'bk-visual' }, content: [{ type: 'text', text: 'started' }] }
+        : { result: 'ok', content: [{ type: 'text', text: 'ok' }] },
+    )
+
+    await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+    await $.tool.call({ tool: 'Agent', subagent_type: 'Explore', description: 'scan repo', prompt: 'scan repo' })
+    await $.tool.call({ tool: 'Bash', command: 'make test', description: 'Run make test', run_in_background: true })
+    await clock.advance(5_000)
+
+    const hint = await $.ui.mount({
+      plugin: 'harness-mods',
+      surface: 'terminal',
+      component: 'PromptHint',
+      props: { isDraft: false, isWorking: false, hint: '? for shortcuts' },
+    })
+    const band = (await hint.findAll({ type: 'Text' })).map(t => t.text).concat((await hint.findAll({ type: 'Button' })).map(b => b.text))
+    const row = await $.ui.mount({
+      plugin: 'harness-mods',
+      surface: 'terminal',
+      component: 'AgentRow',
+      props: { ...sub, rowIds: ['ag-7'], isHidden: false },
+    })
+    const agent = (await row.findAll({ type: 'Text' })).map(t => t.text)
+    const screen = [...agent, ...band].filter(line => line.trim() !== '')
+
+    expect(screen.some(line => line.includes('databricks-claude-opus-5-5: Run make test'))).toBe(true)
+    expect(screen.some(line => line.includes('databricks-claude-haiku-5-5'))).toBe(true)
+    expect(screen.some(line => /\bExplore\s{2,}/.test(line))).toBe(false)
+
+    await $.session.end({ reason: 'other', sessionId: 'sess-visual', resume: { id: 'sess-visual' } })
+  })
+})
+
 describe('dispatch-spawn AgentRow rendering', () => {
   test('renders served model id beneath AgentRow in auto mode', async ($, on) => {
     const clock = mock.clock(on)

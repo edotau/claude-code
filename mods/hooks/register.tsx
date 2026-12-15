@@ -549,6 +549,7 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
     env: { get: async name => env.get(name)?.() },
     session: {
       id: () => $.session.id(),
+      model: () => $.session.model(),
       snapshot: async () => {
         const [cwd, model, usage] = await Promise.all([$.session.cwd(), $.session.model(), $.session.usage()])
         return { cwd, model, metrics: metricsOf(usage) }

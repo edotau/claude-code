@@ -349,10 +349,11 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
   first, with no age. The status line gives a mod five rows at most, its own text among them, so rows past that
   fold into `… <n> more` too. Where it has no row to spare, and on a surface with no status line, the rows are drawn
   above the prompt instead. When the read fails the band shows `dispatch: could not read the tree: <reason>`. A
-  dispatch shown in an engine agent's row is left out of the band. Records with `evidence.schema: 1` show active tools,
-  time since text or a tool transition, and terminal evidence notes (`read-only violation`, `missing result`,
-  `silent no-op`, `no edits observed`). Pure status heartbeats do not reset the idle watchdog, and active in-flight
-  tools defer idle cutoffs until wall-clock deadline.
+  dispatch shown in an engine agent's row is left out of the band. Records with `evidence.schema: 1` show active
+  tools and time since text or a tool transition; the band lists running dispatches only, so terminal evidence notes
+  (`read-only violation`, `missing result`, `silent no-op`, `no edits observed`) show in `agents result`, not the
+  band. Pure status heartbeats do not reset the idle watchdog, and active in-flight tools defer idle cutoffs until
+  wall-clock deadline.
 - **Agent rows & subagent drawer:** in `native` mode (default, toggled live via `/subagent-row [native|legacy|off|status]`
   or `/dispatch mode ...` and `CLAUDE_CODE_AGENT_ROW_MODE`), `mods/hooks/register.tsx` captures exact `agent.spawn`
   receipts (`tool_use_id -> agentId, model`) after permission review with zero subprocess spawn for in-context

@@ -24,11 +24,6 @@ const resolve = (specifier, context, next) => {
 registerHooks({ resolve })
 
 const args = process.argv.slice(2)
-if (args.includes('--visual')) {
-  const { agentLineScreen } = await import(pathToFileURL(join(here, 'visual.ts')).href)
-  console.log(`\nagent line (${'mods/tests/visual.ts'}):\n${agentLineScreen(100).join('\n')}`)
-  process.exit(0)
-}
 const quiet = args.includes('--quiet')
 const only = args.filter(a => !a.startsWith('--'))
 const { cases } = await import(kit)

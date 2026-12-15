@@ -476,6 +476,13 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
   let labels = new Map<string, LastLabel>()
   const bgTasks = new Map<string, BgTask>()
   let mainModel = ''
+  const readMainModel = async (): Promise<void> => {
+    try {
+      mainModel = resolveTierModel(await host.session.model(), tierDefaults) || mainModel
+    } catch {
+      mainModel = mainModel || resolveTierModel(tierDefaults.hostModel, tierDefaults)
+    }
+  }
   const windows = new Map<number, CallWindow>()
   let windowSeq = 0
   const closeWindow = (key: number, taskId: string | undefined): void => {
@@ -682,6 +689,7 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
         if (out.backgroundTaskId === undefined || out.backgroundTaskId === '') return
         bgTasks.set(out.backgroundTaskId, { id: out.backgroundTaskId, agentId: MAIN_LOOP, label: description || command, startedAt: Date.now() })
         redraw()
+        void readMainModel().then(redraw)
       }
     }
     const agentId = call.agentId
@@ -735,11 +743,7 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
       const owned = task.agentId === MAIN_LOOP || live.has(task.agentId)
       if (!owned || (task.agentId !== MAIN_LOOP && task.startedAt <= cutoff)) bgTasks.delete(id)
     }
-    try {
-      mainModel = resolveTierModel((await host.session.snapshot()).model, tierDefaults) || mainModel
-    } catch {
-      mainModel = mainModel || resolveTierModel(tierDefaults.hostModel, tierDefaults)
-    }
+    await readMainModel()
   }
   const onReset = (): void => {
     spawnReceipts.clear()
