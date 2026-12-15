@@ -13,7 +13,6 @@ import (
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/servers"
-	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/instruction"
 )
@@ -26,6 +25,9 @@ const dagInTurnHint = `<dag-execution tier="in-turn">` + "\n" +
 	"Several single lookups ran in a row: run the remaining independent reads, searches, slices and checks as goroutines " +
 	"through run_goroutines (read_only: true).\n" +
 	"</dag-execution>"
+
+// dagTurnLookups is how many single lookups in one turn bring the in-turn hint.
+const dagTurnLookups = 3
 
 // dagColdPools keeps the first turn off agents that would each start cold.
 const dagColdPools = "The worker pools are still warming up: do this turn's steps in this session through run_goroutines, " +
@@ -196,19 +198,13 @@ func scoreActionClauses(lower string) int {
 	return 0
 }
 
-type dagTurnState struct {
-	Satisfied bool `json:"satisfied,omitempty"`
-	Lookups   int  `json:"lookups,omitempty"`
-	Nudged    bool `json:"nudged,omitempty"`
-}
-
 func (h *handler) dagTurnPath(in event.HookInput) string {
 	sid := strings.TrimSpace(in.SessionID)
 	if sid == "" || in.AgentID != "" || os.Getenv("CLAUDE_CODE_DISPATCH_ID") != "" {
 		return ""
 	}
 	sum := sha256.Sum256([]byte(sid))
-	return filepath.Join(h.stateDir, "instruction", "dag-turn-"+hex.EncodeToString(sum[:8])+".json")
+	return filepath.Join(h.stateDir, "instruction", "dag-turn-"+hex.EncodeToString(sum[:8]))
 }
 
 func (h *handler) resetDagTurn(in event.HookInput) {
@@ -217,44 +213,48 @@ func (h *handler) resetDagTurn(in event.HookInput) {
 	}
 }
 
-// preToolDagGuidance tracks sequential main-thread lookups and emits one non-blocking run_goroutines hint.
+// preToolDagGuidance hints once per turn after dagTurnLookups single lookups; the turn file's size is the count.
 func (h *handler) preToolDagGuidance(in event.HookInput) string {
 	if in.Event != event.PreToolUse {
 		return ""
 	}
-	path := h.dagTurnPath(in)
+	mark := ""
+	if isHookDagCall(in) {
+		mark = strings.Repeat(".", dagTurnLookups)
+	} else if isHookLookupCall(in) {
+		mark = "."
+	}
+	path := ""
+	if mark != "" {
+		path = h.dagTurnPath(in)
+	}
 	if path == "" {
 		return ""
 	}
-	var st dagTurnState
-	if raw, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(raw, &st)
+	seen := int64(0)
+	if fi, err := os.Stat(path); err == nil {
+		seen = fi.Size()
 	}
-	if isHookDagCall(in) {
-		if !st.Satisfied {
-			st.Satisfied = true
-			writeDagTurnState(path, st)
-		}
+	if seen >= dagTurnLookups {
 		return ""
 	}
-	if st.Satisfied || st.Nudged || !isHookLookupCall(in) {
-		return ""
-	}
-	st.Lookups++
-	if st.Lookups >= 3 {
-		st.Nudged = true
-		writeDagTurnState(path, st)
+	appendDagTurn(path, mark)
+	if len(mark) == 1 && seen+1 == dagTurnLookups {
 		return dagInTurnHint
 	}
-	writeDagTurnState(path, st)
 	return ""
 }
 
-func writeDagTurnState(path string, st dagTurnState) {
-	if raw, err := json.Marshal(st); err == nil {
+func appendDagTurn(path, mark string) {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
 		_ = os.MkdirAll(filepath.Dir(path), 0o755)
-		_ = fsx.WriteAtomic(path, raw, 0o600)
+		if f, err = os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err != nil {
+			return
+		}
 	}
+	defer func() { _ = f.Close() }()
+	_, _ = f.WriteString(mark)
 }
 
 func hookToolBase(name string) string {
