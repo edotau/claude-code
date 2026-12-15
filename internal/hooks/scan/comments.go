@@ -191,7 +191,20 @@ func (st commentStyle) allowed(cur []string, i int) bool {
 	case kind == strayComment:
 		return false
 	}
-	return utf8.RuneCountInString(t) <= maxCommentRunes && !st.commentAt(cur, i-1) && st.declAt(cur, i+1)
+	if utf8.RuneCountInString(t) > maxCommentRunes || st.commentAt(cur, i-1) {
+		return false
+	}
+	return st.declAt(cur, i+1) || (st.fileTop(cur, i) && !st.commentAt(cur, i+1))
+}
+
+// fileTop reports line i as the module doc: every line before it is blank or a directive such as a shebang.
+func (st commentStyle) fileTop(cur []string, i int) bool {
+	for _, l := range cur[:i] {
+		if t := strings.TrimSpace(l); t != "" && !directive.MatchString(t) {
+			return false
+		}
+	}
+	return true
 }
 
 // comment classifies a trimmed line: a whole-line comment, a trailing or multi-line one, or none.
