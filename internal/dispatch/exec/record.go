@@ -330,7 +330,7 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 	c.Budget, c.Limit, c.Usage, c.Abilities = rec.Budget, rec.Limit, rec.Usage, rec.Abilities
 	c.PartialOutput, c.Answer, c.Changed, c.At = rec.PartialOutput, out.answer, rec.Changed, time.Now()
 	c.Structured, c.Handback = out.structured, out.handback
-	r.markUnrun(&c)
+	r.correctReport(ctx, &c)
 	c.SessionID, c.FirstTokenMS, c.ChildrenRunning = rec.SessionID, rec.FirstTokenMS, r.childrenRunning()
 	return Result{Record: rec, Completion: c, Hop: t.N, Tries: tries}
 }

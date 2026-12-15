@@ -142,8 +142,14 @@ last lines the model wrote.
 bring in more than compaction removes. Such a run starts once more in a fresh session told to open one file per step
 (`exec.refit`).
 
+**Gemini runs in a project of its own directory.** `agy` starts its shell in the folder of its project, whatever the
+process directory is, and a headless run joins a shared project whose folder is the main checkout. The driver passes
+`--project <id>` for the project of the work directory, else `--new-project`, and removes the project files of fan-out
+trees that are gone (`internal/driver/gemini/project.go`).
+
 **A claimed check needs a command behind it.** A hand-back whose `verify` says a command passed, from a run whose tool
-calls could not have executed one, has those lines marked `(not run: no command was executed)` (`exec.markUnrun`).
+calls could not have executed one, has those lines marked `(not run: no command was executed)`, and reported edits that
+the work directory does not hold are added to `unfixed` (`exec.correctReport`).
 An empty turn is also continued in its own session up to four times, with or without a schema (`exec.continueEmpty`).
 
 `agents dispatch --live` keeps the session open after its turn, on `state/live/<dispatch-id>.sock`: each `agents steer`

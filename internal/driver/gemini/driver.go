@@ -56,7 +56,7 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 		return nil, err
 	}
 	// The session signals the whole group on cancel; exec's own cancellation would kill only the leader.
-	cmd := exec.CommandContext(context.WithoutCancel(ctx), d.bin, Argv(spec)...)
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), d.bin, append(projectArgs(spec), Argv(spec)...)...)
 	cmd.Dir, cmd.Env, cmd.Stdin = spec.Workdir, spec.Env, bytes.NewReader(stdin)
 	return startSession(ctx, cmd, spec)
 }

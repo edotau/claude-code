@@ -436,10 +436,11 @@ func readJSONInt(s string) (int, string, error) {
 
 func readJSONBool(s string) (bool, string, error) {
 	s = skipJSONWS(s)
-	for word, value := range map[string]bool{"true": true, "false": false} {
-		if rest, ok := strings.CutPrefix(s, word); ok && rest != "" && isJSONDelim(rest[0]) {
-			return value, rest, nil
-		}
+	if rest, ok := strings.CutPrefix(s, "true"); ok && (rest == "" || isJSONDelim(rest[0])) {
+		return true, rest, nil
+	}
+	if rest, ok := strings.CutPrefix(s, "false"); ok && (rest == "" || isJSONDelim(rest[0])) {
+		return false, rest, nil
 	}
 	return false, "", errors.New("expected JSON boolean")
 }

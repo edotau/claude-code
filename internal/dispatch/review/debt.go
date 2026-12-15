@@ -123,7 +123,7 @@ func countDebtMarkers(path string) int {
 	count := 0
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		if debtMarkerPattern.MatchString(sc.Text()) {
+		if debtMarkerPattern.Match(sc.Bytes()) {
 			count++
 		}
 	}

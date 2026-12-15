@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -27,25 +28,46 @@ func claimsRun(line string) bool {
 	return strings.Contains(low, "exit 0") || strings.Contains(low, "exit code 0") || strings.Contains(low, "passed")
 }
 
-// markUnrun corrects a report that claims checks its run never made, so no reader takes them as evidence.
-func (r *dispatchRun) markUnrun(c *subagents.Completion) {
-	if r.ranCommand || c.Handback == nil || r.spec.SessionID != "" || !slices.ContainsFunc(c.Handback.Verify, claimsRun) {
+// correctReport fixes a report's claims against what the run did, so no reader takes them as evidence.
+func (r *dispatchRun) correctReport(ctx context.Context, c *subagents.Completion) {
+	if c.Handback == nil {
 		return
 	}
 	hb := *c.Handback
-	hb.Verify = slices.Clone(hb.Verify)
-	for i, line := range hb.Verify {
-		if claimsRun(line) {
-			hb.Verify[i] = line + notRun
+	if !r.ranCommand && r.spec.SessionID == "" && slices.ContainsFunc(hb.Verify, claimsRun) {
+		hb.Verify = slices.Clone(hb.Verify)
+		for i, line := range hb.Verify {
+			if claimsRun(line) {
+				hb.Verify[i] = line + notRun
+			}
 		}
+	}
+	if note := r.missingEdits(ctx, hb, c.Evidence); note != "" {
+		hb.Unfixed = append(slices.Clone(hb.Unfixed), note)
+	}
+	if slices.Equal(hb.Verify, c.Handback.Verify) && len(hb.Unfixed) == len(c.Handback.Unfixed) {
+		return
 	}
 	c.Handback = &hb
 	var report map[string]any
 	if json.Unmarshal(c.Structured, &report) != nil {
 		return
 	}
-	report["verify"] = hb.Verify
+	report["verify"], report["unfixed"] = hb.Verify, hb.Unfixed
 	if raw, err := json.Marshal(report); err == nil {
 		c.Structured = raw
 	}
+}
+
+// missingEdits names reported edits when the work directory holds none, neither as changes nor as a commit.
+func (r *dispatchRun) missingEdits(ctx context.Context, hb subagents.Handback, ev subagents.ExecutionEvidence) string {
+	if len(hb.Changes) == 0 || ev.ReadOnly || ev.Workspace != "unchanged" || r.spec.SessionID != "" ||
+		workdirHead(ctx, r.spec.Workdir) != r.rec.Head {
+		return ""
+	}
+	files := make([]string, 0, len(hb.Changes))
+	for _, ch := range hb.Changes {
+		files = append(files, ch.File)
+	}
+	return "reported edits are not in " + r.spec.Workdir + ": " + strings.Join(files, ", ")
 }
