@@ -20,6 +20,8 @@ const (
 	screenSchema      = 1
 	screenMaxChunks   = 12
 	screenChildBudget = 30 * time.Second
+	screenRestFile    = "screen.rest"
+	screenCooldown    = 5 * time.Minute
 )
 
 // screenCache is <StateDir>/memory/screen.json: Jev's prompt-injection verdict per note path and content hash.
@@ -42,7 +44,7 @@ func (h *handler) screenPrompt(ctx context.Context, in event.HookInput, hits []m
 	}
 	if h.opts.DetachScreen != nil {
 		kept, pending, err := h.screened(ctx, hits)
-		if err == nil && (!pending || h.opts.DetachScreen(in) == nil) {
+		if err == nil && (!pending || h.screenResting() || h.opts.DetachScreen(in) == nil) {
 			return kept
 		}
 	}
@@ -50,6 +52,12 @@ func (h *handler) screenPrompt(ctx context.Context, in event.HookInput, hits []m
 		hits = orderSemanticCandidates(h.semanticTable(), in.TypedPrompt(), hits)
 	}
 	return filterPromptHits(ctx, h.opts.Jev, in.TypedPrompt(), in.CWD, hits)
+}
+
+// screenResting reports that the last detached screen saved no verdict less than screenCooldown ago.
+func (h *handler) screenResting() bool {
+	info, err := os.Stat(h.memState(screenRestFile))
+	return err == nil && h.opts.Now().Sub(info.ModTime()).Abs() < screenCooldown
 }
 
 // screened drops hits whose current text Jev flagged and reports whether an indexed hit's text is still unscreened.
@@ -96,13 +104,15 @@ func ScreenDetached(ctx context.Context, opts Options, in event.HookInput) (int,
 	n := 0
 	err = fsx.WithFileLock(h.memState(screenFile)+".lock", func() error {
 		var werr error
-		n, werr = h.screenTexts(ctx, in, texts)
+		if n, werr = h.screenTexts(ctx, in, texts); n == 0 && werr == nil {
+			return os.WriteFile(h.memState(screenRestFile), nil, 0o600)
+		}
 		return werr
 	})
 	return n, err
 }
 
-// screenTexts asks Jev about each note whose cached hash is stale, within screenMaxChunks, and saves the verdicts.
+// screenTexts saves Jev's verdict on each stale note within screenMaxChunks; one longer note may take a whole run.
 func (h *handler) screenTexts(ctx context.Context, in event.HookInput, texts map[string]bank.NoteText) (int, error) {
 	contract, ok := loadContract(memoryFilterContract)
 	if !ok {
@@ -115,7 +125,7 @@ func (h *handler) screenTexts(ctx context.Context, in event.HookInput, texts map
 			continue
 		}
 		chunks := textChunks(text.Text, maxCandidateBodyRunes)
-		if len(chunks) > budget {
+		if len(chunks) > budget && budget < screenMaxChunks {
 			continue
 		}
 		injected, ok := h.injected(ctx, contract, in, chunks)
