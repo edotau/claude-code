@@ -13,6 +13,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/loss"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/provider/routing/models"
 )
 
 // NewOpencode maps opencode.json(c) model, provider options and mcp; permission round-trips through Extra.
@@ -192,7 +193,7 @@ func OpencodeMultiWireConfig(
 	modelMap := map[string]any{}
 	for _, id := range append(slices.Clone(models), defaultModel) {
 		if id != "" {
-			modelMap[id] = map[string]any{"variants": OpencodeVariants()}
+			modelMap[id] = OpencodeModel(id)
 		}
 	}
 	mk := func(id, pkg, suffix string) map[string]any {
@@ -240,7 +241,7 @@ func OpencodeRouteConfig(r OpencodeRoute) map[string]any {
 	models := map[string]any{}
 	for _, id := range append(slices.Clone(r.Models), r.Model) {
 		if id != "" {
-			models[id] = map[string]any{"variants": OpencodeVariants()}
+			models[id] = OpencodeModel(id)
 		}
 	}
 	doc := map[string]any{
@@ -282,7 +283,7 @@ func SpliceOpencodeProxyProvider(have []byte, r OpencodeRoute) ([]byte, error) {
 	models := map[string]any{}
 	for _, id := range append(slices.Clone(r.Models), r.Model) {
 		if id != "" {
-			models[id] = map[string]any{"variants": OpencodeVariants()}
+			models[id] = OpencodeModel(id)
 		}
 	}
 	entry := map[string]any{
@@ -300,6 +301,22 @@ func SpliceOpencodeProxyProvider(have []byte, r OpencodeRoute) ([]byte, error) {
 		want, err = SpliceJSON(want, []string{"model"}, r.Provider+"/"+r.Model)
 	}
 	return want, err
+}
+
+// OpencodeModel is one model entry: its effort variants plus the catalog's context and output limits when known.
+func OpencodeModel(id string) map[string]any {
+	entry := map[string]any{"variants": OpencodeVariants()}
+	limit := map[string]any{}
+	if n := models.DefaultContextWindow(id); n > 0 {
+		limit["context"] = n
+	}
+	if n := models.DefaultMaxOutput(id); n > 0 {
+		limit["output"] = n
+	}
+	if len(limit) > 0 {
+		entry["limit"] = limit
+	}
+	return entry
 }
 
 // OpencodeVariants lists one variant per harness effort level, selected as provider/model#<effort>.

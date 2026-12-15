@@ -332,6 +332,7 @@ func copilotWiring(r route.Resolved, a Access) wiring {
 		{"COPILOT_PROVIDER_MODEL_ID", copilotModelID(model)}, {"COPILOT_PROVIDER_WIRE_MODEL", model},
 		{"COPILOT_PROVIDER_BEARER_TOKEN", a.Token},
 	}}
+	w.vars = append(w.vars, copilotLimits(model)...)
 	for _, name := range routeEnv[route.AgentCopilot] {
 		if !slices.ContainsFunc(w.vars, func(v envVar) bool { return v.name == name }) {
 			w.unset = append(w.unset, name) // a parent shell's provider knobs must not ride a routed launch
@@ -341,6 +342,18 @@ func copilotWiring(r route.Resolved, a Access) wiring {
 		w.flags = append(w.flags, "--reasoning-effort", string(r.Effort))
 	}
 	return w
+}
+
+// copilotLimits sizes Copilot's prompt and output from the catalog, so it compacts at the model's real window.
+func copilotLimits(model string) []envVar {
+	var out []envVar
+	if n := models.DefaultContextWindow(model); n > 0 {
+		out = append(out, envVar{"COPILOT_PROVIDER_MAX_PROMPT_TOKENS", strconv.Itoa(n)})
+	}
+	if n := models.DefaultMaxOutput(model); n > 0 {
+		out = append(out, envVar{"COPILOT_PROVIDER_MAX_OUTPUT_TOKENS", strconv.Itoa(n)})
+	}
+	return out
 }
 
 // copilotModelID is the well-known (dotted) id Copilot keys model limits and prompting on.

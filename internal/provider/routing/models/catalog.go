@@ -251,29 +251,39 @@ func DefaultCatalog() (*Catalog, error) {
 
 // DefaultContextWindow resolves a model's context window from the embedded catalog, handling route/display affixes.
 func DefaultContextWindow(raw string) int {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return 0
+	if n := defaultFact(raw, func(m ModelMeta) int { return m.ContextWindow }); n > 0 {
+		return n
 	}
-	lower := strings.ToLower(s)
-	has1M := strings.Contains(lower, "[1m]") || strings.Contains(lower, "(1m context)")
+	lower := strings.ToLower(raw)
+	if strings.Contains(lower, "[1m]") || strings.Contains(lower, "(1m context)") {
+		return 1_000_000
+	}
+	return 0
+}
+
+// DefaultMaxOutput resolves a model's output-token cap from the embedded catalog; 0 means the catalog has none.
+func DefaultMaxOutput(raw string) int {
+	return defaultFact(raw, func(m ModelMeta) int { return m.MaxOutput })
+}
+
+// defaultFact strips route and display affixes from raw and returns the first positive fact its catalog row holds.
+func defaultFact(raw string, fact func(ModelMeta) int) int {
+	s := strings.TrimSpace(raw)
 	if head, _, ok := strings.Cut(s, " · "); ok {
 		s = strings.TrimSpace(head)
 	}
 	s = strings.TrimSpace(strings.ReplaceAll(strings.TrimSuffix(s, "[1m]"), "(1M context)", ""))
 	s = strings.TrimPrefix(strings.TrimPrefix(s, "databricks-"), "system.ai.")
 	cat, err := DefaultCatalog()
-	if err == nil && cat != nil {
-		for _, candidate := range []string{s, strings.TrimSuffix(s, "-high")} {
-			if id, ok := cat.Canonical(candidate); ok {
-				if meta, ok := cat.Lookup(id); ok && meta.ContextWindow > 0 {
-					return meta.ContextWindow
-				}
+	if s == "" || err != nil || cat == nil {
+		return 0
+	}
+	for _, candidate := range []string{s, strings.TrimSuffix(s, "-high")} {
+		if id, ok := cat.Canonical(candidate); ok {
+			if meta, ok := cat.Lookup(id); ok && fact(meta) > 0 {
+				return fact(meta)
 			}
 		}
-	}
-	if has1M {
-		return 1_000_000
 	}
 	return 0
 }

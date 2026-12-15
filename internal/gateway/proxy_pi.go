@@ -312,6 +312,7 @@ func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 			facts[id] = piModelFacts(cat, prices, route.ModelID(id))
 		}
 	}
+	warnUnsizedPiModels(slices.Concat(allModels, dbxModels, gwModels), facts)
 	wires := []route.Wire{route.WireAnthropic, route.WireResponses, route.WireOpenAI, route.WireGemini}
 	var out []pi.PoolProviderSpec
 	for _, spec := range reg.AllProviders() {
@@ -327,6 +328,20 @@ func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 		}
 	}
 	return out
+}
+
+// warnUnsizedPiModels logs, once per pool build, the models with no catalog window that Pi will size at its default.
+func warnUnsizedPiModels(ids []string, facts map[string]pi.PoolModelFacts) {
+	var unsized []string
+	for _, id := range ids {
+		if facts[id].ContextWindow == 0 && !slices.Contains(unsized, id) {
+			unsized = append(unsized, id)
+		}
+	}
+	if len(unsized) > 0 {
+		logx.Default().Component("pi.pool").Warn("no catalog context window; Pi compacts these at its 128k default",
+			"models", strings.Join(unsized, ","))
+	}
 }
 
 func piWireBaseURL(base string, w route.Wire) string {
