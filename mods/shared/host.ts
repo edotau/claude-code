@@ -504,7 +504,7 @@ export const formatDispatchRow = (item: DispatchItem, active: boolean, cols: num
   const state = item.stopping ? 'stopping' : item.status || 'running'
   const timing = [state === 'running' ? '' : state, item.age].filter(part => part !== '').join(' ')
   const tok = item.tokens !== undefined && item.tokens > 0 ? `↓ ${formatCompactTokens(item.tokens)}` : ''
-  const shown = [timing, tok].filter(part => part !== '').join('  ') || state
+  const shown = [tok, timing].filter(part => part !== '').join('  ') || state
   const right = clipCells(shown, Math.max(12, Math.floor(cols * 0.45)))
   const availLeft = Math.max(12, cols - cellLen(right) - 2)
   const task = item.task.trim()

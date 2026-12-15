@@ -219,7 +219,7 @@ describe('agent line gallery', () => {
       records: [record('20261215T045655.000-opencode', { usage: { input_tokens: 9_000, output_tokens: 3_300 } })],
     })
     say('band dispatch row with tokens', lines)
-    expect(lines.some(l => l.includes('↓ 12.3k'))).toBe(true)
+    expect(lines.some(l => /↓ 12\.3k\s+\d+m\d{2}s$/.test(l))).toBe(true)
   })
 
   test('7 band dispatch row while it works: its active tools and time since progress', async ($, on) => {
