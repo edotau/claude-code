@@ -25,6 +25,7 @@ func standardBinDirsFor(goos, home string) []string {
 			filepath.Join(home, "go", "bin"),
 			filepath.Join(home, ".cargo", "bin"),
 			filepath.Join(home, ".bun", "bin"),
+			filepath.Join(home, ".local", "share", "mise", "shims"),
 			filepath.Join(home, ".nix-profile", "bin"),
 		)
 	}

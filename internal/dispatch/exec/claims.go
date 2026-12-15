@@ -59,15 +59,21 @@ func (r *dispatchRun) correctReport(ctx context.Context, c *subagents.Completion
 	}
 }
 
-// missingEdits names reported edits when the work directory holds none, neither as changes nor as a commit.
+// missingEdits names reported edits that the work directory lacks; those of the previous step are its, not the run's.
 func (r *dispatchRun) missingEdits(ctx context.Context, hb subagents.Handback, ev subagents.ExecutionEvidence) string {
 	if len(hb.Changes) == 0 || ev.ReadOnly || ev.Workspace != "unchanged" || r.spec.SessionID != "" ||
 		workdirHead(ctx, r.spec.Workdir) != r.rec.Head {
 		return ""
 	}
-	files := make([]string, 0, len(hb.Changes))
+	_, earlier, _ := strings.Cut(r.spec.Prompt, subagents.PreviousHandback)
+	var files []string
 	for _, ch := range hb.Changes {
-		files = append(files, ch.File)
+		if ch.File != "" && !strings.Contains(earlier, ch.File) {
+			files = append(files, ch.File)
+		}
+	}
+	if len(files) == 0 {
+		return ""
 	}
 	return "reported edits are not in " + r.spec.Workdir + ": " + strings.Join(files, ", ")
 }

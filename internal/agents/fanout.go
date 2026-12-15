@@ -851,7 +851,7 @@ func stepTail(input json.RawMessage, looped bool) string {
 	if json.Unmarshal(input, &prev) != nil || (prev.Status == "" && prev.Summary == "") {
 		return tail // the first round or wave has nothing before it
 	}
-	return tail + "\nPrevious step's hand-back (JSON); continue from it:\n" + string(input) + "\n"
+	return tail + "\n" + subagents.PreviousHandback + "; continue from it:\n" + string(input) + "\n"
 }
 
 func leafHandbackSteps(runner *workflow.Runner, briefs []subagents.Brief) []workflow.Step[subagents.Handback, subagents.Handback] {

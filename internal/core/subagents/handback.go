@@ -6,6 +6,9 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 )
 
+// PreviousHandback introduces the earlier step's report in the prompt of the step that continues it.
+const PreviousHandback = "Previous step's hand-back (JSON)"
+
 // Handback is the agent's own report; Verify lists its evidence, not harness Check verdicts.
 type Handback struct {
 	Status    status.HandbackStatus `json:"status"`
