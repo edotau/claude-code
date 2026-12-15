@@ -1,9 +1,12 @@
 package responses
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 
 	"github.com/edotau/claude-code/internal/core/loss"
 	"github.com/edotau/claude-code/internal/proxy/dialect/internal/shared"
@@ -115,12 +118,13 @@ func (s *streamReader) itemStop(v frame) []msg.StreamEvent {
 			out = append(out, msg.StreamEvent{Kind: msg.EventContentStop, Index: index})
 		}
 	}
+	slices.SortFunc(out, func(a, b msg.StreamEvent) int { return cmp.Compare(a.Index, b.Index) })
 	return out
 }
 
 func (s *streamReader) complete(v frame) []msg.StreamEvent {
 	out := []msg.StreamEvent{}
-	for index := range s.blocks {
+	for _, index := range slices.Sorted(maps.Keys(s.blocks)) {
 		out = append(out, msg.StreamEvent{Kind: msg.EventContentStop, Index: index})
 	}
 	clear(s.blocks)
