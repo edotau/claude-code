@@ -23,6 +23,7 @@ func NativeBinary(name string, skipDirs ...string) string {
 			skip[filepath.Clean(d)] = true
 		}
 	}
+	shims := []string{filepath.Join(ConfigDir(), "bin", name)}
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
 		if !filepath.IsAbs(dir) || skip[filepath.Clean(dir)] {
 			continue
@@ -33,9 +34,50 @@ func NativeBinary(name string, skipDirs ...string) string {
 		}
 		real, err := filepath.EvalSymlinks(p)
 		if err == nil && (skip[filepath.Dir(real)] || isResolvedShim(real)) {
+			shims = append(shims, p)
 			continue
 		}
 		return p
+	}
+	return shimNative(name, shims)
+}
+
+// shimHops bounds how many shims shimNative follows from one start, so shims naming each other end.
+const shimHops = 4
+
+// shimNative follows the `# native <name> is <path>.` line each shim carries to a binary that is no shim, or "".
+func shimNative(name string, shims []string) string {
+	for _, p := range shims {
+		for range shimHops {
+			real, err := filepath.EvalSymlinks(p)
+			if err != nil {
+				break
+			}
+			if !isResolvedShim(real) {
+				if _, err := exec.LookPath(real); err == nil {
+					return p
+				}
+				break
+			}
+			if p = shimTarget(real, name); p == "" {
+				break
+			}
+		}
+	}
+	return ""
+}
+
+// shimTarget reads the native path from the shim at real, or "" when its header names none.
+func shimTarget(real, name string) string {
+	data, err := os.ReadFile(real)
+	if err != nil {
+		return ""
+	}
+	head := "# native " + name + " is "
+	for line := range strings.Lines(string(data)) {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), head); ok {
+			return strings.TrimSuffix(rest, ".")
+		}
 	}
 	return ""
 }
