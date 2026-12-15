@@ -297,7 +297,7 @@ func (s *RunStore) project(snapshot RunStatus) error {
 	if err != nil {
 		return err
 	}
-	return fsx.WriteAtomic(filepath.Join(s.dir, "status.json"), append(raw, '\n'), 0o600)
+	return fsx.WriteAtomicNoSync(filepath.Join(s.dir, "status.json"), append(raw, '\n'), 0o600)
 }
 
 func fold(s *RunStatus, e Transition) error {
