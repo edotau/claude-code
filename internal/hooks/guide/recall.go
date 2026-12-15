@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/core/event"
@@ -550,7 +551,7 @@ func formatBlockWithScores(hits []instruction.Hit, maxBytes int, pointer func(in
 		room := remaining - sepBytes - len(header)
 		body := hit.Section.Body
 		if pointer(hit) {
-			body = textx.Truncate(strings.Join(strings.Fields(body), " "), pointerChars) +
+			body = textx.Truncate(collapseSpaceHead(body, pointerChars+1), pointerChars) +
 				"\nPointer only: open " + string(hit.Section.Source) + " when the task needs this section."
 			hit.Cut = false
 		}
@@ -584,6 +585,30 @@ func moreLines(capped []instruction.SectionID) string {
 	var b strings.Builder
 	for _, source := range order {
 		fmt.Fprintf(&b, "\n[%s] %d more sections not shown; open the file when the task needs them.", source, count[source])
+	}
+	return b.String()
+}
+
+// collapseSpaceHead joins the first words of s with single spaces, stopping once limit runes are written.
+func collapseSpaceHead(s string, limit int) string {
+	var b strings.Builder
+	runes := 0
+	pending := false
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			pending = b.Len() > 0
+			continue
+		}
+		if pending {
+			b.WriteByte(' ')
+			runes++
+			pending = false
+		}
+		if runes >= limit {
+			break
+		}
+		b.WriteRune(r)
+		runes++
 	}
 	return b.String()
 }
