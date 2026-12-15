@@ -1,8 +1,8 @@
 # CLAUDE.md
 
-Short index of the rebuilt `claude-code` harness (`github.com/edotau/claude-code`). It starts small and grows as each
-feature lands with its own edit-passed prompts. Architecture and the approved 14-layer layout live in
-[docs/reference/layers.md](docs/reference/layers.md) and
+Short index of the rebuilt `claude-code` harness (`github.com/edotau/claude-code`). It starts with the standard library
+and grows from there as each feature lands with its own edit-passed prompts. Architecture and the approved 14-layer
+layout live in [docs/reference/layers.md](docs/reference/layers.md) and
 [internal/assets/layers.toml](internal/assets/layers.toml); design records live in
 [plans/claude-code/README.md](plans/claude-code/README.md).
 

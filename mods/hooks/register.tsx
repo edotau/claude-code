@@ -536,6 +536,10 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
         tools.contextBlocks.set(block.name, block)
         return { dispose: () => { if (tools.contextBlocks.get(block.name) === block) tools.contextBlocks.delete(block.name) } }
       },
+      suggest: suggester => {
+        tools.suggesters.add(suggester)
+        return { dispose: () => void tools.suggesters.delete(suggester) }
+      },
     },
     env: { get: async name => env.get(name)?.() },
     session: {
@@ -581,18 +585,27 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
     commands: {
       register: (spec, runner) => {
         commands.set(spec.name, runner)
+        if (!tools.described.has(spec.name)) {
+          const hint = spec.argumentHint !== undefined && spec.argumentHint !== '' ? { argumentHint: spec.argumentHint } : {}
+          tools.described.set(spec.name, { name: spec.name, description: spec.description, ...hint })
+        }
         const registered = $.command.register(spec).catch(err => {
           $.ui.toast(`harness-mods: command /${spec.name} was not registered (${errorText(err)})`)
           return null
         })
         return {
           dispose: () => {
-            if (commands.get(spec.name) === runner) commands.delete(spec.name)
+            if (commands.get(spec.name) === runner) {
+              commands.delete(spec.name)
+              tools.described.delete(spec.name)
+            }
             void registered.then(r => r?.dispose()).catch(() => undefined)
           },
         }
       },
       describe: name => describeCommand($, tools, name),
+      list: async () =>
+        (await $.command.list()).map(c => tools.described.get(c.name) ?? { name: c.name, description: c.description }),
     },
     tools: {
       register: (spec, runner) => {
@@ -759,6 +772,7 @@ export const register: Register = on => {
     inputRewrites: new Set(),
     submitRewrites: new Set(),
     contextBlocks: new Map(),
+    suggesters: new Set(),
     view: { picture: null, docked: false, dismissed: null, queue: Promise.resolve() },
     chatroom: { pane: null, open: false, focusReq: 0, focusDone: 0, draftSeq: 0, title: '', queue: Promise.resolve() },
     dispatches: { band: null, selectedId: null, promptEmpty: true, engineHasManage: false, footerColumns: 0 },
@@ -1012,6 +1026,14 @@ export const register: Register = on => {
     tools.dispatches.promptEmpty = true
     tools.dispatches.selectedId = null
     return next(text === e.text ? e : { ...e, text })
+  })
+
+  on('prompt.autocomplete', async (_$, e, next) => {
+    const out = await next(e)
+    if (tools.suggesters.size === 0) return out
+    const box = { text: e.text, cursor: e.cursor, token: e.token, start: e.start }
+    const rows = await Promise.all([...tools.suggesters].map(s => s(box).catch(() => [])))
+    return { suggestions: [...out.suggestions, ...rows.flat()] }
   })
 
   on('prompt.change', async (_$, e, next) => {

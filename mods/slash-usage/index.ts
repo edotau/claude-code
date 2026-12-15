@@ -1,10 +1,4 @@
-// slash-usage: the `/route-usage` command, rendered from `claude-code usage --cost --format json`, and a usage panel
-// that shows a slash command's argument hint and description while the prompt starts with its name.
-//
-// Expected document (schema 1): `{schema, usage, spend, rollups: [{key: {agent, provider, model, ...}, usage, spend}]}`
-// where `usage` uses meter.Usage field names and `spend` uses meter.Spend (`usd_micros`, `shadow_micros`,
-// `estimated`). The older `{rows: [{agent, provider, model, usage, spend}], total?}` shape is still read.
-// Unknown fields are ignored; rollups differing only by day, profile or billing fold into one row.
+// slash-usage: /route-usage and /dbx commands, collapsed help dimming, and mid-prompt slash hints and typeahead.
 
 import {
   arr,
@@ -19,6 +13,8 @@ import {
   type Host,
   type JsonObject,
   type Mod,
+  type PromptSuggestion,
+  type PromptToken,
   type Result,
   type ToolCall,
 } from '../shared/host'
@@ -430,15 +426,41 @@ const renderCaps = (doc: JsonObject): string => {
   ].join('\n')
 }
 
-// ---------------------------------------------------------------------------------------------------------
-// Usage panel
-
 const USAGE_BAND = 'slash-usage'
 const DESCRIPTION_CELLS = 120
-const COMMAND_HEAD = /^\/([A-Za-z0-9][\w:.-]*)(?=\s|$)/
+const COMMAND_TOKEN = /(?:^|\s)\/([A-Za-z0-9][\w:.-]*)(?=\s|$)/g
+const SLASH_TOKEN = /^\/(?:[A-Za-z0-9][\w:.-]*)?$/
+const SUGGEST_LIMIT = 8
 
-// The command a draft starts with (`/name` or `/name args`); '' when the draft is not a slash command.
-export const commandOf = (text: string): string => COMMAND_HEAD.exec(text)?.[1] ?? ''
+// The last `/name` token, at the start or after whitespace, that begins before the caret; '' when none does.
+export const commandOf = (text: string, cursor: number = text.length): string => {
+  let name = ''
+  for (const m of text.matchAll(COMMAND_TOKEN)) {
+    if ((m.index ?? 0) + m[0].indexOf('/') >= cursor) break
+    name = m[1] ?? ''
+  }
+  return name
+}
+
+// Commands whose name starts with the prefix, then those containing it, by name, at most SUGGEST_LIMIT.
+export const slashMatches = (commands: readonly CommandUsage[], prefix: string): readonly CommandUsage[] => {
+  const want = prefix.toLowerCase()
+  const byName = [...commands].sort((a, b) => a.name.localeCompare(b.name))
+  const heads = byName.filter(c => c.name.toLowerCase().startsWith(want))
+  const inner = byName.filter(c => !c.name.toLowerCase().startsWith(want) && c.name.toLowerCase().includes(want))
+  return [...heads, ...inner].slice(0, SUGGEST_LIMIT)
+}
+
+// Typeahead rows for a `/name` token typed after other text; a token at the start is left to the engine's menu.
+export const slashSuggestions = async (host: Host, t: PromptToken): Promise<readonly PromptSuggestion[]> => {
+  if (t.start === 0 || !SLASH_TOKEN.test(t.token)) return []
+  const matches = slashMatches(await host.commands.list(), t.token.slice(1))
+  return matches.map(c => ({
+    text: `/${c.name} `,
+    label: c.argumentHint === undefined ? `/${c.name}` : `/${c.name} ${c.argumentHint}`,
+    description: c.description,
+  }))
+}
 
 // The hint line, then the description's first line clipped so the band stays one row per line.
 export const usageLines = (usage: CommandUsage): readonly string[] => {
@@ -448,7 +470,7 @@ export const usageLines = (usage: CommandUsage): readonly string[] => {
   return clipped === '' ? [head] : [head, `  ${clipped}`]
 }
 
-// Redraws only when the leading command changes; a lookup that a later edit overtook is dropped.
+// Redraws when the active command before the caret changes; a lookup overtaken by a later edit is dropped.
 const usagePanel = (host: Host): Disposable => {
   let shown = ''
   let seq = 0
@@ -459,10 +481,12 @@ const usagePanel = (host: Host): Disposable => {
     const usage = name === '' ? null : await host.commands.describe(name).catch(() => null)
     if (mine === seq) host.ui.setBand(USAGE_BAND, usage === null ? null : usageLines(usage), 'prompt')
   }
-  const watch = host.prompt.watch(change => void show(commandOf(change.text)))
+  const watch = host.prompt.watch(change => void show(commandOf(change.text, change.cursor)))
+  const suggest = host.prompt.suggest(t => slashSuggestions(host, t))
   return {
     dispose() {
       watch.dispose()
+      suggest.dispose()
       host.ui.setBand(USAGE_BAND, null, 'prompt')
     },
   }

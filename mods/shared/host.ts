@@ -137,6 +137,12 @@ export type ToolHandle = Disposable & { readonly registered: Promise<boolean> }
 export type PromptBox = { readonly text: string; readonly cursor: number }
 // A change of the prompt box and who made it: the person, the engine, a submit or clear, or a recall, undo or fill.
 export type PromptChange = PromptBox & { readonly by: 'person' | 'engine' | 'clear' | 'other' }
+// The non-blank token ending at the caret, `text.slice(start, cursor)`, that a taken suggestion replaces.
+export type PromptToken = PromptBox & { readonly token: string; readonly start: number }
+// One typeahead row: what taking it writes over the token, what the row shows, and a dim line beside it.
+export type PromptSuggestion = { readonly text: string; readonly label?: string; readonly description?: string }
+// Rows a mod adds beneath the engine's own typeahead for the token at the caret.
+export type Suggester = (token: PromptToken) => Promise<readonly PromptSuggestion[]>
 
 // A child's whole stdout as bytes, for output that is not text; `isCut` when it passed `maxBytes`.
 export type BytesResult = { readonly exitCode: number; readonly bytes: Uint8Array; readonly isCut: boolean }
@@ -261,6 +267,7 @@ export type Host = {
     onInput(rewrite: TextRewrite): Disposable
     onSubmit(rewrite: SubmitRewrite): Disposable
     addContext?(block: PromptContextBlock): Disposable
+    suggest(suggester: Suggester): Disposable
   }
   readonly env: {
     get(name: string): Promise<string | undefined>
@@ -280,6 +287,7 @@ export type Host = {
   readonly commands: {
     register(spec: CommandSpec, run: (args: string) => Promise<CommandResult>): Disposable
     describe(name: string): Promise<CommandUsage | null>
+    list(): Promise<readonly CommandUsage[]>
   }
   readonly tools: {
     register(spec: ToolSpec, run: (input: unknown) => Promise<CommandResult>): ToolHandle
@@ -332,6 +340,7 @@ export type Tools = {
   readonly inputRewrites: Set<TextRewrite>
   readonly submitRewrites: Set<SubmitRewrite>
   readonly contextBlocks: Map<string, PromptContextBlock>
+  readonly suggesters: Set<Suggester>
   readonly view: View
   readonly chatroom: ChatroomView
   readonly dispatches: DispatchView

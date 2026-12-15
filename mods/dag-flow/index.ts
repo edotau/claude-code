@@ -13,7 +13,6 @@ import {
   type Disposable,
   type Host,
   type JsonObject,
-  type Mod,
   type SubmitRewrite,
   resultLinesOf,
   type ToolCall,
