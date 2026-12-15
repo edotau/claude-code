@@ -29,38 +29,38 @@ func (id ServerID) IsValid() bool {
 // ServerIDEnv carries a pooled process's ServerID into the process it spawns.
 const ServerIDEnv = "CLAUDE_CODE_SERVER_ID"
 
-// ServerRuntime is one running listener; a password, token or nonce is never a field.
+// ServerRuntime is one running listener; Start guards pid reuse and no password, token or nonce is a field.
 type ServerRuntime struct {
 	Schema     int          `json:"schema"`
 	ID         ServerID     `json:"id"`
 	Kind       ProcKind     `json:"kind"`
 	PID        int          `json:"pid"`
-	Start      string       `json:"start"` // process start token; guards pid reuse
+	Start      string       `json:"start"`
 	Endpoints  []Endpoint   `json:"endpoints"`
 	Started    time.Time    `json:"started"`
 	Build      string       `json:"build,omitempty"`
-	Exe        string       `json:"exe,omitempty"` // SHA-256 of the executable
+	Exe        string       `json:"exe,omitempty"`
 	Status     ServerStatus `json:"status"`
-	Host       string       `json:"host,omitempty"`        // scoped proxy: daemon, phase, detached or ask
-	Team       string       `json:"team,omitempty"`        // scoped proxy only
-	ScopeID    string       `json:"scope_id,omitempty"`    // scoped proxy only
-	EgressHost string       `json:"egress_host,omitempty"` // egress tunnel only: the machine it leaves through
-	Seats      int          `json:"seats,omitempty"`       // opencode slot: sessions in use
-	SpecKey    string       `json:"spec_key,omitempty"`    // opencode slot: digest of the config it serves
-	Holder     *Holder      `json:"holder,omitempty"`      // coworker: the process that spawned and owns it
-	Agent      string       `json:"agent,omitempty"`       // coworker: the agent it runs, as route names it
-	Runner     string       `json:"runner,omitempty"`      // coworker: the runner it runs through, as route names it
-	Lease      *Lease       `json:"lease,omitempty"`       // coworker: the lease it serves now
+	Host       string       `json:"host,omitempty"`
+	Team       string       `json:"team,omitempty"`
+	ScopeID    string       `json:"scope_id,omitempty"`
+	EgressHost string       `json:"egress_host,omitempty"`
+	Seats      int          `json:"seats,omitempty"`
+	SpecKey    string       `json:"spec_key,omitempty"`
+	Holder     *Holder      `json:"holder,omitempty"`
+	Agent      string       `json:"agent,omitempty"`
+	Runner     string       `json:"runner,omitempty"`
+	Lease      *Lease       `json:"lease,omitempty"`
 }
 
-// Holder identifies the process that holds a server or a lease.
+// Holder identifies the process that holds a server or a lease; Start guards pid reuse.
 type Holder struct {
 	PID   int    `json:"pid"`
-	Start string `json:"start"` // process start token; guards pid reuse
+	Start string `json:"start"`
 }
 
-// Endpoint is one way to reach one server.
+// Endpoint is one way to reach one server; Addr is empty for stdio.
 type Endpoint struct {
 	Link LinkKind `json:"link"`
-	Addr string   `json:"addr"` // host:port, a socket path or an ssh destination; empty for stdio
+	Addr string   `json:"addr"`
 }
