@@ -163,21 +163,14 @@ func scoreDebtItems(markers, viols map[string]int) []DebtItem {
 	}
 	items := make([]DebtItem, 0, len(keys))
 	for file := range keys {
-		m, v := markers[file], viols[file]
-		impact := min(5, max(1, v*2+m))
-		risk := min(5, max(1, v*2+(m+1)/2))
-		effort := min(5, max(1, (m+v+1)/2))
-		desc := fmt.Sprintf("%d marker(s), %d graph check finding(s)", m, v)
-		items = append(items, DebtItem{
-			Score:       (impact + risk) * (6 - effort),
-			File:        file,
-			Description: desc,
-			Impact:      impact,
-			Risk:        risk,
-			Effort:      effort,
-			Markers:     m,
-			Violations:  v,
-		})
+		item := DebtItem{File: file, Markers: markers[file], Violations: viols[file]}
+		m, v := item.Markers, item.Violations
+		item.Impact = min(5, max(1, v*2+m))
+		item.Risk = min(5, max(1, v*2+(m+1)/2))
+		item.Effort = min(5, max(1, (m+v+1)/2))
+		item.Score = (item.Impact + item.Risk) * (6 - item.Effort)
+		item.Description = fmt.Sprintf("%d marker(s), %d graph check finding(s)", m, v)
+		items = append(items, item)
 	}
 	slices.SortFunc(items, func(a, b DebtItem) int {
 		return cmp.Or(cmp.Compare(b.Score, a.Score), strings.Compare(a.File, b.File))

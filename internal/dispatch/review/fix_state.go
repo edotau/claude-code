@@ -1,6 +1,7 @@
 package review
 
 import (
+	"net/url"
 	"path/filepath"
 	"time"
 
@@ -108,7 +109,7 @@ func finalizeMaxIterations(state LoopState) LoopState {
 
 // LoopLockPath is the lock one fix loop holds on its lane, so two loops never edit the single fix worktree at once.
 func LoopLockPath(stateDir, lane string) string {
-	return filepath.Join(stateDir, "reviews", lane+".lock")
+	return filepath.Join(stateDir, "reviews", url.PathEscape(lane)+".lock")
 }
 
 // HeldLoopStates lists pending holds across worktrees that share a Git directory.
@@ -130,7 +131,7 @@ func HeldLoopStates(stateDir, repo string) []LoopState {
 
 // LoopStatePath returns the persisted JSON status path for one patch's async review-fix loop.
 func LoopStatePath(stateDir, patchID string) string {
-	return filepath.Join(stateDir, "reviews", patchID+"-loop.json")
+	return filepath.Join(stateDir, "reviews", url.PathEscape(patchID)+"-loop.json")
 }
 
 // WriteLoopState atomically persists an async review-fix LoopState under <stateDir>/reviews/.

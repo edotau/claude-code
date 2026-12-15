@@ -33,8 +33,11 @@ type scoredPair struct {
 }
 
 func cachedServerEmbedder(ctx context.Context) dbsqlx.Embedder {
+	if ctx.Err() != nil {
+		return nil
+	}
 	reviewEmbedOnce.Do(func() {
-		probeCtx, cancel := context.WithTimeout(ctx, reviewEmbedProbeTimeout)
+		probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reviewEmbedProbeTimeout)
 		defer cancel()
 		if emb, _, ok := dbsqlx.ProbeLocalEmbedder(probeCtx); ok {
 			reviewServerEmbed = emb

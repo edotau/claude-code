@@ -34,6 +34,9 @@ type RunState struct {
 
 // NewWorkflow prepares the diff, shards and ledger before running concurrent reviewers per round.
 func NewWorkflow(cfg Config) *workflow.SubWorkflow[RunState] {
+	if cfg.FinalPhase {
+		cfg.Rounds = 1
+	}
 	rounds := newReviewRoundsWorkflow(cfg.Rounds)
 	return workflow.NewSubWorkflow("review", workflow.FuncWorkflow("review", func(ctx context.Context, st RunState) (RunState, error) {
 		st, err := prepareReviewState(ctx, st)

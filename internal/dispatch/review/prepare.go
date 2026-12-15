@@ -107,7 +107,10 @@ func changedSinceRef(ctx context.Context, repo, ref string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	untracked, _ := proc.GitNUL(ctx, repo, "--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z")
+	untracked, err := proc.GitNUL(ctx, repo, "--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, err
+	}
 	all := append(tracked, untracked...)
 	slices.Sort(all)
 	return slices.Compact(all), nil

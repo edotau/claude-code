@@ -22,12 +22,15 @@ func pick(author string, round int, customFamilies, focus []string) []reviewer {
 	if len(candidates) == 0 {
 		candidates = defaultReviewerFamilies
 	}
+	seen := map[string]bool{NormalizeFamily(author): true}
 	selected := make([]reviewer, 0, len(candidates))
 	for _, raw := range candidates {
 		family := NormalizeFamily(raw)
-		if family != "" && family != author {
-			selected = append(selected, reviewer{family: family, lens: lensFor(focus, len(selected))})
+		if family == "" || seen[family] {
+			continue
 		}
+		seen[family] = true
+		selected = append(selected, reviewer{family: family, lens: lensFor(focus, len(selected))})
 	}
 	if len(selected) == 0 {
 		return nil
