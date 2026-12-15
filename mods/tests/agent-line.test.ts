@@ -1,4 +1,4 @@
-// Every case the agent line can show, driven through the engine and printed as a gallery at the end of `make test`.
+// Every case the agent line and collapsed tool rows can show, drawn by the engine and printed by `make test`.
 import { describe, expect, mock, test, type TestBody } from 'claude-code/testing'
 
 type Engine = Parameters<TestBody>
@@ -265,4 +265,75 @@ describe('agent line gallery', () => {
     typed(lines)
   })
 
+})
+
+const TASKS = [
+  { key: 'glob', script: 'ls mods/**/agents/*.ts' },
+  { key: 'read', call: 'harness.graph_slice', args: { targets: ['index.d.ts'] } },
+  { key: 'grep', after: ['glob'], slice: { grep: 'AgentRowList' } },
+]
+const RUN_OUT = [
+  'goroutines: status=failed tasks=3 duration_ms=1240',
+  '--- [glob] status=passed (12ms) ---',
+  '--- [read] status=passed (40ms) ---',
+  '--- [grep] status=failed (900ms) ---',
+].join('\n')
+
+// drawTool mounts one collapsed harness-mods tool row through the engine and returns its lines.
+const drawTool = async ($: Engine[0], on: Engine[1], tool: string, input: unknown, props: Record<string, unknown>): Promise<string[]> => {
+  mock.clock(on)
+  mock.env(on, { CLAUDE_CODE_PLUGIN_DIRS: '/tmp/cfg/mods' })
+  mock.store(on)
+  on('session.start', async (_$, e) => ({ cwd: e.cwd }))
+  on('command.register', async (_$, e) => ({ value: { command: e.name } }))
+  on('tool.register', async (_$, e) => ({ value: { tool: e.name } }))
+  on('session.id', async () => ({ value: SESSION }))
+  on('session.model', async () => ({ value: 'databricks-claude-opus-5-5' }))
+  on('session.surfaces', async () => ({ value: ['terminal'] }))
+  on('session.end', async () => ({ sessionId: SESSION }))
+  on('ui.toast', async () => ({ value: undefined }))
+  on('agent.list', async () => ({ value: [] }))
+  on('fs.list', async () => ({ value: [] }))
+  on('process.run', async () => ({
+    value: { exitCode: 0, stdout: '{}', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+  }))
+  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  const view = await $.ui.mount({
+    plugin: 'harness-mods',
+    surface: 'terminal',
+    component: 'ToolUse',
+    props: { tool_use_id: 'tu-1', tool, input, isInterrupted: false, isErrored: false, ...props },
+  } as never)
+  const lines = await texts(view)
+  await $.session.end({ reason: 'other', sessionId: SESSION, resume: { id: SESSION } })
+  return lines
+}
+
+describe('tool row gallery', () => {
+  test('run_goroutines while it runs: every task in flight', async ($, on) => {
+    const lines = await drawTool($, on, 'mcp__harness-mods__run_goroutines', { description: 'agent row lookups', tasks: TASKS }, { isRunning: true })
+    say('run_goroutines, running', lines)
+    expect(lines[0]).toBe('⌄ ◐ goroutines    agent row lookups · 3 tasks')
+    expect(lines.slice(1)).toEqual(['    ├─ ◐ glob  ls mods/**/agents/*.ts', '    ├─ ◐ read  harness.graph_slice', '    └─ ◐ grep  slice AgentRowList'])
+  })
+
+  test('run_goroutines done: each task marked from its result, the duration at the right', async ($, on) => {
+    const lines = await drawTool($, on, 'mcp__harness-mods__run_goroutines', { description: 'agent row lookups', tasks: TASKS }, {
+      isRunning: false,
+      output: [{ type: 'text', text: RUN_OUT }],
+    })
+    say('run_goroutines, done', lines)
+    expect(lines.some(l => l.trim() === '1.2s')).toBe(true)
+    expect(lines).toContain('    ├─ ✓ glob  ls mods/**/agents/*.ts')
+    expect(lines).toContain('    └─ ✗ grep  slice AgentRowList')
+  })
+
+  test('ctx_batch done: each command marked by its exit code', async ($, on) => {
+    const lines = await drawTool($, on, 'mcp__harness-mods__ctx_batch', { commands: ['git status', 'false'] }, {
+      isRunning: false,
+      output: [{ type: 'text', text: '=== Command: git status (exit 0) ===\nok\n=== Command: false (exit 1) ===' }],
+    })
+    say('ctx_batch, done', lines)
+    expect(lines).toEqual(['⌄ ✓ batch         2 commands', '    ├─ ✓ git status', '    └─ ✗ false'])
+  })
 })
