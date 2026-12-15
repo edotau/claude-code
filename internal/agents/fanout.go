@@ -46,6 +46,7 @@ func (f *briefFlag) Set(raw string) error {
 type fanOutPreview struct {
 	Mode   string             `json:"mode,omitempty"`
 	Policy workflow.Policy    `json:"policy"`
+	Slots  int                `json:"slots"`
 	Base   string             `json:"base,omitempty"`
 	Order  []ids.OrderKey     `json:"order,omitempty"`
 	Leaves []fanOutLeafReview `json:"leaves"`
@@ -120,6 +121,7 @@ func runMultiBriefDispatch(ctx context.Context, streams verb.IO, df dispatchFlag
 	if err != nil {
 		return verb.FailRuntime(streams, "agents dispatch", err)
 	}
+	df.slots = fanOutSlots(ctx, df.leafTier, provSlots)
 	if df.dryRun {
 		return renderFanOutDryRun(ctx, streams, df, mode, policy, base, orderKeys, flat)
 	}
@@ -177,15 +179,6 @@ func parseProviderSlots(raw string) (map[string]int, error) {
 		out[strings.TrimSpace(k)] = n
 	}
 	return out, nil
-}
-
-// fanOutSlots is how many leaves run at once: the tier's workers or the default, and never less than the caps asked for.
-func fanOutSlots(workers int, perProvider map[string]int) int {
-	asked := 0
-	for _, n := range perProvider {
-		asked += n
-	}
-	return max(cmp.Or(workers, workflow.DefaultSlots), asked)
 }
 
 func defaultAgentsDir(dir string) string {
@@ -475,7 +468,7 @@ func renderFanOutDryRun(
 	ctx context.Context, streams verb.IO, df dispatchFlags, mode string,
 	policy workflow.Policy, base string, orderKeys []ids.OrderKey, briefs []subagents.Brief,
 ) int {
-	prev := fanOutPreview{Policy: policy, Base: base, Order: orderKeys, Leaves: make([]fanOutLeafReview, len(briefs))}
+	prev := fanOutPreview{Policy: policy, Slots: df.slots, Base: base, Order: orderKeys, Leaves: make([]fanOutLeafReview, len(briefs))}
 	if mode == goroutinesMode {
 		prev.Mode = mode
 	}
@@ -531,7 +524,7 @@ func execMultiBrief(
 	}
 	runner, err := workflow.New(workflow.Config{
 		Mint:          func(agent route.AgentID) ids.DispatchID { return NewDispatchID(agent, time.Now()) },
-		Slots:         fanOutSlots(df.leafTier.MaxWorkers, provSlots),
+		Slots:         df.slots,
 		ProviderSlots: provSlots,
 		Hooks:         selectFanOutHooks(df, streams),
 		Launch:        labelPoolLaunch(mgr, fanOutLauncher(reg, df, workdir)),
@@ -542,6 +535,7 @@ func execMultiBrief(
 	if err != nil {
 		return verb.FailRuntime(streams, "agents dispatch", err)
 	}
+	preflightFanOut(ctx, df, mgr, base, waveGroups[0], flat, streams.Err)
 	res, runErr := runPatternMode(ctx, runner, mgr, df, mode, policy, base, waveGroups, flat)
 	report := fanOutReport{
 		Status: res.Status, Policy: policy, Base: base, Output: res.Output,

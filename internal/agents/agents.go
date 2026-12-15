@@ -397,6 +397,7 @@ type dispatchFlags struct {
 	providerSlots string
 	subtree       Subtree
 	leafTier      route.TierPoolSpec
+	slots         int
 	collector     string
 	briefText     string
 	parent        string

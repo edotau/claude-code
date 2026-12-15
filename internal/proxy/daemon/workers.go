@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -24,10 +25,27 @@ type WorkerStats struct {
 	Misses  int64 `json:"misses"`
 }
 
-// WarmRequest asks the persistent worker pool to pre-start one idle worker for cwd.
+// WarmRequest asks the persistent worker pool to hold count idle workers for cwd (1 when unset).
 type WarmRequest struct {
 	Cwd   string `json:"cwd"`
 	Tools bool   `json:"tools"`
+	Count int    `json:"count,omitempty"`
+}
+
+// WarmReply is what a warm request found and did: workers ready or starting, newly started, and OpenCode servers up.
+type WarmReply struct {
+	Ready   int `json:"ready"`
+	Started int `json:"started"`
+	Servers int `json:"servers"`
+}
+
+// String says whether the pools were warm already or had to start.
+func (r WarmReply) String() string {
+	state := "warm"
+	if r.Started > 0 || r.Servers == 0 {
+		state = "cold"
+	}
+	return fmt.Sprintf("pools %s: %d Pi workers ready, %d starting, %d OpenCode servers up", state, r.Ready, r.Started, r.Servers)
 }
 
 // SteerRequest delivers a mid-turn steering prompt to an active pooled worker dispatch.
@@ -44,7 +62,7 @@ type WorkerSteerer interface {
 // WorkerRunner runs one pooled RPC job and streams raw JSONL records to onLine.
 type WorkerRunner interface {
 	RunStream(ctx context.Context, req json.RawMessage, onLine func(line []byte) error) (warm bool, err error)
-	Warm(cwd string, tools bool)
+	Warm(req WarmRequest) WarmReply
 	Stats() WorkerStats
 }
 
@@ -80,10 +98,11 @@ func (s *Server) handleWorkerWarm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid warm request", http.StatusBadRequest)
 		return
 	}
-	s.cfg.Workers.Warm(strings.TrimSpace(req.Cwd), req.Tools)
+	req.Cwd = strings.TrimSpace(req.Cwd)
+	out := s.cfg.Workers.Warm(req)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write([]byte(`{"ok":true}` + "\n"))
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 func (s *Server) handleWorkerSteer(w http.ResponseWriter, r *http.Request) {
@@ -184,28 +203,29 @@ func (c *WorkerClient) RunStream(ctx context.Context, req any, onLine func(line 
 	return readNDJSON(resp.Body, onLine)
 }
 
-// Warm asks the daemon worker pool to pre-start an idle worker in cwd; failures are returned to the caller.
-func (c *WorkerClient) Warm(ctx context.Context, cwd string, tools bool) error {
-	raw, err := json.Marshal(WarmRequest{Cwd: cwd, Tools: tools})
+// Warm asks the daemon worker pool for idle workers in a folder and returns what it found and started.
+func (c *WorkerClient) Warm(ctx context.Context, req WarmRequest) (WarmReply, error) {
+	var out WarmReply
+	raw, err := json.Marshal(req)
 	if err != nil {
-		return err
+		return out, err
 	}
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+workerPathPrefix+"/warm", bytes.NewReader(raw))
 	if err != nil {
-		return err
+		return out, err
 	}
 	hreq.Header.Set("Content-Type", "application/json")
 	c.token.sign(hreq)
 	resp, err := c.http.Do(hreq)
 	if err != nil {
-		return err
+		return out, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return errors.New("daemon workers warm: " + strings.TrimSpace(string(msg)))
+		return out, errors.New("daemon workers warm: " + strings.TrimSpace(string(msg)))
 	}
-	return nil
+	return out, json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&out)
 }
 
 // Steer sends a mid-turn steering prompt to dispatchID on the daemon's warm worker pool.

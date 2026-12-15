@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/gitx"
@@ -489,22 +490,26 @@ func (m *Pool) mustStay(ctx context.Context, path string) string {
 	return ""
 }
 
-// Warm prepares up to count idle slots, returning immediately if capacity is in use by another process.
-func (m *Pool) Warm(ctx context.Context, revision string, count int) (err error) {
-	var leases []*PoolLease
+// Warm checks out count worktrees at revision side by side and leaves them idle, for the next leases to reuse.
+func (m *Pool) Warm(ctx context.Context, revision string, count int) ([]string, error) {
+	plain := &Pool{repo: m.repo, options: m.options, pid: m.pid, start: m.start, host: m.host}
+	plain.options.HoldReleased = false
+	var mu sync.Mutex
+	var releases []func()
 	defer func() {
-		for _, lease := range leases {
-			err = errors.Join(err, lease.Release(context.WithoutCancel(ctx)))
+		for _, release := range releases {
+			release()
 		}
 	}()
-	for range count {
-		lease, err := m.TryAcquire(ctx, revision, 1)
-		if err != nil {
-			return err
+	return parallel.Map(ctx, count, make([]struct{}, count), func(ctx context.Context, _ struct{}) (string, error) {
+		path, release, err := plain.Lease(ctx, revision)
+		if err == nil {
+			mu.Lock()
+			releases = append(releases, release)
+			mu.Unlock()
 		}
-		leases = append(leases, lease)
-	}
-	return nil
+		return path, err
+	})
 }
 
 func newPoolToken() (string, error) {

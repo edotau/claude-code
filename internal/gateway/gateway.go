@@ -1015,11 +1015,12 @@ func runGatewayProxy(ctx context.Context, proxy ProxyController, args []string, 
 	fs := flag.NewFlagSet("gateway proxy", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var serve, status, start, stop, restart, ifChanged, autostart, secret bool
-	var addr, clientToken, profile, agentName string
+	var addr, warm, clientToken, profile, agentName string
 	fs.BoolVar(&serve, "serve", false, "run loopback proxy listener")
 	fs.StringVar(&addr, "addr", DefaultProxyAddr, "loopback listen address")
 	fs.BoolVar(&status, "status", false, "check proxy daemon status")
 	fs.BoolVar(&start, "start", false, "start the proxy daemon unless it is already running")
+	fs.StringVar(&warm, "warm", "", "with --start, also ready the worker pools for this folder")
 	fs.BoolVar(&stop, "stop", false, "stop running proxy daemon")
 	fs.BoolVar(&restart, "restart", false, "restart running proxy daemon")
 	fs.BoolVar(&ifChanged, "if-changed", false, "only restart when configuration changed")
@@ -1033,7 +1034,7 @@ func runGatewayProxy(ctx context.Context, proxy ProxyController, args []string, 
 	if code != -1 {
 		return code
 	}
-	if len(pos) > 0 || countTrue(serve, status, start, stop, restart, autostart, clientToken != "") > 1 || (ifChanged && !restart) {
+	if len(pos) > 0 || countTrue(serve, status, start, stop, restart, autostart, clientToken != "") > 1 || (ifChanged && !restart) || (warm != "" && !start) {
 		verb.PaintUsage(streams.Err, verb.SubUsage(fs, ""))
 		return verb.ExitUsage
 	}
@@ -1044,7 +1045,11 @@ func runGatewayProxy(ctx context.Context, proxy ProxyController, args []string, 
 		fmt.Fprintln(streams.Err, "claude-code gateway proxy: proxy daemon not wired yet")
 		return verb.ExitRuntime
 	}
-	return execGatewayProxy(ctx, proxy, proxyAction{serve, start, stop, restart, ifChanged, autostart}, addr, streams)
+	code = execGatewayProxy(ctx, proxy, proxyAction{serve, start, stop, restart, ifChanged, autostart}, addr, streams)
+	if code == verb.ExitOK && warm != "" {
+		verb.WriteLine(streams.Out, WarmDaemonPools(ctx, warm).String())
+	}
+	return code
 }
 
 // proxyAction is the one mode flag given to `gateway proxy`; none means status.

@@ -167,7 +167,7 @@ func mcpLaneCreate(ctx context.Context, repo string, in mcpWorktreeLaneArgs) (mc
 	if err != nil {
 		return mcpLaneResult{}, err
 	}
-	gateway.WarmDaemonPiPool(ctx, got.Path)
+	gateway.WarmDaemonPiPool(ctx, got.Path, 1)
 	var data any = got
 	if in.Reuse {
 		data = map[string]any{"lane": got, "reused": reused}

@@ -65,12 +65,13 @@ func withProxyExtras(
 	}
 	sweepCoworkersAtStart(context.Background())
 	var closers []func()
+	var rewarm func(string) int
 	if pool := startDaemonOpencodePool(cfg.Addr, store, signer); pool != nil {
-		cfg.Leases = pool
+		cfg.Leases, rewarm = pool, pool.Rewarm
 		closers = append(closers, func() { _ = pool.Close() })
 	}
 	ipc := piIPCHandlers(cfg.JevUpstream)
-	if workers, closeWorkers := startDaemonPiPool(cfg.Addr, store, signer, ipc); workers != nil {
+	if workers, closeWorkers := startDaemonPiPool(cfg.Addr, store, signer, ipc, rewarm); workers != nil {
 		cfg.Workers = workers
 		closers = append(closers, closeWorkers)
 	}

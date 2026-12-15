@@ -466,9 +466,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	if agent == route.AgentClaude && lf.desktop && target.Route.Provider == route.ProviderDatabricks {
 		return runClaudeDesktopSession(ctx, name, target, streams)
 	}
-	if !target.Route.ViaProxy {
-		warmProxyBackground()
-	}
+	warmSession()
 	if target.Route.Provider.IsDatabricksWorkspace() && lf.profile == "" && lf.resumed.Login == "" {
 		HoldLoginSlot(target.Route.Login)()
 	}

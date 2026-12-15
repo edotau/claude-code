@@ -309,6 +309,7 @@ type Pool struct {
 	idle     []*worker
 	busy     map[*worker]struct{}
 	spawning int
+	starting map[workerSpot]int
 	hits     atomic.Int64
 	misses   atomic.Int64
 	seq      atomic.Int64
@@ -320,6 +321,12 @@ type Pool struct {
 	muxOnce  sync.Once
 	mux      *IPCMux
 	scratch  string
+}
+
+// workerSpot is what a warm worker is started for: a turn takes one only in its own folder.
+type workerSpot struct {
+	cwd   string
+	tools bool
 }
 
 // livePools are this process's open pools, so a pooled session can steer the one running its dispatch.
@@ -426,27 +433,62 @@ func (p *Pool) trimLoop() {
 // Warm starts one warm worker for (cwd, tools) in the background if under capacity.
 func (p *Pool) Warm(cwd string, tools bool) {
 	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.startLocked(workerSpot{cwd, tools})
+}
+
+// Ensure tops (cwd, tools) up to want warm workers; ready counts those up or starting before, started the new ones.
+func (p *Pool) Ensure(cwd string, tools bool, want int) (ready, started int) {
+	spot := workerSpot{cwd, tools}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	ready = p.starting[spot]
+	for _, w := range p.idle {
+		if w.cwd == cwd && w.tools == tools && !w.dead.Load() {
+			ready++
+		}
+	}
+	for ready+started < want && p.startLocked(spot) {
+		started++
+	}
+	return ready, started
+}
+
+// startLocked starts one worker in the background; false when the pool is closed or full.
+func (p *Pool) startLocked(spot workerSpot) bool {
 	if p.closed || len(p.idle)+len(p.busy)+p.spawning >= p.maxWorkers {
-		p.mu.Unlock()
-		return
+		return false
+	}
+	if p.starting == nil {
+		p.starting = map[workerSpot]int{}
 	}
 	p.spawning++
+	p.starting[spot]++
 	p.wg.Add(1)
-	p.mu.Unlock()
 	go func() {
 		defer p.wg.Done()
+		defer p.startedOne(spot)
 		ctx, cancel := context.WithTimeout(context.Background(), workerReadyWait)
 		defer cancel()
-		w, err := p.spawnWorker(ctx, cwd, tools)
+		w, err := p.spawnWorker(ctx, spot.cwd, spot.tools)
 		if err != nil {
 			p.mu.Lock()
 			p.spawning--
 			p.mu.Unlock()
-			p.logger.Warn("warm worker spawn failed", "cwd", cwd, "tools", tools, "error", err)
+			p.logger.Warn("warm worker spawn failed", "cwd", spot.cwd, "tools", spot.tools, "error", err)
 			return
 		}
 		p.returnWarmIdle(w)
 	}()
+	return true
+}
+
+func (p *Pool) startedOne(spot workerSpot) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.starting[spot]--; p.starting[spot] <= 0 {
+		delete(p.starting, spot)
+	}
 }
 
 // Stats returns live worker occupancy and warm hit/miss counts.

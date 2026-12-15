@@ -31,7 +31,11 @@ import (
 
 const piPoolTokenEnv = "PI_POOL_TOKEN"
 
-type piPoolAdapter struct{ pool *pi.Pool }
+// piPoolAdapter serves the Pi pool to the daemon; a warm request also refills the idle OpenCode servers.
+type piPoolAdapter struct {
+	pool   *pi.Pool
+	rewarm func(dir string) int
+}
 
 func (a piPoolAdapter) RunStream(
 	ctx context.Context, raw json.RawMessage, onLine func(line []byte) error,
@@ -43,8 +47,13 @@ func (a piPoolAdapter) RunStream(
 	return a.pool.Run(ctx, req, onLine)
 }
 
-func (a piPoolAdapter) Warm(cwd string, tools bool) {
-	a.pool.Warm(cwd, tools)
+func (a piPoolAdapter) Warm(req daemon.WarmRequest) daemon.WarmReply {
+	var out daemon.WarmReply
+	out.Ready, out.Started = a.pool.Ensure(req.Cwd, req.Tools, max(1, req.Count))
+	if a.rewarm != nil {
+		out.Servers = a.rewarm(req.Cwd)
+	}
+	return out
 }
 
 func (a piPoolAdapter) Stats() daemon.WorkerStats {
@@ -60,7 +69,7 @@ func (a piPoolAdapter) Steer(ctx context.Context, dispatchID, message string) er
 const piModelsWatchEvery = 5 * time.Second
 
 func startDaemonPiPool(
-	addr string, store *vault.Store, signer *auth.SessionSigner, ipc pi.IPCHandlers,
+	addr string, store *vault.Store, signer *auth.SessionSigner, ipc pi.IPCHandlers, rewarm func(dir string) int,
 ) (daemon.WorkerRunner, func()) {
 	resolved, err := exec.LookPath(VendorBin(PiBinName))
 	if err != nil {
@@ -98,7 +107,7 @@ func startDaemonPiPool(
 	for range max(1, topo.Leaf.WarmWorkers) {
 		pool.Warm(paths.ConfigDir(), true)
 	}
-	return piPoolAdapter{pool: pool}, func() { stopWatch(); _ = pool.Close() }
+	return piPoolAdapter{pool: pool, rewarm: rewarm}, func() { stopWatch(); _ = pool.Close() }
 }
 
 // piModelsWatch rewrites the warm pool's models.json when the vault's models or providers overlay changes.
@@ -468,17 +477,27 @@ func DaemonPiPoolSteer(ctx context.Context) pi.PoolSteerFunc {
 	}
 }
 
-// WarmDaemonPiPool asks the running proxy daemon to pre-start a tools-enabled Pi worker in cwd (best-effort).
-func WarmDaemonPiPool(ctx context.Context, cwd string) {
+// WarmDaemonPiPool tops cwd up to count warm Pi workers and says what was ready; the zero reply means no daemon.
+func WarmDaemonPiPool(ctx context.Context, cwd string, count int) daemon.WarmReply {
 	dir := strings.TrimSpace(cwd)
 	if dir == "" {
-		return
+		return daemon.WarmReply{}
 	}
 	wctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
 	addr, tok, ok := daemonClientAuth(wctx, route.AgentClaude)
 	if !ok {
-		return
+		return daemon.WarmReply{}
 	}
-	_ = daemon.NewWorkerClient(addr, tok).Warm(wctx, dir, true)
+	out, _ := daemon.NewWorkerClient(addr, tok).Warm(wctx, daemon.WarmRequest{Cwd: dir, Tools: true, Count: count})
+	return out
+}
+
+// WarmDaemonPools readies the daemon's OpenCode servers and the configured number of Pi workers in cwd.
+func WarmDaemonPools(ctx context.Context, cwd string) daemon.WarmReply {
+	count := 1
+	if topo, err := PoolTopologyFor(ctx, "", ""); err == nil && topo != nil {
+		count = max(count, topo.Leaf.WarmWorkers)
+	}
+	return WarmDaemonPiPool(ctx, cwd, count)
 }

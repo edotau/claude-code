@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -190,6 +191,18 @@ func (p *Pool) wake() {
 	p.mu.Lock()
 	p.asleep, p.lastUse = false, time.Now()
 	p.mu.Unlock()
+}
+
+// Rewarm wakes a pool that stopped its idle servers, fills it in the background and returns how many were up.
+func (p *Pool) Rewarm(dir string) int {
+	p.wake()
+	p.mu.Lock()
+	up, keys := len(p.slots), slices.Collect(maps.Keys(p.warmed))
+	p.mu.Unlock()
+	for _, key := range keys {
+		p.fill(key, dir)
+	}
+	return up
 }
 
 // stopIdle stops every warm server once no session has been leased for idleAfter; the next lease starts them again.

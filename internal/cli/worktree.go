@@ -158,7 +158,7 @@ func runWorktreeCreate(ctx context.Context, args []string, streams verb.IO) int 
 	if err != nil {
 		return verb.FailRuntime(streams, "worktree create", err)
 	}
-	gateway.WarmDaemonPiPool(ctx, ln.Path)
+	gateway.WarmDaemonPiPool(ctx, ln.Path, 1)
 	if parsed.format == "json" {
 		return verb.WriteJSONExit(streams, worktreeCreateOut{Schema: 1, Lane: ln, Reused: reused})
 	}

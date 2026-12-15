@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/route"
@@ -251,21 +250,20 @@ func loadAgySettings() string {
 	return string(encoded)
 }
 
-// warmProxyBackground starts the loopback proxy daemon detached without blocking direct interactive launches (D2).
-func warmProxyBackground() {
+// warmSession readies the proxy, the OpenCode servers and this folder's Pi workers detached, so no launch waits (D2).
+func warmSession() {
 	if _, err := os.Stat(DefaultVaultPath("")); err != nil {
 		return
 	}
-	shortCtx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
-	defer cancel()
-	if st, err := (proxyController{}).lifecycle().Status(shortCtx); err == nil && st.Healthy {
+	dir, err := os.Getwd()
+	if err != nil {
 		return
 	}
 	exe, err := os.Executable()
 	if err != nil || exe == "" {
 		return
 	}
-	cmd := exec.Command(exe, "gateway", "proxy", "--start")
+	cmd := exec.Command(exe, "gateway", "proxy", "--start", "--warm", dir)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
 	proc.PrepareDetached(cmd)
 	_ = cmd.Start()

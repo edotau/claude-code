@@ -31,6 +31,8 @@ make bootstrap
    installer when `codex` is on `PATH` and starts the daemon. `DATABRICKS_ONLY=1` also pins routing and all five
    agents to Databricks (`claude-code configure databricks --only`).
 8. `claude-code gateway proxy --start` — starts the loopback proxy daemon on `127.0.0.1:18765` if not already running.
+   Every interactive launch runs it detached with `--warm <folder>`, so the session opens at once while the OpenCode
+   servers and the folder's Pi workers (`warm_workers`) start behind it.
 9. `claude-code doctor` and `claude-code configure models --check` — reports overall health, accounts, and routing.
 
 For fast day-to-day rebuilds without re-running editor/daemon setup, use `make install` or `make build`. Both build
