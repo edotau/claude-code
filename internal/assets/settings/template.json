@@ -48,6 +48,12 @@
     ],
     "defaultMode": "auto"
   },
+  "autoMode": {
+    "allow": [
+      "$defaults",
+      "Creating, editing or rewriting any file under ~/.claude (/Users/edotau/.claude), the user's own harness checkout and config directory (Go source, docs, rules, skills, mods, memory, plans and state files), with Edit, Write, NotebookEdit or shell file edits, is routine work the user authorized; credential files (.credentials.json, state/vault*.db) stay out of this rule."
+    ]
+  },
   "worktree": {
     "baseRef": "head"
   },

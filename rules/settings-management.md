@@ -79,6 +79,8 @@ claude-code install [--dry-run] [--bin-dir D] [--replace] [--root R] [--config-d
 - **Machine fragment (owner, 2026-12-10):** `state/settings/auto-mode.json` holds settings that name this machine's
   network and must never reach the public repo (`autoMode.environment`); every snapshot merges it over the template
   (`--settings` is a source `autoMode` is read from; project files are not).
+  Rules every machine shares sit in the template's `autoMode.allow`, which keeps `"$defaults"` so Claude Code's own
+  rules stay; a machine with nothing private to add has no fragment.
 - **User keys (owner, 2026-12-10):** the keys in `settings/user.json` (UI, notification and plan-mode preferences)
   always show in the user file: every launch adds a missing one with its default and never overwrites a set value
   (`syncUserSettings`), and `install` seeds them.
