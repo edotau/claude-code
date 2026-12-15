@@ -99,6 +99,7 @@ export type DagComplexity = {
 }
 
 const DAG_LINGER_MS = 4_000
+const DAG_OFF_LINE = 'dag · off: calls are not batch-enforced — /dag mode strict turns it back on'
 const DAG_PATH_RE = /(?:internal|cmd|mods|skills|rules|docs|agents)\/[A-Za-z0-9_./*-]+|\b[A-Za-z0-9_-]+\.(?:go|ts|tsx|py|yaml|md)\b|@(?:slice|impact):[A-Za-z0-9_./:#-]+/g
 const DAG_SIGNALS: readonly string[] = [
   'in parallel',
@@ -449,7 +450,6 @@ const dagTracker = (host: Host): DagController => {
   let enforcedOnce = false
   let agentSpawns = 0
   let seqLookups = 0
-  let lastFinishedLine: string | null = null
   let lingerTimer: Disposable | null = null
 
   const clearLinger = (): void => {
@@ -464,16 +464,7 @@ const dagTracker = (host: Host): DagController => {
       host.ui.setBand(DAG_BAND, [...active.values()].map(a => summaryLine(a.call)), 'prompt')
       return
     }
-    if (lastFinishedLine !== null) {
-      host.ui.setBand(DAG_BAND, [lastFinishedLine], 'prompt')
-      return
-    }
-    if (turnTier !== 'low' && enforceMode !== 'off') {
-      const label = dagSatisfied ? 'active' : `${enforceMode} enforced`
-      host.ui.setBand(DAG_BAND, [`dag · ${turnTier} complexity (${label}) — run_goroutines / ctx_batch / workflow`], 'prompt')
-      return
-    }
-    host.ui.setBand(DAG_BAND, null, 'prompt')
+    host.ui.setBand(DAG_BAND, enforceMode === 'off' ? [DAG_OFF_LINE] : null, 'prompt')
   }
 
   const resetTurn = (): void => {
@@ -483,7 +474,6 @@ const dagTracker = (host: Host): DagController => {
     enforcedOnce = false
     agentSpawns = 0
     seqLookups = 0
-    lastFinishedLine = null
     paint()
   }
 
@@ -545,7 +535,6 @@ const dagTracker = (host: Host): DagController => {
       }
       history.unshift(entry)
       if (history.length > MAX_HISTORY) history.length = MAX_HISTORY
-      lastFinishedLine = historyLine(entry).trim()
       paint()
     }
   }
@@ -572,7 +561,6 @@ const dagTracker = (host: Host): DagController => {
       enforcedOnce = false
       agentSpawns = 0
       seqLookups = 0
-      lastFinishedLine = null
       paint()
     },
     dispose() {
