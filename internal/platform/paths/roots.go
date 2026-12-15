@@ -154,6 +154,9 @@ func checkoutGitDir(repoRoot string) (string, error) {
 		return "", err
 	}
 	gitDir := filepath.Join(root, ".git")
+	if info, err := os.Lstat(gitDir); err == nil && info.IsDir() {
+		return gitDir, nil
+	}
 	info, err := os.Stat(gitDir)
 	if err != nil {
 		return "", fmt.Errorf("inspect %q: %w", gitDir, err)
