@@ -14,7 +14,7 @@ How the harness starts work on a vendor CLI. Design: `plans/claude-code/archive/
 - **Agent:** one of five vendor CLIs, `claude`, `codex`, `copilot`, `gemini`, `opencode` (`route.AgentID`).
 - **Runner:** how an agent is executed: `cli`, `pi`, `serve`, `sdk`, `http` (`route.Runner`; `auto` is request-only).
 - **`pi` is a runner, never an agent.** A Pi driver is built for one agent and reports that agent.
-- `coworker` is retired: no agent, runner or driver carries the name.
+- `coworker` is a pooled worker process (`servers.KindCoworker`), never an agent, runner or driver.
 - `agents/*.md` is the subagent roster: `claude.md` is the general-purpose in-context worker, `Plan.md` and `Explore.md`
   override the host's built-in `Plan` and `Explore` agents, and `codex.md`, `copilot.md`, `gemini.md`, `opencode.md` are
   thin vendor wrappers. In-context agents use `disallowedTools:` rather than an exclusive `tools:` allowlist so they

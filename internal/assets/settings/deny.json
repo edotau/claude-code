@@ -153,8 +153,8 @@
     },
     {
       "id": "retired-name",
-      "why": "The word coworker, or a path segment named secrets",
-      "from": "rules/standing-requirements.md 13 and 14",
+      "why": "A path segment named secrets",
+      "from": "rules/standing-requirements.md 14",
       "verdict": "deny"
     },
     {

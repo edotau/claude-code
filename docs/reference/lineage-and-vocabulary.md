@@ -54,7 +54,7 @@ Use the canonical harness name in every new CLI verb, flag, YAML skill input, JS
 | --- | --- | --- | --- |
 | Graph traversal `--hops` | `depth` (`--depth`) | `graph.Query.Depth`, `graph impact\|callers\|callees\|dependents\|dependencies --depth`, `doc-sweep --depth`, `workflow.Engine.MaxDepth` | `depth` is always graph, tree, or subworkflow traversal distance (`0` = seeds only in `doc-sweep`; `0` = unbounded in `graph` CLI) |
 | Provider failover steps | `hops` | `route.RoutePlan.Hops`, `plan.hops`, `internal/proxy/ladder` | `hops` is reserved exclusively for ordered provider/profile routing failover tries (`lead`, `pin`, `sibling`, `agent`, `overflow`, `local`) |
-| Vendor CLI vs execution transport | `agent` vs `runner` | `agent`: `claude`, `codex`, `copilot`, `gemini`, `opencode`; `runner`: `cli`, `serve`, `pi`, `sdk` | `pi` is always a `runner`, never an `agent`; legacy `coworker` is retired |
+| Vendor CLI vs execution transport | `agent` vs `runner` | `agent`: `claude`, `codex`, `copilot`, `gemini`, `opencode`; `runner`: `cli`, `serve`, `pi`, `sdk` | `pi` is always a `runner`, never an `agent`; `coworker` is a pooled worker process (`coworker:<tag>`), never an agent |
 | Route-prefixed model strings (`provider/model`) | `provider`, `profile`, `model`, `pool`, `tier`, `fallback` | `route.Overlay`, `route.Resolved`, `--pool`, `--tier`, `--fallback` | `model` is always a plain ID with no route prefix; routing dimensions stay orthogonal |
 
 ### Memory, Plans, Lanes, and Vault
@@ -104,5 +104,5 @@ Reuse these canonical flag and JSON field names across new verbs, skills, and bu
 | Non-mutating preview | `--dry-run` / `dry_run` | `--preview`, `--check-only` |
 | Custom memory report label | `--tag` / `tag` | `--label`, `--category-tag` |
 | Credential/env storage vs output redaction | `vault` vs `mask` | `secrets`, `keystore`, `redact-hook` |
-| Agent CLI vs execution transport | `agent` vs `runner` | `coworker`, `pi` as an agent |
+| Agent CLI vs execution transport | `agent` vs `runner` | `coworker` or `pi` as an agent |
 | Direct-to-vault & Tailscale login | `configure login --provider --profile --remote --peers` | new top-level login verb, `~/.pi/agent/auth.json`, argv secrets |

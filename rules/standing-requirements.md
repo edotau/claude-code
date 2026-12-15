@@ -26,7 +26,9 @@ Entries the scan gate enforces or proposes from this file are indexed by id in
 10. **One-word file names:** no redundant package prefixes, no duplicate or stdlib-colliding names (C 2).
 11. **Stdlib first for low-level code only:** API clients and vendor SDKs are judged on fit (R §Design rulings).
 12. **Vocabulary:** agent, runner, provider, profile, plain model id; `pi` is a runner (R §Design rulings).
-13. **`coworker` retired; `opencode serve` is first-class** (R §Design rulings).
+13. **Owner's names stand:** an agent never brings back a name the owner replaced or retired; the owner may reuse
+    one (`coworker` now names a pooled worker process, owner 2026-12-14); `opencode serve` is first-class
+    (R §Design rulings).
 14. **One name, `vault`:** secrets live only in `state/vault.db` or `auth.command` (R §Scope and method; C 4).
 15. **No AI attribution** in commits, pull requests, code comments or generated files, for every provider and agent,
     external ones included (owner, 2026-12-14; C 5; scan `ai-attribution`, `ai-attribution-comment`).

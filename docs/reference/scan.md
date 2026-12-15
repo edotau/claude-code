@@ -97,7 +97,7 @@ Drafts. The scan applies none of them until the owner moves one into `deny`.
 | `lint-suppress` | Adding nolint, noqa, ts-ignore and the like | rules/quality.md → Lint | ask |
 | `binaries` | A file under a cmd/<name>/ other than the three binaries | rules/standing-requirements.md 8 | deny |
 | `file-name` | <pkg>/<pkg>_x.go, or a .go name with two or more underscores | rules/standing-requirements.md 10 | deny |
-| `retired-name` | The word coworker, or a path segment named secrets | rules/standing-requirements.md 13 and 14 | deny |
+| `retired-name` | A path segment named secrets | rules/standing-requirements.md 14 | deny |
 | `plan-name` | A file in the plans directory not named YYYY-MM-DD-<slug>.md | rules/standing-requirements.md 16 and 17 | deny |
 
 ## Limits
