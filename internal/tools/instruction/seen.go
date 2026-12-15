@@ -41,17 +41,12 @@ func SeenPath(stateDir, session string) string {
 	return filepath.Join(stateDir, seenDir, seenName(session))
 }
 
-var seenCache = fsx.NewStampCache[seenFile](128, cloneSeenFile)
+var seenCache = fsx.NewStampCache[seenFile](128, clipSeenFile)
 
-func cloneSeenFile(f seenFile) seenFile {
-	return seenFile{
-		Schema:   f.Schema,
-		Session:  f.Session,
-		Sections: slices.Clone(f.Sections),
-		Loaded:   slices.Clone(f.Loaded),
-		Paths:    slices.Clone(f.Paths),
-		Advice:   slices.Clone(f.Advice),
-	}
+// clipSeenFile caps each list at its length, so a reader's append copies instead of writing into the cached array.
+func clipSeenFile(f seenFile) seenFile {
+	f.Sections, f.Loaded, f.Paths, f.Advice = slices.Clip(f.Sections), slices.Clip(f.Loaded), slices.Clip(f.Paths), slices.Clip(f.Advice)
+	return f
 }
 
 // SessionKey keys the seen store; a sessionless agent has no id, so its parent process and directory stand in.
