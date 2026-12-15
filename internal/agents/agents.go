@@ -520,7 +520,7 @@ func runAgentsDispatch(ctx context.Context, args []string, streams verb.IO) int 
 		}
 		df.scanGate = mode
 	}
-	if err := applySubtree(ctx, &df); err != nil {
+	if err := applySubtreeNoted(ctx, &df, streams.Err); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
 		return verb.ExitUsage
 	}
@@ -557,6 +557,21 @@ func runAgentsDispatch(ctx context.Context, args []string, streams verb.IO) int 
 func isMultiBriefDispatch(df dispatchFlags) bool {
 	m := strings.TrimSpace(df.mode)
 	return len(df.briefs) >= 2 || len(df.waves) > 0 || m == loopMode || m == goroutinesMode
+}
+
+// applySubtreeNoted applies the sub-tree tier and says when it replaced the agent and runner the caller asked for.
+func applySubtreeNoted(ctx context.Context, df *dispatchFlags, w io.Writer) error {
+	asked := *df
+	if err := applySubtree(ctx, df); err != nil {
+		return err
+	}
+	if df.subtree.Role != route.PoolRoleMiddle || (df.agent == asked.agent && df.rf.Runner == asked.rf.Runner) {
+		return nil
+	}
+	fmt.Fprintf(w, "claude-code agents dispatch: --runner pi opens a sub-tree: planned as %s on %s (the middle); "+
+		"its workers run agent %s on pi; pass --tools=false to run %s on pi directly (notice only)\n",
+		df.agent, df.rf.Runner, cmp.Or(asked.agent, "auto"), cmp.Or(asked.agent, "the agent"))
+	return nil
 }
 
 func hasCallerAgent(df dispatchFlags) bool {
