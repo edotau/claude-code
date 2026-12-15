@@ -18,10 +18,11 @@ type agyScriptConfig struct {
 	Padding int    `json:"padding,omitempty"`
 }
 
-// agyPermissionsConfig preserves agy's Go struct field order (allow, deny) in persistent settings.json.
+// agyPermissionsConfig preserves agy's Go struct field order (allow, deny, ask) in persistent settings.json.
 type agyPermissionsConfig struct {
 	Allow []string `json:"allow,omitempty"`
 	Deny  []string `json:"deny,omitempty"`
+	Ask   []string `json:"ask,omitempty"`
 }
 
 var validAgyColorSchemes = map[string]bool{
@@ -365,9 +366,9 @@ func mapAgyStatusLine(sl map[string]any, home, binPath string) any {
 }
 
 func mapAgyPermissions(src map[string]any, home string) map[string]any {
-	allow := translateAgyRules(stringList(src["allow"]), home)
-	deny := translateAgyRules(stringList(src["deny"]), home)
-	ask := translateAgyRules(stringList(src["ask"]), home)
+	allow := translateAgyRules(stringList(src["allow"]), home, false)
+	deny := translateAgyRules(stringList(src["deny"]), home, true)
+	ask := translateAgyRules(stringList(src["ask"]), home, true)
 	out := map[string]any{}
 	if len(allow) > 0 {
 		out["allow"] = allow
@@ -381,10 +382,10 @@ func mapAgyPermissions(src map[string]any, home string) map[string]any {
 	return out
 }
 
-func translateAgyRules(rules []string, home string) []string {
+func translateAgyRules(rules []string, home string, widen bool) []string {
 	var out []string
 	for _, r := range rules {
-		for _, mapped := range translateAgyRule(r, home) {
+		for _, mapped := range translateAgyRule(r, home, widen) {
 			if mapped != "" && !slices.Contains(out, mapped) {
 				out = append(out, mapped)
 			}
@@ -393,7 +394,7 @@ func translateAgyRules(rules []string, home string) []string {
 	return out
 }
 
-func translateAgyRule(rule, home string) []string {
+func translateAgyRule(rule, home string, widen bool) []string {
 	r := strings.TrimSpace(rule)
 	switch r {
 	case "Edit", "Write":
@@ -427,9 +428,9 @@ func translateAgyRule(rule, home string) []string {
 		}
 		return []string{"command(" + cmd + ")"}
 	case "Edit", "Write":
-		return expandAgyPathRules("write_file", arg, home)
+		return expandAgyPathRules("write_file", arg, home, widen)
 	case "Read":
-		return expandAgyPathRules("read_file", arg, home)
+		return expandAgyPathRules("read_file", arg, home, widen)
 	case "WebFetch":
 		if arg == "" {
 			return nil
@@ -448,7 +449,17 @@ func cleanBashRuleTarget(arg string) string {
 	return strings.TrimSpace(s)
 }
 
-func expandAgyPathRules(action, arg, home string) []string {
+// agyGlobPrefix is the longest glob-free directory of p, or "" when it is empty, the root or the home directory.
+func agyGlobPrefix(p, home string) string {
+	i := strings.IndexByte(p, '*')
+	dir := filepath.Dir(p[:i] + "x")
+	if dir == "." || dir == "/" || dir == filepath.Clean(home) {
+		return ""
+	}
+	return dir
+}
+
+func expandAgyPathRules(action, arg, home string, widen bool) []string {
 	p := strings.TrimSpace(arg)
 	if p == "" {
 		return nil
@@ -458,7 +469,12 @@ func expandAgyPathRules(action, arg, home string) []string {
 	}
 	p = strings.TrimSuffix(p, "/**")
 	if strings.Contains(p, "*") {
-		return nil // agy read_file/write_file rules take absolute paths, directories, or bare "*".
+		if !widen || p == "*" {
+			return nil
+		}
+		if p = agyGlobPrefix(p, home); p == "" {
+			return nil
+		}
 	}
 	if strings.HasSuffix(p, "/state/vault.db") {
 		p = strings.TrimSuffix(p, "/state/vault.db") + "/state/vault-v1.db"
@@ -484,7 +500,7 @@ func mergeAgyPermissions(existing, mapped map[string]any) agyPermissionsConfig {
 		}
 		return merged
 	}
-	return agyPermissionsConfig{Allow: mergeBucket("allow"), Deny: mergeBucket("deny")}
+	return agyPermissionsConfig{Allow: mergeBucket("allow"), Deny: mergeBucket("deny"), Ask: mergeBucket("ask")}
 }
 
 // agyPreviewNames maps dotted Databricks Gemini names to the -preview ids Antigravity recognizes for tools/thinking.

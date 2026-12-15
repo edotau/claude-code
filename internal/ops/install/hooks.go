@@ -195,7 +195,11 @@ func geminiHooks(have []byte, command string) ([]byte, error) {
 		return timedHook{Type: "command", Command: command + " " + string(ev), Timeout: hookTimeout(ev)}
 	}
 	tools := func(ev event.HookEvent) []geminiMatcherGroup {
-		return []geminiMatcherGroup{{Matcher: "run_command|write_file|edit_file", Hooks: []timedHook{entry(ev)}}}
+		matcher := "run_command|write_file|edit_file"
+		if ev == event.PreToolUse {
+			matcher += "|read_file|view_file|read_url"
+		}
+		return []geminiMatcherGroup{{Matcher: matcher, Hooks: []timedHook{entry(ev)}}}
 	}
 	doc[geminiHooksKey] = map[string]any{
 		string(event.SessionStart): []timedHook{entry(event.SessionStart)},
