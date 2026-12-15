@@ -47,7 +47,7 @@ func (idx *Index) Select(ctx context.Context, req Request) (Result, error) {
 		}
 	}
 	if len(paths) > 0 || len(triggers) > 0 {
-		if err := idx.scoped(ctx, matchedSources(catalog, paths), triggers, req.Exclude, decodedPaths, candidates); err != nil {
+		if err := idx.scoped(ctx, matchedSources(idx.pathCatalog(catalog), paths), triggers, req.Exclude, decodedPaths, candidates); err != nil {
 			return result, err
 		}
 	}
@@ -148,7 +148,7 @@ func (idx *Index) loadPathCatalog(ctx context.Context) (sources []sourceGlobs, d
 	if cached != nil && cached.pathsLoaded {
 		return cached.pathSources, cached.decodedJSON, nil
 	}
-	rows, err := idx.db.QueryContext(ctx, `SELECT DISTINCT source, paths FROM instruction_sections WHERE paths <> '[]'`)
+	rows, err := idx.db.QueryContext(ctx, `SELECT DISTINCT source, paths FROM instruction_sections`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -182,6 +182,20 @@ func (idx *Index) loadPathCatalog(ctx context.Context) (sources []sourceGlobs, d
 		})
 	}
 	return sources, decoded, nil
+}
+
+// pathCatalog puts a manifest override's paths in place of the file's frontmatter globs and drops unscoped files.
+func (idx *Index) pathCatalog(indexed []sourceGlobs) []sourceGlobs {
+	out := make([]sourceGlobs, 0, len(indexed))
+	for _, entry := range indexed {
+		if o, ok := idx.manifest.Overrides[SourcePath(entry.source)]; ok && o.Paths != nil {
+			entry.globs = o.Paths
+		}
+		if len(entry.globs) > 0 {
+			out = append(out, entry)
+		}
+	}
+	return out
 }
 
 // matchedSources filters path-scoped files by glob before loading section bodies on PreToolUse.
