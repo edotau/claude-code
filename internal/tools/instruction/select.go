@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/textx"
@@ -275,11 +274,14 @@ func (idx *Index) rank(req Request, paths []string, triggers map[SectionID]int, 
 			hits = append(hits, hit)
 		}
 	}
-	sort.Slice(hits, func(i, j int) bool {
-		if hits[i].Score != hits[j].Score {
-			return hits[i].Score > hits[j].Score
+	slices.SortFunc(hits, func(a, b Hit) int {
+		if a.Score != b.Score {
+			if a.Score > b.Score {
+				return -1
+			}
+			return 1
 		}
-		return hits[i].Section.ID < hits[j].Section.ID
+		return strings.Compare(string(a.Section.ID), string(b.Section.ID))
 	})
 	return hits
 }

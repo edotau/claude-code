@@ -1,7 +1,6 @@
 package instruction
 
 import (
-	"fmt"
 	"strings"
 	"unicode/utf8"
 )
@@ -19,7 +18,7 @@ func pack(hits []Hit, budget Budget) Result {
 	result.Hits = make([]Hit, 0, len(hits))
 	var block strings.Builder
 	for _, hit := range hits {
-		header := fmt.Sprintf("[%s § %s] (%s)\n", hit.Section.Source, hit.Section.Title, hit.Reason)
+		header := "[" + string(hit.Section.Source) + " § " + hit.Section.Title + "] (" + hit.Reason + ")\n"
 		sepBytes := 0
 		if len(result.Hits) > 0 {
 			sepBytes = len(separator)
