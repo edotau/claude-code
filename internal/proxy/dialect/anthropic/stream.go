@@ -3,6 +3,7 @@ package anthropic
 import (
 	"encoding/json"
 	"io"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/core/loss"
 	"github.com/edotau/claude-code/internal/core/meter"
@@ -62,15 +63,21 @@ func (*Codec) NewStreamDecoder(r io.Reader) shared.StreamDecoder {
 	return &shared.Decoder{Reader: shared.NewReader(r), Decode: decode, Report: rep}
 }
 
+var framePool = sync.Pool{New: func() any { return new(frame) }}
+
 func decodeFrame(f shared.Frame, rep *loss.Report) ([]msg.StreamEvent, error) {
-	var v frame
-	if err := json.Unmarshal(f.Data, &v); err != nil {
+	v := framePool.Get().(*frame)
+	defer func() {
+		*v = frame{}
+		framePool.Put(v)
+	}()
+	if err := json.Unmarshal(f.Data, v); err != nil {
 		return nil, err
 	}
 	if v.Type == "" {
 		v.Type = f.Event
 	}
-	return decodedFrame(v, rep)
+	return decodedFrame(*v, rep)
 }
 
 func decodedFrame(v frame, rep *loss.Report) ([]msg.StreamEvent, error) {
