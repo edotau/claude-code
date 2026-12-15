@@ -220,10 +220,11 @@ func collect(rows *sql.Rows, candidates map[SectionID]Hit, lexical, needPaths bo
 
 func collectWithPaths(rows *sql.Rows, candidates map[SectionID]Hit, lexical, needPaths bool, decoded map[string][]string) (err error) {
 	defer func() { err = errors.Join(err, rows.Close()) }()
+	var hit Hit
+	var paths string
+	s := &hit.Section
 	for rows.Next() {
-		var hit Hit
-		var paths string
-		s := &hit.Section
+		hit = Hit{}
 		if err := rows.Scan(&s.ID, &s.Source, &s.Heading, &s.Title, &s.Body, &paths, &s.Scope, &hit.Score); err != nil {
 			return err
 		}
