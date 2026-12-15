@@ -26,6 +26,15 @@ func ScrubEnv(env []string, rules EnvRules) []string {
 		}
 		return result
 	}
+	if len(rules.DropNames) <= 8 && len(rules.KeepNames) <= 8 {
+		for _, entry := range env {
+			name, _, _ := strings.Cut(entry, "=")
+			if !dropEnvSmall(name, rules) || slices.Contains(rules.KeepNames, name) {
+				result = append(result, entry)
+			}
+		}
+		return result
+	}
 	keep := make(map[string]bool, len(rules.KeepNames))
 	for _, name := range rules.KeepNames {
 		keep[name] = true
@@ -41,6 +50,19 @@ func ScrubEnv(env []string, rules EnvRules) []string {
 		}
 	}
 	return result
+}
+
+// dropEnvSmall is dropEnvName over the rules' own slices, for lists short enough that a scan beats building maps.
+func dropEnvSmall(name string, rules EnvRules) bool {
+	if slices.Contains(rules.DropNames, name) {
+		return true
+	}
+	for _, prefix := range rules.DropPrefixes {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func dropEnvName(name string, drop map[string]bool, prefixes []string) bool {
