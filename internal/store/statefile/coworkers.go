@@ -33,7 +33,7 @@ func WriteCoworker(dir string, rt servers.ServerRuntime) error {
 	if err != nil {
 		return err
 	}
-	return fsx.WriteAtomic(path, data, 0o600)
+	return fsx.WriteAtomicNoSync(path, data, 0o600)
 }
 
 // ReadCoworkers returns every record in dir; a missing dir is empty, and unreadable files are skipped unless all fail.

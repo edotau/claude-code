@@ -100,7 +100,7 @@ func stageExtension(dir, hookBin string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("pi: read %s: %w", name, err)
 		}
-		if err := fsx.WriteAtomic(filepath.Join(dir, name), raw, 0o600); err != nil {
+		if err := fsx.WriteAtomicNoSync(filepath.Join(dir, name), raw, 0o600); err != nil {
 			return "", fmt.Errorf("pi: stage %s: %w", name, err)
 		}
 	}
@@ -108,11 +108,11 @@ func stageExtension(dir, hookBin string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := fsx.WriteAtomic(filepath.Join(dir, ipcStageFile), stage, 0o600); err != nil {
+	if err := fsx.WriteAtomicNoSync(filepath.Join(dir, ipcStageFile), stage, 0o600); err != nil {
 		return "", fmt.Errorf("pi: stage %s: %w", ipcStageFile, err)
 	}
 	entry := filepath.Join(dir, extEntryFile)
-	if err := fsx.WriteAtomic(entry, []byte(extEntrySource), 0o600); err != nil {
+	if err := fsx.WriteAtomicNoSync(entry, []byte(extEntrySource), 0o600); err != nil {
 		return "", fmt.Errorf("pi: stage %s: %w", extEntryFile, err)
 	}
 	return entry, nil

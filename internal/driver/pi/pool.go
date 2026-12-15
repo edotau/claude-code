@@ -129,11 +129,11 @@ func WritePoolAgentDir(models []byte, hookBin string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("pi pool: agent dir: %w", err)
 	}
-	if err := fsx.WriteAtomic(filepath.Join(dir, "models.json"), models, 0o600); err != nil {
+	if err := fsx.WriteAtomicNoSync(filepath.Join(dir, "models.json"), models, 0o600); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("pi pool: write models.json: %w", err)
 	}
-	if err := fsx.WriteAtomic(filepath.Join(dir, "settings.json"), settingsJSON(subagents.LaunchSpec{}, ""), 0o600); err != nil {
+	if err := fsx.WriteAtomicNoSync(filepath.Join(dir, "settings.json"), settingsJSON(subagents.LaunchSpec{}, ""), 0o600); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("pi pool: write settings.json: %w", err)
 	}
@@ -269,7 +269,7 @@ func (p *Pool) UpdateModels(models []byte) error {
 	if !json.Valid(models) {
 		return errors.New("pi pool: models.json is not valid JSON")
 	}
-	if err := fsx.WriteAtomic(filepath.Join(p.agentDir, "models.json"), models, 0o600); err != nil {
+	if err := fsx.WriteAtomicNoSync(filepath.Join(p.agentDir, "models.json"), models, 0o600); err != nil {
 		return fmt.Errorf("pi pool: update models.json: %w", err)
 	}
 	return nil
