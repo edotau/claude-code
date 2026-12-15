@@ -179,6 +179,15 @@ func parseProviderSlots(raw string) (map[string]int, error) {
 	return out, nil
 }
 
+// fanOutSlots is how many leaves run at once: the tier's workers or the default, and never less than the caps asked for.
+func fanOutSlots(workers int, perProvider map[string]int) int {
+	asked := 0
+	for _, n := range perProvider {
+		asked += n
+	}
+	return max(cmp.Or(workers, workflow.DefaultSlots), asked)
+}
+
 func defaultAgentsDir(dir string) string {
 	return cmp.Or(strings.TrimSpace(dir), filepath.Join(paths.ConfigDir(), "agents"))
 }
@@ -522,7 +531,7 @@ func execMultiBrief(
 	}
 	runner, err := workflow.New(workflow.Config{
 		Mint:          func(agent route.AgentID) ids.DispatchID { return NewDispatchID(agent, time.Now()) },
-		Slots:         df.leafTier.MaxWorkers,
+		Slots:         fanOutSlots(df.leafTier.MaxWorkers, provSlots),
 		ProviderSlots: provSlots,
 		Hooks:         selectFanOutHooks(df, streams),
 		Launch:        labelPoolLaunch(mgr, fanOutLauncher(reg, df, workdir)),
