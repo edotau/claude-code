@@ -98,7 +98,6 @@ func syncInstructions(o Options, root, home, filter string, dryRun bool) []Step 
 		path   string
 		render func() []byte
 	}{
-		// agy reads ~/.gemini/GEMINI.md as the global rule and again as a parent-folder rule; config/ loads once.
 		{"gemini", filepath.Join(home, ".gemini", "config"), filepath.Join(home, ".gemini", "config", "GEMINI.md"),
 			func() []byte { return []byte(geminiRulesHeader + string(src)) }},
 		{"codex", paths.CodexHome(), filepath.Join(paths.CodexHome(), "AGENTS.md"),
@@ -240,8 +239,7 @@ func syncAntigravityRules(o Options, root, home string, dryRun bool) []Step {
 	return append(steps, retireHarnessFiles(o, "retire-antigravity-rule", "rule folded into another", old, dryRun)...)
 }
 
-// retireDeadSkillLinks removes ~/.agents/skills links into root/skills whose skill was deleted or moved, so agents
-// stop listing a skill that no longer exists.
+// retireDeadSkillLinks removes ~/.agents/skills links into root/skills whose skill no longer exists.
 func retireDeadSkillLinks(root, home string, dryRun bool) []Step {
 	dir := filepath.Join(home, ".agents", "skills")
 	have, err := os.ReadDir(dir)
@@ -256,7 +254,7 @@ func retireDeadSkillLinks(root, home string, dryRun bool) []Step {
 			continue
 		}
 		if _, err := os.Stat(path); err == nil {
-			continue // the link resolves: the skill is still there
+			continue
 		}
 		steps = append(steps, removeLink("retire-dead-skill-link", path, "target "+target+" is gone", dryRun))
 	}
@@ -318,7 +316,6 @@ func projectAgentFile(o Options, root, agent, agentDir, file string, dryRun bool
 		return nil
 	}
 	if agent == "opencode" && vendorcfg.OpencodeBuiltinAgent(stem) {
-		// OpenCode ships its own plan and explore; a file with that id would replace or shadow them.
 		return nil
 	}
 	raw, err := os.ReadFile(filepath.Join(root, "agents", file))
@@ -456,7 +453,6 @@ func syncOpencodeMCP(o Options, bin string, dryRun bool) *Step {
 		var doc struct {
 			MCP map[string]json.RawMessage `json:"mcp"`
 		}
-		// The bare mcp.harness form is deprecated in OpenCode 2; drop the entry an earlier sync wrote.
 		if json.Unmarshal(vendorcfg.StripJSONC(have), &doc) == nil && doc.MCP["harness"] != nil {
 			want, err = vendorcfg.SpliceJSON(want, []string{"mcp", "harness"}, vendorcfg.Remove{})
 		}
@@ -666,7 +662,6 @@ func retireCopilotSkillLinks(o Options, root, home string, dryRun bool) []Step {
 		if _, err := os.Stat(filepath.Join(home, ".agents", "skills", e.Name())); err != nil {
 			continue
 		}
-		// A link holds no content to back up: its target is the harness skill directory itself.
 		step := Step{Name: "retire-copilot-skill-link", Path: path, Status: Replace, Reason: "served from ~/.agents/skills"}
 		if !dryRun {
 			step.Status = Replaced
@@ -903,7 +898,6 @@ func syncLauncherShim(o Options, name, verb, home, binDir, bin string, dryRun bo
 		step.Status = Unchanged
 		return &step
 	case foreign && cleanBin != filepath.Join(home, ".claude", "bin"):
-		// A vendor binary outside the harness bin is the native one; moving it aside left no native to run.
 		step.Status, step.Reason = Unchanged, "kept native "+name+" at "+step.Path
 		return &step
 	case foreign:
@@ -919,8 +913,7 @@ func syncLauncherShim(o Options, name, verb, home, binDir, bin string, dryRun bo
 	return writeLauncherShim(o, step, []byte(want), foreign)
 }
 
-// readShim reads a shim this install wrote; a link or a file too large to be one is foreign and is not read:
-// the vendor binaries found at these paths run to hundreds of MB.
+// readShim reads a shim this install wrote; a link or a file over 4096 bytes is foreign and is not read.
 func readShim(path string) (content []byte, foreign bool, err error) {
 	info, err := os.Lstat(path)
 	if err != nil {
