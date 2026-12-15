@@ -138,6 +138,10 @@ each field to fix (`changes[0].line: want <integer>, got "12"`) and the shape to
 refuses the schema itself is asked again with the shape in the prompt. A failure message carries the problems and the
 last lines the model wrote.
 
+**A run that overflows its window gets smaller steps.** Agents compact at the route's `context_window`, but one step can
+bring in more than compaction removes. Such a run starts once more in a fresh session told to open one file per step
+(`exec.refit`).
+
 **A claimed check needs a command behind it.** A hand-back whose `verify` says a command passed, from a run whose tool
 calls could not have executed one, has those lines marked `(not run: no command was executed)` (`exec.markUnrun`).
 An empty turn is also continued in its own session up to four times, with or without a schema (`exec.continueEmpty`).
