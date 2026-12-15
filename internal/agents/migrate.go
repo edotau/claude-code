@@ -147,20 +147,9 @@ func vendorNames() string {
 	return strings.Join(names, "|")
 }
 
-// RunCopy handles `claude-code agents copy` .
-func RunCopy(ctx context.Context, args []string, streams verb.IO) int {
-	return RunCopyUnder("agents copy")(ctx, args, streams)
-}
-
-// RunCopyUnder returns a verb handler for copying portable agent settings under verbName.
-func RunCopyUnder(verbName string) verb.Handler {
-	return func(ctx context.Context, args []string, streams verb.IO) int {
-		return runCopy(ctx, verbName, args, streams)
-	}
-}
-
-// runCopy lists, plans, applies or rolls back a settings copy between agents; a plan writes nothing.
-func runCopy(_ context.Context, verbName string, args []string, streams verb.IO) int {
+// RunCopy lists, plans, applies or rolls back a settings copy between agents; a plan writes nothing.
+func RunCopy(_ context.Context, args []string, streams verb.IO) int {
+	const verbName = "agents copy"
 	fs := flag.NewFlagSet(verbName, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	f := bindMigrateFlags(fs)

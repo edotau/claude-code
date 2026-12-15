@@ -448,13 +448,32 @@ func execGoroutineScript(
 		if ctx.Err() != nil {
 			return res, ctx.Err()
 		}
-		msg := strings.TrimSpace(cmp.Or(res.Stderr, res.Stdout))
-		if i := strings.IndexByte(msg, '\n'); i >= 0 {
-			msg = msg[:i]
+		msg := cmp.Or(strings.TrimSpace(res.Stderr), strings.TrimSpace(res.Stdout), "script failed")
+		msg = strings.ReplaceAll(strings.ReplaceAll(msg, "\r\n", "\n"), "\r", "\n")
+		lines := strings.Split(msg, "\n")
+		prefix := fmt.Sprintf("exit %d: ", res.ExitCode)
+		budget := scriptOutputCap - len(prefix)
+		msg = strings.Join(lines[tailScriptLines(lines, budget):], "; ")
+		if len(msg) > budget {
+			msg = strings.ToValidUTF8(msg[len(msg)-budget:], "")
 		}
-		return res, fmt.Errorf("exit %d: %s", res.ExitCode, cmp.Or(msg, "script failed"))
+		return res, errors.New(prefix + msg)
 	}
 	return res, nil
+}
+
+// tailScriptLines returns the start index of the trailing lines that fit budget bytes, keeping at least 20.
+func tailScriptLines(lines []string, budget int) int {
+	start := max(0, len(lines)-20)
+	size := 0
+	for _, line := range lines[start:] {
+		size += len(line) + 2
+	}
+	for start > 0 && size+len(lines[start-1])+2 <= budget {
+		size += len(lines[start-1]) + 2
+		start--
+	}
+	return start
 }
 
 func parseGoroutinesPolicy(raw string) (workflow.ParallelPolicy, error) {
