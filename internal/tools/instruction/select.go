@@ -77,17 +77,21 @@ type querier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-// snapshot opens a read transaction, so a rebuild between ranking and the late body read cannot mix two versions.
+// snapshot opens a read transaction that takes no write lock, so a rebuild cannot change rows between the two reads.
 func (idx *Index) snapshot(ctx context.Context) (querier, func(), error) {
 	conn, err := idx.db.Conn(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
-	if err != nil {
-		return nil, nil, errors.Join(err, conn.Close())
+	done := func() {
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+		_ = conn.Close()
 	}
-	return tx, func() { _, _ = tx.Rollback(), conn.Close() }, nil
+	if _, err := conn.ExecContext(ctx, "BEGIN DEFERRED"); err != nil {
+		done()
+		return nil, nil, err
+	}
+	return conn, done, nil
 }
 
 // runLexical reports whether FTS runs; path and command tool calls skip it since their lexical-only hits are dropped.
