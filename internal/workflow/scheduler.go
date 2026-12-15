@@ -344,11 +344,23 @@ func (r *scheduling) settle(
 ) (status.WorkStatus, error) {
 	state := CompletionStatus(c, err)
 	if state == status.WorkPassed && r.scheduler.Land != nil {
-		if landErr := r.scheduler.Land(ctx, o, c); landErr != nil {
-			state, err = status.WorkFailed, landErr
+		if err = r.land(ctx, o, c); err != nil {
+			state = CompletionStatus(c, err)
 		}
 	}
 	return state, errors.Join(err, r.record(t, "order", state, nil, orderWhy(state, c, err)))
+}
+
+// land lands a passed order; a canceled run lands nothing more, and a landing it cut off counts as canceled.
+func (r *scheduling) land(ctx context.Context, o subagents.Order, c subagents.Completion) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	err := r.scheduler.Land(ctx, o, c)
+	if err == nil {
+		return nil
+	}
+	return errors.Join(err, ctx.Err())
 }
 
 func (r *scheduling) setLive(key ids.OrderKey, state status.WorkStatus) {

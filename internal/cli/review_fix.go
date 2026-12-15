@@ -399,12 +399,12 @@ func executeLoopOrchestrator(
 ) (reviewFixReport, error) {
 	orch := review.NewLoopOrchestrator("review-fixer", a.maxIter, paths.StateDir(), makeLoopStepHandler(a.pool, bar, a.maxFindings))
 	finalState, err := orch.Dispatch(ctx, initial)
-	if len(finalState.Deferred) > 0 {
-		_ = appendDeferredTechdebt(finalState.Repo, finalState)
-	}
 	if err == nil && finalState.Status == "max_iterations" && finalState.ReviewPatchID != "" && len(finalState.FixOpen) == 0 {
 		// The round cap filed what was left on the fixes as techdebt (owner, 2026-12-09), so they land without it.
 		err = landFixLane(ctx, finalState)
+	}
+	if len(finalState.Deferred) > 0 {
+		err = errors.Join(err, appendDeferredTechdebt(finalState.Repo, finalState))
 	}
 	rep.Round = finalState.Iteration
 	rep.LoopCompleted = finalState.LoopCompleted
@@ -735,6 +735,7 @@ func runSyncFixDispatch(ctx context.Context, workdir, pool, prompt string) (stri
 	return cmp.Or(parsed.DispatchID, parsed.ID), nil
 }
 
+// appendDeferredTechdebt writes to the main checkout: memory/ is untracked, so a note in a lane would be lost.
 func appendDeferredTechdebt(repo string, st review.LoopState) error {
 	dir := filepath.Join(repo, "memory", "techdebt")
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
