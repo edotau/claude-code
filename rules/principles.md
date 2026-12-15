@@ -34,7 +34,8 @@ Vocabulary.
 - **Search before naming** — check [docs/reference/lineage-and-vocabulary.md](../docs/reference/lineage-and-vocabulary.md)
   and [docs/reference/harness-e2e-architecture.html](../docs/reference/harness-e2e-architecture.html) alongside
   `claude-code graph symbol`, `claude-code vault ls env`, and `rules/` before introducing a new verb, symbol, flag,
-  stage key, or environment key. State what you reused in the hand-back.
+  stage key, or environment key, and follow [documentation.md → Naming new things](documentation.md#naming-new-things)
+  (owner's renames stand, `CLAUDE_CODE_` env prefix, type-stem enum prefixes). State what you reused in the hand-back.
 - **Downward layering** — imports flow strictly downward through `internal/assets/layers.toml` (`0 platform` ..
   `13 cmd`). Sibling packages in `isolated` layers communicate through `internal/core/*` interfaces wired by explicit
   constructors, never blank-import side effects.

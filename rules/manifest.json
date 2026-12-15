@@ -179,6 +179,9 @@
         "CLAUDE.md",
         "AGENTS.md",
         "README.md",
+        "rules/**",
+        "skills/**",
+        "agents/**",
         "internal/hooks/quality/**"
       ]
     },
@@ -301,6 +304,17 @@
         "rules/credentials-proxy.md#Vault (`store/vault` and `claude-code vault`)",
         "rules/credentials-proxy.md#Masking (`hooks/mask` and `doctor mask`)",
         "rules/credentials-proxy.md#Loopback Proxy (`claude-code gateway`)"
+      ]
+    },
+    {
+      "commands": [
+        "claude-code graph symbol",
+        "claude-code vault ls env",
+        "claude-code plan new",
+        "git mv"
+      ],
+      "sections": [
+        "rules/documentation.md#Naming new things"
       ]
     },
     {

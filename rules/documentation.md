@@ -82,6 +82,21 @@ never hand-edit it.
   drift.
 - Change a root anchor in the same commit as the behaviour it describes.
 
+## Naming new things
+
+Owner, 2026-12-14. Before naming anything new (file, package, type, constant, verb, flag, environment variable, id
+shape, state path), find the scheme that already covers it and use or extend that scheme:
+
+- **Look first:** [docs/reference/lineage-and-vocabulary.md](../docs/reference/lineage-and-vocabulary.md),
+  `claude-code graph symbol <name>`, `claude-code vault ls env`, `claude-code -h`, and the enum's own package.
+- **Enum values** take their type's stem (`Link*`, `Lease*`, `Proc*` for `servers.ProcKind`).
+- **Environment variables** the harness sets or reads use `CLAUDE_CODE_`; check the vendor CLI does not already read
+  the exact name.
+- **Ids name no agent, runner, provider or vendor;** those are typed fields (`coworker:<tag>`, plain model ids).
+- **Owner's names stand:** an agent never brings back a term the owner renamed, even when older docs still use it; a
+  retired word the owner suggests is used without pushback (`rules/standing-requirements.md` 13).
+- State the scheme you reused or extended in the plan and the hand-back.
+
 ## Naming and links
 
 - Lowercase words joined by hyphens; one topic per file. Exceptions: root anchors, `SKILL.md`, agent files under
