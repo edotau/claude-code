@@ -7,25 +7,43 @@ scope: global
 ## Shell output (`rtk`)
 
 Model-facing shell commands run in their compact `rtk` form; the `rewrite` hook and the `bin/.rtkwrap` PATH shim
-apply it. Rule table, evaluation order, shimmed tools and the decision log:
-[docs/reference/rtk.md](../docs/reference/rtk.md).
+(`cmd/rtkwrap`, `internal/tools/shellwrap`) apply it.
 
 - **Shim activation and fallback:** `bin/.rtkwrap` rewrites a shimmed tool whenever stdout is captured by a pipe or
   socket (even without a shell pipeline) and the parent is an agent host or its tool shell (including Pi-shell
   commands); if `rtk` is missing or fails to start, it falls back to running the real binary outside the shim
   directory.
-- **Uncut by rule:** pattern search (`rg`, `grep`, `git grep`), machine-readable flags (`--json`, `--format`,
-  `--porcelain`, `-z`, `-o json|yaml`), git value subcommands (`rev-parse`, `ls-files`, `config`, ...), file-output
-  flags, commits and `go test` (owner, 2026-12-10) run raw, so matching lines, exact bytes and test failures are never
-  summarized.
+- **Shimmed tools:** `git`, `gh`, `go`, `grep`, `rg`, `find`, `ls`, `tree`, `diff`, `make`, `docker`, `kubectl`, `oc`,
+  `curl`, `wc`, `ps`, `du`, `df`, `stat`, `jq`, `ssh`, `golangci-lint`.
+- **Rule table:** YAML rules (`internal/assets/shell/rules/*.yaml`) and word sets (`internal/assets/shell/words.json`,
+  `shell-words` v1) compile through `internal/tools/shellwrap/rulegen` into `table_gen.go`, so the shim starts in
+  `< 5 ms` with no YAML parsing on the hot path.
+- **Evaluation order (`shellwrap.Decide`):** per command segment, `keep` rules first (first match wins, `any`-tool
+  rules before tool-specific ones), then `rewrite` (first match wins), then `wrap` (**last** match wins, keeping
+  `rtk`'s table precedence); `advise` notes collect independently. One kept segment runs the whole line raw.
+- **Uncut by rule** (`verdict: raw`, `action: keep`), so matching lines, exact bytes and test failures are never
+  summarized:
+  - pattern search (`rg`, `grep` when piped or selecting exact lines, `git grep`, `rtk bypass <cmd>`);
+  - machine-readable flags (`--json`, `--format`, `--porcelain`, `-z`, `--null`, `-o json|yaml`);
+  - git value subcommands (`rev-parse`, `symbolic-ref`, `merge-base`, `ls-files`, `for-each-ref`, `cat-file`,
+    `hash-object`, `write-tree`, `commit-tree`, `update-ref`, `patch-id`, `config`);
+  - file-output flags (`--output`, `-o`), `git commit`, branch mutations (`git branch -d|-D|-m|-M`) and linked-worktree
+    checks;
+  - `go test` in every form (`go.test-raw`, owner 2026-12-10: rtk's summary once reported all passed while a package
+    failed past its 10 MiB input limit); `go build` stays compacted (`go.compact`).
+- **Decision log:** each shim call appends a `shellwrap.Decision` (`shell-decisions` v2) to
+  `state/rtkwrap/decisions.jsonl` with `surface`, `tool`, `verdict`, `reason`, `rule`, `cwd`, `flags`, `argc` and
+  `pid`, never flag values.
 - **Truncated output:** when `rtk` prints `[full output: rtk recall <hash>]`, read it with `rtk recall <hash>` or run
   `rtk bypass <cmd>` rather than re-running the wrapped command.
 - **Single files:** use `Read`, not `cat` or `head`.
 - **Shell (`bash` / `sh` only):** harness shell execution standardizes on `bash` or POSIX `sh` (never `zsh`); in hosts
   whose built-in command tool defaults to `zsh`, wrap commands in `bash -c '...'` / `sh -c '...'` or use MCP
   `run_script` / `ctx_execute` (`language: "bash"` or `"sh"`).
-- **Code mode** (`CODEMODE=on|only`, `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=on`, `OPENCODE_FLAGS=full_codemode`) turns
-  wrapping off for the session and strips typed `rtk` prefixes, so scripts receive exact stdout.
+- **Code mode** (`CODEMODE=on|only`, `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=on`, `OPENCODE_FLAGS=full_codemode`, or a
+  `state/rtkwrap/sessions/<session>` file, `shell-codemode` v1) turns wrapping off for the session (`verdict: raw`,
+  `reason: codemode`) and strips typed `rtk <tool>` / `rtk bypass` prefixes (`verdict: stripped`), so scripts receive
+  exact stdout.
 
 ## Code search
 
