@@ -202,11 +202,14 @@ func (w *Walker) Serve(ctx context.Context, call Call, rw http.ResponseWriter) R
 }
 
 func (w *Walker) walk(ctx context.Context, call Call, src dialect.Codec, out *clientWriter, res *Result) *upstream.CallError {
-	hops := w.Order(call.Plan.Hops)
+	hops := call.Plan.Hops
+	if w.cfg.Quota != nil {
+		hops = w.Order(hops)
+	}
 	if len(hops) == 0 {
 		return &upstream.CallError{Kind: upstream.ErrUnserved, Reason: "no_target", Message: call.Plan.Reason}
 	}
-	reminted, waited := map[string]bool{}, map[string]bool{}
+	var reminted, waited map[string]bool
 	var last, refused *upstream.CallError
 	var tried route.ProviderID
 	sent, onSub := 0, w.onSubscription(call.Plan)
@@ -228,6 +231,9 @@ func (w *Walker) walk(ctx context.Context, call Call, src dialect.Codec, out *cl
 		}
 		if w.apiRefused(hop.Route, last) {
 			refused = last // billing rule 7: the client reads Anthropic's own message when no later hop serves
+		}
+		if reminted == nil {
+			reminted, waited = map[string]bool{}, map[string]bool{}
 		}
 		switch w.after(ctx, hop.Route, last, out, reminted, waited) {
 		case stepReplay:

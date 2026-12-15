@@ -4,10 +4,13 @@ import (
 	"cmp"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
@@ -307,4 +310,192 @@ func effectiveColdTools(spec subagents.LaunchSpec) ([]string, bool) {
 		out = append(out, t)
 	}
 	return out, true
+}
+
+type poolDocJSON struct {
+	Schema    string                      `json:"$schema"`
+	Providers map[string]poolProviderJSON `json:"providers"`
+}
+
+type poolProviderJSON struct {
+	BaseURL string          `json:"baseUrl"`
+	API     string          `json:"api"`
+	APIKey  string          `json:"apiKey"`
+	Models  []poolModelJSON `json:"models"`
+}
+
+type poolCompatJSON struct {
+	SupportsEagerToolInputStreaming *bool `json:"supportsEagerToolInputStreaming,omitempty"`
+	ForceAdaptiveThinking           *bool `json:"forceAdaptiveThinking,omitempty"`
+	SupportsTemperature             *bool `json:"supportsTemperature,omitempty"`
+	SupportsStore                   *bool `json:"supportsStore,omitempty"`
+	SupportsStrictMode              *bool `json:"supportsStrictMode,omitempty"`
+	SupportsMidConvoEffort          *bool `json:"supportsMidConvoEffort,omitempty"`
+}
+
+type poolModelJSON struct {
+	ID               string          `json:"id"`
+	Type             string          `json:"type"`
+	Name             string          `json:"name"`
+	Reasoning        bool            `json:"reasoning"`
+	Input            []string        `json:"input"`
+	Cost             PoolModelCost   `json:"cost"`
+	ContextWindow    int             `json:"contextWindow"`
+	MaxTokens        int             `json:"maxTokens"`
+	Compat           *poolCompatJSON `json:"compat,omitempty"`
+	ThinkingLevelMap map[string]any  `json:"thinkingLevelMap,omitempty"`
+}
+
+type modelSliceCache struct {
+	wire  route.Wire
+	ids   []string
+	facts map[string]PoolModelFacts
+	built []poolModelJSON
+}
+
+func sameModelFacts(a, b PoolModelFacts) bool {
+	return a.Name == b.Name && a.Cost == b.Cost && a.Thinking == b.Thinking &&
+		a.MinEffort == b.MinEffort && a.NoStore == b.NoStore && a.FixedEffort == b.FixedEffort &&
+		a.ContextWindow == b.ContextWindow && a.MaxTokens == b.MaxTokens &&
+		(a.Reasoning == b.Reasoning || (a.Reasoning != nil && b.Reasoning != nil && *a.Reasoning == *b.Reasoning)) &&
+		slices.Equal(a.Input, b.Input)
+}
+
+func cachedPoolModels(cache *[]modelSliceCache, sp PoolProviderSpec) []poolModelJSON {
+	for _, c := range *cache {
+		if c.wire != sp.Wire || len(c.ids) != len(sp.Models) || &c.ids[0] != &sp.Models[0] || len(c.facts) != len(sp.Facts) {
+			continue
+		}
+		match := true
+		for _, id := range sp.Models {
+			if !sameModelFacts(c.facts[id], sp.Facts[id]) {
+				match = false
+				break
+			}
+		}
+		if match {
+			return c.built
+		}
+	}
+	built := make([]poolModelJSON, len(sp.Models))
+	for i, id := range sp.Models {
+		built[i] = poolModel(sp.Wire, id, sp.Facts[id])
+	}
+	*cache = append(*cache, modelSliceCache{wire: sp.Wire, ids: sp.Models, facts: sp.Facts, built: built})
+	return built
+}
+
+// BuildPoolModelsJSON builds a multi-provider models.json for warm Pi RPC workers.
+func BuildPoolModelsJSON(keyEnv string, specs []PoolProviderSpec) ([]byte, error) {
+	providers := make(map[string]poolProviderJSON, len(specs))
+	keyRef := apiKeyRef(keyEnv)
+	cache := make([]modelSliceCache, 0, 8)
+	for _, sp := range specs {
+		api, ok := piAPI[sp.Wire]
+		if !ok || sp.BaseURL == "" || len(sp.Models) == 0 {
+			continue
+		}
+		providers[PoolProviderNameForSurface(sp.Wire, sp.Profile, sp.Surface)] = poolProviderJSON{
+			BaseURL: normalizeEndpoint(sp.Wire, sp.BaseURL),
+			API:     api,
+			APIKey:  keyRef,
+			Models:  cachedPoolModels(&cache, sp),
+		}
+	}
+	if len(providers) == 0 {
+		return nil, errors.New("pi pool: no providers with models")
+	}
+	return json.MarshalIndent(poolDocJSON{Schema: poolModelsSchema, Providers: providers}, "", " ")
+}
+
+// piLevels is Pi's thinking scale, lowest first; "off" is what the pool sets for a request without an effort.
+var piLevels = []string{"off", string(route.EffortMinimal), string(route.EffortLow), string(route.EffortMedium),
+	string(route.EffortHigh), string(route.EffortXHigh), "max"}
+
+// poolModel is one models.json entry shaped by the model's catalog facts for the provider's wire.
+func poolModel(wire route.Wire, id string, f PoolModelFacts) poolModelJSON {
+	model := poolModelJSON{
+		ID:            id,
+		Type:          "chat",
+		Name:          cmp.Or(f.Name, id),
+		Reasoning:     f.Reasoning == nil || *f.Reasoning,
+		Input:         poolInput(f.Input),
+		Cost:          f.Cost,
+		ContextWindow: cmp.Or(f.ContextWindow, defaultPiContextWindow),
+		MaxTokens:     cmp.Or(f.MaxTokens, defaultPiMaxTokens),
+		Compat:        poolCompat(wire, f),
+	}
+	if n := slices.Index(piLevels, string(f.MinEffort)); wire == route.WireResponses && n > 0 {
+		model.ThinkingLevelMap = unsupportedLevels(n)
+	}
+	return model
+}
+
+var (
+	flagTrue, flagFalse     = true, false
+	compatAnthropicAdaptive = poolCompatJSON{
+		SupportsEagerToolInputStreaming: &flagFalse,
+		ForceAdaptiveThinking:           &flagTrue,
+		SupportsTemperature:             &flagFalse,
+	}
+	compatAnthropicFixed = poolCompatJSON{
+		SupportsEagerToolInputStreaming: &flagFalse,
+		ForceAdaptiveThinking:           &flagFalse,
+		SupportsTemperature:             &flagTrue,
+	}
+	compatOpenAIStore   = poolCompatJSON{SupportsStore: &flagTrue, SupportsStrictMode: &flagTrue}
+	compatOpenAINoStore = poolCompatJSON{SupportsStore: &flagFalse, SupportsStrictMode: &flagFalse}
+	compatRespDynamic   = poolCompatJSON{SupportsMidConvoEffort: &flagTrue}
+	compatRespFixed     = poolCompatJSON{SupportsMidConvoEffort: &flagFalse}
+)
+
+// poolCompat is the explicit per-wire compat block, or nil for a wire with no Pi compat switches.
+func poolCompat(wire route.Wire, f PoolModelFacts) *poolCompatJSON {
+	switch wire {
+	case route.WireAnthropic:
+		if f.Thinking.Adaptive() {
+			return &compatAnthropicAdaptive
+		}
+		return &compatAnthropicFixed
+	case route.WireOpenAI:
+		if f.NoStore {
+			return &compatOpenAINoStore
+		}
+		return &compatOpenAIStore
+	case route.WireResponses:
+		if f.FixedEffort {
+			return &compatRespFixed
+		}
+		return &compatRespDynamic
+	}
+	return nil
+}
+
+var defaultPoolInput = []string{"text"}
+
+// poolInput returns the model's input kinds; the result is only marshaled and must not be mutated.
+func poolInput(in []string) []string {
+	if len(in) == 0 {
+		return defaultPoolInput
+	}
+	return in
+}
+
+var (
+	levelMu    sync.Mutex
+	levelCache [8]map[string]any
+)
+
+// unsupportedLevels is the shared null-level map for the n lowest Pi levels; Pi clamps a null level upward.
+func unsupportedLevels(n int) map[string]any {
+	levelMu.Lock()
+	defer levelMu.Unlock()
+	if levelCache[n] == nil {
+		levels := make(map[string]any, n)
+		for _, lvl := range piLevels[:n] {
+			levels[lvl] = nil
+		}
+		levelCache[n] = levels
+	}
+	return levelCache[n]
 }

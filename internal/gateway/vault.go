@@ -14,12 +14,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
-	"github.com/edotau/claude-code/internal/observe/price"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/provider/registry"
@@ -890,20 +888,6 @@ func OpenUsageLedger(ctx context.Context) (*ledger.Store, error) {
 		return nil, fmt.Errorf("create usage directory %q: %w", dir, err)
 	}
 	return ledger.Open(ctx, filepath.Join(dir, "ledger.db"), filepath.Join(dir, "ledger.jsonl"))
-}
-
-// UsagePriceTable is the embedded list-price table, or the built-in one when the embedded file does not load.
-func UsagePriceTable() *price.Table {
-	table, err := price.LoadJSON(assets.PriceDefaults())
-	if err != nil {
-		return price.DefaultTable()
-	}
-	return table
-}
-
-// usageSettler stamps the embedded list price on each proxy row before it reaches the ledger.
-func usageSettler(sink price.Sink) price.Settler {
-	return price.Settler{Next: sink, Table: UsagePriceTable()}
 }
 
 // profileBilling reads a login's billing from the registry's profile row, which inherits its provider's default.

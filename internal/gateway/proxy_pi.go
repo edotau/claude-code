@@ -259,11 +259,16 @@ func piModelFacts(cat *models.Catalog, prices *price.Table, id route.ModelID) pi
 	return piFactsFromMeta(prices, id, meta, ok)
 }
 
+var (
+	piTextInput             = []string{"text"}
+	piBoolTrue, piBoolFalse = true, false
+)
+
 // piFactsFromMeta builds the pool facts for a model from an already looked-up catalog row.
 func piFactsFromMeta(prices *price.Table, id route.ModelID, meta models.ModelMeta, ok bool) pi.PoolModelFacts {
 	facts := pi.PoolModelFacts{
 		Name:          string(id),
-		Input:         []string{"text"},
+		Input:         piTextInput,
 		Cost:          piModelCost(prices, id),
 		Thinking:      meta.Thinking,
 		MinEffort:     meta.MinEffort,
@@ -273,8 +278,11 @@ func piFactsFromMeta(prices *price.Table, id route.ModelID, meta models.ModelMet
 		MaxTokens:     meta.MaxOutput,
 	}
 	if ok {
-		reasoning := meta.Reasoning
-		facts.Reasoning = &reasoning
+		if meta.Reasoning {
+			facts.Reasoning = &piBoolTrue
+		} else {
+			facts.Reasoning = &piBoolFalse
+		}
 	}
 	return facts
 }
@@ -418,20 +426,18 @@ func verifiedWorkspacePoolModels(ctx context.Context, reg *registry.Registry) (d
 		dbxEnabled[prof.ID] = !prof.Disabled
 	}
 	dbxSet := map[string]bool{}
+	gwSet := map[string]bool{}
 	for _, c := range rows.checks {
-		if c.Cell.Provider == route.ProviderDatabricks && dbxEnabled[c.Cell.Profile] {
-			dbxSet[string(c.Cell.Model)] = true
+		if c.Cell.Provider != route.ProviderDatabricks || !dbxEnabled[c.Cell.Profile] {
+			continue
+		}
+		dbxSet[string(c.Cell.Model)] = true
+		if c.Cell.Group == reach.GroupGateway {
+			gwSet[string(c.Cell.Model)] = true
 		}
 	}
 	if len(dbxSet) == 0 {
 		log.Warn("not verified: run claude-code gateway models --discover")
-	}
-	gwSet := map[string]bool{}
-	for _, c := range rows.checks {
-		if c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupGateway && dbxEnabled[c.Cell.Profile] {
-			dbxSet[string(c.Cell.Model)] = true
-			gwSet[string(c.Cell.Model)] = true
-		}
 	}
 	return slices.Sorted(maps.Keys(dbxSet)), slices.Sorted(maps.Keys(gwSet))
 }

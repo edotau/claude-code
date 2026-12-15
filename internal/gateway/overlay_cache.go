@@ -14,6 +14,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/observe/price"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/provider/routing/table"
@@ -268,4 +269,22 @@ func (l *liveOverlay) Profile(
 	provider route.ProviderID, profile route.ProfileID,
 ) (registry.ProviderSpec, registry.ProfileSpec, bool) {
 	return l.reg().Profile(provider, profile)
+}
+
+var defaultUsagePriceTable = sync.OnceValue(func() *price.Table {
+	table, err := price.LoadJSON(assets.PriceDefaults())
+	if err != nil {
+		return price.DefaultTable()
+	}
+	return table
+})
+
+// UsagePriceTable is the embedded list-price table, or the built-in one when the embedded file does not load.
+func UsagePriceTable() *price.Table {
+	return defaultUsagePriceTable()
+}
+
+// usageSettler stamps the embedded list price on each proxy row before it reaches the ledger.
+func usageSettler(sink price.Sink) price.Settler {
+	return price.Settler{Next: sink, Table: UsagePriceTable()}
 }

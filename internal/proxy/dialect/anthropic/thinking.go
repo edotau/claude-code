@@ -15,6 +15,8 @@ func (*Codec) CapTokens(body []byte, limit int) ([]byte, loss.Report) {
 	return shared.CapTokens(body, limit, wire, "max_tokens")
 }
 
+var adaptiveThinkRaw = []byte(`{"type":"adaptive"}`)
+
 // FitThinking reshapes the top-level thinking field to what mode accepts; other shapes and unknown modes pass as is.
 func (*Codec) FitThinking(body []byte, mode route.ThinkingMode) ([]byte, loss.Report) {
 	var rep loss.Report
@@ -22,7 +24,7 @@ func (*Codec) FitThinking(body []byte, mode route.ThinkingMode) ([]byte, loss.Re
 		return body, rep
 	}
 	rawThink, hasThink := shared.TopLevelRaw(body, "thinking")
-	if !hasThink {
+	if !hasThink || bytes.Equal(bytes.TrimSpace(rawThink), adaptiveThinkRaw) {
 		return body, rep
 	}
 	var think map[string]json.RawMessage
