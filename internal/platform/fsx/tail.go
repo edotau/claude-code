@@ -33,13 +33,14 @@ func Tail(path string, limit int64) string {
 	if err != nil && err != io.EOF {
 		return ""
 	}
+	held := cap(buf)
 	if info.Size() > limit {
 		_, buf, _ = bytes.Cut(buf, []byte{'\n'})
 	}
 	if len(buf) == 0 {
 		return ""
 	}
-	if len(buf) < cap(buf)/2 {
+	if len(buf) < held/2 {
 		return string(buf)
 	}
 	return unsafe.String(&buf[0], len(buf))
