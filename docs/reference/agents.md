@@ -134,9 +134,11 @@ order's deadline) is still a hard stop.
 
 **A rejected report is sent back, not failed.** When a hand-back does not fit its schema, the session that wrote it gets
 each field to fix (`changes[0].line: want <integer>, got "12"`) and the shape to fill in (`textx.SchemaProblems`,
-`textx.SchemaShape`); if that session cannot go on, a fresh turn gets the same with the earlier answer. A provider that
-refuses the schema itself is asked again with the shape in the prompt. A failure message carries the problems and the
-last lines the model wrote.
+`textx.SchemaShape`); if that session cannot go on or sends a report that still does not fit, one turn in a fresh
+session gets the same with the earlier answer, so the repair never goes back to the session that just failed. An
+output schema that cannot be parsed or resolved fails as `schema` with no further turn, since no answer can fit it. A
+provider that refuses the schema itself is asked again with the shape in the prompt, and every later turn of the
+dispatch keeps it there. A failure message carries the problems and the last lines the model wrote.
 
 **A run that overflows its window gets smaller steps.** Agents compact at the route's `context_window`, but one step can
 bring in more than compaction removes. Such a run starts once more in a fresh session told to open one file per step
@@ -150,7 +152,38 @@ trees that are gone (`internal/driver/gemini/project.go`).
 **A claimed check needs a command behind it.** A hand-back whose `verify` says a command passed, from a run whose tool
 calls could not have executed one, has those lines marked `(not run: no command was executed)`, and reported edits that
 the work directory does not hold are added to `unfixed` (`exec.correctReport`).
-An empty turn is also continued in its own session up to four times, with or without a schema (`exec.continueEmpty`).
+An empty turn is also continued in its own session up to four times when the dispatch has a schema or tools
+(`exec.continueEmpty`); the last time it is told to report with no further tool call.
+
+**Every extra turn takes one path.** The retry loop (`exec.dispatchRun.walk`), the wrap-up, the refit, the schema ask,
+the empty-turn continue and both repairs run through `exec.dispatchRun.turn`: it applies the turn's prompt and session
+to the spec, runs the hop as try `len(tries)+1`, copies its usage onto the try and restores the spec. The wrap-up alone
+also swaps the deadline, since a hop that earns more time (`exec.dispatchRun.moreTime`) must keep it for later turns.
+Notes the code relies on:
+
+- A stage, a step or a takeover has its own retry loop, so `walk` adds no same-route retries for them.
+- A cooldown follows what the same login last failed with, not another login's error, and a retry whose cooldown would
+  end past the deadline is not started. The cooldown note goes to the event log only. Rate limits get six times the
+  base wait because they take tens of seconds to clear; quota holds outlast that wait and never repeat on the same route.
+- A driver start failure defaults to transient because no work ran; a driver's `Kind()` can override it. Vendor CLIs
+  can label any non-zero exit fatal, including a 502, so `transientByText` restores retries for transport failures.
+- A driver can close its stream on cancellation before the event pump sees the context end; `hop` still records the
+  cancellation. The first event ends startup stall, but later status heartbeats cannot reset the idle watchdog.
+- The record's PID is this supervisor, its only writer: once it is dead no terminal write can race the reaper. A
+  session id is saved the moment it streams, so a run lost mid-way keeps it for a takeover; a takeover's preface
+  leads with the task taken over, as its first line becomes the record's description.
+- `markStarted` records cold serve leases too: `ServeLease`'s boolean says warm, not present. An unchanged route and
+  lease need no second save because the initial record already holds them. `finish` totals usage across tries and
+  keeps the answering try's usage separately; absent a returned session, it uses the launch's ID, since a streamed
+  ID left in the live record may belong to another hop.
+- A work directory outside Git is valid and produces no changed-file list. In Git's `status --porcelain -z`, rename
+  and copy records put the source path in the next entry, which `changed` skips after recording the destination.
+- Answer and partial output are masked whole at the end, so a secret split across streamed deltas is caught there. Each
+  launch value is also masked in its JSON-escaped form, since `Raw` carries vendor JSON; a mask that breaks the JSON
+  drops `Raw` and keeps the typed fields.
+- The `http` runner sends `max_tokens` 16000 because the Anthropic wire requires it, and drops tool and lifecycle
+  events, which a tool-less one-shot cannot have. A detached run's tailer gets two poll intervals after the process
+  exits to flush its last lines.
 
 `agents dispatch --live` keeps the session open after its turn, on `state/live/<dispatch-id>.sock`: each `agents steer`
 then runs one more turn and prints its answer, and the session closes after 10 idle minutes or on `agents cancel <id>`.

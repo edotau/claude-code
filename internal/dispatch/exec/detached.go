@@ -31,17 +31,19 @@ const (
 )
 
 type detachedEntry struct {
-	info  daemon.DetachedInfo
-	owner string // the host session that started it
+	info daemon.DetachedInfo
+	// owner is the host session that started the run.
+	owner string
 	cmd   *exec.Cmd
 	done  chan struct{}
 }
 
 // DetachedManager supervises daemon-owned background dispatches and wakes Wait callers without disk polling.
 type DetachedManager struct {
-	exe     string
-	dir     string
-	onEnd   func(owner string, run daemon.DetachedInfo) // told of each run's end; nil tells no one
+	exe string
+	dir string
+	// onEnd is told of each run's end; nil tells no one.
+	onEnd   func(owner string, run daemon.DetachedInfo)
 	mu      sync.Mutex
 	entries map[ids.DispatchID]*detachedEntry
 }
@@ -341,7 +343,7 @@ func (m *DetachedManager) Stream(ctx context.Context, id ids.DispatchID, onLine 
 func (m *DetachedManager) cancelAfterDone(ctx context.Context, cancel context.CancelFunc, done <-chan struct{}) {
 	select {
 	case <-done:
-		time.Sleep(2 * defaultTailPoll) // let the tailer flush final lines written right before process exit
+		time.Sleep(2 * defaultTailPoll)
 		cancel()
 	case <-ctx.Done():
 	}

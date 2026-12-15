@@ -3,13 +3,13 @@ package exec
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
 
-	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/textx"
@@ -19,19 +19,18 @@ import (
 func DecodeJSONObject(answer string) (json.RawMessage, error) {
 	text := strings.TrimSpace(answer)
 	if i := strings.LastIndexByte(text, '\n'); i >= 0 && strings.HasPrefix(strings.TrimSpace(text[i+1:]), "UNFIXED:") {
-		text = text[:i] // agents/claude.md ends a hand-back with this line after the JSON object
+		text = text[:i]
 	}
 	return textx.DecodeJSONObject(text)
 }
 
-// ValidateAnswer extracts answer's trailing JSON object, validates it against schema when non-empty, and decodes
-// Handback when the object carries a valid hand-back status.
+// ValidateAnswer checks answer's trailing JSON object against a non-empty schema and decodes a valid hand-back.
 func ValidateAnswer(answer string, schema []byte) (json.RawMessage, *subagents.Handback, error) {
 	raw, err := DecodeJSONObject(answer)
 	if err == nil && len(schema) > 0 {
 		err = checkSchema(raw, schema)
 	}
-	if err != nil && len(schema) > 0 {
+	if err != nil && len(schema) > 0 && !errors.As(err, new(schemaFault)) {
 		if found := findReport(answer, schema); found != nil {
 			raw, err = found, nil
 		}
@@ -55,14 +54,20 @@ func findReport(answer string, schema []byte) json.RawMessage {
 	return nil
 }
 
+// schemaFault is an output schema that cannot be parsed or resolved, which no answer and no further turn can fit.
+type schemaFault struct{ error }
+
+// Unwrap preserves the schema parser or resolver's cause for callers of ValidateAnswer.
+func (e schemaFault) Unwrap() error { return e.error }
+
 func checkSchema(raw, schemaBytes []byte) error {
 	var s jsonschema.Schema
 	if err := json.Unmarshal(schemaBytes, &s); err != nil {
-		return fmt.Errorf("parse output schema: %w", err)
+		return schemaFault{fmt.Errorf("parse output schema: %w", err)}
 	}
 	resolved, err := s.Resolve(nil)
 	if err != nil {
-		return fmt.Errorf("resolve output schema: %w", err)
+		return schemaFault{fmt.Errorf("resolve output schema: %w", err)}
 	}
 	var inst any
 	if err := json.Unmarshal(raw, &inst); err != nil {
@@ -90,33 +95,46 @@ func parseHandback(raw json.RawMessage) *subagents.Handback {
 
 // settleAnswer validates a successful answer against OutputSchema, allowing one repair retry before failing as schema.
 func (r *dispatchRun) settleAnswer(ctx context.Context, out hopOutcome, tries []HopTry) (hopOutcome, []HopTry) {
-	if schemaRefused(out.try) && len(r.spec.OutputSchema) > 0 {
-		out, tries = r.askInPrompt(ctx, tries, out.try.Route)
+	schema := len(r.spec.OutputSchema) > 0
+	if schema && (out.try.Status == status.DispatchOK || schemaRefused(out.try)) {
+		if err := checkSchema([]byte("null"), r.spec.OutputSchema); errors.As(err, new(schemaFault)) {
+			return failSchema(out, err), tries
+		}
+	}
+	if schema && schemaRefused(out.try) && ctx.Err() == nil {
+		r.schemaInPrompt = true
+		out, tries = r.turn(ctx, tries, out.try.Route, nil)
 	}
 	if out.try.Status != status.DispatchOK {
 		return out, tries
 	}
-	asked := r.spec.SessionID
-	defer func() { r.spec.SessionID = asked }()
-	if len(r.spec.OutputSchema) == 0 {
-		if r.spec.Tools {
-			out, tries = r.continueEmpty(ctx, out, tries)
-		}
+	if schema || r.spec.Tools {
+		out, tries = r.continueEmpty(ctx, out, tries)
+	}
+	if !schema {
 		if raw, err := DecodeJSONObject(out.answer); err == nil {
 			out.handback = parseHandback(raw)
 		}
 		return out, tries
 	}
-	out, tries = r.continueEmpty(ctx, out, tries)
 	if out.try.Status != status.DispatchOK {
 		return out, tries
 	}
-	raw, hb, err := ValidateAnswer(out.answer, r.spec.OutputSchema)
-	if err == nil {
-		out.structured, out.handback = raw, hb
-		return out, tries
+	accepted, err := r.accept(out)
+	if err != nil {
+		return r.repairAnswer(ctx, out, tries, err)
 	}
-	return r.repairAnswer(ctx, out, tries, err)
+	return accepted, tries
+}
+
+// accept returns out with its structured report and hand-back when its answer fits OutputSchema.
+func (r *dispatchRun) accept(out hopOutcome) (hopOutcome, error) {
+	raw, hb, err := ValidateAnswer(out.answer, r.spec.OutputSchema)
+	if err != nil {
+		return out, err
+	}
+	out.structured, out.handback = raw, hb
+	return out, nil
 }
 
 // schemaRefused reports a provider that rejected the output schema itself, before the model did any work.
@@ -127,14 +145,6 @@ func schemaRefused(try HopTry) bool {
 	text := strings.ToLower(try.Error)
 	return strings.Contains(text, "invalid schema") || strings.Contains(text, "response_format") ||
 		strings.Contains(text, "output_schema") || strings.Contains(text, "json_schema")
-}
-
-// askInPrompt runs the hop again with the shape in the prompt, as every later turn of a refusing provider gets it.
-func (r *dispatchRun) askInPrompt(ctx context.Context, tries []HopTry, hop route.Resolved) (hopOutcome, []HopTry) {
-	r.schemaInPrompt = true
-	out := r.hop(ctx, len(tries)+1, hop)
-	out.try.Usage = out.usage
-	return out, append(tries, out.try)
 }
 
 // withSchemaInPrompt moves spec's output schema into its prompt, which may already show the shape.
@@ -158,8 +168,6 @@ const (
 
 // continueEmpty goes on in the same session while turns end empty, as when a model only thinks its next tool call.
 func (r *dispatchRun) continueEmpty(ctx context.Context, out hopOutcome, tries []HopTry) (hopOutcome, []HopTry) {
-	asked := r.spec.Prompt
-	defer func() { r.spec.Prompt = asked }()
 	ending := continueReport
 	if len(r.spec.OutputSchema) == 0 {
 		ending = continueText
@@ -172,10 +180,8 @@ func (r *dispatchRun) continueEmpty(ctx context.Context, out hopOutcome, tries [
 		if n == maxContinue-1 {
 			step = continueLast
 		}
-		r.spec.Prompt, r.spec.SessionID = continuePrompt+quoteThought(r.thought)+step+ending, out.session
-		out = r.hop(ctx, len(tries)+1, out.try.Route)
-		out.try.Usage = out.usage
-		tries = append(tries, out.try)
+		prompt, session := continuePrompt+quoteThought(r.thought)+step+ending, out.session
+		out, tries = r.turn(ctx, tries, out.try.Route, func(s *subagents.LaunchSpec) { s.Prompt, s.SessionID = prompt, session })
 	}
 	return out, tries
 }
@@ -192,50 +198,37 @@ func quoteThought(thought string) string {
 	return " You stopped on this thought, which reached no tool: \"" + thought + "\"."
 }
 
+// repairAnswer has the writing session resend a rejected report, then one fresh session reshape or finish it.
 func (r *dispatchRun) repairAnswer(ctx context.Context, out hopOutcome, tries []HopTry, firstErr error) (hopOutcome, []HopTry) {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || errors.As(firstErr, new(schemaFault)) {
 		return failSchema(out, firstErr), tries
 	}
 	if out.session != "" && strings.TrimSpace(out.answer) != "" {
-		var ok bool
-		if out, tries, ok = r.redirect(ctx, out, tries, firstErr); ok {
-			return out, tries
+		prompt, session := redirectPrompt(firstErr, r.spec.OutputSchema), out.session
+		var again hopOutcome
+		again, tries = r.turn(ctx, tries, out.try.Route, func(s *subagents.LaunchSpec) { s.Prompt, s.SessionID = prompt, session })
+		if again.try.Status == status.DispatchCanceled {
+			return again, tries
+		}
+		if again.try.Status == status.DispatchOK {
+			if accepted, err := r.accept(again); err == nil {
+				return accepted, tries
+			}
+		}
+		if ctx.Err() != nil {
+			return failSchema(out, firstErr), tries
 		}
 	}
-	prevPrompt := r.spec.Prompt
-	r.spec.Prompt = repairPrompt(prevPrompt, out.answer, firstErr, r.spec.OutputSchema)
-	repaired := r.hop(ctx, len(tries)+1, out.try.Route)
-	r.spec.Prompt = prevPrompt
-	repaired.try.Usage = repaired.usage
-	tries = append(tries, repaired.try)
+	prompt := repairPrompt(r.spec.Prompt, out.answer, firstErr, r.spec.OutputSchema)
+	repaired, tries := r.turn(ctx, tries, out.try.Route, func(s *subagents.LaunchSpec) { s.Prompt, s.SessionID = prompt, "" })
 	if repaired.try.Status != status.DispatchOK {
 		return repaired, tries
 	}
-	raw, hb, err := ValidateAnswer(repaired.answer, r.spec.OutputSchema)
+	accepted, err := r.accept(repaired)
 	if err != nil {
 		return failSchema(repaired, err), tries
 	}
-	repaired.structured, repaired.handback = raw, hb
-	return repaired, tries
-}
-
-// redirect has the session that wrote a rejected report send it again; false leaves the fresh repair to try.
-func (r *dispatchRun) redirect(ctx context.Context, out hopOutcome, tries []HopTry, why error) (hopOutcome, []HopTry, bool) {
-	prompt, session := r.spec.Prompt, r.spec.SessionID
-	defer func() { r.spec.Prompt, r.spec.SessionID = prompt, session }()
-	r.spec.Prompt, r.spec.SessionID = redirectPrompt(why, r.spec.OutputSchema), out.session
-	again := r.hop(ctx, len(tries)+1, out.try.Route)
-	again.try.Usage = again.usage
-	tries = append(tries, again.try)
-	if again.try.Status != status.DispatchOK {
-		return out, tries, false
-	}
-	raw, hb, err := ValidateAnswer(again.answer, r.spec.OutputSchema)
-	if err != nil {
-		return out, tries, false
-	}
-	again.structured, again.handback = raw, hb
-	return again, tries, true
+	return accepted, tries
 }
 
 // redirectPrompt tells the session that wrote a rejected report each field to fix and the shape to fill.

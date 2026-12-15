@@ -77,7 +77,7 @@ func (r *dispatchRun) hop(ctx context.Context, n int, hop route.Resolved) hopOut
 	st := stream{startedAt: hopStart, lastAt: time.Now()}
 	end := r.watch(ctx, h, &st)
 	if ctx.Err() != nil && !end.stopped() {
-		end.canceled = true // the driver may close its stream on cancel before the pump sees ctx end
+		end.canceled = true
 	}
 	comp, waitErr := r.settle(ctx, h, &st, end.stopped())
 	if r.sup.holder != nil && ctx.Err() == nil && waitErr == nil && comp.Status == status.DispatchOK {
@@ -92,6 +92,20 @@ func (r *dispatchRun) hop(ctx context.Context, n int, hop route.Resolved) hopOut
 	r.logHopFailure(out.try, st.sawError)
 	r.recordSession(out.session, out.try.N)
 	return out
+}
+
+// turn runs one more try on hop with set applied to the spec, records it with its usage, and restores the spec.
+func (r *dispatchRun) turn(
+	ctx context.Context, tries []HopTry, hop route.Resolved, set func(*subagents.LaunchSpec),
+) (hopOutcome, []HopTry) {
+	if set != nil {
+		spec := r.spec
+		defer func() { r.spec = spec }()
+		set(&r.spec)
+	}
+	out := r.hop(ctx, len(tries)+1, hop)
+	out.try.Usage = out.usage
+	return out, append(tries, out.try)
 }
 
 func (r *dispatchRun) startHop(
@@ -123,7 +137,6 @@ func (r *dispatchRun) startHop(
 	hopStart := time.Now()
 	h, err := drv.Start(ctx, spec)
 	if err != nil {
-		// Nothing ran, so the next hop may try; a driver types the failure through Kind() when it knows it.
 		out.try.ErrorKind, out.try.Error = kindOf(err, status.ErrTransient), err.Error()
 		return subagents.LaunchSpec{}, nil, time.Time{}, false
 	}
@@ -223,7 +236,6 @@ func (r *dispatchRun) onWatchEvent(m subagents.StreamMsg, st *stream, idle time.
 	} else {
 		flush.stop()
 	}
-	// Transition out of startup stall on the first event, then ignore pure status heartbeats for idle reset.
 	if first || m.Kind != subagents.StreamStatus {
 		quiet.arm(idle)
 	}
@@ -310,7 +322,7 @@ func (r *dispatchRun) take(m subagents.StreamMsg, st *stream) {
 		r.save()
 	}
 	if m.SessionID != "" {
-		if st.session == "" && r.rec.SessionID != m.SessionID { // saved now, so a run lost mid-way keeps it for a takeover
+		if st.session == "" && r.rec.SessionID != m.SessionID {
 			r.rec.SessionID = m.SessionID
 			r.save()
 		}

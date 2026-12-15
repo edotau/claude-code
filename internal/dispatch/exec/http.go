@@ -21,8 +21,10 @@ import (
 )
 
 const (
-	defaultMaxTokens = 16000 // the Anthropic wire requires max_tokens; the old one-shot used the same cap
-	errorBodyBytes   = 512   // a refusal body is a proxy message, not model output
+	// defaultMaxTokens fills max_tokens, which the Anthropic wire requires.
+	defaultMaxTokens = 16000
+	// errorBodyBytes bounds the refusal body kept, a proxy message and not model output.
+	errorBodyBytes = 512
 )
 
 // wirePath is the proxy path per client wire, below /p/<profile>/d/<dispatch>; Gemini carries the model in it.
@@ -316,7 +318,7 @@ func (s *httpSession) step(ctx context.Context, ev msg.StreamEvent, st *pumpStat
 		m.Kind, m.Text = subagents.StreamThinking, ev.Thinking
 		st.all.WriteString(ev.Thinking)
 	default:
-		return // tool and lifecycle events have no place in a tool-less one-shot
+		return
 	}
 	s.send(ctx, m)
 }

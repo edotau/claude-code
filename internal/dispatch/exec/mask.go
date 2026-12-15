@@ -28,7 +28,6 @@ func scrubberFor(env []string, extra *redact.Scrubber) *redact.Scrubber {
 			continue
 		}
 		vals = append(vals, v)
-		// Raw carries vendor JSON, where a value with quotes, backslashes or <>& appears in its escaped form.
 		if q, err := json.Marshal(v); err == nil && string(q[1:len(q)-1]) != v {
 			vals = append(vals, string(q[1:len(q)-1]))
 		}
@@ -65,7 +64,7 @@ func (r *dispatchRun) maskMsg(m subagents.StreamMsg) subagents.StreamMsg {
 	case json.Valid([]byte(out)):
 		m.Raw = []byte(out)
 	default:
-		m.Raw = nil // a mask that spanned JSON syntax leaves the typed fields as the only record of this event
+		m.Raw = nil
 	}
 	return m
 }

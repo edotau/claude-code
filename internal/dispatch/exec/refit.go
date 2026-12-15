@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
@@ -38,15 +39,10 @@ func (r *dispatchRun) refit(ctx context.Context, out hopOutcome, tries []HopTry)
 	if !overflowed(out.try) || !r.spec.Tools || ctx.Err() != nil {
 		return out, tries
 	}
-	prompt, session := r.spec.Prompt, r.spec.SessionID
-	defer func() { r.spec.Prompt, r.spec.SessionID = prompt, session }()
 	window := "its window"
 	if n := out.try.Route.ContextWindow; n > 0 {
 		window = fmt.Sprintf("%d tokens", n)
 	}
-	r.spec.Prompt = prompt + fmt.Sprintf(refitPrompt, window, textx.Truncate(out.try.Error, 300))
-	r.spec.SessionID = ""
-	again := r.hop(ctx, len(tries)+1, out.try.Route)
-	again.try.Usage = again.usage
-	return again, append(tries, again.try)
+	why := fmt.Sprintf(refitPrompt, window, textx.Truncate(out.try.Error, 300))
+	return r.turn(ctx, tries, out.try.Route, func(s *subagents.LaunchSpec) { s.Prompt, s.SessionID = s.Prompt+why, "" })
 }

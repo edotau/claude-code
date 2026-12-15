@@ -44,18 +44,18 @@ func (r *dispatchRun) wrapUp(ctx context.Context, out hopOutcome, tries []HopTry
 		(out.limit.Budget != meter.BudgetDeadline && out.limit.Budget != meter.BudgetIdle) {
 		return out, tries
 	}
-	spec, deadline := r.spec, r.deadline
-	defer func() { r.spec, r.deadline = spec, deadline }()
-	r.deadline, r.spec.Budget.Deadline = time.Now().Add(wrapUpTime), wrapUpTime
-	r.spec.SessionID, r.spec.Prompt = out.session, wrapUpPrompt
-	if len(spec.OutputSchema) > 0 {
-		r.spec.Prompt += "\nSend it as one JSON object of this shape:\n" + textx.SchemaShape(spec.OutputSchema)
-	}
-	report := r.hop(ctx, len(tries)+1, out.try.Route)
-	report.try.Usage = report.usage
+	deadline := r.deadline
+	defer func() { r.deadline = deadline }()
+	r.deadline = time.Now().Add(wrapUpTime)
+	report, tries := r.turn(ctx, tries, out.try.Route, func(s *subagents.LaunchSpec) {
+		s.Budget.Deadline, s.SessionID, s.Prompt = wrapUpTime, out.session, wrapUpPrompt
+		if len(s.OutputSchema) > 0 {
+			s.Prompt += "\nSend it as one JSON object of this shape:\n" + textx.SchemaShape(s.OutputSchema)
+		}
+	})
 	if report.try.Status != status.DispatchOK {
-		return out, append(tries, report.try)
+		return out, tries
 	}
 	report.limit = out.limit
-	return report, append(tries, report.try)
+	return report, tries
 }

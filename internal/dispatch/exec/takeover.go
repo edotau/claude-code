@@ -23,9 +23,12 @@ type TakeoverNote string
 
 // Takeover notes; each reports, none refuses.
 const (
-	TakeoverPriorRunning TakeoverNote = "prior_running" // the prior record still says running
-	TakeoverPriorOK      TakeoverNote = "prior_ok"      // the prior ended ok
-	TakeoverNoCutoff     TakeoverNote = "no_cutoff"     // the prior failed or was canceled without hitting a limit
+	// TakeoverPriorRunning is a prior whose record still says running.
+	TakeoverPriorRunning TakeoverNote = "prior_running"
+	// TakeoverPriorOK is a prior that ended ok.
+	TakeoverPriorOK TakeoverNote = "prior_ok"
+	// TakeoverNoCutoff is a prior that failed or was canceled without hitting a limit.
+	TakeoverNoCutoff TakeoverNote = "no_cutoff"
 )
 
 // Takeover runs a successor that inherits prior's workdir, lane and session, prefaced by where prior stopped.
@@ -82,7 +85,6 @@ func noteFor(prev subagents.Dispatch) TakeoverNote {
 // preface states where the prior stopped, ahead of the successor's own prompt.
 func preface(prev subagents.Dispatch) string {
 	var b strings.Builder
-	// The first line is the record description the dispatch band shows, so it leads with the task taken over.
 	fmt.Fprintf(&b, "Takeover: %s (dispatch %s stopped with status %s", cmp.Or(prev.Description, "task"), prev.ID, prev.Status)
 	if prev.ErrorKind != "" {
 		fmt.Fprintf(&b, "; %s: %s", prev.ErrorKind, prev.Error)

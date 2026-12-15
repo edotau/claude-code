@@ -46,9 +46,12 @@ type Supervisor struct {
 	prepare PrepareFunc
 	holder  HolderFunc
 	grace   time.Duration
-	pause   time.Duration    // first wait before a login is tried again; it doubles per try and is jittered
-	retries int              // extra tries a one-hop standalone dispatch gets on its hop after a failure (WithRetries)
-	scrub   *redact.Scrubber // caller-supplied secrets beyond the launch environment; nil adds none
+	// pause is the first wait before a login is tried again; it doubles per try and is jittered.
+	pause time.Duration
+	// retries is how many extra tries a one-hop standalone dispatch gets on its hop after a failure (WithRetries).
+	retries int
+	// scrub masks caller-supplied secrets beyond the launch environment; nil adds none.
+	scrub *redact.Scrubber
 }
 
 // New returns a supervisor writing records under dir; sink may be nil.
@@ -63,8 +66,7 @@ func (s *Supervisor) WithPrepare(fn PrepareFunc) *Supervisor {
 	return &c
 }
 
-// WithRetries returns a copy that tries a failed one-hop dispatch up to n more times on its route, each after a
-// cooldown; n below 0 counts as 0.
+// WithRetries returns a copy that retries a failed one-hop dispatch up to n times after a cooldown; n < 0 counts as 0.
 func (s *Supervisor) WithRetries(n int) *Supervisor {
 	c := *s
 	c.retries = max(n, 0)
@@ -103,20 +105,23 @@ type HopTry struct {
 type Result struct {
 	Record     subagents.Dispatch   `json:"record"`
 	Completion subagents.Completion `json:"completion"`
-	Hop        int                  `json:"hop"` // 1-based hop whose outcome is the record's
-	Tries      []HopTry             `json:"tries"`
-	Unusual    TakeoverNote         `json:"unusual,omitempty"` // set by Takeover only
+	// Hop is the 1-based try whose outcome is the record's.
+	Hop   int      `json:"hop"`
+	Tries []HopTry `json:"tries"`
+	// Unusual is set by Takeover only.
+	Unusual TakeoverNote `json:"unusual,omitempty"`
 }
 
 // dispatchRun holds the state of one Run call.
 type dispatchRun struct {
-	sup              *Supervisor
-	spec             subagents.LaunchSpec
-	rec              subagents.Dispatch
-	log              *os.File
-	logBuf           *bufio.Writer
-	lastFlush        time.Time
-	scrub            *redact.Scrubber // nil when the dispatch has nothing to mask
+	sup       *Supervisor
+	spec      subagents.LaunchSpec
+	rec       subagents.Dispatch
+	log       *os.File
+	logBuf    *bufio.Writer
+	lastFlush time.Time
+	// scrub is nil when the dispatch has nothing to mask.
+	scrub            *redact.Scrubber
 	deadline         time.Time
 	lastUsageSave    time.Time
 	lastProgressSave time.Time
@@ -171,7 +176,6 @@ func (s *Supervisor) Run(ctx context.Context, spec subagents.LaunchSpec, hops []
 // walk tries the hops in order; a standalone dispatch with one hop gets that hop up to retries more times.
 func (r *dispatchRun) walk(ctx context.Context, hops []route.Resolved) (hopOutcome, []HopTry) {
 	t := r.spec.Trace
-	// A stage, a step or a takeover has its own retry loop; a second one here would multiply the tries.
 	extra := 0
 	if len(hops) == 1 && t.Stage == "" && t.Step == "" && t.TakeoverOf == "" {
 		extra = r.sup.retries
@@ -183,9 +187,7 @@ func (r *dispatchRun) walk(ctx context.Context, hops []route.Resolved) (hopOutco
 		if i > 0 && !r.cooldown(ctx, hop, tries) {
 			break
 		}
-		out = r.hop(ctx, i+1, hop)
-		out.try.Usage = out.usage
-		tries = append(tries, out.try)
+		out, tries = r.turn(ctx, tries, hop, nil)
 		if (i+1 < len(hops) && !out.movable(ctx)) || (i+1 >= len(hops) && !out.repeatable(ctx)) {
 			break
 		}
@@ -198,7 +200,7 @@ func (r *dispatchRun) cooldown(ctx context.Context, next route.Resolved, tries [
 	n, last := 0, tries[len(tries)-1]
 	for _, t := range tries {
 		if t.Route.Login == next.Login {
-			n, last = n+1, t // the wait follows what this login last failed with, not another login's error
+			n, last = n+1, t
 		}
 	}
 	if n == 0 || r.sup.pause <= 0 {
@@ -206,13 +208,13 @@ func (r *dispatchRun) cooldown(ctx context.Context, next route.Resolved, tries [
 	}
 	d := r.sup.pause << min(n-1, 4)
 	if last.ErrorKind == status.ErrRateLimit {
-		d *= 6 // a rate limit clears in tens of seconds, not seconds
+		d *= 6
 	}
 	d = d/2 + rand.N(d/2+1)
 	if !r.deadline.IsZero() && time.Now().Add(d).After(r.deadline) {
-		return false // the deadline would end the retry before it starts
+		return false
 	}
-	var st stream // the note goes to the event log only; it is no part of either try's output
+	var st stream
 	r.take(subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamStatus,
 		Text: fmt.Sprintf("retry after %s cooldown (%s)", d.Round(time.Second), last.ErrorKind)}, &st)
 	select {
@@ -239,8 +241,7 @@ func retryable(kind status.ErrorKind) bool {
 	return false
 }
 
-// repeatable reports that the same route may run again: a quota hold outlasts the wait, and a fatal error or a
-// timeout never repeats on the same route (owner, 2026-12-13, D2).
+// repeatable reports that the same route may run again: never after a quota, fatal or timeout (owner, 2026-12-13, D2).
 func (o hopOutcome) repeatable(ctx context.Context) bool {
 	if ctx.Err() != nil || o.try.Status != status.DispatchFailed || (o.limit != nil && o.limit.Budget != meter.BudgetStall) {
 		return false

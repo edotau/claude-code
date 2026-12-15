@@ -48,7 +48,6 @@ func baseRecord(spec subagents.LaunchSpec, first route.Resolved, start time.Time
 	if names := envNames(spec.Env); len(names) > 0 {
 		rec.Launch = &subagents.LaunchReceipt{EnvNames: names}
 	}
-	// The record names this supervisor, its only writer: once it is dead no terminal write can race the reaper.
 	rec.PID = os.Getpid()
 	token, err := proc.StartTime(rec.PID)
 	rec.PIDStart = token
@@ -123,11 +122,11 @@ func (r *dispatchRun) save() {
 func (r *dispatchRun) markStarted(hop route.Resolved, h subagents.SessionHandle) {
 	var nextServe *servers.Lease
 	if l, ok := h.(interface{ ServeLease() (servers.Lease, bool) }); ok {
-		lease, _ := l.ServeLease() // the flag says warm; a cold lease is recorded too, with path "cold"
+		lease, _ := l.ServeLease()
 		nextServe = &lease
 	}
 	if r.rec.Route == hop && sameServeLease(r.rec.Serve, nextServe) {
-		return // initial save already recorded this exact hop and lease
+		return
 	}
 	r.rec.Route, r.rec.Serve = hop, nextServe
 	r.save()
@@ -254,8 +253,7 @@ var transientMarks = []string{
 	"transient: transport", "connection reset", "unexpected eof",
 }
 
-// transientByText relabels a fatal failure whose text names a gateway or transport error, so it keeps its retry
-// (owner, 2026-12-13, D2): drivers label any non-zero CLI exit fatal, a 502 included.
+// transientByText relabels a fatal failure whose text names a gateway or transport error (owner, 2026-12-13, D2).
 func transientByText(k status.ErrorKind, text string) status.ErrorKind {
 	if k != status.ErrFatal {
 		return k
@@ -295,13 +293,12 @@ func limitHit(spec meter.BudgetSpec, start time.Time, b meter.Budget, last time.
 // finish writes the terminal record and builds the completion, including children still running.
 func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry, start time.Time) Result {
 	rec := r.rec
-	// Salvage text is masked whole here, so a secret split across streamed deltas is caught in answer and partial.
 	tries = r.maskTries(tries)
 	out.try.Error, out.partial, out.answer = r.maskText(out.try.Error), r.maskText(out.partial), r.maskText(out.answer)
 	t := out.try
 	rec.Route, rec.Status, rec.ErrorKind, rec.Error = t.Route, t.Status, t.ErrorKind, t.Error
 	rec.FailKind, rec.Limit, rec.Usage = failKind(t.Status, t.ErrorKind), out.limit, out.usage
-	if len(tries) > 1 { // the record holds what every try used; the answering try's own totals stay beside it
+	if len(tries) > 1 {
 		rec.Usage, rec.Answered = meter.Usage{}, out.usage
 		for _, try := range tries {
 			rec.Usage = rec.Usage.Add(try.Usage)
@@ -314,7 +311,7 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 	}
 	if out.session != "" {
 		rec.SessionID = out.session
-	} else if rec.SessionID = r.spec.SessionID; rec.SessionID != "" { // the launch's id; a live one was another hop's
+	} else if rec.SessionID = r.spec.SessionID; rec.SessionID != "" {
 		r.recordSession(rec.SessionID, t.N)
 	}
 	rec.Plan = hopPlan(tries, start)
@@ -423,7 +420,7 @@ func (r *dispatchRun) changed(ctx context.Context) []string {
 	if root == "" {
 		var err error
 		if root, err = paths.RepoRoot(r.spec.Workdir); err != nil || root == "" {
-			return nil // not a git tree is a normal workdir, not a record error
+			return nil
 		}
 	}
 	gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitWait)
@@ -441,7 +438,7 @@ func (r *dispatchRun) changed(ctx context.Context) []string {
 		}
 		files = append(files, e[3:])
 		if e[0] == 'R' || e[0] == 'C' {
-			i++ // -z puts a rename's source path in the next entry
+			i++
 		}
 	}
 	return files
