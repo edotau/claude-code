@@ -174,7 +174,7 @@ func (d *Driver) settings(spec subagents.LaunchSpec) []string {
 	for _, name := range shellHiddenEnv {
 		args = append(args, "-c", "shell_environment_policy.filters."+name+`="exclude"`)
 	}
-	if !spec.Tools {
+	if !spec.Tools || spec.ReadOnly {
 		args = append(args, "--sandbox", "read-only")
 	}
 	for _, plan := range spec.Abilities {

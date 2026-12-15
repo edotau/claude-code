@@ -106,7 +106,7 @@ func sessionConfig(spec subagents.LaunchSpec) *sdk.SessionConfig {
 		ReasoningEffort:       string(spec.Route.Effort),
 		WorkingDirectory:      spec.Workdir,
 		Streaming:             &stream,
-		OnPermissionRequest:   permissionHandler(denyRules(spec)),
+		OnPermissionRequest:   permissionHandler(denyRules(spec), spec.ReadOnly),
 		TrustWorkingDirectory: sdk.WorkingDirectoryTrustSession,
 		Provider:              envProvider(spec.Env),
 	}

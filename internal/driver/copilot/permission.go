@@ -9,9 +9,13 @@ import (
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
-// permissionHandler approves like ApproveAll except requests that match a deny rule, which are rejected with a reason.
-func permissionHandler(deny vendorcfg.CopilotDeny) sdk.PermissionHandlerFunc {
+// permissionHandler approves like ApproveAll except deny-rule matches and, read-only, every file write.
+func permissionHandler(deny vendorcfg.CopilotDeny, readOnly bool) sdk.PermissionHandlerFunc {
 	return func(req sdk.PermissionRequest, inv sdk.PermissionInvocation) (rpc.PermissionDecision, error) {
+		if w, ok := req.(*sdk.PermissionRequestWrite); ok && readOnly {
+			reason := "denied: read-only dispatch: " + w.FileName
+			return &rpc.PermissionDecisionReject{Feedback: &reason}, nil
+		}
 		if what := deniedBy(deny, req); what != "" {
 			reason := fmt.Sprintf("denied by permissions.deny: %s", what)
 			return &rpc.PermissionDecisionReject{Feedback: &reason}, nil

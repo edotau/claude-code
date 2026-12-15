@@ -91,6 +91,9 @@ func buildCLIArgs(spec subagents.LaunchSpec, usageFile string, denyFlags []strin
 	if spec.Tools {
 		args = append(args, "--allow-all")
 		args = append(args, denyFlags...)
+		if spec.ReadOnly {
+			args = append(args, "--deny-tool=write")
+		}
 	} else {
 		args = append(args, "--available-tools", "")
 	}
@@ -141,7 +144,11 @@ func (c *cliHandle) pump(stdout io.ReadCloser, stderr *bytes.Buffer) {
 	for scanner.Scan() {
 		c.consumeLine(scanner.Bytes())
 	}
-	err := c.cmd.Wait()
+	scanErr := scanner.Err()
+	if scanErr != nil {
+		_, _ = io.Copy(io.Discard, stdout)
+	}
+	err := errors.Join(c.cmd.Wait(), scanErr)
 	c.loadUsageFile()
 	if err != nil {
 		msg := strings.TrimSpace(stderr.String())

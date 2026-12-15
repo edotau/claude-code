@@ -346,6 +346,10 @@ func (r *dispatchRun) captureWorkspace(ctx context.Context, rec *subagents.Dispa
 	if r.spec.ReadOnly && rec.Evidence.Workspace != "unknown" {
 		violated := rec.Evidence.Workspace == "changed"
 		rec.Evidence.ReadOnlyViolation = &violated
+		if violated && rec.Status == status.DispatchOK {
+			rec.Status, rec.ErrorKind = status.DispatchFailed, status.ErrFatal
+			rec.Error = "read-only dispatch changed the workdir: " + strings.Join(rec.Evidence.Delta, ", ")
+		}
 	}
 	if rec.Evidence.Workspace == "unknown" {
 		rec.Changed = r.changed(ctx)

@@ -80,6 +80,9 @@ func Argv(spec subagents.LaunchSpec) []string {
 	}
 	if spec.Tools {
 		argv = append(argv, "--dangerously-skip-permissions")
+		if spec.ReadOnly {
+			argv = append(argv, "--mode", "plan")
+		}
 	} else {
 		argv = append(argv, "--disable-slash-commands")
 	}

@@ -25,6 +25,9 @@ import (
 // stdinThreshold is the prompt size above which the prompt goes on stdin, not argv.
 const stdinThreshold = 100 * 1024
 
+// readOnlyDenied are the file-editing tools a read-only dispatch withholds; Bash stays, so reads keep working.
+var readOnlyDenied = []string{"Edit", "Write", "NotebookEdit"}
+
 // Driver launches the vendor binary it was constructed with; it never searches PATH.
 type Driver struct{ bin string }
 
@@ -177,7 +180,12 @@ func appendClaudeToolFlags(args []string, spec subagents.LaunchSpec) []string {
 	if len(spec.AllowedTools) > 0 {
 		args = append(args, "--allowed-tools", strings.Join(spec.AllowedTools, ","))
 	}
-	if denied := withoutFanOutTool(spec.DisallowedTools, spec.Abilities); len(denied) > 0 {
+	denied := withoutFanOutTool(spec.DisallowedTools, spec.Abilities)
+	if spec.ReadOnly {
+		denied = append(slices.Clone(denied), readOnlyDenied...)
+		args = append(args, "--permission-mode", "plan")
+	}
+	if len(denied) > 0 {
 		args = append(args, "--disallowed-tools", strings.Join(denied, ","))
 	}
 	return args
