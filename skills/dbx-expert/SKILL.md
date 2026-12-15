@@ -101,7 +101,7 @@ claude-code usage sync
   and principals, keeping the agent and tier. `--surface serving|gateway` pins one endpoint surface. M2M leads when
   otherwise equally ranked. `gateway models --provider databricks --group tier` lists the combined catalog tiers.
 - `databricks login` returns after a successful M2M mint; `--user` explicitly requests U2M sign-in.
-- `gateway models --discover` defaults to `--group all --mode subset` (catalog models across both `serving` and
+- `gateway models --discover` defaults to `--group all` (catalog models across both `serving` and
   `gateway`, skipping cells with a fresh `<7d` non-failed `reach.db` row unless `--all` is passed; pass `--full` for all
   workspace endpoints) and caches per-host Unity AI Gateway listings under `databricks:gateway:<host>` in
   `state/providers/served-cache.json`.

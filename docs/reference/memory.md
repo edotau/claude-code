@@ -204,7 +204,7 @@ files over 14 days go to `memory/archive/handoffs/` as before. Rotation is local
   writes until they pass (`workflow run --auto-memory --session <id>`).
 - **Pluggable backends (`internal/dbsqlx`):** `dbsqlx.Open` and `dbsqlx.OpenWith` provide optional `sqlite`, `chromem`,
   `pgvector`, and `memory` backends with OpenAI/Ollama embedders, document ingestion, token-budgeted `BuildContext`,
-  and bounded `GetHistory` (selected in workflow runs via `CLAUDE_MEMORY_PROVIDER`, `CLAUDE_MEMORY_CONNECTION`, and
+  and bounded `GetHistory` (selected in workflow runs via `CLAUDE_CODE_MEMORY_PROVIDER`, `CLAUDE_CODE_MEMORY_CONNECTION`, and
   `CLAUDE_EMBED_*`). Backends implement `memo.SchemaInitializer` (`InitSchema`), expose handle getters (`DB()`,
   `Schema()`, `Pool()`), and honor `memo.BackendConfig.Setup` (`memo.BackendSetup` / `dbsqlx.SetupHook`) for custom
   post-open setup or overriding schema migrations.
@@ -283,9 +283,8 @@ claude-code memory migrate [--apply] [--bank <dir>] [--db <path>] [--format text
 claude-code memory stale [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory index [--write] [--scopes [--apply]] [--bank <dir>] [--db <path>] [--max-rows N] [--format text|json]
 claude-code memory meditate [--apply] [--promote] [--dry-run] [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]
-claude-code memory update [--root <repo>] [--cwd <dir>] [--reflect [--apply] [--from-reports]] [--dream] [--bank <dir>] [--db <path>] [--format text|json]
+claude-code memory update [--root <repo>] [--reflect [--apply] [--from-reports]] [--dream] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory remember <text...|-> [--name N] [--type T] [--category C] [--into P] [--repo R] [--global] [--new] [--dry-run] [--description D] [--about kind:target]... [--format text|json]
-claude-code memory search <query...> [--limit N] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory handoff list [--repo R] [--all] [--format text|json]
 claude-code memory handoff done <name> [--repo R] [--bank <dir>] [--db <path>]
 claude-code memory handoff targets

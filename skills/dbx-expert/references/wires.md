@@ -95,7 +95,7 @@ or reasoning depth across native and translated wires.
 ```bash
 claude-code gateway resolve claude --pool databricks -p dev --model <plain-id> --format json
 claude-code gateway resolve gemini --pool ai-gateway -p dev --model <plain-id> --format json
-claude-code gateway models --discover --group all --mode subset
+claude-code gateway models --discover --group all
 claude-code gateway models -p dev --format json
 ```
 

@@ -77,9 +77,9 @@ change that adds a consumer of this kind.
 ## Wave-ordered lanes & comment sweeps
 
 - **Wave-ordered lane pipeline (`lane.CodegraphProgram`):** `claude-code agents worktree run <lane> [<paths>...]
-  [--target main] [--clean=true]` (alias `worktree wave`) executes `split -> create -> execute -> lane-gate -> enqueue
+  [--target main] [--clean=true]` executes `split -> create -> execute -> lane-gate -> enqueue
   -> sweep` natively in Go (`internal/dispatch/lane/wave_flow.go`).
-- **Graph-scoped comment cleanup (`workflow.DocSweepProgram`):** `claude-code clean --doc-sweep [--scan] [subtree...]
+- **Graph-scoped comment cleanup (`workflow.DocSweepProgram`):** `claude-code clean --doc-sweep [--dry-run] [subtree...]
   [--diff <range>] [--depth 1] [--tag <TAG>] [--land]` or `claude-code agents review simplify --doc-sweep [--fix]`
   expands touched files via `codegraph`, cleans comments across disjoint lanes, filters stale claims against live
   symbols, and indexes retained `[TAG]` reports in `memory/reports/`. Set `CLAUDE_CODE_DOC_SWEEP=1` (scan) or `auto`

@@ -42,7 +42,7 @@ func runPlanTrace(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("plan trace", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	stateDir := fs.String("state-dir", "", "state directory (default: the harness state directory)")
-	repo := fs.String("repo", "", "checkout root (default: the current checkout)")
+	repo := fs.String("root", "", "checkout root (default: the current checkout)")
 	format := fs.String("format", "text", "output format (text|json)")
 	usage := verb.SubUsage(fs, "<plan id>/<task id>")
 	pos, code := verb.ParseFlags(fs, args, streams, usage)

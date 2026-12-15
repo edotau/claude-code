@@ -86,7 +86,7 @@ Check `claude-code <verb> <subcommand> -h` for exact arguments; the commands bel
 | `agents status [--reap] [--dir D] [--peer P]` | List dispatch records; `--reap` marks dead `running` records `lost`. |
 | `agents dashboard --tree` / `agents trace [--dir D] [--peer P]` | Dispatch hierarchy (`dashboard --tree`) or timed span tree with token totals (`trace`). |
 | `agents abilities\|dashboard\|sync\|codemode` | Abilities, live TUI dashboard, skill sync, code mode. |
-| `agents msg\|claims\|asks\|failures` | Messages, advisory claims, owner asks, shared failures. |
+| `agents claims\|asks\|failures` | Advisory claims, owner asks, shared failures. |
 | `workflow builtins\|inspect\|run\|eval` | List builtins/tools, check stage bindings, execute/stream skills, run evals. |
 | `gateway resolve <agent> [--task "..."]` | Preview the lead hop, why it won and why other candidates were skipped. |
 | `doctor` | Diagnose path, vault, proxy and remote reachability problems when a route fails. |

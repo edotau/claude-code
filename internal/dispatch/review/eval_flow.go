@@ -45,7 +45,7 @@ func evaluateInputs() map[string]skilldoc.InputSpec {
 	return map[string]skilldoc.InputSpec{
 		"base":             {Type: "string", Default: ""},
 		"head":             {Type: "string", Default: "HEAD"},
-		"level":            {Type: "string", Default: "MEDIUM+", Enum: []string{"CRITICAL", "HIGH+", "MEDIUM+", "all"}},
+		"bar":              {Type: "string", Default: "MEDIUM+", Enum: []string{"CRITICAL", "HIGH+", "MEDIUM+", "all"}},
 		"max_findings":     {Type: "int", Default: 10},
 		"reviewers":        {Type: "int", Default: 1},
 		"focus":            {Type: "string", Default: ""},
@@ -81,7 +81,7 @@ func evalReviewStage() skilldoc.Stage {
 	return skilldoc.Stage{
 		Key: "review", Kind: skilldoc.StageBuiltin, Use: "review.run", Needs: []string{"scope"},
 		InputFrom: map[string]string{
-			"base": "scope.base", "head": "scope.head", "level": "inputs.level",
+			"base": "scope.base", "head": "scope.head", "bar": "inputs.bar",
 			"max_findings": "inputs.max_findings", "reviewers": "inputs.reviewers", "focus": "inputs.focus",
 			"no_llm": "inputs.no_llm", "check_overlap": "inputs.check_overlap", "next_files": "inputs.next_files",
 		},

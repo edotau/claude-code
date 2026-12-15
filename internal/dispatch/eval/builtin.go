@@ -251,10 +251,10 @@ func NewEngine(
 
 // OpenMemory opens the read-only memory bank or dbsqlx backend with session working memory.
 func OpenMemory(ctx context.Context, sessionID string) (memo.Store, func()) {
-	if provider := strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_PROVIDER")); provider != "" && provider != string(dbsqlx.ProviderSQLite) {
+	if provider := strings.TrimSpace(os.Getenv("CLAUDE_CODE_MEMORY_PROVIDER")); provider != "" && provider != string(dbsqlx.ProviderSQLite) {
 		cfg := dbsqlx.BackendConfig{
 			Provider:   dbsqlx.ProviderKind(provider),
-			Connection: strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_CONNECTION")),
+			Connection: strings.TrimSpace(os.Getenv("CLAUDE_CODE_MEMORY_CONNECTION")),
 			ReadOnly:   true,
 			Embedding: dbsqlx.EmbeddingConfig{
 				Provider: strings.TrimSpace(os.Getenv("CLAUDE_EMBED_PROVIDER")),

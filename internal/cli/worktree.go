@@ -42,11 +42,11 @@ func worktreeSpec() verb.Spec {
 			{Name: "create", Group: "LANES", Summary: "create a real branch and a worktree on its worktree/ branch", Run: runWorktreeCreate},
 			{Name: "gate", Group: "LANES", Summary: "run build and vet readiness gate in a lane or the current checkout", Run: runWorktreeGate},
 			{Name: "remove", Group: "LANES", Summary: "delete the lane's worktree, branch and refs", Run: runWorktreeRemove},
-			{Name: "status", Group: "LANES", Summary: "list lanes with ahead, behind, dirty and queued state", Run: runWorktreeStatus, Alias: "list"},
-			{Name: "sweep", Group: "LANES", Summary: "remove merged worktrees whose recorded owner process is dead", Run: runWorktreeSweep, Alias: "clean"},
+			{Name: "status", Group: "LANES", Summary: "list lanes with ahead, behind, dirty and queued state", Run: runWorktreeStatus},
+			{Name: "sweep", Group: "LANES", Summary: "remove merged worktrees whose recorded owner process is dead", Run: runWorktreeSweep},
 			{Name: "enqueue", Group: "TRAIN", Summary: "queue the lane's branch tip on the merge train", Run: runWorktreeEnqueue},
 			{Name: "land", Group: "TRAIN", Summary: "queue a lane if given, then run the merge train", Run: runWorktreeLand},
-			{Name: "run", Group: "TRAIN", Summary: "split paths into codegraph waves and run lane create, edit, gate, land and sweep", Run: runWorktreePipeline, Alias: "wave"},
+			{Name: "run", Group: "TRAIN", Summary: "split paths into codegraph waves and run lane create, edit, gate, land and sweep", Run: runWorktreePipeline},
 		},
 	}
 }

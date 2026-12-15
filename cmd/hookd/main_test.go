@@ -49,11 +49,6 @@ func TestRunEventsAndLegacyFlags(t *testing.T) {
 		prevIdx = idx
 	}
 
-	out.Reset()
-	run([]string{string(event.PreToolUse), "--safety-scan"}, strings.NewReader(""), &out, &errBuf)
-	if out.String() != emptyReply {
-		t.Errorf("--safety-scan stdout = %q, want %q", out.String(), emptyReply)
-	}
 	t.Setenv("CLAUDE_CODE_HOOK_AGENT", "gemini")
 	out.Reset()
 	run([]string{string(event.PreToolUse), "--async"}, strings.NewReader(""), &out, &errBuf)

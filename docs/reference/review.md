@@ -12,14 +12,14 @@ natively in Go (`internal/dispatch/review`, `review.EvaluateProgram` in `interna
 ```bash
 claude-code agents review run --format stream                                                    # single pass
 claude-code agents review run --no-llm --format stream                                           # static-only (~50ms, $0)
-claude-code agents review run --level HIGH+ --max-findings 8 --reviewers 2 --focus bugs,security # targeted deep pass
+claude-code agents review run --bar HIGH+ --max-findings 8 --reviewers 2 --focus bugs,security # targeted deep pass
 claude-code agents review run --async-fix --format stream                                        # HIGH+ inline, MEDIUM async
 claude-code agents review run --fix --max-async-rounds 3 --format tree                           # blocking+async Go loop
 claude-code agents review run --benchmark [<targets>...] --mode converge --delta-bps 100         # benchmark opt/regress loop
 claude-code agents review simplify [<paths>...] [--base main]                                    # size/nesting/comment check
 claude-code agents review simplify --doc-sweep [--fix] [--land] [<paths>...]                     # codegraph comment sweep
 claude-code agents review settle <patch-id> <finding-id>... --resolution fix --reason "<why>"    # settle open findings
-claude-code agents review fix [<patch-id>] --level MEDIUM --max-findings 10 --max-iter 3         # async single-lane loop
+claude-code agents review fix [<patch-id>] --bar MEDIUM --max-findings 10 --max-iter 3         # async single-lane loop
 claude-code agents review audit plan <plan.md>                                                   # READY | NEEDS CLARIFICATION
 claude-code agents review audit skill <dir|file>                                                 # SHIP | FIX REQUIRED
 claude-code agents review audit debt [<paths>...]                                                # ranked TODO/graph hotspots

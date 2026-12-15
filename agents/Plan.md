@@ -31,7 +31,7 @@ busy finishing another task (owner ruling, 2026-12-06).
 - **Steps 0–3 of `skills/problem-solving/SKILL.md`** applied to planning: classify, define done with its verification,
   gather evidence from the real code, commit to one recommendation (`## Procedure`).
 - **Plans directory resolution:** `claude-code paths plans` (`internal/platform/paths.ResolvePlans` using `PLANS_DIR`
-  and `PLAN_DRAFTS_DIR`; drafts live under `state/drafts/<repo name>/` and enter `plans/<repo name>/` only under
+  and `PLAN_DRAFTS_DIR`; drafts live under `plans/<repo name>/drafts/` and enter `plans/<repo name>/` only under
   their dated final name after an edit pass). Multi-part work starts as a dated plan (`rules/documentation.md`).
 - **Evidence-first wave splitting:** `claude-code graph impact`, `claude-code graph dependents`, and
   `claude-code graph split` for blast-radius analysis, downward layer verification (`internal/assets/layers.toml`), and

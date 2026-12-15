@@ -15,8 +15,8 @@ IDE work, rotate load evenly across:
 2. **Verified same-tier Databricks models** (`claude-opus-5-5`, `gpt-6-astra`, `gpt-6-1-sol`, `claude-sonnet-5-5` on
    `--pool databricks`, from `reach.db`) to offset `google·agy` Gemini usage.
 3. **Antigravity Orchestrator Gemini models** (`gemini-4-argon`, `gemini-4-carbon`, `gemini-4-neon` on `google·agy`,
-   tracked by `gemini-5h` / `gemini-weekly` and down-weighted by `0.5` when `--offset-gemini` is active).
-4. **Google API-key fallback (`google·gemini-api`)** — opt-in via `--include-gemini-api`, and auto-enabled whenever
+   tracked by `gemini-5h` / `gemini-weekly` and down-weighted by `0.5` unless `--no-offset-gemini` is set).
+4. **Google API-key fallback (`google·gemini-api`)** — opt-in via `--gemini-api`, and auto-enabled whenever
    `google·agy` subscription buckets are exhausted or signed out.
 
 ## CLI & TUI Commands
@@ -27,8 +27,8 @@ Pick and advance the persisted quota-weighted round-robin (`state/providers/ultr
 claude-code gateway ultra-rotate --format json
 claude-code gateway ultra-rotate --tier frontier          # frontier (default) | deep | standard
 claude-code gateway ultra-rotate --peek                   # preview next slot without advancing state
-claude-code gateway ultra-rotate --include-gemini-api     # include google·gemini-api alongside subscription pools
-claude-code gateway ultra-rotate --include-databricks=false
+claude-code gateway ultra-rotate --gemini-api             # include google·gemini-api alongside subscription pools
+claude-code gateway ultra-rotate --no-databricks
 ```
 
 In interactive Claude Code TUI sessions, `mods/dag-flow` exposes `/ultra-rotate [--peek] [--tier <tier>] [--no-databricks]`.

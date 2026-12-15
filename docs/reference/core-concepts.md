@@ -97,7 +97,7 @@ shared dispatch bounds (`workflow.BoundedExecutor`), working memory, and live st
   (`bank/graph.go`) and `memory recall --graph`. `bank.WorkingMemory` layers session-scoped notes over read-only
   `bank.Store` with LRU `SetMaxSessions` eviction and copy-on-write `ForkSession`/`CommitSession` isolation across
   `fan_out` slices (`--auto-memory`, `--session`). Optional `internal/dbsqlx` backends (`sqlite`, `chromem`, `pgvector`,
-  `memory` via `CLAUDE_MEMORY_PROVIDER`) add token-budgeted RAG `BuildContext` and `GetHistory`.
+  `memory` via `CLAUDE_CODE_MEMORY_PROVIDER`) add token-budgeted RAG `BuildContext` and `GetHistory`.
 - **Doc-configured exit loops (`loop:` frontmatter):** any workflow `SKILL.md` may declare
   `loop: {max_iter, until: [When...], unchanged: <ref>}`, executed inside one `Engine.Run` / `Engine.RunStream`:
   - Passes `iteration` (1-based `int`) and `prev` (previous round outputs) as input vars.

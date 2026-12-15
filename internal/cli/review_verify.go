@@ -17,7 +17,7 @@ func runReviewVerify(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("review verify", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	base := fs.String("base", "main", "compare working tree against merge base of this ref and HEAD")
-	repo := fs.String("repo", "", "repository (default: the current checkout)")
+	repo := fs.String("root", "", "checkout root (default: the current checkout)")
 	all := fs.Bool("all", false, "check the whole repository instead of touched files")
 	test := fs.Bool("test", false, "include go test -race on touched packages (or ./... with --all)")
 	format := fs.String("format", "text", "output format (text|json)")

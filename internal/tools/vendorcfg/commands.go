@@ -110,7 +110,7 @@ var harnessCommands = []HarnessCommand{
 		Description:  "Read unread peer agent messages or post to @agent / #room in the shared chatroom",
 		ArgumentHint: "[@name|#room <text>]",
 		Body: "Read or send peer agent chatroom messages matching `$ARGUMENTS`.\n\n" +
-			"- If `$ARGUMENTS` is empty: call `harness` MCP `chatroom_read` (or run `{{BIN}} agents msg`).\n" +
+			"- If `$ARGUMENTS` is empty: call `harness` MCP `chatroom_read` (or run `{{BIN}} chatroom`).\n" +
 			"- If `$ARGUMENTS` starts with `@name` or `#room` followed by text: call `harness` MCP `chatroom_send` (or run `{{BIN}} chatroom --to <target> --text <message>`).\n\n" +
 			"Report the unread messages or the sent message sequence number.",
 	},

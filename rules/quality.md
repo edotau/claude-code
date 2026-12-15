@@ -28,7 +28,7 @@ Enforce these caps in every Go file:
 - **Nesting depth:** `<= 4` levels (prefer guard clauses and early returns).
 - **Layering:** imports go strictly downward through `internal/assets/layers.toml`; no blank-import registration of
   local packages; no duplicate package directory names or stdlib-colliding package names.
-- **Secrets:** no hardcoded credentials, tokens, or debug dumps; sealed values live in `state/vault.db` and output
+- **Secrets:** no hardcoded credentials, tokens, or debug dumps; sealed values live in `state/vault-v1.db` and output
   redaction runs through `internal/platform/redact` (`hooks/mask`).
 
 `claude-code graph check` audits layer rules (`upward`, `sideways`, `skip`, `external`, `shape`, `unassigned`, `cycle`,

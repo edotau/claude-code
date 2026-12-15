@@ -60,7 +60,7 @@ func vaultSpec() verb.Spec {
 			{Name: "overlay", Group: "OVERLAYS", Summary: "get, set or remove a named JSON overlay", Run: runVaultOverlay},
 			{Name: "export", Group: "TRANSFER", Summary: "write entries to a new vault database that import accepts", Run: runVaultExport},
 			{Name: "import", Group: "TRANSFER", Summary: "copy entries from another vault database", Run: runVaultImport},
-			{Name: "pull", Alias: "fetch", Group: "TRANSFER", Summary: "fetch named entries from another tailnet machine's vault", Run: runVaultPull},
+			{Name: "pull", Group: "TRANSFER", Summary: "fetch named entries from another tailnet machine's vault", Run: runVaultPull},
 			{Name: "push", Group: "TRANSFER", Summary: "seal named entries in other tailnet machines' vaults", Run: runVaultPush},
 		},
 		// Bare vault (or flags only, e.g. --format json) lists every bucket, as the old harness did.

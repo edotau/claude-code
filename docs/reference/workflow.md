@@ -87,12 +87,12 @@ drafts across the CLI, hooks, and agent launchers:
 
 - **Environment variables & precedence:** CLI flag (`--plans-dir`, `--drafts-dir`) -> process environment (`PLANS_DIR`,
   `PLAN_DRAFTS_DIR`) -> vault environment (`claude-code vault set --env PLANS_DIR ...`) -> defaults by repository name
-  (`<config dir>/plans/<repo name>/` and `<config dir>/state/drafts/<repo name>/`; the name is origin's
+  (`<config dir>/plans/<repo name>/` and `<config dir>/plans/<repo name>/drafts/`; the name is origin's
   repository name, else the checkout folder's). Relative values resolve against the repository root.
 - **Fixed per session:** a session resolves both directories at startup and keeps them for the session lifetime.
 - **Naming and drafts:** finished plans in `plans/<repo name>/` use `YYYY-MM-DD-<slug>.md` and are listed in its
   `README.md` (`make docs WHAT=plan` reports unindexed or misnamed files and exits 0, R40). Unapproved drafts and
-  design-leaf outputs live under `state/drafts/<repo name>/`, never directly in the plans directory.
+  design-leaf outputs live under `plans/<repo name>/drafts/`, never directly in the plans directory.
 
 ```bash
 claude-code paths plans [--plans-dir <dir>] [--drafts-dir <dir>] [--root <dir>] [--format text|json]

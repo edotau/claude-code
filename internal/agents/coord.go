@@ -18,7 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/verb"
 )
 
-// coordValueFlags are the value flags of the agents msg, claims, asks and failures subcommands.
+// coordValueFlags are the value flags of the chatroom, claims, asks and failures subcommands.
 var coordValueFlags = []string{
 	"from", "format", "type", "limit", "poll", "kind", "holder", "agent-id", "session", "subject", "log", "actor", "to", "text",
 }
@@ -27,7 +27,7 @@ func openCoordStore() *coord.Store {
 	return coord.NewStore(paths.StateDir())
 }
 
-// --- coord msg ---
+// --- chatroom ---
 
 // coordMsgSchema versions the read/history JSON document; it matches the stored message records' schema.
 const coordMsgSchema = 2
@@ -39,15 +39,11 @@ type coordMsgArgs struct {
 	poll                         time.Duration
 }
 
-func runCoordMsg(ctx context.Context, args []string, streams verb.IO) int {
-	return runCoordChat(ctx, "agents msg", false, args, streams)
-}
-
 func runChatroom(ctx context.Context, args []string, streams verb.IO) int {
-	return runCoordChat(ctx, "chatroom", true, args, streams)
+	return runCoordChat(ctx, "chatroom", args, streams)
 }
 
-func runCoordChat(ctx context.Context, name string, chatroom bool, args []string, streams verb.IO) int {
+func runCoordChat(ctx context.Context, name string, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var a coordMsgArgs
@@ -72,9 +68,7 @@ func runCoordChat(ctx context.Context, name string, chatroom bool, args []string
 	if err != nil {
 		return verb.FailRuntime(streams, name, err)
 	}
-	if chatroom {
-		a, target = applyChatroomDefaults(a, target, text)
-	}
+	a, target = applyChatroomDefaults(a, target, text)
 	return dispatchCoordMsg(ctx, store, name, a, target, text, streams)
 }
 
@@ -159,21 +153,21 @@ func splitCoordTarget(pos []string) (target, text string) {
 
 func sendCoordMsg(store *coord.Store, a coordMsgArgs, target, text string, streams verb.IO) int {
 	if strings.TrimSpace(a.from) == "" {
-		fmt.Fprintln(streams.Err, "claude-code agents msg: --from is required to send")
+		fmt.Fprintln(streams.Err, "claude-code chatroom: --from is required to send")
 		return verb.ExitUsage
 	}
 	kind := subagents.MessageType(a.kind)
 	if !kind.IsValid() {
-		fmt.Fprintf(streams.Err, "claude-code agents msg: invalid --type %q\n", a.kind)
+		fmt.Fprintf(streams.Err, "claude-code chatroom: invalid --type %q\n", a.kind)
 		return verb.ExitUsage
 	}
 	target, err := msgDispatchTarget(target)
 	if err != nil {
-		return verb.FailRuntime(streams, "agents msg", err)
+		return verb.FailRuntime(streams, "chatroom", err)
 	}
 	sent, err := store.SendMessage(subagents.Message{From: a.from, To: target, Type: kind, Text: text})
 	if err != nil {
-		return verb.FailRuntime(streams, "agents msg", err)
+		return verb.FailRuntime(streams, "chatroom", err)
 	}
 	if a.format == "json" {
 		return verb.WriteJSONExit(streams, sent)
@@ -246,7 +240,7 @@ func followCoordMsgs(ctx context.Context, store *coord.Store, a coordMsgArgs, ta
 	for {
 		batch, err := nextFollowMsgs(store, a.all, target, a.from, &lastSeq)
 		if err != nil {
-			return verb.FailRuntime(streams, "agents msg", err)
+			return verb.FailRuntime(streams, "chatroom", err)
 		}
 		emit(batch)
 		select {
@@ -485,7 +479,7 @@ func runCoordAskLs(_ context.Context, args []string, streams verb.IO) int {
 
 // --- coord failures ---
 
-// runCoordFailures is the failure board; report/done are aliases of record/resolve, `doctor --failures` lists it too.
+// runCoordFailures is the failure board; `doctor --failures` lists it too.
 func runCoordFailures(ctx context.Context, args []string, streams verb.IO) int {
 	return verb.Dispatch(ctx, args, streams, verb.Spec{
 		Name:       "agents failures",
@@ -493,9 +487,9 @@ func runCoordFailures(ctx context.Context, args []string, streams verb.IO) int {
 		ValueFlags: coordValueFlags,
 		Commands: []verb.Command{
 			{Name: "claim", Group: "ACTIONS", Summary: "mark a failure as being worked on: <id> --actor A", Run: runCoordFailClaim},
-			{Name: "done", Group: "ACTIONS", Summary: "close a failure by id, with an optional note", Run: runCoordFailResolve, Alias: "resolve"},
+			{Name: "done", Group: "ACTIONS", Summary: "close a failure by id, with an optional note", Run: runCoordFailResolve},
 			{Name: "ls", Group: "ACTIONS", Summary: "list open failures, or every one with --all; the default", Run: RunCoordFailLs},
-			{Name: "report", Group: "ACTIONS", Summary: "record a failure: <summary> --kind K --subject S", Run: runCoordFailRecord, Alias: "record"},
+			{Name: "report", Group: "ACTIONS", Summary: "record a failure: <summary> --kind K --subject S", Run: runCoordFailRecord},
 		},
 		Fallback: RunCoordFailLs,
 	})

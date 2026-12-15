@@ -29,7 +29,7 @@ import (
 	"github.com/edotau/claude-code/internal/verb"
 )
 
-const gatewayDiscoverLine = "claude-code gateway models --discover [--provider P] [--profile P] [--group serving|gateway|all] [--full] [--mode subset|full] [--all] [--stream] [--format text|json]"
+const gatewayDiscoverLine = "claude-code gateway models --discover [--provider P] [--profile P] [--group serving|gateway|all] [--full] [--all] [--stream] [--format text|json]"
 
 // Discovery modes: subset verifies catalog models; full verifies all workspace endpoints. Both skip fresh cells.
 const (
@@ -71,23 +71,11 @@ type discoverCaller struct {
 	vaultPath string
 }
 
-func resolveDiscoverMode(fs *flag.FlagSet, mode string, full bool) (string, error) {
-	modeSet := false
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "mode" {
-			modeSet = true
-		}
-	})
+func discoverMode(full bool) string {
 	if full {
-		if modeSet && mode != discoverFull {
-			return "", errors.New("cannot combine --full with --mode subset")
-		}
-		mode = discoverFull
+		return discoverFull
 	}
-	if mode != discoverSubset && mode != discoverFull {
-		return "", fmt.Errorf("--mode must be subset or full, not %q", mode)
-	}
-	return mode, nil
+	return discoverSubset
 }
 
 func runGatewayDiscover(ctx context.Context, args []string, streams verb.IO) int {
@@ -97,8 +85,7 @@ func runGatewayDiscover(ctx context.Context, args []string, streams verb.IO) int
 	profile := fs.String("profile", "", "only this profile")
 	group := fs.String("group", discoverAll, "endpoint group to discover (serving|gateway|all)")
 	format := fs.String("format", "text", "output format (text|json)")
-	mode := fs.String("mode", discoverSubset, "subset: catalog models; full: all workspace endpoints")
-	full := fs.Bool("full", false, "shorthand for --mode full (all workspace endpoints)")
+	full := fs.Bool("full", false, "verify all workspace endpoints, not only catalog models")
 	every := fs.Bool("all", false, "re-probe every cell even when reach.db is fresh")
 	stream := fs.Bool("stream", false, "stream per-cell progress to stderr (or set CLAUDE_CODE_STREAM=1)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(gatewayDiscoverLine))
@@ -109,15 +96,10 @@ func runGatewayDiscover(ctx context.Context, args []string, streams verb.IO) int
 		fmt.Fprintf(streams.Err, "claude-code gateway discover: %v\n", err)
 		return verb.ExitUsage
 	}
-	effMode, err := resolveDiscoverMode(fs, *mode, *full)
-	if err != nil {
-		fmt.Fprintf(streams.Err, "claude-code gateway discover: %v\n", err)
-		return verb.ExitUsage
-	}
 	if code := verb.CheckTextJSON(streams, "gateway discover", pos, *format); code != -1 {
 		return code
 	}
-	opt := discoverOpts{mode: effMode, all: *every}
+	opt := discoverOpts{mode: discoverMode(*full), all: *every}
 	if verb.StreamEnabled(*stream) {
 		opt.progress = streams.Err
 	}

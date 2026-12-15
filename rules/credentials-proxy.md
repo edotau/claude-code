@@ -19,13 +19,13 @@ credential exposure labels (`internal/core/reach`), and the loopback proxy (`int
 
 ## Vault (`store/vault` and `claude-code vault`)
 
-`vault` is the single name for sealed credential, environment, and JSON overlay storage (`state/vault.db`). `secret` is
+`vault` is the single name for sealed credential, environment, and JSON overlay storage (`state/vault-v1.db`). `secret` is
 only the ordinary noun for one AES-256-GCM sealed value inside the vault (`@secret:<NAME>`). Nothing is named
 `secrets`: no package, hook module, CLI verb, or state file.
 
 | Topic | Rule |
 | --- | --- |
-| Storage buckets | `state/vault.db` holds four buckets: sealed `secrets` (AES-256-GCM with per-vault `vault_id` and `kid`), plain `env` (`--env`), named JSON `overlay` (`providers`, `models`, `routing`, `capabilities`, `shell-rules`), and `backups` |
+| Storage buckets | `state/vault-v1.db` holds four buckets: sealed `secrets` (AES-256-GCM with per-vault `vault_id` and `kid`), plain `env` (`--env`), named JSON `overlay` (`providers`, `models`, `routing`, `capabilities`, `shell-rules`), and `backups` |
 | Root key order | 32-byte key resolved via `CLAUDE_CODE_VAULT_KEY` -> OS keyring (`claude-code`) -> `key_command` -> generated key on `vault init`; `claude-code vault rotate-key` mints a new `kid` and re-seals all entries |
 | Source precedence | Provider auth (`internal/provider/auth`) resolves in order: process env -> sealed vault entry -> `auth.file` -> `auth.command` (cached 5 minutes, re-run on 401/403); `cli` profiles use the vendor CLI login. `auth.Cache` partitions in-memory and vault cache entries by `(LoginID, AuthKind)` (`token/<login>:<auth>` and `failure/<login>:<auth>`), so workspace `m2m` and `oauth` principals never overwrite or back off each other. A user sign-in whose refresh the provider refuses (`ErrNeedsLogin`) rests for one hour (`Slot.LoginHold`) while the paired service principal serves |
 | Child scrub | `internal/platform/proc` scrubs `CLAUDE_CODE_VAULT_KEY` and cross-vendor credentials from child environments; Anthropic credentials never pass to non-Claude external agents |
@@ -43,7 +43,7 @@ claude-code vault pull <NAME>... --from <host> [--format text|json]
 claude-code vault push <NAME>... --to <host,host> [--format text|json]
 ```
 
-`vault push` and `vault pull` (alias `vault fetch`) transfer only explicitly named `<NAME>...` entries (secret, else
+`vault push` and `vault pull` transfer only explicitly named `<NAME>...` entries (secret, else
 env) — never the whole vault, because environment-specific entries such as `REMOTE_HOST` differ by machine. Values
 travel over ssh stdin/stdout in memory only. On macOS over ssh, locked-keychain reads and seals delegate automatically
 through the login-session daemon's same-UID `mask.sock` (`POST /vault/key`, `POST /vault/seal`) without needing

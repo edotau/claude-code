@@ -96,7 +96,7 @@ func TestRunReviewFixDryRunReuseQueueCapAndMaxRoundDeferral(t *testing.T) {
 		return rep
 	}
 
-	r1 := runFix("--repo", repo, "--dry-run", "--level", "MEDIUM", "--max-findings", "2", "--format", "json", patchID)
+	r1 := runFix("--root", repo, "--dry-run", "--bar", "MEDIUM", "--max-findings", "2", "--format", "json", patchID)
 	if r1.Started || r1.PID != 0 || r1.Reused || len(r1.Actionable) != 2 {
 		t.Fatalf("first dry-run = %+v, want created lane, 2 capped actionable, no worker", r1)
 	}
@@ -104,14 +104,14 @@ func TestRunReviewFixDryRunReuseQueueCapAndMaxRoundDeferral(t *testing.T) {
 		t.Fatalf("ReadLoopState = (%+v, ok=%v, err=%v), want 2 open", st, ok, err)
 	}
 
-	r2 := runFix("--repo", repo, "--dry-run", "--level", "MEDIUM", "--max-findings", "2", "--format", "json", patchID)
+	r2 := runFix("--root", repo, "--dry-run", "--bar", "MEDIUM", "--max-findings", "2", "--format", "json", patchID)
 	if !r2.Reused || r2.Lane != r1.Lane {
 		t.Fatalf("second dry-run = %+v, want reused lane %s", r2, r1.Lane)
 	}
 
 	// Once round >= maxIter, non-blocking MEDIUM findings defer to techdebt while HIGH remains actionable.
 	seedReviewFixLedger(t, stateDir, repo, patchID, 3, findings)
-	r3 := runFix("--repo", repo, "--dry-run", "--level", "MEDIUM", "--max-iter", "3", "--format", "json", patchID)
+	r3 := runFix("--root", repo, "--dry-run", "--bar", "MEDIUM", "--max-iter", "3", "--format", "json", patchID)
 	if len(r3.Actionable) != 1 || r3.Actionable[0].ID != "f-high" || len(r3.DeferredTechdebt) != 2 {
 		t.Fatalf("max-round partition = (actionable=%+v, deferred=%+v), want 1 HIGH actionable + 2 MEDIUM deferred",
 			r3.Actionable, r3.DeferredTechdebt)
@@ -141,12 +141,12 @@ func TestRunReviewFixOverlapGateDefaultOffAndOptIn(t *testing.T) {
 		return rep
 	}
 
-	off := runFix("--repo", repo, "--dry-run", "--next-files", "app.go", "--format", "json", patchID)
+	off := runFix("--root", repo, "--dry-run", "--next-files", "app.go", "--format", "json", patchID)
 	if off.CheckOverlap || len(off.Held) != 0 || len(off.Actionable) != 2 {
 		t.Fatalf("default check-overlap=false = %+v, want CheckOverlap=false, 0 held, 2 actionable", off)
 	}
 
-	on := runFix("--repo", repo, "--dry-run", "--check-overlap", "--next-files", "app.go", "--format", "json", patchID)
+	on := runFix("--root", repo, "--dry-run", "--check-overlap", "--next-files", "app.go", "--format", "json", patchID)
 	if !on.CheckOverlap || len(on.Held) != 1 || on.Held[0].ID != "f-hit" ||
 		len(on.Actionable) != 1 || on.Actionable[0].ID != "f-disjoint" || len(on.OverlappingFiles) != 1 || on.OverlappingFiles[0] != "app.go" {
 		t.Fatalf("opt-in check-overlap=true = %+v, want f-hit held for the next task and f-disjoint left async", on)

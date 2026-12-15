@@ -44,17 +44,9 @@ func NewVerb(sync verb.Handler, tools ...verb.Verb) verb.Verb {
 	}
 }
 
-// NewDispatchVerbs returns top-level "ask" and "dispatch" shorthands forwarding to `agents dispatch`.
-func NewDispatchVerbs() []verb.Verb {
-	return []verb.Verb{
-		{Name: "ask", Summary: "resolve a route, bind abilities and run a task", Run: runAgentsDispatch},
-		{Name: "dispatch", Summary: "resolve a route, bind abilities and run a task", Run: runAgentsDispatch},
-	}
-}
-
 var agentsValueFlags = []string{
 	"agent", "agent-type", "agents-dir", "provider", "profile", "model", "runner", "tier", "effort", "pool", "fallback", "surface",
-	"scan-gate", "ability", "format", "dir", "workdir", "timeout", "max-turns", "retries", "role", "brief", "policy", "collector",
+	"scan-gate", "ability", "format", "dir", "workdir", "timeout", "max-turns", "retries",
 	"role", "brief", "context", "wave", "mode", "policy", "min-success", "provider-slots", "collector",
 	"parent", "session", "takeover", "vault",
 	"dispatch-id", "from", "type", "to", "text", "limit", "last", "poll",
@@ -90,9 +82,8 @@ func agentsSpec() verb.Spec {
 			{Name: "claims", Group: "ACTIONS", Summary: "add, remove or list advisory file, order and lane claims", Run: runCoordClaims},
 			{Name: "failures", Group: "ACTIONS", Summary: "report, claim, close or list shared failures", Run: runCoordFailures},
 			{Name: "chatroom", Group: "ACTIONS", Summary: "send (@to|#room text), watch history, or serve --mcp", Run: runChatroom},
-			{Name: "msg", Unlisted: true, Run: runCoordMsg},
 			{Name: "cancel", Group: "DISPATCH", Summary: "signal running dispatches to stop", Run: runAgentsCancel},
-			{Name: "dispatch", Group: "DISPATCH", Summary: "resolve a route, bind abilities and run a task", Run: runAgentsDispatch, Alias: "ask"},
+			{Name: "dispatch", Group: "DISPATCH", Summary: "resolve a route, bind abilities and run a task", Run: runAgentsDispatch},
 			{Name: "result", Group: "DISPATCH", Summary: "print a dispatch's record and streamed output", Run: runAgentsResult},
 			{Name: "steer", Group: "DISPATCH", Summary: "steer or interrupt a live held dispatch over its socket", Run: runAgentsSteer},
 			{Name: "tail", Group: "DISPATCH", Summary: "stream a dispatch's typed events log", Run: runAgentsTail},
@@ -100,15 +91,14 @@ func agentsSpec() verb.Spec {
 			{Name: "abilities", Group: "QUEUE", Summary: "list every agent's abilities and the harness implementations", Run: runAgentsAbilities},
 			{Name: "contracts", Group: "QUEUE", Summary: "list or close dispatch file-ownership contracts", Run: runAgentsContracts},
 			{Name: "dashboard", Group: "QUEUE", Summary: "live agents panels; --tree prints the dispatch tree alone", Run: runAgentsDashboard},
-			{Name: "tree", Unlisted: true, Run: runAgentsTreeRoute},
 			{Name: "status", Group: "QUEUE", Summary: "list dispatch records; --reap marks dead running ones", Run: runAgentsStatus},
 			{Name: "trace", Group: "QUEUE", Summary: "render a span tree with durations and token totals", Run: runAgentsTrace},
 			{Name: "codemode", Group: "SETUP", Summary: "show or pin CODEMODE, run a script (--exec), or serve MCP (--mcp)", Run: runAgentsCodemode},
-			{Name: "copy", Group: "SETUP", Args: "[<from>:<to>]", Summary: "copy MCP servers, skills, commands, subagents and rules between agents", Run: RunCopy, Alias: "migrate"},
+			{Name: "copy", Group: "SETUP", Args: "[<from>:<to>]", Summary: "copy MCP servers, skills, commands, subagents and rules between agents", Run: RunCopy},
 		},
 		Flags: []verb.HelpRow{
 			{Name: "--format", Summary: "output format: text or json"},
-			{Name: "--peer", Summary: "run dashboard --tree, status, wait, msg or dispatch on a paired remote host"},
+			{Name: "--peer", Summary: "run dashboard --tree, status, wait, chatroom or dispatch on a paired remote host"},
 		},
 	}
 }

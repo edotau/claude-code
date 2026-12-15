@@ -43,7 +43,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
 	if listed(eventName, agent, stdout, stderr) || ranAside(args, stdin, stdout, stderr) {
 		return
 	}
-	if len(args) > 1 && slices.ContainsFunc(args[1:], func(f string) bool { return f == "--safety-scan" || f == "--async" }) {
+	if len(args) > 1 && slices.Contains(args[1:], "--async") {
 		emit(stdout, stderr, emptyFor(agent, eventName))
 		return
 	}

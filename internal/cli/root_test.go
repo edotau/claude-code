@@ -71,8 +71,8 @@ func TestAppMenuAndCompletion(t *testing.T) {
 	if code := app.Run(context.Background(), []string{"menu", "--format", "yaml"}, streams); code != verb.ExitUsage {
 		t.Errorf("invalid menu format = %d, want ExitUsage", code)
 	}
-	if code := app.Run(context.Background(), []string{"menu", "--pick"}, verb.IO{In: strings.NewReader("alpha\n"), Out: &out, Err: &errBuf}); code != verb.ExitOK || !ran {
-		t.Errorf("menu --pick: code=%d ran=%v", code, ran)
+	if code := app.Run(context.Background(), []string{"--menu"}, verb.IO{In: strings.NewReader("alpha\n"), Out: &out, Err: &errBuf}); code != verb.ExitOK || !ran {
+		t.Errorf("--menu: code=%d ran=%v", code, ran)
 	}
 	out.Reset()
 	if code := app.Run(context.Background(), []string{"__complete", "al"}, streams); code != verb.ExitOK || strings.TrimSpace(out.String()) != "alpha" {

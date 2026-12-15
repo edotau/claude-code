@@ -77,7 +77,7 @@ type modelRows struct {
 	Rows   []modelRow `json:"rows"`
 }
 
-const gatewayModelsLine = "claude-code gateway models [--group serving|gateway|all|tier] [--discover [--full] [--all] [--mode subset|full] [--stream]] [--provider P] [--profile P] [--format text|json]"
+const gatewayModelsLine = "claude-code gateway models [--group serving|gateway|all|tier] [--discover [--full] [--all] [--stream]] [--provider P] [--profile P] [--format text|json]"
 
 func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("gateway models", flag.ContinueOnError)
@@ -87,8 +87,7 @@ func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 	format := fs.String("format", "text", "output format (text|json)")
 	discover := fs.Bool("discover", false, "verify catalog models across serving and gateway (skips fresh reach.db rows)")
 	group := fs.String("group", discoverAll, "endpoint group (serving|gateway|all); tier lists ready chat models across profiles")
-	mode := fs.String("mode", discoverSubset, "with --discover: subset (catalog models) or full (all workspace endpoints)")
-	full := fs.Bool("full", false, "with --discover: shorthand for --mode full (verify all workspace endpoints)")
+	full := fs.Bool("full", false, "with --discover: verify all workspace endpoints, not only catalog models")
 	every := fs.Bool("all", false, "with --discover: re-probe every cell even when reach.db is fresh")
 	stream := fs.Bool("stream", false, "with --discover: stream per-cell progress to stderr (or set CLAUDE_CODE_STREAM=1)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(gatewayModelsLine))
@@ -103,12 +102,7 @@ func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 		return verb.ExitUsage
 	}
 	if *discover {
-		effMode, err := resolveDiscoverMode(fs, *mode, *full)
-		if err != nil {
-			fmt.Fprintf(streams.Err, "claude-code gateway models: %v\n", err)
-			return verb.ExitUsage
-		}
-		return runGatewayDiscover(ctx, forwardDiscoverArgs(*format, *group, effMode, *provider, *profile, *every, *stream), streams)
+		return runGatewayDiscover(ctx, forwardDiscoverArgs(*format, *group, *provider, *profile, *full, *every, *stream), streams)
 	}
 	return listGatewayModels(ctx, *provider, *profile, *group, *format, streams)
 }
@@ -137,8 +131,11 @@ func listGatewayModels(ctx context.Context, provider, profile, group, format str
 	return verb.ExitOK
 }
 
-func forwardDiscoverArgs(format, group, mode, provider, profile string, every, stream bool) []string {
-	forward := []string{"--format", format, "--group", group, "--mode", mode}
+func forwardDiscoverArgs(format, group, provider, profile string, full, every, stream bool) []string {
+	forward := []string{"--format", format, "--group", group}
+	if full {
+		forward = append(forward, "--full")
+	}
 	if every {
 		forward = append(forward, "--all")
 	}

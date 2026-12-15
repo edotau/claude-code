@@ -81,7 +81,7 @@ claude-code gateway resolve opencode --pool databricks  # inspect the resolved r
 claude-code agents dispatch -- "Review this branch."    # dispatch a task across ready tier slots
 claude-code agents dashboard                            # live view of dispatches, lanes, proxy, vault, usage
 claude-code workflow run evaluate-code --format tree    # run a declarative SKILL.md workflow
-claude-code memory search <terms>                       # search the shared memory bank
+claude-code memory recall <terms>                       # search the shared memory bank
 claude-code graph stats                                 # inspect the repository codegraph
 ```
 

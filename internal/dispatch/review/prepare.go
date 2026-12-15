@@ -242,12 +242,11 @@ func simplifyGoFindings(ctx context.Context, repo string, goAbs []string) ([]ana
 
 const DefaultMaxFindings = 10
 
-func ParseSeverityBar(bar, level string) (status.Severity, error) {
-	raw := cmp.Or(level, bar)
-	if raw == "" {
+func ParseSeverityBar(bar string) (status.Severity, error) {
+	if bar == "" {
 		return status.SeverityMedium, nil
 	}
-	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	switch strings.ToUpper(strings.TrimSpace(bar)) {
 	case "CRITICAL":
 		return status.SeverityCritical, nil
 	case "HIGH", "HIGH+":
@@ -257,7 +256,7 @@ func ParseSeverityBar(bar, level string) (status.Severity, error) {
 	case "LOW", "ALL":
 		return status.SeverityLow, nil
 	default:
-		return "", fmt.Errorf("unknown severity level %q", raw)
+		return "", fmt.Errorf("unknown severity bar %q", bar)
 	}
 }
 

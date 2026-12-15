@@ -31,8 +31,8 @@ func NewMemoryVerb() verb.Verb {
 }
 
 var memoryValueFlags = []string{
-	"bank", "db", "file", "format", "repo", "project", "category", "into", "path", "limit", "max-bytes", "root", "cwd",
-	"trigger", "max-rows", "name", "type", "about", "description", "env-file", "min-age", "remote", "cache-remote",
+	"bank", "db", "file", "format", "repo", "project", "category", "into", "path", "limit", "max-bytes", "root",
+	"max-rows", "name", "type", "about", "description", "env-file", "min-age", "remote", "cache-remote",
 	"restore",
 }
 
@@ -53,7 +53,6 @@ func memorySpec() verb.Spec {
 			{Name: "handoff", Group: "NOTES", Summary: "list, close or address plan handoffs (list|done|targets)", Run: runMemoryHandoff},
 			{Name: "recall", Group: "NOTES", Summary: "search and rank notes by lexical, code-link and scope signals", Run: runMemoryRecall},
 			{Name: "remember", Group: "NOTES", Summary: "save a note and reindex", Run: runMemoryRemember},
-			{Name: "search", Group: "NOTES", Summary: "ranked note search", Run: runMemorySearch},
 		},
 		Flags: []verb.HelpRow{
 			{Name: "--bank", Summary: "memory bank directory"},
@@ -264,8 +263,8 @@ func runSemanticSignal(ctx context.Context, store *bank.Store, query, repo strin
 		}
 	}
 	cfg := dbsqlx.BackendConfig{
-		Provider:   dbsqlx.ProviderKind(strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_PROVIDER"))),
-		Connection: strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_CONNECTION")),
+		Provider:   dbsqlx.ProviderKind(strings.TrimSpace(os.Getenv("CLAUDE_CODE_MEMORY_PROVIDER"))),
+		Connection: strings.TrimSpace(os.Getenv("CLAUDE_CODE_MEMORY_CONNECTION")),
 		Embedding:  embedCfg,
 	}
 	hits, err := dbsqlx.SemanticRank(ctx, cfg, docs, query, limit)
@@ -563,38 +562,6 @@ func newBankFlagSet(name string, bf *bankFlags) *flag.FlagSet {
 	return fs
 }
 
-const memorySearchLine = "claude-code memory search <query...> [--limit N] [--bank <dir>] [--db <path>] [--format text|json]"
-
-// runMemorySearch is recall with a required query and no scope boosts.
-func runMemorySearch(ctx context.Context, args []string, streams verb.IO) int {
-	var bf bankFlags
-	fs := newBankFlagSet("memory search", &bf)
-	limit := fs.Int("limit", 5, "maximum hits returned")
-	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(memorySearchLine))
-	if code != -1 {
-		return code
-	}
-	query := strings.TrimSpace(strings.Join(pos, " "))
-	if query == "" || *limit < 0 || (bf.format != "text" && bf.format != "json") {
-		verb.UsageLine(memorySearchLine)(streams.Err)
-		return verb.ExitUsage
-	}
-	store, err := openBank(ctx, bf.bankDir, bf.dbPath)
-	if err != nil {
-		return verb.FailRuntime(streams, "memory search", err)
-	}
-	defer func() { _ = store.Close() }()
-	res, err := store.Recall(ctx, memo.RecallRequest{Query: query, Limit: *limit})
-	if err != nil {
-		return verb.FailRuntime(streams, "memory search", err)
-	}
-	if bf.format == "json" {
-		return verb.WriteJSONExit(streams, res)
-	}
-	formatRecallText(streams.Out, res)
-	return verb.ExitOK
-}
-
 const memoryRememberLine = "claude-code memory remember <text...|-> [--name N] [--type T] [--category C]\n" +
 	"       [--into P] [--repo R] [--global] [--new] [--dry-run] [--description D] [--about kind:target]...\n" +
 	"       [--bank <dir>] [--db <path>] [--format text|json]"
@@ -778,19 +745,17 @@ type memoryUpdateReport struct {
 	Stale        []memo.StaleLink `json:"stale"`
 }
 
-const memoryUpdateLine = "claude-code memory update [--root <repo>] [--cwd <dir>] [--reflect [--apply] [--from-reports]]\n" +
-	"       [--dream] [--trigger <name>] [--bank <dir>] [--db <path>] [--format text|json]"
+const memoryUpdateLine = "claude-code memory update [--root <dir>] [--reflect [--apply] [--from-reports]]\n" +
+	"       [--dream] [--bank <dir>] [--db <path>] [--format text|json]"
 
 func runMemoryUpdate(ctx context.Context, args []string, streams verb.IO) int {
 	var bf bankFlags
 	fs := newBankFlagSet("memory update", &bf)
 	rootFlag := fs.String("root", "", "repository root directory")
-	cwdFlag := fs.String("cwd", "", "alias for --root (LaunchAgent compatibility)")
 	reflectFlag := fs.Bool("reflect", false, "preview (or --apply) captured learnings from candidates.jsonl and reports/")
 	applyFlag := fs.Bool("apply", false, "with --reflect, write reflected notes/feedback and advance reflect.json")
 	fromReports := fs.Bool("from-reports", true, "with --reflect, also extract findings from recent curated reports/")
 	dream := fs.Bool("dream", false, "run scheduled meditate --apply consolidation pass")
-	_ = fs.String("trigger", "", "trigger source label (compatibility)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(memoryUpdateLine))
 	if code != -1 {
 		return code
@@ -798,7 +763,7 @@ func runMemoryUpdate(ctx context.Context, args []string, streams verb.IO) int {
 	if code := verb.CheckTextJSON(streams, "memory update", pos, bf.format); code != -1 {
 		return code
 	}
-	root := paths.RepoRootOrDir(cmp.Or(*rootFlag, *cwdFlag))
+	root := paths.RepoRootOrDir(*rootFlag)
 	if *dream {
 		return forwardMemoryDream(ctx, bf, root, streams)
 	}

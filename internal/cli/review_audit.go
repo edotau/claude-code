@@ -133,7 +133,7 @@ func loadSkillAuditDoc(target string) (*skilldoc.Doc, error) {
 func runReviewAuditDebt(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("review audit debt", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	repo := fs.String("repo", "", "repository (default: the current checkout)")
+	repo := fs.String("root", "", "checkout root (default: the current checkout)")
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "[paths...]"))
 	if code != -1 {

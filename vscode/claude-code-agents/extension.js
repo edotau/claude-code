@@ -207,7 +207,7 @@ class TasksViewProvider {
     this.activatedAt = Date.now();
     this.restoreTo = []; // view types to re-focus when the editor tab / window closes
     this.jira = { sort: (context && context.workspaceState.get('tasks.jiraSort')) || null, statuses: [], sprint: !!(context && context.workspaceState.get('tasks.jiraSprint')), favourites: [], statusOrder: {} };
-    this.worktrees = []; // `claude-code worktree list --format json` for the first workspace folder
+    this.worktrees = []; // `claude-code worktree status --format json` for the first workspace folder
     this.worktreesAt = 0;
     this.exec = (binary, argv, cwd) => runBinary(binary, [binary, ...argv], cwd); // seam for tests
     this.storeSecret = (binary, name, value) => runBinary(binary, [binary, 'vault', 'set', '--path', vault.vaultPath(), name], undefined, value); // seam for tests

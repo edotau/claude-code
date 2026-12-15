@@ -44,7 +44,6 @@ func DefaultApp(gb GraphBackend) *App {
 	cleanVerb := NewCleanVerbWithGraph(gb)
 	tools := []verb.Verb{
 		NewCtxVerb(),
-		NewDocSweepVerb(gb),
 		NewGraphVerb(gb),
 		NewIndexVerb(),
 		NewMemoryVerb(),
@@ -56,7 +55,6 @@ func DefaultApp(gb GraphBackend) *App {
 	}
 	agentTools := append(append([]verb.Verb(nil), tools...), cleanVerb)
 	hidden := append(tools, agents.NewVerb(runAgentsSync, agentTools...), NewStatuslineVerb())
-	hidden = append(hidden, agents.NewDispatchVerbs()...)
 	return NewApp(append(gateway.NewLaunchVerbs(),
 		gateway.NewDesktopVerb(),
 		gateway.NewVaultVerb(),
@@ -111,12 +109,6 @@ func (a *App) Run(ctx context.Context, args []string, streams verb.IO) int {
 		return verb.ExitOK
 	case "menu", "--menu":
 		return a.runMenu(ctx, first == "--menu", args[1:], streams)
-	case "theme":
-		if len(args) > 1 && args[1] == "statusline" {
-			if v, ok := a.byName["statusline"]; ok {
-				return v.Run(ctx, args[2:], streams)
-			}
-		}
 	case "version", "--version", "-v":
 		stamp := paths.BuildStamp
 		if stamp == "" {
@@ -153,21 +145,17 @@ func (a *App) menuItems() []tui.Item {
 	return items
 }
 
-// runMenu prints the grouped command menu; `--menu` (prompt true) or --pick prompts for one and runs it.
+// runMenu prints the grouped command menu; `--menu` (prompt true) prompts for one and runs it.
 func (a *App) runMenu(ctx context.Context, prompt bool, args []string, streams verb.IO) int {
 	if prompt {
 		return a.pickFromMenu(ctx, args, streams)
 	}
 	fs := flag.NewFlagSet("menu", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	pick := fs.Bool("pick", false, "prompt for a command and run it")
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine("claude-code menu [--pick] [--format text|json]"))
+	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine("claude-code menu [--format text|json]"))
 	if code != -1 {
 		return code
-	}
-	if *pick {
-		return a.pickFromMenu(ctx, pos, streams)
 	}
 	if code := verb.CheckTextJSON(streams, "menu", pos, *format); code != -1 {
 		return code

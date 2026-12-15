@@ -64,7 +64,7 @@ function mentionMatchers(item) {
   return [new RegExp(`(?:^|[^a-z0-9])issue-${n}(?![0-9])`), new RegExp(`(?:^|[^a-z0-9])pr-${n}(?![0-9])`), new RegExp(`-${n}(?![0-9])`)];
 }
 
-/** The `worktree list --format json` entry attached to `item`: exact branch, else a key/number mention in branch or path. */
+/** The `worktree status --format json` entry attached to `item`: exact branch, else a key/number mention in branch or path. */
 function findAttached(worktrees, item) {
   const list = (Array.isArray(worktrees) ? worktrees : []).filter((w) => w && w.Exists !== false);
   const branch = branchNameFor(item);

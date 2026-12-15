@@ -91,7 +91,7 @@ export const agentName = async (host: Host): Promise<string> => {
 }
 
 export const readMessages = async (host: Host, from: string): Promise<Result<readonly ChatMessage[]>> => {
-  const doc = await runDocument(host, ['agents', 'msg', '--from', from, '--format', 'json'], MSG_SCHEMAS)
+  const doc = await runDocument(host, ['chatroom', '--from', from, '--format', 'json'], MSG_SCHEMAS)
   return doc.ok ? { ok: true, value: messagesOf(doc.value) } : doc
 }
 

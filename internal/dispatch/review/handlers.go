@@ -41,7 +41,6 @@ type reviewRunIn struct {
 	Head         string              `json:"head"`
 	AuthorFamily string              `json:"author_family"`
 	Bar          string              `json:"bar"`
-	Level        string              `json:"level"`
 	MaxFindings  int                 `json:"max_findings"`
 	Reviewers    int                 `json:"reviewers"`
 	Families     workflow.StringList `json:"families"`
@@ -179,7 +178,7 @@ func scopeOutFromPreflight(pre *Preflight, in reviewScopeIn, author string) Scop
 }
 
 func runReviewTriageBuiltin(ctx context.Context, in TriageIn, q graph.Querier) (TriageOut, error) {
-	bar, err := ParseSeverityBar(in.Bar, in.Level)
+	bar, err := ParseSeverityBar(in.Bar)
 	if err != nil {
 		return TriageOut{}, err
 	}
@@ -228,7 +227,7 @@ func runReviewStampBuiltin(ctx context.Context, in StampIn) (StampOut, error) {
 func runReviewRunBuiltin(
 	ctx context.Context, in reviewRunIn, deps BuiltinDeps, cache *PreflightCache,
 ) (RunOut, error) {
-	bar, err := ParseSeverityBar(in.Bar, in.Level)
+	bar, err := ParseSeverityBar(in.Bar)
 	if err != nil {
 		return RunOut{}, err
 	}

@@ -114,9 +114,14 @@ func taskText(out any) string {
 			}
 		}
 	}
-	raw, err := json.MarshalIndent(out, "", " ")
+	raw, err := json.Marshal(out)
 	if err != nil || string(raw) == "null" {
 		return ""
+	}
+	if len(raw) > minTaskPreviewBytes {
+		if lines, err := json.MarshalIndent(out, "", " "); err == nil {
+			return string(lines)
+		}
 	}
 	return string(raw)
 }

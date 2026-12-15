@@ -13,37 +13,8 @@ import (
 	"github.com/edotau/claude-code/internal/workflow"
 )
 
-// NewDocSweepVerb returns the typed "doc-sweep" verb for graph-scoped docstring cleanup and scanning.
-func NewDocSweepVerb(gb GraphBackend) verb.Verb {
-	if gb == nil {
-		gb = defaultGraphBackend()
-	}
-	return verb.FromSpec("sweep comments/docstrings via codegraph lanes and write stale-filtered [TAG] memory reports",
-		func() verb.Spec { return docSweepSpec(gb) })
-}
-
-var docSweepValueFlags = []string{
-	"subtree", "diff", "depth", "max-lanes", "tag", "slug", "target", "eval-skills", "format", "workdir", "pool-profile", "agent-type",
-}
-
-func docSweepSpec(gb GraphBackend) verb.Spec {
-	return verb.Spec{
-		Name:       "doc-sweep",
-		Synopsis:   []string{"[run|scan] [subtree...] [flags]"},
-		ValueFlags: docSweepValueFlags,
-		Commands: []verb.Command{
-			{Name: "scan", Group: "AUDIT", Summary: "read-only codegraph-expanded comment and docstring violation scan",
-				Run: func(ctx context.Context, a []string, s verb.IO) int { return runDocSweepScan(ctx, gb, a, s) }},
-			{Name: "run", Group: "WORKFLOW", Summary: "execute the typed doc-sweep workflow across disjoint worktree lanes",
-				Run: func(ctx context.Context, a []string, s verb.IO) int { return runDocSweepWorkflow(ctx, gb, a, s) }},
-		},
-		Fallback: func(ctx context.Context, a []string, s verb.IO) int { return runDocSweepWorkflow(ctx, gb, a, s) },
-		Bare:     true,
-	}
-}
-
 func runDocSweepScan(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
-	fs := flag.NewFlagSet("doc-sweep scan", flag.ContinueOnError)
+	fs := flag.NewFlagSet("clean --doc-sweep --dry-run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	subtreeFlag := fs.String("subtree", "", "comma-separated subtree directories, files, or packages")
 	diffRef := fs.String("diff", "", "git diff range to seed subtree targets (e.g. main..HEAD)")
@@ -54,7 +25,7 @@ func runDocSweepScan(ctx context.Context, gb GraphBackend, args []string, stream
 	if code != -1 {
 		return code
 	}
-	if code := verb.CheckTextJSON(streams, "doc-sweep scan", nil, *format); code != -1 {
+	if code := verb.CheckTextJSON(streams, "clean --doc-sweep --dry-run", nil, *format); code != -1 {
 		return code
 	}
 	subtrees := mergeSubtreeArgs(*subtreeFlag, pos)
@@ -62,7 +33,7 @@ func runDocSweepScan(ctx context.Context, gb GraphBackend, args []string, stream
 		Root: *workdir, Subtree: subtrees, Diff: *diffRef, Depth: depth, DryRun: true,
 	})
 	if err != nil {
-		return verb.FailRuntime(streams, "doc-sweep scan", err)
+		return verb.FailRuntime(streams, "clean --doc-sweep --dry-run", err)
 	}
 	checkRep := analyze.CommentScanReport{
 		Passed: true, DirtyFiles: []string{}, Violations: []analyze.CommentSpan{}, Spans: []analyze.CommentSpan{},
@@ -70,7 +41,7 @@ func runDocSweepScan(ctx context.Context, gb GraphBackend, args []string, stream
 	if len(scope.DirtyFiles) > 0 {
 		checkRep, err = analyze.CheckComments(ctx, analyze.CommentScanOptions{Root: scope.Root, Paths: scope.DirtyFiles})
 		if err != nil {
-			return verb.FailRuntime(streams, "doc-sweep scan", err)
+			return verb.FailRuntime(streams, "clean --doc-sweep --dry-run", err)
 		}
 	}
 	return writeDocSweepScan(streams, *format, scope, checkRep)
@@ -93,7 +64,7 @@ func writeDocSweepScan(streams verb.IO, format string, scope docsweep.ScopeOut, 
 }
 
 func runDocSweepWorkflow(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
-	fs := flag.NewFlagSet("doc-sweep run", flag.ContinueOnError)
+	fs := flag.NewFlagSet("clean --doc-sweep", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var opts workflow.RunOpts
 	subtreeFlag := fs.String("subtree", "", "comma-separated subtree directories, files, or packages")
@@ -115,7 +86,7 @@ func runDocSweepWorkflow(ctx context.Context, gb GraphBackend, args []string, st
 		return code
 	}
 	if opts.Format != "text" && opts.Format != "tree" && opts.Format != "json" && opts.Format != "stream" {
-		fmt.Fprintf(streams.Err, "claude-code doc-sweep: unsupported --format %q\n", opts.Format)
+		fmt.Fprintf(streams.Err, "claude-code clean --doc-sweep: unsupported --format %q\n", opts.Format)
 		return verb.ExitUsage
 	}
 	doc, err := loadWorkflowProgram("doc-sweep")

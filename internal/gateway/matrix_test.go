@@ -2,8 +2,6 @@ package gateway
 
 import (
 	"context"
-	"flag"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -330,18 +328,9 @@ func TestSkipFreshHonoredInSubsetAndBypassedByAll(t *testing.T) {
 	}
 }
 
-func TestResolveDiscoverModeAndCountsMerge(t *testing.T) {
-	fs := flag.NewFlagSet("test", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	mode := fs.String("mode", discoverSubset, "")
-	full := fs.Bool("full", false, "")
-	_ = fs.Parse([]string{"--full"})
-	if got, err := resolveDiscoverMode(fs, *mode, *full); err != nil || got != discoverFull {
-		t.Fatalf("resolveDiscoverMode(--full) = (%q, %v), want full", got, err)
-	}
-	_ = fs.Parse([]string{"--full", "--mode", "subset"})
-	if _, err := resolveDiscoverMode(fs, *mode, *full); err == nil {
-		t.Fatal("resolveDiscoverMode(--full --mode subset) = nil, want conflict error")
+func TestDiscoverModeAndCountsMerge(t *testing.T) {
+	if discoverMode(true) != discoverFull || discoverMode(false) != discoverSubset {
+		t.Fatal("discoverMode must map --full to full and its absence to subset")
 	}
 
 	dst := map[string]*callCounts{"databricks·dev": {called: 3, skipped: 2}}

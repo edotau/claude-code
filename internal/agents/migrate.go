@@ -147,7 +147,7 @@ func vendorNames() string {
 	return strings.Join(names, "|")
 }
 
-// RunCopy handles `claude-code agents copy` (and its quiet `migrate` alias).
+// RunCopy handles `claude-code agents copy` .
 func RunCopy(ctx context.Context, args []string, streams verb.IO) int {
 	return RunCopyUnder("agents copy")(ctx, args, streams)
 }

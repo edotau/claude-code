@@ -64,7 +64,7 @@ type cleanReport struct {
 
 func cleanUsage(fs *flag.FlagSet) func(io.Writer) {
 	return func(w io.Writer) {
-		verb.WriteHelpPage(w, "clean", []string{"[flags]", "--doc-sweep [--scan|--dry-run] [subtree...] [flags]"}, verb.FlagItems(verb.FlagRows(fs)), []string{
+		verb.WriteHelpPage(w, "clean", []string{"[flags]", "--doc-sweep [--dry-run] [subtree...] [flags]"}, verb.FlagItems(verb.FlagRows(fs)), []string{
 			"Sweeps under the state directory: temp files older than 1h, sockets with",
 			"no listener, pid files of dead processes, cache files older than 7 days.",
 			"Pass --doc-sweep to scan or clean comments/docstrings via codegraph lanes.",
@@ -78,7 +78,6 @@ func runCleanWith(ctx context.Context, gb GraphBackend, args []string, streams v
 	dryRun := flags.Bool("dry-run", false, "list candidates without deleting (or scan only with --doc-sweep)")
 	format := flags.String("format", "text", "output format (text|json; tree|stream with --doc-sweep)")
 	docSweep := flags.Bool("doc-sweep", false, "sweep comments/docstrings via codegraph lanes instead of state files")
-	scanOnly := flags.Bool("scan", false, "read-only comment scan when --doc-sweep is set")
 	subtree := flags.String("subtree", "", "comma-separated subtree targets for --doc-sweep")
 	diffRef := flags.String("diff", "", "git diff range for --doc-sweep (e.g. main..HEAD)")
 	depth := flags.Int("depth", 1, "codegraph impact depth for --doc-sweep")
@@ -97,7 +96,7 @@ func runCleanWith(ctx context.Context, gb GraphBackend, args []string, streams v
 	}
 	if *docSweep {
 		return dispatchCleanDocSweep(ctx, gb, cleanDocSweepArgs{
-			scan: *scanOnly || *dryRun, dryRun: *dryRun, subtree: *subtree, diffRef: *diffRef,
+			dryRun: *dryRun, subtree: *subtree, diffRef: *diffRef,
 			depth: *depth, maxLanes: *maxLanes, tag: *tag, slug: *slug, target: *target,
 			land: *land, evalSkills: *evalSkills, format: *format, workdir: *workdir,
 			poolProfile: *poolProfile, agentType: *agentType, pos: pos,
@@ -110,7 +109,6 @@ func runCleanWith(ctx context.Context, gb GraphBackend, args []string, streams v
 }
 
 type cleanDocSweepArgs struct {
-	scan        bool
 	dryRun      bool
 	subtree     string
 	diffRef     string
@@ -129,7 +127,7 @@ type cleanDocSweepArgs struct {
 }
 
 func dispatchCleanDocSweep(ctx context.Context, gb GraphBackend, a cleanDocSweepArgs, streams verb.IO) int {
-	if a.scan {
+	if a.dryRun {
 		scanArgs := []string{"--depth", strconv.Itoa(a.depth), "--format", a.format}
 		if a.subtree != "" {
 			scanArgs = append(scanArgs, "--subtree", a.subtree)

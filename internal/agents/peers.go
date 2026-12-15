@@ -196,18 +196,16 @@ func runAgentsPeer(ctx context.Context, sub, peer string, args []string, streams
 	switch sub {
 	case "dashboard":
 		return peerTree(ctx, c, args, streams)
-	case "tree": // the spelling a session started before the fold still sends: the same call with --tree
-		return peerTree(ctx, c, append([]string{"--tree"}, args...), streams)
 	case "status":
 		return peerStatus(ctx, c, args, streams)
 	case "wait":
 		return peerWait(ctx, c, args, streams)
-	case "chatroom", "msg":
+	case "chatroom":
 		return peerMsg(ctx, c, args, streams)
-	case "dispatch", "ask":
+	case "dispatch":
 		return peerDispatch(ctx, c, args, streams)
 	}
-	fmt.Fprintf(streams.Err, "claude-code agents %s: --peer works with dashboard --tree, status, wait, msg and dispatch\n", sub)
+	fmt.Fprintf(streams.Err, "claude-code agents %s: --peer works with dashboard --tree, status, wait, chatroom and dispatch\n", sub)
 	return verb.ExitUsage
 }
 
@@ -291,7 +289,7 @@ func anyRunning(rows []dispatchRow) bool {
 }
 
 func peerMsg(ctx context.Context, c *devices.Client, args []string, streams verb.IO) int {
-	fs := flag.NewFlagSet("agents msg", flag.ContinueOnError)
+	fs := flag.NewFlagSet("agents chatroom", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var a coordMsgArgs
 	fs.StringVar(&a.from, "from", "", "sender (send) or reader (unread) agent handle")
@@ -299,7 +297,7 @@ func peerMsg(ctx context.Context, c *devices.Client, args []string, streams verb
 	fs.StringVar(&a.kind, "type", "note", "message type")
 	fs.IntVar(&a.limit, "limit", 20, "history size")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(
-		"claude-code agents msg --peer <name> [@to|#room] [text...] --from <agent> [--type T] [--format text|json]"))
+		"claude-code agents chatroom --peer <name> [@to|#room] [text...] --from <agent> [--type T] [--format text|json]"))
 	if code != -1 {
 		return code
 	}
@@ -308,7 +306,7 @@ func peerMsg(ctx context.Context, c *devices.Client, args []string, streams verb
 		var sent map[string]any
 		params := messagesSendParams{From: a.from, To: target, Type: a.kind, Text: text}
 		if err := c.Call(ctx, "messages.send", newRequestID(), params, &sent); err != nil {
-			return verb.FailRuntime(streams, "agents msg", err)
+			return verb.FailRuntime(streams, "agents chatroom", err)
 		}
 		return verb.WriteJSONExit(streams, sent)
 	}
@@ -317,7 +315,7 @@ func peerMsg(ctx context.Context, c *devices.Client, args []string, streams verb
 	}
 	params := messagesReadParams{Target: target, Reader: a.from, Limit: a.limit}
 	err := c.Call(ctx, "messages.read", "", params, &read)
-	return renderCoordMsgs(streams, "agents msg", read.Messages, err, a.format)
+	return renderCoordMsgs(streams, "agents chatroom", read.Messages, err, a.format)
 }
 
 func peerDispatch(ctx context.Context, c *devices.Client, args []string, streams verb.IO) int {

@@ -37,7 +37,6 @@ func TestMemoryVerbsRememberThenFindTheNote(t *testing.T) {
 		args []string
 	}{
 		"recall":  {runMemoryRecall, []string{"widget", "resize"}},
-		"search":  {runMemorySearch, []string{"widget"}},
 		"index":   {runMemoryIndex, nil},
 		"reindex": {runMemoryReindex, nil},
 	} {

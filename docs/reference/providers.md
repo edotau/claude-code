@@ -179,7 +179,7 @@ catalog fact the proxy caps by); neither replaces the other.
 `claude-code databricks check` (`internal/dbx`, auto-importing `~/.databrickscfg` when needed, probing workspace auth
 and listings concurrently with a 5-minute `served-cache.json` fast path and one shared lazy vault `auth.Acquirer`
 unless `--refresh` or `--all` is passed, and verifying missing/stale catalog models) and
-`claude-code gateway models --discover` (defaulting to `--group all --mode subset`, skipping fresh `<7d` non-failed
+`claude-code gateway models --discover` (defaulting to `--group all`, skipping fresh `<7d` non-failed
 and `<24h` deterministic-4xx cells unless `--all`, with `--full` for non-catalog endpoints) store one `reach.db` row
 per `(Profile, Auth, Group, Model)` on provider `databricks`, caching Unity Catalog `system.ai.*` listings per workspace
 host (`databricks:gateway:<host>`). `--provider ai-gateway` is accepted as a selector for `--provider databricks --group
@@ -368,8 +368,8 @@ claude-code gateway resolve <agent> [--provider P] [--profile P] [--model M] [--
   [--effort E] [--pool P] [--fallback none|pin|pool|agents|all] [--direct] [--task "..."] [--format text|json]
 claude-code gateway probe --provider ai-gateway --model M [--profile P] [--wire W] [--timeout 30s]
   [--format text|json]
-claude-code gateway ultra-rotate [--tier standard|deep|frontier] [--include-databricks=true|false]
-  [--offset-gemini=true|false] [--peek] [--format text|json]
+claude-code gateway ultra-rotate [--tier standard|deep|frontier] [--no-databricks]
+  [--no-offset-gemini] [--gemini-api] [--peek] [--format text|json]
 claude-code vault overlay <--get|--set|--rm> <providers|models|routing> [JSON]
 claude-code databricks profiles | check [-p P] [--refresh] | login [-p P] [--remote H] | import [<file>] [--apply]
 claude-code databricks env [-p P] [--auth m2m|oauth] [--exec -- <args...>] | credential --host <url>

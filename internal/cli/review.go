@@ -29,8 +29,8 @@ func NewReviewVerb() verb.Verb {
 }
 
 var reviewValueFlags = []string{
-	"base", "head", "author-family", "rounds", "bar", "level", "max-findings",
-	"reviewers", "quorum", "families", "focus", "repo", "format", "shard-bytes",
+	"base", "head", "author-family", "rounds", "bar", "max-findings",
+	"reviewers", "quorum", "families", "focus", "root", "format", "shard-bytes",
 	"resolution", "cite", "reason", "lane", "fix-lane", "pool", "max-iter", "next-files",
 	"features", "max-lines", "max-bytes", "depth", "tag", "max-lanes", "max-async-rounds",
 	"lang", "targets", "filter", "bench-cmd", "verify-cmd", "benchtime", "count", "mode",
@@ -47,7 +47,7 @@ func reviewSpec() verb.Spec {
 			{Name: "diff", Group: "INPUT", Summary: "list the committed file diffs, patch id and reviewer shards", Run: runReviewDiff},
 			{Name: "simplify", Group: "INPUT", Summary: "report size, nesting, comment and Markdown findings (or --doc-sweep)", Run: runReviewSimplify},
 			{Name: "verify", Group: "INPUT", Summary: "run touched-scope build, vet, graph, caps, markdown and mod checks concurrently", Run: runReviewVerify},
-			{Name: "run", Group: "REVIEW", Summary: "static+LLM review (--fix for blocking+async loop, --benchmark for bench loop)", Run: runReviewLoop, Alias: "loop"},
+			{Name: "run", Group: "REVIEW", Summary: "static+LLM review (--fix for blocking+async loop, --benchmark for bench loop)", Run: runReviewLoop},
 			{Name: "fix", Group: "REVIEW", Summary: "reuse one review-fix worktree and dispatch async fixes (3-round cap)", Run: runReviewFix},
 			{Name: "settle", Group: "REVIEW", Summary: "record a resolution for one open finding in the review ledger", Run: runReviewSettle},
 			{Name: "reducers", Group: "REVIEW", Summary: "toggle turn-count and token-budget reducers (on|off|status)", Run: runReviewReducers},
@@ -58,7 +58,7 @@ func reviewSpec() verb.Spec {
 func runReviewDiff(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("review diff", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	repo := fs.String("repo", "", "repository (default: the current checkout)")
+	repo := fs.String("root", "", "checkout root (default: the current checkout)")
 	withContext := fs.Bool("context", false, "add graph context per file")
 	shardBytes := fs.Int("shard-bytes", review.DefaultShardBytes, "patch bytes per reviewer shard")
 	format := fs.String("format", "text", "output format (text|json)")
@@ -130,14 +130,14 @@ func formatReviewDiffText(w io.Writer, r review.DiffReport) {
 	}
 }
 
-const reviewSimplifyLine = "claude-code review simplify [<paths>...] [--base REF] [--repo R] [--doc-sweep [--fix] [--land]] [--format text|json]"
+const reviewSimplifyLine = "claude-code review simplify [<paths>...] [--base REF] [--root R] [--doc-sweep [--fix] [--land]] [--format text|json]"
 
 // runReviewSimplify checks named paths, or every file changed since the merge base with --base (tree included).
 func runReviewSimplify(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("review simplify", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	base := fs.String("base", "main", "compare the working tree with the merge base of this ref and HEAD")
-	repo := fs.String("repo", "", "repository (default: the current checkout)")
+	repo := fs.String("root", "", "checkout root (default: the current checkout)")
 	format := fs.String("format", "text", "output format (text|json)")
 	docSweep := fs.Bool("doc-sweep", false, "run codegraph-expanded comment/docstring scan (or cleanup with --fix)")
 	fix := fs.Bool("fix", false, "run multi-lane doc-sweep cleanup workflow when --doc-sweep is set")
@@ -197,7 +197,7 @@ func runReviewSimplifyDocSweep(
 		}
 	}
 	return dispatchCleanDocSweep(ctx, defaultGraphBackend(), cleanDocSweepArgs{
-		scan: !runFix, diffRef: diffArg, depth: depth, maxLanes: maxLanes, tag: tag,
+		dryRun: !runFix, diffRef: diffArg, depth: depth, maxLanes: maxLanes, tag: tag,
 		land: land, evalSkills: "codegraph,problem-solving", format: format, workdir: root, pos: pos,
 	}, streams)
 }
@@ -205,7 +205,6 @@ func runReviewSimplifyDocSweep(
 type reviewLoopArgs struct {
 	cfg            review.Config
 	bar            string
-	level          string
 	reviewers      int
 	familiesCSV    string
 	focusCSV       string
@@ -226,8 +225,7 @@ func newReviewLoopFlagSet(a *reviewLoopArgs) *flag.FlagSet {
 	fs.StringVar(&a.cfg.Head, "head", "HEAD", "head commit (default: HEAD)")
 	fs.StringVar(&a.cfg.AuthorFamily, "author-family", "", "author model family (default: claude)")
 	fs.IntVar(&a.cfg.Rounds, "rounds", 1, "review rounds, 1..3 (default 1)")
-	fs.StringVar(&a.bar, "bar", "", "fix bar severity (CRITICAL|HIGH|MEDIUM|LOW)")
-	fs.StringVar(&a.level, "level", "", "alias for --bar (default HIGH+ inline; MEDIUM+ with --async-fix)")
+	fs.StringVar(&a.bar, "bar", "", "fix bar (CRITICAL|HIGH+|MEDIUM+|LOW; default HIGH+, MEDIUM+ with --async-fix)")
 	fs.IntVar(&a.cfg.MaxFindings, "max-findings", review.DefaultMaxFindings, "cap triaged findings (0 = uncapped)")
 	fs.IntVar(&a.reviewers, "reviewers", 0, "number of other-family reviewers (default 1, 2 on security paths)")
 	fs.IntVar(&a.cfg.Quorum, "quorum", 0, "minimum distinct judged families per shard")
@@ -244,7 +242,7 @@ func newReviewLoopFlagSet(a *reviewLoopArgs) *flag.FlagSet {
 	fs.StringVar(&a.nextFilesCSV, "next-files", "", "comma-separated next-task paths checked when --check-overlap is true")
 	fs.StringVar(&a.fixLane, "fix-lane", defaultReviewFixLane, "single worktree lane reused across review fix rounds 2..3")
 	fs.StringVar(&a.pool, "pool", "", "routing pool for --async-fix dispatch")
-	fs.StringVar(&a.cfg.Repo, "repo", "", "repository (default: the current checkout)")
+	fs.StringVar(&a.cfg.Repo, "root", "", "checkout root (default: the current checkout)")
 	fs.StringVar(&a.format, "format", "text", "output format (text|tree|json|stream)")
 	return fs
 }
@@ -262,14 +260,14 @@ func runReviewLoop(ctx context.Context, args []string, streams verb.IO) int {
 	if a.fix {
 		return runReviewEvaluateWorkflow(ctx, a, pos, streams)
 	}
-	if a.bar == "" && a.level == "" {
+	if a.bar == "" {
 		if a.asyncFix {
-			a.level = "MEDIUM+"
+			a.bar = "MEDIUM+"
 		} else {
-			a.level = "HIGH+"
+			a.bar = "HIGH+"
 		}
 	}
-	sev, err := review.ParseSeverityBar(a.bar, a.level)
+	sev, err := review.ParseSeverityBar(a.bar)
 	if err != nil || len(pos) > 0 || (a.format != "text" && a.format != "tree" && a.format != "json" && a.format != "stream") {
 		verb.PaintUsage(streams.Err, verb.SubUsage(fs, ""))
 		return verb.ExitUsage
@@ -299,13 +297,12 @@ func runReviewEvaluateWorkflow(ctx context.Context, a reviewLoopArgs, pos []stri
 		fmt.Fprintln(streams.Err, "claude-code review run --fix: unexpected arguments or unsupported --format")
 		return verb.ExitUsage
 	}
-	level := cmp.Or(a.level, a.bar, "MEDIUM+")
 	reviewers := a.reviewers
 	if reviewers <= 0 {
 		reviewers = 1
 	}
 	vars := workflow.Vars{
-		"base": a.cfg.Base, "head": cmp.Or(a.cfg.Head, "HEAD"), "level": level,
+		"base": a.cfg.Base, "head": cmp.Or(a.cfg.Head, "HEAD"), "bar": cmp.Or(a.bar, "MEDIUM+"),
 		"max_findings": a.cfg.MaxFindings, "reviewers": reviewers, "focus": a.focusCSV,
 		"no_llm": a.cfg.NoLLM, "fix": true, "max_async_rounds": a.maxAsyncRounds,
 		"check_overlap": a.checkOverlap, "next_files": a.nextFilesCSV,

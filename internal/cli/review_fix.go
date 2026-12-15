@@ -111,12 +111,12 @@ func runReviewFix(ctx context.Context, args []string, streams verb.IO) int {
 	}
 	fs := flag.NewFlagSet("review fix", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.StringVar(&a.repo, "repo", "", "repository (default: the current checkout)")
+	fs.StringVar(&a.repo, "root", "", "checkout root (default: the current checkout)")
 	fs.StringVar(&a.base, "base", "", "base commit when <patch-id> is omitted")
 	fs.StringVar(&a.head, "head", "HEAD", "head commit when <patch-id> is omitted")
 	fs.StringVar(&a.lane, "lane", defaultReviewFixLane, "single worktree lane reused across review fix rounds")
 	fs.StringVar(&a.pool, "pool", "", "routing pool for the fix worker dispatch")
-	fs.StringVar(&a.level, "level", defaultReviewFixLevel, "minimum severity to fix (CRITICAL|HIGH+|MEDIUM|LOW|all)")
+	fs.StringVar(&a.level, "bar", defaultReviewFixLevel, "minimum severity to fix (CRITICAL|HIGH+|MEDIUM|LOW|all)")
 	fs.IntVar(&a.maxFindings, "max-findings", review.DefaultMaxFindings, "cap on findings queued per sweep (0 = uncapped)")
 	fs.IntVar(&a.maxIter, "max-iter", maxReviewFixRounds, "maximum async loop iterations (1..5, default 3)")
 	fs.BoolVar(&a.syncRun, "sync", false, "run the fix loop synchronously instead of detached in the background")
@@ -190,7 +190,7 @@ func dispatchReviewFix(ctx context.Context, a reviewFixArgs, patchID string) (re
 	a.repo = repo
 	a.maxIter = review.ClampLoopIterations(a.maxIter)
 	a.level = cmp.Or(strings.TrimSpace(a.level), defaultReviewFixLevel)
-	bar, err := review.ParseSeverityBar("", a.level)
+	bar, err := review.ParseSeverityBar(a.level)
 	if err != nil {
 		return reviewFixReport{}, err
 	}
@@ -608,8 +608,8 @@ func spawnDetachedLoopWorker(stateDir string, a reviewFixArgs, patchID, lane, wo
 		return 0, err
 	}
 	argv := []string{
-		"review", "fix", patchID, "--loop-worker", "--repo", a.repo, "--lane", lane,
-		"--level", a.level, "--max-findings", strconv.Itoa(a.maxFindings),
+		"review", "fix", patchID, "--loop-worker", "--root", a.repo, "--lane", lane,
+		"--bar", a.level, "--max-findings", strconv.Itoa(a.maxFindings),
 		"--max-iter", strconv.Itoa(a.maxIter), "--format", "json",
 	}
 	if strings.TrimSpace(a.pool) != "" {

@@ -124,7 +124,7 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
 - **Databricks pool:** when named (or for standing fan-out in first-party sessions), pass `--pool databricks`
   (`/serving-endpoints`, never AI Gateway/pins); check `gateway resolve`, cap via `--provider-slots databricks=2`.
 - **Owner layer & claims:** `internal/dispatch/contract` tracks unit, owns, limits, holders (closed only by owner:
-  [lane-orchestrator.md](references/lane-orchestrator.md)); `agents claims --add|--ls`, `agents msg @<agent>`.
+  [lane-orchestrator.md](references/lane-orchestrator.md)); `agents claims --add|--ls`, `chatroom @<agent>`.
 
 ### Phase 3: integrate & Phase 4: finish
 
@@ -132,7 +132,7 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
   ([prompts.md](references/prompts.md)); send gaps to live owners or continue cut-off work from its files.
 - **Review & land:** `claude-code review run --base <b> --head <h> --author-family <f>`, then `worktree land --clean`.
   Past round 3 only `CRITICAL` and concrete bugs block; defer the rest to `memory/techdebt/`.
-- **Doc-sweep & benchmark:** run `clean --doc-sweep --scan --diff <base>..HEAD` (or `review simplify --doc-sweep --fix`
+- **Doc-sweep & benchmark:** run `clean --doc-sweep --dry-run --diff <base>..HEAD` (or `review simplify --doc-sweep --fix`
   / `CLAUDE_CODE_DOC_SWEEP=on|auto`); measure perf/tokens via `agents review audit|run --benchmark`
   (`docs/reference/benchmark.md`, `docs/reference/review.md`).
 

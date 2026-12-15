@@ -48,7 +48,7 @@ func networkSpec() verb.Spec {
 			{Name: "browser", Group: "PAGES", Summary: "open a URL, list installed browsers, or probe DevTools", Run: runNetworkBrowser},
 			{Name: "fetch", Group: "PAGES", Args: "<url>", Summary: "fetch a page as plain text", Run: runNetworkFetch},
 			{Name: "research", Group: "SEARCH", Args: "<query>", Summary: "search, then fetch the top pages in parallel", Run: runNetworkResearch},
-			{Name: "websearch", Group: "SEARCH", Args: "<query>", Summary: "search the web", Run: runNetworkSearch, Alias: "search"},
+			{Name: "websearch", Group: "SEARCH", Args: "<query>", Summary: "search the web", Run: runNetworkSearch},
 		},
 		Notes: []string{"Reads " + tavilyKeyName + " and " + braveKeyName + " from the environment, then the vault."},
 	}

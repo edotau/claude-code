@@ -133,16 +133,16 @@ func (b *syncBuf) String() string {
 	return b.buf.String()
 }
 
-func TestAgentsMsgFollowStreamsNewMessages(t *testing.T) {
+func TestChatroomFollowStreamsNewMessages(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	out, errBuf := &syncBuf{}, &syncBuf{}
 	done := make(chan int, 1)
 	go func() {
-		done <- runCoordMsg(ctx, []string{"--from", "gemini", "--follow", "--poll", "10ms"}, verb.IO{Out: out, Err: errBuf})
+		done <- runChatroom(ctx, []string{"--from", "gemini", "--follow", "--poll", "10ms"}, verb.IO{Out: out, Err: errBuf})
 	}()
-	sendCode := runCoordMsg(context.Background(), []string{"@gemini", "ping-live", "--from", "claude"}, verb.IO{Out: &bytes.Buffer{}, Err: errBuf})
+	sendCode := runChatroom(context.Background(), []string{"@gemini", "ping-live", "--from", "claude"}, verb.IO{Out: &bytes.Buffer{}, Err: errBuf})
 	if sendCode != verb.ExitOK {
 		t.Fatalf("send code = %d, err = %s", sendCode, errBuf.String())
 	}

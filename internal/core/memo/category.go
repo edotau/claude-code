@@ -379,7 +379,7 @@ func (c FeedbackCategory) pathHints() []string {
 	case CategoryReviewRelease:
 		return []string{"internal/dispatch/review", "docs/reference/review.md"}
 	case CategoryPlansMemory:
-		return []string{"plans/", "state/drafts/", "memory/", "internal/bank", "internal/core/memo", "internal/hooks/remember"}
+		return []string{"plans/", "memory/", "internal/bank", "internal/core/memo", "internal/hooks/remember"}
 	case CategoryOwnerWorkflow:
 		return []string{"rules/standing-requirements.md"}
 	default:

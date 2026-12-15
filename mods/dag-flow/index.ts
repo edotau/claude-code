@@ -55,7 +55,6 @@ const ROTATE_FLAGS: ReadonlySet<string> = new Set([
   '--no-databricks',
   '--no-offset-gemini',
   '--gemini-api',
-  '--include-gemini-api',
 ])
 const TOKEN_SAFE = /^[A-Za-z0-9_./:#-]+$/
 const SETUP =

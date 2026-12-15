@@ -410,7 +410,7 @@ claude-code agents codemode [on|off|only|status|--exec|--mcp|--call|--store|--lo
 claude-code agents copy [<from>:<to> | --to-desktop | --discover | --from A[,B|all] --to C[,D|all]] [--kind K,...]
   [--scope user|workspace|both] [--conflict skip|prefix|replace] [--plugin-name N] [--link] [--flatten-rules]
   [--bridge-sse] [--apply] | --rollback RUN  # also: claude-code configure copy claude:desktop | --to-desktop
-claude-code agents msg|claims|asks|failures                           # messages, advisory claims, owner asks, failures
+claude-code agents claims|asks|failures                               # advisory claims, owner asks, failures
 ```
 
 `agents dispatch --takeover <id>` continues a stopped or lost dispatch: it takes the prior's agent, workdir, lane,

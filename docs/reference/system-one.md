@@ -150,7 +150,7 @@ checkResp, err := client.Ask(ctx, jev.Request{
   splits.
 - **Model sizing by latency budget:** serve 2B (~170–370 ms on MPS) on interactive hot paths (`UserPromptSubmit`,
   upfront dispatch) and 9B (~360–780 ms on MPS) on asynchronous or post-hoc paths (`Stop`, `PreCompact`, `SubagentStop`,
-  `review loop`).
+  `review run`).
 
 ## Enforceable Go Rules
 
