@@ -77,24 +77,20 @@ func (s *DiffShard) add(dir string, files ...gitx.FileDiff) {
 
 // groupByDir sorts directories for stable shards while keeping git's file order inside each directory.
 func groupByDir(diffs []gitx.FileDiff) []dirGroup {
-	byDir := make(map[string]*dirGroup, len(diffs))
-	var dirs []string
+	idxByDir := make(map[string]int, len(diffs))
+	groups := make([]dirGroup, 0, len(diffs))
 	for _, diff := range diffs {
 		dir := path.Dir(fileKey(diff))
-		group, ok := byDir[dir]
+		i, ok := idxByDir[dir]
 		if !ok {
-			group = &dirGroup{dir: dir}
-			byDir[dir] = group
-			dirs = append(dirs, dir)
+			i = len(groups)
+			idxByDir[dir] = i
+			groups = append(groups, dirGroup{dir: dir})
 		}
-		group.files = append(group.files, diff)
-		group.size += fileRawLen(diff)
+		groups[i].files = append(groups[i].files, diff)
+		groups[i].size += fileRawLen(diff)
 	}
-	slices.Sort(dirs)
-	groups := make([]dirGroup, 0, len(dirs))
-	for _, dir := range dirs {
-		groups = append(groups, *byDir[dir])
-	}
+	slices.SortFunc(groups, func(a, b dirGroup) int { return strings.Compare(a.dir, b.dir) })
 	return groups
 }
 
@@ -198,15 +194,15 @@ func fileMetadata(diff gitx.FileDiff) string {
 	if next == "" {
 		next = old
 	}
-	header := fmt.Sprintf("diff --git %s %s\n", strconv.Quote("a/"+old), strconv.Quote("b/"+next))
-	old, next = strconv.Quote("a/"+old), strconv.Quote("b/"+next)
+	oldQ, nextQ := strconv.Quote("a/"+old), strconv.Quote("b/"+next)
+	from, to := oldQ, nextQ
 	switch diff.Status {
 	case "A":
-		old = "/dev/null"
+		from = "/dev/null"
 	case "D":
-		next = "/dev/null"
+		to = "/dev/null"
 	}
-	return header + "--- " + old + "\n+++ " + next + "\n"
+	return "diff --git " + oldQ + " " + nextQ + "\n--- " + from + "\n+++ " + to + "\n"
 }
 
 func fileFragment(diff gitx.FileDiff, meta string, hunks []gitx.Hunk, totalBytes int) gitx.FileDiff {

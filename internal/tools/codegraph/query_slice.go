@@ -67,6 +67,8 @@ type sliceKey struct {
 	start, end int
 }
 
+var defaultSliceExtractors = extract.DefaultExtractors()
+
 // IsFileSliceTargets reports whether every target names an existing regular file confined inside root.
 func IsFileSliceTargets(root string, targets []string) bool {
 	if len(targets) == 0 || root == "" {
@@ -76,8 +78,9 @@ func IsFileSliceTargets(root string, targets []string) bool {
 	if err != nil {
 		return false
 	}
+	resolve := cachedResolver(canonRoot)
 	for _, target := range targets {
-		spec := parseSliceTarget(canonRoot, target)
+		spec := parseSliceTargetWith(target, resolve)
 		if spec.kind != sliceFileRange && spec.kind != sliceFileSymbol && spec.kind != sliceFileOutline {
 			return false
 		}
@@ -121,18 +124,17 @@ type resolvedRootEntry struct {
 type rootResolver func(candidate string) (string, string, fileStatus)
 
 type sliceSession struct {
-	idx        *Index
-	canonRoot  string
-	q          graph.Query
-	maxLines   int
-	callersCap int
-	ctxLines   int
-	extractors []extract.Extractor
-	resolved   map[string]resolvedRootEntry
-	files      map[string]*parsedSliceFile
-	seen       map[sliceKey]bool
-	out        []graph.CodeSlice
-	unresolved []string
+	idx         *Index
+	canonRoot   string
+	q           graph.Query
+	maxLines    int
+	callersCap  int
+	ctxLines    int
+	resolveFile rootResolver
+	files       map[string]*parsedSliceFile
+	seen        map[sliceKey]bool
+	out         []graph.CodeSlice
+	unresolved  []string
 }
 
 func newSliceSession(idx *Index, q graph.Query) *sliceSession {
@@ -152,20 +154,22 @@ func newSliceSession(idx *Index, q graph.Query) *sliceSession {
 	}
 	return &sliceSession{
 		idx: idx, canonRoot: idx.root, q: q, maxLines: maxLines, callersCap: callersCap, ctxLines: ctxLines,
-		extractors: extract.DefaultExtractors(),
-		resolved:   make(map[string]resolvedRootEntry),
-		files:      make(map[string]*parsedSliceFile),
-		seen:       make(map[sliceKey]bool),
+		resolveFile: cachedResolver(idx.root),
+		files:       make(map[string]*parsedSliceFile),
+		seen:        make(map[sliceKey]bool),
 	}
 }
 
-func (s *sliceSession) resolveFile(candidate string) (string, string, fileStatus) {
-	if entry, ok := s.resolved[candidate]; ok {
-		return entry.rel, entry.abs, entry.st
+func cachedResolver(canonRoot string) rootResolver {
+	cache := make(map[string]resolvedRootEntry)
+	return func(candidate string) (string, string, fileStatus) {
+		if entry, ok := cache[candidate]; ok {
+			return entry.rel, entry.abs, entry.st
+		}
+		rel, abs, st := resolveInsideRoot(canonRoot, candidate, true)
+		cache[candidate] = resolvedRootEntry{rel: rel, abs: abs, st: st}
+		return rel, abs, st
 	}
-	rel, abs, st := resolveRootFile(s.canonRoot, candidate)
-	s.resolved[candidate] = resolvedRootEntry{rel: rel, abs: abs, st: st}
-	return rel, abs, st
 }
 
 func (s *sliceSession) handleTarget(ctx context.Context, raw string) {
@@ -380,7 +384,7 @@ func (s *sliceSession) parseFile(ctx context.Context, rel, abs string) (*parsedS
 		return nil, err
 	}
 	pf := &parsedSliceFile{rel: rel, abs: abs, lines: splitFileLines(src)}
-	for _, e := range s.extractors {
+	for _, e := range defaultSliceExtractors {
 		if !e.Supports(rel) {
 			continue
 		}
@@ -477,12 +481,6 @@ func (s *sliceSession) lineSnippet(ctx context.Context, rel string, line int) st
 		return ""
 	}
 	return strings.TrimSpace(pf.lines[line-1])
-}
-
-func parseSliceTarget(canonRoot, raw string) sliceSpec {
-	return parseSliceTargetWith(raw, func(candidate string) (string, string, fileStatus) {
-		return resolveRootFile(canonRoot, candidate)
-	})
 }
 
 func parseSliceTargetWith(raw string, resolve rootResolver) sliceSpec {
@@ -590,7 +588,7 @@ func splitColonLineRange(s string) (string, int, int, bool) {
 	return base, n, n, true
 }
 
-func resolveRootFile(canonRoot, candidate string) (string, string, fileStatus) {
+func resolveInsideRoot(canonRoot, candidate string, regularOnly bool) (string, string, fileStatus) {
 	if candidate == "" || canonRoot == "" {
 		return "", "", fileMissing
 	}
@@ -604,7 +602,7 @@ func resolveRootFile(canonRoot, candidate string) (string, string, fileStatus) {
 		return "", "", fileEscape
 	}
 	info, err := os.Stat(clean)
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil || (regularOnly && !info.Mode().IsRegular()) {
 		return "", "", fileMissing
 	}
 	abs, err := fsx.Canonical(clean)
@@ -641,14 +639,13 @@ func splitFileLines(src []byte) []string {
 }
 
 func sortSliceSymbols(syms []graph.Node) []graph.Node {
-	out := slices.Clone(syms)
-	slices.SortFunc(out, func(a, b graph.Node) int {
+	slices.SortFunc(syms, func(a, b graph.Node) int {
 		if a.Line != b.Line {
 			return a.Line - b.Line
 		}
 		return b.EndLine - a.EndLine
 	})
-	return out
+	return syms
 }
 
 func enclosingSymbol(syms []graph.Node, start, end int) (*graph.Node, *graph.Node) {
@@ -844,8 +841,9 @@ func (s *sliceSession) preloadGrepHits(ctx context.Context, hits []grepHit, slic
 func (s *sliceSession) resolveGrepScopes() []string {
 	var scopes []string
 	for _, raw := range s.q.Targets {
-		rel, ok := resolveSearchScope(s.canonRoot, raw)
-		if !ok {
+		cand := strings.TrimPrefix(strings.TrimSpace(raw), "file:")
+		rel, _, st := resolveInsideRoot(s.canonRoot, cand, false)
+		if st != fileOK {
 			s.unresolved = append(s.unresolved, raw)
 			continue
 		}
@@ -905,34 +903,6 @@ func grepCapFor(limit int) int {
 	default:
 		return limit
 	}
-}
-
-func resolveSearchScope(canonRoot, raw string) (string, bool) {
-	s := strings.TrimPrefix(strings.TrimSpace(raw), "file:")
-	if s == "" || canonRoot == "" {
-		return "", false
-	}
-	p := filepath.FromSlash(s)
-	if !filepath.IsAbs(p) {
-		p = filepath.Join(canonRoot, p)
-	}
-	clean := filepath.Clean(p)
-	relCheck, err := filepath.Rel(canonRoot, clean)
-	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	if _, err := os.Stat(clean); err != nil {
-		return "", false
-	}
-	abs, err := fsx.Canonical(clean)
-	if err != nil {
-		return "", false
-	}
-	relOS, err := filepath.Rel(canonRoot, abs)
-	if err != nil || relOS == ".." || strings.HasPrefix(relOS, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	return filepath.ToSlash(relOS), true
 }
 
 func grepFileLines(

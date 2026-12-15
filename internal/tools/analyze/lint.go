@@ -240,14 +240,8 @@ func LintFiles(ctx context.Context, files []string) []Finding {
 		}
 		return all
 	}
-	parts := make([][]Finding, len(unique))
-	indices := make([]int, len(unique))
-	for i := range unique {
-		indices[i] = i
-	}
-	_ = parallel.ForEach(ctx, min(len(unique), 8), indices, func(pctx context.Context, i int) error {
-		parts[i] = capFindings(lintOneFile(pctx, unique[i]))
-		return nil
+	parts, _ := parallel.Map(ctx, min(len(unique), 8), unique, func(pctx context.Context, f string) ([]Finding, error) {
+		return capFindings(lintOneFile(pctx, f)), nil
 	})
 	var all []Finding
 	for _, got := range parts {
