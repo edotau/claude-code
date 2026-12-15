@@ -400,7 +400,7 @@ func dispatchCaseRoutes(ctx context.Context, phase, runDir, root string, routes 
 			"route": routeMap(rt), "role": "reviewer", "read_only": true,
 			"goal":       caseQuestion(i),
 			"context":    []string{"the program in the goal is the whole program"},
-			"done_check": "replacing the one line makes the program print the promised output",
+			"done_check": "the summary ends with LINE=<number> and FIX=<corrected line> so replacing that one line makes the program print the promised output",
 			"on_block":   "say what is missing in unfixed",
 		}
 		path := filepath.Join(runDir, fmt.Sprintf("%s-%d.json", phase, i))
@@ -482,7 +482,7 @@ func verifyCaseDispatch(ctx context.Context, phase, root string, code int, raw s
 			errs = append(errs, fmt.Sprintf("[%s] %s/%s/%s: id=%s status=%s", phase, rt.Agent, rt.Runner, rt.Model, lf.ID, rec.Status))
 			continue
 		}
-		if bad := judgePlantedCase(ctx, lf.Index, lf.Handback.Summary); bad != "" && !validateSmallModels[rt.Model] {
+		if bad := judgePlantedCase(ctx, lf.Index, lf.Handback.Summary+"\n"+rec.Answer); bad != "" && !validateSmallModels[rt.Model] {
 			errs = append(errs, fmt.Sprintf("[%s] %s/%s/%s: %s", phase, rt.Agent, rt.Runner, rt.Model, bad))
 		}
 	}
