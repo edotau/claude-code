@@ -3,7 +3,6 @@ package responses
 import (
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"io"
 	"maps"
 	"slices"
@@ -23,21 +22,25 @@ type frame struct {
 	Response     response        `json:"response"`
 	Message      string          `json:"message"`
 }
+type blockKey struct {
+	output, content int
+	kind            string
+}
 type streamReader struct {
 	rep         *loss.Report
-	indices     map[string]int
+	indices     map[blockKey]int
 	toolIndices map[int]int
 	blocks      map[int]bool
 	hasTools    bool
 }
 
 func (*Codec) NewStreamDecoder(r io.Reader) shared.StreamDecoder {
-	s := &streamReader{rep: &loss.Report{}, indices: map[string]int{}, toolIndices: map[int]int{}, blocks: map[int]bool{}}
+	s := &streamReader{rep: &loss.Report{}, indices: map[blockKey]int{}, toolIndices: map[int]int{}, blocks: map[int]bool{}}
 	return &shared.Decoder{Reader: shared.NewReader(r), Decode: s.decode, Report: s.rep}
 }
 
 func (s *streamReader) index(output, content int, kind string) int {
-	key := fmt.Sprintf("%d/%d/%s", output, content, kind)
+	key := blockKey{output, content, kind}
 	if i, ok := s.indices[key]; ok {
 		return i
 	}
@@ -109,11 +112,8 @@ func (s *streamReader) itemStart(v frame) ([]msg.StreamEvent, error) {
 
 func (s *streamReader) itemStop(v frame) []msg.StreamEvent {
 	out := []msg.StreamEvent{}
-	// Keys retain source output indices even when content indices were flattened into neutral indices.
 	for key, index := range s.indices {
-		var source int
-		_, _ = fmt.Sscanf(key, "%d/", &source)
-		if source == v.Index && s.blocks[index] {
+		if key.output == v.Index && s.blocks[index] {
 			delete(s.blocks, index)
 			out = append(out, msg.StreamEvent{Kind: msg.EventContentStop, Index: index})
 		}
