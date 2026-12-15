@@ -91,8 +91,7 @@ func SplitSegments(cmd string) ([]Segment, error) {
 			return nil, err
 		}
 		if cur.Tokens == nil {
-			cur.Tokens = make([]Token, 0, 4)
-			cur.Words = make([]string, 0, 4)
+			cur.Tokens, cur.Words = make([]Token, 0, 4), make([]string, 0, 4)
 		}
 		cur.Tokens = append(cur.Tokens, tok)
 		if !target {

@@ -284,7 +284,7 @@ func (m ModelNamingSpec) FormatServed(model ModelID) ModelID {
 		prefix = ""
 	}
 	if m.VersionSeparator == "." {
-		s = rewriteSep(prefix, s, '-', '.')
+		s = m.rewriteSep(prefix, s, '-', '.')
 	} else if prefix != "" {
 		s = prefix + s
 	}
@@ -306,11 +306,11 @@ func (m ModelNamingSpec) ParseCatalog(served ModelID) ModelID {
 	prefix := m.Prefix()
 	if m.VersionSeparator == "." && prefix != "" && !strings.ContainsAny(prefix, "0123456789") {
 		if rest, ok := strings.CutPrefix(s, prefix); ok && rest != "" && rest[0] != '.' {
-			return ModelID(rewriteSep("", rest, '.', '-'))
+			return ModelID(m.rewriteSep("", rest, '.', '-'))
 		}
 	}
 	if m.VersionSeparator == "." {
-		s = rewriteSep("", s, '.', '-')
+		s = m.rewriteSep("", s, '.', '-')
 	}
 	if prefix != "" {
 		if rest, ok := strings.CutPrefix(s, prefix); ok && rest != "" {
@@ -401,7 +401,7 @@ func (b AgentBindingSpec) IsZero() bool {
 		len(b.EnvSet) == 0 && len(b.EnvUnset) == 0 && len(b.CLIFlags) == 0 && len(b.Abilities) == 0
 }
 
-func rewriteSep(prefix, id string, from, to byte) string {
+func (ModelNamingSpec) rewriteSep(prefix, id string, from, to byte) string {
 	first := -1
 	for i := 1; i+1 < len(id); i++ {
 		if id[i] == from && id[i-1] >= '0' && id[i-1] <= '9' && id[i+1] >= '0' && id[i+1] <= '9' {

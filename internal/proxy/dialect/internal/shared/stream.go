@@ -53,6 +53,7 @@ func NewReader(r io.Reader) *Reader {
 	return &Reader{scan: s, source: r}
 }
 
+// Next returns the next frame; its Data is valid only until the following call.
 func (r *Reader) Next() (Frame, error) {
 	var frame Frame
 	hasData := false
