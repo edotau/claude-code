@@ -958,11 +958,18 @@ func (p *poolRun[T]) landPatch(idx int) {
 	}
 	nextTip, out, err := p.g.opts.Land(p.runCtx, idx, p.parts[idx])
 	out.Index = idx
+	if err != nil {
+		p.fatalErr = fmt.Errorf("pattern: land node %d: %w", idx, err)
+		if out.Err == nil {
+			out.Err = &subagents.DispatchError{ID: out.ID, Kind: kindOf(err, status.ErrFatal), Message: p.fatalErr.Error()}
+		}
+		out.Status = status.ResultFailed
+		p.results[idx].Status = status.ResultFailed
+		p.results[idx].Err = out.Err
+	}
 	p.parts[idx].Outcome = out
 	p.results[idx].Leaves = []subagents.LeafOutcome{out}
 	if err != nil {
-		p.fatalErr = fmt.Errorf("pattern: land node %d: %w", idx, err)
-		p.results[idx].Status = status.ResultFailed
 		return
 	}
 	if out.Apply != status.ApplyApplied && out.Apply != status.ApplyEmpty {

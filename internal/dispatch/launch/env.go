@@ -179,10 +179,11 @@ func applyOpencodeOverlay(w wiring, t Target, parent []string, routed bool) (wir
 	return w, nil
 }
 
-// routeEnv are the endpoint and credential names a routed launch sets for each agent.
+// routeEnv are the endpoint, credential and window names a routed launch sets for each agent.
 var routeEnv = map[route.AgentID][]string{
-	route.AgentClaude: {"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"},
-	route.AgentCodex:  {"OPENAI_API_KEY"},
+	route.AgentClaude: {"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY",
+		"CLAUDE_CODE_MAX_CONTEXT_TOKENS"},
+	route.AgentCodex: {"OPENAI_API_KEY"},
 	route.AgentCopilot: {"COPILOT_PROVIDER_BASE_URL", "COPILOT_PROVIDER_TYPE", "COPILOT_PROVIDER_WIRE_API",
 		"COPILOT_MODEL", "COPILOT_PROVIDER_BEARER_TOKEN", "COPILOT_PROVIDERS_CONFIG", "COPILOT_PROVIDER_API_KEY",
 		"COPILOT_PROVIDER_MODEL_ID", "COPILOT_PROVIDER_WIRE_MODEL", "COPILOT_PROVIDER_API_KEY_COMMAND",
@@ -478,6 +479,8 @@ func claudeWiring(r route.Resolved, a Access, gui bool) wiring {
 	}
 	if window, _ := routeLimits(r); window > 0 && !strings.Contains(strings.ToLower(string(r.Model)), "claude") {
 		w.vars = append(w.vars, envVar{"CLAUDE_CODE_MAX_CONTEXT_TOKENS", strconv.Itoa(window)})
+	} else {
+		w.unset = append(w.unset, "CLAUDE_CODE_MAX_CONTEXT_TOKENS")
 	}
 	apiKeyHeader := strings.EqualFold(r.AuthInfo().Header, "x-api-key") ||
 		(r.AuthInfo().Header == "" && r.Surface == route.SurfaceDirect && r.Wire == route.WireAnthropic)
@@ -784,7 +787,7 @@ func agySupportsEffort(modelFlag string) bool {
 	return modelFlag == "" || (!strings.HasPrefix(modelFlag, "Orchestrator (") && !strings.HasSuffix(modelFlag, ")"))
 }
 
-// effortFlag renders an effort as one vendor flag value; every vendor maps minimal onto low.
+// effortFlag renders an effort for the vendors that have no minimal, which becomes low; Copilot takes it as it is.
 func effortFlag(effort route.Effort) string {
 	if effort == route.EffortMinimal {
 		return string(route.EffortLow)

@@ -752,6 +752,9 @@ func walkPendingSubtree(children [][]int, states []uint8, root int, visit func(i
 
 func (e *dagExec[S]) finish() (S, error) {
 	if len(e.errs) == 0 {
+		if !slices.Contains(e.states, nodeCanceled) {
+			return e.live, nil
+		}
 		return e.live, context.Cause(e.fanCtx)
 	}
 	if e.cfg.Policy == ParallelBestEffort && e.succeeded > 0 {

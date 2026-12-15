@@ -438,8 +438,8 @@ func validateSingleStage(st skilldoc.Stage) error {
 			return fmt.Errorf("unknown held stage %q", target)
 		}
 	}
-	if len(st.Needs) > 0 || len(refs) > 0 || len(st.Holds) > 0 {
-		return errors.New("workflow has unknown dependencies or a stage cycle")
+	if others := slices.Concat(st.Needs, refs, st.Holds); len(others) > 0 {
+		return fmt.Errorf("stage %q depends on %s, but it is the workflow's only stage", st.Key, strings.Join(others, ", "))
 	}
 	return nil
 }
@@ -556,7 +556,8 @@ func (r *execution) recordStage(out *RunReport, idx int, result StageReport) {
 	out.Stages[idx] = result
 	r.reports[result.Key] = result
 	if result.Placeholder != "" {
-		out.Outputs[result.Key] = map[string]any{"placeholder": result.Placeholder, "not_run": true}
+		stand := map[string]any{"placeholder": result.Placeholder, "not_run": true}
+		out.Outputs[result.Key], r.scope[result.Key] = stand, stand
 	}
 	if result.Status == status.WorkPassed && !result.NotRun {
 		out.Outputs[result.Key], r.scope[result.Key] = result.Output, result.Output
@@ -628,7 +629,7 @@ func (r *execution) runStage(ctx context.Context, st skilldoc.Stage) StageReport
 			break
 		}
 	}
-	result = applyPlaceholder(st, result, sctx, r.parallelPolicy())
+	result = applyPlaceholder(st, result, ctx, r.parallelPolicy())
 	return r.finalizeStage(ctx, st, result, started)
 }
 
@@ -864,7 +865,7 @@ func indexStageDAG(stages []skilldoc.Stage) ([][]int, []int, error) {
 	}
 	depths, err := computeIndexedDepths("workflow", children)
 	if err != nil {
-		return nil, nil, errors.New("workflow has unknown dependencies or a stage cycle")
+		return nil, nil, err
 	}
 	return parents, depths, nil
 }
@@ -874,7 +875,7 @@ func linkStageDAG(stages []skilldoc.Stage, keyIdx map[string]int) ([][]int, [][]
 	children := make([][]int, len(stages))
 	addEdge := func(from, to int) error {
 		if from == to {
-			return errors.New("workflow has unknown dependencies or a stage cycle")
+			return fmt.Errorf("stage %q depends on itself", stages[to].Key)
 		}
 		if !slices.Contains(parents[to], from) {
 			parents[to] = append(parents[to], from)
@@ -886,7 +887,7 @@ func linkStageDAG(stages []skilldoc.Stage, keyIdx map[string]int) ([][]int, [][]
 		for _, dep := range st.Needs {
 			pIdx, ok := keyIdx[dep]
 			if !ok {
-				return nil, nil, errors.New("workflow has unknown dependencies or a stage cycle")
+				return nil, nil, fmt.Errorf("stage %q depends on unknown stage %q", st.Key, dep)
 			}
 			if err := addEdge(pIdx, i); err != nil {
 				return nil, nil, err
@@ -899,7 +900,7 @@ func linkStageDAG(stages []skilldoc.Stage, keyIdx map[string]int) ([][]int, [][]
 		for _, ref := range refs {
 			pIdx, ok := keyIdx[ref]
 			if !ok {
-				return nil, nil, errors.New("workflow has unknown dependencies or a stage cycle")
+				return nil, nil, fmt.Errorf("stage %q depends on unknown stage %q", st.Key, ref)
 			}
 			if err := addEdge(pIdx, i); err != nil {
 				return nil, nil, err
