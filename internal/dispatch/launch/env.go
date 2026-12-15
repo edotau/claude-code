@@ -12,6 +12,7 @@ import (
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
@@ -90,6 +91,7 @@ func applySessionOverlay(w wiring, t Target, parent []string, routed bool) (wiri
 		if t.GUI == "" {
 			w.flags = dropPassedFlags(w.flags, t.Args, "--model", "--effort")
 		}
+		w.unset = append(w.unset, heldIDEEnv(parent)...)
 	case route.AgentGemini:
 		if t.GUI == "" {
 			w.flags = dropPassedFlags(w.flags, t.Args, "--model", "--effort")
@@ -105,6 +107,14 @@ func applySessionOverlay(w wiring, t Target, parent []string, routed bool) (wiri
 		return applyOpencodeOverlay(w, t, parent, routed)
 	}
 	return w, nil
+}
+
+// heldIDEEnv drops the inherited IDE port when a parent Claude session already holds that IDE connection.
+func heldIDEEnv(parent []string) []string {
+	if envLookup(parent, "CLAUDE_CODE_SESSION_ID") == "" || envLookup(parent, "CLAUDE_CODE_SSE_PORT") == "" {
+		return nil
+	}
+	return []string{"CLAUDE_CODE_SSE_PORT"}
 }
 
 func codexOverlayFlags(t Target, parent []string) []string {
@@ -462,7 +472,7 @@ func applyBindingWiring(w wiring, r route.Resolved, gui bool) wiring {
 	for _, k := range slices.Sorted(maps.Keys(b.EnvSet)) {
 		val := strings.ReplaceAll(b.EnvSet[k], "{served_prefix}", servedPrefix)
 		val = strings.ReplaceAll(val, "{model}", string(r.Model))
-		val = expandAliases(val)
+		val = expandWindow(expandAliases(val))
 		w.vars = append(w.vars, envVar{k, val})
 	}
 	w.unset = append(w.unset, b.EnvUnset...)
@@ -489,6 +499,18 @@ func expandAliases(val string) string {
 		val = val[:i] + id + val[i+j+1:]
 	}
 	return val
+}
+
+// expandWindow turns a trailing {1m} into Claude Code's [1m] marker when the model before it has a 1M catalog window.
+func expandWindow(val string) string {
+	base, ok := strings.CutSuffix(val, "{1m}")
+	if !ok {
+		return val
+	}
+	if models.DefaultContextWindow(base) >= 1_000_000 {
+		return base + "[1m]"
+	}
+	return base
 }
 
 // catalogAliases reads the embedded model catalog's alias table once.

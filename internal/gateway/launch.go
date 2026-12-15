@@ -1082,10 +1082,17 @@ func cliModelArg(r route.Resolved, lf launchFlags) string {
 	switch {
 	case lf.alias.Pass:
 		return lf.alias.Name
-	case lf.window:
+	case lf.window, longWindowFamily(r):
 		return r.DisplayModel() + "[1m]"
 	}
 	return r.DisplayModel()
+}
+
+// longWindowFamily reports a Databricks opus or sonnet with a 1M catalog window; the proxy strips the marker.
+func longWindowFamily(r route.Resolved) bool {
+	id := strings.ToLower(r.DisplayModel())
+	return r.Provider.IsDatabricksWorkspace() && (strings.Contains(id, "opus") || strings.Contains(id, "sonnet")) &&
+		models.DefaultContextWindow(id) >= 1_000_000
 }
 
 // launchCatalog reads the model catalog; only a missing vault falls back to shipped defaults.

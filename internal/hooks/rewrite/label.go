@@ -217,9 +217,9 @@ func resolveAgentServedModel(
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	envHaiku := strings.TrimSpace(getenv("ANTHROPIC_DEFAULT_HAIKU_MODEL"))
-	envSonnet := strings.TrimSpace(getenv("ANTHROPIC_DEFAULT_SONNET_MODEL"))
-	envOpus := strings.TrimSpace(getenv("ANTHROPIC_DEFAULT_OPUS_MODEL"))
+	slot := func(key string) string { return strings.TrimSuffix(strings.TrimSpace(getenv(key)), "[1m]") }
+	envHaiku, envSonnet, envOpus := slot("ANTHROPIC_DEFAULT_HAIKU_MODEL"), slot("ANTHROPIC_DEFAULT_SONNET_MODEL"),
+		slot("ANTHROPIC_DEFAULT_OPUS_MODEL")
 	hostModel := cmp.Or(strings.TrimSpace(getenv("ANTHROPIC_MODEL")), strings.TrimSpace(in.Model))
 	dbx := hasPrefixAny("databricks-", hostModel, envHaiku, envSonnet, envOpus)
 	if isThinWrapper(subagent) {
