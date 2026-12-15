@@ -613,7 +613,7 @@ func finalizeBenchDelta(rep *BenchReport, pairs []benchPair, opts BenchOptions) 
 	rep.Regressed = len(rep.RegressedBenchmarks) > 0
 	tokImproved := opts.tracksTokens() && rep.TokensDeltaBPS <= -opts.DeltaBPS
 	rep.ImprovedAny = !rep.Regressed &&
-		(len(rep.Improved) > 0 || rep.BytesDeltaBPS <= -opts.DeltaBPS || rep.AllocsDeltaBPS <= -opts.DeltaBPS || tokImproved)
+		(len(rep.Improved) > 0 || rep.AllocsDeltaBPS <= -opts.DeltaBPS || tokImproved)
 	rep.Converged = !rep.ImprovedAny && !rep.Regressed
 	rep.CherryPick = buildCherryPickSummary(rep.Comparisons)
 }
