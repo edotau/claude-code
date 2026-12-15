@@ -2,8 +2,9 @@ package redact
 
 import (
 	"bytes"
+	"cmp"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"unsafe"
 )
@@ -42,11 +43,8 @@ func NewScrubber(values ...string) *Scrubber {
 	for value := range unique {
 		s.values = append(s.values, value)
 	}
-	sort.Slice(s.values, func(i, j int) bool {
-		if len(s.values[i]) != len(s.values[j]) {
-			return len(s.values[i]) > len(s.values[j])
-		}
-		return s.values[i] < s.values[j]
+	slices.SortFunc(s.values, func(a, b string) int {
+		return cmp.Or(len(b)-len(a), strings.Compare(a, b))
 	})
 	return s
 }
@@ -210,11 +208,8 @@ func pemSpans(in string, includeOpen bool) []matchSpan {
 }
 
 func mergeSpans(spans []matchSpan) []matchSpan {
-	sort.Slice(spans, func(i, j int) bool {
-		if spans[i].start == spans[j].start {
-			return spans[i].end > spans[j].end
-		}
-		return spans[i].start < spans[j].start
+	slices.SortFunc(spans, func(a, b matchSpan) int {
+		return cmp.Or(a.start-b.start, b.end-a.end)
 	})
 	merged := spans[:0]
 	for _, span := range spans {
