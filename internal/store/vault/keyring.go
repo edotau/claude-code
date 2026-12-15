@@ -47,17 +47,20 @@ const (
 	KeyGenerated KeySource = "generated"
 )
 
-const (
-	// EnvKeyVar holds a root key as hex or base64; it wins over the keyring and the key command.
-	EnvKeyVar = "CLAUDE_CODE_VAULT_KEY"
-	// EnvVaultIDVar is set for the key command so one command can serve several vaults.
-	EnvVaultIDVar = "CLAUDE_CODE_VAULT_ID"
-	// KeyringService is the OS keyring service; the account carries vault_id and kid, so no two keys share an item.
-	KeyringService = "claude-code-vault"
-	keyringPrefix  = "root-key-"
-	// macOS security(1) exits 44 when the item does not exist.
-	securityNotFound = 44
-)
+// EnvKeyVar holds a root key as hex or base64; it wins over the keyring and the key command.
+const EnvKeyVar = "CLAUDE_CODE_VAULT_KEY"
+
+// EnvVaultIDVar is set for the key command so one command can serve several vaults.
+const EnvVaultIDVar = "CLAUDE_CODE_VAULT_ID"
+
+// KeyringService is the OS keyring service; the account carries vault_id and kid.
+const KeyringService = "claude-code-vault"
+
+// keyringPrefix starts every keyring account name.
+const keyringPrefix = "root-key-"
+
+// securityNotFound is the macOS security(1) exit code for a missing item.
+const securityNotFound = 44
 
 // A vault_id is lowercase hex (newMeta mints 32 digits) and a kid is k<n>; both end up in keyring account names.
 var (
@@ -65,8 +68,7 @@ var (
 	kidPattern     = regexp.MustCompile(`^k[1-9][0-9]{0,8}$`)
 )
 
-// KeyProvider errors wrap ErrKeyNotFound (Get, no key) or ErrKeyringUnavailable (Put), so headless callers fall back.
-// Put stores one key generation and never replaces another kid's key.
+// KeyProvider errors wrap ErrKeyNotFound (Get) or ErrKeyringUnavailable (Put); Put never replaces another kid's key.
 type KeyProvider interface {
 	Get(ctx context.Context, vaultID, kid string) ([]byte, KeySource, error)
 	Put(ctx context.Context, vaultID, kid string, key []byte) error
@@ -106,7 +108,6 @@ func (p *defaultKeyProvider) Get(ctx context.Context, vaultID, kid string) ([]by
 		return key, KeyKeyring, nil
 	}
 	key, err := keyringLookup(ctx, KeyringAccount(vaultID, kid))
-	// Any kid may sit under the legacy name: rotation used to overwrite that one item in place.
 	if errors.Is(err, ErrKeyNotFound) {
 		key, err = keyringLookup(ctx, legacyAccount(vaultID))
 	}
@@ -115,7 +116,6 @@ func (p *defaultKeyProvider) Get(ctx context.Context, vaultID, kid string) ([]by
 		return key, KeyKeyring, nil
 	}
 	if ctx.Err() != nil {
-		// A lookup killed by its caller proves nothing about the keyring; saying "no root key" sends the reader astray.
 		return nil, "", fmt.Errorf("vault %s: root key lookup interrupted: %w", vaultID, ctx.Err())
 	}
 	if !errors.Is(err, ErrKeyNotFound) && !errors.Is(err, ErrKeyringUnavailable) {
