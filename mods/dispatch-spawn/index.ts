@@ -325,6 +325,21 @@ export const linkClaims = (
   return { bound: next, remaining: claims.filter(c => !taken.has(c)) }
 }
 
+// The main session's background shell commands as band rows, newest first; the main row gets no AgentRow to hang under.
+export const mainBgItems = (bgTasks: ReadonlyMap<string, BgTask>, model: string, now: number): readonly DispatchItem[] =>
+  [...bgTasks.values()]
+    .filter(t => t.agentId === MAIN_LOOP)
+    .sort((a, b) => b.startedAt - a.startedAt)
+    .map(t => ({
+      id: `bg:${t.id}`,
+      agent: '',
+      model: model || '?',
+      provider: '',
+      task: squash(t.label) || t.id,
+      status: 'running',
+      age: formatAge(now - t.startedAt),
+    }))
+
 // Additional rows appended under each live subagent's native `AgentRow`, newest first.
 export const agentChildRows = (
   rows: readonly TreeRow[],
@@ -460,6 +475,7 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
   let bound = new Map<string, string>()
   let labels = new Map<string, LastLabel>()
   const bgTasks = new Map<string, BgTask>()
+  let mainModel = ''
   const windows = new Map<number, CallWindow>()
   let windowSeq = 0
   const closeWindow = (key: number, taskId: string | undefined): void => {
@@ -585,7 +601,7 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     const model = resolvedModelFor(row.id, row.type, row.description, row.model)
     if (model === '') return undefined
     const label = formatNativeAgentLabel(model, row.type, row.label, row.description)
-    return { label, body: formatAgentRowBody(row.type, label, row.tokens, row.startedAt, Date.now(), row.width) }
+    return { label, body: formatAgentRowBody(label, row.tokens, row.startedAt, Date.now(), row.width) }
   }
 
   const setRowMode = (next: SubagentRowMode): string => {
@@ -658,10 +674,17 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     if (call.name !== 'Bash') return
     const windowKey = ++windowSeq
     windows.set(windowKey, { agentId: call.agentId ?? MAIN_LOOP, at: Date.now() })
-    if (call.agentId === undefined) return out => closeWindow(windowKey, out.backgroundTaskId)
-    const agentId = call.agentId
     const command = isObject(call.input) ? str(call.input['command']) : ''
     const description = isObject(call.input) ? str(call.input['description']) : ''
+    if (call.agentId === undefined) {
+      return out => {
+        closeWindow(windowKey, out.backgroundTaskId)
+        if (out.backgroundTaskId === undefined || out.backgroundTaskId === '') return
+        bgTasks.set(out.backgroundTaskId, { id: out.backgroundTaskId, agentId: MAIN_LOOP, label: description || command, startedAt: Date.now() })
+        redraw()
+      }
+    }
+    const agentId = call.agentId
     if (NAMING_CALL.test(command)) for (const id of idsIn(command)) if (!bound.has(id)) bound.set(id, agentId)
     const isDispatch = DISPATCH_CALL.test(command)
     const claimedAgent =
@@ -709,7 +732,13 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
       }
     }
     for (const [id, task] of bgTasks) {
-      if (!live.has(task.agentId) || task.startedAt <= cutoff) bgTasks.delete(id)
+      const owned = task.agentId === MAIN_LOOP || live.has(task.agentId)
+      if (!owned || (task.agentId !== MAIN_LOOP && task.startedAt <= cutoff)) bgTasks.delete(id)
+    }
+    try {
+      mainModel = resolveTierModel((await host.session.snapshot()).model, tierDefaults) || mainModel
+    } catch {
+      mainModel = mainModel || resolveTierModel(tierDefaults.hostModel, tierDefaults)
     }
   }
   const onReset = (): void => {
@@ -727,6 +756,7 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     setRowMode,
     rowModeStatus: statusText,
     refresh,
+    mainBg: (now: number): readonly DispatchItem[] => mainBgItems(bgTasks, mainModel, now),
     shown: (): ReadonlySet<string> => {
       const ids = new Set<string>()
       for (const [id, agentId] of bound) if (live.has(agentId)) ids.add(id)
@@ -933,7 +963,7 @@ const dispatchSpawn: Mod = host => {
           ...(isStopping ? { stopping: true } : {}),
         }
       })
-    return [...spawned, ...live]
+    return [...spawned, ...live, ...tracker.mainBg(now)]
   }
 
   const buildExpanded = (items: readonly DispatchItem[]): DispatchDetail | undefined => {
@@ -952,7 +982,6 @@ const dispatchSpawn: Mod = host => {
     const lines = streamLines.length > 0 ? streamLines : localLines
     const stateText = `${active.stopping ? 'stopping' : active.status || 'running'}${active.age !== '' ? ` ${active.age}` : ''}`
     const header = [
-      active.agent || '?',
       active.model || '?',
       ...(active.provider !== '' ? [active.provider] : []),
       stateText,

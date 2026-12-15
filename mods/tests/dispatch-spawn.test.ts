@@ -4,11 +4,14 @@ import {
   agentChildRows,
   eventOf,
   linkClaims,
+  mainBgItems,
   modelRows,
   parseSpawn,
   rowsOf,
   type Claim,
 } from '../dispatch-spawn/index'
+import { bgLine, childLine, formatAgentRowBody, MAIN_LOOP } from '../dispatch-spawn/rows'
+import { formatDispatchRow } from '../shared/host'
 
 describe('dispatch-spawn agent_type and served model labels', () => {
   test('parseSpawn accepts --agent-type and --role as flags', () => {
@@ -109,7 +112,7 @@ describe('dispatch-spawn agent_type and served model labels', () => {
     expect(linked.bound.get('20261211T050005.000-claude')).toBe('sub-1')
 
     const child = agentChildRows(rows, linked.bound, new Map(), new Set(['sub-1']), startedAt + 4000)
-    expect(child['sub-1']).toEqual([{ text: 'Explore   databricks-claude-haiku-5-5: scan repo', age: '4s' }])
+    expect(child['sub-1']).toEqual([{ text: 'databricks-claude-haiku-5-5: scan repo', age: '4s' }])
   })
 
   test('modelRows attaches served model id for Explore and normalized general-purpose/claude agents', () => {
@@ -127,6 +130,44 @@ describe('dispatch-spawn agent_type and served model labels', () => {
       a1: ['databricks-claude-haiku-5-5'],
       a2: ['databricks-claude-sonnet-5-5'],
     })
+  })
+})
+
+describe('agent line keeps the engine shape: model id first, no agent id or type', () => {
+  const now = Date.parse('2026-12-15T05:00:00Z')
+  const started = now - 203_000
+  const model = 'databricks-claude-opus-5-5'
+
+  test('every row kind renders as `<model>: <task>` with the age at the right', () => {
+    const screen = [
+      formatAgentRowBody(`${model}: Reading dispatch eval.go`, 211_021, started, now),
+      childLine({ model, description: 'Reviewing overlap.go diff', startedAt: started }, now).text,
+      bgLine({ id: 'bk1', label: 'Run make test', startedAt: started }, now).text,
+      formatDispatchRow(mainBgItems(new Map([['bk1', { id: 'bk1', agentId: MAIN_LOOP, label: 'Run make test', startedAt: started }]]), model, now)[0]!, false, 72),
+      formatDispatchRow({ id: 'd1', agent: 'opencode', model, provider: 'databricks', task: 'Goal: split the walker', status: 'running', age: '3m23s' }, false, 72),
+    ].map(line => line.trimEnd())
+    expect(screen).toEqual([
+      'databricks-claude-opus-5-5: Reading dispatch eval.go · 211,021 tokens · 3m23s',
+      'databricks-claude-opus-5-5: Reviewing overlap.go diff',
+      'Run make test',
+      '○ databricks-claude-opus-5-5: Run make test                        3m23s',
+      '○ databricks-claude-opus-5-5: Goal: split the walker               3m23s',
+    ])
+  })
+
+  test('no row carries an agent id or roster type', () => {
+    const row = formatDispatchRow({ id: 'd1', agent: 'opencode', model, provider: '', task: 'fix', status: 'running', age: '1s' }, false, 72)
+    expect(row.includes('opencode')).toBe(false)
+    expect(childLine({ model, description: 'scan', startedAt: started }, now).text.startsWith(model)).toBe(true)
+  })
+
+  test('the main session background row leaves the subagent rows unchanged', () => {
+    const tasks = new Map([
+      ['bk1', { id: 'bk1', agentId: MAIN_LOOP, label: 'Run make test', startedAt: started }],
+      ['bk2', { id: 'bk2', agentId: 'sub-1', label: 'go vet', startedAt: started }],
+    ])
+    expect(mainBgItems(tasks, model, now).map(i => i.id)).toEqual(['bg:bk1'])
+    expect(agentChildRows([], new Map(), tasks, new Set(['sub-1']), now)).toEqual({ 'sub-1': [{ text: 'go vet', age: '3m23s' }] })
   })
 })
 

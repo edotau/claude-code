@@ -96,14 +96,6 @@ export const formatNativeAgentLabel = (
   return body === '' ? cleanModel : `${cleanModel}: ${body}`
 }
 
-// Agent-type column width: one tab stop past the longest roster name (`opencode`), so every row's model lines up.
-export const TYPE_COLUMN = 10
-
-// `name` padded to the agent-type column, so a row and the lines under it start their model at one place.
-export const typeColumn = (name: string): string => {
-  const shown = name.trim() || '?'
-  return shown.padEnd(Math.max(TYPE_COLUMN, shown.length + 1))
-}
 
 // `left` then `right` flush to `width` cells, `left` cut to make room; with no width they join as ` · `.
 export const alignRight = (left: string, right: string, width?: number): string => {
@@ -114,16 +106,15 @@ export const alignRight = (left: string, right: string, width?: number): string 
   return `${head}${' '.repeat(Math.max(2, width - cellLen(head) - cellLen(right)))}${right}`
 }
 
-// One agent row drawn whole: `<type>` at a tab stop, `<model>: <activity>`, tokens, and the age flush right.
+// One agent row drawn whole in the engine's shape: `<model>: <activity>`, tokens, and the age flush right.
 export const formatAgentRowBody = (
-  agentType: string,
   label: string,
   tokens: number,
   startedAt: number,
   now: number,
   width?: number,
 ): string => {
-  const left = `${typeColumn(agentType)}${label}${tokens > 0 ? ` · ${tokens.toLocaleString('en-US')} tokens` : ''}`
+  const left = `${label}${tokens > 0 ? ` · ${tokens.toLocaleString('en-US')} tokens` : ''}`
   return alignRight(left, startedAt > 0 ? formatAge(now - startedAt) : '', width)
 }
 
@@ -317,24 +308,24 @@ export const visibleTailLines = (buf: TailBuffer): readonly string[] => {
   return all.slice(-MAX_DRAWER_LINES)
 }
 
-// A dispatch under its agent's row: the dispatched agent at the type column, then `<model>: <task>`; age flush right.
+// A dispatch under its agent's row in the engine's shape, `<model>: <task>`; age flush right.
 export const childLine = (
-  r: { readonly agent: string; readonly model: string; readonly description: string; readonly startedAt: number },
+  r: { readonly model: string; readonly description: string; readonly startedAt: number },
   now: number,
 ): AgentRowLine => {
   const task = squashSpaces(r.description)
   return {
-    text: `${typeColumn(r.agent)}${r.model || '?'}${task !== '' ? `: ${task}` : ''}`,
+    text: `${r.model || '?'}${task !== '' ? `: ${task}` : ''}`,
     ...(r.startedAt > 0 ? { age: formatAge(now - r.startedAt) } : {}),
   }
 }
 
-// A background shell command under its agent's row, named `shell` in the type column.
+// A background shell command under its agent's row: what it does, then its age flush right.
 export const bgLine = (
   task: { readonly id: string; readonly label: string; readonly startedAt: number },
   now: number,
 ): AgentRowLine => ({
-  text: `${typeColumn('shell')}${squashSpaces(task.label) || task.id}`,
+  text: squashSpaces(task.label) || task.id,
   ...(task.startedAt > 0 ? { age: formatAge(now - task.startedAt) } : {}),
 })
 

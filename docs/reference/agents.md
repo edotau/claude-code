@@ -356,13 +356,13 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
 - **Agent rows & subagent drawer:** in `native` mode (default, toggled live via `/subagent-row [native|legacy|off|status]`
   or `/dispatch mode ...` and `CLAUDE_CODE_AGENT_ROW_MODE`), `mods/hooks/register.tsx` captures exact `agent.spawn`
   receipts (`tool_use_id -> agentId, model`) after permission review with zero subprocess spawn for in-context
-  subagents, rewrites `AgentRow` `props.label` inline as `<model>: <activity>` (`AGENT   <model>: <task>`), and writes
+  subagents, rewrites `AgentRow` `props.label` inline as `<model>: <activity>`, and writes
   per-agent receipts to `mods/.runtime/agent-names/` for `mods/settings.json`'s `subagentStatusLine`
   (`bin/.hookd --subagent-statusline`, `<5 ms` Go binary) so Claude's native bottom subagent panel matches. Thin
   wrappers (`codex`, `copilot`, `gemini`, `opencode`) upgrade to their linked child dispatch's served model rather than
   showing the outer Haiku shell. Switching to `legacy` keeps the pre-existing `.hookd --served-model` child-row
   fallback beneath `AgentRow` (`└ ● <model>`) and yields the bottom drawer back to stock Claude. Active subagent
-  dispatches (`├ ● …`) and native background Bash tasks (`bg: <description|cmd> <age>`) continue rendering beneath
+  dispatches (`├ ● …`) and native background Bash tasks (`<description|cmd> <age>`) continue rendering beneath
   `AgentRow` in both modes and clear on `TaskStop`, `session.append` (`task-notification`), or when the subagent ends.
 - **Message rows:** the engine's collapsed row for a subagent's hand-back (`Message from @copilot`) gains the
   subagent's last dispatch after the name: `Message from @copilot databricks-claude-sonnet-5-5: Goal: cut CPU…`
@@ -370,11 +370,14 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
   saw it running, or read by the id a subagent's `agents dispatch` call printed (`agents result --format json`). A
   row is matched to the sender's dispatch its body names, else to the only dispatch kept under that sender name. Two
   same-named subagents with no id in the body, and the expanded row, keep the engine's own row.
-- **Row:** `● <roster agent> <served model id>: <task> <age>`, for example
-  `● opencode databricks-claude-sonnet-5-5: Goal: the rewrite hook raises… 3m05s`. The roster agent and the model
-  identify the row: the model is the route's `served` id (the id the provider serves it under, so the provider
-  shows). The task is only a clip of the record's `description`, 32 characters, enough to tell two rows apart; the
-  age since the record's `time` reads `42s`, `3m05s` or `1h02m`.
+- **Row:** the engine's own agent-row shape, `○ <served model id>: <task> <age>`, for example
+  `○ databricks-claude-sonnet-5-5: Goal: the rewrite hook raises… 3m05s`, with no agent id or roster type. The
+  model is the route's `served` id (the id the provider serves it under, so the provider shows). The task is only a
+  clip of the record's `description`, 32 characters, enough to tell two rows apart; the age since the record's
+  `time` reads `42s`, `3m05s` or `1h02m`. The main session's background Bash tasks get a band row in the same shape,
+  under the session's served model id, because the engine draws no `AgentRow` for `main`; a subagent's background
+  task stays a child row under that subagent's `AgentRow`. `mods/tests/dispatch-spawn.test.ts` renders each row kind
+  as text and pins the shape.
 - **Agent tool labels:** the host already shows the roster agent type, so a subagent's `description` is the served
   model id and a few words (`databricks-claude-opus-5-5: proxy cooldowns`), never the agent name again or the
   whole task.
