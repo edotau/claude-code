@@ -107,7 +107,9 @@ facts only and no tier ask selects it. Facts, each measured as HTTP 200 or 400 a
   entries, `text`) where clients expect a string. For a same-wire reply the proxy decodes it and writes it again
   (`ladder.Config.ContentParts`, `dialect.NormalizeResponse` / `NormalizeStream`): text parts become the `content`
   string and reasoning summaries become `reasoning_content`, recorded as one `degraded` loss. The openai decoder
-  reads the parts shape for every model, so a translated reply needs no fact.
+  reads the parts shape for every model, so a translated reply needs no fact. The gpt-oss models carry it for another
+  reason: their stream names a tool, then sends its arguments and the reasoning in one chunk, and a client that reads
+  the reasoning first loses the call. Written again, the reasoning comes before the whole call.
 
 A request without the field, a model without the fact, or a model without a row is relayed unchanged.
 

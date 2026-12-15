@@ -311,8 +311,14 @@ func openLedger(cfg Config, patchID string) (Ledger, error) {
 	if err != nil {
 		return ledger, err
 	}
-	if exists && (!sameReviewRepo(ledger, cfg.Repo) || !cfg.Bar.IsValid()) {
-		return ledger, errors.New("review ledger: repository or severity bar differs from existing review")
+	if exists && !cfg.Bar.IsValid() {
+		return ledger, errors.New("review ledger: unknown severity bar")
+	}
+	if exists && !sameReviewRepo(ledger, cfg.Repo) {
+		if err := setAside(cfg.StateDir, ledger); err != nil {
+			return ledger, err
+		}
+		ledger, exists = Ledger{}, false
 	}
 	if !exists {
 		at := time.Now().UTC()
@@ -329,6 +335,20 @@ func openLedger(cfg Config, patchID string) (Ledger, error) {
 	rebarLedger(&ledger, cfg.Bar)
 	ledger.Cap = cfg.Rounds
 	return ledger, nil
+}
+
+// setAside keeps another repository's ledger of the same patch beside the live one, so this repository starts its own.
+func setAside(stateDir string, ledger Ledger) error {
+	path, err := ledgerPath(stateDir, ledger.PatchID)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(filepath.Dir(path), "other")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	name := ledger.PatchID + "-" + textx.ShortHash([]byte(cmp.Or(ledger.CommonDir, ledger.Repo)), 12) + ".json"
+	return withLedgerLock(stateDir, ledger.PatchID, func() error { return os.Rename(path, filepath.Join(dir, name)) })
 }
 
 func writeReceipt(ctx context.Context, repo, patchID string, payload []byte) error {

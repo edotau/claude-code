@@ -974,7 +974,7 @@ func partToCollectLeaf(index int, p workflow.Part) lane.CollectLeaf {
 	return lane.CollectLeaf{
 		Index: index, ID: p.Outcome.ID, Owns: p.Brief.Owns, ReadOnly: p.Brief.ReadOnly,
 		Base: p.Brief.Base, Patch: p.Patch, Status: p.Outcome.Status,
-		Route: p.Outcome.Route, Usage: p.Outcome.Usage, Err: p.Outcome.Err,
+		Route: p.Outcome.Route, Usage: p.Outcome.Usage, Handback: p.Outcome.Handback, Err: p.Outcome.Err,
 	}
 }
 

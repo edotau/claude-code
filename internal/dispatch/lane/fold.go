@@ -20,7 +20,7 @@ var patchFailed = regexp.MustCompile(`(?m)^error: patch failed: (.+):\d+$`)
 // land validates one leaf against its slot in table and applies its patch as one commit on the tip.
 func (c *collector) land(ctx context.Context, table owners, slot int, leaf CollectLeaf) (subagents.LeafOutcome, error) {
 	out := subagents.LeafOutcome{Index: leaf.Index, ID: leaf.ID, Status: leaf.Status, Route: leaf.Route,
-		Usage: leaf.Usage, Err: leaf.Err, Apply: status.ApplyEmpty}
+		Usage: leaf.Usage, Handback: leaf.Handback, Err: leaf.Err, Apply: status.ApplyEmpty}
 	if leaf.Status == status.ResultFailed || strings.TrimSpace(leaf.Patch) == "" {
 		return out, nil
 	}

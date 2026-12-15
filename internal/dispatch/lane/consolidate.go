@@ -26,6 +26,7 @@ type CollectLeaf struct {
 	Status   status.ResultStatus
 	Route    route.Resolved
 	Usage    meter.Usage
+	Handback *subagents.Handback
 	Err      *subagents.DispatchError
 }
 

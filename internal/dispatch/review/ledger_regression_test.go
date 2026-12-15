@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/core/status"
@@ -69,7 +68,12 @@ func TestOpenLedgerLinkedWorktreesShareCommonRepoRegression(t *testing.T) {
 
 	cfgC := cfgA
 	cfgC.Repo = repoC
-	if _, err := openLedger(cfgC, patchID); err == nil || !strings.Contains(err.Error(), "repository or severity bar differs") {
-		t.Fatalf("openLedger unrelated repoC = %v, want repository mismatch", err)
+	own, err := openLedger(cfgC, patchID)
+	if err != nil || own.Repo != repoC || own.ID == ledger.ID {
+		t.Fatalf("openLedger unrelated repoC = (%+v, %v), want a ledger of its own", own.Review, err)
+	}
+	kept, _ := filepath.Glob(filepath.Join(stateDir, "reviews", "other", patchID+"-*.json"))
+	if len(kept) != 1 {
+		t.Fatalf("repoA's ledger kept as %v, want one file", kept)
 	}
 }
