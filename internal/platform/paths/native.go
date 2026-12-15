@@ -1,7 +1,7 @@
 package paths
 
 import (
-	"io"
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -105,13 +105,19 @@ func isResolvedShim(real string) bool {
 		return false
 	}
 	defer func() { _ = f.Close() }()
-	var buf [shimMaxBytes]byte
-	n, err := io.ReadFull(f, buf[:info.Size()])
-	return err == nil && IsShimScript(buf[:n])
+	var arr [shimMaxBytes]byte
+	buf := arr[:info.Size()]
+	for n := 0; n < len(buf); {
+		m, err := f.Read(buf[n:])
+		if err != nil {
+			return false
+		}
+		n += m
+	}
+	return IsShimScript(buf)
 }
 
 // IsShimScript reports whether data is a `#!/bin/sh` script that execs `"$cc" <verb>`; vendor scripts have no `$cc`.
 func IsShimScript(data []byte) bool {
-	s := string(data)
-	return strings.HasPrefix(s, "#!/bin/sh\n") && strings.Contains(s, ShimExec)
+	return bytes.HasPrefix(data, []byte("#!/bin/sh\n")) && bytes.Contains(data, []byte(ShimExec))
 }
