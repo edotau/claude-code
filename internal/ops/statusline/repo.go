@@ -172,28 +172,28 @@ func readBranchConfig(commonDir, branch string) gitBranchConfig {
 	}
 	header := `[branch "` + branch + `"]`
 	inSection := false
-	for line := range strings.SplitSeq(string(data), "\n") {
-		s := strings.TrimSpace(line)
-		if strings.HasPrefix(s, "[") {
-			inSection = s == header
+	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
+		s := bytes.TrimSpace(line)
+		if len(s) > 0 && s[0] == '[' {
+			inSection = string(s) == header
 			continue
 		}
 		if !inSection {
 			continue
 		}
-		k, v, ok := strings.Cut(s, "=")
+		k, v, ok := bytes.Cut(s, []byte{'='})
 		if !ok {
 			continue
 		}
-		switch strings.ToLower(strings.TrimSpace(k)) {
+		switch strings.ToLower(string(bytes.TrimSpace(k))) {
 		case "claudebase":
-			cfg.pin = strings.TrimSpace(v)
+			cfg.pin = string(bytes.TrimSpace(v))
 		case "claudeforkpoint":
-			cfg.fork = strings.TrimSpace(v)
+			cfg.fork = string(bytes.TrimSpace(v))
 		case "remote":
-			cfg.remote = strings.TrimSpace(v)
+			cfg.remote = string(bytes.TrimSpace(v))
 		case "merge":
-			cfg.merge = strings.TrimSpace(v)
+			cfg.merge = string(bytes.TrimSpace(v))
 		}
 	}
 	return cfg
