@@ -323,9 +323,9 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
 - **Auto-compaction (`mods/autocompact`):** dual-runtime mod supporting both Claude Code (`Host` via
   `mods/hooks/register.tsx`) and standalone Pi (`pi -e mods/autocompact/index.ts` via the local zero-dependency
   `ExtensionAPI`, `ExtensionContext`, and `@earendil-works/pi-ai` `streamSimple`/`completeSimple` contracts in
-  `mods/shared/pi.ts`). Triggers compaction at >=70% context utilization, after a milestone (clean test run, short
-  approval reply, or `/milestone`) above the 25% floor, or after >50 user/assistant messages and 30 minutes without
-  compaction or `/handoff-mark` (2-minute cooldown, reports only, toggled via `/autocompact [status|on|off]`).
+  `mods/shared/pi.ts`). Size-based compaction is the host's own (Claude Code: `autoCompactWindow` x
+  `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`, owner 2026-12-14); the mod only runs `/milestone`, a consolidating compaction
+  after the next completed turn, and `/autocompact` shows that status.
 - **Loading:** every Claude launch sets `CLAUDE_CODE_PLUGIN_DIRS` to `<config dir>/mods`: the `anthropic`, `claude`
   and `databricks` verbs and the `bin/claude` shim (`claude-code claude --launcher`), print runs included. A value
   the caller set is kept. A headless session (`-p`, a dispatched leaf) loads the plugin and starts no mod. A session
