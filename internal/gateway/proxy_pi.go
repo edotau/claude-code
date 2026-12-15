@@ -245,6 +245,11 @@ func PiSessionDir() string { return filepath.Join(paths.StateDir(), "pi", "sessi
 // piModelFacts are the catalog and list-price facts shaping Pi's request for one model; warm and cold runs share them.
 func piModelFacts(cat *models.Catalog, prices *price.Table, id route.ModelID) pi.PoolModelFacts {
 	meta, ok := cat.Lookup(id)
+	return piFactsFromMeta(prices, id, meta, ok)
+}
+
+// piFactsFromMeta builds the pool facts for a model from an already looked-up catalog row.
+func piFactsFromMeta(prices *price.Table, id route.ModelID, meta models.ModelMeta, ok bool) pi.PoolModelFacts {
 	facts := pi.PoolModelFacts{
 		Name:          string(id),
 		Input:         []string{"text"},
@@ -304,19 +309,21 @@ func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 	}
 	dbxModels, gwModels := verifiedWorkspacePoolModels(context.Background(), reg)
 	prices := UsagePriceTable()
-	facts := make(map[string]pi.PoolModelFacts, len(allModels))
-	for _, id := range slices.Concat(allModels, dbxModels, gwModels) {
+	everyModel := slices.Concat(allModels, dbxModels, gwModels)
+	facts := make(map[string]pi.PoolModelFacts, len(everyModel))
+	for _, id := range everyModel {
 		if _, done := facts[id]; done {
 			continue
 		}
-		if _, ok := cat.Lookup(route.ModelID(id)); ok {
-			facts[id] = piModelFacts(cat, prices, route.ModelID(id))
+		if meta, ok := cat.Lookup(route.ModelID(id)); ok {
+			facts[id] = piFactsFromMeta(prices, route.ModelID(id), meta, true)
 		}
 	}
-	warnUnsizedPiModels(slices.Concat(allModels, dbxModels, gwModels), facts)
+	warnUnsizedPiModels(everyModel, facts)
 	wires := []route.Wire{route.WireAnthropic, route.WireResponses, route.WireOpenAI, route.WireGemini}
-	var out []pi.PoolProviderSpec
-	for _, spec := range reg.AllProviders() {
+	providers := reg.AllProviders()
+	out := make([]pi.PoolProviderSpec, 0, len(providers)*len(wires)*2)
+	for _, spec := range providers {
 		if spec.Disabled {
 			continue
 		}
