@@ -369,16 +369,18 @@ export const describeCall = (name: string, input: unknown): DagCall | null => {
   }
 }
 
-// The band's name for a call: what it is doing, then its description when the caller gave one, as agent rows show.
-const nameOf = (verb: DagVerb, description?: string): string =>
-  description !== undefined ? `${verb}: ${description} ·` : `${verb}:`
+// A band row as agent rows draw it: `goroutines` in the name column, then `<verb>: <description>`.
+const rowOf = (verb: DagVerb, text: string): string => `${'goroutines'.padEnd(16)}${verb}: ${text}`
 
-const summaryLine = (call: DagCall): string => {
-  const name = nameOf(call.verb, call.description)
-  if (call.tool === 'ctx_batch') return `${name} ${plural(call.count, 'command')} running`
-  if (call.tool === 'workflow') return `${name} ${call.detail} running`
-  return `${name} ${plural(call.count, 'task')} running (${call.detail}`
+// What a call says it is for, else what it runs: its flow or keys, its command count, or the CLI verb.
+const textOf = (call: DagCall): string => {
+  if (call.description !== undefined) return call.description
+  if (call.tool === 'ctx_batch') return plural(call.count, 'command')
+  if (call.tool === 'workflow') return call.detail
+  return call.topology?.flow || plural(call.count, 'task')
 }
+
+const summaryLine = (call: DagCall): string => rowOf(call.verb, textOf(call))
 
 export const parseRunOutcome = (text: string, background: boolean, fallbackMs: number): Omit<DagHistoryEntry, 'tool' | 'verb' | 'description' | 'count' | 'flow'> => {
   let status = background ? 'background' : 'done'
@@ -410,9 +412,8 @@ const historyLine = (entry: DagHistoryEntry): string => {
     .slice(0, 4)
     .map(t => (t.attempts > 1 ? `${t.key}:${t.status}(${t.attempts}x)` : `${t.key}:${t.status}`))
   const note = extras.length > 0 ? ` [${extras.join(', ')}]` : ''
-  const lim = entry.limit !== undefined ? `, lim=${entry.limit}` : ''
-  const flow = entry.flow !== '' ? ` · ${entry.flow}` : ''
-  return `  ${nameOf(entry.verb, entry.description)} ${entry.status} (${entry.count}t, ${entry.durationMs}ms${lim})${note}${flow}`
+  const text = entry.description ?? (entry.flow !== '' ? entry.flow : plural(entry.count, 'task'))
+  return `  ${rowOf(entry.verb, text)} · ${entry.status}${note}`
 }
 
 const statusText = (
