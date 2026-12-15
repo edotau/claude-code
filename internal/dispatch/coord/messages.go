@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -73,12 +74,23 @@ func (s *Store) Unread(agent string) ([]subagents.Message, error) {
 	return s.UnreadFor(agent, "")
 }
 
+// cursorStamp is the part of readCursor that says which messages.jsonl state the cursor has caught up with.
+type cursorStamp struct {
+	Seq      int64 `json:"seq"`
+	MsgSize  int64 `json:"msg_size"`
+	MsgModNS int64 `json:"msg_mod_ns"`
+}
+
 func (s *Store) cursorMatchesMsg(cursorKey string, info os.FileInfo) bool {
 	if info == nil {
 		return false
 	}
-	cur, err := s.loadCursor(cursorKey)
-	return err == nil && cur.Seq > 0 && cur.MsgSize == info.Size() && cur.MsgModNS == info.ModTime().UnixNano()
+	raw, err := os.ReadFile(s.cursorPath(cursorKey))
+	if err != nil {
+		return false
+	}
+	var cur cursorStamp
+	return json.Unmarshal(raw, &cur) == nil && cur.Seq > 0 && cur.MsgSize == info.Size() && cur.MsgModNS == info.ModTime().UnixNano()
 }
 
 // UnreadFor returns unread messages for recipient using a per-session cursor when sessionID is non-empty.
@@ -367,6 +379,9 @@ func cleanHandle(s string) string {
 
 func sanitizeToken(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
+	if isCleanToken(s) {
+		return s
+	}
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
 		c := s[i]
@@ -383,8 +398,22 @@ func sanitizeToken(s string) string {
 	return res
 }
 
+// isCleanToken reports that sanitizeToken would return s unchanged.
+func isCleanToken(s string) bool {
+	if s == "" || len(s) > 64 || strings.IndexByte("._-", s[0]) >= 0 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '.' && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Store) cursorPath(handle string) string {
-	return s.path(cursorsSubdir, handle+".json")
+	return filepath.Join(s.dir, cursorsSubdir, handle+".json")
 }
 
 func (s *Store) loadCursor(handle string) (readCursor, error) {
