@@ -59,7 +59,7 @@ func (c *Client) Egress(ctx context.Context, m Machine) (*Tunnel, error) {
 		return nil, err
 	}
 	var stderr bytes.Buffer
-	args := append(c.batchArgs(), "-N", "-D", addr, "-o", "ExitOnForwardFailure=yes", "--", m.DNSName)
+	args := append(append(c.batchArgs(), "-N", "-D", addr, "-o", "ExitOnForwardFailure=yes"), c.destination(ctx, m)...)
 	ch, err := c.spawn(ctx, args, Streams{Stderr: &stderr})
 	if err != nil {
 		return nil, err

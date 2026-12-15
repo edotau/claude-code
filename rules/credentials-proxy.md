@@ -39,7 +39,13 @@ claude-code vault ls [secrets|env|overlay|backups] [--format text|json]
 claude-code vault overlay <--get|--set|--rm> <NAME> [JSON]
 claude-code vault rotate-key [--format text|json]
 claude-code vault import --from <src-vault.db> [--names a,b]
+claude-code vault push <NAME>... --to <host,host> [--format text|json]
 ```
+
+`vault push` seals each named entry (secret, else env) in the `--to` machines' vaults through `vault set` over ssh,
+the value on stdin only. A macOS peer's secrets need its login keychain unlocked in that ssh session; its env entries
+do not. `remote` reaches a peer whose MagicDNS name does not resolve here (WSL behind Windows' Tailscale) by its
+tailnet IP, with `HostKeyAlias` set to the MagicDNS name.
 
 `vault get` shows a secret only on a terminal; a pipe gets `[redacted: N bytes]`. `vault get <NAME> --export` is the
 owner's one exception (2026-12-08): it prints `NAME=value` to any reader, for a program that must hold the token

@@ -939,7 +939,10 @@ class TasksViewProvider {
     if (!this.jenkinsAuthPromise) {
       const url = config().get('jenkinsUrl') || '';
       const remote = vault.read(this.cfg().binary, 'REMOTE_HOST', undefined, true);
-      this.jenkinsAuthPromise = Promise.all([url || this.resolveToken(jenkinsClient.URL_TOKEN), this.resolveToken(jenkinsClient.USER_TOKEN), this.resolveToken(jenkinsClient.TOKEN), remote])
+      const baseUrl = url || this.resolveToken(jenkinsClient.URL_TOKEN).catch(() => {
+        throw new Error('No Jenkins URL: set JENKINS_URL in the vault or claudeCodeAgents.jenkinsUrl');
+      });
+      this.jenkinsAuthPromise = Promise.all([baseUrl, this.resolveToken(jenkinsClient.USER_TOKEN), this.resolveToken(jenkinsClient.TOKEN), remote])
         .then(([baseUrl, user, token, via]) => ({ baseUrl, user, token, tunnel: this.tunnelThrough(via) }))
         .catch((err) => {
           this.jenkinsAuthPromise = null;

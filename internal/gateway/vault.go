@@ -38,7 +38,7 @@ func NewVaultVerb() verb.Verb {
 	}
 }
 
-var vaultValueFlags = []string{"path", "format", "from", "names"}
+var vaultValueFlags = []string{"path", "format", "from", "names", "to"}
 
 func runVault(ctx context.Context, args []string, streams verb.IO) int {
 	return verb.Dispatch(ctx, args, streams, vaultSpec())
@@ -60,6 +60,7 @@ func vaultSpec() verb.Spec {
 			{Name: "overlay", Group: "OVERLAYS", Summary: "get, set or remove a named JSON overlay", Run: runVaultOverlay},
 			{Name: "export", Group: "TRANSFER", Summary: "write entries to a new vault database that import accepts", Run: runVaultExport},
 			{Name: "import", Group: "TRANSFER", Summary: "copy entries from another vault database", Run: runVaultImport},
+			{Name: "push", Group: "TRANSFER", Summary: "seal named entries in other tailnet machines' vaults", Run: runVaultPush},
 		},
 		// Bare vault (or flags only, e.g. --format json) lists every bucket, as the old harness did.
 		Fallback: runVaultLS,
