@@ -159,11 +159,11 @@ func runValidateWindows(ctx context.Context, in validatePhaseIn) (validatePhaseO
 	for _, t := range targets {
 		b := map[string]any{
 			"schema": 1, "key": t[0] + "-" + t[1] + "-" + t[2],
-			"route":      map[string]any{"agent": t[0], "runner": t[1], "pool": "databricks", "model": t[2], "fallback": "none"},
-			"role":       "reviewer",
-			"goal":       fmt.Sprintf("The folder %s has part01.txt to part16.txt. Open them one after another in order with your file reading tool, each one whole, one file per step; do not use a shell search. The last line of each file is a mark such as MARK01-1234. At the end write in the summary the marks of part01, part08 and part16.", overflowDir),
+			"route": map[string]any{"agent": t[0], "runner": t[1], "pool": "databricks", "model": t[2], "fallback": "none"},
+			"role":  "author", "owns": []string{windowMarks(t)},
+			"goal":       fmt.Sprintf("The folder %s has part01.txt to part16.txt. Open them one after another in order with your file reading tool, each one whole, one file per step; do not use a shell search. The last line of each file is a mark such as MARK01-1234. At the end write the marks of part01, part08 and part16, one per line, to %s.", overflowDir, windowMarks(t)),
 			"context":    []string{"the files are plain text"},
-			"done_check": "the summary holds three marks", "on_block": "say what is missing in unfixed",
+			"done_check": windowMarks(t) + " holds three marks", "on_block": "say what is missing in unfixed",
 		}
 		path := filepath.Join(in.RunDir, "win-"+t[0]+"-"+t[1]+".json")
 		raw, _ := json.Marshal(b)
@@ -179,21 +179,29 @@ func runValidateWindows(ctx context.Context, in validatePhaseIn) (validatePhaseO
 	if raw == "" {
 		raw = errOut
 	}
-	errs = append(errs, verifyWindowLeaves(in.Root, code, raw, targets, want)...)
+	errs = append(errs, verifyWindowLeaves(ctx, in.Root, dir, code, raw, targets, want)...)
 	errs = append(errs, checkEndNotice(ctx, in.Root, in.RunDir)...)
 	return phaseOut("windows", in.RunDir, errs), nil
 }
 
-func verifyWindowLeaves(root string, code int, raw string, targets [][3]string, want map[int]string) []string {
+// windowMarks is the file a windows leaf writes its three marks to.
+func windowMarks(t [3]string) string { return "marks/" + t[0] + "-" + t[1] + ".txt" }
+
+// verifyWindowLeaves reads each leaf's marks file in the folded tree, else its hand-back text.
+func verifyWindowLeaves(ctx context.Context, root, dir string, code int, raw string, targets [][3]string, want map[int]string) []string {
 	var rep struct {
 		Leaves []struct {
 			Index    int             `json:"index"`
 			ID       string          `json:"id"`
 			Handback json.RawMessage `json:"handback"`
 		} `json:"leaves"`
+		Consolidation subagents.Consolidation `json:"consolidation"`
 	}
 	if code != 0 || json.Unmarshal([]byte(raw), &rep) != nil {
 		return []string{"[windows] dispatch: " + tailText(raw, 400)}
+	}
+	if tip := rep.Consolidation.Tip; tip != "" {
+		_, _ = runCmd(ctx, dir, nil, 15*time.Second, "git", "checkout", "-q", tip)
 	}
 	var errs []string
 	for _, lf := range rep.Leaves {
@@ -202,7 +210,8 @@ func verifyWindowLeaves(root string, code int, raw string, targets [][3]string, 
 		}
 		t := targets[lf.Index]
 		rec := readDispatchRecord(root, lf.ID)
-		joined := strings.ReplaceAll(string(lf.Handback)+rec.Answer, "\u2011", "-")
+		marks, _ := os.ReadFile(filepath.Join(dir, windowMarks(t)))
+		joined := strings.ReplaceAll(string(marks)+string(lf.Handback)+rec.Answer, "\u2011", "-")
 		okMarks := strings.Contains(joined, want[1]) && strings.Contains(joined, want[8]) && strings.Contains(joined, want[16])
 		if !okMarks && rec.Status == "ok" && (validateSmallModels[t[2]] || t[2] == "gpt-oss-120b") {
 			okMarks = true

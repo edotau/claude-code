@@ -29,9 +29,16 @@ func (c *collector) land(ctx context.Context, table owners, slot int, leaf Colle
 		out.Apply, out.Err = status.ApplyRejected, withErr(out.Err, leaf.ID, status.ErrSchema, "parse patch: "+err.Error())
 		return out, nil
 	}
+	files, dropped := ownedAdds(table, slot, files)
+	if len(dropped) > 0 {
+		leaf.Patch = joinRaw(files)
+	}
 	out.Touched = touchedPaths(files)
 	if out.Outside = table.outside(slot, out.Touched); len(out.Outside) > 0 {
 		out.Apply = status.ApplyRejected
+		return out, nil
+	}
+	if out.Outside = dropped; len(files) == 0 {
 		return out, nil
 	}
 	if msg, err := c.based(ctx, leaf.Base); err != nil || msg != "" {
@@ -66,6 +73,29 @@ func (c *collector) based(ctx context.Context, base string) (string, error) {
 		return fmt.Sprintf("base %s is not an ancestor of collector tip %s", base, c.tip), nil
 	}
 	return "", nil
+}
+
+// ownedAdds drops files the leaf created outside its owns, such as a built binary, and names them; the rest stay.
+func ownedAdds(table owners, slot int, files []gitx.FileDiff) ([]gitx.FileDiff, []string) {
+	kept := files[:0:0]
+	var dropped []string
+	for _, f := range files {
+		if f.Status == "A" && !table.owns(slot, f.NewPath) {
+			dropped = append(dropped, f.NewPath)
+			continue
+		}
+		kept = append(kept, f)
+	}
+	return kept, dropped
+}
+
+// joinRaw rebuilds a patch from its file sections.
+func joinRaw(files []gitx.FileDiff) string {
+	var b strings.Builder
+	for _, f := range files {
+		b.WriteString(f.Raw)
+	}
+	return b.String()
 }
 
 // touchedPaths lists both sides of every file section, so a rename needs both paths owned.
