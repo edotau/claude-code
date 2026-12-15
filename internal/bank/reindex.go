@@ -148,6 +148,11 @@ func (s *Store) scanNotes(have map[string]docStat) ([]indexed, map[string]bool, 
 		}
 		return visit(rel, info)
 	})
+	if errors.Is(err, fs.ErrNotExist) {
+		if _, statErr := os.Stat(s.dir); errors.Is(statErr, fs.ErrNotExist) {
+			err = nil
+		}
+	}
 	for _, rel := range planHandoffs(s.dir) {
 		if err != nil {
 			break
