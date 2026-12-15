@@ -511,6 +511,7 @@ func runAgentsDispatch(ctx context.Context, args []string, streams verb.IO) int 
 		}
 		df.scanGate = mode
 	}
+	df = df.liveRunner()
 	if err := applySubtreeNoted(ctx, &df, streams.Err); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
 		return verb.ExitUsage
@@ -543,6 +544,14 @@ func runAgentsDispatch(ctx context.Context, args []string, streams verb.IO) int 
 		return launchBackgroundDispatch(streams, preview, df)
 	}
 	return execDispatch(ctx, streams, reg, preview, df)
+}
+
+// liveRunner picks the claude CLI for --live when the caller named no runner: it keeps a session open between turns.
+func (df dispatchFlags) liveRunner() dispatchFlags {
+	if df.live && df.rf.Runner == "" && (df.agent == "" || df.agent == string(route.AgentClaude)) {
+		df.rf.Runner = string(route.RunnerCLI)
+	}
+	return df
 }
 
 func isMultiBriefDispatch(df dispatchFlags) bool {

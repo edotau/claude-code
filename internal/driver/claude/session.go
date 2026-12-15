@@ -278,6 +278,16 @@ func (s *Session) Wait(ctx context.Context) (subagents.Completion, error) {
 	}
 }
 
+// Turn returns the last finished turn of a live session, whose process keeps waiting for the next message.
+func (s *Session) Turn() (subagents.Completion, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctrl == nil || !s.sawDone {
+		return subagents.Completion{}, false
+	}
+	return s.complete(nil, nil), true
+}
+
 // Close ends a run that is still going and waits for its completion.
 func (s *Session) Close() error {
 	if s.ctrl != nil {

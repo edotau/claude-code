@@ -477,7 +477,11 @@ func cancelViaDaemon(ctx context.Context, timeout time.Duration, row *dispatchRo
 		return false
 	}
 	*row = rowFromSnapshot(row.ID, snap)
-	row.Note = strings.Trim("canceled via daemon; "+row.Note, "; ")
+	note := "canceled via daemon"
+	if row.Status != string(status.DispatchCanceled) && row.Status != string(status.DispatchRunning) {
+		note = "already ended"
+	}
+	row.Note = strings.Trim(note+"; "+row.Note, "; ")
 	return true
 }
 

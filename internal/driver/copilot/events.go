@@ -8,8 +8,10 @@ import (
 	sdk "github.com/github/copilot-sdk/go"
 
 	"github.com/edotau/claude-code/internal/core/meter"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 // creditNano converts the runtime's AI credits to the nano unit the limit hit records.
@@ -228,6 +230,9 @@ func (h *handle) build(st status.DispatchStatus, kind status.ErrorKind, msg stri
 	switch {
 	case st == status.DispatchOK && len(h.msgs) > 0:
 		c.Answer = h.msgs[len(h.msgs)-1]
+		if len(h.spec.OutputSchema) > 0 && h.spec.Route.Wire == route.WireResponses {
+			c.Answer = textx.RelaxAnswer(h.spec.OutputSchema, c.Answer)
+		}
 	case st != status.DispatchOK:
 		c.PartialOutput = h.partial()
 	}

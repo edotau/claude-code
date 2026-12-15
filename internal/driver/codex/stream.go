@@ -138,6 +138,7 @@ func (h *session) item(event wireEvent, raw []byte) error {
 		h.stream.seen[key] = item.Text
 		if msg.Kind == subagents.StreamText {
 			h.stream.answer.WriteString(msg.Text)
+			h.stream.last = item.Text
 		}
 		h.stream.partial.WriteString(msg.Text)
 	case "command_execution", "mcp_tool_call", "file_change", "web_search", "collab_tool_call":

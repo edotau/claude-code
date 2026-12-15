@@ -13,6 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 type session struct {
@@ -138,7 +139,7 @@ func (h *session) completion(waitErr error) subagents.Completion {
 		Abilities: h.spec.Abilities, Usage: h.stream.usage, Answer: h.stream.answer.String(),
 		Status: status.DispatchOK, SessionID: h.sessionID, At: time.Now().UTC()}
 	if len(h.spec.OutputSchema) > 0 {
-		c.Answer = relaxAnswer(h.spec.OutputSchema, c.Answer)
+		c.Answer = textx.RelaxAnswer(h.spec.OutputSchema, h.stream.last)
 	}
 	c.Evidence.SetTerminal(h.stream.completed || h.stream.failed)
 	switch {
@@ -168,6 +169,7 @@ func (h *session) completion(waitErr error) subagents.Completion {
 
 type streamState struct {
 	answer    strings.Builder
+	last      string
 	partial   strings.Builder
 	usage     meter.Usage
 	seen      map[string]string

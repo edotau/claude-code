@@ -14,6 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 // Driver keeps vendor configuration explicit rather than consulting harness state.
@@ -88,7 +89,7 @@ func outputSchemaFile(schema []byte) (string, error) {
 	if len(schema) == 0 {
 		return "", nil
 	}
-	schema, err := strictSchema(schema)
+	schema, err := textx.StrictSchema(schema)
 	if err != nil {
 		return "", fmt.Errorf("codex output schema: %w", err)
 	}

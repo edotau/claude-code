@@ -51,12 +51,22 @@ func kindOf(err error, fallback status.ErrorKind) status.ErrorKind {
 	return fallback
 }
 
+// turnKeeper is a live handle whose process outlasts a turn, so a finished turn is read without waiting for its exit.
+type turnKeeper interface {
+	Turn() (subagents.Completion, bool)
+}
+
 // hop starts one route's driver and supervises it to a settled outcome.
 func (r *dispatchRun) hop(ctx context.Context, n int, hop route.Resolved) hopOutcome {
 	r.rec.Evidence = subagents.ExecutionEvidence{Schema: 1, Workspace: "unknown", ToolsRequested: r.spec.Tools, ReadOnly: r.spec.ReadOnly}
 	out := hopOutcome{try: HopTry{N: n, Route: hop, Status: status.DispatchFailed}}
 	hctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	held := false
+	defer func() {
+		if !held {
+			cancel()
+		}
+	}()
 	spec, h, hopStart, ok := r.startHop(hctx, hop, n, &out)
 	if !ok {
 		r.logHopFailure(out.try, false)
@@ -70,7 +80,6 @@ func (r *dispatchRun) hop(ctx context.Context, n int, hop route.Resolved) hopOut
 		end.canceled = true // the driver may close its stream on cancel before the pump sees ctx end
 	}
 	comp, waitErr := r.settle(ctx, h, &st, end.stopped())
-	held := false
 	if r.sup.holder != nil && ctx.Err() == nil && waitErr == nil && comp.Status == status.DispatchOK {
 		var holdErr error
 		held, holdErr = r.sup.holder(r.spec.Trace, h)
@@ -174,6 +183,9 @@ func (r *dispatchRun) watch(ctx context.Context, h subagents.SessionHandle, st *
 				return stopCause{}
 			}
 			r.onWatchEvent(m, st, b.Idle, &quiet, &flush)
+			if _, keeps := h.(turnKeeper); keeps && r.spec.Live && m.Kind == subagents.StreamDone {
+				return stopCause{}
+			}
 		case <-flush.c:
 			flush.c = nil
 			r.lastFlush = time.Now()
@@ -306,6 +318,11 @@ func isFirstTokenMsg(m subagents.StreamMsg) bool {
 // settle cancels the session after a cutoff, drains what is still in flight, and waits for the completion.
 func (r *dispatchRun) settle(ctx context.Context, h subagents.SessionHandle, st *stream, stop bool) (subagents.Completion, error) {
 	base := context.WithoutCancel(ctx)
+	if keeper, ok := h.(turnKeeper); ok && r.spec.Live && !stop {
+		if comp, done := keeper.Turn(); done {
+			return comp, nil
+		}
+	}
 	if !stop {
 		wctx, cancel := r.waitContext(ctx)
 		defer cancel()

@@ -125,6 +125,11 @@ the extra ones on release. A pooled turn with `--session <id>` loads that sessio
 cancels fails the turn. Live `Steer` is supported on both cold and pooled turns via per-worker `cmdCh` writer
 goroutines, `Pool.Steer`, and `POST /_workers/steer` (`claude-code agents steer <dispatch-id> "<prompt>"`).
 
+`agents dispatch --live` keeps the session open after its turn, on `state/live/<dispatch-id>.sock`: each `agents steer`
+then runs one more turn and prints its answer, and the session closes after 10 idle minutes or on `agents cancel <id>`.
+Only agent `claude` on runner `cli` can hold one, so `--live` picks that runner when none is named; another runner prints
+the `--session <id>` that continues its session instead. Steering a dispatch that already ended names that command too.
+
 **When Pi may be a cell's default runner.** `--runner pi` is opt-in. A cell (agent, provider, model family) gets Pi as
 its default only after `claude-code doctor live --cell <agent>@<provider>/pi --runs 50 [--model M]` reports it
 verified: every Pi run right on read and edit briefs (judged by the answer or the edited file, not the status), no

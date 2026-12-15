@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/graph"
@@ -51,7 +52,24 @@ func AppendOwnedContext(ctx context.Context, stateDir, root, prompt string, owns
 	if block == "" {
 		return prompt
 	}
+	block = goVersionNote(canonRoot) + block
 	return prompt + "\n\n<owned-context>\n" + ownedContextScrubber.String(block) + "\n</owned-context>"
+}
+
+var goDirective = regexp.MustCompile(`(?m)^go (\d+\.\d+(?:\.\d+)?)\s*$`)
+
+// goVersionNote names the module's Go version, so a model does not call a newer standard library symbol missing.
+func goVersionNote(root string) string {
+	raw, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return ""
+	}
+	m := goDirective.FindSubmatch(raw)
+	if m == nil {
+		return ""
+	}
+	return fmt.Sprintf("Go version: %s (go.mod). A standard library symbol you do not know is newer than your training "+
+		"data: check it with `go doc <pkg>.<Symbol>` before calling it missing.\n", m[1])
 }
 
 func safeOwnedTargets(canonRoot string, owns []string) []string {

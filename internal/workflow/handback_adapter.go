@@ -142,6 +142,9 @@ func runnerFailure(key string, c subagents.Completion, err error) StageReport {
 
 func completionOutput(c subagents.Completion) (map[string]any, error) {
 	output, err := DecodeHandback(c.Answer)
+	if err != nil && len(c.Structured) > 0 {
+		err = json.Unmarshal(c.Structured, &output)
+	}
 	if err == nil || c.Handback == nil {
 		return output, err
 	}

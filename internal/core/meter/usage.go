@@ -30,6 +30,18 @@ func (u Usage) Add(other Usage) Usage {
 	}
 }
 
+// Sub returns what u counts beyond other, never below zero, for a source that reports a total after its parts.
+func (u Usage) Sub(other Usage) Usage {
+	return Usage{
+		InputTokens:      max(0, u.InputTokens-other.InputTokens),
+		OutputTokens:     max(0, u.OutputTokens-other.OutputTokens),
+		CacheReadTokens:  max(0, u.CacheReadTokens-other.CacheReadTokens),
+		CacheWriteTokens: max(0, u.CacheWriteTokens-other.CacheWriteTokens),
+		ReasoningTokens:  max(0, u.ReasoningTokens-other.ReasoningTokens),
+		Requests:         max(0, u.Requests-other.Requests),
+	}
+}
+
 // TotalTokens is input + cache write + cache read + output; reasoning is part of output and never added again.
 func (u Usage) TotalTokens() int64 {
 	return u.InputTokens + u.CacheWriteTokens + u.CacheReadTokens + u.OutputTokens

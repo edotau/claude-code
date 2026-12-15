@@ -13,8 +13,10 @@ import (
 	"github.com/github/copilot-sdk/go/rpc"
 
 	"github.com/edotau/claude-code/internal/core/meter"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 // eventBuffer bounds the public stream; overflow drops stream events but never the accumulated answer.
@@ -73,7 +75,11 @@ func (h *handle) send(ctx context.Context, spec subagents.LaunchSpec) error {
 	}
 	opts := sdk.MessageOptions{Prompt: spec.Prompt}
 	if len(spec.OutputSchema) > 0 {
-		if err := json.Unmarshal(spec.OutputSchema, &opts.ResponseSchema); err != nil {
+		schema, err := responseSchema(spec)
+		if err == nil {
+			err = json.Unmarshal(schema, &opts.ResponseSchema)
+		}
+		if err != nil {
 			return fmt.Errorf("copilot output schema: %w", err)
 		}
 	}
@@ -81,6 +87,14 @@ func (h *handle) send(ctx context.Context, spec subagents.LaunchSpec) error {
 		return fmt.Errorf("copilot send: %w", err)
 	}
 	return nil
+}
+
+// responseSchema is the output schema in the form the route's wire accepts: OpenAI models take only strict ones.
+func responseSchema(spec subagents.LaunchSpec) ([]byte, error) {
+	if spec.Route.Wire != route.WireResponses {
+		return spec.OutputSchema, nil
+	}
+	return textx.StrictSchema(spec.OutputSchema)
 }
 
 // fleetBound reports a bound fan_out plan whose switch is the SDK fleet call.

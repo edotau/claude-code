@@ -137,8 +137,9 @@ func (p *Parser) step(ev agyEvent) []subagents.StreamMsg {
 		out = append(out, p.modelStep(u.TextDelta, u.Usage)...)
 	}
 	if u.Usage != nil {
-		p.usage = p.usage.Add(u.Usage.toMeter())
-		usage := p.usage
+		usage := u.Usage.toMeter()
+		usage.Requests = 1
+		p.usage = p.usage.Add(usage)
 		out = append(out, subagents.StreamMsg{Kind: subagents.StreamUsage, Usage: &usage})
 	}
 	if len(out) == 0 {
@@ -186,11 +187,15 @@ func (p *Parser) result(ev agyEvent) []subagents.StreamMsg {
 	if r.ConversationID != "" {
 		p.sessionID = r.ConversationID
 	}
+	var out []subagents.StreamMsg
 	if r.Usage != nil {
-		p.usage = r.Usage.toMeter() // the result's total replaces the per-step sum
+		total := r.Usage.toMeter()
+		total.Requests = max(1, p.usage.Requests)
+		if rest := total.Sub(p.usage); !rest.IsZero() {
+			out = append(out, subagents.StreamMsg{Kind: subagents.StreamUsage, Usage: &rest})
+		}
+		p.usage = total
 	}
-	usage := p.usage
-	out := []subagents.StreamMsg{{Kind: subagents.StreamUsage, Usage: &usage}}
 	if !p.resultOK {
 		if p.noteError(cmp.Or(r.Error, r.Status), false, r.Status) {
 			out = append(out, subagents.StreamMsg{Kind: subagents.StreamError, Text: p.errText})

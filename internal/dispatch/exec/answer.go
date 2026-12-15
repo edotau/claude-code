@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -26,15 +27,31 @@ func DecodeJSONObject(answer string) (json.RawMessage, error) {
 // Handback when the object carries a valid hand-back status.
 func ValidateAnswer(answer string, schema []byte) (json.RawMessage, *subagents.Handback, error) {
 	raw, err := DecodeJSONObject(answer)
+	if err == nil && len(schema) > 0 {
+		err = checkSchema(raw, schema)
+	}
+	if err != nil && len(schema) > 0 {
+		if found := findReport(answer, schema); found != nil {
+			raw, err = found, nil
+		}
+	}
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(schema) > 0 {
-		if err := checkSchema(raw, schema); err != nil {
-			return nil, nil, err
+	return raw, parseHandback(raw), nil
+}
+
+// findReport returns the last object in answer that fits schema, for models that write on after their report.
+func findReport(answer string, schema []byte) json.RawMessage {
+	if raw := textx.DecodeCall(answer, "handback"); raw != nil && checkSchema(raw, schema) == nil {
+		return raw
+	}
+	for raw := range textx.JSONObjects(answer) {
+		if checkSchema(raw, schema) == nil {
+			return raw
 		}
 	}
-	return raw, parseHandback(raw), nil
+	return nil
 }
 
 func checkSchema(raw, schemaBytes []byte) error {
@@ -78,6 +95,12 @@ func (r *dispatchRun) settleAnswer(ctx context.Context, out hopOutcome, tries []
 		}
 		return out, tries
 	}
+	asked := r.spec.SessionID
+	defer func() { r.spec.SessionID = asked }()
+	out, tries = r.continueEmpty(ctx, out, tries)
+	if out.try.Status != status.DispatchOK {
+		return out, tries
+	}
 	raw, hb, err := ValidateAnswer(out.answer, r.spec.OutputSchema)
 	if err == nil {
 		out.structured, out.handback = raw, hb
@@ -86,12 +109,34 @@ func (r *dispatchRun) settleAnswer(ctx context.Context, out hopOutcome, tries []
 	return r.repairAnswer(ctx, out, tries, err)
 }
 
+const (
+	maxContinue    = 4
+	continuePrompt = "Your last turn ended with no tool call and no answer. Go on from where you stopped: call the next " +
+		"tool you need, or give your final report as one JSON object that matches the required schema."
+)
+
+// continueEmpty goes on in the same session while turns end empty, as when a model writes its tool call as thought.
+func (r *dispatchRun) continueEmpty(ctx context.Context, out hopOutcome, tries []HopTry) (hopOutcome, []HopTry) {
+	asked := r.spec.Prompt
+	defer func() { r.spec.Prompt = asked }()
+	for range maxContinue {
+		if strings.TrimSpace(out.answer) != "" || out.session == "" || out.try.Status != status.DispatchOK || ctx.Err() != nil {
+			break
+		}
+		r.spec.Prompt, r.spec.SessionID = continuePrompt, out.session
+		out = r.hop(ctx, len(tries)+1, out.try.Route)
+		out.try.Usage = out.usage
+		tries = append(tries, out.try)
+	}
+	return out, tries
+}
+
 func (r *dispatchRun) repairAnswer(ctx context.Context, out hopOutcome, tries []HopTry, firstErr error) (hopOutcome, []HopTry) {
 	if ctx.Err() != nil {
 		return failSchema(out, firstErr), tries
 	}
 	prevPrompt := r.spec.Prompt
-	r.spec.Prompt = repairPrompt(out.answer, firstErr, r.spec.OutputSchema)
+	r.spec.Prompt = repairPrompt(prevPrompt, out.answer, firstErr, r.spec.OutputSchema)
 	repaired := r.hop(ctx, len(tries)+1, out.try.Route)
 	r.spec.Prompt = prevPrompt
 	repaired.try.Usage = repaired.usage
@@ -110,15 +155,35 @@ func (r *dispatchRun) repairAnswer(ctx context.Context, out hopOutcome, tries []
 // maxRepairAnswer bounds the earlier answer a repair turn quotes, so a long transcript cannot crowd out the schema.
 const maxRepairAnswer = 16 << 10
 
-// repairPrompt asks a fresh turn to reshape the earlier answer, which it quotes, and not to redo the task.
-func repairPrompt(answer string, err error, schema []byte) string {
+// repairPrompt asks a fresh turn to reshape the earlier answer, or to finish the task when that answer has no report.
+func repairPrompt(task, answer string, err error, schema []byte) string {
+	if lacksReport(answer, schema) {
+		return task + "\n\nAn earlier turn on this task ended without its report. Anything it changed is still in place: " +
+			"check that, finish what is missing, and end with one JSON object that matches this schema, filled in with " +
+			"your result.\nRequired schema: " + string(schema)
+	}
 	if len(answer) > maxRepairAnswer {
 		answer = answer[len(answer)-maxRepairAnswer:]
 	}
 	return "Your previous answer to a task is quoted below. Its final JSON object does not match the required " +
 		"schema. Do not redo the task or change any file: return the same report as one JSON object that matches " +
-		"the schema, moving anything the schema has no field for into summary or unfixed.\nValidation error: " +
+		"the schema, moving anything the schema has no field for into summary or unfixed. The summary holds the " +
+		"report's own findings, numbers and file:line citations, never a note about this reformatting.\nValidation error: " +
 		err.Error() + "\nRequired schema: " + string(schema) + "\nPrevious answer:\n" + answer
+}
+
+// lacksReport reports an empty answer, or one with other JSON and no required key of schema; prose can be reshaped.
+func lacksReport(answer string, schema []byte) bool {
+	var s struct {
+		Required []string `json:"required"`
+	}
+	if strings.TrimSpace(answer) == "" {
+		return true
+	}
+	if !strings.Contains(answer, "{") || json.Unmarshal(schema, &s) != nil || len(s.Required) == 0 {
+		return false
+	}
+	return !slices.ContainsFunc(s.Required, func(key string) bool { return strings.Contains(answer, `"`+key+`"`) })
 }
 
 func failSchema(out hopOutcome, err error) hopOutcome {

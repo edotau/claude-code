@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"strings"
 )
 
@@ -29,6 +30,34 @@ func DecodeJSONObject(answer string) (json.RawMessage, error) {
 	return nil, errors.New("no trailing JSON object in answer")
 }
 
+// maxObjects bounds how many opening braces JSONObjects tries, since each unclosed one scans to the end.
+const maxObjects = 512
+
+// JSONObjects yields JSON objects in answer from the last one opened to the first, nested ones included.
+func JSONObjects(answer string) iter.Seq[json.RawMessage] {
+	return func(yield func(json.RawMessage) bool) {
+		at := len(answer)
+		for range maxObjects {
+			if at = strings.LastIndexByte(answer[:at], '{'); at < 0 {
+				return
+			}
+			if raw := objectAt(answer[at:]); raw != nil && !yield(raw) {
+				return
+			}
+		}
+	}
+}
+
+func objectAt(text string) json.RawMessage {
+	scan := braceScan{start: -1}
+	for i := range len(text) {
+		if scan.step(text[i], i) {
+			return callObject([]byte(text[:i+1]))
+		}
+	}
+	return nil
+}
+
 func trimAnswerTail(answer string) string {
 	text := strings.TrimSpace(answer)
 	for {
@@ -43,12 +72,15 @@ func trimAnswerTail(answer string) string {
 	}
 }
 
-// escapeControls escapes raw control characters inside JSON strings, which some models emit for tabs and newlines.
+// escapeControls repairs JSON strings as models write them: raw tabs and newlines, and stray backslashes.
 func escapeControls(raw []byte) []byte {
 	out := make([]byte, 0, len(raw)+16)
 	quoted, escaped := false, false
-	for _, c := range raw {
+	for i, c := range raw {
 		switch {
+		case quoted && !escaped && c == '\\' && i+1 < len(raw) && strings.IndexByte(`"\/bfnrtu`, raw[i+1]) < 0:
+			out = append(out, '\\', '\\')
+			continue
 		case quoted && c < 0x20:
 			out = fmt.Appendf(out, "\\u%04x", c)
 			escaped = false

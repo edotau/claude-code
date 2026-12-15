@@ -1,12 +1,12 @@
-package codex
+package textx
 
 import (
 	"encoding/json"
 	"slices"
 )
 
-// strictSchema makes every property required and the optional ones nullable, as codex strict output needs.
-func strictSchema(raw []byte) ([]byte, error) {
+// StrictSchema makes every property required and the optional ones nullable, as OpenAI strict output needs.
+func StrictSchema(raw []byte) ([]byte, error) {
 	var s map[string]any
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return nil, err
@@ -64,8 +64,8 @@ func nullable(p map[string]any) {
 	}
 }
 
-// relaxAnswer drops the nulls strict mode wrote for optional properties so the answer fits the original schema.
-func relaxAnswer(schema []byte, answer string) string {
+// RelaxAnswer drops the nulls strict mode wrote for optional properties so the answer fits the original schema.
+func RelaxAnswer(schema []byte, answer string) string {
 	var s map[string]any
 	var v any
 	if json.Unmarshal(schema, &s) != nil || json.Unmarshal([]byte(answer), &v) != nil {

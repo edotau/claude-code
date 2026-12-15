@@ -27,6 +27,7 @@ type Request struct {
 	Prompt    string `json:"prompt"`
 	Steer     bool   `json:"steer"`
 	Interrupt bool   `json:"interrupt,omitempty"`
+	Close     bool   `json:"close,omitempty"`
 }
 
 func (s *Session) accept() {
@@ -80,6 +81,11 @@ func (s *Session) serve(conn *net.UnixConn) {
 	}
 	if request.Schema != event.StreamSchema {
 		s.registry.record(s.reply(conn, "error", "unsupported request schema"))
+		return
+	}
+	if request.Close {
+		s.registry.record(s.reply(conn, "closed", "session closed"))
+		s.registry.record(s.Close())
 		return
 	}
 	s.registry.record(s.dispatch(conn, request))

@@ -20,6 +20,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
+	"github.com/edotau/claude-code/internal/dispatch/live"
 	"github.com/edotau/claude-code/internal/dispatch/tree"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -208,6 +209,9 @@ func runAgentsCancel(ctx context.Context, args []string, streams verb.IO) int {
 	rows := lookupDispatches(tree.NewReader(a.dir).Read(), a.ids)
 	var signaled []string
 	for i := range rows {
+		if releaseHeld(&rows[i]) {
+			continue
+		}
 		if a.dir == DispatchDir() && cancelViaDaemon(ctx, a.timeout, &rows[i]) {
 			continue
 		}
@@ -231,6 +235,18 @@ func runAgentsCancel(ctx context.Context, args []string, streams verb.IO) int {
 	return renderDispatchRows(streams, rows, a.format, func(r dispatchRow) bool {
 		return r.Dispatch != nil && r.Status != string(status.DispatchRunning)
 	})
+}
+
+// releaseHeld closes the session an ended --live dispatch still holds open, and reports whether there was one.
+func releaseHeld(row *dispatchRow) bool {
+	if row.Dispatch == nil || row.Dispatch.Status == status.DispatchRunning {
+		return false
+	}
+	if _, err := SendLiveRequest(filepath.Join(LiveDir(), row.ID+".sock"), live.Request{Close: true}); err != nil {
+		return false
+	}
+	row.Note = "closed the held session"
+	return true
 }
 
 // signalDispatch sends SIGTERM to a running dispatch's supervisor after re-checking its start token.
