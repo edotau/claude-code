@@ -34,7 +34,6 @@ func TestDriverMetadataAndArguments(t *testing.T) {
 			t.Fatalf("arguments missing %q: %v", want, args)
 		}
 	}
-	// Prompts past 100 KiB move to stdin so exec never hits E2BIG.
 	bigSpec := subagents.LaunchSpec{Prompt: strings.Repeat("a", 101*1024), Tools: true}
 	bigArgs, bigStdin := d.arguments(bigSpec)
 	if bigStdin == nil || bigArgs[len(bigArgs)-1] != "-" {
@@ -86,7 +85,6 @@ func TestRoutedEndpointOverridesAndNormalization(t *testing.T) {
 			t.Fatalf("driver config should follow endpointSettings: %v", args)
 		}
 	}
-	// Own-login launches with an empty endpoint must not inject a model_provider override.
 	if ownArgs, _ := d.arguments(subagents.LaunchSpec{Prompt: "hi"}); slices.Contains(ownArgs, `model_provider="claude-code"`) {
 		t.Fatalf("empty endpoint unexpectedly injected model_provider: %v", ownArgs)
 	}

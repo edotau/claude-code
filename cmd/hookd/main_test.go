@@ -60,7 +60,6 @@ func TestRunEventsAndLegacyFlags(t *testing.T) {
 	if out.Len() != 0 {
 		t.Errorf("gemini --async PreToolUse stdout = %q, want empty", out.String())
 	}
-	// Zero-argument invocation must not panic.
 	t.Setenv("CLAUDE_CODE_HOOK_AGENT", "")
 	out.Reset()
 	errBuf.Reset()

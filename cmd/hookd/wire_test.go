@@ -58,7 +58,7 @@ func TestHookBinaryLinksNoHTTP(t *testing.T) {
 func importers(t *testing.T, root, pkg string, seen map[string]string) {
 	t.Helper()
 	dir := packageDir(root, pkg)
-	entries, _ := os.ReadDir(dir) // a third-party module is in neither tree and is not followed
+	entries, _ := os.ReadDir(dir)
 	for _, entry := range entries {
 		name := entry.Name()
 		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {

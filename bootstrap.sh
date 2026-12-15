@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# Puts the harness on a machine that has no checkout yet: a cloud session's setup script, a fresh desktop, an ssh
-# host. Safe to re-run: an existing checkout is fast-forwarded and reinstalled.
-#   curl -fsSL https://raw.githubusercontent.com/edotau/claude-code/main/bootstrap.sh | bash
-# CLAUDE_CODE_REPO and CLAUDE_CODE_REF pick another source; CLAUDE_CONFIG_DIR another directory than ~/.claude.
+# Installs the harness on a machine with no checkout; safe to re-run (fast-forwards and reinstalls).
 set -euo pipefail
 
 repo="${CLAUDE_CODE_REPO:-https://github.com/edotau/claude-code}"
@@ -19,8 +16,7 @@ for tool in git make curl; do
 	command -v "${tool}" >/dev/null 2>&1 || die "${tool} not found; install it and re-run"
 done
 
-# The config directory usually exists already (the host writes session state there), so the checkout is made in
-# place; a file the repository also tracks is moved aside first, never overwritten.
+# Checks out in place, moving aside any tracked file that already exists; never overwrites.
 checkout_in_place() {
 	mkdir -p "${dir}"
 	git -C "${dir}" init -q -b "${ref}"
@@ -50,13 +46,10 @@ else
 fi
 
 export PATH="${dir}/bin:${HOME}/.local/bin:${HOME}/.local/go/bin:${HOME}/go/bin:${PATH}"
-# A preinstalled Go older than go.mod's fetches the right toolchain through the module proxy, even where the
-# distribution pinned GOTOOLCHAIN=local.
 export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}"
 cd "${dir}"
 make toolchain
 make setup-env
-# install also writes the hook files, skills and instructions of the other agent CLIs whose config directory exists.
 make install REPLACE=1 DEV_TOOLS=0
 bin/claude-code doctor hooks || true
 bin/claude-code doctor mods || true

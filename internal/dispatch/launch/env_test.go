@@ -26,7 +26,6 @@ func TestAgentEndpointNormalization(t *testing.T) {
 			t.Errorf("AgentEndpoint(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
-	// A profile named like an API leaf keeps its /p/<profile> tag; only what follows it is stripped.
 	leafNamed := codexProxy
 	leafNamed.Profile = "responses"
 	for in, want := range map[string]string{
@@ -64,14 +63,12 @@ func TestNativeSignInAndOverlayWiring(t *testing.T) {
 		t.Fatalf("agy Env layering wrong: %v", plan.Env)
 	}
 
-	// Direct Gemini API key strips /v1beta so agy genai does not double it and forwards --effort on plain model IDs.
 	directGem := route.Resolved{Agent: route.AgentGemini, Provider: route.ProviderGoogle, Profile: "gemini-api", Model: "gemini-4-argon", Wire: route.WireGemini, Effort: route.EffortHigh}
 	gPlan, err := Build(Target{Agent: route.AgentGemini, Bin: "agy", Route: directGem}, Access{BaseURL: "https://generativelanguage.googleapis.com/v1beta", Token: "tok"}, nil)
 	if err != nil || envLookup(gPlan.Env, "AGY_LLM_GATEWAY_URL") != "https://generativelanguage.googleapis.com" || !slices.Contains(gPlan.Argv, "--effort") {
 		t.Fatalf("direct gemini URL = %q argv = %v err=%v", envLookup(gPlan.Env, "AGY_LLM_GATEWAY_URL"), gPlan.Argv, err)
 	}
 
-	// Codex native ChatGPT login keeps OPENAI_API_KEY unset and emits no model_provider.
 	cRoute := route.Resolved{Agent: route.AgentCodex, Provider: route.ProviderOpenAI, Profile: "chatgpt", Model: "gpt-6-1-sol", Wire: route.WireResponses, Effort: route.EffortHigh}
 	cPlan, err := Build(Target{Agent: route.AgentCodex, Bin: "codex", Route: cRoute}, Access{SignIn: true}, []string{"OPENAI_API_KEY=stale"})
 	if err != nil || envLookup(cPlan.Env, "OPENAI_API_KEY") != "" || slices.Contains(cPlan.Argv, `model_provider="claude-code"`) {
@@ -81,7 +78,6 @@ func TestNativeSignInAndOverlayWiring(t *testing.T) {
 		t.Fatalf("codex native missing effort flag: %v", cPlan.Argv)
 	}
 
-	// OpenCode config carries variants and #effort model ref.
 	ocCfg, err := opencodeConfig("http://127.0.0.1:18765/p/dev/v1", "claude-sonnet-5-5", nil, route.EffortMedium, "")
 	if err != nil || !strings.Contains(ocCfg, `"claude-code/claude-sonnet-5-5#medium"`) || !strings.Contains(ocCfg, `"reasoningEffort":"medium"`) {
 		t.Fatalf("opencodeConfig = %s, err=%v", ocCfg, err)
@@ -165,7 +161,6 @@ func TestEffortPassthroughAndMedium(t *testing.T) {
 	if err != nil || !strings.HasPrefix(envLookup(medPlan.Env, "AGY_LLM_GATEWAY_MODELS"), "gemini-4-carbon,") {
 		t.Fatalf("medium AGY_LLM_GATEWAY_MODELS = %q, err=%v", envLookup(medPlan.Env, "AGY_LLM_GATEWAY_MODELS"), err)
 	}
-	// Passthrough --effort in Args overrides wiring --effort without duplicating it.
 	clRoute := route.Resolved{Agent: route.AgentClaude, Provider: route.ProviderAnthropic, Profile: "ultra", Model: "claude-opus-5-5", Wire: route.WireAnthropic, Effort: route.EffortHigh}
 	clPlan, err := Build(Target{Agent: route.AgentClaude, Bin: "claude", Route: clRoute, Args: []string{"--effort", "low"}}, Access{SignIn: true}, nil)
 	if err != nil || slices.Equal(clPlan.Argv, []string{"claude", "--model", "claude-opus-5-5", "--effort", "high", "--effort", "low"}) || !slices.Contains(clPlan.Argv, "low") {
@@ -200,7 +195,6 @@ func TestCodexGUIWiringOmitsCLIFlags(t *testing.T) {
 			t.Fatalf("%s Env missing token or catalog: %v", gui, plan.Env)
 		}
 	}
-	// Own-login GUI launch clears stale OPENAI_API_KEY and emits no CLI flags.
 	ownPlan, err := Build(Target{
 		Agent: route.AgentCodex, GUI: "desktop", Bin: "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT",
 		CodexFlags: []string{"-c", "tui.animations=false"}, HarnessEnv: []string{"RTK_WRAP=1"},
