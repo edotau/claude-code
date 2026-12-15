@@ -159,6 +159,7 @@ export const GOROUTINES_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
   properties: {
     description: { type: 'string', description: "Short label for the run (3-5 words), shown in the run's status line" },
     concurrency: { type: 'integer', minimum: 1, maximum: 64, description: 'Max concurrent goroutines (default 8)' },
+    max_concurrency: { type: 'integer', minimum: 1, maximum: 64, description: 'Optional adaptive concurrency ceiling' },
     policy: {
       type: 'string',
       enum: ['all', 'fail_fast', 'best_effort'],
@@ -179,13 +180,14 @@ export const GOROUTINES_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
           read_only: { type: 'boolean', description: 'True when the task makes no file edits' },
           trigger_rule: {
             type: 'string',
-            enum: ['all_success', 'all_done', 'one_failed'],
-            description: 'When task runs relative to upstream results (default all_success)',
+            enum: ['none_failed', 'all_success', 'none_failed_min_one_success', 'all_done', 'one_failed'],
+            description: 'When task runs relative to upstream results (default none_failed)',
           },
           retries: { type: 'integer', minimum: 0, maximum: 5, description: 'Transient retry attempts beyond initial run' },
           retry_delay_ms: { type: 'integer', minimum: 0, maximum: 30_000, description: 'Base backoff delay between retries in ms' },
           language: { type: 'string', enum: LANGUAGES, description: 'Script interpreter (default bash)' },
           script: { type: 'string', description: 'Inline script; upstream outputs arrive as JSON in CODEMODE_DEPS' },
+          code: { type: 'string', description: 'Alias for script' },
           call: { type: 'string', description: 'Upstream MCP tool target as <server>.<tool>' },
           args: { type: 'object', description: 'JSON arguments passed to call' },
           slice: {
@@ -197,6 +199,8 @@ export const GOROUTINES_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
               target: { type: 'string' },
               grep: { type: 'string' },
               fixed_strings: { type: 'boolean' },
+              limit: { type: 'integer', minimum: 1 },
+              context_lines: { type: 'integer', minimum: 0 },
               callers: { type: 'integer', minimum: 0, maximum: 50 },
               max_lines: { type: 'integer' },
               no_callers: { type: 'boolean' },

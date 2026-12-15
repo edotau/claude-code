@@ -116,7 +116,8 @@ on("ui.render", { component: "ToolUse" }, async ($, e, next) => {
   `slash-usage`, `image-peek`, `autocompact`) before adding `mods/<name>/index.ts`, a `MODS` entry, and any new `Host` binding.
 - **Autocompact:** supports both Host and Pi; `pi -e mods/autocompact/index.ts` uses the contracts in `mods/shared/pi.ts`.
 - **Data, env, lifecycle:** read harness data via versioned CLI JSON (`runDocument` + `schema`), never `state/`; list
-  every env var in `envOf` (`register.tsx`); `-p`/leaf sessions load no mod; start errors toast `harness-mods: <mod>: <err>`.
+  every env var in `envOf` (`register.tsx`); `-p`/leaf sessions load only always-on tool mods (`codemode`, `dag-flow`);
+  start errors toast `harness-mods: <mod>: <err>`.
 - **Verify:** `cd mods && tsc --noEmit -p tsconfig.json`, `claude-code doctor mods`, then a live session; when a
   `.hookd` module shares the event or concern, also probe `.hookd <Event>`
   ([docs/reference/hooks.md](../../docs/reference/hooks.md) → Mods and `.hookd`).

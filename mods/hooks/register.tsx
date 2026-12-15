@@ -78,6 +78,9 @@ const MODS: readonly (readonly [string, Mod])[] = [
   ['autocompact', autocompact],
 ]
 
+// Execution mods loaded in both interactive and non-interactive (-p / SDK) sessions; neither starts poll timers.
+const ALWAYS_ON_MODS: ReadonlySet<string> = new Set(['codemode', 'dag-flow'])
+
 // Ends that leave the process and this plugin running (a new conversation follows), so the mods stay loaded.
 const KEEP_ON_END: ReadonlySet<string> = new Set(['clear', 'resume', 'logout'])
 
@@ -766,13 +769,14 @@ export const register: Register = on => {
   const loaded: Disposable[] = []
 
   on('session.start', async ($, e, next) => {
-    if (!e.isInteractive || loaded.length > 0) return next(e)
+    if (loaded.length > 0) return next(e)
     const host = hostOf($, commands, tools)
     for (const [name, mod] of MODS) {
+      if (!e.isInteractive && !ALWAYS_ON_MODS.has(name)) continue
       try {
         loaded.push(await mod(host))
       } catch (err) {
-        $.ui.toast(`harness-mods: ${name}: ${errorText(err)}`)
+        if (e.isInteractive) $.ui.toast(`harness-mods: ${name}: ${errorText(err)}`)
       }
     }
     return next(e)

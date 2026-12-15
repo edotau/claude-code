@@ -68,6 +68,10 @@ const taskSchema = schema(
     read_only: { type: 'boolean' },
     language: { type: 'string', ...LANGUAGES },
     script: { type: 'string' },
+    code: { type: 'string' },
+    trigger_rule: { type: 'string', enum: ['none_failed', 'all_success', 'none_failed_min_one_success', 'all_done', 'one_failed'] },
+    retries: { type: 'integer' },
+    retry_delay_ms: { type: 'integer' },
     call: { type: 'string' },
     args: { type: 'object' },
     slice: sliceSchema,
@@ -166,6 +170,7 @@ const EXEC_SPECS: readonly PiToolSpec[] = [
       {
         description: str("Short label for the run (3-5 words), shown in the run's status line"),
         concurrency: int('Max concurrent goroutines (default 8)'),
+        max_concurrency: int('Optional adaptive concurrency ceiling'),
         policy: str('Failure policy', { enum: ['all', 'fail_fast', 'best_effort'] }),
         timeout_ms: int('Overall wall-clock timeout in ms'),
         tasks: { type: 'array', items: taskSchema },

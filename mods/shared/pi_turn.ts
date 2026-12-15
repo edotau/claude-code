@@ -104,7 +104,7 @@ export const parseTurnConfig = (args: string): TurnConfig => {
   return value as TurnConfig
 }
 
-/** Tools a read-capable or bash-capable set also gets, appended once each. */
+/** Tools a read- or bash-capable set also gets; run_goroutines stays active for every tool turn. */
 export const withReadExtras = (list: readonly string[]): string[] => {
   const out = [...list]
   const add = (names: readonly string[]): void => {
@@ -112,6 +112,7 @@ export const withReadExtras = (list: readonly string[]): string[] => {
   }
   if (out.includes('read') || out.includes('grep') || out.includes('find')) add(PI_SEARCH_TOOLS)
   if (out.includes('bash')) add(PI_EXEC_TOOLS)
+  if (out.length > 0 && !out.includes('run_goroutines')) out.push('run_goroutines')
   return out
 }
 
@@ -123,6 +124,7 @@ export const activeToolsFor = (base: readonly string[], cfg: TurnConfig): string
     ? [...new Set([...base.filter(name => allowed.includes(name)), ...allowed.filter(name => passthrough.includes(name))])]
     : withReadExtras(base)
   if (cfg.disallow_write === true) active = active.filter(name => name !== 'write' && name !== 'edit')
+  if (active.length > 0 && !active.includes('run_goroutines')) active.push('run_goroutines')
   if (cfg.codemode === 'on') for (const name of ['codemode', 'run_goroutines', 'run_script']) if (!active.includes(name)) active.push(name)
   return active
 }

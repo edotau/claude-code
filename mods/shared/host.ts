@@ -48,6 +48,7 @@ export type ToolSpec = {
 export type ToolCall = {
   readonly name: string
   readonly input: unknown
+  readonly agentId?: string
 }
 
 // What a tool-call interceptor decides: let the call through, or refuse it with a reason the model reads.
@@ -756,9 +757,12 @@ export const rewrittenAsync = async (rewrites: ReadonlySet<SubmitRewrite>, text:
 }
 
 // A tool call's arguments are the event's fields beside the three the engine reserves.
-export const callOf = (tools: Tools, e: { readonly tool: string }): ToolCall => {
-  const { tool, tool_use_id: _id, agentId: _agent, ...input } = e as Record<string, unknown> & { readonly tool: string }
-  return { name: tools.served.get(tool)?.name ?? tool, input }
+export const callOf = (tools: Tools, e: { readonly tool: string; readonly agentId?: string }): ToolCall => {
+  const { tool, tool_use_id: _id, agentId, ...input } = e as Record<string, unknown> & {
+    readonly tool: string
+    readonly agentId?: string
+  }
+  return { name: tools.served.get(tool)?.name ?? tool, input, ...(agentId !== undefined ? { agentId } : {}) }
 }
 
 // Applies each rewriter's keys in turn; one that throws or names a reserved key is skipped, so the call still runs.

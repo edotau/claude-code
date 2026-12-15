@@ -95,7 +95,7 @@ export type DagHistoryEntry = {
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
 
 export type DagComplexityTier = 'low' | 'medium' | 'high'
-export type DagEnforceMode = 'strict' | 'advisory' | 'off'
+export type DagEnforceMode = 'strict' | 'advisory'
 
 export type DagComplexity = {
   readonly tier: DagComplexityTier
@@ -103,8 +103,6 @@ export type DagComplexity = {
   readonly reasons: readonly string[]
 }
 
-const DAG_LINGER_MS = 4_000
-const DAG_OFF_LINE = 'dag · off: calls are not batch-enforced — /dag mode strict turns it back on'
 const DAG_PATH_RE = /(?:internal|cmd|mods|skills|rules|docs|agents)\/[A-Za-z0-9_./*-]+|\b[A-Za-z0-9_-]+\.(?:go|ts|tsx|py|yaml|md)\b|@(?:slice|impact):[A-Za-z0-9_./:#-]+/g
 const DAG_SIGNALS: readonly string[] = [
   'in parallel',
@@ -388,10 +386,14 @@ const clipText = (text: string): string => (text.length > COMPACT_CHARS ? `${tex
 const taskText = (task: unknown): string => {
   if (!isObject(task)) return '?'
   const slice = isObject(task['slice']) ? arr(task['slice']['targets']).map(t => str(t)).join(' ') || str(task['slice']['grep']) : ''
+  const rawScript =
+    str(task['script']) ||
+    str(task['code']) ||
+    (isObject(task['script']) ? str(task['script']['code']) || str(task['script']['script']) : '')
   const what =
     str(task['call']) ||
     (slice !== '' ? `slice ${slice}` : '') ||
-    (str(task['script']).trim().split('\n')[0] ?? '') ||
+    (rawScript.trim().split('\n')[0] ?? '') ||
     str(task['prompt'])
   return clipText(`${str(task['key'], '?')}  ${what.replace(/\s+/g, ' ').trim()}`.trim())
 }
@@ -498,34 +500,26 @@ const dagTracker = (host: Host): DagController => {
   let enforcedOnce = false
   let agentSpawns = 0
   let seqLookups = 0
-  let lingerTimer: Disposable | null = null
-
-  const clearLinger = (): void => {
-    if (lingerTimer !== null) {
-      lingerTimer.dispose()
-      lingerTimer = null
-    }
-  }
 
   const paint = (): void => {
-    if (active.size > 0) {
-      host.ui.setBand(DAG_BAND, [...active.values()].map(a => summaryLine(a.call)), 'prompt')
-      return
-    }
-    host.ui.setBand(DAG_BAND, enforceMode === 'off' ? [DAG_OFF_LINE] : null, 'prompt')
+    host.ui.setBand(DAG_BAND, active.size > 0 ? [...active.values()].map(a => summaryLine(a.call)) : null, 'prompt')
   }
 
-  const resetTurn = (): void => {
-    clearLinger()
-    turnTier = 'low'
-    dagSatisfied = false
+  const endTurn = (): void => {
     enforcedOnce = false
     agentSpawns = 0
     seqLookups = 0
     paint()
   }
 
+  const resetSession = (): void => {
+    turnTier = 'low'
+    dagSatisfied = false
+    endTurn()
+  }
+
   const decide = (call: ToolCall): ToolVerdict => {
+    if (call.agentId !== undefined) return { allow: true }
     const body = isObject(call.input) ? call.input : {}
     if (isDagToolName(call.name) || (call.name === 'Bash' && cliDagCommand(str(body['command'])) !== null)) {
       dagSatisfied = true
@@ -565,8 +559,7 @@ const dagTracker = (host: Host): DagController => {
   const watcher: CallWatcher = call => {
     const info = describeCall(call.name, call.input)
     if (info === null) return
-    dagSatisfied = true
-    clearLinger()
+    if (call.agentId === undefined) dagSatisfied = true
     const startedAt = Date.now()
     active.set(call.id, { call: info, startedAt })
     paint()
@@ -589,11 +582,8 @@ const dagTracker = (host: Host): DagController => {
 
   const watch = host.tools.watch(watcher)
   const intercept = host.tools.intercept(decide)
-  const onTurnEnd = host.session.onTurnComplete(() => {
-    clearLinger()
-    lingerTimer = host.timers.after(DAG_LINGER_MS, resetTurn)
-  })
-  const onReset = host.session.onReset(resetTurn)
+  const onTurnEnd = host.session.onTurnComplete(endTurn)
+  const onReset = host.session.onReset(resetSession)
 
   return {
     status: () => statusText(active, history, enforceMode, turnTier),
@@ -603,16 +593,11 @@ const dagTracker = (host: Host): DagController => {
       paint()
     },
     onPromptComplexity(cx: DagComplexity) {
-      clearLinger()
       turnTier = cx.tier
       dagSatisfied = false
-      enforcedOnce = false
-      agentSpawns = 0
-      seqLookups = 0
-      paint()
+      endTurn()
     },
     dispose() {
-      clearLinger()
       watch.dispose()
       intercept.dispose()
       onTurnEnd.dispose()
@@ -637,8 +622,8 @@ export const parseDagArgs = (
   if (action === 'mode') {
     const next = rest[0]
     if (next === undefined) return { action: 'mode' }
-    if (rest.length > 1 || (next !== 'strict' && next !== 'advisory' && next !== 'off')) {
-      return { error: 'usage: /dag mode [strict|advisory|off]' }
+    if (rest.length > 1 || (next !== 'strict' && next !== 'advisory')) {
+      return { error: 'usage: /dag mode [strict|advisory]' }
     }
     return { action: 'mode', value: next }
   }
@@ -670,7 +655,7 @@ export const parseDagArgs = (
       band: `dag · computing layer DAG split for ${rest.length} target(s)…`,
     }
   }
-  return { error: 'usage: /dag [status | mode [strict|advisory|off] | plan <file> | workflow [<skill>] | split <path>...]' }
+  return { error: 'usage: /dag [status | mode [strict|advisory] | plan <file> | workflow [<skill>] | split <path>...]' }
 }
 
 export const renderDagPreview = (action: 'plan' | 'workflow' | 'split', doc: JsonObject): string => {
@@ -979,7 +964,7 @@ const graphSubmitRewriter = (host: Host, tracker: DagController): SubmitRewrite 
       parts.push(`<codegraph-context>\n${kept.join('\n\n')}\n</codegraph-context>`)
     }
   }
-  if (cx.tier !== 'low' && tracker.mode() !== 'off' && !text.includes('<dag-enforced') && !text.includes('<dag-execution')) {
+  if (cx.tier !== 'low' && !text.includes('<dag-enforced') && !text.includes('<dag-execution')) {
     const why = cx.reasons.length > 0 ? cx.reasons.join(', ') : `score=${cx.score}`
     parts.push(
       `<dag-enforced tier="${cx.tier}" mode="${tracker.mode()}">\n` +
@@ -997,7 +982,7 @@ const dagFlow: Mod = host => {
     {
       name: 'dag',
       description: 'In-flight DAG calls, complexity enforcement mode, and DAG previews',
-      argumentHint: '[status | mode [strict|advisory|off] | plan <file> | workflow [<skill>] | split <path>...]',
+      argumentHint: '[status | mode [strict|advisory] | plan <file> | workflow [<skill>] | split <path>...]',
     },
     async args => {
       const parsed = parseDagArgs(args)

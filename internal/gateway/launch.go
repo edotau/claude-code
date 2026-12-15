@@ -153,16 +153,21 @@ func runClaudeLauncher(ctx context.Context, args []string, streams verb.IO) int 
 	return runLaunch(ctx, "claude", route.AgentClaude, lf, streams)
 }
 
-// offerMods adds <config dir>/mods to every Claude launch's plugin folders, print runs too; a caller's value is kept.
+// offerMods prepends <config dir>/mods to every Claude launch's plugin folders, preserving any caller plugin dirs.
 func offerMods() {
-	if os.Getenv(paths.PluginDirsEnv) != "" {
+	cfgDir := paths.ConfigDir()
+	if paths.ModsOffered(cfgDir) {
 		return
 	}
-	dir := filepath.Join(paths.ConfigDir(), "mods")
+	dir := filepath.Join(cfgDir, "mods")
 	if _, err := os.Stat(filepath.Join(dir, ".claude-plugin", "plugin.json")); err != nil {
 		return
 	}
-	if err := os.Setenv(paths.PluginDirsEnv, dir); err != nil {
+	val := dir
+	if cur := strings.TrimSpace(os.Getenv(paths.PluginDirsEnv)); cur != "" {
+		val = dir + string(os.PathListSeparator) + cur
+	}
+	if err := os.Setenv(paths.PluginDirsEnv, val); err != nil {
 		slog.Warn("mods not offered to the session", "error", err)
 	}
 }
