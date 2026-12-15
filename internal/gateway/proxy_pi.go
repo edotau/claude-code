@@ -152,7 +152,15 @@ func (w *piModelsWatch) check(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	defer func() { _ = store.Close() }()
-	w.mod, w.size = info.ModTime(), info.Size()
+	changed, err := w.rebuild(store)
+	if err == nil {
+		w.mod, w.size = info.ModTime(), info.Size()
+	}
+	return changed, err
+}
+
+// rebuild rewrites models.json from store unless its overlay digest or the built bytes match the last write.
+func (w *piModelsWatch) rebuild(store *vault.Store) (bool, error) {
 	digest := overlayDigest(store)
 	if digest != "" && digest == w.digest {
 		return false, nil
