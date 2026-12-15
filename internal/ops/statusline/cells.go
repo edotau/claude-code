@@ -13,7 +13,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -298,53 +297,7 @@ func billingSegment(profile string, now time.Time) string {
 		}
 		return fmt.Sprintf("7d:%d%%", remPct)
 	}
-	return gatewaySegment(state, profile, now)
-}
-
-// gatewaySegment shows a held gateway window without rendering login, provider, or profile identifiers.
-func gatewaySegment(state quota.Snapshot, profile string, now time.Time) string {
-	for scope, g := range state.SurfaceGateways {
-		parts := strings.SplitN(scope, "|", 3)
-		login := route.LoginID(parts[0])
-		var authKind reach.AuthKind
-		var surf route.Surface
-		if len(parts) > 1 {
-			authKind = reach.AuthKind(parts[1])
-		}
-		if len(parts) > 2 {
-			surf = route.Surface(parts[2])
-		}
-		if !gatewayProfileMatches(login.Profile(), profile) {
-			continue
-		}
-		free, until := state.AvailableSurface(login, authKind, surf, g.Model, now)
-		if !free {
-			return formatGatewayHoldSegment(g, until)
-		}
-	}
-	for login, g := range state.Gateways {
-		if !gatewayProfileMatches(login.Profile(), profile) {
-			continue
-		}
-		free, until := state.Available(login, g.Model, now)
-		if !free {
-			return formatGatewayHoldSegment(g, until)
-		}
-	}
 	return ""
-}
-
-func gatewayProfileMatches(loginProf route.ProfileID, activeProfile string) bool {
-	return string(loginProf) == activeProfile
-}
-
-func formatGatewayHoldSegment(g quota.Gateway, until time.Time) string {
-	names := "none"
-	if len(g.Limits.HeaderNames) > 0 {
-		names = strings.Join(g.Limits.HeaderNames, ",")
-	}
-	return fmt.Sprintf("gw held until %s · refused %s retry %s · hdrs %s", until.Local().Format("15:04"),
-		g.Limits.ObservedAt.Local().Format("15:04"), g.Limits.RetryAfter, names)
 }
 
 // profileProvider resolves a custom profile's provider from login-state.json when naming conventions do not settle it.
