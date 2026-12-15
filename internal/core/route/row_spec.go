@@ -280,7 +280,7 @@ func (m ModelNamingSpec) FormatServed(model ModelID) ModelID {
 	s := string(model)
 	prefix := m.Prefix()
 	hasPrefix := prefix != ""
-	if m.VersionSeparator == "." && strings.ContainsAny(prefix, "0123456789") {
+	if m.VersionSeparator == "." && m.hasDigit(prefix) {
 		s = m.rewriteSep("", s, '-', '.')
 	}
 	if hasPrefix && strings.HasPrefix(s, prefix) {
@@ -307,7 +307,7 @@ func (m ModelNamingSpec) ParseCatalog(served ModelID) ModelID {
 	}
 	s := string(served)
 	prefix := m.Prefix()
-	if m.VersionSeparator == "." && prefix != "" && !strings.ContainsAny(prefix, "0123456789") {
+	if m.VersionSeparator == "." && prefix != "" && !m.hasDigit(prefix) {
 		if rest, ok := strings.CutPrefix(s, prefix); ok && rest != "" && rest[0] != '.' {
 			return ModelID(m.rewriteSep("", rest, '.', '-'))
 		}
@@ -402,6 +402,16 @@ func (b AgentBindingSpec) IsZero() bool {
 	return b.Agent == "" && b.Label == "" && b.Group == 0 && len(b.Pools) == 0 &&
 		b.Runners.Default == "" && len(b.Runners.Allowed) == 0 && b.ViaProxy == nil &&
 		len(b.EnvSet) == 0 && len(b.EnvUnset) == 0 && len(b.CLIFlags) == 0 && len(b.Abilities) == 0
+}
+
+// hasDigit reports a prefix that a separator rewrite could change.
+func (ModelNamingSpec) hasDigit(prefix string) bool {
+	for i := 0; i < len(prefix); i++ {
+		if prefix[i] >= '0' && prefix[i] <= '9' {
+			return true
+		}
+	}
+	return false
 }
 
 func (ModelNamingSpec) rewriteSep(prefix, id string, from, to byte) string {
