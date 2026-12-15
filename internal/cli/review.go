@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/agents"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/review"
@@ -241,7 +242,7 @@ func newReviewLoopFlagSet(a *reviewLoopArgs) *flag.FlagSet {
 	fs.BoolVar(&a.checkOverlap, "check-overlap", false, "hold async findings that overlap --next-files until that task lands (default false)")
 	fs.StringVar(&a.nextFilesCSV, "next-files", "", "comma-separated next-task paths checked when --check-overlap is true")
 	fs.StringVar(&a.fixLane, "fix-lane", defaultReviewFixLane, "single worktree lane reused across review fix rounds 2..3")
-	fs.StringVar(&a.pool, "pool", "", "routing pool for --async-fix dispatch")
+	fs.StringVar(&a.pool, "pool", "", "routing pool for the reviewers and fix dispatches")
 	fs.StringVar(&a.cfg.Repo, "root", "", "checkout root (default: the current checkout)")
 	fs.StringVar(&a.format, "format", "text", "output format (text|tree|json|stream)")
 	return fs
@@ -272,7 +273,7 @@ func runReviewLoop(ctx context.Context, args []string, streams verb.IO) int {
 		verb.PaintUsage(streams.Err, verb.SubUsage(fs, ""))
 		return verb.ExitUsage
 	}
-	a.cfg.Bar = sev
+	a.cfg.Bar, a.cfg.Pool = sev, route.Pool(a.pool)
 	a.cfg.Families = verb.SplitCSV(a.familiesCSV)
 	a.cfg.Focus = verb.SplitCSV(a.focusCSV)
 	if a.format == "stream" {
@@ -304,6 +305,7 @@ func runReviewEvaluateWorkflow(ctx context.Context, a reviewLoopArgs, pos []stri
 	vars := workflow.Vars{
 		"base": a.cfg.Base, "head": cmp.Or(a.cfg.Head, "HEAD"), "bar": cmp.Or(a.bar, "MEDIUM+"),
 		"max_findings": a.cfg.MaxFindings, "reviewers": reviewers, "focus": a.focusCSV,
+		"families": a.familiesCSV, "pool": a.pool,
 		"no_llm": a.cfg.NoLLM, "fix": true, "max_async_rounds": a.maxAsyncRounds,
 		"check_overlap": a.checkOverlap, "next_files": a.nextFilesCSV,
 	}
@@ -375,7 +377,7 @@ func execReviewLoopWith(
 	defer closeReg()
 	want := max(cfg.Quorum, review.ResolveReviewerCount(wantReviewers, cfg.Families, files))
 	cfg.Requested = want
-	disp, reachable, err := newReviewDispatcher(ctx, reg, cfg.AuthorFamily, cfg.Families, want)
+	disp, reachable, err := newReviewDispatcher(ctx, reg, cfg, want)
 	if err != nil {
 		return subagents.Review{}, err
 	}
@@ -390,15 +392,15 @@ type reviewDispatcher struct {
 }
 
 func newReviewDispatcher(
-	ctx context.Context, reg *drivers.Registry, author string, explicit []string, want int,
+	ctx context.Context, reg *drivers.Registry, cfg review.Config, want int,
 ) (reviewDispatcher, []string, error) {
-	candidates := explicit
+	candidates := cfg.Families
 	if len(candidates) == 0 {
 		candidates = []string{"gpt", "gemini", "claude"}
 	}
 	plans := map[string]review.HoistedPlan{}
 	var reachable, failures []string
-	normAuthor := review.NormalizeFamily(author)
+	normAuthor := review.NormalizeFamily(cfg.AuthorFamily)
 	for _, fam := range candidates {
 		norm := review.NormalizeFamily(fam)
 		if _, selected := plans[norm]; selected || norm == "" || norm == normAuthor {
@@ -409,7 +411,9 @@ func newReviewDispatcher(
 			failures = append(failures, fmt.Sprintf("%s: unknown family", norm))
 			continue
 		}
-		in, err := gateway.LoadPickInput(ctx, string(agent), gateway.ResolveFlags{Task: "code review", Runner: string(subagents.ReviewerRunner)})
+		in, err := gateway.LoadPickInput(ctx, string(agent), gateway.ResolveFlags{
+			Task: "code review", Runner: string(route.RunnerPi), Pool: string(cfg.Pool),
+		})
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("%s: %v", norm, err))
 			continue
@@ -431,7 +435,7 @@ func newReviewDispatcher(
 	return reviewDispatcher{reg: reg, plans: plans}, reachable, nil
 }
 
-// RunReview runs one reviewer and joins its own deadline into every error.
+// RunReview runs one reviewer that fixes what it confirms, and joins its own deadline into every error.
 func (d reviewDispatcher) RunReview(ctx context.Context, p review.ReviewPrompt) (review.ReviewOutput, error) {
 	hoisted, ok := d.plans[p.Family]
 	if !ok {
@@ -447,7 +451,7 @@ func (d reviewDispatcher) RunReview(ctx context.Context, p review.ReviewPrompt) 
 	}
 	res, err := agents.RunDispatch(ctx, d.reg, agents.DispatchRun{
 		Plan: plan, Workdir: p.Repo, Prompt: prompt,
-		AgentType: agentType, Role: subagents.RoleReviewer,
+		AgentType: agentType, Role: subagents.RoleReviewer, Tools: true,
 		OutputSchema: review.ReviewOutputSchema(),
 	})
 	cause := ctx.Err()
@@ -459,7 +463,7 @@ func (d reviewDispatcher) RunReview(ctx context.Context, p review.ReviewPrompt) 
 	}
 	out := review.ReviewOutput{
 		Text: res.Completion.Answer, Route: res.Completion.Route, Dispatch: res.Record.ID,
-		Partial: res.Completion.Status != status.DispatchOK, Usage: res.Completion.Usage,
+		Partial: res.Completion.Status != status.DispatchOK, Usage: res.Completion.Usage, Changed: res.Completion.Changed,
 	}
 	if hoisted.Catalog != nil {
 		if meta, ok := hoisted.Catalog.Lookup(out.Route.Model); ok {

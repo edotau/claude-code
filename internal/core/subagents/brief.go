@@ -211,7 +211,7 @@ func (t BriefText) Brief() Brief {
 	if len(b.Owns) == 1 && strings.Contains(b.Owns[0], ", ") { // one inline value may list several paths: "Owns: a.go, b.go"
 		b.Owns = strings.Split(b.Owns[0], ", ")
 	}
-	// A scout or reviewer brief says read-only in place of owned paths, on the Owns line or in the goal.
+	// A scout brief says read-only in place of owned paths, on the Owns line or in the goal.
 	if BriefText.ownsReadOnly("", b.Owns) || (len(b.Owns) == 0 && BriefText(b.Goal).containsFold(briefReadOnly)) {
 		b.ReadOnly, b.Owns = true, nil
 	}

@@ -194,12 +194,8 @@ func planSwarmTasks(
 
 func buildSwarmPlanTask(i int, key, taskDir string, req SwarmRequest, t SwarmTask) (swarmPlanTask, error) {
 	role := subagents.BriefRole(strings.TrimSpace(t.Role))
-	readOnly := (req.ReadOnly != nil && *req.ReadOnly) || (t.ReadOnly != nil && *t.ReadOnly) ||
-		role == subagents.RoleReviewer
+	readOnly := (req.ReadOnly != nil && *req.ReadOnly) || (t.ReadOnly != nil && *t.ReadOnly)
 	tools := t.Tools == nil || *t.Tools
-	if role == subagents.RoleReviewer {
-		tools = false
-	}
 	prompt := composeSwarmBrief(req, t)
 	schema := cmp.Or(string(bytesTrim(t.Schema)), string(bytesTrim(req.Schema)))
 	lens := strings.TrimSpace(t.Lens)

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/graph"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -45,6 +46,7 @@ type reviewRunIn struct {
 	Reviewers    int                 `json:"reviewers"`
 	Families     workflow.StringList `json:"families"`
 	Focus        workflow.StringList `json:"focus"`
+	Pool         string              `json:"pool"`
 	Rounds       int                 `json:"rounds"`
 	NoLLM        bool                `json:"no_llm"`
 	Final        bool                `json:"final"`
@@ -237,7 +239,7 @@ func runReviewRunBuiltin(
 	}
 	cfg := Config{
 		Repo: in.Repo, Base: in.Base, Head: in.Head, AuthorFamily: in.AuthorFamily,
-		Bar: bar, MaxFindings: maxF, Families: in.Families, Focus: in.Focus,
+		Bar: bar, MaxFindings: maxF, Families: in.Families, Focus: in.Focus, Pool: route.Pool(in.Pool),
 		Quorum: in.Quorum, RequireAll: in.RequireAll,
 		Rounds: in.Rounds, NoLLM: in.NoLLM, FinalPhase: in.Final,
 		ReviewerTimeout: ReviewerTimeSlow, // the longest typed reviewer time; RunReview applies each agent's own
@@ -282,6 +284,7 @@ func BuildRunOut(
 		split := SplitFindingsWithOverlap(ctx, OverlapInput{
 			Enabled: checkOverlap, Repo: rev.Repo, Findings: last.Findings, Bar: rev.Bar, NextFiles: nextFiles, Querier: q,
 		})
+		out.FixedCount = CountFixed(last.Findings)
 		out.BlockingCount = len(split.Blocking)
 		out.AsyncCount = len(split.Async)
 		out.OverlapChecked = checkOverlap

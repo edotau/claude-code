@@ -24,7 +24,8 @@ the idea is not ready for a review.
 ## Lenses
 
 Review the concept once per lens, as a fresh reader who has only the file. Run them as separate passes, or hand each
-to a reviewer with `claude-code agents dispatch`; every lens ends with findings, not edits.
+to a reviewer with `claude-code agents dispatch`; every lens corrects the file and lists
+its findings.
 
 | Lens | Question it asks |
 | --- | --- |

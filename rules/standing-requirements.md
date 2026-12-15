@@ -15,7 +15,7 @@ Entries the scan gate enforces or proposes from this file are indexed by id in
 2. **Edit pass:** every prompt or file brought over is rewritten against the new design first (R §Scope and method).
 3. **No tests until a feature is finished:** verify with build, vet and live checks; ask to add a new test only
    after the code is complete; repairing an existing test is not a new test (R §Scope and method; D M10).
-4. **Build verification:** `go build ./...`, `go vet ./...`, `claude-code graph check`, live checks (C 6; D §3).
+4. **Build verification:** `go build ./...`, `go vet ./...`, `claude-code graph check`, live checks (C 7; D §3).
 5. **No new restriction hooks:** the `scan` gate is the one hook that denies or asks; no other hook module, rule or
    skill restricts (owner, 2026-12-09; R §Scope and method; C 3).
 6. **No new restrictions (R40):** every other check reports and never blocks, denies, asks or waits; an entry joins
@@ -49,3 +49,11 @@ Entries the scan gate enforces or proposes from this file are indexed by id in
     (fresh from main, or the head of the current branch), and its worktree works on `worktree/<name>`; finished work is
     put in the main folder to review (owner, 2026-12-15; `skills/subagent-workflows/references/worktrees.md`; scan
     `git-branch`).
+29. **Reviewers edit; read-only is a choice per task:** the `reviewer` role has tools and write access on any agent,
+    runner and route, fixes what it confirms in the reviewed checkout, and lists each fix. `--read-only` is for a
+    caller who wants a quick look; no role, code path, brief or skill turns it on by itself. This was undone once
+    against the ruling (`5ea6f9730`, 2026-12-13); do not bring it back (owner, 2026-11-26 and 2026-12-15;
+    `docs/reference/review.md` → Reviewers edit).
+30. **Solve the problem before restricting it:** when an agent's action carries a risk (two writers, a cut-off edit, a
+    false claim), write the code that handles it, such as a check on the result, a lane or a commit and re-review.
+    Taking the ability away is not a solution (owner, 2026-12-15; with 5 and 6).

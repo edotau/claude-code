@@ -82,7 +82,7 @@ Typed Go runs use `claude-code agents dispatch` ([flags](references/agent-verbs.
 | `Plan` | Plan in the `docs/templates/plan.md` shape (`agents/Plan.md`); only while the main session is busy. |
 | `Implementer` | Writes owned files in one lane; build, vet, `graph check` and a live check: `copilot`, `opencode`. |
 | `Researcher` | Read-only scout: symbols, call graphs, layer boundaries and prior art, cited: `gemini`. |
-| `Reviewer` | Fresh-context review of a diff or plan; `SHIP`, `FIX REQUIRED` or `BLOCK`: `codex`. |
+| `Reviewer` | Fresh-context review that fixes what it finds; `SHIP`, `FIX REQUIRED` or `BLOCK`: `codex`. |
 
 `pi` is a runner, never an agent (`--runner pi`). [Choose and dispatch an agent](references/agent-verbs.md), then
 use the [runtime reference](references/agent-runtime.md) to interpret its record.
@@ -118,7 +118,7 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
 
 - **Plan tasks:** `claude-code plan run <plan>` (lane per task, verify gate, tick SHA, collector sync, optional
   `--doc-sweep`, land; `--concurrency` default 2; `--dry-run` prints waves; stops before `plan archive`).
-- **Read-only fast path:** reserve `--read-only` for scouts/reviewers; do not wrap normal edits in extra dispatches.
+- **Read-only fast path:** pass `--read-only` when one task is only a quick look; no role implies it.
 - **Other fan-out:** `kind: fan_out` runs up to `max_parallel` (default 5) over disjoint `owns`, tuned by `--tier` and
   `--parallel-policy fail_fast` ([agent-verbs.md](references/agent-verbs.md#performance-and-route-efficiency)).
 - **Databricks pool:** when named (or for standing fan-out in first-party sessions), pass `--pool databricks`

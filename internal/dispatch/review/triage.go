@@ -43,13 +43,15 @@ func ReviewOutputSchema() json.RawMessage {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["severity", "file", "line", "claim"],
+        "required": ["severity", "file", "line", "claim", "fixed", "fix"],
         "additionalProperties": false,
         "properties": {
           "severity": {"type": "string", "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW"]},
           "file": {"type": "string"},
           "line": {"type": "integer", "minimum": 1},
-          "claim": {"type": "string"}
+          "claim": {"type": "string"},
+          "fixed": {"type": "boolean"},
+          "fix": {"type": "string"}
         }
       }
     }

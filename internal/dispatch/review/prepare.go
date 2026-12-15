@@ -65,7 +65,13 @@ func FormatText(w io.Writer, review subagents.Review) {
 		}
 		for _, f := range round.Findings {
 			line := fmt.Sprintf("  %-8s %s:%d  %s", f.Severity, f.File, f.Line, f.Claim)
+			if f.Resolution == status.ResolutionFix {
+				line = fmt.Sprintf("  fixed %-8s %s:%d  %s", f.Severity, f.File, f.Line, cmp.Or(f.Reason, f.Claim))
+			}
 			fmt.Fprintln(w, textx.Truncate(line, 80))
+		}
+		if n := CountFixed(round.Findings); n > 0 {
+			fmt.Fprintf(w, "  %d fixed by reviewers, uncommitted in %s\n", n, review.Repo)
 		}
 	}
 }
@@ -370,11 +376,11 @@ type HoistedPlan struct {
 	Catalog *models.Catalog
 }
 
-// reviewerTimeDefault is the reviewer wait for agents that are not cut early; ReviewerTimeSlow covers the slow leads.
+// reviewerTimeDefault leaves a reviewer time to confirm and fix; hedgeGrace is as long, so no fix is cut halfway.
 const (
-	reviewerTimeDefault = 3 * time.Minute
-	ReviewerTimeSlow    = 5 * time.Minute
-	hedgeGrace          = time.Minute
+	reviewerTimeDefault = 10 * time.Minute
+	ReviewerTimeSlow    = 15 * time.Minute
+	hedgeGrace          = ReviewerTimeSlow
 )
 
 // ReviewerTime returns the wait for the plan's lead agent: opencode, gemini and codex get ReviewerTimeSlow.

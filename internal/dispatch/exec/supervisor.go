@@ -130,14 +130,6 @@ func (s *Supervisor) Run(ctx context.Context, spec subagents.LaunchSpec, hops []
 	if id == "" || len(hops) == 0 {
 		return Result{}, errors.New("exec: a dispatch id in the trace and at least one hop are required")
 	}
-	if spec.Role == subagents.RoleReviewer {
-		for _, hop := range hops {
-			if hop.Runner != subagents.ReviewerRunner {
-				return Result{}, fmt.Errorf("read-only reviewer requires the %s runner; got %q", subagents.ReviewerRunner, hop.Runner)
-			}
-		}
-		spec.ReadOnly, spec.Tools, spec.Abilities, spec.SessionID = true, false, nil, ""
-	}
 	if err := os.MkdirAll(s.dir, 0o755); err != nil {
 		return Result{}, fmt.Errorf("exec: create record dir: %w", err)
 	}

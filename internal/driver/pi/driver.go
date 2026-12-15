@@ -87,10 +87,7 @@ func (d *Driver) Version(ctx context.Context) (string, error) {
 // Start waits for the endpoint, writes the private agent dir and launches Pi; setup faults are errors, run faults
 // arrive in the Completion.
 func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagents.SessionHandle, error) {
-	reviewer := spec.Role == subagents.RoleReviewer
-	if reviewer {
-		spec.ReadOnly, spec.Tools, spec.Abilities, spec.SessionID = true, false, nil, ""
-	} else if canUsePool(d, spec) {
+	if canUsePool(d, spec) {
 		return startPooled(ctx, spec, d.opts.PoolRun, d.opts.PoolSteer, resolveAbilities(spec.Abilities, d.opts.CodeModeExt)), nil
 	}
 	keyEnv := keyEnvName(d.opts.KeyEnv, spec.Env)
@@ -109,9 +106,7 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 	if err != nil {
 		return nil, err
 	}
-	if reviewer {
-		spec.Workdir = dir
-	} else if spec.SessionID == "" && d.opts.SessionDir != "" { // a run that can be continued needs an id of its own
+	if spec.SessionID == "" && d.opts.SessionDir != "" { // a run that can be continued needs an id of its own
 		if spec.SessionID, err = newSessionID(); err != nil {
 			_ = os.RemoveAll(dir)
 			return nil, err

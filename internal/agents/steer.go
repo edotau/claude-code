@@ -17,6 +17,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/coord"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
@@ -34,7 +35,7 @@ func LiveDir() string { return filepath.Join(paths.StateDir(), "live") }
 type liveHold struct {
 	holder dispatchexec.HolderFunc
 	close  func() error
-	wait   func(context.Context)
+	wait   func(ctx context.Context, session string)
 }
 
 func liveHolderFor(run DispatchRun) (*liveHold, error) {
@@ -65,8 +66,11 @@ func liveHolderFor(run DispatchRun) (*liveHold, error) {
 			return false, err
 		},
 		close: reg.Close,
-		wait: func(ctx context.Context) {
+		wait: func(ctx context.Context, session string) {
 			if held == nil {
+				fmt.Fprintf(os.Stderr, "claude-code agents dispatch: --live held nothing: only agent claude on runner cli keeps "+
+					"a session open after its turn; continue this one with --session %s\n", session)
+				_ = reg.Close()
 				return
 			}
 			select {
@@ -146,9 +150,19 @@ func runAgentsSteer(ctx context.Context, args []string, streams verb.IO) int {
 		if ok, code := trySteerPooled(ctx, id, req, err, *format, streams); ok {
 			return code
 		}
-		return verb.FailRuntime(streams, "agents steer", err)
+		return verb.FailRuntime(streams, "agents steer", errors.Join(err, endedHint(id)))
 	}
 	return writeSteerOutput(streams, *format, lines)
+}
+
+// endedHint says how to go on with a dispatch that is over, since there is nothing left to steer.
+func endedHint(id ids.DispatchID) error {
+	rec, err := readDispatchFile(DispatchDir(), id)
+	if err != nil || rec.Status == status.DispatchRunning || rec.SessionID == "" {
+		return nil
+	}
+	return fmt.Errorf("the dispatch already ended (%s); continue it with: claude-code agents dispatch --agent %s --runner %s "+
+		"--session %s -- <prompt>", rec.Status, rec.Route.Agent, rec.Route.Runner, rec.SessionID)
 }
 
 func trySteerPooled(

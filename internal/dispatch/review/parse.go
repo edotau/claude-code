@@ -1,6 +1,7 @@
 package review
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,8 @@ type wireFinding struct {
 	File     string          `json:"file"`
 	Line     int             `json:"line"`
 	Claim    string          `json:"claim"`
+	Fixed    bool            `json:"fixed"`
+	Fix      string          `json:"fix"`
 }
 
 type wireReview struct {
@@ -51,20 +54,17 @@ func Parse(text string) ([]subagents.Finding, status.ReviewVerdict, error) {
 	return findings, verdict, nil
 }
 
+// validateReport takes the verdict from what is left unfixed: SHIP may list fixes but no open finding.
 func validateReport(report wireReview) (status.ReviewVerdict, error) {
 	if report.Findings == nil {
 		return "", errors.New("parse review: explicit findings array required, null is not a judgment")
 	}
-	switch report.Verdict {
-	case "SHIP":
-		if len(report.Findings) == 0 {
-			return status.ReviewShip, nil
-		}
-	case "NEEDS_FIX":
-		if len(report.Findings) > 0 {
-			// The core vocabulary spells the needs-fix result FIX REQUIRED.
-			return status.ReviewFixRequired, nil
-		}
+	open := slices.ContainsFunc(report.Findings, func(f wireFinding) bool { return !f.Fixed })
+	switch {
+	case report.Verdict == "SHIP" && !open, report.Verdict == "NEEDS_FIX" && !open && len(report.Findings) > 0:
+		return status.ReviewShip, nil
+	case report.Verdict == "NEEDS_FIX" && open:
+		return status.ReviewFixRequired, nil
 	}
 	return "", fmt.Errorf("parse review: missing or inconsistent verdict %q", report.Verdict)
 }
@@ -73,8 +73,13 @@ func convertFinding(item wireFinding) (subagents.Finding, error) {
 	if !item.Severity.IsValid() || !validLocation(item.File, item.Line) || strings.TrimSpace(item.Claim) == "" {
 		return subagents.Finding{}, errors.New("severity, repository-relative location and claim are required")
 	}
-	return subagents.Finding{Severity: item.Severity, File: item.File, Line: item.Line,
-		Claim: strings.TrimSpace(item.Claim), Resolution: status.ResolutionOpen}, nil
+	finding := subagents.Finding{Severity: item.Severity, File: item.File, Line: item.Line,
+		Claim: strings.TrimSpace(item.Claim), Resolution: status.ResolutionOpen}
+	if item.Fixed {
+		finding.Resolution = status.ResolutionFix
+		finding.Reason = cmp.Or(strings.TrimSpace(item.Fix), "fixed by the reviewer")
+	}
+	return finding, nil
 }
 
 // parseReport reads one judgment; a vendor CLI may repeat it (fenced, re-keyed, re-spaced), any other tail is refused.
@@ -333,6 +338,20 @@ func parseFindingField(s, key string, seen uint8, item *wireFinding) (string, ui
 		v, next, err := readJSONString(s)
 		item.Claim = v
 		return next, seen | 8, err
+	case strings.EqualFold(key, "fixed"):
+		if seen&16 != 0 {
+			return "", seen, errors.New("invalid or duplicate JSON key")
+		}
+		v, next, err := readJSONBool(s)
+		item.Fixed = v
+		return next, seen | 16, err
+	case strings.EqualFold(key, "fix"):
+		if seen&32 != 0 {
+			return "", seen, errors.New("invalid or duplicate JSON key")
+		}
+		v, next, err := readJSONString(s)
+		item.Fix = v
+		return next, seen | 32, err
 	default:
 		return "", seen, fmt.Errorf("unknown finding field %q", key)
 	}
@@ -413,6 +432,16 @@ func readJSONInt(s string) (int, string, error) {
 		return 0, "", err
 	}
 	return n, s[i:], nil
+}
+
+func readJSONBool(s string) (bool, string, error) {
+	s = skipJSONWS(s)
+	for word, value := range map[string]bool{"true": true, "false": false} {
+		if rest, ok := strings.CutPrefix(s, word); ok && rest != "" && isJSONDelim(rest[0]) {
+			return value, rest, nil
+		}
+	}
+	return false, "", errors.New("expected JSON boolean")
 }
 
 func skipJSONWS(s string) string {

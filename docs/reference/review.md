@@ -26,6 +26,30 @@ claude-code agents review audit debt [<paths>...]                               
 claude-code agents review audit --benchmark [<targets>...]                                       # read-only bench baseline
 ```
 
+## Reviewers edit
+
+Owner ruling, 2026-11-26 ("allow reivews to make edits themselves to speed things up"), repeated 2026-12-15 ("not a
+read-only at all"). A reviewer is a working agent, the same as an author:
+
+- **Access:** tools and write access, on any agent, runner and route. `review run` asks for runner `pi` as its default
+  route, as plan orders do; that is a default and not a requirement. `--pool` picks the pool.
+- **Work:** confirm each defect in the checkout, fix it there with the smallest correct edit, and return it with
+  `fixed: true` and `fix` saying what changed. `fixed: false` is for a fix that needs a decision or a file outside the
+  diff.
+- **Verdict:** taken from what is left unfixed. Fixed findings have resolution `fix`, are always listed and never count
+  against `--max-findings`. A claimed fix is reopened when the checkout did not change during the run.
+- **Commits:** reviewers leave edits uncommitted, since several share one checkout. In a lane the harness commits them
+  and reviews the result before landing (`plan run`, `review fix`); in your own checkout they are yours to commit. No
+  `refs/lanes-review` receipt is written for a patch whose fixes are still uncommitted.
+- **Read-only is optional:** `agents dispatch --role reviewer --read-only` suits a quick look, where there is nothing to
+  change and the answer comes back sooner. The caller picks it for that task; no default or role does.
+- **`--fix`** adds the loop for what reviewers left open; it is not what allows them to edit. `--no-llm` edits nothing.
+
+History, so it is not undone again: `1609de6a8` (2026-12-11) and `5ea6f9730` (2026-12-13) made the role read-only,
+without tools and Pi-only in `exec.Supervisor`, `agents.RunDispatch`, the Pi driver, plan orders, swarm presets and the
+reviewer prompt, against the first ruling. The result was reviews that could only judge the pasted diff: in the
+2026-12-15 live run every non-Pi reviewer failed at launch, and Pi reviewers answered `BLOCKED` or made up numbers.
+
 ## Single-pass review & two-tier triage
 
 1. **Static pre-pass (~50 ms, \$0):** `review simplify` + `graph check` on changed files (`--no-llm` stops here).
@@ -58,5 +82,5 @@ restriction hooks are dropped (R40).
 | Tech-debt scan (`review audit debt`) | Ranked table by `Priority = (Impact + Risk) * (6 - Effort)` |
 
 Report verdict alone on line 1, cited `file:line` findings `CRITICAL -> LOW`, then `UNFIXED: none` or
-`UNFIXED: <items>`. Gotchas: `not_run` yields `unjudged` (never `SHIP`); `hedged` (cut off 1 min after a peer judged
-its shard) does not; lane `gate`/`train` do not read review refs.
+`UNFIXED: <items>`. Gotchas: `not_run` yields `unjudged` (never `SHIP`); `hedged` (cut off 15 min after a peer judged
+its shard, so no fix is cut halfway) does not; lane `gate`/`train` do not read review refs.

@@ -15,7 +15,7 @@ const (
 	PresetReviewSimplify = "review-simplify"
 )
 
-// SwarmFinding is a deduplicated, prioritized review finding aggregated across read-only swarm leaves.
+// SwarmFinding is a deduplicated, prioritized review finding aggregated across swarm reviewers that fix what they find.
 type SwarmFinding struct {
 	File       string   `json:"file"`
 	Line       int      `json:"line,omitempty"`
@@ -27,6 +27,7 @@ type SwarmFinding struct {
 	Issue      string   `json:"issue"`
 	Why        string   `json:"why,omitempty"`
 	Fix        string   `json:"fix,omitempty"`
+	Fixed      bool     `json:"fixed,omitempty"`
 	Assumption string   `json:"assumption,omitempty"`
 	Reviewers  []string `json:"reviewers,omitempty"`
 }
@@ -36,18 +37,18 @@ var swarmFindingSchema = json.RawMessage(`{"type":"object","properties":{` +
 	`"file":{"type":"string"},"line":{"type":"integer"},"symbol":{"type":"string"},` +
 	`"category":{"type":"string"},"severity":{"type":"string","enum":["high","medium","low"]},` +
 	`"confidence":{"type":"string","enum":["high","medium","low"]},` +
-	`"issue":{"type":"string"},"why":{"type":"string"},"fix":{"type":"string"},` +
+	`"issue":{"type":"string"},"why":{"type":"string"},"fix":{"type":"string"},"fixed":{"type":"boolean"},` +
 	`"assumption":{"type":"string"}},"required":["file","issue","severity","confidence"]}},` +
 	`"open_questions":{"type":"array","items":{"type":"string"}}},"required":["findings"]}`)
 
 const (
-	swarmROTail = " Read-only review pass: do not edit files, apply patches, stage, or commit. " +
-		"Report only concrete, high-signal issues with file, line or symbol, why it matters, recommended fix, " +
-		"and confidence; skip nits and style churn. Do not file missing tests as techdebt (R39). " +
+	swarmReviewTail = " Confirm each issue in the checkout, then fix it there with the smallest correct edit, keep the code " +
+		"building, and set fixed true with fix saying what you changed. Leave fixed false only when the fix needs a " +
+		"decision or files outside the scope. Other reviewers edit the same checkout: re-read a file right before each " +
+		"edit, and never revert, stash, stage or commit. Report only concrete, high-signal issues with file, line or " +
+		"symbol, why it matters and confidence; skip nits and style churn. Do not file missing tests as techdebt (R39). " +
 		"Return JSON matching the schema with findings (empty array if clean) and optional open_questions."
 )
-
-func boolPtr(v bool) *bool { return &v }
 
 func expandSwarmPreset(req SwarmRequest) (SwarmRequest, error) {
 	preset := strings.ToLower(strings.TrimSpace(req.Preset))
@@ -62,88 +63,73 @@ func expandSwarmPreset(req SwarmRequest) (SwarmRequest, error) {
 			req.Preset, PresetReviewSwarm, PresetReviewSimplify)
 	}
 	req.Preset = preset
-	req.ReadOnly = boolPtr(true)
 	if len(bytesTrim(req.Schema)) == 0 {
 		req.Schema = swarmFindingSchema
 	}
 	if len(req.Tasks) == 0 {
-		req.Tasks = defaultPresetTasks(preset, strings.TrimSpace(req.Context) != "")
-	} else {
-		req.Tasks = slices.Clone(req.Tasks)
-		for i := range req.Tasks {
-			req.Tasks[i].ReadOnly = boolPtr(true)
-		}
+		req.Tasks = defaultPresetTasks(preset)
 	}
 	return req, nil
 }
 
-func defaultPresetTasks(preset string, hasContext bool) []SwarmTask {
+func defaultPresetTasks(preset string) []SwarmTask {
 	if preset == PresetReviewSimplify {
-		return reviewSimplifyTasks(hasContext)
+		return reviewSimplifyTasks()
 	}
-	return reviewSwarmTasks(hasContext)
+	return reviewSwarmTasks()
 }
 
-func reviewSwarmTasks(hasContext bool) []SwarmTask {
-	tools := !hasContext
-	role := ""
-	if !tools {
-		role = string(subagents.RoleReviewer)
-	}
+func reviewSwarmTasks() []SwarmTask {
+	role := string(subagents.RoleReviewer)
 	return []SwarmTask{
 		{
-			Key: "regression", Lens: "regression", Role: role, Tools: boolPtr(tools), ReadOnly: boolPtr(true),
+			Key: "regression", Lens: "regression", Role: role,
 			Brief: "Intent and Regression Review: check unintended behavior drift outside scope, broken edge cases " +
-				"or fallbacks, caller/callee contract drift, and missing adjacent flow updates." + swarmROTail,
+				"or fallbacks, caller/callee contract drift, and missing adjacent flow updates." + swarmReviewTail,
 		},
 		{
-			Key: "security", Lens: "security", Role: role, Tools: boolPtr(tools), ReadOnly: boolPtr(true),
+			Key: "security", Lens: "security", Role: role,
 			Brief: "Security and Privacy Review: check missing authn/authz checks, unsafe input/injection/validation " +
-				"gaps, secret/token exposure, and risky defaults or trust-boundary mistakes." + swarmROTail,
+				"gaps, secret/token exposure, and risky defaults or trust-boundary mistakes." + swarmReviewTail,
 		},
 		{
-			Key: "reliability", Lens: "reliability", Role: role, Tools: boolPtr(tools), ReadOnly: boolPtr(true),
+			Key: "reliability", Lens: "reliability", Role: role,
 			Brief: "Performance and Reliability Review: check duplicate work or I/O, hot-path allocations, leaks, " +
-				"missing cleanup, retry storms, and ordering, race, or cancellation bugs." + swarmROTail,
+				"missing cleanup, retry storms, and ordering, race, or cancellation bugs." + swarmReviewTail,
 		},
 		{
-			Key: "contracts", Lens: "contracts", Role: role, Tools: boolPtr(tools), ReadOnly: boolPtr(true),
+			Key: "contracts", Lens: "contracts", Role: role,
 			Brief: "Contracts and Coverage Review: check API, schema, type, or config mismatches, compatibility " +
-				"fallout, weakened assertions, and missing error-path guards." + swarmROTail,
+				"fallout, weakened assertions, and missing error-path guards." + swarmReviewTail,
 		},
 	}
 }
 
-func reviewSimplifyTasks(hasContext bool) []SwarmTask {
-	otherTools := !hasContext
-	otherRole := ""
-	if !otherTools {
-		otherRole = string(subagents.RoleReviewer)
-	}
+func reviewSimplifyTasks() []SwarmTask {
+	role := string(subagents.RoleReviewer)
 	return []SwarmTask{
 		{
-			// Reuse search inspects sibling helpers across the repo under strict read-only tool clamping.
-			Key: "reuse", Lens: "reuse", Tools: boolPtr(true), ReadOnly: boolPtr(true),
+			Key: "reuse", Lens: "reuse", Role: role,
 			Brief: "Code Reuse Review: search existing helpers, utilities, or stdlib calls solving the same problem; " +
 				"flag duplicated functions or inline re-implementations. State the assumption making any cut safe." +
-				swarmROTail,
+				swarmReviewTail,
 		},
 		{
-			Key: "quality", Lens: "quality", Role: otherRole, Tools: boolPtr(otherTools), ReadOnly: boolPtr(true),
+			Key: "quality", Lens: "quality", Role: role,
 			Brief: "Code Quality Review: check redundant/derived state, parameter sprawl, copy-paste variations, " +
 				"leaky abstractions or layer violations, and stringly-typed values where typed contracts exist." +
-				swarmROTail,
+				swarmReviewTail,
 		},
 		{
-			Key: "efficiency", Lens: "efficiency", Role: otherRole, Tools: boolPtr(otherTools), ReadOnly: boolPtr(true),
+			Key: "efficiency", Lens: "efficiency", Role: role,
 			Brief: "Efficiency Review: check repeated work, duplicate reads/calls, sequential independent work that " +
 				"can run concurrently, hot-path bloat, redundant pre-checks, and unbounded scans or leaks." +
-				swarmROTail,
+				swarmReviewTail,
 		},
 		{
-			Key: "clarity", Lens: "clarity", Role: otherRole, Tools: boolPtr(otherTools), ReadOnly: boolPtr(true),
+			Key: "clarity", Lens: "clarity", Role: role,
 			Brief: "Clarity and Standards Review: check local caps (<=50-line functions, <=4 nesting, downward " +
-				"layers), needless complexity, overly clever compression, and dead abstractions." + swarmROTail,
+				"layers), needless complexity, overly clever compression, and dead abstractions." + swarmReviewTail,
 		},
 	}
 }
@@ -267,9 +253,10 @@ func mergeSwarmFinding(list []SwarmFinding, cand SwarmFinding) []SwarmFinding {
 			list[i].Confidence = cand.Confidence
 		}
 		list[i].Bucket = findingBucket(list[i].Severity, list[i].Confidence)
-		if list[i].Fix == "" {
-			list[i].Fix = cand.Fix
+		if list[i].Fix == "" || (cand.Fixed && !list[i].Fixed) {
+			list[i].Fix = cmp.Or(cand.Fix, list[i].Fix)
 		}
+		list[i].Fixed = list[i].Fixed || cand.Fixed
 		if list[i].Why == "" {
 			list[i].Why = cand.Why
 		}

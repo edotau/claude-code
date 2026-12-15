@@ -474,18 +474,42 @@ func reviewAndLandFixes(
 	return st, nil
 }
 
+// reviewLaneOnce reviews base..head in the lane's tree and commits what the reviewer fixed there.
+func reviewLaneOnce(
+	ctx context.Context, st review.LoopState, ln subagents.Lane, base, head string, bar status.Severity,
+) (subagents.ReviewRound, bool, error) {
+	last := subagents.ReviewRound{Verdict: status.ReviewUnjudged}
+	rev, err := execReviewLoop(ctx, review.Config{Repo: ln.Path, Base: base, Head: head, Rounds: 1, Bar: bar}, 0)
+	if err != nil {
+		return last, false, err
+	}
+	if n := len(rev.Rounds); n > 0 {
+		last = rev.Rounds[n-1]
+	}
+	edited, err := commitReviewerEdits(ctx, ln.Path, fmt.Sprintf("fix(review): %.12s reviewer fixes", st.PatchID), "")
+	return last, edited, err
+}
+
+// commitReviewerEdits commits what reviewers fixed in a lane's own tree, and reports whether there was anything.
+func commitReviewerEdits(ctx context.Context, dir, subject, trailer string) (bool, error) {
+	_, err := lane.Commit(ctx, dir, subject+"\n\n"+trailer)
+	if errors.Is(err, lane.ErrNothingToCommit) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // reviewFixLane reviews the lane's unlanded diff from the lane's own tree (the static pre-pass reads files on
 // disk, and the main checkout's are stale). SHIP lands it; FIX REQUIRED returns that review's patch id and findings.
 func reviewFixLane(
 	ctx context.Context, st review.LoopState, ln subagents.Lane, base, head string, bar status.Severity, maxFindings int,
 ) (string, []subagents.Finding, error) {
-	rev, err := execReviewLoop(ctx, review.Config{Repo: ln.Path, Base: base, Head: head, Rounds: 1, Bar: bar}, 0)
+	last, edited, err := reviewLaneOnce(ctx, st, ln, base, head, bar)
+	if err == nil && edited && last.Verdict == status.ReviewShip {
+		last, _, err = reviewLaneOnce(ctx, st, ln, base, ln.Branch, bar)
+	}
 	if err != nil {
 		return "", nil, fmt.Errorf("review of the fixes in %s: %w", ln.Path, err)
-	}
-	last := subagents.ReviewRound{Verdict: status.ReviewUnjudged}
-	if n := len(rev.Rounds); n > 0 {
-		last = rev.Rounds[n-1]
 	}
 	switch last.Verdict {
 	case status.ReviewShip:

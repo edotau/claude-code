@@ -424,9 +424,7 @@ func buildRoundPrompts(cfg Config, ledger Ledger, ordinal, n int, shards []strin
 func runJudgeRoundStep(ctx context.Context, st RunState) (RunState, error) {
 	st.Current.Coverage = shardCoverage(st.Config, st.Judgments)
 	st.Current.Advisories = st.Advisories
-	st.Current.Findings = TriageAndVerifyInRepo(
-		ctx, st.Config.Jev, st.Config.Repo, st.Config.Head, st.Current.Findings, "", st.Config.MaxFindings,
-	)
+	st.Current.Findings = triageRound(ctx, st.Config, st.Current.Findings)
 	err := withLedgerLock(st.Config.StateDir, st.PatchID, func() error { return st.publishRound(ctx) })
 	if err != nil {
 		return st, errors.Join(err, ctx.Err())
@@ -440,6 +438,22 @@ func runJudgeRoundStep(ctx context.Context, st RunState) (RunState, error) {
 	})
 	st.Stopped = ctx.Err() != nil || st.Current.Verdict != status.ReviewShip
 	return st, nil
+}
+
+// triageRound caps and verifies what is still open and keeps every fix, so each reviewer edit stays listed.
+func triageRound(ctx context.Context, cfg Config, findings []subagents.Finding) []subagents.Finding {
+	var open, fixed []subagents.Finding
+	for _, f := range findings {
+		if f.Resolution == status.ResolutionFix {
+			fixed = append(fixed, f)
+		}
+	}
+	for _, f := range findings {
+		if f.Resolution != status.ResolutionFix && !duplicateFinding(fixed, f) {
+			open = append(open, f)
+		}
+	}
+	return append(TriageAndVerifyInRepo(ctx, cfg.Jev, cfg.Repo, cfg.Head, open, "", cfg.MaxFindings), Triage(fixed, "", 0)...)
 }
 
 func (st *RunState) publishReceiptLocked(ctx context.Context) error {
@@ -492,6 +506,9 @@ func (st *RunState) publishRound(ctx context.Context) error {
 	st.Ledger.Updated, st.Ledger.Reviewed = time.Now().UTC(), st.Config.Head
 	if err := WriteLedger(st.Config.StateDir, st.Ledger); err != nil {
 		return err
+	}
+	if CountFixed(st.Current.Findings) > 0 {
+		return nil
 	}
 	if st.Current.Verdict == status.ReviewShip && st.Ordinal == st.Config.Rounds && ctx.Err() == nil {
 		return st.publishReceiptLocked(ctx)

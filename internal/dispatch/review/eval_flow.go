@@ -49,6 +49,8 @@ func evaluateInputs() map[string]skilldoc.InputSpec {
 		"max_findings":     {Type: "int", Default: 10},
 		"reviewers":        {Type: "int", Default: 1},
 		"focus":            {Type: "string", Default: ""},
+		"families":         {Type: "string", Default: ""},
+		"pool":             {Type: "string", Default: ""},
 		"no_llm":           {Type: "bool", Default: false},
 		"fix":              {Type: "bool", Default: false},
 		"max_async_rounds": {Type: "int", Default: 3},
@@ -70,7 +72,9 @@ func evaluateStages() []skilldoc.Stage {
 func evalScopeStage() skilldoc.Stage {
 	return skilldoc.Stage{
 		Key: "scope", Kind: skilldoc.StageBuiltin, Use: "review.scope",
-		InputFrom: map[string]string{"base": "inputs.base", "head": "inputs.head", "reviewers": "inputs.reviewers"},
+		InputFrom: map[string]string{
+			"base": "inputs.base", "head": "inputs.head", "reviewers": "inputs.reviewers", "families": "inputs.families",
+		},
 		Output: workflow.SchemaFields(map[string]string{
 			"patch_id": "string", "base": "string", "head": "string", "files": "[]path", "reviewers": "[]string",
 		}),
@@ -83,10 +87,11 @@ func evalReviewStage() skilldoc.Stage {
 		InputFrom: map[string]string{
 			"base": "scope.base", "head": "scope.head", "bar": "inputs.bar",
 			"max_findings": "inputs.max_findings", "reviewers": "inputs.reviewers", "focus": "inputs.focus",
+			"families": "inputs.families", "pool": "inputs.pool",
 			"no_llm": "inputs.no_llm", "check_overlap": "inputs.check_overlap", "next_files": "inputs.next_files",
 		},
 		Output: workflow.SchemaFields(map[string]string{
-			"id": "string", "patch_id": "string", "verdict": "string", "open_count": "int",
+			"id": "string", "patch_id": "string", "verdict": "string", "open_count": "int", "fixed_count": "int",
 			"blocking_count": "int", "async_count": "int", "unblocked": "bool",
 			"converged": "bool", "loop_completed": "bool", "total_tokens": "int",
 		}),
@@ -125,7 +130,7 @@ func evalAsyncLoopStage() skilldoc.Stage {
 func evalStampStage() skilldoc.Stage {
 	return skilldoc.Stage{
 		Key: "stamp", Kind: skilldoc.StageBuiltin, Use: "review.stamp",
-		Needs: []string{"scope", "review"}, When: `review.verdict == "SHIP"`,
+		Needs: []string{"scope", "review"}, When: `review.verdict == "SHIP" && review.fixed_count == 0`,
 		InputFrom: map[string]string{"patch_id": "review.patch_id"},
 		Output:    workflow.SchemaFields(map[string]string{"ref": "string", "patch_id": "string", "verdict": "string"}),
 	}

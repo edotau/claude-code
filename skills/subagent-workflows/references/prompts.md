@@ -85,9 +85,10 @@ Return: the Handback object, with index entries per subtree read ([file:symbol] 
 ### Spec reviewer
 
 ```markdown
-Specification: <requirements and acceptance criteria>. Read-only.
+Specification: <requirements and acceptance criteria>.
 Scope: <base..head>; `claude-code review diff <base>..<head> --context` lists the files, patch id and graph context.
 Find: missing or misread requirements; unrequested behaviour or scope; completion claims the diff does not support.
+Fix what you confirm in the scope's files and list each edit; leave open only what needs a decision.
 No style review. Return SPEC_COMPLIANT with brief evidence, or SPEC_ISSUES with file:line findings.
 ```
 
@@ -97,14 +98,14 @@ No style review. Return SPEC_COMPLIANT with brief evidence, or SPEC_ISSUES with 
 Run `claude-code review run --base <b> --head <h> --author-family <family>`: static pre-pass + parallel other-family
 reviewers, a ledger of findings and a verdict. Do not attach the implementer's report.
 Only issues this change introduced. Return SHIP | FIX REQUIRED | BLOCK first, then CRITICAL / HIGH / MEDIUM / LOW
-findings with file:line and a fix (`docs/reference/review.md`).
+findings with file:line and the fix made or still needed (`docs/reference/review.md` → Reviewers edit).
 ```
 
 ### Plan reviewer
 
 ```markdown
 Review plan <plan path> against spec <spec path> using an other-family reviewer (e.g. `agents/codex.md` or
-`claude-code agents review audit plan <plan path>`, `docs/reference/review.md`). Read-only.
+`claude-code agents review audit plan <plan path>`, `docs/reference/review.md`). Correct the plan file where it is wrong and list each edit.
 Check each task's owns, dependencies and verify command against the tree; `claude-code plan ready <plan>` must list
 the first wave. Return the verdict first.
 ```

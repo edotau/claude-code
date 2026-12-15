@@ -55,7 +55,10 @@ Dispatch with the roster types in `agents/` rather than generic built-ins (`rule
    co-author trailer or "written/generated/created by" statement naming the harness or any provider or agent
    (Claude, Anthropic, Codex, OpenAI, Copilot, Gemini, Antigravity, OpenCode), whether this session or an external
    agent writes them; scan `ai-attribution` and `ai-attribution-comment` deny them.
-6. **Build verification:** while building a feature, verify with `go build ./...`, `go vet ./...`,
+6. **Reviewers edit:** a review is a full workflow that fixes what it finds, on any runner. `--read-only` is a caller's
+   choice for one task, never forced by a role; handle a risk in code instead of taking an ability away
+   (`rules/standing-requirements.md` 29, 30).
+7. **Build verification:** while building a feature, verify with `go build ./...`, `go vet ./...`,
    `claude-code graph check` (report-only), and live checks on real input.
 
 ## Working guidelines

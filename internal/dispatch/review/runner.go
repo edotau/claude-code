@@ -46,9 +46,10 @@ type Config struct {
 	FinalPhase      bool
 	Concurrency     int
 	ReviewerTimeout time.Duration
-	HedgeGrace      time.Duration // wait for other reviewers once every shard is judged; zero means one minute
+	HedgeGrace      time.Duration // wait for other reviewers once every shard is judged; zero means ReviewerTimeSlow
 	Limiter         func(context.Context) (func(), error)
 	StaticFindings  []subagents.Finding
+	Pool            route.Pool
 	Check           *graph.CheckReport // the static pre-pass's layer check, reused so the context step does not repeat it
 	OnEvent         func(ReviewEvent)
 	StateDir        string
@@ -58,7 +59,7 @@ type Config struct {
 	Jev             *jev.Client
 }
 
-// ReviewerExec must support concurrent calls, obey cancellation, and use only a fresh read-only requested family.
+// ReviewerExec must support concurrent calls, obey cancellation, and use only a fresh session of the requested family.
 type ReviewerExec interface {
 	RunReview(context.Context, ReviewPrompt) (ReviewOutput, error)
 }
@@ -80,7 +81,6 @@ type ReviewPrompt struct {
 	Context      string
 	Instructions string
 	Fresh        bool
-	ReadOnly     bool
 	Attempt      int
 }
 
@@ -92,6 +92,7 @@ type ReviewOutput struct {
 	Dispatch ids.DispatchID
 	Partial  bool
 	Usage    meter.Usage
+	Changed  []string
 }
 
 type reviewResult struct {
@@ -221,6 +222,7 @@ func runReviewer(ctx context.Context, exec ReviewerExec, prompt ReviewPrompt, st
 	for attempt := 1; attempt <= 2; attempt++ {
 		if attempt > 1 {
 			pause(ctx, retryPause)
+			prompt.Instructions += instrRetry
 		}
 		if err := ctx.Err(); err != nil {
 			result.judgment.Error = err.Error()
@@ -240,6 +242,7 @@ func runReviewer(ctx context.Context, exec ReviewerExec, prompt ReviewPrompt, st
 		var verdict status.ReviewVerdict
 		if err == nil {
 			findings, verdict, err = Parse(output.Text)
+			findings, verdict = reopenUnchanged(findings, verdict, output.Changed)
 		}
 		// A parse that succeeded is kept even if ctx ended just after; those findings are finished and paid for.
 		if err != nil {
@@ -254,13 +257,40 @@ func runReviewer(ctx context.Context, exec ReviewerExec, prompt ReviewPrompt, st
 			continue
 		}
 		qualify(findings, prompt, stage)
-		open := len(findings)
+		open := len(findings) - CountFixed(findings)
 		result.findings = findings
 		result.judgment.Status, result.judgment.Verdict = status.ReviewerJudged, verdict
 		result.judgment.FindingsOpen, result.judgment.Error = &open, ""
 		return result
 	}
 	return result
+}
+
+// reopenUnchanged reopens every claimed fix when the checkout did not change while the reviewer ran.
+func reopenUnchanged(
+	findings []subagents.Finding, verdict status.ReviewVerdict, changed []string,
+) ([]subagents.Finding, status.ReviewVerdict) {
+	if len(changed) > 0 || CountFixed(findings) == 0 {
+		return findings, verdict
+	}
+	out := slices.Clone(findings)
+	for i := range out {
+		if out[i].Resolution == status.ResolutionFix {
+			out[i].Resolution, out[i].Reason = status.ResolutionOpen, "reported fixed, but the checkout did not change"
+		}
+	}
+	return out, status.ReviewFixRequired
+}
+
+// CountFixed reports how many findings a reviewer already fixed in the checkout.
+func CountFixed(findings []subagents.Finding) int {
+	n := 0
+	for _, f := range findings {
+		if f.Resolution == status.ResolutionFix {
+			n++
+		}
+	}
+	return n
 }
 
 // retryPause is the wait before a reviewer's one retry, so a failing or overloaded route is not hit back to back.

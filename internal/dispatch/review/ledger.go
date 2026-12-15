@@ -380,9 +380,13 @@ func RenderReviewTree(w io.Writer, review subagents.Review) {
 		})
 	}
 	for _, f := range rd.Findings {
+		spanStatus := findingSpanStatus(f.Severity, review.Bar)
+		if f.Resolution == status.ResolutionFix {
+			spanStatus = "ok"
+		}
 		root.Children = append(root.Children, &ansi.SpanNode{
 			Label: fmt.Sprintf("%s:%d", f.File, f.Line), Kind: string(f.Severity),
-			Status: findingSpanStatus(f.Severity, review.Bar), Detail: textx.Truncate(f.Claim, 64),
+			Status: spanStatus, Detail: textx.Truncate(f.Claim, 64),
 		})
 	}
 	ansi.RenderSpanTree(w, theme, []*ansi.SpanNode{root})

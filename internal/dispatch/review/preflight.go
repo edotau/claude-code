@@ -64,6 +64,7 @@ type RunOut struct {
 	PatchID          string              `json:"patch_id"`
 	Verdict          string              `json:"verdict"`
 	OpenCount        int                 `json:"open_count"`
+	FixedCount       int                 `json:"fixed_count"`
 	BlockingCount    int                 `json:"blocking_count"`
 	AsyncCount       int                 `json:"async_count"`
 	OverlapChecked   bool                `json:"overlap_checked,omitempty"`

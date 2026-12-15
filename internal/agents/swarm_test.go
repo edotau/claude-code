@@ -57,19 +57,19 @@ func TestExecuteSwarmWithAdaptiveThrottleBackoff(t *testing.T) {
 	}
 }
 
-func TestExpandSwarmPresetsAndReadOnlyIsolation(t *testing.T) {
+func TestExpandSwarmPresetsLetReviewersEdit(t *testing.T) {
 	rev, err := expandSwarmPreset(SwarmRequest{
 		Preset:  PresetReviewSwarm,
 		Intent:  "Add adaptive limiter",
 		Context: "diff --git a/x.go b/x.go",
 	})
-	if err != nil || len(rev.Tasks) != 4 || rev.ReadOnly == nil || !*rev.ReadOnly {
+	if err != nil || len(rev.Tasks) != 4 || rev.ReadOnly != nil {
 		t.Fatalf("review-swarm preset = (%+v, %v)", rev, err)
 	}
 	for _, task := range rev.Tasks {
 		plan, err := buildSwarmPlanTask(0, task.Key, "/repo", rev, task)
-		if err != nil || !plan.readOnly || plan.role != subagents.RoleReviewer || plan.tools {
-			t.Fatalf("review-swarm task %s plan = (%+v, %v), want readOnly reviewer tools=false", task.Key, plan, err)
+		if err != nil || plan.readOnly || plan.role != subagents.RoleReviewer || !plan.tools {
+			t.Fatalf("review-swarm task %s plan = (%+v, %v), want an editing reviewer (owner 2026-11-26, 2026-12-15)", task.Key, plan, err)
 		}
 		if !strings.Contains(plan.prompt, "## Intent") || !strings.Contains(plan.prompt, "## Scope") {
 			t.Fatalf("task %s missing shared intent/scope packet", task.Key)
@@ -80,8 +80,8 @@ func TestExpandSwarmPresetsAndReadOnlyIsolation(t *testing.T) {
 		t.Fatalf("review-simplify preset = (%+v, %v)", simp, err)
 	}
 	reusePlan, err := buildSwarmPlanTask(0, simp.Tasks[0].Key, "/repo", simp, simp.Tasks[0])
-	if err != nil || !reusePlan.readOnly || !reusePlan.tools {
-		t.Fatalf("reuse leaf = (%+v, %v), want readOnly=true tools=true", reusePlan, err)
+	if err != nil || reusePlan.readOnly || !reusePlan.tools {
+		t.Fatalf("reuse leaf = (%+v, %v), want readOnly=false tools=true", reusePlan, err)
 	}
 }
 

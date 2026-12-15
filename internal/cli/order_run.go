@@ -277,7 +277,7 @@ func runScheduledOrder(
 		return subagents.Completion{Status: status.DispatchFailed, Error: err.Error()}, err
 	}
 	run := agents.DispatchRun{
-		Plan: rp, Workdir: workdir, Prompt: task, Owner: owner, Owns: ord.Owns, Role: role, Tools: role != subagents.RoleReviewer, OutputSchema: schema,
+		Plan: rp, Workdir: workdir, Prompt: task, Owner: owner, Owns: ord.Owns, Role: role, Tools: true, OutputSchema: schema,
 	}
 	if sub.Role != "" {
 		run = run.InSubtree(reg, sub)
@@ -286,18 +286,11 @@ func runScheduledOrder(
 	return res.Completion, err
 }
 
-// planOrderRoute plans an order's route; on runner pi a non-reviewer takes the sub-tree's middle tier.
+// planOrderRoute plans an order's route the same way for every role; on runner pi it takes the sub-tree's middle tier.
 func planOrderRoute(ctx context.Context, ord subagents.Order, task string) (route.RoutePlan, agents.Subtree, error) {
 	ask := ord.Route
-	reviewer := ord.Brief != nil && ord.Brief.Role == subagents.RoleReviewer
-	if reviewer {
-		if ask.Runner != "" && ask.Runner != subagents.ReviewerRunner {
-			return route.RoutePlan{}, agents.Subtree{}, reviewerRunnerErr(ask.Runner)
-		}
-		ask.Runner = subagents.ReviewerRunner
-	}
 	ask.Runner = cmp.Or(ask.Runner, route.RunnerPi)
-	sub, inSubtree, err := agents.ChooseSubtree(ctx, agents.SubtreeAsk{Route: ask, Tools: !reviewer})
+	sub, inSubtree, err := agents.ChooseSubtree(ctx, agents.SubtreeAsk{Route: ask, Tools: true})
 	if err != nil {
 		return route.RoutePlan{}, agents.Subtree{}, err
 	}
@@ -310,19 +303,7 @@ func planOrderRoute(ctx context.Context, ord subagents.Order, task string) (rout
 		Surface: ask.Surface, Direct: ask.Direct, Batch: true, Task: task,
 	}
 	resolved, err := gateway.PlanOrWiden(ctx, ask.Agent, gateway.WithProfileProvider(ctx, flags))
-	if err != nil || !reviewer {
-		return resolved, sub, err
-	}
-	for _, hop := range resolved.Hops {
-		if hop.Route.Runner != subagents.ReviewerRunner {
-			return route.RoutePlan{}, agents.Subtree{}, reviewerRunnerErr(hop.Route.Runner)
-		}
-	}
-	return resolved, sub, nil
-}
-
-func reviewerRunnerErr(got route.Runner) error {
-	return fmt.Errorf("read-only reviewer requires the %s runner; got %q", subagents.ReviewerRunner, got)
+	return resolved, sub, err
 }
 
 // preflightOrders plans each order not passed or struck as runScheduledOrder will, so a missing route shows first.
@@ -672,11 +653,18 @@ func (p *planLanes) reviewAndFix(ctx context.Context, w io.Writer) (subagents.Re
 		if err != nil {
 			return rev, fmt.Errorf("review %s..%s: %w; collector left at %s", cfg.Base, cfg.Head, err, p.collector.Path)
 		}
-		if reviewShipped(rev) || round > maxReviewFixRounds {
-			return rev, nil
+		edited, err := commitReviewerEdits(ctx, p.collector.Path,
+			textx.Truncate(fmt.Sprintf("fix(plan): %s reviewer fixes %d", p.doc.ID.Slug(), round), 72), p.doc.ID.Task("review").Trailer())
+		if err != nil || round > maxReviewFixRounds || (reviewShipped(rev) && !edited) {
+			return rev, err
+		}
+		if reviewShipped(rev) {
+			fmt.Fprintf(w, "plan run: the reviewer's fixes are committed on %s; reviewing them\n", p.collector.Branch)
+			continue
 		}
 		start = time.Now()
 		changed, err := p.fixCollector(ctx, base, round)
+		changed = changed || edited
 		p.note(start, workflow.FinishEvent{Phase: "fix", Round: round, Changed: changed, Error: errText(err, "")})
 		if err != nil || !changed {
 			fmt.Fprintf(w, "plan run: fix round %d/%d left %s unchanged (err=%v)\n", round, maxReviewFixRounds,

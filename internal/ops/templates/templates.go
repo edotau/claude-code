@@ -36,7 +36,7 @@ func Render() []File {
 	}
 	brief := subagents.Brief{
 		Schema: subagents.BriefSchema, Role: subagents.RoleAuthor, Goal: "<one outcome, and why it is wanted>",
-		Owns:     []string{"<exact file or directory the leaf may edit; a scout or reviewer brief says read-only>"},
+		Owns:     []string{"<exact file or directory the leaf may edit; a scout brief says read-only, a reviewer brief lists the files it fixes>"},
 		Context:  []string{"<[file:symbol] entry point, decision, recalled note or plan path; name files, never paste them>"},
 		RuledOut: []string{"<approach tried or rejected, or a fact already checked>"},
 		Recall: []subagents.RecallRef{
