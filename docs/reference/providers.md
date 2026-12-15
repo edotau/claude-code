@@ -105,6 +105,8 @@ facts only and no tier ask selects it. Facts, each measured as HTTP 200 or 400 a
 - `schema_drop`: JSON Schema keywords the model rejects in tool `parameters` (for example `["pattern", "format"]`);
   the openai codec removes them at every depth (`ladder.Config.SchemaDrop`, `openai.Codec.DropSchemaKeywords`) with
   one `dropped` loss per request. Property names under `properties` are kept.
+- `fixed_effort`: a responses model that refuses a `configuration_update` item (gpt-5-5 and older), so Pi gets
+  `supportsMidConvoEffort: false` for it.
 - `min_effort` / `no_store` / strict Pi `models.json`: Go generates `models.json` with strict Pi 1.6.0 fields
   (`$schema`, `type: "chat"`, `name`, catalog `reasoning`, `input`, explicit `contextWindow`/`maxTokens`,
   non-omitempty `cost` USD/Mtok from `observe/price`, and per-wire `compat` including `supportsTemperature`,

@@ -34,7 +34,9 @@
             "minLength": 1
           },
           "context_window": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 1,
+            "description": "largest prompt the endpoint accepts, in tokens"
           },
           "max_output": {
             "type": "integer"
@@ -63,6 +65,9 @@
           "no_store": {
             "type": "boolean"
           },
+          "fixed_effort": {
+            "type": "boolean"
+          },
           "content_parts": {
             "type": "boolean"
           },
@@ -84,7 +89,8 @@
           "id",
           "family",
           "wire",
-          "reasoning"
+          "reasoning",
+          "context_window"
         ],
         "additionalProperties": false
       }

@@ -521,6 +521,7 @@ func execMultiBrief(
 		return verb.FailRuntime(streams, "agents dispatch", err)
 	}
 	runner, err := workflow.New(workflow.Config{
+		Mint:          func(agent route.AgentID) ids.DispatchID { return NewDispatchID(agent, time.Now()) },
 		Slots:         df.leafTier.MaxWorkers,
 		ProviderSlots: provSlots,
 		Hooks:         selectFanOutHooks(df, streams),

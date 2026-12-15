@@ -257,6 +257,7 @@ func piFactsFromMeta(prices *price.Table, id route.ModelID, meta models.ModelMet
 		Thinking:      meta.Thinking,
 		MinEffort:     meta.MinEffort,
 		NoStore:       meta.NoStore,
+		FixedEffort:   meta.FixedEffort,
 		ContextWindow: meta.ContextWindow,
 		MaxTokens:     meta.MaxOutput,
 	}

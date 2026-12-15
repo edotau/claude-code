@@ -5,7 +5,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +21,7 @@ import (
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 	drivers "github.com/edotau/claude-code/internal/driver/registry"
 	"github.com/edotau/claude-code/internal/gateway"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/workflow"
 )
@@ -183,11 +186,31 @@ var dispatchIssued = struct {
 	ids map[ids.DispatchID]struct{}
 }{ids: map[ids.DispatchID]struct{}{}}
 
-// NewDispatchID stamps now to the millisecond; an id this process already gave out moves to the next free stamp.
+// stampFile holds the last stamp any process gave out, so two started in one millisecond never share a record.
+const stampFile = ".last-stamp"
+
+// claimStamp returns now, or the stamp after the last one claimed in dir; without the file it returns now as is.
+func claimStamp(dir string, now int64) int64 {
+	path, stamp := filepath.Join(dir, stampFile), now
+	_ = fsx.WithFileLock(path, func() error {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		last, _ := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+		if last >= now && last < now+time.Minute.Milliseconds() {
+			stamp = last + 1
+		}
+		return os.WriteFile(path, strconv.AppendInt(nil, stamp, 10), 0o600)
+	})
+	return stamp
+}
+
+// NewDispatchID stamps now to the millisecond; an id already given out, by any process, moves to the next free stamp.
 func NewDispatchID(agent route.AgentID, now time.Time) ids.DispatchID {
 	dispatchIssued.Lock()
 	defer dispatchIssued.Unlock()
-	for ms := now.UnixMilli(); ; ms++ {
+	for ms := claimStamp(DispatchDir(), now.UnixMilli()); ; ms++ {
 		id := ids.DispatchID(time.UnixMilli(ms).UTC().Format(dispatchStampLayout) + "-" + string(agent))
 		if _, taken := dispatchIssued.ids[id]; !taken {
 			dispatchIssued.ids[id] = struct{}{}

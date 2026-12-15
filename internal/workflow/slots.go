@@ -63,6 +63,7 @@ type Config struct {
 	Lease         LeaseFunc
 	Diff          DiffFunc
 	CheckOwns     OwnsFunc
+	Mint          func(agent route.AgentID) ids.DispatchID // ids unique across processes; nil mints in this process only
 }
 
 // ErrStopped is returned by a step that the runner's Stop ended or refused to start.
@@ -338,11 +339,14 @@ func (r *Runner) waitCooldown(ctx context.Context) error {
 // halted reports that Stop ran.
 func (r *Runner) halted() bool { return r.halt.Err() != nil }
 
-// mint stamps a dispatch id unique in this process: a stamp equal to the last one moves on by a millisecond.
+// mint asks the wired minter, else stamps an id unique in this process: a repeated stamp moves on a millisecond.
 func (r *Runner) mint(agent route.AgentID) ids.DispatchID {
 	name := string(agent)
 	if name == "" {
 		name = "leaf"
+	}
+	if r.cfg.Mint != nil {
+		return r.cfg.Mint(route.AgentID(name))
 	}
 	nowMS := time.Now().UTC().UnixMilli()
 	for {

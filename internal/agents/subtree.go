@@ -116,7 +116,8 @@ func coordinatorPrompt(id ids.DispatchID, w route.Overlay, workerTimeout time.Du
 	}
 	small := "Do a small task yourself. Split a larger one"
 	if w.Model != "" {
-		small = "The caller chose " + string(w.Model) + " for the work, so a worker does it, one worker when the task is small. Split a larger one"
+		small = "The caller chose the model " + string(w.Model) + ", and only a worker runs on it. So never answer or edit from your own " +
+			"work: give even a one-line task to one worker, then check and return its result. Split a larger task"
 	}
 	return fmt.Sprintf(coordinatorBrief, small, strings.Join(flags, " "))
 }

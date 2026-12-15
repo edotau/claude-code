@@ -35,6 +35,8 @@ type ModelMeta struct {
 	MinEffort route.Effort `json:"min_effort,omitempty"`
 	// NoStore marks a chat endpoint that rejects the `store` field with 400.
 	NoStore bool `json:"no_store,omitempty"`
+	// FixedEffort marks a responses model that refuses a change of effort inside a conversation with 400.
+	FixedEffort bool `json:"fixed_effort,omitempty"`
 	// ContentParts marks a chat endpoint that answers with content as typed parts.
 	ContentParts bool `json:"content_parts,omitempty"`
 	// TextCalls marks a model that at times writes a tool call as text, or sends one in the same chunk as its reasoning.

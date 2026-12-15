@@ -97,6 +97,7 @@ type PoolModelFacts struct {
 	Thinking      route.ThinkingMode
 	MinEffort     route.Effort
 	NoStore       bool
+	FixedEffort   bool
 	ContextWindow int
 	MaxTokens     int
 }
@@ -219,7 +220,7 @@ func poolCompat(wire route.Wire, f PoolModelFacts) *poolCompatJSON {
 	case route.WireOpenAI:
 		return &poolCompatJSON{SupportsStore: flag(!f.NoStore), SupportsStrictMode: flag(!f.NoStore)}
 	case route.WireResponses:
-		return &poolCompatJSON{SupportsMidConvoEffort: flag(true)}
+		return &poolCompatJSON{SupportsMidConvoEffort: flag(!f.FixedEffort)}
 	}
 	return nil
 }
