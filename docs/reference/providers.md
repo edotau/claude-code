@@ -111,8 +111,9 @@ facts only and no tier ask selects it. Facts, each measured as HTTP 200 or 400 a
 - `text_calls`: the model at times writes a tool call as text or reasoning and ends its turn, or (gpt-oss) names a tool and
   then sends its arguments and its reasoning in one chunk, so a client that reads the reasoning first loses the call.
   The proxy writes the reply again with the reasoning first, and when a turn ends without a call but with an object that
-  fits exactly one offered tool (or names one), it makes that call (`dialect/textcall.go`, `ladder.Config.TextCalls`).
-  Two tools that fit, a key the schema lacks, or a turn cut off by its token limit leave the reply as it is.
+  can only be meant for one offered tool, it makes that call (`dialect/textcall.go`, `ladder.Config.TextCalls`): the
+  object names the tool, or is the only fit among tools with required keys, or fills every property of just one. A key
+  the schema lacks, a tie, or a turn cut off by its token limit leaves the reply as it is.
 
 A request without the field, a model without the fact, or a model without a row is relayed unchanged.
 

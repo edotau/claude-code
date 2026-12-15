@@ -1,6 +1,7 @@
 package textx
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -79,7 +80,7 @@ func escapeControls(raw []byte) []byte {
 	for i, c := range raw {
 		switch {
 		case quoted && !escaped && c == '\\' && i+1 < len(raw) && strings.IndexByte(`"\/bfnrtu`, raw[i+1]) < 0:
-			out = append(out, '\\', '\\')
+			out = append(out, strayBackslash(raw[:i])...)
 			continue
 		case quoted && c < 0x20:
 			out = fmt.Appendf(out, "\\u%04x", c)
@@ -95,6 +96,14 @@ func escapeControls(raw []byte) []byte {
 		out = append(out, c)
 	}
 	return out
+}
+
+// strayBackslash escapes a lone backslash, or reads one that opens an indented line as the tab its model meant.
+func strayBackslash(before []byte) string {
+	if bytes.HasSuffix(before, []byte(`\n`)) || bytes.HasSuffix(before, []byte(`\t`)) {
+		return `\t`
+	}
+	return `\\`
 }
 
 type braceScan struct {

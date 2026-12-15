@@ -97,16 +97,31 @@ func writtenCall(text, thought string, tools []msg.ToolDef) (string, json.RawMes
 	if name, args, ok := namedCall(said, raw, tools); ok {
 		return name, args, true
 	}
-	var match []msg.ToolDef
+	name, ok := onlyFit(raw, tools)
+	return name, raw, ok
+}
+
+// onlyFit names the one tool raw can be meant for: the only fit, or the only one whose every property raw fills.
+func onlyFit(raw json.RawMessage, tools []msg.ToolDef) (string, bool) {
+	var match, full []string
 	for _, t := range tools {
-		if fits(t, raw) {
-			match = append(match, t)
+		schema, _ := readSchema(t)
+		if len(schema.Required) == 0 || !fits(t, raw) {
+			continue
+		}
+		match = append(match, t.Name)
+		var args map[string]json.RawMessage
+		if json.Unmarshal(raw, &args) == nil && len(args) == len(schema.Properties) {
+			full = append(full, t.Name)
 		}
 	}
-	if len(match) != 1 {
-		return "", nil, false
+	if len(match) == 1 {
+		return match[0], true
 	}
-	return match[0].Name, raw, true
+	if len(full) == 1 {
+		return full[0], true
+	}
+	return "", false
 }
 
 // namedCall reads a call that names its tool: <function=read>{...}, {"name": ..., "arguments": ...}, {"type": "read"}.
@@ -152,14 +167,22 @@ func callArgs(obj map[string]json.RawMessage, nameKey string) json.RawMessage {
 	return raw
 }
 
+type toolSchema struct {
+	Properties map[string]json.RawMessage `json:"properties"`
+	Required   []string                   `json:"required"`
+}
+
+func readSchema(t msg.ToolDef) (toolSchema, error) {
+	var s toolSchema
+	err := json.Unmarshal(t.InputSchema, &s)
+	return s, err
+}
+
 // fits reports an object that has every required key of the tool's schema and no key the schema lacks.
 func fits(t msg.ToolDef, raw json.RawMessage) bool {
-	var schema struct {
-		Properties map[string]json.RawMessage `json:"properties"`
-		Required   []string                   `json:"required"`
-	}
+	schema, err := readSchema(t)
 	var args map[string]json.RawMessage
-	if json.Unmarshal(t.InputSchema, &schema) != nil || json.Unmarshal(raw, &args) != nil || len(args) == 0 {
+	if err != nil || json.Unmarshal(raw, &args) != nil || len(args) == 0 {
 		return false
 	}
 	for key := range args {
