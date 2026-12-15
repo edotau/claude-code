@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
@@ -46,7 +45,7 @@ func modelsJSON(r route.Resolved, keyEnv string, facts PoolModelFacts) ([]byte, 
 	model := poolModel(r.Wire, string(r.Model), facts)
 	model.Reasoning = r.Effort != ""
 	prov := poolProviderJSON{BaseURL: base, API: api, APIKey: apiKeyRef(keyEnv), Models: []poolModelJSON{model}}
-	return json.MarshalIndent(poolDocJSON{Schema: poolModelsSchema, Providers: map[string]poolProviderJSON{providerName: prov}}, "", " ")
+	return json.Marshal(poolDocJSON{Schema: poolModelsSchema, Providers: map[string]poolProviderJSON{providerName: prov}})
 }
 
 // apiKeyRef records an environment variable's name, never its credential, in models.json.
@@ -87,10 +86,8 @@ func keyEnvName(override string, env []string) string {
 	}
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
-		for _, suf := range []string{"_API_KEY", "_AUTH_TOKEN", "_TOKEN"} {
-			if strings.HasSuffix(name, suf) {
-				return name
-			}
+		if strings.HasSuffix(name, "_API_KEY") || strings.HasSuffix(name, "_AUTH_TOKEN") || strings.HasSuffix(name, "_TOKEN") {
+			return name
 		}
 	}
 	return ""
@@ -405,7 +402,7 @@ func BuildPoolModelsJSON(keyEnv string, specs []PoolProviderSpec) ([]byte, error
 	if len(providers) == 0 {
 		return nil, errors.New("pi pool: no providers with models")
 	}
-	return json.MarshalIndent(poolDocJSON{Schema: poolModelsSchema, Providers: providers}, "", " ")
+	return json.Marshal(poolDocJSON{Schema: poolModelsSchema, Providers: providers})
 }
 
 // piLevels is Pi's thinking scale, lowest first; "off" is what the pool sets for a request without an effort.
@@ -481,21 +478,17 @@ func poolInput(in []string) []string {
 	return in
 }
 
-var (
-	levelMu    sync.Mutex
-	levelCache [8]map[string]any
-)
-
-// unsupportedLevels is the shared null-level map for the n lowest Pi levels; Pi clamps a null level upward.
-func unsupportedLevels(n int) map[string]any {
-	levelMu.Lock()
-	defer levelMu.Unlock()
-	if levelCache[n] == nil {
+var levelCache = func() [8]map[string]any {
+	var out [8]map[string]any
+	for n := 1; n <= len(piLevels); n++ {
 		levels := make(map[string]any, n)
 		for _, lvl := range piLevels[:n] {
 			levels[lvl] = nil
 		}
-		levelCache[n] = levels
+		out[n] = levels
 	}
-	return levelCache[n]
-}
+	return out
+}()
+
+// unsupportedLevels is the shared null-level map for the n lowest Pi levels; Pi clamps a null level upward.
+func unsupportedLevels(n int) map[string]any { return levelCache[n] }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/core/loss"
 	"github.com/edotau/claude-code/internal/proxy/msg"
@@ -35,22 +36,30 @@ type Frame struct {
 }
 
 var (
-	colon = []byte(":")
-	space = []byte(" ")
+	colon       = []byte(":")
+	space       = []byte(" ")
+	scanBufPool = sync.Pool{New: func() any { b := make([]byte, 4096); return &b }}
+	commonEvent = map[string]string{
+		"content_block_delta": "content_block_delta", "content_block_start": "content_block_start",
+		"content_block_stop": "content_block_stop", "message_start": "message_start",
+		"message_delta": "message_delta", "message_stop": "message_stop", "ping": "ping",
+	}
 )
 
 // Reader parses SSE frames, retaining the existing 32 MiB line limit.
 type Reader struct {
-	scan   *bufio.Scanner
-	source io.Reader
-	closed bool
-	data   []byte
+	scan    *bufio.Scanner
+	scanBuf *[]byte
+	source  io.Reader
+	closed  bool
+	data    []byte
 }
 
 func NewReader(r io.Reader) *Reader {
+	bp := scanBufPool.Get().(*[]byte)
 	s := bufio.NewScanner(r)
-	s.Buffer(make([]byte, 4096), 32*1024*1024)
-	return &Reader{scan: s, source: r}
+	s.Buffer(*bp, 32*1024*1024)
+	return &Reader{scan: s, scanBuf: bp, source: r}
 }
 
 // Next returns the next frame; its Data is valid only until the following call.
@@ -106,21 +115,8 @@ func (r *Reader) keep(data []byte) {
 
 // eventName returns a shared string for common SSE event names so each frame avoids a copy.
 func eventName(b []byte) string {
-	switch string(b) {
-	case "content_block_delta":
-		return "content_block_delta"
-	case "content_block_start":
-		return "content_block_start"
-	case "content_block_stop":
-		return "content_block_stop"
-	case "message_start":
-		return "message_start"
-	case "message_delta":
-		return "message_delta"
-	case "message_stop":
-		return "message_stop"
-	case "ping":
-		return "ping"
+	if s, ok := commonEvent[string(b)]; ok {
+		return s
 	}
 	return string(b)
 }
@@ -130,6 +126,12 @@ func (r *Reader) Close() error {
 		return nil
 	}
 	r.closed = true
+	if r.scanBuf != nil {
+		if cap(*r.scanBuf) <= 64<<10 {
+			scanBufPool.Put(r.scanBuf)
+		}
+		r.scanBuf = nil
+	}
 	if c, ok := r.source.(io.Closer); ok {
 		return c.Close()
 	}
@@ -176,6 +178,7 @@ func (d *Decoder) Losses() loss.Report { return d.Report.With() }
 // Writer makes write failures sticky and supports both buffered and HTTP flushers.
 type Writer struct {
 	target io.Writer
+	buf    []byte
 	err    error
 	closed bool
 }
@@ -197,22 +200,25 @@ func (w *Writer) Raw(event, data string) error {
 	if w.closed {
 		return io.ErrClosedPipe
 	}
-	var text strings.Builder
+	w.buf = w.buf[:0]
 	if event != "" {
-		text.WriteString("event: ")
-		text.WriteString(event)
-		text.WriteString("\n")
+		w.buf = append(w.buf, "event: "...)
+		w.buf = append(w.buf, event...)
+		w.buf = append(w.buf, '\n')
 	}
 	for line := range strings.SplitSeq(data, "\n") {
-		text.WriteString("data: ")
-		text.WriteString(line)
-		text.WriteString("\n")
+		w.buf = append(w.buf, "data: "...)
+		w.buf = append(w.buf, line...)
+		w.buf = append(w.buf, '\n')
 	}
-	text.WriteByte('\n')
-	n, err := io.WriteString(w.target, text.String())
+	w.buf = append(w.buf, '\n')
+	n, err := w.target.Write(w.buf)
 	w.err = err
-	if n != text.Len() && w.err == nil {
+	if n != len(w.buf) && w.err == nil {
 		w.err = io.ErrShortWrite
+	}
+	if cap(w.buf) > maxKeptFrame {
+		w.buf = nil
 	}
 	return w.err
 }
