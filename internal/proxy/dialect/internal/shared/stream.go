@@ -64,7 +64,7 @@ func (r *Reader) Next() (Frame, error) {
 		line := r.scan.Bytes()
 		if len(line) == 0 {
 			if hasData {
-				r.data = frame.Data
+				r.keep(frame.Data)
 				return frame, nil
 			}
 			frame = Frame{}
@@ -88,10 +88,20 @@ func (r *Reader) Next() (Frame, error) {
 		return frame, err
 	}
 	if hasData {
-		r.data = frame.Data
+		r.keep(frame.Data)
 		return frame, nil
 	}
 	return frame, io.EOF
+}
+
+// maxKeptFrame bounds the buffer a Reader holds between frames, so one huge frame is not retained for a whole stream.
+const maxKeptFrame = 256 << 10
+
+func (r *Reader) keep(data []byte) {
+	if cap(data) > maxKeptFrame {
+		data = nil
+	}
+	r.data = data
 }
 
 // eventName returns a shared string for common SSE event names so each frame avoids a copy.
