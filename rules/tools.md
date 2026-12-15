@@ -16,18 +16,20 @@ Model-facing shell commands run in their compact `rtk` form; the `rewrite` hook 
   socket (even without a shell pipeline) and the parent is an agent host or its tool shell (including Pi-shell
   commands); if `rtk` is missing or fails to start, it falls back to running the real binary outside the shim
   directory.
-- **Shimmed tools:** `git`, `gh`, `go`, `grep`, `rg`, `find`, `ls`, `tree`, `diff`, `make`, `docker`, `kubectl`, `oc`,
-  `curl`, `wc`, `ps`, `du`, `df`, `stat`, `jq`, `ssh`, `golangci-lint`.
-- **Rule table:** YAML rules (`internal/assets/shell/rules/*.yaml`) and word sets (`internal/assets/shell/words.json`,
-  `shell-words` v1) compile through `internal/tools/shellwrap/rulegen` into `table_gen.go`, so the shim starts in
-  `< 5 ms` with no YAML parsing on the hot path.
+- **Shimmed tools:** `git`, `gh`, `go`, `grep`, `rg`, `find`, `ls`, `tree`, `diff`, `make`, `docker`, `kubectl`, `curl`,
+  `wc`, `ps`, `du`, `df`, `stat`, `jq`, `ssh`, `golangci-lint` (`shellwrap.ShimTools`).
+- **Rule table:** YAML rules (`internal/tools/shellwrap/ruledata/*.yaml`) compile through
+  `internal/tools/shellwrap/rulegen` into `table_gen.go`, so the shim starts in `< 5 ms` with no YAML parsing on the
+  hot path. `internal/hooks/rewrite` `TestCompactCommandPinsRtkContract` pins the form of each command class below, and
+  `TestRtkContractCoversEveryShimmedTool` fails when a shimmed tool has no pinned row.
 - **Evaluation order (`shellwrap.Decide`):** per command segment, `keep` rules first (first match wins, `any`-tool
   rules before tool-specific ones), then `rewrite` (first match wins), then `wrap` (**last** match wins, keeping
   `rtk`'s table precedence); `advise` notes collect independently. One kept segment runs the whole line raw.
 - **Uncut by rule** (`verdict: raw`, `action: keep`), so matching lines, exact bytes and test failures are never
   summarized:
-  - pattern search (`rg`, `grep` when piped or selecting exact lines, `git grep`, `rtk bypass <cmd>`);
-  - machine-readable flags (`--json`, `--format`, `--porcelain`, `-z`, `--null`, `-o json|yaml`);
+  - numbered pattern search (`rg -n`, `grep -n`), `git grep` and `rtk bypass <cmd>`; plain `rg` and `grep` are
+    compacted;
+  - machine-readable flags (`--json`, `--format`, `--porcelain`, `-z`, `--null`; `-o json` is not one);
   - git value subcommands (`rev-parse`, `symbolic-ref`, `merge-base`, `ls-files`, `for-each-ref`, `cat-file`,
     `hash-object`, `write-tree`, `commit-tree`, `update-ref`, `patch-id`, `config`);
   - file-output flags (`--output`, `-o`), `git commit`, branch mutations (`git branch -d|-D|-m|-M`) and linked-worktree
