@@ -14,8 +14,7 @@ import (
 // SettingsEnv names the session's settings snapshot file; the Claude launcher sets it and every child inherits it.
 const SettingsEnv = "CLAUDE_CODE_SETTINGS"
 
-// MergeSettings layers upper over lower the way Claude Code layers --settings over user settings: an upper scalar
-// wins, objects merge per key, and arrays keep lower's items followed by upper's items not already present.
+// MergeSettings layers upper over lower: upper scalars win, objects merge per key, arrays union (lower first).
 func MergeSettings(lower, upper []byte) ([]byte, error) {
 	var lo, up map[string]any
 	if err := json.Unmarshal(lower, &lo); err != nil {
