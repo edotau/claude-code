@@ -62,15 +62,16 @@ func (s *Store) reindexHeld(ctx context.Context) (ReindexStats, error) {
 	if err != nil {
 		return ReindexStats{}, err
 	}
-	changed, seen, scanned, err := s.scanNotes(have)
+	changed, seenPaths, scanned, err := s.scanNotes(have)
 	if err != nil {
 		return ReindexStats{}, fmt.Errorf("bank: walk %s: %w", s.dir, err)
 	}
 	stats := ReindexStats{Scanned: scanned, Changed: len(changed)}
 	err = ctx.Err()
 	if len(changed) != 0 || scanned != len(have) {
-		if seen == nil {
-			seen = s.collectSeenPaths()
+		seen := make(map[string]bool, len(seenPaths))
+		for _, p := range seenPaths {
+			seen[p] = true
 		}
 		err = sqlite.WithTx(ctx, s.db, func(tx *sql.Tx) error {
 			return s.applyIndex(ctx, tx, have, seen, changed, &stats)
@@ -114,13 +115,12 @@ func (s *Store) invalidateStatCache() {
 	s.statMu.Unlock()
 }
 
-// scanNotes checks metadata so same-size edits still invalidate without allocating seen on clean runs.
-func (s *Store) scanNotes(have map[string]docStat) ([]indexed, map[string]bool, int, error) {
+// scanNotes checks metadata so same-size edits still invalidate without re-walking disk on changes.
+func (s *Store) scanNotes(have map[string]docStat) ([]indexed, []string, int, error) {
 	var changed []indexed
-	var seen map[string]bool
-	scanned := 0
+	seenPaths := make([]string, 0, len(have))
 	visit := func(rel string, info fs.FileInfo) error {
-		scanned++
+		seenPaths = append(seenPaths, rel)
 		if old, ok := have[rel]; ok && old.size == info.Size() && old.modNS == info.ModTime().UnixNano() {
 			return nil
 		}
@@ -163,28 +163,7 @@ func (s *Store) scanNotes(have map[string]docStat) ([]indexed, map[string]bool, 
 		}
 		err = visit(rel, info)
 	}
-	return changed, seen, scanned, err
-}
-
-func (s *Store) collectSeenPaths() map[string]bool {
-	seen := make(map[string]bool, 64)
-	_ = fsx.Walk(s.dir, []string{"archive", "worktrees"}, func(rel string, d fs.DirEntry) error {
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			if rel == "plans" || strings.HasPrefix(rel, "reports/") {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if strings.HasSuffix(rel, ".md") && !isIndexFile(rel) {
-			seen[rel] = true
-		}
-		return nil
-	})
-	for _, rel := range planHandoffs(s.dir) {
-		seen[rel] = true
-	}
-	return seen
+	return changed, seenPaths, len(seenPaths), err
 }
 
 // syncPathsHeld updates only paths touched by Apply, avoiding a full directory walk on single-note writes.

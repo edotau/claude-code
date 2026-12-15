@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/memo"
@@ -134,20 +133,19 @@ func placeIndexRow(
 
 // orderSections puts Global first and the rest by title.
 func orderSections(sections map[string]*memo.IndexSection) []memo.IndexSection {
-	titles := make([]string, 0, len(sections))
-	for t := range sections {
-		titles = append(titles, t)
+	out := make([]memo.IndexSection, 0, len(sections))
+	for _, sec := range sections {
+		out = append(out, *sec)
 	}
-	sort.Slice(titles, func(i, j int) bool {
-		if (titles[i] == globalTitle) != (titles[j] == globalTitle) {
-			return titles[i] == globalTitle
+	slices.SortFunc(out, func(a, b memo.IndexSection) int {
+		if (a.Title == globalTitle) != (b.Title == globalTitle) {
+			if a.Title == globalTitle {
+				return -1
+			}
+			return 1
 		}
-		return titles[i] < titles[j]
+		return strings.Compare(a.Title, b.Title)
 	})
-	out := make([]memo.IndexSection, 0, len(titles))
-	for _, t := range titles {
-		out = append(out, *sections[t])
-	}
 	return out
 }
 

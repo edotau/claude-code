@@ -65,10 +65,6 @@ func CABundle() string {
 	return filepath.Join(StateDir(), "certs", "corp-ca-bundle.pem")
 }
 
-func CacheDir() string {
-	return filepath.Join(StateDir(), "cache")
-}
-
 func RepoRoot(cwd string) (string, error) {
 	if cwd == "" {
 		var err error
@@ -154,11 +150,11 @@ func checkoutGitDir(repoRoot string) (string, error) {
 		return "", err
 	}
 	gitDir := filepath.Join(root, ".git")
-	if info, err := os.Lstat(gitDir); err == nil && info.IsDir() {
+	info, lerr := os.Lstat(gitDir)
+	if lerr == nil && info.IsDir() {
 		return gitDir, nil
 	}
-	info, err := os.Stat(gitDir)
-	if err != nil {
+	if info, err = os.Stat(gitDir); err != nil {
 		return "", fmt.Errorf("inspect %q: %w", gitDir, err)
 	}
 	if info.IsDir() {

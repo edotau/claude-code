@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -135,11 +136,11 @@ func windowKey(in event.HookInput) string {
 	return instruction.WindowKey(in.SessionID, in.AgentID, in.CWD)
 }
 
-// scope excludes what the window already has (for a subagent, also the files the host loaded) and returns its key.
-// Every prompt keeps mapped matches and word matches at or above the floor; a weak word match is never recalled.
-func (h *handler) scope(in event.HookInput, req *instruction.Request) string {
+// scope excludes what the window already has and returns its key plus settled PreToolUse paths.
+func (h *handler) scope(in event.HookInput, req *instruction.Request) (string, []string) {
 	window := windowKey(in)
-	req.Exclude = instruction.LoadSeen(h.stateDir, window)
+	exclude, seenPaths := instruction.LoadSeenAndPaths(h.stateDir, window)
+	req.Exclude = exclude
 	if session := sessionKey(in); session != window {
 		loaded := instruction.LoadedIn(h.stateDir, session)
 		req.Exclude = append(req.Exclude, loaded...)
@@ -150,7 +151,7 @@ func (h *handler) scope(in event.HookInput, req *instruction.Request) string {
 	if in.Event == event.UserPromptSubmit {
 		req.Floor = h.floor
 	}
-	return window
+	return window, seenPaths
 }
 
 // record marks what was offered and, for a prompt, that the window's task has started.
@@ -167,8 +168,7 @@ func (h *handler) preToolScope(in event.HookInput, manifest instruction.Manifest
 	if err == nil && len(paths) == 0 && len(triggers) == 0 {
 		return "", nil, false
 	}
-	window := h.scope(in, req)
-	seenPaths := instruction.SeenPaths(h.stateDir, window)
+	window, seenPaths := h.scope(in, req)
 	var unseenPaths []string
 	for _, p := range paths {
 		if !slices.Contains(seenPaths, p) {
@@ -262,7 +262,8 @@ func (h *handler) resolveWindow(in event.HookInput, manifest instruction.Manifes
 	if in.Event == event.PreToolUse {
 		return h.preToolScope(in, manifest, req)
 	}
-	return h.scope(in, req), nil, true
+	window, _ := h.scope(in, req)
+	return window, nil, true
 }
 
 func (h *handler) renderDecision(
@@ -289,10 +290,9 @@ func (h *handler) renderDecision(
 	}
 }
 
-// mapped keeps the hits a tool call earned by a trigger or an existing path; a command's words alone admit nothing,
-// they only order the mapped hits: loose word matches on commands were most of what hooks injected.
+// mapped keeps the hits a tool call earned by a trigger or an existing path.
 func mapped(hits []instruction.Hit) []instruction.Hit {
-	return slices.DeleteFunc(slices.Clone(hits), func(h instruction.Hit) bool { return h.Reason == "lexical" })
+	return slices.DeleteFunc(hits, func(h instruction.Hit) bool { return h.Reason == "lexical" })
 }
 
 // filterCitedInPrompt drops guidance sections whose source path is already cited in the subagent brief.
@@ -300,7 +300,7 @@ func filterCitedInPrompt(hits []instruction.Hit, prompt string) []instruction.Hi
 	if strings.TrimSpace(prompt) == "" || len(hits) == 0 {
 		return hits
 	}
-	return slices.DeleteFunc(slices.Clone(hits), func(h instruction.Hit) bool {
+	return slices.DeleteFunc(hits, func(h instruction.Hit) bool {
 		src := string(h.Section.Source)
 		return src != "" && strings.Contains(prompt, src)
 	})
@@ -422,27 +422,21 @@ func extractToolPaths(in event.HookInput) []string {
 }
 
 func extractStringSlice(raw any) []string {
+	var out []string
 	switch items := raw.(type) {
 	case []string:
-		return cleanStrings(items)
-	case []any:
-		var out []string
-		for _, item := range items {
-			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
-				out = append(out, strings.TrimSpace(s))
+		for _, s := range items {
+			if trimmed := strings.TrimSpace(s); trimmed != "" {
+				out = append(out, trimmed)
 			}
 		}
-		return out
-	default:
-		return nil
-	}
-}
-
-func cleanStrings(items []string) []string {
-	var out []string
-	for _, s := range items {
-		if trimmed := strings.TrimSpace(s); trimmed != "" {
-			out = append(out, trimmed)
+	case []any:
+		for _, item := range items {
+			if s, ok := item.(string); ok {
+				if trimmed := strings.TrimSpace(s); trimmed != "" {
+					out = append(out, trimmed)
+				}
+			}
 		}
 	}
 	return out
@@ -532,44 +526,63 @@ func pointerRule(in event.HookInput, promoted bool) func(instruction.Hit) bool {
 	return func(instruction.Hit) bool { return false }
 }
 
-// formatBlockWithScores renders matched sections with their match scores within maxBytes; a section is written
-// whole or not at all, except the first, which is cut when it alone exceeds the budget. A hit pointer picks is
-// one line naming its file.
+// formatBlockWithScores streams matched sections within maxBytes directly into one builder.
 func formatBlockWithScores(hits []instruction.Hit, maxBytes int, pointer func(instruction.Hit) bool) (string, []instruction.SectionID) {
 	remaining := maxBytes - len(blockOpen) - len(blockClose)
 	if remaining <= 0 {
 		return "", nil
 	}
-	var parts []string
+	var b strings.Builder
 	var ids []instruction.SectionID
+	var scoreBuf [16]byte
 	for _, hit := range hits {
-		header := fmt.Sprintf("[%s § %s] (%s, score=%.2f)\n",
-			hit.Section.Source, hit.Section.Title, hit.Reason, hit.Score)
+		score := strconv.AppendFloat(scoreBuf[:0], hit.Score, 'f', 2, 64)
+		headerLen := len(hit.Section.Source) + len(hit.Section.Title) + len(hit.Reason) + len(score) + 18
 		sepBytes := 0
-		if len(parts) > 0 {
+		if len(ids) > 0 {
 			sepBytes = len(blockSeparator)
 		}
-		room := remaining - sepBytes - len(header)
+		room := remaining - sepBytes - headerLen
 		body := hit.Section.Body
 		if pointer(hit) {
 			body = textx.Truncate(collapseSpaceHead(body, pointerChars+1), pointerChars) +
 				"\nPointer only: open " + string(hit.Section.Source) + " when the task needs this section."
 			hit.Cut = false
 		}
-		if len(parts) > 0 && (hit.Cut || len(body) > room) {
+		if len(ids) > 0 && (hit.Cut || len(body) > room) {
 			continue
 		}
 		if body = trimUTF8Prefix(body, max(room, 0)); body == "" {
 			continue
 		}
-		parts = append(parts, header+body)
+		if len(ids) == 0 {
+			b.Grow(min(maxBytes, 4096))
+			b.WriteString(blockOpen)
+		} else {
+			b.WriteString(blockSeparator)
+		}
+		writeHitHeader(&b, hit, score)
+		b.WriteString(body)
 		ids = append(ids, hit.Section.ID)
-		remaining -= sepBytes + len(header) + len(body)
+		remaining -= sepBytes + headerLen + len(body)
 	}
-	if len(parts) == 0 {
+	if len(ids) == 0 {
 		return "", nil
 	}
-	return blockOpen + strings.Join(parts, blockSeparator) + blockClose, ids
+	b.WriteString(blockClose)
+	return b.String(), ids
+}
+
+func writeHitHeader(b *strings.Builder, hit instruction.Hit, score []byte) {
+	b.WriteByte('[')
+	b.WriteString(string(hit.Section.Source))
+	b.WriteString(" § ")
+	b.WriteString(hit.Section.Title)
+	b.WriteString("] (")
+	b.WriteString(hit.Reason)
+	b.WriteString(", score=")
+	b.Write(score)
+	b.WriteString(")\n")
 }
 
 // moreLines points at the files whose further sections were left out, one line a file, so they can still be opened.

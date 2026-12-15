@@ -119,21 +119,11 @@ func writeSeen(stateDir, window string, file seenFile) error {
 	return nil
 }
 
-// merged appends the new ids and keeps the newest seenMax.
-func merged(have, added []SectionID) []SectionID {
-	for _, id := range added {
-		if id != "" && !slices.Contains(have, id) {
-			have = append(have, id)
-		}
-	}
-	return have[max(len(have)-seenMax, 0):]
-}
-
-// mergedStrings appends new non-empty paths and keeps the newest seenMax.
-func mergedStrings(have, added []string) []string {
-	for _, s := range added {
-		if s != "" && !slices.Contains(have, s) {
-			have = append(have, s)
+// mergeRecent appends new non-empty items and keeps the newest seenMax.
+func mergeRecent[T ~string](have, added []T) []T {
+	for _, item := range added {
+		if item != "" && !slices.Contains(have, item) {
+			have = append(have, item)
 		}
 	}
 	return have[max(len(have)-seenMax, 0):]
@@ -142,18 +132,20 @@ func mergedStrings(have, added []string) []string {
 // LoadSeen returns what the window already has: sections a hook offered and sections of files the host loaded.
 func LoadSeen(stateDir, window string) []SectionID {
 	file := readSeen(stateDir, window)
-	return append(slices.Clone(file.Sections), file.Loaded...)
+	return append(file.Sections, file.Loaded...)
+}
+
+// LoadSeenAndPaths returns a window's seen sections and settled PreToolUse paths in one cache lookup.
+func LoadSeenAndPaths(stateDir, window string) ([]SectionID, []string) {
+	file := readSeen(stateDir, window)
+	return append(file.Sections, file.Loaded...), file.Paths
 }
 
 // SeenPaths returns repo-relative paths already settled by PreToolUse in this window.
-func SeenPaths(stateDir, window string) []string {
-	return slices.Clone(readSeen(stateDir, window).Paths)
-}
+func SeenPaths(stateDir, window string) []string { return readSeen(stateDir, window).Paths }
 
 // LoadedIn returns only the sections of files the host loaded: a subagent of the session was given those files too.
-func LoadedIn(stateDir, window string) []SectionID {
-	return slices.Clone(readSeen(stateDir, window).Loaded)
-}
+func LoadedIn(stateDir, window string) []SectionID { return readSeen(stateDir, window).Loaded }
 
 // RecordSeen adds ids a hook offered to the window's file; a window with no key records nothing.
 func RecordSeen(stateDir, window string, added []SectionID) error {
@@ -180,8 +172,8 @@ func RecordSeenScope(stateDir, window string, sections []SectionID, paths []stri
 	}
 	return withSeenLock(path, func() error {
 		file := readSeen(stateDir, window)
-		file.Sections = merged(file.Sections, sections)
-		file.Paths = mergedStrings(file.Paths, paths)
+		file.Sections = mergeRecent(file.Sections, sections)
+		file.Paths = mergeRecent(file.Paths, paths)
 		return writeSeen(stateDir, window, file)
 	})
 }
@@ -194,7 +186,7 @@ func RecordLoaded(stateDir, window string, added []SectionID) error {
 	}
 	return withSeenLock(path, func() error {
 		file := readSeen(stateDir, window)
-		file.Loaded = merged(file.Loaded, added)
+		file.Loaded = mergeRecent(file.Loaded, added)
 		return writeSeen(stateDir, window, file)
 	})
 }
@@ -231,7 +223,7 @@ func ClaimAdvice(stateDir, window, key string) bool {
 			claimed = false
 			return nil
 		}
-		file.Advice = mergedStrings(file.Advice, []string{key})
+		file.Advice = mergeRecent(file.Advice, []string{key})
 		return writeSeen(stateDir, window, file)
 	}); err != nil {
 		return true
