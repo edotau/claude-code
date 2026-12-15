@@ -1,12 +1,13 @@
 package codemode
 
 import (
+	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/memo"
@@ -16,79 +17,106 @@ import (
 
 const (
 	defaultGoroutinesBytes = 16 << 10
-	minTaskPreviewBytes    = 1 << 10
+	minCompactBytes        = 768
+	clipFooterBytes        = 120
 )
 
-// PreviewGoroutines runs req for a model-facing caller: outputs past max_output_bytes are indexed and cut to a preview.
+// PreviewGoroutines runs req for a model-facing caller: text past max_output_bytes is indexed and cut to a preview.
 func (h *Hub) PreviewGoroutines(ctx context.Context, req GoroutinesRequest) (GoroutinesResult, error) {
 	res, err := h.ExecGoroutines(ctx, req)
 	if err != nil || req.MaxOutputBytes < 0 {
 		return res, err
 	}
-	total := req.MaxOutputBytes
-	if total == 0 {
-		total = defaultGoroutinesBytes
-	}
-	return previewTasks(ctx, res, total), nil
+	return previewTasks(ctx, res, cmp.Or(req.MaxOutputBytes, defaultGoroutinesBytes)), nil
 }
 
-// previewTasks returns res with oversized task outputs replaced by previews and the duplicate outputs map dropped.
+// previewer cuts text to share bytes and indexes the whole of it under one run's spill prefix.
+type previewer struct {
+	store *ctxstore.Store
+	run   string
+	share int
+}
+
+// previewTasks returns res with the duplicate outputs map dropped and every output and error held to a share of total.
 func previewTasks(ctx context.Context, res GoroutinesResult, total int) GoroutinesResult {
 	res.Outputs = nil
-	texts := make([]string, len(res.Tasks))
-	sizes := make([]int, len(res.Tasks))
-	for i, t := range res.Tasks {
-		texts[i] = taskText(t.Output)
-		sizes[i] = len(texts[i])
+	sizes := []int{len(res.Error)}
+	for _, t := range res.Tasks {
+		sizes = append(sizes, outputBytes(t.Output), len(t.Error))
 	}
-	share := fairShare(sizes, total)
-	if !slices.ContainsFunc(sizes, func(n int) bool { return n > share }) {
+	p := previewer{run: "exec:goroutines-" + strings.ToLower(rand.Text()[:10]), share: fairShare(sizes, total)}
+	if !slices.ContainsFunc(sizes, func(n int) bool { return n > p.share }) {
 		return res
 	}
-	st, err := openCtxStore(ctx, nil)
-	if err != nil {
-		return res
+	if st, err := openCtxStore(ctx, nil); err == nil {
+		p.store = st
+		defer func() { _ = st.Close() }()
 	}
-	defer func() { _ = st.Close() }()
 	res.Tasks = slices.Clone(res.Tasks)
-	stamp := time.Now().UnixMilli()
 	for i := range res.Tasks {
-		if sizes[i] > share {
-			res.Tasks[i].Output = previewTask(ctx, st, res.Tasks[i].Key, texts[i], stamp, share, res.Tasks[i].Output)
+		t := &res.Tasks[i]
+		if outputBytes(t.Output) > p.share {
+			t.Output = p.output(ctx, t.Key, t.Output)
 		}
+		t.Error, _ = p.text(ctx, t.Key+"-error", t.Error, "")
 	}
+	res.Error, _ = p.text(ctx, "run-error", res.Error, "")
 	return res
 }
 
-// previewTask indexes text and returns its preview; an output that cannot be indexed is returned whole.
-func previewTask(ctx context.Context, st *ctxstore.Store, key, text string, stamp int64, share int, whole any) any {
-	idx, err := st.Index(ctx, memo.CtxIndexRequest{
-		Schema: memo.CtxSchema, Kind: "execution", Label: "run_goroutines " + key,
-		Path: fmt.Sprintf("exec:goroutines-%d-%s", stamp, key), Content: text,
-	})
-	if err != nil {
-		return whole
-	}
-	out := ScriptResult{Schema: ScriptSchema, Truncated: true, SpillPath: idx.Path}
+// output replaces an oversized output with a script result holding its preview; an earlier spill path is kept.
+func (p previewer) output(ctx context.Context, key string, whole any) ScriptResult {
+	out := ScriptResult{Schema: ScriptSchema}
 	if sr, ok := whole.(ScriptResult); ok {
-		out.ExitCode = sr.ExitCode
+		out.ExitCode, out.SpillPath = sr.ExitCode, sr.SpillPath
 	}
-	out.Stdout, _ = ctxstore.CompactPreview(text, share, idx.Path)
+	text := taskText(whole)
+	out.Stdout, out.SpillPath = p.text(ctx, key, text, out.SpillPath)
+	out.Truncated = out.Stdout != text || out.SpillPath != ""
 	return out
 }
 
-// fairShare returns the largest per-task cap that keeps the sum within total, never below minTaskPreviewBytes.
+// text returns s unchanged when it fits, else its preview and the path that holds the whole of it, if any.
+func (p previewer) text(ctx context.Context, key, s, spill string) (string, string) {
+	if len(s) <= p.share {
+		return s, spill
+	}
+	if spill == "" && p.store != nil {
+		if idx, err := p.store.Index(ctx, memo.CtxIndexRequest{
+			Schema: memo.CtxSchema, Kind: "execution", Label: "run_goroutines " + key, Path: p.run + "-" + key, Content: s,
+		}); err == nil {
+			spill = idx.Path
+		}
+	}
+	if spill != "" && p.share >= minCompactBytes {
+		preview, _ := ctxstore.CompactPreview(s, p.share, spill)
+		return preview, spill
+	}
+	where := cmp.Or(spill, "not indexed: context store unavailable")
+	head := strings.ToValidUTF8(s[:max(0, p.share-clipFooterBytes)], "")
+	return fmt.Sprintf("%s\n[%d bytes cut; %s]", head, len(s)-len(head), where), spill
+}
+
+// outputBytes is the larger of an output's rendered and serialized sizes, since callers receive either.
+func outputBytes(out any) int {
+	if out == nil {
+		return 0
+	}
+	raw, _ := json.Marshal(out)
+	return max(len(raw), len(taskText(out)))
+}
+
+// fairShare returns the largest cap per text that keeps the sum of sizes within total.
 func fairShare(sizes []int, total int) int {
 	sorted := slices.Sorted(slices.Values(sizes))
 	left := total
 	for i, n := range sorted {
-		share := left / (len(sorted) - i)
-		if n > share {
-			return max(share, minTaskPreviewBytes)
+		if share := left / (len(sorted) - i); n > share {
+			return share
 		}
 		left -= n
 	}
-	return max(total, minTaskPreviewBytes)
+	return total
 }
 
 // taskText renders one task output as the plain lines a model reads, without JSON escaping where the shape is known.
@@ -118,7 +146,7 @@ func taskText(out any) string {
 	if err != nil || string(raw) == "null" {
 		return ""
 	}
-	if len(raw) > minTaskPreviewBytes {
+	if len(raw) > minCompactBytes {
 		if lines, err := json.MarshalIndent(out, "", " "); err == nil {
 			return string(lines)
 		}

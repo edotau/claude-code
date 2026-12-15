@@ -11,7 +11,7 @@ import (
 	"github.com/edotau/claude-code/internal/verb"
 )
 
-const reviewVerifyLine = "claude-code review verify [<paths>...] [--base REF] [--all] [--test] [--repo R] [--format text|json]"
+const reviewVerifyLine = "claude-code review verify [<paths>...] [--base REF] [--all] [--test] [--root R] [--format text|json]"
 
 func runReviewVerify(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("review verify", flag.ContinueOnError)

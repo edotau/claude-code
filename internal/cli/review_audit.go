@@ -16,7 +16,7 @@ import (
 	"github.com/edotau/claude-code/internal/verb"
 )
 
-const reviewAuditUsage = "usage: claude-code review audit <plan <file>|skill <dir|file>|debt [paths...]|--benchmark [targets...]> [--repo R] [--format text|json]"
+const reviewAuditUsage = "usage: claude-code review audit <plan <file>|skill <dir|file>|debt [paths...]|--benchmark [targets...]> [--root R] [--format text|json]"
 
 func runReviewAudit(ctx context.Context, args []string, streams verb.IO) int {
 	if hasBenchmarkFlag(args) {

@@ -45,7 +45,7 @@ A session outside a plan task has no owner.
 - **Records that carry it:** dispatch records, run logs, lane records, land receipts, review ledgers (owner
   `<plan id>/review`), file claims and proxy leases.
 - **Commit trailer:** lane commits and review-fix commits carry `Owner: <ref>`.
-- **Listing:** `claude-code plan trace <ref> [--state-dir D] [--repo R] [--format text|json]` lists the dispatches,
+- **Listing:** `claude-code plan trace <ref> [--state-dir D] [--root R] [--format text|json]` lists the dispatches,
   runs, lanes, receipts, commits, handoffs and reviews that name the ref.
 - **Renames:** the `owner` actor is `ActorPlan` (`plan`); `Run.Owner*` is `Run.Runner`, `Run.RunnerPID` and
   `Run.RunnerStart`; the run log's process identity is `ResumeRunner`; `Claim.OwnerStart` is `Claim.HolderStart`.
