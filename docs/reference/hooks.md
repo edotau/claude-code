@@ -1,12 +1,73 @@
 ---
 scope: harness
+paths:
+  - "cmd/hookd/**"
+  - "internal/hooks/**"
+  - "internal/core/event/**"
+  - "mods/**"
 ---
 
 # Hook Registry (`.hookd`)
 
-What each hook module does, how `.hookd` is wired into every agent, and how it is checked. The module list and the
-steps to add, change or remove a module are the rule: [rules/tools.md → Hooks](../../rules/tools.md#hooks-hookd). Design:
+How to add, change or remove a hook module, what each one does, how `.hookd` is wired into every agent, and how it is
+checked. Design:
 `plans/claude-code/archive/2026-12-04-schema-memory-hooks.md`.
+
+## Authoring a module
+
+Steps to add, change or remove a hook module.
+
+**Add or change**
+
+1. Extend the module in [Modules and events](#modules-and-events) that owns the event or concern
+   (`rules/principles.md` → Extend before adding). Only when none fits, create `internal/hooks/<name>` with
+   `New(Options) event.HookHandler` (`Name()`, `Events()`, `Handle(ctx, in) (event.HookDecision, error)`).
+2. Return `event.ActionAllow` when the event does not concern the module; honour `ctx` cancellation.
+3. Read the payload through `event.HookInput`'s typed fields; add a missing field there, never parse `Raw`.
+4. Register the constructor in `cmd/hookd/wire.go` in run order: `defaultHandlers` and each `handlersForEvent` case.
+5. Report as context or `systemMessage`; never add a deny, ask, block or wait.
+6. Update the table row and the module's section below in the same commit.
+
+**Remove**
+
+1. `claude-code graph dependents internal/hooks/<name>`; move what another module still needs.
+2. Delete its constructor from `defaultHandlers` and every `handlersForEvent` case, then the package.
+3. Delete its table row and reference section; repoint links (`rtk rg -n 'hooks/<name>'`).
+
+**Verify (both)**
+
+```bash
+go build ./... && go vet ./... && go build -o bin/.hookd ./cmd/hookd
+bin/.hookd --describe      # per event: modules in run order and budget_ms
+make install               # settings entries follow `.hookd --events`; syncs the other agents' hook files
+claude-code doctor hooks   # hook-wiring, hook-probe, hook-errors
+printf '%s' "$payload" | CLAUDE_CODE_HOOK_AGENT=codex bin/.hookd PreToolUse   # real payload, another agent
+cd mods && tsc --noEmit -p . && cd .. && make test-mods   # when a mod shares the event or concern
+```
+
+**Mods and `.hookd`**
+
+Many hook features are built as mods (`mods/`, [skills/mods/SKILL.md](../../skills/mods/SKILL.md)) as well as, or
+instead of, a `.hookd` module. A mod runs only inside Claude Code (and Pi through `mods/shared/pi.ts`); `.hookd` is
+what codex, copilot, gemini and opencode's hook files call. A change on either side checks the other: when a mod and a
+module share an event or concern, confirm the behaviour through a `.hookd <Event>` probe for the other agents and
+through the mod in a live Claude Code session.
+
+## Modules and events
+
+Run order is registration order in `cmd/hookd/wire.go`; a module runs only for the events it declares.
+
+| # | Module | Events | Effect |
+| --- | --- | --- | --- |
+| 1 | `rewrite` | PreToolUse | Rewrites Bash commands through `tools/shellwrap` (`rules/tools.md`); raises `timeout`; prefixes `Agent` `description` with served model id |
+| 2 | `guide` | UserPromptSubmit, PreToolUse, InstructionsLoaded, SubagentStart | Adds matched sections; records host-loaded files and core set at window start |
+| 3 | `remember` | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, Stop, PreCompact, SessionEnd | Memory; handoffs |
+| 4 | `spawn` | SubagentStart, SubagentStop, Stop, SessionEnd | Adds dispatch context; reports hand-back format; lists live background shells at Stop, stops them at SessionEnd |
+| 5 | `quality` | SessionStart, PostToolUse, PostToolUseFailure, Stop | Plan backlog; immediate format+lint on edit; Stop fallback |
+| 6 | `claims` | PreToolUse, PostToolUse, UserPromptSubmit | Reports file ownership overlaps and queued lanes |
+| 7 | `mask` | PostToolUse, Stop | Masks secrets in tool output (`platform/redact`); trims oversized Bash help output |
+
+Each module has one section below (`## <name> module`).
 
 ## Invocation and registration
 

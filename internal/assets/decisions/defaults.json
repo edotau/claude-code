@@ -228,7 +228,7 @@
               "what": "Candidate skill or rule defines conventions, commands, or invariants needed to complete `prompt` accurately.",
               "not_for": "Incidental word matches where the candidate governs a different subsystem or task.",
               "examples": [
-                "rules/tools.md for editing cmd/hookd or internal/hooks",
+                "docs/reference/hooks.md for editing cmd/hookd or internal/hooks",
                 "skills/evaluate-code/SKILL.md for running a diff review"
               ]
             },

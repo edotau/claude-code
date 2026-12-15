@@ -117,7 +117,9 @@ on("ui.render", { component: "ToolUse" }, async ($, e, next) => {
 - **Autocompact:** supports both Host and Pi; `pi -e mods/autocompact/index.ts` uses the contracts in `mods/shared/pi.ts`.
 - **Data, env, lifecycle:** read harness data via versioned CLI JSON (`runDocument` + `schema`), never `state/`; list
   every env var in `envOf` (`register.tsx`); `-p`/leaf sessions load no mod; start errors toast `harness-mods: <mod>: <err>`.
-- **Verify:** `cd mods && tsc --noEmit -p tsconfig.json`, `claude-code doctor mods`, then a live session.
+- **Verify:** `cd mods && tsc --noEmit -p tsconfig.json`, `claude-code doctor mods`, then a live session; when a
+  `.hookd` module shares the event or concern, also probe `.hookd <Event>`
+  ([docs/reference/hooks.md](../../docs/reference/hooks.md) → Mods and `.hookd`).
 
 ## External CLIs (`agy`, `codex`, `copilot`, `opencode`)
 
@@ -126,7 +128,7 @@ Only Claude Code loads `hooks/hooks.json`; other CLIs use the adapters below, in
 | Scenario | What applies |
 | --- | --- |
 | Dispatched from Claude | Host-side hooks: `Bash` `tool.call`, wrapper `agent.spawn`/`AgentRow`, CLI JSON (`dispatch-spawn`). |
-| External CLI's own session | `claude-code agents sync` writes hook files (`codex`, `copilot`, `gemini`/`agy`) or JS plugin (`opencode`) calling `.hookd`; put shared logic in Go hooks (`rules/tools.md` → Hooks). |
+| External CLI's own session | `claude-code agents sync` writes hook files (`codex`, `copilot`, `gemini`/`agy`) or JS plugin (`opencode`) calling `.hookd`; put shared logic in Go hooks (`docs/reference/hooks.md` → Authoring a module). |
 | Any agent on `pi` runner | In-process Pi JS extensions, including `handback` and `autocompact` (`pi -e mods/autocompact/index.ts`, `mods/shared/pi.ts`). |
 | Routed requests | Loopback proxy (`rules/agents-providers.md`). |
 
