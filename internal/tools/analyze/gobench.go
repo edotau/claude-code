@@ -315,7 +315,7 @@ func (a *benchSampleAcc) metric() BenchMetric {
 		Target: a.target, Name: a.name, Iterations: a.iters / n, NsPerOp: round2(sum / fn),
 		BytesPerOp: a.bytes / n, AllocsPerOp: a.allocs / n, SamplesNs: a.ns, MedianNsOp: round2(medianFloat(a.ns)),
 		SamplesBytes: a.bytesSamples,
-		TTFTMsOp: round2(a.ttftSum / fn), DecodeMsOp: round2(a.decodeSum / fn),
+		TTFTMsOp:     round2(a.ttftSum / fn), DecodeMsOp: round2(a.decodeSum / fn),
 		ToolWaitMsOp: round2(a.toolWaitSum / fn), ParallelismOp: round2(a.parSum / fn),
 	}
 	if len(a.stageSums) > 0 {
