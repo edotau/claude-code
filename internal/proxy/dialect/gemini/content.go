@@ -124,6 +124,8 @@ func encodePart(p msg.ContentPart, rep *loss.Report) any {
 	}
 	if sig := shared.Signature(p, wire); sig != "" {
 		o["thoughtSignature"] = sig
+	} else if p.Kind == msg.PartToolCall {
+		o["thoughtSignature"] = "skip_thought_signature_validator"
 	}
 	return o
 }
