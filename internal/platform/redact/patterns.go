@@ -133,7 +133,7 @@ func tokenMatches(in string) [][]int {
 
 func (s *Scrubber) spansWithTokens(in string, includeOpenPEM bool, tokens [][]int) []matchSpan {
 	var spans []matchSpan
-	if strings.Contains(in, pemBeginMarker) {
+	if strings.Contains(in, "BEGIN ") && strings.Contains(in, pemBeginMarker) {
 		spans = pemSpans(in, includeOpenPEM)
 	}
 	for _, pair := range tokens {
@@ -171,7 +171,7 @@ func hasAnyTokenPrefix(in string) bool {
 		}
 		off = pos + 1
 	}
-	return strings.Contains(in, "sk-ant-") || strings.Contains(in, "dapi")
+	return strings.Contains(in, "-ant-") || strings.Contains(in, "dapi")
 }
 
 func appendLiteralSpans(spans []matchSpan, in, value string) []matchSpan {
