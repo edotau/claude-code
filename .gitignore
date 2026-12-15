@@ -115,6 +115,7 @@ __pycache__/
 !/skills/research
 !/skills/simplify
 !/skills/subagent-workflows
+!/skills/systems-practices
 !/skills/tailscale
 !/skills/using-git-worktrees
 !/skills/web-explorer

@@ -21,6 +21,7 @@ Verification order: `rules/quality.md` -> Verification Order.
 | Task | Reference |
 | --- | --- |
 | Iterators, broadcast vs work queues, per-upstream limits, goroutine lifetime, cancellation, contention, allocation, GC | [performance.md](references/performance.md) |
+| Build loop, binary size, init cost, inlining, memory layout, buffers, strings/JSON, hot loops, lock scope, cgo | [systems.md](references/systems.md) |
 | Error boundaries, wrapping, joined cleanup errors, panics | [errors.md](references/errors.md) |
 | Stdlib-first ladder, version gating, strings, embedding, construction, refactoring | [style.md](references/style.md) |
 | File moves, `EXDEV`, name conflicts, untrusted paths, atomic writes | [files.md](references/files.md) |
