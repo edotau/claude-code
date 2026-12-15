@@ -307,8 +307,16 @@ func (h *Hub) searchTools(ctx context.Context, query, server string, limit int) 
 	kws := textx.Keywords(q, 16)
 	top := make([]scoredTool, 0, min(limit, 32))
 	for _, c := range conns {
+		srvScore := 0
+		if len(c.cached) > 0 {
+			for _, kw := range kws {
+				if strings.Contains(c.cached[0].lowerSrv, kw) {
+					srvScore += 6
+				}
+			}
+		}
 		for i := range c.cached {
-			if s := scoreCachedTool(&c.cached[i], q, kws); s > 0 {
+			if s := scoreCachedTool(&c.cached[i], q, kws, srvScore); s > 0 {
 				top = insertTopTool(top, scoredTool{item: c.cached[i].summary, score: s}, limit)
 			}
 		}
@@ -356,9 +364,14 @@ func insertTopTool(top []scoredTool, cand scoredTool, limit int) []scoredTool {
 	return top
 }
 
-func scoreCachedTool(t *cachedTool, q string, kws []string) int {
-	score := 0
-	if t.lowerName == q || q == t.lowerSrv+"."+t.lowerName {
+func isQualifiedName(q, srv, name string) bool {
+	return len(q) == len(srv)+1+len(name) && q[len(srv)] == '.' &&
+		strings.HasPrefix(q, srv) && strings.HasSuffix(q, name)
+}
+
+func scoreCachedTool(t *cachedTool, q string, kws []string, srvScore int) int {
+	score := srvScore
+	if t.lowerName == q || isQualifiedName(q, t.lowerSrv, t.lowerName) {
 		score += 100
 	} else if strings.Contains(t.lowerName, q) {
 		score += 40
@@ -369,9 +382,6 @@ func scoreCachedTool(t *cachedTool, q string, kws []string) int {
 	for _, kw := range kws {
 		if strings.Contains(t.lowerName, kw) {
 			score += 10
-		}
-		if strings.Contains(t.lowerSrv, kw) {
-			score += 6
 		}
 		if strings.Contains(t.lowerDesc, kw) {
 			score += 3

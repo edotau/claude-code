@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -49,9 +48,9 @@ var defaultSliceCache = &sliceCache{
 	entries: make(map[string]sliceCacheEntry, 32),
 }
 
-func (c *sliceCache) get(key string, now time.Time) (graph.Result, bool) {
+func (c *sliceCache) get(key []byte, now time.Time) (graph.Result, bool) {
 	c.mu.Lock()
-	entry, ok := c.entries[key]
+	entry, ok := c.entries[string(key)]
 	c.mu.Unlock()
 	if !ok || now.After(entry.expires) {
 		return graph.Result{}, false
@@ -148,7 +147,7 @@ func registerGraphTools(s *mcp.Server) {
 }
 
 func execSlice(ctx context.Context, in mcpGraphSliceArgs) (graph.Result, error) {
-	targets := slices.Clone(in.Targets)
+	targets := in.Targets
 	if len(targets) == 0 && in.Target != "" {
 		targets = []string{in.Target}
 	}
@@ -168,7 +167,8 @@ func execSlice(ctx context.Context, in mcpGraphSliceArgs) (graph.Result, error) 
 		Limit:        in.Limit,
 		ReadOnlySync: true,
 	}
-	key := sliceCacheKey(stateDir, q)
+	var keyStack [256]byte
+	key := appendSliceCacheKey(keyStack[:0], stateDir, q)
 	now := time.Now()
 	if cached, ok := defaultSliceCache.get(key, now); ok {
 		return cached, nil
@@ -179,37 +179,34 @@ func execSlice(ctx context.Context, in mcpGraphSliceArgs) (graph.Result, error) 
 	}
 	if len(res.Slices) > 0 {
 		if stamps := buildSliceStamps(stateDir, root, res); len(stamps) > 0 {
-			defaultSliceCache.put(key, now, stamps, res)
+			defaultSliceCache.put(string(key), now, stamps, res)
 		}
 	}
 	return res, nil
 }
 
-func sliceCacheKey(stateDir string, q graph.Query) string {
-	var b strings.Builder
-	b.Grow(len(stateDir) + len(q.Root) + len(q.Grep) + 64)
-	b.WriteString(stateDir)
-	b.WriteByte(0)
-	b.WriteString(q.Root)
-	b.WriteByte(0)
-	b.WriteString(q.Grep)
+func appendSliceCacheKey(b []byte, stateDir string, q graph.Query) []byte {
+	b = append(b, stateDir...)
+	b = append(b, 0)
+	b = append(b, q.Root...)
+	b = append(b, 0)
+	b = append(b, q.Grep...)
 	for _, t := range q.Targets {
-		b.WriteByte(0)
-		b.WriteString(t)
+		b = append(b, 0)
+		b = append(b, t...)
 	}
-	b.WriteByte(1)
-	b.WriteString(strconv.FormatBool(q.FixedStrings))
-	b.WriteByte(',')
-	b.WriteString(strconv.Itoa(q.Callers))
-	b.WriteByte(',')
-	b.WriteString(strconv.FormatBool(q.NoCallers))
-	b.WriteByte(',')
-	b.WriteString(strconv.FormatBool(q.Tests))
-	b.WriteByte(',')
-	b.WriteString(strconv.Itoa(q.MaxLines))
-	b.WriteByte(',')
-	b.WriteString(strconv.Itoa(q.ContextLines))
-	b.WriteByte(',')
-	b.WriteString(strconv.Itoa(q.Limit))
-	return b.String()
+	b = append(b, 1)
+	b = strconv.AppendBool(b, q.FixedStrings)
+	b = append(b, ',')
+	b = strconv.AppendInt(b, int64(q.Callers), 10)
+	b = append(b, ',')
+	b = strconv.AppendBool(b, q.NoCallers)
+	b = append(b, ',')
+	b = strconv.AppendBool(b, q.Tests)
+	b = append(b, ',')
+	b = strconv.AppendInt(b, int64(q.MaxLines), 10)
+	b = append(b, ',')
+	b = strconv.AppendInt(b, int64(q.ContextLines), 10)
+	b = append(b, ',')
+	return strconv.AppendInt(b, int64(q.Limit), 10)
 }

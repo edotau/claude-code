@@ -163,9 +163,15 @@ type rawInputAcceptor interface{ acceptsRawInput() bool }
 
 // spread runs every member on its own isolated input; leaves take pre-marshaled JSON directly without N round-trips.
 func (f *fanOut[In, Out]) spread(ctx context.Context, run subagents.Brief, rawInput []byte) ([]Result[Out], []error, error) {
-	briefs, err := prepareMemberBriefs(f.steps, run, rawInput)
-	if err != nil {
-		return nil, nil, err
+	var briefs []Brief[In]
+	var sharedLeaf Brief[In]
+	if allAcceptRawInput(f.steps) {
+		sharedLeaf = Brief[In]{Brief: subagents.Brief{ID: run.ID, Base: run.Base}, rawInput: rawInput}
+	} else {
+		var err error
+		if briefs, err = prepareMemberBriefs(f.steps, run, rawInput); err != nil {
+			return nil, nil, err
+		}
 	}
 	results := make([]Result[Out], len(f.steps))
 	errs := make([]error, len(f.steps))
@@ -178,7 +184,11 @@ func (f *fanOut[In, Out]) spread(ctx context.Context, run subagents.Brief, rawIn
 	g.SetLimit(f.r.AdmissionLimit(len(f.steps)))
 	for i, step := range f.steps {
 		g.Go(func() error {
-			res, err := step.Run(gctx, briefs[i])
+			b := sharedLeaf
+			if briefs != nil {
+				b = briefs[i]
+			}
+			res, err := step.Run(gctx, b)
 			results[i], errs[i] = res, err
 			if f.opts.Policy == FailFast && (err != nil || res.Status == status.ResultFailed) {
 				return errFailFast
@@ -190,6 +200,15 @@ func (f *fanOut[In, Out]) spread(ctx context.Context, run subagents.Brief, rawIn
 		return nil, nil, err
 	}
 	return results, errs, nil
+}
+
+func allAcceptRawInput[In, Out any](steps []Step[In, Out]) bool {
+	for _, s := range steps {
+		if _, ok := any(s).(rawInputAcceptor); !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func prepareMemberBriefs[In, Out any](steps []Step[In, Out], run subagents.Brief, rawInput []byte) ([]Brief[In], error) {
@@ -214,10 +233,21 @@ func prepareMemberBriefs[In, Out any](steps []Step[In, Out], run subagents.Brief
 // gather folds the members' results in plan order; a mix of success and failure is partial, never dropped.
 func gather[Out any](results []Result[Out], errs []error) Result[Out] {
 	res := Result[Out]{Done: true}
-	groups := make([][]subagents.LeafOutcome, len(results))
+	totalLeaves := 0
+	for i, r := range results {
+		totalLeaves += len(r.Leaves)
+		if errs[i] != nil {
+			totalLeaves++
+		}
+	}
+	res.Leaves = make([]subagents.LeafOutcome, 0, totalLeaves)
 	delivered, short := false, false
 	for i, r := range results {
-		groups[i] = memberLeaves(r, errs[i])
+		for _, o := range memberLeaves(r, errs[i]) {
+			o.Index = len(res.Leaves)
+			o.Touched = slices.Clone(o.Touched)
+			res.Leaves = append(res.Leaves, o)
+		}
 		if errs[i] != nil {
 			r.Status = status.ResultFailed
 		}
@@ -236,7 +266,6 @@ func gather[Out any](results []Result[Out], errs []error) Result[Out] {
 		}
 		res.Done = res.Done && r.Done && r.Status != status.ResultFailed
 	}
-	res.Leaves = concatLeaves(groups...)
 	switch {
 	case delivered && !short:
 		res.Status = status.ResultOK

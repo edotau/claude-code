@@ -347,6 +347,9 @@ func completionKind(c subagents.Completion) status.ErrorKind {
 
 // touchedPaths lists the paths a git patch changes, both sides of a rename or copy, in patch order.
 func touchedPaths(patch string) []string {
+	if patch == "" {
+		return nil
+	}
 	var out []string
 	for line := range strings.SplitSeq(patch, "\n") {
 		for _, prefix := range []string{"rename from ", "rename to ", "copy from ", "copy to "} {
