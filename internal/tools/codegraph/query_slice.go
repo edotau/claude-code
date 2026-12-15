@@ -150,12 +150,8 @@ func newSliceSession(idx *Index, q graph.Query) *sliceSession {
 	if ctxLines <= 0 {
 		ctxLines = defaultSliceContext
 	}
-	canonRoot, err := fsx.Canonical(idx.root)
-	if err != nil {
-		canonRoot = idx.root
-	}
 	return &sliceSession{
-		idx: idx, canonRoot: canonRoot, q: q, maxLines: maxLines, callersCap: callersCap, ctxLines: ctxLines,
+		idx: idx, canonRoot: idx.root, q: q, maxLines: maxLines, callersCap: callersCap, ctxLines: ctxLines,
 		extractors: extract.DefaultExtractors(),
 		resolved:   make(map[string]resolvedRootEntry),
 		files:      make(map[string]*parsedSliceFile),
