@@ -203,10 +203,10 @@ func LoadDoc(target string) (*skilldoc.Doc, error) {
 	if trimmed == "" {
 		return nil, fmt.Errorf("workflow target is required")
 	}
-	if info, err := os.Stat(trimmed); err == nil {
-		if info.IsDir() {
-			return skilldoc.ParseDir(trimmed)
-		}
+	if _, err := os.Stat(filepath.Join(trimmed, "SKILL.md")); err == nil {
+		return skilldoc.ParseDir(trimmed)
+	}
+	if info, err := os.Stat(trimmed); err == nil && !info.IsDir() {
 		raw, readErr := os.ReadFile(trimmed)
 		if readErr != nil {
 			return nil, readErr
