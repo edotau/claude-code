@@ -40,12 +40,13 @@ type poolSession struct {
 
 var _ subagents.SessionHandle = (*poolSession)(nil)
 
+// canUsePool reports whether spec can run on the warm pool; a session id with no file yet starts cold instead.
 func canUsePool(d *Driver, spec subagents.LaunchSpec) bool {
 	if d.opts.PoolRun == nil || !spec.Route.ViaProxy || spec.Route.Profile == "" {
 		return false
 	}
 	if spec.SessionID != "" && sessionFile(d.opts.SessionDir, spec.SessionID) == "" {
-		return false // no file yet: a cold run starts the session under this id
+		return false
 	}
 	code, bound := codeAbility(spec.Abilities)
 	if !bound {
@@ -129,7 +130,6 @@ func sessionFile(dir, id string) string {
 	}
 	found, _ := filepath.Glob(filepath.Join(dir, "*_"+id+".jsonl"))
 	for _, path := range found {
-		// The time stamp holds no underscore, so everything after the first one must be the whole id.
 		if _, rest, ok := strings.Cut(filepath.Base(path), "_"); ok && rest == id+".jsonl" {
 			return path
 		}
@@ -137,6 +137,7 @@ func sessionFile(dir, id string) string {
 	return ""
 }
 
+// tryPoolStatus decodes a pool_status line and records the worker's session id, which a later --session continues.
 func tryPoolStatus(line []byte, st *state) (subagents.StreamMsg, bool) {
 	if !bytes.Contains(line, poolStatusMarker) {
 		return subagents.StreamMsg{}, false
@@ -153,7 +154,7 @@ func tryPoolStatus(line []byte, st *state) (subagents.StreamMsg, bool) {
 	if meta.Warm {
 		kind = "warm"
 	}
-	st.session = meta.Session // the worker's session for this turn: the id a later --session continues
+	st.session = meta.Session
 	return subagents.StreamMsg{
 		Timestamp: time.Now(), Kind: subagents.StreamStatus, Text: "pi rpc worker: " + kind, SessionID: meta.Session,
 	}, true
