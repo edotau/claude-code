@@ -1,20 +1,29 @@
 // Package servers describes every listener the harness runs or leases (standard library only).
 package servers
 
-// ProcKind names one kind of listener.
+// ProcKind names one kind of process the harness runs or leases.
 type ProcKind string
 
-// Server kinds.
+// Process kinds.
 const (
-	ProcProxy         ProcKind = "proxy"          // the shared model proxy daemon
-	ProcProxyScope    ProcKind = "proxy-scope"    // a scoped proxy: phase, ask or standing
-	ProcMask          ProcKind = "mask"           // the output-masking socket
-	ProcLive          ProcKind = "live"           // a held agent session's socket
-	ProcCoworker      ProcKind = "coworker"       // one pooled worker process: an opencode serve slot or a pi rpc worker
-	ProcMCP           ProcKind = "mcp"            // a stdio MCP server the harness serves
-	ProcEgress        ProcKind = "egress"         // an ssh SOCKS5 tunnel through another machine
-	ProcOAuthCallback ProcKind = "oauth-callback" // a login's loopback callback
-	ProcClip          ProcKind = "clip"           // the macOS clipboard bridge socket
+	// ProcProxy is the shared model proxy daemon.
+	ProcProxy ProcKind = "proxy"
+	// ProcProxyScope is a scoped proxy: phase, ask or standing.
+	ProcProxyScope ProcKind = "proxy-scope"
+	// ProcMask is the output-masking socket.
+	ProcMask ProcKind = "mask"
+	// ProcLive is a held agent session's socket.
+	ProcLive ProcKind = "live"
+	// ProcCoworker is one pooled worker process: an opencode serve slot or a pi rpc worker.
+	ProcCoworker ProcKind = "coworker"
+	// ProcMCP is a stdio MCP server the harness serves.
+	ProcMCP ProcKind = "mcp"
+	// ProcEgress is an ssh SOCKS5 tunnel through another machine.
+	ProcEgress ProcKind = "egress"
+	// ProcOAuthCallback is a login's loopback callback.
+	ProcOAuthCallback ProcKind = "oauth-callback"
+	// ProcClip is the macOS clipboard bridge socket.
+	ProcClip ProcKind = "clip"
 )
 
 // IsValid reports one of the nine values.
