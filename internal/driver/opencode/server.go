@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/servers"
 	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
@@ -46,6 +47,10 @@ type server struct {
 	exited   chan struct{}
 	stderr   *tail
 	stopOnce sync.Once
+	id       servers.ServerID // coworker id carried in the child env; empty when the server is not recorded
+	onStop   func()           // runs once after the process group is gone
+	recMu    sync.Mutex       // orders record writes against the removal
+	recGone  bool             // the record was removed; later writes are skipped
 }
 
 // tail keeps the last bytes a child wrote so a failure can say why without keeping the whole log.
@@ -79,19 +84,23 @@ func randHex(n int) (string, error) {
 }
 
 // spawnServer starts `opencode serve` on a loopback port in its own process group and waits for its URL.
-func spawnServer(ctx context.Context, bin, dir string, env []string) (*server, error) {
+// A non-empty id is passed to the child as servers.ServerIDEnv.
+func spawnServer(ctx context.Context, bin, dir string, env []string, id servers.ServerID) (*server, error) {
 	password, err := randHex(16)
 	if err != nil {
 		return nil, err
 	}
 	cmd := exec.Command(bin, "serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs", "--log-level", "warn")
-	cmd.Dir, cmd.Env = dir, append(withoutNames(env, passwordEnv), passwordEnv+"="+password)
+	cmd.Dir, cmd.Env = dir, append(withoutNames(env, passwordEnv, servers.ServerIDEnv), passwordEnv+"="+password)
+	if id != "" {
+		cmd.Env = append(cmd.Env, servers.ServerIDEnv+"="+string(id))
+	}
 	proc.PrepareGroup(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("opencode serve: %w", err)
 	}
-	srv := &server{password: password, cmd: cmd, exited: make(chan struct{}), stderr: &tail{}, started: time.Now()}
+	srv := &server{password: password, cmd: cmd, exited: make(chan struct{}), stderr: &tail{}, started: time.Now(), id: id}
 	cmd.Stderr = srv.stderr
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("opencode serve: start: %w", err)
@@ -151,8 +160,15 @@ func (s *server) stop() error {
 		// the leader may exit before its children, so the group is killed either way
 		err = errors.Join(err, proc.SignalGroup(s.cmd.Process, true))
 		<-s.exited
+		if s.onStop != nil {
+			s.onStop()
+		}
 	})
 	return err
+}
+
+func (s *server) endpoint() servers.Endpoint {
+	return servers.Endpoint{Link: servers.LinkLoopback, Addr: strings.TrimPrefix(s.base, "http://")}
 }
 
 func (s *server) alive() bool {

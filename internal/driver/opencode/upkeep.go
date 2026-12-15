@@ -77,7 +77,7 @@ func (p *Pool) spawnSlot(spec warmSpec) {
 		err error
 	)
 	if tagErr == nil {
-		srv, err = spawnServer(p.life, p.bin, spec.dir, withSlotBaseURL(spec.env, slotTag))
+		srv, err = p.spawn(p.life, p.bin, spec.dir, withSlotBaseURL(spec.env, slotTag), slotTag)
 	}
 	p.mu.Lock()
 	p.busy = false
@@ -162,6 +162,7 @@ func (p *Pool) watchExit(s *slot) {
 	}
 	p.slots = slices.DeleteFunc(p.slots, func(x *slot) bool { return x == s })
 	p.mu.Unlock()
+	p.unrecord(s.srv)
 	p.fill(s.spec.key, s.spec.dir)
 }
 

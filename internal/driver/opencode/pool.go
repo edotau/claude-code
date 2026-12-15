@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -55,6 +56,8 @@ type Pool struct {
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 	logger  *logx.Logger
+	recDir  string         // coworker record directory; empty disables records
+	holder  servers.Holder // this process, named as the holder of every record
 }
 
 // slot is one warm server; it seats one session at a time.
@@ -101,6 +104,23 @@ func (p *Pool) WithLogger(l *logx.Logger) *Pool {
 		p.logger = l
 		p.mu.Unlock()
 	}
+	return p
+}
+
+// WithRecords writes a coworker record under dir for every server the pool spawns; empty dir keeps records off.
+func (p *Pool) WithRecords(dir string) *Pool {
+	if p == nil {
+		return p
+	}
+	h := servers.Holder{PID: os.Getpid()}
+	if dir != "" {
+		if token, err := proc.StartTime(h.PID); err == nil {
+			h.Start = token
+		}
+	}
+	p.mu.Lock()
+	p.recDir, p.holder = dir, h
+	p.mu.Unlock()
 	return p
 }
 
@@ -195,7 +215,11 @@ func (p *Pool) leaseCold(ctx context.Context, req servers.LeaseRequest, opts ses
 	if req.Bin != "" {
 		bin = req.Bin
 	}
-	srv, err := spawnServer(ctx, bin, req.Dir, req.Env)
+	tag, err := randHex(4)
+	if err != nil {
+		return servers.LeaseGrant{}, err
+	}
+	srv, err := p.spawn(ctx, bin, req.Dir, req.Env, "cold-"+tag)
 	if err != nil {
 		return servers.LeaseGrant{}, err
 	}
@@ -225,6 +249,8 @@ func (p *Pool) grant(req servers.LeaseRequest, sid string, srv *server, s *slot)
 	}
 	p.leases[h.rec.Lease] = h
 	p.mu.Unlock()
+	lease := h.rec
+	p.record(srv, &lease)
 	logger.DispatchAttrs(logx.Dispatch{AgentType: req.AgentType, Agent: "opencode", Runner: "serve", ID: string(req.Dispatch)}).
 		Debug("opencode lease granted", "lease", h.rec.Lease, "warm", s != nil, "slot", h.rec.Slot)
 	return servers.LeaseGrant{Lease: h.rec, Base: srv.base, Password: srv.password, Warm: s != nil}, nil
@@ -295,6 +321,7 @@ func (p *Pool) free(h *held) error {
 		return h.srv.stop()
 	}
 	p.unseat(h.slot)
+	p.record(h.srv, nil)
 	return nil
 }
 
@@ -322,7 +349,7 @@ func (p *Pool) Servers() []servers.ServerRuntime {
 		}
 		out = append(out, servers.ServerRuntime{ID: servers.ProcCoworker.Instance(s.tag), Kind: servers.ProcCoworker,
 			PID: s.srv.pid, Start: s.srv.start, Started: s.srv.started, Status: s.status, Seats: seats, SpecKey: s.key,
-			Endpoints: []servers.Endpoint{{Link: servers.LinkLoopback, Addr: strings.TrimPrefix(s.srv.base, "http://")}}})
+			Endpoints: []servers.Endpoint{s.srv.endpoint()}})
 	}
 	return out
 }
