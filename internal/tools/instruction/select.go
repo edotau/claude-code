@@ -11,8 +11,12 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
+// inlineBodyBytes is an eighth of a 4 KiB page: shorter bodies ride in the head query, longer ones load if they fit.
+const inlineBodyBytes = "512"
+
 const (
 	sectionColumns  = `s.id,s.source,s.heading,s.title,s.body,s.paths,s.scope`
+	headColumns     = `s.id,s.source,s.heading,s.title,s.paths,s.scope,CASE WHEN octet_length(s.body)<=` + inlineBodyBytes + ` THEN s.body END`
 	maxLexicalTerms = 16
 	lexicalRowLimit = 40
 )
@@ -50,7 +54,10 @@ func (idx *Index) Select(ctx context.Context, req Request) (Result, error) {
 		}
 	}
 	hits, capped := capPathOnly(idx.rank(req, paths, triggers, candidates))
-	result = pack(hits, budget)
+	result, err = idx.packLazy(ctx, hits, budget)
+	if err != nil {
+		return result, err
+	}
 	for i := range result.Hits {
 		result.Hits[i].Section.Paths = slices.Clone(result.Hits[i].Section.Paths)
 	}
@@ -87,7 +94,7 @@ func lexical(ctx context.Context, db *sql.DB, req Request, needPaths bool, decod
 	for i, term := range terms {
 		quoted[i] = `"` + term + `"`
 	}
-	query := `SELECT ` + sectionColumns + `, -bm25(instruction_fts,8.0,1.0)
+	query := `SELECT ` + headColumns + `, -bm25(instruction_fts,8.0,1.0)
 		FROM instruction_fts JOIN instruction_sections s ON s.num=instruction_fts.rowid
 		WHERE instruction_fts MATCH ?
 		ORDER BY bm25(instruction_fts,8.0,1.0) LIMIT ?`
@@ -95,7 +102,7 @@ func lexical(ctx context.Context, db *sql.DB, req Request, needPaths bool, decod
 	if err != nil {
 		return err
 	}
-	return collectWithPaths(rows, candidates, true, needPaths, decoded)
+	return collectWithPaths(rows, candidates, true, needPaths, false, decoded)
 }
 
 func (idx *Index) scoped(
@@ -138,7 +145,7 @@ func (idx *Index) scoped(
 	if err != nil {
 		return err
 	}
-	return collectWithPaths(rows, candidates, false, decoded != nil, decoded)
+	return collectWithPaths(rows, candidates, false, decoded != nil, true, decoded)
 }
 
 // loadPathCatalog reads and caches decoded path globs for all path-scoped sources in this index.
@@ -215,17 +222,20 @@ func matchedSources(catalog []sourceGlobs, paths []string) []string {
 }
 
 func collect(rows *sql.Rows, candidates map[SectionID]Hit, lexical, needPaths bool) error {
-	return collectWithPaths(rows, candidates, lexical, needPaths, nil)
+	return collectWithPaths(rows, candidates, lexical, needPaths, true, nil)
 }
 
-func collectWithPaths(rows *sql.Rows, candidates map[SectionID]Hit, lexical, needPaths bool, decoded map[string][]string) (err error) {
+func collectWithPaths(
+	rows *sql.Rows, candidates map[SectionID]Hit, lexical, needPaths, withBody bool, decoded map[string][]string,
+) (err error) {
 	defer func() { err = errors.Join(err, rows.Close()) }()
 	var hit Hit
 	var paths string
+	var inline sql.NullString
 	s := &hit.Section
 	for rows.Next() {
 		hit = Hit{}
-		if err := rows.Scan(&s.ID, &s.Source, &s.Heading, &s.Title, &s.Body, &paths, &s.Scope, &hit.Score); err != nil {
+		if err := scanSection(rows, &hit, &paths, &inline, withBody); err != nil {
 			return err
 		}
 		if needPaths && paths != "" && paths != "[]" {
@@ -243,6 +253,19 @@ func collectWithPaths(rows *sql.Rows, candidates map[SectionID]Hit, lexical, nee
 		}
 	}
 	return rows.Err()
+}
+
+// scanSection reads one row; with withBody false the body column is absent and packLazy loads it later.
+func scanSection(rows *sql.Rows, hit *Hit, paths *string, inline *sql.NullString, withBody bool) error {
+	s := &hit.Section
+	if withBody {
+		return rows.Scan(&s.ID, &s.Source, &s.Heading, &s.Title, &s.Body, paths, &s.Scope, &hit.Score)
+	}
+	if err := rows.Scan(&s.ID, &s.Source, &s.Heading, &s.Title, paths, &s.Scope, inline, &hit.Score); err != nil {
+		return err
+	}
+	s.Body, hit.long = inline.String, !inline.Valid
+	return nil
 }
 
 func (idx *Index) rank(req Request, paths []string, triggers map[SectionID]int, candidates map[SectionID]Hit) []Hit {

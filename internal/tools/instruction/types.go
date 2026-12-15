@@ -54,6 +54,7 @@ type Hit struct {
 	Reason  string  `json:"reason"`
 	Rank    int     `json:"rank"`
 	Cut     bool    `json:"cut,omitempty"`
+	long    bool
 }
 
 type Result struct {
