@@ -22,7 +22,7 @@ import (
 func DecodeHandback(answer string) (map[string]any, error) {
 	text := strings.TrimSpace(answer)
 	if i := strings.LastIndexByte(text, '\n'); i >= 0 && strings.HasPrefix(strings.TrimSpace(text[i+1:]), "UNFIXED:") {
-		text = text[:i] // the roster's hand-back ends with an UNFIXED line after the JSON (agents/claude.md)
+		text = text[:i]
 	}
 	raw, err := textx.DecodeJSONObject(text)
 	if err != nil {
@@ -156,8 +156,7 @@ func completionOutput(c subagents.Completion) (map[string]any, error) {
 	return output, err
 }
 
-// answerHandback reads a plan order's hand-back from its answer's trailing JSON when the driver set none, as a
-// stage does through accept.
+// answerHandback recovers a missing plan-order hand-back from a successful completion answer.
 func answerHandback(c subagents.Completion) subagents.Completion {
 	if c.Handback != nil || c.Status != status.DispatchOK {
 		return c

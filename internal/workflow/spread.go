@@ -23,9 +23,9 @@ type Policy string
 
 // Policies; the zero value is FailFast.
 const (
-	FailFast   Policy = "fail-fast"   // the first failed member cancels its siblings
-	CollectAll Policy = "collect-all" // every member runs to its end; any failure marks the fan-out partial
-	BestEffort Policy = "best-effort" // every member runs; succeeds/partial when at least MinSuccess (default 1) deliver
+	FailFast   Policy = "fail-fast"
+	CollectAll Policy = "collect-all"
+	BestEffort Policy = "best-effort"
 )
 
 // Part is one member as the consolidator sees it; Rerun dispatches the member again on a new base.
@@ -38,16 +38,11 @@ type Part struct {
 
 // Options shape a fan-out.
 type Options[Out any] struct {
-	Policy Policy
-	// MinSuccess sets the quorum of non-failed members required under BestEffort (default 1 when <= 0).
-	MinSuccess int
-	// Merge folds two members' outputs in plan order; an error is a conflict and fails the fan-out, never an overwrite.
-	Merge func(a, b Out) (Out, error)
-	// Consolidate runs once after the merge when set, with one Part per member in plan order.
+	Policy      Policy
+	MinSuccess  int
+	Merge       func(a, b Out) (Out, error)
 	Consolidate func(ctx context.Context, parts []Part) (subagents.Consolidation, error)
-	// Timeout is the wall clock the members share; one still running then is canceled and fails, the rest are kept.
-	// The merge and the consolidator run after it, so finished members are still merged; zero leaves it to ctx.
-	Timeout time.Duration
+	Timeout     time.Duration
 }
 
 // MergeError says the merge of member Index into the members before it failed.
@@ -107,7 +102,7 @@ func (f *fanOut[In, Out]) Spec() (subagents.Brief, bool) { return union(f.specs.
 // Run runs the parallel phase, then the merge in plan order, then the consolidator.
 func (f *fanOut[In, Out]) Run(ctx context.Context, b Brief[In]) (Result[Out], error) {
 	run := copyBrief(b.Brief)
-	run.ID = "" // each member mints its own ids
+	run.ID = ""
 	rawInput, err := json.Marshal(b.Input)
 	if err != nil {
 		return Result[Out]{Status: status.ResultFailed}, fmt.Errorf("pattern: copy input: %w", err)
@@ -135,7 +130,7 @@ func (f *fanOut[In, Out]) Run(ctx context.Context, b Brief[In]) (Result[Out], er
 	if res.Status == status.ResultFailed && f.opts.Policy == BestEffort {
 		return res, nil
 	}
-	if res.Output, err = f.merge(results, errs); err != nil {
+	if res.Output, err = mergeDelivered(f.opts.Merge, results, errs); err != nil {
 		res.Status = status.ResultFailed
 		return res, err
 	}
@@ -153,7 +148,7 @@ func (f *fanOut[In, Out]) consolidate(
 	}
 	parts := make([]Part, len(results))
 	for i := range results {
-		parts[i] = f.part(i, run, keep, results[i], errs[i])
+		parts[i] = buildMemberPart(i, f.specs[i], run, f.steps[i], keep, results[i], errs[i])
 	}
 	c, err := f.opts.Consolidate(ctx, parts)
 	if err != nil {
@@ -180,9 +175,8 @@ func (f *fanOut[In, Out]) spread(ctx context.Context, run subagents.Brief, rawIn
 		defer cancel()
 	}
 	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(f.r.AdmissionLimit(len(f.steps))) // allow bulkhead headroom without unbounded fan-out
+	g.SetLimit(f.r.AdmissionLimit(len(f.steps)))
 	for i, step := range f.steps {
-		// One goroutine per member so members overlap; each writes only results[i] and errs[i].
 		g.Go(func() error {
 			res, err := step.Run(gctx, briefs[i])
 			results[i], errs[i] = res, err
@@ -282,16 +276,6 @@ func memberErr[Out any](r Result[Out], err error) *subagents.DispatchError {
 	return &subagents.DispatchError{ID: r.ID, Kind: kindOf(err, status.ErrFatal), Message: msg}
 }
 
-// merge folds the outputs of the members that delivered, in index order.
-func (f *fanOut[In, Out]) merge(results []Result[Out], errs []error) (Out, error) {
-	return mergeDelivered(f.opts.Merge, results, errs)
-}
-
-// part is member i as the consolidator sees it.
-func (f *fanOut[In, Out]) part(i int, run subagents.Brief, input In, r Result[Out], err error) Part {
-	return buildMemberPart(i, f.specs[i], run, f.steps[i], input, r, err)
-}
-
 func buildMemberPart[In, Out any](
 	i int, spec, run subagents.Brief, step Step[In, Out], input In, r Result[Out], err error,
 ) Part {
@@ -308,7 +292,7 @@ func buildMemberPart[In, Out any](
 	o.Index = i
 	brief := copyBrief(spec)
 	if run.Base != "" {
-		brief.Base = run.Base // the base the member ran on and its patch is against, as Leaf takes it
+		brief.Base = run.Base
 	}
 	rerun := func(ctx context.Context, base string) (Part, error) {
 		in, cloneErr := clone(input)
@@ -328,13 +312,12 @@ func buildMemberPart[In, Out any](
 type Wave[T any] struct {
 	Name  string
 	Steps []Step[T, T]
-	Opts  *Options[T] // nil inherits WaveOptions.FanOut
+	Opts  *Options[T]
 }
 
 // WaveOptions configures multi-wave execution across dependent waves.
 type WaveOptions[T any] struct {
-	FanOut Options[T]
-	// NextBase optionally resolves the git base revision for the next wave after waveIdx completes and consolidates.
+	FanOut   Options[T]
 	NextBase func(ctx context.Context, waveIdx int, prev Result[T]) (string, error)
 }
 
@@ -344,8 +327,7 @@ type wavesStep[T any] struct {
 	opts  WaveOptions[T]
 }
 
-// Waves validates every wave's disjoint ownership upfront, then executes waves sequentially with parallel fan-out
-// inside each wave and typed output + base-revision handoff between waves.
+// Waves validates ownership, then runs parallel waves in sequence with typed output and base handoff.
 func Waves[T any](r *Runner, opts WaveOptions[T], waves ...Wave[T]) (Step[T, T], error) {
 	if r == nil || len(waves) == 0 {
 		return nil, errors.New("pattern: waves needs a runner and at least one wave")
@@ -432,8 +414,6 @@ type Candidate[Out any] struct {
 
 // TournamentOptions configures how Tournament selects a single winner from concurrent isolated candidates.
 type TournamentOptions[Out any] struct {
-	// Judge receives all non-failed candidates in plan order and returns the winning Candidate.Index.
-	// When nil, the first succeeded candidate in plan order wins.
 	Judge func(ctx context.Context, candidates []Candidate[Out]) (int, error)
 }
 
@@ -444,8 +424,7 @@ type tournament[In, Out any] struct {
 	specs      []subagents.Brief
 }
 
-// Tournament races candidate steps concurrently in isolated worktrees and returns the single judge-selected winner.
-// Unlike FanOut, candidates may target overlapping owns because only one winner's patch is kept.
+// Tournament runs isolated candidates with potentially overlapping owns and keeps the selected winner's patch.
 func Tournament[In, Out any](r *Runner, opts TournamentOptions[Out], candidates ...Step[In, Out]) (Step[In, Out], error) {
 	if r == nil || len(candidates) == 0 {
 		return nil, errors.New("pattern: tournament needs a runner and at least one candidate")
@@ -856,7 +835,7 @@ func (p *poolRun[T]) pairConflicts(otherIdx int, cand subagents.Brief) bool {
 	if other.ReadOnly {
 		return false
 	}
-	if len(overlapEvidence(other.Owns, cand.Owns)) > 0 {
+	if ownsOverlap(other.Owns, cand.Owns) {
 		return true
 	}
 	return p.g.r.cfg.CheckOwns([]subagents.Brief{other, cand}) != nil

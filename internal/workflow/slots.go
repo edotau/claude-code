@@ -41,7 +41,7 @@ type OwnsFunc func(briefs []subagents.Brief) error
 // Hooks run synchronously around each leaf with the leaf's context; a nil hook is not called.
 type Hooks struct {
 	Before func(ctx context.Context, id ids.DispatchID, b subagents.Brief)
-	After  func(ctx context.Context, id ids.DispatchID, o subagents.LeafOutcome) // always runs once Before ran
+	After  func(ctx context.Context, id ids.DispatchID, o subagents.LeafOutcome)
 	Error  func(ctx context.Context, id ids.DispatchID, e subagents.DispatchError)
 }
 
@@ -50,20 +50,20 @@ type SpilloverFunc func(ctx context.Context, failed route.Overlay, kind status.E
 
 // Config is what the cli layer wires in; this package imports no launcher.
 type Config struct {
-	Slots         int            // leaves running at once in this process; DefaultSlots when zero
-	MinSlots      int            // optional adaptive lower bound when MaxSlots > Slots
-	MaxSlots      int            // optional adaptive upper bound; when > Slots, AIMD+Gradient2 governs concurrency
-	SlotWait      time.Duration  // how long a leaf waits for a slot; zero waits while other leaves run, as each has its own limit
-	ProviderSlots map[string]int // optional per-"provider/profile" or per-"provider" concurrency caps
-	Spillover     SpilloverFunc  // optional fallback route selector on rate-limit/quota/transient failures
-	Cooldown      time.Duration  // pause before spillover retry; DefaultCooldown when zero, negative disables wait
-	MaxSpillovers int            // spillover retries per leaf when Spillover is set (default 1 when <= 0)
+	Slots         int
+	MinSlots      int
+	MaxSlots      int
+	SlotWait      time.Duration
+	ProviderSlots map[string]int
+	Spillover     SpilloverFunc
+	Cooldown      time.Duration
+	MaxSpillovers int
 	Hooks         Hooks
 	Launch        LaunchFunc
 	Lease         LeaseFunc
 	Diff          DiffFunc
 	CheckOwns     OwnsFunc
-	Mint          func(agent route.AgentID) ids.DispatchID // ids unique across processes; nil mints in this process only
+	Mint          func(agent route.AgentID) ids.DispatchID
 }
 
 // ErrStopped is returned by a step that the runner's Stop ended or refused to start.
@@ -84,16 +84,15 @@ type Runner struct {
 	cfg         Config
 	capSlots    int
 	adaptive    *parallel.AdaptiveLimiter
-	slots       chan int                 // free slot numbers; only a running leaf holds one, never a coordinator
-	providerSem map[string]chan struct{} // optional per-provider/profile concurrency semaphores
-	// halt is the stop channel (halt.Done()); a context so a leaf's own context can follow it without a watcher.
-	halt       context.Context
-	cancelHalt context.CancelFunc
-	wg         sync.WaitGroup
-	stopMu     sync.RWMutex
-	stopped    bool
-	running    []ids.DispatchID // running[i] is written only by the holder of slot i under stopMu.RLock
-	lastMS     atomic.Int64     // last minted UTC epoch ms, so two leaves never share an id
+	slots       chan int
+	providerSem map[string]chan struct{}
+	halt        context.Context
+	cancelHalt  context.CancelFunc
+	wg          sync.WaitGroup
+	stopMu      sync.RWMutex
+	stopped     bool
+	running     []ids.DispatchID
+	lastMS      atomic.Int64
 }
 
 type slotLease struct {
@@ -103,8 +102,7 @@ type slotLease struct {
 	outcome parallel.Outcome
 }
 
-// AdmissionLimit bounds active scheduler goroutines so per-provider bulkheads do not cause head-of-line blocking
-// of ready leaves targeting other providers while global slots still cap concurrent execution.
+// AdmissionLimit gives provider bulkheads scheduler headroom while global slots cap execution.
 func (r *Runner) AdmissionLimit(total int) int {
 	if total <= 0 {
 		return 0
@@ -156,8 +154,7 @@ func New(cfg Config) (*Runner, error) {
 	return r, nil
 }
 
-// Stop cancels the running leaves, which discard their patches, waits for them, and returns their ids sorted.
-// A leaf that has not launched yet never will; Stop is final for the runner.
+// Stop cancels running leaves, waits for them, and returns their sorted IDs; no later leaf can start.
 func (r *Runner) Stop() []ids.DispatchID {
 	r.stopMu.Lock()
 	r.stopped = true
@@ -186,8 +183,7 @@ func (r *Runner) semFor(ov route.Overlay) chan struct{} {
 	return r.providerSem[string(ov.Provider)]
 }
 
-// acquire takes a global slot (and provider semaphore when configured) for id, taking a 0-alloc fast path
-// before allocating a SlotWait timer when a slot is immediately free.
+// acquire tries immediate admission before allocating a slot-wait context.
 func (r *Runner) acquire(ctx context.Context, id ids.DispatchID, ov route.Overlay) (slotLease, error) {
 	if r.halted() {
 		return slotLease{}, ErrStopped
@@ -227,11 +223,10 @@ func (r *Runner) tryAcquireFast(id ids.DispatchID, sem chan struct{}) (slotLease
 }
 
 func (r *Runner) acquireSlow(ctx context.Context, id ids.DispatchID, sem chan struct{}) (slotLease, error) {
-	waitCtx, cancel := slotContext(ctx, r.cfg.SlotWait)
+	waitCtx, cancel := leafContext(ctx, r.cfg.SlotWait)
 	defer cancel()
 	stopHalt := context.AfterFunc(r.halt, cancel)
 	defer stopHalt()
-	// Provider capacity comes first so a saturated provider never occupies a global permit while waiting.
 	if sem != nil {
 		select {
 		case sem <- struct{}{}:
@@ -264,14 +259,6 @@ func (r *Runner) acquireSlow(ctx context.Context, id ids.DispatchID, sem chan st
 	case <-waitCtx.Done():
 		return slotLease{}, r.slotWaitError(ctx, id)
 	}
-}
-
-// slotContext bounds a wait for a slot by limit when one is set.
-func slotContext(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
-	if limit > 0 {
-		return context.WithTimeout(ctx, limit)
-	}
-	return context.WithCancel(ctx)
 }
 
 func (r *Runner) slotWaitError(ctx context.Context, id ids.DispatchID) error {

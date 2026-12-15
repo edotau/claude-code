@@ -19,15 +19,10 @@ import (
 
 // SubWorkflowOptions adapts typed Go input/output values to a declarative skilldoc workflow.
 type SubWorkflowOptions[In, Out any] struct {
-	// Name overrides the path segment used in nesting paths and traces; defaults to doc.Name.
-	Name string
-	// MaxDepth caps nested workflow recursion through AsStep; falls back to Engine.MaxDepth then DefaultMaxDepth.
-	MaxDepth int
-	// OnEvent receives live StreamEvents from the subworkflow in addition to Engine.OnEvent and any parent ctx emitter.
-	OnEvent func(StreamEvent)
-	// ToVars converts typed In to workflow Vars; nil JSON-marshals In into a map[string]any.
-	ToVars func(In) (Vars, error)
-	// FromReport extracts typed Out from RunReport; nil JSON-decodes report.Outputs into Out.
+	Name       string
+	MaxDepth   int
+	OnEvent    func(StreamEvent)
+	ToVars     func(In) (Vars, error)
 	FromReport func(RunReport) (Out, error)
 }
 
@@ -203,14 +198,8 @@ func docBriefSpec(doc *skilldoc.Doc) subagents.Brief {
 		if st.ReadOnly && len(st.Owns) == 0 {
 			continue
 		}
-		if len(st.Owns) > 0 || !st.ReadOnly {
-			b.ReadOnly = false
-			for _, p := range st.Owns {
-				if !slices.Contains(b.Owns, p) {
-					b.Owns = append(b.Owns, p)
-				}
-			}
-		}
+		b.ReadOnly = false
+		b.Owns = appendUnique(b.Owns, st.Owns...)
 	}
 	return b
 }
@@ -276,8 +265,7 @@ func WithSubWorkflowOnEvent[S any](fn func(StreamEvent)) SubWorkflowOption[S] {
 	return func(sw *SubWorkflow[S]) { sw.onEvent = fn }
 }
 
-// SubWorkflow wraps any Workflow[S] as a composable, depth-guarded, stats-tracking unit implementing both
-// Workflow[S] and Step[S, S].
+// SubWorkflow wraps Workflow[S] with nesting guards, events, and stats, and implements Step[S, S].
 type SubWorkflow[S any] struct {
 	name       string
 	inner      Workflow[S]

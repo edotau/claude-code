@@ -38,23 +38,13 @@ const (
 
 // ParseTriggerRule normalizes and validates a DAG node trigger rule; empty defaults to TriggerNoneFailed.
 func ParseTriggerRule(raw string) (TriggerRule, error) {
-	switch TriggerRule(strings.ToLower(strings.TrimSpace(raw))) {
-	case "", TriggerNoneFailed:
+	rule := TriggerRule(strings.ToLower(strings.TrimSpace(raw)))
+	switch rule {
+	case "":
 		return TriggerNoneFailed, nil
-	case TriggerAllSuccess:
-		return TriggerAllSuccess, nil
-	case TriggerNoneFailedMinOneSuccess:
-		return TriggerNoneFailedMinOneSuccess, nil
-	case TriggerAllDone:
-		return TriggerAllDone, nil
-	case TriggerOneFailed:
-		return TriggerOneFailed, nil
-	case TriggerOneFailedEager:
-		return TriggerOneFailedEager, nil
-	case TriggerFirstSuccess:
-		return TriggerFirstSuccess, nil
-	case TriggerQuorum:
-		return TriggerQuorum, nil
+	case TriggerNoneFailed, TriggerAllSuccess, TriggerNoneFailedMinOneSuccess, TriggerAllDone,
+		TriggerOneFailed, TriggerOneFailedEager, TriggerFirstSuccess, TriggerQuorum:
+		return rule, nil
 	default:
 		return "", fmt.Errorf("invalid trigger_rule %q (want none_failed|all_success|none_failed_min_one_success|all_done|one_failed|one_failed_eager|first_success|quorum)", raw)
 	}

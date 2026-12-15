@@ -1,4 +1,3 @@
-// Package pattern composes typed leaves into chains, bounded loops, branches and fan-outs behind one Run method.
 package workflow
 
 import (
@@ -21,33 +20,30 @@ import (
 // Brief is a step's run input: the run's dispatch fields and the typed input.
 type Brief[In any] struct {
 	subagents.Brief
-	Input    In     // shadows subagents.Brief.Input, which a leaf fills with this value marshalled
-	rawInput []byte // optional pre-marshalled JSON of Input supplied by FanOut to leaf steps
+	Input    In
+	rawInput []byte
 }
 
 // Result is what a step delivered; a failure is a value (Status failed, Err set), not a Go error.
 type Result[Out any] struct {
-	ID      ids.DispatchID           `json:"id,omitempty"` // empty for a step made of several leaves
-	Output  Out                      `json:"output"`
-	Status  status.ResultStatus      `json:"status"`
-	Done    bool                     `json:"done,omitempty"` // the leaf's typed hand-back asked a loop to end
-	Patch   string                   `json:"patch,omitempty"`
-	Touched []string                 `json:"touched,omitempty"`
-	Err     *subagents.DispatchError `json:"err,omitempty"`
-	// Leaves lists every leaf under the step in plan order, failures included.
+	ID            ids.DispatchID           `json:"id,omitempty"`
+	Output        Out                      `json:"output"`
+	Status        status.ResultStatus      `json:"status"`
+	Done          bool                     `json:"done,omitempty"`
+	Patch         string                   `json:"patch,omitempty"`
+	Touched       []string                 `json:"touched,omitempty"`
+	Err           *subagents.DispatchError `json:"err,omitempty"`
 	Leaves        []subagents.LeafOutcome  `json:"leaves"`
 	Consolidation *subagents.Consolidation `json:"consolidation,omitempty"`
-	Loop          *subagents.LoopOutcome   `json:"loop,omitempty"` // set by a loop step: why it ended, after how many rounds
+	Loop          *subagents.LoopOutcome   `json:"loop,omitempty"`
 }
 
-// Step is the one entry point; every pattern returns a Step, so patterns compose.
-// Run returns a Go error only when the step could not run as built (stop, slot timeout, merge conflict, bad plan).
+// Step composes patterns through Run; Go errors report failures to run the built step.
 type Step[In, Out any] interface {
 	Run(ctx context.Context, b Brief[In]) (Result[Out], error)
 }
 
-// Specer exposes what a step may write, so a fan-out can check owns before any member starts.
-// ok is false when the step cannot say; FanOut refuses such a member rather than skip the check.
+// Specer exposes ownership; FanOut rejects members whose spec is unknown.
 type Specer interface {
 	Spec() (spec subagents.Brief, ok bool)
 }
@@ -149,8 +145,7 @@ type branch[K comparable, In, Out any] struct {
 	targets map[K]Step[In, Out]
 }
 
-// Branch runs the target that pick names for the input; K is a Go enum and all lists every value of it.
-// A value of all without a target, or a target whose key is not in all, is a construction error.
+// Branch selects a target by key and rejects missing targets or targets outside all.
 func Branch[K comparable, In, Out any](
 	pick func(In) K, all []K, targets map[K]Step[In, Out],
 ) (Step[In, Out], error) {
@@ -198,11 +193,9 @@ func (br branch[K, In, Out]) Spec() (subagents.Brief, bool) {
 
 // LoopOptions bounds a loop and says when it may end before the bound.
 type LoopOptions[T any] struct {
-	Bound   int           // the most rounds to run; below 1 fails at Run
-	Timeout time.Duration // wall clock for all rounds together; zero leaves the limit to ctx
-	// Until is read after every round that did not fail; true ends the loop, as a result's Done always does.
-	Until func(round int, res Result[T]) (bool, error)
-	// NextBase optionally resolves the git base of the next round, so a round that wrote starts from its result.
+	Bound    int
+	Timeout  time.Duration
+	Until    func(round int, res Result[T]) (bool, error)
 	NextBase func(ctx context.Context, round int, prev Result[T]) (string, error)
 }
 
@@ -212,8 +205,7 @@ type loop[T any] struct {
 	opts LoopOptions[T]
 }
 
-// Loop runs body on its own output until a result is Done, fails, or bound rounds ran; a bound below 1 fails at Run.
-// The result is the last round's, with every round's leaves; Done false after bound rounds says the bound ended it.
+// Loop chains body outputs until Done, failure, or bound; the result includes every round's leaves.
 func Loop[T any](body Step[T, T], bound int) Step[T, T] {
 	return LoopWith(body, LoopOptions[T]{Bound: bound})
 }
@@ -239,7 +231,7 @@ func (l loop[T]) Run(ctx context.Context, b Brief[T]) (Result[T], error) {
 	var rounds [][]subagents.LeafOutcome
 	var res Result[T]
 	for round := 1; round <= l.opts.Bound; round++ {
-		if ctx.Err() != nil { // no round starts on a spent context, so no dispatch is minted for it
+		if ctx.Err() != nil {
 			return interrupted(res, round-1, ctx.Err()), nil
 		}
 		var err error
@@ -264,7 +256,7 @@ func (l loop[T]) Run(ctx context.Context, b Brief[T]) (Result[T], error) {
 func (l loop[T]) stop(ctx context.Context, round int, res Result[T], err error) (status.LoopExit, bool, error) {
 	switch {
 	case ctx.Err() != nil && (err != nil || res.Status == status.ResultFailed):
-		return status.LoopCanceled, true, err // the spent context cut this round
+		return status.LoopCanceled, true, err
 	case err != nil:
 		return status.LoopError, true, err
 	case res.Status == status.ResultFailed:
@@ -300,7 +292,7 @@ func (l loop[T]) advance(ctx context.Context, round int, res Result[T], run *sub
 func interrupted[T any](last Result[T], rounds int, cause error) Result[T] {
 	if rounds == 0 {
 		last = failed[T]("", kindOf(cause, status.ErrCanceled), cause)
-		last.Leaves = nil // no leaf ran
+		last.Leaves = nil
 	}
 	last.Status = worse(last.Status, status.ResultPartial)
 	last.Loop = &subagents.LoopOutcome{Exit: status.LoopCanceled, Rounds: rounds}
@@ -381,8 +373,7 @@ func UntilMinRounds[T any](minRounds int, cond UntilFunc[T]) UntilFunc[T] {
 	}
 }
 
-// UntilTokens stops once cumulative token usage across all leaves in res reaches or exceeds maxTokens.
-// Stateless and safe to reuse across runs because LoopWith accumulates all rounds' leaves into res.Leaves.
+// UntilTokens compares cumulative leaf usage in the loop result with maxTokens.
 func UntilTokens[T any](maxTokens int64) UntilFunc[T] {
 	return func(_ int, res Result[T]) (bool, error) {
 		if maxTokens <= 0 {
@@ -396,8 +387,7 @@ func UntilTokens[T any](maxTokens int64) UntilFunc[T] {
 	}
 }
 
-// UntilUnchanged stops when two consecutive rounds produce the same key (JSON-marshalled output when key is nil).
-// Resets automatically at round 1 so a LoopWith step can be reused across sequential runs.
+// UntilUnchanged compares consecutive output keys and resets at round 1 for sequential reuse.
 func UntilUnchanged[T any](key func(T) string) UntilFunc[T] {
 	var mu sync.Mutex
 	var prev string

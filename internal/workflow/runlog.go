@@ -80,13 +80,12 @@ func NewRunStore(stateDir string, run ids.RunID) (*RunStore, error) {
 
 func (s *RunStore) Dir() string { return s.dir }
 
-// FinishEvent is one step of a run's end phase (review, fix round, land); the transition log holds only node
-// statuses, so these go to finish.jsonl beside it and never take part in replay.
+// FinishEvent records an end-phase step in finish.jsonl, outside transition replay.
 type FinishEvent struct {
 	Integration *subagents.Integration `json:"integration,omitempty"`
 	Schema      int                    `json:"schema"`
 	At          time.Time              `json:"at"`
-	Phase       string                 `json:"phase"` // review | fix | land
+	Phase       string                 `json:"phase"`
 	Round       int                    `json:"round,omitempty"`
 	Seconds     float64                `json:"seconds"`
 	Verdict     string                 `json:"verdict,omitempty"`
@@ -394,7 +393,7 @@ func legalMove(from, to status.WorkStatus, ownership bool) bool {
 	}
 	if from == status.WorkPending && to == status.WorkRunning {
 		return true
-	} // ready is derived, not logged.
+	}
 	return from.CanMoveTo(to)
 }
 

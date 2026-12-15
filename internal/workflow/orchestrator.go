@@ -188,7 +188,7 @@ func (o *GoroutinesOrchestrator[S]) Stop() {
 
 // Dispatch runs ready tasks concurrently across bounded goroutines, prioritizing longest critical-path depth.
 func (o *GoroutinesOrchestrator[S]) Dispatch(ctx context.Context, initial S) (S, error) {
-	out, _, err := o.dispatchResults(ctx, initial, false)
+	out, _, _, _, err := o.dispatchResults(ctx, initial, false)
 	return out, err
 }
 
@@ -205,42 +205,6 @@ func (o *GoroutinesOrchestrator[S]) AdaptiveStats() (parallel.AdaptiveStats, boo
 
 func (o *GoroutinesOrchestrator[S]) dispatchResults(
 	ctx context.Context, initial S, keepResults bool,
-) (S, []GoroutineTaskResult[S], error) {
-	topo, name, cfg, tasks, err := o.snapshot()
-	if err != nil {
-		return initial, nil, err
-	}
-	if err := ctx.Err(); err != nil {
-		return initial, nil, err
-	}
-	runCtx, cancel := parallelContext(ctx, cfg.Timeout)
-	defer cancel()
-	fanCtx, cancelFail := context.WithCancelCause(runCtx)
-	defer cancelFail(nil)
-	ex := newDAGExec(name, cfg, topo, tasks, initial, keepResults, fanCtx, cancelFail)
-	defer ex.race.close()
-	for {
-		if done, inline := ex.schedule(); inline {
-			ex.settle(done)
-			continue
-		}
-		if ex.running == 0 {
-			break
-		}
-		ex.settle(<-ex.doneCh)
-	}
-	if ex.adaptive != nil {
-		snap := ex.adaptive.Stats()
-		o.mu.Lock()
-		o.lastStats = &snap
-		o.mu.Unlock()
-	}
-	out, runErr := ex.finish()
-	return out, ex.settled, runErr
-}
-
-func (o *GoroutinesOrchestrator[S]) dispatchWithStats(
-	ctx context.Context, initial S,
 ) (S, []GoroutineTaskResult[S], *dagTopology, int, error) {
 	topo, name, cfg, tasks, err := o.snapshot()
 	if err != nil {
@@ -253,7 +217,7 @@ func (o *GoroutinesOrchestrator[S]) dispatchWithStats(
 	defer cancel()
 	fanCtx, cancelFail := context.WithCancelCause(runCtx)
 	defer cancelFail(nil)
-	ex := newDAGExec(name, cfg, topo, tasks, initial, true, fanCtx, cancelFail)
+	ex := newDAGExec(name, cfg, topo, tasks, initial, keepResults, fanCtx, cancelFail)
 	defer ex.race.close()
 	for {
 		if done, inline := ex.schedule(); inline {

@@ -25,13 +25,12 @@ import (
 type leaf[In, Out any] struct {
 	r      *Runner
 	spec   subagents.Brief
-	schema []byte               // JSON Schema of Out, handed to Launch
-	check  *jsonschema.Resolved // the same schema, to validate the structured answer
-	err    error                // why Out has no schema; every Run fails with it
+	schema []byte
+	check  *jsonschema.Resolved
+	err    error
 }
 
-// Leaf is a step that launches one agent with spec; the run brief supplies the input, and Base and ID when set.
-// The other fields of the run brief are ignored: the spec says what the leaf does.
+// Leaf launches one agent using the fixed spec and the run brief's input, Base, and ID.
 func Leaf[In, Out any](r *Runner, spec subagents.Brief) Step[In, Out] {
 	l := &leaf[In, Out]{r: r, spec: copyBrief(spec)}
 	l.schema, l.check, l.err = outputSchema[Out]()
@@ -51,7 +50,7 @@ func (l *leaf[In, Out]) Run(ctx context.Context, b Brief[In]) (Result[Out], erro
 	if err != nil {
 		res := failed[Out](brief.ID, kindOf(err, status.ErrFatal), err)
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return res, nil // the caller canceled; the failure value says so
+			return res, nil
 		}
 		return res, err
 	}
@@ -111,7 +110,6 @@ func (l *leaf[In, Out]) brief(b Brief[In]) (subagents.Brief, error) {
 func (l *leaf[In, Out]) launch(parent context.Context, brief subagents.Brief) (res Result[Out]) {
 	ctx, cancel := leafContext(parent, brief.Budget.Deadline)
 	defer cancel()
-	// AfterFunc's goroutine runs only when Stop fires, to cancel this leaf; stopWatch drops it when the leaf ends.
 	stopWatch := context.AfterFunc(l.r.halt, cancel)
 	defer stopWatch()
 	h := l.r.cfg.Hooks
@@ -132,7 +130,7 @@ func (l *leaf[In, Out]) launch(parent context.Context, brief subagents.Brief) (r
 	return l.attempt(ctx, brief)
 }
 
-// leafContext bounds a leaf by its budget's deadline when it has one.
+// leafContext returns a cancelable context with an optional timeout.
 func leafContext(parent context.Context, deadline time.Duration) (context.Context, context.CancelFunc) {
 	if deadline > 0 {
 		return context.WithTimeout(parent, deadline)
@@ -299,7 +297,7 @@ func succeeded[Out any](id ids.DispatchID, c subagents.Completion, out Out, patc
 	touched := touchedPaths(patch)
 	o := subagents.LeafOutcome{ID: id, Status: st, Route: c.Route, Usage: c.Usage, Handback: c.Handback, Touched: touched}
 	if patch == "" {
-		o.Apply = status.ApplyEmpty // a non-empty patch has no apply status until the consolidator applies it
+		o.Apply = status.ApplyEmpty
 	}
 	return Result[Out]{
 		ID: id, Output: out, Status: st, Done: done, Patch: patch, Touched: slices.Clone(touched),
@@ -356,7 +354,6 @@ func touchedPaths(patch string) []string {
 				out = appendUnique(out, p)
 			}
 		}
-		// "diff --git a/P b/P" names an edited, added or deleted path twice; a rename's two sides come above.
 		if rest, ok := strings.CutPrefix(line, "diff --git a/"); ok && len(rest) > 3 && (len(rest)-3)%2 == 0 {
 			n := (len(rest) - 3) / 2
 			if rest[n:n+3] == " b/" && rest[:n] == rest[n+3:] {

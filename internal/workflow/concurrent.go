@@ -209,7 +209,7 @@ func (a *ConcurrentAgent) Dispatch(ctx context.Context, initial ConcurrentState)
 	}
 	base := initConcurrentBase(ctx, initial, taskCount, a.cfg.Capabilities)
 	started := time.Now()
-	out, settled, topo, raceCanceled, runErr := orch.dispatchWithStats(ctx, base)
+	out, settled, topo, raceCanceled, runErr := orch.dispatchResults(ctx, base, true)
 	metrics := computeDAGMetrics(
 		topo, settled, time.Since(started).Milliseconds(),
 		int(base.rt.dedupeHits.Load()), raceCanceled, int(base.rt.hedgedWins.Load()),

@@ -155,7 +155,7 @@ func (e *Engine) RunStream(
 	ctx context.Context, doc *skilldoc.Doc, vars Vars, exec Executor, opts ...StreamOption,
 ) *Stream {
 	cfg := resolveStreamConfig(opts)
-	runCtx, userCancel := streamContext(ctx, cfg.timeout)
+	runCtx, userCancel := leafContext(ctx, cfg.timeout)
 	ch := make(chan StreamEvent, cfg.bufferSize)
 	done := make(chan struct{})
 	stop, closeStop, finished := deliveryStop(runCtx)
@@ -202,13 +202,6 @@ func deliveryStop(runCtx context.Context) (<-chan struct{}, func(), *atomic.Bool
 	return stop, closeStop, finished
 }
 
-func streamContext(ctx context.Context, timeout time.Duration) (context.Context, func()) {
-	if timeout > 0 {
-		return context.WithTimeout(ctx, timeout)
-	}
-	return context.WithCancel(ctx)
-}
-
 func (e *Engine) withStreamSink(sink *streamSink) Engine {
 	eng := *e
 	prev := eng.OnEvent
@@ -240,7 +233,7 @@ type streamSink struct {
 	pending      map[string]*pendingDelta
 	pendingOrder []string
 	closed       bool
-	inflight     bool // forwarder holds a popped event; direct delta sends would reorder it
+	inflight     bool
 }
 
 func newStreamSink(ch chan<- StreamEvent, ctxDone <-chan struct{}, cfg streamConfig) *streamSink {
@@ -383,7 +376,6 @@ func (s *streamSink) tryFlushDeltaLocked(key string) {
 			s.pendingOrder = slices.Delete(s.pendingOrder, idx, idx+1)
 		}
 	default:
-		// Channel full: retain coalesced text in p.buf so producers never stall.
 	}
 }
 
@@ -409,9 +401,6 @@ func (s *streamSink) popNext() (StreamEvent, bool, bool) {
 		ev := s.queue[0]
 		s.queue[0] = StreamEvent{}
 		s.queue = s.queue[1:]
-		if len(s.queue) == 0 {
-			s.queue = s.queue[:0]
-		}
 		s.inflight = true
 		return ev, true, s.closed
 	}
@@ -445,7 +434,6 @@ func (s *streamSink) runForwarder(ch chan StreamEvent) {
 }
 
 func (s *streamSink) forwardEvent(ch chan StreamEvent, ev StreamEvent) bool {
-	// Always prefer delivering to a live reader first (even after Cancel() so draining readers get workflow_done).
 	select {
 	case ch <- ev:
 		return true
@@ -500,8 +488,7 @@ func (r *execution) emit(ev StreamEvent) {
 	r.engine.OnEvent(ev)
 }
 
-// BridgeEvents returns an OnEvent callback and cleanup function that map workflow StreamEvents into telemetry spans.
-// Attach onEvent to Engine.OnEvent, SubWorkflowOptions.OnEvent, or WithEventEmitter, and defer closeFn().
+// BridgeEvents maps workflow events to telemetry spans; attach onEvent to an emitter and defer closeFn.
 func BridgeEvents(ctx context.Context, tracer telemetry.Tracer) (onEvent func(StreamEvent), closeFn func()) {
 	bridge := telemetry.NewSpanBridge(ctx, tracer)
 	onEvent = func(ev StreamEvent) {

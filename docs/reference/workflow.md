@@ -25,10 +25,81 @@ empty successful runs with an unchanged workspace record `silent_no_op`.
 An absent `terminal` means no driver observation; `confirmed` refers to an end signal, not a successful answer.
 
 In-session DAGs (`run_goroutines`, `internal/workflow`) support Airflow-style `trigger_rule` (`none_failed` default,
-`all_success`, `none_failed_min_one_success`, `all_done`, `one_failed`), bounded per-task `retries` (up to 5 with
+`all_success`, `none_failed_min_one_success`, `all_done`, `one_failed`, `one_failed_eager`, `first_success`, `quorum`),
+bounded per-task `retries` (up to 5 with
 cancellable exponential backoff), and XCom-style dependency spilling (`CODEMODE_DEPS_FILE` when serialized upstream
 outputs exceed 16 KiB). Multi-provider subagent fan-outs use `Runner.AdmissionLimit` so per-provider bulkheads
 (`ProviderSlots`) do not cause head-of-line blocking for leaves targeting other providers.
+
+## Runtime contracts (`internal/workflow`)
+
+`Engine` runs skill stages; `Workflow[S]` composes state-based orchestrators; `Step[In, Out]` composes typed leaves
+and patterns. `Leaf` copies its construction spec and takes only input, ID, and a nonempty Base override from the
+run brief. Its derived output schema is sent to Launch and used to validate structured output. Schema construction
+errors fail every run before launch. Caller cancellation during slot acquisition is a failure value with no Go error.
+`Result.Leaves` preserves failures in plan order. FanOut, GoroutinesPool, and Waves return no dispatch ID;
+Tournament retains its selected member's ID. A nonempty leaf patch has
+no apply status until consolidation; an empty patch is `ApplyEmpty`. `touchedPaths` reads both sides of rename/copy
+headers and recognizes equal paths in `diff --git a/P b/P` without splitting filenames on spaces.
+
+### Slots, retries, and scheduling
+
+`Config.Slots` defaults to 4. `MaxSlots > Slots` enables adaptive concurrency with optional `MinSlots`.
+`SlotWait == 0` adds no slot timeout; context cancellation and Runner.Stop still end the wait. `ProviderSlots` keys
+are `provider/profile` or `provider`, with the profile-specific entry taking precedence. Provider admission comes
+before global admission so a saturated provider does not hold a global slot while waiting. Only executing leaves
+hold slots. With provider bulkheads, `AdmissionLimit` admits up to `max(capSlots*4, 16)` scheduler goroutines,
+bounded by the task count; without them it admits at most `capSlots`.
+
+`Spillover` can choose another route after rate-limit, quota, or transient errors. `MaxSpillovers` defaults to 1 when
+the callback is set. `Cooldown` defaults to 2 seconds; negative disables that pause. A custom `Mint` can ensure
+cross-process IDs; the default minter ensures uniqueness only within that Runner. Runner.Stop is final, cancels
+active leaves, discards their patches, and waits for release. Leaf cancellation uses `context.AfterFunc` on the
+runner's halt context; the registration is stopped when the leaf ends. For a launched leaf, Error runs before After
+when its outcome has an error; After also runs when Before is nil. Slot holders update their own running entries
+under `stopMu.RLock`; Stop reads the entries under the exclusive lock.
+
+Engine stage retries are capped at 5. `Engine.RetryBackoff == 0` uses the pool cooldown when configured, otherwise
+2 seconds; negative disables waiting. Backoff doubles up to 1 minute and adds half-to-full jitter to spread retries
+across slices. Stage limits populate `StageReport.LimitsHit` as report-only observations. In-process DAG task retries
+use a separate 500 ms default delay, capped at 30 seconds; negative delay disables waiting.
+
+`Scheduler.Land` runs after an order passes and before its final transition is recorded; a landing error fails the
+order. A failed order stops its dependents while independent orders can continue. Ready is derived rather than
+logged, so run-log transitions can go directly from pending to running. Finish events are stored in `finish.jsonl`
+outside transition replay. `DecodeHandback` strips the roster's final `UNFIXED:` line before decoding JSON.
+Inspect notes are informational and do not change the inspect exit status.
+
+### Fan-out, loops, and nested workflows
+
+`Options.Policy` defaults to `FailFast`: a failed member cancels siblings. `CollectAll` retains every result, with
+mixed success and failure reported as partial. `BestEffort` requires `max(1, MinSuccess)` non-failed members.
+`Merge` folds delivered outputs in declaration order; errors are conflicts. `Consolidate` runs once with one Part
+per member in declaration order. The fan-out timeout covers members; merging and consolidation follow it under the
+caller context so completed outputs remain available. Each member receives isolated input; leaves mint their own IDs,
+its Part.Base is the revision its patch was computed against. A nil Wave.Opts inherits WaveOptions.FanOut, and
+WaveOptions.NextBase can advance the base after consolidation. Tournament allows overlapping owns because it
+keeps only the selected patch. Its Judge receives non-failed candidates in plan order and returns a Candidate.Index;
+without a Judge, the first delivered candidate wins.
+
+`LoopOptions.Bound < 1` fails at Run. Timeout covers all rounds; Until runs after non-failed, non-Done rounds.
+NextBase advances the base before another round. A context spent between rounds starts no leaf and mints no ID;
+interruption before round 1 reports no leaves. Result.Loop records the exit and round count. UntilTokens reads
+cumulative leaves without internal state; UntilUnchanged uses JSON output as the default key and resets at round 1
+for sequential reuse.
+
+`SubWorkflowOptions.Name` overrides the nesting segment, otherwise doc.Name is used. MaxDepth falls back to
+Engine.MaxDepth, then DefaultMaxDepth (10). OnEvent joins the engine and parent observers. Without ToVars, input
+is JSON-decoded into Vars, falling back to an `input` value when map decoding fails. Without FromReport, Outputs
+is JSON-decoded into the typed result.
+
+### Stream delivery
+
+`RunStream` defaults to a 64-event channel. Backpressure retains coalesced text in the sink rather than blocking
+producers. The inflight flag prevents direct delta sends from overtaking a popped event. Cancellation still prefers
+delivery to a ready reader; a terminal event gets a 250 ms delivery window after cancellation. BridgeEvents maps
+events to telemetry spans; attach its callback to Engine.OnEvent, SubWorkflowOptions.OnEvent, or WithEventEmitter
+and defer its cleanup function.
 
 `claude-code review run --reviewers 2 --require-all` requires both requested families to judge each shard.
 `--quorum 2` asks for at least two distinct judgments per shard. These alternatives require model reviewers.
@@ -44,7 +115,7 @@ A session outside a plan task has no owner.
 
 - **Records that carry it:** dispatch records, run logs, lane records, land receipts, review ledgers (owner
   `<plan id>/review`), file claims and proxy leases.
-- **Commit trailer:** lane commits and review-fix commits carry `Owner: <ref>`.
+- **Commit trailer:** plan-order lane commits and plan review-fix commits carry `Owner: <ref>`.
 - **Listing:** `claude-code plan trace <ref> [--state-dir D] [--root R] [--format text|json]` lists the dispatches,
   runs, lanes, receipts, commits, handoffs and reviews that name the ref.
 - **Renames:** the `owner` actor is `ActorPlan` (`plan`); `Run.Owner*` is `Run.Runner`, `Run.RunnerPID` and
@@ -141,19 +212,20 @@ summary text is never parsed:
 
 Parallel tasks and isolated edits run in linked git worktrees under `~/worktrees/<repo>/<lane>`:
 
-- **Seeding (`dispatch/lane`):** worktrees clone heavy untracked directories (`node_modules`, `.venv`, build caches)
-  via copy-on-write reflinks (`clonefile` on macOS, `FICLONE` on Linux) and reserve non-colliding loopback ports.
+- **Seeding (`dispatch/lane`):** worktrees copy heavy untracked directories (`node_modules`, `.venv`, build caches)
+  using `cp -c` on macOS or `cp --reflink=auto` on Linux, falling back to a normal copy.
 - **Per-task collector sync (`lane.SyncTarget`):** after each plan order lands on `<slug>-collector` (and when opening
   or finishing the collector), `planLanes.syncCollector` fast-forwards or cleanly merges the target branch into the
   collector under the branch leader (`fast_forwarded`, `merged_target`, or report-only `conflict_deferred`), keeping
   landed task SHAs intact ahead of the single shared end-of-plan review.
-- **Lock-free git-ref CAS state machine (`dispatch/gitx`):** all queue, stacking, review, and receipt transitions use
-  atomic `git update-ref --stdin` compare-and-swap with zero filesystem lock files (R40):
+- **Git-ref CAS state machine (`internal/tools/gitx`):** queue, stacking, review, and receipt transitions use
+  atomic `git update-ref --stdin` compare-and-swap without application filesystem lock files (R40):
   - `refs/lanes/<lane>/parent` — JSON `{schema: 1, parents: []LaneName}` for stacked lanes.
   - `refs/lanes-review/<patch-id>` — content-addressed `ReviewVerdict` (`schema: 1`); survives rebase when patch-id is
     unchanged.
   - `refs/land-queue/<target>/<20-digit-ns>-<lane>` — FIFO land queue entry pointing at the lane tip OID.
-  - `refs/land-leader/<target>` — non-blocking leader lease verified via `platform/proc.Alive(pid, start)`.
+  - `refs/lanes-train/leader` — one repository merge-train leader lease carrying its target; same-host liveness uses
+    `platform/proc.Alive(pid, start)`, while foreign-host leases expire after 1 hour.
   - `refs/lanes/<lane>/landed` and `refs/lanes/<lane>/ejected` — terminal `LandReceipt` refs (`schema: 1`), paired with
     the append-only monthly ledger at `<StateDir>/lanes/<repo>/landed-YYYYMM.jsonl` (`lane-receipt` v1). Terminal
     receipts are never written as Markdown files in `memory/`.
@@ -161,12 +233,14 @@ Parallel tasks and isolated edits run in linked git worktrees under `~/worktrees
   1. Enqueues the lane and claims or yields the non-blocking leader lease.
   2. Stacks queued lanes in memory using `git merge-tree --write-tree`; any lane that conflicts against the prior rung
      is ejected immediately (`Result: ejected`) without stalling earlier rungs.
-  3. Verifies speculative prefix rungs in parallel across `dispatch/lane` `Pool` slots using `RunGate`
-     (`go build ./... && go vet ./...` over changed packages and direct importers from `codegraph`).
-  4. Fast-forwards `<target>` atomically to the highest passing rung, bisects and ejects any failing rung, and records
+  3. Verifies the stacked tip in one leased `dispatch/lane` Pool worktree using `RunGate`
+     (`go build ./...` then `go vet ./...`, or one configured shell command). Failed batches are bisected sequentially;
+     verdicts are cached by tree, and a lone failing lane is ejected only after the starting target passes its gate.
+  4. Fast-forwards `<target>` atomically to the passing result, retaining later passing lanes after bisection, and records
      `refs/lanes/<lane>/landed` + `<StateDir>/lanes/<repo>/landed-YYYYMM.jsonl`.
-- **Safe cleanup (`dispatch/lane`):** removes only merged (or explicitly abandoned) worktrees whose owning process
-  (`PID` + `Start`) is no longer alive; never deletes dirty, locked, primary, or live-owner worktrees.
+- **Safe cleanup (`dispatch/lane`):** removes only merged (or explicitly abandoned) worktrees whose known local owner
+  (`PID` + `Start`) is no longer alive; retains locked, primary, unknown-owner, foreign-owner, and live-owner worktrees.
+  Dirty worktrees are retained unless Force is explicitly set.
 
 ## LAST-MILE
 

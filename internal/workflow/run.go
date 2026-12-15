@@ -25,7 +25,7 @@ type InspectReport struct {
 	Schedule *skilldoc.Schedule `json:"schedule,omitempty"`
 	Stages   []StageInspect     `json:"stages"`
 	Missing  []string           `json:"missing_builtins,omitempty"`
-	Notes    []string           `json:"notes,omitempty"` // informational; inspect still exits 0
+	Notes    []string           `json:"notes,omitempty"`
 }
 
 type StageInspect struct {
@@ -77,6 +77,9 @@ type RunOpts struct {
 }
 
 func ApplyLoopOverrides(doc *skilldoc.Doc, opts RunOpts) *skilldoc.Doc {
+	if doc == nil {
+		return nil
+	}
 	cp := *doc
 	cp.Front.Loop.Until = append([]string(nil), doc.Front.Loop.Until...)
 	if opts.MaxIter > 0 {

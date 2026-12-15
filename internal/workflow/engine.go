@@ -25,8 +25,6 @@ import (
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
 
-// Executor is a composable launch boundary, shared with the order scheduler.
-
 // Vars is a workflow input map; stage outputs live in a separate scope and never mutate the caller's map.
 type Vars map[string]any
 
@@ -48,7 +46,7 @@ type Engine struct {
 	ParallelPolicy ParallelPolicy
 	Timeout        time.Duration
 	StageTimeout   time.Duration
-	RetryBackoff   time.Duration // first pause between tries of one stage; 0 is 2s, negative is none
+	RetryBackoff   time.Duration
 	MaxDepth       int
 	Pool           *route.PoolTopology
 	AutoMemory     bool
@@ -78,7 +76,7 @@ type StageReport struct {
 	Output        any                      `json:"output,omitempty"`
 	Completion    *subagents.Completion    `json:"completion,omitempty"`
 	Checks        []subagents.Check        `json:"checks,omitempty"`
-	LimitsHit     []meter.LimitEval        `json:"limits_hit,omitempty"` // report-only limits the dispatch reached; nothing is cut off
+	LimitsHit     []meter.LimitEval        `json:"limits_hit,omitempty"`
 	Workers       []StageReport            `json:"workers,omitempty"`
 	Consolidation *subagents.Consolidation `json:"consolidation,omitempty"`
 	Included      *RunReport               `json:"included,omitempty"`
@@ -274,16 +272,12 @@ func (c enginePromptCaller) execPromptSpec(
 ) (string, error) {
 	var comp subagents.Completion
 	var err error
-	if onDelta != nil {
-		if sse, ok := c.exec.(subagents.StreamStepExecutor); ok {
-			comp, err = sse.RunStepStream(ctx, spec, func(msg subagents.StreamMsg) {
-				if msg.Kind == subagents.StreamText && msg.Text != "" {
-					onDelta(msg.Text)
-				}
-			})
-		} else {
-			comp, err = c.exec.RunStep(ctx, spec)
-		}
+	if sse, ok := c.exec.(subagents.StreamStepExecutor); onDelta != nil && ok {
+		comp, err = sse.RunStepStream(ctx, spec, func(msg subagents.StreamMsg) {
+			if msg.Kind == subagents.StreamText && msg.Text != "" {
+				onDelta(msg.Text)
+			}
+		})
 	} else {
 		comp, err = c.exec.RunStep(ctx, spec)
 	}
@@ -340,10 +334,7 @@ func (e *Engine) runPass(
 }
 
 func workflowInputs(doc *skilldoc.Doc, vars Vars) (Vars, error) {
-	inputs := maps.Clone(vars)
-	if inputs == nil {
-		inputs = Vars{}
-	}
+	inputs := cloneVars(vars)
 	for key, spec := range doc.Front.Inputs {
 		if _, ok := inputs[key]; !ok && spec.Default != nil {
 			inputs[key] = spec.Default
@@ -420,14 +411,7 @@ func (r *execution) runSingleStage(ctx context.Context, started time.Time, st sk
 		rep.Status, rep.Error, rep.NotRun = status.WorkPassed, "", false
 	}
 	failedFast := r.parallelPolicy() == ParallelFailFast && isHardStageFailure(rep)
-	out.Stages[0] = rep
-	r.reports[rep.Key] = rep
-	if rep.Placeholder != "" {
-		out.Outputs[rep.Key] = map[string]any{"placeholder": rep.Placeholder, "not_run": true}
-	}
-	if rep.Status == status.WorkPassed && !rep.NotRun {
-		out.Outputs[rep.Key], r.scope[rep.Key] = rep.Output, rep.Output
-	}
+	r.recordStage(&out, 0, rep)
 	out.Usage, out.Spend = rollupMeters(out.Stages)
 	var err error
 	out.Status, err = reportStatus(out.Stages, failedFast && ctx.Err() == nil)
@@ -535,15 +519,17 @@ func (r *execution) settleStage(
 		}
 		cancelBranch(rep.Cause)
 	}
-	r.recordStage(out, idx, rep, states)
+	r.recordStage(out, idx, rep)
+	if rep.Status == status.WorkBlocked {
+		states[idx] = stageStateBlocked
+	} else {
+		states[idx] = stageStateDone
+	}
 	return earlyExit, failedFast, failedStage
 }
 
 func isHardStageFailure(rep StageReport) bool {
-	if rep.Placeholder != "" || rep.Status == status.WorkPassed || rep.Status == status.WorkSkipped || rep.Status == status.WorkBlocked {
-		return false
-	}
-	return true
+	return rep.Placeholder == "" && rep.Status != status.WorkPassed && rep.Status != status.WorkSkipped && rep.Status != status.WorkBlocked
 }
 
 func (r *execution) snapshotForStage(st skilldoc.Stage) *execution {
@@ -566,16 +552,11 @@ func stageReadsScope(st skilldoc.Stage) bool {
 		st.Include != "" || st.Kind == skilldoc.StageAgent || st.Kind == skilldoc.StageFanOut || st.Order == "post_order"
 }
 
-func (r *execution) recordStage(out *RunReport, idx int, result StageReport, states []uint8) {
+func (r *execution) recordStage(out *RunReport, idx int, result StageReport) {
 	out.Stages[idx] = result
 	r.reports[result.Key] = result
 	if result.Placeholder != "" {
 		out.Outputs[result.Key] = map[string]any{"placeholder": result.Placeholder, "not_run": true}
-	}
-	if result.Status == status.WorkBlocked {
-		states[idx] = stageStateBlocked
-	} else {
-		states[idx] = stageStateDone
 	}
 	if result.Status == status.WorkPassed && !result.NotRun {
 		out.Outputs[result.Key], r.scope[result.Key] = result.Output, result.Output
@@ -1005,7 +986,7 @@ func runnableIndexed(dst []int, parents [][]int, states []uint8) []int {
 
 const (
 	maxStageRetries = 5
-	retryBackoff    = 2 * time.Second // first pause between tries of one stage; doubles up to retryCap
+	retryBackoff    = 2 * time.Second
 	retryCap        = time.Minute
 )
 
@@ -1029,7 +1010,7 @@ func (r *execution) cooldown(ctx context.Context, key string, attempt int) bool 
 		return ctx.Err() == nil
 	}
 	d = min(d<<min(attempt, 10), retryCap)
-	d = d/2 + rand.N(d/2+1) // jitter spreads simultaneous slices apart
+	d = d/2 + rand.N(d/2+1)
 	r.emit(StreamEvent{Kind: EventStageStatus, Stage: key, Status: status.WorkRunning,
 		Delta: fmt.Sprintf("retry %d after %s cooldown", attempt+1, d.Round(time.Millisecond))})
 	t := time.NewTimer(d)

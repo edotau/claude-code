@@ -31,8 +31,7 @@ type Scheduler struct {
 	PrepareOrder func(context.Context, subagents.Order, []ids.OrderKey) (subagents.Order, bool, error)
 	Concurrency  int
 	Gates        map[ids.GateKey]status.GateStatus
-	// Land runs after an order passes and before it is recorded; an error records the order failed. Nil skips it.
-	Land func(context.Context, subagents.Order, subagents.Completion) error
+	Land         func(context.Context, subagents.Order, subagents.Completion) error
 }
 
 type scheduling struct {
@@ -132,7 +131,6 @@ func (r *scheduling) dispatchReadyQueue(ctx context.Context) []error {
 	doneCh := make(chan orderDone, limit)
 	var errs []error
 	for {
-		// A failed order stops only its dependents (ReadyOrders needs passed deps); skipDependents marks them after.
 		if ctx.Err() == nil && len(inFlight) < limit {
 			r.fill(ctx, states, inFlight, limit, doneCh)
 		}
