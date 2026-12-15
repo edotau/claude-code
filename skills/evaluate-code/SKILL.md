@@ -157,6 +157,7 @@ output:
   unblocked: bool
   converged: bool
   loop_completed: bool
+  total_tokens: int
 ```
 
 ### Step fix-blocking: Fix CRITICAL and concrete bug findings synchronously
@@ -216,7 +217,7 @@ use: review.stamp
 needs: [scope, review]
 when: review.verdict == "SHIP"
 input_from:
-  patch_id: scope.patch_id
+  patch_id: review.patch_id
 output:
   ref: string
   patch_id: string

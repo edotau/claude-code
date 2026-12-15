@@ -28,9 +28,9 @@ paths:
 
 ## Agents, dispatch and work order
 
-Work order: classify → review → intel → research + plan → refine → dispatch → lane gate → land → clean/push; skip
-phases outside the request. One package or `<= 5` files runs direct or in one lane; 2-3 packages run as parallel
-worktree lanes by wave; `4+` packages get a dated plan the main session writes, then wave-dispatched lanes.
+Work order: classify → review → intel → research + plan → refine → dispatch → lane gate → land → doc-sweep →
+clean/push; skip phases outside the request. One package or `<= 5` files runs direct or in one lane; 2-3 packages run
+as parallel worktree lanes by wave; `4+` packages get a dated plan the main session writes, then wave-dispatched lanes.
 Tiers, plans, lanes and the commit steps: [docs/reference/workflow.md](../docs/reference/workflow.md).
 
 - **Mandatory DAG threshold (`mods/dag-flow` strict mode + `.hookd` `hooks/guide`):** tasks at `MEDIUM` (2+ packages

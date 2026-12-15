@@ -3,11 +3,18 @@ package eval
 import (
 	"cmp"
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/capability"
+	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dbsqlx"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 	"github.com/edotau/claude-code/internal/workflow"
 )
@@ -43,21 +50,23 @@ type EvalBuiltinIn struct {
 
 // EvalBuiltinOut summarizes scenario eval pass/regression metrics and loop stop verdict.
 type EvalBuiltinOut struct {
-	SkillsRun       int      `json:"skills_run"`
-	Total           int      `json:"total"`
-	Passed          int      `json:"passed"`
-	Failed          int      `json:"failed"`
-	PassRate        float64  `json:"pass_rate"`
-	RegressionCount int      `json:"regression_count"`
-	Regressions     []string `json:"regressions"`
-	EvalOK          bool     `json:"eval_ok"`
-	VerifyOK        bool     `json:"verify_ok"`
-	BenchRegressed  bool     `json:"bench_regressed"`
-	BenchConverged  bool     `json:"bench_converged"`
-	BenchContended  bool     `json:"bench_contended"`
-	RoundOK         bool     `json:"round_ok"`
-	ShouldStop      bool     `json:"should_stop"`
-	Verdict         string   `json:"verdict"`
+	SkillsRun       int         `json:"skills_run"`
+	Total           int         `json:"total"`
+	Passed          int         `json:"passed"`
+	Failed          int         `json:"failed"`
+	PassRate        float64     `json:"pass_rate"`
+	Usage           meter.Usage `json:"usage,omitzero"`
+	TotalTokens     int64       `json:"total_tokens,omitempty"`
+	RegressionCount int         `json:"regression_count"`
+	Regressions     []string    `json:"regressions"`
+	EvalOK          bool        `json:"eval_ok"`
+	VerifyOK        bool        `json:"verify_ok"`
+	BenchRegressed  bool        `json:"bench_regressed"`
+	BenchConverged  bool        `json:"bench_converged"`
+	BenchContended  bool        `json:"bench_contended"`
+	RoundOK         bool        `json:"round_ok"`
+	ShouldStop      bool        `json:"should_stop"`
+	Verdict         string      `json:"verdict"`
 }
 
 // RegisterBuiltins binds eval.run onto reg so workflows can run scenarios.yaml regression gates.
@@ -166,12 +175,14 @@ func aggregateEvalOutputs(out *EvalBuiltinOut, outputs []EvalRunOutput, allPasse
 		out.Total += o.Report.Total
 		out.Passed += o.Report.Passed
 		out.Failed += o.Report.Failed + o.Report.NotRun
+		out.Usage = out.Usage.Add(o.Report.Usage)
 		if o.Diff != nil {
 			for _, id := range o.Diff.Regressions {
 				out.Regressions = append(out.Regressions, o.Report.Skill+":"+id)
 			}
 		}
 	}
+	out.TotalTokens = out.Usage.TotalTokens()
 	if out.Total > 0 {
 		out.PassRate = float64(out.Passed) / float64(out.Total) * 100
 	} else {
@@ -205,4 +216,55 @@ func finalizeEvalDecision(out EvalBuiltinOut, in EvalBuiltinIn) EvalBuiltinOut {
 		out.ShouldStop = false
 	}
 	return out
+}
+
+// NewEngine wires a read-only workflow.Engine backed by OpenMemory for scenario evaluation.
+func NewEngine(
+	ctx context.Context, base subagents.LaunchSpec, tools capability.ToolInvoker,
+	resolve func(context.Context, route.Overlay) (route.Resolved, error), builtins map[string]workflow.Handler,
+) (*workflow.Engine, func()) {
+	base.Workdir = workflow.ResolveWorkdir(base.Workdir)
+	sharedMem, closeMem := OpenMemory(ctx, "")
+	eng := &workflow.Engine{
+		Base:        base,
+		Concurrency: 5,
+		Memory:      sharedMem,
+		Tools:       tools,
+		Resolve:     resolve,
+		Builtins:    builtins,
+		Load:        func(_ context.Context, name string) (*skilldoc.Doc, error) { return workflow.LoadDoc(name) },
+	}
+	return eng, closeMem
+}
+
+// OpenMemory opens the read-only memory bank or dbsqlx backend with session working memory.
+func OpenMemory(ctx context.Context, sessionID string) (memo.Store, func()) {
+	if provider := strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_PROVIDER")); provider != "" && provider != string(dbsqlx.ProviderSQLite) {
+		cfg := dbsqlx.BackendConfig{
+			Provider:   dbsqlx.ProviderKind(provider),
+			Connection: strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_CONNECTION")),
+			ReadOnly:   true,
+			Embedding: dbsqlx.EmbeddingConfig{
+				Provider: strings.TrimSpace(os.Getenv("CLAUDE_EMBED_PROVIDER")),
+				Model:    strings.TrimSpace(os.Getenv("CLAUDE_EMBED_MODEL")),
+				BaseURL:  strings.TrimSpace(os.Getenv("CLAUDE_EMBED_BASE_URL")),
+			},
+		}
+		if backend, err := dbsqlx.Open(ctx, cfg); err == nil {
+			return backend, func() { _ = backend.Close() }
+		}
+	}
+	var base memo.Store
+	closeBase := func() {}
+	if memDir, dbPath := bank.DefaultPaths(); dbPath != "" {
+		if store, err := bank.OpenReadOnlyContext(ctx, memDir, dbPath); err == nil {
+			base = store
+			closeBase = func() { _ = store.Close() }
+		}
+	}
+	sessionDir := ""
+	if strings.TrimSpace(sessionID) != "" {
+		sessionDir = filepath.Join(paths.StateDir(), "memory", "sessions")
+	}
+	return bank.NewWorkingMemory(base, sessionDir), closeBase
 }

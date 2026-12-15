@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/tools/gitx"
@@ -25,6 +26,7 @@ type ReviewEvent struct {
 	Verdict   status.ReviewVerdict `json:"verdict,omitempty"`
 	Findings  int                  `json:"findings,omitempty"`
 	ElapsedMS float64              `json:"elapsed_ms,omitempty"`
+	Usage     meter.Usage          `json:"usage,omitzero"`
 	Error     string               `json:"error,omitempty"`
 	At        time.Time            `json:"at"`
 }

@@ -85,50 +85,54 @@ func (BenchTool) InputSchema() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"root":            map[string]any{"type": "string", "description": "repository root directory"},
-			"lang":            map[string]any{"type": "string", "description": "auto|go|typescript|python|rust|command"},
-			"targets":         map[string]any{"description": "target packages/paths (string or array)"},
-			"filter":          map[string]any{"type": "string", "description": "benchmark name filter/regex"},
-			"benchtime":       map[string]any{"type": "string", "description": "per-benchmark duration (e.g. 200ms)"},
-			"bench_cmd":       map[string]any{"type": "string", "description": "optional custom benchmark command for any language"},
-			"count":           map[string]any{"type": "integer", "description": "repetitions per benchmark"},
-			"short":           map[string]any{"type": "boolean", "description": "skip long soak benchmarks"},
-			"delta_bps":       map[string]any{"type": "integer", "description": "convergence band in basis points (150 = +/-1.5%)"},
-			"max_regress_bps": map[string]any{"type": "integer", "description": "max tolerated regression in basis points"},
-			"save":            map[string]any{"type": "boolean", "description": "persist snapshot under state/benchmarks/"},
-			"timeout":         map[string]any{"type": "string", "description": "Go duration per go test or test-binary call"},
-			"build_base":      map[string]any{"type": "boolean", "description": "compile pre-edit test binaries, take one hotspot sample"},
-			"changed_files":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "overrides git-derived changes"},
-			"quiesce_wait":    map[string]any{"type": "string", "description": "Go duration bounding the wait for an idle host"},
-			"persist_metrics": map[string]any{"type": "array", "description": "BenchMetric rows to save instead of measuring"},
+			"root":                  map[string]any{"type": "string", "description": "repository root directory"},
+			"lang":                  map[string]any{"type": "string", "description": "auto|go|typescript|python|rust|command"},
+			"targets":               map[string]any{"description": "target packages/paths (string or array)"},
+			"filter":                map[string]any{"type": "string", "description": "benchmark name filter/regex"},
+			"benchtime":             map[string]any{"type": "string", "description": "per-benchmark duration (e.g. 200ms)"},
+			"bench_cmd":             map[string]any{"type": "string", "description": "optional custom benchmark command for any language"},
+			"count":                 map[string]any{"type": "integer", "description": "repetitions per benchmark"},
+			"short":                 map[string]any{"type": "boolean", "description": "skip long soak benchmarks"},
+			"delta_bps":             map[string]any{"type": "integer", "description": "convergence band in basis points (150 = +/-1.5%)"},
+			"max_regress_bps":       map[string]any{"type": "integer", "description": "max tolerated regression in basis points"},
+			"track_tokens":          map[string]any{"type": "boolean", "description": "track tokens/op and gate token regressions"},
+			"max_token_regress_bps": map[string]any{"type": "integer", "description": "max tolerated token regression in basis points"},
+			"save":                  map[string]any{"type": "boolean", "description": "persist snapshot under state/benchmarks/"},
+			"timeout":               map[string]any{"type": "string", "description": "Go duration per go test or test-binary call"},
+			"build_base":            map[string]any{"type": "boolean", "description": "compile pre-edit test binaries, take one hotspot sample"},
+			"changed_files":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "overrides git-derived changes"},
+			"quiesce_wait":          map[string]any{"type": "string", "description": "Go duration bounding the wait for an idle host"},
+			"persist_metrics":       map[string]any{"type": "array", "description": "BenchMetric rows to save instead of measuring"},
 		},
 	}
 }
 
 // benchArgs is the decoded analyze.bench argument object.
 type benchArgs struct {
-	Root            string        `json:"root"`
-	StateDir        string        `json:"state_dir"`
-	Suite           string        `json:"suite"`
-	Lang            string        `json:"lang"`
-	Targets         stringOrSlice `json:"targets"`
-	Pkgs            stringOrSlice `json:"pkgs"`
-	Filter          string        `json:"filter"`
-	Bench           string        `json:"bench"`
-	BenchTime       string        `json:"benchtime"`
-	BenchCmd        string        `json:"bench_cmd"`
-	Count           int           `json:"count"`
-	Short           *bool         `json:"short"`
-	CompareLatest   bool          `json:"compare_latest"`
-	Save            bool          `json:"save"`
-	DeltaBPS        int           `json:"delta_bps"`
-	MaxRegressBPS   int           `json:"max_regress_bps"`
-	BaselineMetrics []BenchMetric `json:"baseline_metrics"`
-	Timeout         string        `json:"timeout"`
-	BuildBase       bool          `json:"build_base"`
-	ChangedFiles    []string      `json:"changed_files"`
-	QuiesceWait     string        `json:"quiesce_wait"`
-	PersistMetrics  []BenchMetric `json:"persist_metrics"`
+	Root               string        `json:"root"`
+	StateDir           string        `json:"state_dir"`
+	Suite              string        `json:"suite"`
+	Lang               string        `json:"lang"`
+	Targets            stringOrSlice `json:"targets"`
+	Pkgs               stringOrSlice `json:"pkgs"`
+	Filter             string        `json:"filter"`
+	Bench              string        `json:"bench"`
+	BenchTime          string        `json:"benchtime"`
+	BenchCmd           string        `json:"bench_cmd"`
+	Count              int           `json:"count"`
+	Short              *bool         `json:"short"`
+	CompareLatest      bool          `json:"compare_latest"`
+	Save               bool          `json:"save"`
+	DeltaBPS           int           `json:"delta_bps"`
+	MaxRegressBPS      int           `json:"max_regress_bps"`
+	TrackTokens        bool          `json:"track_tokens"`
+	MaxTokenRegressBPS int           `json:"max_token_regress_bps"`
+	BaselineMetrics    []BenchMetric `json:"baseline_metrics"`
+	Timeout            string        `json:"timeout"`
+	BuildBase          bool          `json:"build_base"`
+	ChangedFiles       []string      `json:"changed_files"`
+	QuiesceWait        string        `json:"quiesce_wait"`
+	PersistMetrics     []BenchMetric `json:"persist_metrics"`
 }
 
 func (t BenchTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
@@ -150,7 +154,8 @@ func (t BenchTool) Call(ctx context.Context, args map[string]any) (map[string]an
 		Root: in.Root, StateDir: in.StateDir, Suite: in.Suite, Lang: BenchLang(in.Lang),
 		Targets: targets, Filter: cmp.Or(in.Filter, in.Bench), BenchTime: in.BenchTime, BenchCmd: in.BenchCmd,
 		Count: in.Count, Short: short, CompareLatest: in.CompareLatest,
-		Save: in.Save, DeltaBPS: in.DeltaBPS, MaxRegressBPS: in.MaxRegressBPS, BaselineMetrics: in.BaselineMetrics,
+		Save: in.Save, DeltaBPS: in.DeltaBPS, MaxRegressBPS: in.MaxRegressBPS,
+		TrackTokens: in.TrackTokens, MaxTokenRegressBPS: in.MaxTokenRegressBPS, BaselineMetrics: in.BaselineMetrics,
 		Timeout: timeout, BuildBase: in.BuildBase, ChangedFiles: in.ChangedFiles, QuiesceWait: wait,
 		PersistMetrics: in.PersistMetrics, Probe: t.probe,
 	})

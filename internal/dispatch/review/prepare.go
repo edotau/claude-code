@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,10 +37,17 @@ type DiffReport struct {
 
 func FormatText(w io.Writer, review subagents.Review) {
 	head := fmt.Sprintf("review %s  %s..%s  bar: %s", review.ID, review.Base, review.Head, review.Bar)
+	if tok := review.Usage.TotalTokens(); tok > 0 {
+		head += fmt.Sprintf("  tokens: %d", tok)
+	}
 	fmt.Fprintln(w, textx.Truncate(head, 80))
 	for _, round := range review.Rounds {
-		fmt.Fprintf(w, "round %d: %s  reviewers: %d  findings: %d\n",
+		rdLine := fmt.Sprintf("round %d: %s  reviewers: %d  findings: %d",
 			round.N, round.Verdict, len(round.Reviewers), len(round.Findings))
+		if tok := round.Usage.TotalTokens(); tok > 0 {
+			rdLine += fmt.Sprintf("  tokens: %d", tok)
+		}
+		fmt.Fprintln(w, rdLine)
 		for _, shard := range round.Coverage {
 			fmt.Fprintf(w, "  %s: %d/%d families required, %d scheduled, %d hedged, %d failed; families=%s lenses=%s\n",
 				shard.Shard, len(shard.Families), shard.Required, shard.Scheduled, shard.Hedged, shard.Failed,
@@ -50,6 +58,9 @@ func FormatText(w io.Writer, review subagents.Review) {
 		}
 		for _, rr := range round.Reviewers {
 			line := fmt.Sprintf("  reviewer %-12s %-8s %s", rr.Step, rr.Status, rr.Route.DisplayModel())
+			if tok := rr.Usage.TotalTokens(); tok > 0 {
+				line += fmt.Sprintf("  %dtok", tok)
+			}
 			fmt.Fprintln(w, textx.Truncate(line, 80))
 		}
 		for _, f := range round.Findings {
@@ -75,19 +86,26 @@ type SimplifyReport struct {
 	Findings []analyze.Finding `json:"findings"`
 }
 
-// ChangedSinceBase lists tracked files that differ between the merge base and the working tree.
+// ChangedSinceBase lists tracked diffs since merge-base with base plus untracked working-tree files.
 func ChangedSinceBase(ctx context.Context, repo, base string) ([]string, error) {
 	mb, err := gitx.MergeBase(ctx, repo, base, "HEAD")
 	if err != nil {
 		return nil, err
 	}
-	return proc.GitNUL(ctx, repo, "--no-optional-locks", "diff", "--name-only", "-z",
+	tracked, err := proc.GitNUL(ctx, repo, "--no-optional-locks", "diff", "--name-only", "-z",
 		"--no-ext-diff", "--no-textconv", mb, "--")
+	if err != nil {
+		return nil, err
+	}
+	untracked, _ := proc.GitNUL(ctx, repo, "--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z")
+	all := append(tracked, untracked...)
+	slices.Sort(all)
+	return slices.Compact(all), nil
 }
 
-// SimplifyFindings runs the codegraph Go quality caps per Go file and the Markdown checks over the .md files.
+// SimplifyFindings runs Go quality caps, Markdown lint, and non-Go comment checks over files on disk.
 func SimplifyFindings(ctx context.Context, repo string, files []string) ([]analyze.Finding, error) {
-	var goAbs, markdown []string
+	var goAbs, markdown, otherCode []string
 	for _, file := range files {
 		abs := file
 		if !filepath.IsAbs(abs) {
@@ -100,14 +118,97 @@ func SimplifyFindings(ctx context.Context, repo string, files []string) ([]analy
 			if _, err := os.Stat(abs); err == nil {
 				markdown = append(markdown, abs)
 			}
+		case isCommentCheckedCode(file):
+			if _, err := os.Stat(abs); err == nil {
+				otherCode = append(otherCode, abs)
+			}
 		}
 	}
 	findings, err := simplifyGoFindings(ctx, repo, goAbs)
-	if err != nil || len(markdown) == 0 {
+	if err != nil {
 		return findings, err
 	}
-	md, err := analyze.CheckMarkdown(ctx, repo, markdown, "")
-	return append(findings, md...), err
+	if len(markdown) > 0 {
+		md, mdErr := analyze.CheckMarkdown(ctx, repo, markdown, "")
+		findings = append(findings, md...)
+		if mdErr != nil {
+			return findings, mdErr
+		}
+	}
+	if len(otherCode) > 0 {
+		cm, cmErr := simplifyCommentFindings(ctx, repo, otherCode)
+		findings = append(findings, cm...)
+		return findings, cmErr
+	}
+	return findings, nil
+}
+
+// SimplifyFindingsAt checks files at committed ref head when the tree is dirty or differs from head.
+func SimplifyFindingsAt(ctx context.Context, repo, head string, files []string) ([]analyze.Finding, error) {
+	if !useCommittedTree(ctx, repo, head) {
+		return SimplifyFindings(ctx, repo, files)
+	}
+	var findings []analyze.Finding
+	for _, file := range files {
+		if !strings.HasSuffix(file, ".go") {
+			continue
+		}
+		rel := repoRelPath(repo, file)
+		src, err := proc.Git(ctx, repo, "--no-optional-locks", "show", head+":"+rel)
+		if err != nil {
+			continue
+		}
+		findings = append(findings, analyze.LintGoSource(rel, []byte(src))...)
+	}
+	return findings, nil
+}
+
+func useCommittedTree(ctx context.Context, repo, head string) bool {
+	if strings.TrimSpace(head) == "" {
+		return false
+	}
+	targetOID, err := gitx.RevParse(ctx, repo, head+"^{commit}")
+	if err != nil {
+		return false
+	}
+	headOID, err := gitx.RevParse(ctx, repo, "HEAD^{commit}")
+	if err != nil || targetOID != headOID {
+		return true
+	}
+	entries, err := gitx.StatusPorcelain(ctx, repo)
+	return err == nil && len(entries) > 0
+}
+
+func repoRelPath(repo, file string) string {
+	if filepath.IsAbs(file) && repo != "" {
+		if rel, err := filepath.Rel(repo, file); err == nil && !strings.HasPrefix(rel, "..") {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return filepath.ToSlash(file)
+}
+
+func isCommentCheckedCode(file string) bool {
+	switch strings.ToLower(filepath.Ext(file)) {
+	case ".ts", ".tsx", ".js", ".mjs", ".py", ".sh":
+		return true
+	}
+	return false
+}
+
+func simplifyCommentFindings(ctx context.Context, repo string, files []string) ([]analyze.Finding, error) {
+	rep, err := analyze.CheckComments(ctx, analyze.CommentScanOptions{Root: repo, Paths: files})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]analyze.Finding, 0, len(rep.Violations))
+	for _, v := range rep.Violations {
+		out = append(out, analyze.Finding{
+			File: v.File, Line: max(v.StartLine, 1), Rule: "comment_" + string(v.Violation),
+			Severity: "LOW", Message: string(v.Violation) + ": " + textx.Truncate(v.Text, 80),
+		})
+	}
+	return out, nil
 }
 
 func simplifyGoFindings(ctx context.Context, repo string, goAbs []string) ([]analyze.Finding, error) {

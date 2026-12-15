@@ -48,6 +48,12 @@ phases:
     workflow: verb:claude-code worktree land
     consumes: [diff, review-ledger]
     produces: [commit, test-result]
+  - key: doc-sweep
+    title: Sweep comments and index gotcha report
+    workflow: doc-sweep
+    consumes: [commit]
+    produces: [report]
+    optional: true
   - key: clean-push
     title: Sweep lanes and push
     workflow: subagent-workflows

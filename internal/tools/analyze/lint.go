@@ -268,7 +268,6 @@ func uniqueExistingFiles(ctx context.Context, files []string) []string {
 }
 
 // LintGoFileRel checks Go AST quality caps for abs and reports findings under its repo-relative slash path.
-// A missing file returns nil, nil; a syntax error still checks any partial AST recovered by go/parser.
 func LintGoFileRel(repo, abs string) ([]Finding, error) {
 	src, err := os.ReadFile(abs)
 	if os.IsNotExist(err) {
@@ -283,10 +282,15 @@ func LintGoFileRel(repo, abs string) ([]Finding, error) {
 			rel = r
 		}
 	}
+	return LintGoSource(rel, src), nil
+}
+
+// LintGoSource checks Go AST quality caps directly on in-memory source bytes for rel.
+func LintGoSource(rel string, src []byte) []Finding {
 	rel = filepath.ToSlash(rel)
 	fset := token.NewFileSet()
 	parsed, _ := parser.ParseFile(fset, rel, src, parser.ParseComments|parser.SkipObjectResolution)
-	return checkGoQuality(rel, fset, parsed, countLines(src), strings.HasSuffix(rel, "_test.go")), nil
+	return checkGoQuality(rel, fset, parsed, countLines(src), strings.HasSuffix(rel, "_test.go"))
 }
 
 func lintOneFile(ctx context.Context, file string) []Finding {

@@ -5,6 +5,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 )
@@ -26,6 +27,7 @@ type Review struct {
 	Cap          int             `json:"cap"`
 	Rounds       []ReviewRound   `json:"rounds"`
 	Settled      []Finding       `json:"settled,omitempty"`
+	Usage        meter.Usage     `json:"usage,omitzero"`
 	Updated      time.Time       `json:"updated"`
 }
 
@@ -56,6 +58,7 @@ type ReviewRound struct {
 	Verdict         status.ReviewVerdict `json:"verdict"` // SHIP needs a judgment and no open finding at or above Bar
 	ReviewedSHA     string               `json:"reviewed_sha,omitempty"`
 	ReviewedPatchID string               `json:"reviewed_patch_id,omitempty"`
+	Usage           meter.Usage          `json:"usage,omitzero"`
 	StartedAt       time.Time            `json:"started_at,omitzero"` // reviewers dispatched
 	EndedAt         time.Time            `json:"ended_at,omitzero"`   // round written to the ledger; a later settle moves Updated, not this
 }
@@ -82,6 +85,7 @@ type ReviewerRun struct {
 	Retried    bool                  `json:"retried,omitempty"`
 	SameFamily bool                  `json:"same_family,omitempty"`
 	Partial    bool                  `json:"partial,omitempty"`
+	Usage      meter.Usage           `json:"usage,omitzero"`
 }
 
 // Finding retains both its globally qualified ID and its human-facing Key.

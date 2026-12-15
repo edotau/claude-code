@@ -117,8 +117,11 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
 
 ### Phase 2: dispatch — plans, concurrency and owner layer
 
-- **A plan's tasks:** `claude-code plan run <plan>` (a lane per task, verify gate, tick with the SHA, one end review,
-  land; `--concurrency` default 2; `--dry-run` prints waves; stops before `plan archive`).
+- **A plan's tasks:** `claude-code plan run <plan>` (a lane per task, verify gate, tick with the SHA, per-task
+  collector sync from target, optional `--doc-sweep` comment sweep before end review, land; `--concurrency` default 2;
+  `--dry-run` prints waves; stops before `plan archive`).
+- **Read-only fast path:** reserve `--read-only` for scout and reviewer steps where skipping write/format paths
+  finishes quicker; do not wrap ordinary implementation steps in extra read-only dispatches.
 - **Other fan-out:** `kind: fan_out` runs up to `max_parallel` (default 5) over disjoint `owns`, tuned by `--tier` and
   `--parallel-policy fail_fast` ([agent-verbs.md](references/agent-verbs.md#performance-and-route-efficiency)).
 - **Databricks pool:** when the prompt names Databricks (or for standing fan-out in a first-party session), pass
@@ -137,6 +140,11 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
   ([prompts.md](references/prompts.md) → Checking a return). Findings go straight back to fixing.
 - **Review and land (other fan-out):** `claude-code review run --base <b> --head <h> --author-family <f>`, then
   `worktree land --clean`. Past round 3 only `CRITICAL` and concrete bugs block; the rest goes to `memory/techdebt/`.
+- **Doc-sweep & token check (end of task):** after tasks or lanes finish, run
+  `claude-code doc-sweep scan --diff <base>..HEAD --depth 1` and trigger
+  `claude-code doc-sweep --diff <base>..HEAD --depth 1 --land` when comment violations or undocumented gotchas remain;
+  inspect `review` / `workflow eval` `usage` (`total_tokens`) or benchmark token deltas via
+  `claude-code workflow run benchmark --var track_tokens=true`.
 
 ## Gotchas
 

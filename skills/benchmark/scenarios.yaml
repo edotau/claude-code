@@ -45,6 +45,27 @@ scenarios:
         path: hotspots
         min_items: 1
 
+  - scenario_id: token-usage-benchmark-option
+    description: Command driver extracts token usage from JSON output when track_tokens is enabled
+    eval_type: replay
+    step: baseline
+    input:
+      lang: command
+      bench_cmd: "printf '{\"name\":\"ReviewPass\",\"ns_per_op\":12000,\"usage\":{\"input_tokens\":800,\"output_tokens\":200,\"cache_read_tokens\":100}}\n'"
+      count: 1
+      track_tokens: true
+    assertions:
+      - type: schema_valid
+      - type: field
+        path: lang
+        equals: command
+      - type: field
+        path: bench_count
+        equals: 1
+      - type: field
+        path: total_tokens_op
+        equals: 1100
+
   - scenario_id: eval-gate-reuses-scenarios
     description: eval.run builtin executes existing scenarios.yaml suites and computes CONVERGED loop exit
     eval_type: replay

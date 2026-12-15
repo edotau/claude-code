@@ -19,6 +19,8 @@ inputs:
   max_converge_rounds: {type: int, default: 8, description: "Safety round cap when mode=converge"}
   delta_bps: {type: int, default: 150, description: "Convergence band in basis points (150 = +/-1.5%, 100 = +/-1.0%)"}
   max_regress_bps: {type: int, default: 300, description: "Max tolerated regression in basis points (300 = +3.0%)"}
+  track_tokens: {type: bool, default: false, description: "Track token usage metrics (tokens/op or JSON usage) and gate token regressions"}
+  max_token_regress_bps: {type: int, default: 0, description: "Max tolerated token regression in basis points (0 inherits max_regress_bps when track_tokens=true)"}
   early_stop: {type: bool, default: true, description: "Stop early when improvement falls within +/- delta_bps"}
   optimize: {type: bool, default: true, description: "Run worker optimization agent between baseline and compare"}
   eval_skills: {type: string, default: "touched", description: "Scenario eval suites: touched (skills whose metadata.paths match compare.changed_files), all, none, or skill names"}
@@ -73,6 +75,9 @@ One round runs `baseline -> optimize -> compare -> verify -> gate -> persist`:
   otherwise reports `contended: true`; the gate then says `CONTENDED`, never `REGRESSED`, and nothing is saved.
 - **Timeouts:** every `go test` and test-binary call carries its own timeout under the stage cap, so Go names a stuck
   test before the stage is killed. Pass `targets`: a full-repo compare is 37 packages and 141 benchmarks.
+- **Token tracking:** pass `--var track_tokens=true` (and optional `--var max_token_regress_bps=N`) to collect Go
+  `b.ReportMetric(..., "tokens/op")` or JSON `usage`/`total_tokens` outputs from `bench_cmd` (including
+  `review run --format json`, `workflow run --format json`, and `workflow eval --format json`) and gate token regressions.
 - **Persist:** `latest.json` is written by `persist` only after `gate.round_ok`.
 
 - **Default (`2` rounds recommended):** runs on every invocation, stopping after Round 1 if delta is already within
@@ -87,6 +92,7 @@ claude-code workflow run benchmark --var targets=./internal/bank --format tree
 claude-code workflow run benchmark --var targets=./internal/bank --var rounds=4 --format tree
 claude-code workflow run benchmark --var targets=./internal/bank --var mode=converge --var delta_bps=100
 claude-code workflow run benchmark --var lang=command --var bench_cmd="..." --var verify_cmd="..." --var eval_skills=none
+claude-code workflow run benchmark --var lang=command --var bench_cmd="claude-code review run --format json" --var track_tokens=true --var eval_skills=none
 claude-code workflow run benchmark --var targets=./internal/bank --var quiesce_wait=5m
 ```
 
@@ -109,6 +115,8 @@ input_from:
   timeout: inputs.timeout
   delta_bps: inputs.delta_bps
   max_regress_bps: inputs.max_regress_bps
+  track_tokens: inputs.track_tokens
+  max_token_regress_bps: inputs.max_token_regress_bps
 output:
   lang: string
   suite: string
@@ -117,6 +125,7 @@ output:
   geomean_ns_op: number
   total_bytes_op: int
   total_allocs_op: int
+  total_tokens_op: number
   hotspots: "[]string"
   metrics: "[]BenchMetric"
 ```
@@ -141,6 +150,7 @@ input_from:
   geomean_ns_op: baseline.geomean_ns_op
   total_bytes_op: baseline.total_bytes_op
   total_allocs_op: baseline.total_allocs_op
+  total_tokens_op: baseline.total_tokens_op
 owns: ["**"]
 output:
   changed_files: "[]path"
@@ -168,6 +178,8 @@ input_from:
   baseline_metrics: baseline.metrics
   delta_bps: inputs.delta_bps
   max_regress_bps: inputs.max_regress_bps
+  track_tokens: inputs.track_tokens
+  max_token_regress_bps: inputs.max_token_regress_bps
   timeout: inputs.timeout
   quiesce_wait: inputs.quiesce_wait
 output:
@@ -179,6 +191,8 @@ output:
   ns_delta_bps: int
   bytes_delta_bps: int
   allocs_delta_bps: int
+  total_tokens_op: number
+  tokens_delta_bps: int
   improved: "[]string"
   regressed_benchmarks: "[]string"
   improved_any: bool

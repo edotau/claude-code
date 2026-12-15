@@ -213,6 +213,14 @@ func parseGoBenchLine(pkg, line string) (BenchMetric, bool) {
 			m.BytesPerOp = int64(val)
 		case "allocs/op":
 			m.AllocsPerOp = int64(val)
+		case "tokens/op":
+			m.TokensPerOp = val
+		case "input-tokens/op":
+			m.InputTokensOp = val
+		case "output-tokens/op":
+			m.OutputTokensOp = val
+		case "cache-read-tokens/op":
+			m.CacheReadTokensOp = val
 		}
 	}
 	return m, m.NsPerOp > 0
@@ -229,43 +237,74 @@ func stripProcsSuffix(name string) string {
 	return name[:idx]
 }
 
-func averageBenchMetrics(samples []BenchMetric) []BenchMetric {
-	type acc struct {
-		target string
-		name   string
-		iters  int64
-		ns     []float64
-		bytes  int64
-		allocs int64
+type benchSampleAcc struct {
+	target        string
+	name          string
+	iters         int64
+	ns            []float64
+	tokens        []float64
+	bytes         int64
+	allocs        int64
+	tokSum        float64
+	inTokSum      float64
+	outTokSum     float64
+	cacheReadSum  float64
+	hasTokenCount bool
+}
+
+func (a *benchSampleAcc) add(s BenchMetric) {
+	a.iters += s.Iterations
+	a.ns = append(a.ns, s.NsPerOp)
+	a.bytes += s.BytesPerOp
+	a.allocs += s.AllocsPerOp
+	if s.TokensPerOp > 0 || s.InputTokensOp > 0 || s.OutputTokensOp > 0 || s.CacheReadTokensOp > 0 {
+		a.hasTokenCount = true
+		a.tokens = append(a.tokens, s.TokensPerOp)
+		a.tokSum += s.TokensPerOp
+		a.inTokSum += s.InputTokensOp
+		a.outTokSum += s.OutputTokensOp
+		a.cacheReadSum += s.CacheReadTokensOp
 	}
-	grouped := map[string]*acc{}
+}
+
+func (a *benchSampleAcc) metric() BenchMetric {
+	n := int64(len(a.ns))
+	var sum float64
+	for _, v := range a.ns {
+		sum += v
+	}
+	m := BenchMetric{
+		Target: a.target, Name: a.name, Iterations: a.iters / n, NsPerOp: round2(sum / float64(n)),
+		BytesPerOp: a.bytes / n, AllocsPerOp: a.allocs / n, SamplesNs: a.ns, MedianNsOp: round2(medianFloat(a.ns)),
+	}
+	if a.hasTokenCount && len(a.tokens) > 0 {
+		tn := float64(len(a.tokens))
+		m.TokensPerOp = round2(a.tokSum / tn)
+		m.InputTokensOp = round2(a.inTokSum / tn)
+		m.OutputTokensOp = round2(a.outTokSum / tn)
+		m.CacheReadTokensOp = round2(a.cacheReadSum / tn)
+		m.SamplesTokens = a.tokens
+	}
+	return m
+}
+
+func averageBenchMetrics(samples []BenchMetric) []BenchMetric {
+	grouped := map[string]*benchSampleAcc{}
 	var order []string
 	for _, s := range samples {
 		k := benchKey(s.Target, s.Name)
 		a, ok := grouped[k]
 		if !ok {
-			a = &acc{target: s.Target, name: s.Name}
+			a = &benchSampleAcc{target: s.Target, name: s.Name}
 			grouped[k] = a
 			order = append(order, k)
 		}
-		a.iters += s.Iterations
-		a.ns = append(a.ns, s.NsPerOp)
-		a.bytes += s.BytesPerOp
-		a.allocs += s.AllocsPerOp
+		a.add(s)
 	}
 	sort.Strings(order)
 	out := make([]BenchMetric, 0, len(order))
 	for _, k := range order {
-		a := grouped[k]
-		n := int64(len(a.ns))
-		var sum float64
-		for _, v := range a.ns {
-			sum += v
-		}
-		out = append(out, BenchMetric{
-			Target: a.target, Name: a.name, Iterations: a.iters / n, NsPerOp: round2(sum / float64(n)),
-			BytesPerOp: a.bytes / n, AllocsPerOp: a.allocs / n, SamplesNs: a.ns, MedianNsOp: round2(medianFloat(a.ns)),
-		})
+		out = append(out, grouped[k].metric())
 	}
 	return out
 }

@@ -23,13 +23,14 @@ import (
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textx"
+	"github.com/edotau/claude-code/internal/tools/analyze"
 	"github.com/edotau/claude-code/internal/tools/gitx"
 	"github.com/edotau/claude-code/internal/verb"
 	"github.com/edotau/claude-code/internal/workflow"
 )
 
-const planRunUsage = "claude-code plan run [--dry-run] [--ignore-preflight] [--concurrency N] [--workdir DIR]\n" +
-	"       [--format text|json] <file>"
+const planRunUsage = "claude-code plan run [--dry-run] [--ignore-preflight] [--doc-sweep] [--concurrency N]\n" +
+	"       [--workdir DIR] [--format text|json] <file>"
 
 type planRunPreview struct {
 	Schema    int              `json:"schema"`
@@ -60,6 +61,7 @@ func runPlanRun(ctx context.Context, args []string, streams verb.IO) int {
 	stateDir := fs.String("state-dir", "", "state directory override for run logs")
 	format := fs.String("format", "text", "output format (text|json)")
 	ignore := fs.Bool("ignore-preflight", false, "start even when an open order has no route (owner override)")
+	docSweep := fs.Bool("doc-sweep", false, "run doc-sweep workflow on the collector before end review")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(planRunUsage))
 	if code != -1 {
 		return code
@@ -88,7 +90,7 @@ func runPlanRun(ctx context.Context, args []string, streams verb.IO) int {
 	if code := reportPreflight(streams, doc.ID, rows, *ignore); code != -1 {
 		return code
 	}
-	return executePlanRun(ctx, streams, doc, orders, runID, *concurrency, *workdir, cmp.Or(*stateDir, paths.StateDir()), *format)
+	return executePlanRun(ctx, streams, doc, orders, runID, *concurrency, *workdir, cmp.Or(*stateDir, paths.StateDir()), *format, *docSweep)
 }
 
 func planOrders(doc plan.PlanDoc) ([]subagents.Order, map[ids.OrderKey]status.WorkStatus, error) {
@@ -143,7 +145,7 @@ func renderPlanRunPreview(
 
 func executePlanRun(
 	ctx context.Context, streams verb.IO, doc plan.PlanDoc, orders []subagents.Order,
-	runID ids.RunID, concurrency int, workdir, stateDir, format string,
+	runID ids.RunID, concurrency int, workdir, stateDir, format string, docSweep bool,
 ) int {
 	store, err := workflow.NewRunStore(stateDir, runID)
 	if err != nil {
@@ -159,6 +161,7 @@ func executePlanRun(
 		return verb.FailRuntime(streams, "plan run", err)
 	}
 	lanes.store = store
+	lanes.docSweep = docSweep
 	sched := &workflow.Scheduler{
 		PrepareOrder: lanes.prepareOrder,
 		Store:        store, Concurrency: concurrency, Gates: doc.Gates, Land: lanes.land,
@@ -429,6 +432,7 @@ type planLanes struct {
 	doc         plan.PlanDoc
 	collector   subagents.Lane
 	store       *workflow.RunStore // end-phase steps go to its finish.jsonl; nil records nothing
+	docSweep    bool
 	mu          sync.Mutex
 	lanes       map[ids.OrderKey]subagents.Lane
 	poolSeen    map[string]bool // pool trees that existed before this run; the run never removes them
@@ -583,6 +587,7 @@ func (p *planLanes) finish(ctx context.Context, w io.Writer) error {
 		}
 		return err
 	}
+	p.checkOrSweepDocs(ctx, w)
 	rev, err := p.reviewAndFix(ctx, w)
 	p.integration.Reviewed = rev.Reviewed
 	if err != nil {
@@ -614,6 +619,39 @@ func (p *planLanes) finish(ctx context.Context, w io.Writer) error {
 	releaseHeldFixes(ctx, p.repo, before, after, w)
 	fmt.Fprintf(w, "plan run: landed %s on %s\n", p.collector.Branch, p.collector.Target)
 	return lane.Remove(ctx, p.repo, string(p.collector.Name), false)
+}
+
+// checkOrSweepDocs scans collector comment violations report-only, or runs doc-sweep when --doc-sweep is set.
+func (p *planLanes) checkOrSweepDocs(ctx context.Context, w io.Writer) {
+	base, err := gitx.MergeBase(ctx, p.repo, p.collector.Target, p.collector.Branch)
+	if err != nil {
+		return
+	}
+	files, err := review.ChangedSinceBase(ctx, p.collector.Path, base)
+	if err != nil || len(files) == 0 {
+		return
+	}
+	start := time.Now()
+	rep, err := analyze.CheckComments(ctx, analyze.CommentScanOptions{Root: p.collector.Path, Paths: files})
+	p.note(start, workflow.FinishEvent{Phase: "doc-sweep", Findings: len(rep.Violations), Error: errText(err, "")})
+	if err != nil || len(rep.Violations) == 0 {
+		return
+	}
+	if !p.docSweep {
+		fmt.Fprintf(w, "plan run: doc-sweep scan found %d comment violation(s) on %s (pass --doc-sweep to clean up)\n",
+			len(rep.Violations), p.collector.Branch)
+		return
+	}
+	sweepStart := time.Now()
+	code := runDocSweepWorkflow(ctx, defaultGraphBackend(), []string{
+		"--diff", base + ".." + p.collector.Branch, "--depth", "1",
+		"--target", p.collector.Branch, "--land", "--workdir", p.collector.Path, "--format", "text",
+	}, verb.IO{Out: w, Err: w})
+	reason := ""
+	if code != verb.ExitOK {
+		reason = fmt.Sprintf("exit %d", code)
+	}
+	p.note(sweepStart, workflow.FinishEvent{Phase: "doc-sweep", Changed: code == verb.ExitOK, Error: reason})
 }
 
 // reviewAndFix reviews the collector and, while the verdict is not SHIP, runs one fixer round in the collector and

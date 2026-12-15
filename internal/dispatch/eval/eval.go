@@ -7,19 +7,15 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/bank"
-	"github.com/edotau/claude-code/internal/core/capability"
-	"github.com/edotau/claude-code/internal/core/memo"
-	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/status"
-	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/dbsqlx"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -43,6 +39,8 @@ type EvalCaseReport struct {
 	Verdict     status.Verdict             `json:"verdict"`
 	Passed      bool                       `json:"passed"`
 	DurationMS  float64                    `json:"duration_ms"`
+	Usage       meter.Usage                `json:"usage,omitzero"`
+	TotalTokens int64                      `json:"total_tokens,omitempty"`
 	Assertions  []skilldoc.AssertionResult `json:"assertions"`
 	Stages      []workflow.StageReport     `json:"stages,omitempty"`
 	Error       string                     `json:"error,omitempty"`
@@ -50,17 +48,19 @@ type EvalCaseReport struct {
 
 // EvalSuiteReport aggregates one skill's eval run with pass rate and total wall time.
 type EvalSuiteReport struct {
-	Schema     int              `json:"schema"`
-	Skill      string           `json:"skill"`
-	Mode       string           `json:"mode"`
-	Timestamp  time.Time        `json:"timestamp"`
-	Total      int              `json:"total"`
-	Passed     int              `json:"passed"`
-	Failed     int              `json:"failed"`
-	NotRun     int              `json:"not_run"`
-	PassRate   float64          `json:"pass_rate"`
-	DurationMS float64          `json:"duration_ms"`
-	Results    []EvalCaseReport `json:"results"`
+	Schema      int              `json:"schema"`
+	Skill       string           `json:"skill"`
+	Mode        string           `json:"mode"`
+	Timestamp   time.Time        `json:"timestamp"`
+	Total       int              `json:"total"`
+	Passed      int              `json:"passed"`
+	Failed      int              `json:"failed"`
+	NotRun      int              `json:"not_run"`
+	PassRate    float64          `json:"pass_rate"`
+	DurationMS  float64          `json:"duration_ms"`
+	Usage       meter.Usage      `json:"usage,omitzero"`
+	TotalTokens int64            `json:"total_tokens,omitempty"`
+	Results     []EvalCaseReport `json:"results"`
 }
 
 // EvalDiff compares the current eval run against a prior saved baseline.
@@ -69,6 +69,9 @@ type EvalDiff struct {
 	PrevPassRate    float64   `json:"prev_pass_rate"`
 	PassRateDelta   float64   `json:"pass_rate_delta"`
 	DurationDeltaMS float64   `json:"duration_delta_ms"`
+	PrevTotalTokens int64     `json:"prev_total_tokens,omitempty"`
+	TokensDelta     int64     `json:"tokens_delta,omitempty"`
+	TokensDeltaBPS  int       `json:"tokens_delta_bps,omitempty"`
 	Regressions     []string  `json:"regressions,omitempty"`
 	Improvements    []string  `json:"improvements,omitempty"`
 }
@@ -116,6 +119,7 @@ func RunEval(
 		}
 		cr := runScenario(ctx, eng, doc, sc, exec)
 		rep.Results = append(rep.Results, cr)
+		rep.Usage = rep.Usage.Add(cr.Usage)
 		rep.Total++
 		switch cr.Verdict {
 		case status.VerdictPass:
@@ -126,6 +130,7 @@ func RunEval(
 			rep.Failed++
 		}
 	}
+	rep.TotalTokens = rep.Usage.TotalTokens()
 	rep.DurationMS = float64(time.Since(started)) / float64(time.Millisecond)
 	if rep.Total > 0 {
 		rep.PassRate = float64(rep.Passed) / float64(rep.Total) * 100
@@ -148,8 +153,10 @@ func runScenario(
 		ScenarioID: sc.ID, Description: sc.Description, EvalType: sc.EvalType, Step: sc.Step,
 		Verdict: status.VerdictFail, Assertions: []skilldoc.AssertionResult{},
 	}
-	stepRes, stages, err := executeScenarioTarget(ctx, eng, doc, sc, exec)
+	stepRes, stages, usage, err := executeScenarioTarget(ctx, eng, doc, sc, exec)
 	cr.Stages = stages
+	cr.Usage = usage
+	cr.TotalTokens = usage.TotalTokens()
 	cr.DurationMS = float64(time.Since(started)) / float64(time.Millisecond)
 	if err != nil {
 		cr.Error = err.Error()
@@ -162,19 +169,20 @@ func runScenario(
 
 func executeScenarioTarget(
 	ctx context.Context, eng *workflow.Engine, doc *skilldoc.Doc, sc skilldoc.Scenario, exec workflow.Executor,
-) (skilldoc.StepResult, []workflow.StageReport, error) {
+) (skilldoc.StepResult, []workflow.StageReport, meter.Usage, error) {
 	if sc.Fixture != "" {
-		return loadScenarioFixture(doc, sc)
+		res, stages, err := loadScenarioFixture(doc, sc)
+		return res, stages, meter.Usage{}, err
 	}
 	if sc.Step != "" {
 		return runSingleStageScenario(ctx, eng, doc, sc)
 	}
 	rep, err := eng.Run(ctx, doc, workflow.Vars(sc.Input), exec)
 	if err != nil {
-		return skilldoc.StepResult{}, rep.Stages, err
+		return skilldoc.StepResult{}, rep.Stages, rep.Usage, err
 	}
 	if rep.Status != status.WorkPassed {
-		return skilldoc.StepResult{}, rep.Stages, fmt.Errorf("workflow %s finished with status %s", rep.Name, rep.Status)
+		return skilldoc.StepResult{}, rep.Stages, rep.Usage, fmt.Errorf("workflow %s finished with status %s", rep.Name, rep.Status)
 	}
 	notRun := map[string]bool{}
 	for _, st := range rep.Stages {
@@ -183,7 +191,7 @@ func executeScenarioTarget(
 		}
 	}
 	val, reply := toJSONValue(rep.Outputs)
-	return skilldoc.StepResult{Reply: reply, Output: val, NotRun: notRun}, rep.Stages, nil
+	return skilldoc.StepResult{Reply: reply, Output: val, NotRun: notRun}, rep.Stages, rep.Usage, nil
 }
 
 func loadScenarioFixture(doc *skilldoc.Doc, sc skilldoc.Scenario) (skilldoc.StepResult, []workflow.StageReport, error) {
@@ -209,17 +217,17 @@ func loadScenarioFixture(doc *skilldoc.Doc, sc skilldoc.Scenario) (skilldoc.Step
 
 func runSingleStageScenario(
 	ctx context.Context, eng *workflow.Engine, doc *skilldoc.Doc, sc skilldoc.Scenario,
-) (skilldoc.StepResult, []workflow.StageReport, error) {
+) (skilldoc.StepResult, []workflow.StageReport, meter.Usage, error) {
 	st := doc.StageByRef(sc.Step)
 	if st == nil {
-		return skilldoc.StepResult{}, nil, fmt.Errorf("unknown step %q", sc.Step)
+		return skilldoc.StepResult{}, nil, meter.Usage{}, fmt.Errorf("unknown step %q", sc.Step)
 	}
 	if st.Kind != skilldoc.StageBuiltin {
-		return skilldoc.StepResult{}, nil, fmt.Errorf("step %q is %s; single-step replay requires builtin or fixture", sc.Step, st.Kind)
+		return skilldoc.StepResult{}, nil, meter.Usage{}, fmt.Errorf("step %q is %s; single-step replay requires builtin or fixture", sc.Step, st.Kind)
 	}
 	fn := eng.Builtins[st.Use]
 	if fn == nil && eng.Tools == nil {
-		return skilldoc.StepResult{}, nil, fmt.Errorf("builtin %q not registered", st.Use)
+		return skilldoc.StepResult{}, nil, meter.Usage{}, fmt.Errorf("builtin %q not registered", st.Use)
 	}
 	if eng.Memory != nil {
 		ctx = workflow.WithMemory(ctx, eng.Memory)
@@ -236,15 +244,25 @@ func runSingleStageScenario(
 	}
 	elapsed := float64(time.Since(started)) / float64(time.Millisecond)
 	if err != nil {
-		return skilldoc.StepResult{}, []workflow.StageReport{{Key: st.Key, Status: status.WorkFailed, DurationMS: elapsed, Error: err.Error()}}, err
+		return skilldoc.StepResult{}, []workflow.StageReport{{Key: st.Key, Status: status.WorkFailed, DurationMS: elapsed, Error: err.Error()}}, meter.Usage{}, err
 	}
 	schema, err := doc.OutputSchema(sc.Step)
 	if err != nil {
-		return skilldoc.StepResult{}, nil, err
+		return skilldoc.StepResult{}, nil, meter.Usage{}, err
 	}
 	val, reply := toJSONValue(out)
 	sr := workflow.StageReport{Key: st.Key, Status: status.WorkPassed, DurationMS: elapsed, Output: val}
-	return skilldoc.StepResult{Reply: reply, Output: val, Schema: schema}, []workflow.StageReport{sr}, nil
+	return skilldoc.StepResult{Reply: reply, Output: val, Schema: schema}, []workflow.StageReport{sr}, extractUsageFromJSON(reply), nil
+}
+
+func extractUsageFromJSON(raw string) meter.Usage {
+	var env struct {
+		Usage meter.Usage `json:"usage"`
+	}
+	if json.Unmarshal([]byte(raw), &env) == nil {
+		return env.Usage
+	}
+	return meter.Usage{}
 }
 
 func toJSONValue(v any) (any, string) {
@@ -261,6 +279,11 @@ func toJSONValue(v any) (any, string) {
 
 // SaveEvalReport persists a timestamped eval run and refreshes latest.json atomically.
 func SaveEvalReport(stateDir string, rep EvalSuiteReport) (string, error) {
+	return SaveEvalArchive(stateDir, rep, true)
+}
+
+// SaveEvalArchive persists a timestamped eval run and refreshes latest.json only when updateLatest is true.
+func SaveEvalArchive(stateDir string, rep EvalSuiteReport, updateLatest bool) (string, error) {
 	if !filepath.IsLocal(rep.Skill) || strings.ContainsAny(rep.Skill, `/\`) {
 		return "", fmt.Errorf("eval: invalid skill name %q", rep.Skill)
 	}
@@ -278,8 +301,10 @@ func SaveEvalReport(stateDir string, rep EvalSuiteReport) (string, error) {
 	if err := fsx.WriteAtomic(archivePath, raw, 0o600); err != nil {
 		return "", err
 	}
-	if err := fsx.WriteAtomic(filepath.Join(dir, "latest.json"), raw, 0o600); err != nil {
-		return "", err
+	if updateLatest {
+		if err := fsx.WriteAtomic(filepath.Join(dir, "latest.json"), raw, 0o600); err != nil {
+			return "", err
+		}
 	}
 	return archivePath, nil
 }
@@ -313,6 +338,11 @@ func CompareEval(prev, curr EvalSuiteReport) EvalDiff {
 		PrevPassRate:    prev.PassRate,
 		PassRateDelta:   curr.PassRate - prev.PassRate,
 		DurationDeltaMS: curr.DurationMS - prev.DurationMS,
+		PrevTotalTokens: prev.TotalTokens,
+		TokensDelta:     curr.TotalTokens - prev.TotalTokens,
+	}
+	if prev.TotalTokens > 0 {
+		diff.TokensDeltaBPS = int(math.Round(float64(diff.TokensDelta) / float64(prev.TotalTokens) * 10000))
 	}
 	old := make(map[string]bool, len(prev.Results))
 	for _, r := range prev.Results {
@@ -335,11 +365,19 @@ func CompareEval(prev, curr EvalSuiteReport) EvalDiff {
 // FormatEvalMarkdown writes a shareable Markdown scorecard with progress bar and scenario table.
 func FormatEvalMarkdown(w io.Writer, rep EvalSuiteReport, diff *EvalDiff) {
 	fmt.Fprintf(w, "# Eval Report: %s (%s)\n\n", rep.Skill, rep.Mode)
-	fmt.Fprintf(w, "`%s`  **%d/%d passed**  (%s)\n\n",
+	summary := fmt.Sprintf("`%s`  **%d/%d passed**  (%s)",
 		ansi.ProgressBar(rep.PassRate, 20), rep.Passed, rep.Total, ansi.FormatDurationMS(rep.DurationMS))
+	if rep.TotalTokens > 0 {
+		summary += fmt.Sprintf("  tokens: `%d`", rep.TotalTokens)
+	}
+	fmt.Fprintf(w, "%s\n\n", summary)
 	if diff != nil {
-		fmt.Fprintf(w, "Baseline delta: pass `%+.1f%%`, latency `%+.0fms` (regressions: %d, improvements: %d)\n\n",
-			diff.PassRateDelta, diff.DurationDeltaMS, len(diff.Regressions), len(diff.Improvements))
+		tokNote := ""
+		if diff.PrevTotalTokens > 0 || rep.TotalTokens > 0 {
+			tokNote = fmt.Sprintf(", tokens `%+d`", diff.TokensDelta)
+		}
+		fmt.Fprintf(w, "Baseline delta: pass `%+.1f%%`, latency `%+.0fms`%s (regressions: %d, improvements: %d)\n\n",
+			diff.PassRateDelta, diff.DurationDeltaMS, tokNote, len(diff.Regressions), len(diff.Improvements))
 	}
 	fmt.Fprintln(w, "| Scenario | Type | Verdict | Duration | Details |")
 	fmt.Fprintln(w, "| --- | --- | --- | --- | --- |")
@@ -460,7 +498,7 @@ func ExecuteEvalDocs(
 			item.Diff = &d
 		}
 		if save && rep.Total > 0 {
-			saved, err := SaveEvalReport(stateDir, rep)
+			saved, err := SaveEvalArchive(stateDir, rep, rep.Failed == 0 && rep.NotRun == 0)
 			if err != nil {
 				return nil, false, fmt.Errorf("save eval baseline for %s: %w", doc.Name, err)
 			}
@@ -506,8 +544,14 @@ func evalSuiteSpan(t ansi.Theme, rep EvalSuiteReport, diff *EvalDiff, verbose bo
 	}
 	bar := ansi.ProgressBar(rep.PassRate, 16)
 	detail := fmt.Sprintf("%s (%d/%d)", bar, rep.Passed, rep.Total)
+	if rep.TotalTokens > 0 {
+		detail += fmt.Sprintf("  %dtok", rep.TotalTokens)
+	}
 	if diff != nil {
 		detail += fmt.Sprintf("  delta:%+.0f%% %+.0fms", diff.PassRateDelta, diff.DurationDeltaMS)
+		if diff.TokensDelta != 0 {
+			detail += fmt.Sprintf(" %+dtok", diff.TokensDelta)
+		}
 	}
 	root := &ansi.SpanNode{
 		Label: rep.Skill, Kind: "eval:" + rep.Mode, Status: st, DurationMS: rep.DurationMS, Detail: detail,
@@ -557,55 +601,4 @@ func compactStageCounts(stages []workflow.StageReport) string {
 		return fmt.Sprintf(" (%d stages)", ran)
 	}
 	return fmt.Sprintf(" (%d ran, %d skipped)", ran, skipped)
-}
-
-// NewEngine wires a read-only workflow.Engine backed by OpenMemory for scenario evaluation.
-func NewEngine(
-	ctx context.Context, base subagents.LaunchSpec, tools capability.ToolInvoker,
-	resolve func(context.Context, route.Overlay) (route.Resolved, error), builtins map[string]workflow.Handler,
-) (*workflow.Engine, func()) {
-	base.Workdir = workflow.ResolveWorkdir(base.Workdir)
-	sharedMem, closeMem := OpenMemory(ctx, "")
-	eng := &workflow.Engine{
-		Base:        base,
-		Concurrency: 5,
-		Memory:      sharedMem,
-		Tools:       tools,
-		Resolve:     resolve,
-		Builtins:    builtins,
-		Load:        func(_ context.Context, name string) (*skilldoc.Doc, error) { return workflow.LoadDoc(name) },
-	}
-	return eng, closeMem
-}
-
-// OpenMemory opens the read-only memory bank or dbsqlx backend with session working memory.
-func OpenMemory(ctx context.Context, sessionID string) (memo.Store, func()) {
-	if provider := strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_PROVIDER")); provider != "" && provider != string(dbsqlx.ProviderSQLite) {
-		cfg := dbsqlx.BackendConfig{
-			Provider:   dbsqlx.ProviderKind(provider),
-			Connection: strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_CONNECTION")),
-			ReadOnly:   true,
-			Embedding: dbsqlx.EmbeddingConfig{
-				Provider: strings.TrimSpace(os.Getenv("CLAUDE_EMBED_PROVIDER")),
-				Model:    strings.TrimSpace(os.Getenv("CLAUDE_EMBED_MODEL")),
-				BaseURL:  strings.TrimSpace(os.Getenv("CLAUDE_EMBED_BASE_URL")),
-			},
-		}
-		if backend, err := dbsqlx.Open(ctx, cfg); err == nil {
-			return backend, func() { _ = backend.Close() }
-		}
-	}
-	var base memo.Store
-	closeBase := func() {}
-	if memDir, dbPath := bank.DefaultPaths(); dbPath != "" {
-		if store, err := bank.OpenReadOnlyContext(ctx, memDir, dbPath); err == nil {
-			base = store
-			closeBase = func() { _ = store.Close() }
-		}
-	}
-	sessionDir := ""
-	if strings.TrimSpace(sessionID) != "" {
-		sessionDir = filepath.Join(paths.StateDir(), "memory", "sessions")
-	}
-	return bank.NewWorkingMemory(base, sessionDir), closeBase
 }

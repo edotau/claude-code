@@ -130,12 +130,12 @@ func discoverVerifyFiles(ctx context.Context, root string, opts VerifyOptions) (
 		return normalizeVerifyPaths(root, opts.Paths), "paths", nil
 	}
 	base := cmp.Or(strings.TrimSpace(opts.Base), "main")
-	tracked, err := ChangedSinceBase(ctx, root, base)
+	if all, err := ChangedSinceBase(ctx, root, base); err == nil {
+		return all, "touched", nil
+	}
+	tracked, err := proc.GitNUL(ctx, root, "--no-optional-locks", "diff", "--name-only", "-z", "HEAD", "--")
 	if err != nil {
-		tracked, err = proc.GitNUL(ctx, root, "--no-optional-locks", "diff", "--name-only", "-z", "HEAD", "--")
-		if err != nil {
-			return nil, "", err
-		}
+		return nil, "", err
 	}
 	untracked, _ := proc.GitNUL(ctx, root, "--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z")
 	all := append(tracked, untracked...)

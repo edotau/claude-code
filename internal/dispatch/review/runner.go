@@ -19,6 +19,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
@@ -90,6 +91,7 @@ type ReviewOutput struct {
 	Route    route.Resolved
 	Dispatch ids.DispatchID
 	Partial  bool
+	Usage    meter.Usage
 }
 
 type reviewResult struct {
@@ -183,7 +185,8 @@ func runOneReviewer(
 	res.judgment.DurationMS = elapsed
 	emit(ReviewEvent{
 		Kind: "reviewer_done", Family: p.Family, Lens: p.Lens, Shard: p.Shard,
-		Verdict: res.judgment.Verdict, Findings: len(res.findings), ElapsedMS: elapsed, Error: res.judgment.Error,
+		Verdict: res.judgment.Verdict, Findings: len(res.findings), ElapsedMS: elapsed,
+		Usage: res.judgment.Usage, Error: res.judgment.Error,
 	})
 	return res
 }
@@ -229,6 +232,7 @@ func runReviewer(ctx context.Context, exec ReviewerExec, prompt ReviewPrompt, st
 		output, err := exec.RunReview(ctx, prompt)
 		result.judgment.Route, result.judgment.Dispatch = output.Route, output.Dispatch
 		result.judgment.Partial = output.Partial
+		result.judgment.Usage = result.judgment.Usage.Add(output.Usage)
 		if err == nil {
 			err = verifyFamily(prompt, output)
 		}

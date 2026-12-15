@@ -55,14 +55,19 @@ type BenchDriver interface {
 
 // BenchMetric holds one averaged benchmark measurement across count repetitions.
 type BenchMetric struct {
-	Target      string    `json:"target"`
-	Name        string    `json:"name"`
-	Iterations  int64     `json:"iterations"`
-	NsPerOp     float64   `json:"ns_per_op"`
-	BytesPerOp  int64     `json:"bytes_per_op"`
-	AllocsPerOp int64     `json:"allocs_per_op"`
-	SamplesNs   []float64 `json:"samples_ns,omitempty"`
-	MedianNsOp  float64   `json:"median_ns_op,omitempty"`
+	Target            string    `json:"target"`
+	Name              string    `json:"name"`
+	Iterations        int64     `json:"iterations"`
+	NsPerOp           float64   `json:"ns_per_op"`
+	BytesPerOp        int64     `json:"bytes_per_op"`
+	AllocsPerOp       int64     `json:"allocs_per_op"`
+	TokensPerOp       float64   `json:"tokens_per_op,omitempty"`
+	InputTokensOp     float64   `json:"input_tokens_op,omitempty"`
+	OutputTokensOp    float64   `json:"output_tokens_op,omitempty"`
+	CacheReadTokensOp float64   `json:"cache_read_tokens_op,omitempty"`
+	SamplesNs         []float64 `json:"samples_ns,omitempty"`
+	SamplesTokens     []float64 `json:"samples_tokens,omitempty"`
+	MedianNsOp        float64   `json:"median_ns_op,omitempty"`
 }
 
 // BenchRun is one driver measurement: head rows, and base rows when base and head samples were interleaved.
@@ -76,15 +81,18 @@ type BenchRun struct {
 
 // BenchComparison is one matched base/head benchmark pair with its deltas, p-value and class.
 type BenchComparison struct {
-	Target        string  `json:"target"`
-	Name          string  `json:"name"`
-	BaseNsOp      float64 `json:"base_ns_op"`
-	HeadNsOp      float64 `json:"head_ns_op"`
-	NsDeltaBPS    int     `json:"ns_delta_bps"`
-	BytesDeltaBPS int     `json:"bytes_delta_bps"`
-	PValue        float64 `json:"p_value"`
-	Touched       bool    `json:"touched"`
-	Class         string  `json:"class"`
+	Target         string  `json:"target"`
+	Name           string  `json:"name"`
+	BaseNsOp       float64 `json:"base_ns_op"`
+	HeadNsOp       float64 `json:"head_ns_op"`
+	NsDeltaBPS     int     `json:"ns_delta_bps"`
+	BytesDeltaBPS  int     `json:"bytes_delta_bps"`
+	BaseTokensOp   float64 `json:"base_tokens_op,omitempty"`
+	HeadTokensOp   float64 `json:"head_tokens_op,omitempty"`
+	TokensDeltaBPS int     `json:"tokens_delta_bps,omitempty"`
+	PValue         float64 `json:"p_value"`
+	Touched        bool    `json:"touched"`
+	Class          string  `json:"class"`
 }
 
 // HostLoad is a snapshot of other work on the host: proxy in-flight requests, leases and running dispatches.
@@ -104,32 +112,40 @@ func (h HostLoad) Busy() bool {
 // buildsBase reports a baseline call: base binaries are built only when no baseline rows were handed in.
 func (o BenchOptions) buildsBase() bool { return o.BuildBase && len(o.BaselineMetrics) == 0 }
 
+// tracksTokens reports whether token-usage deltas participate in regression and improvement checks.
+func (o BenchOptions) tracksTokens() bool { return o.TrackTokens || o.MaxTokenRegressBPS > 0 }
+
+// tokenRegressCap returns the configured token regression cap, falling back to MaxRegressBPS.
+func (o BenchOptions) tokenRegressCap() int { return cmp.Or(o.MaxTokenRegressBPS, o.MaxRegressBPS) }
+
 // HostProbe reads the current host load; a nil probe means the host is never seen as busy.
 type HostProbe func(ctx context.Context) HostLoad
 
 // BenchOptions configures one RunBench execution and optional baseline comparison.
 type BenchOptions struct {
-	Root            string
-	StateDir        string
-	Suite           string
-	Lang            BenchLang
-	Targets         []string
-	Filter          string
-	BenchTime       string
-	BenchCmd        string
-	Count           int
-	Short           bool
-	CompareLatest   bool
-	Save            bool
-	DeltaBPS        int
-	MaxRegressBPS   int
-	BaselineMetrics []BenchMetric
-	Timeout         time.Duration
-	BuildBase       bool
-	ChangedFiles    []string
-	QuiesceWait     time.Duration
-	PersistMetrics  []BenchMetric
-	Probe           HostProbe
+	Root               string
+	StateDir           string
+	Suite              string
+	Lang               BenchLang
+	Targets            []string
+	Filter             string
+	BenchTime          string
+	BenchCmd           string
+	Count              int
+	Short              bool
+	CompareLatest      bool
+	Save               bool
+	DeltaBPS           int
+	MaxRegressBPS      int
+	TrackTokens        bool
+	MaxTokenRegressBPS int
+	BaselineMetrics    []BenchMetric
+	Timeout            time.Duration
+	BuildBase          bool
+	ChangedFiles       []string
+	QuiesceWait        time.Duration
+	PersistMetrics     []BenchMetric
+	Probe              HostProbe
 }
 
 // BenchReport summarizes measured throughput, allocations, hotspots, deltas, and convergence.
@@ -143,15 +159,19 @@ type BenchReport struct {
 	GeomeanNsOp         float64           `json:"geomean_ns_op"`
 	TotalBytesOp        int64             `json:"total_bytes_op"`
 	TotalAllocsOp       int64             `json:"total_allocs_op"`
+	TrackTokens         bool              `json:"track_tokens,omitempty"`
+	TotalTokensOp       float64           `json:"total_tokens_op"`
 	Hotspots            []string          `json:"hotspots"`
 	Metrics             []BenchMetric     `json:"metrics"`
 	Compared            bool              `json:"compared"`
 	NsDeltaBPS          int               `json:"ns_delta_bps"`
 	BytesDeltaBPS       int               `json:"bytes_delta_bps"`
 	AllocsDeltaBPS      int               `json:"allocs_delta_bps"`
+	TokensDeltaBPS      int               `json:"tokens_delta_bps"`
 	NsDeltaPct          float64           `json:"ns_delta_pct"`
 	BytesDeltaPct       float64           `json:"bytes_delta_pct"`
 	AllocsDeltaPct      float64           `json:"allocs_delta_pct"`
+	TokensDeltaPct      float64           `json:"tokens_delta_pct,omitempty"`
 	Improved            []string          `json:"improved"`
 	RegressedBenchmarks []string          `json:"regressed_benchmarks"`
 	ImprovedAny         bool              `json:"improved_any"`
@@ -383,6 +403,7 @@ func scopeBenchTargets(ctx context.Context, opts *BenchOptions, lang BenchLang, 
 
 func assembleBenchReport(lang BenchLang, opts BenchOptions, run BenchRun, touched map[string]bool, started time.Time) BenchReport {
 	rep := buildBenchReport(lang, opts.Suite, run.Targets, run.Head, started)
+	rep.TrackTokens = opts.tracksTokens()
 	rep.Interleaved = run.Interleaved
 	applyBenchComparison(&rep, run, opts, touched)
 	return rep
@@ -408,7 +429,7 @@ func buildBenchReport(lang BenchLang, suite string, targets []string, metrics []
 	if metrics == nil {
 		metrics = []BenchMetric{}
 	}
-	geo, bytesSum, allocsSum := summarizeBenchMetrics(metrics)
+	geo, bytesSum, allocsSum, tokensSum := summarizeBenchMetrics(metrics)
 	return BenchReport{
 		Schema:              1,
 		Lang:                string(lang),
@@ -419,6 +440,7 @@ func buildBenchReport(lang BenchLang, suite string, targets []string, metrics []
 		GeomeanNsOp:         round2(geo),
 		TotalBytesOp:        bytesSum,
 		TotalAllocsOp:       allocsSum,
+		TotalTokensOp:       round2(tokensSum),
 		Hotspots:            topBenchHotspots(metrics, maxBenchHotspots),
 		Metrics:             metrics,
 		Improved:            []string{},
@@ -430,7 +452,7 @@ func buildBenchReport(lang BenchLang, suite string, targets []string, metrics []
 	}
 }
 
-func summarizeBenchMetrics(metrics []BenchMetric) (geomean float64, bytesSum, allocsSum int64) {
+func summarizeBenchMetrics(metrics []BenchMetric) (geomean float64, bytesSum, allocsSum int64, tokensSum float64) {
 	var logSum float64
 	var pos int
 	for _, m := range metrics {
@@ -440,11 +462,12 @@ func summarizeBenchMetrics(metrics []BenchMetric) (geomean float64, bytesSum, al
 		}
 		bytesSum += m.BytesPerOp
 		allocsSum += m.AllocsPerOp
+		tokensSum += m.TokensPerOp
 	}
 	if pos > 0 {
 		geomean = math.Exp(logSum / float64(pos))
 	}
-	return geomean, bytesSum, allocsSum
+	return geomean, bytesSum, allocsSum, tokensSum
 }
 
 func topBenchHotspots(metrics []BenchMetric, limit int) []string {
@@ -456,13 +479,21 @@ func topBenchHotspots(metrics []BenchMetric, limit int) []string {
 		if ordered[i].NsPerOp != ordered[j].NsPerOp {
 			return ordered[i].NsPerOp > ordered[j].NsPerOp
 		}
-		return ordered[i].BytesPerOp > ordered[j].BytesPerOp
+		if ordered[i].BytesPerOp != ordered[j].BytesPerOp {
+			return ordered[i].BytesPerOp > ordered[j].BytesPerOp
+		}
+		return ordered[i].TokensPerOp > ordered[j].TokensPerOp
 	})
 	if len(ordered) > limit {
 		ordered = ordered[:limit]
 	}
 	out := make([]string, 0, len(ordered))
 	for _, m := range ordered {
+		if m.TokensPerOp > 0 {
+			out = append(out, fmt.Sprintf("%s:%s (%.1f ns/op, %d B/op, %d allocs/op, %.1f tokens/op)",
+				shortBenchTarget(m.Target), m.Name, m.NsPerOp, m.BytesPerOp, m.AllocsPerOp, m.TokensPerOp))
+			continue
+		}
 		out = append(out, fmt.Sprintf("%s:%s (%.1f ns/op, %d B/op, %d allocs/op)",
 			shortBenchTarget(m.Target), m.Name, m.NsPerOp, m.BytesPerOp, m.AllocsPerOp))
 	}
@@ -508,7 +539,7 @@ func applyBenchComparison(rep *BenchReport, run BenchRun, opts BenchOptions, tou
 	if len(rep.Comparisons) == 0 {
 		return
 	}
-	finalizeBenchDelta(rep, pairs, opts.DeltaBPS)
+	finalizeBenchDelta(rep, pairs, opts)
 }
 
 type benchPair struct{ base, head BenchMetric }
@@ -524,23 +555,26 @@ func classifyBenchPair(rep *BenchReport, prev, curr BenchMetric, touched bool, o
 	c := BenchComparison{
 		Target: curr.Target, Name: curr.Name, BaseNsOp: centralNs(prev), HeadNsOp: centralNs(curr),
 		BytesDeltaBPS: intDeltaBPS(prev.BytesPerOp, curr.BytesPerOp), Touched: touched,
-		PValue: round4(mannWhitneyP(prev.SamplesNs, curr.SamplesNs)),
+		BaseTokensOp: prev.TokensPerOp, HeadTokensOp: curr.TokensPerOp,
+		TokensDeltaBPS: tokenDeltaBPS(prev.TokensPerOp, curr.TokensPerOp),
+		PValue:         round4(mannWhitneyP(prev.SamplesNs, curr.SamplesNs)),
 	}
 	c.NsDeltaBPS = floatDeltaBPS(c.BaseNsOp, c.HeadNsOp)
 	significant := c.PValue < 0 || c.PValue < significanceAlpha
-	label := shortBenchTarget(curr.Target) + ":" + curr.Name
-	desc := fmt.Sprintf("%s (%+.1f%% ns, %+.1f%% B, p=%.3f)", label, float64(c.NsDeltaBPS)/100, float64(c.BytesDeltaBPS)/100, c.PValue)
+	tokRegressed := opts.tracksTokens() && (prev.TokensPerOp > 0 || curr.TokensPerOp > 0) && c.TokensDeltaBPS > opts.tokenRegressCap()
+	tokImproved := opts.tracksTokens() && prev.TokensPerOp > 0 && c.TokensDeltaBPS <= -opts.DeltaBPS
+	desc := formatBenchComparisonDesc(c, opts.tracksTokens())
 	switch {
-	case (c.NsDeltaBPS > opts.MaxRegressBPS || c.BytesDeltaBPS > opts.MaxRegressBPS) && !touched:
+	case (c.NsDeltaBPS > opts.MaxRegressBPS || c.BytesDeltaBPS > opts.MaxRegressBPS || tokRegressed) && !touched:
 		c.Class = "untouched"
 		rep.UntouchedNoisy = append(rep.UntouchedNoisy, desc)
-	case c.BytesDeltaBPS > opts.MaxRegressBPS, c.NsDeltaBPS > opts.MaxRegressBPS && significant:
+	case c.BytesDeltaBPS > opts.MaxRegressBPS || tokRegressed || (c.NsDeltaBPS > opts.MaxRegressBPS && significant):
 		c.Class = "regressed"
 		rep.RegressedBenchmarks = append(rep.RegressedBenchmarks, desc)
 	case c.NsDeltaBPS > opts.MaxRegressBPS:
 		c.Class = "inconclusive"
 		rep.Inconclusive = append(rep.Inconclusive, desc)
-	case touched && ((c.NsDeltaBPS <= -opts.DeltaBPS && significant) || c.BytesDeltaBPS <= -opts.DeltaBPS):
+	case touched && ((c.NsDeltaBPS <= -opts.DeltaBPS && significant) || c.BytesDeltaBPS <= -opts.DeltaBPS || tokImproved):
 		c.Class = "improved"
 		rep.Improved = append(rep.Improved, desc)
 	default:
@@ -549,23 +583,37 @@ func classifyBenchPair(rep *BenchReport, prev, curr BenchMetric, touched bool, o
 	return c
 }
 
-func finalizeBenchDelta(rep *BenchReport, pairs []benchPair, deltaBPS int) {
-	var baseNs, headNs, baseB, headB, baseA, headA []float64
+func formatBenchComparisonDesc(c BenchComparison, trackTokens bool) string {
+	label := shortBenchTarget(c.Target) + ":" + c.Name
+	if trackTokens || c.BaseTokensOp > 0 || c.HeadTokensOp > 0 {
+		return fmt.Sprintf("%s (%+.1f%% ns, %+.1f%% B, %+.1f%% tok, p=%.3f)",
+			label, float64(c.NsDeltaBPS)/100, float64(c.BytesDeltaBPS)/100, float64(c.TokensDeltaBPS)/100, c.PValue)
+	}
+	return fmt.Sprintf("%s (%+.1f%% ns, %+.1f%% B, p=%.3f)",
+		label, float64(c.NsDeltaBPS)/100, float64(c.BytesDeltaBPS)/100, c.PValue)
+}
+
+func finalizeBenchDelta(rep *BenchReport, pairs []benchPair, opts BenchOptions) {
+	var baseNs, headNs, baseB, headB, baseA, headA, baseT, headT []float64
 	for _, p := range pairs {
 		baseNs, headNs = append(baseNs, centralNs(p.base)), append(headNs, centralNs(p.head))
 		baseB, headB = append(baseB, float64(p.base.BytesPerOp)), append(headB, float64(p.head.BytesPerOp))
 		baseA, headA = append(baseA, float64(p.base.AllocsPerOp)), append(headA, float64(p.head.AllocsPerOp))
+		baseT, headT = append(baseT, p.base.TokensPerOp), append(headT, p.head.TokensPerOp)
 	}
 	rep.Compared = true
 	rep.NsDeltaBPS = geomeanRatioBPS(baseNs, headNs)
 	rep.BytesDeltaBPS = geomeanRatioBPS(baseB, headB)
 	rep.AllocsDeltaBPS = geomeanRatioBPS(baseA, headA)
+	rep.TokensDeltaBPS = geomeanRatioBPS(baseT, headT)
 	rep.NsDeltaPct = round2(float64(rep.NsDeltaBPS) / 100)
 	rep.BytesDeltaPct = round2(float64(rep.BytesDeltaBPS) / 100)
 	rep.AllocsDeltaPct = round2(float64(rep.AllocsDeltaBPS) / 100)
+	rep.TokensDeltaPct = round2(float64(rep.TokensDeltaBPS) / 100)
 	rep.Regressed = len(rep.RegressedBenchmarks) > 0
+	tokImproved := opts.tracksTokens() && rep.TokensDeltaBPS <= -opts.DeltaBPS
 	rep.ImprovedAny = !rep.Regressed &&
-		(len(rep.Improved) > 0 || rep.BytesDeltaBPS <= -deltaBPS || rep.AllocsDeltaBPS <= -deltaBPS)
+		(len(rep.Improved) > 0 || rep.BytesDeltaBPS <= -opts.DeltaBPS || rep.AllocsDeltaBPS <= -opts.DeltaBPS || tokImproved)
 	rep.Converged = !rep.ImprovedAny && !rep.Regressed
 }
 
@@ -637,6 +685,18 @@ func mergeBenchSamples(dst, extra []BenchMetric) []BenchMetric {
 		out[i].SamplesNs = samples
 		out[i].NsPerOp = round2(sum / float64(len(samples)))
 		out[i].MedianNsOp = round2(medianFloat(samples))
+		if len(out[i].SamplesTokens) > 0 || len(m.SamplesTokens) > 0 {
+			ts := append(append([]float64(nil), out[i].SamplesTokens...), m.SamplesTokens...)
+			if limit := 2 * maxBenchCount; len(ts) > limit {
+				ts = ts[len(ts)-limit:]
+			}
+			var tsum float64
+			for _, v := range ts {
+				tsum += v
+			}
+			out[i].SamplesTokens = ts
+			out[i].TokensPerOp = round2(tsum / float64(len(ts)))
+		}
 	}
 	return out
 }
@@ -692,7 +752,7 @@ func (commandBenchDriver) RunBench(ctx context.Context, root string, opts BenchO
 			return BenchRun{}, fmt.Errorf("bench_cmd failed: %s", tailProcOutput(res, err))
 		}
 		walls = append(walls, elapsedNs)
-		all = append(all, parseCommandBenchOutput(string(res.Stdout))...)
+		all = append(all, parseCommandBenchOutput(string(res.Stdout), elapsedNs)...)
 	}
 	targets := opts.Targets
 	if len(targets) == 0 {
@@ -736,14 +796,12 @@ func (commandBenchDriver) RunVerify(ctx context.Context, root string, opts Verif
 	}, nil
 }
 
-func parseCommandBenchOutput(stdout string) []BenchMetric {
+func parseCommandBenchOutput(stdout string, elapsedNs float64) []BenchMetric {
 	var out []BenchMetric
 	for line := range strings.SplitSeq(stdout, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}") {
-			var m BenchMetric
-			if json.Unmarshal([]byte(trimmed), &m) == nil && m.Name != "" && m.NsPerOp > 0 {
-				m.Target = cmp.Or(m.Target, "command")
+			if m, ok := parseCommandJSONMetric(trimmed, elapsedNs); ok {
 				out = append(out, m)
 				continue
 			}
@@ -752,7 +810,92 @@ func parseCommandBenchOutput(stdout string) []BenchMetric {
 			out = append(out, m)
 		}
 	}
+	if len(out) == 0 {
+		if m, ok := parseCommandJSONMetric(strings.TrimSpace(stdout), elapsedNs); ok {
+			out = append(out, m)
+		}
+	}
 	return out
+}
+
+func parseCommandJSONMetric(raw string, elapsedNs float64) (BenchMetric, bool) {
+	if !strings.HasPrefix(raw, "{") || !strings.HasSuffix(raw, "}") {
+		return BenchMetric{}, false
+	}
+	var m BenchMetric
+	if json.Unmarshal([]byte(raw), &m) == nil && m.Name != "" && (m.NsPerOp > 0 || m.TokensPerOp > 0) {
+		m.Target = cmp.Or(m.Target, "command")
+		if m.NsPerOp <= 0 {
+			m.NsPerOp = round2(elapsedNs)
+		}
+		if m.Iterations <= 0 {
+			m.Iterations = 1
+		}
+		if m.TokensPerOp <= 0 {
+			if u, ok := parseUsageEnvelopeJSON(raw, elapsedNs); ok {
+				m.TokensPerOp, m.InputTokensOp = u.TokensPerOp, u.InputTokensOp
+				m.OutputTokensOp, m.CacheReadTokensOp = u.OutputTokensOp, u.CacheReadTokensOp
+			}
+		}
+		return m, true
+	}
+	return parseUsageEnvelopeJSON(raw, elapsedNs)
+}
+
+type usageJSON struct {
+	InputTokens      int64 `json:"input_tokens"`
+	OutputTokens     int64 `json:"output_tokens"`
+	CacheReadTokens  int64 `json:"cache_read_tokens"`
+	CacheWriteTokens int64 `json:"cache_creation_tokens"`
+}
+
+func (u usageJSON) total() int64 {
+	return u.InputTokens + u.OutputTokens + u.CacheReadTokens + u.CacheWriteTokens
+}
+
+func parseUsageEnvelopeJSON(raw string, elapsedNs float64) (BenchMetric, bool) {
+	var env struct {
+		Target      string    `json:"target"`
+		Name        string    `json:"name"`
+		Skill       string    `json:"skill"`
+		ID          string    `json:"id"`
+		NsPerOp     float64   `json:"ns_per_op"`
+		DurationMS  float64   `json:"duration_ms"`
+		TotalTokens int64     `json:"total_tokens"`
+		Usage       usageJSON `json:"usage"`
+		Report      *struct {
+			Skill       string    `json:"skill"`
+			DurationMS  float64   `json:"duration_ms"`
+			TotalTokens int64     `json:"total_tokens"`
+			Usage       usageJSON `json:"usage"`
+		} `json:"report"`
+	}
+	if json.Unmarshal([]byte(raw), &env) != nil {
+		return BenchMetric{}, false
+	}
+	u, total, durMS, name := env.Usage, env.TotalTokens, env.DurationMS, cmp.Or(env.Name, env.Skill, env.ID)
+	if u.total() == 0 && total == 0 && env.Report != nil {
+		u, total, durMS = env.Report.Usage, env.Report.TotalTokens, cmp.Or(durMS, env.Report.DurationMS)
+		name = cmp.Or(name, env.Report.Skill)
+	}
+	if sum := u.total(); sum > 0 {
+		total = sum
+	}
+	if total <= 0 {
+		return BenchMetric{}, false
+	}
+	nsOp := env.NsPerOp
+	if nsOp <= 0 && durMS > 0 {
+		nsOp = round2(durMS * 1e6)
+	}
+	if nsOp <= 0 {
+		nsOp = round2(elapsedNs)
+	}
+	return BenchMetric{
+		Target: cmp.Or(env.Target, "command"), Name: cmp.Or(name, "command"), Iterations: 1, NsPerOp: nsOp,
+		TokensPerOp: float64(total), InputTokensOp: float64(u.InputTokens),
+		OutputTokensOp: float64(u.OutputTokens), CacheReadTokensOp: float64(u.CacheReadTokens),
+	}, true
 }
 
 func splitTargetList(items []string) []string {
@@ -808,6 +951,16 @@ func floatDeltaBPS(base, curr float64) int {
 		return 0
 	}
 	return int(math.Round((curr - base) / base * 10000))
+}
+
+func tokenDeltaBPS(base, curr float64) int {
+	if base <= 0 {
+		if curr > 0 {
+			return 10000
+		}
+		return 0
+	}
+	return floatDeltaBPS(base, curr)
 }
 
 func intDeltaBPS(base, curr int64) int {

@@ -57,6 +57,13 @@ type reviewRunIn struct {
 func CollectStatic(
 	ctx context.Context, repo string, files []string, q graph.Querier, emit func(ReviewEvent),
 ) ([]subagents.Finding, *graph.CheckReport) {
+	return CollectStaticAt(ctx, repo, "", files, q, emit)
+}
+
+// CollectStaticAt runs static quality and layer checks concurrently, reading committed head when set.
+func CollectStaticAt(
+	ctx context.Context, repo, head string, files []string, q graph.Querier, emit func(ReviewEvent),
+) ([]subagents.Finding, *graph.CheckReport) {
 	started := time.Now()
 	var (
 		wg       sync.WaitGroup
@@ -67,7 +74,7 @@ func CollectStatic(
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		raw, err := SimplifyFindings(ctx, repo, files)
+		raw, err := SimplifyFindingsAt(ctx, repo, head, files)
 		if err != nil {
 			simpOut = append(simpOut, subagents.Finding{
 				Severity: status.SeverityMedium, File: repo, Line: 1,
@@ -148,7 +155,7 @@ func runReviewScopeBuiltin(
 	}()
 	go func() {
 		defer wg.Done()
-		static, check = CollectStatic(ctx, repo, files, q, nil)
+		static, check = CollectStaticAt(ctx, repo, cfg.Head, files, q, nil)
 	}()
 	wg.Wait()
 	if patchEr != nil {
@@ -265,6 +272,7 @@ func BuildRunOut(
 ) RunOut {
 	out := RunOut{
 		ID: string(rev.ID), Verdict: string(status.ReviewUnjudged),
+		TotalTokens: rev.Usage.TotalTokens(), Usage: rev.Usage,
 		Findings: []subagents.Finding{}, Review: rev,
 	}
 	if n := len(rev.Rounds); n > 0 {

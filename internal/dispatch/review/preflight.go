@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -72,6 +73,8 @@ type RunOut struct {
 	Unblocked        bool                `json:"unblocked"`
 	LoopCompleted    bool                `json:"loop_completed"`
 	Converged        bool                `json:"converged"`
+	TotalTokens      int64               `json:"total_tokens"`
+	Usage            meter.Usage         `json:"usage,omitzero"`
 	Findings         []subagents.Finding `json:"findings"`
 	Review           subagents.Review    `json:"review"`
 }

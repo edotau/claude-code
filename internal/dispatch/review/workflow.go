@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/tools/gitx"
@@ -479,8 +480,10 @@ func (st *RunState) publishRound(ctx context.Context) error {
 		}
 	}
 	st.Ledger.Base, st.Ledger.Head, st.Ledger.Cap = st.Config.Base, st.Config.Head, st.Config.Rounds
+	st.Current.Usage = sumReviewerUsage(st.Current.Reviewers)
 	st.Current.EndedAt = time.Now().UTC()
 	st.Ledger.Rounds = append(st.Ledger.Rounds, st.Current)
+	st.Ledger.Usage = sumRoundUsage(st.Ledger.Rounds)
 	st.Ledger.Judgments = append(st.Ledger.Judgments, st.Judgments...)
 	st.Ledger.Updated, st.Ledger.Reviewed = time.Now().UTC(), st.Config.Head
 	if err := WriteLedger(st.Config.StateDir, st.Ledger); err != nil {
@@ -542,6 +545,24 @@ func matchSettledFinding(cand subagents.Finding, settled []subagents.Finding) (s
 // keepsCode reports a settlement where the owner chose not to change the code; a re-raised fix or escalate stays open.
 func keepsCode(r status.Resolution) bool {
 	return r == status.ResolutionContest || r == status.ResolutionDropped || r == status.ResolutionTechdebt
+}
+
+// sumReviewerUsage totals token usage across all reviewer runs in a single round.
+func sumReviewerUsage(runs []subagents.ReviewerRun) meter.Usage {
+	var total meter.Usage
+	for _, r := range runs {
+		total = total.Add(r.Usage)
+	}
+	return total
+}
+
+// sumRoundUsage totals token usage across every persisted review round.
+func sumRoundUsage(rounds []subagents.ReviewRound) meter.Usage {
+	var total meter.Usage
+	for _, rd := range rounds {
+		total = total.Add(rd.Usage)
+	}
+	return total
 }
 
 // runParallelReviewers bridges unit tests directly onto the bulkhead-scheduled reviewer round step.

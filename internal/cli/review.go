@@ -294,7 +294,7 @@ func execReviewLoopWith(
 		if err != nil {
 			return subagents.Review{}, err
 		}
-		cfg.StaticFindings, cfg.Check = review.CollectStatic(ctx, repo, files, gb, cfg.OnEvent)
+		cfg.StaticFindings, cfg.Check = review.CollectStaticAt(ctx, repo, cfg.Head, files, gb, cfg.OnEvent)
 	}
 	cfg.Repo, cfg.StateDir, cfg.Querier = repo, paths.StateDir(), gb
 	if cfg.Jev == nil {
@@ -390,11 +390,11 @@ func (d reviewDispatcher) RunReview(ctx context.Context, p review.ReviewPrompt) 
 		if cause != nil {
 			err = fmt.Errorf("%w: %w", err, cause)
 		}
-		return review.ReviewOutput{}, err
+		return review.ReviewOutput{Usage: res.Completion.Usage}, err
 	}
 	out := review.ReviewOutput{
 		Text: res.Completion.Answer, Route: res.Completion.Route, Dispatch: res.Record.ID,
-		Partial: res.Completion.Status != status.DispatchOK,
+		Partial: res.Completion.Status != status.DispatchOK, Usage: res.Completion.Usage,
 	}
 	if hoisted.Catalog != nil {
 		if meta, ok := hoisted.Catalog.Lookup(out.Route.Model); ok {

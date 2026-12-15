@@ -285,14 +285,22 @@ func RenderReviewTree(w io.Writer, review subagents.Review) {
 			maxMS = rr.DurationMS
 		}
 	}
+	rootDetail := fmt.Sprintf("bar:%s  verdict:%s  findings:%d", review.Bar, rd.Verdict, len(rd.Findings))
+	if tok := review.Usage.TotalTokens(); tok > 0 {
+		rootDetail += fmt.Sprintf("  tokens:%d", tok)
+	}
 	root := &ansi.SpanNode{
 		Label: string(review.ID), Kind: fmt.Sprintf("round-%d/%s", rd.N, rd.Phase), Status: string(rd.Verdict),
-		DurationMS: maxMS, Detail: fmt.Sprintf("bar:%s  verdict:%s  findings:%d", review.Bar, rd.Verdict, len(rd.Findings)),
+		DurationMS: maxMS, Detail: rootDetail,
 	}
 	for _, rr := range rd.Reviewers {
+		detail := cmp.Or(rr.Route.DisplayModel(), "static")
+		if tok := rr.Usage.TotalTokens(); tok > 0 {
+			detail += fmt.Sprintf("  %dtok", tok)
+		}
 		root.Children = append(root.Children, &ansi.SpanNode{
 			Label: string(rr.Step), Kind: rr.Shard, Status: reviewerSpanStatus(rr.Status),
-			DurationMS: rr.DurationMS, Detail: cmp.Or(rr.Route.DisplayModel(), "static"),
+			DurationMS: rr.DurationMS, Detail: detail,
 		})
 	}
 	for _, f := range rd.Findings {
