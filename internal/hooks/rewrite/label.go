@@ -62,6 +62,7 @@ func NormalizeSubagentType(subagent, configDir string) (string, bool) {
 	return "claude", true
 }
 
+// handleAgent rewrites an Agent call; in auto mode it only advises, since an input change voids auto review.
 func (h *handler) handleAgent(ctx context.Context, in event.HookInput) event.HookDecision {
 	allow := event.HookDecision{Action: event.ActionAllow, Module: ModuleName}
 	rawSub := strings.TrimSpace(strField(in.ToolInput, "subagent_type"))
@@ -81,7 +82,6 @@ func (h *handler) handleAgent(ctx context.Context, in event.HookInput) event.Hoo
 		return allow
 	}
 	if in.PermissionMode == "auto" {
-		// An input change voids auto mode's review of this call and its parallel siblings; advise once per window instead.
 		var notes []string
 		if subChanged && h.claimAdvice(in, "rewrite:agent-subagent") {
 			notes = append(notes, `rewrite: use subagent_type "claude" from agents/claude.md instead of general-purpose`)
