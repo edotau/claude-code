@@ -39,5 +39,8 @@ func Tail(path string, limit int64) string {
 	if len(buf) == 0 {
 		return ""
 	}
+	if len(buf) < cap(buf)/2 {
+		return string(buf)
+	}
 	return unsafe.String(&buf[0], len(buf))
 }
