@@ -29,17 +29,9 @@ import (
 	"github.com/edotau/claude-code/internal/tools/codegraph"
 )
 
-// withProxyExtras adds the optional team table, mask socket and warm opencode pool.
-func withProxyExtras(
-	cfg daemon.Config, store *vault.Store, lazy *lazyVault, signer *auth.SessionSigner,
-) (daemon.Config, func()) {
-	overlay, _, _ := store.GetOverlay("proxy-teams")
-	if teams, err := team.Load(nil, overlay); err == nil {
-		cfg.Teams = teams
-	}
-	vaultPath := paths.VaultPath()
-	cfg.ReloadWatchPath = vaultPath
-	cfg.ReloadTeams = func() (*team.Teams, error) {
+// reloadProxyTeams reads the proxy-teams overlay from a read-only vault handle at each reload.
+func reloadProxyTeams(vaultPath string) func() (*team.Teams, error) {
+	return func() (*team.Teams, error) {
 		ro, err := OpenVaultReadOnly(context.Background(), vaultPath)
 		if err != nil {
 			return nil, err
@@ -51,6 +43,19 @@ func withProxyExtras(
 		}
 		return team.Load(nil, ov)
 	}
+}
+
+// withProxyExtras adds the optional team table, mask socket and warm opencode pool.
+func withProxyExtras(
+	cfg daemon.Config, store *vault.Store, lazy *lazyVault, signer *auth.SessionSigner,
+) (daemon.Config, func()) {
+	overlay, _, _ := store.GetOverlay("proxy-teams")
+	if teams, err := team.Load(nil, overlay); err == nil {
+		cfg.Teams = teams
+	}
+	vaultPath := paths.VaultPath()
+	cfg.ReloadWatchPath = vaultPath
+	cfg.ReloadTeams = reloadProxyTeams(vaultPath)
 	if mask, err := daemon.NewMaskServer(MaskSockPath(), lazy); err == nil {
 		mask.SetVaultAuth(newGatewayVaultAuth(lazy))
 		cfg.Mask = mask
@@ -58,6 +63,7 @@ func withProxyExtras(
 	if jevUp := proxyJevUpstream(store); jevUp != "" {
 		cfg.JevUpstream = jevUp
 	}
+	sweepCoworkersAtStart(context.Background())
 	var closers []func()
 	if pool := startDaemonOpencodePool(cfg.Addr, store, signer); pool != nil {
 		cfg.Leases = pool
@@ -225,7 +231,7 @@ func startDaemonOpencodePool(addr string, store *vault.Store, signer *auth.Sessi
 	}
 	topo := activePoolTopology(store)
 	pool := opencode.NewPool(resolved, topo.Middle.EffectiveMaxWorkers(2)).
-		WithLogger(logx.Default().Component("opencode.pool"))
+		WithLogger(logx.Default().Component("opencode.pool")).WithRecords(CoworkerDir())
 	pool.Warm(env, paths.ConfigDir())
 	return pool
 }

@@ -90,6 +90,7 @@ func startDaemonPiPool(
 		Logger:       log,
 		Instructions: PiInstructionFiles(),
 		IPC:          ipc,
+		Records:      CoworkerDir(),
 	})
 	watch.update = pool.UpdateModels
 	stopWatch := watch.start(piModelsWatchEvery, log)
