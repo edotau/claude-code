@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -310,6 +313,25 @@ func SettleInLedger(
 	return settled, err
 }
 
+// citedLine is the text at a file:line citation in repo, or "" when it cannot be read.
+func citedLine(repo, cite string) string {
+	i := strings.LastIndexByte(cite, ':')
+	line, err := strconv.Atoi(cite[i+1:])
+	rel, ok := safeRepoRelSlash(repo, cite[:max(i, 0)])
+	if err != nil || !ok {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(rel)))
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(string(raw), "\n")
+	if line < 1 || line > len(lines) {
+		return ""
+	}
+	return strings.TrimSpace(lines[line-1])
+}
+
 func settleLocked(stateDir, patchID, findingID string, res status.Resolution, cite, reason string) (subagents.Finding, error) {
 	ledger, exists, err := ReadLedger(stateDir, patchID)
 	if err != nil {
@@ -325,6 +347,9 @@ func settleLocked(stateDir, patchID, findingID string, res status.Resolution, ci
 	settled, err := Settle(target, res, cite, reason)
 	if err != nil {
 		return subagents.Finding{}, err
+	}
+	if res == status.ResolutionContest {
+		settled.CiteText = citedLine(ledger.Repo, cite)
 	}
 	ledger.Settled = append(ledger.Settled, settled)
 	refreshSettledVerdict(&ledger)

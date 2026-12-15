@@ -64,26 +64,31 @@ func (s *Store) ClaimFailure(id string, actor string) error {
 // Resolve closes an open Ask (when given an ids.AskID or resolution text) or marks a Failure as passed.
 func (s *Store) Resolve(id any, resolution ...string) error {
 	note := strings.Join(resolution, "\n")
+	askFirst := len(resolution) > 0
+	var target string
 	switch v := id.(type) {
 	case ids.AskID:
-		if err := s.ResolveAsk(v, note); err == nil || len(resolution) > 0 {
-			return err
+		if askFirst {
+			return s.ResolveAsk(v, note)
 		}
-		return s.ResolveFailure(string(v), note)
+		target, askFirst = string(v), true
 	case string:
-		if len(resolution) > 0 {
-			if err := s.ResolveAsk(ids.AskID(v), note); err == nil {
-				return nil
-			}
-			return s.ResolveFailure(v, note)
-		}
-		if err := s.ResolveFailure(v, ""); err == nil {
-			return nil
-		}
-		return s.ResolveAsk(ids.AskID(v), "")
+		target = v
 	default:
 		return fmt.Errorf("coord: unsupported resolve id type %T", id)
 	}
+	ask := func() error { return s.ResolveAsk(ids.AskID(target), note) }
+	failure := func() error { return s.ResolveFailure(target, note) }
+	first, fallback := failure, ask
+	if askFirst {
+		first, fallback = ask, failure
+	}
+	if err := first(); err != nil {
+		if fallbackErr := fallback(); fallbackErr != nil {
+			return errors.Join(err, fallbackErr)
+		}
+	}
+	return nil
 }
 
 // ResolveFailure marks the failure as passed and records any remediation note.

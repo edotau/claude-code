@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
@@ -267,6 +268,7 @@ func (r *execution) forSlice(item Slice) *execution {
 }
 
 func (r *execution) runSlice(ctx context.Context, st skilldoc.Stage, item Slice) StageReport {
+	started := time.Now()
 	child := r.forSlice(item)
 	child.base.Trace = childTrace(r.base.Trace, st.Key+"-"+item.Key)
 	sctx, finishSession := r.forkSessionScope(ctx, st.Key+"-"+item.Key)
@@ -280,6 +282,7 @@ func (r *execution) runSlice(ctx context.Context, st skilldoc.Stage, item Slice)
 		rep = child.sliceAgent(sctx, st, item)
 	}
 	finishSession(rep.Status == status.WorkPassed && !rep.NotRun)
+	rep.DurationMS = float64(time.Since(started)) / float64(time.Millisecond)
 	return rep
 }
 

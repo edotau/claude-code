@@ -27,7 +27,6 @@ type Query struct {
 	SymKind      SymbolKind `json:"sym_kind,omitempty"`
 	External     bool       `json:"external,omitempty"`
 	NoHistory    bool       `json:"no_history,omitempty"`
-	Waived       bool       `json:"waived,omitempty"`
 	ReadOnlySync bool       `json:"read_only_sync,omitempty"`
 	MaxLines     int        `json:"max_lines,omitempty"`
 	Callers      int        `json:"callers,omitempty"`

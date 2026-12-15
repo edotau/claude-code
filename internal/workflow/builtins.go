@@ -89,9 +89,8 @@ type graphOverlapsOut struct {
 }
 
 type graphCheckIn struct {
-	Root   string `json:"root"`
-	Rules  string `json:"rules"`
-	Waived bool   `json:"waived"`
+	Root  string `json:"root"`
+	Rules string `json:"rules"`
 }
 
 type graphCheckOut struct {
@@ -187,14 +186,14 @@ func registerGraphCheckBuiltins(reg *Registry, q graph.Querier) {
 			if err != nil {
 				return graphCheckOut{}, err
 			}
-			res, err := q.Query(ctx, graph.Query{Op: graph.OpCheck, Root: root, Rules: in.Rules, Waived: in.Waived}.Normalized())
+			res, err := q.Query(ctx, graph.Query{Op: graph.OpCheck, Root: root, Rules: in.Rules}.Normalized())
 			if err != nil {
 				return graphCheckOut{}, err
 			}
 			if res.Check == nil {
 				return graphCheckOut{Passed: true}, nil
 			}
-			return graphCheckOut{Passed: len(res.Check.Violations) == 0, Violations: res.Check.Violations, Waived: res.Check.Waived}, nil
+			return graphCheckOut{Passed: res.Check.Clean, Violations: res.Check.Violations, Waived: res.Check.Waived}, nil
 		})
 	RegisterTyped(reg, "graph.chunks", "split source files into declaration-aligned scout chunks",
 		func(ctx context.Context, in graphChunksIn) (graphChunksOut, error) {

@@ -135,7 +135,7 @@ func RegisterBuiltins(reg *workflow.Registry) {
 				return laneCreateOut{}, err
 			}
 			out := laneCreateOut{WorktreeDir: ln.Path, Branch: ln.Branch, Target: ln.Target, Reused: reused}
-			if len(in.Parents) > 0 {
+			if len(ln.Parents) > 0 {
 				out.ParentRef = gitx.ParentRef(ln.Name)
 			}
 			return out, nil
@@ -177,7 +177,11 @@ func registerLaneTrainAndSweep(reg *workflow.Registry) {
 			if in.Clean {
 				CleanLanded(ctx, repo, res.Landed, nil)
 			}
-			return buildTrainOut(res, in.Lane, repo), nil
+			out := buildTrainOut(res, in.Lane, repo)
+			if out.ReceiptRef == "" && in.Lane != "" {
+				return laneTrainOut{}, fmt.Errorf("lane.train: no matching receipt on target %q for lane %q", target, in.Lane)
+			}
+			return out, nil
 		})
 	workflow.RegisterTyped(reg, "lane.sweep", "remove merged worktrees whose owner process is dead",
 		func(ctx context.Context, in laneSweepIn) (laneSweepOut, error) {
@@ -196,7 +200,7 @@ func registerLaneTrainAndSweep(reg *workflow.Registry) {
 }
 
 func buildTrainOut(res TrainResult, laneName, repo string) laneTrainOut {
-	out := laneTrainOut{Result: "landed", Landed: len(res.Landed), Ejected: len(res.Ejected)}
+	out := laneTrainOut{Landed: len(res.Landed), Ejected: len(res.Ejected)}
 	for _, r := range res.Ejected {
 		if laneName == "" || string(r.Lane) == laneName {
 			out.Result = "ejected"
@@ -207,10 +211,14 @@ func buildTrainOut(res TrainResult, laneName, repo string) laneTrainOut {
 	}
 	for _, r := range res.Landed {
 		if laneName == "" || string(r.Lane) == laneName {
+			out.Result = "landed"
 			out.ReceiptRef = gitx.LandedRef(r.Lane)
 			out.LedgerPath = gitx.ReceiptPath("", repo, r.At)
 			return out
 		}
+	}
+	if laneName == "" {
+		out.Result = "landed"
 	}
 	return out
 }

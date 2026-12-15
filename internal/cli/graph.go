@@ -461,7 +461,6 @@ func runGraphCheck(ctx context.Context, gb GraphBackend, args []string, streams 
 	q := baseQuery(g, graph.OpCheck)
 	q.Targets = pos
 	q.Rules = rulesPath
-	q.Waived = waived
 	res, err := gb.Query(ctx, q)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph check: %v\n", err)

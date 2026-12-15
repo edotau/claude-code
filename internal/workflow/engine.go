@@ -370,7 +370,7 @@ func (r *execution) run(ctx context.Context) (RunReport, error) {
 		return out, err
 	}
 	states := make([]uint8, len(r.doc.Stages))
-	earlyExit, failedFast, failedStage := r.runReadyQueue(ctx, parents, critDepth, states, &out)
+	earlyExit, failedFast, failedKey := r.runReadyQueue(ctx, parents, critDepth, states, &out)
 	for i, stage := range r.doc.Stages {
 		if states[i] == stageStatePending {
 			switch {
@@ -379,10 +379,12 @@ func (r *execution) run(ctx context.Context) (RunReport, error) {
 					Key:    stage.Key,
 					Status: status.WorkSkipped,
 					NotRun: true,
-					Error:  fmt.Sprintf("skipped after stage %s failed", failedStage),
+					Error:  fmt.Sprintf("skipped after stage %s failed", failedKey),
 				}
 			case earlyExit:
 				out.Stages[i] = StageReport{Key: stage.Key, Status: status.WorkSkipped}
+			case ctx.Err() != nil:
+				out.Stages[i] = failedStage(stage.Key, ctx.Err(), true)
 			default:
 				out.Stages[i] = StageReport{Key: stage.Key, Status: status.WorkBlocked}
 			}
@@ -435,7 +437,7 @@ func validateSingleStage(st skilldoc.Stage) error {
 	}
 	for _, target := range st.Holds {
 		if target != st.Key {
-			return fmt.Errorf("unknown held stage %q", target)
+			return fmt.Errorf("stage %q holds unknown stage %q", st.Key, target)
 		}
 	}
 	if others := slices.Concat(st.Needs, refs, st.Holds); len(others) > 0 {
@@ -864,6 +866,9 @@ func indexStageDAG(stages []skilldoc.Stage) ([][]int, []int, error) {
 		return nil, nil, err
 	}
 	depths, err := computeIndexedDepths("workflow", children)
+	if cycle, ok := errors.AsType[*cycleError](err); ok {
+		return nil, nil, fmt.Errorf("%w through stage %q", err, stages[cycle.node].Key)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -909,7 +914,7 @@ func linkStageDAG(stages []skilldoc.Stage, keyIdx map[string]int) ([][]int, [][]
 		for _, target := range st.Holds {
 			tIdx, ok := keyIdx[target]
 			if !ok {
-				return nil, nil, fmt.Errorf("unknown held stage %q", target)
+				return nil, nil, fmt.Errorf("stage %q holds unknown stage %q", st.Key, target)
 			}
 			if err := addEdge(i, tIdx); err != nil {
 				return nil, nil, err

@@ -182,7 +182,13 @@ func executeScenarioTarget(
 		return skilldoc.StepResult{}, rep.Stages, rep.Usage, err
 	}
 	if rep.Status != status.WorkPassed {
-		return skilldoc.StepResult{}, rep.Stages, rep.Usage, fmt.Errorf("workflow %s finished with status %s", rep.Name, rep.Status)
+		err = fmt.Errorf("workflow %s finished with status %s", rep.Name, rep.Status)
+		for _, st := range rep.Stages {
+			if st.Error != "" && st.Status != status.WorkSkipped {
+				err = errors.Join(err, fmt.Errorf("stage %s: %s", st.Key, st.Error))
+			}
+		}
+		return skilldoc.StepResult{}, rep.Stages, rep.Usage, err
 	}
 	notRun := map[string]bool{}
 	for _, st := range rep.Stages {

@@ -10,23 +10,21 @@ import (
 
 // Contract keeps agreement data separate from a dispatch attempt's completion.
 type Contract struct {
-	Schema        int                  `json:"schema"`
-	TermPolicy    int                  `json:"term_policy,omitempty"`
-	ID            ids.ContractID       `json:"id"`
-	Trace         subagents.Trace      `json:"trace"`
-	Parent        ids.ContractID       `json:"parent,omitempty"`
-	Scope         Scope                `json:"scope"`
-	Owner         Party                `json:"owner"`
-	Terms         []Term               `json:"terms"`
-	Limits        meter.BudgetSpec     `json:"limits"`
-	Children      []ids.ContractID     `json:"children,omitempty"`
-	Holders       []ids.DispatchID     `json:"holders"`
-	Records       []subagents.Check    `json:"records,omitempty"`
-	Result        *subagents.Handback  `json:"result,omitempty"`
-	Handback      *subagents.Handback  `json:"handback,omitempty"`
-	Failed        FailReason           `json:"failed,omitempty"`
-	ExecutedTests bool                 `json:"executed_tests,omitempty"`
-	State         status.ContractState `json:"state"`
+	Schema   int                  `json:"schema"`
+	ID       ids.ContractID       `json:"id"`
+	Trace    subagents.Trace      `json:"trace"`
+	Parent   ids.ContractID       `json:"parent,omitempty"`
+	Scope    Scope                `json:"scope"`
+	Owner    Party                `json:"owner"`
+	Terms    []Term               `json:"terms"`
+	Limits   meter.BudgetSpec     `json:"limits"`
+	Children []ids.ContractID     `json:"children,omitempty"`
+	Holders  []ids.DispatchID     `json:"holders"`
+	Records  []subagents.Check    `json:"records,omitempty"`
+	Result   *subagents.Handback  `json:"result,omitempty"`
+	Handback *subagents.Handback  `json:"handback,omitempty"`
+	Failed   FailReason           `json:"failed,omitempty"`
+	State    status.ContractState `json:"state"`
 }
 
 // Scope keeps kind on the delivery unit, as in the catalog, rather than duplicating it on Contract.

@@ -49,7 +49,7 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 		w := wiring{flags: flags, unset: unset, vars: ownLoginClaudeModel(t, parent)}
 		switch t.Agent {
 		case route.AgentCopilot:
-			w = copilotLaunch(w, t)
+			w = copilotLaunch(w, t, parent)
 		case route.AgentCodex:
 			w = codexLaunch(w, t)
 		}
@@ -63,7 +63,7 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 	case route.AgentCodex:
 		w = codexLaunch(codexWiring(r, a, t.GUI != ""), t)
 	case route.AgentCopilot:
-		w = copilotLaunch(copilotWiring(r, a), t)
+		w = copilotLaunch(copilotWiring(r, a), t, parent)
 	case route.AgentGemini:
 		w = geminiWiring(r, a, t.Models, t.GUI != "")
 	case route.AgentOpencode:
@@ -395,9 +395,9 @@ func copilotModelID(model string) string {
 	return string(route.ModelNamingSpec{VersionSeparator: "."}.FormatServed(route.ModelID(model)))
 }
 
-// copilotLaunch pins COPILOT_HOME on every copilot launch and drops wiring flags the caller passes itself.
-func copilotLaunch(w wiring, t Target) wiring {
-	w.vars = append(w.vars, envVar{"COPILOT_HOME", paths.CopilotHome()})
+// copilotLaunch pins COPILOT_HOME, the launching env's own first, and drops wiring flags the caller passes itself.
+func copilotLaunch(w wiring, t Target, parent []string) wiring {
+	w.vars = append(w.vars, envVar{"COPILOT_HOME", cmp.Or(envLookup(parent, "COPILOT_HOME"), paths.CopilotHome())})
 	w.flags = dropPassedFlags(w.flags, t.Args, "--model", "--reasoning-effort")
 	return w
 }

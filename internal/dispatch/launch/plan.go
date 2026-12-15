@@ -150,7 +150,7 @@ func Build(t Target, a Access, parent []string) (Plan, error) {
 	if model := envLookup(env, "ANTHROPIC_MODEL"); !t.Routed() && t.Agent == route.AgentClaude && t.Model == "" {
 		t.Model = model
 	}
-	return Plan{Label: Label(t), Bin: t.Bin, Argv: argv, Env: env, Set: set, Unset: w.unset}, nil
+	return Plan{Label: Label(t), Bin: t.Bin, Argv: argv, Env: env, Set: set, Unset: slices.DeleteFunc(slices.Clone(w.unset), func(name string) bool { return slices.Contains(set, name) })}, nil
 }
 
 // dedupEnvVars collapses duplicate names last-write-wins so child env never carries two values for one key.

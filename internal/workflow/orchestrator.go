@@ -363,13 +363,21 @@ func computeIndexedDepths(label string, children [][]int) ([]int, error) {
 	return computeWeightedDepths(label, children, nil)
 }
 
+// cycleError names a node on a dependency cycle by its index; a caller that has the keys names it.
+type cycleError struct {
+	label string
+	node  int
+}
+
+func (e *cycleError) Error() string { return e.label + ": dependency cycle detected" }
+
 func computeWeightedDepths(label string, children [][]int, weights []int) ([]int, error) {
 	depths := make([]int, len(children))
 	color := make([]uint8, len(children))
 	var visit func(int) (int, error)
 	visit = func(u int) (int, error) {
 		if color[u] == 1 {
-			return 0, fmt.Errorf("%s: dependency cycle detected", label)
+			return 0, &cycleError{label: label, node: u}
 		}
 		if color[u] == 2 {
 			return depths[u], nil

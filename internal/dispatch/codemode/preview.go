@@ -33,9 +33,10 @@ func (h *Hub) PreviewGoroutines(ctx context.Context, req GoroutinesRequest) (Gor
 
 // previewer cuts text to share bytes and indexes the whole of it under one run's spill prefix.
 type previewer struct {
-	store *ctxstore.Store
-	run   string
-	share int
+	store   *ctxstore.Store
+	openErr error
+	run     string
+	share   int
 }
 
 // previewTasks returns res with each output as plain text in a script result and all text held to a share of total.
@@ -53,9 +54,9 @@ func previewTasks(ctx context.Context, res GoroutinesResult, total int) Goroutin
 	if !slices.ContainsFunc(sizes, func(n int) bool { return n > p.share }) {
 		return res
 	}
-	if st, err := openCtxStore(ctx, nil); err == nil {
-		p.store = st
-		defer func() { _ = st.Close() }()
+	p.store, p.openErr = openCtxStore(ctx, nil)
+	if p.store != nil {
+		defer func() { _ = p.store.Close() }()
 	}
 	for i := range res.Tasks {
 		t := &res.Tasks[i]
@@ -85,19 +86,23 @@ func (p previewer) text(ctx context.Context, key, s, spill string) (string, stri
 	if len(s) <= p.share {
 		return s, spill
 	}
+	spillErr := p.openErr
 	if spill == "" && p.store != nil {
-		if idx, err := p.store.Index(ctx, memo.CtxIndexRequest{
+		idx, err := p.store.Index(ctx, memo.CtxIndexRequest{
 			Schema: memo.CtxSchema, Kind: "execution", Label: "run_goroutines " + key, Path: p.run + "-" + key, Content: s,
-		}); err == nil {
-			spill = idx.Path
-		}
+		})
+		spill, spillErr = idx.Path, err
 	}
 	if spill != "" && p.share >= minCompactBytes {
 		preview, _ := ctxstore.CompactPreview(s, p.share, spill)
 		return preview, spill
 	}
 	where := cmp.Or(spill, "not indexed: context store unavailable")
-	head := strings.ToValidUTF8(s[:max(0, p.share-clipFooterBytes)], "")
+	if spill == "" && spillErr != nil {
+		where = "not indexed: " + spillErr.Error()
+	}
+	footerBytes := max(clipFooterBytes, len(fmt.Sprintf("\n[%d bytes cut; %s]", len(s), where)))
+	head := strings.ToValidUTF8(s[:max(0, p.share-footerBytes)], "")
 	return fmt.Sprintf("%s\n[%d bytes cut; %s]", head, len(s)-len(head), where), spill
 }
 

@@ -34,7 +34,6 @@ type readCursor struct {
 	Schema    int       `json:"schema"`
 	Recipient string    `json:"recipient"`
 	Seq       int64     `json:"seq"`
-	Rooms     []string  `json:"rooms,omitempty"`
 	MsgSize   int64     `json:"msg_size,omitempty"`
 	MsgModNS  int64     `json:"msg_mod_ns,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -149,7 +148,7 @@ func collectUnread(
 		if !cutoff.IsZero() && !msg.At.IsZero() && msg.At.Before(cutoff) {
 			continue
 		}
-		if matchesRecipient(msg, handle, isRoom, cur.Rooms) {
+		if matchesRecipient(msg, handle, isRoom) {
 			unread = append(unread, msg)
 		}
 	}
@@ -318,7 +317,7 @@ func parseTarget(raw string) (handle string, isRoom bool, err error) {
 	return handle, isRoom, nil
 }
 
-func matchesRecipient(msg subagents.Message, handle string, isRoom bool, rooms []string) bool {
+func matchesRecipient(msg subagents.Message, handle string, isRoom bool) bool {
 	to := strings.TrimSpace(msg.To)
 	if !isRoom && strings.EqualFold(cleanHandle(msg.From), handle) && (to == "" || strings.HasPrefix(to, "#")) {
 		return false
@@ -330,13 +329,7 @@ func matchesRecipient(msg subagents.Message, handle string, isRoom bool, rooms [
 		return strings.EqualFold(cleanHandle(to), handle)
 	}
 	if strings.HasPrefix(to, "#") {
-		roomName := cleanHandle(to)
-		if len(rooms) == 0 {
-			return true
-		}
-		return slices.ContainsFunc(rooms, func(r string) bool {
-			return strings.EqualFold(cleanHandle(r), roomName)
-		})
+		return true
 	}
 	return strings.EqualFold(cleanHandle(to), handle)
 }

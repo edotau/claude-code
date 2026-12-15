@@ -50,7 +50,7 @@ func (s *Store) Open(agreement Contract) (Contract, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := Contract{
-		Schema: SchemaVersion, TermPolicy: agreement.TermPolicy, ID: agreement.ID, Trace: agreement.Trace,
+		Schema: SchemaVersion, ID: agreement.ID, Trace: agreement.Trace,
 		Parent: agreement.Parent, Scope: agreement.Scope, Owner: agreement.Owner, Terms: agreement.Terms,
 		Limits: agreement.Limits, Holders: []ids.DispatchID{agreement.ID.Dispatch()}, State: status.ContractOpened,
 	}

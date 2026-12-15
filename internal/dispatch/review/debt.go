@@ -1,7 +1,7 @@
 package review
 
 import (
-	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"fmt"
@@ -116,15 +116,13 @@ func isDebtSourceExt(ext string) bool {
 }
 
 func countDebtMarkers(path string) int {
-	f, err := os.Open(path)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return 0
 	}
-	defer func() { _ = f.Close() }()
 	count := 0
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		if debtMarkerPattern.Match(sc.Bytes()) {
+	for line := range bytes.Lines(raw) {
+		if debtMarkerPattern.Match(line) {
 			count++
 		}
 	}
