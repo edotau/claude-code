@@ -57,7 +57,7 @@ var (
 
 // SplitSegments partitions a command string on control and pipeline operators while tracking shell syntax hazards.
 func SplitSegments(cmd string) ([]Segment, error) {
-	var segments []Segment
+	segments := make([]Segment, 0, 4)
 	var cur Segment
 	target := false // the next word names a redirect file or heredoc delimiter, so it is a token but not a word
 	for i := 0; i < len(cmd); {
@@ -90,6 +90,10 @@ func SplitSegments(cmd string) ([]Segment, error) {
 		if err != nil {
 			return nil, err
 		}
+		if cur.Tokens == nil {
+			cur.Tokens = make([]Token, 0, 4)
+			cur.Words = make([]string, 0, 4)
+		}
 		cur.Tokens = append(cur.Tokens, tok)
 		if !target {
 			cur.Words = append(cur.Words, tok.Text)
@@ -113,8 +117,15 @@ func SplitWords(cmd string) ([]string, error) {
 	if len(segments) == 0 {
 		return nil, nil
 	}
-	words := segments[0].Words
-	for _, seg := range segments[1:] {
+	if len(segments) == 1 {
+		return segments[0].Words, nil
+	}
+	n := 0
+	for _, seg := range segments {
+		n += len(seg.Words)
+	}
+	words := make([]string, 0, n)
+	for _, seg := range segments {
 		words = append(words, seg.Words...)
 	}
 	return words, nil
