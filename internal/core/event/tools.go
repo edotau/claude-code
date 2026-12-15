@@ -240,22 +240,20 @@ func (in HookInput) applyPatchText() string {
 
 // applyPatchPaths extracts unique file paths from Codex apply_patch headers.
 func (in HookInput) applyPatchPaths() []string {
-	text := in.applyPatchText()
-	if text == "" {
-		return nil
-	}
 	prefixes := [...]string{"*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: "}
 	var out []string
-	for line := range strings.SplitSeq(text, "\n") {
-		trimmed := strings.TrimRight(line, "\r")
+	in.forEachPatchLine(in.applyPatchText(), func(line string) {
+		if !strings.HasPrefix(line, "*** ") {
+			return
+		}
 		for _, pfx := range prefixes {
-			if p, ok := strings.CutPrefix(trimmed, pfx); ok {
+			if p, ok := strings.CutPrefix(line, pfx); ok {
 				if p = strings.TrimSpace(p); p != "" && !slices.Contains(out, p) {
 					out = append(out, p)
 				}
 			}
 		}
-	}
+	})
 	return out
 }
 
