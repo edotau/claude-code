@@ -128,8 +128,8 @@ export class HarnessIPCClient {
   }
 
   /** Runs one harness tool server-side; the reply carries the text the tool printed. */
-  async tool(name: string, input: unknown, timeoutMs?: number): Promise<PiIPCToolResult> {
-    return toolResultOf(await this.call('tool', { name, input }, timeoutMs))
+  async tool(name: string, input: unknown, timeoutMs?: number, cwd?: string): Promise<PiIPCToolResult> {
+    return toolResultOf(await this.call('tool', { name, input, ...(cwd ? { cwd } : {}) }, timeoutMs))
   }
 
   /** Runs one hook event through .hookd server-side and returns its decoded JSON reply. */

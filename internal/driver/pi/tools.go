@@ -79,9 +79,9 @@ func execTool(ccBin string) func(context.Context, IPCToolArgs) (IPCToolResult, e
 		}
 		cctx, cancel := context.WithTimeout(ctx, run.timeout)
 		defer cancel()
-		spec := proc.Spec{Name: run.bin, Args: run.argv, Env: os.Environ()}
-		if dir, err := os.Getwd(); err == nil {
-			spec.Dir = dir
+		spec := proc.Spec{Name: run.bin, Args: run.argv, Env: os.Environ(), Dir: args.Cwd}
+		if spec.Dir == "" {
+			spec.Dir, _ = os.Getwd()
 		}
 		if run.stdin != nil {
 			spec.Stdin = bytes.NewReader(run.stdin)

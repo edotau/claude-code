@@ -278,12 +278,13 @@ export const runPiTool = async (
   client: HarnessIPCClient,
   spec: PiToolSpec,
   input: unknown,
+  cwd?: string,
 ): Promise<PiIPCToolResult> => {
   const params = recordOf(input)
   const refusal = spec.check?.(params)
   if (refusal !== undefined) return { text: refusal, isError: true }
   try {
-    return await client.tool(spec.name, params, spec.timeoutMs)
+    return await client.tool(spec.name, params, spec.timeoutMs, cwd)
   } catch (error) {
     return { text: `${spec.name}: ${asError(error).message}`, isError: true }
   }
@@ -297,8 +298,8 @@ export const piToolDefinition = (spec: PiToolSpec, client: HarnessIPCClient): Pi
   promptSnippet: spec.promptSnippet,
   ...(spec.promptGuidelines !== undefined ? { promptGuidelines: spec.promptGuidelines } : {}),
   parameters: spec.parameters,
-  async execute(_id, params): Promise<PiToolResult> {
-    const ran = await runPiTool(client, spec, params)
+  async execute(_id, params, _signal, _onUpdate, ctx): Promise<PiToolResult> {
+    const ran = await runPiTool(client, spec, params, ctx?.cwd)
     return { content: [{ type: 'text', text: ran.text }], ...(ran.isError ? { isError: true } : {}) }
   },
 })

@@ -56,6 +56,7 @@ type IPCHookArgs struct {
 type IPCToolArgs struct {
 	Name  string          `json:"name"`
 	Input json.RawMessage `json:"input"`
+	Cwd   string          `json:"cwd,omitempty"`
 }
 
 // IPCToolResult is the text a harness tool printed and whether it failed; snake_case matches pi_ipc.ts toolResultOf.

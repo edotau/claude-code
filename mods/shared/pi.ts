@@ -265,6 +265,8 @@ export type PiToolDefinition = {
     id: string,
     params: Readonly<Record<string, unknown>>,
     signal?: PiAbortSignal,
+    onUpdate?: unknown,
+    ctx?: Pick<ExtensionContext, 'cwd'>,
   ): Promise<PiToolResult> | PiToolResult
 }
 
