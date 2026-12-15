@@ -32,6 +32,7 @@ type validateRoute struct {
 	Runner   string `json:"runner"`
 	Pool     string `json:"pool,omitempty"`
 	Provider string `json:"provider,omitempty"`
+	Fallback string `json:"fallback,omitempty"`
 }
 
 type validatePreflightOut struct {
@@ -267,6 +268,9 @@ func verifyResolvedRoute(ctx context.Context, root string, rt validateRoute) str
 		args = append(args, "--pool", rt.Pool)
 	} else if rt.Provider != "" {
 		args = append(args, "--provider", rt.Provider)
+	}
+	if rt.Fallback != "" {
+		args = append(args, "--fallback", rt.Fallback)
 	}
 	_, raw, _ := runCmdSplit(ctx, root, nil, 30*time.Second, validateBin(), args...)
 	var doc struct {

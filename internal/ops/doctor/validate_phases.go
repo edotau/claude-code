@@ -10,6 +10,9 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
 var unhealthyWorkflowRE = regexp.MustCompile(`"(?:[Vv]erdict|status)":\s*"(?:not_run|fail(?:ed)?)"|"(?:failed|not_run|regression_count)":\s*[1-9]`)
@@ -168,7 +171,11 @@ func runValidateWindows(ctx context.Context, in validatePhaseIn) (validatePhaseO
 		args = append(args, "--brief", path)
 	}
 	var errs []string
-	code, raw, errOut := runCmdSplit(ctx, in.Root, nil, 25*time.Minute, validateBin(), args...)
+	dir, err := makeScratchAvgRepo(in.RunDir, "windows")
+	if err != nil {
+		return phaseOut("windows", in.RunDir, []string{"[windows] scratch: " + err.Error()}), nil
+	}
+	code, raw, errOut := runCmdSplit(ctx, dir, nil, 25*time.Minute, validateBin(), args...)
 	if raw == "" {
 		raw = errOut
 	}
@@ -325,12 +332,21 @@ func checkPlanAndReviewVerbs(ctx context.Context, runDir string) []string {
 		}
 		_ = os.WriteFile(filepath.Join(rdir, "avg.go"), []byte(scratchAvgBug), 0o600)
 		runCmd(ctx, rdir, nil, 30*time.Second, "git", "commit", "-qam", "refactor: index loop, add Last")
-		c, o := runCmd(ctx, rdir, nil, 20*time.Minute, validateBin(), "review", "run", "--base", "HEAD~1", "--author-family", fam[1], "--families", fam[0], "--require-all", "--pool", "databricks", "--format", "json")
-		if c != 0 || !strings.Contains(o, `"verdict": "SHIP"`) || checkScratchBehaves(ctx, rdir) != "" {
+		c, o, _ := runCmdSplit(ctx, rdir, nil, 20*time.Minute, validateBin(), "review", "run", "--base", "HEAD~1", "--author-family", fam[1], "--families", fam[0], "--require-all", "--pool", "databricks", "--format", "json")
+		if c != 0 || !reviewShipped(o) || checkScratchBehaves(ctx, rdir) != "" {
 			errs = append(errs, fmt.Sprintf("[verbs] review %s: exit=%d %s", fam[0], c, tailText(o, 300)))
 		}
 	}
 	return errs
+}
+
+// reviewShipped reports whether the ledger `review run --format json` printed ends on a SHIP round.
+func reviewShipped(out string) bool {
+	var rv subagents.Review
+	if json.Unmarshal([]byte(out), &rv) != nil || len(rv.Rounds) == 0 {
+		return false
+	}
+	return rv.Rounds[len(rv.Rounds)-1].Verdict == status.ReviewShip
 }
 
 func checkCoordinationVerbs(ctx context.Context, runDir string) []string {
@@ -408,7 +424,11 @@ func dispatchCaseRoutes(ctx context.Context, phase, runDir, root string, routes 
 		_ = os.WriteFile(path, raw, 0o600)
 		args = append(args, "--brief", path)
 	}
-	code, raw, errOut := runCmdSplit(ctx, root, nil, 2*time.Hour, validateBin(), args...)
+	dir, err := makeScratchAvgRepo(runDir, phase+"-cases")
+	if err != nil {
+		return []string{"[" + phase + "] scratch: " + err.Error()}
+	}
+	code, raw, errOut := runCmdSplit(ctx, dir, nil, 2*time.Hour, validateBin(), args...)
 	if raw == "" {
 		raw = errOut
 	}
@@ -448,7 +468,7 @@ func resolveExtraPairs(ctx context.Context, root string, base []validateRoute) [
 			if used[key] {
 				continue
 			}
-			cand := validateRoute{Model: rt.Model, Agent: pair[0], Runner: pair[1], Pool: rt.Pool, Provider: rt.Provider}
+			cand := validateRoute{Model: rt.Model, Agent: pair[0], Runner: pair[1], Pool: rt.Pool, Provider: rt.Provider, Fallback: "none"}
 			if verifyResolvedRoute(ctx, root, cand) == "" {
 				out = append(out, cand)
 			}
@@ -518,6 +538,9 @@ func routeMap(rt validateRoute) map[string]any {
 	}
 	if rt.Provider != "" {
 		m["provider"] = rt.Provider
+	}
+	if rt.Fallback != "" {
+		m["fallback"] = rt.Fallback
 	}
 	return m
 }
