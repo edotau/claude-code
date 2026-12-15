@@ -42,7 +42,7 @@ func checkLive(ctx context.Context) []doctor.Finding {
 	var cells []doctor.LiveCell
 	for _, agent := range doctor.LiveAgents {
 		for _, provider := range reg.AllProviders() {
-			if provider.Disabled {
+			if provider.Disabled || provider.ID == route.ProviderAIGateway {
 				continue
 			}
 			cells = append(cells, doctor.LiveCell{Agent: agent, Provider: provider.ID, Own: doctor.OwnRunner(tbl, agent, provider.ID)})
