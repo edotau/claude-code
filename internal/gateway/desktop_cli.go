@@ -462,8 +462,12 @@ func printLaunchUsage(w io.Writer, s launchSpec) {
 	if s.verb == "anthropic" {
 		usage = append(usage, "science [--port N] [--dry-run] [claude-science args...]")
 	}
+	bare := "With no --profile or --provider the vendor CLI runs on the agent's pin, else its own login. With one,"
+	if s.provider != "" {
+		bare = "With no --profile or --provider the vendor CLI runs on its own login, never a pin. With one,"
+	}
 	verb.WriteHelpPage(w, s.verb, usage, verb.FlagItems(LaunchFlagRows(s.agent, false)), []string{
-		"With no --profile or --provider the vendor CLI runs on its own login. With one,",
+		bare,
 		"the route comes from the same plan as `gateway resolve`, through the loopback",
 		"proxy or direct as the route says. The first argument the launcher does not own,",
 		"or everything after --, goes to the vendor CLI.",

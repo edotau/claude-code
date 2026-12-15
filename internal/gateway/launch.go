@@ -87,6 +87,7 @@ func runLaunchVerb(ctx context.Context, s launchSpec, args []string, streams ver
 	if s.provider != "" && lf.provider == "" && (lf.profile != "" || lf.auth != "" || lf.oauth || lf.apiKey || lf.account != "") {
 		lf.provider = s.provider
 	}
+	lf.nativeOnly = s.provider != "" && lf.provider == "" && s.provider == nativeProviderFor(s.agent)
 	if err := checkLaunchGUI(s.agent, lf); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code %s: %v\n", s.verb, err)
 		return verb.ExitUsage
@@ -287,6 +288,7 @@ type launchFlags struct {
 	databricks    bool
 	nativeBin     string
 	usePin        bool
+	nativeOnly    bool
 	ownLogin      bool
 	modelProvider route.ProviderID
 	window        bool
@@ -573,7 +575,7 @@ func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (la
 	if selects(lf) {
 		return lf, true, nil
 	}
-	if (lf.usePin && hasAgentPin(ctx, agent, lf.vaultPath)) || hasDatabricksPin(ctx, agent, lf.vaultPath) {
+	if !lf.nativeOnly && ((lf.usePin && hasAgentPin(ctx, agent, lf.vaultPath)) || hasDatabricksPin(ctx, agent, lf.vaultPath)) {
 		return lf, true, nil
 	}
 	if agent != route.AgentClaude {
