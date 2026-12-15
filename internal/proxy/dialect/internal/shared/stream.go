@@ -70,7 +70,7 @@ func (r *Reader) Next() (Frame, error) {
 		value = bytes.TrimPrefix(value, space)
 		switch string(key) {
 		case "event":
-			frame.Event = string(value)
+			frame.Event = eventName(value)
 		case "data":
 			if hasData {
 				frame.Data = append(frame.Data, '\n')
@@ -88,6 +88,27 @@ func (r *Reader) Next() (Frame, error) {
 		return frame, nil
 	}
 	return frame, io.EOF
+}
+
+// eventName returns a shared string for common SSE event names so each frame avoids a copy.
+func eventName(b []byte) string {
+	switch string(b) {
+	case "content_block_delta":
+		return "content_block_delta"
+	case "content_block_start":
+		return "content_block_start"
+	case "content_block_stop":
+		return "content_block_stop"
+	case "message_start":
+		return "message_start"
+	case "message_delta":
+		return "message_delta"
+	case "message_stop":
+		return "message_stop"
+	case "ping":
+		return "ping"
+	}
+	return string(b)
 }
 
 func (r *Reader) Close() error {
