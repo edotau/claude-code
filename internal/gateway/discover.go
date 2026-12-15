@@ -307,22 +307,27 @@ func discoverRows(
 	if len(run) == 0 {
 		return filterDiscoverRows(slices.Clone(stored), r.in, r.group), counts, nil
 	}
-	db, err := reachdb.Open(ctx, dbPath)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer func() { _ = db.Close() }()
-	if err := db.PutAll(ctx, run); err != nil {
-		return nil, nil, err
-	}
-	PurgeLegacyDatabricksState(ctx, r.caller.reg)
-	resetReachCache()
-	clearVerifiedCooldowns(provDir, run)
-	all, err := db.List(ctx)
+	all, err := storeDiscovered(ctx, dbPath, provDir, r, run)
 	if err != nil {
 		return nil, nil, err
 	}
 	return filterDiscoverRows(all, r.in, r.group), counts, nil
+}
+
+// storeDiscovered writes run to reach.db, clears what it disproves and returns every stored row.
+func storeDiscovered(ctx context.Context, dbPath, provDir string, r *discoverRun, run []reach.Check) ([]reach.Check, error) {
+	db, err := reachdb.Open(ctx, dbPath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = db.Close() }()
+	if err := db.PutAll(ctx, run); err != nil {
+		return nil, err
+	}
+	PurgeLegacyDatabricksState(ctx, r.caller.reg)
+	resetReachCache()
+	clearVerifiedCooldowns(provDir, run)
+	return db.List(ctx)
 }
 
 // delistedChecks turns stored ok rows whose model no covered listing names any more into unserved rows.

@@ -170,7 +170,7 @@ func (c *Caller) Do(ctx context.Context, req Request) (*Response, error) {
 	authKind := cmp.Or(reach.AuthKind(t.PrincipalAuth()), profile.Auth, provider.Auth)
 	c.static.Store(t.Login, staticCredential(authKind, token.Source))
 	eff := effectiveEndpoint(t, provider, profile)
-	targetHost := cmp.Or(profile.WorkspaceHost, profile.BaseURL, eff.Host)
+	targetHost := cmp.Or(profile.BoundHost(), eff.Host)
 	if err := token.VerifyBinding(provider.ID, profile.ID, targetHost); err != nil {
 		return nil, targetError(t, ErrAuth, "binding_mismatch", "", err)
 	}

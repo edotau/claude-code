@@ -3,23 +3,66 @@ package textx
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 )
 
-// DecodeJSONObject extracts the trailing JSON object from answer, stripping a closing code fence if present.
+// answerTails are the closers a model may leave after its last JSON object: a code fence or a tool-call tag.
+var answerTails = []string{"```", "</function>", "</tool_call>", "</tool_calls>"}
+
+// DecodeJSONObject extracts the trailing JSON object from answer, past a closing code fence or tool-call tag.
 func DecodeJSONObject(answer string) (json.RawMessage, error) {
-	text := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(answer), "```"))
+	text := trimAnswerTail(answer)
 	scan := braceScan{start: -1}
 	for i := range len(text) {
-		if !scan.step(text[i], i) {
+		if !scan.step(text[i], i) || strings.TrimSpace(text[i+1:]) != "" {
 			continue
 		}
 		chunk := []byte(text[scan.start : i+1])
-		if json.Valid(chunk) && strings.TrimSpace(text[i+1:]) == "" {
+		if json.Valid(chunk) {
 			return json.RawMessage(chunk), nil
+		}
+		if fixed := escapeControls(chunk); json.Valid(fixed) {
+			return json.RawMessage(fixed), nil
 		}
 	}
 	return nil, errors.New("no trailing JSON object in answer")
+}
+
+func trimAnswerTail(answer string) string {
+	text := strings.TrimSpace(answer)
+	for {
+		cut := text
+		for _, tail := range answerTails {
+			cut = strings.TrimSpace(strings.TrimSuffix(cut, tail))
+		}
+		if cut == text {
+			return text
+		}
+		text = cut
+	}
+}
+
+// escapeControls escapes raw control characters inside JSON strings, which some models emit for tabs and newlines.
+func escapeControls(raw []byte) []byte {
+	out := make([]byte, 0, len(raw)+16)
+	quoted, escaped := false, false
+	for _, c := range raw {
+		switch {
+		case quoted && c < 0x20:
+			out = fmt.Appendf(out, "\\u%04x", c)
+			escaped = false
+			continue
+		case escaped:
+			escaped = false
+		case quoted && c == '\\':
+			escaped = true
+		case c == '"':
+			quoted = !quoted
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 type braceScan struct {
@@ -57,3 +100,50 @@ func (s *braceScan) step(c byte, at int) bool {
 	}
 	return false
 }
+
+// DecodeCall reads the last name(key=value, ...) call in answer as a JSON object, Llama 4's tool-call form.
+func DecodeCall(answer, name string) json.RawMessage {
+	at := strings.LastIndex(answer, name+"(")
+	if at < 0 {
+		return nil
+	}
+	body := answer[at+len(name)+1:]
+	out := []byte{'{'}
+	depth, key := 0, true
+	scan := braceScan{depth: 1}
+	for i := 0; i < len(body); i++ {
+		c := body[i]
+		wasQuoted := scan.quoted
+		if scan.quoted || c == '"' {
+			scan.step(c, i)
+			out = append(out, c)
+			continue
+		}
+		switch c {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth--; depth < 0 {
+				return callObject(append(out, '}'))
+			}
+		case ',':
+			key = key || depth == 0
+		}
+		if eq := strings.IndexByte(body[i:], '='); key && depth == 0 && !wasQuoted && isLetter(c) && eq > 0 {
+			out = fmt.Appendf(out, "%q:", strings.TrimSpace(body[i:i+eq]))
+			i, key = i+eq, false
+			continue
+		}
+		out = append(out, c)
+	}
+	return nil
+}
+
+func callObject(raw []byte) json.RawMessage {
+	if fixed := escapeControls(raw); json.Valid(fixed) {
+		return fixed
+	}
+	return nil
+}
+
+func isLetter(c byte) bool { return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }

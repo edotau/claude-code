@@ -227,16 +227,10 @@ func (a *Acquirer) acquire(
 }
 
 func buildTokenBinding(profile registry.ProfileSpec, tok Token) reach.AccountBinding {
-	host := firstNonEmpty(
-		strings.TrimSpace(profile.WorkspaceHost),
-		strings.TrimSpace(profile.Endpoint.Host),
-		strings.TrimSpace(profile.BaseURL),
-		strings.TrimSpace(profile.Endpoint.BaseURL),
-	)
 	return reach.AccountBinding{
 		Provider: profile.Provider,
 		Profile:  profile.ID,
-		HostURL:  host,
+		HostURL:  profile.BoundHost(),
 		Auth: reach.AccountAuth{
 			Kind:      profile.Auth,
 			Health:    reach.HealthOK,

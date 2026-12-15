@@ -26,7 +26,9 @@ func DecodeHandback(answer string) (map[string]any, error) {
 	}
 	raw, err := textx.DecodeJSONObject(text)
 	if err != nil {
-		return nil, err
+		if raw = textx.DecodeCall(text, "handback"); raw == nil {
+			return nil, err
+		}
 	}
 	var output map[string]any
 	if err := json.Unmarshal(raw, &output); err != nil {

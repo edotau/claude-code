@@ -68,6 +68,12 @@ type ProfileSpec struct {
 	Options  map[string]any  `json:"options,omitempty"`
 }
 
+// BoundHost is the one host string a credential of p is bound to and checked against, taken from the first set field.
+func (p ProfileSpec) BoundHost() string {
+	return cmp.Or(strings.TrimSpace(p.WorkspaceHost), strings.TrimSpace(p.Endpoint.Host),
+		strings.TrimSpace(p.BaseURL), strings.TrimSpace(p.Endpoint.BaseURL))
+}
+
 // Takes reports whether a request that did not name this profile may be routed to it for agent on runner.
 func (p ProfileSpec) Takes(agent route.AgentID, runner route.Runner) bool {
 	if len(p.AgentBindings) > 0 {
