@@ -155,12 +155,18 @@ func opencodeServerEncode(prev map[string]any, s MCPServer) (map[string]any, []l
 
 // OpencodeRoute is one routed OpenAI-compatible endpoint an inline OpenCode config names.
 type OpencodeRoute struct {
-	Provider string       // provider id used in model references (provider/model)
-	Base     string       // endpoint base URL
-	KeyEnv   string       // environment name holding the bearer token; the value never enters the config
-	Model    string       // default model; "" leaves the root model to OpenCode
-	Models   []string     // every model id the provider lists; Model is added when missing
-	Effort   route.Effort // reasoning effort for the build and plan agents; "" sets none
+	// Provider is the id used in model references (provider/model).
+	Provider string
+	// Base is the endpoint base URL.
+	Base string
+	// KeyEnv names the environment variable holding the bearer token; the value never enters the config.
+	KeyEnv string
+	// Model is the default model; "" leaves the root model to OpenCode.
+	Model string
+	// Models lists every model id the provider serves; Model is added when missing.
+	Models []string
+	// Effort is the reasoning effort for the build and plan agents; "" sets none.
+	Effort route.Effort
 }
 
 // Wire-native OpenCode v2 provider IDs; WireOpenAI keeps "claude-code" for config compatibility.
@@ -260,7 +266,6 @@ func OpencodeRouteConfig(r OpencodeRoute) map[string]any {
 	ref := r.Provider + "/" + r.Model
 	doc["model"] = ref
 	if r.Effort != "" {
-		// The root model keeps no variant, so the effort rides on the two primary agents a session starts in.
 		withEffort := map[string]any{"model": ref + "#" + string(r.Effort)}
 		doc["agents"] = map[string]any{"build": withEffort, "plan": withEffort}
 	}
@@ -448,8 +453,7 @@ func OpencodeBuiltinAgent(name string) bool {
 	return slices.Contains(opencodeBuiltinAgents, strings.ToLower(strings.TrimSpace(name)))
 }
 
-// OpencodeCLIUnset returns the part of mapped that cliJSON (cli.json, JSONC) does not set: a whole key, or the
-// members of an object one level down; the theme is one unit, so an owner's theme is never mixed with ours.
+// OpencodeCLIUnset returns the keys, or members one level down, of mapped that cliJSON leaves unset; theme is one unit.
 func OpencodeCLIUnset(mapped map[string]any, cliJSON []byte) map[string]any {
 	var set map[string]any
 	_ = json.Unmarshal(StripJSONC(cliJSON), &set)

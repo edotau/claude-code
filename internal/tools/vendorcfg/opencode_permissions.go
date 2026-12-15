@@ -120,7 +120,6 @@ func MapClaudeToOpencodePermissions(claudeJSON []byte, home string) ([]OpencodeP
 	if strings.EqualFold(str(perms, "defaultMode"), "bypassPermissions") {
 		rules = append(rules, OpencodePermissionRule{Action: "*", Resource: "*", Effect: "allow"})
 	}
-	// OpenCode evaluates rules last-match-wins: emit allow first, ask second, deny last.
 	rules = append(rules, mapOpencodeBucket(stringList(perms["allow"]), "allow", home)...)
 	rules = append(rules, mapOpencodeBucket(stringList(perms["ask"]), "ask", home)...)
 	rules = append(rules, mapOpencodeBucket(stringList(perms["deny"]), "deny", home)...)
