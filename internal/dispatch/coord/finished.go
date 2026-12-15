@@ -42,35 +42,39 @@ func (s *Store) PostFinished(session string, run FinishedRun) error {
 		return fmt.Errorf("coord: finished run: %w", err)
 	}
 	dir := s.finishedDir(session)
-	if err := os.MkdirAll(dir, dirPerm); err != nil {
-		return fmt.Errorf("coord: create dir %q: %w", dir, err)
-	}
-	return writeJSONAtomic(filepath.Join(dir, sanitizeToken(string(run.ID))+".json"), raw)
+	return s.withLock(func() error {
+		if err := os.MkdirAll(dir, dirPerm); err != nil {
+			return fmt.Errorf("coord: create dir %q: %w", dir, err)
+		}
+		return writeJSONAtomic(filepath.Join(dir, sanitizeToken(string(run.ID))+".json"), raw)
+	})
 }
 
-// TakeFinished returns the session's untold runs and clears them, so each is reported once.
+// TakeFinished returns the session's untold runs and clears them under the store lock, so each is reported once.
 func (s *Store) TakeFinished(session string) []FinishedRun {
 	if s.checkReady() != nil || session == "" {
 		return nil
 	}
 	dir := s.finishedDir(session)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
+	if _, err := os.Stat(dir); err != nil {
 		return nil
 	}
 	var out []FinishedRun
-	for _, e := range entries {
-		path := filepath.Join(dir, e.Name())
-		raw, err := os.ReadFile(path)
-		if err != nil || os.Remove(path) != nil {
-			continue
+	_ = s.withLock(func() error {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			path := filepath.Join(dir, e.Name())
+			raw, err := os.ReadFile(path)
+			if err != nil || os.Remove(path) != nil {
+				continue
+			}
+			var run FinishedRun
+			if json.Unmarshal(raw, &run) == nil && run.ID != "" {
+				out = append(out, run)
+			}
 		}
-		var run FinishedRun
-		if json.Unmarshal(raw, &run) == nil && run.ID != "" {
-			out = append(out, run)
-		}
-	}
-	_ = os.Remove(dir)
+		return os.Remove(dir)
+	})
 	return out
 }
 
