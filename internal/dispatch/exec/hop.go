@@ -257,6 +257,7 @@ func (r *dispatchRun) observeProgress(m subagents.StreamMsg) {
 	switch m.Kind {
 	case subagents.StreamToolUse:
 		r.rec.Evidence.ToolsObserved = true
+		r.ranCommand = r.ranCommand || mayRunCommand(m.ToolName)
 		r.rec.Evidence.ActiveTools++
 		r.rec.Evidence.LastProgress = m.Timestamp
 	case subagents.StreamToolResult:

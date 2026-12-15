@@ -122,6 +122,7 @@ type dispatchRun struct {
 	lastProgressSave time.Time
 	dirtySnap        analyze.DirtySnapshot
 	ioErrs           []error
+	ranCommand       bool
 }
 
 // Run supervises spec over hops in order; its error reports record I/O only, and Result is valid either way.

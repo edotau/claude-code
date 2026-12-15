@@ -138,6 +138,10 @@ each field to fix (`changes[0].line: want <integer>, got "12"`) and the shape to
 refuses the schema itself is asked again with the shape in the prompt. A failure message carries the problems and the
 last lines the model wrote.
 
+**A claimed check needs a command behind it.** A hand-back whose `verify` says a command passed, from a run whose tool
+calls could not have executed one, has those lines marked `(not run: no command was executed)` (`exec.markUnrun`).
+An empty turn is also continued in its own session up to four times, with or without a schema (`exec.continueEmpty`).
+
 `agents dispatch --live` keeps the session open after its turn, on `state/live/<dispatch-id>.sock`: each `agents steer`
 then runs one more turn and prints its answer, and the session closes after 10 idle minutes or on `agents cancel <id>`.
 Only agent `claude` on runner `cli` can hold one, so `--live` picks that runner when none is named; another runner prints
