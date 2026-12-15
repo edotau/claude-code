@@ -54,11 +54,10 @@ type AuthForgetter func(ctx context.Context, login route.LoginID, auth reach.Aut
 
 // Request is one send to one target; Body is already in the target's wire.
 type Request struct {
-	Target route.Resolved
-	Body   []byte
-	Header http.Header // client headers; only the forwardable ones are copied
-	Stream bool
-	// Profiles, when set, resolves this send's registry row instead of Options.Profiles (one snapshot per request).
+	Target   route.Resolved
+	Body     []byte
+	Header   http.Header
+	Stream   bool
 	Profiles Profiles
 }
 
@@ -82,13 +81,13 @@ type Options struct {
 // Caller reaches provider logins over HTTP; it is safe for concurrent use.
 type Caller struct {
 	http       *http.Client
-	http1      *http.Client // HTTP/1.1 only; selected when EndpointSpec.HTTPVersion == "1.1"
+	http1      *http.Client
 	creds      Credentials
 	profiles   Profiles
 	forget     Forgetter
 	forgetAuth AuthForgetter
 	now        func() time.Time
-	static     sync.Map // route.LoginID -> bool: the last credential Do sent came from a static source (D11)
+	static     sync.Map
 }
 
 // NewCaller builds a Caller; credentials and profiles are required.
@@ -286,8 +285,7 @@ func (c *Caller) DoBuffered(ctx context.Context, req Request, limit int64) ([]by
 	return data, resp.Header, nil
 }
 
-// Remint drops the cached token of login so the next Do mints a fresh one; false means no re-mint is possible.
-// A static credential is never re-minted: the replay would send the same refused value (D11).
+// Remint drops login's cached token so the next Do mints a fresh one; false when none (static credentials never).
 func (c *Caller) Remint(ctx context.Context, login route.LoginID) bool {
 	if c.forget == nil {
 		return false
@@ -311,8 +309,7 @@ func (c *Caller) RemintTarget(ctx context.Context, t route.Resolved) bool {
 	return c.Remint(ctx, t.Login)
 }
 
-// staticCredential reports a key or PAT read from the process env or a sealed vault entry; OAuth and M2M tokens
-// (even one sealed in the vault) and an auth command's output can change on a fresh acquire.
+// staticCredential reports a key or PAT from env or vault; OAuth, M2M and auth-command tokens can change on re-acquire.
 func staticCredential(kind reach.AuthKind, source string) bool {
 	if kind == reach.AuthOAuth || kind == reach.AuthM2M {
 		return false

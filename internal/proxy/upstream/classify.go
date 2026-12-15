@@ -57,7 +57,7 @@ type CallError struct {
 	Model      route.ModelID
 	Message    string
 	Header     http.Header
-	Gateway    meter.GatewayLimits // set on route.ProviderAIGateway or Databricks route.SurfaceGateway hops
+	Gateway    meter.GatewayLimits
 	Cause      error
 }
 
