@@ -2,10 +2,10 @@ package remember
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/bank"
@@ -232,8 +232,9 @@ func linked(hits []memo.RecallHit) []memo.RecallHit {
 func (h *handler) render(tag string, res memo.RecallResult, budget int) (string, []memo.RecallHit) {
 	open, end := "<"+tag+">\n", "Read a note at its path; more: `claude-code memory recall <terms>`\n</"+tag+">"
 	var b strings.Builder
+	b.Grow(min(budget, 2048))
 	b.WriteString(open)
-	var shown []memo.RecallHit
+	shown := make([]memo.RecallHit, 0, len(res.Hits))
 	for _, hit := range res.Hits {
 		line := h.hitLine(hit)
 		if b.Len()+len(line)+len(end) > budget {
@@ -257,16 +258,25 @@ func (h *handler) render(tag string, res memo.RecallResult, budget int) (string,
 // hitLine is one concise pointer: name, path (+ matched line span), section, truncated description, and minimal tags.
 func (h *handler) hitLine(hit memo.RecallHit) string {
 	var b strings.Builder
-	loc := filepath.Join(h.opts.MemoryDir, filepath.FromSlash(hit.Path))
+	b.Grow(len(h.opts.MemoryDir) + len(hit.Path) + len(hit.Name) + 200)
+	b.WriteString("- ")
+	b.WriteString(hit.Name)
+	b.WriteString(" · ")
+	b.WriteString(filepath.Join(h.opts.MemoryDir, filepath.FromSlash(hit.Path)))
 	if hit.StartLine > 0 && hit.EndLine >= hit.StartLine {
-		loc = fmt.Sprintf("%s#L%d-L%d", loc, hit.StartLine, hit.EndLine)
+		b.WriteString("#L")
+		b.WriteString(strconv.Itoa(hit.StartLine))
+		b.WriteString("-L")
+		b.WriteString(strconv.Itoa(hit.EndLine))
 	}
-	fmt.Fprintf(&b, "- %s · %s", hit.Name, loc)
 	if hit.Section != "" {
-		fmt.Fprintf(&b, " [§ %s]", textx.Truncate(strings.Join(strings.Fields(hit.Section), " "), 40))
+		b.WriteString(" [§ ")
+		b.WriteString(textx.Truncate(strings.Join(strings.Fields(hit.Section), " "), 40))
+		b.WriteByte(']')
 	}
 	if hit.Description != "" {
-		fmt.Fprintf(&b, " — %s", textx.Truncate(strings.Join(strings.Fields(hit.Description), " "), 140))
+		b.WriteString(" — ")
+		b.WriteString(textx.Truncate(strings.Join(strings.Fields(hit.Description), " "), 140))
 	}
 	if hit.Size > 4096 {
 		b.WriteString(" [ctx_search]")
