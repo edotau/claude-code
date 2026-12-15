@@ -156,6 +156,7 @@ func (s *Supervisor) Run(ctx context.Context, spec subagents.LaunchSpec, hops []
 		r.dirtySnap = analyze.SnapshotDirty(ctx, spec.Workdir)
 	}
 	out, tries := r.walk(ctx, hops)
+	out, tries = r.wrapUp(ctx, out, tries)
 	out, tries = r.settleAnswer(ctx, out, tries)
 	res := r.finish(ctx, out, tries, start)
 	r.flushLog()

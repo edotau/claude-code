@@ -125,6 +125,15 @@ func buildBashDecision(key, rewritten, note string, ok bool, plan timeoutPlan) e
 	return dec
 }
 
+// CompactEnv turns on rewriting a Claude Code Bash call before it runs; a changed call voids auto mode's review of it.
+const CompactEnv = "CLAUDE_CODE_RTK_REWRITE"
+
+// CompactOn reports whether the caller asked for that rewrite; it is off unless the variable says on.
+func CompactOn(getenv func(string) string) bool {
+	on, set := parseCodeMode(getenv(CompactEnv))
+	return on && set
+}
+
 // CompactCommand returns the rtk form of a Bash PreToolUse payload's command, or "" when it runs as written.
 func CompactCommand(in event.HookInput, opts Options) string {
 	h, ok := New(opts).(*handler)

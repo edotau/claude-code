@@ -22,6 +22,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/servers"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/logx"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -269,6 +270,10 @@ func WritePoolAgentDir(models []byte, hookBin string) (string, error) {
 	if err := fsx.WriteAtomic(filepath.Join(dir, "models.json"), models, 0o600); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("pi pool: write models.json: %w", err)
+	}
+	if err := fsx.WriteAtomic(filepath.Join(dir, "settings.json"), settingsJSON(subagents.LaunchSpec{}, ""), 0o600); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", fmt.Errorf("pi pool: write settings.json: %w", err)
 	}
 	if _, err := stageExtension(dir, hookBin); err != nil {
 		_ = os.RemoveAll(dir)

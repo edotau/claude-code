@@ -156,7 +156,7 @@ func (h *handle) Close() error {
 	h.closeMu.Do(func() {
 		h.finish(status.DispatchCanceled, status.ErrCanceled, "closed before completion", nil)
 		if h.session != nil {
-			if derr := h.session.Disconnect(); derr != nil {
+			if derr := h.session.Disconnect(); derr != nil && h.snapshot().Status != status.DispatchCanceled {
 				err = errors.Join(err, derr)
 			}
 		}

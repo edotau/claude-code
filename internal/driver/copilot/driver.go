@@ -67,10 +67,10 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 	}
 	h := newHandle(client, spec)
 	h.closeBridge = closeBridge
-	session, err := client.CreateSession(ctx, sessionConfig(spec))
+	session, err := openSession(ctx, client, spec)
 	if err != nil {
 		_ = h.Close()
-		return nil, fmt.Errorf("copilot create session: %w", err)
+		return nil, err
 	}
 	h.attach(session)
 	if err := h.send(ctx, spec); err != nil {
@@ -78,6 +78,27 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 		return nil, err
 	}
 	return h, nil
+}
+
+// openSession continues the session spec names, or creates one; a resume takes the same settings as a new session.
+func openSession(ctx context.Context, client *sdk.Client, spec subagents.LaunchSpec) (*sdk.Session, error) {
+	cfg := sessionConfig(spec)
+	if spec.SessionID == "" {
+		session, err := client.CreateSession(ctx, cfg)
+		if err != nil {
+			return nil, fmt.Errorf("copilot create session: %w", err)
+		}
+		return session, nil
+	}
+	session, err := client.ResumeSession(ctx, spec.SessionID, &sdk.ResumeSessionConfig{
+		Model: cfg.Model, ReasoningEffort: cfg.ReasoningEffort, WorkingDirectory: cfg.WorkingDirectory,
+		Streaming: cfg.Streaming, OnPermissionRequest: cfg.OnPermissionRequest, Provider: cfg.Provider,
+		AvailableTools: cfg.AvailableTools, SystemMessage: cfg.SystemMessage,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("copilot resume session %s: %w", spec.SessionID, err)
+	}
+	return session, nil
 }
 
 // newClient builds the SDK client; the SDK panics on a bad option set, so that becomes an error.

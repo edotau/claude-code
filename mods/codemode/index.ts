@@ -512,7 +512,7 @@ const describeMode = (ability: Ability | null): string =>
       ? `codemode: code_only — every tool goes through ${TOOL_NAME} or ${GOROUTINES_TOOL_NAME}`
       : `codemode: code_mode — ${TOOL_NAME}, ${GOROUTINES_TOOL_NAME}, and ${SLICE_TOOL_NAME} are available beside the usual tools`
 
-// The rtk form of a Bash call from `.hookd --compact-command`, the rewrite module's own rules and code-mode check.
+// The rtk form of a Bash call from `.hookd --compact-command`; empty, so unchanged, unless CLAUDE_CODE_RTK_REWRITE is on.
 export const compactBash = (host: Host): ToolRewrite => async call => {
   if (call.name !== 'Bash' || !isObject(call.input) || typeof call.input['command'] !== 'string') return undefined
   const bin = await hookdBinary(host)

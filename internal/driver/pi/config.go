@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/subagents"
@@ -104,17 +105,20 @@ func writeRunDir(root string, models, settings []byte) (string, error) {
 	return dir, nil
 }
 
-// settingsJSON configures Pi's built-in codemode when a code-mode ability runs without a custom extension.
+// silentWait is how long Pi waits on a quiet request: models reason unseen for minutes, and the dispatch has a limit.
+const silentWait = 20 * time.Minute
+
+// settingsJSON holds Pi's idle limit, and its built-in codemode when that ability runs without a custom extension.
 func settingsJSON(spec subagents.LaunchSpec, customExt string) []byte {
-	code, bound := codeAbility(spec.Abilities)
-	if !bound || customExt != "" {
-		return nil
+	doc := map[string]any{"httpIdleTimeoutMs": silentWait.Milliseconds()}
+	if code, bound := codeAbility(spec.Abilities); bound && customExt == "" {
+		mode := "on"
+		if code == subagents.AbilityCodeOnly {
+			mode = "only"
+		}
+		doc["codemode"] = map[string]any{"mode": mode}
 	}
-	mode := "on"
-	if code == subagents.AbilityCodeOnly {
-		mode = "only"
-	}
-	raw, _ := json.Marshal(map[string]any{"codemode": map[string]any{"mode": mode}})
+	raw, _ := json.Marshal(doc)
 	return append(raw, '\n')
 }
 

@@ -125,6 +125,19 @@ the extra ones on release. A pooled turn with `--session <id>` loads that sessio
 cancels fails the turn. Live `Steer` is supported on both cold and pooled turns via per-worker `cmdCh` writer
 goroutines, `Pool.Steer`, and `POST /_workers/steer` (`claude-code agents steer <dispatch-id> "<prompt>"`).
 
+**Limits follow progress (owner, 2026-12-15).** `--timeout` is the time asked for, not a cut. A run that still produces
+events when it is reached gets half as much again, up to twice the time; one that has been quiet for two minutes, or has
+used its extensions, is stopped and resumed in the same session to report what it found, changed and left open
+(`internal/dispatch/exec/deadline.go`). So a long run is not killed while it works, a forgotten one still ends, and the
+caller gets a report either way; the record keeps the `deadline` limit. A caller's own context (`--fanout-timeout`, an
+order's deadline) is still a hard stop.
+
+**A rejected report is sent back, not failed.** When a hand-back does not fit its schema, the session that wrote it gets
+each field to fix (`changes[0].line: want <integer>, got "12"`) and the shape to fill in (`textx.SchemaProblems`,
+`textx.SchemaShape`); if that session cannot go on, a fresh turn gets the same with the earlier answer. A provider that
+refuses the schema itself is asked again with the shape in the prompt. A failure message carries the problems and the
+last lines the model wrote.
+
 `agents dispatch --live` keeps the session open after its turn, on `state/live/<dispatch-id>.sock`: each `agents steer`
 then runs one more turn and prints its answer, and the session closes after 10 idle minutes or on `agents cancel <id>`.
 Only agent `claude` on runner `cli` can hold one, so `--live` picks that runner when none is named; another runner prints

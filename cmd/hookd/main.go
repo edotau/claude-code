@@ -155,6 +155,9 @@ func printServedModel(stdin io.Reader, stdout, stderr io.Writer) {
 
 // printCompactCommand prints the rtk form of a Bash PreToolUse payload's command, or nothing when it runs as written.
 func printCompactCommand(stdin io.Reader, stdout, stderr io.Writer) {
+	if !rewrite.CompactOn(os.Getenv) {
+		return
+	}
 	raw, err := io.ReadAll(stdin)
 	if err != nil {
 		warn(stderr, "read stdin: %v", err)

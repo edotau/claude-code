@@ -27,7 +27,7 @@ import (
 const maxErrorBody = 64 * 1024
 
 // defaultStreamTimeout bounds header wait and per-chunk SSE inactivity without capping total stream duration.
-const defaultStreamTimeout = 5 * time.Minute
+const defaultStreamTimeout = 15 * time.Minute
 
 // Credentials acquires a profile's credential; *auth.Acquirer satisfies it.
 type Credentials interface {

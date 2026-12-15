@@ -456,7 +456,7 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs.StringVar(&df.session, "session", "", "resume an existing vendor session ID")
 	fs.StringVar(&df.takeover, "takeover", "", "continue a stopped or lost dispatch ID in its workdir, lane and session")
 	fs.StringVar(&df.dispatchID, "dispatch-id", "", "internal: pre-assigned dispatch ID")
-	fs.DurationVar(&df.timeout, "timeout", 0, "wall-clock deadline for the dispatch")
+	fs.DurationVar(&df.timeout, "timeout", 0, "time for the run; one still working gets up to twice as long, then reports")
 	fs.IntVar(&df.maxTurns, "max-turns", 0, "tool-turn cap for runners that pace turns (0 = roster default)")
 	fs.IntVar(&df.retries, "retries", 1, "extra tries of a failed one-hop dispatch, 0-3 (0 with --fallback none)")
 	fs.BoolVar(&df.tools, "tools", true, "allow the agent to call tools")

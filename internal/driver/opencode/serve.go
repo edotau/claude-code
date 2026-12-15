@@ -498,9 +498,9 @@ func (s *serveRun) Close() error {
 	return s.lastErr()
 }
 
-// release frees the seat once the run has ended; a run that did not end ok drops its session.
+// release frees the seat once the run has ended; only a failed run drops its session, a stopped one can be continued.
 func (s *serveRun) release() {
-	drop := s.comp.Status != status.DispatchOK
+	drop := s.comp.Status != status.DispatchOK && s.comp.Status != status.DispatchCanceled
 	s.note(s.leases.Release(context.Background(), s.grant.Lease.Lease, drop))
 }
 

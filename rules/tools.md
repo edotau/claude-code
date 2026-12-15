@@ -9,9 +9,10 @@ scope: global
 Model-facing shell commands run in their compact `rtk` form; the `rewrite` hook and the `bin/.rtkwrap` PATH shim
 (`cmd/rtkwrap`, `internal/tools/shellwrap`) apply it.
 
-- **Claude Code mod:** `mods/codemode` rewrites each Bash call at `tool.call`, before the permission check, from
-  `.hookd --compact-command` (the `rewrite` module's rules and code-mode check), so auto mode reviews and runs the
-  `rtk` form; the `rewrite` hook then sees it already wrapped.
+- **Claude Code never changes a reviewed call (owner, 2026-12-15):** auto mode gives no verdict on a Bash call whose input
+  changed after its review, nor on the other calls sent with it, in any repository, and no allow rule covers that. So
+  `.hookd --compact-command`, which `mods/codemode` asks at `tool.call`, prints nothing unless
+  `CLAUDE_CODE_RTK_REWRITE=on`; the command runs as sent and the PATH shim below still shortens its output.
 - **Shim activation and fallback:** `bin/.rtkwrap` rewrites a shimmed tool whenever stdout is captured by a pipe or
   socket (even without a shell pipeline) and the parent is an agent host or its tool shell (including Pi-shell
   commands); if `rtk` is missing or fails to start, it falls back to running the real binary outside the shim

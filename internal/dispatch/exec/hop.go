@@ -105,6 +105,7 @@ func (r *dispatchRun) startHop(
 	}
 	spec := r.spec
 	spec.Route, spec.Try = hop, n
+	spec.Budget.Deadline *= deadlineStretch
 	if r.sup.prepare != nil {
 		prepared, err := r.sup.prepare(ctx, spec)
 		if err != nil {
@@ -169,11 +170,10 @@ func (r *dispatchRun) watch(ctx context.Context, h subagents.SessionHandle, st *
 	defer flush.stop()
 	defer r.flushLog()
 	quiet.arm(b.Stall)
-	var deadlineC <-chan time.Time
+	var deadline silence
+	defer deadline.stop()
 	if !r.deadline.IsZero() {
-		t := time.NewTimer(time.Until(r.deadline))
-		defer t.Stop()
-		deadlineC = t.C
+		deadline.arm(max(time.Until(r.deadline), time.Nanosecond))
 	}
 	events := h.Events()
 	for {
@@ -199,8 +199,12 @@ func (r *dispatchRun) watch(ctx context.Context, h subagents.SessionHandle, st *
 				return stopCause{budget: meter.BudgetIdle}
 			}
 			return stopCause{budget: meter.BudgetStall}
-		case <-deadlineC:
-			return stopCause{budget: meter.BudgetDeadline}
+		case <-deadline.c:
+			more := r.moreTime()
+			if more <= 0 {
+				return stopCause{budget: meter.BudgetDeadline}
+			}
+			deadline.arm(more)
 		case <-ctx.Done():
 			return stopCause{canceled: true}
 		}
