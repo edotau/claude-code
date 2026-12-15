@@ -84,28 +84,28 @@ func relaySameWire(c Codec, r io.Reader, w io.Writer) error {
 
 // StreamTap observes a copy of the wire; Finish joins its decoder before exposing the terminal error.
 type StreamTap struct {
-	reader io.Reader
-	wire   route.Wire
-	pw     *io.PipeWriter
-	done   chan struct{}
-	err    error
+	src  io.Reader
+	wire route.Wire
+	pw   *io.PipeWriter
+	done chan struct{}
+	err  error
 }
 
 // The observer runs serially on the decoder goroutine; its state is safe to read after Finish returns.
 func NewStreamTap(c Codec, r io.Reader, observe func(msg.StreamEvent)) *StreamTap {
 	pr, pw := io.Pipe()
-	t := &StreamTap{wire: c.Wire(), pw: pw, done: make(chan struct{})}
-	t.reader = io.TeeReader(r, t)
+	t := &StreamTap{src: r, wire: c.Wire(), pw: pw, done: make(chan struct{})}
 	go t.run(c.NewStreamDecoder(pr), pr, observe)
 	return t
 }
 
-func (t *StreamTap) Read(p []byte) (int, error) { return t.reader.Read(p) }
-
-// Once decoding ends, swallowing pipe errors preserves trailing bytes and the original relay error.
-func (t *StreamTap) Write(p []byte) (int, error) {
-	_, _ = t.pw.Write(p)
-	return len(p), nil
+// Read copies each chunk to the decoder pipe; once decoding ends, pipe errors are swallowed to keep the relay's bytes.
+func (t *StreamTap) Read(p []byte) (int, error) {
+	n, err := t.src.Read(p)
+	if n > 0 {
+		_, _ = t.pw.Write(p[:n])
+	}
+	return n, err
 }
 
 // Finish is idempotent and must be called after reading stops, including on client write failures.
