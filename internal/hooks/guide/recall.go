@@ -594,7 +594,9 @@ func collapseSpaceHead(s string, limit int) string {
 	var b strings.Builder
 	runes := 0
 	pending := false
-	for _, r := range s {
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		i += size
 		if unicode.IsSpace(r) {
 			pending = b.Len() > 0
 			continue
@@ -607,7 +609,7 @@ func collapseSpaceHead(s string, limit int) string {
 		if runes >= limit {
 			break
 		}
-		b.WriteRune(r)
+		b.WriteString(s[i-size : i])
 		runes++
 	}
 	return b.String()
