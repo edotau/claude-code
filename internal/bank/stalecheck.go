@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -154,11 +156,20 @@ func staleReason(
 		if repo != "" && !slices.Contains(docRepos[l.Path], repo) {
 			return ""
 		}
-		if _, ok := resolver.Resolve(ctx, root, l.Ref.String()); !ok {
+		if _, ok := resolver.Resolve(ctx, root, l.Ref.String()); !ok && !fileOnDisk(root, l.Ref) {
 			return "not in the code graph"
 		}
 	}
 	return ""
+}
+
+// fileOnDisk reports a file: citation whose target exists under root, for files the code graph does not index.
+func fileOnDisk(root string, ref memo.LinkRef) bool {
+	if ref.Kind != memo.LinkFile || root == "" || ref.Target == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(root, filepath.FromSlash(ref.Target)))
+	return err == nil
 }
 
 // noteNames is every way a note link may name a note: its path, its name and its file stem.
