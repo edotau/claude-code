@@ -21,6 +21,7 @@ in tracked Markdown or per-lane JSON files. Policy (when to use a lane, wave siz
 | Land queue | `refs/land-queue/<target>/<20-digit-ns>-<lane>` → lane tip OID | `gitx` |
 | Train leader | `refs/lanes-train/leader` (PID + start token lease) | `internal/dispatch/lane` |
 | Verify pool | `refs/lanes-pool/state` (detached scratch slots) | `internal/dispatch/lane` |
+| Preserved pool work | `refs/lanes-kept/pool-<id>` (slot name without its leading dot; commit with unapplied edits) | `internal/dispatch/lane` |
 | Review receipt | `refs/lanes-review/<patch-id>` | `gitx` (`docs/reference/review.md`) |
 | Terminal receipt | `refs/lanes/<lane>/landed` or `refs/lanes/<lane>/ejected` | `gitx`, `lane` |
 | Receipt log | `<StateDir>/lanes/<repo>/landed-YYYYMM.jsonl` (UTC month, append-only) | `gitx` |
@@ -114,8 +115,16 @@ is on a branch with commits the real branch lacks (`lane.Present`). Merging the 
 
 - Pass `claude-code worktree land --clean <lane>` to remove landed lanes immediately. `lane.Remove` deletes the
   worktree, its `worktree/` branch, and refs (refusing unmerged/dirty trees unless `--force`); the real branch stays.
-- `lane.Sweep` removes only merged or abandoned worktrees whose recorded owner (`PID` + start) is dead; it skips
-  primary, bare, locked, unknown-owner, foreign-host, live-owner, and dirty trees. Run `--dry-run` first.
+- Fan-outs retain released leases until their report is built, then reset applied or empty leaf trees and keep at
+  most `workflow.DefaultSlots+1` clean idle trees warm. Unapplied work, including collector commits, is saved under
+  `refs/lanes-kept/pool-<id>` before its tree is removed; cleanup prints the ref. Cleanup failures are notices and
+  never change the dispatch result. Inspect saved work with `git show <ref>` or recover it on a branch.
+- `claude-code worktree sweep` applies the same pool cleanup to dead runs, including unregistered `.pool-*` trees;
+  `--dry-run` names planned removals and preservation refs without changing them. Live or unverifiable pool owners
+  remain protected, including owners in another run.
+- Ordinary lanes with no recorded owner are removable when clean and contained in their target, the sweep target
+  (default `HEAD`) or `main`, provided no live process has its working directory inside. Unmerged, dirty, occupied,
+  locked and foreign-host trees name the specific reason they remain. A recorded live owner is never overridden by force.
 
 ## Verify
 
@@ -129,5 +138,5 @@ is on a branch with commits the real branch lacks (`lane.Present`). Merging the 
 - Never write lane state into tracked files (`lane.json`, Markdown ledgers). Receipts live only in
   `refs/lanes/<lane>/{landed,ejected}` and the monthly JSONL log.
 - A busy leader or pool is an answer, not a failure. Do not loop waiting; the live leader lands queued work.
-- Filesystem age never implies ownership. With no recorded owner, sweep keeps the tree.
+- Filesystem age never implies ownership; sweep checks ancestry, cleanliness and process working directories.
 - Use the lane name (the worktree directory name) for lane operations, not the `worktree/<lane>` branch.

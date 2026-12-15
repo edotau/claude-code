@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/gitx"
+	"github.com/edotau/claude-code/internal/workflow"
 )
 
 // SweepOwner must contain both PID and start token. Empty Host means local; foreign hosts are never reaped.
@@ -56,7 +59,7 @@ type cleaner struct {
 	report SweepReport
 }
 
-// Sweep protects the primary, locked, unknown-owner and live-owner worktrees, including with Force.
+// Sweep protects live owners and working directories, preserving unlanded pool edits before removal.
 func Sweep(ctx context.Context, repo string, opts SweepOptions) (SweepReport, error) {
 	c, err := newCleaner(ctx, repo, opts)
 	if err != nil {
@@ -67,7 +70,7 @@ func Sweep(ctx context.Context, repo string, opts SweepOptions) (SweepReport, er
 	if err != nil {
 		return c.report, err
 	}
-	var failures error
+	failures := c.cleanPool(ctx)
 	for i, tree := range trees {
 		if err := ctx.Err(); err != nil {
 			return c.report, errors.Join(failures, err)
@@ -76,12 +79,27 @@ func Sweep(ctx context.Context, repo string, opts SweepOptions) (SweepReport, er
 			c.skip(tree.Path, "primary, bare or locked worktree")
 			continue
 		}
+		if strings.HasPrefix(filepath.Base(tree.Path), ".pool-") && filepath.Dir(tree.Path) == c.opts.Root {
+			continue
+		}
 		failures = errors.Join(failures, c.clean(ctx, tree))
 	}
 	pruned, err := pruneWorktrees(ctx, repo, opts.DryRun)
-	c.report.Pruned = pruned
+	c.report.Pruned += pruned
 	failures = errors.Join(failures, err, c.dropOrphanLaneRefs(ctx))
 	return c.report, failures
+}
+
+func (c *cleaner) cleanPool(ctx context.Context) error {
+	m, err := NewPool(c.repo, PoolOptions{Root: c.opts.Root})
+	if err != nil {
+		return err
+	}
+	report, err := m.Cleanup(ctx, workflow.DefaultSlots+1, c.opts.DryRun)
+	c.report.Removed = append(c.report.Removed, report.Removed...)
+	c.report.Skipped = append(c.report.Skipped, report.Skipped...)
+	c.report.Pruned += report.Pruned
+	return err
 }
 
 // dropOrphanLaneRefs deletes metadata and parent refs whose worktree and branch are both gone.
@@ -146,7 +164,8 @@ func newCleaner(ctx context.Context, repo string, opts SweepOptions) (*cleaner, 
 	if err != nil {
 		return nil, err
 	}
-	return &cleaner{repo: repo, opts: opts, target: target, host: host, report: SweepReport{DryRun: opts.DryRun}}, nil
+	return &cleaner{repo: repo, opts: opts, target: target, host: host,
+		report: SweepReport{DryRun: opts.DryRun}}, nil
 }
 
 func (c *cleaner) clean(ctx context.Context, tree gitx.Worktree) error {
@@ -158,11 +177,11 @@ func (c *cleaner) clean(ctx context.Context, tree gitx.Worktree) error {
 		c.skip(tree.Path, reason)
 		return nil
 	}
-	merged, err := gitx.IsAncestor(ctx, c.repo, tree.Head, c.target)
+	merged, err := c.contained(ctx, tree)
 	if err != nil {
 		return err
 	}
-	if !merged && !owner.Abandoned {
+	if !merged && (!owner.Abandoned || owner.PID <= 0 || owner.Start == "") {
 		c.skip(tree.Path, "unmerged and not explicitly abandoned")
 		return nil
 	}
@@ -181,12 +200,16 @@ func (c *cleaner) remove(ctx context.Context, path string, owner SweepOwner) (bo
 	if err != nil {
 		return false, err
 	}
-	if len(status) != 0 && !c.opts.Force {
+	if len(status) != 0 && (!c.opts.Force || owner.PID <= 0 || owner.Start == "") {
 		c.skip(path, "dirty worktree")
 		return false, nil
 	}
 	if proc.Alive(owner.PID, owner.Start) {
 		c.skip(path, "owner is alive")
+		return false, nil
+	}
+	if err := checkWorkingDirectory(ctx, path); err != nil {
+		c.skip(path, err.Error())
 		return false, nil
 	}
 	if !c.opts.DryRun {
@@ -219,16 +242,109 @@ func (c *cleaner) candidate(tree gitx.Worktree) (SweepOwner, string, error) {
 }
 
 func ownerReason(owner SweepOwner, host string) string {
-	if owner.PID <= 0 || owner.Start == "" {
-		return "owner identity is unknown"
-	}
 	if owner.Host != "" && owner.Host != host {
 		return "owner is on another host"
+	}
+	if owner.PID <= 0 && owner.Start == "" {
+		return ""
+	}
+	if owner.PID <= 0 || owner.Start == "" {
+		return "owner identity is incomplete"
 	}
 	if proc.Alive(owner.PID, owner.Start) {
 		return "owner is alive"
 	}
 	return ""
+}
+
+func (c *cleaner) contained(ctx context.Context, tree gitx.Worktree) (bool, error) {
+	targets := []string{c.target, "refs/heads/main"}
+	name := ids.LaneName(filepath.Base(tree.Path))
+	if name.IsValid() {
+		record, _, exists, err := Load(ctx, c.repo, name)
+		if err != nil {
+			return false, err
+		}
+		if exists && record.Target != "" {
+			targets = append(targets, record.Target)
+		}
+	}
+	for _, target := range targets {
+		if target == "" {
+			continue
+		}
+		tip, err := gitx.RevParse(ctx, c.repo, target+"^{commit}")
+		if err != nil {
+			continue
+		}
+		merged, err := gitx.IsAncestor(ctx, c.repo, tree.Head, tip)
+		if err != nil || merged {
+			return merged, err
+		}
+	}
+	return false, nil
+}
+
+func cwdInside(path string, cwds []string) bool {
+	for _, cwd := range cwds {
+		if inside, err := fsx.Within(path, cwd); err == nil && inside {
+			return true
+		}
+	}
+	return false
+}
+
+func checkWorkingDirectory(ctx context.Context, path string) error {
+	dirs, err := workingDirectories(ctx)
+	if err != nil {
+		return err
+	}
+	if cwdInside(path, dirs) {
+		return errors.New("live process has its working directory inside the worktree")
+	}
+	return nil
+}
+
+func workingDirectories(ctx context.Context) ([]string, error) {
+	if runtime.GOOS == "linux" {
+		return linuxWorkingDirectories()
+	}
+	if runtime.GOOS != "darwin" {
+		return nil, fmt.Errorf("working directory inspection is unavailable on %s", runtime.GOOS)
+	}
+	out, err := proc.Run(ctx, proc.Spec{Name: "lsof", Args: []string{"-a", "-d", "cwd", "-Fn", "-nP"}})
+	if err != nil {
+		return nil, fmt.Errorf("inspect process working directories: %w", err)
+	}
+	var dirs []string
+	for line := range strings.SplitSeq(string(out.Stdout), "\n") {
+		if strings.HasPrefix(line, "n/") {
+			dirs = append(dirs, strings.TrimPrefix(line, "n"))
+		}
+	}
+	return dirs, nil
+}
+
+func linuxWorkingDirectories() ([]string, error) {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil, err
+	}
+	var dirs []string
+	for _, entry := range entries {
+		if _, err := strconv.Atoi(entry.Name()); err != nil {
+			continue
+		}
+		dir, err := os.Readlink(filepath.Join("/proc", entry.Name(), "cwd"))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("inspect process %s working directory: %w", entry.Name(), err)
+		}
+		dirs = append(dirs, dir)
+	}
+	return dirs, nil
 }
 
 func (c *cleaner) branch(ctx context.Context, tree gitx.Worktree) error {

@@ -525,7 +525,7 @@ func execMultiBrief(
 		Slots:         df.leafTier.MaxWorkers,
 		ProviderSlots: provSlots,
 		Hooks:         selectFanOutHooks(df, streams),
-		Launch:        fanOutLauncher(reg, df, workdir),
+		Launch:        labelPoolLaunch(mgr, fanOutLauncher(reg, df, workdir)),
 		Lease:         fanOutLeaser(mgr),
 		Diff:          gitx.DiffSince,
 		CheckOwns:     checkBriefOwns,
@@ -539,7 +539,40 @@ func execMultiBrief(
 		Leaves: res.Leaves, Consolidation: res.Consolidation, Loop: res.Loop, Error: res.Err,
 		CheckoutDrift: checkoutDrift(ctx, repoRoot, beforeDirty),
 	}
+	cleanupFanOutPool(context.WithoutCancel(ctx), mgr, streams.Err)
 	return writeFanOutReport(streams, df.rf.Format, report, runErr)
+}
+
+func labelPoolLaunch(mgr *lane.Pool, launch workflow.LaunchFunc) workflow.LaunchFunc {
+	return func(ctx context.Context, b subagents.Brief, dir string, schema []byte) (subagents.Completion, error) {
+		mgr.Label(dir, string(b.ID))
+		return launch(ctx, b, dir, schema)
+	}
+}
+
+func rememberApplied(mgr *lane.Pool, report subagents.Consolidation) {
+	for _, leaf := range report.Leaves {
+		empty := leaf.Apply == status.ApplyEmpty && leaf.Status == status.ResultOK && leaf.Err == nil
+		if leaf.Apply == status.ApplyApplied || empty {
+			mgr.Accept(string(cmp.Or(leaf.Redispatch, leaf.ID)), empty)
+		}
+	}
+}
+
+func cleanupFanOutPool(ctx context.Context, mgr *lane.Pool, errw io.Writer) {
+	if mgr == nil {
+		return
+	}
+	report, err := mgr.Cleanup(ctx, workflow.DefaultSlots+1, false)
+	for _, skipped := range report.Skipped {
+		fmt.Fprintf(errw, "pool cleanup: kept %s: %s\n", skipped.Path, skipped.Reason)
+	}
+	if report.Pruned != "" {
+		fmt.Fprint(errw, report.Pruned)
+	}
+	if err != nil {
+		fmt.Fprintf(errw, "pool cleanup: %v (notice only)\n", err)
+	}
 }
 
 func runPatternMode(
@@ -704,6 +737,7 @@ func (c *incrementalConsolidator) land(
 		},
 	}
 	rep, err := lane.Consolidate(ctx, opts, []lane.CollectLeaf{partToCollectLeaf(index, part)})
+	rememberApplied(c.mgr, rep)
 	out := part.Outcome
 	if len(rep.Leaves) == 1 {
 		out = rep.Leaves[0]
@@ -832,7 +866,7 @@ func newFanOutPool(repoRoot string, count int) (*lane.Pool, error) {
 	if repoRoot == "" {
 		return nil, nil
 	}
-	return lane.NewPool(repoRoot, lane.PoolOptions{Slots: max(workflow.DefaultSlots+1, count+1)})
+	return lane.NewPool(repoRoot, lane.PoolOptions{Slots: max(workflow.DefaultSlots+1, count+1), HoldReleased: true})
 }
 
 func fanOutLeaser(mgr *lane.Pool) workflow.LeaseFunc {
@@ -955,7 +989,9 @@ func fanOutConsolidator(mgr *lane.Pool, collectorDir, base string) func(context.
 			}
 			return partToCollectLeaf(index, p), nil
 		}
-		return lane.Consolidate(ctx, opts, leaves)
+		report, err := lane.Consolidate(ctx, opts, leaves)
+		rememberApplied(mgr, report)
+		return report, err
 	}
 }
 
