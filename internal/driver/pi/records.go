@@ -110,7 +110,7 @@ func (w *worker) leaseFor(req PoolRequest, holder servers.Holder) *servers.Lease
 	}
 	return &servers.Lease{
 		ID: w.rec.rt.ID.Instance(), Slot: w.rec.rt.ID.Instance(), Dispatch: ids.DispatchID(req.Dispatch),
-		Try: req.Try, AgentType: req.AgentType, Profile: req.TargetProfile, Holder: holder,
+		Owner: req.Owner, Try: req.Try, AgentType: req.AgentType, Profile: req.TargetProfile, Holder: holder,
 		Status: servers.LeaseLeased, Path: servers.PathLeased,
 	}
 }

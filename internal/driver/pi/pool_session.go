@@ -84,6 +84,7 @@ func startPooled(
 		Schema:          spec.OutputSchema,
 		System:          spec.SystemPrompt,
 		Dispatch:        string(spec.Trace.Dispatch),
+		Owner:           spec.Trace.Owner,
 		AgentType:       cmp.Or(strings.TrimSpace(spec.AgentType), string(spec.Route.Agent)),
 		Try:             spec.Try,
 		CodeMode:        codeMode,

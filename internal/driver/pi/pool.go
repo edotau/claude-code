@@ -47,6 +47,7 @@ type PoolRequest struct {
 	Schema          json.RawMessage `json:"schema,omitempty"`
 	System          string          `json:"system,omitempty"`
 	Dispatch        string          `json:"dispatch,omitempty"`
+	Owner           ids.TaskRef     `json:"owner,omitempty"`
 	AgentType       string          `json:"agent_type,omitempty"`
 	Try             int             `json:"try,omitempty"`
 	CodeMode        string          `json:"codemode,omitempty"`
