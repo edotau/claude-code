@@ -331,14 +331,20 @@ func formatLineWindow(lines []string, lineNo, radius, maxRunes int) string {
 	if lo >= hi {
 		return ""
 	}
-	var b strings.Builder
+	size := 0
+	for idx := lo; idx < hi; idx++ {
+		size += len(lines[idx]) + 8
+	}
+	buf := make([]byte, 0, size)
 	for idx := lo; idx < hi; idx++ {
 		if idx > lo {
-			b.WriteByte('\n')
+			buf = append(buf, '\n')
 		}
-		fmt.Fprintf(&b, "%d: %s", idx+1, lines[idx])
+		buf = strconv.AppendInt(buf, int64(idx+1), 10)
+		buf = append(buf, ':', ' ')
+		buf = append(buf, lines[idx]...)
 	}
-	return truncateRunes(b.String(), maxRunes)
+	return truncateRunes(string(buf), maxRunes)
 }
 
 func truncateRunes(s string, limit int) string {
