@@ -129,26 +129,34 @@ func schemaRefused(try HopTry) bool {
 		strings.Contains(text, "output_schema") || strings.Contains(text, "json_schema")
 }
 
-// askInPrompt runs the hop again with the shape written in the prompt, for a provider that refuses the schema.
+// askInPrompt runs the hop again with the shape in the prompt, as every later turn of a refusing provider gets it.
 func (r *dispatchRun) askInPrompt(ctx context.Context, tries []HopTry, hop route.Resolved) (hopOutcome, []HopTry) {
-	prompt, schema := r.spec.Prompt, r.spec.OutputSchema
-	defer func() { r.spec.Prompt, r.spec.OutputSchema = prompt, schema }()
-	r.spec.Prompt = prompt + "\n\nEnd with one JSON object of this shape, filled in with your result:\n" + textx.SchemaShape(schema)
-	r.spec.OutputSchema = nil
+	r.schemaInPrompt = true
 	out := r.hop(ctx, len(tries)+1, hop)
 	out.try.Usage = out.usage
 	return out, append(tries, out.try)
 }
 
+// withSchemaInPrompt moves spec's output schema into its prompt, which may already show the shape.
+func withSchemaInPrompt(spec subagents.LaunchSpec) subagents.LaunchSpec {
+	if shape := textx.SchemaShape(spec.OutputSchema); len(spec.OutputSchema) > 0 && !strings.Contains(spec.Prompt, shape) {
+		spec.Prompt += "\n\nEnd with one JSON object of this shape, filled in with your result:\n" + shape
+	}
+	spec.OutputSchema = nil
+	return spec
+}
+
 const (
 	maxContinue    = 4
-	continuePrompt = "Your last turn ended with no tool call and no answer. Go on from where you stopped: call the next " +
-		"tool you need, or give your final "
+	thoughtTail    = 400
+	continuePrompt = "Your last turn ended with no tool call and no answer."
+	continueStep   = " Go on from where you stopped: call the next tool you need, or give your final "
+	continueLast   = " Do not call another tool. Report now from what you already have, with every open step named: give your final "
 	continueReport = "report as one JSON object that matches the required schema."
 	continueText   = "answer as text."
 )
 
-// continueEmpty goes on in the same session while turns end empty, as when a model writes its tool call as thought.
+// continueEmpty goes on in the same session while turns end empty, as when a model only thinks its next tool call.
 func (r *dispatchRun) continueEmpty(ctx context.Context, out hopOutcome, tries []HopTry) (hopOutcome, []HopTry) {
 	asked := r.spec.Prompt
 	defer func() { r.spec.Prompt = asked }()
@@ -156,16 +164,32 @@ func (r *dispatchRun) continueEmpty(ctx context.Context, out hopOutcome, tries [
 	if len(r.spec.OutputSchema) == 0 {
 		ending = continueText
 	}
-	for range maxContinue {
+	for n := range maxContinue {
 		if strings.TrimSpace(out.answer) != "" || out.session == "" || out.try.Status != status.DispatchOK || ctx.Err() != nil {
 			break
 		}
-		r.spec.Prompt, r.spec.SessionID = continuePrompt+ending, out.session
+		step := continueStep
+		if n == maxContinue-1 {
+			step = continueLast
+		}
+		r.spec.Prompt, r.spec.SessionID = continuePrompt+quoteThought(r.thought)+step+ending, out.session
 		out = r.hop(ctx, len(tries)+1, out.try.Route)
 		out.try.Usage = out.usage
 		tries = append(tries, out.try)
 	}
 	return out, tries
+}
+
+// quoteThought shows a model the plan it stopped on, since thinking a call does not make it.
+func quoteThought(thought string) string {
+	thought = strings.Join(strings.Fields(thought), " ")
+	if thought == "" {
+		return ""
+	}
+	if cut := len(thought) - thoughtTail; cut > 0 {
+		thought = "…" + strings.ToValidUTF8(thought[cut:], "")
+	}
+	return " You stopped on this thought, which reached no tool: \"" + thought + "\"."
 }
 
 func (r *dispatchRun) repairAnswer(ctx context.Context, out hopOutcome, tries []HopTry, firstErr error) (hopOutcome, []HopTry) {

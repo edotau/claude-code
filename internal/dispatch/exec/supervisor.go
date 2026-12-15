@@ -123,6 +123,8 @@ type dispatchRun struct {
 	dirtySnap        analyze.DirtySnapshot
 	ioErrs           []error
 	ranCommand       bool
+	schemaInPrompt   bool
+	thought          string
 }
 
 // Run supervises spec over hops in order; its error reports record I/O only, and Result is valid either way.

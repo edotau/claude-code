@@ -104,6 +104,10 @@ func (r *dispatchRun) startHop(
 		return subagents.LaunchSpec{}, nil, time.Time{}, false
 	}
 	spec := r.spec
+	r.thought = ""
+	if r.schemaInPrompt {
+		spec = withSchemaInPrompt(spec)
+	}
 	spec.Route, spec.Try = hop, n
 	spec.Budget.Deadline *= deadlineStretch
 	if r.sup.prepare != nil {
@@ -258,6 +262,7 @@ func (r *dispatchRun) observeProgress(m subagents.StreamMsg) {
 	case subagents.StreamToolUse:
 		r.rec.Evidence.ToolsObserved = true
 		r.ranCommand = r.ranCommand || mayRunCommand(m.ToolName)
+		r.thought = ""
 		r.rec.Evidence.ActiveTools++
 		r.rec.Evidence.LastProgress = m.Timestamp
 	case subagents.StreamToolResult:
@@ -267,6 +272,10 @@ func (r *dispatchRun) observeProgress(m subagents.StreamMsg) {
 	case subagents.StreamText:
 		if m.Text != "" {
 			r.rec.Evidence.LastProgress = m.Timestamp
+		}
+	case subagents.StreamThinking:
+		if r.thought += m.Text; len(r.thought) > 4*thoughtTail {
+			r.thought = r.thought[len(r.thought)-2*thoughtTail:]
 		}
 	}
 }
