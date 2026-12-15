@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/bank"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/host"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -336,7 +337,7 @@ func loadStorageAgent(ctx context.Context, t storageTarget) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	changed, err := writeStorageUnitFile(path, data)
+	changed, err := fsx.WriteIfChanged(path, data, 0o644)
 	if err != nil {
 		return "", err
 	}
@@ -370,7 +371,7 @@ func loadStorageSystemd(ctx context.Context, t storageTarget) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	changed, err := writeStorageUnitFile(path, data)
+	changed, err := fsx.WriteIfChanged(path, data, 0o644)
 	if err != nil {
 		return "", err
 	}
@@ -382,17 +383,6 @@ func loadStorageSystemd(ctx context.Context, t storageTarget) (string, error) {
 		return "restarted " + storageSystemdUnit + ".service", host.RestartUnit(ctx, storageSystemdUnit)
 	}
 	return "enabled " + storageSystemdUnit + ".service; it mounts again at every login", host.EnableUnit(ctx, storageSystemdUnit)
-}
-
-func writeStorageUnitFile(path string, data []byte) (bool, error) {
-	have, _ := os.ReadFile(path)
-	if bytes.Equal(have, data) {
-		return false, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return false, err
-	}
-	return true, os.WriteFile(path, data, 0o644)
 }
 
 func runStorageUnmount(ctx context.Context, args []string, streams verb.IO) int {

@@ -1,13 +1,13 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/host"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
@@ -48,7 +48,7 @@ func autostartProxyDarwin(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	changed, err := writeFileIfChanged(path, data)
+	changed, err := fsx.WriteIfChanged(path, data, 0o644)
 	if err != nil {
 		return "", err
 	}
@@ -91,7 +91,7 @@ func autostartProxySystemd(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	changed, err := writeFileIfChanged(path, data)
+	changed, err := fsx.WriteIfChanged(path, data, 0o644)
 	if err != nil {
 		return "", err
 	}
@@ -111,17 +111,6 @@ func autostartProxySystemd(ctx context.Context) (string, error) {
 		return fmt.Sprintf("autostart: wrote %s; systemd loads it at next login (%v)", path, err), nil
 	}
 	return "autostart: enabled " + proxySystemdUnit + ".service", nil
-}
-
-func writeFileIfChanged(path string, data []byte) (bool, error) {
-	have, _ := os.ReadFile(path)
-	if bytes.Equal(have, data) {
-		return false, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return false, err
-	}
-	return true, os.WriteFile(path, data, 0o644)
 }
 
 // stopIdleProxyForAgent stops a running idle proxy so the login service takes the default port; a busy one is left

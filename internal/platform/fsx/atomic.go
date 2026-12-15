@@ -82,6 +82,17 @@ func writeFile(file *os.File, data []byte, perm os.FileMode, sync, wantStat bool
 	return info, errors.Join(err, file.Close())
 }
 
+// WriteIfChanged writes data to path, creating its parent, only when the file's bytes differ; it reports a write.
+func WriteIfChanged(path string, data []byte, perm os.FileMode) (bool, error) {
+	if have, err := os.ReadFile(path); err == nil && bytes.Equal(have, data) {
+		return false, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return false, err
+	}
+	return true, os.WriteFile(path, data, perm)
+}
+
 // AppendLine holds the advisory lock through the complete write, including lines larger than a pipe buffer.
 func AppendLine(path string, line []byte, perm os.FileMode) (err error) {
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, perm)
