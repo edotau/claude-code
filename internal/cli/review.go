@@ -366,6 +366,7 @@ func newReviewDispatcher(
 	return reviewDispatcher{reg: reg, plans: plans}, reachable, nil
 }
 
+// RunReview runs one reviewer and joins its own deadline into every error.
 func (d reviewDispatcher) RunReview(ctx context.Context, p review.ReviewPrompt) (review.ReviewOutput, error) {
 	hoisted, ok := d.plans[p.Family]
 	if !ok {
@@ -384,7 +385,6 @@ func (d reviewDispatcher) RunReview(ctx context.Context, p review.ReviewPrompt) 
 		AgentType: agentType, Role: subagents.RoleReviewer,
 		OutputSchema: review.ReviewOutputSchema(),
 	})
-	// The reviewer's own deadline goes into every error below, so the runner can tell a timeout from a bad reply.
 	cause := ctx.Err()
 	if err != nil {
 		if cause != nil {
