@@ -44,8 +44,7 @@ func checkJSONFile(path, label string, optional bool) []Finding {
 	return []Finding{finding(StatusOK, label+" valid JSON", "", "")}
 }
 
-// checkTemplateDrift reports the frozen settings the user file lacks or holds with another value: a session the
-// launcher starts gets the template's value from its snapshot, any other session gets the file's.
+// checkTemplateDrift reports frozen settings the user file lacks or holds with a value other than the template's.
 func checkTemplateDrift(path string) []Finding {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -60,7 +59,7 @@ func checkTemplateDrift(path string) []Finding {
 	for k, v := range want {
 		have, ok := user[k]
 		switch {
-		case k == "model" || k == "$schema": // install never writes "model": the /model picker saves there
+		case k == "model" || k == "$schema":
 		case !ok:
 			missing = append(missing, k)
 		case !covers(k, have, v):

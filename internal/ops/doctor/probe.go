@@ -61,7 +61,6 @@ func HookProbe(settingsPath, home string) Check {
 			return []Finding{finding(StatusWarn, "no temporary directory for the probe", err.Error(), "")}
 		}
 		defer func() { _ = os.RemoveAll(dir) }()
-		// A payload that does not decode must draw a warning, or a clean probe row would prove nothing.
 		out := []Finding{probeControl(ctx, binary, dir, cat)}
 		for _, ev := range cat.Events {
 			out = append(out, probeEvent(ctx, binary, dir, ev))
@@ -115,7 +114,7 @@ func probePayload(ev event.HookEvent, dir string) []byte {
 		"tool_response": map[string]any{"stdout": "ok"}, "error": "Exit code 1",
 		"prompt": "probe", "trigger": "manual", "last_assistant_message": "probe",
 	}
-	raw, _ := json.Marshal(doc) // a map of strings always encodes
+	raw, _ := json.Marshal(doc)
 	return raw
 }
 
