@@ -156,13 +156,17 @@ func (h *Hub) handleRPCCallBatch(w http.ResponseWriter, r *http.Request) {
 		writeRPCJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	results, _ := parallel.Map(r.Context(), min(len(req.Calls), 8), req.Calls, func(ctx context.Context, c rpcCallArgs) (batchItem, error) {
+	results, err := parallel.Map(r.Context(), min(len(req.Calls), 8), req.Calls, func(ctx context.Context, c rpcCallArgs) (batchItem, error) {
 		res, err := h.callTool(ctx, c.Server, c.Tool, c.Args)
 		if err != nil {
 			return batchItem{Error: err.Error()}, nil
 		}
 		return batchItem{Result: res}, nil
 	})
+	if err != nil {
+		writeRPCJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return
+	}
 	writeRPCJSON(w, http.StatusOK, map[string]any{"results": results})
 }
 

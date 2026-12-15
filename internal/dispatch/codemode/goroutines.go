@@ -95,7 +95,7 @@ type GoroutinesRequest struct {
 	MaxConcurrency int                  `json:"max_concurrency,omitempty" jsonschema:"Optional adaptive upper bound; defaults to min(16, tasks) when concurrency is unset"`
 	PoolLimits     map[string]int       `json:"pool_limits,omitempty" jsonschema:"Optional per-pool concurrency caps (e.g. cpu, io, proc, llm)"`
 	Policy         string               `json:"policy,omitempty" jsonschema:"Failure policy: all (default), fail_fast, or best_effort"`
-	TimeoutMS      int                  `json:"timeout_ms,omitempty" jsonschema:"Optional overall wall-clock timeout in milliseconds"`
+	TimeoutMS      int                  `json:"timeout_ms,omitempty" jsonschema:"Optional overall wall-clock timeout in milliseconds (max 600000)"`
 	MaxOutputBytes int                  `json:"max_output_bytes,omitempty" jsonschema:"Inline bytes shared by all task outputs (default 16384, -1 uncut); the rest is indexed into ctx_search"`
 	Detach         bool                 `json:"detach,omitempty" jsonschema:"Run asynchronously in background and return future_id immediately"`
 	AwaitID        string               `json:"await_id,omitempty" jsonschema:"Await a previously detached future_id and return its result"`
@@ -104,19 +104,20 @@ type GoroutinesRequest struct {
 
 // GoroutinesResult summarizes every task's outcome, DAG concurrency metrics, and auto-format/lint results.
 type GoroutinesResult struct {
-	Schema     int                             `json:"schema"`
-	Status     status.WorkStatus               `json:"status"`
-	FutureID   string                          `json:"future_id,omitempty"`
-	DurationMS int64                           `json:"duration_ms"`
-	LimitFinal int                             `json:"limit_final,omitempty"`
-	LimitMax   int                             `json:"limit_max,omitempty"`
-	Scaled     int64                           `json:"scaled,omitempty"`
-	Metrics    *workflow.DAGMetrics            `json:"metrics,omitempty"`
-	Outputs    map[string]any                  `json:"outputs,omitempty"`
-	Tasks      []workflow.ConcurrentTaskRecord `json:"tasks"`
-	Formatted  []string                        `json:"formatted,omitempty"`
-	Lint       []string                        `json:"lint,omitempty"`
-	Error      string                          `json:"error,omitempty"`
+	Schema      int                             `json:"schema"`
+	Status      status.WorkStatus               `json:"status"`
+	Description string                          `json:"description,omitempty"`
+	FutureID    string                          `json:"future_id,omitempty"`
+	DurationMS  int64                           `json:"duration_ms"`
+	LimitFinal  int                             `json:"limit_final,omitempty"`
+	LimitMax    int                             `json:"limit_max,omitempty"`
+	Scaled      int64                           `json:"scaled,omitempty"`
+	Metrics     *workflow.DAGMetrics            `json:"metrics,omitempty"`
+	Outputs     map[string]any                  `json:"outputs,omitempty"`
+	Tasks       []workflow.ConcurrentTaskRecord `json:"tasks"`
+	Formatted   []string                        `json:"formatted,omitempty"`
+	Lint        []string                        `json:"lint,omitempty"`
+	Error       string                          `json:"error,omitempty"`
 }
 
 // ExecGoroutines executes req concurrently in Go goroutines on hub, polishing touched repo files once at the end.
@@ -185,7 +186,8 @@ func (h *Hub) runConcurrentAgent(
 	}
 	res := GoroutinesResult{
 		Schema: ScriptSchema, Status: goroutinesWorkStatus(st.Records, runErr),
-		DurationMS: time.Since(started).Milliseconds(), Metrics: st.Metrics, Outputs: st.Outputs, Tasks: st.Records,
+		Description: strings.TrimSpace(req.Description),
+		DurationMS:  time.Since(started).Milliseconds(), Metrics: st.Metrics, Outputs: st.Outputs, Tasks: st.Records,
 	}
 	if aStats, ok := agent.AdaptiveStats(); ok {
 		res.LimitFinal, res.LimitMax, res.Scaled = aStats.Limit, aStats.Max, aStats.Scaled
@@ -448,7 +450,7 @@ func execGoroutineScript(
 		if ctx.Err() != nil {
 			return res, ctx.Err()
 		}
-		msg := cmp.Or(strings.TrimSpace(res.Stderr), strings.TrimSpace(res.Stdout), "script failed")
+		msg := cmp.Or(strings.TrimSpace(strings.TrimSpace(res.Stdout)+"\n"+res.Stderr), "script failed")
 		msg = strings.ReplaceAll(strings.ReplaceAll(msg, "\r\n", "\n"), "\r", "\n")
 		lines := strings.Split(msg, "\n")
 		prefix := fmt.Sprintf("exit %d: ", res.ExitCode)
@@ -536,6 +538,9 @@ func registerGoroutinesTool(s *mcp.Server, hub *Hub) {
 func FormatGoroutines(res GoroutinesResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "goroutines: status=%s tasks=%d duration_ms=%d", res.Status, len(res.Tasks), res.DurationMS)
+	if res.Description != "" {
+		fmt.Fprintf(&b, " description=%q", res.Description)
+	}
 	if res.Scaled > 0 && res.LimitMax > 0 {
 		fmt.Fprintf(&b, " limit=%d/%d", res.LimitFinal, res.LimitMax)
 	}
@@ -561,6 +566,9 @@ func FormatGoroutines(res GoroutinesResult) string {
 		if text := taskText(t.Output); text != "" {
 			b.WriteString(text + "\n")
 		}
+	}
+	if len(res.Lint) > 0 {
+		fmt.Fprintf(&b, "[lint]\n%s\n", strings.Join(res.Lint, "\n"))
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

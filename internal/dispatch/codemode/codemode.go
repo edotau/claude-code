@@ -85,6 +85,9 @@ func execScriptWithEnv(ctx context.Context, req ScriptRequest, extraEnv []string
 }
 
 func execScriptRaw(ctx context.Context, req ScriptRequest, extraEnv []string, polish bool) (ScriptResult, error) {
+	if req.Schema != 0 && req.Schema != ScriptSchema {
+		return ScriptResult{}, fmt.Errorf("want script schema %d, got %d", ScriptSchema, req.Schema)
+	}
 	lang := strings.ToLower(strings.TrimSpace(cmp.Or(req.Language, "bash")))
 	interp, hasInterp := scriptInterpreters[lang]
 	if (!hasInterp && lang != "go") || strings.TrimSpace(req.Script) == "" {
@@ -154,7 +157,11 @@ func buildScriptResult(runCtx context.Context, res proc.Result, err error, timeo
 	switch {
 	case runCtx.Err() != nil:
 		out.ExitCode = -1
-		out.Stderr = strings.TrimSpace(out.Stderr + "\ntimed out after " + timeout.String())
+		if cause := context.Cause(runCtx); errors.Is(cause, context.DeadlineExceeded) {
+			out.Stderr = strings.TrimSpace(out.Stderr + "\ntimed out after " + timeout.String())
+		} else {
+			out.Stderr = strings.TrimSpace(out.Stderr + "\ncanceled: " + cause.Error())
+		}
 	case err != nil && res.ExitCode <= 0:
 		out.ExitCode = -1
 		out.Stderr = strings.TrimSpace(out.Stderr + "\n" + err.Error())

@@ -211,8 +211,10 @@ func mergeListAndSingle(list []string, single string) []string {
 			out = append(out, t)
 		}
 	}
-	if s := strings.TrimSpace(single); s != "" {
-		out = append(out, s)
+	if len(out) == 0 {
+		if s := strings.TrimSpace(single); s != "" {
+			out = append(out, s)
+		}
 	}
 	return out
 }

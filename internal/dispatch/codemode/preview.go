@@ -72,11 +72,11 @@ func previewTasks(ctx context.Context, res GoroutinesResult, total int) Goroutin
 func (p previewer) output(ctx context.Context, key string, whole any) ScriptResult {
 	out := ScriptResult{Schema: ScriptSchema}
 	if sr, ok := whole.(ScriptResult); ok {
-		out.ExitCode, out.SpillPath = sr.ExitCode, sr.SpillPath
+		out.ExitCode, out.SpillPath, out.DurationMS, out.Truncated = sr.ExitCode, sr.SpillPath, sr.DurationMS, sr.Truncated
 	}
 	text := taskText(whole)
 	out.Stdout, out.SpillPath = p.text(ctx, key, text, out.SpillPath)
-	out.Truncated = out.Stdout != text || out.SpillPath != ""
+	out.Truncated = out.Truncated || out.Stdout != text || out.SpillPath != ""
 	return out
 }
 
@@ -142,7 +142,11 @@ func taskText(out any) string {
 		}
 		for _, field := range []string{"matches", "files"} {
 			if lines, ok := v[field].([]string); ok {
-				return fmt.Sprintf("count=%v\n%s", v["count"], strings.Join(lines, "\n"))
+				head := fmt.Sprintf("count=%v", v["count"])
+				if trunc, ok := v["truncated"]; ok {
+					head += fmt.Sprintf(" truncated=%v", trunc)
+				}
+				return head + "\n" + strings.Join(lines, "\n")
 			}
 		}
 	}

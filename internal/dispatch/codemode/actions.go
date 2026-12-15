@@ -127,11 +127,21 @@ func execGoroutineGrep(ctx context.Context, sp GoroutineGrepSpec, item any) (any
 	if limit <= 0 {
 		limit = defaultGrepLimit
 	}
-	matches, err := collectGrepMatches(ctx, roots, pat, re, limit)
+	scanLimit := limit
+	if scanLimit < int(^uint(0)>>1) {
+		scanLimit++
+	}
+	matches, err := collectGrepMatches(ctx, roots, pat, re, scanLimit)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"count": len(matches), "matches": matches}, nil
+	result := map[string]any{"count": min(len(matches), limit)}
+	if len(matches) > limit {
+		result["truncated"] = true
+		matches = matches[:limit]
+	}
+	result["matches"] = matches
+	return result, nil
 }
 
 func collectGrepMatches(ctx context.Context, roots []string, pat string, re *regexp.Regexp, limit int) ([]string, error) {
@@ -510,7 +520,9 @@ func (h *Hub) startDetachedGoroutines(ctx context.Context, req GoroutinesRequest
 		fut.res, fut.err = h.ExecGoroutines(runCtx, req)
 		close(fut.done)
 	}()
-	return GoroutinesResult{Schema: ScriptSchema, Status: status.WorkRunning, FutureID: id}, nil
+	return GoroutinesResult{
+		Schema: ScriptSchema, Status: status.WorkRunning, FutureID: id, Description: strings.TrimSpace(req.Description),
+	}, nil
 }
 
 func (h *Hub) awaitDetachedGoroutines(ctx context.Context, id string, timeoutMS int) (GoroutinesResult, error) {
@@ -536,6 +548,7 @@ func (h *Hub) awaitDetachedGoroutines(ctx context.Context, id string, timeoutMS 
 	}
 }
 
+// pruneExpiredFuturesLocked drops finished results, the oldest first past the cap; a running one is never dropped.
 func (h *Hub) pruneExpiredFuturesLocked(now time.Time) {
 	for id, fut := range h.futures {
 		select {
@@ -546,17 +559,21 @@ func (h *Hub) pruneExpiredFuturesLocked(now time.Time) {
 		default:
 		}
 	}
-	if len(h.futures) < maxDetachedFutures {
-		return
-	}
-	var oldestID string
-	var oldestAt time.Time
-	for id, fut := range h.futures {
-		if oldestID == "" || fut.createdAt.Before(oldestAt) {
-			oldestID, oldestAt = id, fut.createdAt
+	for len(h.futures) >= maxDetachedFutures {
+		var oldestDoneID string
+		var oldestDoneAt time.Time
+		for id, fut := range h.futures {
+			select {
+			case <-fut.done:
+				if oldestDoneID == "" || fut.createdAt.Before(oldestDoneAt) {
+					oldestDoneID, oldestDoneAt = id, fut.createdAt
+				}
+			default:
+			}
 		}
-	}
-	if oldestID != "" {
-		delete(h.futures, oldestID)
+		if oldestDoneID == "" {
+			return
+		}
+		delete(h.futures, oldestDoneID)
 	}
 }
