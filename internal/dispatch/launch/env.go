@@ -555,7 +555,7 @@ func AgentEndpoint(r route.Resolved, a Access) string {
 	if !r.ViaProxy && a.SignIn && a.Token == "" {
 		return ""
 	}
-	// pi dials by wire; the vendor CLIs codex, copilot and opencode always speak OpenAI shapes to the proxy.
+	// pi dials by wire; codex, opencode and copilot (off the anthropic wire) speak OpenAI shapes to the proxy.
 	vendorOpenAI := r.Runner != route.RunnerPi &&
 		(r.Agent == route.AgentCodex || r.Agent == route.AgentCopilot || r.Agent == route.AgentOpencode)
 	openAIShaped := r.Wire == route.WireOpenAI || r.Wire == route.WireResponses || vendorOpenAI

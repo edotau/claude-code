@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	sdk "github.com/github/copilot-sdk/go"
@@ -147,12 +148,23 @@ func envProvider(env []string) *sdk.ProviderConfig {
 		return nil
 	}
 	return &sdk.ProviderConfig{
-		Type:        envValue(env, "COPILOT_PROVIDER_TYPE"),
-		WireAPI:     envValue(env, "COPILOT_PROVIDER_WIRE_API"),
-		BaseURL:     base,
-		APIKey:      envValue(env, "COPILOT_PROVIDER_API_KEY"),
-		BearerToken: envValue(env, "COPILOT_PROVIDER_BEARER_TOKEN"),
-		ModelID:     envValue(env, "COPILOT_PROVIDER_MODEL_ID"),
-		WireModel:   envValue(env, "COPILOT_PROVIDER_WIRE_MODEL"),
+		Type:            envValue(env, "COPILOT_PROVIDER_TYPE"),
+		WireAPI:         envValue(env, "COPILOT_PROVIDER_WIRE_API"),
+		BaseURL:         base,
+		APIKey:          envValue(env, "COPILOT_PROVIDER_API_KEY"),
+		BearerToken:     envValue(env, "COPILOT_PROVIDER_BEARER_TOKEN"),
+		ModelID:         envValue(env, "COPILOT_PROVIDER_MODEL_ID"),
+		WireModel:       envValue(env, "COPILOT_PROVIDER_WIRE_MODEL"),
+		MaxPromptTokens: envInt(env, "COPILOT_PROVIDER_MAX_PROMPT_TOKENS"),
+		MaxOutputTokens: envInt(env, "COPILOT_PROVIDER_MAX_OUTPUT_TOKENS"),
 	}
+}
+
+// envInt reads a positive integer from env; anything else is 0, which the SDK treats as unset.
+func envInt(env []string, key string) int {
+	n, err := strconv.Atoi(envValue(env, key))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
 }
