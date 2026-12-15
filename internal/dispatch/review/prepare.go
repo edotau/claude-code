@@ -270,15 +270,14 @@ type HoistedPlan struct {
 	Catalog *models.Catalog
 }
 
-// Reviewer time by lead agent: opencode was cut at 3 min in 51 of 137 runs (D2), gemini in 5 of 9 large shards.
-// codex was cut in 3 of 50 (first text at 108 s on a large shard); a cut reviewer is not asked again, so it waits.
+// reviewerTimeDefault is the reviewer wait for agents that are not cut early; ReviewerTimeSlow covers the slow leads.
 const (
 	reviewerTimeDefault = 3 * time.Minute
 	ReviewerTimeSlow    = 5 * time.Minute
-	// hedgeGrace: gpt judged in 16 s at the median and gemini failed 43 of 59 calls at 334 s, so a round stops waiting.
-	hedgeGrace = time.Minute
+	hedgeGrace          = time.Minute
 )
 
+// ReviewerTime returns the wait for the plan's lead agent: opencode, gemini and codex get ReviewerTimeSlow.
 func ReviewerTime(plan route.RoutePlan) time.Duration {
 	if len(plan.Hops) == 0 {
 		return reviewerTimeDefault
