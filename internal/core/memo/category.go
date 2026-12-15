@@ -135,7 +135,7 @@ func (s *catScorer) addPaths(c FeedbackCategory, activePaths []string, repo stri
 		}
 	}
 	if repo != "" && repo != "claude-code" {
-		s.scores[9] += 2 // CategoryProjectSpecific
+		s.scores[9] += 2
 	}
 }
 

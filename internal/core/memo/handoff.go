@@ -40,8 +40,7 @@ func (t HandoffTarget) Valid() bool {
 	return t.Agent.Valid() && (t.Provider == "" || t.Provider.Valid())
 }
 
-// HandoffLoad records one session that loaded a handoff: who, on which agent and provider, the host process whose
-// life holds the lease (pid and start token), and when.
+// HandoffLoad records one session that loaded a handoff, with its agent, provider, lease-holding process and time.
 type HandoffLoad struct {
 	Session  string           `json:"session"`
 	Agent    route.AgentID    `json:"agent"`
@@ -61,16 +60,13 @@ func (l HandoffLoad) Line() string {
 		url.PathEscape(l.Start) + " " + l.At.UTC().Format(time.RFC3339) + " -->"
 }
 
-// HandoffClaim records, as an offer, which session's start loaded a handoff and has yet to send its first prompt; as
-// a schema-1 claim it is only read, to tell a handoff already taken.
+// HandoffClaim records a session that was offered a handoff, or (schema 1, read only) one that took it.
 type HandoffClaim struct {
 	Session string    `json:"session"`
 	At      time.Time `json:"at"`
 }
 
-// HandoffHeader is the addressing part of a handoff, kept as HTML comments so it reads the same in a
-// frontmatter note and in a PreCompact handoff: schema, session, repo, agent (the writer), for (the target), status,
-// continues, one load per loading session, offered. Claim is the schema-1 "claimed" line, read and never written.
+// HandoffHeader is the addressing part of a handoff, kept as HTML comments in a note or PreCompact handoff.
 type HandoffHeader struct {
 	Schema    int           `json:"schema"`
 	Agent     route.AgentID `json:"agent"`
@@ -85,8 +81,7 @@ type HandoffHeader struct {
 	Offer     *HandoffClaim `json:"offer,omitempty"`
 }
 
-// Verdict is whether a session should load a handoff: Load, or Paused when the last two loads lapsed; Lapsed holds
-// the loads whose loader is gone; Reason is one word for the outcome.
+// Verdict is whether a session should load a handoff, with the lapsed loads and a one-word reason.
 type Verdict struct {
 	Load   bool
 	Paused bool
@@ -97,8 +92,7 @@ type Verdict struct {
 // HookAgent is the value of CLAUDE_CODE_HOOK_AGENT: empty for Claude Code, else the CLI's dialect name.
 type HookAgent string
 
-// ID maps the hook dialect to the agent; agy (Antigravity) is the Gemini CLI, and an unknown dialect (pi, a runner)
-// maps to "".
+// ID maps the hook dialect to its agent (agy is Gemini); an unknown dialect such as pi maps to "".
 func (a HookAgent) ID() route.AgentID {
 	switch name := strings.ToLower(strings.TrimSpace(string(a))); name {
 	case "":
@@ -113,10 +107,7 @@ func (a HookAgent) ID() route.AgentID {
 	return ""
 }
 
-// Parse reads the header comments of text; unknown comments are ignored, and a malformed value is left unset.
-// The header is the comments before the handoff's own text, after any frontmatter: a comment quoted further down,
-// in a fenced block for one, addresses nothing. A schema-1 header reads as a target of its agent, done when it was
-// claimed, else open.
+// Parse reads the header comments of text, skipping unknown comments and leaving malformed values unset.
 func (h *HandoffHeader) Parse(text string) {
 	h.walkHeader(strings.Split(text, "\n"), func(_ int, line string) { h.comment(line) })
 	if h.Target.Agent == "" {
@@ -148,8 +139,7 @@ func (h HandoffHeader) walkHeader(lines []string, fn func(i int, line string)) {
 	}
 }
 
-// Owns reports whether line is one of the header's own comments, whatever its value; any other comment in the
-// header block is the writer's own.
+// Owns reports whether line is one of the header's own comments, whatever its value.
 func (h HandoffHeader) Owns(line string) bool {
 	line = strings.TrimSpace(line)
 	key, _, ok := h.commentKV(line)
@@ -171,6 +161,7 @@ func (h *HandoffHeader) comment(line string) {
 	}
 }
 
+// set applies one header comment; an agent value may be a hook dialect such as agy.
 func (h *HandoffHeader) set(key, val string) {
 	switch key {
 	case "schema":
@@ -178,7 +169,7 @@ func (h *HandoffHeader) set(key, val string) {
 	case "agent":
 		h.Agent = route.AgentID(strings.ToLower(val))
 		if id := HookAgent(val).ID(); val != "" && id != "" {
-			h.Agent = id // a header may name the dialect (agy) as a session does
+			h.Agent = id
 		}
 	case "for":
 		h.Target = h.parseTarget(val)
@@ -255,8 +246,7 @@ func (*HandoffHeader) stamped(val string) *HandoffClaim {
 	return nil
 }
 
-// Render writes the header comments, one per line; the target defaults to the writer, the status to open, and the
-// continues, load and offer lines appear only when they are set.
+// Render writes the header comments, one per line, defaulting the target to the writer and the status to open.
 func (h HandoffHeader) Render() string {
 	var b strings.Builder
 	b.WriteString("<!-- schema: " + strconv.Itoa(HandoffSchema) + " -->\n")
@@ -303,11 +293,7 @@ func (c HandoffClaim) OfferLine() string {
 	return "<!-- offered: " + c.Session + " " + c.At.UTC().Format(time.RFC3339) + " -->"
 }
 
-// Verdict decides whether session, running as target t in repo, should load the handoff. It loads when the schema is
-// one this build reads, the repo matches, the handoff is open and for this target (an empty provider on either side
-// matches), this session did not write it, it is not already offered to this session, and no load's loader is alive.
-// alive reports a load's loader still running; nil counts every loader as gone. When none is alive the loads are
-// returned as lapsed, and the last two lapsed pause the handoff.
+// Verdict decides whether session, as target t in repo, should load the handoff; a nil alive counts every loader gone.
 func (h HandoffHeader) Verdict(t HandoffTarget, owner ids.TaskRef, repo, session string, alive func(HandoffLoad) bool) Verdict {
 	if reason := h.mismatch(t, owner, repo, session); reason != "" {
 		return Verdict{Reason: reason}
@@ -366,9 +352,7 @@ func (h HandoffHeader) headerLines(lines []string) map[string][]int {
 	return at
 }
 
-// WithStatus returns text with the header's status line set to s, replacing an existing one or inserting it after the
-// agent line; a superseded status also names continuedBy, the handoff that took over. It reports false, with text
-// unchanged, when there is no agent line to anchor on or the line already reads so.
+// WithStatus returns text with the status line set to s; it reports false when unchanged or no agent line anchors it.
 func (h HandoffHeader) WithStatus(text string, s HandoffStatus, continuedBy string) (string, bool) {
 	lines := strings.Split(text, "\n")
 	at := h.headerLines(lines)
@@ -390,8 +374,7 @@ func (h HandoffHeader) WithStatus(text string, s HandoffStatus, continuedBy stri
 	return strings.Join(h.upgradeSchema(slices.Insert(lines, at["agent"][0]+1, line)), "\n"), true
 }
 
-// WithLoad returns text with l's load line added after the last load line, or after the agent line when there is
-// none, and the offer line dropped. It reports false, with text unchanged, when there is no agent line to anchor on.
+// WithLoad returns text with l's load line added and the offer line dropped; it reports false without an agent line.
 func (h HandoffHeader) WithLoad(text string, l HandoffLoad) (string, bool) {
 	lines := strings.Split(text, "\n")
 	at := h.headerLines(lines)
@@ -414,8 +397,7 @@ func (h HandoffHeader) WithLoad(text string, l HandoffLoad) (string, bool) {
 	return strings.Join(h.upgradeSchema(out), "\n"), true
 }
 
-// upgradeSchema sets the header's schema line to HandoffSchema, inserting one before the first header comment when
-// there is none, so an older client skips a header it would misread.
+// upgradeSchema sets the schema line to HandoffSchema, inserting one when absent, so older clients skip the header.
 func (h HandoffHeader) upgradeSchema(lines []string) []string {
 	at := h.headerLines(lines)
 	line := "<!-- schema: " + strconv.Itoa(HandoffSchema) + " -->"
