@@ -771,6 +771,8 @@ func nativeProviderFor(agent route.AgentID) route.ProviderID {
 		return route.ProviderAnthropic
 	case route.AgentCodex:
 		return route.ProviderOpenAI
+	case route.AgentCopilot:
+		return route.ProviderGitHub
 	case route.AgentGemini:
 		return route.ProviderGoogle
 	default:
