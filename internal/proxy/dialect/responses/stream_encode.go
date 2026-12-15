@@ -3,6 +3,7 @@ package responses
 import (
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/edotau/claude-code/internal/core/loss"
 	"github.com/edotau/claude-code/internal/proxy/dialect/internal/shared"
@@ -11,6 +12,7 @@ import (
 
 type outputState struct {
 	part   msg.ContentPart
+	text   strings.Builder
 	id     string
 	index  int
 	closed bool
@@ -109,17 +111,17 @@ func (s *streamWriter) delta(ev msg.StreamEvent) error {
 	delta := ev.Text
 	switch b.part.Kind {
 	case msg.PartText:
-		b.part.Text += ev.Text
+		b.text.WriteString(ev.Text)
 		o["content_index"] = 0
 	case msg.PartThinking:
 		typ = "response.reasoning_summary_text.delta"
 		delta = ev.Thinking
-		b.part.Thinking += delta
+		b.text.WriteString(delta)
 		o["summary_index"] = 0
 	case msg.PartToolCall:
 		typ = "response.function_call_arguments.delta"
 		delta = ev.ArgsDelta
-		b.part.Text += delta
+		b.text.WriteString(delta)
 	}
 	if delta == "" {
 		return nil
@@ -129,15 +131,15 @@ func (s *streamWriter) delta(ev msg.StreamEvent) error {
 }
 
 func (s *streamWriter) item(b *outputState) map[string]any {
-	p := b.part
+	p, text := b.part, b.text.String()
 	switch p.Kind {
 	case msg.PartToolCall:
-		return map[string]any{"id": b.id, "type": "function_call", "call_id": p.ToolCallID, "name": p.ToolName, "arguments": p.Text}
+		return map[string]any{"id": b.id, "type": "function_call", "call_id": p.ToolCallID, "name": p.ToolName, "arguments": text}
 	case msg.PartThinking:
-		return map[string]any{"id": b.id, "type": "reasoning", "summary": []any{map[string]any{"type": "summary_text", "text": p.Thinking}}}
+		return map[string]any{"id": b.id, "type": "reasoning", "summary": []any{map[string]any{"type": "summary_text", "text": text}}}
 	default:
 		return map[string]any{"id": b.id, "type": "message", "role": "assistant", "status": "completed",
-			"content": []any{map[string]any{"type": "output_text", "text": p.Text, "annotations": []any{}}}}
+			"content": []any{map[string]any{"type": "output_text", "text": text, "annotations": []any{}}}}
 	}
 }
 
@@ -150,19 +152,19 @@ func (s *streamWriter) closeBlock(index int) error {
 	o := map[string]any{"item_id": b.id, "output_index": b.index}
 	switch b.part.Kind {
 	case msg.PartToolCall:
-		o["arguments"] = b.part.Text
+		o["arguments"] = b.text.String()
 		if err := s.send("response.function_call_arguments.done", o); err != nil {
 			return err
 		}
 	case msg.PartText:
 		o["content_index"] = 0
-		o["text"] = b.part.Text
+		o["text"] = b.text.String()
 		if err := s.send("response.output_text.done", o); err != nil {
 			return err
 		}
 	case msg.PartThinking:
 		o["summary_index"] = 0
-		o["text"] = b.part.Thinking
+		o["text"] = b.text.String()
 		if err := s.send("response.reasoning_summary_text.done", o); err != nil {
 			return err
 		}
