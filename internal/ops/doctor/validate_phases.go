@@ -400,7 +400,7 @@ func dispatchCaseRoutes(ctx context.Context, phase, runDir, root string, routes 
 			"route": routeMap(rt), "role": "reviewer", "read_only": true,
 			"goal":       caseQuestion(i),
 			"context":    []string{"the program in the goal is the whole program"},
-			"done_check": "the summary ends with LINE=<number> and FIX=<corrected line> so replacing that one line makes the program print the promised output",
+			"done_check": "the summary ends with LINE=<number> and FIX=<corrected line>, changes[0].what is that corrected line verbatim, so replacing that one line makes the program print the promised output",
 			"on_block":   "say what is missing in unfixed",
 		}
 		path := filepath.Join(runDir, fmt.Sprintf("%s-%d.json", phase, i))

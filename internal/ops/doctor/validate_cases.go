@@ -123,7 +123,7 @@ func caseQuestion(idx int) string {
 	for i, line := range lines {
 		fmt.Fprintf(&b, "%3d  %s\n", i+1, line)
 	}
-	b.WriteString("\nFind that line. End the summary with two lines of their own: LINE=<its number> and FIX=<the whole corrected line of code, nothing after it>. Replacing that one line must make the program print the promised output.")
+	b.WriteString("\nFind that line. End the summary with two lines of their own: LINE=<its number> and FIX=<the whole corrected line of code, nothing after it>, and put that number in changes[0].line and the corrected line, verbatim and with no prose, in changes[0].what. Replacing that one line must make the program print the promised output.")
 	return b.String()
 }
 
