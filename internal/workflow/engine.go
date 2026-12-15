@@ -227,18 +227,6 @@ type enginePromptCaller struct {
 }
 
 func (c enginePromptCaller) Prompt(ctx context.Context, systemPrompt, input string) (string, error) {
-	return c.promptWithStageStream(ctx, systemPrompt, input, nil, true)
-}
-
-func (c enginePromptCaller) PromptStream(
-	ctx context.Context, systemPrompt, input string, onDelta func(string),
-) (string, error) {
-	return c.promptWithStageStream(ctx, systemPrompt, input, onDelta, false)
-}
-
-func (c enginePromptCaller) promptWithStageStream(
-	ctx context.Context, systemPrompt, input string, onDelta func(string), emitStageDelta bool,
-) (string, error) {
 	spec := c.base
 	spec.SystemPrompt = systemPrompt
 	spec.Prompt = input
@@ -258,7 +246,8 @@ func (c enginePromptCaller) promptWithStageStream(
 	if spec.Route.Agent != "" {
 		spec.Trace.Dispatch = dispatchID(spec.Route.Agent)
 	}
-	if emitStageDelta && onDelta == nil && c.stage != nil && c.run != nil && c.engine.OnEvent != nil {
+	var onDelta func(string)
+	if c.stage != nil && c.run != nil && c.engine.OnEvent != nil {
 		key, model := c.stage.Key, spec.Route.DisplayModel()
 		onDelta = func(delta string) {
 			c.run.emit(StreamEvent{Kind: EventStageDelta, Stage: key, Model: model, Delta: delta})

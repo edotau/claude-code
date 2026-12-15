@@ -6,23 +6,26 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 )
 
 const ellipsis = "…"
+
+var byteUnits = [...]string{"KiB", "MiB", "GiB", "TiB", "PiB", "EiB"}
 
 // Truncate caps s at maxRunes runes, the last being "…" when anything was cut; maxRunes <= 0 yields "".
 func Truncate(s string, maxRunes int) string {
 	if maxRunes <= 0 {
 		return ""
 	}
-	if utf8.RuneCountInString(s) <= maxRunes {
+	if len(s) <= maxRunes {
 		return s
 	}
-	kept := 0
+	kept, cut := 0, 0
 	for i := range s {
 		if kept == maxRunes-1 {
-			return s[:i] + ellipsis
+			cut = i
+		} else if kept == maxRunes {
+			return s[:cut] + ellipsis
 		}
 		kept++
 	}
@@ -38,7 +41,7 @@ func ShortHome(path, home string) string {
 	if path == home {
 		return "~"
 	}
-	if strings.HasPrefix(path, home+string(filepath.Separator)) {
+	if len(path) > len(home) && path[len(home)] == filepath.Separator && strings.HasPrefix(path, home) {
 		return "~" + path[len(home):]
 	}
 	return path
@@ -70,11 +73,10 @@ func ValidSlug(s string) bool {
 // ShortHash is the first n hex digits of SHA-256(data); n outside 1..63 returns the full 64-digit digest.
 func ShortHash(data []byte, n int) string {
 	sum := sha256.Sum256(data)
-	full := hex.EncodeToString(sum[:])
-	if n <= 0 || n >= len(full) {
-		return full
+	if n <= 0 || n >= 64 {
+		return hex.EncodeToString(sum[:])
 	}
-	return full[:n]
+	return hex.EncodeToString(sum[:(n+1)/2])[:n]
 }
 
 // FormatByteCount renders exact counts below 1 KiB ("1 byte", "42 bytes") and IEC units with one decimal above.
@@ -91,15 +93,14 @@ func formatByteCount(n int) string {
 		var buf [24]byte
 		return string(append(strconv.AppendInt(buf[:0], int64(n), 10), " bytes"...))
 	}
-	units := []string{"KiB", "MiB", "GiB", "TiB", "PiB", "EiB"}
 	v := float64(n) / 1024
 	i := 0
-	for v >= 1024 && i < len(units)-1 {
+	for v >= 1024 && i < len(byteUnits)-1 {
 		v /= 1024
 		i++
 	}
 	var buf [32]byte
 	out := strconv.AppendFloat(buf[:0], v, 'f', 1, 64)
 	out = append(out, ' ')
-	return string(append(out, units[i]...))
+	return string(append(out, byteUnits[i]...))
 }

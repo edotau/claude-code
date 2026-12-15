@@ -112,7 +112,10 @@ func AppendLine(path string, line []byte, perm os.FileMode) (err error) {
 	defer func() { err = errors.Join(err, flock(file, false)) }()
 	data := line
 	if len(data) == 0 || data[len(data)-1] != '\n' {
-		data = append(bytes.Clone(line), '\n')
+		buf := make([]byte, len(line)+1)
+		copy(buf, line)
+		buf[len(line)] = '\n'
+		data = buf
 	}
 	if _, err = file.Write(data); err != nil {
 		return fmt.Errorf("append %q: %w", path, err)

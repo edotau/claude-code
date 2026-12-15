@@ -94,35 +94,17 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 				parts = append(parts, note)
 			}
 		}
-	case event.PostToolUse:
-		if in.IsBash() {
+	case event.PostToolUse, event.UserPromptSubmit:
+		if (in.Event == event.PostToolUse && in.IsBash()) ||
+			(in.Event == event.UserPromptSubmit && (in.InvocationNum == nil || *in.InvocationNum == 0)) {
 			if note := h.queue(ctx, in); note != "" {
 				parts = append(parts, note)
 			}
 		}
-		if note := h.inbox(in); note != "" {
-			parts = append(parts, note)
-		}
-		if note := h.finished(in); note != "" {
-			parts = append(parts, note)
-		}
-		if note := h.stranded(in); note != "" {
-			parts = append(parts, note)
-		}
-	case event.UserPromptSubmit:
-		if in.InvocationNum == nil || *in.InvocationNum == 0 {
-			if note := h.queue(ctx, in); note != "" {
+		for _, note := range []string{h.inbox(in), h.finished(in), h.stranded(in)} {
+			if note != "" {
 				parts = append(parts, note)
 			}
-		}
-		if note := h.inbox(in); note != "" {
-			parts = append(parts, note)
-		}
-		if note := h.finished(in); note != "" {
-			parts = append(parts, note)
-		}
-		if note := h.stranded(in); note != "" {
-			parts = append(parts, note)
 		}
 	}
 	if len(parts) > 0 {
@@ -152,15 +134,16 @@ func (h *handler) finished(in event.HookInput) string {
 	if len(runs) == 0 {
 		return ""
 	}
-	lines := []string{"Background dispatches you started have ended; read each with `claude-code agents result <id>`:"}
+	var b strings.Builder
+	b.WriteString("Background dispatches you started have ended; read each with `claude-code agents result <id>`:")
 	for _, r := range runs {
-		line := fmt.Sprintf("- %s (%s, %s): %s", r.ID, r.Agent, r.Model, r.Status)
+		fmt.Fprintf(&b, "\n- %s (%s, %s): %s", r.ID, r.Agent, r.Model, r.Status)
 		if r.Error != "" {
-			line += " — " + textx.Truncate(strings.Join(strings.Fields(r.Error), " "), 200)
+			b.WriteString(" — ")
+			b.WriteString(textx.Truncate(strings.Join(strings.Fields(r.Error), " "), 200))
 		}
-		lines = append(lines, line)
 	}
-	return strings.Join(lines, "\n")
+	return b.String()
 }
 
 // roomFYI is a room-wide note or done message: owner 2026-12-13 keeps those in the chatroom, out of the prompt.

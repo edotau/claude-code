@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -141,22 +140,6 @@ func SafeError(err error) error {
 		return context.DeadlineExceeded
 	}
 	return errors.New("HTTP request failed")
-}
-
-// Proxy lookup and redirects are disabled so the socket is the only possible destination.
-func NewUnixClient(sockPath string, timeout time.Duration) *http.Client {
-	transport := newTransport(Options{Timeout: timeout})
-	transport.Proxy = nil
-	transport.ForceAttemptHTTP2 = false
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return dialer.DialContext(ctx, "unix", sockPath)
-	}
-	return &http.Client{
-		Timeout:       timeout,
-		Transport:     transport,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
-	}
 }
 
 func positiveDuration(value, fallback time.Duration) time.Duration {
