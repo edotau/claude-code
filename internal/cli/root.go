@@ -41,6 +41,7 @@ func DefaultApp(gb GraphBackend) *App {
 		gb = defaultGraphBackend()
 	}
 	// tools are the verbs agents, dispatch and hooks call: `agents <verb>` runs them and the owner's menu leaves them out.
+	cleanVerb := NewCleanVerbWithGraph(gb)
 	tools := []verb.Verb{
 		NewCtxVerb(),
 		NewDocSweepVerb(gb),
@@ -53,7 +54,8 @@ func DefaultApp(gb GraphBackend) *App {
 		NewWorkflowVerb(gb),
 		NewWorktreeVerb(),
 	}
-	hidden := append(tools, agents.NewVerb(runAgentsSync, tools...), NewStatuslineVerb())
+	agentTools := append(append([]verb.Verb(nil), tools...), cleanVerb)
+	hidden := append(tools, agents.NewVerb(runAgentsSync, agentTools...), NewStatuslineVerb())
 	hidden = append(hidden, agents.NewDispatchVerbs()...)
 	return NewApp(append(gateway.NewLaunchVerbs(),
 		gateway.NewDesktopVerb(),
@@ -68,7 +70,7 @@ func DefaultApp(gb GraphBackend) *App {
 		NewStorageVerb(),
 		NewRemoteVerb(),
 		NewNetworkVerb(),
-		NewCleanVerb(),
+		cleanVerb,
 		NewTailscaleVerb(),
 	)...).withHidden(hidden...).withCompletion()
 }

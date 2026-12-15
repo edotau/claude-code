@@ -240,8 +240,8 @@ func (s *Server) takeDone() func(Outcome) {
 
 ## In this repository
 
-- `make compile` builds the working tree; `make bench` and the [benchmark skill](../../benchmark/SKILL.md) compare
-  allocations and throughput against a baseline.
+- `make compile` builds the working tree; `make bench` and `claude-code agents review run --benchmark`
+  (`docs/reference/benchmark.md`) compare allocations and throughput against a baseline.
 - Binary caps: `cmd/hookd` stays at or under 27 MiB and `cmd/rtkwrap` starts in under 5 ms; check size with
   `go tool nm -size` and startup with `GODEBUG=inittrace=1` when adding a dependency or package-level state to them.
 - The `platform` and `core` layers use the standard library only, which also keeps their size and init cost down.

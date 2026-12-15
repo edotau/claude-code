@@ -50,7 +50,8 @@ Read each reference when the step requires it:
   entries are reused or extended.
 - `docs/reference/workflow.md` — scope tiers, `graph split` waves, and worktree lane merge train.
 - `rules/documentation.md` — where a plan, a draft and any document a phase writes are filed.
-- `skills/codegraph/SKILL.md` — `claude-code graph` partitioning, layer checks, and wave-ordered lanes.
+- `docs/reference/codegraph.md` and `claude-code agents worktree run` — `claude-code graph` partitioning, layer checks,
+  and wave-ordered lanes.
 - `skills/web-explorer/SKILL.md` — prior art and library documentation for Step 2b.
 - `skills/subagent-workflows/references/lane-orchestrator.md` — the lane shape, when the dispatch shape is chosen.
 
@@ -65,7 +66,7 @@ All dispatched by the coordinating session after plan approval, never launched d
 - **`gemini` (`Researcher`) scouts** — gather codebase contracts or external library documentation before or during
   planning.
 - **`codex` (`Reviewer`) scouts** — review the drafted plan (`READY | NEEDS CLARIFICATION`,
-  `skills/evaluate-code/references/audits.md` → Plan audit) or audit lane diffs (`skills/evaluate-code/SKILL.md`).
+  `claude-code review audit plan` / `docs/reference/review.md`) or audit lane diffs (`claude-code review run`).
 
 ## Workflow
 

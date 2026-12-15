@@ -28,6 +28,7 @@ type BuiltinDeps struct {
 	Resolve  func(context.Context, route.Overlay) (route.Resolved, error)
 	Builtins func() map[string]workflow.Handler
 	NewExec  func() (workflow.Executor, func())
+	Programs func() []*skilldoc.Doc
 }
 
 // EvalBuiltinIn configures scenario evaluation and optional benchmark round convergence gating.
@@ -95,7 +96,8 @@ func runEvalBuiltin(ctx context.Context, deps BuiltinDeps, in EvalBuiltinIn) (Ev
 		out.PassRate = 100
 		return finalizeEvalDecision(out, in), nil
 	}
-	docs, err := resolveTargetEvalDocs(skillArg, cmp.Or(strings.TrimSpace(in.ExcludeSkill), "benchmark"), in.ChangedFiles)
+	progs := extraPrograms(deps)
+	docs, err := resolveTargetEvalDocs(skillArg, cmp.Or(strings.TrimSpace(in.ExcludeSkill), "benchmark"), in.ChangedFiles, progs)
 	if err != nil {
 		return out, err
 	}
@@ -114,7 +116,7 @@ func runEvalBuiltin(ctx context.Context, deps BuiltinDeps, in EvalBuiltinIn) (Ev
 	if deps.Builtins != nil {
 		builtins = deps.Builtins()
 	}
-	eng, closeMem := NewEngine(ctx, subagents.LaunchSpec{Workdir: in.Workdir}, deps.Tools, deps.Resolve, builtins)
+	eng, closeMem := NewEngine(ctx, subagents.LaunchSpec{Workdir: in.Workdir}, deps.Tools, deps.Resolve, builtins, progs...)
 	defer closeMem()
 	outputs, allPassed, err := ExecuteEvalDocs(
 		ctx, eng, stepExec, docs, resolveEvalMode(in.EvalMode, in.Mode), cmp.Or(strings.TrimSpace(in.Compare), "last"), in.Save,
@@ -139,7 +141,14 @@ func resolveEvalMode(evalMode, mode string) string {
 	}
 }
 
-func resolveTargetEvalDocs(raw, exclude string, changed []string) ([]*skilldoc.Doc, error) {
+func extraPrograms(deps BuiltinDeps) []*skilldoc.Doc {
+	if deps.Programs == nil {
+		return nil
+	}
+	return deps.Programs()
+}
+
+func resolveTargetEvalDocs(raw, exclude string, changed []string, programs []*skilldoc.Doc) ([]*skilldoc.Doc, error) {
 	var docs []*skilldoc.Doc
 	seen := map[string]bool{}
 	for item := range strings.SplitSeq(raw, ",") {
@@ -150,9 +159,9 @@ func resolveTargetEvalDocs(raw, exclude string, changed []string) ([]*skilldoc.D
 		var found []*skilldoc.Doc
 		var err error
 		if strings.EqualFold(name, "touched") {
-			found, err = ResolveTouchedEvalDocs(changed, exclude)
+			found, err = ResolveTouchedEvalDocs(changed, exclude, programs...)
 		} else {
-			found, err = ResolveEvalDocs(name)
+			found, err = ResolveEvalDocs(name, programs...)
 		}
 		if err != nil {
 			return nil, err
@@ -222,6 +231,7 @@ func finalizeEvalDecision(out EvalBuiltinOut, in EvalBuiltinIn) EvalBuiltinOut {
 func NewEngine(
 	ctx context.Context, base subagents.LaunchSpec, tools capability.ToolInvoker,
 	resolve func(context.Context, route.Overlay) (route.Resolved, error), builtins map[string]workflow.Handler,
+	programs ...*skilldoc.Doc,
 ) (*workflow.Engine, func()) {
 	base.Workdir = workflow.ResolveWorkdir(base.Workdir)
 	sharedMem, closeMem := OpenMemory(ctx, "")
@@ -232,7 +242,9 @@ func NewEngine(
 		Tools:       tools,
 		Resolve:     resolve,
 		Builtins:    builtins,
-		Load:        func(_ context.Context, name string) (*skilldoc.Doc, error) { return workflow.LoadDoc(name) },
+		Load: func(_ context.Context, name string) (*skilldoc.Doc, error) {
+			return workflow.LoadDocWith(name, programs...)
+		},
 	}
 	return eng, closeMem
 }

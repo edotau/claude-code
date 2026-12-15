@@ -64,7 +64,8 @@ Start with the owning package, its layer and its callers, and reuse a lower-laye
 - `fmt.Errorf` with `%w` and a nil error still returns a non-nil error, so check for nil first.
 - A shadowed `err` can leave a named return unchanged, so the caller sees success after a failure.
 - Every goroutine needs an owner that cancels and waits for it, because an unowned goroutine leaks.
-- Profile before tuning, because CPU, block/mutex and `alloc_space` vs `inuse_space` point at different fixes.
+- Profile before tuning (`claude-code agents review audit --benchmark` / `review run --benchmark`,
+  `docs/reference/benchmark.md`), because CPU, block/mutex and `alloc_space` vs `inuse_space` point at different fixes.
 - Killing only a child's leader leaves its descendants running; signal the process group.
 
 ## Loop

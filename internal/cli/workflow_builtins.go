@@ -182,8 +182,22 @@ func defaultWorkflowBuiltins(gb GraphBackend) *workflow.Registry {
 			sr := newStepRunner()
 			return sr, sr.Close
 		},
+		Programs: builtinWorkflowPrograms,
 	})
 	return reg
+}
+
+func builtinWorkflowPrograms() []*skilldoc.Doc {
+	return []*skilldoc.Doc{
+		workflow.BenchmarkProgram(),
+		lane.CodegraphProgram(),
+		workflow.DocSweepProgram(),
+		review.EvaluateProgram(),
+	}
+}
+
+func loadWorkflowProgram(target string) (*skilldoc.Doc, error) {
+	return workflow.LoadDocWith(target, builtinWorkflowPrograms()...)
 }
 
 func registerFunctionToolBuiltin(reg *workflow.Registry, t capability.FunctionTool) {

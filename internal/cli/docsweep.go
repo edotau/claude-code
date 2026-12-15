@@ -118,7 +118,7 @@ func runDocSweepWorkflow(ctx context.Context, gb GraphBackend, args []string, st
 		fmt.Fprintf(streams.Err, "claude-code doc-sweep: unsupported --format %q\n", opts.Format)
 		return verb.ExitUsage
 	}
-	doc, err := workflow.LoadDoc("doc-sweep")
+	doc, err := loadWorkflowProgram("doc-sweep")
 	if err != nil {
 		return verb.FailRuntime(streams, "doc-sweep", err)
 	}

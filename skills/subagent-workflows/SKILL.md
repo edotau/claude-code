@@ -40,13 +40,13 @@ shape.
 Every request that reaches dispatch runs these four in order. Go computes what it can (`claude-code graph split`,
 `graph overlaps`, `plan ready`); the model fills only the judgment fields.
 
-1. **Gather first.** Map touched directories and importers (interface, invariants, side effects as `[file:symbol]` or
-   `None`: [package-contracts.md](references/package-contracts.md)). Run `claude-code graph impact <target> --with-notes`
-   and `claude-code memory recall <terms> --path <dir>`. For behavioural changes, check prior art and docs
-   (`skills/web-explorer/SKILL.md`, cited by URL; "nothing found" counts). Include both in the plan and briefs.
-2. **Classify the ask** (`skills/problem-solving/SKILL.md`): a question gets findings and a recommendation, no edits;
-   a plan request gets the plan only; a reworded or corrected ask is restated before any edit.
-3. **Execution strategy selection.** The higher matching row wins (tiers: `docs/reference/workflow.md` → Scope tiers):
+1. **Gather first.** Map touched dirs and importers (interface, invariants, side effects as `[file:symbol]` or `None`:
+   [package-contracts.md](references/package-contracts.md)). Run `claude-code graph impact <target> --with-notes` and
+   `claude-code memory recall <terms> --path <dir>`. Check prior art/docs (`skills/web-explorer/SKILL.md`, cited by
+   URL) for behavioural changes and include both in the plan and briefs.
+2. **Classify the ask** (`skills/problem-solving/SKILL.md`): questions get findings and a recommendation, no edits;
+   plan requests get the plan only; corrected asks are restated before editing.
+3. **Execution strategy selection.** Higher matching row wins (`docs/reference/workflow.md` → Scope tiers):
 
    | Class | Signal | Strategy | Leaves · lanes |
    | --- | --- | --- | --- |
@@ -56,12 +56,11 @@ Every request that reaches dispatch runs these four in order. Go computes what i
    | High | 4+ packages or cross-subsystem | Plan first, then wave-dispatched lanes | per wave |
    | Epic | several sessions or an architecture change | Dated plan; classify each wave again | per wave |
 
-   Parts come from `claude-code graph split <path>... --by dir|level|layer`. **Worker flow** for a large part: map
-   deepest first (skip test/non-code dirs); scout read-only per chunk (`claude-code graph chunks <path>`) in parallel;
-   pass child summaries to parent scouts; edit owned files in the lane; return the hand-back and any failed scouts.
-4. **Verify contracts.** On each return and once at the end, re-read every contract or blueprint written and check
-   each `[file:symbol]` citation (`claude-code graph symbol <name>`), each relative link and each verify command
-   against the tree. Ad-hoc work ticks a plan task with `claude-code plan tick <plan> <id> --sha <commit>`.
+   Parts come from `claude-code graph split <path>... --by dir|level|layer`. **Large-part worker flow:** map deepest
+   first, scout read-only per chunk (`graph chunks <path>`) in parallel, pass child summaries up, edit owned files in
+   the lane, and return the hand-back plus any failed scouts.
+4. **Verify contracts.** Re-read written contracts/blueprints on return and at finish; check every `[file:symbol]`
+   (`graph symbol <name>`), relative link, and verify command. Tick ad-hoc tasks via `plan tick <plan> <id> --sha <sha>`.
 
 ## Who holds the plan
 
@@ -112,39 +111,30 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
 
 - **Brief & Report:** cold-start brief (goal, owned paths, context, exclusions, done check, `Handback` JSON +
   `UNFIXED:`). Reviewers get only the diff and spec, never the author's report ([prompts.md](references/prompts.md)).
-- **Ownership:** one writer per file, split by directory; leaves stay terminal; root files (`go.mod`, `Makefile`,
+- **Ownership:** one writer per file, split by dir; leaves stay terminal; root files (`go.mod`, `Makefile`,
   `CLAUDE.md`, `README.md`, `internal/cli/root.go`) stay with the main session.
 
 ### Phase 2: dispatch — plans, concurrency and owner layer
 
-- **A plan's tasks:** `claude-code plan run <plan>` (a lane per task, verify gate, tick with the SHA, per-task
-  collector sync from target, optional `--doc-sweep` comment sweep before end review, land; `--concurrency` default 2;
-  `--dry-run` prints waves; stops before `plan archive`).
-- **Read-only fast path:** reserve `--read-only` for scout and reviewer steps where skipping write/format paths
-  finishes quicker; do not wrap ordinary implementation steps in extra read-only dispatches.
+- **Plan tasks:** `claude-code plan run <plan>` (lane per task, verify gate, tick SHA, collector sync, optional
+  `--doc-sweep`, land; `--concurrency` default 2; `--dry-run` prints waves; stops before `plan archive`).
+- **Read-only fast path:** reserve `--read-only` for scouts/reviewers; do not wrap normal edits in extra dispatches.
 - **Other fan-out:** `kind: fan_out` runs up to `max_parallel` (default 5) over disjoint `owns`, tuned by `--tier` and
   `--parallel-policy fail_fast` ([agent-verbs.md](references/agent-verbs.md#performance-and-route-efficiency)).
-- **Databricks pool:** when the prompt names Databricks (or for standing fan-out in a first-party session), pass
-  `--pool databricks` so every leaf uses `/serving-endpoints`, never AI Gateway or first-party pins. Confirm with
-  `gateway resolve <agent> --pool databricks`; cap wide waves with `--provider-slots databricks=2`.
-- **Owner layer:** a contract (`internal/dispatch/contract`) records the unit, owned paths, limits, and holders; only
-  the owning session closes it, never the dispatch's hand-back ([lane-orchestrator.md](references/lane-orchestrator.md)).
-- **Coordination:** `claude-code agents claims --add|--ls` manages advisory claims; notify live holders via
-  `agents msg @<agent> "<text>" --from <you>`.
+- **Databricks pool:** when named (or for standing fan-out in first-party sessions), pass `--pool databricks`
+  (`/serving-endpoints`, never AI Gateway/pins); check `gateway resolve`, cap via `--provider-slots databricks=2`.
+- **Owner layer & claims:** `internal/dispatch/contract` tracks unit, owns, limits, holders (closed only by owner:
+  [lane-orchestrator.md](references/lane-orchestrator.md)); `agents claims --add|--ls`, `agents msg @<agent>`.
 
 ### Phase 3: integrate & Phase 4: finish
 
-- **Fan-in:** read each lane's diff, the callers of removed code, ownership and the seams between leaves. Send gaps
-  to a still-running owner; a cut-off leaf's work is continued from its files, not re-sent unchanged.
-- **Check every return yourself:** record fields, the diff within owned paths, and one claim re-run
-  ([prompts.md](references/prompts.md) → Checking a return). Findings go straight back to fixing.
-- **Review and land (other fan-out):** `claude-code review run --base <b> --head <h> --author-family <f>`, then
-  `worktree land --clean`. Past round 3 only `CRITICAL` and concrete bugs block; the rest goes to `memory/techdebt/`.
-- **Doc-sweep & token check (end of task):** after tasks or lanes finish, run
-  `claude-code doc-sweep scan --diff <base>..HEAD --depth 1` and trigger
-  `claude-code doc-sweep --diff <base>..HEAD --depth 1 --land` when comment violations or undocumented gotchas remain;
-  inspect `review` / `workflow eval` `usage` (`total_tokens`) or benchmark token deltas via
-  `claude-code workflow run benchmark --var track_tokens=true`.
+- **Fan-in & checks:** inspect each lane diff, callers of removed code, ownership, and seams; re-run one claim
+  ([prompts.md](references/prompts.md)); send gaps to live owners or continue cut-off work from its files.
+- **Review & land:** `claude-code review run --base <b> --head <h> --author-family <f>`, then `worktree land --clean`.
+  Past round 3 only `CRITICAL` and concrete bugs block; defer the rest to `memory/techdebt/`.
+- **Doc-sweep & benchmark:** run `clean --doc-sweep --scan --diff <base>..HEAD` (or `review simplify --doc-sweep --fix`
+  / `CLAUDE_CODE_DOC_SWEEP=on|auto`); measure perf/tokens via `agents review audit|run --benchmark`
+  (`docs/reference/benchmark.md`, `docs/reference/review.md`).
 
 ## Gotchas
 

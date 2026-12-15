@@ -2,8 +2,8 @@
 
 A lane is a linked worktree on its own branch. All lane state lives in git refs and an untracked monthly log, never
 in tracked Markdown or per-lane JSON files. Policy (when to use a lane, wave sizing) lives in `docs/reference/workflow.md`
-→ Worktree Lanes. To split work into wave-ordered parts with disjoint `owns`, use `claude-code graph split`
-(`skills/codegraph/SKILL.md`).
+→ Worktree Lanes. To split work into wave-ordered parts with disjoint `owns`, use `claude-code graph split` or
+`claude-code agents worktree run` (`docs/reference/codegraph.md`).
 
 ## When to use
 
@@ -21,7 +21,7 @@ in tracked Markdown or per-lane JSON files. Policy (when to use a lane, wave siz
 | Land queue | `refs/land-queue/<target>/<20-digit-ns>-<lane>` → lane tip OID | `gitx` |
 | Train leader | `refs/lanes-train/leader` (PID + start token lease) | `internal/dispatch/lane` |
 | Verify pool | `refs/lanes-pool/state` (detached scratch slots) | `internal/dispatch/lane` |
-| Review receipt | `refs/lanes-review/<patch-id>` | `gitx` (`skills/evaluate-code/SKILL.md`) |
+| Review receipt | `refs/lanes-review/<patch-id>` | `gitx` (`docs/reference/review.md`) |
 | Terminal receipt | `refs/lanes/<lane>/landed` or `refs/lanes/<lane>/ejected` | `gitx`, `lane` |
 | Receipt log | `<StateDir>/lanes/<repo>/landed-YYYYMM.jsonl` (UTC month, append-only) | `gitx` |
 

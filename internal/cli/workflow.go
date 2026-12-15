@@ -91,7 +91,7 @@ func runWorkflowInspect(gb GraphBackend, args []string, streams verb.IO) int {
 	if len(pos) == 0 {
 		return runLifecycleInspect(gb, *lifecycle, *format, streams)
 	}
-	doc, err := workflow.LoadDoc(pos[0])
+	doc, err := loadWorkflowProgram(pos[0])
 	if err != nil {
 		return verb.FailRuntime(streams, "workflow inspect", err)
 	}
@@ -164,7 +164,7 @@ func runWorkflowRun(ctx context.Context, gb GraphBackend, args []string, streams
 	if code := validateWorkflowRunArgs(pos, &opts, streams); code != -1 {
 		return code
 	}
-	doc, err := workflow.LoadDoc(pos[0])
+	doc, err := loadWorkflowProgram(pos[0])
 	if err != nil {
 		return verb.FailRuntime(streams, "workflow run", err)
 	}
@@ -235,7 +235,7 @@ func executeWorkflowDoc(
 		Tools:          tools,
 		Resolve:        gateway.ResolveOverlay,
 		Builtins:       defaultWorkflowBuiltins(gb).Handlers(),
-		Load:           func(_ context.Context, name string) (*skilldoc.Doc, error) { return workflow.LoadDoc(name) },
+		Load:           func(_ context.Context, name string) (*skilldoc.Doc, error) { return loadWorkflowProgram(name) },
 	}
 	if opts.Format == "stream" {
 		return streamWorkflowRun(ctx, eng, doc, vars, stepExec, opts, streams)
@@ -380,7 +380,7 @@ func runWorkflowEval(ctx context.Context, gb GraphBackend, args []string, stream
 		fmt.Fprintln(streams.Err, "usage: claude-code workflow eval <skill|all> [--mode replay|live|all] [--compare last|none] [--format tree|text|json|md]")
 		return verb.ExitUsage
 	}
-	docs, err := eval.ResolveEvalDocs(pos[0])
+	docs, err := eval.ResolveEvalDocs(pos[0], builtinWorkflowPrograms()...)
 	if err != nil {
 		return verb.FailRuntime(streams, "workflow eval", err)
 	}
@@ -389,6 +389,7 @@ func runWorkflowEval(ctx context.Context, gb GraphBackend, args []string, stream
 	eng, closeMem := eval.NewEngine(
 		ctx, subagents.LaunchSpec{Workdir: *workdir, Owner: agents.HostSession()},
 		sharedToolRegistry(), gateway.ResolveOverlay, defaultWorkflowBuiltins(gb).Handlers(),
+		builtinWorkflowPrograms()...,
 	)
 	defer closeMem()
 	outputs, allPassed, err := eval.ExecuteEvalDocs(ctx, eng, stepExec, docs, *mode, *compare, *save)
