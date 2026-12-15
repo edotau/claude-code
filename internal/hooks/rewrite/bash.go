@@ -18,11 +18,11 @@ import (
 // ModuleName identifies the Bash rewrite hook module.
 const ModuleName = "rewrite"
 
-// Options configures the PreToolUse rewrite handler.
+// Options configures the PreToolUse rewrite handler; empty StateDir and ConfigDir default to the paths package.
 type Options struct {
-	StateDir  string // state root for session codemode files; defaults to paths.StateDir()
-	ConfigDir string // config root for agents/*.md frontmatter; defaults to paths.ConfigDir()
-	CodeMode  string // optional explicit CODEMODE override ("off", "on", "only")
+	StateDir  string
+	ConfigDir string
+	CodeMode  string
 }
 
 type handler struct {
@@ -78,7 +78,6 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 		return allow, nil
 	}
 	if ok && in.PermissionMode == "auto" {
-		// An input change voids auto mode's review of this call and its parallel siblings, so the call runs as sent.
 		h.addAutoBashAdvice(in, note, &plan)
 		ok, note = false, ""
 	}
