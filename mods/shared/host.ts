@@ -58,6 +58,9 @@ export type ToolCall = {
 // What a tool-call interceptor decides: let the call through, or refuse it with a reason the model reads.
 export type ToolVerdict = { readonly allow: true } | { readonly allow: false; readonly reason: string }
 
+// What a tool-call rewriter hands back: the input keys to replace before the permission check, or undefined.
+export type ToolRewrite = (call: ToolCall) => Promise<Readonly<Record<string, unknown>> | undefined>
+
 export type Disposable = { dispose(): void }
 
 // A tool call as a watcher sees it: the call's id, and `agentId` when an engine subagent made it (absent on the
@@ -288,6 +291,8 @@ export type Host = {
   readonly tools: {
     register(spec: ToolSpec, run: (input: unknown) => Promise<CommandResult>): ToolHandle
     intercept(decide: (call: ToolCall) => ToolVerdict): Disposable
+    // Changes a call's input after the interceptors and before the permission check, so a review sees what runs.
+    rewrite(rewrite: ToolRewrite): Disposable
     // Sees every tool call after the interceptors let it through; it can neither change nor refuse the call.
     watch(watcher: CallWatcher): Disposable
   }
@@ -335,6 +340,7 @@ type Served = { readonly name: string; readonly run: (input: unknown) => Promise
 export type Tools = {
   readonly served: Map<string, Served>
   readonly deciders: Set<(call: ToolCall) => ToolVerdict>
+  readonly rewriters: Set<ToolRewrite>
   readonly watchers: Set<CallWatcher>
   readonly taskNotifiers: Set<(taskId: string) => void>
   readonly spawnListeners: Set<(receipt: AgentSpawnReceipt) => void>
@@ -409,6 +415,20 @@ export const cliBinary = (host: Host): Promise<string> => {
 }
 
 export const DEFAULT_TIMEOUT_MS = 10_000
+
+const hookdBinaryCache = new WeakMap<Host, Promise<string>>()
+
+// `.hookd` sits beside `mods` in `<config dir>/bin`; launches put `mods` first in CLAUDE_CODE_PLUGIN_DIRS.
+export const hookdBinary = (host: Host): Promise<string> => {
+  const cached = hookdBinaryCache.get(host)
+  if (cached !== undefined) return cached
+  const pending = host.env.get('CLAUDE_CODE_PLUGIN_DIRS').then(raw => {
+    const dirs = raw?.split(/[:,]/)[0]?.trim() ?? ''
+    return dirs === '' ? '' : `${dirs.replace(/\/+$/, '').replace(/\/[^/]*$/, '')}/bin/.hookd`
+  })
+  hookdBinaryCache.set(host, pending)
+  return pending
+}
 
 export type Result<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: string }
 
@@ -760,6 +780,21 @@ export const rewrittenAsync = async (rewrites: ReadonlySet<SubmitRewrite>, text:
 export const callOf = (tools: Tools, e: { readonly tool: string }): ToolCall => {
   const { tool, tool_use_id: _id, agentId: _agent, ...input } = e as Record<string, unknown> & { readonly tool: string }
   return { name: tools.served.get(tool)?.name ?? tool, input }
+}
+
+// Applies each rewriter's keys in turn; one that throws or names a reserved key is skipped, so the call still runs.
+export const rewrittenCall = async <E extends { readonly tool: string }>(tools: Tools, e: E): Promise<E> => {
+  let out = e
+  for (const rewrite of tools.rewriters) {
+    try {
+      const patch = await rewrite(callOf(tools, out))
+      if (patch === undefined || 'tool' in patch || 'tool_use_id' in patch || 'agentId' in patch) continue
+      out = { ...out, ...patch }
+    } catch {
+      continue
+    }
+  }
+  return out
 }
 
 // Each watcher sees the call and may hand back what to run on its output; a watcher that throws is skipped alone.

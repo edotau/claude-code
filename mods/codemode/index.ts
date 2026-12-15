@@ -14,7 +14,9 @@ import {
   arr,
   bool,
   disposeAll,
+  DEFAULT_TIMEOUT_MS,
   errorText,
+  hookdBinary,
   isObject,
   num,
   runDocument,
@@ -25,6 +27,7 @@ import {
   type Mod,
   type Result,
   type ToolCall,
+  type ToolRewrite,
   type ToolVerdict,
 } from '../shared/host'
 
@@ -547,6 +550,22 @@ const describeMode = (ability: Ability | null): string =>
       ? `codemode: code_only — every tool goes through ${TOOL_NAME} or ${GOROUTINES_TOOL_NAME}`
       : `codemode: code_mode — ${TOOL_NAME}, ${GOROUTINES_TOOL_NAME}, and ${SLICE_TOOL_NAME} are available beside the usual tools`
 
+// The rtk form of a Bash call from `.hookd --compact-command`, the rewrite module's own rules and code-mode check.
+export const compactBash = (host: Host): ToolRewrite => async call => {
+  if (call.name !== 'Bash' || !isObject(call.input) || typeof call.input['command'] !== 'string') return undefined
+  const bin = await hookdBinary(host)
+  if (bin === '') return undefined
+  const stdin = JSON.stringify({
+    hook_event_name: 'PreToolUse',
+    tool_name: 'Bash',
+    tool_input: call.input,
+    session_id: await host.session.id(),
+  })
+  const ran = await host.process.run([bin, '--compact-command'], { stdin, timeoutMs: DEFAULT_TIMEOUT_MS })
+  const line = ran.stdout.trim()
+  return line === '' || line === call.input['command'] ? undefined : { command: line }
+}
+
 const codemode: Mod = async host => {
   const ability = abilityOf(await host.env.get('CODEMODE'))
   const owned: Disposable[] = [
@@ -684,6 +703,7 @@ const codemode: Mod = async host => {
       ),
     )
   }
+  owned.push(host.tools.rewrite(compactBash(host)))
   if (ability === null) return disposeAll(owned)
 
   const tool = host.tools.register(

@@ -54,6 +54,7 @@ import {
   resultLinesOf,
   rewritten,
   rewrittenAsync,
+  rewrittenCall,
   shouldDim,
   tellAll,
   watchCall,
@@ -634,6 +635,10 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
         tools.deciders.add(decide)
         return { dispose: () => void tools.deciders.delete(decide) }
       },
+      rewrite: rewrite => {
+        tools.rewriters.add(rewrite)
+        return { dispose: () => void tools.rewriters.delete(rewrite) }
+      },
       watch: watcher => {
         tools.watchers.add(watcher)
         return { dispose: () => void tools.watchers.delete(watcher) }
@@ -725,6 +730,7 @@ export const register: Register = on => {
   const tools: Tools = {
     served: new Map(),
     deciders: new Set(),
+    rewriters: new Set(),
     watchers: new Set(),
     taskNotifiers: new Set(),
     spawnListeners: new Set(),
@@ -842,13 +848,14 @@ export const register: Register = on => {
 
   // A refusal from a mod's interceptor reaches the model as the tool's error text. A guard that throws is skipped
   // by the engine and the call goes through: a broken check never blocks (R40).
-  on('tool.call', async (_$, e, next) => {
-    const call = callOf(tools, e)
+  on('tool.call', async (_$, sent, next) => {
+    const call = callOf(tools, sent)
     for (const decide of tools.deciders) {
       const verdict = decide(call)
       if (!verdict.allow) return { deny: verdict.reason }
     }
-    noteDimmed(tools, e.tool_use_id, call)
+    const e = await rewrittenCall(tools, sent)
+    noteDimmed(tools, e.tool_use_id, callOf(tools, e))
     if (tools.watchers.size === 0) return next(e)
     const ended = watchCall(tools, e)
     const out = await next(e)

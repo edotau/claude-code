@@ -11,6 +11,7 @@ import {
   checkSchema,
   cliBinary,
   DEFAULT_TIMEOUT_MS,
+  hookdBinary,
   disposeAll,
   errorText,
   isObject,
@@ -424,20 +425,6 @@ export const readRecord = async (host: Host, id: string): Promise<TreeRow | null
   } catch {
     return null
   }
-}
-
-const hookdBinaryCache = new WeakMap<Host, Promise<string>>()
-
-// `.hookd` sits beside `mods` in `<config dir>/bin`; launches put `mods` first in CLAUDE_CODE_PLUGIN_DIRS.
-const hookdBinary = (host: Host): Promise<string> => {
-  const cached = hookdBinaryCache.get(host)
-  if (cached !== undefined) return cached
-  const pending = host.env.get('CLAUDE_CODE_PLUGIN_DIRS').then(raw => {
-    const dirs = raw?.split(/[:,]/)[0]?.trim() ?? ''
-    return dirs === '' ? '' : `${dirs.replace(/\/+$/, '').replace(/\/[^/]*$/, '')}/bin/.hookd`
-  })
-  hookdBinaryCache.set(host, pending)
-  return pending
 }
 
 // The served model id an Agent call's description lacks, from the rewrite hook's own resolver ('' when it has one).
