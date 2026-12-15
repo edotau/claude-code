@@ -128,28 +128,11 @@ Language forms: Go is in `skills/golang/references/systems.md`.
 - **Reserve first, commit second.** Split multi-structure updates into fallible reservations and an infallible commit
   so a failure leaves no partial state; reset reentrancy flags and in-flight markers on every exit path.
 
-## File system and processes
+## File system, processes and native boundaries
 
-- **Act, then handle the error.** Open with create-exclusive or read the file directly instead of checking existence
-  first (time-of-check to time-of-use).
-- **Buffer multi-write files** and check the final flush and close errors; send framed headers with vectored writes.
-- **Reuse one line buffer** when reading lines; pass caller-owned scratch buffers instead of allocating per call; use
-  positional reads for concurrent access to one file.
-- **Use directory-entry types** from the listing instead of a stat per entry.
-- **Refuse symlinks and special files at untrusted boundaries.** No-follow flags guard only the final path component;
-  confine traversal under a root handle or walk component by component when ancestors are untrusted.
-- **Connect unread child streams to the null device**, so a child never blocks on a full pipe.
-- **Respect revision-hashed inputs.** Files that feed a pinned sidecar or embedded artifact change only together with
-  the revision bump and its input manifest.
-
-## Native and unsafe boundaries
-
-- **Confine unsafe code** to the packages that integrate with the OS or C, forbid it elsewhere, and state the
-  invariant that makes each unsafe operation valid on its declaration.
-- **Wrap raw descriptors and handles in an owning type immediately,** before any call that can fail or panic.
-- **Pass whole buffers across FFI** (pointer plus length from the full buffer), use byte-sized flags for C booleans,
-  read unaligned wire data with explicit unaligned loads, and never round-trip pointers through integers.
-- **Batch foreign calls;** each crossing has a fixed cost that dominates small operations.
+File access, child processes, unsafe code and FFI rules are in [references/boundaries.md](references/boundaries.md):
+act then handle the error, buffer and check the final flush, refuse symlinks at untrusted boundaries, confine unsafe
+code, and batch foreign calls.
 
 ## Review checklist
 
