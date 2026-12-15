@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/gitx"
 	"github.com/edotau/claude-code/internal/verb"
+	"github.com/edotau/claude-code/internal/workflow"
 )
 
 // NewWorktreeVerb returns the top-level "worktree" verb: lane create, status, commit, enqueue, land, remove, sweep.
@@ -25,7 +26,10 @@ func NewWorktreeVerb() verb.Verb {
 	return verb.FromSpec("create, commit, land, and clean worktree lanes", worktreeSpec)
 }
 
-var worktreeValueFlags = []string{"format", "base", "parent", "root", "lane", "role", "m", "author", "target", "gate-cmd"}
+var worktreeValueFlags = []string{
+	"format", "base", "parent", "root", "lane", "role", "m", "author", "target", "gate-cmd",
+	"workdir", "pool-profile", "agent-type",
+}
 
 func worktreeSpec() verb.Spec {
 	return verb.Spec{
@@ -40,8 +44,33 @@ func worktreeSpec() verb.Spec {
 			{Name: "sweep", Group: "LANES", Summary: "remove merged worktrees whose recorded owner process is dead", Run: runWorktreeSweep, Alias: "clean"},
 			{Name: "enqueue", Group: "TRAIN", Summary: "queue the lane's branch tip on the merge train", Run: runWorktreeEnqueue},
 			{Name: "land", Group: "TRAIN", Summary: "queue a lane if given, then run the merge train", Run: runWorktreeLand},
+			{Name: "run", Group: "TRAIN", Summary: "split paths into codegraph waves and run lane create, edit, gate, land and sweep", Run: runWorktreePipeline, Alias: "wave"},
 		},
 	}
+}
+
+func runWorktreePipeline(ctx context.Context, args []string, streams verb.IO) int {
+	fs := flag.NewFlagSet("worktree run", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var opts workflow.RunOpts
+	target := fs.String("target", "main", "target branch for the speculative merge train")
+	clean := fs.Bool("clean", true, "sweep merged dead-owner worktree after landing")
+	fs.StringVar(&opts.Format, "format", "tree", "output format (tree|text|json|stream)")
+	fs.StringVar(&opts.Workdir, "workdir", "", "working directory (default: repo root)")
+	fs.StringVar(&opts.PoolProfile, "pool-profile", "", "agent pool profile name")
+	fs.StringVar(&opts.AgentType, "agent-type", "", "default roster agent type for worker stages")
+	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "<lane> [paths...]"))
+	if code != -1 {
+		return code
+	}
+	if len(pos) < 1 || (opts.Format != "text" && opts.Format != "tree" && opts.Format != "json" && opts.Format != "stream") {
+		verb.PaintUsage(streams.Err, verb.SubUsage(fs, "<lane> [paths...]"))
+		return verb.ExitUsage
+	}
+	vars := workflow.Vars{
+		"lane": pos[0], "target": *target, "clean": *clean, "paths": pos[1:],
+	}
+	return executeWorkflowDoc(ctx, defaultGraphBackend(), lane.CodegraphProgram(), vars, opts, streams)
 }
 
 // worktreeArgs is the parsed shape every subcommand shares: positionals, the output format and the checkout.

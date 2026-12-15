@@ -377,7 +377,7 @@ func (c FeedbackCategory) pathHints() []string {
 	case CategoryTestingVerification:
 		return []string{"_test.go", "internal/ops/doctor"}
 	case CategoryReviewRelease:
-		return []string{"internal/ops/review", "skills/evaluate-code"}
+		return []string{"internal/dispatch/review", "docs/reference/review.md"}
 	case CategoryPlansMemory:
 		return []string{"plans/", "state/drafts/", "memory/", "internal/bank", "internal/core/memo", "internal/hooks/remember"}
 	case CategoryOwnerWorkflow:

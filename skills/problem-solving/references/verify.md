@@ -17,8 +17,9 @@ Order follows `rules/quality.md` -> Verification Order:
    that must fail) when guarding an invariant. State "not applicable" for docs-only changes.
 4. **TESTS (main / land only):** follow R15/R16/R41 — leaves run no tests and add none; main runs scoped or head
    tests (`rtk go test -count=1 <pkgs>`) and repairs existing tests broken by the change.
-5. **SINGLE-PASS REVIEW:** `claude-code review run --format stream` (`skills/evaluate-code/SKILL.md`), settling open
-   findings via `claude-code review settle`.
+5. **SINGLE-PASS REVIEW & BENCHMARK:** `claude-code review run --format stream` (`docs/reference/review.md`), settling
+   open findings via `claude-code review settle`; pass `review audit --benchmark` / `review run --benchmark`
+   (`docs/reference/benchmark.md`) on hot-path changes and `clean --doc-sweep` for comment cleanup.
 
 ## Static checks and guard rules
 

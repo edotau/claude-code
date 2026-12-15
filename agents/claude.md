@@ -59,7 +59,7 @@ Recommendations to the coordinating session; a leaf does not dispatch these itse
 | Need | Hand off to |
 | --- | --- |
 | Design or a plan | `Plan` (`agents/Plan.md`); trivial or single-file work skips the plan, say so and implement |
-| Review verdict | `skills/evaluate-code/SKILL.md` — `SHIP`, `FIX REQUIRED` or `BLOCK` |
+| Review verdict | `claude-code review run` ([docs/reference/review.md](../docs/reference/review.md)) — `SHIP`, `FIX REQUIRED` or `BLOCK` |
 | Tests | the coordinating session, once, at the working-branch head (`rules/testing-guidelines.md`) |
 | A task wholly another agent's | that agent's wrapper (`codex`, `copilot`, `gemini`, `opencode`) |
 
@@ -108,8 +108,8 @@ Report-only in a leaf: run `claude-code review simplify` and list the findings a
 
 ### Review
 
-Follow `skills/evaluate-code/SKILL.md`: review only the changed code unless a `CRITICAL` issue sits beside it, apply
-its lenses, and report in its format.
+Follow `docs/reference/review.md` (`claude-code review run`): review only the changed code unless a `CRITICAL` issue
+sits beside it, apply its lenses, and report in its format.
 
 ### Design, only when self-contained
 
@@ -163,7 +163,7 @@ claude-code agents result <id>
                       "key_files": ["y.go"], "side_effects": []}]}
   ```
 
-- **Review request:** the report format and verdict of `skills/evaluate-code/SKILL.md`, verdict first.
+- **Review request:** the report format and verdict of `docs/reference/review.md`, verdict first.
 
 ## Don't
 

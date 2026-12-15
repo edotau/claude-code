@@ -221,6 +221,7 @@ func (h *handler) formatStop(ctx context.Context, in event.HookInput, allow even
 	}
 	lines = append(lines, q.lines...)
 	lines = append(lines, h.drainSurfaceReminders(in.SessionID)...)
+	lines = append(lines, h.drainDocSweepStop(ctx, in.SessionID)...)
 	if len(lines) == 0 {
 		return allow, nil
 	}

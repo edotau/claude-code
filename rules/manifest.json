@@ -185,27 +185,36 @@
       "scope": "global",
       "priority": 95
     },
-    "skills/evaluate-code/SKILL.md": {
+    "docs/reference/review.md": {
       "tier": "recall",
       "scope": "global",
       "priority": 80,
       "paths": [
         "internal/dispatch/review/**",
         "internal/dispatch/eval/**",
-        "skills/evaluate-code/**"
+        "internal/cli/review*.go"
       ]
     },
-    "skills/codegraph/SKILL.md": {
+    "docs/reference/codegraph.md": {
       "tier": "recall",
-      "scope": "global",
+      "scope": "harness",
       "priority": 80,
       "paths": [
         "internal/tools/codegraph/**",
         "internal/core/graph/**",
         "internal/tools/gitx/**",
         "internal/dispatch/lane/**",
-        "internal/dispatch/coord/**",
-        "skills/codegraph/**"
+        "internal/dispatch/coord/**"
+      ]
+    },
+    "docs/reference/benchmark.md": {
+      "tier": "recall",
+      "scope": "global",
+      "priority": 80,
+      "paths": [
+        "internal/tools/analyze/**",
+        "internal/cli/bench*.go",
+        "**/*_bench*_test.go"
       ]
     },
     "docs/reference/system-one.md": {
@@ -379,6 +388,26 @@
       "sections": [
         "docs/reference/testing.md#Test file names",
         "docs/reference/testing.md#Several worktrees: test once, at head"
+      ]
+    },
+    {
+      "commands": [
+        "claude-code review",
+        "claude-code agents review"
+      ],
+      "sections": [
+        "docs/reference/review.md#Commands",
+        "docs/reference/review.md#Single-pass review & two-tier triage",
+        "docs/reference/benchmark.md#Commands"
+      ]
+    },
+    {
+      "commands": [
+        "claude-code clean",
+        "claude-code agents clean"
+      ],
+      "sections": [
+        "docs/reference/codegraph.md#Wave-ordered lanes & comment sweeps"
       ]
     },
     {

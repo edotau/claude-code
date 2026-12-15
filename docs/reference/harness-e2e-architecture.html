@@ -597,10 +597,10 @@
     const WORKFLOWS = {
       "doc-sweep": {
         name: "doc-sweep",
-        badge: "6-Stage Multi-Lane DAG · skills/doc-sweep/SKILL.md",
+        badge: "6-Stage Multi-Lane DAG · workflow.DocSweepProgram",
         title: "Graph-Scoped Docstring & Comment Sweep with Stale-Filtered [TAG] Memory Reports",
         desc: "Expands --subtree via codegraph --depth, partitions dirty files into disjoint worktree lanes, folds worker candidates + subtree_index through live AST/graph stale filtering, writes memory/reports/, and validates zero regressions.",
-        cli: "claude-code doc-sweep --subtree internal/platform/host --depth 1 --tag HOST --max-lanes 4 --land",
+        cli: "claude-code clean --doc-sweep --subtree internal/platform/host --depth 1 --tag HOST --max-lanes 4 --land",
         stages: [
           { key: "scope", kind: "builtin", use: "docsweep.scope", needs: [], badge: "Scope & Split", yaml: `key: scope\nkind: builtin\nuse: docsweep.scope\ninput_from:\n  subtree: inputs.subtree\n  diff: inputs.diff\n  depth: inputs.depth\n  max_lanes: inputs.max_lanes\noutput:\n  collector_lane, child_lanes, subtree_roots\n  dirty_files, violation_count, early_done, slices`, semantics: ["Calls graph.OpImpact with Depth = --depth (0 = seed subtree only, 1 = direct neighbors).", "Runs analyze.ScanComments across Go AST, Python structured docstrings (1-line + Args/Returns), and JS/TS/Rust/Shell.", "Partitions dirty files with graph.OpSplit and provisions disjoint collector + child worktree lanes so every fan_out Slice has a unique Workdir, Owns, and subtree root."] },
           { key: "sweep", kind: "fan_out", use: "performer: worker", needs: ["scope"], badge: "Parallel Lanes", yaml: `key: sweep\nkind: fan_out\nperformer: worker\ncontext: fresh\nneeds: [scope]\nwhen: scope.early_done != true\nover: scope.slices\noutput:\n  edited_files: "[]path"\n  commit_oid: string\n  candidates: "[]DocCandidate"\n  subtree_index: "[]SubtreeEntry"\ncheck: [schema, owns]`, semantics: ["Fans out up to --max-lanes fresh-context workers across disjoint worktree directories.", "Workers obey 1-line <=120-char declaration docs (or Python 1-line + Args/Returns) and strip intermediate/trailing comments.", "Every worker emits both removed-comment candidates and [file:symbol]-cited subtree_index entries."] },
@@ -612,21 +612,21 @@
       },
       "benchmark": {
         name: "benchmark",
-        badge: "Convergent Loop DAG · skills/benchmark/SKILL.md",
+        badge: "Convergent Loop DAG · workflow.BenchmarkProgram",
         title: "Language-Agnostic Benchmark & Scenario-Eval Optimization Loop (Go First + Command Adapter)",
-        desc: "Wraps baseline -> optimize -> measure -> verify -> gate inside a declarative loop: with Round-1 early-stop within +/-1.5% (delta_bps=150), explicit N rounds, or --var mode=converge until plateau (safety cap 8).",
-        cli: "claude-code workflow run benchmark --var targets=./internal/workflow --var mode=converge --format tree",
+        desc: "Wraps baseline -> optimize -> measure -> verify -> gate inside a declarative loop: with Round-1 early-stop within +/-1.5% (delta_bps=150), explicit N rounds, or --mode converge until plateau (safety cap 8).",
+        cli: "claude-code agents review run --benchmark ./internal/workflow --mode converge --format tree",
         stages: [
           { key: "baseline", kind: "builtin", use: "analyze.bench", needs: [], badge: "Baseline Stats", yaml: `key: baseline\nkind: builtin\nuse: analyze.bench\noutput:\n  lang, ns_per_op, bytes_per_op, allocs_per_op, raw`, semantics: ["Auto-detects Go (go test -bench -benchmem) or invokes universal commandBenchDriver for Python/TS/Rust.", "Captures structured ns/op, B/op, and allocs/op metrics for delta comparison."] },
           { key: "optimize", kind: "agent", use: "performer: worker", needs: ["baseline"], badge: "Targeted Edit", yaml: `key: optimize\nkind: agent\nperformer: worker\nneeds: [baseline]\nwhen: inputs.read_only != true\noutput:\n  edited_files, hypothesis, commit_oid`, semantics: ["Receives previous iteration metrics via loop vars (iteration, prev) and targets top allocation/latency hotspots.", "Skipped cleanly during read_only baseline checks."] },
           { key: "measure", kind: "builtin", use: "analyze.bench", needs: ["optimize"], badge: "Delta Compare", yaml: `key: measure\nkind: builtin\nuse: analyze.bench\nneeds: [optimize]\noutput:\n  delta_bps, improved, plateau, summary`, semantics: ["Computes signed basis-point improvement (delta_bps) against baseline.", "Sets plateau=true when improvement falls within +/-1.5% threshold."] },
           { key: "verify", kind: "builtin", use: "analyze.verify", needs: ["measure"], badge: "Correctness", yaml: `key: verify\nkind: builtin\nuse: analyze.verify\nneeds: [measure]\noutput:\n  passed, summary`, semantics: ["Runs go build, go vet, and -race tests (or language adapter verify command) so speedups never break behavior."] },
-          { key: "gate", kind: "builtin", use: "eval.run", needs: ["verify"], badge: "Loop Exit Gate", yaml: `key: gate\nkind: builtin\nuse: eval.run\nneeds: [verify]\noutput:\n  eval_ok, round_ok, early_stop`, semantics: ["Evaluates skills/benchmark/scenarios.yaml fast builtin replay checks without spawning subprocess test suites.", "Resolves ApplyLoopVars stop condition and exits loop with status.LoopExit (until, unchanged, or max_iter)."] }
+          { key: "gate", kind: "builtin", use: "eval.run", needs: ["verify"], badge: "Loop Exit Gate", yaml: `key: gate\nkind: builtin\nuse: eval.run\nneeds: [verify]\noutput:\n  eval_ok, round_ok, early_stop`, semantics: ["Evaluates workflow.BenchmarkProgram Go replay scenarios without spawning subprocess test suites.", "Resolves ApplyLoopVars stop condition and exits loop with status.LoopExit (until, unchanged, or max_iter)."] }
         ]
       },
       "codegraph": {
         name: "codegraph",
-        badge: "Wave-Ordered Worktree Pipeline · skills/codegraph/SKILL.md",
+        badge: "Wave-Ordered Worktree Pipeline · lane.CodegraphProgram",
         title: "Codegraph Partitioning, Worktree Lane Seeding & Speculative Merge Train",
         desc: "Partitions targets by import level (intra_wave_edges: 0), seeds linked worktrees with COW reflinks, runs scoped build/vet readiness gates, and lands lock-free through git-ref CAS.",
         cli: "claude-code graph split internal/ops internal/cli --by level --format json",
@@ -640,7 +640,7 @@
       },
       "evaluate-code": {
         name: "evaluate-code",
-        badge: "Cross-Family Review DAG · skills/evaluate-code/SKILL.md",
+        badge: "Cross-Family Review DAG · review.EvaluateProgram",
         title: "Single-Pass Static + Cross-Family Model Review & Finding Settlement",
         desc: "Runs fast static checks first, slices diff hunks, fans out cross-family reviewers with quorum/hedging, triages findings, and settles at the MEDIUM+ fix bar.",
         cli: "claude-code review run --reviewers 2 --require-all",

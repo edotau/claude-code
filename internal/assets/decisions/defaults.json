@@ -229,7 +229,7 @@
               "not_for": "Incidental word matches where the candidate governs a different subsystem or task.",
               "examples": [
                 "docs/reference/hooks.md for editing cmd/hookd or internal/hooks",
-                "skills/evaluate-code/SKILL.md for running a diff review"
+                "docs/reference/review.md for running a diff review"
               ]
             },
             "false": {

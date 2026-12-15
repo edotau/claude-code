@@ -97,14 +97,14 @@ No style review. Return SPEC_COMPLIANT with brief evidence, or SPEC_ISSUES with 
 Run `claude-code review run --base <b> --head <h> --author-family <family>`: static pre-pass + parallel other-family
 reviewers, a ledger of findings and a verdict. Do not attach the implementer's report.
 Only issues this change introduced. Return SHIP | FIX REQUIRED | BLOCK first, then CRITICAL / HIGH / MEDIUM / LOW
-findings with file:line and a fix (`skills/evaluate-code/SKILL.md`).
+findings with file:line and a fix (`docs/reference/review.md`).
 ```
 
 ### Plan reviewer
 
 ```markdown
-Review plan <plan path> against spec <spec path> using an other-family reviewer (e.g. `agents/codex.md` per
-`skills/evaluate-code/references/audits.md#plan-audit`). Read-only.
+Review plan <plan path> against spec <spec path> using an other-family reviewer (e.g. `agents/codex.md` or
+`claude-code agents review audit plan <plan path>`, `docs/reference/review.md`). Read-only.
 Check each task's owns, dependencies and verify command against the tree; `claude-code plan ready <plan>` must list
 the first wave. Return the verdict first.
 ```

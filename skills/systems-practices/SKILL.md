@@ -19,7 +19,8 @@ Language forms: Go is in `skills/golang/references/systems.md`.
 ## Measure first
 
 - Pick the metric before the change: wall time, CPU time, allocations, retained heap, OS private memory, binary size,
-  clean or incremental build time. Each points at a different fix.
+  clean or incremental build time. Each points at a different fix. Run baselines and convergent Pareto loops via
+  `claude-code agents review audit --benchmark` and `review run --benchmark --mode converge` (`docs/reference/benchmark.md`).
 - Measure the memory the OS charges, not a proxy: private or anonymous resident memory (Linux `RssAnon`, macOS
   `phys_footprint`, Windows private working set), not total RSS, which counts shared and file-backed pages.
 - Change one thing, compare against a baseline on the same machine and workload, and record the delta and platform in

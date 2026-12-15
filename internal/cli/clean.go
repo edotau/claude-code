@@ -31,12 +31,19 @@ const (
 // cleanKeep lists suffixes never swept: databases, ledgers and lock files (flock holders leave mtime old).
 var cleanKeep = []string{".db", ".db-wal", ".db-shm", ".jsonl", ".lock"}
 
-// NewCleanVerb returns the top-level "clean" verb that sweeps stale temporary state.
+// NewCleanVerb returns the top-level "clean" verb that sweeps stale temporary state or runs --doc-sweep.
 func NewCleanVerb() verb.Verb {
+	return NewCleanVerbWithGraph(nil)
+}
+
+// NewCleanVerbWithGraph returns "clean" bound to gb so --doc-sweep reuses the caller's codegraph backend.
+func NewCleanVerbWithGraph(gb GraphBackend) verb.Verb {
 	return verb.Verb{
 		Name:    "clean",
-		Summary: "sweep stale temp, socket, pid and cache state",
-		Run:     runClean,
+		Summary: "sweep stale temp, socket, pid and cache state, or comments with --doc-sweep",
+		Run: func(ctx context.Context, args []string, streams verb.IO) int {
+			return runCleanWith(ctx, gb, args, streams)
+		},
 	}
 }
 
@@ -57,33 +64,111 @@ type cleanReport struct {
 
 func cleanUsage(fs *flag.FlagSet) func(io.Writer) {
 	return func(w io.Writer) {
-		verb.WriteHelpPage(w, "clean", []string{"[flags]"}, verb.FlagItems(verb.FlagRows(fs)), []string{
+		verb.WriteHelpPage(w, "clean", []string{"[flags]", "--doc-sweep [--scan|--dry-run] [subtree...] [flags]"}, verb.FlagItems(verb.FlagRows(fs)), []string{
 			"Sweeps under the state directory: temp files older than 1h, sockets with",
 			"no listener, pid files of dead processes, cache files older than 7 days.",
-			"Databases, ledgers and lock files are never removed.",
+			"Pass --doc-sweep to scan or clean comments/docstrings via codegraph lanes.",
 		})
 	}
 }
 
-func runClean(_ context.Context, args []string, streams verb.IO) int {
+func runCleanWith(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	flags := flag.NewFlagSet("clean", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	dryRun := flags.Bool("dry-run", false, "list candidates without deleting")
-	format := flags.String("format", "text", "output format (text|json)")
+	dryRun := flags.Bool("dry-run", false, "list candidates without deleting (or scan only with --doc-sweep)")
+	format := flags.String("format", "text", "output format (text|json; tree|stream with --doc-sweep)")
+	docSweep := flags.Bool("doc-sweep", false, "sweep comments/docstrings via codegraph lanes instead of state files")
+	scanOnly := flags.Bool("scan", false, "read-only comment scan when --doc-sweep is set")
+	subtree := flags.String("subtree", "", "comma-separated subtree targets for --doc-sweep")
+	diffRef := flags.String("diff", "", "git diff range for --doc-sweep (e.g. main..HEAD)")
+	depth := flags.Int("depth", 1, "codegraph impact depth for --doc-sweep")
+	maxLanes := flags.Int("max-lanes", 4, "max concurrent lanes for --doc-sweep")
+	tag := flags.String("tag", "DOC_SWEEP", "custom [TAG] label for --doc-sweep memory reports")
+	slug := flags.String("slug", "", "optional collector slug for --doc-sweep")
+	target := flags.String("target", "", "target branch for --doc-sweep")
+	land := flags.Bool("land", false, "fast-forward verified --doc-sweep collector onto target")
+	evalSkills := flags.String("eval-skills", "codegraph,problem-solving", "scenario eval suites for --doc-sweep")
+	workdir := flags.String("workdir", "", "working directory for --doc-sweep")
+	poolProfile := flags.String("pool-profile", "", "agent pool profile for --doc-sweep")
+	agentType := flags.String("agent-type", "", "default worker agent type for --doc-sweep")
 	pos, code := verb.ParseFlags(flags, args, streams, cleanUsage(flags))
 	if code != -1 {
 		return code
 	}
+	if *docSweep {
+		return dispatchCleanDocSweep(ctx, gb, cleanDocSweepArgs{
+			scan: *scanOnly || *dryRun, dryRun: *dryRun, subtree: *subtree, diffRef: *diffRef,
+			depth: *depth, maxLanes: *maxLanes, tag: *tag, slug: *slug, target: *target,
+			land: *land, evalSkills: *evalSkills, format: *format, workdir: *workdir,
+			poolProfile: *poolProfile, agentType: *agentType, pos: pos,
+		}, streams)
+	}
 	if code := verb.CheckTextJSON(streams, "clean", pos, *format); code != -1 {
 		return code
 	}
+	return runStateClean(*dryRun, *format, streams)
+}
+
+type cleanDocSweepArgs struct {
+	scan        bool
+	dryRun      bool
+	subtree     string
+	diffRef     string
+	depth       int
+	maxLanes    int
+	tag         string
+	slug        string
+	target      string
+	land        bool
+	evalSkills  string
+	format      string
+	workdir     string
+	poolProfile string
+	agentType   string
+	pos         []string
+}
+
+func dispatchCleanDocSweep(ctx context.Context, gb GraphBackend, a cleanDocSweepArgs, streams verb.IO) int {
+	if a.scan {
+		scanArgs := []string{"--depth", strconv.Itoa(a.depth), "--format", a.format}
+		if a.subtree != "" {
+			scanArgs = append(scanArgs, "--subtree", a.subtree)
+		}
+		if a.diffRef != "" {
+			scanArgs = append(scanArgs, "--diff", a.diffRef)
+		}
+		if a.workdir != "" {
+			scanArgs = append(scanArgs, "--workdir", a.workdir)
+		}
+		return runDocSweepScan(ctx, gb, append(scanArgs, a.pos...), streams)
+	}
+	runArgs := []string{
+		"--depth", strconv.Itoa(a.depth), "--max-lanes", strconv.Itoa(a.maxLanes),
+		"--tag", a.tag, "--eval-skills", a.evalSkills, "--format", a.format,
+	}
+	for _, kv := range [][2]string{
+		{"--subtree", a.subtree}, {"--diff", a.diffRef}, {"--slug", a.slug},
+		{"--target", a.target}, {"--workdir", a.workdir},
+		{"--pool-profile", a.poolProfile}, {"--agent-type", a.agentType},
+	} {
+		if kv[1] != "" {
+			runArgs = append(runArgs, kv[0], kv[1])
+		}
+	}
+	if a.land {
+		runArgs = append(runArgs, "--land")
+	}
+	return runDocSweepWorkflow(ctx, gb, append(runArgs, a.pos...), streams)
+}
+
+func runStateClean(dryRun bool, format string, streams verb.IO) int {
 	stateDir := paths.StateDir()
 	found, err := cleanCandidates(stateDir, time.Now())
 	if err != nil {
 		return verb.FailRuntime(streams, "clean", err)
 	}
-	report, exit := sweepCandidates(stateDir, found, *dryRun)
-	if *format == "json" {
+	report, exit := sweepCandidates(stateDir, found, dryRun)
+	if format == "json" {
 		if jsonCode := verb.WriteJSONExit(streams, report); jsonCode != verb.ExitOK {
 			return jsonCode
 		}

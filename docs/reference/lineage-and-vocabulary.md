@@ -45,7 +45,7 @@ Use the canonical harness name in every new CLI verb, flag, YAML skill input, JS
 | EGM `worker-return.schema.json` `subtree_index` | `subtree_index` | `subagents.Handback.SubtreeIndex` (`[]subagents.SubtreeEntry`, `json:"subtree_index,omitempty"`) | Preserved verbatim with `[file:symbol]` citations; folded into `docsweep.report` stale filtering |
 | EGM `is_worker` + `### Step 0..5` prose | `performer` + authored `StageKey` | `performer: root\|worker\|scout`, `### Step <key>:` fenced YAML `skilldoc.Stage` | Eliminates prose branching and step-renumbering drift |
 | EGM `test_scenarios.yaml` (regex-only) | `scenarios.yaml` | `skilldoc.ScenarioFile` (`step`, typed `input`, `schema_valid`, `field`, `not_run`, `claude-code workflow eval`) | Deterministic step-level replay and schema validation in Go |
-| EGM `egm-drift-report` | `docsweep.report` | `claude-code doc-sweep`, `skills/doc-sweep/SKILL.md`, `internal/ops/docsweep` | Filters stale/trivial removed comments and `subtree_index` claims against live AST/`codegraph` before writing `[TAG]` reports to `memory/reports/` |
+| EGM `egm-drift-report` | `docsweep.report` | `claude-code clean --doc-sweep`, `review simplify --doc-sweep`, `workflow.DocSweepProgram`, `internal/ops/docsweep`, `CLAUDE_CODE_DOC_SWEEP` | Filters stale/trivial removed comments and `subtree_index` claims against live AST/`codegraph` before writing `[TAG]` reports to `memory/reports/` |
 | Noodle `orders.json` / Zenflow `dependsOn`, `condition`, `maxConcurrency` | `SKILL.md` frontmatter + stage keys | `route:`, `needs:`, `when:`, `over:`, `holds:`, `parallel:`, `loop:` (`skilldoc.Doc`) | One Markdown+YAML file holds prompt prose and machine-decoded stage contract |
 
 ### Graph Traversal vs Routing Failover (Collision Boundary)

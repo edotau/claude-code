@@ -2,7 +2,7 @@
 name: simplify
 description: >-
   Review changed code for reuse, simplicity, and efficiency and apply safe cleanups. Use for "/simplify" or tightening
-  a diff before commit; use evaluate-code for full code review.
+  a diff before commit; use `claude-code review run` for full review or `--doc-sweep` / `--benchmark` for sweeps.
 argument-hint: "[focus on <area>] [paths...|--base <ref>]"
 schema: 1
 writes:
@@ -19,7 +19,9 @@ metadata:
 # Simplify
 
 Review what changed, then apply only the fixes you can show are safe. Single-pass review (`claude-code review run`,
-`skills/evaluate-code/SKILL.md`) runs static `review simplify` checks first; apply rules live in Gate below.
+`docs/reference/review.md`) runs static `review simplify` checks first; pass `review simplify --doc-sweep [--fix]` for
+comment cleanup or `review audit --benchmark` (`docs/reference/benchmark.md`) to measure hot-path cuts. Apply rules
+live in Gate below.
 
 ## Phase 1 - Scope
 

@@ -405,24 +405,24 @@ func ValidEvalFormat(f string) bool {
 	return f == "tree" || f == "text" || f == "json" || f == "md"
 }
 
-// ResolveEvalDocs loads one skill doc or discovers every skill carrying scenarios.yaml when target is "all".
-func ResolveEvalDocs(target string) ([]*skilldoc.Doc, error) {
+// ResolveEvalDocs loads one skill or Go workflow program, or discovers all scenario suites when target is "all".
+func ResolveEvalDocs(target string, programs ...*skilldoc.Doc) ([]*skilldoc.Doc, error) {
 	if strings.EqualFold(strings.TrimSpace(target), "all") {
-		return discoverEvalDocs()
+		return discoverEvalDocs(programs)
 	}
-	doc, err := workflow.LoadDoc(target)
+	doc, err := workflow.LoadDocWith(target, programs...)
 	if err != nil {
 		return nil, err
 	}
 	return []*skilldoc.Doc{doc}, nil
 }
 
-// ResolveTouchedEvalDocs keeps the scenario skills whose metadata.paths match a changed file, minus exclude.
-func ResolveTouchedEvalDocs(changed []string, exclude string) ([]*skilldoc.Doc, error) {
+// ResolveTouchedEvalDocs keeps scenario docs whose metadata.paths match a changed file, minus exclude.
+func ResolveTouchedEvalDocs(changed []string, exclude string, programs ...*skilldoc.Doc) ([]*skilldoc.Doc, error) {
 	if len(changed) == 0 {
 		return nil, nil
 	}
-	all, err := discoverEvalDocs()
+	all, err := discoverEvalDocs(programs)
 	if err != nil {
 		return nil, err
 	}
@@ -446,30 +446,37 @@ func docTouched(d *skilldoc.Doc, changed []string) bool {
 	return false
 }
 
-func discoverEvalDocs() ([]*skilldoc.Doc, error) {
+func discoverEvalDocs(programs []*skilldoc.Doc) ([]*skilldoc.Doc, error) {
 	root := filepath.Join(paths.ConfigDir(), "skills")
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return nil, err
-	}
+	seen := map[string]bool{}
 	var docs []*skilldoc.Doc
-	for _, e := range entries {
-		if !e.IsDir() {
+	if entries, err := os.ReadDir(root); err == nil {
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			dir := filepath.Join(root, e.Name())
+			if _, statErr := os.Stat(filepath.Join(dir, "scenarios.yaml")); statErr != nil {
+				continue
+			}
+			doc, parseErr := skilldoc.ParseDir(dir)
+			if parseErr != nil {
+				return nil, parseErr
+			}
+			seen[doc.Name] = true
+			docs = append(docs, doc)
+		}
+	}
+	for _, doc := range append(append([]*skilldoc.Doc(nil), programs...), workflow.CorePrograms()...) {
+		if doc == nil || doc.Scenarios == nil || seen[doc.Name] {
 			continue
 		}
-		dir := filepath.Join(root, e.Name())
-		if _, err := os.Stat(filepath.Join(dir, "scenarios.yaml")); err != nil {
-			continue
-		}
-		doc, err := skilldoc.ParseDir(dir)
-		if err != nil {
-			return nil, err
-		}
+		seen[doc.Name] = true
 		docs = append(docs, doc)
 	}
 	sort.Slice(docs, func(i, j int) bool { return docs[i].Name < docs[j].Name })
 	if len(docs) == 0 {
-		return nil, fmt.Errorf("no skills with scenarios.yaml found under %s", root)
+		return nil, fmt.Errorf("no skills or Go workflows with scenarios found under %s", root)
 	}
 	return docs, nil
 }

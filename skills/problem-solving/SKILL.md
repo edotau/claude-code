@@ -83,7 +83,7 @@ Load deeper playbooks only when needed:
 5. **Verify by observation & report outcome-first.**
    - Run verification in this turn and read its output ([verify.md](references/verify.md)): `go build ./...`,
      `go vet ./...`, `claude-code graph check`, live check on real input (+ negative control), and
-     `claude-code review run` when ready to land.
+     `claude-code review run` (or `--benchmark` / `clean --doc-sweep`) when ready to land.
    - Report outcome first, exact commands/results, any skipped follow-ups (install, restart, sync), and close
      implementation reports with `UNFIXED: none` or `UNFIXED: <item>; <item>`. Never leak internal step numbers or
      working-note tags into user prose.

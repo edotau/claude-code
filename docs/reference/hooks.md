@@ -266,6 +266,11 @@ the path (`{"schema":1,"path":...}`, written whole, so a later edit replaces it)
 - On `PostToolUseFailure` of a Bash call whose error starts `Exit code 1` and whose last stage is `grep`, `rg` or
   `git grep`, it adds the note that exit 1 means no match.
 - Missing external formatters/linters are silent no-ops (`mdsmith` absence is reported once per session).
+- **Env-toggled `doc-sweep` hook (`CLAUDE_CODE_DOC_SWEEP`):** seeded to `on` in `settings.json` and the vault env
+  (set `off`/`0` to disable, `on`/`1`/`scan` to run in-process `analyze.CheckComments` on edited non-test repo files at
+  `PostToolUse` and emit a `Stop` reminder when violations remain, or `auto` in a top-level session to launch a
+  detached `claude-code clean --doc-sweep` lane sweep at `Stop` for remaining dirty files; report-only / isolated
+  worktree, never blocking).
 - A note in the memory bank is neither linted nor formatted: it uses wikilinks and `remember` keeps it.
 
 ## `claims` module (`internal/hooks/claims`)

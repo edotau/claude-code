@@ -22,7 +22,8 @@ A workflow skill's typed stages or Go builders (`workflow.NewGoroutinesOrchestra
 `workflow.Parallel`, `workflow.DAG` in `internal/workflow`) run this in one engine. Each stage names what it needs,
 what it owns, and how its output is checked. Handlers may return `workflow.ErrEarlyExit` to skip remaining stages
 cleanly; `when:` guards and pure-Go pre-passes (`review run --no-llm`) short-circuit unnecessary LLM work. Worked
-example: `skills/evaluate-code/SKILL.md`.
+examples: `review.EvaluateProgram`, `workflow.BenchmarkProgram`, and `lane.CodegraphProgram` (`docs/reference/review.md`,
+`docs/reference/benchmark.md`).
 
 ### Fan-out / fan-in
 

@@ -103,8 +103,8 @@ shared dispatch bounds (`workflow.BoundedExecutor`), working memory, and live st
   - Passes `iteration` (1-based `int`) and `prev` (previous round outputs) as input vars.
   - Stops on `until`, repeated `unchanged` ref, or `max_iter` (`status.LoopExit`: `max_iter`, `until`, `unchanged`,
     `stage_failed`, `error`, `canceled`). `--max-iter` and `--until` override/append to the doc block.
-- **Examples:** `claude-code workflow run evaluate-code --var fix=true --format tree`,
-  `claude-code workflow run <skill> --format stream --text-only --flush-interval 100ms`,
+- **Examples:** `claude-code agents review run --fix --format tree`,
+  `claude-code agents review run --benchmark ./internal/bank --mode converge`,
   `claude-code workflow eval all --format tree`.
 
 ## Error Handling & Performance

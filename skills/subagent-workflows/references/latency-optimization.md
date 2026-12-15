@@ -73,6 +73,8 @@ decision cut `CLM-008` `10.84s -> 5.05s` (`2.15x`).
 
 ```bash
 claude-code agents trace <dispatch-id>                                             # inspect TTFT, OTPS, and tokens
+claude-code agents review audit --benchmark ./internal/bank --profile ai           # read-only baseline + AI profile
+claude-code agents review run --benchmark --track-tokens --mode converge           # Pareto opt/regression loop
 claude-code agents dispatch --runner pi --tier fast --effort low -- "<scout>"      # warm ~4.2K prompt leaf
 claude-code agents dispatch --runner pi --ability code_mode --pool databricks \
   --max-turns 4 --timeout 90s -- "<multi-lookup task>"                             # local codemode + Signal+Stop

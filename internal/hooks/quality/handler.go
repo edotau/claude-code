@@ -149,6 +149,7 @@ func (h *handler) afterEdit(ctx context.Context, in event.HookInput, allow event
 		notes = append(notes, h.extraEditNotes(file)...)
 		h.recordSurfaceTouch(in.SessionID, file)
 	}
+	notes = append(notes, h.checkDocSweepEdit(ctx, in.SessionID, files)...)
 	notes = append(notes, planNotes...)
 	if len(notes) == 0 {
 		return allow, nil

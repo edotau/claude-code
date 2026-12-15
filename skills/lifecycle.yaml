@@ -8,13 +8,13 @@ phases:
     produces: [task-brief]
   - key: review
     title: Review the current code and request
-    workflow: evaluate-code
+    workflow: verb:claude-code review run
     consumes: [task-brief]
     produces: [report]
     optional: true
   - key: intel
     title: Map blast radius and split scope
-    workflow: codegraph
+    workflow: verb:claude-code graph split
     consumes: [task-brief]
     produces: [context-brief]
   - key: research
@@ -30,7 +30,7 @@ phases:
     produces: [plan]
   - key: refine
     title: Vet the plan
-    workflow: evaluate-code
+    workflow: verb:claude-code review audit
     consumes: [plan]
     produces: [plan, review-ledger]
   - key: dispatch
@@ -50,7 +50,7 @@ phases:
     produces: [commit, test-result]
   - key: doc-sweep
     title: Sweep comments and index gotcha report
-    workflow: doc-sweep
+    workflow: verb:claude-code clean
     consumes: [commit]
     produces: [report]
     optional: true

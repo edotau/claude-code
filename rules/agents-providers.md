@@ -60,9 +60,10 @@ runners, the dispatch record and flags: [docs/reference/agents.md](../docs/refer
   name again or the whole task.
 - An edit or review request authorizes no commit. A change you did not make is the owner's or a peer's: never
   revert or overwrite it. Stage named files only; no AI-attribution footer.
-- Skills: `skills/subagent-workflows/SKILL.md` (fan-out, briefs, hand-backs; lanes in
+- Skills & CLI refs: `skills/subagent-workflows/SKILL.md` (fan-out, briefs, hand-backs; lanes in
   `skills/subagent-workflows/references/worktrees.md`), `skills/simplify/SKILL.md` (tighten a diff),
-  `skills/evaluate-code/SKILL.md` (review).
+  `docs/reference/review.md` (`review run|audit`, `--benchmark`), and `claude-code clean --doc-sweep`
+  (`CLAUDE_CODE_DOC_SWEEP=on`).
 
 ## Providers and routing
 

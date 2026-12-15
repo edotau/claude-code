@@ -97,8 +97,9 @@ Verify every change in this exact order:
    surface the change reaches (`docs/reference/codegraph.md` → Surfaces); check its files and run its commands.
 5. **Live check:** run every changed CLI verb, MCP tool, proxy route, or workflow on real input and compare against a
    negative control that fails on broken behaviour.
-6. **Review:** run single-pass diff review (`claude-code review run` / `skills/evaluate-code/SKILL.md`) over the lane
-   diff and resolve findings at or above the fix bar before landing.
+6. **Review:** run single-pass diff review (`claude-code review run` / `docs/reference/review.md`; pass `--benchmark`
+   for hot-path regression loops per `docs/reference/benchmark.md`) over the lane diff and resolve findings at or above
+   the fix bar before landing.
 
 ## Completion
 
