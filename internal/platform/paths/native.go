@@ -1,6 +1,7 @@
 package paths
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,13 +18,14 @@ const shimMaxBytes = 4096
 // each of skipDirs, links resolving into those directories and every harness shim, so a shim in one directory never
 // names a shim in another as the native binary (that loop execs the launcher forever).
 func NativeBinary(name string, skipDirs ...string) string {
-	skip := map[string]bool{filepath.Join(ConfigDir(), "bin"): true}
+	binDir := filepath.Join(ConfigDir(), "bin")
+	skip := map[string]bool{binDir: true}
 	for _, d := range skipDirs {
 		if d != "" {
 			skip[filepath.Clean(d)] = true
 		}
 	}
-	shims := []string{filepath.Join(ConfigDir(), "bin", name)}
+	shims := []string{filepath.Join(binDir, name)}
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
 		if !filepath.IsAbs(dir) || skip[filepath.Clean(dir)] {
 			continue
@@ -98,8 +100,14 @@ func isResolvedShim(real string) bool {
 	if err != nil || !info.Mode().IsRegular() || info.Size() > shimMaxBytes {
 		return false
 	}
-	data, err := os.ReadFile(real)
-	return err == nil && IsShimScript(data)
+	f, err := os.Open(real)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	var buf [shimMaxBytes]byte
+	n, err := io.ReadFull(f, buf[:info.Size()])
+	return err == nil && IsShimScript(buf[:n])
 }
 
 // IsShimScript reports whether data is a `#!/bin/sh` script that execs `"$cc" <verb>`; vendor scripts have no `$cc`.
