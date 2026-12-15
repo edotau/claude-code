@@ -64,7 +64,7 @@ class FakeTransport implements PiSocketTransport {
     return socket
   }
   frames(): Frame[] {
-    return this.sockets.flatMap(socket => socket.sent)
+    return this.sockets.flatMap(socket => socket.sent).filter(frame => frame.op !== 'hello')
   }
 }
 

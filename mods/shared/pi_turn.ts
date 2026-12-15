@@ -79,6 +79,7 @@ type Runtime = {
   readonly now: () => number
   state: TurnState
   baseTools: readonly string[] | undefined
+  hookWarned: boolean
 }
 
 const CUSTOM_TOOLS: readonly string[] = [HANDBACK_TOOL, 'codemode', ...PI_SEARCH_TOOLS, ...PI_EXEC_TOOLS]
@@ -218,6 +219,26 @@ const textOfResult = (event: PiToolResultEvent): string =>
     .map(part => part.text ?? '')
     .join('\n')
 
+const warn = (line: string): void => {
+  try {
+    process.stderr.write(`${line}\n`)
+  } catch {
+    return
+  }
+}
+
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : 'unknown error')
+
+const checkHello = async (rt: Runtime): Promise<void> => {
+  try {
+    const hello = await rt.client.hello(2_000)
+    if (hello.schema !== 1) return warn(`harness: scan gate off for this pi session: server schema ${hello.schema}, client 1`)
+    if (!hello.features.includes('hook')) warn('harness: scan gate off for this pi session: server lacks the hook op')
+  } catch (error) {
+    warn(`harness: scan gate off for this pi session: ${errorText(error)}`)
+  }
+}
+
 const runHook = async (
   rt: Runtime,
   event: string,
@@ -228,7 +249,11 @@ const runHook = async (
   const base = { hook_event_name: event, session_id: harnessEnv()['CLAUDE_CODE_DISPATCH_ID'] ?? '', cwd: ctx.cwd }
   try {
     return await rt.client.hook(event, { ...base, ...payload }, timeoutMs)
-  } catch {
+  } catch (error) {
+    if (!rt.hookWarned) {
+      rt.hookWarned = true
+      warn(`harness: hook ${event} skipped: ${errorText(error)}; tool calls run ungated`)
+    }
     return {}
   }
 }
@@ -402,7 +427,9 @@ export const installPiTurn = (pi: ExtensionAPI, options: PiTurnOptions): void =>
     now,
     state: emptyState(now()),
     baseTools: undefined,
+    hookWarned: false,
   }
+  void checkHello(rt)
   registerCommands(rt)
   registerListeners(rt)
   registerClassifier(pi, rt.client)

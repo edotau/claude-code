@@ -15,6 +15,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/proxy/daemon"
 )
 
 // IPCSockEnv names the Unix socket a Pi extension dials for harness hook, tool, classify and UI calls.
@@ -295,8 +296,35 @@ func (m *IPCMux) work(ctx context.Context) {
 	}
 }
 
+// IPCHello is the answer to op hello: the mux schema, the ops it serves and a short build id.
+type IPCHello struct {
+	Schema   int      `json:"schema"`
+	Features []string `json:"features"`
+	Build    string   `json:"build,omitempty"`
+}
+
+// hello reports the schema and the ops whose handler is wired, so a client can tell a broken hook path at start.
+func (m *IPCMux) hello() IPCHello {
+	out := IPCHello{Schema: ipcSchema, Features: []string{}}
+	for _, f := range []struct {
+		name string
+		set  bool
+	}{{"hook", m.h.Hook != nil}, {"tool", m.h.Tool != nil}, {"classify", m.h.Classify != nil}, {"ui", m.h.UI != nil}} {
+		if f.set {
+			out.Features = append(out.Features, f.name)
+		}
+	}
+	if sum, err := daemon.ExeHash(); err == nil && len(sum) >= 12 {
+		out.Build = sum[:12]
+	}
+	return out
+}
+
 // dispatch runs one op; every nil handler or handler fault answers in the fail-open shape the extension expects.
 func (m *IPCMux) dispatch(ctx context.Context, req IPCRequest) (any, error) {
+	if req.Op == "hello" {
+		return m.hello(), nil
+	}
 	if req.Schema != ipcSchema {
 		return nil, fmt.Errorf("pi ipc: unsupported schema %d", req.Schema)
 	}

@@ -137,6 +137,13 @@ export class HarnessIPCClient {
     return recordOf(await this.call('hook', { event, payload, timeout_ms: timeoutMs ?? 0 }, timeoutMs))
   }
 
+  /** Asks the server for its schema and served ops; rejects on an error reply or a timeout. */
+  async hello(timeoutMs?: number): Promise<{ readonly schema: number; readonly features: readonly string[] }> {
+    const reply = recordOf(await this.call('hello', undefined, timeoutMs))
+    const features = Array.isArray(reply['features']) ? reply['features'].filter((f): f is string => typeof f === 'string') : []
+    return { schema: typeof reply['schema'] === 'number' ? reply['schema'] : 0, features }
+  }
+
   /** Closes the connection and fails every call still waiting. */
   close(): void {
     const link = this.link
