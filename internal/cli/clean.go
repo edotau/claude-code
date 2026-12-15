@@ -31,6 +31,9 @@ const (
 // cleanKeep lists suffixes never swept: databases, ledgers and lock files (flock holders leave mtime old).
 var cleanKeep = []string{".db", ".db-wal", ".db-shm", ".jsonl", ".lock"}
 
+// cleanCacheDirs are state folders whose files are rebuilt on use: caches and what each session was already offered.
+var cleanCacheDirs = []string{"cache/", "hook-sessions/", "memory/recall-seen/", "memory/handoff-seen/"}
+
 // NewCleanVerb returns the top-level "clean" verb that sweeps stale temporary state or runs --doc-sweep.
 func NewCleanVerb() verb.Verb {
 	return NewCleanVerbWithGraph(nil)
@@ -66,7 +69,7 @@ func cleanUsage(fs *flag.FlagSet) func(io.Writer) {
 	return func(w io.Writer) {
 		verb.WriteHelpPage(w, "clean", []string{"[flags]", "--doc-sweep [--dry-run] [subtree...] [flags]"}, verb.FlagItems(verb.FlagRows(fs)), []string{
 			"Sweeps under the state directory: temp files older than 1h, sockets with",
-			"no listener, pid files of dead processes, cache files older than 7 days.",
+			"no listener, pid files of dead processes, cache and per-session files older than 7 days.",
 			"Pass --doc-sweep to scan or clean comments/docstrings via codegraph lanes.",
 		})
 	}
@@ -148,7 +151,6 @@ func printCleanReport(w io.Writer, r cleanReport) {
 // cleanCandidates walks stateDir without following symlinks; a missing state directory has nothing to sweep.
 func cleanCandidates(stateDir string, now time.Time) ([]cleanCandidate, error) {
 	out := []cleanCandidate{}
-	cacheDir := filepath.Join(stateDir, "cache") + string(filepath.Separator)
 	err := filepath.WalkDir(stateDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if errors.Is(walkErr, fs.ErrNotExist) || errors.Is(walkErr, fs.ErrPermission) {
@@ -163,13 +165,14 @@ func cleanCandidates(stateDir string, now time.Time) ([]cleanCandidate, error) {
 		if err != nil {
 			return nil
 		}
-		reason := staleReason(path, info, strings.HasPrefix(path, cacheDir), now)
-		if reason == "" {
-			return nil
-		}
 		rel, err := filepath.Rel(stateDir, path)
 		if err != nil {
 			return err
+		}
+		inCache := slices.ContainsFunc(cleanCacheDirs, func(dir string) bool { return strings.HasPrefix(filepath.ToSlash(rel), dir) })
+		reason := staleReason(path, info, inCache, now)
+		if reason == "" {
+			return nil
 		}
 		out = append(out, cleanCandidate{Path: rel, Reason: reason, Bytes: info.Size()})
 		return nil
@@ -180,6 +183,12 @@ func cleanCandidates(stateDir string, now time.Time) ([]cleanCandidate, error) {
 // staleReason names why a file is safe to remove, or "" to keep it; anything unrecognised is kept.
 func staleReason(path string, info fs.FileInfo, inCache bool, now time.Time) string {
 	name := info.Name()
+	if owner, ok := strings.CutSuffix(path, "-guide.json.lock"); ok && inCache {
+		if of, err := os.Stat(owner + "-guide.json"); err == nil {
+			info = of
+		}
+		return reasonIf(now.Sub(info.ModTime()) > cleanCacheAge, "old cache")
+	}
 	if slices.ContainsFunc(cleanKeep, func(suffix string) bool { return strings.HasSuffix(name, suffix) }) {
 		return ""
 	}

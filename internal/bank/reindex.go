@@ -142,7 +142,10 @@ func (s *Store) scanNotes(have map[string]docStat) ([]indexed, []string, int, er
 		if !strings.HasSuffix(rel, ".md") || isIndexFile(rel) {
 			return nil
 		}
-		info, err := d.Info()
+		info, err := os.Stat(s.abs(rel))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -157,11 +160,9 @@ func (s *Store) scanNotes(have map[string]docStat) ([]indexed, []string, int, er
 		if err != nil {
 			break
 		}
-		info, statErr := os.Stat(s.abs(rel))
-		if statErr != nil {
-			continue
+		if info, statErr := os.Stat(s.abs(rel)); statErr == nil {
+			err = visit(rel, info)
 		}
-		err = visit(rel, info)
 	}
 	return changed, seenPaths, len(seenPaths), err
 }
