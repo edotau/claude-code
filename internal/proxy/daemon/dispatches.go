@@ -196,12 +196,12 @@ func writeNoStoreJSON(w http.ResponseWriter, v any) {
 // DispatchClient talks to the daemon's /_dispatches endpoints over loopback HTTP.
 type DispatchClient struct {
 	base  string
-	token string
+	token TokenSource
 	http  *http.Client
 }
 
-// NewDispatchClient returns a loopback DispatchClient authenticated with token.
-func NewDispatchClient(baseURL, token string) *DispatchClient {
+// NewDispatchClient returns a loopback DispatchClient authenticated with what token returns.
+func NewDispatchClient(baseURL string, token TokenSource) *DispatchClient {
 	base := strings.TrimRight(baseURL, "/")
 	if !strings.Contains(base, "://") {
 		base = "http://" + base
@@ -245,9 +245,7 @@ func (c *DispatchClient) Stream(ctx context.Context, id ids.DispatchID, onLine f
 	if err != nil {
 		return err
 	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
+	c.token.sign(req)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return err
@@ -279,9 +277,7 @@ func (c *DispatchClient) doJSON(ctx context.Context, method, path string, in, ou
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
+	c.token.sign(req)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return err

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/bank"
@@ -378,29 +379,46 @@ func openVaultClientMinter(ctx context.Context) (*vault.Store, launch.Minter, er
 	return store, minter, nil
 }
 
-func daemonClientAuth(ctx context.Context, agent route.AgentID) (string, string, bool) {
+// daemonClientAuth returns the healthy daemon's address and a token source that mints again before a token runs out.
+func daemonClientAuth(ctx context.Context, agent route.AgentID) (string, daemon.TokenSource, bool) {
 	st, err := proxyController{}.lifecycle().Status(ctx)
 	if err != nil || !st.Healthy || st.Health == nil || st.Health.Addr == "" {
-		return "", "", false
+		return "", nil, false
 	}
+	tok, err := mintClientToken(ctx, agent)
+	if err != nil {
+		return "", nil, false
+	}
+	var mu sync.Mutex
+	minted := time.Now()
+	return st.Health.Addr, func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		if time.Since(minted) < clientTokenTTL/2 {
+			return tok
+		}
+		if next, err := mintClientToken(context.WithoutCancel(ctx), agent); err == nil {
+			tok, minted = next, time.Now()
+		}
+		return tok
+	}, true
+}
+
+func mintClientToken(ctx context.Context, agent route.AgentID) (string, error) {
 	store, minter, err := openVaultClientMinter(ctx)
 	if err != nil {
-		return "", "", false
+		return "", err
 	}
 	defer func() { _ = store.Close() }()
 	profiles, err := clientTokenProfiles(store, "")
 	if err != nil {
-		return "", "", false
+		return "", err
 	}
-	tok, err := minter.Mint(auth.SessionClaims{
+	return minter.Mint(auth.SessionClaims{
 		Profiles:  profiles,
 		ExpiresAt: time.Now().Add(clientTokenTTL).Unix(),
 		Agent:     agent,
 	})
-	if err != nil {
-		return "", "", false
-	}
-	return st.Health.Addr, tok, true
 }
 
 // startProxyDaemon starts the daemon once: starters queue on a lock, and one that waited takes the daemon it finds.

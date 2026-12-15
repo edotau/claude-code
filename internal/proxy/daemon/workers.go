@@ -147,12 +147,12 @@ func (s *Server) handleWorkerRun(w http.ResponseWriter, r *http.Request) {
 // WorkerClient invokes the daemon's /_workers/run NDJSON stream over loopback HTTP.
 type WorkerClient struct {
 	base  string
-	token string
+	token TokenSource
 	http  *http.Client
 }
 
-// NewWorkerClient returns a loopback WorkerClient authenticated with token.
-func NewWorkerClient(baseURL, token string) *WorkerClient {
+// NewWorkerClient returns a loopback WorkerClient authenticated with what token returns.
+func NewWorkerClient(baseURL string, token TokenSource) *WorkerClient {
 	base := strings.TrimRight(baseURL, "/")
 	if !strings.Contains(base, "://") {
 		base = "http://" + base
@@ -171,9 +171,7 @@ func (c *WorkerClient) RunStream(ctx context.Context, req any, onLine func(line 
 		return err
 	}
 	hreq.Header.Set("Content-Type", "application/json")
-	if c.token != "" {
-		hreq.Header.Set("Authorization", "Bearer "+c.token)
-	}
+	c.token.sign(hreq)
 	resp, err := c.http.Do(hreq)
 	if err != nil {
 		return err
@@ -197,9 +195,7 @@ func (c *WorkerClient) Warm(ctx context.Context, cwd string, tools bool) error {
 		return err
 	}
 	hreq.Header.Set("Content-Type", "application/json")
-	if c.token != "" {
-		hreq.Header.Set("Authorization", "Bearer "+c.token)
-	}
+	c.token.sign(hreq)
 	resp, err := c.http.Do(hreq)
 	if err != nil {
 		return err
@@ -223,9 +219,7 @@ func (c *WorkerClient) Steer(ctx context.Context, dispatchID, message string) er
 		return err
 	}
 	hreq.Header.Set("Content-Type", "application/json")
-	if c.token != "" {
-		hreq.Header.Set("Authorization", "Bearer "+c.token)
-	}
+	c.token.sign(hreq)
 	resp, err := c.http.Do(hreq)
 	if err != nil {
 		return err

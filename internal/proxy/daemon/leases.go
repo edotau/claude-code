@@ -86,14 +86,14 @@ func (s *Server) handleReleaseLease(w http.ResponseWriter, r *http.Request, tag 
 // LeaseClient talks to the daemon's /_leases endpoint over loopback HTTP; it satisfies servers.LeaseManager.
 type LeaseClient struct {
 	base  string
-	token string
+	token TokenSource
 	http  *http.Client
 }
 
 var _ servers.LeaseManager = (*LeaseClient)(nil)
 
-// NewLeaseClient returns a loopback LeaseManager client authenticated with token.
-func NewLeaseClient(baseURL, token string) *LeaseClient {
+// NewLeaseClient returns a loopback LeaseManager client authenticated with what token returns.
+func NewLeaseClient(baseURL string, token TokenSource) *LeaseClient {
 	base := strings.TrimRight(baseURL, "/")
 	if !strings.Contains(base, "://") {
 		base = "http://" + base
@@ -134,9 +134,7 @@ func (c *LeaseClient) doJSON(ctx context.Context, method, path string, body, out
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
+	c.token.sign(req)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return err

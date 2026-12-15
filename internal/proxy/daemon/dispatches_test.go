@@ -119,10 +119,10 @@ func TestDispatchEndpointsAndClient(t *testing.T) {
 	srv, ts := newDispatchTestServer(t, id)
 	defer ts.Close()
 
-	if _, err := NewDispatchClient(ts.URL, "wrong").List(context.Background()); err == nil {
+	if _, err := NewDispatchClient(ts.URL, func() string { return "wrong" }).List(context.Background()); err == nil {
 		t.Fatal("expected unauthorized error with wrong token")
 	}
-	c := NewDispatchClient(ts.URL, "tok-1")
+	c := NewDispatchClient(ts.URL, func() string { return "tok-1" })
 	info, err := c.Start(context.Background(), DetachedStart{
 		ID: id, Agent: route.AgentClaude, Model: "claude-sonnet-4-6", Workdir: "/tmp", Task: "hi", Args: []string{"agents"},
 	})
