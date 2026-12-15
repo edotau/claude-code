@@ -1,4 +1,4 @@
-// Package assets holds the embedded built-in defaults: providers, capabilities, routing and prices.
+// Package assets holds the embedded built-in defaults: providers, routing and prices.
 //
 // Every document is JSON with a top-level "schema" key. Accessors return copies, so a caller can never change
 // the bytes another caller reads.
@@ -15,9 +15,6 @@ var providerDefaults []byte
 
 //go:embed models/defaults.json
 var modelDefaults []byte
-
-//go:embed capabilities/defaults.json
-var capabilityDefaults []byte
 
 //go:embed routing/defaults.json
 var routingDefaults []byte
@@ -48,7 +45,7 @@ var scienceConfig []byte
 
 // files holds the same documents as a tree for callers that walk by path.
 //
-//go:embed providers models capabilities routing prices decisions
+//go:embed providers models routing prices decisions
 var files embed.FS
 
 // ProviderDefaults returns a copy of the built-in provider registry (providers/defaults.json).
@@ -56,9 +53,6 @@ func ProviderDefaults() []byte { return clone(providerDefaults) }
 
 // ModelDefaults returns a copy of the built-in model catalog (models/defaults.json).
 func ModelDefaults() []byte { return clone(modelDefaults) }
-
-// CapabilityDefaults returns a copy of the built-in capability set (capabilities/defaults.json).
-func CapabilityDefaults() []byte { return clone(capabilityDefaults) }
 
 // RoutingDefaults returns a copy of the built-in routing table and model catalog (routing/defaults.json).
 func RoutingDefaults() []byte { return clone(routingDefaults) }

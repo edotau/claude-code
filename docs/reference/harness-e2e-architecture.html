@@ -101,7 +101,7 @@
             </h2>
             <p class="text-xs h-muted leading-relaxed m-0">
               One async middleware <span class="font-mono text-[#f8f8f2]">($, e, next)</span> per event across
-              <span class="font-mono text-[#f8f8f2]">prepend &rarr; user &rarr; append &rarr; builtin &rarr; core</span>. Click a mod to inspect events, <span class="font-mono">$</span> nouns, and strict DAG enforcement.
+              <span class="font-mono text-[#f8f8f2]">prepend &rarr; user &rarr; append &rarr; builtin &rarr; core</span>. Click a mod to inspect events, <span class="font-mono">host</span> nouns, and strict DAG enforcement.
             </p>
           </div>
           <span class="h-inset px-2.5 py-1 rounded text-xs font-mono h-accent shrink-0">
@@ -744,7 +744,7 @@
       { upstream: "Noodle brain/ + <50-line split", canonical: "memory/ + MEMORY.md", surface: "claude-code memory, internal/bank, hooks/remember", guard: "Never split a note by length; keep YAML frontmatter + pkg:/file:/sym:" },
       { upstream: "Noodle brain/plans/<id>-<slug>/", canonical: "PLANS_DIR & PLAN_DRAFTS_DIR", surface: "paths.ResolvePlans (claude-code paths plans)", guard: "One resolver across CLI/hooks/launchers; drafts stay in plans/<repo>/drafts/" },
       { upstream: "Worktree lockfiles / ad-hoc branches", canonical: "lane", surface: "claude-code worktree, internal/dispatch/lane, refs/lanes/<lane>/*", guard: "Zero lock files; use atomic git update-ref --stdin CAS" },
-      { upstream: "Legacy secrets / secrets-out / doctor secrets", canonical: "vault & mask", surface: "store/vault (vault-v1.db), hooks/mask, platform/redact, doctor mask", guard: "vault is the sole store name; secret is only one sealed value" },
+      { upstream: "Legacy secrets / secrets-out / doctor secrets", canonical: "vault & mask", surface: "store/vault (vault-v1.db), hooks/mask, platform/redact, doctor vault, doctor mask", guard: "vault is the sole store name; secret is only one sealed value" },
       { upstream: "Legacy safety-scan / blocking tool gates", canonical: "scan (R40 sole gate)", surface: "internal/hooks/scan, docs/reference/scan.md", guard: "No new blocking/denying hooks without explicit owner ruling (R40)" },
       { upstream: "AgenticGoKit blank-import init()", canonical: "Explicit constructor wiring", surface: "cli.DefaultApp, workflow_builtins.go, cmd/hookd", guard: "Enforced by claude-code graph check (blank_import)" },
       { upstream: "Legacy commands/*.md (/plan, /review, /graph)", canonical: "Retired (commands/ empty)", surface: "skills/<name>/SKILL.md, mods/, claude-code <verb>", guard: "Never shadow native host slash commands" },
@@ -823,7 +823,7 @@
             </div>
           </div>
           <div class="h-panel rounded p-3 space-y-2">
-            <div class="font-semibold h-heading uppercase">Engine $ Nouns</div>
+            <div class="font-semibold h-heading uppercase">Host Nouns</div>
             <div class="flex flex-wrap gap-1.5 font-mono">
               ${cur.nouns.map((n) => `<span class="h-inset px-2 py-0.5 rounded h-accent">${n}</span>`).join("")}
             </div>
@@ -1049,22 +1049,23 @@
       return prov.served_template.replace("{model}", id);
     }
 
-    function rowInPool(pool, provId, agent, family) {
-      if (pool === "auto") return true;
-      if (pool === "databricks") return provId === "databricks";
-      if (pool === "native") return ["anthropic", "openai", "google"].includes(provId);
-      if (pool === "claude") return (provId === "anthropic" || provId === "databricks") && family === "claude";
-      if (pool === "hybrid") return agent === "opencode" || agent === "copilot";
-      if (pool === "ai-gateway") return provId === "databricks";
-      if (pool === "manual") return provId === "anthropic";
-      return true;
-    }
+    // Pools per provider and agent, from internal/assets/providers/defaults.json.
+    const AGENT_POOLS = {
+      anthropic: { claude: ["auto", "native", "claude", "manual"], opencode: ["auto"] },
+      openai: { codex: ["auto", "native"], opencode: ["auto"] },
+      google: { gemini: ["auto", "native"], opencode: ["auto", "hybrid"] },
+      databricks: { claude: ["auto", "databricks", "ai-gateway", "claude"], codex: ["auto", "databricks", "ai-gateway"], copilot: ["auto", "databricks", "ai-gateway", "hybrid"], gemini: ["auto", "databricks", "ai-gateway"], opencode: ["auto", "databricks", "ai-gateway", "hybrid"] },
+      github: { copilot: ["auto", "hybrid"], opencode: ["auto", "hybrid"] },
+      magnitude: { claude: ["auto"], codex: ["auto"], copilot: ["auto", "hybrid"], gemini: ["auto"], opencode: ["auto", "hybrid"] }
+    };
+
+    const rowInPool = (pool, provId, agent) => (AGENT_POOLS[provId]?.[agent] || []).includes(pool);
 
     const profilesIn = (pool, prov) =>
       Object.keys(prov.profiles).filter((id) => (prov.id === "anthropic" && id === "api") === (pool === "manual"));
 
     function poolsForRow(provId, agent, family) {
-      return ["auto", "claude", "native", "hybrid", "databricks", "ai-gateway", "manual"].filter((p) => rowInPool(p, provId, agent, family));
+      return ["auto", "claude", "native", "hybrid", "databricks", "ai-gateway", "manual"].filter((p) => rowInPool(p, provId, agent));
     }
 
     function countPoolRows(pool) {
@@ -1075,7 +1076,7 @@
           prov.models.forEach((m) => {
             if (m.unserved_on_dbx) return;
             if (ag === "claude" && m.family !== "claude") return;
-            if (rowInPool(pool, prov.id, ag, m.family)) total += pCount;
+            if (rowInPool(pool, prov.id, ag)) total += pCount;
           });
         });
       });
@@ -1085,7 +1086,7 @@
     function renderPoolProviders() {
       const pool = selPool.value;
       const eligible = Object.values(PROVIDERS)
-        .filter((prov) => prov.agents.some((ag) => prov.models.some((m) => rowInPool(pool, prov.id, ag, m.family))))
+        .filter((prov) => prov.agents.some((ag) => rowInPool(pool, prov.id, ag)))
         .map((prov) => prov.id);
       fillSelect(selProvider, eligible, selProvider.value);
       renderSelectors(true);
@@ -1095,11 +1096,11 @@
       const pool = selPool.value;
       const prov = PROVIDERS[selProvider.value] || PROVIDERS.databricks;
       fillSelect(selProfile, profilesIn(pool, prov), resetChildren ? null : selProfile.value);
-      const agents = prov.agents.filter((ag) => prov.models.some((m) => rowInPool(pool, prov.id, ag, m.family)));
+      const agents = prov.agents.filter((ag) => rowInPool(pool, prov.id, ag));
       fillSelect(selAgent, agents.length ? agents : prov.agents, resetChildren ? null : selAgent.value);
       const agMeta = AGENTS_META.find((a) => a.agent === selAgent.value) || AGENTS_META[0];
       fillSelect(selRunner, agMeta.runners, resetChildren ? null : selRunner.value);
-      const models = prov.models.filter((m) => rowInPool(pool, prov.id, selAgent.value, m.family));
+      const models = prov.models.filter((m) => selAgent.value !== "claude" || m.family === "claude");
       fillSelect(
         selModel,
         (models.length ? models : prov.models).map((m) => ({

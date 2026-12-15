@@ -24,6 +24,7 @@ const (
 // PreviewGoroutines runs req for a model-facing caller: text past max_output_bytes is indexed and cut to a preview.
 func (h *Hub) PreviewGoroutines(ctx context.Context, req GoroutinesRequest) (GoroutinesResult, error) {
 	res, err := h.ExecGoroutines(ctx, req)
+	res.Outputs = nil
 	if err != nil || req.MaxOutputBytes < 0 {
 		return res, err
 	}
@@ -37,11 +38,15 @@ type previewer struct {
 	share int
 }
 
-// previewTasks returns res with the duplicate outputs map dropped and every output and error held to a share of total.
+// previewTasks returns res with each output as plain text in a script result and all text held to a share of total.
 func previewTasks(ctx context.Context, res GoroutinesResult, total int) GoroutinesResult {
-	res.Outputs = nil
+	res.Tasks = slices.Clone(res.Tasks)
 	sizes := []int{len(res.Error)}
-	for _, t := range res.Tasks {
+	for i := range res.Tasks {
+		t := &res.Tasks[i]
+		if _, ok := t.Output.(ScriptResult); !ok && t.Output != nil {
+			t.Output = ScriptResult{Schema: ScriptSchema, Stdout: taskText(t.Output)}
+		}
 		sizes = append(sizes, outputBytes(t.Output), len(t.Error))
 	}
 	p := previewer{run: "exec:goroutines-" + strings.ToLower(rand.Text()[:10]), share: fairShare(sizes, total)}
@@ -52,7 +57,6 @@ func previewTasks(ctx context.Context, res GoroutinesResult, total int) Goroutin
 		p.store = st
 		defer func() { _ = st.Close() }()
 	}
-	res.Tasks = slices.Clone(res.Tasks)
 	for i := range res.Tasks {
 		t := &res.Tasks[i]
 		if outputBytes(t.Output) > p.share {

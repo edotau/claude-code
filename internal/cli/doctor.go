@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/agents"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/observe/audit"
 	"github.com/edotau/claude-code/internal/ops/doctor"
@@ -49,7 +48,7 @@ var doctorAreas = []verb.HelpRow{
 	{Name: "mcp", Summary: "Claude Code and Desktop MCP server names and transports"},
 	{Name: "prompts", Summary: "skills, rules/manifest.json and commands, rules docs"},
 	{Name: "proxy", Summary: "recorded proxy daemon, its /healthz answer and mask.sock"},
-	{Name: "secrets", Summary: "vault secret and env names, credential-like file names"},
+	{Name: "vault", Summary: "vault store health, secret and env names, credential-like file names"},
 }
 
 func doctorSpec() verb.Spec {
@@ -88,7 +87,6 @@ func runDoctorChecks(ctx context.Context, args []string, streams verb.IO) int {
 	fs.SetOutput(io.Discard)
 	timeout := fs.Duration("timeout", 5*time.Second, "time limit of each check")
 	format := fs.String("format", "text", "output format (text|json)")
-	failures := fs.Bool("failures", false, "list open shared failures")
 	all := fs.Bool("all", false, "print ok rows too when stdout is not a terminal")
 	sample := liveSampleFlags(fs)
 	pos, code := verb.ParseFlags(fs, args, streams, doctorSpec().WithFlags(fs).Help)
@@ -97,9 +95,6 @@ func runDoctorChecks(ctx context.Context, args []string, streams verb.IO) int {
 	}
 	if code := verb.CheckTextJSON(streams, "doctor", nil, *format); code != -1 {
 		return code
-	}
-	if *failures {
-		return agents.RunCoordFailLs(ctx, []string{"--format", *format}, streams)
 	}
 	opts := doctorOptions()
 	selected := doctorChecks(opts)

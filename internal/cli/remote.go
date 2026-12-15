@@ -90,7 +90,7 @@ func runRemoteMachines(ctx context.Context, args []string, streams verb.IO) int 
 	return writeMachines(ctx, a.client(), "remote machines", a.format, streams)
 }
 
-// writeMachines renders the machine list for both `remote machines` and `tailscale --machines`.
+// writeMachines renders the machine list of `remote machines`.
 func writeMachines(ctx context.Context, c *remote.Client, cmd, format string, streams verb.IO) int {
 	machines, err := c.Machines(ctx)
 	if err != nil {

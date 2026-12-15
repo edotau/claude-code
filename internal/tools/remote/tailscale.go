@@ -171,7 +171,7 @@ func ParseCIDRs(list string) ([]string, error) {
 // ModeFlags lists the mode flags given, in a stable order.
 func ModeFlags(set map[string]bool) []string {
 	var out []string
-	for _, n := range []string{"machines", "connect", "exit-node", "route", "subnet"} {
+	for _, n := range []string{"connect", "exit-node", "route", "subnet"} {
 		if set[n] {
 			out = append(out, "--"+n)
 		}
@@ -181,14 +181,14 @@ func ModeFlags(set map[string]bool) []string {
 
 func TailscaleConflict(set map[string]bool, positional int) string {
 	modes := ModeFlags(set)
-	readOnly := len(modes) == 0 || set["machines"]
+	readOnly := len(modes) == 0
 	switch {
 	case positional > 0:
 		return "unexpected argument"
 	case len(modes) > 1:
 		return "choose one mode flag, got " + strings.Join(modes, " and ")
 	case set["format"] && !readOnly:
-		return "--format applies only to status and --machines"
+		return "--format applies only to status"
 	case set["dry-run"] && readOnly:
 		return "--dry-run applies only to --connect, --exit-node, --route and --subnet"
 	case set["advertise-exit"] && !set["connect"]:

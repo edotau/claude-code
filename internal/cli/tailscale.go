@@ -30,15 +30,14 @@ func tailscaleUsage(fs *flag.FlagSet) func(io.Writer) {
 }
 
 type tailscaleArgs struct {
-	machines, connect, advertiseExit, dryRun bool
-	exitNode, route, subnet, format          string
+	connect, advertiseExit, dryRun  bool
+	exitNode, route, subnet, format string
 }
 
 func runTailscale(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("tailscale", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var a tailscaleArgs
-	fs.BoolVar(&a.machines, "machines", false, "list tailnet machines")
 	fs.BoolVar(&a.connect, "connect", false, "join the tailnet (tailscale up)")
 	fs.BoolVar(&a.advertiseExit, "advertise-exit", false, "with --connect, also offer this box as an exit node")
 	fs.BoolVar(&a.dryRun, "dry-run", false, "print the tailscale command and run nothing")
@@ -61,8 +60,6 @@ func runTailscale(ctx context.Context, args []string, streams verb.IO) int {
 	}
 	c := remote.New(remote.Options{})
 	switch {
-	case set["machines"]:
-		return writeMachines(ctx, c, "tailscale", a.format, streams)
 	case len(remote.ModeFlags(set)) == 0:
 		return tailscaleStatus(ctx, c, a, streams)
 	}

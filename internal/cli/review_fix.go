@@ -84,7 +84,7 @@ type reviewAsyncLoopIn struct {
 	Head          string              `json:"head"`
 	Lane          string              `json:"lane"`
 	Pool          string              `json:"pool"`
-	Level         string              `json:"level"`
+	Bar           string              `json:"bar"`
 	MaxFindings   int                 `json:"max_findings"`
 	MaxIterations int                 `json:"max_iterations"`
 	DryRun        bool                `json:"dry_run"`
@@ -150,7 +150,7 @@ func runReviewAsyncLoopBuiltin(ctx context.Context, in reviewAsyncLoopIn) (revie
 	a := reviewFixArgs{
 		repo: in.Repo, base: in.Base, head: cmp.Or(in.Head, "HEAD"),
 		lane: cmp.Or(in.Lane, defaultReviewFixLane), pool: in.Pool,
-		level:        cmp.Or(strings.TrimSpace(in.Level), defaultReviewFixLevel),
+		level:        cmp.Or(strings.TrimSpace(in.Bar), defaultReviewFixLevel),
 		maxFindings:  cmp.Or(in.MaxFindings, review.DefaultMaxFindings),
 		maxIter:      review.ClampLoopIterations(in.MaxIterations),
 		dryRun:       in.DryRun,

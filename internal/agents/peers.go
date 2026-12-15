@@ -303,6 +303,7 @@ func peerMsg(ctx context.Context, c *devices.Client, args []string, streams verb
 	}
 	target, text := splitCoordTarget(pos)
 	if text != "" {
+		a, target = applyChatroomDefaults(a, target, text)
 		var sent map[string]any
 		params := messagesSendParams{From: a.from, To: target, Type: a.kind, Text: text}
 		if err := c.Call(ctx, "messages.send", newRequestID(), params, &sent); err != nil {

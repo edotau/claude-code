@@ -509,13 +509,14 @@ func registerGoroutinesTool(s *mcp.Server, hub *Hub) {
 			return nil, GoroutinesResult{}, err
 		}
 		return &mcp.CallToolResult{
-			Content: []mcp.Content{&mcp.TextContent{Text: formatGoroutinesResult(res)}},
+			Content: []mcp.Content{&mcp.TextContent{Text: FormatGoroutines(res)}},
 			IsError: res.Status == status.WorkFailed,
 		}, res, nil
 	})
 }
 
-func formatGoroutinesResult(res GoroutinesResult) string {
+// FormatGoroutines renders a run as a status line and one text block per task.
+func FormatGoroutines(res GoroutinesResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "goroutines: status=%s tasks=%d duration_ms=%d", res.Status, len(res.Tasks), res.DurationMS)
 	if res.Scaled > 0 && res.LimitMax > 0 {

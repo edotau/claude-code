@@ -137,7 +137,7 @@ claude-code gateway resolve opencode --pool databricks
     `.obsolete` flags, or missing `extensions.json` entries across VS Code editions; run
     `claude-code configure vscode --apply` to repair them atomically.
 - **Paired remote devices:** `claude-code remote devices --serve|--list|--revoke|--approve|--connect|--peers` exposes
-  live dispatch status and remote `agents dashboard --tree|status|wait|msg|dispatch --peer <name>` over Tailscale.
+  live dispatch status and remote `agents dashboard --tree|status|wait|chatroom|dispatch --peer <name>` over Tailscale.
 - **Workspace settings:** `.vscode/settings.json` is local to each machine (gitignored); on the owner's it pins Python
   to ruff's `uv` interpreter (`~/.local/bin/python3`) and excludes runtime/state directories (`state/`, `projects/`,
   `session-env/`, `bin/`, `backups/`, etc.) from `gopls`, Pylance, Ruff, file watchers, and search.

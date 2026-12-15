@@ -479,7 +479,7 @@ func runCoordAskLs(_ context.Context, args []string, streams verb.IO) int {
 
 // --- coord failures ---
 
-// runCoordFailures is the failure board; `doctor --failures` lists it too.
+// runCoordFailures is the failure board.
 func runCoordFailures(ctx context.Context, args []string, streams verb.IO) int {
 	return verb.Dispatch(ctx, args, streams, verb.Spec{
 		Name:       "agents failures",

@@ -74,7 +74,6 @@ func runDocSweepWorkflow(ctx context.Context, gb GraphBackend, args []string, st
 	tag := fs.String("tag", "DOC_SWEEP", "custom [TAG] added to retained memory report entries")
 	slug := fs.String("slug", "", "optional slug for collector lane and report filename")
 	target := fs.String("target", "", "target branch for collector lane and optional landing")
-	dryRun := fs.Bool("dry-run", false, "scan and expand graph without creating lanes or editing files")
 	land := fs.Bool("land", false, "fast-forward verified collector lane onto target branch")
 	evalSkills := fs.String("eval-skills", "codegraph,problem-solving", "scenario eval suite(s) for regression validation")
 	fs.StringVar(&opts.Format, "format", "tree", "output format (text|tree|json|stream)")
@@ -91,13 +90,13 @@ func runDocSweepWorkflow(ctx context.Context, gb GraphBackend, args []string, st
 	}
 	doc, err := loadWorkflowProgram("doc-sweep")
 	if err != nil {
-		return verb.FailRuntime(streams, "doc-sweep", err)
+		return verb.FailRuntime(streams, "clean --doc-sweep", err)
 	}
 	subtrees := mergeSubtreeArgs(*subtreeFlag, pos)
 	vars := workflow.Vars{
 		"subtree": strings.Join(subtrees, ","), "diff": *diffRef, "depth": *depth,
 		"max_lanes": *maxLanes, "tag": *tag, "slug": *slug, "target_branch": *target,
-		"dry_run": *dryRun, "land": *land, "eval_skills": *evalSkills,
+		"dry_run": false, "land": *land, "eval_skills": *evalSkills,
 	}
 	return executeWorkflowDoc(ctx, gb, doc, vars, opts, streams)
 }

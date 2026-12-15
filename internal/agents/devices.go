@@ -50,7 +50,7 @@ func devicesSpec() verb.Spec {
 			{Name: "revoke", Group: "HOST", Args: "<id>", Summary: "revoke a paired device", Run: runDevicesRevoke},
 			{Name: "serve", Group: "HOST", Summary: "serve on this node's Tailscale address and loopback", Run: runDevicesServe},
 		},
-		Notes: []string{"Then: claude-code agents dashboard --tree --peer <name> (also status|wait|msg|dispatch)"},
+		Notes: []string{"Then: claude-code agents dashboard --tree --peer <name> (also status|wait|chatroom|dispatch)"},
 	}
 }
 

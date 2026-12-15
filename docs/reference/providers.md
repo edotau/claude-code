@@ -52,7 +52,7 @@ How a model request becomes an ordered list of routes. Credentials, exposure lab
 ## Defaults and load order
 
 `internal/assets` embeds four JSON documents, each with a top-level `schema`: `providers/`, `routing/` (model catalog
-and routing table), `capabilities/` (read by `internal/tools/toolset`) and `prices/` (read by `internal/observe/price`).
+and routing table), `prices/` (read by `internal/observe/price`).
 `gateway resolve` loads each of providers, models and routing in this order and keeps the first that decodes:
 
 1. The vault overlay of that name (`providers`, `models`, `routing`).

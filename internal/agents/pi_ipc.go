@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/dispatch/codemode"
 	"github.com/edotau/claude-code/internal/driver/pi"
 	"github.com/edotau/claude-code/internal/hooks/engine"
@@ -80,7 +81,10 @@ func runPiTool(
 			return pi.IPCToolResult{Text: err.Error(), IsError: true}, nil
 		}
 		res, err := hub.PreviewGoroutines(ctx, req)
-		return marshalPiToolJSON(res, err, false)
+		if err != nil {
+			return pi.IPCToolResult{Text: err.Error(), IsError: true}, nil
+		}
+		return pi.IPCToolResult{Text: codemode.FormatGoroutines(res), IsError: res.Status == status.WorkFailed}, nil
 	default:
 		if fallback != nil {
 			return fallback(ctx, args)

@@ -15,7 +15,7 @@ import (
 
 // Secrets never decrypts vault values or opens suspected plaintext credential files.
 func Secrets(vaultPath, configDir string) Check {
-	return NewCheck("secrets", "secrets", func(ctx context.Context) []Finding {
+	return NewCheck("vault-names", "vault", func(ctx context.Context) []Finding {
 		return append(secretNames(ctx, vaultPath), credentialFiles(configDir)...)
 	})
 }

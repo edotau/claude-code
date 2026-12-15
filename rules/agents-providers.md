@@ -12,7 +12,6 @@ paths:
   - "internal/core/reach/**"
   - "internal/assets/providers/**"
   - "internal/assets/routing/**"
-  - "internal/assets/capabilities/**"
   - "internal/assets/prices/**"
   - "internal/gateway/gateway.go"
   - "internal/provider/databricks/**"

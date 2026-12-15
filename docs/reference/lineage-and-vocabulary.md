@@ -84,7 +84,7 @@ introducing a new name.
 
 | Tier | Registered Verbs |
 | --- | --- |
-| **Owner-facing verbs** | `<agent>` (`claude`, `codex`, `copilot`, `gemini`, `opencode`), `anthropic`, `agy`, `desktop`, `vault`, `gateway`, `databricks`, `usage`, `chatroom`, `doctor`, `install`, `configure`, `storage`, `remote`, `network`, `clean`, `tailscale` |
+| **Owner-facing verbs** | `<agent>` (`claude`, `codex`, `copilot`, `gemini`, `opencode`), `anthropic`, `agy`, `desktop`, `vault`, `gateway`, `databricks`, `usage`, `chatroom`, `doctor`, `install`, `configure`, `storage`, `remote`, `network`, `clean`, `tailscale`, `completion` |
 | **Agent and workflow tool verbs** | `ctx`, `graph`, `index`, `memory`, `paths`, `plan`, `review`, `workflow`, `worktree`, `statusline`, plus `agents` dispatch verbs |
 
 A command has one name: no top-level shorthand for an `agents` subcommand and no second spelling. Retired on
@@ -93,10 +93,12 @@ A command has one name: no top-level shorthand for an `agents` subcommand and no
 | Retired | Use |
 | --- | --- |
 | `ask`, `dispatch` (top level), `agents ask` | `agents dispatch` |
-| `agents msg` | `chatroom` (also `agents chatroom`) |
+| `agents msg` | `chatroom` (also `agents chatroom`, which takes `--peer`) |
 | `agents tree` | `agents dashboard --tree` |
 | `agents migrate` | `agents copy` |
 | `agents failures record\|resolve` | `agents failures report\|done` |
+| `doctor secrets`, `doctor --failures` | `doctor vault`, `agents failures` |
+| `tailscale --machines` | `remote machines` |
 | `doc-sweep [run\|scan]` | `clean --doc-sweep [--dry-run]` |
 | `memory search` | `memory recall` |
 | `network search` | `network websearch` |

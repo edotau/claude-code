@@ -22,7 +22,7 @@ func NewPlanVerb() verb.Verb {
 	return verb.FromSpec("draft a plan from the template, check its stage, list ready tasks, tick a task", planSpec)
 }
 
-var planValueFlags = []string{"format", "sha", "strike", "plans-dir", "drafts-dir", "root", "title", "concurrency", "workdir", "state-dir", "repo"}
+var planValueFlags = []string{"format", "sha", "strike", "plans-dir", "drafts-dir", "root", "title", "concurrency", "workdir", "state-dir"}
 
 func planSpec() verb.Spec {
 	return verb.Spec{
