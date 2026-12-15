@@ -6,8 +6,8 @@ the repo root) and audited by `claude-code graph check` (`internal/tools/codegra
 
 ## 1. The 14 Layers (Lowest to Highest)
 
-Imports may only point from a **higher rank** to a **lower rank** (`from.rank > to.rank`). A layer at rank $R$ never
-imports a package at rank $> R$.
+Cross-rank imports point downward. Within a rank, `within` controls whether distinct units may import each other.
+`main` and `main-slim` share rank 13. The checker reports violations and applies explicit waivers.
 
 | Rank | Layer name | Directories (`dirs`) | `within` | `reach` | `external` | Role |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -15,15 +15,15 @@ imports a package at rank $> R$.
 | `1` | `core` | `internal/core/**` | `free` | `any-lower` | `std` | Pure types and interfaces (`type`, `interface`, `const`, `method` only) |
 | `2` | `store` | `internal/store/**` | `isolated` | `any-lower` | `any` | Persistence primitives: `sqlite`, `statefile`, `vault`, `ledger`, `reachdb` |
 | `3` | `observe` | `internal/observe/*/**` | `isolated` | `any-lower` | `any` | Measuring, never deciding: `telemetry`, `price`, `budget`, `usageimport`, `audit` |
-| `4` | `provider` | `internal/provider/**` | `isolated` | `any-lower` | `any` | Provider `registry`, `auth`, `inventory`, and `routing` (`models`, `table`, `quota`, `slots`, `pick`) |
+| `4` | `provider` | `internal/provider/**` | `isolated` | `any-lower` | `any` | Provider `registry`, `auth`, `inventory`, `databricks`, and `routing` (`classify`, `models`, `table`, `quota`, `slots`, `pick`) |
 | `5` | `proxy` | `internal/proxy/**` | `isolated` | `any-lower` | `any` | Loopback model router: `msg`, `dialect`, `upstream`, `ladder`, `builtin`, `team`, `session`, `daemon` |
-| `6` | `tools` | `internal/tools/*/**`, `internal/bank/**`, `internal/dbsqlx/**` | `isolated` | `any-lower` | `any` | Agent and harness tools (`codegraph`, `toolset`, `vendorcfg`, `shellwrap`, `skilldoc`, `instruction`, `mcp`, `web`, `browser`, `pki`, `analyze`), `bank` (`memory/`), and `dbsqlx` memory backends |
+| `6` | `tools` | `internal/tools/*/**`, `internal/bank/**`, `internal/dbsqlx/**` | `isolated` | `any-lower` | `any` | Agent and harness tools (`codegraph`, `toolset`, `vendorcfg`, `shellwrap`, `skilldoc`, `instruction`, `mcp`, `web`, `browser`, `pki`, `analyze`, `ctxstore`, `gitx`, `remote`), `bank` (`memory/`), and `dbsqlx` memory backends |
 | `7` | `driver` | `internal/driver/*/**` | `isolated` | `any-lower` | `any` | Unified `Driver` interface and one directory per vendor CLI or server |
 | `8` | `workflow` | `internal/workflow/**` | `isolated` | `any-lower` | `any` | Typed workflow engine: stages, orders, gates, loops, fan-out, streaming, and step pattern runners |
 | `9` | `dispatch` | `internal/dispatch/*/**` | `isolated` | `any-lower` | `any` | Child launch environment, supervised execution, tree, live socket, contract, `codemode`, `coord`, `lane` (worktrees, pool, seed, gate, collect, train, sweep), `plan`, `review`, and `eval` |
 | `10` | `hooks` | `internal/hooks/**` | `isolated` | `any-lower` | `any` | Hook dispatcher and modules (`rewrite`, `guide`, `remember`, `spawn`, `quality`, `claims`, `mask`, `scan`) |
-| `11` | `ops` | `internal/ops/*/**` | `isolated` | `any-lower` | `any` | `doctor`, `setup`, `configure`, `install`, `migrate`, usage reports, statusline, paired devices |
-| `12` | `cli` | `internal/cli/**`, `internal/verb/**`, `internal/tui/**`, `internal/gateway/**`, `internal/agents/**` | `free` | `any-lower` | `any` | Top-level verb dispatch, flag parsing, interactive TUI, and gateway/agents verb packages |
+| `11` | `ops` | `internal/ops/*/**` | `isolated` | `any-lower` | `any` | `doctor`, `docsweep`, `templates`, `configure`, `install`, `migrate`, usage reports, statusline, paired devices |
+| `12` | `cli` | `internal/cli/**`, `internal/verb/**`, `internal/tui/**`, `internal/gateway/**`, `internal/agents/**`, `internal/dbx/**` | `free` | `any-lower` | `any` | Top-level verb dispatch, flag parsing, interactive TUI, and gateway, agents and Databricks verb packages |
 | `13` | `main` | `cmd/claude-code/**` | `isolated` | `next-lower` | `any` | Full CLI `func main` only; imports `internal/cli` (`rank 12`) and nothing below |
 | `13` | `main-slim` | `cmd/hookd/**`, `cmd/rtkwrap/**` | `isolated` | `any-lower` | `any` | Slim standalone binaries (`.hookd <= 27 MiB`, `.rtkwrap < 5 ms`) that never link `cli` or vendor SDKs |
 
@@ -272,18 +272,18 @@ flowchart TB
   L_main_slim -->|4| L_core
   L_main_slim -->|5| L_platform
   L_main -->|1| L_cli
-  L_cli -->|22| L_ops
+  L_cli -->|23| L_ops
   L_cli -->|5| L_hooks
-  L_cli -->|72| L_dispatch
-  L_cli -->|10| L_workflow
+  L_cli -->|79| L_dispatch
+  L_cli -->|13| L_workflow
   L_cli -->|16| L_driver
-  L_cli -->|74| L_tools
-  L_cli -->|18| L_proxy
-  L_cli -->|100| L_provider
+  L_cli -->|76| L_tools
+  L_cli -->|20| L_proxy
+  L_cli -->|102| L_provider
   L_cli -->|4| L_observe
-  L_cli -->|25| L_store
-  L_cli -->|187| L_core
-  L_cli -->|183| L_platform
+  L_cli -->|27| L_store
+  L_cli -->|196| L_core
+  L_cli -->|189| L_platform
   L_ops -->|3| L_hooks
   L_ops -->|3| L_dispatch
   L_ops -->|3| L_workflow
@@ -294,37 +294,37 @@ flowchart TB
   L_ops -->|10| L_observe
   L_ops -->|18| L_store
   L_ops -->|58| L_core
-  L_ops -->|76| L_platform
+  L_ops -->|77| L_platform
   L_hooks -->|2| L_dispatch
-  L_hooks -->|30| L_tools
+  L_hooks -->|31| L_tools
   L_hooks -->|1| L_provider
   L_hooks -->|1| L_observe
   L_hooks -->|3| L_store
-  L_hooks -->|71| L_core
-  L_hooks -->|76| L_platform
-  L_dispatch -->|11| L_workflow
-  L_dispatch -->|55| L_tools
+  L_hooks -->|73| L_core
+  L_hooks -->|80| L_platform
+  L_dispatch -->|13| L_workflow
+  L_dispatch -->|61| L_tools
   L_dispatch -->|3| L_proxy
   L_dispatch -->|4| L_provider
   L_dispatch -->|8| L_store
-  L_dispatch -->|186| L_core
-  L_dispatch -->|83| L_platform
-  L_workflow -->|11| L_tools
+  L_dispatch -->|205| L_core
+  L_dispatch -->|88| L_platform
+  L_workflow -->|14| L_tools
   L_workflow -->|2| L_observe
   L_workflow -->|2| L_store
-  L_workflow -->|58| L_core
+  L_workflow -->|60| L_core
   L_workflow -->|23| L_platform
   L_driver -->|4| L_tools
   L_driver -->|2| L_store
-  L_driver -->|87| L_core
-  L_driver -->|45| L_platform
+  L_driver -->|91| L_core
+  L_driver -->|49| L_platform
   L_tools -->|6| L_provider
   L_tools -->|19| L_store
   L_tools -->|132| L_core
-  L_tools -->|139| L_platform
+  L_tools -->|140| L_platform
   L_proxy -->|7| L_provider
   L_proxy -->|93| L_core
-  L_proxy -->|16| L_platform
+  L_proxy -->|17| L_platform
   L_provider -->|8| L_store
   L_provider -->|79| L_core
   L_provider -->|28| L_platform

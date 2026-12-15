@@ -245,11 +245,13 @@
 
     <!-- TAB 4: Row Matrix & Traveling JSON Payload -->
     <section id="tab-matrix" class="hidden space-y-4">
+      <p class="text-sm h-muted">Examples only, not live inventory. Use <code>claude-code gateway models</code> for listings and
+        <code>claude-code doctor model-windows</code> for missing catalog context windows. Pi uses fallback sizes for unknown limits.</p>
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 h-card rounded-lg p-4">
         <label class="space-y-1 text-xs min-w-0">
-          <span class="block font-medium h-muted">Pool Role</span>
+          <span class="block font-medium h-muted">Pool role preset</span>
           <select id="sel-pool-role" class="h-input w-full rounded px-2.5 py-1.5 text-xs">
-            <option value="none">none (direct)</option>
+            <option value="none">no preset</option>
             <option value="middle">middle (opencode serve)</option>
             <option value="leaf">leaf (pi --mode rpc)</option>
           </select>
@@ -257,10 +259,10 @@
         <label class="space-y-1 text-xs min-w-0">
           <span class="block font-medium h-muted">Pool (--pool)</span>
           <select id="sel-pool" class="h-input w-full rounded px-2.5 py-1.5 text-xs">
-            <option value="auto">auto (all providers)</option>
+            <option value="auto">auto (default selection)</option>
             <option value="claude">claude (anthropic + dbx)</option>
             <option value="native">native (1st-party)</option>
-            <option value="databricks" selected>databricks (3 workspaces)</option>
+            <option value="databricks" selected>databricks (example workspaces)</option>
             <option value="hybrid">hybrid (opencode + copilot)</option>
             <option value="ai-gateway">ai-gateway (Unity AI Gateway)</option>
             <option value="manual">manual (named profile only)</option>
@@ -294,16 +296,16 @@
         <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b h-divider">
           <div class="flex flex-wrap gap-2">
             <button type="button" data-json-mode="row" class="json-mode-btn h-btn-active px-2.5 py-1 rounded text-xs font-medium">
-              Traveling Row + Stage Payload
+              Resolved route
             </button>
             <button type="button" data-json-mode="tree" class="json-mode-btn h-btn px-2.5 py-1 rounded text-xs font-medium">
-              Hierarchical Schema (provider &rarr; profiles &rarr; agents &rarr; models)
+              Provider document
             </button>
             <button type="button" data-json-mode="empty" class="json-mode-btn h-btn px-2.5 py-1 rounded text-xs font-medium">
-              Empty Uniform Template
+              Model catalog
             </button>
             <button type="button" data-json-mode="pi-models" class="json-mode-btn h-btn px-2.5 py-1 rounded text-xs font-medium">
-              Strict Pi 1.6.0 models.json
+              Pi pool models.json (example costs)
             </button>
           </div>
           <button type="button" id="btn-copy-json" class="h-btn px-2.5 py-1 rounded text-xs font-mono">
@@ -390,8 +392,14 @@
           <div class="text-xs font-mono h-accent">MIDDLE TIER · PoolRoleMiddle (warm opencode serve)</div>
           <h3 class="text-sm font-semibold m-0">Stateful Lane &amp; Swarm Coordinator</h3>
           <p class="text-xs h-muted leading-relaxed m-0">
+            On fan-out, <code>internal/agents/gate.go</code> checks the collector repository:
+            <code>internal/assets/layers.toml</code> selects <code>make format WHAT=go,docs</code> and
+            <code>go.mod</code> independently selects <code>go vet ./...</code> and <code>go build ./...</code>.
+            <code>claude-code doctor smoke</code> exercises fan-out using real models in temporary repositories.
+          </p>
+          <p class="text-xs h-muted leading-relaxed m-0">
             Leased from daemon <span class="font-mono text-[#f8f8f2]">/_leases</span>
-            (<span class="font-mono text-[#f8f8f2]">4 warm servers, stopped after 900s with no session</span>).
+            (<span class="font-mono text-[#f8f8f2]">2 warm servers, cap 4, idle TTL 900s</span>).
             Injects <span class="font-mono text-[#f8f8f2]">/s/&lt;slot&gt;</span> into
             <span class="font-mono text-[#f8f8f2]">OPENCODE_CONFIG_CONTENT</span> so proxy calls bind to
             <span class="font-mono text-[#f8f8f2]">dispatch</span> + <span class="font-mono text-[#f8f8f2]">agent: opencode</span>.
@@ -525,10 +533,10 @@
 
     const LAYERS_META = [
       { rank: "0 platform", pkgs: "internal/platform/{fsx,paths,proc,textx,ansi,parallel,httpx,redact,shell,host,jev,logx,semroute}, internal/assets", types: "paths.ResolvePlans, parallel.Map, jev.Client, semroute.Gate", bins: ["claude-code", "hookd", "rtkwrap"] },
-      { rank: "1 core", pkgs: "internal/core/{graph,ids,status,route,meter,subagents,reach,capability,memo,event,servers,loss}", types: "route.Overlay, subagents.Handback, SubtreeEntry, capability.FunctionTool", bins: ["claude-code", "hookd"] },
+      { rank: "1 core", pkgs: "internal/core/{graph,ids,status,route,meter,subagents,reach,capability,memo,event,servers,loss}", types: "route.Overlay, route.Resolved, subagents.Handback, SubtreeEntry, capability.FunctionTool", bins: ["claude-code", "hookd"] },
       { rank: "2 store", pkgs: "internal/store/{sqlite,statefile,vault,ledger,reachdb}", types: "vault.Store (vault-v1.db), statefile.Registry, ledger.Store", bins: ["claude-code", "hookd"] },
       { rank: "3 observe", pkgs: "internal/observe/{telemetry,price,budget,usageimport,audit}", types: "meter.Budget reserve/settle, telemetry timings, audit log", bins: ["claude-code", "hookd"] },
-      { rank: "4 provider", pkgs: "internal/provider/{registry,auth,inventory,routing,databricks}", types: "ProviderSpec, ProfileSpec, pick.Plan (RoutePlan.Hops), Databricks 3-workspace; hookd links only routing/classify", bins: ["claude-code", "hookd"] },
+      { rank: "4 provider", pkgs: "internal/provider/{registry,auth,inventory,routing,databricks}", types: "ProviderSpec, ProfileSpec, models.ModelMeta (fixed_effort), pick.Plan (RoutePlan.Hops), Databricks workspace profiles; hookd links only routing/classify", bins: ["claude-code", "hookd"] },
       { rank: "5 proxy", pkgs: "internal/proxy/{msg,dialect,upstream,ladder,builtin,team,session,daemon}", types: "daemon.Server (:18765), VerifyBinding, ladder failover, /_leases, /_workers/run, MaskServer /vault/seal & /auth/login (immediate Reload)", bins: ["claude-code"] },
       { rank: "6 tools", pkgs: "internal/tools/{toolset,codegraph,skilldoc,instruction,mcp,analyze,shellwrap,ctxstore,gitx,remote,web,browser,pki,vendorcfg}, internal/bank, internal/dbsqlx", types: "toolset.Registry, analyze.{Bench,Verify,ScanComments}, bank.Store, WorkingMemory, remote.ConfigureLoginOpener & PushVaultEntries", bins: ["claude-code", "hookd", "rtkwrap"] },
       { rank: "7 driver", pkgs: "internal/driver/{registry,claude,codex,copilot,gemini,opencode,pi}", types: "subagents.Driver, opencode.Pool (serve), pi.Pool (--mode rpc; strict Pi 1.6.0 models.json + UpdateModels; live Pool.Steer), pi.IPCMux (same-UID 0600 proc.PeerUID unix socket; per-worker cmdCh writer goroutine; selective extension_ui_request forwarding)", bins: ["claude-code"] },
@@ -611,91 +619,75 @@
       { id: "cand-dup", source: "candidates[] (removed comment)", enabled: false, tag: "[WHY]", file: "internal/hooks/scan/comments.go", symbol: "sym:internal/hooks/scan.validPyStructuredDoc", rawBullet: "Python def/class docstrings allow 1-line summary plus Args/Returns/Raises <= 120 chars/line", claim: "Python def/class docstrings allow 1-line summary plus Args/Returns/Raises <= 120 chars/line", verdict: "dedup", reason: "Matched existing note via bank.OpenReadOnlyContext Recall" }
     ];
 
+    const MODELS = {
+      "claude-haiku-5-5": {"id": "claude-haiku-5-5", "family": "claude", "tier": "fast", "wire": "anthropic", "context_window": 1000000, "max_output": 128000, "reasoning": true, "thinking": "adaptive"},
+      "claude-sonnet-5-5": {"id": "claude-sonnet-5-5", "family": "claude", "tier": "standard", "wire": "anthropic", "context_window": 1000000, "max_output": 128000, "reasoning": true, "thinking": "adaptive_only"},
+      "claude-opus-5-5": {"id": "claude-opus-5-5", "family": "claude", "tier": "deep", "wire": "anthropic", "context_window": 1000000, "max_output": 128000, "reasoning": true, "thinking": "adaptive_only"},
+      "claude-fable-5-2": {"id": "claude-fable-5-2", "family": "claude", "tier": "frontier", "wire": "anthropic", "context_window": 1000000, "max_output": 128000, "reasoning": true, "thinking": "adaptive_only"},
+      "gpt-6-1-sol": {"id": "gpt-6-1-sol", "family": "gpt", "tier": "standard", "wire": "responses", "context_window": 922000, "max_output": 128000, "reasoning": true, "min_effort": "low"},
+      "gpt-6-astra": {"id": "gpt-6-astra", "family": "gpt", "tier": "frontier", "wire": "responses", "context_window": 922000, "max_output": 128000, "reasoning": true, "min_effort": "low"},
+      "gemini-3-8-flash": {"id": "gemini-3-8-flash", "family": "gemini", "tier": "fast", "wire": "gemini", "context_window": 1048576, "max_output": 0, "reasoning": true},
+      "gemini-4-argon": {"id": "gemini-4-argon", "family": "gemini", "tier": "frontier", "wire": "gemini", "context_window": 1048576, "max_output": 65536, "reasoning": true, "thinking": "level"},
+      "qwen35-122b-a10b": {"id": "qwen35-122b-a10b", "family": "qwen", "tier": "standard", "wire": "openai", "context_window": 262144, "max_output": 25000, "reasoning": true, "no_store": true, "content_parts": true},
+      "gpt-5-5": {"id": "gpt-5-5", "family": "gpt", "tier": "standard", "wire": "responses", "context_window": 922000, "max_output": 128000, "reasoning": true, "min_effort": "low", "fixed_effort": true},
+      "qwen4-35b-a3b": {"id": "qwen4-35b-a3b", "family": "qwen", "tier": "standard", "wire": "openai", "context_window": 1048576, "max_output": 32768, "reasoning": true},
+      "qwen3-8-27b": {"id": "qwen3-8-27b", "family": "qwen", "tier": "standard", "wire": "openai", "context_window": 262144, "max_output": 32768, "reasoning": true},
+    };
+
     const PROVIDERS = {
       anthropic: {
-        id: "anthropic", name: "Anthropic (subscription & Messages API)", surface: "direct", wire: "anthropic", billing: "api", host: "api.anthropic.com", base_url: "https://{host}", wire_paths: { anthropic: "", openai: "", responses: "", gemini: "" }, http_version: "1.1", headers_add: {}, headers_drop: [], served_template: "{model}", version_separator: "-",
+        models: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"],
         profiles: {
-          api: { auth_kind: "key", header: "x-api-key", prefix: "", env_key: "ANTHROPIC_API_KEY", secret_ref: "ANTHROPIC_API_KEY", billing: "api", headers_add: {} },
-          ultra: { auth_kind: "cli", header: "Authorization", prefix: "Bearer", env_key: "CLAUDE_CODE_OAUTH_TOKEN", secret_ref: "CLAUDE_CODE_OAUTH_TOKEN", billing: "subscription", headers_add: { "anthropic-beta": "oauth-2025-04-20" } }
+          "ultra": { auth: "cli", agents: {"claude": ["cli"]} },
+          "api": { auth: "key", agents: {"opencode": ["cli", "pi"]} },
         },
-        agents: ["claude", "opencode"],
-        models: [
-          { id: "claude-haiku-5-5", family: "claude", tier: "fast", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive" },
-          { id: "claude-sonnet-5-5", family: "claude", tier: "standard", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive_only" },
-          { id: "claude-opus-5-5", family: "claude", tier: "deep", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive_only" },
-          { id: "claude-fable-5-2", family: "claude", tier: "frontier", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive_only" }
-        ]
+        surface: "direct", wire: "anthropic", base: "https://api.anthropic.com", dots: false
       },
       databricks: {
-        id: "databricks", name: "Databricks 3-Workspace Serving & AI Gateway", surface: "serving", wire: "anthropic", billing: "api", host: "<workspace-host>", base_url: "https://{host}/serving-endpoints", wire_paths: { anthropic: "/anthropic", openai: "", responses: "", gemini: "/gemini/v1beta" }, http_version: "auto", headers_add: {}, headers_drop: ["anthropic-beta:advanced-tool-use-2025-11-20", "anthropic-beta:advisor-tool-2026-03-01", "anthropic-beta:context-1m-*", "anthropic-beta:extended-cache-ttl-2025-04-11", "anthropic-beta:fast-mode-*", "anthropic-beta:message-threads-*", "anthropic-beta:redact-thinking-*"], served_template: "databricks-{model}", version_separator: "-",
+        models: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "gpt-6-1-sol", "gpt-6-astra", "gemini-3-8-flash", "gemini-4-argon", "qwen35-122b-a10b", "gpt-5-5"],
         profiles: {
-          prod: { auth_kind: "m2m, then oauth", header: "Authorization", prefix: "Bearer", env_key: "DATABRICKS_TOKEN", secret_ref: "DATABRICKS_PROD_M2M | DATABRICKS_PROD_OAUTH", billing: "api", headers_add: {} },
-          qa: { auth_kind: "m2m, then oauth", header: "Authorization", prefix: "Bearer", env_key: "DATABRICKS_TOKEN", secret_ref: "DATABRICKS_QA_M2M | DATABRICKS_QA_OAUTH", billing: "api", headers_add: {} },
-          dev: { auth_kind: "m2m, then oauth", header: "Authorization", prefix: "Bearer", env_key: "DATABRICKS_TOKEN", secret_ref: "DATABRICKS_DEV_M2M | DATABRICKS_DEV_OAUTH", billing: "api", headers_add: {} }
+          "prod": { auth: "m2m", agents: {"claude": ["cli", "pi"], "codex": ["cli", "pi"], "copilot": ["pi", "cli", "sdk"], "gemini": ["cli", "pi"], "opencode": ["serve", "cli", "pi"]} },
+          "qa": { auth: "m2m", agents: {"claude": ["cli", "pi"], "codex": ["cli", "pi"], "copilot": ["pi", "cli", "sdk"], "gemini": ["cli", "pi"], "opencode": ["serve", "cli", "pi"]} },
+          "dev": { auth: "m2m", agents: {"claude": ["cli", "pi"], "codex": ["cli", "pi"], "copilot": ["pi", "cli", "sdk"], "gemini": ["cli", "pi"], "opencode": ["serve", "cli", "pi"]} },
         },
-        agents: ["claude", "codex", "copilot", "gemini", "opencode"],
-        models: [
-          { id: "claude-haiku-5-5", family: "claude", tier: "fast", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive" },
-          { id: "claude-sonnet-5-5", family: "claude", tier: "standard", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive_only" },
-          { id: "claude-opus-5-5", family: "claude", tier: "deep", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive_only" },
-          { id: "claude-fable-5-2", family: "claude", tier: "frontier", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive_only", unserved_on_dbx: true },
-          { id: "gpt-6-1-sol", family: "gpt", tier: "standard", wire: "responses", ctx: 1050000, max_out: 128000, thinking: "" },
-          { id: "gpt-6-astra", family: "gpt", tier: "frontier", wire: "responses", ctx: 1050000, max_out: 128000, thinking: "" },
-          { id: "gemini-3-8-flash", family: "gemini", tier: "fast", wire: "gemini", ctx: 1048576, max_out: 65536, thinking: "" },
-          { id: "gemini-4-argon", family: "gemini", tier: "frontier", wire: "gemini", ctx: 1048576, max_out: 65536, thinking: "level" },
-          { id: "qwen35-122b-a10b", family: "qwen", tier: "standard", wire: "openai", ctx: 262144, max_out: 25000, thinking: "" }
-        ]
+        surface: "serving", wire: "anthropic", base: "https://{host}/serving-endpoints", dots: false
       },
       openai: {
-        id: "openai", name: "OpenAI (ChatGPT login & API key)", surface: "direct", wire: "responses", billing: "api", host: "api.openai.com", base_url: "https://{host}/v1", wire_paths: { anthropic: "", openai: "", responses: "", gemini: "" }, http_version: "auto", headers_add: {}, headers_drop: [], served_template: "{model}", version_separator: ".",
+        models: ["gpt-6-1-sol", "gpt-6-astra", "gpt-5-5"],
         profiles: {
-          chatgpt: { auth_kind: "cli", header: "", prefix: "", env_key: "", secret_ref: "", billing: "subscription", headers_add: {} },
-          "openai-api": { auth_kind: "key", header: "Authorization", prefix: "Bearer", env_key: "OPENAI_API_KEY", secret_ref: "OPENAI_API_KEY", billing: "api", headers_add: {} }
+          "chatgpt": { auth: "cli", agents: {"codex": ["cli"]} },
+          "openai-api": { auth: "key", agents: {"codex": ["cli", "pi"], "opencode": ["cli", "pi"]} },
         },
-        agents: ["codex", "opencode"],
-        models: [
-          { id: "gpt-6-1-sol", family: "gpt", tier: "standard", wire: "responses", ctx: 1050000, max_out: 128000, thinking: "" },
-          { id: "gpt-6-astra", family: "gpt", tier: "frontier", wire: "responses", ctx: 1050000, max_out: 128000, thinking: "" }
-        ]
+        surface: "direct", wire: "responses", base: "https://api.openai.com/v1", dots: true
       },
       google: {
-        id: "google", name: "Google (Antigravity login & Gemini API key)", surface: "direct", wire: "gemini", billing: "api", host: "generativelanguage.googleapis.com", base_url: "https://{host}/v1beta", wire_paths: { anthropic: "", openai: "", responses: "", gemini: "" }, http_version: "auto", headers_add: {}, headers_drop: [], served_template: "{model}", version_separator: ".",
+        models: ["gemini-3-8-flash", "gemini-4-argon"],
         profiles: {
-          agy: { auth_kind: "cli", header: "", prefix: "", env_key: "", secret_ref: "", billing: "subscription", headers_add: {} },
-          "gemini-api": { auth_kind: "key", header: "x-goog-api-key", prefix: "", env_key: "GEMINI_API_KEY", secret_ref: "GEMINI_API_KEY", billing: "api", headers_add: {} }
+          "agy": { auth: "cli", agents: {"gemini": ["cli"]} },
+          "gemini-api": { auth: "key", agents: {"gemini": ["cli", "pi"], "opencode": ["pi", "serve", "cli"]} },
         },
-        agents: ["gemini", "opencode"],
-        models: [
-          { id: "gemini-3-8-flash", family: "gemini", tier: "fast", wire: "gemini", ctx: 1048576, max_out: 65536, thinking: "" },
-          { id: "gemini-4-argon", family: "gemini", tier: "frontier", wire: "gemini", ctx: 1048576, max_out: 65536, thinking: "level" }
-        ]
+        surface: "direct", wire: "gemini", base: "https://generativelanguage.googleapis.com/v1beta", dots: true
       },
       github: {
-        id: "github", name: "GitHub Copilot", surface: "cli", wire: "openai", billing: "subscription", host: "api.githubcopilot.com", base_url: "https://{host}", wire_paths: { anthropic: "", openai: "", responses: "", gemini: "" }, http_version: "auto", headers_add: { "Copilot-Integration-Id": "copilot-developer-cli", "Editor-Version": "vscode/1.99.0" }, headers_drop: [], served_template: "{model}", version_separator: ".",
-        profiles: { account: { auth_kind: "cli", header: "Authorization", prefix: "Bearer", env_key: "COPILOT_GITHUB_TOKEN", secret_ref: "COPILOT_GITHUB_TOKEN", billing: "subscription", headers_add: {} } },
-        agents: ["copilot", "opencode"],
-        models: [
-          { id: "claude-haiku-5-5", family: "claude", tier: "fast", wire: "openai", ctx: 1000000, max_out: 128000, thinking: "" },
-          { id: "claude-sonnet-5-5", family: "claude", tier: "standard", wire: "openai", ctx: 1000000, max_out: 128000, thinking: "" },
-          { id: "claude-opus-5-5", family: "claude", tier: "deep", wire: "openai", ctx: 1000000, max_out: 128000, thinking: "" },
-          { id: "gpt-6-astra", family: "gpt", tier: "frontier", wire: "responses", ctx: 1050000, max_out: 128000, thinking: "" }
-        ]
+        models: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "gpt-6-astra"],
+        profiles: {
+          "account": { auth: "cli", agents: {"copilot": ["pi", "cli", "sdk"], "opencode": ["pi", "serve", "cli"]} },
+        },
+        surface: "cli", wire: "openai", base: "https://api.githubcopilot.com", dots: true
       },
       magnitude: {
-        id: "magnitude", name: "Magnitude Local Inference", surface: "serving", wire: "openai", billing: "free", host: "127.0.0.1:10100", base_url: "http://{host}/inference", wire_paths: { anthropic: "/anthropic", openai: "/v1", responses: "", gemini: "" }, http_version: "auto", headers_add: {}, headers_drop: [], served_template: "{model}", version_separator: "-",
-        profiles: { magnitude: { auth_kind: "none", header: "", prefix: "", env_key: "", secret_ref: "", billing: "free", headers_add: {} } },
-        agents: ["claude", "codex", "copilot", "gemini", "opencode"],
-        models: [
-          { id: "qwen4-35b-a3b", family: "qwen", tier: "standard", wire: "openai", ctx: 1048576, max_out: 32768, thinking: "" },
-          { id: "qwen3-8-27b", family: "qwen", tier: "standard", wire: "openai", ctx: 262144, max_out: 32768, thinking: "" }
-        ]
-      }
+        models: ["qwen4-35b-a3b", "qwen3-8-27b"],
+        profiles: {
+          "magnitude": { auth: "none", agents: {"claude": ["pi"], "codex": ["pi"], "copilot": ["pi"], "gemini": ["pi"], "opencode": ["pi"]} },
+        },
+        surface: "serving", wire: "openai", base: "http://127.0.0.1:10100/inference", dots: false
+      },
     };
 
     const AGENTS_META = [
       { agent: "claude", group: 1, model: "sonnet", guard: "ends with -claude", wire: "ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN, --model", pkg: "internal/driver/claude", runners: ["pi", "cli"] },
       { agent: "codex", group: 1, model: "haiku (wrapper)", guard: "host codex / -codex", wire: "OPENAI_API_KEY, -c model_provider=claude-code", pkg: "internal/driver/codex", runners: ["pi", "cli"] },
-      { agent: "copilot", group: 2, model: "haiku (wrapper)", guard: "host copilot / -copilot", wire: "COPILOT_PROVIDER_{BASE_URL,MODEL_ID,WIRE_MODEL,BEARER_TOKEN}, COPILOT_MODEL", pkg: "internal/driver/copilot", runners: ["pi", "cli", "sdk"] },
+      { agent: "copilot", group: 2, model: "haiku (wrapper)", guard: "host copilot / -copilot", wire: "COPILOT_PROVIDER_{BASE_URL,TYPE,WIRE_API,BEARER_TOKEN}, COPILOT_MODEL", pkg: "internal/driver/copilot", runners: ["pi", "cli", "sdk"] },
       { agent: "gemini", group: 1, model: "haiku (wrapper)", guard: "host gemini|agy / -gemini", wire: "AGY_LLM_GATEWAY_{URL,WIRE_PROTOCOL,MODELS,API_KEY}", pkg: "internal/driver/gemini", runners: ["pi", "cli"] },
       { agent: "opencode", group: 2, model: "haiku (wrapper)", guard: "host opencode / -opencode", wire: "OPENCODE_CONFIG_CONTENT, CLAUDE_CODE_DISPATCH_TOKEN", pkg: "internal/driver/opencode", runners: ["serve", "pi", "cli"] },
       { agent: "pi (runner)", group: 2, model: "caller agent", guard: "reports caller AgentID", wire: "models.json (providers.run), X-Harness-Dispatch/Agent-Type, CLAUDE_CODE_PI_IPC_SOCK (mods/shared/{pi_turn,pi_tools}.ts over IPCMux)", pkg: "internal/driver/pi", runners: ["pi"] }
@@ -706,22 +698,22 @@
         host: "api.anthropic.com", base_url: "https://{host}", wire_path: "", wire_suffix: "/v1/messages", model: "claude-fable-5-2", served: "claude-fable-5-2",
         steps: [
           { n: "1", title: "Databricks Host Session", body: "Parent holds ANTHROPIC_BASE_URL=proxy/p/prod and servingEnv aliases." },
-          { n: "2", title: "Group 1 Native Widening", body: "claude-fable-5-2 is absent on Databricks; planner widens to anthropic·ultra." },
-          { n: "3", title: "launch.claudeWiring Scrub", body: "Drops ANTHROPIC_DEFAULT_*_MODEL & DISABLE_EXPERIMENTAL_BETAS; binds /p/ultra + cct_." },
-          { n: "4", title: "Proxy Upstream (HTTP/1.1)", body: "VerifyBinding(anthropic, ultra), injects CLAUDE_CODE_OAUTH_TOKEN + oauth-2025-04-20." }
+          { n: "2", title: "Group 1 Native Widening", body: "In this example the workspace lacks claude-fable-5-2; the planner widens to anthropic·ultra." },
+          { n: "3", title: "launch.claudeWiring Scrub", body: "Drops ANTHROPIC_DEFAULT_*_MODEL & CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS; binds /p/ultra + cct_." },
+          { n: "4", title: "Proxy Upstream (HTTP/1.1)", body: "VerifyBinding(anthropic, ultra, host), injects CLAUDE_CODE_OAUTH_TOKEN + oauth-2025-04-20." }
         ],
-        headers: { "Content-Type": "application/json", "Authorization": "Bearer <vault:CLAUDE_CODE_OAUTH_TOKEN>", "anthropic-beta": "oauth-2025-04-20", "HTTP-Transport": "HTTP/1.1 (clientFor anthropic)" },
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer <vault:CLAUDE_CODE_OAUTH_TOKEN>", "anthropic-beta": "oauth-2025-04-20" },
         env: { SET: { ANTHROPIC_BASE_URL: "http://127.0.0.1:18765/p/ultra", ANTHROPIC_AUTH_TOKEN: "cct_<ephemeral-session-token>" }, UNSET: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"] }
       },
       "anth-to-dbx": {
         host: "<workspace-host>", base_url: "https://{host}/serving-endpoints", wire_path: "/anthropic", wire_suffix: "/v1/messages", model: "claude-sonnet-5-5", served: "databricks-claude-sonnet-5-5",
         steps: [
           { n: "1", title: "Anthropic Host Session", body: "Host uses own login; agents/*.md thin wrapper relays --pool databricks." },
-          { n: "2", title: "M2M -> OAuth Ladder Failover Tries (RoutePlan.Hops)", body: "Each workspace (prod/qa/dev) has a paired M2M service principal, tried before its user OAuth sign-in." },
+          { n: "2", title: "M2M -> OAuth Ladder Failover Tries (RoutePlan.Hops)", body: "Each example workspace (prod/qa/dev) has a paired M2M service principal, tried before its user OAuth sign-in." },
           { n: "3", title: "Isolated Child Wiring", body: "Binds child to /p/prod (or /s/<slot> / X-Harness-Dispatch) with scoped cct_ token." },
-          { n: "4", title: "Proxy Upstream & Fit", body: "VerifyBinding(databricks, prod, host), drops rejected betas, fits ThinkingMode." }
+          { n: "4", title: "Proxy Upstream & Fit", body: "VerifyBinding(databricks, prod, host), applies headers_drop, fits adaptive_only thinking and caps output at 128000 tokens." }
         ],
-        headers: { "Content-Type": "application/json", "Authorization": "Bearer <token minted from the prod M2M principal>", "Dropped-Betas": "context-1m-*, extended-cache-ttl-2025-04-11, fast-mode-*, ... (providers/defaults.json headers_drop)", "Wire-Fit": "FitThinking(adaptive_only) + CapTokens(128000)" },
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer <token minted from the prod M2M principal>" },
         env: { SET: { ANTHROPIC_BASE_URL: "http://127.0.0.1:18765/p/prod", ANTHROPIC_AUTH_TOKEN: "cct_<ephemeral-session-token>", ANTHROPIC_DEFAULT_HAIKU_MODEL: "databricks-claude-haiku-5-5", ANTHROPIC_DEFAULT_SONNET_MODEL: "databricks-claude-sonnet-5-5[1m]", ANTHROPIC_DEFAULT_OPUS_MODEL: "databricks-claude-opus-5-5[1m]" }, UNSET: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"] }
       }
     };
@@ -747,7 +739,7 @@
       { upstream: "Legacy secrets / secrets-out / doctor secrets", canonical: "vault & mask", surface: "store/vault (vault-v1.db), hooks/mask, platform/redact, doctor vault, doctor mask", guard: "vault is the sole store name; secret is only one sealed value" },
       { upstream: "Legacy safety-scan / blocking tool gates", canonical: "scan (R40 sole gate)", surface: "internal/hooks/scan, docs/reference/scan.md", guard: "No new blocking/denying hooks without explicit owner ruling (R40)" },
       { upstream: "AgenticGoKit blank-import init()", canonical: "Explicit constructor wiring", surface: "cli.DefaultApp, workflow_builtins.go, cmd/hookd", guard: "Enforced by claude-code graph check (blank_import)" },
-      { upstream: "Legacy commands/*.md (/plan, /review, /graph)", canonical: "Retired (commands/ empty)", surface: "skills/<name>/SKILL.md, mods/, claude-code <verb>", guard: "Never shadow native host slash commands" },
+      { upstream: "Legacy commands/*.md (/plan, /review, /graph)", canonical: "Retired", surface: "skills/<name>/SKILL.md, mods/, claude-code <verb>", guard: "Never shadow native host slash commands" },
       { upstream: "Dynamic TS registerProvider chat catalogs", canonical: "Go models.json + 'harness-ops'", surface: "pi.BuildPoolModelsJSON, Pool.UpdateModels (overlayDigest), mods/shared/pi_turn.ts", guard: "Keep chat providers 100% Go-typed in models.json; TS registers only the isolated R40 'harness-ops' classifier" },
       { upstream: "Per-call .hookd / claude-code child spawns", canonical: "IPCMux (CLAUDE_CODE_PI_IPC_SOCK)", surface: "internal/driver/pi/ipc.go, mods/shared/pi_ipc.ts, cmdCh, Pool.Steer, POST /_workers/steer", guard: "Dispatched runs spawn no child per hook; the warm pool falls back to .hookd; same-UID 0600 proc.PeerUID socket with bounded Go workers" },
       { upstream: "~/.pi/agent/auth.json & argv secrets", canonical: "mask.sock /vault/seal & configure login", surface: "MaskServer.SetVaultAuth, configure.RunVaultLogin, remote.ConfigureLoginOpener, remote.PushVaultEntries", guard: "Seal directly into vault-v1.db and push peers over stdin only; keep RoutePlan.Hops distinct from subtree/--depth" }
@@ -1043,72 +1035,32 @@
       if (current && [...el.options].some((o) => o.value === current)) el.value = current;
     }
 
-    function formatServed(prov, modelId) {
-      let id = modelId;
-      if (prov.version_separator === ".") id = id.replace(/-(\d+)-(\d+)$/, "-$1.$2");
-      return prov.served_template.replace("{model}", id);
-    }
-
-    // Pools per provider and agent, from internal/assets/providers/defaults.json.
-    const AGENT_POOLS = {
-      anthropic: { claude: ["auto", "native", "claude", "manual"], opencode: ["auto"] },
-      openai: { codex: ["auto", "native"], opencode: ["auto"] },
-      google: { gemini: ["auto", "native"], opencode: ["auto", "hybrid"] },
-      databricks: { claude: ["auto", "databricks", "ai-gateway", "claude"], codex: ["auto", "databricks", "ai-gateway"], copilot: ["auto", "databricks", "ai-gateway", "hybrid"], gemini: ["auto", "databricks", "ai-gateway"], opencode: ["auto", "databricks", "ai-gateway", "hybrid"] },
-      github: { copilot: ["auto", "hybrid"], opencode: ["auto", "hybrid"] },
-      magnitude: { claude: ["auto"], codex: ["auto"], copilot: ["auto", "hybrid"], gemini: ["auto"], opencode: ["auto", "hybrid"] }
+    const sampleProviders = {
+      auto: Object.keys(PROVIDERS), native: ["anthropic", "google", "openai"], claude: ["anthropic", "databricks"],
+      databricks: ["databricks"], "ai-gateway": ["databricks"], hybrid: ["databricks", "github", "magnitude"], manual: ["anthropic"]
     };
 
-    const rowInPool = (pool, provId, agent) => (AGENT_POOLS[provId]?.[agent] || []).includes(pool);
-
-    const profilesIn = (pool, prov) =>
-      Object.keys(prov.profiles).filter((id) => (prov.id === "anthropic" && id === "api") === (pool === "manual"));
-
-    function poolsForRow(provId, agent, family) {
-      return ["auto", "claude", "native", "hybrid", "databricks", "ai-gateway", "manual"].filter((p) => rowInPool(p, provId, agent));
-    }
-
-    function countPoolRows(pool) {
-      let total = 0;
-      Object.values(PROVIDERS).forEach((prov) => {
-        const pCount = profilesIn(pool, prov).length;
-        prov.agents.forEach((ag) => {
-          prov.models.forEach((m) => {
-            if (m.unserved_on_dbx) return;
-            if (ag === "claude" && m.family !== "claude") return;
-            if (rowInPool(pool, prov.id, ag)) total += pCount;
-          });
-        });
-      });
-      return total;
-    }
-
     function renderPoolProviders() {
-      const pool = selPool.value;
-      const eligible = Object.values(PROVIDERS)
-        .filter((prov) => prov.agents.some((ag) => rowInPool(pool, prov.id, ag)))
-        .map((prov) => prov.id);
-      fillSelect(selProvider, eligible, selProvider.value);
+      fillSelect(selProvider, sampleProviders[selPool.value], selProvider.value);
       renderSelectors(true);
     }
 
     function renderSelectors(resetChildren) {
       const pool = selPool.value;
-      const prov = PROVIDERS[selProvider.value] || PROVIDERS.databricks;
-      fillSelect(selProfile, profilesIn(pool, prov), resetChildren ? null : selProfile.value);
-      const agents = prov.agents.filter((ag) => rowInPool(pool, prov.id, ag));
-      fillSelect(selAgent, agents.length ? agents : prov.agents, resetChildren ? null : selAgent.value);
-      const agMeta = AGENTS_META.find((a) => a.agent === selAgent.value) || AGENTS_META[0];
-      fillSelect(selRunner, agMeta.runners, resetChildren ? null : selRunner.value);
-      const models = prov.models.filter((m) => selAgent.value !== "claude" || m.family === "claude");
-      fillSelect(
-        selModel,
-        (models.length ? models : prov.models).map((m) => ({
-          value: m.id,
-          label: m.unserved_on_dbx ? `${m.id} (widens -> anthropic)` : m.id
-        })),
-        resetChildren ? null : selModel.value
-      );
+      const { profiles, models } = PROVIDERS[selProvider.value];
+      const keys = Object.keys(profiles).filter(id => (id === "api") === (pool === "manual"));
+      fillSelect(selProfile, keys, resetChildren ? null : selProfile.value);
+      const { agents } = profiles[selProfile.value];
+      const names = Object.keys(agents).filter(a => pool === "claude" ? ["claude", "copilot", "opencode"].includes(a) :
+        pool !== "hybrid" || ["opencode", "copilot"].includes(a));
+      fillSelect(selAgent, names, resetChildren ? null : selAgent.value);
+      fillSelect(selRunner, agents[selAgent.value], resetChildren ? null : selRunner.value);
+      const family = { claude: "claude", gemini: "gemini", codex: "gpt" }[selAgent.value];
+      const choices = models.filter(id => {
+        if (pool === "claude") return MODELS[id].family === "claude";
+        return selRunner.value === "pi" || !family || MODELS[id].family === family;
+      });
+      fillSelect(selModel, choices, resetChildren ? null : selModel.value);
       renderMatrixView();
     }
 
@@ -1139,116 +1091,67 @@
       }
     }
 
-    function renderMatrixView() {
-      const pool = selPool.value;
-      const askedProv = PROVIDERS[selProvider.value];
-      const askedModel = askedProv.models.find((m) => m.id === selModel.value) || askedProv.models[0];
-      const widened = Boolean(askedModel.unserved_on_dbx);
-      const effProv = widened ? PROVIDERS.anthropic : askedProv;
-      const effProfileKey = widened ? "ultra" : selProfile.value;
-      const effProf = effProv.profiles[effProfileKey] || Object.values(effProv.profiles)[0];
-      const agent = selAgent.value;
-      const runner = widened ? "cli" : selRunner.value;
-      const agMeta = AGENTS_META.find((a) => a.agent === agent) || AGENTS_META[0];
-      const served = formatServed(effProv, askedModel.id);
-      const wirePath = effProv.wire_paths[askedModel.wire] || "";
-      const profileCount = profilesIn(pool, askedProv).length;
-      const servedModelCount = askedProv.models.filter((m) => !m.unserved_on_dbx && (agent !== "claude" || m.family === "claude")).length;
-      const rowPools = poolsForRow(effProv.id, agent, askedModel.family);
-      const totalPoolRows = countPoolRows(pool);
+    function piModel(m, wire) {
+      const adaptive = ["adaptive", "adaptive_only"].includes(m.thinking);
+      const compat = {
+        anthropic: { supportsEagerToolInputStreaming: false, forceAdaptiveThinking: adaptive, supportsTemperature: !adaptive },
+        openai: { supportsStore: !m.no_store, supportsStrictMode: !m.no_store },
+        responses: { supportsMidConvoEffort: !m.fixed_effort }
+      }[wire];
+      const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+      const min = levels.indexOf(m.min_effort);
+      return {
+        id: m.id, type: "chat", name: m.id, reasoning: m.reasoning, input: ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: m.context_window || 128000, maxTokens: m.max_output || 16384, compat,
+        thinkingLevelMap: wire === "responses" && min > 0 ? Object.fromEntries(levels.slice(0, min).map(l => [l, null])) : undefined
+      };
+    }
 
+    function renderMatrixView() {
+      const provider = selProvider.value, profile = selProfile.value, agent = selAgent.value, runner = selRunner.value;
+      const prov = PROVIDERS[provider], m = MODELS[selModel.value];
+      const { auth, agents } = prov.profiles[profile];
+      const gateway = selPool.value === "ai-gateway";
+      const surface = gateway ? "gateway" : prov.surface;
+      const wire = provider === "github" && m.family !== "gpt" ? prov.wire : m.wire;
+      const prefix = gateway ? "system.ai." : provider === "databricks" ? "databricks-" : "";
+      const served = prefix + (prov.dots ? m.id.replace(/(\d)-(?=\d)/g, "$1.") : m.id);
+      const login = `${provider}·${profile}`;
+      const via_proxy = !["agy", "chatgpt"].includes(profile);
+      const endpoint = `http://127.0.0.1:18765/p/${profile}${gateway ? "/g" : ""}`;
       matrixBanner.innerHTML = `
-        <div class="h-card rounded-lg p-3 space-y-1">
-          <div class="text-xs h-muted">Pool "${pool}" &amp; Provider Matrix</div>
-          <div class="text-base font-semibold font-mono">${totalPoolRows} pool rows · ${profileCount}&times;${servedModelCount}=${profileCount * servedModelCount} (${askedProv.id}/${agent})</div>
-          <div class="text-xs h-muted">Row pools: ${rowPools.join(", ")}</div>
-        </div>
-        <div class="h-card rounded-lg p-3 space-y-1">
-          <div class="text-xs h-muted">Effective Route Resolution</div>
-          <div class="text-base font-semibold font-mono ${widened ? "h-warn" : "h-ok"}">
-            ${agent}@${effProv.id}&middot;${effProfileKey}/${runner}
-          </div>
-          <div class="text-xs h-muted">
-            ${widened ? "Group 1 native widening: fable unserved on Databricks -> anthropic·ultra" : `Served as ${served} (${askedModel.wire} wire)`}
-          </div>
-        </div>
-        <div class="h-card rounded-lg p-3 space-y-1">
-          <div class="text-xs h-muted">Atomic Account Binding</div>
-          <div class="text-xs font-mono break-all">${effProv.id} &middot; ${effProfileKey} &middot; ${effProf.auth_kind} &rarr; ${effProv.host}</div>
-          <div class="text-xs h-muted">Verified by loopback proxy before every upstream hop</div>
-        </div>
-      `;
+        <div class="h-card rounded-lg p-3">${login} · ${auth} · ${surface}</div>
+        <div class="h-card rounded-lg p-3">${agent} · ${runner} · ${wire}<br>${served}</div>
+        <div class="h-card rounded-lg p-3">Context: ${m.context_window} · Output: ${m.max_output || "unknown"}</div>`;
 
       let payload;
       if (currentJsonMode === "empty") {
-        payload = {
-          schema: 1,
-          default_pool: "auto | claude | native | hybrid | databricks | ai-gateway | manual",
-          providers: {
-            "<provider_id>": {
-              id: "<provider_id>", surface: "direct | serving | cli | proxy", wire: "anthropic | openai | responses | gemini",
-              endpoint: { host: "", base_url: "https://{host}/...", wire_paths: { anthropic: "", openai: "", responses: "", gemini: "" } },
-              auth: { kind: "cli | oauth | m2m | key | pat | none", header: "Authorization", prefix: "Bearer", secret_ref: "" },
-              profiles: { "<profile_id>": { agents: { "<agent_id>": { runners: { default: "pi", allowed: ["pi", "cli", "serve", "sdk", "http"] }, models: { "<model_id>": { id: "<model_id>", served: "<wire_model_id>", tier: "fast | standard | deep | frontier" } } } } } }
-            }
-          }
-        };
+        payload = { schema: 1, models: [m] };
       } else if (currentJsonMode === "pi-models") {
+        if (!agents[agent].includes("pi")) {
+          jsonPreview.textContent = "This profile binding does not allow Pi.";
+          return;
+        }
+        const api = { anthropic: "anthropic-messages", openai: "openai-completions", responses: "openai-responses", gemini: "google-generative-ai" }[wire];
         payload = {
-          $schema: "https://pi.dev/schemas/models.json",
-          providers: {
-            "wire-profile": {
-              models: [{
-                id: served, type: "chat", name: askedModel.id, reasoning: true, input: ["text", "image"], contextWindow: 200000, maxTokens: 64000,
-                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, unit: "USD/Mtok" },
-                compat: { supportsTemperature: false, supportsMidConvoEffort: true }
-              }]
-            },
-            "wire-profile-g": {
-              models: [{
-                id: served, type: "chat", name: askedModel.id, reasoning: false, input: ["text"], contextWindow: 128000, maxTokens: 16000,
-                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, unit: "USD/Mtok" },
-                compat: { supportsTemperature: true, supportsMidConvoEffort: false }
-              }]
-            }
-          }
+          $schema: "https://pi.dev/schemas/models.schema.json",
+          providers: { [`${wire}-${profile}${gateway ? "-g" : ""}`]: { baseUrl: endpoint, api, apiKey: "none", models: [piModel(m, wire)] } }
         };
       } else if (currentJsonMode === "tree") {
-        payload = {
-          schema: 1, default_pool: pool,
-          providers: {
-            [effProv.id]: {
-              id: effProv.id, name: effProv.name, surface: effProv.surface, wire: effProv.wire,
-              endpoint: { host: effProv.host, base_url: effProv.base_url, wire_paths: effProv.wire_paths },
-              profiles: {
-                [effProfileKey]: {
-                  auth: { kind: effProf.auth_kind, header: effProf.header, secret_ref: effProf.secret_ref },
-                  agents: {
-                    [agent]: {
-                      group: agMeta.group, runners: { default: runner, allowed: agMeta.runners },
-                      models: { [askedModel.id]: { id: askedModel.id, served, family: askedModel.family, tier: askedModel.tier, wire: askedModel.wire } }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        };
+        const binding = { agent, runners: { default: runner, allowed: agents[agent] }, via_proxy };
+        const row = { id: profile, provider, auth: { kind: auth }, models: [m.id], agents: { [agent]: binding } };
+        if (provider === "databricks") row.endpoint = { host: "workspace.example.com" };
+        payload = { schema: 1, providers: { [provider]: {
+          id: provider, surface: prov.surface, wire: prov.wire, endpoint: { base_url: prov.base },
+          gateway_endpoint: gateway ? { base_url: "https://{host}/ai-gateway" } : undefined,
+          profiles: { [profile]: row }
+        } } };
       } else {
-        const role = selPoolRole.value;
-        const proxyPath = role === "middle" ? `http://127.0.0.1:18765/p/${effProfileKey}/s/slot-4f162239` : `http://127.0.0.1:18765/p/${effProfileKey}`;
         payload = {
-          schema: 1,
-          row: {
-            pool, provider: effProv.id, profile: effProfileKey, agent, runner, model: askedModel.id, served, tier: askedModel.tier, wire: askedModel.wire,
-            endpoint: { host: effProv.host, base_url: effProv.base_url.replace("{host}", effProv.host), wire_path: wirePath, proxy_url: proxyPath },
-            auth: { kind: effProf.auth_kind, secret_ref: effProf.secret_ref, binding: { provider: effProv.id, profile: effProfileKey, host_url: `https://${effProv.host}`, auth: effProf.auth_kind } }
-          },
-          stage: {
-            key: role === "middle" ? "coordinate" : "sweep", performer: role === "middle" ? "root" : "worker", subtree: "internal/ops/docsweep", depth: 1,
-            workdir: "~/worktrees/claude-code/doc-sweep-ops", owns: ["internal/ops/docsweep/**"], output_schema: "Handback (with subtree_index)",
-            trace: { dispatch: `20261214T140000.000-${role === "leaf" ? "leaf" : agent}`, depth: role === "leaf" ? 2 : 1 }
-          }
+          agent, provider, profile, login, auth, model: m.id, served, wire, runner, surface, tier: m.tier,
+          context_window: m.context_window, max_output: m.max_output || undefined,
+          via_proxy, direct: false, exposure: via_proxy ? "proxy" : "none", endpoint: via_proxy ? endpoint : undefined
         };
       }
       jsonPreview.textContent = JSON.stringify(payload, null, 2);
@@ -1327,7 +1230,7 @@
         pill.textContent = `Run 2 recovery · ok=${n}, reused=${n}, spawned=0`;
         pill.className = "h-inset px-2.5 py-1 rounded text-xs font-mono h-ok";
       } else {
-        pill.textContent = `Run 1 live · opencode /s/slot-a -> ${n} pi leaves (${activePiWorkers} workers)`;
+        pill.textContent = `Run 1 simulation · opencode /s/slot-a -> ${n} pi leaves (${activePiWorkers} workers)`;
         pill.className = "h-inset px-2.5 py-1 rounded text-xs font-mono h-ok";
       }
 
@@ -1335,21 +1238,21 @@
         <div class="h-panel rounded p-3 space-y-1">
           <div class="text-xs h-muted">Middle Lease Slot</div>
           <div class="text-sm font-mono font-semibold">/s/slot-4f162239</div>
-          <div class="text-xs h-muted">opencode serve · 4 warm servers</div>
+          <div class="text-xs h-muted">opencode serve · 2 warm servers · cap 4</div>
         </div>
         <div class="h-panel rounded p-3 space-y-1">
           <div class="text-xs h-muted">Pi Leaf Workers</div>
-          <div class="text-sm font-mono font-semibold">${activePiWorkers} active (floor 2 / cap 12)</div>
+          <div class="text-sm font-mono font-semibold">${activePiWorkers} workers (floor 2 / cap 12)</div>
           <div class="text-xs h-muted">timer reaps idle &gt; 600s to floor 2</div>
         </div>
         <div class="h-panel rounded p-3 space-y-1">
           <div class="text-xs h-muted">Profile Spread</div>
-          <div class="text-sm font-mono font-semibold">${Math.min(n, profiles.length)} cells</div>
+          <div class="text-sm font-mono font-semibold">${fanOutAllowed && !rerun ? Math.min(n, profiles.length) : 0} cells</div>
           <div class="text-xs h-muted">each workspace: M2M principal, then user OAuth</div>
         </div>
         <div class="h-panel rounded p-3 space-y-1">
           <div class="text-xs h-muted">state/dispatch Recovery</div>
-          <div class="text-sm font-mono font-semibold">${rerun && fanOutAllowed ? `${n} reused · 0 spawned` : fanOutAllowed ? `${n} persisted` : "blocked by depth"}</div>
+          <div class="text-sm font-mono font-semibold">${rerun && fanOutAllowed ? `${n} reused · 0 spawned` : fanOutAllowed ? `${n} persisted` : "terminal leaf"}</div>
           <div class="text-xs h-muted">keyed by (trace.parent, trace.task_key)</div>
         </div>
         <div class="h-panel rounded p-3 space-y-1">
@@ -1445,7 +1348,8 @@
     selPool.addEventListener("change", renderPoolProviders);
     selProvider.addEventListener("change", () => renderSelectors(true));
     selAgent.addEventListener("change", () => renderSelectors(false));
-    [selProfile, selRunner, selModel].forEach((el) => el.addEventListener("change", renderMatrixView));
+    [selProfile, selRunner].forEach(el => el.addEventListener("change", () => renderSelectors(false)));
+    selModel.addEventListener("change", renderMatrixView);
     document.querySelectorAll(".dir-btn").forEach((btn) => btn.addEventListener("click", () => loadDirPreset(btn.dataset.dir)));
     document.getElementById("btn-reset-endpoint").addEventListener("click", () => loadDirPreset(currentDir));
     [inpHost, inpBase, inpWirePath].forEach((el) => el.addEventListener("input", renderProxyOutput));

@@ -13,34 +13,31 @@ How a model request becomes an ordered list of routes. Credentials, exposure lab
 
 ## Registry (`internal/provider/registry`)
 
-- **Rows:** one `ProviderSpec` per provider (`anthropic`, `databricks`, `github`, `google`, `magnitude`, `openai`);
+- **Rows:** `ai-gateway`, `anthropic`, `databricks`, `github`, `google`, `magnitude` and `openai` ship as providers;
   each holds `ProfileSpec` accounts keyed by profile id. A provider with no profile rows acts as its own profile.
 - **Overlay:** the vault overlay `providers` (`claude-code vault overlay --set providers '<json>'`) replaces a default
   row by provider id and merges profiles by id; set `disabled: true` to drop a default profile. Profiles inherit the
-  provider's `base_url`, `auth` and `billing` when theirs are empty.
+  provider's endpoint, auth and billing defaults. See [the canonical fields](routing-schema.md#31-registry-catalog-and-routing-table).
 - **Secret fields hold vault names, never values.** Default name: `<PROVIDER>[_<PROFILE>]_<SUFFIX>` (`SecretName`).
-- **Audience:** a profile's `agents` and `runners` lists (`ProfileSpec.Takes`) name who is routed to it unasked; an
-  empty list means any. A request that names the profile (`--profile`) reaches it for every agent and runner.
-- **Databricks workspaces:** three workspace profiles (`dev`, `qa`, `prod`) under provider `databricks`, with zero
-  mirrored `gw-*` profiles (`ProfileSpec.Principals` expands each workspace into `(workspace, m2m)` priority 0 and
-  `(workspace, oauth)` priority 1 across `serving` and `gateway` surfaces). `claude-code databricks import [--apply]`
-  groups `~/.databrickscfg` sections by normalized `host`, keeps `workspace_host` and `m2m.client_id` plain in the
-  `providers` overlay, and seals only actual secrets (`@secret:DATABRICKS_<ID>_M2M`, `@secret:DATABRICKS_<ID>_OAUTH`).
-  `--provider ai-gateway` and `--pool ai-gateway` remain routing selectors mapping onto `provider=databricks` +
-  `surface=gateway` (`/p/<profile>/g` on the loopback proxy).
-- **Anthropic profiles:** `ultra` is the Claude CLI's subscription sign-in (`auth: cli`, `billing: subscription`,
-  `agents: [claude]`, `runners: [cli]`); `api` is the Messages API key (`ANTHROPIC_API_KEY`, `agents: [opencode]`).
-  A `claude` request with no profile, a model widened off Databricks (`claude-fable-5-2`) included, resolves to
-  `anthropic·ultra`; `claude` reaches the API key via `--profile api` or `--apikey`. Through the proxy the `ultra` hop
+- **Audience:** `ProfileSpec.Takes` checks the profile's `agents` map and each binding's `runners.allowed` for
+  requests that do not name the profile. Empty allowed lists do not narrow the runner.
+- **Databricks workspaces:** profiles are configured or imported, not a fixed set of three. `ProfileSpec.Principals`
+  expands configured credentials in M2M, OAuth, PAT order. `claude-code databricks import [--apply]` groups
+  `~/.databrickscfg` sections by normalized host. The canonical profile stores `endpoint.host` and `auth.m2m.client_id`;
+  `auth.m2m.client_secret_ref`, `auth.u2m.secret_ref` and `auth.pat.secret_ref` name secrets.
+  `--pool ai-gateway` selects the gateway surface of workspace profiles (`/p/<profile>/g` on the proxy).
+- **Anthropic profiles:** `ultra` uses `auth.kind: cli`, subscription billing and a Claude CLI binding. `api` is a
+  manual profile for the Messages API key (`ANTHROPIC_API_KEY`) with an OpenCode CLI/Pi binding.
+  Through the proxy the `ultra` hop
   is signed with the vault's `CLAUDE_CODE_OAUTH_TOKEN` as a bearer token plus the `oauth-2025-04-20` beta
   (`upstream.addBeta`); a direct launch sets that token for the CLI, or leaves the CLI's own login when none is stored.
-- **Google and OpenAI profiles:** `google` separates `agy` (`auth: cli`, `auth_command: ["agy","usage","--json"]`,
+- **Google and OpenAI profiles:** `google` separates `agy` (`auth.kind: cli`, `auth_command: ["agy","usage","--json"]`,
   `billing: subscription`, `via_proxy: false`, `gemini`/`cli` only; serves both Gemini 4 and Google AI Ultra's
   `claude-opus-5-5` / `claude-sonnet-5-5` `3p` quota bucket, tracking `gemini-*` and `3p-*` quota holds independently)
-  from `gemini-api` (`auth: key`,
+  from `gemini-api` (`auth.kind: key`,
   `header: "x-goog-api-key"`, `secret_ref: "GEMINI_API_KEY"`, `via_proxy: true`). `openai` separates `chatgpt`
-  (`auth: cli`, `auth_command: ["codex","login","status"]`, `billing: subscription`, `via_proxy: false`,
-  `codex`/`cli` only) from `openai-api` (`auth: key`, `Authorization: Bearer`, `secret_ref: "OPENAI_API_KEY"`,
+  (`auth.kind: cli`, `auth_command: ["codex","login","status"]`, `billing: subscription`, `via_proxy: false`,
+  `codex`/`cli` only) from `openai-api` (`auth.kind: key`, `Authorization: Bearer`, `secret_ref: "OPENAI_API_KEY"`,
   `via_proxy: true`). Status-only CLI profiles (`agy`, `chatgpt`) never admit `pi` or `opencode` cells.
 - **Effort and `TierEntry.profile`:** `pins`, `agent_pools`, and `tiers` carry optional `profile` and `effort`
   (`minimal|low|medium|high|xhigh`). Launchers, headless drivers, and proxy codecs propagate `--effort` and clamp
@@ -53,11 +50,14 @@ How a model request becomes an ordered list of routes. Credentials, exposure lab
 
 `internal/assets` embeds these JSON documents, each with a top-level `schema`: `providers/`, `models/` (model catalog),
 `routing/` (routing table) and `prices/` (read by `internal/observe/price`).
-`gateway resolve` loads each of providers, models and routing in this order and keeps the first that decodes:
+The loaders in `internal/gateway/gateway.go` handle the three routing inputs differently:
 
-1. The vault overlay of that name (`providers`, `models`, `routing`).
-2. The embedded asset.
-3. The built-in Go table (`registry.builtinDefaults`, `defaultModelRows` and `defaultRoutingTable` in `internal/gateway`).
+1. `LoadProviderRegistry` merges the `providers` overlay with embedded defaults and retries with built-in defaults
+   on error, still reading the overlay.
+2. `LoadModelCatalog` tries the `models` overlay, then `models.DefaultCatalog()`. If that fails it attempts to decode
+   `assets.RoutingDefaults()` as a catalog, not a built-in list of model rows.
+3. `LoadRoutingTable` uses `baseRoutingTable` (valid `routing` overlay with shipped defaults, embedded table, then
+   `defaultRoutingTable`) and applies valid agent records with `WithPins`.
 
 `claude-code vault overlay --set <providers|models|routing>` runs the same loader the reader uses (`checkOverlay`,
 `internal/gateway/overlay_cache.go`) and stores nothing when it fails: it prints `overlay "<name>" not stored:
@@ -89,6 +89,11 @@ recorded as a `degraded` loss. `claude-fable-5-2` is an `adaptive_only` row.
 
 ### Request limits a model enforces
 
+[The catalog schema](../../internal/assets/models/models.schema.json) requires a positive `context_window`.
+`doctor model-windows` checks the effective catalog for zero windows, not missing reply limits. On `route.Resolved`,
+zero limits are unknown and omitted. The `gateway models --format json` inventory instead separates `limits.listed`
+from `limits.catalog` so provider observations do not replace catalog facts.
+
 A row's `family` may be any vendor name a provider serves (`llama`, `grok`, `gemma`, ...); a row without `tier` holds
 facts only and no tier ask selects it. Facts, each measured as HTTP 200 or 400 against the serving endpoint:
 
@@ -105,13 +110,13 @@ facts only and no tier ask selects it. Facts, each measured as HTTP 200 or 400 a
 - `schema_drop`: JSON Schema keywords the model rejects in tool `parameters` (for example `["pattern", "format"]`);
   the openai codec removes them at every depth (`ladder.Config.SchemaDrop`, `openai.Codec.DropSchemaKeywords`) with
   one `dropped` loss per request. Property names under `properties` are kept.
-- `fixed_effort`: a responses model that refuses a `configuration_update` item (gpt-5-5 and older), so Pi gets
+- `fixed_effort`: a Responses model that refuses mid-conversation effort changes (for example `gpt-5-5`), so Pi gets
   `supportsMidConvoEffort: false` for it.
 - `min_effort` / `no_store` / strict Pi `models.json`: Go generates `models.json` with strict Pi 1.6.0 fields
   (`$schema`, `type: "chat"`, `name`, catalog `reasoning`, `input`, explicit `contextWindow`/`maxTokens`,
   non-omitempty `cost` USD/Mtok from `observe/price`, and per-wire `compat` including `supportsTemperature`,
-  `supportsStore`, and `supportsMidConvoEffort`) under the existing `wire-profile[-g]` provider keys, marks levels below
-  `min_effort` unsupported (`thinkingLevelMap`), and atomically rewrites `models.json` via `(*pi.Pool).UpdateModels`
+  `supportsStore` and `supportsMidConvoEffort`) under `wire-profile[-g]` provider keys. On Responses, levels below
+  `min_effort` map to null in `thinkingLevelMap`. `(*pi.Pool).UpdateModels` rewrites `models.json`
   whenever the vault `models` or `providers` `overlayDigest` changes (`pi.PoolModelFacts`, `poolModel`).
 - `content_parts`: the chat endpoint answers with `content` as an array of typed parts (`reasoning` with `summary`
   entries, `text`) where clients expect a string. For a same-wire reply the proxy decodes it and writes it again
@@ -138,11 +143,11 @@ OpenAI-shaped call: 17,529 tokens written on the first call and read on the seco
 
 ## Per-model wires, request headers and the GitHub listing
 
-- **`model_wires` option:** maps a model id prefix to a wire (github: `gpt-` and `grok-` -> `responses`); the longest
-  prefix wins (`registry.ModelWire`). `groupModelsByWire` takes a served listing's wire first, then `model_wires`, then
-  the provider `wire`. Databricks keeps its own catalog-first inference.
-- **`headers` field:** non-secret request headers that `internal/proxy/upstream` sends on every call to the provider;
-  the overlay merges them by name, like `options`. The github row sets `Copilot-Integration-Id` and `Editor-Version`,
+- **`model_naming.model_wires`:** maps model ID prefixes to wires (GitHub: `gpt-` and `grok-` to `responses`).
+  The longest prefix wins (`registry.ModelWireFor`). `groupModelsByWireFor` prefers a listing's wire, then a prefix
+  match, then the provider wire. Databricks keeps its own catalog-first inference.
+- **`endpoint.headers_add`:** non-secret request headers sent by `internal/proxy/upstream`.
+  The GitHub row sets `Copilot-Integration-Id` and `Editor-Version`,
   without which Gemini models answer `model_not_available_for_integrator`.
 - **GitHub listing:** a plan that can reach github re-lists each stale github login through `GET <base_url>/models`
   (`inventory.FetchGitHubModels`) into the served cache under catalog ids, each with the listing's own spelling in
@@ -187,7 +192,8 @@ the task named, and shows as `not chat (<task>)` in `gateway models`; a row with
 
 Each cached listing is stored per login with the workspace `host` it was read from (`inventory.ServedEntry.Host`),
 so a model row is keyed by provider, profile, host and model id. `claude-code gateway models` prints those rows
-(`schema` 1: `provider`, `profile`, `host`, `model_id`, `served`, `wire`, `ready`, `state`, `fresh`), and
+(`schema` 1, `rows` with `provider`, `profile`, `model_id`, `served`, `wire`, `ready`, `fresh` and optional
+`host`, `tier`, `state`, `task`, `limits`), and
 `claude-code configure vscode --models` writes the same `model_id` and `host` into the editor's model rows. A JSON
 row's `limits` holds both observations of the token limits, `listed` (the provider's listing) and `catalog` (the
 catalog fact the proxy caps by); neither replaces the other.
@@ -206,7 +212,8 @@ workspace profile automatically.
 
 `pick.Plan` is the one planner for both `gateway resolve` previews and dispatch; it does no I/O and reads no clock.
 
-1. The request is a `route.Overlay` (agent, provider, profile, model, runner, tier, effort, pool, fallback, direct).
+1. The request's `route.Overlay` accepts `agent`, `provider`, `profile`, `account`, `auth`, `surface`, `model`,
+   `runner`, `tier`, `effort`, `pool`, `fallback`, `direct` and `env`.
 2. Defaults: `fallback` and `pool` from the routing table (`none` when fallback is absent), `tier` from
    `classify.FastHeuristic` on the task. An explicit `--fallback` overrides the table.
 3. The agent's pin from the routing table seeds the primary target; an explicit tier or pool drops the pin, and every
@@ -223,8 +230,8 @@ selectors; an explicit model never changes. It does not import other agents' pin
 holds are skipped using the existing inventory and quota observations. `--fallback none` retains a single hop.
 
 For one Databricks entry point across workspaces, use `--pool databricks --tier fast|standard|deep|frontier` and
-configure `claude-code configure routing pool=databricks fallback=pool`. Each workspace already contains both
-M2M and U2M credentials, with M2M preferred; credentials, grants and quota remain isolated by principal/workspace.
+configure `claude-code configure routing pool=databricks fallback=pool`. Where both M2M and U2M are configured,
+M2M is preferred. Credentials, grants and quota remain isolated by principal and workspace.
 `databricks login` completes without user reauthentication when M2M succeeds; use `--user` to request U2M explicitly.
 `claude-code gateway models --provider databricks --group tier` shows the union of listed ready chat models by
 catalog tier and surface, with the profiles listing each model. Listings are not proof of successful inference.
@@ -247,10 +254,9 @@ rendezvous hash of session and login instead, so one conversation stays on one l
 `family`, `runner`, `evidence`, `verified`). When a request names no runner, a cell with a row leads on that runner:
 it stands in for the pin's runner and takes the tier row's place. A cell without a row, and any request with
 `--runner`, is planned as before. A row is added only for a cell `doctor live --cell` verified (`docs/reference/agents.md`).
-The shipped rows (2026-12-07, `memory/reports/2026-12-07-pi-cell-sample.md`) make `pi` the default on Databricks
-for `claude`, `copilot` and `opencode` on family `claude`, `codex` on `gpt` and `gemini` on `gemini`. A vault
-`routing` overlay that names no `runner_defaults` inherits the shipped rows; one with its own list, even `[]`, keeps
-it (`shippedRunnerDefaults`).
+The shipped table selects Pi on Databricks for all five agents across the `claude`, `gpt`, `gemini`, `qwen`,
+`kimi`, `glm`, `grok`, `llama` and `gemma` families. It also has GitHub and Magnitude rows. A `routing` overlay
+inherits omitted `runner_defaults` but keeps an explicit list, even `[]` (`shippedRunnerDefaults`).
 
 **Agent pools.** The routing document may carry `agent_pools` (`route.PoolCatalog`): a `default` profile name and
 `profiles`, each a `route.PoolTopology` with a `middle` and a `leaf` tier (`agent_type`, `route` overlay,
@@ -263,9 +269,15 @@ runner `pi`, pool `databricks`, tier `fast`. A vault `routing` overlay with no `
 dispatch depth report (`docs/reference/agents.md`). Pool and driver log lines (`internal/platform/logx`, text, level
 info and above) go to the process's stderr: for the daemon that is `state/proxy.log`.
 
-The `RoutePlan` explains itself: `hops` in dispatch order (each with `route`, `role`, `reason` and a `trace` of
-`inventory`, `health`, `selection` checks), `skipped` with gate and reason, `reason` when no hop is left, and
-`decided_at`. Dispatch walks `hops` without resolving again.
+**Fan-out verification.** `internal/agents/gate.go` selects commands in the collector repository. Its
+`internal/assets/layers.toml` enables `make format WHAT=go,docs`; `go.mod` independently enables `go vet ./...`
+and `go build ./...`. Neither marker means no gate commands. `claude-code doctor smoke` explicitly runs live
+model dispatches in temporary repositories, including fan-out and reviewer edits. The default timeout is 45 minutes.
+
+`route.RoutePlan` contains `schema`, `request`, ordered `hops`, `decided_at` and optional `skipped` and `reason`.
+Each hop has a one-based `n`, `route` and `role`. Optional `after` lists error kinds; `reason` and `trace` explain
+selection. A trace entry has `gate`, `pass` and optional `reason`. A skip has `gate`, `reason` and optional `route`
+and `agent`. Dispatch walks the hops without resolving again.
 
 ## Subscription-first billing
 
@@ -343,7 +355,7 @@ vault's cache bucket costs one open and one compare.
 | Read live, no restart | Where |
 | --- | --- |
 | `providers` overlay: endpoint, auth kind, `secret_ref`, surface, billing, served ids | planner and each send |
-| `models` overlay: thinking shapes, `max_output`, schema keywords, content parts | each hop |
+| `models` overlay: thinking, `context_window`, `max_output`, `fixed_effort`, tool schema and content facts | hop fitting and Pi model configuration |
 | `routing` overlay and agent records: pins, ladders, `subscription` bars | each plan and answer |
 | Key and PAT secrets (`vault rotate-secret`), M2M client secrets | each `Acquire` |
 | `proxy-teams` overlay | the daemon's file watch |
@@ -351,7 +363,7 @@ vault's cache bucket costs one open and one compare.
 A reload that fails, such as an unreadable vault, serves the last good snapshot, logs one warning per run of failures
 and is tried again after 2 s. Nothing is refused for it.
 
-These still need `claude-code gateway proxy --restart`:
+These changes differ in when the daemon picks them up:
 
 - **Binary and listener:** a new build is served only by a new daemon process. On Unix, `--restart` (and
   `--restart --if-changed` when no warm `opencode` leases or detached dispatches are active) asks the live daemon over
@@ -361,13 +373,8 @@ These still need `claude-code gateway proxy --restart`:
   retires the old daemon (`Server.Retire`) to drain in-flight HTTP/SSE streams in the background (up to 30 m, with no
   `ECONNREFUSED` gap and no 10 s `SIGKILL`). Legacy daemons without `/handoff` fall back to `Lifecycle.Stop`.
 - **Router secret and session signer:** read once at start; sessions signed under the old secret end with it.
-- **Direct-to-vault login & per-entry Tailscale transfer (`mask.sock` + `configure login`):** same-UID callers can seal
-  credentials, fetch the active vault root key over ssh when the macOS keychain is locked, and trigger provider logins
-  through `mask.sock` (`POST /vault/seal`, `POST /vault/key`, `POST /auth/login`), triggering `MaskServer.Reload` and
-  `lazyVault.Forget` on writes with zero secret bytes logged. `claude-code configure login --provider P [--profile ID]
-  [--remote HOST] [--peers H1,H2]` combines direct-to-vault secret/PKCE capture with shared Tailscale `OpenURLForward`
-  reverse-tunnel browser login (`remote.ConfigureLoginOpener`) and named-entry transfer (`remote.PushVaultEntries`,
-  `remote.PullVaultEntries`; machine-scoped entries like `REMOTE_HOST` are never bulk-synced).
+- **Login changes do not require a restart.** `configure login` writes through `mask.sock`; the daemon reloads
+  credentials on writes. This differs from tokens held in memory or environment variables below.
 - **OAuth access token held in memory:** a sign-in from another process is used after the held token expires or an
   upstream 401 or 403 drops it (`lazyVault.Forget`).
 - **Credentials read from the daemon's environment:** an env value wins over the vault and is fixed at start.
@@ -379,8 +386,9 @@ These still need `claude-code gateway proxy --restart`:
 provider id stays valid.
 
 ```bash
-claude-code gateway models [--provider P] [--profile P] [--format text|json]
+claude-code gateway models [--provider P] [--profile P] [--group tier] [--format text|json]
 claude-code gateway resolve <agent> [--provider P] [--profile P] [--model M] [--runner R] [--tier T]
+  [--account A] [--auth KIND] [--surface S] [--oauth] [--apikey] [--verbose]
   [--effort E] [--pool P] [--fallback none|pin|pool|agents|all] [--direct] [--task "..."] [--format text|json]
 claude-code gateway probe --provider ai-gateway --model M [--profile P] [--wire W] [--timeout 30s]
   [--format text|json]
@@ -389,7 +397,9 @@ claude-code gateway ultra-rotate [--tier standard|deep|frontier] [--no-databrick
 claude-code vault overlay <--get|--set|--rm> <providers|models|routing> [JSON]
 claude-code databricks profiles | check [-p P] [--refresh] | login [-p P] [--remote H] | import [<file>] [--apply]
 claude-code databricks env [-p P] [--auth m2m|oauth] [--exec -- <args...>] | credential --host <url>
-claude-code doctor credentials                             # read-only credential health
+claude-code doctor credentials
+claude-code doctor model-windows
+claude-code doctor smoke [--timeout 45m]
 ```
 
 `gateway probe` calls one model once on its `ai-gateway` cell and once on the paired workspace's `databricks`

@@ -140,6 +140,75 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "m2m": {
+                "type": [
+                  "null",
+                  "object"
+                ],
+                "properties": {
+                  "client_id": {
+                    "type": "string"
+                  },
+                  "client_secret_ref": {
+                    "type": "string"
+                  },
+                  "source_section": {
+                    "type": "string"
+                  },
+                  "disabled": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "u2m": {
+                "type": [
+                  "null",
+                  "object"
+                ],
+                "properties": {
+                  "client_id": {
+                    "type": "string"
+                  },
+                  "secret_ref": {
+                    "type": "string"
+                  },
+                  "group_id": {
+                    "type": "string"
+                  },
+                  "redirect_port": {
+                    "type": "integer"
+                  },
+                  "scopes": {
+                    "type": [
+                      "null",
+                      "array"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "disabled": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "pat": {
+                "type": [
+                  "null",
+                  "object"
+                ],
+                "properties": {
+                  "secret_ref": {
+                    "type": "string"
+                  },
+                  "disabled": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "additionalProperties": false
@@ -370,6 +439,75 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "m2m": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "client_id": {
+                          "type": "string"
+                        },
+                        "client_secret_ref": {
+                          "type": "string"
+                        },
+                        "source_section": {
+                          "type": "string"
+                        },
+                        "disabled": {
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "u2m": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "client_id": {
+                          "type": "string"
+                        },
+                        "secret_ref": {
+                          "type": "string"
+                        },
+                        "group_id": {
+                          "type": "string"
+                        },
+                        "redirect_port": {
+                          "type": "integer"
+                        },
+                        "scopes": {
+                          "type": [
+                            "null",
+                            "array"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "disabled": {
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "pat": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "secret_ref": {
+                          "type": "string"
+                        },
+                        "disabled": {
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false
                     }
                   },
                   "additionalProperties": false

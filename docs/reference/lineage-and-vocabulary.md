@@ -29,7 +29,7 @@ primary upstream lineages and a set of Go agent/tooling projects surveyed on `20
 | `Orca` | Separate `Order`/`Stage`/`Step` vs `Dispatch` attempt records; gates blocking only held steps (`holds: [...]`) | `internal/core/subagents`, `internal/workflow` |
 | `gleann` | Confidence-tiered call graph edges (`exact` > `extracted` > `inferred` > `ambiguous`) and offline `go/packages` `implements` edges | `internal/core/graph`, `internal/tools/codegraph`, [codegraph.md](codegraph.md) |
 | `graymatter` | Reciprocal Rank Fusion (`k = 60`, keyword + vector + recency) that degrades cleanly without an embedder | `internal/bank` |
-| `hotplex` & `ferro-labs/ai-gateway` | Unified lifecycle `Driver` interface (`start`, `resume`, `input`, `stop`, `kill`, `wait`) plus optional capability interfaces | `internal/driver/*`, `internal/provider/*` |
+| `hotplex` & `ferro-labs/ai-gateway` | `subagents.Driver.Start` returns a `SessionHandle` (`Events`, `Steer`, `Cancel`, `Wait`, `Close`) | `internal/driver/*`, `internal/provider/*` |
 | `otellix`, `agent-sdk-go`, `web-researcher-mcp`, `GoModel`, `crewai-go`, `routex` | Reserve-then-settle `meter.Budget`, classified `Retry-After` holds, rendezvous-hashed session affinity, declaration-ordered fan-in slots, and dependents-only failure with sliding-window restart budgets | `internal/observe/budget`, `internal/provider/routing`, `internal/platform/parallel`, `internal/dispatch/exec` |
 | Apache Airflow | DAG `trigger_rule` semantics (`none_failed`, `all_success`, `none_failed_min_one_success`, `all_done`, `one_failed`; the harness adds `one_failed_eager`, `first_success`, `quorum`) and XCom-style spill files | `internal/workflow` (`CODEMODE_DEPS_FILE` when serialized upstream outputs exceed 16 KiB) |
 
@@ -53,6 +53,7 @@ Use the canonical harness name in every new CLI verb, flag, YAML skill input, JS
 | Upstream or Legacy Term | Harness Canonical Name | Go Type / CLI / YAML Surface | Adaptation and Disambiguation Rule |
 | --- | --- | --- | --- |
 | Graph traversal `--hops` | `depth` (`--depth`) | `graph.Query.Depth`, `graph impact\|callers\|callees\|dependents\|dependencies --depth`, `clean --doc-sweep --depth`, `workflow.Engine.MaxDepth` | `depth` is always graph, tree, or subworkflow traversal distance (`0` = seeds only in `doc-sweep`; `0` = unbounded in `graph` CLI) |
+| Model token limits | `context_window`, `max_output` | `models.ModelMeta`, `route.Resolved`, `doctor model-windows` | Prompt and reply limits in tokens, not `max_output_bytes`; `fixed_effort` is a catalog fact, not an effort level |
 | Provider failover steps | `hops` | `route.RoutePlan.Hops`, `plan.hops`, `internal/proxy/ladder` | `hops` is reserved exclusively for ordered provider/profile routing failover tries (`lead`, `pin`, `sibling`, `agent`, `overflow`, `local`) |
 | Vendor CLI vs execution transport | `agent` vs `runner` | `agent`: `claude`, `codex`, `copilot`, `gemini`, `opencode`; `runner`: `cli`, `serve`, `pi`, `sdk`, `http` | `pi` is always a `runner`, never an `agent`; `coworker` is a pooled worker process (`coworker:<tag>`), never an agent |
 | Route-prefixed model strings (`provider/model`) | `provider`, `profile`, `model`, `pool`, `tier`, `fallback` | `route.Overlay`, `route.Resolved`, `--pool`, `--tier`, `--fallback` | `model` is always a plain ID with no route prefix; routing dimensions stay orthogonal |
@@ -64,16 +65,17 @@ Use the canonical harness name in every new CLI verb, flag, YAML skill input, JS
 | Noodle/Brainmaxxing `brain/`, `brain/index.md`, `< 50`-line split | `memory/`, `memory/MEMORY.md` | `claude-code memory` (`recall`, `remember`, `update --reflect\|--dream`, `meditate`, `stale`, `archive`, `graph`), `internal/bank` | Native `MEMORY.md` layout + YAML frontmatter + `pkg:`/`file:`/`sym:` links; notes are never split by length (owner ruling, 2026-12-04) |
 | Noodle `brain/plans/<id>-<slug>/` | `PLANS_DIR` & `PLAN_DRAFTS_DIR` | `paths.ResolvePlans` (`claude-code paths plans`), `plans/<repo>/YYYY-MM-DD-<slug>.md`, `plans/<repo>/drafts/`, `plans/<repo>/handoffs/` | One resolver across CLI, hooks, and launchers; a draft leaves `drafts/` only under its final dated name |
 | Worktree lockfiles / ad-hoc branches | `lane` | `~/worktrees/<repo>/<lane>`, `claude-code worktree`, `internal/dispatch/lane`, `refs/lanes/<lane>/*`, `refs/land-queue/<target>/*` | Lock-free git-ref CAS state machine and speculative `git merge-tree --write-tree` merge train |
-| Legacy `secrets`, `secrets-out`, `doctor secrets` | `vault` & `mask` | `internal/store/vault`, `state/vault-v1.db`, `claude-code vault`; `internal/hooks/mask`, `internal/platform/redact`, `doctor mask` | `vault` is the sole store name (holds credentials, env, overlays); `mask` is output redaction; `secret` refers only to a single sealed value (`--secret`, `@secret:<NAME>`) |
+| Legacy `secrets`, `secrets-out`, `doctor secrets` | `vault` & `mask` | `internal/store/vault`, `state/vault-v1.db`, `claude-code vault`; `internal/hooks/mask`, `internal/platform/redact`, `doctor mask` | `vault` is the sole store name (holds credentials, env, overlays); `mask` is output redaction; `secret` refers only to a single sealed value (`@secret:<NAME>`) |
 | Dynamic TS `registerProvider` chat catalogs or `~/.pi/agent/auth.json` | Go `models.json` + `"harness-ops"` + `mask.sock` `/vault/seal` | `pi.BuildPoolModelsJSON`, `(*pi.Pool).UpdateModels`, `mods/shared/pi*.ts` (`CLAUDE_CODE_PI_IPC_SOCK`), `configure login --provider --profile --remote --peers` | Chat models stay strictly Go-owned in `models.json`; TS registers only the isolated R40 `"harness-ops"` classifier; credentials seal directly into `vault-v1.db` or push via `remote.PushVaultEntries` stdin |
 
 ### Hooks, Gates, and Retired Surfaces
 
 | Upstream or Legacy Term | Harness Canonical Name | Go Type / CLI / YAML Surface | Adaptation and Disambiguation Rule |
 | --- | --- | --- | --- |
+| Fan-out collector checks | Folded-tree gate | `internal/agents/gate.go` (`treeGate`), `lane.Consolidate`; `doctor smoke` exercises fan-out | Repository markers select formatting and Go checks independently; this is not a hook gate |
 | Legacy `safety-scan` & blocking tool gates (`AegisFlow`, `cynative`, `goai`, `snip` hash-pinning) | `scan` (sole gate; R40) | `internal/hooks/scan`, [scan.md](scan.md) | `scan` is the only `PreToolUse` deny/ask gate; every other hook or check reports and exits 0 unless `--exit-code` is explicitly requested |
 | Blank-import `init()` plugin registration (AgenticGoKit) | Explicit constructor wiring | `cli.DefaultApp`, `internal/cli/workflow_builtins.go`, `cmd/hookd` | Enforced by `claude-code graph check` (`blank_import` finding) |
-| Legacy custom slash commands (`/plan`, `/memory`, `/review`, `/graph`, `/brainstorm`, `/review-loop`, `/discover-models`) | Retired (`commands/` empty) | `skills/<name>/SKILL.md`, `mods/`, `claude-code <verb>` | Keeps built-in host slash commands unshadowed |
+| Legacy custom slash commands (`/plan`, `/memory`, `/review`, `/graph`, `/brainstorm`, `/review-loop`, `/discover-models`) | Retired | `skills/<name>/SKILL.md`, `mods/`, `claude-code <verb>` | Keeps built-in host slash commands unshadowed |
 
 ## Canonical Verb and Flag Guardrails (Extend Before Adding)
 
@@ -85,7 +87,7 @@ introducing a new name.
 | Tier | Registered Verbs |
 | --- | --- |
 | **Owner-facing verbs** | `<agent>` (`claude`, `codex`, `copilot`, `gemini`, `opencode`), `anthropic`, `agy`, `desktop`, `vault`, `gateway`, `databricks`, `usage`, `chatroom`, `doctor`, `install`, `configure`, `storage`, `remote`, `network`, `clean`, `tailscale`, `completion` |
-| **Agent and workflow tool verbs** | `ctx`, `graph`, `index`, `memory`, `paths`, `plan`, `review`, `workflow`, `worktree`, `statusline`, plus `agents` dispatch verbs |
+| **Hidden agent and workflow verbs** | `ctx`, `graph`, `index`, `memory`, `paths`, `plan`, `review`, `workflow`, `worktree`, `statusline`, plus `agents` dispatch verbs |
 
 A command has one name: no top-level shorthand for an `agents` subcommand and no second spelling. Retired on
 2026-12-15, with the name that stays:

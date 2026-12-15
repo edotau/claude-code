@@ -23,6 +23,7 @@
           "tier": {
             "type": "string",
             "enum": [
+              "",
               "fast",
               "standard",
               "deep",
@@ -31,7 +32,13 @@
           },
           "wire": {
             "type": "string",
-            "minLength": 1
+            "enum": [
+              "anthropic",
+              "openai",
+              "responses",
+              "gemini",
+              "invocations"
+            ]
           },
           "context_window": {
             "type": "integer",
@@ -39,14 +46,21 @@
             "description": "largest prompt the endpoint accepts, in tokens"
           },
           "max_output": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           },
           "reasoning": {
             "type": "boolean"
           },
           "thinking": {
             "type": "string",
-            "minLength": 1
+            "enum": [
+              "",
+              "budget",
+              "adaptive",
+              "adaptive_only",
+              "level"
+            ]
           },
           "schema_drop": {
             "type": [
@@ -54,13 +68,20 @@
               "array"
             ],
             "items": {
-              "type": "string"
-            },
-            "minItems": 1
+              "type": "string",
+              "minLength": 1
+            }
           },
           "min_effort": {
             "type": "string",
-            "minLength": 1
+            "enum": [
+              "",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ]
           },
           "no_store": {
             "type": "boolean"
@@ -80,9 +101,9 @@
               "array"
             ],
             "items": {
-              "type": "string"
-            },
-            "minItems": 1
+              "type": "string",
+              "minLength": 1
+            }
           }
         },
         "required": [

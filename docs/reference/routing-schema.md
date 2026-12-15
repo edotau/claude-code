@@ -6,7 +6,7 @@ scope: harness
 
 Reference specification uniting three architectural pillars — **TypeSafe System One**, **Noodle declarative stage
 routing**, and **AgenticGoKit composable Go concurrency** — with our five typed external agents
-(`agents/*.md`) and a single provider-agnostic payload schema (`provider -> profiles -> agents -> models`).
+(`agents/*.md`) and the registry, model catalog and route planner.
 
 Related references: [core-concepts.md](core-concepts.md), [lineage-and-vocabulary.md](lineage-and-vocabulary.md),
 [providers.md](providers.md), [system-one.md](system-one.md), [workflow.md](workflow.md), [agents.md](agents.md),
@@ -16,13 +16,10 @@ Related references: [core-concepts.md](core-concepts.md), [lineage-and-vocabular
 
 ## 1. Design Invariants
 
-- **One fixed-key schema across every provider and agent.** Every provider, profile, agent binding, and model cell
-  uses the same typed keys (empty string, `null`, `false`, `[]`, or `{}` when unused; no ad-hoc `options` bag). Adding
-  a provider or changing a serving URL updates data, not per-provider `if` branches in Go.
-- **Every layer travels together.** Once resolved, a materialized `(provider, profile, agent, runner, model)` row
-  carries its host, endpoint templates, wire, headers, auth references, env instructions, and model limits intact into
-  `subagents.LaunchSpec` and `workflow.Engine` stages. Higher layers only append stage data (`workdir`, `skills`,
-  `tools`, `abilities`, `prompt`, `input_schema`, `output_schema`, `trace`).
+- **Separate inputs, one route.** The registry supplies providers, profiles and agent bindings. The catalog supplies
+  model facts. The routing table supplies preferences; inventory determines what a login actually serves.
+- **Resolve before launch.** `route.Overlay` is a request. Each `route.Hop` carries a `route.Resolved` target.
+  `subagents.LaunchSpec.Route` carries that target, not a copy of the registry or a workflow stage.
 - **Runners do not fork the schema.** `cli`, `pi`, `serve`, `sdk`, and `http` are execution adapters over the same
   constructed row. Wrapping `opencode` middle coordination over `pi` leaf execution consumes the same row contract
   rather than adding a parallel routing format.
@@ -84,7 +81,7 @@ Noodle separates **what a stage does** (skill + worktree) from **which model row
 AgenticGoKit provides the Go struct and concurrency model adapted into `internal/workflow`:
 
 - **Execution modes behind one engine:** `Goroutines` (`GoroutinesOrchestrator`, `ConcurrentAgent`), `Parallel`
-  (`ParallelAll`, `ParallelFailFast`, `ParallelBestEffort`), `DAG`, and `Loop` share `workflow.Engine`
+  (`ParallelAllMustPass`, `ParallelFailFast`, `ParallelBestEffort`), `DAG`, and `Loop` share `workflow.Engine`
   ([engine.go](../../internal/workflow/engine.go))
   and return `RunReport` / `StageReport` with explicit loop termination (`status.LoopExit`: `max_iter`, `until`,
   `unchanged`, `stage_failed`, `error`, `canceled`, mirroring `IterationExitReason`).
@@ -92,311 +89,118 @@ AgenticGoKit provides the Go struct and concurrency model adapted into `internal
   (`initialState.Clone()` per goroutine under `sync.WaitGroup` + `context.WithTimeout` with mutex-guarded merges):
   - Registry lookups return deep clones (`ProviderSpec.Clone`, `ProfileSpec.Clone` in
     [model.go](../../internal/provider/registry/model.go)).
-  - `RoleCapabilities.ApplyToSpec` clips `spec.Abilities` before appending so concurrent stages share no backing
-    array ([roles.go](../../internal/workflow/roles.go)).
+  - `workflow.TierAbilities.AbilityPlans` builds a new slice for the selected runner
+    ([roles.go](../../internal/workflow/roles.go)).
   - `parallel.Map` bounds fan-out goroutines while `bank.WorkingMemory` isolates concurrent slices via copy-on-write
     `ForkSession` and `CommitSession`.
   - `Engine.RunStream` decouples producers from slow UI or CLI readers through a coalescing non-blocking sink.
 
 ---
 
-## 3. Canonical Payload JSON Schema Template (`provider -> profiles -> agents -> models`)
+## 3. Routing documents and resolved hops
 
-Every provider definition uses the same nested skeleton. Leave unused fields empty (`""`, `null`, `false`, `[]`, `{}`)
-so validation, diffing, code generation, and row expansion operate on one fixed set of keys.
+### 3.1 Registry, catalog and routing table
 
-### 3.1 Empty Hierarchical Template (Provider -> Profiles -> Agents -> Models)
+Each document has its own `schema` version and vault overlay. The links below point to the checked-in schemas.
 
-```json
-{
-  "schema": 1,
-  "default_pool": "auto | claude | native | databricks | hybrid",
-  "runner_defaults": [
-    {
-      "agent": "claude | codex | copilot | gemini | opencode",
-      "provider": "<provider_id>",
-      "family": "claude | gpt | gemini | qwen | kimi | glm | grok | llama | gemma",
-      "runner": "pi",
-      "evidence": "memory/reports/<report>.md",
-      "verified": "YYYY-MM-DD"
-    }
-  ],
-  "agent_pools": {
-    "default": "opencode-pi",
-    "profiles": {
-      "<pool_profile>": {
-        "name": "<pool_profile>",
-        "max_depth": 6,
-        "max_levels": 2,
-        "cooldown_ms": 2000,
-        "middle": {
-          "agent_type": "opencode",
-          "route": {
-            "agent": "opencode",
-            "provider": "databricks",
-            "profile": "",
-            "model": "claude-sonnet-5-5",
-            "runner": "serve",
-            "tier": "standard",
-            "pool": ""
-          },
-          "warm_workers": 2,
-          "max_workers": 4,
-          "idle_ttl_seconds": 900,
-          "spread_profiles": false,
-          "capabilities": ["code_mode", "fan_out"]
-        },
-        "leaf": {
-          "agent_type": "claude",
-          "route": {
-            "agent": "",
-            "provider": "",
-            "profile": "",
-            "model": "",
-            "runner": "pi",
-            "tier": "fast",
-            "pool": "databricks"
-          },
-          "warm_workers": 2,
-          "max_workers": 12,
-          "idle_ttl_seconds": 600,
-          "spread_profiles": true,
-          "capabilities": ["code_mode"]
-        }
-      }
-    }
-  },
-  "providers": {
-    "<provider_id>": {
-      "id": "<provider_id>",
-      "name": "",
-      "pools": ["auto", "claude | native | databricks | hybrid"],
-      "surface": "direct | serving | cli | proxy",
-      "wire": "anthropic | openai | responses | gemini",
-      "endpoint": {
-        "host": "",
-        "base_url": "https://{host}/...",
-        "wire_paths": {
-          "anthropic": "",
-          "openai": "",
-          "responses": "",
-          "gemini": ""
-        },
-        "http_version": "auto | 1.1 | 2",
-        "headers_add": {},
-        "headers_drop": []
-      },
-      "auth": {
-        "kind": "cli | oauth | m2m | key | pat | none",
-        "header": "Authorization | x-api-key | x-goog-api-key",
-        "prefix": "Bearer | ",
-        "secret_ref": "",
-        "client_id_ref": "",
-        "client_secret_ref": "",
-        "auth_command": [],
-        "account_command": []
-      },
-      "billing": "api | subscription | free",
-      "model_naming": {
-        "served_template": "{model}",
-        "version_separator": "- | ."
-      },
-      "last_resort": false,
-      "disabled": false,
-      "profiles": {
-        "<profile_id>": {
-          "id": "<profile_id>",
-          "provider": "<provider_id>",
-          "account": "",
-          "pools": [],
-          "endpoint": {
-            "host": "",
-            "base_url": "",
-            "wire_paths": {
-              "anthropic": "",
-              "openai": "",
-              "responses": "",
-              "gemini": ""
-            },
-            "http_version": "",
-            "headers_add": {},
-            "headers_drop": []
-          },
-          "auth": {
-            "kind": "",
-            "header": "",
-            "prefix": "",
-            "secret_ref": "",
-            "client_id_ref": "",
-            "client_secret_ref": "",
-            "auth_command": [],
-            "account_command": []
-          },
-          "billing": "",
-          "disabled": false,
-          "agents": {
-            "<agent_id>": {
-              "agent": "claude | codex | copilot | gemini | opencode",
-              "label": "",
-              "group": 1,
-              "pools": [],
-              "runners": {
-                "default": "pi | cli | serve | sdk",
-                "allowed": ["pi", "cli", "serve", "sdk"]
-              },
-              "via_proxy": true,
-              "env_set": {},
-              "env_unset": [],
-              "cli_flags": [],
-              "abilities": [],
-              "models": {
-                "<model_id>": {
-                  "id": "<model_id>",
-                  "served": "<wire_model_id>",
-                  "label": "",
-                  "family": "claude | gpt | gemini | qwen | kimi | glm | grok | llama | gemma",
-                  "tier": "fast | standard | deep | frontier | ",
-                  "pools": [],
-                  "wire": "anthropic | openai | responses | gemini",
-                  "limits": {
-                    "context_window": 0,
-                    "max_output": 0
-                  },
-                  "quirks": {
-                    "thinking_mode": " | budget | adaptive | adaptive_only | level",
-                    "min_effort": " | low | medium | high | xhigh | max",
-                    "efforts": [],
-                    "no_store": false,
-                    "content_parts": false,
-                    "text_calls": false,
-                    "schema_drop": []
-                  },
-                  "tools_supported": true,
-                  "ready": true
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}
-```
-
-### 3.2 Materialized Traveling Row and Stage Payload
-
-Expanding one leaf of the tree above produces a self-contained **Route Row** that maps directly to `route.Resolved`
-plus its endpoint/auth/model facts. Dispatch and `workflow.Engine` carry that exact row forward and append stage fields:
-
-```json
-{
-  "schema": 1,
-  "row": {
-    "pool": "databricks",
-    "pools": ["auto", "databricks", "claude"],
-    "provider": "databricks",
-    "profile": "prod",
-    "login": "databricks·prod",
-    "agent": "claude",
-    "agent_label": "claude",
-    "runner": "pi",
-    "model": "claude-sonnet-5-5",
-    "served": "databricks-claude-sonnet-5-5",
-    "family": "claude",
-    "tier": "standard",
-    "wire": "anthropic",
-    "surface": "proxy",
-    "via_proxy": true,
-    "endpoint": {
-      "host": "<workspace-host>",
-      "base_url": "https://<workspace-host>/serving-endpoints",
-      "wire_path": "/anthropic",
-      "proxy_url": "http://127.0.0.1:18765/p/prod",
-      "http_version": "auto",
-      "headers_add": {},
-      "headers_drop": ["anthropic-beta:context-1m-2025-08-07"]
-    },
-    "auth": {
-      "kind": "oauth",
-      "header": "Authorization",
-      "prefix": "Bearer",
-      "secret_ref": "DATABRICKS_PROD_OAUTH_TOKEN",
-      "binding": {
-        "provider": "databricks",
-        "profile": "prod",
-        "host_url": "https://<workspace-host>",
-        "auth": "oauth"
-      }
-    },
-    "limits": {
-      "context_window": 1000000,
-      "max_output": 128000
-    },
-    "quirks": {
-      "thinking_mode": "adaptive_only",
-      "min_effort": "",
-      "no_store": false,
-      "schema_drop": []
-    }
-  },
-  "stage": {
-    "key": "execute",
-    "role": "author",
-    "pool_profile": "opencode-pi",
-    "route": {
-      "pool": "databricks",
-      "tier": "standard"
-    },
-    "workdir": "~/worktrees/claude-code/<lane>",
-    "owns": ["internal/provider/registry/**"],
-    "skills": ["golang", "codegraph"],
-    "tools": true,
-    "abilities": ["code_mode"],
-    "prompt": "",
-    "system_prompt": "",
-    "input_schema": null,
-    "output_schema": "Handback",
-    "timeout": "15m",
-    "trace": {
-      "run": "",
-      "order": "",
-      "stage": "",
-      "dispatch": "20261209T023000.000-claude",
-      "parent": "",
-      "depth": 1,
-      "task_key": "",
-      "lane": "<lane>"
-    }
-  }
-}
-```
-
-### 3.3 Row Matrix Expansion Examples
-
-Because every leaf carries the same keys, matrix size is explicit and predictable:
-
-| Provider | Profiles (`accounts`) | Agent | Models | Materialized Rows | Notes |
-| --- | --- | --- | --- | --- | --- |
-| `anthropic` | `api`, `ultra`, `max`, `basic` (4) | `claude` | `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-fable-5-2` (4) | `4 x 4 = 16` | `ultra` uses `auth.kind: cli` (`CLAUDE_CODE_OAUTH_TOKEN` + `oauth-2025-04-20` over HTTP/1.1); `api` uses `x-api-key` (`ANTHROPIC_API_KEY`) |
-| `databricks` | `dev`, `qa`, `prod` (3, plus paired `m2m` SPs) | `claude` | `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5` (3) | `3 x 3 = 9` | `claude-fable-5-2` is absent on Databricks; Group 1 widens it to `anthropic` (or `github`) |
-| `databricks` | `dev`, `qa`, `prod` (3) | `opencode`, `copilot`, `pi` | All `READY` chat endpoints (Claude, GPT, Gemini, Qwen, Kimi, GLM, Grok, Llama) | `profiles x agents x ready_models` | Group 2 open catalog; profile spread across distinct workspace hosts |
-| `github` | `<github-account>` (1) | `copilot`, `opencode` | Listed `enabled` models (`claude-*`, `gpt-*`, `grok-*`, `kimi-*`, `mai-*`) | `1 x agents x listed_models` | Uses `account_command`, `headers_add` (`Copilot-Integration-Id`, `Editor-Version`), dotted `model_naming` |
-| `magnitude` | `magnitude` (1) | all 5 agents (`runner: pi`) | Local loaded models (e.g. `Qwen3.8 27B`) | `1 x agents x loaded_models` | `endpoint.base_url: http://127.0.0.1:10100/inference`, `wire_paths.openai: /v1`, `auth.kind: none`, `last_resort: true` |
-
-### 3.4 Pool Selectors Over Uniform Rows (`claude`, `native`, `databricks`, `auto`, `hybrid`)
-
-Pools (`route.Pool` in `internal/core/route/route_enums.go`) are first-class filters over the materialized row matrix.
-Passing `--pool` drops the agent's single pin (`primaryPin` in [planner.go](../../internal/provider/routing/pick/planner.go))
-and rotates across every healthy row matching `coordsInPool` (`internal/provider/routing/pick/score.go`):
-
-| Pool (`--pool`) | Included Rows (`coordsInPool`) | Primary Use |
+| Document | Fields besides `schema` | Reader |
 | --- | --- | --- |
-| `claude` | `family == "claude"` on `anthropic` and `databricks` (`dev`, `qa`, `prod`, plus Anthropic accounts) | Rotate Claude models (`haiku`, `sonnet`, `opus`, `fable`) across both Anthropic and Databricks accounts |
-| `native` | First-party providers (`anthropic`, `openai`, `google`) | Direct vendor sign-in or first-party API rows without third-party serving hops |
-| `databricks` | `provider == "databricks"` across all enabled workspace profiles (`dev`, `qa`, `prod`, and paired `m2m` SPs) | Standing subagent fan-out and multi-profile Databricks serving rotation |
-| `auto` | Every healthy, served row across all enabled providers (`anthropic`, `databricks`, `github`, `google`, `openai`, `magnitude`) | One unified rotation pool spanning every signed-in account and provider |
-| `hybrid` | `agent` in `{opencode, copilot}` across Databricks and GitHub | Open-catalog hybrid agents (`opencode` / `copilot`) without locking to one provider |
+| [providers](../../internal/assets/providers/providers.schema.json) | `providers` keyed by provider ID | `registry.Load` |
+| [models](../../internal/assets/models/models.schema.json) | `models` array, optional `aliases` map and `cli_aliases` array | `models.LoadJSON` |
+| [routing](../../internal/assets/routing/routing.schema.json) | `pool`, `classifier`, `fallback`, `tiers`, `pins`, `fallbacks`, `runner_defaults`, `agent_pools`, `cursor`, `subscription` | `table.LoadJSON` |
+
+[registry/load.go](../../internal/provider/registry/load.go) defines the canonical provider document.
+`registry.MarshalOverlay` writes this form, not the compatibility fields of the in-memory specs.
+
+| Object | JSON fields |
+| --- | --- |
+| Provider and profile | `id`, `pools`, `surface`, `endpoint`, `auth`, `billing`, `model_naming`, `disabled`, `models`, `agents`, `options` |
+| Provider only | `name`, `wire`, `gateway_endpoint`, `model_aliases`, `last_resort`, `profiles` |
+| Profile only | `provider`, `account` |
+| `endpoint` or `gateway_endpoint` | `host`, `base_url`, `wire_paths`, `http_version`, `headers_add`, `headers_drop` |
+| `auth` | `kind`, `header`, `prefix`, `secret_ref`, `client_id_ref`, `client_secret_ref`, `auth_command`, `account_command`, `m2m`, `u2m`, `pat` |
+| `auth.m2m` | `client_id`, `client_secret_ref`, `source_section`, `disabled` |
+| `auth.u2m` | `client_id`, `secret_ref`, `group_id`, `redirect_port`, `scopes`, `disabled` |
+| `auth.pat` | `secret_ref`, `disabled` |
+| `model_naming` | `served_template`, `version_separator`, `model_wires` |
+| Binding in `agents` | `agent`, `label`, `group`, `pools`, `runners` (`default`, `allowed`), `via_proxy`, `env_set`, `env_unset`, `cli_flags`, `abilities` |
+
+Provider and profile `models` are lists of strings. Model facts live in the separate catalog, not under `agents`.
+[ModelMeta](../../internal/provider/routing/models/catalog.go) has flat fields. The schema requires `id`, `family`,
+`wire`, `reasoning` and a positive `context_window`. Optional fields are `tier`, `max_output`, `thinking`,
+`schema_drop`, `min_effort`, `no_store`, `fixed_effort`, `content_parts`, `text_calls` and `aliases`.
+A `cli_aliases` row requires `name`, `agent`, `model`, `also` and `pass`.
+
+```json
+{
+  "schema": 1,
+  "models": [
+    {
+      "id": "gpt-5-5",
+      "family": "gpt",
+      "tier": "standard",
+      "wire": "responses",
+      "context_window": 922000,
+      "max_output": 128000,
+      "reasoning": true,
+      "min_effort": "low",
+      "fixed_effort": true
+    }
+  ]
+}
+```
+
+`fixed_effort` prevents mid-conversation effort changes in Pi's Responses configuration. It is not a route selector.
+
+### 3.2 Request and resolved route
+
+[Overlay](../../internal/core/route/overlay.go) accepts `agent`, `provider`, `profile`, `account`, `auth`, `surface`,
+`model`, `runner`, `tier`, `effort`, `pool`, `fallback`, `direct` and `env`. The planner returns a
+[RoutePlan](../../internal/core/route/plan.go). Here is an example `hops[].route` for a verified serving cell:
+
+```json
+{
+  "agent": "claude",
+  "provider": "databricks",
+  "profile": "prod",
+  "login": "databricks·prod",
+  "auth": "m2m",
+  "model": "claude-sonnet-5-5",
+  "served": "databricks-claude-sonnet-5-5",
+  "wire": "anthropic",
+  "runner": "pi",
+  "surface": "serving",
+  "tier": "standard",
+  "context_window": 1000000,
+  "max_output": 128000,
+  "via_proxy": true,
+  "direct": false,
+  "exposure": "proxy"
+}
+```
+
+[Resolved](../../internal/core/route/resolved.go) also accepts `cli_model`, `effort`, `endpoint` (a string),
+`endpoint_spec`, `auth_spec`, `model_naming` and `agent_binding`. `auth` names the principal, not its configuration.
+`context_window` and `max_output` are prompt and reply token limits; unknown limits are zero and omitted in JSON.
+
+### 3.3 Inventory and pool selectors
+
+`claude-code gateway models` shows listings. Multiplying profiles by models does not count available routes:
+login health, agent bindings, verified surfaces, quota and slots also matter. Preview a plan with
+`claude-code gateway resolve claude --pool databricks --tier standard --format json`.
+
+An explicit pool drops the pin. [planner.inPool](../../internal/provider/routing/pick/score.go) filters candidates
+before other eligibility checks:
+
+| Pool | Candidates |
+| --- | --- |
+| `auto` | Non-gateway rows; gateway rows for an explicit gateway or profile, or Gemini on the Gemini family |
+| `native` | Anthropic, OpenAI and Google, excluding gateway rows |
+| `databricks` | Workspace and named pool rows, including verified serving and gateway surfaces |
+| `ai-gateway` | AI Gateway only |
+| `claude` | Claude family on Anthropic or Databricks; gateway requires explicit selection |
+| `hybrid` | OpenCode or Copilot on Databricks, GitHub or Magnitude; gateway requires explicit selection |
+| `manual` | No additional `inPool` filter; name a manual-only profile explicitly |
 
 ---
 
@@ -409,12 +213,13 @@ provider to one wire shape:
 
 - **`pi` (`internal/driver/pi/config.go`):** writes one `models.json` entry (`baseUrl`, `api`, `apiKey: "$ENV"`,
   `models: [{id, contextWindow, maxTokens, reasoning, compat}]`) and normalizes trailing dialect suffixes.
-- **`opencode` (`internal/dispatch/launch/env.go`):** builds one `OPENCODE_CONFIG_CONTENT` object
-  (`@ai-sdk/openai-compatible`, `options: {baseURL, apiKey: "{env:OPENCODE_API_KEY}"}`, `models: {<id>: {}}`).
+- **`opencode` (`internal/dispatch/launch/env.go`):** builds an OpenCode v2 `OPENCODE_CONFIG_CONTENT` object
+  (`@opencode/ai/providers/{anthropic-compatible,openai-compatible,openai-compatible-responses,google}`,
+  `env: ["CLAUDE_CODE_DISPATCH_TOKEN"]`, `settings: {baseURL}`, `models: {<id>: ...}`).
 - **`copilot` (`internal/dispatch/launch/env.go`):** receives `COPILOT_PROVIDER_BASE_URL`, `COPILOT_PROVIDER_TYPE`,
   `COPILOT_PROVIDER_WIRE_API`, `COPILOT_MODEL`, `COPILOT_PROVIDER_BEARER_TOKEN` and the catalog's
-  `COPILOT_PROVIDER_MAX_PROMPT_TOKENS` / `MAX_OUTPUT_TOKENS`. The type follows the route's wire: `anthropic` (no wire
-  API, the proxy's Anthropic base) for Claude, `openai` + `responses` for GPT 5+, `openai` + `completions` otherwise.
+  `COPILOT_PROVIDER_MAX_PROMPT_TOKENS` / `COPILOT_PROVIDER_MAX_OUTPUT_TOKENS`. The type follows the wire:
+  `anthropic` without a wire API for Anthropic, `openai` + `responses` for Responses, `openai` + `completions` otherwise.
   SDK dispatches copy the same values into `sdk.ProviderConfig`. The proxy leads every context-class error with
   `prompt is too long`, the phrase Copilot and Claude Code compact and retry on.
 
@@ -434,9 +239,8 @@ Our harness uses the same principle in [endpoint.go](../../internal/provider/reg
    service principal (`m2m`) before its paired user sign-in (`oauth`), confines multi-profile sessions to their minted
    `SessionClaims.Profiles` via `admitClaimed`, and labels them `(<n> profiles)`.
 
-**Databricks serving migration guarantee:** if Databricks moves endpoints from `/serving-endpoints` to a new gateway
-path or changes its Anthropic/Gemini sub-paths, changing `endpoint.base_url` or `endpoint.wire_paths` in the schema
-updates every agent, runner, and proxy hop immediately with zero Go code edits.
+The proxy applies `endpoint.headers_add`, `endpoint.headers_drop` and `endpoint.http_version` for each hop.
+See [providers.md](providers.md) for reload behavior.
 
 ### 4.2 Bidirectional Proxy Routing (`fable` <-> Databricks / Anthropic)
 
@@ -448,7 +252,7 @@ flowchart LR
   subgraph DirA["Direction A: Databricks Session -> Fable"]
     S1["Host Claude Session<br/>(ANTHROPIC_BASE_URL=proxy/p/prod)"] --> W1["Group 1 Widening<br/>(claude-fable-5-2 unserved on dbx)"]
     W1 --> L1["dispatch/launch<br/>scrubs servingEnv + sets /p/ultra"]
-    L1 --> P1["Loopback Proxy<br/>VerifyBinding(anthropic, ultra)"]
+    L1 --> P1["Loopback Proxy<br/>VerifyBinding(anthropic, ultra, host)"]
     P1 --> U1["Anthropic API (HTTP/1.1)<br/>CLAUDE_CODE_OAUTH_TOKEN + oauth beta"]
   end
 
@@ -463,12 +267,12 @@ flowchart LR
 - **Direction A — Databricks session calling `claude-fable-5-2`:**
   1. The parent session runs with `ANTHROPIC_BASE_URL=http://127.0.0.1:18765/p/<dbx-profile>` and `servingEnv`
      (`ANTHROPIC_DEFAULT_*_MODEL`, `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`).
-  2. When a dispatch asks for `--model claude-fable-5-2`, Databricks has no served entry, so Group 1 widening resolves
-     `anthropic·ultra` (or `github` when requested).
+  2. In this example the workspace does not serve `claude-fable-5-2` and the request permits native widening.
+     The planner selects `anthropic·ultra`.
   3. `claudeWiring` in [env.go](../../internal/dispatch/launch/env.go) drops every `servingEnv` variable whenever
      `r.Provider != databricks` and binds the child to `http://127.0.0.1:18765/p/ultra` with a scoped `cct_` token.
   4. `upstream.Caller.Do` ([caller.go](../../internal/proxy/upstream/caller.go)) checks `token.VerifyBinding`, attaches
-     `CLAUDE_CODE_OAUTH_TOKEN` and `oauth-2025-04-20`, and sends over `clientFor(anthropic)` (HTTP/1.1).
+     `CLAUDE_CODE_OAUTH_TOKEN` and `oauth-2025-04-20`, and sends over `clientFor("1.1")` (HTTP/1.1).
 - **Direction B — Anthropic session dispatching to Databricks (`dev`/`qa`/`prod`):**
   1. An in-context subagent inherits the host's Anthropic provider, so `agents/*.md` relays Databricks work through
      `claude-code agents dispatch --pool databricks`.
@@ -476,7 +280,7 @@ flowchart LR
      and dials `http://127.0.0.1:18765/p/<profile>` (plus `/d/<dispatch>`, `/s/<slot>` on warm `opencode serve`, or
      `X-Harness-Dispatch` / `X-Harness-Agent-Type` on warm `pi`).
   3. The proxy swaps `cct_` for the profile's bound token (`reach.AccountBinding` verified against `WorkspaceHost`),
-     drops rejected experimental betas (`dropRejectedBetas`), fits `ThinkingMode` / `max_output` / `schema_drop`, and
+     drops rejected experimental betas (`applyHeadersDrop`), fits `ThinkingMode` / `max_output` / `schema_drop`, and
      translates across wires through `internal/proxy/msg`.
 
 ---
@@ -525,8 +329,8 @@ flowchart TD
 
 | Tier (`route.PoolRole`) | Default Runner &amp; Route | Worker Bounds | Proxy Usage Attribution | Capabilities |
 | --- | --- | --- | --- | --- |
-| `middle` (`PoolRoleMiddle`) | `opencode`, `runner: serve`, `provider: databricks`, `model: claude-sonnet-5-5`, `tier: standard` | `warm_workers: 2`, `max_workers: 4`, `idle_ttl_seconds: 900` | Warm server `OPENCODE_CONFIG_CONTENT` injects `/s/<slot>` (`internal/driver/opencode/upkeep.go`); `daemon.Server.leaseForSlot` tags `dispatch`, `try`, `agent: opencode` | `code_mode`, `fan_out` |
-| `leaf` (`PoolRoleLeaf`) | `agent_type: claude`, `runner: pi`, `pool: databricks`, `tier: fast`, `spread_profiles: true` | `warm_workers: 2`, `max_workers: 12`, `idle_ttl_seconds: 600` | Pooled Pi turn headers (`X-Harness-Dispatch`, `X-Harness-Try`, `X-Harness-Agent-Type`) attribute `-leaf` rows to `agent: claude` and the leaf ID | `code_mode` |
+| `middle` (`PoolRoleMiddle`) | `opencode`, `runner: serve`, `provider: databricks`, `model: claude-sonnet-5-5`, `tier: standard`, `effort: medium` | `warm_workers: 2`, `max_workers: 4`, `idle_ttl_seconds: 900` | Warm server `OPENCODE_CONFIG_CONTENT` injects `/s/<slot>` (`internal/driver/opencode/upkeep.go`); `daemon.Server.leaseForSlot` tags `dispatch`, `try`, `agent: opencode` | `code_mode`, `fan_out` |
+| `leaf` (`PoolRoleLeaf`) | `agent_type: claude`, `runner: pi`, `pool: databricks`, `tier: fast`, `effort: low`, `spread_profiles: true` | `warm_workers: 2`, `max_workers: 12`, `idle_ttl_seconds: 600` | Pooled Pi turn headers (`X-Harness-Dispatch`, `X-Harness-Try`, `X-Harness-Agent-Type`) attribute `-leaf` rows to `agent: claude` and the leaf ID | `code_mode` |
 
 - **Two fan-out surfaces over one leaf pool:**
   - Multi-brief CLI fan-out: `claude-code agents dispatch --runner pi --brief ...`
@@ -542,7 +346,7 @@ flowchart TD
   (level 1); under a middle it runs as a pi worker (level 2, `worker: true`, `agent_type` = the caller's `--agent`); a
   worker's own `--runner pi` opens a new sub-tree. Multi-brief fan-out takes the leaf tier's caps. `plan run` orders
   default to `runner: pi` and use the same choice (`planOrderRoute` in `internal/cli/order_run.go`), each with a 30m
-  default deadline (`runScheduledOrder`). The middle's prompt (`coordinatorBrief`) names the caller's `--agent`, route
+  default deadline (`runScheduledOrder`). The middle's prompt (`coordinatorPrompt`) names the caller's `--agent`, route
   flags and `--parent <middle id>`, gives each worker half the middle's remaining time (`workerTimeout`), restarts a
   timed-out worker once, then splits or reports it unfixed.
 - **Nesting bounds (trace, not environment):** a child process gets only `CLAUDE_CODE_DISPATCH_ID`
@@ -550,11 +354,11 @@ flowchart TD
   level + 1, same `root`). `PoolTopology.EffectiveMaxDepth()` (`max_depth`, default `6`) caps trace depth and
   `EffectiveMaxLevels()` (`max_levels`, default `2`) caps the level inside one sub-tree. `CapDepth` marks `fan_out`
   `applied: false` past either, and the worker executes strictly as a terminal leaf.
-- **Workflow binding (`internal/workflow`):** `workflow.PoolFromTopology` and `RoleConfigFromTier`
-  ([roles.go](../../internal/workflow/roles.go)) bind `Stage.AgentType`
-  (a stage has no pool-role field; the tier follows `ChooseSubtree`), and CLI overrides
-  (`claude-code workflow run --pool-profile opencode-pi --max-depth 3`) directly onto
-  `subagents.LaunchSpec`.
+- **Tier abilities:** `workflow.ParseTierAbilities` reads tier capabilities. `TierAbilities.AbilityPlans` applies
+  `fan_out` on any runner, but `code_mode` and `code_only` need Pi.
+- **Folded-tree gate:** [treeGate](../../internal/agents/gate.go) checks the collector repository. The presence of
+  `internal/assets/layers.toml` selects `make format WHAT=go,docs`; independently, `go.mod` selects `go vet ./...`
+  and `go build ./...`. With neither marker it supplies no commands. This is not the workflow `lane.gate` stage.
 
 ---
 
@@ -569,11 +373,11 @@ the execution runner is `pi`.
 | `codex` ([codex.md](../../agents/codex.md)) | Cross-family review, second-pass debugging, coding (`tools: [Bash]`, `model: haiku` wrapper) | Group 1 (family-locked, widens native) | Host is `codex` or ends with `-codex` | `OPENAI_API_KEY`, `-c model_provider=claude-code`, `base_url`, `wire_api="responses"`, `-m <model>` | `internal/driver/codex` |
 | `copilot` ([copilot.md](../../agents/copilot.md)) | Delegated edits, mechanical fixes, worktree lanes (`tools: [Bash]`, `model: haiku` wrapper) | Group 2 (open catalog) | Host is `copilot` or ends with `-copilot` | `COPILOT_PROVIDER_BASE_URL`, `COPILOT_PROVIDER_TYPE`, `COPILOT_PROVIDER_WIRE_API`, `COPILOT_MODEL`, `COPILOT_PROVIDER_BEARER_TOKEN` | `internal/driver/copilot` |
 | `gemini` ([gemini.md](../../agents/gemini.md)) | Research arm, codebase scouting, external docs, science plugins (`tools: [Bash]`, `model: haiku` wrapper) | Group 1 (family-locked, widens native) | Host is `gemini`/`agy` or ends with `-gemini` | `AGY_LLM_GATEWAY_URL`, `AGY_LLM_GATEWAY_WIRE_PROTOCOL`, `AGY_LLM_GATEWAY_MODELS`, `AGY_LLM_GATEWAY_API_KEY`, `--model` | `internal/driver/gemini` |
-| `opencode` ([opencode.md](../../agents/opencode.md)) | Middle coordinator, coding, docs, worktree lanes (`tools: [Bash]`, `model: haiku` wrapper) | Group 2 (open catalog) | Host is `opencode` or ends with `-opencode` | `OPENCODE_CONFIG_CONTENT` (`@ai-sdk/openai-compatible`), `OPENCODE_API_KEY`, theme fallback | `internal/driver/opencode` |
+| `opencode` ([opencode.md](../../agents/opencode.md)) | Middle coordinator, coding, docs, worktree lanes (`tools: [Bash]`, `model: haiku` wrapper) | Group 2 (open catalog) | Host is `opencode` or ends with `-opencode` | `OPENCODE_CONFIG_CONTENT` (`@opencode/ai/providers/*`), `CLAUDE_CODE_DISPATCH_TOKEN`, `--standalone`, `OPENCODE_CLI_CONFIG_CONTENT` | `internal/driver/opencode` |
 | `pi` (runner only) | Warm RPC pool runner (`--runner pi`); never an `AgentID` | Group 2 (open catalog) | Reports caller's `route.AgentID` | Private `models.json` (`providers.run`), `$KEY_ENV`, `X-Harness-Dispatch`, `X-Harness-Try`, `X-Harness-Agent-Type` | `internal/driver/pi` |
 
-**Forwarding contract across all five wrappers:** outer wrapper frontmatter (`tools: [Bash]`, `model: haiku`) governs
-only the forwarding hop; the dispatched worker runs with full tools (`--tools=true`) on the gateway-resolved route.
+**Forwarding contract for Codex, Copilot, Gemini and OpenCode:** `tools: [Bash]` and `model: haiku` govern
+only the forwarding hop. The dispatched worker uses the resolved route and the caller's tool settings.
 Wrappers strip and forward only explicitly requested route flags (`--workdir`, `--model`, `--tier`, `--effort`,
 `--pool`, `--fallback`, `--provider`, `--profile`, `--runner`, `--role`, `--session`, `--ability`, `--timeout`,
 `--tools`, `--format`, `--direct`) and never silently fall back to the host session when a dispatch fails.
@@ -591,30 +395,20 @@ schema layer maps to its owning Go package and types:
 | `1 core` | [overlay.go](../../internal/core/route/overlay.go), [resolved.go](../../internal/core/route/resolved.go), [topology.go](../../internal/core/route/topology.go), `internal/core/route/route_enums.go` | `route.Overlay`, `route.Resolved`, `route.Pool`, `route.PoolTopology`, `TierPoolSpec`, `PoolRole`, `ThinkingMode` | Shared request selector, pool enums, resolved coordinates, and two-tier pool topology with zero I/O |
 | `1 core` | [binding.go](../../internal/core/reach/binding.go), `internal/core/reach/inventory.go` | `reach.AccountBinding`, `reach.Inventory`, `reach.ReachEntry`, `reach.ServedModel`, `reach.AuthKind` | Closed availability inventory and atomic credential-to-host binding |
 | `1 core` | [driver.go](../../internal/core/subagents/driver.go), [run.go](../../internal/core/subagents/run.go) | `subagents.LaunchSpec`, `subagents.Driver`, `subagents.SessionHandle`, `subagents.Trace`, `subagents.Run` | Traveling launch payload, normalized stream messages, and parent/depth/task_key trace |
-| `2 assets` | [providers/defaults.json](../../internal/assets/providers/defaults.json), [routing/defaults.json](../../internal/assets/routing/defaults.json), [decisions/defaults.json](../../internal/assets/decisions/defaults.json) | Embedded JSON assets (`internal/assets/embed.go`) | Shipped provider, routing, `runner_defaults`, `agent_pools`, model catalog, and Jev contracts |
-| `3 store` | `internal/store/vault`, `internal/store/statefile` | `vault.Store` (`state/vault-v1.db`), `statefile.Registry` | Sealed secrets, env entries, live JSON overlays, and schema versioning |
-| `5 provider` | [model.go](../../internal/provider/registry/model.go), [endpoint.go](../../internal/provider/registry/endpoint.go), [rules.go](../../internal/provider/routing/table/rules.go), [planner.go](../../internal/provider/routing/pick/planner.go) | `registry.ProviderSpec`, `registry.ProfileSpec`, `registry.Endpoint`, `table.Table`, `pick.Plan` | Merge defaults + vault overlays, resolve endpoint templates, apply `runner_defaults`, build `RoutePlan` |
-| `6 proxy` | [server.go](../../internal/proxy/daemon/server.go), [caller.go](../../internal/proxy/upstream/caller.go), `internal/proxy/ladder`, `internal/proxy/msg` | `daemon.Server`, `leaseForSlot`, `upstream.Caller.Do`, `ladder.Walker`, neutral `msg` wire codecs | Loopback `/p/<profile>/d/<dispatch>/s/<slot>` routing, `VerifyBinding`, beta/thinking/schema fitting, wire translation |
+| `0 platform` | [providers/defaults.json](../../internal/assets/providers/defaults.json), [models/defaults.json](../../internal/assets/models/defaults.json), [routing/defaults.json](../../internal/assets/routing/defaults.json), [decisions/defaults.json](../../internal/assets/decisions/defaults.json) | Embedded JSON assets (`internal/assets/embed.go`) | Shipped provider, routing, `runner_defaults`, `agent_pools`, model catalog, and Jev contracts |
+| `2 store` | `internal/store/vault`, `internal/store/statefile` | `vault.Store` (`state/vault-v1.db`), `statefile.Registry` | Sealed secrets, env entries, live JSON overlays, and schema versioning |
+| `4 provider` | [model.go](../../internal/provider/registry/model.go), [endpoint.go](../../internal/provider/registry/endpoint.go), [rules.go](../../internal/provider/routing/table/rules.go), [planner.go](../../internal/provider/routing/pick/planner.go) | `registry.ProviderSpec`, `registry.ProfileSpec`, `registry.Endpoint`, `table.Table`, `pick.Plan` | Merge defaults + vault overlays, resolve endpoint templates, apply `runner_defaults`, build `RoutePlan` |
+| `5 proxy` | [server.go](../../internal/proxy/daemon/server.go), [caller.go](../../internal/proxy/upstream/caller.go), `internal/proxy/ladder`, `internal/proxy/msg` | `daemon.Server`, `leaseForSlot`, `upstream.Caller.Do`, `ladder.Walker`, neutral `msg` wire codecs | Loopback `/p/<profile>/d/<dispatch>/s/<slot>` routing, `VerifyBinding`, beta/thinking/schema fitting, wire translation |
 | `7 driver` | `internal/driver/{claude,codex,copilot,gemini,opencode,pi}` ([config.go](../../internal/driver/pi/config.go), `internal/driver/pi/pool.go`, `internal/driver/opencode/upkeep.go`, [driver.go](../../internal/driver/copilot/driver.go)) | Per-agent `subagents.Driver` adapters, `pi.Pool`, `opencode.Pool`, `withSlotBaseURL` | Project `LaunchSpec` onto vendor CLI/RPC configs, host warm Pi/OpenCode pools, emit trace headers & `/s/<slot>` |
-| `8 workflow` | [engine.go](../../internal/workflow/engine.go), [launch_input.go](../../internal/workflow/launch_input.go), [roles.go](../../internal/workflow/roles.go), [logins.go](../../internal/gateway/logins.go), `internal/dispatch/lane` | `workflow.Engine`, `workflow.PoolFromTopology`, `workflow.RoleConfig`, `workflow.BoundedExecutor`, `lane/train` | Noodle stage overrides + worktree pipelines; `Goroutines`/`ConcurrentAgent`/`Parallel`/`DAG`/`Loop` + clone isolation |
-| `9 dispatch` | [env.go](../../internal/dispatch/launch/env.go), `internal/dispatch/exec` | `launch.routeWiring`, `launch.claudeWiring`, `launch.AgentEndpoint` | Scrub inherited host vars (`servingEnv`), bind proxy endpoint + `cct_` token, enforce env isolation |
-| `11 gateway` | `internal/gateway/gateway.go`, `internal/gateway/proxy_leases.go`, `internal/gateway/proxy_pi.go` | `gateway.Resolve`, `ResolvePoolTopology`, `appendAgentCells`, `mintDaemonPoolToken` | Assemble closed inventory cells and wire daemon `opencode` + `pi` warm pools with agent-scoped tokens |
-| `12 agents` | [fanout.go](../../internal/agents/fanout.go), [swarm.go](../../internal/agents/swarm.go), [codemode.go](../../internal/agents/codemode.go) | `runMultiBriefDispatch`, `RunSwarm`, `ListSwarmChildren`, `/swarm` RPC | Multi-brief `--runner pi` fan-out and parent-keyed `codemode --swarm` recovery over `state/dispatch/` |
+| `8 workflow` | [engine.go](../../internal/workflow/engine.go), [launch_input.go](../../internal/workflow/launch_input.go), [roles.go](../../internal/workflow/roles.go) | `workflow.Engine`, `workflow.ParseTierAbilities`, `workflow.BoundedExecutor` | Noodle stage overrides + worktree pipelines; `Goroutines`/`ConcurrentAgent`/`Parallel`/`DAG`/`Loop` + clone isolation |
+| `9 dispatch` | [env.go](../../internal/dispatch/launch/env.go), `internal/dispatch/exec`, `internal/dispatch/lane` | `launch.routeWiring`, `launch.claudeWiring`, `launch.AgentEndpoint` | Scrub inherited host vars (`servingEnv`), bind proxy endpoint + `cct_` token, enforce env isolation |
+| `12 cli` | `internal/gateway/gateway.go`, `internal/gateway/proxy_leases.go`, `internal/gateway/proxy_pi.go` | `gateway.LoadPickInput`, `ResolvePoolTopology`, `appendAgentCells`, `mintDaemonPoolToken` | Assemble closed inventory cells and wire daemon `opencode` + `pi` warm pools with agent-scoped tokens |
+| `12 cli` | [fanout.go](../../internal/agents/fanout.go), [swarm.go](../../internal/agents/swarm.go), [codemode.go](../../internal/agents/codemode.go) | `runMultiBriefDispatch`, `RunSwarm`, `ListSwarmChildren`, `/swarm` RPC | Multi-brief `--runner pi` fan-out and parent-keyed `codemode --swarm` recovery over `state/dispatch/` |
 
 ---
 
-## 8. Known Gaps Between Current Assets and This Target Spec
+## 8. Checking a change
 
-1. **Non-uniform provider options:** [providers/defaults.json](../../internal/assets/providers/defaults.json) still stores
-   `wire_paths`, `model_prefix`, `model_version_dots`, `model_wires`, `agents`, and `runners` inside an untyped
-   `options` map rather than the uniform `endpoint`, `auth`, and `model_naming` structs defined in Section 3.
-2. **Combined routing and model defaults:** [routing/defaults.json](../../internal/assets/routing/defaults.json) still
-   bundles `pins`, `runner_defaults`, `agent_pools`, `tiers`, `aliases`, and `models` in one file, decoded without
-   strict unknown-field rejection or checked-in JSON Schema validation.
-3. **Copilot SDK protocol mismatch:** `github.com/github/copilot-sdk/go` v1.0.35 negotiates protocol v3 while
-   `copilot` CLI 1.0.119 requires v4, causing `runner: sdk` cells to fail until either the SDK is upgraded or `pi`
-   handles all verified Copilot model families uniformly.
-4. **Hardcoded provider conditionals in Go:** [env.go](../../internal/dispatch/launch/env.go) (`databricksAliases`) and
-   [caller.go](../../internal/proxy/upstream/caller.go) (`dropRejectedBetas`, `addBeta`, `clientFor`) still branch on
-   `provider.ID` literals instead of reading `endpoint.headers_add`, `endpoint.headers_drop`, and
-   `endpoint.http_version` directly from the row schema.
+`claude-code doctor model-windows` reports catalog IDs with a zero context window without calling a model.
+`claude-code doctor smoke` uses real models in temporary repositories to exercise fan-out, reviewer edits,
+compaction, middle and worker dispatch, background recovery and live steering. It is opt-in.
