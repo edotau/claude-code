@@ -66,9 +66,10 @@ One round runs `baseline -> optimize -> compare -> verify -> gate -> persist`:
 - **Interleaved samples:** `baseline` compiles pre-edit test binaries (`build_base`); `compare` builds the edited ones
   and alternates base and head one sample at a time in ABBA order, so page cache and thermal drift hit both sides.
   Every round rebuilds its base from the current tree, so Round 2 measures against Round 1's edit.
-- **Significance:** a benchmark regresses when its median delta is over `max_regress_bps` and the Mann-Whitney U
-  p-value is under `0.05`; fewer than 4 samples per side falls back to the delta alone. Over the threshold without
-  significance is `inconclusive`, and one confirmation pass re-samples those benchmarks.
+- **Significance:** a benchmark regresses when its median `ns/op` or mean `B/op` delta is over `max_regress_bps` and
+  that metric's Mann-Whitney U p-value is under `0.05`; a `B/op` gain needs the same significance. Fewer than 4 samples
+  per side falls back to the delta alone. Over the threshold without significance is `inconclusive`, and one
+  confirmation pass re-samples those benchmarks.
 - **Touched vs untouched:** only benchmarks whose package or dependency closure holds a changed file can fail a round;
   untouched ones over the threshold are listed in `untouched_noisy`.
 - **Contended:** `compare` waits at most `quiesce_wait` for an idle host (no proxy leases or other running
