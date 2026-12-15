@@ -19,9 +19,10 @@ import (
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
+// StateFile is the daemon's runtime record under the state dir; it is removed when the daemon exits.
+const StateFile = "proxy.json"
+
 const (
-	// StateFile is the daemon's runtime record under the state dir; it is removed when the daemon exits.
-	StateFile     = "proxy.json"
 	stateSchema   = 1
 	stopPoll      = 100 * time.Millisecond
 	stopGrace     = 10 * time.Second
@@ -88,12 +89,12 @@ func ReadState(stateDir string) (servers.ServerRuntime, error) {
 	return rt, nil
 }
 
-// Status is what a launcher learns about the daemon.
+// Status is what a launcher learns: Alive means pid and start token match, Healthy means /healthz answered ok.
 type Status struct {
 	State    servers.ServerRuntime `json:"state"`
 	Recorded bool                  `json:"recorded"`
-	Alive    bool                  `json:"alive"`   // pid and start token match
-	Healthy  bool                  `json:"healthy"` // /healthz answered ok
+	Alive    bool                  `json:"alive"`
+	Healthy  bool                  `json:"healthy"`
 	Health   *Health               `json:"health,omitempty"`
 }
 
@@ -173,7 +174,6 @@ func (l *Lifecycle) Stop(ctx context.Context) error {
 			return err
 		}
 	}
-	// Re-read proxy.json before removing so we never delete a record written by a newly started replacement daemon.
 	if cur, rerr := ReadState(l.StateDir); rerr == nil && cur.PID != st.State.PID {
 		return nil
 	}
