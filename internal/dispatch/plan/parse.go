@@ -379,7 +379,7 @@ func validate(d PlanDoc) error {
 	for _, t := range d.Tasks {
 		for _, dep := range Dependencies(t) {
 			if !seen[dep] || dep == t.ID {
-				return fmt.Errorf("task %s: invalid dependency %q", t.ID, dep)
+				return fmt.Errorf("plan line %d: task %s: invalid dependency %q", t.Line, t.ID, dep)
 			}
 		}
 	}

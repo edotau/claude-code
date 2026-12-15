@@ -177,7 +177,7 @@ func registerLaneTrainAndSweep(reg *workflow.Registry) {
 			if in.Clean {
 				CleanLanded(ctx, repo, res.Landed, nil)
 			}
-			return buildTrainOut(res, in.Lane), nil
+			return buildTrainOut(res, in.Lane, repo), nil
 		})
 	workflow.RegisterTyped(reg, "lane.sweep", "remove merged worktrees whose owner process is dead",
 		func(ctx context.Context, in laneSweepIn) (laneSweepOut, error) {
@@ -195,18 +195,20 @@ func registerLaneTrainAndSweep(reg *workflow.Registry) {
 		})
 }
 
-func buildTrainOut(res TrainResult, laneName string) laneTrainOut {
+func buildTrainOut(res TrainResult, laneName, repo string) laneTrainOut {
 	out := laneTrainOut{Result: "landed", Landed: len(res.Landed), Ejected: len(res.Ejected)}
 	for _, r := range res.Ejected {
 		if laneName == "" || string(r.Lane) == laneName {
 			out.Result = "ejected"
 			out.ReceiptRef = gitx.EjectedRef(r.Lane)
+			out.LedgerPath = gitx.ReceiptPath("", repo, r.At)
 			return out
 		}
 	}
 	for _, r := range res.Landed {
 		if laneName == "" || string(r.Lane) == laneName {
 			out.ReceiptRef = gitx.LandedRef(r.Lane)
+			out.LedgerPath = gitx.ReceiptPath("", repo, r.At)
 			return out
 		}
 	}

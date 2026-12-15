@@ -11,20 +11,23 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
-const (
-	// deadlineStretch is how many times its asked time a run may take while it keeps working.
-	deadlineStretch = 2
-	// recentWork is how fresh the last event must be for a run at its limit to count as working.
-	recentWork = 2 * time.Minute
-	// wrapUpTime is what a run past its limit gets to write its report.
-	wrapUpTime = 3 * time.Minute
-)
+// deadlineStretch is how many times its asked time a run may take while it keeps working.
+const deadlineStretch = 2
+
+// recentWork is how fresh the last event must be for a run at its limit to count as working.
+const recentWork = 2 * time.Minute
+
+// wrapUpTime is the hard cap for writing a report after a run reaches its limit.
+const wrapUpTime = 3 * time.Minute
 
 const wrapUpPrompt = "Time is up for this task. Stop working and report now from what you already have: what you found and " +
 	"changed, with file:line, and every step that is not finished, so the next agent can go on from there."
 
 // moreTime extends the deadline of a run that is still working, by half its asked time up to the stretch; 0 ends it.
 func (r *dispatchRun) moreTime() time.Duration {
+	if r.wrappingUp {
+		return 0
+	}
 	asked, now := r.spec.Budget.Deadline, time.Now()
 	left := time.Until(r.rec.Time.Add(deadlineStretch * asked))
 	if asked <= 0 || left <= 0 || now.Sub(r.rec.Evidence.LastActivity) > recentWork {
@@ -44,8 +47,9 @@ func (r *dispatchRun) wrapUp(ctx context.Context, out hopOutcome, tries []HopTry
 		(out.limit.Budget != meter.BudgetDeadline && out.limit.Budget != meter.BudgetIdle) {
 		return out, tries
 	}
-	deadline := r.deadline
-	defer func() { r.deadline = deadline }()
+	deadline, wrappingUp := r.deadline, r.wrappingUp
+	defer func() { r.deadline, r.wrappingUp = deadline, wrappingUp }()
+	r.wrappingUp = true
 	r.deadline = time.Now().Add(wrapUpTime)
 	report, tries := r.turn(ctx, tries, out.try.Route, func(s *subagents.LaunchSpec) {
 		s.Budget.Deadline, s.SessionID, s.Prompt = wrapUpTime, out.session, wrapUpPrompt

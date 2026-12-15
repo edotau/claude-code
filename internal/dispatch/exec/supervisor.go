@@ -123,6 +123,7 @@ type dispatchRun struct {
 	// scrub is nil when the dispatch has nothing to mask.
 	scrub            *redact.Scrubber
 	deadline         time.Time
+	wrappingUp       bool
 	lastUsageSave    time.Time
 	lastProgressSave time.Time
 	dirtySnap        analyze.DirtySnapshot

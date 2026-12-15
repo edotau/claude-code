@@ -158,5 +158,5 @@ func mainBranch(ctx context.Context, repo string) (string, error) {
 			return name, nil
 		}
 	}
-	return "", errors.New("no main or master branch to start from")
+	return "", fmt.Errorf("no branch to start from: tried %s", strings.Join(names, ", "))
 }

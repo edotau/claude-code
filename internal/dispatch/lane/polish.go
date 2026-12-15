@@ -71,7 +71,7 @@ func evidenceTail(output string) string {
 		return output
 	}
 	cut := output[len(output)-evidenceBytes:]
-	if i := strings.IndexByte(cut, '\n'); i >= 0 {
+	if i := strings.IndexByte(cut, '\n'); i >= 0 && strings.TrimSpace(cut[i+1:]) != "" {
 		return cut[i+1:]
 	}
 	return cut

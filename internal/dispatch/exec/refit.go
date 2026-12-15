@@ -7,7 +7,6 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 // overflowWords are how agents and providers name a request over the model's context window.
@@ -43,6 +42,6 @@ func (r *dispatchRun) refit(ctx context.Context, out hopOutcome, tries []HopTry)
 	if n := out.try.Route.ContextWindow; n > 0 {
 		window = fmt.Sprintf("%d tokens", n)
 	}
-	why := fmt.Sprintf(refitPrompt, window, textx.Truncate(out.try.Error, 300))
+	why := fmt.Sprintf(refitPrompt, window, lastLines(out.try.Error, 3))
 	return r.turn(ctx, tries, out.try.Route, func(s *subagents.LaunchSpec) { s.Prompt, s.SessionID = s.Prompt+why, "" })
 }

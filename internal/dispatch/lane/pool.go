@@ -396,7 +396,10 @@ func (m *Pool) Discard(ctx context.Context, keep map[string]bool) (removed []str
 		return nil, skipped, err
 	}
 	for _, path := range drop {
-		if _, statErr := os.Lstat(path); !errors.Is(statErr, os.ErrNotExist) {
+		if _, statErr := os.Lstat(path); statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+			skipped = append(skipped, SweepSkipped{Path: path, Reason: "slot dropped, inspect tree: " + statErr.Error()})
+			continue
+		} else if statErr == nil {
 			if rmErr := gitx.WorktreeRemove(ctx, m.repo, path, false); rmErr != nil {
 				skipped = append(skipped, SweepSkipped{Path: path, Reason: "slot dropped, tree left: " + rmErr.Error()})
 				continue
@@ -411,6 +414,8 @@ func (m *Pool) Discard(ctx context.Context, keep map[string]bool) (removed []str
 func (m *Pool) mustStay(ctx context.Context, path string) string {
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return ""
+	} else if err != nil {
+		return err.Error()
 	}
 	clean, err := m.reusable(ctx, path)
 	if err != nil {

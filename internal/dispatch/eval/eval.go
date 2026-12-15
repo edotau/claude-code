@@ -493,7 +493,11 @@ func ExecuteEvalDocs(
 		var prev EvalSuiteReport
 		var hasPrev bool
 		if compare == "last" {
-			prev, hasPrev, _ = LoadLatestEval(stateDir, doc.Name)
+			var err error
+			prev, hasPrev, err = LoadLatestEval(stateDir, doc.Name)
+			if err != nil {
+				return nil, false, fmt.Errorf("load baseline for %q: %w", doc.Name, err)
+			}
 		}
 		rep, err := RunEval(ctx, eng, doc, mode, exec)
 		if err != nil {

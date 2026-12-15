@@ -57,10 +57,10 @@ func (CheckPlansTool) Call(_ context.Context, args map[string]any) (map[string]a
 	if len(args) > 0 {
 		raw, err := json.Marshal(args)
 		if err != nil {
-			return nil, &capability.ToolError{Code: capability.ErrInvalidArgs, Tool: ToolNameCheckPlans, Message: "encode args", Inner: err}
+			return nil, &capability.ToolError{Code: capability.ErrInvalidArgs, Tool: ToolNameCheckPlans, Message: "encode args: " + err.Error(), Inner: err}
 		}
 		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, &capability.ToolError{Code: capability.ErrInvalidArgs, Tool: ToolNameCheckPlans, Message: "decode args", Inner: err}
+			return nil, &capability.ToolError{Code: capability.ErrInvalidArgs, Tool: ToolNameCheckPlans, Message: "decode args: " + err.Error(), Inner: err}
 		}
 	}
 	findings, err := CheckPlans(in.Root, in.PlansDir)
@@ -72,11 +72,11 @@ func (CheckPlansTool) Call(_ context.Context, args map[string]any) (map[string]a
 	}
 	raw, err := json.Marshal(map[string]any{"count": len(findings), "findings": findings})
 	if err != nil {
-		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: ToolNameCheckPlans, Message: "encode findings", Inner: err}
+		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: ToolNameCheckPlans, Message: "encode findings: " + err.Error(), Inner: err}
 	}
 	var out map[string]any
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: ToolNameCheckPlans, Message: "decode findings", Inner: err}
+		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: ToolNameCheckPlans, Message: "decode findings: " + err.Error(), Inner: err}
 	}
 	return out, nil
 }

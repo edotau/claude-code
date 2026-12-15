@@ -123,7 +123,9 @@ func (r *dispatchRun) startHop(
 		spec = withSchemaInPrompt(spec)
 	}
 	spec.Route, spec.Try = hop, n
-	spec.Budget.Deadline *= deadlineStretch
+	if !r.wrappingUp {
+		spec.Budget.Deadline *= deadlineStretch
+	}
 	if r.sup.prepare != nil {
 		prepared, err := r.sup.prepare(ctx, spec)
 		if err != nil {
