@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/status"
@@ -148,7 +149,7 @@ func (s *state) applyEach(ev *event, send func(subagents.StreamMsg)) {
 		s.messageEnd(ev, send)
 	case "tool_execution_start":
 		s.open[ev.ToolCallID] = true
-		send(subagents.StreamMsg{Kind: subagents.StreamToolUse, ToolName: ev.ToolName, Text: clip(string(ev.Args), 200)})
+		send(subagents.StreamMsg{Kind: subagents.StreamToolUse, ToolName: ev.ToolName, Text: clip(string(ev.Args[:min(len(ev.Args), 201)]), 200)})
 	case "tool_execution_end":
 		delete(s.open, ev.ToolCallID)
 		if ev.ToolName == handbackTool && !ev.IsError && ev.Result != nil && json.Valid(ev.Result.Details) {
@@ -299,6 +300,9 @@ func (c *deltaCoalescer) flush() {
 func clip(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return s[:n] + "..."
 }
