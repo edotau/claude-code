@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/dispatch/lane"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/tools/gitx"
 )
 
 func initSweepRepo(t *testing.T) (string, string, string, string) {
@@ -75,5 +77,37 @@ func TestSweepDryRunAndLiveProtection(t *testing.T) {
 	}
 	if _, err := os.Stat(live); err != nil {
 		t.Fatalf("live worktree was removed: %v", err)
+	}
+}
+
+func TestInspectSkipsDeletedBranchAndSweepDropsOrphanRefs(t *testing.T) {
+	ctx := t.Context()
+	root, repo := initManagerRepo(t)
+	wtRoot := filepath.Join(root, "wt")
+	ln, err := lane.Create(ctx, lane.CreateOpts{Repo: repo, Slug: "done-lane", Target: "main", Root: wtRoot})
+	if err != nil {
+		t.Fatalf("lane.Create: %v", err)
+	}
+	if err := gitx.WorktreeRemove(ctx, repo, ln.Path, false); err != nil {
+		t.Fatalf("WorktreeRemove: %v", err)
+	}
+	if err := gitx.BranchDelete(ctx, repo, "refs/heads/"+ln.Branch, false); err != nil {
+		t.Fatalf("BranchDelete: %v", err)
+	}
+	states, err := lane.Inspect(ctx, repo)
+	if err != nil || len(states) != 1 || states[0].Status != status.LaneRemoved || states[0].Problem != "" {
+		t.Fatalf("Inspect after branch delete = %+v, %v; want removed with no problem", states, err)
+	}
+	if _, err := lane.Sweep(ctx, repo, lane.SweepOptions{Root: wtRoot, Target: "main", DryRun: true}); err != nil {
+		t.Fatalf("Sweep dry-run: %v", err)
+	}
+	if _, _, ok, err := lane.Load(ctx, repo, ln.Name); err != nil || !ok {
+		t.Fatalf("DryRun dropped meta ref: ok=%v err=%v", ok, err)
+	}
+	if _, err := lane.Sweep(ctx, repo, lane.SweepOptions{Root: wtRoot, Target: "main"}); err != nil {
+		t.Fatalf("Sweep: %v", err)
+	}
+	if states, err := lane.Inspect(ctx, repo); err != nil || len(states) != 0 {
+		t.Fatalf("Inspect after sweep = %+v, %v; want 0 orphan lanes", states, err)
 	}
 }

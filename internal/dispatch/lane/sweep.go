@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/gitx"
@@ -79,7 +80,44 @@ func Sweep(ctx context.Context, repo string, opts SweepOptions) (SweepReport, er
 	}
 	pruned, err := pruneWorktrees(ctx, repo, opts.DryRun)
 	c.report.Pruned = pruned
-	return c.report, errors.Join(failures, err)
+	failures = errors.Join(failures, err, c.dropOrphanLaneRefs(ctx))
+	return c.report, failures
+}
+
+// dropOrphanLaneRefs deletes metadata and parent refs whose worktree and branch are both gone.
+func (c *cleaner) dropOrphanLaneRefs(ctx context.Context) error {
+	refs, err := gitx.ListRefs(ctx, c.repo, gitx.LanesPrefix)
+	if err != nil {
+		return err
+	}
+	heads, err := gitx.ListRefs(ctx, c.repo, "refs/heads/")
+	if err != nil {
+		return err
+	}
+	var failures error
+	for ref := range refs {
+		slug, ok := strings.CutSuffix(strings.TrimPrefix(ref, gitx.LanesPrefix), "/meta")
+		name := ids.LaneName(slug)
+		if !ok || !name.IsValid() {
+			continue
+		}
+		record, oid, exists, err := Load(ctx, c.repo, name)
+		if err != nil || !exists || record.Path == "" {
+			failures = errors.Join(failures, err)
+			continue
+		}
+		if _, statErr := os.Lstat(record.Path); !errors.Is(statErr, os.ErrNotExist) {
+			continue
+		}
+		if record.Branch != "" && heads["refs/heads/"+record.Branch] != "" {
+			continue
+		}
+		if !c.opts.DryRun {
+			failures = errors.Join(failures, dropRef(ctx, c.repo, gitx.ParentRef(name), ""),
+				dropRef(ctx, c.repo, MetaRef(name), oid))
+		}
+	}
+	return failures
 }
 
 func newCleaner(ctx context.Context, repo string, opts SweepOptions) (*cleaner, error) {
