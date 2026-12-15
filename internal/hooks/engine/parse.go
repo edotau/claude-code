@@ -10,7 +10,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/event"
 )
 
-// ParseInput always returns a usable input: bad JSON yields an error plus an input holding only Event and Raw.
+// ParseInput always returns a usable input: bad JSON yields an error plus only Event and Raw, which aliases raw.
 func ParseInput(eventName string, raw []byte) (event.HookInput, error) {
 	var in event.HookInput
 	var err error
@@ -20,7 +20,7 @@ func ParseInput(eventName string, raw []byte) (event.HookInput, error) {
 			in = event.HookInput{}
 		}
 	}
-	in.Raw = bytes.Clone(raw)
+	in.Raw = raw
 	// argv wins over the payload because copilot payloads carry no event key.
 	if name := strings.TrimSpace(eventName); name != "" {
 		in.Event = event.HookEvent(name)
