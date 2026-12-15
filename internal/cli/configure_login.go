@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -100,10 +101,10 @@ func runConfigureLogin(ctx context.Context, args []string, streams verb.IO) int 
 		return verb.FailRuntime(streams, "configure login", err)
 	}
 	defer closeReg()
-	if len(pos) == 1 {
+	if len(pos) == 1 && !f.check {
 		return execLogin(reg, route.AgentID(pos[0]), streams)
 	}
-	return reportAgentLogins(ctx, reg, f, streams)
+	return reportAgentLogins(ctx, reg, f, pos, streams)
 }
 
 func runVaultProviderLogin(ctx context.Context, f loginFlags, streams verb.IO) int {
@@ -125,9 +126,16 @@ func runVaultProviderLogin(ctx context.Context, f loginFlags, streams verb.IO) i
 	return verb.ExitOK
 }
 
-func reportAgentLogins(ctx context.Context, reg *registry.Registry, f loginFlags, streams verb.IO) int {
+func reportAgentLogins(ctx context.Context, reg *registry.Registry, f loginFlags, only []string, streams verb.IO) int {
 	var err error
 	rep := loginReport{Agents: reg.SignIns(ctx)}
+	if len(only) == 1 {
+		rep.Agents = slices.DeleteFunc(rep.Agents, func(s subagents.SignIn) bool { return string(s.Agent) != only[0] })
+		if len(rep.Agents) == 0 {
+			fmt.Fprintf(streams.Err, "claude-code configure login: no sign-in for agent %q\n", only[0])
+			return verb.ExitUsage
+		}
+	}
 	if f.check {
 		if rep.Checks, err = checkLogins(ctx, rep.Agents); err != nil {
 			return verb.FailRuntime(streams, "configure login", err)
