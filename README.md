@@ -124,7 +124,7 @@ harness, prompt assets, editor extensions, themes, and container tooling alongsi
   [docs/reference/core-concepts.md](docs/reference/core-concepts.md) and [rules/agents-providers.md](rules/agents-providers.md).
 - **Hooks without a blocking safety gate**: hook modules (`rewrite`, `guide`, `remember`, `spawn`, `quality`, `claims`,
   `mask`) report findings, inject memory and guidance, track advisory file claims, and mask secrets in output without
-  blocking, denying, or stalling sessions. See [rules/hooks.md](rules/hooks.md).
+  blocking, denying, or stalling sessions. See [rules/tools.md → Hooks](rules/tools.md#hooks-hookd).
 - **14-layer downward architecture**: Go packages live under `internal/` and `cmd/` according to machine-readable rules
   in [internal/assets/layers.toml](internal/assets/layers.toml):
   - Imports flow strictly downward (`higher rank -> lower rank`); same-rank units are isolated except `core` (rank 1).

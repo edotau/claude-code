@@ -63,7 +63,10 @@
         "internal/cli/ctx.go",
         "internal/platform/shell/**",
         "internal/assets/shell/**",
-        "cmd/rtkwrap/**"
+        "cmd/rtkwrap/**",
+        "cmd/hookd/**",
+        "internal/hooks/**",
+        "internal/core/event/**"
       ]
     },
     "rules/memory-graph.md": {
@@ -115,16 +118,6 @@
         "**/*.spec.ts",
         "**/tests/**",
         "**/testdata/**"
-      ]
-    },
-    "rules/hooks.md": {
-      "tier": "path",
-      "scope": "harness",
-      "priority": 90,
-      "paths": [
-        "cmd/hookd/**",
-        "internal/hooks/**",
-        "internal/core/event/**"
       ]
     },
     "rules/settings-management.md": {

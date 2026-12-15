@@ -50,12 +50,12 @@ Vocabulary.
   rule or brief. The types follow [AgenticGoKit `internal/`](https://github.com/AgenticGoKit/AgenticGoKit/tree/master/internal)
   shapes, reimplemented for this harness; look there before inventing one.
 - **Feedback becomes a hook** — a correction or repeated review finding that a program can check or apply is
-  considered for a hook module first (`rules/hooks.md` → Authoring a module); it reports or rewrites and never
+  considered for a hook module first (`rules/tools.md` → Authoring a module); it reports or rewrites and never
   blocks. Prose guidance is what remains when no program can do it.
 - **Extend before adding** — before a new hook module, mod, verb, package, type or catalog row, read
   [docs/reference/lineage-and-vocabulary.md](../docs/reference/lineage-and-vocabulary.md),
   [docs/reference/harness-e2e-architecture.html](../docs/reference/harness-e2e-architecture.html), and the existing
-  catalog of that kind (`rules/hooks.md` → Modules and events, `mods/`, `claude-code -h`, `claude-code graph symbol`)
+  catalog of that kind (`rules/tools.md` → Modules and events, `mods/`, `claude-code -h`, `claude-code graph symbol`)
   and extend the entry that already owns the event or concern. Add a new one only after showing that none fits, and
   name the entries considered and why each was ruled out in the plan and the hand-back.
 - **Single route overlay schema** — launch overlays and dispatch `route` blocks share `internal/core/route.Overlay`

@@ -5,7 +5,7 @@ scope: harness
 # Hook Registry (`.hookd`)
 
 What each hook module does, how `.hookd` is wired into every agent, and how it is checked. The module list and the
-steps to add, change or remove a module are the rule: [rules/hooks.md](../../rules/hooks.md). Design:
+steps to add, change or remove a module are the rule: [rules/tools.md → Hooks](../../rules/tools.md#hooks-hookd). Design:
 `plans/claude-code/archive/2026-12-04-schema-memory-hooks.md`.
 
 ## Invocation and registration
