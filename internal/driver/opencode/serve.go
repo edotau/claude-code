@@ -248,11 +248,15 @@ func (s *serveRun) silenceWindow() time.Duration {
 	return streamSilenceDur
 }
 
+// slabSize is the chunk scanLines carves cloned data lines from, so a burst of lines costs one allocation.
+const slabSize = 4 << 10
+
 // scanLines forwards SSE data lines and emits nil heartbeats for comments or headers without cloning.
 func scanLines(r io.Reader, out chan<- []byte, quit <-chan struct{}) {
 	defer close(out)
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 4<<10), lineMax)
+	var slab []byte
 	for sc.Scan() {
 		raw := sc.Bytes()
 		if len(raw) == 0 {
@@ -260,7 +264,12 @@ func scanLines(r io.Reader, out chan<- []byte, quit <-chan struct{}) {
 		}
 		var msg []byte
 		if bytes.HasPrefix(raw, sseDataPrefix) {
-			msg = bytes.Clone(raw)
+			if len(slab)+len(raw) > cap(slab) {
+				slab = make([]byte, 0, max(slabSize, len(raw)))
+			}
+			n := len(slab)
+			slab = append(slab, raw...)
+			msg = slab[n:len(slab):len(slab)]
 		}
 		select {
 		case out <- msg:
