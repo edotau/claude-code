@@ -33,16 +33,24 @@ func (t Table) Render() string {
 	}
 	rows := t.normalised(n)
 	widths := fitWidths(measure(rows, n), t.maxWidth(), t.Keep)
-	var b strings.Builder
+	buf := make([]byte, 0, len(rows)*(sumWidths(widths)+len(columnGap)*(n-1)+1))
 	for i, row := range rows {
 		if i == 0 && len(t.Columns) > 0 {
-			writeRow(&b, row, widths, t.headerPaint(n))
-			writeRule(&b, widths, t.Theme)
+			buf = writeRow(buf, row, widths, t.headerPaint(n))
+			buf = writeRule(buf, widths, t.Theme)
 			continue
 		}
-		writeRow(&b, row, widths, nil)
+		buf = writeRow(buf, row, widths, nil)
 	}
-	return b.String()
+	return string(buf)
+}
+
+func sumWidths(widths []int) int {
+	total := 0
+	for _, w := range widths {
+		total += w
+	}
+	return total
 }
 
 // WriteTo writes Render() to w, satisfying io.WriterTo.
@@ -147,32 +155,38 @@ func (t Table) headerPaint(n int) func(i int, cell string) string {
 	return func(i int, cell string) string { return t.Theme.At(float64(i)/last, cell) }
 }
 
-// writeRow pads each cell to its column; paint, when set, colours the cell text after its width is taken.
-func writeRow(b *strings.Builder, row []string, widths []int, paint func(i int, cell string) string) {
-	var line strings.Builder
+// writeRow appends the row with each cell padded to its column and trailing spaces trimmed; paint, when set, colours
+// the cell text after its width is taken.
+func writeRow(buf []byte, row []string, widths []int, paint func(i int, cell string) string) []byte {
+	start := len(buf)
 	for i, cell := range row {
 		if i > 0 {
-			line.WriteString(columnGap)
+			buf = append(buf, columnGap...)
 		}
 		cell = truncateVisible(cell, widths[i])
 		pad := max(0, widths[i]-VisibleLen(cell))
 		if paint != nil {
 			cell = paint(i, cell)
 		}
-		line.WriteString(cell)
-		line.WriteString(strings.Repeat(" ", pad))
+		buf = append(buf, cell...)
+		for range pad {
+			buf = append(buf, ' ')
+		}
 	}
-	b.WriteString(strings.TrimRight(line.String(), " "))
-	b.WriteByte('\n')
+	for len(buf) > start && buf[len(buf)-1] == ' ' {
+		buf = buf[:len(buf)-1]
+	}
+	return append(buf, '\n')
 }
 
-func writeRule(b *strings.Builder, widths []int, theme Theme) {
-	parts := make([]string, len(widths))
+func writeRule(buf []byte, widths []int, theme Theme) []byte {
 	for i, w := range widths {
-		parts[i] = theme.Dim(strings.Repeat("-", w))
+		if i > 0 {
+			buf = append(buf, columnGap...)
+		}
+		buf = append(buf, theme.Dim(strings.Repeat("-", w))...)
 	}
-	b.WriteString(strings.Join(parts, columnGap))
-	b.WriteByte('\n')
+	return append(buf, '\n')
 }
 
 // truncateVisible keeps escapes intact and appends a reset after any, so a cut-off colour cannot bleed onward.
