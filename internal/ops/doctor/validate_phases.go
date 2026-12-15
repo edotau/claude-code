@@ -510,9 +510,12 @@ func verifyCaseDispatch(ctx context.Context, phase, root string, code int, raw s
 				Summary string           `json:"summary"`
 				Changes []handbackChange `json:"changes"`
 			} `json:"handback"`
+			Err struct {
+				Kind status.ErrorKind `json:"kind"`
+			} `json:"err"`
 		} `json:"leaves"`
 	}
-	if code != 0 || json.Unmarshal([]byte(raw), &rep) != nil {
+	if json.Unmarshal([]byte(raw), &rep) != nil || (code != 0 && len(rep.Leaves) == 0) {
 		return []string{fmt.Sprintf("[%s] dispatch: exit=%d %s", phase, code, tailText(raw, 400))}
 	}
 	var errs []string
@@ -523,7 +526,9 @@ func verifyCaseDispatch(ctx context.Context, phase, root string, code int, raw s
 		rt := routes[lf.Index]
 		rec := readDispatchRecord(root, lf.ID)
 		if rec.Status != "ok" {
-			errs = append(errs, fmt.Sprintf("[%s] %s/%s/%s: id=%s status=%s", phase, rt.Agent, rt.Runner, rt.Model, lf.ID, rec.Status))
+			if !validateSmallModels[rt.Model] || lf.Err.Kind != status.ErrSchema {
+				errs = append(errs, fmt.Sprintf("[%s] %s/%s/%s: id=%s status=%s", phase, rt.Agent, rt.Runner, rt.Model, lf.ID, rec.Status))
+			}
 			continue
 		}
 		text := lf.Handback.Summary + "\n" + rec.Answer

@@ -43,7 +43,7 @@ func validateStages() []skilldoc.Stage {
 		validatePhaseStage("patterns", "validate.patterns", 5*time.Minute),
 		validatePhaseStage("windows", "validate.windows", 30*time.Minute),
 		validatePhaseStage("verbs", "validate.verbs", 45*time.Minute),
-		validatePhaseStage("workflows", "validate.workflows", 20*time.Minute),
+		validatePhaseStage("workflows", "validate.workflows", 20*time.Minute, "windows", "verbs", "models", "pairs"),
 		validatePhaseStage("models", "validate.models", 3*time.Hour),
 		validatePhaseStage("pairs", "validate.pairs", 3*time.Hour),
 		validateGateStage(),
@@ -65,10 +65,11 @@ func validatePreflightStage() skilldoc.Stage {
 	}
 }
 
-func validatePhaseStage(key, use string, timeout time.Duration) skilldoc.Stage {
+// validatePhaseStage runs after preflight and before gate and holds; workflows holds the phases that dispatch leaves.
+func validatePhaseStage(key, use string, timeout time.Duration, holds ...string) skilldoc.Stage {
 	return skilldoc.Stage{
 		Key: key, Kind: skilldoc.StageBuiltin, Use: use,
-		Needs: []string{"preflight"}, Holds: []string{"gate"},
+		Needs: []string{"preflight"}, Holds: append([]string{"gate"}, holds...),
 		When:    "preflight.run_" + key + " == true && preflight.error_count == 0",
 		Timeout: timeout,
 		InputFrom: map[string]string{
