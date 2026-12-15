@@ -147,7 +147,9 @@ func buildFleetScript(opts FleetSyncOptions) string {
 	if !opts.StatusOnly {
 		writeFleetSyncSteps(&b, opts)
 	}
-	b.WriteString(`if [ "$proxy" = "down" ] && curl -fsS --max-time 2 http://127.0.0.1:18765/healthz >/dev/null 2>&1; then proxy="ok"; fi` + "\n")
+	b.WriteString(`tries=1; [ "$install" = "ok" ] && tries=15` + "\n")
+	b.WriteString(`while [ "$proxy" = "down" ] && [ "$tries" -gt 0 ]; do tries=$((tries-1)); ` +
+		`if curl -fsS --max-time 2 http://127.0.0.1:18765/healthz >/dev/null 2>&1; then proxy="ok"; elif [ "$tries" -gt 0 ]; then sleep 1; fi; done` + "\n")
 	if opts.CheckDBX {
 		writeFleetDBXStep(&b)
 	}
