@@ -40,7 +40,6 @@ func (idx *Index) Select(ctx context.Context, req Request) (Result, error) {
 			return result, err
 		}
 	}
-	// PreToolUse drops lexical-only hits and triggers ignore lexical rank, so skip FTS on path/command tool calls.
 	if runLexical(req) {
 		if err := lexical(ctx, idx.db, req, len(paths) > 0, decodedPaths, candidates); err != nil {
 			return result, err
@@ -60,6 +59,7 @@ func (idx *Index) Select(ctx context.Context, req Request) (Result, error) {
 	return result, nil
 }
 
+// runLexical reports whether FTS runs; path and command tool calls skip it since their lexical-only hits are dropped.
 func runLexical(req Request) bool {
 	if strings.TrimSpace(req.Text) == "" {
 		return false
@@ -269,7 +269,7 @@ func (idx *Index) rank(req Request, paths []string, triggers map[SectionID]int, 
 		hit.Section = s
 		hit = scoreHit(hit, paths, triggers[s.ID])
 		if hit.Reason == "lexical" && (hit.Score < req.Floor || (req.RulesOnly && !ruleSource(s.Source))) {
-			continue // left out before packing, so it takes no room from a stronger match
+			continue
 		}
 		if hit.Reason != "" {
 			hits = append(hits, hit)
@@ -307,8 +307,7 @@ func capPathOnly(hits []Hit) (kept []Hit, capped []SectionID) {
 	return kept, capped
 }
 
-// A manifest trigger and a path scope are the owner's explicit mappings, so each outranks any lexical score: bm25
-// runs from about 1 to 60, and a bonus of 1 left a mapped section behind every loose word match.
+// pathBonus and triggerBonus lift owner-mapped sections above bm25 scores, which run from about 1 to 60.
 const (
 	pathBonus    = 100
 	triggerBonus = 1000
@@ -317,6 +316,7 @@ const (
 // One path match must not pull a whole file: a glob over a source file otherwise admits every section of it.
 const maxPathOnlyPerSource = 2
 
+// scoreHit scores one hit; a manifest trigger ranks by its listed order alone, ignoring path, word and priority.
 func scoreHit(hit Hit, paths []string, trigger int) Hit {
 	if hit.Section.Tier == TierPathOnly {
 		hit.Reason, hit.Score = "", 0
@@ -330,7 +330,7 @@ func scoreHit(hit Hit, paths []string, trigger int) Hit {
 			}
 		}
 	}
-	if trigger > 0 { // the manifest's listed order alone ranks a triggered section: no path, word or priority gain moves it
+	if trigger > 0 {
 		hit.Reason, hit.Score = "trigger", triggerBonus-float64(trigger)
 		return hit
 	}
@@ -338,6 +338,7 @@ func scoreHit(hit Hit, paths []string, trigger int) Hit {
 	return hit
 }
 
+// pathReason adds the path marker to a hit's reason.
 func pathReason(reason string) string {
 	if reason == "lexical" {
 		return "path+lexical"
