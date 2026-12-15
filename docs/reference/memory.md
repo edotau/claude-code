@@ -204,8 +204,8 @@ files over 14 days go to `memory/archive/handoffs/` as before. Rotation is local
   writes until they pass (`workflow run --auto-memory --session <id>`).
 - **Pluggable backends (`internal/dbsqlx`):** `dbsqlx.Open` and `dbsqlx.OpenWith` provide optional `sqlite`, `chromem`,
   `pgvector`, and `memory` backends with OpenAI/Ollama embedders, document ingestion, token-budgeted `BuildContext`,
-  and bounded `GetHistory` (selected in workflow runs via `CLAUDE_CODE_MEMORY_PROVIDER`, `CLAUDE_CODE_MEMORY_CONNECTION`, and
-  `CLAUDE_EMBED_*`). Backends implement `memo.SchemaInitializer` (`InitSchema`), expose handle getters (`DB()`,
+  and bounded `GetHistory` (selected in workflow runs via `CLAUDE_CODE_MEMORY_PROVIDER`,
+  `CLAUDE_CODE_MEMORY_CONNECTION` and `CLAUDE_EMBED_*`). Backends implement `memo.SchemaInitializer` (`InitSchema`), expose handle getters (`DB()`,
   `Schema()`, `Pool()`), and honor `memo.BackendConfig.Setup` (`memo.BackendSetup` / `dbsqlx.SetupHook`) for custom
   post-open setup or overriding schema migrations.
 - **Open-Jev feedback refinement (`internal/bank/feedback_jev.go`):** when loopback Open-Jev is running,
