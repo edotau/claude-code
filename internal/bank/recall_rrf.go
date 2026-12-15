@@ -20,11 +20,10 @@ import (
 
 // Reciprocal rank fusion: each ranking adds weight/(rrfK+rank). Recency only orders notes another ranking found.
 const (
-	rrfK         = 60.0
-	lexLimit     = 30
-	defaultLimit = 5
-	maxTerms     = 24
-	// recencyHalfLifeHours is 30 days, matching hotWindowDays; decay only reorders and never archives a note.
+	rrfK                 = 60.0
+	lexLimit             = 30
+	defaultLimit         = 5
+	maxTerms             = 24
 	recencyHalfLifeHours = 30 * 24
 )
 
@@ -33,9 +32,9 @@ type candidate struct {
 	hit      memo.RecallHit
 	typ      memo.NoteType
 	modNS    int64
-	graph    int // summed direct link weights: sym 3, file 2, pkg 1
-	neighbor int // 1-hop graph expansion edges from top recall seeds
-	scope    int // summed scope weights: repo 2, project 2, keyword 1
+	graph    int
+	neighbor int
+	scope    int
 }
 
 type linkRow struct {
@@ -90,8 +89,7 @@ func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.Recall
 	return res, nil
 }
 
-// gatherRecallSignals runs enabled read-only queries sequentially on one SQLite connection to avoid goroutine/pool
-// contention (microsecond local queries spend more time in mutex wakeups than query execution).
+// gatherRecallSignals runs the enabled read-only recall queries sequentially on one SQLite connection.
 func (s *Store) gatherRecallSignals(
 	ctx context.Context, req memo.RecallRequest, terms []string, w memo.RecallWeights,
 ) (lexRows []string, linkRows []linkRow, scopeRows []scopeRow, err error) {
@@ -108,7 +106,6 @@ func (s *Store) gatherRecallSignals(
 		}
 	}
 	if w.Scope > 0 {
-		// When query terms exist, repo/project/inferred-category boosts are folded into finish() over the candidate set.
 		if len(terms) > 0 {
 			if scopeRows, err = s.byKeywordScopes(ctx, terms, req.Category); err != nil {
 				return nil, nil, nil, err
@@ -207,7 +204,6 @@ func (s *Store) lexical(ctx context.Context, terms []string) ([]string, error) {
 	if len(terms) == 0 {
 		return nil, nil
 	}
-	// Sorting by rank inside FTS5 needs no outer sorter, and paths alone never read a note's body.
 	rows, err := s.db.QueryContext(ctx, `SELECT d.path FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid
 		WHERE docs_fts MATCH ? AND rank MATCH 'bm25(3.0, 2.0, 1.0)' AND d.kind = 'note'
 		ORDER BY rank LIMIT ?`, matchExpr(terms), lexLimit)
@@ -226,8 +222,7 @@ func (s *Store) lexical(ctx context.Context, terms []string) ([]string, error) {
 	return out, rows.Err()
 }
 
-// fillSnippets adds the matched excerpt to the keyword hits the budget can keep; snippet() tokenizes a whole note,
-// so it runs for those few and not for every candidate.
+// fillSnippets adds the matched excerpt to the keyword hits the budget can keep.
 func (s *Store) fillSnippets(
 	ctx context.Context, terms, lex []string, hits []memo.RecallHit, req memo.RecallRequest,
 ) error {
@@ -457,7 +452,7 @@ func (s *Store) finish(
 	}
 	for p := range cands {
 		if !kept[p] {
-			delete(cands, p) // a bank file reached through a link or a scope
+			delete(cands, p)
 		}
 	}
 	return stale, rows.Err()
