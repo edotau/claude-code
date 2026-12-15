@@ -35,34 +35,27 @@ const (
 	workerControlWait      = 5 * time.Second
 )
 
-// PoolRequest is one RPC turn executed on a pooled warm Pi worker.
+// PoolRequest is one RPC turn on a pooled warm Pi worker; Schema, System and CodeMode apply to that turn only.
 type PoolRequest struct {
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
-	Effort   string `json:"effort,omitempty"`
-	Prompt   string `json:"prompt"`
-	Workdir  string `json:"workdir,omitempty"`
-	Tools    bool   `json:"tools"`
-	// Schema is the stage's output JSON Schema; the worker loads handback with it for this turn only.
-	Schema json.RawMessage `json:"schema,omitempty"`
-	// System is appended to the worker's system prompt for this turn only.
-	System string `json:"system,omitempty"`
-	// Dispatch, AgentType, and Try trace proxy calls like a cold run.
-	Dispatch  string `json:"dispatch,omitempty"`
-	AgentType string `json:"agent_type,omitempty"`
-	Try       int    `json:"try,omitempty"`
-	// CodeMode is "on" to activate Pi's built-in codemode tool for this turn only.
-	CodeMode string `json:"codemode,omitempty"`
-	// Session is the id of an earlier turn's session to continue; empty starts a fresh one.
-	Session string `json:"session,omitempty"`
-	// TargetProfile names a rotated workspace profile (e.g. qa/prod/dev) when dialing a shared gateway endpoint.
-	TargetProfile string `json:"target_profile,omitempty"`
-	// ReadOnly, AllowedTools, DisallowedTools, MaxTurns, and DeadlineMS enforce per-turn caps and pacing on warm workers.
-	ReadOnly        bool     `json:"read_only,omitempty"`
-	AllowedTools    []string `json:"allowed_tools,omitempty"`
-	DisallowedTools []string `json:"disallowed_tools,omitempty"`
-	MaxTurns        int      `json:"max_turns,omitempty"`
-	DeadlineMS      int64    `json:"deadline_ms,omitempty"`
+	Provider        string          `json:"provider"`
+	Model           string          `json:"model"`
+	Effort          string          `json:"effort,omitempty"`
+	Prompt          string          `json:"prompt"`
+	Workdir         string          `json:"workdir,omitempty"`
+	Tools           bool            `json:"tools"`
+	Schema          json.RawMessage `json:"schema,omitempty"`
+	System          string          `json:"system,omitempty"`
+	Dispatch        string          `json:"dispatch,omitempty"`
+	AgentType       string          `json:"agent_type,omitempty"`
+	Try             int             `json:"try,omitempty"`
+	CodeMode        string          `json:"codemode,omitempty"`
+	Session         string          `json:"session,omitempty"`
+	TargetProfile   string          `json:"target_profile,omitempty"`
+	ReadOnly        bool            `json:"read_only,omitempty"`
+	AllowedTools    []string        `json:"allowed_tools,omitempty"`
+	DisallowedTools []string        `json:"disallowed_tools,omitempty"`
+	MaxTurns        int             `json:"max_turns,omitempty"`
+	DeadlineMS      int64           `json:"deadline_ms,omitempty"`
 }
 
 func (r PoolRequest) logValue() logx.Dispatch {
@@ -79,7 +72,7 @@ type PoolProviderSpec struct {
 	Surface route.Surface
 	BaseURL string
 	Models  []string
-	Facts   map[string]PoolModelFacts // catalog facts by model id; a model without an entry gets Pi's defaults
+	Facts   map[string]PoolModelFacts
 }
 
 // PoolModelCost is a model's price in USD per million tokens, as Pi's models.json carries it.
@@ -96,11 +89,11 @@ type PoolModelFacts struct {
 	Reasoning     *bool
 	Input         []string
 	Cost          PoolModelCost
-	Thinking      route.ThinkingMode // adaptive: Pi sends effort and never a token budget
-	MinEffort     route.Effort       // levels below it are unsupported, so Pi clamps up instead of sending effort "none"
-	NoStore       bool               // the chat endpoint answers 400 to `store`
-	ContextWindow int                // model context window in tokens; 0 uses Pi's default (128k)
-	MaxTokens     int                // model max output tokens; 0 uses Pi's default (16k)
+	Thinking      route.ThinkingMode
+	MinEffort     route.Effort
+	NoStore       bool
+	ContextWindow int
+	MaxTokens     int
 }
 
 // PoolStats reports live pool occupancy and hit/miss counters.
@@ -287,7 +280,7 @@ type PoolOptions struct {
 	WarmFloor    int
 	IdleTTL      time.Duration
 	Logger       *logx.Logger
-	Instructions []string // files appended to a tools-on worker's system prompt
+	Instructions []string
 	IPC          IPCHandlers
 }
 
@@ -295,7 +288,7 @@ type PoolOptions struct {
 type Pool struct {
 	bin          string
 	agentDir     string
-	sessionDir   string // where workers keep session files; empty runs every turn without one
+	sessionDir   string
 	instructions []string
 	env          []string
 	maxWorkers   int
@@ -305,7 +298,7 @@ type Pool struct {
 
 	mu       sync.Mutex
 	closed   bool
-	done     chan struct{} // closed by Close; ends trimLoop
+	done     chan struct{}
 	idle     []*worker
 	busy     map[*worker]struct{}
 	spawning int
@@ -600,15 +593,15 @@ func (p *Pool) retire(w *worker) {
 	w.stop()
 }
 
-// workerArgv is a warm worker's Pi command line: RPC mode, isolation, the staged extension and its tool switches.
+// workerArgv is a warm worker's Pi command line; --no-tools is avoided so the handback extension tool still activates.
 func (p *Pool) workerArgv(tools bool) []string {
 	argv := []string{"--mode", "rpc", "--no-session"}
-	if p.sessionDir != "" { // each turn's new_session then writes a file a later cold run can continue
+	if p.sessionDir != "" {
 		argv = []string{"--mode", "rpc", "--session-dir", p.sessionDir}
 	}
 	argv = append(argv, isolation...)
 	argv = append(argv, "-e", filepath.Join(p.agentDir, extEntryFile))
-	if !tools { // --no-tools would also keep the handback extension tool from activating
+	if !tools {
 		argv = append(argv, "--no-builtin-tools")
 	} else {
 		argv = append(argv, "-e", "builtin:codemode")
@@ -869,7 +862,7 @@ func (w *worker) control(ctx context.Context, cmd map[string]any) error {
 		if ev.Success != nil && !*ev.Success {
 			return fmt.Errorf("pi rpc %s: %s", cmd["type"], ev.Error)
 		}
-		if ev.Data.Cancelled { // an extension vetoed the session change: the worker still holds the last turn's session
+		if ev.Data.Cancelled {
 			return fmt.Errorf("pi rpc %s: cancelled by an extension", cmd["type"])
 		}
 		return nil
