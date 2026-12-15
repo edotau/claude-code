@@ -13,7 +13,6 @@ import (
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
-	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/driver/opencode"
 	"github.com/edotau/claude-code/internal/platform/fsx"
@@ -77,7 +76,7 @@ func withProxyExtras(
 	}
 	stateDir := cfg.StateDir
 	if exe := resolvedStartExe(); exe != "" && stateDir != "" {
-		cfg.Dispatches = dispatchexec.NewDetachedManager(exe, filepath.Join(stateDir, "dispatch"))
+		cfg.Dispatches = newDetachedRuns(exe, stateDir)
 		cfg.SpawnReplacement = spawnReplacementProxy(stateDir, exe)
 	}
 	cfg.GraphSync = graphAndBankSync(stateDir)

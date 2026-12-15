@@ -64,7 +64,7 @@ Run order is registration order in `cmd/hookd/wire.go`; a module runs only for t
 | 3 | `remember` | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, Stop, PreCompact, SessionEnd | Memory; handoffs |
 | 4 | `spawn` | SubagentStart, SubagentStop, Stop, SessionEnd | Adds dispatch context; reports hand-back format; lists live background shells at Stop, stops them at SessionEnd |
 | 5 | `quality` | SessionStart, PostToolUse, PostToolUseFailure, Stop | Plan backlog; immediate format+lint, generated-file, layer/filename, and link checks on edit; Stop format + `[[surface]]` reminders |
-| 6 | `claims` | PreToolUse, PostToolUse, UserPromptSubmit | Reports file ownership overlaps and queued lanes |
+| 6 | `claims` | PreToolUse, PostToolUse, UserPromptSubmit | Reports file ownership overlaps, queued lanes and ended background dispatches |
 | 7 | `mask` | PostToolUse, Stop | Masks secrets in tool output (`platform/redact`); trims oversized Bash help output |
 
 Each module has one section below (`## <name> module`).
@@ -284,6 +284,11 @@ session, once per record, to finish a run that could not be taken over: a takeov
 a `lost` record with no `session_id` or whose takeover did not start (`<id>.takeover-failed`, written by the
 sweep) (owner, 2026-12-13). It reads only records written since the session's last
 scan (`state/claims/stranded-<session>`) and marks each notice with `state/dispatch/<id>.main`.
+
+The same two events tell the main session, once per run, that a `--background` dispatch it started has ended, with the
+status, any error and the `agents result <id>` to read. The proxy daemon leaves the notice when the run ends
+(`coord.PostFinished`, `state/coord/finished/<session>/<id>.json`); `agents wait` and `agents result` in that session
+clear it first, so a result already read is not announced.
 
 ## `mask` module (`internal/hooks/mask`)
 

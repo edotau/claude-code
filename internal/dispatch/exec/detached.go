@@ -31,15 +31,17 @@ const (
 )
 
 type detachedEntry struct {
-	info daemon.DetachedInfo
-	cmd  *exec.Cmd
-	done chan struct{}
+	info  daemon.DetachedInfo
+	owner string // the host session that started it
+	cmd   *exec.Cmd
+	done  chan struct{}
 }
 
 // DetachedManager supervises daemon-owned background dispatches and wakes Wait callers without disk polling.
 type DetachedManager struct {
 	exe     string
 	dir     string
+	onEnd   func(owner string, run daemon.DetachedInfo) // told of each run's end; nil tells no one
 	mu      sync.Mutex
 	entries map[ids.DispatchID]*detachedEntry
 }
@@ -49,6 +51,12 @@ var _ daemon.DispatchManager = (*DetachedManager)(nil)
 // NewDetachedManager returns a manager spawning exe and storing records under dir.
 func NewDetachedManager(exe, dir string) *DetachedManager {
 	return &DetachedManager{exe: exe, dir: dir, entries: make(map[ids.DispatchID]*detachedEntry)}
+}
+
+// OnEnd sets who is told when a run ends, with the host session that started it.
+func (m *DetachedManager) OnEnd(tell func(owner string, run daemon.DetachedInfo)) *DetachedManager {
+	m.onEnd = tell
+	return m
 }
 
 // Start spawns a detached child dispatch, tracks it until exit, and waits briefly for <id>.json to appear.
@@ -79,8 +87,9 @@ func (m *DetachedManager) Start(ctx context.Context, req daemon.DetachedStart) (
 			ID: req.ID, Agent: req.Agent, Model: req.Model, Status: status.DispatchRunning,
 			PID: cmd.Process.Pid, LogPath: logPath, RecordPath: m.recordPath(req.ID), StartedAt: time.Now().UTC(),
 		},
-		cmd:  cmd,
-		done: make(chan struct{}),
+		owner: req.Owner,
+		cmd:   cmd,
+		done:  make(chan struct{}),
 	}
 	initial := entry.info
 	m.mu.Lock()
@@ -124,8 +133,12 @@ func (m *DetachedManager) watch(entry *detachedEntry, logFile *os.File) {
 	entry.info.Status = st
 	entry.info.DoneAt = now
 	entry.info.Error = errMsg
+	ended := entry.info
 	m.pruneLocked()
 	m.mu.Unlock()
+	if m.onEnd != nil {
+		m.onEnd(entry.owner, ended)
+	}
 	close(entry.done)
 }
 

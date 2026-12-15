@@ -15,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/dispatch/coord"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 // Options lets hosted callers supply their shared store and long-lived session owner, not a short-lived hook PID.
@@ -102,6 +103,9 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 		if note := h.inbox(in); note != "" {
 			parts = append(parts, note)
 		}
+		if note := h.finished(in); note != "" {
+			parts = append(parts, note)
+		}
 		if note := h.stranded(in); note != "" {
 			parts = append(parts, note)
 		}
@@ -112,6 +116,9 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 			}
 		}
 		if note := h.inbox(in); note != "" {
+			parts = append(parts, note)
+		}
+		if note := h.finished(in); note != "" {
 			parts = append(parts, note)
 		}
 		if note := h.stranded(in); note != "" {
@@ -134,6 +141,26 @@ func (h *handler) inbox(in event.HookInput) string {
 		return ""
 	}
 	return formatPeerMessages(h.agent, msgs)
+}
+
+// finished names the main session's background dispatches that ended since its last tool call or prompt.
+func (h *handler) finished(in event.HookInput) string {
+	if in.AgentID != "" || (h.agent == "gemini" && in.Event == event.PostToolUse) {
+		return ""
+	}
+	runs := h.store.TakeFinished(in.SessionID)
+	if len(runs) == 0 {
+		return ""
+	}
+	lines := []string{"Background dispatches you started have ended; read each with `claude-code agents result <id>`:"}
+	for _, r := range runs {
+		line := fmt.Sprintf("- %s (%s, %s): %s", r.ID, r.Agent, r.Model, r.Status)
+		if r.Error != "" {
+			line += " — " + textx.Truncate(strings.Join(strings.Fields(r.Error), " "), 200)
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // roomFYI is a room-wide note or done message: owner 2026-12-13 keeps those in the chatroom, out of the prompt.

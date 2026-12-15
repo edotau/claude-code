@@ -645,3 +645,8 @@ func msgDispatchTarget(target string) (string, error) {
 	}
 	return "@" + id.Agent(), nil
 }
+
+// toldOfEnd clears the notice the claims hook would give this session about a run it has just read.
+func toldOfEnd(id ids.DispatchID) {
+	coord.NewStore(paths.StateDir()).DropFinished(HostSession(), id)
+}

@@ -195,6 +195,11 @@ func runAgentsWait(ctx context.Context, args []string, streams verb.IO) int {
 	if stop != nil {
 		stop()
 	}
+	for _, row := range rows {
+		if row.Dispatch != nil && row.Dispatch.Status.Terminal() {
+			toldOfEnd(row.Dispatch.ID)
+		}
+	}
 	return renderDispatchRows(streams, rows, a.format, dispatchEndedOK)
 }
 
@@ -299,6 +304,7 @@ func runAgentsResult(_ context.Context, args []string, streams verb.IO) int {
 	if row.Dispatch == nil {
 		return verb.FailRuntime(streams, "agents result", fmt.Errorf("no dispatch record %q in %s", pos[0], *dir))
 	}
+	toldOfEnd(row.Dispatch.ID)
 	out := row.Dispatch.Answer
 	if out == "" || row.Dispatch.AnswerTruncated {
 		events := dispatchexec.New(*dir, nil, nil).EventsPath(row.Dispatch.ID)

@@ -2,11 +2,14 @@ package gateway
 
 import (
 	"context"
+	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/servers"
+	"github.com/edotau/claude-code/internal/dispatch/coord"
+	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/proxy/daemon"
@@ -90,4 +93,14 @@ func mintClientToken(ctx context.Context, agent route.AgentID) (string, error) {
 		ExpiresAt: time.Now().Add(clientTokenTTL).Unix(),
 		Agent:     agent,
 	})
+}
+
+// newDetachedRuns supervises background dispatches and leaves a notice for the session that started each one.
+func newDetachedRuns(exe, stateDir string) *dispatchexec.DetachedManager {
+	store := coord.NewStore(stateDir)
+	return dispatchexec.NewDetachedManager(exe, filepath.Join(stateDir, "dispatch")).OnEnd(
+		func(owner string, run daemon.DetachedInfo) {
+			_ = store.PostFinished(owner, coord.FinishedRun{ID: run.ID, Agent: string(run.Agent), Model: string(run.Model),
+				Status: run.Status, Error: run.Error, At: run.DoneAt})
+		})
 }
