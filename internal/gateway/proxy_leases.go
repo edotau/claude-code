@@ -78,7 +78,9 @@ func withProxyExtras(
 	stateDir := cfg.StateDir
 	if exe := resolvedStartExe(); exe != "" && stateDir != "" {
 		cfg.Dispatches = newDetachedRuns(exe, stateDir)
-		cfg.SpawnReplacement = spawnReplacementProxy(stateDir, exe)
+		if os.Getenv(systemdInvocationEnv) == "" {
+			cfg.SpawnReplacement = spawnReplacementProxy(stateDir, exe)
+		}
 	}
 	cfg.GraphSync = graphAndBankSync(stateDir)
 	return cfg, func() {

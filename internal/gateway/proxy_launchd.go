@@ -18,6 +18,9 @@ const proxyAgentLabel = "com.claude-code.proxy"
 // proxySystemdUnit names the Linux systemd --user unit that runs the proxy in the login session.
 const proxySystemdUnit = "claude-code-proxy"
 
+// systemdInvocationEnv marks a systemd service, where a handoff successor dies with the unit's old main process.
+const systemdInvocationEnv = "INVOCATION_ID"
+
 func proxyAgentTarget() string { return fmt.Sprintf("gui/%d/%s", os.Getuid(), proxyAgentLabel) }
 
 // Autostart writes and loads the proxy login service; it prints nothing when the service is already current.
@@ -96,7 +99,7 @@ func autostartProxySystemd(ctx context.Context) (string, error) {
 		return "", err
 	}
 	loaded := host.UnitLoaded(ctx, proxySystemdUnit)
-	if loaded && !changed {
+	if loaded && !changed && host.UnitActive(ctx, proxySystemdUnit) {
 		return "", nil
 	}
 	if note, err := stopIdleProxyForAgent(ctx); note != "" || err != nil {
