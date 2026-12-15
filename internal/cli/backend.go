@@ -14,6 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/tools/codegraph"
 	"github.com/edotau/claude-code/internal/tools/codegraph/layers"
 	"github.com/edotau/claude-code/internal/tools/codegraph/serve"
+	toolmcp "github.com/edotau/claude-code/internal/tools/mcp"
 )
 
 // SyncOpts configures an incremental or full codegraph sync.
@@ -157,5 +158,5 @@ func (b *wiredGraphBackend) ServeMCP(ctx context.Context, root string, in io.Rea
 			root = repo
 		}
 	}
-	return serve.RunStdio(ctx, root, b.svc, in, out)
+	return serve.RunStdio(ctx, root, b.svc, in, out, toolmcp.ExplainArguments)
 }

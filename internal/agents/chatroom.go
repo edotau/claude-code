@@ -13,6 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/codemode"
 	"github.com/edotau/claude-code/internal/dispatch/coord"
+	toolmcp "github.com/edotau/claude-code/internal/tools/mcp"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
@@ -163,7 +164,7 @@ func registerChatroomRoomsTool(s *mcp.Server) {
 func runChatroomMCP(ctx context.Context, streams verb.IO) int {
 	ctx, stop := cancelOnSignal(ctx)
 	defer stop()
-	s := mcp.NewServer(&mcp.Implementation{Name: chatroomMCPName, Version: chatroomMCPVersion}, nil)
+	s := toolmcp.NewServer(chatroomMCPName, chatroomMCPVersion)
 	registerChatroomMCPTools(s)
 	if err := s.Run(ctx, &mcp.StdioTransport{}); err != nil && !errors.Is(err, context.Canceled) {
 		return verb.FailRuntime(streams, "chatroom --mcp", err)

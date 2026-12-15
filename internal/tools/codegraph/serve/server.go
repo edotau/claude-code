@@ -17,18 +17,21 @@ const (
 	ServerVersion = "1.0.0"
 )
 
-// NewServer builds an MCP server with the 11 graph tools; root is fixed here so callers cannot redirect queries.
-func NewServer(root string, querier graph.Querier) *mcp.Server {
+// NewServer builds an MCP server with the graph tools; root is fixed here so callers cannot redirect queries.
+func NewServer(root string, querier graph.Querier, middleware ...mcp.Middleware) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: ServerName, Version: ServerVersion}, nil)
+	s.AddReceivingMiddleware(middleware...)
 	registerTools(s, binder{root: root, querier: querier})
 	return s
 }
 
 // RunStdio serves one MCP session until in reaches EOF and every reply is written, or ctx ends; in and out stay open.
-func RunStdio(ctx context.Context, root string, querier graph.Querier, in io.Reader, out io.Writer) error {
+func RunStdio(
+	ctx context.Context, root string, querier graph.Querier, in io.Reader, out io.Writer, middleware ...mcp.Middleware,
+) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	err := NewServer(root, querier).Run(ctx, DrainTransport(ctx, in, out))
+	err := NewServer(root, querier, middleware...).Run(ctx, DrainTransport(ctx, in, out))
 	if errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) {
 		return nil
 	}
