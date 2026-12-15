@@ -253,6 +253,12 @@ func repoOf(cwd string) (root, name string) {
 	return root, paths.RepoName(root)
 }
 
+// repoName is the paths.RepoName of the checkout holding cwd, or "" outside one.
+func repoName(cwd string) string {
+	_, name := repoOf(cwd)
+	return name
+}
+
 // sameDir reports whether two paths name one directory once links are resolved; an unresolvable path matches nothing.
 func sameDir(a, b string) bool {
 	ca, errA := fsx.Canonical(a)

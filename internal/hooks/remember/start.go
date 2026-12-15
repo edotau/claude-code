@@ -75,7 +75,7 @@ func (h *handler) hostStatus(ctx context.Context, store *bank.Store, in event.Ho
 		}
 	}
 	b.WriteString(h.meditateStatus())
-	if path := h.sessionHandoff(in.SessionID, in.CWD); path != "" { // set when this session was compacted before
+	if path := h.sessionHandoff(in.SessionID, h.handoffFolder(in.CWD)); path != "" { // set when this session was compacted before
 		fmt.Fprintf(b, "\nHandoff for this session, written before its last compaction: %s\n", path)
 	}
 	return nil

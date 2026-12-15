@@ -103,10 +103,12 @@ func (h *handler) writeHandoff(ctx context.Context, in event.HookInput) (string,
 
 // handoffFolder is the plans handoffs folder of the repository holding cwd (the process's own when cwd is empty).
 func (h *handler) handoffFolder(cwd string) string {
-	root, _ := repoOf(cwd)
-	if cwd == "" {
-		root, _ = paths.RepoRoot("")
-	}
+	root, _ := paths.RepoRoot(cwd)
+	return h.handoffFolderAt(root)
+}
+
+// handoffFolderAt is the plans handoffs folder of the repository rooted at root.
+func (h *handler) handoffFolderAt(root string) string {
 	return paths.ResolvePlans(root, h.opts.PlansDir, h.opts.DraftsDir, h.opts.VaultEnv).Handoffs
 }
 
@@ -422,11 +424,11 @@ func withHeader(text, header string) string {
 }
 
 // sessionHandoff is the newest handoff written for this session, or "" when there is none.
-func (h *handler) sessionHandoff(session, cwd string) string {
+func (h *handler) sessionHandoff(session, dir string) string {
 	if session == "" {
 		return ""
 	}
-	matches, _ := filepath.Glob(filepath.Join(h.handoffFolder(cwd), "*-session-"+sessionSlug(session)+".md"))
+	matches, _ := filepath.Glob(filepath.Join(dir, "*-session-"+sessionSlug(session)+".md"))
 	if len(matches) == 0 {
 		return ""
 	}

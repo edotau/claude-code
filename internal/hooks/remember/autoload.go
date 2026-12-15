@@ -217,8 +217,8 @@ func (h *handler) newLoad(session string) memo.HandoffLoad {
 // retireOwnHandoff marks this session's compaction handoff superseded by itself at a prompt after the compaction: the
 // session kept going, so the handoff was its own resume point and is not left for the next session. A handoff another
 // start was offered stays with that session; a later compaction rewrites the file open.
-func (h *handler) retireOwnHandoff(session, cwd string) {
-	path := h.sessionHandoff(session, cwd)
+func (h *handler) retireOwnHandoff(session, dir string) {
+	path := h.sessionHandoff(session, dir)
 	if path == "" {
 		return
 	}

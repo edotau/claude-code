@@ -85,7 +85,7 @@ func ScreenDetached(ctx context.Context, opts Options, in event.HookInput) (int,
 	}
 	ctx, cancel := context.WithTimeout(ctx, screenChildBudget)
 	defer cancel()
-	res, err := h.promptCandidates(ctx, in)
+	res, err := h.promptCandidates(ctx, in, repoName(in.CWD))
 	if err != nil || len(res.Hits) == 0 {
 		return 0, err
 	}

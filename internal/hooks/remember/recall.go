@@ -25,8 +25,13 @@ const maxPromptNeighbors = 2
 // onPrompt settles a handoff offered at this session's start, retires its own compaction handoff, then recalls notes.
 func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
 	note, sysMsg := h.settleOffer(ctx, in.SessionID)
-	h.retireOwnHandoff(in.SessionID, in.CWD)
-	dec, err := h.recallPrompt(ctx, in)
+	root, repo := repoOf(in.CWD)
+	dir := h.handoffFolderAt(root)
+	if in.CWD == "" {
+		dir = h.handoffFolder("")
+	}
+	h.retireOwnHandoff(in.SessionID, dir)
+	dec, err := h.recallPrompt(ctx, in, repo)
 	if note != "" {
 		if dec.Action == event.ActionContext {
 			dec.AdditionalContext = note + "\n\n" + dec.AdditionalContext
@@ -44,8 +49,8 @@ func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookD
 }
 
 // recallPrompt recalls unseen active notes ranked by the prompt's keywords and repo, plus graph neighbors.
-func (h *handler) recallPrompt(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
-	res, err := h.promptCandidates(ctx, in)
+func (h *handler) recallPrompt(ctx context.Context, in event.HookInput, repo string) (event.HookDecision, error) {
+	res, err := h.promptCandidates(ctx, in, repo)
 	if err != nil || len(res.Hits) == 0 {
 		return allow(), err
 	}
@@ -55,12 +60,11 @@ func (h *handler) recallPrompt(ctx context.Context, in event.HookInput) (event.H
 }
 
 // promptCandidates is the prompt's keyword recall narrowed to direct matches and their relevant neighbors.
-func (h *handler) promptCandidates(ctx context.Context, in event.HookInput) (memo.RecallResult, error) {
+func (h *handler) promptCandidates(ctx context.Context, in event.HookInput, repo string) (memo.RecallResult, error) {
 	words := bank.Keywords(in.TypedPrompt())
 	if len(words) == 0 {
 		return memo.RecallResult{}, nil
 	}
-	_, repo := repoOf(in.CWD)
 	req := memo.RecallRequest{Query: strings.Join(words, " "), Repo: repo, Limit: h.opts.Limit + 2}
 	res, err := h.recall(ctx, req)
 	if err != nil {
