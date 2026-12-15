@@ -5,9 +5,11 @@ import { arr, isObject, str } from '../shared/host'
 export {
   DAG_CONTEXT_BLOCK_NAME,
   DAG_SESSION_PLAYBOOK,
+  hasExplicitDagIntent,
   installPiDagFlow,
   matchPromptPatterns,
   renderPatternCatalog,
+  scoreActionClauses,
 } from '../shared/pi_dag'
 
 // Concise single-agent concurrency pattern hint injected into <dag-enforced> prompts.

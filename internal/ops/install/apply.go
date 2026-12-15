@@ -133,6 +133,8 @@ func run(ctx context.Context, o Options, s *Step, prior []Step) {
 		err = build(ctx, o, s)
 	case KindCodesign:
 		err = codesign(ctx, o.CodesignID, s)
+	case KindMods:
+		err = installMods(ctx, o, s)
 	case KindSettings:
 		err = seedSettings(ctx, o, s)
 	case KindIndex:

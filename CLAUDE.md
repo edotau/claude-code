@@ -64,14 +64,15 @@ Dispatch with the roster types in `agents/` rather than generic built-ins (`rule
 ## Working guidelines
 
 - Lead with the result; no filler, praise, or hyperbole. State exact file paths, commands, and observations.
-- **Mandatory DAG execution above `LOW` complexity (`mods/dag-flow` strict mode + `hooks/guide`):** for 2+ independent
-  in-session lookups, code slices, or checks — and strictly for any `MEDIUM` (2+ packages or 3+ steps) or `HIGH`
-  (3+ packages, multi-wave edits, sweeps) task — execute as a barrier-free Go DAG via `harness` MCP `run_goroutines`
-  (`ctx_batch` or `run_script` with `read_only: true` for single-pass raw inspection), `claude-code graph split` +
-  disjoint worktree lanes, `claude-code workflow run`, or `claude-code agents dispatch --mode goroutines` (inspect or
-  toggle via `/dag [status | mode strict|advisory]`); use `verify_changes`, `fleet_sync`, and `worktree_lane`
-  (`/verify-changes`, `/fleet`, `/lane`, `/ultra-rotate`, `@slice:<sym>`, `@impact:<target>` in `mods/`) for deterministic
-  readiness, rollout, and lane actions.
+- **Automatic 1-thread (`main`) & multi-stage DAG execution (`mods/dag-flow` strict mode + `hooks/guide`):** within 1
+  thread (`main`, zero subagent overhead), default to in-process Go goroutine DAG execution via `run_goroutines`
+  (`mcp__harness-mods__run_goroutines` in Claude Code; `harness` MCP `run_goroutines` across all other agents, plus
+  `ctx_batch` or `run_script` with `read_only: true`) whenever 2+ independent reads, searches, codegraph slices, checks,
+  or disjoint-file steps overlap — even on `LOW`/`MEDIUM` prompts. Escalate to `claude-code graph split` + disjoint
+  worktree lanes, `claude-code workflow run`, or `claude-code agents dispatch --mode goroutines` for multi-package edits
+  and sweeps (inspect or toggle via `/dag [status | patterns | mode strict|advisory]`); use `verify_changes`,
+  `fleet_sync`, and `worktree_lane` (`/verify-changes`, `/fleet`, `/lane`, `/ultra-rotate`, `@slice:<sym>`,
+  `@impact:<target>` in `mods/`) for deterministic readiness, rollout, and lane actions.
 - Keep functions <= 50 lines, files <= 1200 lines, imports <= 25, nesting <= 4. A comment is one line <= 120 chars
   directly above a declaration (or the package doc), in the language's doc form; nothing inside blocks, trailing or
   multi-line (scan `stray-comment`). Other context goes in `memory/` or `docs/`.

@@ -29,9 +29,11 @@ import {
   DAG_SESSION_PLAYBOOK,
   formatPatternAction,
   formatPatternTag,
+  hasExplicitDagIntent,
   installPiDagFlow,
   matchPromptPatterns,
   renderPatternCatalog,
+  scoreActionClauses,
 } from './patterns'
 
 const DAG_BAND = 'dag-flow'
@@ -58,8 +60,8 @@ const ROTATE_FLAGS: ReadonlySet<string> = new Set([
 ])
 const TOKEN_SAFE = /^[A-Za-z0-9_./:#-]+$/
 const SETUP =
-  'in-session: run_goroutines (always on, trigger_rule/retries/XCom spill) + <dag-execution> prompt hint; ' +
-  'multi-agent: claude-code agents dispatch --brief defaults to --mode goroutines'
+  '1-thread (main): mcp__harness-mods__run_goroutines (always on, zero subagent overhead) + <dag-execution> hint; ' +
+  'multi-agent: claude-code graph split / workflow run / agents dispatch --mode goroutines'
 
 export type DagTopology = {
   readonly levels: readonly (readonly string[])[]
@@ -137,50 +139,64 @@ const DAG_SIGNALS: readonly string[] = [
   ' && ',
 ]
 
-// Classifies prompt complexity into low, medium, or high for automatic DAG enforcement.
-export const classifyDagComplexity = (prompt: string): DagComplexity => {
-  const cleaned = stripCodeSpans(prompt).trim()
-  if (cleaned.length < 50 || cleaned.startsWith('/')) return { tier: 'low', score: 0, reasons: [] }
-  let score = 0
-  const reasons: string[] = []
-  let listLines = 0
+const countListLines = (cleaned: string): number => {
+  let count = 0
   for (const rawLine of cleaned.split('\n')) {
-    const line = rawLine.trim()
-    if (/^(?:[-*]|\d+[.)])\s+/.test(line)) listLines++
+    if (/^(?:[-*]|\d+[.)])\s+/.test(rawLine.trim())) count++
   }
-  if (listLines >= 4) {
-    score += 3
-    reasons.push(`${listLines} list steps`)
-  } else if (listLines >= 2) {
-    score += 2
-    reasons.push(`${listLines} list steps`)
-  }
+  return count
+}
+
+const countPathTargets = (cleaned: string): number => {
   const paths = new Set<string>()
   for (const m of cleaned.matchAll(DAG_PATH_RE)) {
     const tok = m[0]
     if (tok !== undefined && tok !== '') paths.add(tok)
   }
-  if (paths.size >= 4) {
-    score += 3
-    reasons.push(`${paths.size} targets`)
-  } else if (paths.size >= 2) {
-    score += 2
-    reasons.push(`${paths.size} targets`)
-  } else if (paths.size === 1) {
+  return paths.size
+}
+
+const countDagSignals = (lower: string): number => {
+  let hits = 0
+  for (let i = 0; i < DAG_SIGNALS.length; i++) {
+    const sig = DAG_SIGNALS[i] ?? ''
+    if (sig !== '' && lower.includes(sig)) hits++
+  }
+  return hits
+}
+
+// Classifies prompt complexity into low, medium, or high for automatic 1-thread and multi-stage DAG execution.
+export const classifyDagComplexity = (prompt: string): DagComplexity => {
+  const cleaned = stripCodeSpans(prompt).trim()
+  if (cleaned.length < 32 || cleaned.startsWith('/')) return { tier: 'low', score: 0, reasons: [] }
+  let score = 0
+  const reasons: string[] = []
+  const listLines = countListLines(cleaned)
+  if (listLines >= 2) {
+    score += listLines >= 4 ? 3 : 2
+    reasons.push(`${listLines} list steps`)
+  }
+  const pathCount = countPathTargets(cleaned)
+  if (pathCount >= 2) {
+    score += pathCount >= 4 ? 3 : 2
+    reasons.push(`${pathCount} targets`)
+  } else if (pathCount === 1) {
     score += 1
   }
   const lower = cleaned.toLowerCase()
-  let sigHits = 0
-  for (let i = 0; i < DAG_SIGNALS.length; i++) {
-    const sig = DAG_SIGNALS[i] ?? ''
-    if (sig !== '' && lower.includes(sig)) sigHits++
+  const sigHits = countDagSignals(lower)
+  if (sigHits >= 1) {
+    score += Math.min(2, sigHits)
+    reasons.push(sigHits >= 2 ? `${sigHits} multi-step signals` : 'multi-step signal')
   }
-  if (sigHits >= 2) {
-    score += 2
-    reasons.push(`${sigHits} multi-step signals`)
-  } else if (sigHits === 1) {
+  if (hasExplicitDagIntent(lower)) {
     score += 1
-    reasons.push('multi-step signal')
+    reasons.push('explicit DAG intent')
+  }
+  const clauseScore = scoreActionClauses(lower)
+  if (clauseScore > 0) {
+    score += clauseScore
+    reasons.push('multi-action turn')
   }
   const tier: DagComplexityTier = score >= 5 ? 'high' : score >= 3 ? 'medium' : 'low'
   return { tier, score, reasons }
@@ -536,21 +552,22 @@ const dagTracker = (host: Host): DagController => {
       dagSatisfied = true
       return { allow: true }
     }
-    if (enforceMode !== 'strict' || turnTier === 'low' || dagSatisfied || enforcedOnce) return { allow: true }
+    if (enforceMode !== 'strict' || dagSatisfied || enforcedOnce) return { allow: true }
     const agentLimit = turnTier === 'high' ? 2 : 3
     const lookupLimit = turnTier === 'high' ? 3 : 4
-    if (call.name === 'Agent' || call.name === 'Task') {
+    if (turnTier !== 'low' && (call.name === 'Agent' || call.name === 'Task')) {
       agentSpawns++
       if (agentSpawns >= agentLimit) {
         enforcedOnce = true
         return {
           allow: false,
-          reason: `dag-flow (strict): ${turnTier}-complexity task requires DAG execution — batch independent steps in mcp__harness__run_goroutines (or ctx_batch / claude-code graph split / workflow run / agents dispatch --mode goroutines) instead of sequential subagent spawns.`,
+          reason: `dag-flow (strict): ${turnTier}-complexity task — batch independent steps in 1-thread mcp__harness-mods__run_goroutines (zero subagent overhead) or use ctx_batch / claude-code graph split / workflow run / agents dispatch --mode goroutines instead of sequential subagent spawns.`,
         }
       }
       return { allow: true }
     }
     const isLookup =
+      call.name === 'Read' ||
       call.name === 'Grep' ||
       call.name === 'Glob' ||
       (call.name === 'Bash' && isSequentialLookupCommand(str(body['command'])))
@@ -561,7 +578,7 @@ const dagTracker = (host: Host): DagController => {
         const hint = matchedPatterns.length > 0 ? ` Suggested: ${matchedPatterns[0]}.` : ''
         return {
           allow: false,
-          reason: `dag-flow (strict): ${turnTier}-complexity task requires DAG execution — batch independent searches and checks in mcp__harness__run_goroutines (read_only: true) or ctx_batch instead of sequential single calls.${hint}`,
+          reason: `dag-flow (strict): 1-thread main turn made ${seqLookups} sequential single-target reads/lookups — batch remaining independent reads, searches, slices, and checks in mcp__harness-mods__run_goroutines (read_only: true, zero subagent overhead) or ctx_batch.${hint}`,
         }
       }
     }
@@ -991,7 +1008,7 @@ const graphSubmitRewriter = (host: Host, tracker: DagController): SubmitRewrite 
     const recipes = matched.length > 0 ? `\nRecommended for this prompt: ${matched.join(' | ')}` : ''
     parts.push(
       `<dag-enforced tier="${cx.tier}" mode="${tracker.mode()}">\n` +
-        `Complexity threshold reached (${why}): execute independent lookups, slices, checks, and edits as a barrier-free DAG via mcp__harness__run_goroutines (or ctx_batch / run_script), or partition multi-package edits with claude-code graph split into disjoint worktree lanes / claude-code workflow run / agents dispatch --mode goroutines. Avoid sequential single-target loops.\n` +
+        `1-thread main DAG ready (${why}): execute independent reads, searches, slices, checks, and disjoint-file tasks concurrently in this single thread via mcp__harness-mods__run_goroutines (zero subagent overhead; or ctx_batch / run_script). Escalate to claude-code graph split worktree lanes, workflow run, or agents dispatch --mode goroutines only for multi-package edits or cross-model sweeps.\n` +
         `${DAG_PATTERN_HINT}${recipes}\n` +
         `</dag-enforced>`,
     )

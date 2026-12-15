@@ -7,8 +7,10 @@ export const DAG_CONTEXT_BLOCK_NAME = 'dagConcurrencyPatterns'
 
 // Built-in concurrency pattern playbook loaded into every session (Claude Code prompt.context and Pi system prompt).
 export const DAG_SESSION_PLAYBOOK =
-  'Default to barrier-free Go goroutine DAG execution via run_goroutines (zero subagent overhead) whenever 2+ lookups, ' +
-  'reads, checks, or edits can overlap. Match the task shape to the right pattern instead of sequential single calls:\n' +
+  'Within 1 thread (main conversation, zero subagent overhead), default to barrier-free Go goroutine DAG execution via ' +
+  'run_goroutines (mcp__harness-mods__run_goroutines in Claude Code; run_goroutines on Pi / harness MCP) whenever 2+ ' +
+  'reads, lookups, codegraph slices, checks, or disjoint-file steps can overlap. Match the task shape instead of ' +
+  'sequential single calls:\n' +
   '- Zero-fork inspection: use in-process read, grep, glob, slice, and select (read_only: true) instead of spawning shell commands.\n' +
   '- First-win race: set race_group + first_k: 1 + trigger_rule: "first_success" to fire multiple lookup paths and cancel slower losers.\n' +
   '- 1-turn Map-Reduce: scout items with glob/grep -> fan out via over: "<scout>" ($item / CODEMODE_ITEM) -> reduce via select (flatten, unique, keys).\n' +
@@ -16,7 +18,7 @@ export const DAG_SESSION_PLAYBOOK =
   '- Quorum consensus: set trigger_rule: "quorum" + quorum: K to unblock downstream once K independent checks pass.\n' +
   '- RW path leases & dedupe: declare reads (shared) vs owns (exclusive) for safe reader/writer concurrency and dedupe_key: "auto" for singleflight.\n' +
   '- Bulkheads & turn-overlap futures: isolate cpu/io/proc/llm via pool + pool_limits; use detach: true -> await_id to overlap slow builds/tests across turns.\n' +
-  '- Multi-package edits: partition with claude-code graph split into disjoint worktree lanes (/lane), workflow run, or agents dispatch --mode goroutines.'
+  '- Multi-package edits (escalate only when needed): partition with claude-code graph split into disjoint worktree lanes (/lane), workflow run, or agents dispatch --mode goroutines.'
 
 // Concise guidelines attached directly to the run_goroutines tool definition on Pi sessions.
 export const PI_GOROUTINES_GUIDELINES: readonly string[] = [
@@ -85,15 +87,46 @@ export const renderPatternCatalog = (): string =>
     '  9. Multi-package lanes      claude-code graph split + /lane / workflow run / agents dispatch --mode goroutines',
   ].join('\n')
 
-const PI_LOOKUP_TOOLS: ReadonlySet<string> = new Set(['grep', 'find', 'glob'])
+const PI_LOOKUP_TOOLS: ReadonlySet<string> = new Set(['read', 'grep', 'find', 'glob'])
 const PI_DAG_TOOLS: ReadonlySet<string> = new Set(['run_goroutines', 'ctx_batch', 'run_script'])
+const EXPLICIT_DAG_TERMS: readonly string[] = ['run_goroutines', 'goroutines', 'in parallel', 'concurrently', 'fan out', 'fan-out']
+const CLAUSE_CONNECTORS: readonly string[] = [' and ', ' also ', ' then ', ' plus ', '; ']
+const ACTION_VERB_RE = /\b(?:check|inspect|verify|read|search|find|trace|compare|update|fix|install|test|build|validate|review|optimize|simplify|ensure)\b/g
+
+// Reports whether a lowercased prompt explicitly asks for goroutines, parallel, or DAG execution.
+export const hasExplicitDagIntent = (lower: string): boolean => {
+  for (let i = 0; i < EXPLICIT_DAG_TERMS.length; i++) {
+    const term = EXPLICIT_DAG_TERMS[i] ?? ''
+    if (term !== '' && lower.includes(term)) return true
+  }
+  return /\bdag\b/.test(lower)
+}
+
+// Scores compound 1-thread prose prompts that combine multiple action verbs across clause connectors.
+export const scoreActionClauses = (lower: string): number => {
+  let connHits = 0
+  for (let i = 0; i < CLAUSE_CONNECTORS.length; i++) {
+    const conn = CLAUSE_CONNECTORS[i] ?? ''
+    if (conn !== '' && lower.includes(conn)) connHits++
+  }
+  if (connHits === 0) return 0
+  const verbs = new Set<string>()
+  for (const m of lower.matchAll(ACTION_VERB_RE)) {
+    const tok = m[0]
+    if (tok !== undefined && tok !== '') verbs.add(tok)
+  }
+  if (lower.includes('make sure')) verbs.add('make sure')
+  if ((connHits >= 1 && verbs.size >= 3) || (connHits >= 2 && verbs.size >= 2)) return 3
+  return connHits >= 1 && verbs.size >= 2 ? 2 : 0
+}
 
 const isPiHighPrompt = (text: string): 'low' | 'medium' | 'high' => {
   const s = text.trim()
-  if (s.length < 50 || s.startsWith('/')) return 'low'
+  if (s.length < 32 || s.startsWith('/')) return 'low'
+  const lower = s.toLowerCase()
   const hits = matchPromptPatterns(s).length
   const pathHits = (s.match(/(?:internal|cmd|mods|skills|rules|docs)\/[A-Za-z0-9_./*-]+/g) ?? []).length
-  const score = hits * 2 + Math.min(3, pathHits)
+  const score = hits * 2 + Math.min(3, pathHits) + (hasExplicitDagIntent(lower) ? 1 : 0) + scoreActionClauses(lower)
   return score >= 5 ? 'high' : score >= 3 ? 'medium' : 'low'
 }
 
@@ -151,14 +184,14 @@ export const installPiDagFlow = (pi: ExtensionAPI): void => {
       st.satisfied = true
       return undefined
     }
-    if (st.mode !== 'strict' || st.tier === 'low' || st.satisfied || st.enforcedOnce) return undefined
+    if (st.mode !== 'strict' || st.satisfied || st.enforcedOnce) return undefined
     if (!PI_LOOKUP_TOOLS.has(event.toolName)) return undefined
     if (++st.seqLookups < (st.tier === 'high' ? 3 : 4)) return undefined
     st.enforcedOnce = true
     const hint = st.matched.length > 0 ? ` Suggested: ${st.matched[0]}.` : ''
     return {
       block: true,
-      reason: `dag-flow (strict): batch independent lookups in run_goroutines (read_only: true) instead of sequential ${event.toolName} calls.${hint}`,
+      reason: `dag-flow (strict): 1-thread main turn made ${st.seqLookups} sequential ${event.toolName} calls — batch remaining independent reads/lookups in run_goroutines (read_only: true, zero subagent overhead).${hint}`,
     }
   })
   registerPiDagCommand(pi, st)

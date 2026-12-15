@@ -54,7 +54,7 @@ TOOLS           ?= rg jq gh rclone restic
 
 # Shell snippets shared by recipes.
 SHA256       = sha256() { if command -v sha256sum >/dev/null; then sha256sum "$$1"; else shasum -a 256 "$$1"; fi | cut -d' ' -f1; };
-CHECK_WHAT   = case "$(WHAT)" in go|md|settings|all) ;; *) echo "WHAT must be go|md|settings|all"; exit 1 ;; esac
+CHECK_WHAT   = case "$(WHAT)" in go|mods|md|settings|all) ;; *) echo "WHAT must be go|mods|md|settings|all"; exit 1 ;; esac
 
 # =============================================================================
 # HELP
@@ -424,11 +424,11 @@ desktop:  ## macOS: dedupe URL handlers, wrap Desktop sessions; DRY_RUN=1
 # QUALITY
 # =============================================================================
 # One lint per kind (`make lint-<kind>`); WHAT narrows to one language, SKIP=a,b drops kinds.
-LINT_WHAT  := go quality shell help docs settings
+LINT_WHAT  := go quality mods shell help docs settings
 WHAT       ?= all
 SKIP       ?=
 C_COMMA    := ,
-LINT_KINDS := $(filter-out $(subst $(C_COMMA), ,$(SKIP)),$(or $(if $(filter go,$(WHAT)),go quality),$(if $(filter md,$(WHAT)),docs),$(filter $(WHAT),settings),$(LINT_WHAT)))
+LINT_KINDS := $(filter-out $(subst $(C_COMMA), ,$(SKIP)),$(or $(if $(filter go,$(WHAT)),go quality),$(if $(filter mods,$(WHAT)),mods),$(if $(filter md,$(WHAT)),docs),$(filter $(WHAT),settings),$(LINT_WHAT)))
 FMT_WHAT   := go settings memory docs index graph skills
 FMT_KINDS  := $(filter-out $(subst $(C_COMMA), ,$(SKIP)),$(if $(filter all,$(WHAT)),$(FMT_WHAT),$(if $(filter md,$(WHAT)),docs,$(subst $(C_COMMA), ,$(WHAT)))))
 LINT_PRE   := $(if $(AUDIT_INNER),,compile)
@@ -465,6 +465,7 @@ lint-%: $(LINT_PRE)
 			CGO_ENABLED=0 GOOS="$$cross" $(GO) vet $(PKGS); \
 		else gofmt -w cmd internal; fi ;; \
 	quality) $(RUN) graph check --exit-code ;; \
+	mods) $(RUN) doctor mods mods-tools ;; \
 	shell) for f in $$(git ls-files '*.sh'); do bash -n "$$f"; done ;; \
 	help) ;; \
 	docs) if [ "$(CHECK)" = 1 ]; then $(RUN) plan lint; fi ;; \

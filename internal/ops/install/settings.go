@@ -103,14 +103,24 @@ func generateSeed(ctx context.Context, o Options, s *Step) ([]byte, error) {
 // modsDir is <config dir>/mods when it holds the mods plugin, else "": a session the launcher does not start
 // (desktop app, cloud, ssh) loads the plugin only from the settings env, since nothing sets its process env.
 func modsDir(o Options) string {
-	dir, err := filepath.Abs(filepath.Join(o.ConfigDir, "mods")) // the host takes absolute plugin folders only
+	dir, err := filepath.Abs(filepath.Join(o.ConfigDir, "mods"))
 	if err != nil {
 		return ""
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".claude-plugin", "plugin.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, ".claude-plugin", "plugin.json")); err == nil {
+		return dir
+	}
+	if o.Root == "" {
 		return ""
 	}
-	return dir
+	if _, err := os.Stat(filepath.Join(o.Root, "mods", ".claude-plugin", "plugin.json")); err != nil {
+		return ""
+	}
+	own := classify(o.Root, dir)
+	if !own.exists || own.ours || o.Replace {
+		return dir
+	}
+	return ""
 }
 
 // layerSettings is raw with each top-level key and env entry the seed has and raw lacks, keys in the schema's order.

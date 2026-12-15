@@ -105,7 +105,7 @@ func Rows(steps []Step, base string) []installRow {
 }
 
 func sameOutcome(a, b Step) bool {
-	return a.Kind == b.Kind && a.Kind != KindLink && a.Kind != KindPlugin && a.Status == b.Status && a.Status != Failed &&
+	return a.Kind == b.Kind && a.Kind != KindLink && a.Kind != KindPlugin && a.Kind != KindMods && a.Status == b.Status && a.Status != Failed &&
 		a.Reason == b.Reason && filepath.Dir(a.Path) == filepath.Dir(b.Path)
 }
 
@@ -146,6 +146,11 @@ func installLabel(s Step, base string) string {
 		return s.Name + " index"
 	case KindPlugin:
 		return s.Name + " plugin"
+	case KindMods:
+		if label != "" {
+			return label + " (harness-mods)"
+		}
+		return "harness-mods"
 	}
 	if label == "" {
 		return s.Name
@@ -164,7 +169,9 @@ const geminiRulesHeader = "Paths below are relative to `~/.claude`. Read deeper 
 	"  `curl`, `stat`, `jq`) with `rtk`; keep `claude-code`, `git grep`, and `gofmt -l` bare.\n" +
 	"- **Shell (`bash` / `sh`):** run shell commands under `bash` or POSIX `sh` (never `zsh`); when a host tool\n" +
 	"  hardcodes `zsh` (e.g. Antigravity `run_command`), wrap commands in `bash -c '...'` / `sh -c '...'` or use\n" +
-	"  MCP `run_script` / `ctx_execute` (`language: \"bash\"`).\n\n"
+	"  MCP `run_script` / `ctx_execute` (`language: \"bash\"`).\n" +
+	"- **1-thread Goroutines DAG (`run_goroutines`):** within the main thread, batch 2+ independent reads, searches,\n" +
+	"  codegraph slices, or checks concurrently via `harness` MCP `run_goroutines` (zero subagent overhead).\n\n"
 
 // SkillLinks names one link per skill directory (a directory holding SKILL.md) under root/skills.
 func SkillLinks(root string) ([]Link, error) {

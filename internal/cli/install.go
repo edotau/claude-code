@@ -87,11 +87,15 @@ func fillInstallDefaults(a *installArgs) error {
 	if err != nil {
 		return err
 	}
-	if a.opts.BinDir == "" {
-		a.opts.BinDir = filepath.Join(home, ".local", "bin")
-	}
 	if a.opts.ConfigDir == "" {
 		a.opts.ConfigDir = paths.ConfigDir()
+	}
+	if a.opts.BinDir == "" {
+		if cfgBin := filepath.Join(a.opts.ConfigDir, "bin"); regularFile(filepath.Join(cfgBin, "claude-code")) {
+			a.opts.BinDir = cfgBin
+		} else {
+			a.opts.BinDir = filepath.Join(home, ".local", "bin")
+		}
 	}
 	a.opts.BackupDir = filepath.Join(a.opts.ConfigDir, "state", "backups", "settings")
 	a.opts.Plugins = install.TemplatePlugins()

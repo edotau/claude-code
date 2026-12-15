@@ -197,16 +197,17 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	if in.Event == event.InstructionsLoaded {
 		return allow, h.recordLoaded(ctx, in)
 	}
+	preDag := h.preToolDagGuidance(in)
 	req, ok := h.buildRequest(in)
 	if !ok {
-		return allow, nil
+		return withExtraGuidance(allow, preDag), nil
 	}
 	manifest := h.resolveManifest(in.CWD)
 	window, unseenPaths, ok := h.resolveWindow(in, manifest, &req)
 	if !ok {
-		return allow, nil
+		return withExtraGuidance(allow, preDag), nil
 	}
-	extra := joinGuideBlocks(h.expandGraphTokens(ctx, in), h.dagGuidance(in, window, req.Exclude))
+	extra := joinGuideBlocks(h.expandGraphTokens(ctx, in), h.dagGuidance(in, window, req.Exclude), preDag)
 	idx, err := h.openIndexWithManifest(ctx, manifest)
 	if idx == nil {
 		return withExtraGuidance(allow, extra), err

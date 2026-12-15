@@ -33,6 +33,7 @@ type Kind string
 const (
 	KindBuild    Kind = "build"
 	KindCodesign Kind = "codesign"
+	KindMods     Kind = "mods"
 	KindSettings Kind = "settings"
 	KindIndex    Kind = "index"
 	KindHooks    Kind = "hooks"
@@ -110,6 +111,7 @@ func Plan(o Options) []Step {
 	for _, b := range o.binaries() {
 		steps = append(steps, planBuild(o, b)...)
 	}
+	steps = append(steps, planMods(o)...)
 	steps = append(steps, planSettings(o))
 	steps = append(steps, planPlugins(o)...)
 	steps = append(steps, planIndexes(o)...)
