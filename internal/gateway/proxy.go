@@ -462,6 +462,7 @@ func withSnapshot(cfg ladder.Config, snap *overlaySnapshot, stateDir string) lad
 	cfg.MaxOutput = func(t route.Resolved) int { return cat.MaxOutput(t.Model) }
 	cfg.SchemaDrop = func(t route.Resolved) []string { return cat.SchemaDrop(t.Model) }
 	cfg.ContentParts = func(t route.Resolved) bool { return cat.ContentParts(t.Model) }
+	cfg.TextCalls = func(t route.Resolved) bool { return cat.TextCalls(t.Model) }
 	return cfg
 }
 

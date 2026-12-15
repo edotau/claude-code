@@ -737,7 +737,7 @@ func (c *incrementalConsolidator) finalize(ctx context.Context, parts []workflow
 		}, nil
 	}
 	gateRep, err := lane.Consolidate(ctx, lane.CollectOptions{
-		Dir: c.dir, Format: "make format", Lint: "go vet ./...", Test: "go build ./...",
+		Dir: c.dir, Format: treeFormat, Lint: "go vet ./...", Test: "go build ./...",
 	}, nil)
 	return subagents.Consolidation{
 		Schema: subagents.ConsolidationSchema, Status: st,
@@ -931,6 +931,9 @@ func resolveBriefRoute(ctx context.Context, b subagents.Brief, df dispatchFlags)
 	return plan, err
 }
 
+// treeFormat formats what the leaves changed and nothing outside the collector, such as the agents' home configs.
+const treeFormat = "make format WHAT=go,docs"
+
 func fanOutConsolidator(mgr *lane.Pool, collectorDir, base string) func(context.Context, []workflow.Part) (subagents.Consolidation, error) {
 	return func(ctx context.Context, parts []workflow.Part) (subagents.Consolidation, error) {
 		dir := collectorDir
@@ -949,7 +952,7 @@ func fanOutConsolidator(mgr *lane.Pool, collectorDir, base string) func(context.
 		defer release()
 		leaves := partsToCollectLeaves(parts)
 		opts := lane.CollectOptions{
-			Dir: dir, Format: "make format", Lint: "go vet ./...", Test: "go build ./...",
+			Dir: dir, Format: treeFormat, Lint: "go vet ./...", Test: "go build ./...",
 			Redispatch: func(rctx context.Context, index int, _ subagents.MergeConflict, newBase string) (lane.CollectLeaf, error) {
 				p, err := parts[index].Rerun(rctx, newBase)
 				if err != nil {

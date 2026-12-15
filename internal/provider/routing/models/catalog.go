@@ -35,8 +35,10 @@ type ModelMeta struct {
 	// NoStore marks a chat endpoint that rejects the `store` field with 400.
 	NoStore bool `json:"no_store,omitempty"`
 	// ContentParts marks a chat endpoint that answers with content as typed parts.
-	ContentParts bool     `json:"content_parts,omitempty"`
-	Aliases      []string `json:"aliases,omitempty"`
+	ContentParts bool `json:"content_parts,omitempty"`
+	// TextCalls marks a model that at times writes a tool call as text, or sends one in the same chunk as its reasoning.
+	TextCalls bool     `json:"text_calls,omitempty"`
+	Aliases   []string `json:"aliases,omitempty"`
 }
 
 // Catalog is immutable after construction; cli is keyed by agent and name. Returned rows and alias slices are copies.
@@ -204,6 +206,12 @@ func (c *Catalog) SchemaDrop(id route.ModelID) []string {
 func (c *Catalog) ContentParts(id route.ModelID) bool {
 	row, _ := c.Lookup(id)
 	return row.ContentParts
+}
+
+// TextCalls says whether a model at times writes a tool call as text; false for an unknown model.
+func (c *Catalog) TextCalls(id route.ModelID) bool {
+	row, _ := c.Lookup(id)
+	return row.TextCalls
 }
 
 // IDs returns canonical model IDs in lexical order.

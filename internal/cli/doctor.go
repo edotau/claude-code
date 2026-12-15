@@ -229,7 +229,11 @@ func doctorAreaChecks(opts doctor.Options, hookTelemetry *doctor.HookTelemetry) 
 
 // checkAgentHooks plans the other agents' hook files and reports each as current or out of date; it writes nothing.
 func checkAgentHooks(ctx context.Context) []doctor.Finding {
-	steps, err := agentHookSteps(ctx, paths.ConfigDir(), "all", true)
+	root, binDir, err := installedHome()
+	var steps []install.Step
+	if err == nil {
+		steps, err = agentHookSteps(ctx, root, binDir, "all", true)
+	}
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.StatusWarn, Summary: "agent hook files not checked", Detail: err.Error()}}
 	}
@@ -247,8 +251,7 @@ func checkAgentHooks(ctx context.Context) []doctor.Finding {
 
 // checkAgentSync dry-runs SyncAgentHarnessWith and reports any drifted instruction, subagent, rule, MCP, or shim file.
 func checkAgentSync(ctx context.Context) []doctor.Finding {
-	root := paths.ConfigDir()
-	binDir, err := resolvedExecutableBinDir()
+	root, binDir, err := installedHome()
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.StatusWarn, Summary: "agent sync not checked", Detail: err.Error()}}
 	}

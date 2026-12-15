@@ -66,6 +66,9 @@
           "content_parts": {
             "type": "boolean"
           },
+          "text_calls": {
+            "type": "boolean"
+          },
           "aliases": {
             "type": [
               "null",

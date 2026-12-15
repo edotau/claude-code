@@ -268,6 +268,7 @@ so validation, diffing, code generation, and row expansion operate on one fixed 
                     "efforts": [],
                     "no_store": false,
                     "content_parts": false,
+                    "text_calls": false,
                     "schema_drop": []
                   },
                   "tools_supported": true,

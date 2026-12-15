@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/proxy/dialect"
+	"github.com/edotau/claude-code/internal/proxy/msg"
 	"github.com/edotau/claude-code/internal/proxy/upstream"
 )
 
@@ -97,6 +98,8 @@ type Config struct {
 	SchemaDrop func(route.Resolved) []string
 	// ContentParts says a hop's model answers with content as typed parts (ModelMeta.ContentParts); nil relays as sent.
 	ContentParts func(route.Resolved) bool
+	// TextCalls says a hop's model may write a tool call as text (ModelMeta.TextCalls); nil makes no call from text.
+	TextCalls func(route.Resolved) bool
 	// OnUnserved runs when the upstream classifies a model call as deprecated or unserved; nil skips matrix updates.
 	OnUnserved func(route.Resolved, *upstream.CallError)
 	// OnLimitHit runs on every 429 or quota answer, report-only, so real limit shapes get recorded; nil skips it.
@@ -442,11 +445,11 @@ func (w *Walker) exchange(
 	var relayed loss.Report
 	var ce *upstream.CallError
 	var firstAt time.Time
-	plain := src.Wire() == dst.Wire() && w.cfg.ContentParts != nil && w.cfg.ContentParts(target)
+	tools, plain := w.replyShape(src, dst, target, call.Body)
 	if call.Stream {
-		usage, relayed, firstAt, ce = relayStream(ctx, src, dst, resp, out, plain, w.cfg.Now)
+		usage, relayed, firstAt, ce = relayStream(ctx, src, dst, resp, out, plain, w.cfg.Now, tools...)
 	} else {
-		usage, relayed, firstAt, ce = relayBuffered(src, dst, resp, out, plain, w.cfg.Now)
+		usage, relayed, firstAt, ce = relayBuffered(src, dst, resp, out, plain, w.cfg.Now, tools...)
 	}
 	res.Usage = mergeUsage(res.Usage, usage)
 	if ce == nil && w.subscription(target) { // after the relay, so a stored reading never delays the first byte
@@ -528,9 +531,21 @@ func withModel(body []byte, wire route.Wire, model route.ModelID) []byte {
 	return dialect.WithTopLevelModel(body, model)
 }
 
+// replyShape returns the offered tools when the model may write a call as text, and whether to write the reply again.
+func (w *Walker) replyShape(src, dst dialect.Codec, target route.Resolved, body []byte) ([]msg.ToolDef, bool) {
+	same := src.Wire() == dst.Wire()
+	if w.cfg.TextCalls != nil && w.cfg.TextCalls(target) {
+		if req, _, err := src.DecodeRequest(body); err == nil {
+			return req.Tools, same
+		}
+	}
+	return nil, same && w.cfg.ContentParts != nil && w.cfg.ContentParts(target)
+}
+
 // relayBuffered relays one whole reply; plain writes a same-wire reply again in the wire's plain shape.
 func relayBuffered(
 	src, dst dialect.Codec, resp *upstream.Response, out *clientWriter, plain bool, now func() time.Time,
+	tools ...msg.ToolDef,
 ) (meter.Usage, loss.Report, time.Time, *upstream.CallError) {
 	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBufferedBody+1))
@@ -545,9 +560,9 @@ func relayBuffered(
 	if decoded, _, err := dst.DecodeResponse(data); err == nil {
 		usage = decoded.Usage
 	}
-	body, rep, err := dialect.TranslateResponse(dst, src, data)
+	body, rep, err := dialect.TranslateResponse(dst, src, data, tools...)
 	if plain && resp.StatusCode < 300 {
-		body, rep, err = dialect.NormalizeResponse(dst, data)
+		body, rep, err = dialect.NormalizeResponse(dst, data, tools...)
 	}
 	if err != nil {
 		return usage, rep, firstAt, &upstream.CallError{Kind: upstream.ErrUpstream, Reason: "translate_response", Cause: err}

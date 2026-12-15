@@ -221,7 +221,7 @@ func (kw *keepaliveWriter) Close() {
 // relayStream pipes one upstream SSE body to the client in its wire; cancel or a client write error settles partial.
 func relayStream(
 	ctx context.Context, src, dst dialect.Codec, resp *upstream.Response,
-	out *clientWriter, plain bool, now func() time.Time,
+	out *clientWriter, plain bool, now func() time.Time, tools ...msg.ToolDef,
 ) (meter.Usage, loss.Report, time.Time, *upstream.CallError) {
 	var usage meter.Usage
 	var firstAt time.Time
@@ -240,9 +240,9 @@ func relayStream(
 	var rep loss.Report
 	var err error
 	if plain {
-		rep, err = dialect.NormalizeStream(dst, tap, kw)
+		rep, err = dialect.NormalizeStream(dst, tap, kw, tools...)
 	} else {
-		rep, err = dialect.TranslateStream(dst, src, tap, kw)
+		rep, err = dialect.TranslateStream(dst, src, tap, kw, tools...)
 	}
 	kw.Close()
 	closeErr := resp.Body.Close()

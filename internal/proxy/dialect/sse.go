@@ -20,22 +20,22 @@ func StreamLosses(stream any) loss.Report {
 	return loss.Report{}
 }
 
-// TranslateStream flushes each write; cross-wire decoding closes r when it implements io.Closer.
-func TranslateStream(src, dst Codec, r io.Reader, w io.Writer) (rep loss.Report, err error) {
+// TranslateStream flushes each write and closes r across wires; tools are the offered ones a model may call in text.
+func TranslateStream(src, dst Codec, r io.Reader, w io.Writer, tools ...msg.ToolDef) (rep loss.Report, err error) {
 	if src.Wire() == dst.Wire() {
 		return rep, relaySameWire(src, r, w)
 	}
-	return recodeStream(src, dst, r, w)
+	return recodeStream(src, dst, r, w, tools)
 }
 
 // NormalizeStream decodes a stream and writes it again on its own wire (see NormalizeResponse).
-func NormalizeStream(c Codec, r io.Reader, w io.Writer) (loss.Report, error) {
-	rep, err := recodeStream(c, c, r, w)
+func NormalizeStream(c Codec, r io.Reader, w io.Writer, tools ...msg.ToolDef) (loss.Report, error) {
+	rep, err := recodeStream(c, c, r, w, tools)
 	shared.Note(&rep, c.Wire(), "stream.content", loss.Degraded, "reply written again in the wire's plain shape")
 	return rep, err
 }
 
-func recodeStream(src, dst Codec, r io.Reader, w io.Writer) (rep loss.Report, err error) {
+func recodeStream(src, dst Codec, r io.Reader, w io.Writer, tools []msg.ToolDef) (rep loss.Report, err error) {
 	dec, enc := src.NewStreamDecoder(r), dst.NewStreamEncoder(w)
 	defer func() {
 		rep = rep.With(StreamLosses(dec).Items...).With(StreamLosses(enc).Items...)
@@ -48,19 +48,22 @@ func recodeStream(src, dst Codec, r io.Reader, w io.Writer) (rep loss.Report, er
 			err = flushErr
 		}
 	}()
+	written := textCall{tools: tools}
 	for {
-		ev, readErr := dec.Next()
+		next, readErr := dec.Next()
 		if shared.IsEOF(readErr) {
 			return rep, nil
 		}
 		if readErr != nil {
 			return rep, readErr
 		}
-		if !portableEvent(&ev, src.Wire(), dst.Wire(), &rep) {
-			continue
-		}
-		if err = enc.Write(ev); err != nil {
-			return rep, err
+		for _, ev := range written.pass(next) {
+			if !portableEvent(&ev, src.Wire(), dst.Wire(), &rep) {
+				continue
+			}
+			if err = enc.Write(ev); err != nil {
+				return rep, err
+			}
 		}
 		if err = enc.Flush(); err != nil {
 			return rep, err

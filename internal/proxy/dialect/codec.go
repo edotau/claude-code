@@ -75,25 +75,25 @@ func TranslateRequest(src, dst Codec, raw []byte) ([]byte, loss.Report, error) {
 }
 
 // TranslateResponse preserves same-wire responses byte-for-byte, before any decoding.
-func TranslateResponse(src, dst Codec, raw []byte) ([]byte, loss.Report, error) {
+func TranslateResponse(src, dst Codec, raw []byte, tools ...msg.ToolDef) ([]byte, loss.Report, error) {
 	if src.Wire() == dst.Wire() {
 		return raw, loss.Report{}, nil
 	}
-	return recodeResponse(src, dst, raw)
+	return recodeResponse(src, dst, raw, tools)
 }
 
 // NormalizeResponse decodes a reply and writes it again on its own wire, for a model whose reply shape clients reject.
-func NormalizeResponse(c Codec, raw []byte) ([]byte, loss.Report, error) {
-	out, rep, err := recodeResponse(c, c, raw)
+func NormalizeResponse(c Codec, raw []byte, tools ...msg.ToolDef) ([]byte, loss.Report, error) {
+	out, rep, err := recodeResponse(c, c, raw, tools)
 	shared.Note(&rep, c.Wire(), "response.content", loss.Degraded, "reply written again in the wire's plain shape")
 	return out, rep, err
 }
 
-func recodeResponse(src, dst Codec, raw []byte) ([]byte, loss.Report, error) {
+func recodeResponse(src, dst Codec, raw []byte, tools []msg.ToolDef) ([]byte, loss.Report, error) {
 	resp, rep, err := src.DecodeResponse(raw)
 	if err != nil {
 		return nil, rep, err
 	}
-	out, enc, err := dst.EncodeResponse(resp)
+	out, enc, err := dst.EncodeResponse(withWrittenCall(resp, tools))
 	return out, rep.With(enc.Items...), err
 }

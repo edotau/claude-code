@@ -216,18 +216,32 @@ func resolvedExecutableBinDir() (string, error) {
 	return filepath.Dir(exe), nil
 }
 
+// installedHome is the checkout and binaries the agents' home files point at: the main ones, never a lane's.
+func installedHome() (root, binDir string, err error) {
+	root = paths.ConfigDir()
+	if common, gitErr := paths.GitCommonDir(root); gitErr == nil && filepath.Base(common) == ".git" {
+		root = filepath.Dir(common)
+	}
+	if bin := filepath.Join(root, "bin"); regularFile(filepath.Join(bin, ".hookd")) && regularFile(filepath.Join(bin, "claude-code")) {
+		return root, bin, nil
+	}
+	binDir, err = resolvedExecutableBinDir()
+	return root, binDir, err
+}
+
+func regularFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
 // agentHookSteps syncs the named agent's hook file, or every agent's for "all", to the hook binary beside this one.
-func agentHookSteps(ctx context.Context, root, agent string, dryRun bool) ([]install.Step, error) {
+func agentHookSteps(ctx context.Context, root, binDir, agent string, dryRun bool) ([]install.Step, error) {
 	files := agentHookFiles()
 	if agent != "all" {
 		files = slices.DeleteFunc(files, func(h install.AgentHooks) bool { return string(h.Agent) != agent })
 		if len(files) == 0 {
 			return nil, fmt.Errorf("invalid --agent %q (want all|codex|copilot|gemini|opencode)", agent)
 		}
-	}
-	binDir, err := resolvedExecutableBinDir()
-	if err != nil {
-		return nil, err
 	}
 	opts := install.Options{
 		Root:       root,
@@ -257,7 +271,10 @@ func runAgentsSync(ctx context.Context, args []string, streams verb.IO) int {
 	if code := verb.CheckTextJSON(streams, "agents sync", pos, *format); code != -1 {
 		return code
 	}
-	root := paths.ConfigDir()
+	root, binDir, err := installedHome()
+	if err != nil {
+		return verb.FailRuntime(streams, "agents sync", err)
+	}
 	links, err := install.SkillLinks(root)
 	if err != nil {
 		return verb.FailRuntime(streams, "agents sync", err)
@@ -266,13 +283,9 @@ func runAgentsSync(ctx context.Context, args []string, streams verb.IO) int {
 	if !*dryRun {
 		steps = install.ApplyLinks(ctx, root, links, *replace)
 	}
-	binDir, err := resolvedExecutableBinDir()
-	if err != nil {
-		return verb.FailRuntime(streams, "agents sync", err)
-	}
 	steps = append(steps, install.SyncAgentHarnessWith(root, binDir, filepath.Join(root, "state", "backups", "settings"), *agent, *dryRun)...)
 	steps = append(steps, syncDatabricksVendorSteps(ctx, *agent, *dryRun, false)...)
-	hooks, err := agentHookSteps(ctx, root, *agent, *dryRun)
+	hooks, err := agentHookSteps(ctx, root, binDir, *agent, *dryRun)
 	if err != nil {
 		return verb.FailRuntime(streams, "agents sync", err)
 	}
