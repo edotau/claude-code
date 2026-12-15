@@ -124,8 +124,8 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	return decision, nil
 }
 
+// inbox formats unread peer messages; gemini PostToolUse drops AdditionalContext, so its cursor is left unconsumed.
 func (h *handler) inbox(in event.HookInput) string {
-	// Gemini/Antigravity PostToolUse drops AdditionalContext, so skip consuming its cursor there.
 	if h.store == nil || h.agent == "" || (h.agent == "gemini" && in.Event == event.PostToolUse) {
 		return ""
 	}
