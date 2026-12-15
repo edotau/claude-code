@@ -91,12 +91,8 @@ func cliArgv(spec subagents.LaunchSpec, model *modelRef) []string {
 	return append(argv, promptText(spec))
 }
 
-// cliEnv stamps OPENCODE_AUTO_APPROVE when tools run under --auto, and writes permission rules when restricted.
-func cliEnv(env []string, spec subagents.LaunchSpec) ([]string, error) {
-	restricted := !spec.Tools || spec.ReadOnly || len(spec.AllowedTools) > 0 || len(spec.DisallowedTools) > 0
-	if !restricted {
-		return append(withoutNames(env, autoApproveEnv), autoApproveEnv+"=1"), nil
-	}
+// decodeInlineConfig extracts OPENCODE_CONFIG_CONTENT from env as a mutable JSON object map.
+func decodeInlineConfig(env []string) (map[string]any, error) {
 	cfg := map[string]any{}
 	for _, kv := range env {
 		if v, ok := strings.CutPrefix(kv, configEnv+"="); ok && strings.TrimSpace(v) != "" {
@@ -105,8 +101,28 @@ func cliEnv(env []string, spec subagents.LaunchSpec) ([]string, error) {
 			}
 		}
 	}
-	delete(cfg, "permission")
-	cfg["permissions"] = toolRules(spec)
+	return cfg, nil
+}
+
+// cliEnv stamps OPENCODE_AUTO_APPROVE, enables built-in formatters on writable runs, and writes permission rules.
+func cliEnv(env []string, spec subagents.LaunchSpec) ([]string, error) {
+	writable := spec.Tools && !spec.ReadOnly
+	restricted := !spec.Tools || spec.ReadOnly || len(spec.AllowedTools) > 0 || len(spec.DisallowedTools) > 0
+	cfg, err := decodeInlineConfig(env)
+	if err != nil {
+		return nil, err
+	}
+	_, hasFmt := cfg["formatter"]
+	if !restricted && (!writable || hasFmt) {
+		return append(withoutNames(env, autoApproveEnv), autoApproveEnv+"=1"), nil
+	}
+	if restricted {
+		delete(cfg, "permission")
+		cfg["permissions"] = toolRules(spec)
+	}
+	if writable && !hasFmt {
+		cfg["formatter"] = map[string]any{}
+	}
 	b, err := json.Marshal(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("opencode: encode %s: %w", configEnv, err)

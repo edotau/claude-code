@@ -15,27 +15,45 @@ import (
 
 const findingLimit = 6
 
-// editedPath names the file the session wrote, resolving symlinks before ".." so a link's target is the one named.
+// editedPaths returns all unique resolved file paths written by the tool call in order.
+func editedPaths(in event.HookInput, root string) []string {
+	raws := in.ToolPaths()
+	if len(raws) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(raws))
+	out := make([]string, 0, len(raws))
+	for _, raw := range raws {
+		if resolved := resolveEditedPath(raw, in.CWD, root); resolved != "" && !seen[resolved] {
+			seen[resolved] = true
+			out = append(out, resolved)
+		}
+	}
+	return out
+}
+
+// editedPath names the first file the session wrote, resolving symlinks before "..".
 func editedPath(in event.HookInput, root string) string {
-	file := in.ToolPath()
+	return resolveEditedPath(in.ToolPath(), in.CWD, root)
+}
+
+func resolveEditedPath(file, cwd, root string) string {
 	if file == "" {
 		return ""
 	}
 	raw := file
 	if !filepath.IsAbs(file) {
-		cwd := in.CWD
-		if cwd == "" {
-			cwd = root
-		} else if !filepath.IsAbs(cwd) {
-			cwd = root + string(filepath.Separator) + cwd
+		base := cwd
+		if base == "" {
+			base = root
+		} else if !filepath.IsAbs(base) {
+			base = root + string(filepath.Separator) + base
 		}
-		raw = cwd + string(filepath.Separator) + file
+		raw = base + string(filepath.Separator) + file
 	}
-	// fsx.Canonical cleans lexically first, so the unclean path goes through EvalSymlinks while it exists.
 	if resolved, err := filepath.EvalSymlinks(raw); err == nil {
 		return resolved
 	}
-	// A file gone since the write: resolve its directory, cut by hand because filepath.Dir cleans lexically.
 	if cut := strings.LastIndex(raw, string(filepath.Separator)); cut > 0 {
 		if dir, err := filepath.EvalSymlinks(raw[:cut]); err == nil && filepath.IsLocal(raw[cut+1:]) {
 			return filepath.Join(dir, raw[cut+1:])

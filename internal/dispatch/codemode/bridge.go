@@ -90,6 +90,8 @@ type Hub struct {
 	rpcToken  string
 	rpcSrv    *http.Server
 	helperDir string
+	futures   map[string]*goroutineFuture
+	futureSeq int64
 }
 
 // NewHub builds a Meta-MCP bridge hub from upstream server configs, filtering out recursive self-mounts.

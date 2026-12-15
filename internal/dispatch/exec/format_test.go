@@ -49,7 +49,7 @@ func TestFormatTouchedOnlyFormatsDispatchEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	changed := r.changed(ctx)
-	r.formatTouched(ctx, route.AgentClaude, changed)
+	r.formatTouched(ctx, route.Resolved{Agent: route.AgentClaude, Runner: route.RunnerCLI}, changed)
 	if got, _ := os.ReadFile(preFile); string(got) != preMessy {
 		t.Fatalf("pre-existing dirty file was modified: %q", string(got))
 	}

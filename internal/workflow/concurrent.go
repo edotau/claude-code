@@ -12,30 +12,39 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 )
 
-// ConcurrentState carries shared input variables, per-task outputs, and task execution records for a single agent.
+// ConcurrentState carries shared input variables, per-task outputs, metrics, and task records for a single agent.
 type ConcurrentState struct {
-	Vars    Vars                   `json:"vars,omitempty"`
-	Outputs map[string]any         `json:"outputs,omitempty"`
-	Records []ConcurrentTaskRecord `json:"records,omitempty"`
-	caps    *HandlerCapabilities
-	outKey  string
-	outVal  any
-	hasOut  bool
+	Vars         Vars                   `json:"vars,omitempty"`
+	Outputs      map[string]any         `json:"outputs,omitempty"`
+	Records      []ConcurrentTaskRecord `json:"records,omitempty"`
+	Metrics      *DAGMetrics            `json:"metrics,omitempty"`
+	caps         *HandlerCapabilities
+	rt           *concurrentRuntime
+	dedupe       *singleflight.Group
+	outKey       string
+	outVal       any
+	hasOut       bool
+	deduplicated bool
+	hedged       bool
 }
 
-// ConcurrentTaskRecord captures one task's terminal status, output, duration, and error message.
+// ConcurrentTaskRecord captures one task's terminal status, output, duration, pattern flags, and error message.
 type ConcurrentTaskRecord struct {
-	Key        string            `json:"key"`
-	Status     status.WorkStatus `json:"status"`
-	Output     any               `json:"output,omitempty"`
-	Attempts   int               `json:"attempts,omitempty"`
-	DurationMS int64             `json:"duration_ms"`
-	Error      string            `json:"error,omitempty"`
+	Key          string            `json:"key"`
+	Status       status.WorkStatus `json:"status"`
+	Output       any               `json:"output,omitempty"`
+	Attempts     int               `json:"attempts,omitempty"`
+	DurationMS   int64             `json:"duration_ms"`
+	Deduplicated bool              `json:"deduplicated,omitempty"`
+	Hedged       bool              `json:"hedged,omitempty"`
+	Error        string            `json:"error,omitempty"`
 }
 
 // ConcurrentTaskInput gives a task isolated snapshots of workflow vars, upstream After outputs, and shared handles.
@@ -54,9 +63,18 @@ type ConcurrentTask struct {
 	Key        string
 	After      []string
 	Owns       []string
+	Reads      []string
 	ReadOnly   bool
 	Remember   bool
 	Trigger    TriggerRule
+	Quorum     int
+	Weight     int
+	Pool       string
+	RaceGroup  string
+	FirstK     int
+	HedgeAfter time.Duration
+	HedgeRun   ConcurrentTaskFunc
+	DedupeKey  string
 	Retries    int
 	RetryDelay time.Duration
 	When       func(ConcurrentState) bool
@@ -122,6 +140,7 @@ type ConcurrentAgentConfig struct {
 	MinConcurrency    int
 	Concurrency       int
 	MaxConcurrency    int
+	PoolLimits        map[string]int
 	Cooldown          time.Duration
 	Timeout           time.Duration
 	UseContextLimiter bool
@@ -188,21 +207,50 @@ func (a *ConcurrentAgent) Dispatch(ctx context.Context, initial ConcurrentState)
 	if err != nil {
 		return initial, err
 	}
-	base := cloneConcurrentState(initial)
-	if base.Outputs == nil {
-		base.Outputs = make(map[string]any, taskCount)
+	base := initConcurrentBase(ctx, initial, taskCount, a.cfg.Capabilities)
+	started := time.Now()
+	out, settled, topo, raceCanceled, runErr := orch.dispatchWithStats(ctx, base)
+	metrics := computeDAGMetrics(
+		topo, settled, time.Since(started).Milliseconds(),
+		int(base.rt.dedupeHits.Load()), raceCanceled, int(base.rt.hedgedWins.Load()),
+	)
+	out.Metrics = &metrics
+	out.caps, out.rt, out.dedupe, out.outKey, out.outVal, out.hasOut = nil, nil, nil, "", nil, false
+	out.Records = appendConcurrentRecords(initial.Records, settled)
+	return out, runErr
+}
+
+func initConcurrentBase(
+	ctx context.Context, initial ConcurrentState, taskCount int, caps HandlerCapabilities,
+) ConcurrentState {
+	outputs := make(map[string]any, len(initial.Outputs)+taskCount)
+	maps.Copy(outputs, initial.Outputs)
+	var vars Vars
+	if len(initial.Vars) > 0 {
+		vars = maps.Clone(initial.Vars)
 	}
-	base.caps = resolveConcurrentCaps(ctx, a.cfg.Capabilities)
-	out, settled, runErr := orch.dispatchResults(ctx, base, true)
-	out.caps, out.outKey, out.outVal, out.hasOut = nil, "", nil, false
-	records := make([]ConcurrentTaskRecord, len(initial.Records), len(initial.Records)+len(settled))
-	copy(records, initial.Records)
+	return ConcurrentState{
+		Vars:    vars,
+		Outputs: outputs,
+		caps:    resolveConcurrentCaps(ctx, caps),
+		rt:      &concurrentRuntime{},
+		dedupe:  &singleflight.Group{},
+	}
+}
+
+func appendConcurrentRecords(
+	existing []ConcurrentTaskRecord, settled []GoroutineTaskResult[ConcurrentState],
+) []ConcurrentTaskRecord {
+	records := make([]ConcurrentTaskRecord, len(existing), len(existing)+len(settled))
+	copy(records, existing)
 	for _, res := range settled {
 		rec := ConcurrentTaskRecord{
-			Key:        res.Key,
-			Status:     res.Status,
-			Attempts:   res.Attempts,
-			DurationMS: res.Duration.Milliseconds(),
+			Key:          res.Key,
+			Status:       res.Status,
+			Attempts:     res.Attempts,
+			DurationMS:   res.Duration.Milliseconds(),
+			Deduplicated: res.State.deduplicated,
+			Hedged:       res.State.hedged,
 		}
 		if res.State.hasOut && res.State.outKey == res.Key {
 			rec.Output = res.State.outVal
@@ -212,8 +260,7 @@ func (a *ConcurrentAgent) Dispatch(ctx context.Context, initial ConcurrentState)
 		}
 		records = append(records, rec)
 	}
-	out.Records = records
-	return out, runErr
+	return records
 }
 
 func compileConcurrentOrchestrator(
@@ -235,6 +282,7 @@ func compileConcurrentOrchestrator(
 		MinConcurrency:    cfg.MinConcurrency,
 		Concurrency:       cfg.Concurrency,
 		MaxConcurrency:    cfg.MaxConcurrency,
+		PoolLimits:        cfg.PoolLimits,
 		Cooldown:          cfg.Cooldown,
 		Timeout:           cfg.Timeout,
 		UseContextLimiter: cfg.UseContextLimiter,
@@ -242,7 +290,13 @@ func compileConcurrentOrchestrator(
 		Clone:             cloneConcurrentState,
 		Fold: func(live ConcurrentState, done GoroutineTaskResult[ConcurrentState]) (ConcurrentState, error) {
 			if done.State.hasOut {
-				live.Outputs[done.Key] = done.State.outVal
+				if live.rt != nil {
+					live.rt.outMu.Lock()
+					live.Outputs[done.Key] = done.State.outVal
+					live.rt.outMu.Unlock()
+				} else {
+					live.Outputs[done.Key] = done.State.outVal
+				}
 			}
 			return live, nil
 		},
@@ -274,37 +328,83 @@ func adaptConcurrentTask(key string, t ConcurrentTask, autoMem bool) GoroutineTa
 		}
 	}
 	remember := autoMem || t.Remember
-	fn := t.Run
+	fn, hedgeFn := t.Run, t.HedgeRun
+	hedgeAfter, dedupeKey := t.HedgeAfter, strings.TrimSpace(t.DedupeKey)
 	return GoroutineTask[ConcurrentState]{
 		Key:        key,
 		After:      after,
 		Owns:       slices.Clone(t.Owns),
+		Reads:      slices.Clone(t.Reads),
 		ReadOnly:   t.ReadOnly,
 		Trigger:    t.Trigger,
+		Quorum:     t.Quorum,
+		Weight:     t.Weight,
+		Pool:       strings.TrimSpace(t.Pool),
+		RaceGroup:  strings.TrimSpace(t.RaceGroup),
+		FirstK:     t.FirstK,
 		Retries:    t.Retries,
 		RetryDelay: t.RetryDelay,
 		When:       t.When,
 		Workflow: FuncWorkflow(key, func(ctx context.Context, st ConcurrentState) (ConcurrentState, error) {
-			var deps map[string]any
-			if len(after) > 0 {
-				deps = make(map[string]any, len(after))
-				for _, dep := range after {
-					if val, ok := st.Outputs[dep]; ok {
-						deps[dep] = val
-					}
-				}
-			}
-			out, err := fn(ctx, ConcurrentTaskInput{Key: key, Vars: st.Vars, Deps: deps, Caps: st.caps})
+			deps := snapshotConcurrentDeps(st, after)
+			in := ConcurrentTaskInput{Key: key, Vars: st.Vars, Deps: deps, Caps: st.caps}
+			out, hedged, deduped, err := execConcurrentLeaf(ctx, st, dedupeKey, hedgeAfter, fn, hedgeFn, in)
 			if err != nil && !errors.Is(err, ErrEarlyExit) {
 				return st, err
 			}
 			st.outKey, st.outVal, st.hasOut = key, out, true
+			st.hedged, st.deduplicated = hedged, deduped
 			if remember {
 				rememberConcurrentOutput(ctx, st.caps, key, out)
 			}
 			return st, err
 		}),
 	}
+}
+
+func snapshotConcurrentDeps(st ConcurrentState, after []string) map[string]any {
+	if len(after) == 0 {
+		return nil
+	}
+	deps := make(map[string]any, len(after))
+	if st.rt != nil {
+		st.rt.outMu.RLock()
+		defer st.rt.outMu.RUnlock()
+	}
+	for _, dep := range after {
+		if val, ok := st.Outputs[dep]; ok {
+			deps[dep] = val
+		}
+	}
+	return deps
+}
+
+func execConcurrentLeaf(
+	ctx context.Context, st ConcurrentState, dedupeKey string, hedgeAfter time.Duration,
+	fn, hedgeFn ConcurrentTaskFunc, in ConcurrentTaskInput,
+) (out any, hedged, deduped bool, err error) {
+	if dedupeKey != "" && st.dedupe != nil {
+		ran := false
+		val, serr, shared := st.dedupe.Do(dedupeKey, func() (any, error) {
+			ran = true
+			v, h, e := runHedgedFunc(ctx, hedgeAfter, fn, hedgeFn, in)
+			if h && st.rt != nil {
+				st.rt.hedgedWins.Add(1)
+			}
+			hedged = h
+			return v, e
+		})
+		if shared && !ran && st.rt != nil {
+			st.rt.dedupeHits.Add(1)
+			deduped = true
+		}
+		return val, hedged, deduped, serr
+	}
+	val, h, err := runHedgedFunc(ctx, hedgeAfter, fn, hedgeFn, in)
+	if h && st.rt != nil {
+		st.rt.hedgedWins.Add(1)
+	}
+	return val, h, false, err
 }
 
 func rememberConcurrentOutput(ctx context.Context, caps *HandlerCapabilities, key string, out any) {
@@ -326,6 +426,15 @@ func rememberConcurrentOutput(ctx context.Context, caps *HandlerCapabilities, ke
 }
 
 func cloneConcurrentState(st ConcurrentState) ConcurrentState {
+	if st.rt != nil {
+		return ConcurrentState{
+			Vars:    st.Vars,
+			Outputs: st.Outputs,
+			caps:    st.caps,
+			rt:      st.rt,
+			dedupe:  st.dedupe,
+		}
+	}
 	var vars Vars
 	if len(st.Vars) > 0 {
 		vars = maps.Clone(st.Vars)

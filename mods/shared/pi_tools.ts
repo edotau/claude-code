@@ -2,6 +2,7 @@
 
 import { disposeAll, type Disposable, type Host } from './host'
 import { isPiExtensionAPI, type ExtensionAPI, type PiToolDefinition, type PiToolResult } from './pi'
+import { PI_GOROUTINES_GUIDELINES } from './pi_dag'
 import { asError, recordOf, type HarnessIPCClient, type PiIPCToolResult } from './pi_ipc'
 
 type Input = Readonly<Record<string, unknown>>
@@ -12,6 +13,7 @@ export type PiToolSpec = {
   readonly label: string
   readonly description: string
   readonly promptSnippet: string
+  readonly promptGuidelines?: readonly string[] | undefined
   readonly parameters: Readonly<Record<string, unknown>>
   readonly timeoutMs: number
   readonly check?: ((input: Input) => string | undefined) | undefined
@@ -65,16 +67,32 @@ const taskSchema = schema(
     key: { type: 'string' },
     after: { type: 'array', items: { type: 'string' } },
     owns: { type: 'array', items: { type: 'string' } },
+    reads: { type: 'array', items: { type: 'string' } },
     read_only: { type: 'boolean' },
+    speculate: { type: 'boolean' },
     language: { type: 'string', ...LANGUAGES },
     script: { type: 'string' },
     code: { type: 'string' },
-    trigger_rule: { type: 'string', enum: ['none_failed', 'all_success', 'none_failed_min_one_success', 'all_done', 'one_failed'] },
+    trigger_rule: {
+      type: 'string',
+      enum: ['none_failed', 'all_success', 'none_failed_min_one_success', 'all_done', 'one_failed', 'one_failed_eager', 'first_success', 'quorum'],
+    },
+    quorum: { type: 'integer' },
+    race_group: { type: 'string' },
+    first_k: { type: 'integer' },
+    hedge_after_ms: { type: 'integer' },
+    dedupe_key: { type: 'string' },
+    over: { type: 'string' },
+    pool: { type: 'string', enum: ['cpu', 'io', 'proc', 'llm'] },
     retries: { type: 'integer' },
     retry_delay_ms: { type: 'integer' },
     call: { type: 'string' },
     args: { type: 'object' },
     slice: sliceSchema,
+    read: { type: 'object' },
+    grep: { type: 'object' },
+    glob: { type: 'object' },
+    select: { type: 'object' },
     prompt: { type: 'string' },
     system_prompt: { type: 'string' },
     timeout_ms: { type: 'integer' },
@@ -164,20 +182,26 @@ const EXEC_SPECS: readonly PiToolSpec[] = [
     name: 'run_goroutines',
     label: 'Run Goroutines',
     description:
-      'Run non-sequential tasks concurrently in Go goroutines as a barrier-free DAG inside this single agent (no subagent overhead). Tasks declare key, optional after/owns, and script (reading CODEMODE_DEPS), call (<server>.<tool>), slice, or prompt.',
-    promptSnippet: 'Run independent scripts, slices, or tool calls concurrently in Go goroutines',
-    parameters: schema(
-      {
-        description: str("Short label for the run (3-5 words), shown in the run's status line"),
-        concurrency: int('Max concurrent goroutines (default 8)'),
-        max_concurrency: int('Optional adaptive concurrency ceiling'),
-        policy: str('Failure policy', { enum: ['all', 'fail_fast', 'best_effort'] }),
-        timeout_ms: int('Overall wall-clock timeout in ms'),
-        tasks: { type: 'array', items: taskSchema },
-      },
-      ['tasks'],
-    ),
+      'Run non-sequential tasks concurrently in Go goroutines as a barrier-free DAG inside this single agent (no subagent overhead). Supports zero-fork read/grep/glob/select/slice, script, call, prompt; race_group, hedge_after_ms, over+select map-reduce, quorum/first_success/one_failed_eager, reads/owns RW leases, dedupe_key, pool_limits, and detach/await_id.',
+    promptSnippet: 'Run concurrent DAG tasks (race, hedge, map-reduce, zero-fork read/grep/glob/select, futures)',
+    promptGuidelines: PI_GOROUTINES_GUIDELINES,
+    parameters: schema({
+      description: str("Short label for the run (3-5 words), shown in the run's status line"),
+      concurrency: int('Max concurrent goroutines (default 8)'),
+      max_concurrency: int('Optional adaptive concurrency ceiling'),
+      pool_limits: { type: 'object', description: 'Optional per-pool concurrency caps (cpu, io, proc, llm)' },
+      policy: str('Failure policy', { enum: ['all', 'fail_fast', 'best_effort'] }),
+      timeout_ms: int('Overall wall-clock timeout in ms'),
+      detach: bool('Run in background and return future_id immediately'),
+      await_id: str('Await a previously detached future_id'),
+      tasks: { type: 'array', items: taskSchema },
+    }),
     timeoutMs: 620_000,
+    check: input =>
+      needs(
+        'run_goroutines: provide tasks or await_id',
+        (Array.isArray(input['tasks']) && input['tasks'].length > 0) || textOf(input['await_id']) !== '',
+      ),
   },
   {
     name: 'ctx_batch',
@@ -258,6 +282,7 @@ export const piToolDefinition = (spec: PiToolSpec, client: HarnessIPCClient): Pi
   label: spec.label,
   description: spec.description,
   promptSnippet: spec.promptSnippet,
+  ...(spec.promptGuidelines !== undefined ? { promptGuidelines: spec.promptGuidelines } : {}),
   parameters: spec.parameters,
   async execute(_id, params): Promise<PiToolResult> {
     const ran = await runPiTool(client, spec, params)

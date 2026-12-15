@@ -221,6 +221,18 @@ func parseGoBenchLine(pkg, line string) (BenchMetric, bool) {
 			m.OutputTokensOp = val
 		case "cache-read-tokens/op":
 			m.CacheReadTokensOp = val
+		case "cache-write-tokens/op":
+			m.CacheWriteTokensOp = val
+		case "reasoning-tokens/op":
+			m.ReasoningTokensOp = val
+		case "ttft-ms/op":
+			m.TTFTMsOp = val
+		case "decode-ms/op":
+			m.DecodeMsOp = val
+		case "tool-wait-ms/op":
+			m.ToolWaitMsOp = val
+		case "parallelism/op":
+			m.ParallelismOp = val
 		}
 	}
 	return m, m.NsPerOp > 0
@@ -244,12 +256,20 @@ type benchSampleAcc struct {
 	ns            []float64
 	bytesSamples  []float64
 	tokens        []float64
+	cacheReads    []float64
 	bytes         int64
 	allocs        int64
 	tokSum        float64
 	inTokSum      float64
 	outTokSum     float64
 	cacheReadSum  float64
+	cacheWriteSum float64
+	reasonSum     float64
+	ttftSum       float64
+	decodeSum     float64
+	toolWaitSum   float64
+	parSum        float64
+	stageSums     map[string]float64
 	hasTokenCount bool
 }
 
@@ -259,13 +279,28 @@ func (a *benchSampleAcc) add(s BenchMetric) {
 	a.bytes += s.BytesPerOp
 	a.bytesSamples = append(a.bytesSamples, float64(s.BytesPerOp))
 	a.allocs += s.AllocsPerOp
-	if s.TokensPerOp > 0 || s.InputTokensOp > 0 || s.OutputTokensOp > 0 || s.CacheReadTokensOp > 0 {
+	a.ttftSum += s.TTFTMsOp
+	a.decodeSum += s.DecodeMsOp
+	a.toolWaitSum += s.ToolWaitMsOp
+	a.parSum += s.ParallelismOp
+	if len(s.StageDurationsMS) > 0 {
+		if a.stageSums == nil {
+			a.stageSums = make(map[string]float64, len(s.StageDurationsMS))
+		}
+		for k, v := range s.StageDurationsMS {
+			a.stageSums[k] += v
+		}
+	}
+	if s.TokensPerOp > 0 || s.InputTokensOp > 0 || s.OutputTokensOp > 0 || s.CacheReadTokensOp > 0 || s.ReasoningTokensOp > 0 {
 		a.hasTokenCount = true
 		a.tokens = append(a.tokens, s.TokensPerOp)
+		a.cacheReads = append(a.cacheReads, s.CacheReadTokensOp)
 		a.tokSum += s.TokensPerOp
 		a.inTokSum += s.InputTokensOp
 		a.outTokSum += s.OutputTokensOp
 		a.cacheReadSum += s.CacheReadTokensOp
+		a.cacheWriteSum += s.CacheWriteTokensOp
+		a.reasonSum += s.ReasoningTokensOp
 	}
 }
 
@@ -275,10 +310,19 @@ func (a *benchSampleAcc) metric() BenchMetric {
 	for _, v := range a.ns {
 		sum += v
 	}
+	fn := float64(n)
 	m := BenchMetric{
-		Target: a.target, Name: a.name, Iterations: a.iters / n, NsPerOp: round2(sum / float64(n)),
+		Target: a.target, Name: a.name, Iterations: a.iters / n, NsPerOp: round2(sum / fn),
 		BytesPerOp: a.bytes / n, AllocsPerOp: a.allocs / n, SamplesNs: a.ns, MedianNsOp: round2(medianFloat(a.ns)),
 		SamplesBytes: a.bytesSamples,
+		TTFTMsOp: round2(a.ttftSum / fn), DecodeMsOp: round2(a.decodeSum / fn),
+		ToolWaitMsOp: round2(a.toolWaitSum / fn), ParallelismOp: round2(a.parSum / fn),
+	}
+	if len(a.stageSums) > 0 {
+		m.StageDurationsMS = make(map[string]float64, len(a.stageSums))
+		for k, v := range a.stageSums {
+			m.StageDurationsMS[k] = round2(v / fn)
+		}
 	}
 	if a.hasTokenCount && len(a.tokens) > 0 {
 		tn := float64(len(a.tokens))
@@ -286,7 +330,10 @@ func (a *benchSampleAcc) metric() BenchMetric {
 		m.InputTokensOp = round2(a.inTokSum / tn)
 		m.OutputTokensOp = round2(a.outTokSum / tn)
 		m.CacheReadTokensOp = round2(a.cacheReadSum / tn)
+		m.CacheWriteTokensOp = round2(a.cacheWriteSum / tn)
+		m.ReasoningTokensOp = round2(a.reasonSum / tn)
 		m.SamplesTokens = a.tokens
+		m.SamplesCacheRead = a.cacheReads
 	}
 	return m
 }

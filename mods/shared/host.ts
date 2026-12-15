@@ -211,6 +211,7 @@ export type DispatchBand = {
 // Answers the text to use in place of the one given; undefined keeps it.
 export type TextRewrite = (text: string) => string | undefined
 export type SubmitRewrite = (text: string) => Promise<string | undefined> | string | undefined
+export type PromptContextBlock = { readonly name: string; readonly text: string }
 
 // Live in-memory token, rate-limit, and prompt-cache metrics pushed by the engine at zero API token cost.
 export type SessionMetrics = {
@@ -259,6 +260,7 @@ export type Host = {
     watch(listener: (change: PromptChange) => void): Disposable
     onInput(rewrite: TextRewrite): Disposable
     onSubmit(rewrite: SubmitRewrite): Disposable
+    addContext?(block: PromptContextBlock): Disposable
   }
   readonly env: {
     get(name: string): Promise<string | undefined>
@@ -329,6 +331,7 @@ export type Tools = {
   readonly described: Map<string, CommandUsage>
   readonly inputRewrites: Set<TextRewrite>
   readonly submitRewrites: Set<SubmitRewrite>
+  readonly contextBlocks: Map<string, PromptContextBlock>
   readonly view: View
   readonly chatroom: ChatroomView
   readonly dispatches: DispatchView

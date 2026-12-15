@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -30,7 +29,7 @@ const (
 	maxBenchCount        = 10
 	defaultBenchCount    = 6
 	significanceAlpha    = 0.05
-	maxBenchHotspots     = 5
+	maxBenchHotspots     = 6
 )
 
 // BenchLang identifies the language driver used for benchmarking and verification.
@@ -55,45 +54,57 @@ type BenchDriver interface {
 
 // BenchMetric holds one averaged benchmark measurement across count repetitions.
 type BenchMetric struct {
-	Target            string    `json:"target"`
-	Name              string    `json:"name"`
-	Iterations        int64     `json:"iterations"`
-	NsPerOp           float64   `json:"ns_per_op"`
-	BytesPerOp        int64     `json:"bytes_per_op"`
-	AllocsPerOp       int64     `json:"allocs_per_op"`
-	TokensPerOp       float64   `json:"tokens_per_op,omitempty"`
-	InputTokensOp     float64   `json:"input_tokens_op,omitempty"`
-	OutputTokensOp    float64   `json:"output_tokens_op,omitempty"`
-	CacheReadTokensOp float64   `json:"cache_read_tokens_op,omitempty"`
-	SamplesNs         []float64 `json:"samples_ns,omitempty"`
-	SamplesBytes      []float64 `json:"samples_bytes,omitempty"`
-	SamplesTokens     []float64 `json:"samples_tokens,omitempty"`
-	MedianNsOp        float64   `json:"median_ns_op,omitempty"`
+	Target             string             `json:"target"`
+	Name               string             `json:"name"`
+	Iterations         int64              `json:"iterations"`
+	NsPerOp            float64            `json:"ns_per_op"`
+	BytesPerOp         int64              `json:"bytes_per_op"`
+	AllocsPerOp        int64              `json:"allocs_per_op"`
+	TokensPerOp        float64            `json:"tokens_per_op,omitempty"`
+	InputTokensOp      float64            `json:"input_tokens_op,omitempty"`
+	OutputTokensOp     float64            `json:"output_tokens_op,omitempty"`
+	CacheReadTokensOp  float64            `json:"cache_read_tokens_op,omitempty"`
+	CacheWriteTokensOp float64            `json:"cache_write_tokens_op,omitempty"`
+	ReasoningTokensOp  float64            `json:"reasoning_tokens_op,omitempty"`
+	TTFTMsOp           float64            `json:"ttft_ms_op,omitempty"`
+	DecodeMsOp         float64            `json:"decode_ms_op,omitempty"`
+	ToolWaitMsOp       float64            `json:"tool_wait_ms_op,omitempty"`
+	ParallelismOp      float64            `json:"parallelism_op,omitempty"`
+	StageDurationsMS   map[string]float64 `json:"stage_durations_ms,omitempty"`
+	SamplesNs          []float64          `json:"samples_ns,omitempty"`
+	SamplesBytes       []float64          `json:"samples_bytes,omitempty"`
+	SamplesTokens      []float64          `json:"samples_tokens,omitempty"`
+	SamplesCacheRead   []float64          `json:"samples_cache_read,omitempty"`
+	MedianNsOp         float64            `json:"median_ns_op,omitempty"`
 }
 
 // BenchRun is one driver measurement: head rows, and base rows when base and head samples were interleaved.
 type BenchRun struct {
-	Targets     []string
-	Head        []BenchMetric
-	Base        []BenchMetric
-	Interleaved bool
-	BaseBinDir  string
+	Targets        []string
+	Head           []BenchMetric
+	Base           []BenchMetric
+	Interleaved    bool
+	BaseBinDir     string
+	PromptPrefixes []string
 }
 
 // BenchComparison is one matched base/head benchmark pair with its deltas, p-value and class.
 type BenchComparison struct {
-	Target         string  `json:"target"`
-	Name           string  `json:"name"`
-	BaseNsOp       float64 `json:"base_ns_op"`
-	HeadNsOp       float64 `json:"head_ns_op"`
-	NsDeltaBPS     int     `json:"ns_delta_bps"`
-	BytesDeltaBPS  int     `json:"bytes_delta_bps"`
-	BaseTokensOp   float64 `json:"base_tokens_op,omitempty"`
-	HeadTokensOp   float64 `json:"head_tokens_op,omitempty"`
-	TokensDeltaBPS int     `json:"tokens_delta_bps,omitempty"`
-	PValue         float64 `json:"p_value"`
-	Touched        bool    `json:"touched"`
-	Class          string  `json:"class"`
+	Target         string   `json:"target"`
+	Name           string   `json:"name"`
+	BaseNsOp       float64  `json:"base_ns_op"`
+	HeadNsOp       float64  `json:"head_ns_op"`
+	NsDeltaBPS     int      `json:"ns_delta_bps"`
+	BytesDeltaBPS  int      `json:"bytes_delta_bps"`
+	AllocsDeltaBPS int      `json:"allocs_delta_bps"`
+	BaseTokensOp   float64  `json:"base_tokens_op,omitempty"`
+	HeadTokensOp   float64  `json:"head_tokens_op,omitempty"`
+	TokensDeltaBPS int      `json:"tokens_delta_bps,omitempty"`
+	ImprovedAxes   []string `json:"improved_axes,omitempty"`
+	DraggedAxes    []string `json:"dragged_axes,omitempty"`
+	PValue         float64  `json:"p_value"`
+	Touched        bool     `json:"touched"`
+	Class          string   `json:"class"`
 }
 
 // HostLoad is a snapshot of other work on the host: proxy in-flight requests, leases and running dispatches.
@@ -140,6 +151,7 @@ type BenchOptions struct {
 	MaxRegressBPS      int
 	TrackTokens        bool
 	MaxTokenRegressBPS int
+	Profile            string
 	BaselineMetrics    []BenchMetric
 	Timeout            time.Duration
 	BuildBase          bool
@@ -151,44 +163,48 @@ type BenchOptions struct {
 
 // BenchReport summarizes measured throughput, allocations, hotspots, deltas, and convergence.
 type BenchReport struct {
-	Schema              int               `json:"schema"`
-	Lang                string            `json:"lang"`
-	Suite               string            `json:"suite"`
-	Targets             []string          `json:"targets"`
-	BenchCount          int               `json:"bench_count"`
-	DurationMS          float64           `json:"duration_ms"`
-	GeomeanNsOp         float64           `json:"geomean_ns_op"`
-	TotalBytesOp        int64             `json:"total_bytes_op"`
-	TotalAllocsOp       int64             `json:"total_allocs_op"`
-	TrackTokens         bool              `json:"track_tokens,omitempty"`
-	TotalTokensOp       float64           `json:"total_tokens_op"`
-	Hotspots            []string          `json:"hotspots"`
-	Metrics             []BenchMetric     `json:"metrics"`
-	Compared            bool              `json:"compared"`
-	NsDeltaBPS          int               `json:"ns_delta_bps"`
-	BytesDeltaBPS       int               `json:"bytes_delta_bps"`
-	AllocsDeltaBPS      int               `json:"allocs_delta_bps"`
-	TokensDeltaBPS      int               `json:"tokens_delta_bps"`
-	NsDeltaPct          float64           `json:"ns_delta_pct"`
-	BytesDeltaPct       float64           `json:"bytes_delta_pct"`
-	AllocsDeltaPct      float64           `json:"allocs_delta_pct"`
-	TokensDeltaPct      float64           `json:"tokens_delta_pct,omitempty"`
-	Improved            []string          `json:"improved"`
-	RegressedBenchmarks []string          `json:"regressed_benchmarks"`
-	ImprovedAny         bool              `json:"improved_any"`
-	Converged           bool              `json:"converged"`
-	Regressed           bool              `json:"regressed"`
-	SavedPath           string            `json:"saved_path"`
-	Interleaved         bool              `json:"interleaved"`
-	ChangedFiles        []string          `json:"changed_files"`
-	Comparisons         []BenchComparison `json:"comparisons"`
-	UntouchedNoisy      []string          `json:"untouched_noisy"`
-	Inconclusive        []string          `json:"inconclusive"`
-	Confirmed           bool              `json:"confirmed"`
-	Contended           bool              `json:"contended"`
-	ContendedReason     string            `json:"contended_reason"`
-	HostBefore          HostLoad          `json:"host_before"`
-	HostAfter           HostLoad          `json:"host_after"`
+	Schema              int                `json:"schema"`
+	Lang                string             `json:"lang"`
+	Suite               string             `json:"suite"`
+	Targets             []string           `json:"targets"`
+	BenchCount          int                `json:"bench_count"`
+	DurationMS          float64            `json:"duration_ms"`
+	GeomeanNsOp         float64            `json:"geomean_ns_op"`
+	TotalBytesOp        int64              `json:"total_bytes_op"`
+	TotalAllocsOp       int64              `json:"total_allocs_op"`
+	TrackTokens         bool               `json:"track_tokens,omitempty"`
+	TotalTokensOp       float64            `json:"total_tokens_op"`
+	Hotspots            []string           `json:"hotspots"`
+	Metrics             []BenchMetric      `json:"metrics"`
+	Compared            bool               `json:"compared"`
+	NsDeltaBPS          int                `json:"ns_delta_bps"`
+	BytesDeltaBPS       int                `json:"bytes_delta_bps"`
+	AllocsDeltaBPS      int                `json:"allocs_delta_bps"`
+	TokensDeltaBPS      int                `json:"tokens_delta_bps"`
+	NsDeltaPct          float64            `json:"ns_delta_pct"`
+	BytesDeltaPct       float64            `json:"bytes_delta_pct"`
+	AllocsDeltaPct      float64            `json:"allocs_delta_pct"`
+	TokensDeltaPct      float64            `json:"tokens_delta_pct,omitempty"`
+	Improved            []string           `json:"improved"`
+	RegressedBenchmarks []string           `json:"regressed_benchmarks"`
+	ImprovedAny         bool               `json:"improved_any"`
+	Converged           bool               `json:"converged"`
+	Regressed           bool               `json:"regressed"`
+	SavedPath           string             `json:"saved_path"`
+	Interleaved         bool               `json:"interleaved"`
+	ChangedFiles        []string           `json:"changed_files"`
+	Comparisons         []BenchComparison  `json:"comparisons"`
+	UntouchedNoisy      []string           `json:"untouched_noisy"`
+	Inconclusive        []string           `json:"inconclusive"`
+	Confirmed           bool               `json:"confirmed"`
+	Contended           bool               `json:"contended"`
+	ContendedReason     string             `json:"contended_reason"`
+	HostBefore          HostLoad           `json:"host_before"`
+	HostAfter           HostLoad           `json:"host_after"`
+	CherryPick          *CherryPickSummary `json:"cherry_pick,omitempty"`
+	Profile             *ProfileDigest     `json:"profile,omitempty"`
+	AIProfile           *AIProfileSummary  `json:"ai_profile,omitempty"`
+	ProfileCards        []string           `json:"profile_cards"`
 }
 
 var (
@@ -319,6 +335,11 @@ func RunBench(ctx context.Context, opts BenchOptions) (BenchReport, error) {
 	if err != nil {
 		return BenchReport{}, err
 	}
+	var recorder *FlightTailRecorder
+	if normalizeProfileMode(opts.Profile) == ProfileDeep {
+		recorder = StartFlightTailRecorder(2*time.Second, 2<<20)
+		defer recorder.Close()
+	}
 	q, err := runQuiet(ctx, opts.Probe, opts.QuiesceWait, func() (BenchRun, error) {
 		return driver.RunBench(ctx, opts.Root, opts)
 	})
@@ -333,6 +354,8 @@ func RunBench(ctx context.Context, opts BenchOptions) (BenchReport, error) {
 	rep.HostBefore, rep.HostAfter = q.before, q.after
 	if q.contended {
 		markContended(&rep)
+	} else {
+		applyBenchProfile(ctx, &rep, q.run, opts, lang, recorder)
 	}
 	if opts.Save && !rep.Regressed && !rep.Contended && len(rep.Metrics) > 0 {
 		if saved, err := saveBenchReport(opts.StateDir, rep); err == nil {
@@ -450,6 +473,7 @@ func buildBenchReport(lang BenchLang, suite string, targets []string, metrics []
 		Comparisons:         []BenchComparison{},
 		UntouchedNoisy:      []string{},
 		Inconclusive:        []string{},
+		ProfileCards:        []string{},
 	}
 }
 
@@ -472,33 +496,7 @@ func summarizeBenchMetrics(metrics []BenchMetric) (geomean float64, bytesSum, al
 }
 
 func topBenchHotspots(metrics []BenchMetric, limit int) []string {
-	if len(metrics) == 0 {
-		return []string{}
-	}
-	ordered := append([]BenchMetric(nil), metrics...)
-	sort.Slice(ordered, func(i, j int) bool {
-		if ordered[i].NsPerOp != ordered[j].NsPerOp {
-			return ordered[i].NsPerOp > ordered[j].NsPerOp
-		}
-		if ordered[i].BytesPerOp != ordered[j].BytesPerOp {
-			return ordered[i].BytesPerOp > ordered[j].BytesPerOp
-		}
-		return ordered[i].TokensPerOp > ordered[j].TokensPerOp
-	})
-	if len(ordered) > limit {
-		ordered = ordered[:limit]
-	}
-	out := make([]string, 0, len(ordered))
-	for _, m := range ordered {
-		if m.TokensPerOp > 0 {
-			out = append(out, fmt.Sprintf("%s:%s (%.1f ns/op, %d B/op, %d allocs/op, %.1f tokens/op)",
-				shortBenchTarget(m.Target), m.Name, m.NsPerOp, m.BytesPerOp, m.AllocsPerOp, m.TokensPerOp))
-			continue
-		}
-		out = append(out, fmt.Sprintf("%s:%s (%.1f ns/op, %d B/op, %d allocs/op)",
-			shortBenchTarget(m.Target), m.Name, m.NsPerOp, m.BytesPerOp, m.AllocsPerOp))
-	}
-	return out
+	return multiAxisHotspots(metrics, limit)
 }
 
 func comparisonBase(run BenchRun, opts BenchOptions, suite string) []BenchMetric {
@@ -562,23 +560,21 @@ func classifyBenchPair(rep *BenchReport, prev, curr BenchMetric, touched bool, o
 	}
 	c.NsDeltaBPS = floatDeltaBPS(c.BaseNsOp, c.HeadNsOp)
 	significant := c.PValue < 0 || c.PValue < significanceAlpha
-	bytesP := mannWhitneyP(prev.SamplesBytes, curr.SamplesBytes)
-	bytesSignificant := bytesP < 0 || bytesP < significanceAlpha
-	bytesRegressed := c.BytesDeltaBPS > opts.MaxRegressBPS && bytesSignificant
+	allocsBPS, improvedAxes, draggedAxes, regressed := evaluatePairAxes(prev, curr, c, significant, opts)
+	c.AllocsDeltaBPS, c.ImprovedAxes, c.DraggedAxes = allocsBPS, improvedAxes, draggedAxes
 	tokRegressed := opts.tracksTokens() && (prev.TokensPerOp > 0 || curr.TokensPerOp > 0) && c.TokensDeltaBPS > opts.tokenRegressCap()
-	tokImproved := opts.tracksTokens() && prev.TokensPerOp > 0 && c.TokensDeltaBPS <= -opts.DeltaBPS
 	desc := formatBenchComparisonDesc(c, opts.tracksTokens())
 	switch {
-	case (c.NsDeltaBPS > opts.MaxRegressBPS || c.BytesDeltaBPS > opts.MaxRegressBPS || tokRegressed) && !touched:
+	case (c.NsDeltaBPS > opts.MaxRegressBPS || c.BytesDeltaBPS > opts.MaxRegressBPS || allocsBPS > opts.MaxRegressBPS || tokRegressed) && !touched:
 		c.Class = "untouched"
 		rep.UntouchedNoisy = append(rep.UntouchedNoisy, desc)
-	case bytesRegressed || tokRegressed || (c.NsDeltaBPS > opts.MaxRegressBPS && significant):
+	case regressed:
 		c.Class = "regressed"
 		rep.RegressedBenchmarks = append(rep.RegressedBenchmarks, desc)
 	case c.NsDeltaBPS > opts.MaxRegressBPS || c.BytesDeltaBPS > opts.MaxRegressBPS:
 		c.Class = "inconclusive"
 		rep.Inconclusive = append(rep.Inconclusive, desc)
-	case touched && ((c.NsDeltaBPS <= -opts.DeltaBPS && significant) || (c.BytesDeltaBPS <= -opts.DeltaBPS && bytesSignificant) || tokImproved):
+	case touched && len(improvedAxes) > 0:
 		c.Class = "improved"
 		rep.Improved = append(rep.Improved, desc)
 	default:
@@ -590,11 +586,11 @@ func classifyBenchPair(rep *BenchReport, prev, curr BenchMetric, touched bool, o
 func formatBenchComparisonDesc(c BenchComparison, trackTokens bool) string {
 	label := shortBenchTarget(c.Target) + ":" + c.Name
 	if trackTokens || c.BaseTokensOp > 0 || c.HeadTokensOp > 0 {
-		return fmt.Sprintf("%s (%+.1f%% ns, %+.1f%% B, %+.1f%% tok, p=%.3f)",
-			label, float64(c.NsDeltaBPS)/100, float64(c.BytesDeltaBPS)/100, float64(c.TokensDeltaBPS)/100, c.PValue)
+		return fmt.Sprintf("%s (%+.1f%% ns, %+.1f%% B, %+.1f%% allocs, %+.1f%% tok, p=%.3f)",
+			label, float64(c.NsDeltaBPS)/100, float64(c.BytesDeltaBPS)/100, float64(c.AllocsDeltaBPS)/100, float64(c.TokensDeltaBPS)/100, c.PValue)
 	}
-	return fmt.Sprintf("%s (%+.1f%% ns, %+.1f%% B, p=%.3f)",
-		label, float64(c.NsDeltaBPS)/100, float64(c.BytesDeltaBPS)/100, c.PValue)
+	return fmt.Sprintf("%s (%+.1f%% ns, %+.1f%% B, %+.1f%% allocs, p=%.3f)",
+		label, float64(c.NsDeltaBPS)/100, float64(c.BytesDeltaBPS)/100, float64(c.AllocsDeltaBPS)/100, c.PValue)
 }
 
 func finalizeBenchDelta(rep *BenchReport, pairs []benchPair, opts BenchOptions) {
@@ -619,6 +615,7 @@ func finalizeBenchDelta(rep *BenchReport, pairs []benchPair, opts BenchOptions) 
 	rep.ImprovedAny = !rep.Regressed &&
 		(len(rep.Improved) > 0 || rep.BytesDeltaBPS <= -opts.DeltaBPS || rep.AllocsDeltaBPS <= -opts.DeltaBPS || tokImproved)
 	rep.Converged = !rep.ImprovedAny && !rep.Regressed
+	rep.CherryPick = buildCherryPickSummary(rep.Comparisons)
 }
 
 func confirmInconclusive(
@@ -764,6 +761,7 @@ func (commandBenchDriver) RunBench(ctx context.Context, root string, opts BenchO
 	}
 	var all []BenchMetric
 	var walls []float64
+	var prefixes []string
 	for range opts.Count {
 		started := time.Now()
 		res, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "sh", Args: []string{"-c", cmdStr}})
@@ -772,21 +770,25 @@ func (commandBenchDriver) RunBench(ctx context.Context, root string, opts BenchO
 			return BenchRun{}, fmt.Errorf("bench_cmd failed: %s", tailProcOutput(res, err))
 		}
 		walls = append(walls, elapsedNs)
-		all = append(all, parseCommandBenchOutput(string(res.Stdout), elapsedNs)...)
+		stdout := string(res.Stdout)
+		if ex := parseAIEnvelopeExtras(strings.TrimSpace(stdout)); ex.PromptPrefix != "" {
+			prefixes = append(prefixes, ex.PromptPrefix)
+		}
+		all = append(all, parseCommandBenchOutput(stdout, elapsedNs)...)
 	}
 	targets := opts.Targets
 	if len(targets) == 0 {
 		targets = []string{"command"}
 	}
 	if len(all) > 0 {
-		return BenchRun{Targets: targets, Head: averageBenchMetrics(all)}, nil
+		return BenchRun{Targets: targets, Head: averageBenchMetrics(all), PromptPrefixes: prefixes}, nil
 	}
 	for i := range walls {
 		all = append(all, BenchMetric{Target: targets[0], Name: "command", Iterations: 1, NsPerOp: walls[i]})
 	}
 	head := averageBenchMetrics(all)
 	head[0].Iterations = int64(opts.Count)
-	return BenchRun{Targets: targets, Head: head}, nil
+	return BenchRun{Targets: targets, Head: head, PromptPrefixes: prefixes}, nil
 }
 
 func (commandBenchDriver) RunVerify(ctx context.Context, root string, opts VerifyOptions) (VerifyReport, error) {
@@ -857,6 +859,7 @@ func parseCommandJSONMetric(raw string, elapsedNs float64) (BenchMetric, bool) {
 				m.OutputTokensOp, m.CacheReadTokensOp = u.OutputTokensOp, u.CacheReadTokensOp
 			}
 		}
+		mergeAIEnvelopeIntoMetric(&m, parseAIEnvelopeExtras(raw))
 		return m, true
 	}
 	return parseUsageEnvelopeJSON(raw, elapsedNs)
@@ -911,10 +914,14 @@ func parseUsageEnvelopeJSON(raw string, elapsedNs float64) (BenchMetric, bool) {
 	if nsOp <= 0 {
 		nsOp = round2(elapsedNs)
 	}
+	ex := parseAIEnvelopeExtras(raw)
 	return BenchMetric{
 		Target: cmp.Or(env.Target, "command"), Name: cmp.Or(name, "command"), Iterations: 1, NsPerOp: nsOp,
 		TokensPerOp: float64(total), InputTokensOp: float64(u.InputTokens),
 		OutputTokensOp: float64(u.OutputTokens), CacheReadTokensOp: float64(u.CacheReadTokens),
+		CacheWriteTokensOp: ex.CacheWriteTokens, ReasoningTokensOp: ex.ReasoningTokens,
+		TTFTMsOp: ex.TTFTMs, DecodeMsOp: ex.DecodeMs, ToolWaitMsOp: ex.ToolWaitMs,
+		ParallelismOp: ex.Parallelism, StageDurationsMS: ex.StageDurations,
 	}, true
 }
 

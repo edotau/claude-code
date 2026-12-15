@@ -237,14 +237,21 @@ shell between itself and `claude` and acts on nothing. The process table is one 
 `quality` keeps the files a session wrote in `state/quality/<session>.q/`, one row file per path, named by a hash of
 the path (`{"schema":1,"path":...}`, written whole, so a later edit replaces it):
 
-- After a write tool (`event.HookInput.IsWrite`) it runs `analyze.PolishFiles` (1.5 s budget): built-in formatting for
-  `.go` (`go/format`) and `.md` (`mdsmith` under `.mdsmith.yml`), plus opportunistic formatting when installed for
-  `.py` (`ruff`/`black`), `.sh`/`.bash` (`shfmt`), `.rs` (`rustfmt`), and config-gated `.ts`/`.js`/`.css`/`.html`
-  (`biome`/`prettier`) and `.toml` (`taplo`). It then reports up to 10 repo lint findings (Go quality caps, `bash -n`,
-  `json.Valid`, `mdsmith`, `ruff`). Any file locked or past the 1.5 s budget is queued in `state/quality/<session>.q/`.
-  The same pass emits report-only advisories when editing generated outputs (`docs/templates/*.md`, `scan.md`,
-  `layers.md`, `MEMORY.md`, `table_gen.go`), violating Go filename/layer/local-blank-import rules against
-  `layers.toml`, leaving a `rules/*.md` file out of `rules/manifest.json`, or breaking relative Markdown links.
+- After a write tool (`event.HookInput.IsWrite`), it resolves every path from `in.ToolPaths()` (including multi-file
+  `patch` and `apply_patch` calls) and runs `analyze.PolishFilesFor` (1.5 s budget): built-in in-process formatting for
+  `.go` (`go/format`) and `.md` (`mdsmith` under `.mdsmith.yml`), plus polyglot formatting matching OpenCode's 26
+  built-in formatters when installed and project-eligible (`.py`/`.pyi` via `ruff`/`uv`/`black`, `.sh`/`.bash` via
+  `shfmt`, `.rs` via `rustfmt`, `.zig`/`.zon` via `zig`, `.c`/`.cpp`/`.h` via `clang-format`, `.ex`/`.exs`/`.heex` via
+  `mix`, `.kt`/`.kts` via `ktlint`, `.R` via R `air`, `.rb`/`.erb` via `rubocop`/`standardrb`/`htmlbeautifier`, `.dart`
+  via `dart`, `.ml`/`.mli` via `ocamlformat`, `.tf`/`.tfvars` via `terraform`, `.tex` via `latexindent`, `.gleam` via
+  `gleam`, `.nix` via `nixfmt`, `.php` via `pint`, `.hs` via `ormolu`, `.clj`/`.edn` via `cljfmt`, `.d` via `dfmt`,
+  config-gated JS/TS/web/data via `oxfmt`/`biome`/`prettier`, and `.toml` via `taplo`). Under
+  `CLAUDE_CODE_HOOK_AGENT=opencode`, external formatters OpenCode already ran natively are skipped while Go, `mdsmith`,
+  `taplo`, and lint still run. It then reports up to 10 repo lint findings (Go quality caps, `bash -n`, `json.Valid`,
+  `mdsmith`, `ruff`). Any file locked or past the 1.5 s budget is queued in `state/quality/<session>.q/`. The same pass
+  emits report-only advisories when editing generated outputs (`docs/templates/*.md`, `scan.md`, `layers.md`,
+  `MEMORY.md`, `table_gen.go`), violating Go filename/layer/local-blank-import rules against `layers.toml`, leaving a
+  `rules/*.md` file out of `rules/manifest.json`, or breaking relative Markdown links.
 - For Go and TypeScript test replacements, the first 128 KiB of complete edits are compared for fewer checks or
   additional skips. This is a prompt to inspect coverage, not a verdict. Whole-file writes have no before image.
 - The same pass reports plan filing: a draft saved under the drafts directory, a misnamed plan, an index row with no

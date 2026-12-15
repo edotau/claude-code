@@ -18,6 +18,9 @@ const (
 	TriggerNoneFailedMinOneSuccess TriggerRule = "none_failed_min_one_success"
 	TriggerAllDone                 TriggerRule = "all_done"
 	TriggerOneFailed               TriggerRule = "one_failed"
+	TriggerOneFailedEager          TriggerRule = "one_failed_eager"
+	TriggerFirstSuccess            TriggerRule = "first_success"
+	TriggerQuorum                  TriggerRule = "quorum"
 )
 
 const (
@@ -46,14 +49,24 @@ func ParseTriggerRule(raw string) (TriggerRule, error) {
 		return TriggerAllDone, nil
 	case TriggerOneFailed:
 		return TriggerOneFailed, nil
+	case TriggerOneFailedEager:
+		return TriggerOneFailedEager, nil
+	case TriggerFirstSuccess:
+		return TriggerFirstSuccess, nil
+	case TriggerQuorum:
+		return TriggerQuorum, nil
 	default:
-		return "", fmt.Errorf("invalid trigger_rule %q (want none_failed|all_success|none_failed_min_one_success|all_done|one_failed)", raw)
+		return "", fmt.Errorf("invalid trigger_rule %q (want none_failed|all_success|none_failed_min_one_success|all_done|one_failed|one_failed_eager|first_success|quorum)", raw)
 	}
 }
 
 func evalTrigger(rule TriggerRule, parents []int, states []uint8) uint8 {
+	return evalTriggerQuorum(rule, 0, parents, states)
+}
+
+func evalTriggerQuorum(rule TriggerRule, quorum int, parents []int, states []uint8) uint8 {
 	if len(parents) == 0 {
-		if rule == TriggerOneFailed {
+		if rule == TriggerOneFailed || rule == TriggerOneFailedEager {
 			return triggerSkip
 		}
 		return triggerRun
@@ -71,6 +84,10 @@ func evalTrigger(rule TriggerRule, parents []int, states []uint8) uint8 {
 			failed++
 		}
 	}
+	return decideTrigger(rule, quorum, passed, skipped, failed, pending)
+}
+
+func decideTrigger(rule TriggerRule, quorum, passed, skipped, failed, pending int) uint8 {
 	switch rule {
 	case "", TriggerNoneFailed:
 		return decideNoneFailed(failed, pending)
@@ -84,16 +101,39 @@ func evalTrigger(rule TriggerRule, parents []int, states []uint8) uint8 {
 		}
 		return triggerRun
 	case TriggerOneFailed:
-		if pending > 0 {
-			return triggerWait
-		}
-		if failed > 0 {
-			return triggerRun
-		}
-		return triggerSkip
+		return decideOneFailed(failed, pending, false)
+	case TriggerOneFailedEager:
+		return decideOneFailed(failed, pending, true)
+	case TriggerFirstSuccess:
+		return decideQuorum(1, passed, pending)
+	case TriggerQuorum:
+		return decideQuorum(max(1, quorum), passed, pending)
 	default:
 		return triggerBlock
 	}
+}
+
+func decideOneFailed(failed, pending int, eager bool) uint8 {
+	if eager && failed > 0 {
+		return triggerRun
+	}
+	if pending > 0 {
+		return triggerWait
+	}
+	if failed > 0 {
+		return triggerRun
+	}
+	return triggerSkip
+}
+
+func decideQuorum(need, passed, pending int) uint8 {
+	if passed >= need {
+		return triggerRun
+	}
+	if passed+pending < need {
+		return triggerBlock
+	}
+	return triggerWait
 }
 
 func decideNoneFailed(failed, pending int) uint8 {

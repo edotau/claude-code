@@ -14,7 +14,7 @@ import (
 const formatWait = 5 * time.Second
 
 // formatTouched formats and lints only files created or modified during this dispatch, never pre-existing dirty files.
-func (r *dispatchRun) formatTouched(ctx context.Context, agent route.AgentID, changed []string) {
+func (r *dispatchRun) formatTouched(ctx context.Context, rt route.Resolved, changed []string) {
 	if !r.spec.Tools || r.dirtySnap.Root == "" || len(changed) == 0 {
 		return
 	}
@@ -24,12 +24,8 @@ func (r *dispatchRun) formatTouched(ctx context.Context, agent route.AgentID, ch
 	}
 	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), formatWait)
 	defer cancel()
-	var res analyze.PolishResult
-	if agent == route.AgentOpencode { // OpenCode formats edited files natively; still run repo lint checks
-		res.Findings = analyze.LintFiles(fctx, touched)
-	} else {
-		res = analyze.PolishFiles(fctx, touched)
-	}
+	nativeOpencode := rt.Agent == route.AgentOpencode && (rt.Runner == route.RunnerServe || rt.Runner == route.RunnerCLI)
+	res := analyze.PolishFilesFor(fctx, touched, nativeOpencode)
 	r.emitPolishNotes(res)
 }
 

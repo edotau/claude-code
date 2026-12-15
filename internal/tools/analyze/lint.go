@@ -35,6 +35,11 @@ type PolishResult struct {
 
 // PolishFiles formats files first, then runs fast per-file repo lint checks (single-pass AST for Go files).
 func PolishFiles(ctx context.Context, files []string) PolishResult {
+	return PolishFilesFor(ctx, files, false)
+}
+
+// PolishFilesFor formats and lints files, optionally skipping external formatters OpenCode already ran natively.
+func PolishFilesFor(ctx context.Context, files []string, skipOpencodeBuiltins bool) PolishResult {
 	var goFiles, other []string
 	seen := make(map[string]bool, len(files))
 	for _, raw := range files {
@@ -52,7 +57,7 @@ func PolishFiles(ctx context.Context, files []string) PolishResult {
 	var out PolishResult
 	polishGoFiles(ctx, goFiles, &out)
 	if len(other) > 0 && ctx.Err() == nil {
-		out.Format = mergeFormatResults(out.Format, FormatFiles(ctx, other))
+		out.Format = mergeFormatResults(out.Format, FormatFilesFor(ctx, other, skipOpencodeBuiltins))
 		if ctx.Err() == nil {
 			out.Findings = append(out.Findings, LintFiles(ctx, other)...)
 		}
@@ -303,7 +308,7 @@ func lintOneFile(ctx context.Context, file string) []Finding {
 		return lintJSONFile(file)
 	case ".md":
 		return lintMarkdownFile(ctx, file)
-	case ".py":
+	case ".py", ".pyi":
 		return lintPythonFile(ctx, file)
 	default:
 		return nil

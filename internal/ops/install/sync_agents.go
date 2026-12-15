@@ -724,11 +724,11 @@ func realAndRaw(p string) []string {
 	return []string{p, filepath.Join(parent, filepath.Base(p))}
 }
 
-// syncOpencodePlanes runs OpenCode's own steps: instructions array, cli.json baseline, slash commands, launcher shim.
+// syncOpencodePlanes runs OpenCode's steps: instructions, formatter default, cli.json baseline, commands, shim.
 func syncOpencodePlanes(o Options, root, home, binDir, bin string, dryRun bool) []Step {
 	var steps []Step
 	for _, s := range []*Step{
-		syncOpencodeInstructions(o, root, dryRun), syncOpencodeCLI(o, root, dryRun),
+		syncOpencodeInstructions(o, root, dryRun), syncOpencodeFormatter(o, dryRun), syncOpencodeCLI(o, root, dryRun),
 	} {
 		if s != nil {
 			steps = append(steps, *s)
@@ -818,6 +818,34 @@ func syncOpencodeInstructions(o Options, root string, dryRun bool) *Step {
 		return &Step{Name: "opencode-instructions", Path: path, Status: Failed, Reason: err.Error()}
 	}
 	return applyHarnessConfigStep(o, "opencode-instructions", path, have, want, os.IsNotExist(readErr), 0o644, dryRun)
+}
+
+// syncOpencodeFormatter enables OpenCode's built-in formatters via {} when opencode.jsonc leaves formatter unset.
+func syncOpencodeFormatter(o Options, dryRun bool) *Step {
+	path := opencodeConfigFile()
+	if path == "" {
+		return nil
+	}
+	have, readErr := os.ReadFile(path)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return &Step{Name: "opencode-formatter", Path: path, Status: Failed, Reason: readErr.Error()}
+	}
+	if len(bytes.TrimSpace(have)) == 0 {
+		have = []byte("{}\n")
+	}
+	var doc map[string]json.RawMessage
+	_ = json.Unmarshal(vendorcfg.StripJSONC(have), &doc)
+	if raw, ok := doc["formatter"]; ok {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+			return &Step{Name: "opencode-formatter", Path: path, Status: Unchanged}
+		}
+	}
+	want, err := vendorcfg.SpliceJSON(have, []string{"formatter"}, vendorcfg.OpencodeDefaultFormatter())
+	if err != nil {
+		return &Step{Name: "opencode-formatter", Path: path, Status: Failed, Reason: err.Error()}
+	}
+	return applyHarnessConfigStep(o, "opencode-formatter", path, have, want, os.IsNotExist(readErr), 0o644, dryRun)
 }
 
 // syncOpencodeCLI sets the cli.json keys mapped from settings.json that the owner's cli.json does not already set.

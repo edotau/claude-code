@@ -70,13 +70,19 @@ func emitStageEvent(
 	emit(ev)
 }
 
-// GoroutineTask is one keyed node in GoroutinesOrchestrator; After orders deps and Owns serializes conflicting writes.
+// GoroutineTask is one keyed node in GoroutinesOrchestrator; After orders deps and Owns/Reads coordinate path locks.
 type GoroutineTask[S any] struct {
 	Key        string
 	After      []string
 	Owns       []string
+	Reads      []string
 	ReadOnly   bool
 	Trigger    TriggerRule
+	Quorum     int
+	Weight     int
+	Pool       string
+	RaceGroup  string
+	FirstK     int
 	Retries    int
 	RetryDelay time.Duration
 	When       func(S) bool
@@ -109,12 +115,13 @@ type GoroutineTaskResult[S any] struct {
 	Err      error
 }
 
-// GoroutinesConfig controls failure policy, bounded slot concurrency, state isolation, incremental folding, and hooks.
+// GoroutinesConfig controls failure policy, bounded slot concurrency, bulkheads, state isolation, and hooks.
 type GoroutinesConfig[S any] struct {
 	Policy            ParallelPolicy
 	MinConcurrency    int
 	Concurrency       int
 	MaxConcurrency    int
+	PoolLimits        map[string]int
 	Cooldown          time.Duration
 	Timeout           time.Duration
 	UseContextLimiter bool
@@ -211,6 +218,7 @@ func (o *GoroutinesOrchestrator[S]) dispatchResults(
 	fanCtx, cancelFail := context.WithCancelCause(runCtx)
 	defer cancelFail(nil)
 	ex := newDAGExec(name, cfg, topo, tasks, initial, keepResults, fanCtx, cancelFail)
+	defer ex.race.close()
 	for {
 		if done, inline := ex.schedule(); inline {
 			ex.settle(done)
@@ -229,6 +237,42 @@ func (o *GoroutinesOrchestrator[S]) dispatchResults(
 	}
 	out, runErr := ex.finish()
 	return out, ex.settled, runErr
+}
+
+func (o *GoroutinesOrchestrator[S]) dispatchWithStats(
+	ctx context.Context, initial S,
+) (S, []GoroutineTaskResult[S], *dagTopology, int, error) {
+	topo, name, cfg, tasks, err := o.snapshot()
+	if err != nil {
+		return initial, nil, nil, 0, err
+	}
+	if err := ctx.Err(); err != nil {
+		return initial, nil, topo, 0, err
+	}
+	runCtx, cancel := parallelContext(ctx, cfg.Timeout)
+	defer cancel()
+	fanCtx, cancelFail := context.WithCancelCause(runCtx)
+	defer cancelFail(nil)
+	ex := newDAGExec(name, cfg, topo, tasks, initial, true, fanCtx, cancelFail)
+	defer ex.race.close()
+	for {
+		if done, inline := ex.schedule(); inline {
+			ex.settle(done)
+			continue
+		}
+		if ex.running == 0 {
+			break
+		}
+		ex.settle(<-ex.doneCh)
+	}
+	if ex.adaptive != nil {
+		snap := ex.adaptive.Stats()
+		o.mu.Lock()
+		o.lastStats = &snap
+		o.mu.Unlock()
+	}
+	out, runErr := ex.finish()
+	return out, ex.settled, topo, ex.raceCanceled, runErr
 }
 
 func newDAGExec[S any](
@@ -250,6 +294,7 @@ func newDAGExec[S any](
 	}
 	ex := &dagExec[S]{
 		name: name, cfg: cfg, tasks: tasks, topo: topo, live: initial, limit: limit, adaptive: adaptive,
+		race: newRaceCoordinator(fanCtx, tasks), pools: newPoolTracker(cfg.PoolLimits),
 		states: make([]uint8, len(tasks)), readyBuf: make([]int, 0, bufCap),
 		doneCh: make(chan dagTaskDone[S], bufCap), fanCtx: fanCtx, cancelFail: cancelFail,
 	}
@@ -314,7 +359,11 @@ func buildDAGTopology[S any](name string, tasks []GoroutineTask[S]) (*dagTopolog
 	if err != nil {
 		return nil, err
 	}
-	depths, err := computeIndexedDepths(label, children)
+	weights := make([]int, len(tasks))
+	for i, t := range tasks {
+		weights[i] = max(1, t.Weight)
+	}
+	depths, err := computeWeightedDepths(label, children, weights)
 	if err != nil {
 		return nil, err
 	}
@@ -347,6 +396,10 @@ func linkDAGIndices(
 
 // computeIndexedDepths validates acyclicity and returns longest downstream path length (1 for sinks) per node.
 func computeIndexedDepths(label string, children [][]int) ([]int, error) {
+	return computeWeightedDepths(label, children, nil)
+}
+
+func computeWeightedDepths(label string, children [][]int, weights []int) ([]int, error) {
 	depths := make([]int, len(children))
 	color := make([]uint8, len(children))
 	var visit func(int) (int, error)
@@ -358,13 +411,17 @@ func computeIndexedDepths(label string, children [][]int) ([]int, error) {
 			return depths[u], nil
 		}
 		color[u] = 1
-		best := 1
+		w := 1
+		if u < len(weights) && weights[u] > 1 {
+			w = weights[u]
+		}
+		best := w
 		for _, v := range children[u] {
 			d, err := visit(v)
 			if err != nil {
 				return 0, err
 			}
-			best = max(best, 1+d)
+			best = max(best, w+d)
 		}
 		color[u] = 2
 		depths[u] = best
@@ -405,23 +462,26 @@ type dagTaskDone[S any] struct {
 }
 
 type dagExec[S any] struct {
-	name       string
-	cfg        GoroutinesConfig[S]
-	tasks      []GoroutineTask[S]
-	topo       *dagTopology
-	live       S
-	states     []uint8
-	readyBuf   []int
-	settled    []GoroutineTaskResult[S]
-	running    int
-	limit      int
-	adaptive   *parallel.AdaptiveLimiter
-	halted     bool
-	succeeded  int
-	errs       []error
-	doneCh     chan dagTaskDone[S]
-	fanCtx     context.Context
-	cancelFail context.CancelCauseFunc
+	name         string
+	cfg          GoroutinesConfig[S]
+	tasks        []GoroutineTask[S]
+	topo         *dagTopology
+	live         S
+	states       []uint8
+	readyBuf     []int
+	settled      []GoroutineTaskResult[S]
+	running      int
+	limit        int
+	adaptive     *parallel.AdaptiveLimiter
+	race         *raceCoordinator
+	pools        *poolTracker
+	raceCanceled int
+	halted       bool
+	succeeded    int
+	errs         []error
+	doneCh       chan dagTaskDone[S]
+	fanCtx       context.Context
+	cancelFail   context.CancelCauseFunc
 }
 
 func (e *dagExec[S]) schedule() (dagTaskDone[S], bool) {
@@ -454,7 +514,13 @@ func (e *dagExec[S]) stepPending(idx int) bool {
 		e.settleTerminal(idx, nodeCanceled, status.WorkCanceled)
 		return true
 	}
-	switch evalTrigger(e.topo.triggers[idx], e.topo.parents[idx], e.states) {
+	task := e.tasks[idx]
+	if e.race != nil && e.race.isSettled(task.RaceGroup) {
+		e.raceCanceled++
+		e.skipTask(idx)
+		return true
+	}
+	switch evalTriggerQuorum(e.topo.triggers[idx], task.Quorum, e.topo.parents[idx], e.states) {
 	case triggerWait:
 		return false
 	case triggerSkip:
@@ -467,11 +533,11 @@ func (e *dagExec[S]) stepPending(idx int) bool {
 	if e.ownsLocked(idx, e.readyBuf) {
 		return false
 	}
-	if t := e.tasks[idx]; t.When != nil && !t.When(e.live) {
+	if task.When != nil && !task.When(e.live) {
 		e.skipTask(idx)
 		return true
 	}
-	if e.running+len(e.readyBuf) < e.currentLimit() {
+	if e.running+len(e.readyBuf) < e.currentLimit() && poolAllows(e.pools, task.Pool, e.tasks, e.states, e.readyBuf) {
 		e.readyBuf = append(e.readyBuf, idx)
 	}
 	return false
@@ -486,7 +552,8 @@ func (e *dagExec[S]) currentLimit() int {
 
 func (e *dagExec[S]) ownsLocked(idx int, staged []int) bool {
 	cand := e.tasks[idx]
-	if cand.ReadOnly || len(cand.Owns) == 0 {
+	writes := !cand.ReadOnly && len(cand.Owns) > 0
+	if !writes && len(cand.Reads) == 0 {
 		return false
 	}
 	return hasActiveConflict(e.states, staged, func(otherIdx int) bool {
@@ -510,7 +577,15 @@ func hasActiveConflict(states []uint8, staged []int, conflict func(int) bool) bo
 
 func (e *dagExec[S]) conflicts(otherIdx int, cand GoroutineTask[S]) bool {
 	other := e.tasks[otherIdx]
-	return !other.ReadOnly && len(other.Owns) > 0 && ownsOverlap(other.Owns, cand.Owns)
+	candWrites := !cand.ReadOnly && len(cand.Owns) > 0
+	otherWrites := !other.ReadOnly && len(other.Owns) > 0
+	if candWrites && otherWrites && ownsOverlap(other.Owns, cand.Owns) {
+		return true
+	}
+	if candWrites && len(other.Reads) > 0 && ownsOverlap(other.Reads, cand.Owns) {
+		return true
+	}
+	return otherWrites && len(cand.Reads) > 0 && ownsOverlap(other.Owns, cand.Reads)
 }
 
 func ownsOverlap(a, b []string) bool {
@@ -548,7 +623,9 @@ func (e *dagExec[S]) runInline(idx int) dagTaskDone[S] {
 	}
 	e.states[idx] = nodeRunning
 	e.running++
-	return runDAGTask(e.fanCtx, e.name, e.cfg.UseContextLimiter, idx, e.topo.keys[idx], e.tasks[idx], in)
+	task := e.tasks[idx]
+	taskCtx := e.race.contextFor(e.fanCtx, task.RaceGroup)
+	return runDAGTask(taskCtx, e.name, e.cfg.UseContextLimiter, idx, e.topo.keys[idx], task, in)
 }
 
 func (e *dagExec[S]) launchTask(idx int) {
@@ -560,8 +637,9 @@ func (e *dagExec[S]) launchTask(idx int) {
 	e.running++
 	key := e.topo.keys[idx]
 	task := e.tasks[idx]
+	taskCtx := e.race.contextFor(e.fanCtx, task.RaceGroup)
 	go func() {
-		e.doneCh <- runDAGTask(e.fanCtx, e.name, e.cfg.UseContextLimiter, idx, key, task, in)
+		e.doneCh <- runDAGTask(taskCtx, e.name, e.cfg.UseContextLimiter, idx, key, task, in)
 	}()
 }
 
@@ -606,13 +684,19 @@ func (e *dagExec[S]) settle(done dagTaskDone[S]) {
 	prevRunning := e.running
 	e.running--
 	res := done.res
+	group := e.tasks[res.Index].RaceGroup
+	raceLost := e.race.lostRace(group, res.Err)
+	if raceLost {
+		res.Err, res.Status = nil, status.WorkSkipped
+		e.raceCanceled++
+	}
 	e.observeAdaptive(res, prevRunning)
-	if res.Err == nil {
+	if res.Err == nil && !raceLost {
+		e.race.recordWin(group)
 		if e.cfg.Fold != nil {
 			folded, fErr := e.cfg.Fold(e.live, res)
 			if fErr != nil {
-				res.Err = fmt.Errorf("fold: %w", fErr)
-				res.Status = status.WorkFailed
+				res.Err, res.Status = fmt.Errorf("fold: %w", fErr), status.WorkFailed
 			} else {
 				e.live = folded
 			}
@@ -620,10 +704,17 @@ func (e *dagExec[S]) settle(done dagTaskDone[S]) {
 			e.live = res.State
 		}
 	}
-	if res.Err == nil {
+	e.recordSettledState(res, raceLost, done.early)
+}
+
+func (e *dagExec[S]) recordSettledState(res GoroutineTaskResult[S], raceLost, early bool) {
+	switch {
+	case raceLost:
+		e.states[res.Index] = nodeSkipped
+	case res.Err == nil:
 		e.states[res.Index] = nodePassed
 		e.succeeded++
-	} else {
+	default:
 		e.states[res.Index] = nodeFailed
 		e.errs = append(e.errs, fmt.Errorf("goroutines task %s: %w", res.Key, res.Err))
 	}
@@ -633,7 +724,7 @@ func (e *dagExec[S]) settle(done dagTaskDone[S]) {
 	if e.cfg.AfterTask != nil {
 		e.cfg.AfterTask(e.fanCtx, res)
 	}
-	if res.Err == nil && done.early {
+	if res.Err == nil && early {
 		e.halted = true
 		e.markPending(nodeSkipped, status.WorkSkipped)
 	} else if res.Err != nil && e.cfg.Policy == ParallelFailFast {
