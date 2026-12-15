@@ -396,6 +396,7 @@ func (sw *SubWorkflow[S]) nextNesting(ctx context.Context) ([]string, int) {
 	parentPath, parentDepth := NestingFromContext(ctx)
 	if len(parentPath) == 0 && sw.parentPath != "" {
 		parentPath = strings.Split(sw.parentPath, "/")
+		parentDepth = len(parentPath)
 	}
 	return append(slices.Clone(parentPath), sw.name), parentDepth + 1
 }

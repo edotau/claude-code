@@ -121,8 +121,14 @@ func nextSyncCommit(
 		return "", "", nil, err
 	}
 	if merged.Conflicted {
-		targetFiles, _ := gitx.DiffNames(ctx, repo, base, targetTip)
-		laneFiles, _ := gitx.DiffNames(ctx, repo, base, laneTip)
+		targetFiles, err := gitx.DiffNames(ctx, repo, base, targetTip)
+		if err != nil {
+			return "", "", nil, err
+		}
+		laneFiles, err := gitx.DiffNames(ctx, repo, base, laneTip)
+		if err != nil {
+			return "", "", nil, err
+		}
 		return "", "conflict_deferred", intersectFiles(targetFiles, laneFiles), nil
 	}
 	nextTip, err := commitTree(ctx, repo, merged.Tree, laneTip, targetTip, "Sync "+branch+" with "+target)
@@ -201,8 +207,14 @@ func restackClean(ctx context.Context, repo string, lane subagents.Lane, targetT
 func dropConflictedLane(
 	ctx context.Context, repo string, lane subagents.Lane, mb, targetTip, laneTip string,
 ) (RestackResult, error) {
-	targetFiles, _ := gitx.DiffNames(ctx, repo, mb, targetTip)
-	laneFiles, _ := gitx.DiffNames(ctx, repo, mb, laneTip)
+	targetFiles, err := gitx.DiffNames(ctx, repo, mb, targetTip)
+	if err != nil {
+		return RestackResult{}, err
+	}
+	laneFiles, err := gitx.DiffNames(ctx, repo, mb, laneTip)
+	if err != nil {
+		return RestackResult{}, err
+	}
 	overlap := intersectFiles(targetFiles, laneFiles)
 	if _, err := proc.Git(ctx, lane.Path, "checkout", "-B", lane.Branch, targetTip); err != nil {
 		return RestackResult{}, err

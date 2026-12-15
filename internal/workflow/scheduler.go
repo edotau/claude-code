@@ -71,8 +71,11 @@ func (s *Scheduler) Run(ctx context.Context, run subagents.Run) (out RunStatus, 
 	if state := out.Nodes[string(run.ID)]; state == status.WorkPassed || state == status.WorkCanceled {
 		return out, nil
 	}
-	run.Waves, _ = d.Waves()
-	run.Edges = d.Edges()
+	waves, err := d.Waves()
+	if err != nil {
+		return out, err
+	}
+	run.Waves, run.Edges = waves, d.Edges()
 	if err := s.Store.SaveDefinition(run); err != nil {
 		return out, err
 	}

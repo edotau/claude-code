@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"text/template"
@@ -133,7 +134,7 @@ func (r *execution) recordStageMemory(ctx context.Context, st skilldoc.Stage, re
 	_ = ws.Remember(ctx, r.sessionID, memo.Entry{
 		Title: fmt.Sprintf("stage:%s", st.Key),
 		Body:  body,
-		Path:  strings.Join(append(r.path, st.Key), "/"),
+		Path:  strings.Join(append(slices.Clone(r.path), st.Key), "/"),
 		Kind:  memo.EntryNote,
 	})
 }

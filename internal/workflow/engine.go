@@ -375,6 +375,7 @@ func (r *execution) run(ctx context.Context) (RunReport, error) {
 	out := RunReport{Name: r.doc.Name, Status: status.WorkPassed, Outputs: make(map[string]any, len(r.doc.Stages)), Stages: make([]StageReport, len(r.doc.Stages))}
 	parents, critDepth, err := indexStageDAG(r.doc.Stages)
 	if err != nil {
+		out.Status = status.WorkFailed
 		return out, err
 	}
 	states := make([]uint8, len(r.doc.Stages))
@@ -411,6 +412,7 @@ func (r *execution) run(ctx context.Context) (RunReport, error) {
 func (r *execution) runSingleStage(ctx context.Context, started time.Time, st skilldoc.Stage) (RunReport, error) {
 	out := RunReport{Name: r.doc.Name, Status: status.WorkPassed, Outputs: make(map[string]any, 1), Stages: make([]StageReport, 1)}
 	if err := validateSingleStage(st); err != nil {
+		out.Status = status.WorkFailed
 		return out, err
 	}
 	rep := r.runStage(ctx, st)

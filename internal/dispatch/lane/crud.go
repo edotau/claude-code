@@ -116,14 +116,20 @@ func finishCreate(ctx context.Context, opts CreateOpts, lane subagents.Lane) err
 			return fmt.Errorf("seed lane %s: %w", lane.Name, err)
 		}
 	}
+	var parentOID string
 	if len(lane.Parents) > 0 {
-		if _, err := gitx.WriteParents(ctx, opts.Repo, lane.Name, lane.Parents, ""); err != nil {
+		var err error
+		parentOID, err = gitx.WriteParents(ctx, opts.Repo, lane.Name, lane.Parents, "")
+		if err != nil {
 			return err
 		}
 	}
 	_, err := gitx.WriteJSON(ctx, opts.Repo, MetaRef(lane.Name), lane, "")
 	if errors.Is(err, gitx.ErrConflict) {
-		return fmt.Errorf("lane %s already has metadata: %w", lane.Name, err)
+		err = fmt.Errorf("lane %s already has metadata: %w", lane.Name, err)
+	}
+	if err != nil && parentOID != "" {
+		err = errors.Join(err, gitx.CASDelete(context.WithoutCancel(ctx), opts.Repo, gitx.ParentRef(lane.Name), parentOID))
 	}
 	return err
 }

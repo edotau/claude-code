@@ -178,9 +178,16 @@ func runPromptWithStageEvents(
 	started := time.Now()
 	wfEmit(workflow.StreamEvent{Kind: workflow.EventStageStart, Workflow: "review-reviewers", Stage: bName, At: started.UTC()})
 	res := runOneReviewer(ctx, cfg, stage, p, emit)
+	workState := status.WorkFailed
+	if res.judgment.Status == status.ReviewerJudged {
+		workState = status.WorkPassed
+	} else if res.canceledByCtx {
+		workState = status.WorkCanceled
+	}
 	wfEmit(workflow.StreamEvent{
 		Kind: workflow.EventStageComplete, Workflow: "review-reviewers", Stage: bName,
-		Status: status.WorkPassed, ElapsedMS: float64(time.Since(started)) / float64(time.Millisecond), At: time.Now().UTC(),
+		Status: workState, Error: res.judgment.Error,
+		ElapsedMS: float64(time.Since(started)) / float64(time.Millisecond), At: time.Now().UTC(),
 	})
 	return res
 }

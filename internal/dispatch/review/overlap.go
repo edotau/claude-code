@@ -92,7 +92,8 @@ func queryGraphOverlaps(
 		tasks = append(tasks, graph.TaskOwns{ID: overlapFilePrefix + f, Owns: []string{f}})
 	}
 	res, err := q.Query(ctx, graph.Query{
-		Op: graph.OpOverlaps, Root: repo, Depth: 1, NoHistory: true, ReadOnlySync: true, Tasks: tasks,
+		Op: graph.OpOverlaps, Root: repo, Depth: 1, Limit: graph.Unbounded,
+		NoHistory: true, ReadOnlySync: true, Tasks: tasks,
 	}.Normalized())
 	if err != nil {
 		return hits, nil // R40 fail-open: cold/unavailable index never blocks reviews

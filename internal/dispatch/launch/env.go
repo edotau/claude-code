@@ -46,10 +46,7 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 		if t.GUI == "" {
 			flags = ownLoginFlags(t.Agent, t.Model, t.Effort)
 		}
-		w := wiring{flags: flags, unset: unset}
-		if t.Agent == route.AgentClaude && t.Model == "" && envLookup(parent, "ANTHROPIC_MODEL") == "" {
-			w.vars = []envVar{{"ANTHROPIC_MODEL", DefaultClaudeModel}}
-		}
+		w := wiring{flags: flags, unset: unset, vars: ownLoginClaudeModel(t, parent)}
 		switch t.Agent {
 		case route.AgentCopilot:
 			w = copilotLaunch(w, t)
@@ -82,6 +79,19 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 		return wiring{}, err
 	}
 	return applyBindingWiring(w, r, t.GUI != ""), nil
+}
+
+// ownLoginClaudeModel names an own-login Claude launch's model in env: a GUI launch takes no --model flag.
+func ownLoginClaudeModel(t Target, parent []string) []envVar {
+	switch {
+	case t.Agent != route.AgentClaude:
+		return nil
+	case t.GUI != "" && t.Model != "":
+		return []envVar{{"ANTHROPIC_MODEL", t.Model}}
+	case t.Model == "" && envLookup(parent, "ANTHROPIC_MODEL") == "":
+		return []envVar{{"ANTHROPIC_MODEL", DefaultClaudeModel}}
+	}
+	return nil
 }
 
 func applySessionOverlay(w wiring, t Target, parent []string, routed bool) (wiring, error) {

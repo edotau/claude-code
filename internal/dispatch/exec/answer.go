@@ -96,14 +96,17 @@ func (r *dispatchRun) settleAnswer(ctx context.Context, out hopOutcome, tries []
 	if out.try.Status != status.DispatchOK {
 		return out, tries
 	}
+	asked := r.spec.SessionID
+	defer func() { r.spec.SessionID = asked }()
 	if len(r.spec.OutputSchema) == 0 {
+		if r.spec.Tools {
+			out, tries = r.continueEmpty(ctx, out, tries)
+		}
 		if raw, err := DecodeJSONObject(out.answer); err == nil {
 			out.handback = parseHandback(raw)
 		}
 		return out, tries
 	}
-	asked := r.spec.SessionID
-	defer func() { r.spec.SessionID = asked }()
 	out, tries = r.continueEmpty(ctx, out, tries)
 	if out.try.Status != status.DispatchOK {
 		return out, tries
@@ -140,18 +143,24 @@ func (r *dispatchRun) askInPrompt(ctx context.Context, tries []HopTry, hop route
 const (
 	maxContinue    = 4
 	continuePrompt = "Your last turn ended with no tool call and no answer. Go on from where you stopped: call the next " +
-		"tool you need, or give your final report as one JSON object that matches the required schema."
+		"tool you need, or give your final "
+	continueReport = "report as one JSON object that matches the required schema."
+	continueText   = "answer as text."
 )
 
 // continueEmpty goes on in the same session while turns end empty, as when a model writes its tool call as thought.
 func (r *dispatchRun) continueEmpty(ctx context.Context, out hopOutcome, tries []HopTry) (hopOutcome, []HopTry) {
 	asked := r.spec.Prompt
 	defer func() { r.spec.Prompt = asked }()
+	ending := continueReport
+	if len(r.spec.OutputSchema) == 0 {
+		ending = continueText
+	}
 	for range maxContinue {
 		if strings.TrimSpace(out.answer) != "" || out.session == "" || out.try.Status != status.DispatchOK || ctx.Err() != nil {
 			break
 		}
-		r.spec.Prompt, r.spec.SessionID = continuePrompt, out.session
+		r.spec.Prompt, r.spec.SessionID = continuePrompt+ending, out.session
 		out = r.hop(ctx, len(tries)+1, out.try.Route)
 		out.try.Usage = out.usage
 		tries = append(tries, out.try)

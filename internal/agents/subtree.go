@@ -114,12 +114,16 @@ func coordinatorPrompt(id ids.DispatchID, w route.Overlay, workerTimeout time.Du
 			flags = append(flags, kv[0]+" "+kv[1])
 		}
 	}
-	return fmt.Sprintf(coordinatorBrief, strings.Join(flags, " "))
+	small := "Do a small task yourself. Split a larger one"
+	if w.Model != "" {
+		small = "The caller chose " + string(w.Model) + " for the work, so a worker does it, one worker when the task is small. Split a larger one"
+	}
+	return fmt.Sprintf(coordinatorBrief, small, strings.Join(flags, " "))
 }
 
-// coordinatorBrief is the middle's system prompt; %s is the worker dispatch flags.
+// coordinatorBrief is the middle's system prompt; its verbs are who does a small task and the worker dispatch flags.
 const coordinatorBrief = `You are the middle coordinator of a two-level dispatch sub-tree.
-Do a small task yourself. Split a larger one into worker briefs with disjoint owned files and the caller's done check.
+%s into worker briefs with disjoint owned files and the caller's done check.
 Start each worker with: claude-code agents dispatch %s -- <brief>
 A worker that stops on its deadline is started once more with the time left; after a second timeout, split its part
 or report it in unfixed.

@@ -286,8 +286,10 @@ func (d *PlanDoc) taskBlock(raw string, parent, start, end int) error {
 		return fmt.Errorf("plan line %d: %w", start, err)
 	}
 	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
+	if err := dec.Decode(&extra); err == nil {
 		return fmt.Errorf("plan line %d: multiple YAML documents", start)
+	} else if err != io.EOF {
+		return fmt.Errorf("plan line %d: %w", start, err)
 	}
 	nodes := taskNodes(&node, parent >= 0)
 	for _, n := range nodes {
@@ -364,8 +366,10 @@ func strictNode(n *yaml.Node, dst any) error {
 		return err
 	}
 	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
+	if err := dec.Decode(&extra); err == nil {
 		return errors.New("task block contains multiple documents")
+	} else if err != io.EOF {
+		return err
 	}
 	return nil
 }

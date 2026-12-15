@@ -34,6 +34,7 @@ type event struct {
 	FinalError   string `json:"finalError"`
 	Result       *struct {
 		Details json.RawMessage `json:"details"`
+		Usage   *piUsage        `json:"usage"` // what a compaction spent on its summary
 	} `json:"result"`
 	Message *struct {
 		Role         string       `json:"role"`
@@ -157,6 +158,9 @@ func (s *state) applyEach(ev *event, send func(subagents.StreamMsg)) {
 		send(subagents.StreamMsg{Kind: subagents.StreamToolResult, ToolName: ev.ToolName, Text: toolOutcome(ev.IsError)})
 	case "auto_retry_start", "compaction_start", "compaction_end", "auto_retry_end":
 		send(subagents.StreamMsg{Kind: subagents.StreamStatus, Text: strings.TrimSpace(ev.Type + " " + ev.Reason + ev.ErrorMessage + ev.FinalError)})
+		if ev.Type == "compaction_end" && ev.Result != nil && ev.Result.Usage != nil {
+			s.spend(*ev.Result.Usage, send)
+		}
 	case "response":
 		s.response(ev, send)
 	case "agent_settled":
@@ -231,8 +235,13 @@ func (s *state) messageEnd(ev *event, send func(subagents.StreamMsg)) {
 	}
 	s.msgDeltas, s.sawAssistant = false, true
 	s.stop, s.errMsg = m.StopReason, m.ErrorMessage
-	u := meter.Usage{InputTokens: m.Usage.Input, OutputTokens: m.Usage.Output, CacheReadTokens: m.Usage.CacheRead,
-		CacheWriteTokens: m.Usage.CacheWrite, ReasoningTokens: m.Usage.Reasoning, Requests: 1}
+	s.spend(m.Usage, send)
+}
+
+// spend adds one model request's usage to the run and reports it.
+func (s *state) spend(p piUsage, send func(subagents.StreamMsg)) {
+	u := meter.Usage{InputTokens: p.Input, OutputTokens: p.Output, CacheReadTokens: p.CacheRead,
+		CacheWriteTokens: p.CacheWrite, ReasoningTokens: p.Reasoning, Requests: 1}
 	s.usage = s.usage.Add(u)
 	send(subagents.StreamMsg{Kind: subagents.StreamUsage, Usage: &u})
 }

@@ -262,7 +262,7 @@ func matchGlobPath(pattern, rel string) bool {
 	if ok {
 		return true
 	}
-	return strings.HasSuffix(rel, suffix)
+	return rel == suffix || strings.HasSuffix(rel, "/"+suffix)
 }
 
 func execGoroutineSelect(sp GoroutineSelectSpec, deps map[string]any) (any, error) {
