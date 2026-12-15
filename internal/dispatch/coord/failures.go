@@ -1,11 +1,8 @@
 package coord
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -13,7 +10,6 @@ import (
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/store/statefile"
 )
 
 // Record appends or updates a failure record in failures.jsonl.
@@ -157,43 +153,25 @@ func (s *Store) ListFailures(onlyOpen bool) ([]subagents.Failure, error) {
 }
 
 func (s *Store) readFailures() ([]subagents.Failure, int64, error) {
-	path := s.path(failuresFile)
-	var rows []subagents.Failure
-	var maxSeq int64
-	err := statefile.ScanJSONL(path, func(f subagents.Failure) error {
-		if f.Seq > maxSeq {
-			maxSeq = f.Seq
-		}
-		rows = append(rows, f)
-		return nil
-	})
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, 0, nil
-	}
+	rows, err := scanRows[subagents.Failure](s.path(failuresFile), "read failures")
 	if err != nil {
-		return nil, 0, fmt.Errorf("coord: read failures: %w", err)
+		return nil, 0, err
 	}
 	var merged []subagents.Failure
+	var maxSeq int64
 	for _, f := range rows {
+		maxSeq = max(maxSeq, f.Seq)
 		merged = upsertFailure(merged, f)
 	}
 	return merged, maxSeq, nil
 }
 
 func (s *Store) writeFailures(failures []subagents.Failure) error {
-	var buf bytes.Buffer
-	for _, f := range failures {
+	return writeRows(s.path(failuresFile), "failure", failures, func(f *subagents.Failure) {
 		if f.Schema <= 0 {
 			f.Schema = failuresSchema
 		}
-		line, err := json.Marshal(f)
-		if err != nil {
-			return fmt.Errorf("coord: encode failure: %w", err)
-		}
-		buf.Write(line)
-		buf.WriteByte('\n')
-	}
-	return writeJSONAtomic(s.path(failuresFile), buf.Bytes())
+	})
 }
 
 func upsertFailure(list []subagents.Failure, f subagents.Failure) []subagents.Failure {

@@ -1,20 +1,16 @@
 package coord
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/store/statefile"
 )
 
 // Post records an open owner/peer ask in asks.jsonl.
@@ -106,17 +102,9 @@ func (s *Store) ListAsks(onlyOpen bool) ([]subagents.Ask, error) {
 }
 
 func (s *Store) readAsks() ([]subagents.Ask, error) {
-	path := s.path(asksFile)
-	var rows []subagents.Ask
-	err := statefile.ScanJSONL(path, func(a subagents.Ask) error {
-		rows = append(rows, a)
-		return nil
-	})
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
+	rows, err := scanRows[subagents.Ask](s.path(asksFile), "read asks")
 	if err != nil {
-		return nil, fmt.Errorf("coord: read asks: %w", err)
+		return nil, err
 	}
 	var merged []subagents.Ask
 	for _, a := range rows {
@@ -126,19 +114,11 @@ func (s *Store) readAsks() ([]subagents.Ask, error) {
 }
 
 func (s *Store) writeAsks(asks []subagents.Ask) error {
-	var buf bytes.Buffer
-	for _, a := range asks {
+	return writeRows(s.path(asksFile), "ask", asks, func(a *subagents.Ask) {
 		if a.Schema <= 0 {
 			a.Schema = coordSchema
 		}
-		line, err := json.Marshal(a)
-		if err != nil {
-			return fmt.Errorf("coord: encode ask: %w", err)
-		}
-		buf.Write(line)
-		buf.WriteByte('\n')
-	}
-	return writeJSONAtomic(s.path(asksFile), buf.Bytes())
+	})
 }
 
 func upsertAsk(list []subagents.Ask, a subagents.Ask) []subagents.Ask {

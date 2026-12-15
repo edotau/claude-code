@@ -2,9 +2,6 @@ package codemode
 
 import (
 	"context"
-	"encoding/json"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -102,9 +99,7 @@ func buildSliceStamps(stateDir, root string, res graph.Result) []sliceFileStamp 
 	if !add(filepath.Join(stateDir, "graph")) {
 		return nil
 	}
-	if head := filepath.Join(root, ".git", "HEAD"); head != "" {
-		_ = add(head)
-	}
+	_ = add(filepath.Join(root, ".git", "HEAD"))
 	for _, sl := range res.Slices {
 		if sl.Path == "" {
 			continue
@@ -217,22 +212,4 @@ func sliceCacheKey(stateDir string, q graph.Query) string {
 	b.WriteByte(',')
 	b.WriteString(strconv.Itoa(q.Limit))
 	return b.String()
-}
-
-func (h *Hub) handleRPCSlice(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var req mcpGraphSliceArgs
-	if err := json.NewDecoder(io.LimitReader(r.Body, rpcBodyCap)).Decode(&req); err != nil {
-		writeRPCJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
-		return
-	}
-	res, err := execSlice(r.Context(), req)
-	if err != nil {
-		writeRPCJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
-		return
-	}
-	writeRPCJSON(w, http.StatusOK, res)
 }

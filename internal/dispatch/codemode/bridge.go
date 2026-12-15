@@ -31,9 +31,9 @@ const (
 	RPCURLEnv   = "CODEMODE_RPC_URL"
 	RPCTokenEnv = "CODEMODE_RPC_TOKEN"
 	JSEnv       = "CODEMODE_JS"
-	kvValCap    = 256 << 10 // 256 KiB per stored KV value
-	kvTotalCap  = 2 << 20   // 2 MiB total KV store per session
-	rpcBodyCap  = 4 << 20   // 4 MiB max HTTP RPC body
+	kvValCap    = 256 << 10
+	kvTotalCap  = 2 << 20
+	rpcBodyCap  = 4 << 20
 	defaultLim  = 10
 )
 
@@ -71,10 +71,11 @@ type cachedTool struct {
 	lowerDesc string
 }
 
+// upstreamConn indexes one server; results caches read-only tools for the manager's TTL when configured.
 type upstreamConn struct {
 	tools   map[string]capability.FunctionTool
 	cached  []cachedTool
-	results *toolset.Registry // set when the manager caches: read-only results are kept for its TTL
+	results *toolset.Registry
 }
 
 // Hub lazily connects upstream MCP servers, serves a loopback RPC bridge, and keeps session KV state.
@@ -356,7 +357,7 @@ func insertTopTool(top []scoredTool, cand scoredTool, limit int) []scoredTool {
 
 func scoreCachedTool(t *cachedTool, q string, kws []string) int {
 	score := 0
-	if t.lowerName == q || (len(q) == len(t.lowerSrv)+1+len(t.lowerName) && strings.HasPrefix(q, t.lowerSrv) && q[len(t.lowerSrv)] == '.' && strings.HasSuffix(q, t.lowerName)) {
+	if t.lowerName == q || q == t.lowerSrv+"."+t.lowerName {
 		score += 100
 	} else if strings.Contains(t.lowerName, q) {
 		score += 40

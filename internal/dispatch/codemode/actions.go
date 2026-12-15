@@ -171,7 +171,7 @@ func scanFileMatches(path, pat string, re *regexp.Regexp, limit int, out []strin
 	if err != nil {
 		return out
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 16<<10), 256<<10)
 	lineNo := 0

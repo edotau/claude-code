@@ -26,8 +26,9 @@ Request and result types are `memo.Ctx*` (`internal/core/memo/spill.go`, `CtxSch
   indexes over one copy of the text: Porter stemming and trigrams. A query runs on both and the ranks are fused
   (reciprocal rank fusion).
 - A source is one file, URL, or command output, keyed by worktree and path. Output sources carry a generated path:
-  `exec:<lang>-<ms>`, `exec:run_script-<lang>-<ms>`, `batch:<ms>`, `spill:bash-<ms>`. Pass that path in `paths` to
-  search one output; an output path is matched in every worktree, so the pointer works from any directory.
+  `exec:<lang>-<ms>`, `exec:run_script-<lang>-<rand>`, `exec:goroutines-<rand>-<key>`, `batch:<ms>`, `spill:bash-<ms>`.
+  Pass that path in `paths` to search one output; an output path is matched in every worktree, so the pointer works
+  from any directory.
 - A path in `paths` that is not on disk is read as a source path, so a missing file gives no hits and no error.
 - Content is split by format before indexing: Go declarations (AST), brace and indent languages, Markdown sections,
   JSON/YAML/TOML, JSONL, diffs, and logs with their stack traces kept on the entry.

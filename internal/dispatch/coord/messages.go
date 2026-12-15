@@ -74,6 +74,7 @@ func (s *Store) Unread(agent string) ([]subagents.Message, error) {
 	return s.UnreadFor(agent, "")
 }
 
+// cursorMatchesMsg reports the cursor's caught-up stamp still equals messages.jsonl size+mtime, so no re-read is due.
 func (s *Store) cursorMatchesMsg(cursorKey string, info os.FileInfo) bool {
 	if info == nil {
 		return false
@@ -97,7 +98,6 @@ func (s *Store) UnreadFor(recipient, sessionID string) ([]subagents.Message, err
 	if sid != "" {
 		cursorKey = sanitizeToken(handle + "-" + sid)
 	}
-	// Fast path: when messages.jsonl size+mtime match the cursor's caught-up stamp, skip flock and JSONL parse.
 	if statErr == nil && s.cursorMatchesMsg(cursorKey, info) {
 		return nil, nil
 	}
@@ -131,6 +131,7 @@ func (s *Store) UnreadFor(recipient, sessionID string) ([]subagents.Message, err
 	return unread, err
 }
 
+// collectUnread clears UpdatedAt when no new sequence was seen to signal that the cursor need not be written.
 func collectUnread(
 	records []subagents.Message, cur readCursor, handle string, isRoom, perSession bool,
 ) ([]subagents.Message, readCursor) {
@@ -155,7 +156,7 @@ func collectUnread(
 	if maxSeq > cur.Seq {
 		cur.Seq, cur.UpdatedAt = maxSeq, time.Now().UTC()
 	} else {
-		cur.UpdatedAt = time.Time{} // signal no write needed
+		cur.UpdatedAt = time.Time{}
 	}
 	return unread, cur
 }
@@ -256,24 +257,16 @@ func (s *Store) History(room string, limit int) ([]subagents.Message, error) {
 }
 
 func (s *Store) readMessages() ([]subagents.Message, error) {
-	path := s.path(messagesFile)
-	var out []subagents.Message
-	err := statefile.ScanJSONL(path, func(m subagents.Message) error {
-		if m.Seq <= 0 && m.ID != "" {
-			if seq := m.ID.Seq(); seq > 0 {
-				m.Seq = int64(seq)
-			}
-		}
-		out = append(out, m)
-		return nil
-	})
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
+	out, err := scanRows[subagents.Message](s.path(messagesFile), "read messages")
 	if err != nil {
-		return nil, fmt.Errorf("coord: read messages: %w", err)
+		return nil, err
 	}
 	for i := range out {
+		if out[i].Seq <= 0 && out[i].ID != "" {
+			if seq := out[i].ID.Seq(); seq > 0 {
+				out[i].Seq = int64(seq)
+			}
+		}
 		if out[i].Seq <= 0 {
 			out[i].Seq = int64(i + 1)
 		}

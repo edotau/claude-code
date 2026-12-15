@@ -2,6 +2,8 @@
 package coord
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/store/statefile"
 )
 
 const (
@@ -57,10 +60,7 @@ func (s *Store) checkReady() error {
 }
 
 func (s *Store) path(parts ...string) string {
-	all := make([]string, 0, len(parts)+1)
-	all = append(all, s.dir)
-	all = append(all, parts...)
-	return filepath.Join(all...)
+	return filepath.Join(s.dir, filepath.Join(parts...))
 }
 
 // withLock serializes mutations in-process and, by flock, across the hook daemon and CLI processes sharing the dir.
@@ -82,4 +82,35 @@ func writeJSONAtomic(path string, data []byte) error {
 		data = append(data, '\n')
 	}
 	return fsx.WriteAtomic(path, data, filePerm)
+}
+
+// scanRows decodes every JSONL row in path, returning nil rows when the file does not exist yet.
+func scanRows[T any](path, label string) ([]T, error) {
+	var rows []T
+	err := statefile.ScanJSONL(path, func(v T) error {
+		rows = append(rows, v)
+		return nil
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("coord: %s: %w", label, err)
+	}
+	return rows, nil
+}
+
+// writeRows encodes rows as JSONL with each schema defaulted, then atomically replaces path.
+func writeRows[T any](path, label string, rows []T, schema func(*T)) error {
+	var buf bytes.Buffer
+	for _, r := range rows {
+		schema(&r)
+		line, err := json.Marshal(r)
+		if err != nil {
+			return fmt.Errorf("coord: encode %s: %w", label, err)
+		}
+		buf.Write(line)
+		buf.WriteByte('\n')
+	}
+	return writeJSONAtomic(path, buf.Bytes())
 }

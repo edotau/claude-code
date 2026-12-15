@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/httpx"
@@ -37,6 +38,7 @@ func (h *Hub) bridgeEnv() ([]string, error) {
 	return h.startBridge()
 }
 
+// startBridge discards its listener and helpers if another concurrent run_script already started the bridge.
 func (h *Hub) startBridge() ([]string, error) {
 	var tokBytes [16]byte
 	if _, err := rand.Read(tokBytes[:]); err != nil {
@@ -55,7 +57,7 @@ func (h *Hub) startBridge() ([]string, error) {
 	srv := &http.Server{Handler: h.rpcHandler(token), ReadHeaderTimeout: 10 * time.Second}
 	url := "http://" + ln.Addr().String()
 	h.mu.Lock()
-	if h.rpcURL != "" { // another concurrent run_script won the race
+	if h.rpcURL != "" {
 		env := formatBridgeEnv(h.rpcURL, h.rpcToken, h.helperDir)
 		h.mu.Unlock()
 		_ = ln.Close()
@@ -81,18 +83,53 @@ func formatBridgeEnv(url, token, helperDir string) []string {
 	}
 }
 
+type rpcCallArgs struct {
+	Server string         `json:"server"`
+	Tool   string         `json:"tool"`
+	Args   map[string]any `json:"args"`
+}
+
+// serveRPCPost decodes one JSON POST body, runs fn, and writes the result or a failStatus error envelope.
+func serveRPCPost[Req, Res any](failStatus int, fn func(context.Context, Req) (Res, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req Req
+		if err := json.NewDecoder(io.LimitReader(r.Body, rpcBodyCap)).Decode(&req); err != nil {
+			writeRPCJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		res, err := fn(r.Context(), req)
+		if err != nil {
+			writeRPCJSON(w, failStatus, map[string]any{"error": err.Error()})
+			return
+		}
+		writeRPCJSON(w, http.StatusOK, res)
+	}
+}
+
 func (h *Hub) rpcHandler(token string) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/call", h.handleRPCCall)
+	mux.HandleFunc("/call", serveRPCPost(http.StatusBadGateway, func(ctx context.Context, req rpcCallArgs) (map[string]any, error) {
+		res, err := h.callTool(ctx, req.Server, req.Tool, req.Args)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"result": res}, nil
+	}))
 	mux.HandleFunc("/call_batch", h.handleRPCCallBatch)
 	mux.HandleFunc("/tools", h.handleRPCTools)
 	mux.HandleFunc("/store", h.handleRPCStore)
 	mux.HandleFunc("/load", h.handleRPCLoad)
 	mux.HandleFunc("/swarm", h.handleRPCSwarm)
-	mux.HandleFunc("/goroutines", h.handleRPCGoroutines)
-	mux.HandleFunc("/slice", h.handleRPCSlice)
-	mux.HandleFunc("/ctx/search", h.handleRPCCtxSearch)
-	mux.HandleFunc("/ctx/batch", h.handleRPCCtxBatch)
+	mux.HandleFunc("/goroutines", serveRPCPost(http.StatusBadRequest, h.ExecGoroutines))
+	mux.HandleFunc("/slice", serveRPCPost(http.StatusBadGateway, execSlice))
+	mux.HandleFunc("/ctx/search", serveRPCPost(http.StatusBadGateway, execCtxSearch))
+	mux.HandleFunc("/ctx/batch", serveRPCPost(http.StatusBadGateway, func(ctx context.Context, req mcpCtxBatchArgs) (memo.CtxBatchResult, error) {
+		return execCtxBatch(ctx, nil, req)
+	}))
 	want := []byte("Bearer " + token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
@@ -108,23 +145,18 @@ func (h *Hub) handleRPCCallBatch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	type batchCall struct {
-		Server string         `json:"server"`
-		Tool   string         `json:"tool"`
-		Args   map[string]any `json:"args"`
-	}
 	type batchItem struct {
 		Result map[string]any `json:"result,omitempty"`
 		Error  string         `json:"error,omitempty"`
 	}
 	var req struct {
-		Calls []batchCall `json:"calls"`
+		Calls []rpcCallArgs `json:"calls"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, rpcBodyCap)).Decode(&req); err != nil {
 		writeRPCJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	results, _ := parallel.Map(r.Context(), min(len(req.Calls), 8), req.Calls, func(ctx context.Context, c batchCall) (batchItem, error) {
+	results, _ := parallel.Map(r.Context(), min(len(req.Calls), 8), req.Calls, func(ctx context.Context, c rpcCallArgs) (batchItem, error) {
 		res, err := h.callTool(ctx, c.Server, c.Tool, c.Args)
 		if err != nil {
 			return batchItem{Error: err.Error()}, nil
@@ -132,28 +164,6 @@ func (h *Hub) handleRPCCallBatch(w http.ResponseWriter, r *http.Request) {
 		return batchItem{Result: res}, nil
 	})
 	writeRPCJSON(w, http.StatusOK, map[string]any{"results": results})
-}
-
-func (h *Hub) handleRPCCall(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var req struct {
-		Server string         `json:"server"`
-		Tool   string         `json:"tool"`
-		Args   map[string]any `json:"args"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, rpcBodyCap)).Decode(&req); err != nil {
-		writeRPCJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
-		return
-	}
-	res, err := h.callTool(r.Context(), req.Server, req.Tool, req.Args)
-	if err != nil {
-		writeRPCJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
-		return
-	}
-	writeRPCJSON(w, http.StatusOK, map[string]any{"result": res})
 }
 
 func (h *Hub) handleRPCTools(w http.ResponseWriter, r *http.Request) {

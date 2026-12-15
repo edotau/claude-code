@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -546,22 +544,4 @@ func FormatGoroutines(res GoroutinesResult) string {
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")
-}
-
-func (h *Hub) handleRPCGoroutines(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var req GoroutinesRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, rpcBodyCap)).Decode(&req); err != nil {
-		writeRPCJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
-		return
-	}
-	res, err := h.ExecGoroutines(r.Context(), req)
-	if err != nil {
-		writeRPCJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
-		return
-	}
-	writeRPCJSON(w, http.StatusOK, res)
 }

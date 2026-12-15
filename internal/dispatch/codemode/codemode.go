@@ -32,7 +32,7 @@ const (
 
 	scriptDefaultTimeout = 2 * time.Minute
 	scriptMaxTimeout     = 10 * time.Minute
-	scriptOutputCap      = 256 << 10 // bytes kept of each stream
+	scriptOutputCap      = 256 << 10
 )
 
 // ScriptRequest is one code-mode tool call, sent on stdin by the codemode mod (schema 1) or by MCP clients.
@@ -144,7 +144,7 @@ func polishTouched(ctx context.Context, cwd string, since time.Time) ([]string, 
 	return formatted, lint
 }
 
-// buildScriptResult packs stdout/stderr caps and timeout/start errors into one typed ScriptResult.
+// buildScriptResult caps streams and marks timeouts or failed interpreter starts (exit code <= 0) as errors.
 func buildScriptResult(runCtx context.Context, res proc.Result, err error, timeout, elapsed time.Duration) ScriptResult {
 	out := ScriptResult{Schema: ScriptSchema, ExitCode: res.ExitCode, DurationMS: elapsed.Milliseconds()}
 	var cutOut, cutErr bool
@@ -155,7 +155,7 @@ func buildScriptResult(runCtx context.Context, res proc.Result, err error, timeo
 	case runCtx.Err() != nil:
 		out.ExitCode = -1
 		out.Stderr = strings.TrimSpace(out.Stderr + "\ntimed out after " + timeout.String())
-	case err != nil && res.ExitCode <= 0: // the interpreter never started
+	case err != nil && res.ExitCode <= 0:
 		out.ExitCode = -1
 		out.Stderr = strings.TrimSpace(out.Stderr + "\n" + err.Error())
 	}

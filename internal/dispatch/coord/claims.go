@@ -1,8 +1,6 @@
 package coord
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,11 +12,9 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/proc"
-	"github.com/edotau/claude-code/internal/store/statefile"
 )
 
-// Claim records an advisory claim with holder PID + proc.StartTime, prunes dead holders,
-// and returns any live overlapping claims without blocking or refusing (C11, R38).
+// Claim records advisory PID/start-time claims, reaps dead holders, and returns overlaps without blocking or refusing.
 func (s *Store) Claim(c subagents.Claim) (conflicts []subagents.Claim, err error) {
 	c, err = normalizeClaim(c)
 	if err != nil {
@@ -200,17 +196,9 @@ func claimHolderAlive(c subagents.Claim) bool {
 }
 
 func (s *Store) reapAndLoadClaims() ([]subagents.Claim, error) {
-	file := s.path(claimsFile)
-	var rows []subagents.Claim
-	err := statefile.ScanJSONL(file, func(c subagents.Claim) error {
-		rows = append(rows, c)
-		return nil
-	})
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
+	rows, err := scanRows[subagents.Claim](s.path(claimsFile), "scan claims")
 	if err != nil {
-		return nil, fmt.Errorf("coord: scan claims: %w", err)
+		return nil, err
 	}
 	var active []subagents.Claim
 	reaped := false
@@ -235,19 +223,11 @@ func (s *Store) reapAndLoadClaims() ([]subagents.Claim, error) {
 }
 
 func (s *Store) writeClaims(claims []subagents.Claim) error {
-	var buf bytes.Buffer
-	for _, c := range claims {
+	return writeRows(s.path(claimsFile), "claim", claims, func(c *subagents.Claim) {
 		if c.Schema <= 0 {
 			c.Schema = coordSchema
 		}
-		line, err := json.Marshal(c)
-		if err != nil {
-			return fmt.Errorf("coord: encode claim: %w", err)
-		}
-		buf.Write(line)
-		buf.WriteByte('\n')
-	}
-	return writeJSONAtomic(s.path(claimsFile), buf.Bytes())
+	})
 }
 
 func upsertClaim(list []subagents.Claim, c subagents.Claim) []subagents.Claim {

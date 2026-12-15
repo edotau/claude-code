@@ -4,10 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"strings"
 
@@ -218,42 +215,6 @@ func mergeListAndSingle(list []string, single string) []string {
 		out = append(out, s)
 	}
 	return out
-}
-
-func (h *Hub) handleRPCCtxSearch(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var req mcpCtxSearchArgs
-	if err := json.NewDecoder(io.LimitReader(r.Body, rpcBodyCap)).Decode(&req); err != nil {
-		writeRPCJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
-		return
-	}
-	res, err := execCtxSearch(r.Context(), req)
-	if err != nil {
-		writeRPCJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
-		return
-	}
-	writeRPCJSON(w, http.StatusOK, res)
-}
-
-func (h *Hub) handleRPCCtxBatch(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var req mcpCtxBatchArgs
-	if err := json.NewDecoder(io.LimitReader(r.Body, rpcBodyCap)).Decode(&req); err != nil {
-		writeRPCJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
-		return
-	}
-	res, err := execCtxBatch(r.Context(), nil, req)
-	if err != nil {
-		writeRPCJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
-		return
-	}
-	writeRPCJSON(w, http.StatusOK, res)
 }
 
 func formatSpillTail(spillPath string) string {
