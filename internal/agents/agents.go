@@ -68,7 +68,6 @@ func runAgents(ctx context.Context, args []string, streams verb.IO, sync verb.Ha
 		return runAgentsPeer(ctx, rest[0], peer, rest[1:], streams)
 	}
 	spec := agentsSpec()
-	// sync links skills with the install verb's steps, so it lives beside that verb and is passed in.
 	spec.Commands = append(spec.Commands, verb.Command{Name: "sync", Group: "SETUP", Summary: "link skills into ~/.agents/skills; sync agent hook files", Run: sync})
 	for _, t := range tools {
 		run := t.Run
@@ -547,7 +546,7 @@ func runAgentsDispatch(ctx context.Context, args []string, streams verb.IO) int 
 	}
 	if df.background {
 		if df.rf.Format == dispatchStream {
-			df.rf.Format = "json" // a detached dispatch has nothing to follow here; `agents tail -f` does that
+			df.rf.Format = "json"
 		}
 		return launchBackgroundDispatch(streams, preview, df)
 	}
@@ -583,7 +582,7 @@ func hasCallerAgent(df dispatchFlags) bool {
 }
 
 func planAgentsDispatch(ctx context.Context, df *dispatchFlags, callerNamedAgent bool) (route.RoutePlan, error) {
-	df.rf.Session, df.rf.Batch = df.session, true // a continued session keeps its login; no widening onto a subscription
+	df.rf.Session, df.rf.Batch = df.session, true
 	df.rf = gateway.LeafBilling(ctx, route.AgentID(df.agent), df.rf, time.Now())
 	plan, planErr := gateway.PlanOrWiden(ctx, route.AgentID(df.agent), gateway.WithProfileProvider(ctx, df.rf))
 	return widenPiToOpencode(ctx, df, callerNamedAgent, plan, planErr)
@@ -717,7 +716,7 @@ func execDispatch(
 	}
 	finishErr := finish(res)
 	if df.rf.Format == dispatchStream {
-		if finishErr != nil { // a stream that could not be written is not a successful run
+		if finishErr != nil {
 			return verb.FailRuntime(streams, "agents dispatch", fmt.Errorf("write stream: %w", finishErr))
 		}
 		return code
