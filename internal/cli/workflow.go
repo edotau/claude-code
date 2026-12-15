@@ -152,7 +152,9 @@ func runWorkflowRun(ctx context.Context, gb GraphBackend, args []string, streams
 	fs.StringVar(&opts.ParallelPolicy, "parallel-policy", "", "parallel failure policy (all|fail_fast|best_effort); empty uses the doc")
 	var rawVars []string
 	fs.Func("var", "input variable as key=value (repeatable; JSON literals parsed)", func(v string) error {
-		rawVars = append(rawVars, v)
+		if v = strings.TrimSpace(v); v != "" {
+			rawVars = append(rawVars, v)
+		}
 		return nil
 	})
 	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "<skill|path>"))
