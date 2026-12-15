@@ -35,11 +35,8 @@ func stripCodeSpans(text string) string {
 	return reInlineCode.ReplaceAllString(reFencedCode.ReplaceAllString(text, " "), " ")
 }
 
-// findGraphTokens extracts deduplicated @slice: and @impact: prompt tokens, skipping already-expanded prompts.
-func findGraphTokens(rawPrompt, typedPrompt string) []graphToken {
-	if strings.Contains(rawPrompt, "<codegraph-context>") {
-		return nil
-	}
+// findGraphTokens extracts deduplicated @slice: and @impact: prompt tokens.
+func findGraphTokens(typedPrompt string) []graphToken {
 	if !strings.Contains(typedPrompt, "@slice:") && !strings.Contains(typedPrompt, "@impact:") {
 		return nil
 	}
@@ -79,7 +76,7 @@ func (h *handler) expandGraphTokens(ctx context.Context, in event.HookInput) str
 	if in.Event != event.UserPromptSubmit || strings.TrimSpace(in.CWD) == "" {
 		return ""
 	}
-	tokens := findGraphTokens(in.Prompt, in.TypedPrompt())
+	tokens := findGraphTokens(in.TypedPrompt())
 	if len(tokens) == 0 {
 		return ""
 	}

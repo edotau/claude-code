@@ -128,6 +128,7 @@ Reuse these canonical flag and JSON field names across new verbs, skills, and bu
 | Non-mutating preview | `--dry-run` / `dry_run` | `--preview`, `--peek`, `--check-only`, `--scan` |
 | Review severity threshold | `--bar` / `bar` | `--level` (graph grouping only) |
 | Switch a default-on behaviour off | `--no-<thing>` | a paired `--<thing>=true\|false` or `--include-<thing>` |
+| Concurrent steps in one run | `goroutines` (`run_goroutines`, `--mode goroutines`); `dag-flow` and `/dag` are the flow under it, `single agent` or `subagent` | `1-thread`, `DAG call`, `futures`, `run_dag` |
 | Inline bytes returned to a model | `max_output_bytes` (`ctx_execute`, `run_goroutines`) | `preview_bytes`, `output_limit` |
 | Custom memory report label | `--tag` / `tag` | `--label`, `--category-tag` |
 | Credential/env storage vs output redaction | `vault` vs `mask` | `secrets`, `keystore`, `redact-hook` |

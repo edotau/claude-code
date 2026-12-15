@@ -66,7 +66,7 @@ Model-facing shell commands run in their compact `rtk` form; the `rewrite` hook 
 
 Served across every agent via the `harness` MCP server (`claude-code agents codemode --mcp`) and Pi's warm pool:
 
-- **Barrier-free single-agent DAG (`run_goroutines`):** when a turn needs 2+ independent `slice` queries, shell/Python
+- **Goroutines, single agent (`run_goroutines`):** when a turn needs 2+ independent `slice` queries, shell/Python
   scripts, or MCP `call` steps, batch them in one `run_goroutines` call (`key`, optional `after`/`owns`, `read_only:
   true`, upstream outputs in `CODEMODE_DEPS`). Tasks run concurrently in Go goroutines (~30–300 ms) with zero subagent
   cold-start or prompt re-send. The reply shares `max_output_bytes` (16 KiB by default, `-1` uncut) across the tasks; a

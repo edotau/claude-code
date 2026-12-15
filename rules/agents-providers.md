@@ -32,11 +32,11 @@ clean/push; skip phases outside the request. One package or `<= 5` files runs di
 as parallel worktree lanes by wave; `4+` packages get a dated plan the main session writes, then wave-dispatched lanes.
 Tiers, plans, lanes and the commit steps: [docs/reference/workflow.md](../docs/reference/workflow.md).
 
-- **Mandatory DAG threshold (`mods/dag-flow` strict mode + `.hookd` `hooks/guide`):** tasks at `MEDIUM` (2+ packages
-  or 3+ independent steps) or `HIGH` (3+ packages, sweeps, multi-wave refactors) must run as a barrier-free DAG via
-  `run_goroutines` / `ctx_batch`, `claude-code graph split` + disjoint worktree lanes, `claude-code workflow run`, or
-  `claude-code agents dispatch --mode goroutines`; `mods/dag-flow` shows in-flight DAG calls, prints one band line
-  only while the mode is off, and redirects unbatched sequential fan-out loops (`/dag [status | mode strict|advisory]`).
+- **Goroutines threshold (`mods/dag-flow` strict mode + `.hookd` `hooks/guide`):** tasks at `MEDIUM` (2+ packages
+  or 3+ independent steps) or `HIGH` (3+ packages, sweeps, multi-wave refactors) run as goroutines: single agent through
+  `run_goroutines` / `ctx_batch`, or subagent through `claude-code graph split` + disjoint worktree lanes,
+  `claude-code workflow run` or `claude-code agents dispatch --mode goroutines`. `mods/dag-flow` shows the goroutines in
+  flight and redirects lookups or spawns made one after another (`/dag [status | mode strict|advisory]`).
 
 The roster is [agents/](../agents): `claude.md` is the general worker, `Plan.md` and `Explore.md` replace the host's
 own, and `codex.md`, `copilot.md`, `gemini.md`, `opencode.md` only forward to `claude-code agents dispatch`. Drivers,

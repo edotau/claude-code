@@ -1,9 +1,8 @@
-// dag-flow: band of in-flight DAG calls (`run_goroutines`, `ctx_batch`) plus `/dag` and `/ultra-rotate`; always on.
+// dag-flow: goroutines in flight, single agent or subagent, in a band, plus `/dag` and `/ultra-rotate`; always on.
 
 import {
   arr,
   bool,
-  cliBinary,
   disposeAll,
   isObject,
   num,
@@ -13,8 +12,6 @@ import {
   type Disposable,
   type Host,
   type JsonObject,
-  type PromptComposer,
-  type SubmitContext,
   resultLinesOf,
   type ToolCall,
   type ToolRowCall,
@@ -25,9 +22,6 @@ import {
 
 import { isPiExtensionAPI, type ExtensionAPI } from '../shared/pi'
 import {
-  DAG_COMPACT_PLAYBOOK,
-  DAG_PATTERN_HINT,
-  DAG_SESSION_PLAYBOOK,
   formatPatternAction,
   formatPatternTag,
   hasExplicitDagIntent,
@@ -43,9 +37,6 @@ const DAG_SCHEMAS = [1] as const
 const ULTRA_SCHEMAS = [1] as const
 const OPS_SCHEMAS = [1] as const
 const OPS_TIMEOUT_MS = 180_000
-const EXPAND_TIMEOUT_MS = 3_000
-const MAX_GRAPH_EXPANSIONS = 4
-const MAX_EXPANSION_CHARS = 3_000
 const MAX_HISTORY = 8
 const KEY_PREVIEW = 4
 const COMPACT_CHARS = 80
@@ -61,8 +52,8 @@ const ROTATE_FLAGS: ReadonlySet<string> = new Set([
 ])
 const TOKEN_SAFE = /^[A-Za-z0-9_./:#-]+$/
 const SETUP =
-  '1-thread (main): mcp__harness-mods__run_goroutines (always on, zero subagent overhead) + <dag-execution> hint; ' +
-  'multi-agent: claude-code graph split / workflow run / agents dispatch --mode goroutines'
+  'goroutines, single agent: mcp__harness-mods__run_goroutines or ctx_batch; ' +
+  'subagent: claude-code graph split / workflow run / agents dispatch --mode goroutines'
 
 export type DagTopology = {
   readonly levels: readonly (readonly string[])[]
@@ -74,7 +65,7 @@ export type DagTopology = {
   readonly flow: string
 }
 
-// What a DAG call is doing, named for the band: tasks, dependent tasks, a command batch or a CLI run.
+// What a goroutines call is doing, named for the band: tasks, dependent tasks, a command batch or a CLI run.
 export type DagVerb = 'parallel' | 'concurrent' | 'batch' | 'dispatch' | 'workflow'
 
 export type DagCall = {
@@ -109,12 +100,6 @@ const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' 
 
 export type DagComplexityTier = 'low' | 'medium' | 'high'
 export type DagEnforceMode = 'strict' | 'advisory'
-
-export type DagComplexity = {
-  readonly tier: DagComplexityTier
-  readonly score: number
-  readonly reasons: readonly string[]
-}
 
 const DAG_PATH_RE = /(?:internal|cmd|mods|skills|rules|docs|agents)\/[A-Za-z0-9_./*-]+|\b[A-Za-z0-9_-]+\.(?:go|ts|tsx|py|yaml|md)\b|@(?:slice|impact):[A-Za-z0-9_./:#-]+/g
 const DAG_SIGNALS: readonly string[] = [
@@ -166,41 +151,19 @@ const countDagSignals = (lower: string): number => {
   return hits
 }
 
-// Classifies prompt complexity into low, medium, or high for automatic 1-thread and multi-stage DAG execution.
-export const classifyDagComplexity = (prompt: string): DagComplexity => {
+// Classifies prompt complexity, which sets how soon strict mode asks for goroutines.
+export const classifyDagComplexity = (prompt: string): DagComplexityTier => {
   const cleaned = stripCodeSpans(prompt).trim()
-  if (cleaned.length < 32 || cleaned.startsWith('/')) return { tier: 'low', score: 0, reasons: [] }
+  if (cleaned.length < 32 || cleaned.startsWith('/')) return 'low'
   let score = 0
-  const reasons: string[] = []
   const listLines = countListLines(cleaned)
-  if (listLines >= 2) {
-    score += listLines >= 4 ? 3 : 2
-    reasons.push(`${listLines} list steps`)
-  }
+  if (listLines >= 2) score += listLines >= 4 ? 3 : 2
   const pathCount = countPathTargets(cleaned)
-  if (pathCount >= 2) {
-    score += pathCount >= 4 ? 3 : 2
-    reasons.push(`${pathCount} targets`)
-  } else if (pathCount === 1) {
-    score += 1
-  }
+  if (pathCount >= 2) score += pathCount >= 4 ? 3 : 2
+  else if (pathCount === 1) score += 1
   const lower = cleaned.toLowerCase()
-  const sigHits = countDagSignals(lower)
-  if (sigHits >= 1) {
-    score += Math.min(2, sigHits)
-    reasons.push(sigHits >= 2 ? `${sigHits} multi-step signals` : 'multi-step signal')
-  }
-  if (hasExplicitDagIntent(lower)) {
-    score += 1
-    reasons.push('explicit DAG intent')
-  }
-  const clauseScore = scoreActionClauses(lower)
-  if (clauseScore > 0) {
-    score += clauseScore
-    reasons.push('multi-action turn')
-  }
-  const tier: DagComplexityTier = score >= 5 ? 'high' : score >= 3 ? 'medium' : 'low'
-  return { tier, score, reasons }
+  score += Math.min(2, countDagSignals(lower)) + (hasExplicitDagIntent(lower) ? 1 : 0) + scoreActionClauses(lower)
+  return score >= 5 ? 'high' : score >= 3 ? 'medium' : 'low'
 }
 
 const cliDagCommand = (cmd: string): string | null => {
@@ -506,8 +469,8 @@ const statusText = (
   mode: DagEnforceMode,
   turnTier: DagComplexityTier,
 ): string => {
-  const live = active.size === 0 ? 'no DAG calls in flight' : [...active.values()].map(a => summaryLine(a.call)).join('\n')
-  const recent = history.length === 0 ? '' : `\nrecent DAG runs (${history.length}):\n${history.map(historyLine).join('\n')}`
+  const live = active.size === 0 ? 'no goroutines in flight' : [...active.values()].map(a => summaryLine(a.call)).join('\n')
+  const recent = history.length === 0 ? '' : `\nrecent goroutines (${history.length}):\n${history.map(historyLine).join('\n')}`
   return `${live}  [mode=${mode}, turn=${turnTier}]${recent}\n${SETUP}`
 }
 
@@ -515,7 +478,7 @@ type DagController = Disposable & {
   status(): string
   mode(): DagEnforceMode
   setMode(next: DagEnforceMode): void
-  onPromptComplexity(cx: DagComplexity, patterns?: readonly string[]): void
+  onPrompt(text: string): void
 }
 
 const dagTracker = (host: Host): DagController => {
@@ -542,6 +505,7 @@ const dagTracker = (host: Host): DagController => {
 
   const resetSession = (): void => {
     turnTier = 'low'
+    matchedPatterns = []
     dagSatisfied = false
     endTurn()
   }
@@ -562,7 +526,7 @@ const dagTracker = (host: Host): DagController => {
         enforcedOnce = true
         return {
           allow: false,
-          reason: `dag-flow (strict): ${turnTier}-complexity task — batch independent steps in 1-thread mcp__harness-mods__run_goroutines (zero subagent overhead) or use ctx_batch / claude-code graph split / workflow run / agents dispatch --mode goroutines instead of sequential subagent spawns.`,
+          reason: `dag-flow (strict): ${turnTier}-complexity task — run the independent steps as goroutines: single agent through mcp__harness-mods__run_goroutines or ctx_batch, or subagent through claude-code graph split / workflow run / agents dispatch --mode goroutines, instead of one spawn after another.`,
         }
       }
       return { allow: true }
@@ -579,7 +543,7 @@ const dagTracker = (host: Host): DagController => {
         const hint = matchedPatterns.length > 0 ? ` Suggested: ${matchedPatterns[0]}.` : ''
         return {
           allow: false,
-          reason: `dag-flow (strict): 1-thread main turn made ${seqLookups} sequential single-target reads/lookups — batch remaining independent reads, searches, slices, and checks in mcp__harness-mods__run_goroutines (read_only: true, zero subagent overhead) or ctx_batch.${hint}`,
+          reason: `dag-flow (strict): ${seqLookups} single lookups in a row — run the remaining independent reads, searches, slices and checks as goroutines through mcp__harness-mods__run_goroutines (read_only: true) or ctx_batch.${hint}`,
         }
       }
     }
@@ -612,7 +576,7 @@ const dagTracker = (host: Host): DagController => {
 
   const watch = host.tools.watch(watcher)
   const intercept = host.tools.intercept(decide)
-  const onTurnEnd = host.session.onTurnComplete(endTurn)
+  const onTurnEnd = host.session.onTurnComplete(resetSession)
   const onReset = host.session.onReset(resetSession)
 
   return {
@@ -622,9 +586,9 @@ const dagTracker = (host: Host): DagController => {
       enforceMode = next
       paint()
     },
-    onPromptComplexity(cx: DagComplexity, patterns: readonly string[] = []) {
-      turnTier = cx.tier
-      matchedPatterns = patterns
+    onPrompt(text: string) {
+      turnTier = classifyDagComplexity(text)
+      matchedPatterns = matchPromptPatterns(text)
       dagSatisfied = false
       endTurn()
     },
@@ -958,101 +922,12 @@ export const renderLane = (action: string, doc: JsonObject): string => {
 const stripCodeSpans = (text: string): string =>
   text.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]+`/g, ' ')
 
-export const findGraphTokens = (text: string): readonly { readonly kind: 'slice' | 'impact'; readonly target: string }[] => {
-  if (!text.includes('@slice:') && !text.includes('@impact:')) return []
-  const cleaned = stripCodeSpans(text)
-  const seen = new Set<string>()
-  const out: { readonly kind: 'slice' | 'impact'; readonly target: string }[] = []
-  const re = /(?:^|\s)@(slice|impact):([A-Za-z0-9_./:#-]+)(?=\s|$|[.,;?!])/g
-  for (const match of cleaned.matchAll(re)) {
-    const kind = match[1] === 'impact' ? 'impact' : 'slice'
-    const target = match[2] ?? ''
-    const key = `${kind}:${target}`
-    if (target === '' || seen.has(key)) continue
-    seen.add(key)
-    out.push({ kind, target })
-    if (out.length >= MAX_GRAPH_EXPANSIONS) break
-  }
-  return out
-}
-
-const DAG_SECTION_ID = 'harness-mods:dag'
-const GOROUTINES_MCP_TOOL = 'mcp__harness-mods__run_goroutines'
-
-// Selective system-prompt section via prompt.compose (scope: session): skipped on bare/analysis or loops without run_goroutines.
-const dagSectionComposer: PromptComposer = req => {
-  if (req.traits.includes('bare') || req.traits.includes('analysis')) return null
-  if (req.tools.length > 0 && !req.tools.includes(GOROUTINES_MCP_TOOL)) return null
-  const compact = req.traits.includes('lean') || req.traits.includes('teammate')
-  return { id: DAG_SECTION_ID, text: compact ? DAG_COMPACT_PLAYBOOK : DAG_SESSION_PLAYBOOK }
-}
-
-// Attaches @slice:/@impact: expansions (batched into one graph slice call) and <dag-enforced> via invisible prompt.submit context[].
-const graphSubmitContext = (host: Host, tracker: DagController): SubmitContext => async ({ text }) => {
-  const cx = classifyDagComplexity(text)
-  const matched = matchPromptPatterns(text)
-  tracker.onPromptComplexity(cx, matched)
-  const parts: string[] = []
-  const tokens = findGraphTokens(text)
-  if (tokens.length > 0) {
-    const bin = await cliBinary(host)
-    const sliceTargets = tokens.filter(t => t.kind === 'slice').map(t => t.target)
-    const impactTargets = tokens.filter(t => t.kind === 'impact').map(t => t.target)
-    const runs: Promise<string | null>[] = []
-    if (sliceTargets.length > 0) {
-      runs.push(
-        host.process
-          .run([bin, 'graph', 'slice', '--no-callers', '--max-lines', '80', ...sliceTargets], { timeoutMs: EXPAND_TIMEOUT_MS })
-          .then(ran => {
-            if (ran.exitCode !== 0) return null
-            const body = ran.stdout.trim()
-            if (body === '' || body === 'none') return null
-            const clipped = body.length > MAX_EXPANSION_CHARS * 2 ? `${body.slice(0, MAX_EXPANSION_CHARS * 2)}\n…[truncated]` : body
-            return `### @slice:${sliceTargets.join(' ')}\n${clipped}`
-          })
-          .catch(() => null),
-      )
-    }
-    for (const target of impactTargets) {
-      runs.push(
-        host.process
-          .run([bin, 'graph', 'impact', target], { timeoutMs: EXPAND_TIMEOUT_MS })
-          .then(ran => {
-            if (ran.exitCode !== 0) return null
-            const body = ran.stdout.trim()
-            if (body === '' || body === 'none') return null
-            const clipped = body.length > MAX_EXPANSION_CHARS ? `${body.slice(0, MAX_EXPANSION_CHARS)}\n…[truncated]` : body
-            return `### @impact:${target}\n${clipped}`
-          })
-          .catch(() => null),
-      )
-    }
-    const kept = (await Promise.all(runs)).filter((b): b is string => b !== null)
-    if (kept.length > 0) {
-      host.ui.notify(`expanded ${tokens.length} codegraph token(s)`)
-      parts.push(`<codegraph-context>\n${kept.join('\n\n')}\n</codegraph-context>`)
-    }
-  }
-  if (cx.tier !== 'low' && !text.includes('<dag-enforced') && !text.includes('<dag-execution')) {
-    const why = cx.reasons.length > 0 ? cx.reasons.join(', ') : `score=${cx.score}`
-    const recipes = matched.length > 0 ? `\nRecommended for this prompt: ${matched.join(' | ')}` : ''
-    parts.push(
-      `<dag-enforced tier="${cx.tier}" mode="${tracker.mode()}">\n` +
-        `1-thread main DAG ready (${why}): execute independent reads, searches, slices, checks, and disjoint-file tasks concurrently in this single thread via ${GOROUTINES_MCP_TOOL} (zero subagent overhead; or ctx_batch / run_script). Escalate to claude-code graph split worktree lanes, workflow run, or agents dispatch --mode goroutines only for multi-package edits or cross-model sweeps.\n` +
-        `${DAG_PATTERN_HINT}${recipes}\n` +
-        `</dag-enforced>`,
-    )
-  }
-  return parts.length === 0 ? undefined : parts
-}
-
 const installHostDagFlow = (host: Host): Disposable => {
   const tracker = dagTracker(host)
-  const section = host.prompt.addSection?.(dagSectionComposer)
   const dag = host.commands.register(
     {
       name: 'dag',
-      description: 'In-flight DAG calls, built-in concurrency patterns, complexity mode, and DAG previews',
+      description: 'Goroutines in flight, their patterns and mode, and single agent or subagent dag flow previews',
       argumentHint: '[status | patterns | mode [strict|advisory] | plan <file> | workflow [<skill>] | split <path>...]',
     },
     async args => {
@@ -1135,7 +1010,7 @@ const installHostDagFlow = (host: Host): Disposable => {
       return { text: doc.ok ? renderLane(parsed.action, doc.value) : `lane: ${doc.error}` }
     },
   )
-  const expand = host.prompt.onSubmitContext?.(graphSubmitContext(host, tracker))
+  const submit = host.prompt.onSubmit(text => void tracker.onPrompt(text))
   const compact = host.ui.compactToolUses(compactCall)
   return disposeAll([
     tracker,
@@ -1145,8 +1020,7 @@ const installHostDagFlow = (host: Host): Disposable => {
     fleet,
     laneCmd,
     compact,
-    ...(expand !== undefined ? [expand] : []),
-    ...(section !== undefined ? [section] : []),
+    submit,
   ])
 }
 

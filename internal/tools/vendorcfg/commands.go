@@ -127,15 +127,15 @@ var harnessCommands = []HarnessCommand{
 	},
 	{
 		Name:         "dag",
-		DisplayName:  "Goroutines DAG",
-		Description:  "Inspect 1-thread run_goroutines concurrency patterns, codegraph splits, workflow DAGs, or plan waves",
+		DisplayName:  "Goroutines dag flow",
+		Description:  "Show goroutines patterns (single agent) or preview a codegraph split, workflow or plan (subagent)",
 		ArgumentHint: "[patterns | split <path>... | workflow [<skill>] | plan <file>]",
-		Body: "Run the requested 1-thread goroutines DAG or multi-stage preview for `$ARGUMENTS`:\n\n" +
-			"- `patterns` (or empty): summarize the 1-thread `harness` MCP `run_goroutines` patterns (zero-fork `read`/`grep`/`glob`/`slice`/`select`, `race_group`+`first_k`, `over`+`select` map-reduce, `hedge_after_ms`+`one_failed_eager`, `trigger_rule: \"quorum\"`, `reads`/`owns` RW path leases, `dedupe_key: \"auto\"`, `pool_limits`, and `detach`/`await_id` futures).\n" +
+		Body: "Run the requested goroutines dag flow, single agent or subagent, for `$ARGUMENTS`:\n\n" +
+			"- `patterns` (or empty): summarize the single agent `harness` MCP `run_goroutines` patterns (zero-fork `read`/`grep`/`glob`/`slice`/`select`, `race_group`+`first_k`, `over`+`select` map-reduce, `hedge_after_ms`+`one_failed_eager`, `trigger_rule: \"quorum\"`, `reads`/`owns` RW path leases, `dedupe_key: \"auto\"`, `pool_limits`, and `detach`/`await_id`).\n" +
 			"- `split <path>...`: run `{{BIN}} graph split <path>...` to partition disjoint multi-package lanes.\n" +
 			"- `workflow [<skill>]`: run `{{BIN}} workflow list` (no skill) or `{{BIN}} workflow run --dry-run <skill>`.\n" +
 			"- `plan <file>`: run `{{BIN}} plan validate --dag <file>`.\n\n" +
-			"Prefer 1-thread `harness` MCP `run_goroutines` whenever 2+ independent reads, searches, slices, or checks overlap.",
+			"Prefer single agent `harness` MCP `run_goroutines` whenever 2+ independent reads, searches, slices, or checks overlap.",
 	},
 }
 

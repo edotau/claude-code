@@ -406,7 +406,8 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
   since no `session.start` follows. Mods read `CLAUDE_CODE_BIN`, `CLAUDE_CODE_AGENT`, `CLAUDE_CODE_PLUGIN_DIRS` and
   `CODEMODE`; a name missing
   from `envOf` in `register.tsx` reads as unset.
-- **DAG flow (`mods/dag-flow`):** watches in-flight `run_goroutines` and `ctx_batch` calls with Airflow-style `>>`
+- **Goroutines dag flow, single agent or subagent (`mods/dag-flow`):** watches `run_goroutines` and `ctx_batch`
+  calls with Airflow-style `>>`
   stage topology, critical-path depth, writer/rule counts, cycle/missing-dependency warnings, and bounded session
   history. A collapsed call's row is a tree: `⌄ ◐ goroutines <description> · <n> tasks` with its duration at the
   right edge, then one `├─ ✓ <key> <what it runs>` line per task or command (`◐` running, `✓` done, `✗` failed);

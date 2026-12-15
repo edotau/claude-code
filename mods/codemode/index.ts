@@ -21,7 +21,7 @@ import {
   type ToolRewrite,
   type ToolVerdict,
 } from '../shared/host'
-import { GOROUTINES_OUTPUT_BYTES, GOROUTINES_TASK_SCHEMA } from '../shared/pi_tools'
+import { GOROUTINES_DESCRIPTION, GOROUTINES_OUTPUT_BYTES, GOROUTINES_TASK_SCHEMA } from '../shared/pi_tools'
 
 const REQUEST_SCHEMA = 1
 const RESULT_SCHEMAS = [1] as const
@@ -171,7 +171,7 @@ export const GOROUTINES_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
     pool_limits: { type: 'object', description: 'Optional per-pool concurrency caps (cpu, io, proc, llm)' },
     tasks: {
       type: 'array',
-      description: 'DAG of concurrent tasks, each with one of script, call, slice, read, grep, glob, select or prompt',
+      description: 'Tasks run as goroutines, each with one of script, call, slice, read, grep, glob, select or prompt',
       items: GOROUTINES_TASK_SCHEMA,
     },
   },
@@ -552,10 +552,7 @@ const codemode: Mod = async host => {
     host.tools.register(
       {
         name: GOROUTINES_TOOL_NAME,
-        description:
-          'Run non-sequential tasks concurrently in Go goroutines as a barrier-free DAG inside this single agent ' +
-          '(no subagent overhead). Tasks declare key, optional after/owns, and one of script (reading CODEMODE_DEPS), call, slice, ' +
-          'read, grep, glob, select, or prompt.',
+        description: GOROUTINES_DESCRIPTION,
         inputSchema: GOROUTINES_TOOL_SCHEMA,
       },
       async input => {

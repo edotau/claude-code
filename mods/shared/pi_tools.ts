@@ -182,13 +182,20 @@ const SEARCH_SPECS: readonly PiToolSpec[] = [
   },
 ]
 
+/** What run_goroutines does and when to use it, shared by the mod's tool and the Pi tool. */
+export const GOROUTINES_DESCRIPTION =
+  'Run 2+ independent reads, searches, slices, checks or disjoint-file steps together as goroutines in this single ' +
+  'agent, with no subagent. Each task has a key, optional after/owns, and one of read, grep, glob, select, slice, ' +
+  'script (upstream outputs in CODEMODE_DEPS), call or prompt. Patterns: race_group+first_k for the first answer, ' +
+  'over+select for map-reduce, hedge_after_ms or trigger_rule one_failed_eager for slow tasks, trigger_rule quorum ' +
+  'for K-of-N checks, reads/owns path leases, dedupe_key and pool_limits.'
+
 const EXEC_SPECS: readonly PiToolSpec[] = [
   {
     name: 'run_goroutines',
     label: 'Run Goroutines',
-    description:
-      'Run non-sequential tasks concurrently in Go goroutines as a barrier-free DAG inside this single agent (no subagent overhead). Supports zero-fork read/grep/glob/select/slice, script, call, prompt; race_group, hedge_after_ms, over+select map-reduce, quorum/first_success/one_failed_eager, reads/owns RW leases, dedupe_key, pool_limits, and detach/await_id.',
-    promptSnippet: 'Run concurrent DAG tasks (race, hedge, map-reduce, zero-fork read/grep/glob/select, futures)',
+    description: `${GOROUTINES_DESCRIPTION} detach/await_id runs slow checks in the background.`,
+    promptSnippet: 'Run steps as goroutines (race, hedge, map-reduce, quorum, read/grep/glob/select)',
     promptGuidelines: PI_GOROUTINES_GUIDELINES,
     parameters: schema({
       description: str("Short label for the run (3-5 words), shown in the run's status line"),

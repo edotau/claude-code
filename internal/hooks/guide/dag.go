@@ -18,17 +18,13 @@ import (
 	"github.com/edotau/claude-code/internal/tools/instruction"
 )
 
-const dagBlockBody = "Within 1 thread (main, zero subagent overhead), execute 2+ independent reads, searches, " +
-	"slices, checks, or disjoint-file tasks concurrently via run_goroutines (zero-fork read/grep/glob/select/slice + " +
-	"script/call/prompt; patterns: race_group/first_k, hedge_after_ms, over+select 1-turn map-reduce, trigger_rule " +
-	"quorum|first_success|one_failed_eager, reads/owns RW leases, dedupe_key:auto, pool_limits bulkheads, " +
-	"detach/await_id futures), or use run_script (read_only: true) for single-pass aggregation. Escalate to " +
-	"claude-code graph split worktree lanes, workflow run, or agents dispatch --mode goroutines only for multi-package " +
-	"edits or cross-model sweeps.\n"
+const dagBlockBody = "Run 2+ independent reads, searches, slices, checks or disjoint-file steps together as goroutines. " +
+	"Single agent: run_goroutines (or ctx_batch, or run_script with read_only: true). Subagent, for multi-package edits " +
+	"or cross-model sweeps only: claude-code graph split worktree lanes, workflow run, or agents dispatch --mode goroutines.\n"
 
 const dagInTurnHint = `<dag-execution tier="in-turn">` + "\n" +
-	"This main thread has run several sequential single-target reads/lookups: batch remaining independent reads, " +
-	"searches, codegraph slices, and checks in 1-thread run_goroutines (read_only: true; zero subagent overhead).\n" +
+	"Several single lookups ran in a row: run the remaining independent reads, searches, slices and checks as goroutines " +
+	"through run_goroutines (read_only: true).\n" +
 	"</dag-execution>"
 
 // dagColdPools keeps the first turn off agents that would each start cold.
@@ -221,7 +217,7 @@ func (h *handler) resetDagTurn(in event.HookInput) {
 	}
 }
 
-// preToolDagGuidance tracks sequential main-thread lookups and emits one non-blocking 1-thread run_goroutines hint.
+// preToolDagGuidance tracks sequential main-thread lookups and emits one non-blocking run_goroutines hint.
 func (h *handler) preToolDagGuidance(in event.HookInput) string {
 	if in.Event != event.PreToolUse {
 		return ""

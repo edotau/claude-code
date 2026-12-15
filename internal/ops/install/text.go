@@ -170,8 +170,8 @@ const geminiRulesHeader = "Paths below are relative to `~/.claude`. Read deeper 
 	"- **Shell (`bash` / `sh`):** run shell commands under `bash` or POSIX `sh` (never `zsh`); when a host tool\n" +
 	"  hardcodes `zsh` (e.g. Antigravity `run_command`), wrap commands in `bash -c '...'` / `sh -c '...'` or use\n" +
 	"  MCP `run_script` / `ctx_execute` (`language: \"bash\"`).\n" +
-	"- **1-thread Goroutines DAG (`run_goroutines`):** within the main thread, batch 2+ independent reads, searches,\n" +
-	"  codegraph slices, or checks concurrently via `harness` MCP `run_goroutines` (zero subagent overhead).\n\n"
+	"- **Goroutines, single agent (`run_goroutines`):** run 2+ independent reads, searches, codegraph slices or checks\n" +
+	"  together through `harness` MCP `run_goroutines`, with no subagent.\n\n"
 
 // SkillLinks names one link per skill directory (a directory holding SKILL.md) under root/skills.
 func SkillLinks(root string) ([]Link, error) {

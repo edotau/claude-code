@@ -14,12 +14,11 @@ import statusline from '../statusline/index'
 import { decodeBase64, encodeBase64, joinBytes } from '../shared/base64'
 import type {
   AgentRowLine, AgentSpawnReceipt, BytesOptions, BytesResult, ChatroomPane, ChatroomView, CommandUsage,
-  DispatchBand, DispatchDetail, DispatchView, Disposable, Host, Mod, Picture, ProcessResult, PromptComposer,
-  PromptContextBlock, RunOptions, Runner, StreamHandle, SubmitContext, ToolOfferRule, Tools, View,
+  DispatchBand, DispatchDetail, DispatchView, Disposable, Host, Mod, Picture, ProcessResult, RunOptions,
+  Runner, StreamHandle, ToolOfferRule, Tools, View,
 } from '../shared/host'
 import {
   agentRowLabelOf,
-  attachedContexts,
   bandLinesOf,
   callOf,
   clipCells,
@@ -170,7 +169,6 @@ const envOf = ($: EngineInterface): ReadonlyMap<string, () => Promise<string | u
     ['CLAUDE_CODE_PLUGIN_DIRS', () => $.env.get('CLAUDE_CODE_PLUGIN_DIRS')],
     ['CLAUDE_CODE_RTK_REWRITE', () => $.env.get('CLAUDE_CODE_RTK_REWRITE')],
     ['CLAUDE_CODE_SIMPLE', () => $.env.get('CLAUDE_CODE_SIMPLE')],
-    ['CLAUDE_CODE_DISABLE_ATTACHMENTS', () => $.env.get('CLAUDE_CODE_DISABLE_ATTACHMENTS')],
     ['CODEMODE', () => $.env.get('CODEMODE')],
     ['TMPDIR', () => $.env.get('TMPDIR')],
     ['XDG_RUNTIME_DIR', () => $.env.get('XDG_RUNTIME_DIR')],
@@ -536,18 +534,6 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
         tools.submitRewrites.add(rewrite)
         return { dispose: () => void tools.submitRewrites.delete(rewrite) }
       },
-      onSubmitContext: (attach: SubmitContext) => {
-        tools.submitContexts.add(attach)
-        return { dispose: () => void tools.submitContexts.delete(attach) }
-      },
-      addSection: (composer: PromptComposer) => {
-        tools.sectionComposers.add(composer)
-        return { dispose: () => void tools.sectionComposers.delete(composer) }
-      },
-      addContext: (block: PromptContextBlock) => {
-        tools.contextBlocks.set(block.name, block)
-        return { dispose: () => { if (tools.contextBlocks.get(block.name) === block) tools.contextBlocks.delete(block.name) } }
-      },
       suggest: suggester => {
         tools.suggesters.add(suggester)
         return { dispose: () => void tools.suggesters.delete(suggester) }
@@ -793,9 +779,6 @@ export const register: Register = on => {
     described: new Map(),
     inputRewrites: new Set(),
     submitRewrites: new Set(),
-    submitContexts: new Set(),
-    sectionComposers: new Set(),
-    contextBlocks: new Map(),
     suggesters: new Set(),
     view: { picture: null, docked: false, dismissed: null, queue: Promise.resolve() },
     chatroom: { pane: null, open: false, focusReq: 0, focusDone: 0, draftSeq: 0, title: '', queue: Promise.resolve() },
@@ -815,34 +798,6 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await ensureModsLoaded($, e.isInteractive, commands, tools, loaded, loadedNames)
     return next(e)
-  })
-
-  on('prompt.compose', async ($, e, next) => {
-    await ensureModsLoaded($, !e.traits.includes('print'), commands, tools, loaded, loadedNames)
-    const result = await next(e)
-    if (tools.sectionComposers.size === 0) return result
-    const req = { model: e.model, promptModel: e.promptModel, tools: e.tools, traits: e.traits }
-    const existing = new Set(result.sections.map(s => s.id))
-    const added: { readonly id: string; readonly text: string; readonly scope: 'session' }[] = []
-    for (const compose of tools.sectionComposers) {
-      try {
-        const sec = compose(req)
-        if (sec === null || sec === undefined || sec.id === '' || sec.text === '' || existing.has(sec.id)) continue
-        existing.add(sec.id)
-        added.push({ id: sec.id, text: sec.text, scope: 'session' })
-      } catch {
-      }
-    }
-    return added.length === 0 ? result : { ...result, sections: [...result.sections, ...added] }
-  })
-
-  on('prompt.context', async ($, e, next) => {
-    await ensureModsLoaded($, false, commands, tools, loaded, loadedNames)
-    const result = await next(e)
-    if (tools.contextBlocks.size === 0) return result
-    const existing = new Set(result.blocks.map(b => b.name))
-    const added = [...tools.contextBlocks.values()].filter(b => !existing.has(b.name))
-    return added.length === 0 ? result : { ...result, blocks: [...result.blocks, ...added] }
   })
 
   on('session.end', async (_$, e, next) => {
@@ -1088,21 +1043,11 @@ export const register: Register = on => {
     return box
   })
 
-  on('prompt.submit', async ($, e, next) => {
+  on('prompt.submit', async (_$, e, next) => {
     const text = e.command ? e.text : await rewrittenAsync(tools.submitRewrites, e.text)
-    const disabled = (await $.env.get('CLAUDE_CODE_DISABLE_ATTACHMENTS')) ?? ''
-    const extra =
-      tools.submitContexts.size === 0 || (disabled !== '' && disabled !== '0' && disabled !== 'false')
-        ? []
-        : await attachedContexts(tools.submitContexts, { text, hasCommand: e.command !== undefined })
     tools.dispatches.promptEmpty = true
     tools.dispatches.selectedId = null
-    if (text === e.text && extra.length === 0) return next(e)
-    return next({
-      ...e,
-      ...(text !== e.text ? { text } : {}),
-      ...(extra.length > 0 ? { context: [...(e.context ?? []), ...extra] } : {}),
-    })
+    return next(text === e.text ? e : { ...e, text })
   })
 
   on('prompt.autocomplete', async (_$, e, next) => {

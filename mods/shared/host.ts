@@ -229,18 +229,6 @@ export type DispatchBand = {
 // Answers the text to use in place of the one given; undefined keeps it.
 export type TextRewrite = (text: string) => string | undefined
 export type SubmitRewrite = (text: string) => Promise<string | undefined> | string | undefined
-export type SubmitContextInput = { readonly text: string; readonly hasCommand: boolean }
-export type SubmitContext = (input: SubmitContextInput) => Promise<readonly string[] | undefined> | readonly string[] | undefined
-export type PromptContextBlock = { readonly name: string; readonly text: string }
-export type PromptComposeRequest = {
-  readonly model: string
-  readonly promptModel: string
-  readonly tools: readonly string[]
-  readonly traits: readonly string[]
-}
-export type PromptSection = { readonly id: string; readonly text: string }
-export type PromptComposer = (req: PromptComposeRequest) => PromptSection | null | undefined
-
 // Live in-memory token, rate-limit, and prompt-cache metrics pushed by the engine at zero API token cost.
 export type SessionMetrics = {
   readonly contextTokens?: number
@@ -288,9 +276,6 @@ export type Host = {
     watch(listener: (change: PromptChange) => void): Disposable
     onInput(rewrite: TextRewrite): Disposable
     onSubmit(rewrite: SubmitRewrite): Disposable
-    onSubmitContext?(attach: SubmitContext): Disposable
-    addSection?(composer: PromptComposer): Disposable
-    addContext?(block: PromptContextBlock): Disposable
     suggest(suggester: Suggester): Disposable
   }
   readonly env: {
@@ -365,9 +350,6 @@ export type Tools = {
   readonly described: Map<string, CommandUsage>
   readonly inputRewrites: Set<TextRewrite>
   readonly submitRewrites: Set<SubmitRewrite>
-  readonly submitContexts: Set<SubmitContext>
-  readonly sectionComposers: Set<PromptComposer>
-  readonly contextBlocks: Map<string, PromptContextBlock>
   readonly suggesters: Set<Suggester>
   readonly view: View
   readonly chatroom: ChatroomView
@@ -790,24 +772,6 @@ export const rewrittenAsync = async (rewrites: ReadonlySet<SubmitRewrite>, text:
   for (const rewrite of rewrites) {
     try {
       out = (await rewrite(out)) ?? out
-    } catch {
-    }
-  }
-  return out
-}
-
-export const attachedContexts = async (
-  attaches: ReadonlySet<SubmitContext>,
-  input: SubmitContextInput,
-): Promise<readonly string[]> => {
-  const out: string[] = []
-  for (const attach of attaches) {
-    try {
-      const blocks = await attach(input)
-      if (blocks === undefined) continue
-      for (const block of blocks) {
-        if (block !== '') out.push(block)
-      }
     } catch {
     }
   }

@@ -48,7 +48,7 @@ type GoroutinesTaskSpec struct {
 	FirstK       int                  `json:"first_k,omitempty" jsonschema:"Winner count before canceling remaining tasks in race_group (default 1)"`
 	HedgeAfterMS int                  `json:"hedge_after_ms,omitempty" jsonschema:"Launch hedged backup attempt when primary exceeds this duration in ms"`
 	DedupeKey    string               `json:"dedupe_key,omitempty" jsonschema:"Singleflight deduplication key across tasks (or auto for canonical read-only hash)"`
-	Pool         string               `json:"pool,omitempty" jsonschema:"Resource bulkhead class: cpu, io, proc, or llm"`
+	Pool         string               `json:"pool,omitempty" jsonschema:"Resource pool: cpu, io, proc, or llm"`
 	Retries      int                  `json:"retries,omitempty" jsonschema:"Bounded retry count on failure (0..5) with exponential backoff"`
 	RetryDelayMS int                  `json:"retry_delay_ms,omitempty" jsonschema:"Initial retry backoff delay in milliseconds (default 500)"`
 	TimeoutMS    int                  `json:"timeout_ms,omitempty" jsonschema:"Optional per-task timeout in milliseconds"`
@@ -515,10 +515,11 @@ func anyPassedRecord(records []workflow.ConcurrentTaskRecord) bool {
 func registerGoroutinesTool(s *mcp.Server, hub *Hub) {
 	tool := &mcp.Tool{
 		Name: "run_goroutines",
-		Description: "Run non-sequential tasks concurrently in Go goroutines as a barrier-free DAG inside this single agent " +
-			"(no subagent cold-start overhead). Supports zero-fork read/grep/glob/select/slice, script, call, prompt; " +
-			"patterns: race_group/first_k, hedge_after_ms, over+select map-reduce, trigger_rule (quorum/first_success/one_failed_eager), " +
-			"reads/owns RW leases, dedupe_key (auto), pool_limits bulkheads, and detach/await_id futures.",
+		Description: "Run 2+ independent reads, searches, slices, checks or disjoint-file steps together as goroutines in this " +
+			"single agent, with no subagent. Each task has a key, optional after/owns, and one of read, grep, glob, select, " +
+			"slice, script, call or prompt. Patterns: race_group+first_k, over+select for map-reduce, hedge_after_ms or " +
+			"trigger_rule one_failed_eager for slow tasks, trigger_rule quorum, reads/owns path leases, dedupe_key, " +
+			"pool_limits, and detach/await_id for slow checks.",
 	}
 	mcp.AddTool(s, tool, func(
 		ctx context.Context, _ *mcp.CallToolRequest, in GoroutinesRequest,

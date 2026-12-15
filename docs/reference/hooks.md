@@ -51,7 +51,13 @@ Many hook features are built as mods (`mods/`, [skills/mods/SKILL.md](../../skil
 instead of, a `.hookd` module. A mod runs only inside Claude Code (and Pi through `mods/shared/pi.ts`); `.hookd` is
 what codex, copilot, gemini and opencode's hook files call. A change on either side checks the other: when a mod and a
 module share an event or concern, confirm the behaviour through a `.hookd <Event>` probe for the other agents and
-through the mod in a live Claude Code session.
+through the mod in a live Claude Code session. Only one side adds a given text to a prompt: neither sees what the other
+added.
+
+Where the built-in `sec-default` mod is seated (managed settings, or a Team or Enterprise organization), Claude Code
+sends `prompt.compose`, `prompt.section`, `prompt.context`, `prompt.attachment`, `skill.prompt` and `classic.*` past
+every user mod. Measured 2026-12-15 on 2.1.347: a `prompt.compose` section reached 0 of 10 sessions. `prompt.submit`
+(`context`) and a mod's own tool descriptions do reach the model; `turn.start` only observes.
 
 ## Modules and events
 
@@ -185,12 +191,11 @@ gets one recall on its brief at `SubagentStart`, with section bodies; the vendor
 
 On `UserPromptSubmit` (including Antigravity's `PreInvocation`), `guide` expands up to four `@slice:<target>` and
 `@impact:<target>` tokens outside code spans in-process against the read-only codegraph index
-(`internal/hooks/guide/tokens.go`, skipped when `<codegraph-context>` is already present from `mods/dag-flow`). When an
-interactive prompt describes a multi-step command list or parallelizable actions, `guide` also emits a once-per-window
-`<dag-execution>` advisory (`harness/dag#barrier-free`, `internal/hooks/guide/dag.go`) pointing single-agent work to
-`run_goroutines` and multi-brief dispatches to `agents dispatch --mode goroutines`. In interactive Claude Code sessions,
-the always-on `mods/dag-flow` mod watches `run_goroutines` and `ctx_batch` to draw an in-flight DAG band above the
-prompt and registers `/dag` and `/ultra-rotate`.
+(`internal/hooks/guide/tokens.go`), in every agent. When an interactive prompt describes a multi-step command list or
+parallelizable actions, `guide` also emits a short `<dag-execution>` advisory (`harness/dag#barrier-free`,
+`internal/hooks/guide/dag.go`) pointing single agent work to `run_goroutines` and subagent work to `agents dispatch
+--mode goroutines`. In interactive Claude Code sessions, the always-on `mods/dag-flow` mod watches `run_goroutines` and
+`ctx_batch` to draw the goroutines in flight above the prompt and registers `/dag` and `/ultra-rotate`.
 
 ## `remember` module (`internal/hooks/remember`)
 

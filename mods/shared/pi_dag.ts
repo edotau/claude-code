@@ -1,34 +1,25 @@
-// Session-wide DAG and goroutine concurrency pattern playbook and Pi extension for always-on DAG execution.
+// Goroutines pattern playbook and the Pi extension that keeps it always on.
 
 import type { ExtensionAPI, PiToolCallVerdict } from './pi'
 
-// Prefix-cached context block name injected once per session via prompt.context.
-export const DAG_CONTEXT_BLOCK_NAME = 'dagConcurrencyPatterns'
-
-// Compact 2-line playbook for lean models and teammate loops where prompt budget is tight.
-export const DAG_COMPACT_PLAYBOOK =
-  'Batch 2+ independent reads, searches, codegraph slices, or checks in one run_goroutines call (zero-fork read/grep/glob/slice/select; zero subagent overhead).\n' +
-  'Use race_group+first_k for multi-source races, over+select for map-reduce, reads/owns for safe concurrent edits, and detach/await_id for slow checks.'
-
-// Built-in concurrency pattern playbook loaded selectively via prompt.compose (Claude Code) and Pi system prompt.
+// Built-in concurrency pattern playbook added to the Pi system prompt.
 export const DAG_SESSION_PLAYBOOK =
-  'Within 1 thread (main conversation, zero subagent overhead), default to barrier-free Go goroutine DAG execution via ' +
-  'run_goroutines (mcp__harness-mods__run_goroutines in Claude Code; run_goroutines on Pi / harness MCP) whenever 2+ ' +
+  'Run steps as goroutines: single agent, with no subagent, through run_goroutines whenever 2+ ' +
   'reads, lookups, codegraph slices, checks, or disjoint-file steps can overlap. Match the task shape instead of ' +
   'sequential single calls:\n' +
   '- Zero-fork inspection: use in-process read, grep, glob, slice, and select (read_only: true) instead of spawning shell commands.\n' +
   '- First-win race: set race_group + first_k: 1 + trigger_rule: "first_success" to fire multiple lookup paths and cancel slower losers.\n' +
   '- 1-turn Map-Reduce: scout items with glob/grep -> fan out via over: "<scout>" ($item / CODEMODE_ITEM) -> reduce via select (flatten, unique, keys).\n' +
-  '- Tail-cut hedge & eager fallback: set hedge_after_ms on slow/network/prompt leaves and trigger_rule: "one_failed_eager" for instant local fallback.\n' +
+  '- Hedge & eager fallback: set hedge_after_ms on slow/network/prompt leaves and trigger_rule: "one_failed_eager" for instant local fallback.\n' +
   '- Quorum consensus: set trigger_rule: "quorum" + quorum: K to unblock downstream once K independent checks pass.\n' +
   '- RW path leases & dedupe: declare reads (shared) vs owns (exclusive) for safe reader/writer concurrency and dedupe_key: "auto" for singleflight.\n' +
-  '- Bulkheads & turn-overlap futures: isolate cpu/io/proc/llm via pool + pool_limits; use detach: true -> await_id to overlap slow builds/tests across turns.\n' +
-  '- Multi-package edits (escalate only when needed): partition with claude-code graph split into disjoint worktree lanes (/lane), workflow run, or agents dispatch --mode goroutines.'
+  '- Pool limits & detach: isolate cpu/io/proc/llm via pool + pool_limits; use detach: true -> await_id to overlap slow builds/tests across turns.\n' +
+  '- Subagent, for multi-package edits only: partition with claude-code graph split into disjoint worktree lanes (/lane), workflow run, or agents dispatch --mode goroutines.'
 
 // Concise guidelines attached directly to the run_goroutines tool definition on Pi sessions.
 export const PI_GOROUTINES_GUIDELINES: readonly string[] = [
   'Batch 2+ independent reads, searches, slices, or checks in one run_goroutines call using zero-fork read/grep/glob/select/slice.',
-  'Use race_group+first_k+first_success for multi-source lookup races, over+select for 1-turn map-reduce, hedge_after_ms+one_failed_eager for tail-cutting, quorum for K-of-N checks, reads/owns for RW path leases, dedupe_key:"auto" for singleflight, pool_limits for bulkheads, and detach/await_id for slow background checks.',
+  'Use race_group+first_k+first_success for multi-source lookup races, over+select for 1-turn map-reduce, hedge_after_ms+one_failed_eager for slow tasks, quorum for K-of-N checks, reads/owns for RW path leases, dedupe_key:"auto" for singleflight, pool_limits for per-pool caps, and detach/await_id for slow background checks.',
 ]
 
 type PatternRule = {
@@ -56,12 +47,12 @@ const PATTERN_RULES: readonly PatternRule[] = [
   {
     id: 'hedge-fallback',
     match: /\b(flaky|timeout|latency|slow|api|network|remote|proxy|upstream|fallback|retry)\b/i,
-    recipe: 'Tail-cut Hedge & Fallback: hedge_after_ms + trigger_rule: "one_failed_eager" + pool_limits bulkheads',
+    recipe: 'Hedge & Fallback: hedge_after_ms + trigger_rule: "one_failed_eager" + pool_limits',
   },
   {
     id: 'quorum',
     match: /\b(compare|verify|validate|review|evaluate|consensus|benchmark|check)\b/i,
-    recipe: 'Quorum & Futures: trigger_rule: "quorum" (K-of-N checks) and detach: true -> await_id for slow builds/tests',
+    recipe: 'Quorum: trigger_rule: "quorum" + quorum: K for K-of-N checks',
   },
 ]
 
@@ -80,16 +71,16 @@ export const matchPromptPatterns = (prompt: string): readonly string[] => {
 // Formatted catalog displayed by /dag patterns in Claude Code and Pi.
 export const renderPatternCatalog = (): string =>
   [
-    'Built-in run_goroutines & DAG concurrency patterns (always on):',
+    'Goroutines patterns (always on):',
     '  1. Zero-fork inspection     read / grep / glob / slice / select (read_only: true)',
     '  2. First-win race           race_group + first_k: 1 + trigger_rule: "first_success"',
     '  3. 1-turn Map-Reduce        scout (glob/grep) -> over: "<scout>" -> select (flatten, unique)',
-    '  4. Tail-cut hedge/fallback  hedge_after_ms + trigger_rule: "one_failed_eager"',
+    '  4. Hedge/fallback           hedge_after_ms + trigger_rule: "one_failed_eager"',
     '  5. K-of-N quorum            trigger_rule: "quorum" + quorum: K',
     '  6. RW leases & dedupe       reads (shared) vs owns (exclusive) + dedupe_key: "auto"',
-    '  7. Resource bulkheads       pool: cpu|io|proc|llm + pool_limits',
-    '  8. Turn-overlap futures     detach: true -> await_id',
-    '  9. Multi-package lanes      claude-code graph split + /lane / workflow run / agents dispatch --mode goroutines',
+    '  7. Pool limits              pool: cpu|io|proc|llm + pool_limits',
+    '  8. Detached runs            detach: true -> await_id (harness MCP and Pi)',
+    '  9. Subagent dag flow        claude-code graph split + /lane / workflow run / agents dispatch --mode goroutines',
   ].join('\n')
 
 const PI_LOOKUP_TOOLS: ReadonlySet<string> = new Set(['read', 'grep', 'find', 'glob'])
@@ -98,7 +89,7 @@ const EXPLICIT_DAG_TERMS: readonly string[] = ['run_goroutines', 'goroutines', '
 const CLAUSE_CONNECTORS: readonly string[] = [' and ', ' also ', ' then ', ' plus ', '; ']
 const ACTION_VERB_RE = /\b(?:check|inspect|verify|read|search|find|trace|compare|update|fix|install|test|build|validate|review|optimize|simplify|ensure)\b/g
 
-// Reports whether a lowercased prompt explicitly asks for goroutines, parallel, or DAG execution.
+// Reports whether a lowercased prompt explicitly asks for goroutines, parallel work or a dag.
 export const hasExplicitDagIntent = (lower: string): boolean => {
   for (let i = 0; i < EXPLICIT_DAG_TERMS.length; i++) {
     const term = EXPLICIT_DAG_TERMS[i] ?? ''
@@ -107,7 +98,7 @@ export const hasExplicitDagIntent = (lower: string): boolean => {
   return /\bdag\b/.test(lower)
 }
 
-// Scores compound 1-thread prose prompts that combine multiple action verbs across clause connectors.
+// Scores prose prompts that combine multiple action verbs across clause connectors.
 export const scoreActionClauses = (lower: string): number => {
   let connHits = 0
   for (let i = 0; i < CLAUSE_CONNECTORS.length; i++) {
@@ -154,7 +145,7 @@ const resetTurnState = (st: PiDagState, tier: PiDagState['tier'], matched: reado
 
 const registerPiDagCommand = (pi: ExtensionAPI, st: PiDagState): void => {
   pi.registerCommand('dag', {
-    description: 'Show built-in DAG concurrency patterns or toggle strict/advisory enforcement',
+    description: 'Show the goroutines patterns or switch strict/advisory mode',
     handler: (args, ctx) => {
       const [tok = 'status', next] = args.trim().split(/\s+/)
       if (tok === 'patterns') {
@@ -171,7 +162,7 @@ const registerPiDagCommand = (pi: ExtensionAPI, st: PiDagState): void => {
   })
 }
 
-// Installs the session-wide DAG concurrency pattern playbook and sequential-lookup guard on a Pi ExtensionAPI.
+// Installs the goroutines playbook and the lookups-in-a-row guard on a Pi ExtensionAPI.
 export const installPiDagFlow = (pi: ExtensionAPI): void => {
   const st: PiDagState = { mode: 'strict', tier: 'low', satisfied: false, enforcedOnce: false, seqLookups: 0, matched: [] }
 
@@ -181,8 +172,8 @@ export const installPiDagFlow = (pi: ExtensionAPI): void => {
     resetTurnState(st, isPiHighPrompt(text), matchPromptPatterns(text))
   })
   pi.on('before_agent_start', event => {
-    if (event.systemPrompt.includes('<dag-concurrency-patterns>')) return undefined
-    return { systemPrompt: `${event.systemPrompt}\n\n<dag-concurrency-patterns>\n${DAG_SESSION_PLAYBOOK}\n</dag-concurrency-patterns>` }
+    if (event.systemPrompt.includes('<goroutines-patterns>')) return undefined
+    return { systemPrompt: `${event.systemPrompt}\n\n<goroutines-patterns>\n${DAG_SESSION_PLAYBOOK}\n</goroutines-patterns>` }
   })
   pi.on('tool_call', (event): PiToolCallVerdict | undefined => {
     if (PI_DAG_TOOLS.has(event.toolName)) {
@@ -196,7 +187,7 @@ export const installPiDagFlow = (pi: ExtensionAPI): void => {
     const hint = st.matched.length > 0 ? ` Suggested: ${st.matched[0]}.` : ''
     return {
       block: true,
-      reason: `dag-flow (strict): 1-thread main turn made ${st.seqLookups} sequential ${event.toolName} calls — batch remaining independent reads/lookups in run_goroutines (read_only: true, zero subagent overhead).${hint}`,
+      reason: `dag-flow (strict): ${st.seqLookups} single ${event.toolName} calls in a row — run the remaining independent lookups as goroutines through run_goroutines (read_only: true).${hint}`,
     }
   })
   registerPiDagCommand(pi, st)
