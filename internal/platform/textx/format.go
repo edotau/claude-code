@@ -88,7 +88,8 @@ func FormatByteCount(n int) string {
 // Keep the constant singular case free of the allocating formatter's stack frame.
 func formatByteCount(n int) string {
 	if n < 1024 {
-		return strconv.Itoa(n) + " bytes"
+		var buf [24]byte
+		return string(append(strconv.AppendInt(buf[:0], int64(n), 10), " bytes"...))
 	}
 	units := []string{"KiB", "MiB", "GiB", "TiB", "PiB", "EiB"}
 	v := float64(n) / 1024
@@ -97,5 +98,8 @@ func formatByteCount(n int) string {
 		v /= 1024
 		i++
 	}
-	return strconv.FormatFloat(v, 'f', 1, 64) + " " + units[i]
+	var buf [32]byte
+	out := strconv.AppendFloat(buf[:0], v, 'f', 1, 64)
+	out = append(out, ' ')
+	return string(append(out, units[i]...))
 }
