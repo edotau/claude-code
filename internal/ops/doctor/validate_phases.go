@@ -18,7 +18,10 @@ func runValidatePatterns(ctx context.Context, in validatePhaseIn) (validatePhase
 	var errs []string
 	tasks := patternSuiteTasks()
 	payload, _ := json.Marshal(map[string]any{"tasks": tasks, "pool_limits": map[string]int{"proc": 4}})
-	code, raw := runCmd(ctx, in.Root, payload, 3*time.Minute, validateBin(), "agents", "codemode", "--goroutines", "-")
+	code, raw, errOut := runCmdSplit(ctx, in.Root, payload, 3*time.Minute, validateBin(), "agents", "codemode", "--goroutines", "-")
+	if raw == "" {
+		raw = errOut
+	}
 	errs = append(errs, verifyPatternsPositive(code, raw)...)
 	negTasks := []map[string]any{
 		{"key": "bad", "script": "exit 3", "read_only": true},
@@ -27,7 +30,7 @@ func runValidatePatterns(ctx context.Context, in validatePhaseIn) (validatePhase
 		{"key": "blocked", "script": "echo no", "read_only": true, "after": []string{"bad"}},
 	}
 	negPayload, _ := json.Marshal(map[string]any{"policy": "best_effort", "tasks": negTasks})
-	_, negRaw := runCmd(ctx, in.Root, negPayload, time.Minute, validateBin(), "agents", "codemode", "--goroutines", "-")
+	_, negRaw, _ := runCmdSplit(ctx, in.Root, negPayload, time.Minute, validateBin(), "agents", "codemode", "--goroutines", "-")
 	if msg := verifyPatternsNegative(negRaw); msg != "" {
 		errs = append(errs, msg)
 	}
@@ -130,9 +133,9 @@ func runValidateWorkflows(ctx context.Context, in validatePhaseIn) (validatePhas
 	}
 	var errs []string
 	for _, chk := range checks {
-		code, raw := runCmd(ctx, in.Root, nil, chk.limit, validateBin(), chk.args...)
+		code, raw, errOut := runCmdSplit(ctx, in.Root, nil, chk.limit, validateBin(), chk.args...)
 		if code != 0 || !json.Valid([]byte(raw)) || unhealthyWorkflowRE.MatchString(raw) {
-			errs = append(errs, fmt.Sprintf("[workflows] %s: exit=%d %s", chk.name, code, tailText(raw, 350)))
+			errs = append(errs, fmt.Sprintf("[workflows] %s: exit=%d %s", chk.name, code, tailText(raw+errOut, 350)))
 		}
 	}
 	return phaseOut("workflows", in.RunDir, errs), nil
@@ -165,7 +168,10 @@ func runValidateWindows(ctx context.Context, in validatePhaseIn) (validatePhaseO
 		args = append(args, "--brief", path)
 	}
 	var errs []string
-	code, raw := runCmd(ctx, in.Root, nil, 25*time.Minute, validateBin(), args...)
+	code, raw, errOut := runCmdSplit(ctx, in.Root, nil, 25*time.Minute, validateBin(), args...)
+	if raw == "" {
+		raw = errOut
+	}
 	errs = append(errs, verifyWindowLeaves(in.Root, code, raw, targets, want)...)
 	errs = append(errs, checkEndNotice(ctx, in.Root, in.RunDir)...)
 	return phaseOut("windows", in.RunDir, errs), nil
@@ -402,7 +408,10 @@ func dispatchCaseRoutes(ctx context.Context, phase, runDir, root string, routes 
 		_ = os.WriteFile(path, raw, 0o600)
 		args = append(args, "--brief", path)
 	}
-	code, raw := runCmd(ctx, root, nil, 2*time.Hour, validateBin(), args...)
+	code, raw, errOut := runCmdSplit(ctx, root, nil, 2*time.Hour, validateBin(), args...)
+	if raw == "" {
+		raw = errOut
+	}
 	return verifyCaseDispatch(ctx, phase, root, code, raw, routes)
 }
 

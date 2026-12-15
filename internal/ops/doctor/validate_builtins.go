@@ -163,7 +163,7 @@ func checkPreflightHealth(ctx context.Context, root, head string) []string {
 
 func resolveValidateMatrix(ctx context.Context, root string) ([]validateRoute, []string) {
 	var errs []string
-	_, raw := runCmd(ctx, root, nil, 60*time.Second, validateBin(), "gateway", "models", "--format", "json")
+	_, raw, _ := runCmdSplit(ctx, root, nil, 60*time.Second, validateBin(), "gateway", "models", "--format", "json")
 	var table struct {
 		Rows []struct {
 			ModelID  string `json:"model_id"`
@@ -268,12 +268,14 @@ func verifyResolvedRoute(ctx context.Context, root string, rt validateRoute) str
 	} else if rt.Provider != "" {
 		args = append(args, "--provider", rt.Provider)
 	}
-	_, raw := runCmd(ctx, root, nil, 30*time.Second, validateBin(), args...)
+	_, raw, _ := runCmdSplit(ctx, root, nil, 30*time.Second, validateBin(), args...)
 	var doc struct {
 		Hops []struct {
+			Agent         string `json:"agent"`
 			Model         string `json:"model"`
 			ContextWindow int    `json:"context_window"`
 			Route         *struct {
+				Agent         string `json:"agent"`
 				Model         string `json:"model"`
 				ContextWindow int    `json:"context_window"`
 			} `json:"route"`
@@ -284,12 +286,15 @@ func verifyResolvedRoute(ctx context.Context, root string, rt validateRoute) str
 		return fmt.Sprintf("[preflight] %s via %s/%s: no route: %s", rt.Model, rt.Agent, rt.Runner, headText(doc.Reason+raw, 240))
 	}
 	h := doc.Hops[0]
-	model, cw := h.Model, h.ContextWindow
+	agent, model, cw := h.Agent, h.Model, h.ContextWindow
 	if h.Route != nil {
-		model, cw = h.Route.Model, h.Route.ContextWindow
+		agent, model, cw = h.Route.Agent, h.Route.Model, h.Route.ContextWindow
 	}
 	if cw <= 0 {
 		return fmt.Sprintf("[preflight] %s: route names no context_window", rt.Model)
+	}
+	if agent != "" && agent != rt.Agent {
+		return fmt.Sprintf("[preflight] %s: lead hop agent is %s, want %s", rt.Model, agent, rt.Agent)
 	}
 	if model != rt.Model {
 		return fmt.Sprintf("[preflight] %s: lead hop is %s", rt.Model, model)
@@ -377,6 +382,17 @@ func runText(ctx context.Context, dir, name string, args ...string) string {
 }
 
 func runCmd(ctx context.Context, dir string, stdin []byte, limit time.Duration, name string, args ...string) (int, string) {
+	code, out, errOut := runCmdSplit(ctx, dir, stdin, limit, name, args...)
+	if errOut == "" {
+		return code, out
+	}
+	if out == "" {
+		return code, errOut
+	}
+	return code, out + "\n" + errOut
+}
+
+func runCmdSplit(ctx context.Context, dir string, stdin []byte, limit time.Duration, name string, args ...string) (int, string, string) {
 	tctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(tctx, name, args...)
@@ -384,14 +400,16 @@ func runCmd(ctx context.Context, dir string, stdin []byte, limit time.Duration, 
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
-	out, err := cmd.CombinedOutput()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
 	if err != nil {
 		if exit, ok := err.(*exec.ExitError); ok {
-			return exit.ExitCode(), string(out)
+			return exit.ExitCode(), stdout.String(), stderr.String()
 		}
-		return 1, string(out) + "\n" + err.Error()
+		return 1, stdout.String(), stderr.String() + "\n" + err.Error()
 	}
-	return 0, string(out)
+	return 0, stdout.String(), stderr.String()
 }
 
 func headText(s string, n int) string {
