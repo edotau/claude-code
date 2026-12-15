@@ -9,6 +9,9 @@ scope: global
 Model-facing shell commands run in their compact `rtk` form; the `rewrite` hook and the `bin/.rtkwrap` PATH shim
 (`cmd/rtkwrap`, `internal/tools/shellwrap`) apply it.
 
+- **Claude Code mod:** `mods/codemode` rewrites each Bash call at `tool.call`, before the permission check, from
+  `.hookd --compact-command` (the `rewrite` module's rules and code-mode check), so auto mode reviews and runs the
+  `rtk` form; the `rewrite` hook then sees it already wrapped.
 - **Shim activation and fallback:** `bin/.rtkwrap` rewrites a shimmed tool whenever stdout is captured by a pipe or
   socket (even without a shell pipeline) and the parent is an agent host or its tool shell (including Pi-shell
   commands); if `rtk` is missing or fails to start, it falls back to running the real binary outside the shim
@@ -43,7 +46,8 @@ Model-facing shell commands run in their compact `rtk` form; the `rewrite` hook 
 - **Code mode** (`CODEMODE=on|only`, `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=on`, `OPENCODE_FLAGS=full_codemode`, or a
   `state/rtkwrap/sessions/<session>` file, `shell-codemode` v1) turns wrapping off for the session (`verdict: raw`,
   `reason: codemode`) and strips typed `rtk <tool>` / `rtk bypass` prefixes (`verdict: stripped`), so scripts receive
-  exact stdout.
+  exact stdout. It stays session-wide: under Claude Code's Code Mode a script's Bash call reaches `tool.call` with
+  nothing that tells it from the model's own.
 
 ## Code search
 

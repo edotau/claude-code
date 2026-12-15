@@ -158,6 +158,8 @@ It also sets the Bash `timeout` for a foreground `claude-code agents dispatch|wa
 `min(sum of D + 10 s, 10 min)` when the call's own value is lower. A background call is left alone; under
 `permission_mode: auto` the input is not changed and the value is given as context. Under that mode the command
 rewrite is likewise given as context once per window, because an input change voids auto mode's review of the call.
+In Claude Code the `codemode` mod applies the same rewrite earlier, at `tool.call`, through `.hookd --compact-command`
+(a Bash `PreToolUse` payload on stdin; prints the `rtk` form, or nothing), so auto mode reviews the compact form.
 
 For `Agent` tool calls, it prefixes `description` with the resolved full served model id
 (`<served-model-id>: <short task>`, e.g. `databricks-claude-sonnet-5-5: proxy cooldowns`), reading the session's
