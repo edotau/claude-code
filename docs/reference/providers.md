@@ -393,7 +393,7 @@ claude-code gateway resolve <agent> [--provider P] [--profile P] [--model M] [--
 claude-code gateway probe --provider ai-gateway --model M [--profile P] [--wire W] [--timeout 30s]
   [--format text|json]
 claude-code gateway ultra-rotate [--tier standard|deep|frontier] [--no-databricks]
-  [--no-offset-gemini] [--gemini-api] [--peek] [--format text|json]
+  [--no-offset-gemini] [--gemini-api] [--dry-run] [--format text|json]
 claude-code vault overlay <--get|--set|--rm> <providers|models|routing> [JSON]
 claude-code databricks profiles | check [-p P] [--refresh] | login [-p P] [--remote H] | import [<file>] [--apply]
 claude-code databricks env [-p P] [--auth m2m|oauth] [--exec -- <args...>] | credential --host <url>

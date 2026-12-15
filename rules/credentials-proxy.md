@@ -31,7 +31,7 @@ only the ordinary noun for one AES-256-GCM sealed value inside the vault (`@secr
 | Child scrub | `internal/platform/proc` scrubs `CLAUDE_CODE_VAULT_KEY` and cross-vendor credentials from child environments; Anthropic credentials never pass to non-Claude external agents |
 
 ```bash
-claude-code vault init [--path <db>] [--format text|json]
+claude-code vault init [--vault <db>] [--format text|json]
 claude-code vault set <NAME> [VALUE] [--env]
 claude-code vault get <NAME> [--env] [--export]
 claude-code vault rm <NAME> [--env]

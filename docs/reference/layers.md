@@ -75,7 +75,7 @@ claude-code memory graph [--root <dir>]   # sync per-repo map into memory/codegr
 Generated from [internal/assets/layers.toml](../../internal/assets/layers.toml) and the working tree; regenerate with
 `make docs WHAT=structure FIX=1`, never by hand.
 
-<!-- graph:structure:begin rules=cbd1894b879f tree=985ce29bd5d2 -->
+<!-- graph:structure:begin rules=205d5a8b227c tree=985ce29bd5d2 -->
 
 ```text
 layers.toml (lowest rank first; [x] = holds code)

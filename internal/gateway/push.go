@@ -18,11 +18,11 @@ func runVaultPush(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("vault push", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var dbPath, toRaw, format string
-	fs.StringVar(&dbPath, "path", "", "source vault database path")
+	bindVaultFlag(fs, &dbPath, "source vault database path")
 	fs.StringVar(&toRaw, "to", "", "comma-separated tailnet machines to seal the entries on")
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 	pos, code := verb.ParseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "usage: claude-code vault push <NAME>... --to <host,host> [--path <db>] [--format text|json]")
+		fmt.Fprintln(w, "usage: claude-code vault push <NAME>... --to <host,host> [--vault <db>] [--format text|json]")
 	})
 	if code != -1 {
 		return code
@@ -103,11 +103,11 @@ func runVaultPull(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("vault pull", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var dbPath, fromHost, format string
-	fs.StringVar(&dbPath, "path", "", "destination vault database path")
+	bindVaultFlag(fs, &dbPath, "destination vault database path")
 	fs.StringVar(&fromHost, "from", "", "tailnet machine to fetch the named entries from")
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 	pos, code := verb.ParseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "usage: claude-code vault pull <NAME>... --from <host> [--path <db>] [--format text|json]")
+		fmt.Fprintln(w, "usage: claude-code vault pull <NAME>... --from <host> [--vault <db>] [--format text|json]")
 	})
 	if code != -1 {
 		return code

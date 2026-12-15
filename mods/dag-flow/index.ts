@@ -51,7 +51,7 @@ const STAGE_PREVIEW = 4
 const GROUP_PREVIEW = 3
 const TIERS: ReadonlySet<string> = new Set(['frontier', 'deep', 'standard'])
 const ROTATE_FLAGS: ReadonlySet<string> = new Set([
-  '--peek',
+  '--dry-run',
   '--no-databricks',
   '--no-offset-gemini',
   '--gemini-api',
@@ -1028,7 +1028,7 @@ const installHostDagFlow = (host: Host): Disposable => {
     {
       name: 'ultra-rotate',
       description: 'Next Ultra Claude 3p / Databricks / Gemini rotation pick',
-      argumentHint: '[--peek] [--tier frontier|deep|standard] [--no-databricks] [--gemini-api]',
+      argumentHint: '[--dry-run] [--tier frontier|deep|standard] [--no-databricks] [--gemini-api]',
     },
     async args => {
       const parsed = parseRotateArgs(args)

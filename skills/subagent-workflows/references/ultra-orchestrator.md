@@ -26,12 +26,12 @@ Pick and advance the persisted quota-weighted round-robin (`state/providers/ultr
 ```bash
 claude-code gateway ultra-rotate --format json
 claude-code gateway ultra-rotate --tier frontier          # frontier (default) | deep | standard
-claude-code gateway ultra-rotate --peek                   # preview next slot without advancing state
+claude-code gateway ultra-rotate --dry-run                # preview next slot without advancing state
 claude-code gateway ultra-rotate --gemini-api             # include google·gemini-api alongside subscription pools
 claude-code gateway ultra-rotate --no-databricks
 ```
 
-In interactive Claude Code TUI sessions, `mods/dag-flow` exposes `/ultra-rotate [--peek] [--tier <tier>] [--no-databricks]`.
+In interactive Claude Code TUI sessions, `mods/dag-flow` exposes `/ultra-rotate [--dry-run] [--tier <tier>] [--no-databricks]`.
 Live `agy` subscription quota bars (`google·Gemini` and `google·Claude & GPT (3p)`) appear in `claude-code usage` and
 in the VS Code / Antigravity IDE **Agents > Usage** panel and status bar.
 

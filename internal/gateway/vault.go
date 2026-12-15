@@ -38,7 +38,7 @@ func NewVaultVerb() verb.Verb {
 	}
 }
 
-var vaultValueFlags = []string{"path", "format", "from", "names", "to"}
+var vaultValueFlags = []string{"vault", "format", "from", "names", "to"}
 
 func runVault(ctx context.Context, args []string, streams verb.IO) int {
 	return verb.Dispatch(ctx, args, streams, vaultSpec())
@@ -75,6 +75,10 @@ func DefaultVaultPath(flagPath string) string {
 	return paths.VaultPath()
 }
 
+func bindVaultFlag(fs *flag.FlagSet, dst *string, usage string) {
+	fs.StringVar(dst, "vault", "", usage)
+}
+
 func OpenVaultStore(ctx context.Context, flagPath string) (*vault.Store, error) {
 	return vault.Open(ctx, vault.Options{
 		Path: DefaultVaultPath(flagPath), Timeout: vaultLockTimeout, KeyProvider: gatewayKeyProvider(flagPath),
@@ -92,11 +96,11 @@ func runVaultInit(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("vault init", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var dbPath, format string
-	fs.StringVar(&dbPath, "path", "", "vault database path")
+	bindVaultFlag(fs, &dbPath, "vault database path")
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 
 	pos, code := verb.ParseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "usage: claude-code vault init [--path <db>] [--format text|json]")
+		fmt.Fprintln(w, "usage: claude-code vault init [--vault <db>] [--format text|json]")
 	})
 	if code != -1 {
 		return code
@@ -144,11 +148,11 @@ func runVaultSet(ctx context.Context, args []string, streams verb.IO) int {
 	fs.SetOutput(io.Discard)
 	var dbPath string
 	var envBucket bool
-	fs.StringVar(&dbPath, "path", "", "vault database path")
+	bindVaultFlag(fs, &dbPath, "vault database path")
 	fs.BoolVar(&envBucket, "env", false, "store in non-secret env bucket")
 
 	pos, code := verb.ParseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "usage: claude-code vault set <NAME> [VALUE] [--env] [--path <db>]")
+		fmt.Fprintln(w, "usage: claude-code vault set <NAME> [VALUE] [--env] [--vault <db>]")
 	})
 	if code != -1 {
 		return code
@@ -220,12 +224,12 @@ func runVaultGet(ctx context.Context, args []string, streams verb.IO) int {
 	fs.SetOutput(io.Discard)
 	var dbPath string
 	var envBucket, export bool
-	fs.StringVar(&dbPath, "path", "", "vault database path")
+	bindVaultFlag(fs, &dbPath, "vault database path")
 	fs.BoolVar(&envBucket, "env", false, "read from non-secret env bucket")
 	fs.BoolVar(&export, "export", false, "print NAME=value for a program to read; the value is shown even off a terminal")
 
 	pos, code := verb.ParseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "usage: claude-code vault get <NAME> [--env] [--export] [--path <db>]")
+		fmt.Fprintln(w, "usage: claude-code vault get <NAME> [--env] [--export] [--vault <db>]")
 	})
 	if code != -1 {
 		return code
@@ -279,11 +283,11 @@ func runVaultRM(ctx context.Context, args []string, streams verb.IO) int {
 	fs.SetOutput(io.Discard)
 	var dbPath string
 	var envBucket bool
-	fs.StringVar(&dbPath, "path", "", "vault database path")
+	bindVaultFlag(fs, &dbPath, "vault database path")
 	fs.BoolVar(&envBucket, "env", false, "remove from non-secret env bucket")
 
 	pos, code := verb.ParseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "usage: claude-code vault rm <NAME> [--env] [--path <db>]")
+		fmt.Fprintln(w, "usage: claude-code vault rm <NAME> [--env] [--vault <db>]")
 	})
 	if code != -1 {
 		return code
@@ -316,11 +320,11 @@ func runVaultLS(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("vault ls", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var dbPath, format string
-	fs.StringVar(&dbPath, "path", "", "vault database path")
+	bindVaultFlag(fs, &dbPath, "vault database path")
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 
 	pos, code := verb.ParseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "usage: claude-code vault ls [secrets|env|overlay|backups] [--path <db>] [--format text|json]")
+		fmt.Fprintln(w, "usage: claude-code vault ls [secrets|env|overlay|backups] [--vault <db>] [--format text|json]")
 	})
 	if code != -1 {
 		return code
@@ -471,7 +475,7 @@ func overlaySpec() verb.Spec {
 	return verb.Spec{
 		Name:       "vault overlay",
 		Modes:      true,
-		ValueFlags: []string{"path", "format"},
+		ValueFlags: []string{"vault", "format"},
 		Commands: []verb.Command{
 			{Name: "get", Group: "ACTIONS", Args: "<NAME>", Summary: "print a named overlay's JSON", Run: overlayAction("get")},
 			{Name: "rm", Group: "ACTIONS", Args: "<NAME>", Summary: "remove a named overlay", Run: overlayAction("rm")},
@@ -485,7 +489,7 @@ func overlayAction(action string) verb.Handler {
 		fs := flag.NewFlagSet("vault overlay --"+action, flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		var dbPath string
-		fs.StringVar(&dbPath, "path", "", "vault database path")
+		bindVaultFlag(fs, &dbPath, "vault database path")
 		pos, code := verb.ParseFlags(fs, args, streams, overlaySpec().Usage(action))
 		if code != -1 {
 			return code
@@ -566,11 +570,11 @@ func runVaultRotateKey(ctx context.Context, args []string, streams verb.IO) int 
 	fs := flag.NewFlagSet("vault rotate-key", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var dbPath, format string
-	fs.StringVar(&dbPath, "path", "", "vault database path")
+	bindVaultFlag(fs, &dbPath, "vault database path")
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 
 	pos, code := verb.ParseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "usage: claude-code vault rotate-key [--path <db>] [--format text|json]")
+		fmt.Fprintln(w, "usage: claude-code vault rotate-key [--vault <db>] [--format text|json]")
 	})
 	if code != -1 {
 		return code
@@ -614,7 +618,7 @@ func runVaultImport(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("vault import", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var dbPath, fromPath, namesRaw, format string
-	fs.StringVar(&dbPath, "path", "", "destination vault database path")
+	bindVaultFlag(fs, &dbPath, "destination vault database path")
 	fs.StringVar(&fromPath, "from", "", "source vault database path")
 	fs.StringVar(&namesRaw, "names", "", "comma-separated entry names to import")
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
@@ -622,8 +626,8 @@ func runVaultImport(ctx context.Context, args []string, streams verb.IO) int {
 	fs.StringVar(&envFile, "env-file", "", "seal every NAME=value line of a .env file as a secret")
 
 	pos, code := verb.ParseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "usage: claude-code vault import --from <src-vault.db> [--names a,b] [--path <db>] [--format text|json]")
-		fmt.Fprintln(w, "       claude-code vault import --env-file <.env> [--path <db>]")
+		fmt.Fprintln(w, "usage: claude-code vault import --from <src-vault.db> [--names a,b] [--vault <db>] [--format text|json]")
+		fmt.Fprintln(w, "       claude-code vault import --env-file <.env> [--vault <db>]")
 	})
 	if code != -1 {
 		return code
@@ -734,13 +738,13 @@ func runVaultExport(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("vault export", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var dbPath, outPath, namesRaw, format string
-	fs.StringVar(&dbPath, "path", "", "source vault database path")
+	bindVaultFlag(fs, &dbPath, "source vault database path")
 	fs.StringVar(&outPath, "out", "", "new vault database file to write")
 	fs.StringVar(&namesRaw, "names", "", "comma-separated entry names to export")
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 
 	pos, code := verb.ParseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "usage: claude-code vault export --out <new-vault.db> [--names a,b] [--path <db>] [--format text|json]")
+		fmt.Fprintln(w, "usage: claude-code vault export --out <new-vault.db> [--names a,b] [--vault <db>] [--format text|json]")
 	})
 	if code != -1 {
 		return code
@@ -788,10 +792,10 @@ func runVaultRotateSecret(ctx context.Context, args []string, streams verb.IO) i
 	fs := flag.NewFlagSet("vault rotate-secret", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var dbPath string
-	fs.StringVar(&dbPath, "path", "", "vault database path")
+	bindVaultFlag(fs, &dbPath, "vault database path")
 
 	pos, code := verb.ParseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "usage: claude-code vault rotate-secret <NAME> [VALUE] [--path <db>]")
+		fmt.Fprintln(w, "usage: claude-code vault rotate-secret <NAME> [VALUE] [--vault <db>]")
 	})
 	if code != -1 {
 		return code

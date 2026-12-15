@@ -102,7 +102,10 @@ func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 		return verb.ExitUsage
 	}
 	if *discover {
-		return runGatewayDiscover(ctx, forwardDiscoverArgs(*format, *group, *provider, *profile, *full, *every, *stream), streams)
+		return execGatewayDiscover(ctx, discoverArgs{
+			provider: *provider, profile: *profile, group: *group, format: *format,
+			full: *full, every: *every, stream: *stream,
+		}, streams)
 	}
 	return listGatewayModels(ctx, *provider, *profile, *group, *format, streams)
 }
@@ -129,26 +132,6 @@ func listGatewayModels(ctx context.Context, provider, profile, group, format str
 		formatModelRows(streams.Out, doc.Rows)
 	}
 	return verb.ExitOK
-}
-
-func forwardDiscoverArgs(format, group, provider, profile string, full, every, stream bool) []string {
-	forward := []string{"--format", format, "--group", group}
-	if full {
-		forward = append(forward, "--full")
-	}
-	if every {
-		forward = append(forward, "--all")
-	}
-	if stream {
-		forward = append(forward, "--stream")
-	}
-	if provider != "" {
-		forward = append(forward, "--provider", provider)
-	}
-	if profile != "" {
-		forward = append(forward, "--profile", profile)
-	}
-	return forward
 }
 
 // servedRows reads each login's cached listing; a login with no listing has no rows, since nothing proves its models.

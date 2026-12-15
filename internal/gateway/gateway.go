@@ -220,9 +220,8 @@ func gatewayProxyLine(ctx context.Context, proxy ProxyController) string {
 	return line
 }
 
-func newResolveFlagSet(name string, rf *ResolveFlags) *flag.FlagSet {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
+// BindResolveFlags binds the shared provider/model routing flags onto fs.
+func BindResolveFlags(fs *flag.FlagSet, rf *ResolveFlags) {
 	fs.StringVar(&rf.Provider, "provider", "", "target provider ID")
 	fs.StringVar(&rf.Profile, "profile", "", "target profile ID")
 	fs.StringVar(&rf.Account, "account", "", "target account handle (e.g. @edotau)")
@@ -236,10 +235,16 @@ func newResolveFlagSet(name string, rf *ResolveFlags) *flag.FlagSet {
 	fs.StringVar(&rf.Pool, "pool", "", "routing pool (auto|claude|native|hybrid|databricks|ai-gateway|manual)")
 	fs.StringVar(&rf.Fallback, "fallback", "", "fallback mode (none|pin|pool|agents|all)")
 	fs.StringVar((*string)(&rf.Surface), "surface", "", "endpoint surface (serving|gateway|direct|proxy|cli)")
-	fs.StringVar(&rf.Task, "task", "", "task prompt text for tier classification")
-	fs.StringVar(&rf.Format, "format", "text", "output format (text|json)")
 	fs.StringVar(&rf.VaultPath, "vault", "", "vault database path")
 	fs.BoolVar(&rf.Direct, "direct", false, "require direct credential exposure")
+}
+
+func newResolveFlagSet(name string, rf *ResolveFlags) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	BindResolveFlags(fs, rf)
+	fs.StringVar(&rf.Task, "task", "", "task prompt text for tier classification")
+	fs.StringVar(&rf.Format, "format", "text", "output format (text|json)")
 	fs.BoolVar(&rf.verbose, "verbose", false, "list every skipped candidate route")
 	return fs
 }

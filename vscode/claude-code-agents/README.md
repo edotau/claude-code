@@ -21,7 +21,7 @@ VS Code decides the floating window's size and remembers the last size you gave 
 gets (board columns stretch to the width). Tasks is live in one place at a time: the Panel copy
 closes while the tab or window owns it and shows "Bring back here", and closing the tab/window returns it. No Go: the
 harness only supplies the Bitbucket, Jira and Jenkins
-credentials through `lib/vault.js` (`<binary> vault get --path <vault> --export NAME` via `execFile`, where `<vault>` is
+credentials through `lib/vault.js` (`<binary> vault get --vault <vault> --export NAME` via `execFile`, where `<vault>` is
 the harness's `state/vault-v1.db` under `$CLAUDE_CONFIG_DIR` or `~/.claude`; then the env var of the same name, plus
 `ATLASSIAN_TOKEN` for Jira; Bitbucket alone still falls back to its token files), cached for the session and
 re-resolved once on a 401/403. At startup every `claudeCodeAgents.vaultEnv` name (default `JIRA_TOKEN`,

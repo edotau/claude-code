@@ -17,13 +17,10 @@ function vaultPath(env) {
   return path.join(root, 'state', 'vault-v1.db');
 }
 
-/**
- * One name's value via `<binary> vault get --path <vault-v1.db> --export NAME` (prints NAME=value), or null when
- * absent or failing; `plain` reads the vault's non-secret env bucket instead of the sealed one.
- */
+// One name's value via `<binary> vault get --vault <db> --export NAME`, or null when absent or failing.
 function read(binary, name, execFileImpl, plain, env = process.env) {
   const runExecFile = execFileImpl || require('node:child_process').execFile;
-  const argv = ['vault', 'get', '--path', vaultPath(env), ...(plain ? ['--env'] : []), '--export', name];
+  const argv = ['vault', 'get', '--vault', vaultPath(env), ...(plain ? ['--env'] : []), '--export', name];
   return new Promise((resolve) => {
     runExecFile(binary, argv, { timeout: VAULT_TIMEOUT_MS }, (err, stdout) => {
       let value = err ? '' : String(stdout).trim();

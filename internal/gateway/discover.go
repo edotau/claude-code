@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,8 +27,6 @@ import (
 	"github.com/edotau/claude-code/internal/store/vault"
 	"github.com/edotau/claude-code/internal/verb"
 )
-
-const gatewayDiscoverLine = "claude-code gateway models --discover [--provider P] [--profile P] [--group serving|gateway|all] [--full] [--all] [--stream] [--format text|json]"
 
 // Discovery modes: subset verifies catalog models; full verifies all workspace endpoints. Both skip fresh cells.
 const (
@@ -78,36 +75,26 @@ func discoverMode(full bool) string {
 	return discoverSubset
 }
 
-func runGatewayDiscover(ctx context.Context, args []string, streams verb.IO) int {
-	fs := flag.NewFlagSet("gateway discover", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	provider := fs.String("provider", string(route.ProviderDatabricks), "provider to discover")
-	profile := fs.String("profile", "", "only this profile")
-	group := fs.String("group", discoverAll, "endpoint group to discover (serving|gateway|all)")
-	format := fs.String("format", "text", "output format (text|json)")
-	full := fs.Bool("full", false, "verify all workspace endpoints, not only catalog models")
-	every := fs.Bool("all", false, "re-probe every cell even when reach.db is fresh")
-	stream := fs.Bool("stream", false, "stream per-cell progress to stderr (or set CLAUDE_CODE_STREAM=1)")
-	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(gatewayDiscoverLine))
-	if code != -1 {
-		return code
-	}
-	if err := checkDiscoverGroup(*group); err != nil {
+type discoverArgs struct {
+	provider, profile, group, format string
+	full, every, stream              bool
+}
+
+func execGatewayDiscover(ctx context.Context, a discoverArgs, streams verb.IO) int {
+	if err := checkDiscoverGroup(a.group); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code gateway discover: %v\n", err)
 		return verb.ExitUsage
 	}
-	if code := verb.CheckTextJSON(streams, "gateway discover", pos, *format); code != -1 {
-		return code
-	}
-	opt := discoverOpts{mode: discoverMode(*full), all: *every}
-	if verb.StreamEnabled(*stream) {
+	opt := discoverOpts{mode: discoverMode(a.full), all: a.every}
+	if verb.StreamEnabled(a.stream) {
 		opt.progress = streams.Err
 	}
-	rows, counts, err := discoverTargetRows(ctx, streams.Err, route.ProviderID(*provider), route.ProfileID(*profile), *group, opt)
+	prov := cmp.Or(route.ProviderID(a.provider), route.ProviderDatabricks)
+	rows, counts, err := discoverTargetRows(ctx, streams.Err, prov, route.ProfileID(a.profile), a.group, opt)
 	if err != nil {
 		return verb.FailRuntime(streams, "gateway discover", err)
 	}
-	if *format == "json" {
+	if a.format == "json" {
 		return verb.WriteJSONExit(streams, rows)
 	}
 	writeDiscoverSummary(streams.Out, rows, counts)

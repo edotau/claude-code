@@ -102,12 +102,13 @@ A command has one name: no top-level shorthand for an `agents` subcommand and no
 | `doctor secrets`, `doctor --failures` | `doctor vault`, `agents failures` |
 | `tailscale --machines` | `remote machines` |
 | `doc-sweep [run\|scan]`, `review simplify --doc-sweep` | `clean --doc-sweep [--dry-run]` |
+| `gateway ultra-rotate --peek` | `gateway ultra-rotate --dry-run` |
 | `memory search` | `memory recall` |
 | `network search` | `network websearch` |
 | `plan paths` | `paths plans` |
 | `review loop` | `review run` |
 | `theme statusline`, `menu --pick` | `statusline`, `--menu` |
-| `vault fetch` | `vault pull` |
+| `vault fetch`, `vault ... --path` | `vault pull`, `vault ... --vault` |
 | `worktree list\|clean\|wave` | `worktree status\|sweep\|run` |
 
 ### Standard Parameter Vocabulary
@@ -124,7 +125,7 @@ Reuse these canonical flag and JSON field names across new verbs, skills, and bu
 | Checkout or working directory | `--root` / `--workdir` (`root`, `worktree_dir`) | `--repo-dir`, `--cwd`, `--repo` for a path (`--repo` is a repository name, as in `memory --repo`) |
 | Concurrency / lane cap | `--max-lanes` / `max_lanes`, `--max-parts` | `--workers`, `--threads` |
 | Output serialization | `--format` (`text\|tree\|json\|stream`) | `--json`, `--output-format` |
-| Non-mutating preview | `--dry-run` / `dry_run` | `--preview`, `--check-only`, `--scan` |
+| Non-mutating preview | `--dry-run` / `dry_run` | `--preview`, `--peek`, `--check-only`, `--scan` |
 | Review severity threshold | `--bar` / `bar` | `--level` (graph grouping only) |
 | Switch a default-on behaviour off | `--no-<thing>` | a paired `--<thing>=true\|false` or `--include-<thing>` |
 | Inline bytes returned to a model | `max_output_bytes` (`ctx_execute`, `run_goroutines`) | `preview_bytes`, `output_limit` |

@@ -24,7 +24,7 @@ import (
 	"github.com/edotau/claude-code/internal/verb"
 )
 
-const ultraRotateLine = "claude-code gateway ultra-rotate [--tier standard|deep|frontier] [--peek] [--no-databricks]\n" +
+const ultraRotateLine = "claude-code gateway ultra-rotate [--tier standard|deep|frontier] [--dry-run] [--no-databricks]\n" +
 	"       [--no-offset-gemini] [--gemini-api] [--vault <path>] [--format text|json]"
 
 // ultraCandidate is one rotation slot: a Google AI Ultra bucket model, a Google API-key model, or a Databricks model.
@@ -79,8 +79,8 @@ var (
 )
 
 type ultraFlags struct {
-	tier, vaultPath, format                          string
-	includeDbx, includeGeminiAPI, offsetGemini, peek bool
+	tier, vaultPath, format                            string
+	includeDbx, includeGeminiAPI, offsetGemini, dryRun bool
 }
 
 func parseUltraFlags(args []string, streams verb.IO) (ultraFlags, int) {
@@ -92,7 +92,7 @@ func parseUltraFlags(args []string, streams verb.IO) (ultraFlags, int) {
 	fs.BoolVar(&noDbx, "no-databricks", false, "exclude databricks models from rotation")
 	fs.BoolVar(&f.includeGeminiAPI, "gemini-api", false, "include google gemini-api profile (auto-enabled when agy quota is exhausted)")
 	fs.BoolVar(&noOffset, "no-offset-gemini", false, "keep full Gemini weight instead of halving it to offset Google quota")
-	fs.BoolVar(&f.peek, "peek", false, "preview the next pick without advancing rotation state")
+	fs.BoolVar(&f.dryRun, "dry-run", false, "preview the next pick without advancing rotation state")
 	fs.StringVar(&f.vaultPath, "vault", "", "vault database path")
 	fs.StringVar(&f.format, "format", "text", "output format (text|json)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(ultraRotateLine))
@@ -118,7 +118,7 @@ func runGatewayUltraRotate(ctx context.Context, args []string, streams verb.IO) 
 	tier := route.Tier(f.tier)
 	snap, cands, dbxCount := ultraCandidates(ctx, f, tier)
 	statePath := filepath.Join(paths.StateDir(), "providers", "ultra-rotation.json")
-	picked, err := advanceUltraRotation(ctx, statePath, cands, f.peek)
+	picked, err := advanceUltraRotation(ctx, statePath, cands, f.dryRun)
 	if err != nil {
 		return verb.FailRuntime(streams, "gateway ultra-rotate", err)
 	}
@@ -270,7 +270,7 @@ func pickUltra(cands []ultraCandidate, st ultraRotation) (ultraCandidate, bool) 
 	return best, found
 }
 
-func advanceUltraRotation(ctx context.Context, path string, cands []ultraCandidate, peek bool) (ultraCandidate, error) {
+func advanceUltraRotation(ctx context.Context, path string, cands []ultraCandidate, dryRun bool) (ultraCandidate, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return ultraCandidate{}, err
 	}
@@ -290,7 +290,7 @@ func advanceUltraRotation(ctx context.Context, path string, cands []ultraCandida
 	if !ok {
 		return ultraCandidate{}, errors.New("no healthy ultra-rotate candidate for this tier")
 	}
-	if peek {
+	if dryRun {
 		return picked, nil
 	}
 	st.Schema, st.LastKey = 1, picked.key()
