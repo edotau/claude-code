@@ -113,7 +113,21 @@ export type MessageLabeller = (row: MessageRow) => string | undefined
 export type ToolDimmer = (call: ToolCall) => boolean
 
 // The short input a collapsed tool-use row draws in place of the call's own, or undefined to draw it as sent.
-export type ToolCompactor = (call: ToolCall) => Readonly<Record<string, unknown>> | undefined
+// A tool call as its collapsed row sees it: name and input, then its output and outcome once it resolved.
+export type ToolRowCall = ToolCall & { readonly isRunning: boolean; readonly isErrored: boolean; readonly output?: unknown }
+// One step's state on a tree row: in flight, finished, or failed.
+export type ToolStepState = 'running' | 'done' | 'failed'
+// A collapsed tool row drawn as a tree: a head with its state, text and right-edge cell, then one line per step.
+export type ToolTree = {
+  readonly state: ToolStepState
+  readonly name: string
+  readonly text: string
+  readonly right: string
+  readonly steps: readonly { readonly state: ToolStepState; readonly text: string }[]
+}
+export type ToolCompactor = (call: ToolRowCall) => ToolTree | undefined
+// The glyph a tree row draws for each step state.
+export const STEP_GLYPH: Readonly<Record<ToolStepState, string>> = { running: '◐', done: '✓', failed: '✗' }
 
 // A registered tool; `registered` settles false when the host refused it, so a mod can skip what depends on it.
 export type ToolHandle = Disposable & { readonly registered: Promise<boolean> }
@@ -681,15 +695,12 @@ export const shouldDim = (dimmers: ReadonlySet<ToolDimmer>, call: ToolCall): boo
   return false
 }
 
-// The first compactor's short input for call; one that throws is skipped, so the row draws as sent.
-export const compactedInput = (
-  compactors: ReadonlySet<ToolCompactor>,
-  call: ToolCall,
-): Readonly<Record<string, unknown>> | undefined => {
+// The first compactor's tree for call; one that throws is skipped, so the row draws as sent.
+export const compactedTree = (compactors: ReadonlySet<ToolCompactor>, call: ToolRowCall): ToolTree | undefined => {
   for (const compact of compactors) {
     try {
-      const input = compact(call)
-      if (input !== undefined) return input
+      const tree = compact(call)
+      if (tree !== undefined) return tree
     } catch {
       continue
     }
@@ -701,6 +712,10 @@ export const resultLinesOf = (output: unknown): readonly string[] => {
   let text = ''
   if (typeof output === 'string') {
     text = output
+  } else if (Array.isArray(output)) {
+    text = output.map(part => (isObject(part) ? str(part['text']) : '')).filter(p => p !== '').join('\n')
+  } else if (isObject(output) && Array.isArray(output['content'])) {
+    return resultLinesOf(output['content'])
   } else if (isObject(output)) {
     const parts = [str(output['stdout']), str(output['stderr'])].filter(p => p !== '')
     text = parts.join('\n')

@@ -15,7 +15,11 @@ import {
   type JsonObject,
   type Mod,
   type SubmitRewrite,
+  resultLinesOf,
   type ToolCall,
+  type ToolRowCall,
+  type ToolStepState,
+  type ToolTree,
   type ToolVerdict,
 } from '../shared/host'
 
@@ -31,6 +35,7 @@ const MAX_EXPANSION_CHARS = 3_000
 const MAX_HISTORY = 8
 const KEY_PREVIEW = 4
 const COMPACT_CHARS = 80
+const MAX_TREE_STEPS = 8
 const STAGE_PREVIEW = 4
 const GROUP_PREVIEW = 3
 const TIERS: ReadonlySet<string> = new Set(['frontier', 'deep', 'standard'])
@@ -377,16 +382,59 @@ const textOf = (call: DagCall): string => {
 
 const summaryLine = (call: DagCall): string => rowOf(call.verb, textOf(call))
 
-// The one-line input a collapsed run_goroutines or ctx_batch row draws: its description and task flow or count.
-export const compactCall = (call: ToolCall): Readonly<Record<string, unknown>> | undefined => {
-  if (toolOf(call.name) === null) return undefined
-  const dag = describeCall(call.name, call.input)
+const clipText = (text: string): string => (text.length > COMPACT_CHARS ? `${text.slice(0, COMPACT_CHARS - 1)}…` : text)
+
+// What one run_goroutines task runs, as its tree line names it: the key, then its call, slice or script head.
+const taskText = (task: unknown): string => {
+  if (!isObject(task)) return '?'
+  const slice = isObject(task['slice']) ? arr(task['slice']['targets']).map(t => str(t)).join(' ') || str(task['slice']['grep']) : ''
+  const what =
+    str(task['call']) ||
+    (slice !== '' ? `slice ${slice}` : '') ||
+    (str(task['script']).trim().split('\n')[0] ?? '') ||
+    str(task['prompt'])
+  return clipText(`${str(task['key'], '?')}  ${what.replace(/\s+/g, ' ').trim()}`.trim())
+}
+
+const stepState = (status: string | undefined, call: ToolRowCall): ToolStepState => {
+  if (status === undefined) return call.isRunning ? 'running' : call.isErrored ? 'failed' : 'done'
+  return ['passed', 'ok', 'done', 'success'].includes(status) ? 'done' : status === 'running' ? 'running' : 'failed'
+}
+
+const capSteps = (steps: ToolTree['steps'], state: ToolStepState): ToolTree['steps'] =>
+  steps.length > MAX_TREE_STEPS ? [...steps.slice(0, MAX_TREE_STEPS - 1), { state, text: `… ${steps.length - MAX_TREE_STEPS + 1} more` }] : steps
+
+const formatMs = (ms: number): string => (ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`)
+
+// A collapsed run_goroutines or ctx_batch row as a tree: its state and summary, then one line per task or command.
+export const compactCall = (call: ToolRowCall): ToolTree | undefined => {
+  const dag = toolOf(call.name) === null ? null : describeCall(call.name, call.input)
   if (dag === null) return undefined
-  const clip = (text: string): string => (text.length > COMPACT_CHARS ? `${text.slice(0, COMPACT_CHARS - 1)}…` : text)
-  if (dag.tool === 'ctx_batch') return { commands: plural(dag.count, 'command') }
-  const flow = dag.topology?.flow || keysOf(arr(isObject(call.input) ? call.input['tasks'] : undefined))
-  const tasks = clip(flow !== '' ? `${plural(dag.count, 'task')}: ${flow}` : plural(dag.count, 'task'))
-  return dag.description !== undefined ? { description: clip(dag.description), tasks } : { tasks }
+  const state: ToolStepState = call.isRunning ? 'running' : call.isErrored ? 'failed' : 'done'
+  const text = call.isRunning || call.output === undefined ? '' : resultLinesOf(call.output).join('\n')
+  const body = isObject(call.input) ? call.input : {}
+  if (dag.tool === 'ctx_batch') {
+    const exits = [...text.matchAll(/^=== Command: .* \(exit (\d+)\) ===$/gm)].map(m => m[1])
+    const steps = arr(body['commands']).map((cmd, i) => {
+      const exit = exits[i]
+      return { state: stepState(exit === undefined ? undefined : exit === '0' ? 'ok' : 'failed', call), text: clipText(str(cmd).replace(/\s+/g, ' ')) }
+    })
+    return { state, name: 'batch', text: plural(dag.count, 'command'), right: '', steps: capSteps(steps, state) }
+  }
+  const outcome = text !== '' ? parseRunOutcome(text, false, 0) : undefined
+  const byKey = new Map((outcome?.tasks ?? []).map(t => [t.key, t.status]))
+  const steps = arr(body['tasks']).map(task => ({
+    state: stepState(isObject(task) ? byKey.get(str(task['key'])) : undefined, call),
+    text: taskText(task),
+  }))
+  const head = dag.description !== undefined ? `${clipText(dag.description)} · ` : ''
+  return {
+    state,
+    name: 'goroutines',
+    text: `${head}${plural(dag.count, 'task')}`,
+    right: outcome !== undefined && outcome.durationMs > 0 ? formatMs(outcome.durationMs) : '',
+    steps: capSteps(steps, state),
+  }
 }
 
 export const parseRunOutcome = (text: string, background: boolean, fallbackMs: number): Omit<DagHistoryEntry, 'tool' | 'verb' | 'description' | 'count' | 'flow'> => {

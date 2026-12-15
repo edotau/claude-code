@@ -39,7 +39,8 @@ import {
   bandLinesOf,
   callOf,
   clipCells,
-  compactedInput,
+  compactedTree,
+  STEP_GLYPH,
   dispatchFallbackLines,
   dispatchWindow,
   errorText,
@@ -1036,12 +1037,32 @@ export const register: Register = on => {
     return <Text dimColor>{`Message from @${sender} ${label} (ctrl+o to expand)`}</Text>
   })
 
-  on('ui.render', { component: 'ToolUse' }, async (_$, e, next) => {
+  on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
     const name = tools.served.get(e.props.tool)?.name ?? e.props.tool
     if (tools.dimmers.size > 0) noteDimmed(tools, e.props.tool_use_id, { name, input: e.props.input })
     if (e.props.isExpanded === true || tools.compactors.size === 0) return next(e)
-    const input = compactedInput(tools.compactors, { name, input: e.props.input })
-    return next(input === undefined ? e : { ...e, props: { ...e.props, input } })
+    const tree = compactedTree(tools.compactors, {
+      name,
+      input: e.props.input,
+      isRunning: e.props.isRunning,
+      isErrored: e.props.isErrored || e.props.isInterrupted,
+      ...(e.props.output !== undefined ? { output: e.props.output } : {}),
+    })
+    if (tree === undefined) return next(e)
+    const { Box, Text } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="column">
+        <Box flexDirection="row" justifyContent="space-between">
+          <Text wrap="truncate-end">{`⌄ ${STEP_GLYPH[tree.state]} ${tree.name.padEnd(14)}${tree.text}`}</Text>
+          {tree.right !== '' ? <Text dimColor>{`  ${tree.right}`}</Text> : null}
+        </Box>
+        {tree.steps.map((step, i) => (
+          <Text key={`tool-step:${i}`} dimColor wrap="truncate-end">
+            {`    ${i === tree.steps.length - 1 ? '└─' : '├─'} ${STEP_GLYPH[step.state]} ${step.text}`}
+          </Text>
+        ))}
+      </Box>
+    )
   })
 
   on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
