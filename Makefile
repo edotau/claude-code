@@ -129,7 +129,7 @@ compile:  ## Build the bin/ binaries; no install
 
 # Committed files that are rendered from the tree; run this after a change that moves packages or prompts.
 generate: BIN := $(LINT_BIN)
-generate: compile  ## Regenerate layers.md and prompt templates; rebuild the instruction index
+generate: compile  ## Regenerate layers.md, templates and the instruction index
 	$(RUN) graph readme --write
 	$(RUN) index build >/dev/null
 	$(RUN) index templates --write
@@ -145,7 +145,7 @@ build: install  # (dev) install + format + audit; SKIP_AUDIT=1 skips the audit
 # own clone (two installs never swap files under each other) and removes it; the clone keeps go's VCS stamp and adds
 # no worktree. A tree without git is built as it is. `make compile` builds the working tree.
 # Optional steps after `claude-code install` only warn: install itself has already succeeded.
-install:  ## Build committed HEAD, install, seed settings if absent (INSTALL_DIR, CONFIG_DIR); FORCE=1 wipes and reinstalls all, settings too (backup kept)
+install:  ## Install HEAD, seed settings; FORCE=1 reinstalls (backup)
 	@src=.; if head="$$(git rev-parse --verify -q HEAD)"; then src="$(HEAD_SRC).$$$$"; \
 		trap 'rm -rf "$(HEAD_SRC).$$$$"' EXIT; \
 		git clone -q --shared --no-checkout . "$$src"; git -C "$$src" checkout -q --detach "$$head"; \
@@ -169,7 +169,7 @@ install:  ## Build committed HEAD, install, seed settings if absent (INSTALL_DIR
 		*unchanged*) ;; *restarted*) echo "$$out" ;; \
 		*) echo "$$out"; echo -e "$(C_NOTE)proxy not replaced now (install itself succeeded)" ;; esac ;; esac
 
-codesign-cert:  ## macOS: create the self-signed CODESIGN_ID cert in the login keychain (once per Mac)
+codesign-cert:  ## macOS: create the CODESIGN_ID cert in the login keychain
 	@if [ "$$(uname)" != Darwin ]; then echo -e "$(C_NOTE)codesign-cert is macOS-only; nothing to do"; exit 0; fi; \
 	if security find-identity -p codesigning | grep -q '"$(CODESIGN_ID)"'; then echo -e "$(C_OK)$(CODESIGN_ID) exists"; exit 0; fi; \
 	d="$$(mktemp -d)"; trap 'rm -rf "$$d"' EXIT; pw="$$(openssl rand -hex 16)"; \
@@ -216,7 +216,7 @@ rtk:  # (install) pinned rtk release in bin/, checked against its checksums.txt;
 # SETUP
 # =============================================================================
 .PHONY: bootstrap deps toolchain setup-env setup-vscode setup-codex setup-databricks desktop-dedupe desktop-wrapper
-bootstrap:  ## Full setup: toolchain, deps, PATH, install, sync, themes, vscode, codex, proxy, doctor
+bootstrap:  ## Full setup: toolchain, deps, PATH, install, sync, doctor
 	@$(MAKE) --no-print-directory toolchain
 	@$(MAKE) --no-print-directory deps
 	@$(MAKE) --no-print-directory setup-env
@@ -229,7 +229,7 @@ bootstrap:  ## Full setup: toolchain, deps, PATH, install, sync, themes, vscode,
 	@$(RUN) doctor
 	@$(RUN) configure models --check || echo -e "$(C_NOTE)models check incomplete (sign in to providers, then re-run)"
 
-deps:  ## Best-attempt install of host CLIs (rg, jq, gh, rclone, restic); DRY_RUN=1
+deps:  ## Install host CLIs (rg, jq, gh, rclone, restic); DRY_RUN=1
 	@set -u; os="$$(uname -s)"; arch="$$(uname -m)"; \
 	find_tool() { \
 		command -v "$$1" 2>/dev/null && return 0; \
@@ -326,7 +326,7 @@ deps:  ## Best-attempt install of host CLIs (rg, jq, gh, rclone, restic); DRY_RU
 		fi; \
 	done
 
-setup-vscode:  ## Stage per-profile databricks-models tabs and link into existing VS Code extensions dirs
+setup-vscode:  ## Link per-profile databricks-models tabs into VS Code
 	@if [ -x "$(CURDIR)/bin/claude-code" ]; then \
 		"$(CURDIR)/bin/claude-code" configure vscode --apply; \
 	else \
@@ -336,7 +336,7 @@ setup-vscode:  ## Stage per-profile databricks-models tabs and link into existin
 setup-databricks:  ## Pin routing and all 5 agents to Databricks only
 	@$(RUN) configure databricks --only
 
-setup-codex:  ## Install the Codex app-server daemon package if missing and ensure it is running
+setup-codex:  ## Install and start the Codex app-server daemon if missing
 	@if ! command -v codex >/dev/null 2>&1; then echo -e "$(C_NOTE)codex skipped: codex not on PATH"; exit 0; fi; \
 	codex_home="$${CODEX_HOME:-$$HOME/.codex}"; \
 	if [ ! -x "$$codex_home/packages/app-server-daemon/current/bin/codex" ]; then \
@@ -352,7 +352,7 @@ setup-codex:  ## Install the Codex app-server daemon package if missing and ensu
 		echo -e "$(C_NOTE)codex daemon did not start (run: codex app-server daemon start)"; \
 	fi
 
-toolchain:  ## Install go.mod's Go and pinned tsc to ~/.local if missing or older
+toolchain:  ## Install go.mod's Go and pinned tsc to ~/.local if older
 	@ver_ge() { awk -v a="$$1" -v b="$$2" 'BEGIN{na=split(a,pa,"."); nb=split(b,pb,"."); n=(na>nb?na:nb); for(i=1;i<=n;i++){va=pa[i]+0; vb=pb[i]+0; if(va!=vb) exit(va<vb?1:0)} exit 0}'; }; \
 	if command -v go >/dev/null 2>&1; then \
 		cur="$$(go version | awk '{sub(/^go/,"",$$3); print $$3}')"; \
@@ -387,7 +387,7 @@ toolchain:  ## Install go.mod's Go and pinned tsc to ~/.local if missing or olde
 	else npm install --global --prefix "$(TS_LOCAL_PREFIX)" --no-fund --no-audit "typescript@$(TS_VERSION)" && \
 	echo -e "$(C_OK)installed $$($(TS_LOCAL_PREFIX)/bin/tsc --version) -> $(TS_LOCAL_PREFIX)/bin/tsc"; fi
 
-setup-env:  ## Write the PATH line to the shell rc (top of .bashrc so non-interactive ssh sees it); DRY_RUN=1 prints it
+setup-env:  ## Add the PATH line atop .bashrc; DRY_RUN=1 prints it
 	@d="$(CURDIR)"; [ "$$d" = "$$HOME/.claude" ] && d='$$HOME/.claude'; \
 	line="export PATH=\"$$d/bin:\$$HOME/.local/bin:\$$HOME/.local/go/bin:\$$HOME/go/bin:\$$PATH\""; \
 	echo "$$line"; \
@@ -412,7 +412,7 @@ setup-env:  ## Write the PATH line to the shell rc (top of .bashrc so non-intera
 	fi
 
 # A mounted share's own ~/Applications shows in Launchpad as a second handler; removing it there drops that Mac's copy.
-desktop-dedupe:  ## Remove Claude Code URL Handler copies on mounted /Volumes shares; DRY_RUN=1 lists them
+desktop-dedupe:  ## Remove URL Handler copies on /Volumes shares; DRY_RUN=1
 	@found=0; for app in /Volumes/*/Applications/"Claude Code URL Handler.app"; do \
 		[ -d "$$app" ] || continue; found=1; \
 		if [ -n "$(DRY_RUN)" ]; then echo "would remove $$app"; \
@@ -420,7 +420,7 @@ desktop-dedupe:  ## Remove Claude Code URL Handler copies on mounted /Volumes sh
 	done; [ $$found = 1 ] || echo -e "$(C_NOTE)no URL handler copies on mounted shares"
 
 # Desktop reads processWrapper from managed settings only, and runs `<wrapper> <its bundled claude> <args>`.
-desktop-wrapper:  ## macOS: managed processWrapper sends Desktop Code sessions through bin/claude (sudo); DRY_RUN=1 prints it
+desktop-wrapper:  ## macOS: Desktop sessions via bin/claude (sudo); DRY_RUN=1
 	@[ "$$(uname)" = Darwin ] || { echo "desktop-wrapper: macOS only"; exit 1; }; \
 	d="/Library/Application Support/ClaudeCode"; f="$$d/managed-settings.json"; \
 	json='{"processWrapper": "$(CURDIR)/bin/claude"}'; \
@@ -445,7 +445,7 @@ LINT_PRE   := $(if $(AUDIT_INNER),,compile)
 
 .PHONY: format lint vet test test-regression test-mods bench docs
 format: BIN := $(LINT_BIN)
-format: compile  ## Refresh go, settings, memory, docs, index, graph, skills (no gate)
+format: compile  ## Refresh go, settings, memory, docs, index, graph, skills
 	@for kind in $(FMT_KINDS); do case "$$kind" in \
 	go) $(GO) fmt $(PKGS) >/dev/null && gofmt -w cmd internal || echo -e "$(C_NOTE)format go skipped" ;; \
 	settings) [ ! -f "$(CONFIG_DIR)/settings.json" ] || $(RUN) configure fmt || echo -e "$(C_NOTE)format settings skipped" ;; \
@@ -487,7 +487,7 @@ vet:  ## Run go vet across all packages
 
 TEST_FLAGS ?= -race -count=1
 
-test:  ## Run Go tests with -race across all packages (PKGS=... TEST_FLAGS=...)
+test:  ## Run Go tests with -race (PKGS=... TEST_FLAGS=...)
 	@$(GO) test $(TEST_FLAGS) $(PKGS)
 
 REGRESSION_FLAGS ?= -tags=regression -race -count=1 -run 'Test.*Regression'
@@ -497,13 +497,13 @@ test-regression:
 	@$(GO) test $(REGRESSION_FLAGS) $(PKGS)
 
 # claude plugin test cannot start in 2.1.347 (session token); tests/kit.ts stands in for its kit, engine tests skip.
-test-mods:  ## Run mods/ tests under Node with a stand-in testing kit (FILES=name filters)
+test-mods:  ## Run mods/ tests under Node (FILES=name filters)
 	@node mods/tests/run.mjs $(FILES)
 
 BENCH_PKGS  ?= ./internal/workflow ./internal/tools/toolset ./internal/bank ./internal/proxy/dialect ./internal/driver/opencode ./internal/driver/pi
 BENCH_FLAGS ?= -bench=. -benchmem
 
-bench:  ## Run Go benchmarks with -benchmem (BENCH_PKGS=... BENCH_FLAGS=...)
+bench:  ## Go benchmarks, -benchmem (BENCH_PKGS=... BENCH_FLAGS=...)
 	@$(GO) test -run='^$$' $(BENCH_FLAGS) $(BENCH_PKGS)
 
 # What the Go binary renders or reports from the tree, one kind each; WHAT=plan,graph picks kinds, FIX=1 rewrites.
@@ -511,7 +511,7 @@ DOCS_WHAT  := structure plan graph
 DOCS_KINDS := $(if $(filter all,$(WHAT)),$(DOCS_WHAT),$(subst $(C_COMMA), ,$(WHAT)))
 
 docs: BIN := $(LINT_BIN)
-docs: compile  ## Reports generated in Go: structure map, plan index, graph findings (WHAT=plan,graph; FIX=1 rewrites the map in layers.md)
+docs: compile  ## Structure map, plan index, graph findings (WHAT=, FIX=1)
 	@rc=0; for kind in $(DOCS_KINDS); do case "$$kind" in \
 	structure) $(RUN) graph readme $(if $(filter 1,$(FIX)),--write,--check) || rc=1 ;; \
 	plan|plans) $(RUN) plan lint || rc=1 ;; \
