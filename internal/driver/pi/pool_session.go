@@ -40,7 +40,7 @@ type poolSession struct {
 
 var _ subagents.SessionHandle = (*poolSession)(nil)
 
-// canUsePool reports whether spec can run on the warm pool; a session id with no file yet starts cold instead.
+// canUsePool routes a missing session file to a cold run instead of the warm pool.
 func canUsePool(d *Driver, spec subagents.LaunchSpec) bool {
 	if d.opts.PoolRun == nil || !spec.Route.ViaProxy || spec.Route.Profile == "" {
 		return false

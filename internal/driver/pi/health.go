@@ -48,5 +48,5 @@ func probe(ctx context.Context, client *http.Client, target string) error {
 	if err != nil {
 		return err
 	}
-	return resp.Body.Close() // any status means the server is up
+	return resp.Body.Close()
 }

@@ -22,7 +22,7 @@ const knownMajor = "2."
 
 // Options tunes the driver; the zero value is usable.
 type Options struct {
-	PoolSize int // warm `opencode serve` processes; <= 0 means 2
+	PoolSize int
 	// Leases, when non-nil, acquires sessions from a shared daemon pool before falling back to the local pool.
 	Leases servers.LeaseManager
 	// Provider names opencode's provider id for a route; nil means the route's provider name. "" is unmappable.
@@ -39,7 +39,7 @@ type Driver struct {
 	provider func(route.Resolved) string
 	logger   *logx.Logger
 	mu       sync.Mutex
-	version  string // cached after the first successful probe
+	version  string
 }
 
 var _ subagents.Driver = (*Driver)(nil)

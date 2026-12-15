@@ -38,23 +38,27 @@ func modelsJSON(r route.Resolved, keyEnv string, facts PoolModelFacts) ([]byte, 
 		return nil, fmt.Errorf("pi: route %s has no endpoint", r.ID())
 	}
 	base := normalizeEndpoint(r.Wire, r.Endpoint)
-	key := noKey
-	if keyEnv != "" {
-		key = "$" + keyEnv
-	}
 	facts.ContextWindow = cmp.Or(r.ContextWindow, facts.ContextWindow)
 	facts.MaxTokens = cmp.Or(r.MaxOutput, facts.MaxTokens)
-	model := poolModel(r.Wire, string(r.Model), facts) // the cold run sends what the warm pool would for this model
+	model := poolModel(r.Wire, string(r.Model), facts)
 	model.Reasoning = r.Effort != ""
-	prov := poolProviderJSON{BaseURL: base, API: api, APIKey: key, Models: []poolModelJSON{model}}
+	prov := poolProviderJSON{BaseURL: base, API: api, APIKey: apiKeyRef(keyEnv), Models: []poolModelJSON{model}}
 	return json.MarshalIndent(poolDocJSON{Schema: poolModelsSchema, Providers: map[string]poolProviderJSON{providerName: prov}}, "", " ")
 }
 
-// normalizeEndpoint prevents doubled version or leaf wire segments in Pi's provider baseUrl.
+// apiKeyRef records an environment variable's name, never its credential, in models.json.
+func apiKeyRef(name string) string {
+	if name == "" {
+		return noKey
+	}
+	return "$" + name
+}
+
+// normalizeEndpoint strips duplicate wire segments and supplies Gemini's version when Pi does not.
 func normalizeEndpoint(wire route.Wire, endpoint string) string {
 	base := strings.TrimRight(strings.TrimSpace(endpoint), "/")
 	switch wire {
-	case route.WireGemini: // Pi sets an empty apiVersion when baseUrl is given
+	case route.WireGemini:
 		if !strings.HasSuffix(base, "/v1beta") && !strings.HasSuffix(base, "/v1") {
 			base += "/v1beta"
 		}
@@ -115,14 +119,17 @@ const silentWait = 20 * time.Minute
 func settingsJSON(spec subagents.LaunchSpec, customExt string) []byte {
 	doc := map[string]any{"httpIdleTimeoutMs": silentWait.Milliseconds()}
 	if code, bound := codeAbility(spec.Abilities); bound && customExt == "" {
-		mode := "on"
-		if code == subagents.AbilityCodeOnly {
-			mode = "only"
-		}
-		doc["codemode"] = map[string]any{"mode": mode}
+		doc["codemode"] = map[string]any{"mode": codeModeName(code)}
 	}
 	raw, _ := json.Marshal(doc)
 	return append(raw, '\n')
+}
+
+func codeModeName(code subagents.Ability) string {
+	if code == subagents.AbilityCodeOnly {
+		return "only"
+	}
+	return "on"
 }
 
 // isolation is Pi's own lockdown: nothing discovered from the work dir or the user's home.
@@ -133,7 +140,7 @@ var isolation = []string{"--no-context-files", "--no-mcp", "--no-approve", "--no
 func codeAbility(plans []subagents.AbilityPlan) (subagents.Ability, bool) {
 	found, which := false, subagents.AbilityCodeMode
 	for _, p := range plans {
-		if (p.Ability != subagents.AbilityCodeMode && p.Ability != subagents.AbilityCodeOnly) || (p.Used != subagents.ViaHarness && p.Used != "") {
+		if !harnessCodePlan(p) {
 			continue
 		}
 		found = true
@@ -144,12 +151,17 @@ func codeAbility(plans []subagents.AbilityPlan) (subagents.Ability, bool) {
 	return which, found
 }
 
+func harnessCodePlan(p subagents.AbilityPlan) bool {
+	return (p.Ability == subagents.AbilityCodeMode || p.Ability == subagents.AbilityCodeOnly) &&
+		(p.Used == subagents.ViaHarness || p.Used == "")
+}
+
 // resolveAbilities marks each harness code-mode plan applied; Pi uses CodeModeExt when set, else builtin:codemode.
 func resolveAbilities(plans []subagents.AbilityPlan, _ string) []subagents.AbilityPlan {
 	out := make([]subagents.AbilityPlan, len(plans))
 	for i, p := range plans {
 		out[i] = p
-		if (p.Ability == subagents.AbilityCodeMode || p.Ability == subagents.AbilityCodeOnly) && (p.Used == subagents.ViaHarness || p.Used == "") {
+		if harnessCodePlan(p) {
 			out[i].Applied, out[i].Reason = true, ""
 		}
 	}
@@ -166,8 +178,7 @@ func newSessionID() (string, error) {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
 
-// promptFor prepares a prompt for Pi RPC: leading `/` is prefixed so Pi does not treat user text as a slash command,
-// and runs with tools are told their working directory so models do not search from the filesystem root.
+// promptFor escapes slash commands and names the working directory for tool-enabled runs.
 func promptFor(spec subagents.LaunchSpec) string {
 	p := spec.Prompt
 	if strings.HasPrefix(strings.TrimLeft(p, " \t"), "/") {
@@ -228,7 +239,7 @@ func (d *Driver) buildArgv(spec subagents.LaunchSpec, handbackExt string) []stri
 	if spec.Route.Effort != "" {
 		argv = append(argv, "--thinking", string(spec.Route.Effort))
 	}
-	if spec.SessionID != "" && d.opts.SessionDir != "" { // Start names every run's session when a directory is set
+	if spec.SessionID != "" && d.opts.SessionDir != "" {
 		argv = append(argv, "--session-dir", d.opts.SessionDir, "--session-id", spec.SessionID)
 	} else {
 		argv = append(argv, "--no-session")
@@ -245,6 +256,7 @@ func (d *Driver) buildArgv(spec subagents.LaunchSpec, handbackExt string) []stri
 	return appendToolArgv(argv, spec, d.opts.CodeModeExt, handbackExt != "")
 }
 
+// appendToolArgv keeps extension tools enabled when disabling builtins, since --no-tools disables both.
 func appendToolArgv(argv []string, spec subagents.LaunchSpec, customExt string, hasExt bool) []string {
 	code, bound := codeAbility(spec.Abilities)
 	tools, constrained := effectiveColdTools(spec)
@@ -267,7 +279,7 @@ func appendToolArgv(argv []string, spec subagents.LaunchSpec, customExt string, 
 	case bound:
 		return append(argv, "-e", "builtin:codemode", "--tools", "+codemode")
 	case !spec.Tools, constrained && len(tools) == 0:
-		if hasExt { // --no-tools would also disable the handback extension tool
+		if hasExt {
 			return append(argv, "--no-builtin-tools")
 		}
 		return append(argv, "--no-tools")

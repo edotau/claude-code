@@ -123,14 +123,14 @@ func poolSetupPrompt(req PoolRequest) (string, error) {
 	setup := struct {
 		System        string            `json:"system,omitempty"`
 		Headers       map[string]string `json:"headers,omitempty"`
-		Env           map[string]string `json:"env,omitempty"` // set in the worker for this turn, so a child dispatch names its parent
+		Env           map[string]string `json:"env,omitempty"`
 		CodeMode      string            `json:"codemode,omitempty"`
 		AllowedTools  *[]string         `json:"allowed_tools,omitempty"`
 		DisallowWrite bool              `json:"disallow_write,omitempty"`
 		MaxTurns      int               `json:"max_turns,omitempty"`
 		DeadlineMS    int64             `json:"deadline_ms,omitempty"`
 		Handback      json.RawMessage   `json:"handback,omitempty"`
-		ContextWindow int               `json:"context_window,omitempty"` // sizes the running model, whatever models.json says
+		ContextWindow int               `json:"context_window,omitempty"`
 		MaxOutput     int               `json:"max_output,omitempty"`
 	}{
 		ContextWindow: req.ContextWindow,

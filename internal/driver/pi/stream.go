@@ -34,7 +34,7 @@ type event struct {
 	FinalError   string `json:"finalError"`
 	Result       *struct {
 		Details json.RawMessage `json:"details"`
-		Usage   *piUsage        `json:"usage"` // what a compaction spent on its summary
+		Usage   *piUsage        `json:"usage"`
 	} `json:"result"`
 	Message *struct {
 		Role         string       `json:"role"`
@@ -49,8 +49,7 @@ type event struct {
 	} `json:"assistantMessageEvent"`
 }
 
-// textOrBlocks decodes either a plain JSON string (99.9% of Pi deltas) or an array of {type, text} blocks in one pass
-// without an intermediate json.RawMessage copy.
+// textOrBlocks decodes a JSON string or an array of text blocks without an intermediate copy.
 type textOrBlocks string
 
 func (t *textOrBlocks) UnmarshalJSON(raw []byte) error {
@@ -90,20 +89,20 @@ type piUsage struct {
 	Input, Output, CacheRead, CacheWrite, Reasoning int64
 }
 
-// state folds one run's events into the facts the success rule needs; it never reads the exit code.
+// state folds events, ignores the exit code, voids a settle on new work, and reuses ev to avoid a struct per line.
 type state struct {
-	ev             event // reused across JSONL lines so json.Unmarshal does not heap-allocate a struct per line
+	ev             event
 	text, thinking strings.Builder
-	msgDeltas      bool // the current assistant message streamed text deltas
+	msgDeltas      bool
 	open           map[string]bool
-	stop, errMsg   string // the last assistant message_end decides the run
+	stop, errMsg   string
 	sawAssistant   bool
 	settled        bool
 	aborted        bool
 	rejected       string
 	session        string
 	usage          meter.Usage
-	handback       json.RawMessage // arguments of the last successful handback call, after Pi's validation
+	handback       json.RawMessage
 }
 
 func newState() *state { return &state{open: map[string]bool{}} }
@@ -115,15 +114,15 @@ func (s *state) handle(line []byte, now time.Time) []subagents.StreamMsg {
 	return out
 }
 
-// handleEach folds one raw line and passes each normalized message to emit with zero intermediate slice allocations.
+// handleEach ignores non-JSON diagnostics and emits normalized messages without an intermediate slice.
 func (s *state) handleEach(line []byte, now time.Time, emit func(subagents.StreamMsg)) {
 	s.ev = event{}
 	if err := json.Unmarshal(line, &s.ev); err != nil {
-		return // a non-JSON line is diagnostics, not protocol
+		return
 	}
 	switch s.ev.Type {
 	case "agent_start", "turn_start", "message_start", "message_update", "tool_execution_start", "auto_retry_start":
-		s.settled = false // work after a settle voids it; only a later agent_settled settles the run
+		s.settled = false
 	}
 	send := func(m subagents.StreamMsg) {
 		m.Timestamp = now
@@ -221,12 +220,13 @@ func (s *state) update(ev *event, send func(subagents.StreamMsg)) {
 	}
 }
 
+// messageEnd accepts text-only final messages from providers that do not stream deltas.
 func (s *state) messageEnd(ev *event, send func(subagents.StreamMsg)) {
 	m := ev.Message
 	if m == nil || m.Role != "assistant" {
 		return
 	}
-	if !s.msgDeltas { // some providers send the text only on message_end
+	if !s.msgDeltas {
 		if t := string(m.Content); t != "" {
 			s.sep()
 			s.text.WriteString(t)
@@ -258,8 +258,7 @@ const (
 	piDeltaFlushBytes  = 512
 )
 
-// deltaCoalescer merges consecutive StreamText or StreamThinking deltas before sending onto the session channel,
-// flushing immediately before any non-delta event or when the flush window/size threshold is reached.
+// deltaCoalescer merges consecutive deltas and flushes before other events or at the size/time threshold.
 type deltaCoalescer struct {
 	emit func(subagents.StreamMsg)
 	buf  subagents.StreamMsg
@@ -320,7 +319,7 @@ func (s *state) partial() string {
 	return "[thinking]\n" + s.thinking.String() + "\n\n" + s.text.String()
 }
 
-// verdict applies the success rule: settled, not aborted, last stop reason stop, no open tool call.
+// verdict also accepts toolUse as a final stop when a validated handback completed.
 func (s *state) verdict() (status.DispatchStatus, status.ErrorKind, string) {
 	switch {
 	case s.rejected != "":
@@ -333,7 +332,7 @@ func (s *state) verdict() (status.DispatchStatus, status.ErrorKind, string) {
 		return status.DispatchFailed, status.ErrFatal, "pi settled without an assistant message"
 	case s.stop == "error":
 		return status.DispatchFailed, classify(s.errMsg), clip(s.errMsg, 500)
-	case s.stop != "stop" && (s.stop != "toolUse" || s.handback == nil): // a terminating handback ends on toolUse
+	case s.stop != "stop" && (s.stop != "toolUse" || s.handback == nil):
 		return status.DispatchFailed, status.ErrFatal, fmt.Sprintf("pi last stop reason %q, want stop", s.stop)
 	case len(s.open) > 0:
 		return status.DispatchFailed, status.ErrFatal, fmt.Sprintf("%d tool call(s) still open at settle", len(s.open))

@@ -27,7 +27,7 @@ type cliRun struct {
 	cmd      *exec.Cmd
 	stderr   *tail
 	loopDone chan struct{}
-	failure  string // the last error event's message
+	failure  string
 }
 
 var _ subagents.SessionHandle = (*cliRun)(nil)
@@ -45,7 +45,7 @@ type cliEvent struct {
 		} `json:"state"`
 		Tokens *tokenUsage `json:"tokens"`
 	} `json:"part"`
-	Error json.RawMessage `json:"error"` // a string or an object; its shape differs across versions
+	Error json.RawMessage `json:"error"`
 }
 
 // errorText reads an error given as a string, {message}, {data:{message}} or {name}.
@@ -71,19 +71,18 @@ func errorText(raw json.RawMessage) string {
 	return firstOf(obj.Message, obj.Data.Message, obj.Name, obj.Type, truncate(string(raw), errBodyMax))
 }
 
-// cliArgv is the standalone run argv: a private server per run, so cancel ends the whole tree.
+// cliArgv runs a standalone server per run so cancel ends the group; --print-logs feeds run errors to the stderr tail.
 func cliArgv(spec subagents.LaunchSpec, model *modelRef) []string {
-	// --print-logs sends the run's own errors to stderr, where a failed run's reason is read from
 	argv := []string{"run", "--standalone", "--format", "json", "--thinking", "--print-logs", "--log-level", "error"}
 	if spec.Tools {
-		argv = append(argv, "--auto") // headless runs cannot answer permission asks
+		argv = append(argv, "--auto")
 	}
 	if model != nil {
 		ref := model.ProviderID + "/" + model.ID
 		if model.Variant != "" {
 			ref += "#" + model.Variant
 		}
-		argv = append(argv, "-m", ref) // opencode splits at the first slash only
+		argv = append(argv, "-m", ref)
 	}
 	if spec.SessionID != "" {
 		argv = append(argv, "--session", spec.SessionID)
@@ -113,7 +112,7 @@ func cliEnv(env []string, spec subagents.LaunchSpec) ([]string, error) {
 		return nil, err
 	}
 	_, hasFmt := cfg["formatter"]
-	if !restricted && (!writable || hasFmt) {
+	if !restricted && hasFmt {
 		return append(withoutNames(env, autoApproveEnv), autoApproveEnv+"=1"), nil
 	}
 	if restricted {
@@ -175,8 +174,7 @@ func (c *cliRun) loop(sc *bufio.Scanner, notes []string) {
 	for sc.Scan() {
 		var ev cliEvent
 		if json.Unmarshal(sc.Bytes(), &ev) != nil || ev.Type == "" {
-			// not an event; kept with stderr so a failed run can say why
-			_, _ = c.stderr.Write(append(sc.Bytes(), '\n')) // tail.Write never fails
+			_, _ = c.stderr.Write(append(sc.Bytes(), '\n'))
 			continue
 		}
 		c.handle(ev, []byte(sc.Text()))
@@ -192,9 +190,9 @@ func (c *cliRun) handle(ev cliEvent, raw []byte) {
 	}
 	switch ev.Type {
 	case "text":
-		c.addText(joinPart(c.text.Len(), ev.Part.Text), raw)
+		c.addText(joinPart(c.text.Len(), ev.Part.Text))
 	case "reasoning":
-		c.addThinking(joinPart(c.reasoning.Len(), ev.Part.Text), raw)
+		c.addThinking(joinPart(c.reasoning.Len(), ev.Part.Text))
 	case "tool_use", "tool":
 		c.terminal = false
 		kind := subagents.StreamToolUse

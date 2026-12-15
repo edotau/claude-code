@@ -160,10 +160,6 @@ type poolModelJSON struct {
 // BuildPoolModelsJSON builds a multi-provider models.json for warm Pi RPC workers.
 func BuildPoolModelsJSON(keyEnv string, specs []PoolProviderSpec) ([]byte, error) {
 	providers := make(map[string]poolProviderJSON, len(specs))
-	key := noKey
-	if keyEnv != "" {
-		key = "$" + keyEnv
-	}
 	for _, sp := range specs {
 		api, ok := piAPI[sp.Wire]
 		if !ok || sp.BaseURL == "" || len(sp.Models) == 0 {
@@ -175,7 +171,7 @@ func BuildPoolModelsJSON(keyEnv string, specs []PoolProviderSpec) ([]byte, error
 			models[i] = poolModel(sp.Wire, id, sp.Facts[id])
 		}
 		providers[PoolProviderNameForSurface(sp.Wire, sp.Profile, sp.Surface)] = poolProviderJSON{
-			BaseURL: base, API: api, APIKey: key, Models: models,
+			BaseURL: base, API: api, APIKey: apiKeyRef(keyEnv), Models: models,
 		}
 	}
 	if len(providers) == 0 {

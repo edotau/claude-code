@@ -25,7 +25,7 @@ const (
 type run struct {
 	spec         subagents.LaunchSpec
 	events       chan subagents.StreamMsg
-	closed       chan struct{} // Close was called: unblocks a send nobody will read
+	closed       chan struct{}
 	closeOnce    sync.Once
 	done         chan struct{}
 	comp         subagents.Completion
@@ -109,8 +109,8 @@ func (r *run) flushPending() {
 	r.send(subagents.StreamMsg{Kind: kind, Text: text})
 }
 
-// addText and addThinking both stream (coalesced) and keep the delta, so a cutoff can return what had arrived.
-func (r *run) addText(delta string, _ []byte) {
+// addText and addThinking stream and keep deltas so a cutoff can return what arrived.
+func (r *run) addText(delta string) {
 	if delta != "" {
 		r.markFirstToken()
 	}
@@ -118,7 +118,7 @@ func (r *run) addText(delta string, _ []byte) {
 	r.queueDelta(subagents.StreamText, delta)
 }
 
-func (r *run) addThinking(delta string, _ []byte) {
+func (r *run) addThinking(delta string) {
 	if delta != "" {
 		r.markFirstToken()
 	}

@@ -134,8 +134,7 @@ func (d *Driver) acquireLease(
 	return d.pool, grant, err
 }
 
-// ServeLease reports the lease this run holds and whether it sits on a warm server.
-// A daemon that predates Lease.Path leaves it empty, so the path comes from the grant's Warm flag.
+// ServeLease derives the path from Warm because older daemon grants have no Lease.Path.
 func (s *serveRun) ServeLease() (servers.Lease, bool) {
 	l := s.grant.Lease
 	l.Path = servers.PathCold
@@ -314,9 +313,9 @@ var passKinds = map[string]string{
 func (s *serveRun) handleProgress(ev serveEvent, raw []byte) {
 	switch ev.Type {
 	case "session.text.delta":
-		s.addText(ev.Data.Delta, raw)
+		s.addText(ev.Data.Delta)
 	case "session.reasoning.delta":
-		s.addThinking(ev.Data.Delta, raw)
+		s.addThinking(ev.Data.Delta)
 	case "session.step.ended":
 		s.stepActive = false
 		if ev.Data.Tokens != nil {
@@ -518,25 +517,23 @@ func toolRules(spec subagents.LaunchSpec) []permissionRule {
 	if !spec.Tools {
 		return []permissionRule{{Action: "*", Resource: "*", Effect: "deny"}}
 	}
+	rules := []permissionRule{{Action: "*", Resource: "*", Effect: "allow"}}
 	if len(spec.AllowedTools) > 0 {
-		rules := []permissionRule{{Action: "*", Resource: "*", Effect: "deny"}}
+		rules[0].Effect = "deny"
 		for _, t := range spec.AllowedTools {
 			if act := opencodeAction(t); act != "" {
 				rules = appendUniqueRule(rules, permissionRule{Action: act, Resource: "*", Effect: "allow"})
 			}
 		}
-		if spec.ReadOnly {
-			rules = appendUniqueRule(rules, permissionRule{Action: "edit", Resource: "*", Effect: "deny"})
-		}
-		return rules
 	}
-	rules := []permissionRule{{Action: "*", Resource: "*", Effect: "allow"}}
 	if spec.ReadOnly {
 		rules = appendUniqueRule(rules, permissionRule{Action: "edit", Resource: "*", Effect: "deny"})
 	}
-	for _, t := range spec.DisallowedTools {
-		if act := opencodeAction(t); act != "" {
-			rules = appendUniqueRule(rules, permissionRule{Action: act, Resource: "*", Effect: "deny"})
+	if len(spec.AllowedTools) == 0 {
+		for _, t := range spec.DisallowedTools {
+			if act := opencodeAction(t); act != "" {
+				rules = appendUniqueRule(rules, permissionRule{Action: act, Resource: "*", Effect: "deny"})
+			}
 		}
 	}
 	return rules

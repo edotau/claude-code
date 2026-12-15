@@ -47,9 +47,9 @@ type session struct {
 	scratch   string
 	setupAck  chan struct{}
 	ackOnce   sync.Once
-	mu        sync.Mutex // guards stdinDone and cause; never held across a write
+	mu        sync.Mutex
 	stdinDone bool
-	cause     status.ErrorKind // why the run was ended from outside; empty when it ended on its own
+	cause     status.ErrorKind
 	comp      subagents.Completion
 }
 
@@ -272,12 +272,12 @@ func (s *session) watch(ctx context.Context) {
 	s.shutdown()
 }
 
-// shutdown starts the kill timer first so no write or pipe close can hold off the group kill.
+// shutdown starts the kill timer first so a stalled write or pipe close cannot delay the group kill.
 func (s *session) shutdown() {
 	killed := make(chan struct{})
 	timer := time.AfterFunc(exitGrace, func() { _ = proc.SignalGroup(s.cmd.Process, true); close(killed) })
 	defer timer.Stop()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second) // a Pi that stops reading must not stall
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	_ = s.send(ctx, map[string]any{"type": "abort"})
 	cancel()
 	s.closeStdin()
@@ -296,10 +296,10 @@ func (s *session) emit(m subagents.StreamMsg) {
 	}
 }
 
-// read folds Pi's stdout until settle or EOF, then ends the child and records the Completion.
+// read folds Pi's stdout and retains the named session id because RPC does not emit a session line.
 func (s *session) read(stdout io.Reader) {
 	st := newState()
-	st.session = s.spec.SessionID // RPC mode prints no session line, so the id the run was started under is the record's
+	st.session = s.spec.SessionID
 	coal := deltaCoalescer{emit: s.emit}
 	br := bufio.NewReader(stdout)
 	for {
@@ -313,7 +313,7 @@ func (s *session) read(stdout io.Reader) {
 		}
 	}
 	coal.flush()
-	s.closeStdin() // stdin EOF is Pi's request for an orderly exit
+	s.closeStdin()
 	s.reap()
 	s.closeIPC()
 	s.finish(st)
@@ -335,7 +335,7 @@ func (s *session) cancelExtensionDialog(line []byte) {
 	}
 }
 
-// reap waits for the child, killing the whole group when it outlives the grace.
+// reap kills the group after the leader exits too, since descendants can outlive it.
 func (s *session) reap() {
 	exited := make(chan struct{})
 	go func() { _ = s.cmd.Wait(); close(exited) }()
@@ -345,7 +345,7 @@ func (s *session) reap() {
 		_ = proc.SignalGroup(s.cmd.Process, true)
 		<-exited
 	}
-	_ = proc.SignalGroup(s.cmd.Process, true) // descendants may outlive the leader
+	_ = proc.SignalGroup(s.cmd.Process, true)
 }
 
 func (s *session) finish(st *state) {
