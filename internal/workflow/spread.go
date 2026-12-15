@@ -168,7 +168,7 @@ type rawInputAcceptor interface{ acceptsRawInput() bool }
 
 // spread runs every member on its own isolated input; leaves take pre-marshaled JSON directly without N round-trips.
 func (f *fanOut[In, Out]) spread(ctx context.Context, run subagents.Brief, rawInput []byte) ([]Result[Out], []error, error) {
-	briefs, err := prepareMemberBriefs[In](f.steps, run, rawInput)
+	briefs, err := prepareMemberBriefs(f.steps, run, rawInput)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -472,7 +472,7 @@ func (t *tournament[In, Out]) Run(ctx context.Context, b Brief[In]) (Result[Out]
 	if err != nil {
 		return Result[Out]{Status: status.ResultFailed}, fmt.Errorf("pattern: copy input: %w", err)
 	}
-	briefs, err := prepareMemberBriefs[In](t.candidates, run, rawInput)
+	briefs, err := prepareMemberBriefs(t.candidates, run, rawInput)
 	if err != nil {
 		return Result[Out]{Status: status.ResultFailed}, err
 	}
