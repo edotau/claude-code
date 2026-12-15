@@ -206,10 +206,9 @@ func applySubtree(ctx context.Context, df *dispatchFlags) error {
 	}
 	df.subtree = sub
 	ov := sub.Overlay(ask)
-	callerType := strings.TrimSpace(df.agentType)
-	df.agent, df.agentType = string(ov.Agent), sub.Tier.AgentType
+	df.agent, df.agentType = string(ov.Agent), sub.rosterLabel(df.agentType)
 	if sub.Role == route.PoolRoleLeaf {
-		df.agentType, df.leafTier = cmp.Or(callerType, string(sub.Worker.Agent)), sub.Tier
+		df.leafTier = sub.Tier
 	}
 	rf.Provider, rf.Profile, rf.Model, rf.Runner = string(ov.Provider), string(ov.Profile), string(ov.Model), string(ov.Runner)
 	rf.Tier, rf.Effort, rf.Pool, rf.Fallback = string(ov.Tier), string(ov.Effort), string(ov.Pool), string(ov.Fallback)

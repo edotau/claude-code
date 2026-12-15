@@ -138,6 +138,31 @@ func TestMultiBriefRosterAgentTypePropagation(t *testing.T) {
 	}
 }
 
+func TestDispatchRosterAcrossTiers(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv(DispatchIDEnv, "")
+	for _, agent := range []string{"gemini", "opencode", "copilot"} {
+		for _, tools := range []bool{false, true} {
+			df := dispatchFlags{agent: agent, tools: tools}
+			df.rf.Runner = "pi"
+			if err := applySubtree(t.Context(), &df); err != nil {
+				t.Fatal(err)
+			}
+			wantAgent, wantRunner := agent, "pi"
+			if tools {
+				wantAgent, wantRunner = "opencode", "serve"
+			}
+			if df.agent != wantAgent || df.rf.Runner != wantRunner || df.agentType != agent {
+				t.Fatalf("%s tools=%t got %s/%s label %q", agent, tools, df.agent, df.rf.Runner, df.agentType)
+			}
+			child := askedRoute(df)
+			if child.agent != agent || child.agentType != agent || child.rf.Runner != "pi" {
+				t.Fatalf("detached %s got %s/%s label %q", agent, child.agent, child.rf.Runner, child.agentType)
+			}
+		}
+	}
+}
+
 func TestDispatchRenderersPreserveAgentTypeAndServedModel(t *testing.T) {
 	r := route.Resolved{
 		Agent: route.AgentClaude, Provider: route.ProviderDatabricks, Profile: "user-prod",

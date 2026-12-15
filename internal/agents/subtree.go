@@ -81,6 +81,18 @@ func (s Subtree) Overlay(ask route.Overlay) route.Overlay {
 	return ov
 }
 
+// rosterLabel preserves the requested identity through the coordinator and its worker.
+func (s Subtree) rosterLabel(requested string) string {
+	label := strings.TrimSpace(requested)
+	if label != "" && !strings.EqualFold(label, string(route.RunnerPi)) {
+		return label
+	}
+	if s.Worker.Agent.Valid() {
+		return string(s.Worker.Agent)
+	}
+	return s.Tier.AgentType
+}
+
 // AbilityPlans are the tier's capabilities, bound for the route this dispatch runs on.
 func (s Subtree) AbilityPlans(reg *DriverRegistry, hop route.Resolved) []subagents.AbilityPlan {
 	var out []subagents.AbilityPlan
@@ -97,6 +109,7 @@ func (s Subtree) AbilityPlans(reg *DriverRegistry, hop route.Resolved) []subagen
 // InSubtree runs the dispatch as s's tier; a middle gets the coordinator brief and its abilities.
 func (r DispatchRun) InSubtree(reg *DriverRegistry, s Subtree) DispatchRun {
 	r.subtree = s
+	r.AgentType = s.rosterLabel(r.AgentType)
 	if len(r.Plan.Hops) > 0 && len(r.abilities) == 0 {
 		r.abilities = s.AbilityPlans(reg, r.Plan.Hops[0].Route)
 	}

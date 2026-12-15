@@ -140,6 +140,9 @@ func runConfiguredDispatch(
 ) (dispatchexec.Result, error) {
 	roster := workflow.LoadRosterDir(defaultAgentsDir(run.agentsDir))
 	target := cmp.Or(strings.TrimSpace(run.AgentType), string(hops[0].Agent))
+	if run.subtree.Role == route.PoolRoleMiddle {
+		target = cmp.Or(run.subtree.Tier.AgentType, string(hops[0].Agent))
+	}
 	if entry, ok := roster.Lookup(target); ok {
 		wantContract := run.Role != "" || len(run.OutputSchema) > 0
 		entry.ApplyToSpec(&spec, roster, wantContract)

@@ -1,5 +1,9 @@
 // Host surface every mod is given, plus the CLI runner mods use to read the harness's versioned JSON output.
 
+import type { AgentRowLine } from '../types'
+
+export type { AgentRowLine }
+
 export type ProcessResult = {
   readonly exitCode: number
   readonly stdout: string
@@ -100,8 +104,6 @@ export type AgentRowView = {
   readonly startedAt: number
   readonly width?: number
 }
-// One line drawn beneath an agent's row; `age` is drawn flush right.
-export type AgentRowLine = { readonly text: string; readonly age?: string }
 // `body`, when set, replaces the engine's columns (name, label, tokens, age) with one line of the mod's own.
 export type AgentRowText = { readonly label: string; readonly body?: string }
 export type AgentRowLabeller = (row: AgentRowView) => AgentRowText | undefined

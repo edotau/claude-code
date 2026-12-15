@@ -14,6 +14,31 @@ import { bgLine, childLine, formatAgentRowBody, MAIN_LOOP } from '../dispatch-sp
 import { formatDispatchRow } from '../shared/host'
 
 describe('dispatch-spawn agent_type and served model labels', () => {
+  test('Pi stays a runner across the dispatch stream, dashboard and row labels', () => {
+    for (const [agentType, agent, runner, expected] of [
+      ['', 'gemini', 'pi', 'gemini'],
+      ['gemini', 'opencode', 'serve', 'gemini'],
+      ['copilot', 'opencode', 'serve', 'copilot'],
+      ['opencode', 'opencode', 'serve', 'opencode'],
+      ['opencode', 'opencode', 'pi', 'opencode'],
+      ['Explore', 'claude', 'pi', 'Explore'],
+      ['Plan', 'claude', 'pi', 'Plan'],
+      ['pi', 'opencode', 'pi', 'opencode'],
+      [' PI ', 'codex', 'pi', 'codex'],
+      ['pilot', 'copilot', 'pi', 'pilot'],
+      ['', 'Pi', 'pi', ''],
+    ] as const) {
+      const dispatch = { id: 'd1', agent_type: agentType, route: { agent, runner, served: 'model' } }
+      const event = eventOf(JSON.stringify({ schema: 1, type: 'started', dispatch }))
+      const [row] = rowsOf({ schema: 1, groups: [{ roots: [{ dispatch }] }] })
+      expect(event?.agent).toBe(expected)
+      expect(row?.agent).toBe(expected)
+      expect(row?.id).toBe('d1')
+      expect(row?.model).toBe('model')
+    }
+    expect(formatAgentRowBody('PI', 'model: task', 0, 0, 0)).toBe(formatAgentRowBody('', 'model: task', 0, 0, 0))
+  })
+
   test('parseSpawn accepts --agent-type and --role as flags', () => {
     const parsed = parseSpawn('--agent-type Explore --role researcher --pool databricks scan internal/workflow')
     expect(parsed.ok).toBe(true)

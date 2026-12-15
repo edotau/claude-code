@@ -99,9 +99,15 @@ export const formatNativeAgentLabel = (
 // Agent-type column width: one tab stop past the longest roster name (`opencode`), so every row's model lines up.
 export const TYPE_COLUMN = 10
 
+// Pi is a runner even when a dispatch supplies it as an explicit roster label.
+export const rosterType = (value: unknown): string => {
+  const name = str(value).trim()
+  return name.toLowerCase() === 'pi' ? '' : name
+}
+
 // `name` padded to the agent-type column, so a row and the lines under it start their model at one place.
 export const typeColumn = (name: string): string => {
-  const shown = name.trim() || '?'
+  const shown = rosterType(name) || '?'
   return shown.padEnd(Math.max(TYPE_COLUMN, shown.length + 1))
 }
 
@@ -155,7 +161,7 @@ export const writeAgentReceipt = (
   const doc = {
     session_id: sessionId,
     agent_id: agentId,
-    agent_type: agentType,
+    agent_type: rosterType(agentType),
     model,
     description: squashSpaces(description),
   }

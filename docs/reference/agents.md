@@ -442,12 +442,12 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
   saw it running, or read by the id a subagent's `agents dispatch` call printed (`agents result --format json`). A
   row is matched to the sender's dispatch its body names, else to the only dispatch kept under that sender name. Two
   same-named subagents with no id in the body, and the expanded row, keep the engine's own row.
-- **Row:** the engine's own agent-row shape, `○ <served model id>: <task> <age>`, for example
-  `○ databricks-claude-sonnet-5-5: Goal: the rewrite hook raises… 3m05s`, with no agent id or roster type. The
-  model is the route's `served` id (the id the provider serves it under, so the provider shows). The task is only a
-  clip of the record's `description`, 32 characters, enough to tell two rows apart; the age since the record's
-  `time` reads `42s`, `3m05s` or `1h02m`. The main session's background Bash tasks get a band row in the same shape,
-  under the session's served model id, because the engine draws no `AgentRow` for `main`; a subagent's background
+- **Row.** The mod shows the roster type, served model, task, available metrics and age, for example
+  `○ gemini    databricks-gemini-3-8-flash: Inspect rendering  3m05s`. The dispatch label comes from
+  `agent_type`, falling back to `route.agent`. Pi is a runner only. A request for `--agent gemini` keeps
+  `gemini` through an OpenCode coordinator and a direct worker. A request for `--agent opencode` shows
+  `opencode` on either path. Native rows use the engine's type. The main session's background Bash tasks
+  get a band row under the session's served model ID because the engine draws no `AgentRow` for `main`. A subagent's background
   task stays a child row under that subagent's `AgentRow`. `mods/tests/dispatch-spawn.test.ts` renders each row kind
   as text and pins the shape.
 - **Agent tool labels:** the host already shows the roster agent type, so a subagent's `description` is the served

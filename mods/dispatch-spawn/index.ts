@@ -30,7 +30,7 @@ import {
 } from '../shared/host'
 import {
   formatAge, formatAgentRowBody, formatNativeAgentLabel, idsIn, ingestTailDoc, newTailBuffer, parseRowMode, parseSpawn,
-  readFailure, resolveTierModel, sweepAgentReceipts, bgLine, childLine, CLAIM_EARLY_MS, linkWindows, MAIN_LOOP, MAIN_TYPE, typeColumn,
+  readFailure, resolveTierModel, rosterType, sweepAgentReceipts, bgLine, childLine, CLAIM_EARLY_MS, linkWindows, MAIN_LOOP, MAIN_TYPE, typeColumn,
   type CallWindow, THIN_WRAPPERS, visibleTailLines, writeAgentReceipt, writeModeReceipt,
   type SpawnRequest, type SubagentRowMode, type TailBuffer, type TierDefaults,
 } from './rows'
@@ -190,7 +190,7 @@ export const eventOf = (line: string): DispatchEvent | null => {
     kind: str(e['kind']),
     id: str(d['id']) || str(e['id']),
     status: str(d['status']) || str(e['status']),
-    agent: str(d['agent_type']) || str(route['agent']),
+    agent: rosterType(d['agent_type']) || rosterType(route['agent']),
     provider: str(route['provider']),
     model: servedId(route),
     tokensOut: num(usage['output_tokens']),
@@ -238,8 +238,8 @@ const walkTree = (node: unknown, out: TreeRow[]): void => {
       } : {}),
       id: str(d['id']),
       status: str(d['status']),
-      agent: str(d['agent_type']) || str(route['agent']),
-      routeAgent: str(route['agent']),
+      agent: rosterType(d['agent_type']) || rosterType(route['agent']),
+      routeAgent: rosterType(route['agent']),
       provider: str(route['provider']),
       model: servedId(route) || str(d['reported_model']),
       description: str(d['description']),
