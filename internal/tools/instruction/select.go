@@ -1,6 +1,7 @@
 package instruction
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -299,7 +300,7 @@ func (idx *Index) rank(req Request, paths []string, triggers map[SectionID]int, 
 		excluded[id] = true
 	}
 	harnessChecked, harnessOK := false, true
-	var hits []Hit
+	hits := make([]Hit, 0, len(candidates))
 	for _, hit := range candidates {
 		s, keep := idx.policy(hit.Section)
 		if !keep || excluded[s.ID] {
@@ -324,13 +325,7 @@ func (idx *Index) rank(req Request, paths []string, triggers map[SectionID]int, 
 		}
 	}
 	slices.SortFunc(hits, func(a, b Hit) int {
-		if a.Score != b.Score {
-			if a.Score > b.Score {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(string(a.Section.ID), string(b.Section.ID))
+		return cmp.Or(cmp.Compare(b.Score, a.Score), strings.Compare(string(a.Section.ID), string(b.Section.ID)))
 	})
 	return hits
 }
