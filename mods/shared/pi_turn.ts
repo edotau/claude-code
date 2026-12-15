@@ -221,7 +221,7 @@ const textOfResult = (event: PiToolResultEvent): string =>
 
 const warn = (line: string): void => {
   try {
-    process.stderr.write(`${line}\n`)
+    ;(globalThis as { process?: { stderr?: { write(s: string): unknown } } }).process?.stderr?.write(`${line}\n`)
   } catch {
     return
   }
