@@ -1,6 +1,14 @@
-// Pattern label helpers and concise pattern hints for run_goroutines tasks in dag-flow.
+// Pattern label helpers and session-wide concurrency pattern re-exports for dag-flow.
 
 import { arr, isObject, str } from '../shared/host'
+
+export {
+  DAG_CONTEXT_BLOCK_NAME,
+  DAG_SESSION_PLAYBOOK,
+  installPiDagFlow,
+  matchPromptPatterns,
+  renderPatternCatalog,
+} from '../shared/pi_dag'
 
 // Concise single-agent concurrency pattern hint injected into <dag-enforced> prompts.
 export const DAG_PATTERN_HINT =

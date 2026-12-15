@@ -28,6 +28,7 @@ import type {
   Mod,
   Picture,
   ProcessResult,
+  PromptContextBlock,
   RunOptions,
   Runner,
   StreamHandle,
@@ -549,6 +550,14 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
         tools.submitRewrites.add(rewrite)
         return { dispose: () => void tools.submitRewrites.delete(rewrite) }
       },
+      addContext: (block: PromptContextBlock) => {
+        tools.contextBlocks.set(block.name, block)
+        return {
+          dispose: () => {
+            if (tools.contextBlocks.get(block.name) === block) tools.contextBlocks.delete(block.name)
+          },
+        }
+      },
     },
     env: { get: async name => env.get(name)?.() },
     session: {
@@ -736,6 +745,28 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
   }
 }
 
+const ensureModsLoaded = async (
+  $: EngineInterface,
+  isInteractive: boolean,
+  commands: Map<string, Runner>,
+  tools: Tools,
+  loaded: Disposable[],
+  loadedNames: Set<string>,
+): Promise<void> => {
+  const host = hostOf($, commands, tools)
+  for (const [name, mod] of MODS) {
+    if (loadedNames.has(name)) continue
+    if (!isInteractive && !ALWAYS_ON_MODS.has(name)) continue
+    loadedNames.add(name)
+    try {
+      loaded.push(await mod(host))
+    } catch (err) {
+      loadedNames.delete(name)
+      if (isInteractive) $.ui.toast(`harness-mods: ${name}: ${errorText(err)}`)
+    }
+  }
+}
+
 export const register: Register = on => {
   const commands = new Map<string, Runner>()
   const tools: Tools = {
@@ -754,6 +785,7 @@ export const register: Register = on => {
     described: new Map(),
     inputRewrites: new Set(),
     submitRewrites: new Set(),
+    contextBlocks: new Map(),
     view: { picture: null, docked: false, dismissed: null, queue: Promise.resolve() },
     chatroom: { pane: null, open: false, focusReq: 0, focusDone: 0, draftSeq: 0, title: '', queue: Promise.resolve() },
     dispatches: { band: null, selectedId: null, promptEmpty: true, engineHasManage: false, footerColumns: 0 },
@@ -767,19 +799,20 @@ export const register: Register = on => {
     resetListeners: new Set(),
   }
   const loaded: Disposable[] = []
+  const loadedNames = new Set<string>()
 
   on('session.start', async ($, e, next) => {
-    if (loaded.length > 0) return next(e)
-    const host = hostOf($, commands, tools)
-    for (const [name, mod] of MODS) {
-      if (!e.isInteractive && !ALWAYS_ON_MODS.has(name)) continue
-      try {
-        loaded.push(await mod(host))
-      } catch (err) {
-        if (e.isInteractive) $.ui.toast(`harness-mods: ${name}: ${errorText(err)}`)
-      }
-    }
+    await ensureModsLoaded($, e.isInteractive, commands, tools, loaded, loadedNames)
     return next(e)
+  })
+
+  on('prompt.context', async ($, e, next) => {
+    await ensureModsLoaded($, false, commands, tools, loaded, loadedNames)
+    const result = await next(e)
+    if (tools.contextBlocks.size === 0) return result
+    const existing = new Set(result.blocks.map(b => b.name))
+    const added = [...tools.contextBlocks.values()].filter(b => !existing.has(b.name))
+    return added.length === 0 ? result : { ...result, blocks: [...result.blocks, ...added] }
   })
 
   on('session.end', async (_$, e, next) => {
@@ -789,6 +822,7 @@ export const register: Register = on => {
       notifyState(tools.resetListeners)
       return out
     }
+    loadedNames.clear()
     for (const item of loaded.splice(0).reverse()) item.dispose()
     return next(e)
   })

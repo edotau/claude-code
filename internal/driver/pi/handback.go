@@ -50,6 +50,7 @@ const extEntryFile = "harness.ts"
 
 // extEntrySource is the static entry module; every behaviour lives in the staged mods/shared units it imports.
 const extEntrySource = `import type { ExtensionAPI } from './pi'
+import { installPiDagFlow } from './pi_dag'
 import { defaultIPCClient } from './pi_net'
 import { installPiTools } from './pi_tools'
 import { installPiTurn } from './pi_turn'
@@ -58,11 +59,12 @@ export default function harness(pi: ExtensionAPI): void {
   const client = defaultIPCClient()
   installPiTurn(pi, { client })
   installPiTools(pi, client)
+  installPiDagFlow(pi)
 }
 `
 
 // extUnits are the mods/shared files the entry imports, directly or through pi_tools.ts.
-var extUnits = []string{"pi.ts", "pi_ipc.ts", "pi_net.ts", "pi_tools.ts", "pi_turn.ts", "host.ts"}
+var extUnits = []string{"pi.ts", "pi_dag.ts", "pi_ipc.ts", "pi_net.ts", "pi_tools.ts", "pi_turn.ts", "host.ts"}
 
 // sharedModsDir finds mods/shared under the config dir, else beside this source file for an isolated test build.
 func sharedModsDir() (string, error) {

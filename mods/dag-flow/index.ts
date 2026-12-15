@@ -23,7 +23,17 @@ import {
   type ToolVerdict,
 } from '../shared/host'
 
-import { DAG_PATTERN_HINT, formatPatternAction, formatPatternTag } from './patterns'
+import { isPiExtensionAPI, type ExtensionAPI } from '../shared/pi'
+import {
+  DAG_CONTEXT_BLOCK_NAME,
+  DAG_PATTERN_HINT,
+  DAG_SESSION_PLAYBOOK,
+  formatPatternAction,
+  formatPatternTag,
+  installPiDagFlow,
+  matchPromptPatterns,
+  renderPatternCatalog,
+} from './patterns'
 
 const DAG_BAND = 'dag-flow'
 const OPS_BAND = 'ops-flow'
@@ -490,7 +500,7 @@ type DagController = Disposable & {
   status(): string
   mode(): DagEnforceMode
   setMode(next: DagEnforceMode): void
-  onPromptComplexity(cx: DagComplexity): void
+  onPromptComplexity(cx: DagComplexity, patterns?: readonly string[]): void
 }
 
 const dagTracker = (host: Host): DagController => {
@@ -498,6 +508,7 @@ const dagTracker = (host: Host): DagController => {
   const history: DagHistoryEntry[] = []
   let enforceMode: DagEnforceMode = 'strict'
   let turnTier: DagComplexityTier = 'low'
+  let matchedPatterns: readonly string[] = []
   let dagSatisfied = false
   let enforcedOnce = false
   let agentSpawns = 0
@@ -549,9 +560,10 @@ const dagTracker = (host: Host): DagController => {
       seqLookups++
       if (seqLookups >= lookupLimit) {
         enforcedOnce = true
+        const hint = matchedPatterns.length > 0 ? ` Suggested: ${matchedPatterns[0]}.` : ''
         return {
           allow: false,
-          reason: `dag-flow (strict): ${turnTier}-complexity task requires DAG execution — batch independent searches and checks in mcp__harness__run_goroutines (read_only: true) or ctx_batch instead of sequential single calls.`,
+          reason: `dag-flow (strict): ${turnTier}-complexity task requires DAG execution — batch independent searches and checks in mcp__harness__run_goroutines (read_only: true) or ctx_batch instead of sequential single calls.${hint}`,
         }
       }
     }
@@ -594,8 +606,9 @@ const dagTracker = (host: Host): DagController => {
       enforceMode = next
       paint()
     },
-    onPromptComplexity(cx: DagComplexity) {
+    onPromptComplexity(cx: DagComplexity, patterns: readonly string[] = []) {
       turnTier = cx.tier
+      matchedPatterns = patterns
       dagSatisfied = false
       endTurn()
     },
@@ -614,13 +627,14 @@ const dagTracker = (host: Host): DagController => {
 export const parseDagArgs = (
   args: string,
 ):
-  | { readonly action: 'status' | 'plan' | 'workflow' | 'split'; readonly argv: readonly string[]; readonly band?: string }
+  | { readonly action: 'status' | 'patterns' | 'plan' | 'workflow' | 'split'; readonly argv: readonly string[]; readonly band?: string }
   | { readonly action: 'mode'; readonly value?: DagEnforceMode }
   | { readonly error: string } => {
   const tokens = args.trim() === '' ? [] : args.trim().split(/\s+/)
   const action = tokens[0] ?? 'status'
   const rest = tokens.slice(1)
   if (action === 'status') return { action: 'status', argv: [] }
+  if (action === 'patterns') return { action: 'patterns', argv: [] }
   if (action === 'mode') {
     const next = rest[0]
     if (next === undefined) return { action: 'mode' }
@@ -657,7 +671,7 @@ export const parseDagArgs = (
       band: `dag · computing layer DAG split for ${rest.length} target(s)…`,
     }
   }
-  return { error: 'usage: /dag [status | mode [strict|advisory] | plan <file> | workflow [<skill>] | split <path>...]' }
+  return { error: 'usage: /dag [status | patterns | mode [strict|advisory] | plan <file> | workflow [<skill>] | split <path>...]' }
 }
 
 export const renderDagPreview = (action: 'plan' | 'workflow' | 'split', doc: JsonObject): string => {
@@ -941,7 +955,8 @@ export const findGraphTokens = (text: string): readonly { readonly kind: 'slice'
 
 const graphSubmitRewriter = (host: Host, tracker: DagController): SubmitRewrite => async text => {
   const cx = classifyDagComplexity(text)
-  tracker.onPromptComplexity(cx)
+  const matched = matchPromptPatterns(text)
+  tracker.onPromptComplexity(cx, matched)
   const parts: string[] = []
   const tokens = findGraphTokens(text)
   if (tokens.length > 0) {
@@ -968,10 +983,11 @@ const graphSubmitRewriter = (host: Host, tracker: DagController): SubmitRewrite 
   }
   if (cx.tier !== 'low' && !text.includes('<dag-enforced') && !text.includes('<dag-execution')) {
     const why = cx.reasons.length > 0 ? cx.reasons.join(', ') : `score=${cx.score}`
+    const recipes = matched.length > 0 ? `\nRecommended for this prompt: ${matched.join(' | ')}` : ''
     parts.push(
       `<dag-enforced tier="${cx.tier}" mode="${tracker.mode()}">\n` +
         `Complexity threshold reached (${why}): execute independent lookups, slices, checks, and edits as a barrier-free DAG via mcp__harness__run_goroutines (or ctx_batch / run_script), or partition multi-package edits with claude-code graph split into disjoint worktree lanes / claude-code workflow run / agents dispatch --mode goroutines. Avoid sequential single-target loops.\n` +
-        `${DAG_PATTERN_HINT}\n` +
+        `${DAG_PATTERN_HINT}${recipes}\n` +
         `</dag-enforced>`,
     )
   }
@@ -979,18 +995,20 @@ const graphSubmitRewriter = (host: Host, tracker: DagController): SubmitRewrite 
   return `${text}\n\n${parts.join('\n\n')}`
 }
 
-const dagFlow: Mod = host => {
+const installHostDagFlow = (host: Host): Disposable => {
   const tracker = dagTracker(host)
+  const ctxBlock = host.prompt.addContext?.({ name: DAG_CONTEXT_BLOCK_NAME, text: DAG_SESSION_PLAYBOOK })
   const dag = host.commands.register(
     {
       name: 'dag',
-      description: 'In-flight DAG calls, complexity enforcement mode, and DAG previews',
-      argumentHint: '[status | mode [strict|advisory] | plan <file> | workflow [<skill>] | split <path>...]',
+      description: 'In-flight DAG calls, built-in concurrency patterns, complexity mode, and DAG previews',
+      argumentHint: '[status | patterns | mode [strict|advisory] | plan <file> | workflow [<skill>] | split <path>...]',
     },
     async args => {
       const parsed = parseDagArgs(args)
       if ('error' in parsed) return { text: `dag: ${parsed.error}` }
       if (parsed.action === 'status') return { text: tracker.status() }
+      if (parsed.action === 'patterns') return { text: renderPatternCatalog() }
       if (parsed.action === 'mode') {
         if (parsed.value !== undefined) tracker.setMode(parsed.value)
         return { text: `dag enforcement mode: ${tracker.mode()}` }
@@ -1068,7 +1086,18 @@ const dagFlow: Mod = host => {
   )
   const expand = host.prompt.onSubmit(graphSubmitRewriter(host, tracker))
   const compact = host.ui.compactToolUses(compactCall)
-  return disposeAll([tracker, dag, rotate, verify, fleet, laneCmd, expand, compact])
+  return disposeAll([tracker, dag, rotate, verify, fleet, laneCmd, expand, compact, ...(ctxBlock !== undefined ? [ctxBlock] : [])])
+}
+
+// Dual-runtime entry: runs on Claude Code Host (via harness-mods) and standalone Pi (`pi -e mods/dag-flow/index.ts`).
+function dagFlow(host: Host): Disposable
+function dagFlow(pi: ExtensionAPI): void
+function dagFlow(hostOrPi: Host | ExtensionAPI): Disposable | void {
+  if (isPiExtensionAPI(hostOrPi)) {
+    installPiDagFlow(hostOrPi)
+    return
+  }
+  return installHostDagFlow(hostOrPi)
 }
 
 export default dagFlow

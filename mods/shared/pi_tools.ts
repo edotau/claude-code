@@ -2,6 +2,7 @@
 
 import { disposeAll, type Disposable, type Host } from './host'
 import { isPiExtensionAPI, type ExtensionAPI, type PiToolDefinition, type PiToolResult } from './pi'
+import { PI_GOROUTINES_GUIDELINES } from './pi_dag'
 import { asError, recordOf, type HarnessIPCClient, type PiIPCToolResult } from './pi_ipc'
 
 type Input = Readonly<Record<string, unknown>>
@@ -12,6 +13,7 @@ export type PiToolSpec = {
   readonly label: string
   readonly description: string
   readonly promptSnippet: string
+  readonly promptGuidelines?: readonly string[] | undefined
   readonly parameters: Readonly<Record<string, unknown>>
   readonly timeoutMs: number
   readonly check?: ((input: Input) => string | undefined) | undefined
@@ -182,6 +184,7 @@ const EXEC_SPECS: readonly PiToolSpec[] = [
     description:
       'Run non-sequential tasks concurrently in Go goroutines as a barrier-free DAG inside this single agent (no subagent overhead). Supports zero-fork read/grep/glob/select/slice, script, call, prompt; race_group, hedge_after_ms, over+select map-reduce, quorum/first_success/one_failed_eager, reads/owns RW leases, dedupe_key, pool_limits, and detach/await_id.',
     promptSnippet: 'Run concurrent DAG tasks (race, hedge, map-reduce, zero-fork read/grep/glob/select, futures)',
+    promptGuidelines: PI_GOROUTINES_GUIDELINES,
     parameters: schema({
       description: str("Short label for the run (3-5 words), shown in the run's status line"),
       concurrency: int('Max concurrent goroutines (default 8)'),
@@ -279,6 +282,7 @@ export const piToolDefinition = (spec: PiToolSpec, client: HarnessIPCClient): Pi
   label: spec.label,
   description: spec.description,
   promptSnippet: spec.promptSnippet,
+  ...(spec.promptGuidelines !== undefined ? { promptGuidelines: spec.promptGuidelines } : {}),
   parameters: spec.parameters,
   async execute(_id, params): Promise<PiToolResult> {
     const ran = await runPiTool(client, spec, params)
