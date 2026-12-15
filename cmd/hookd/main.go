@@ -43,7 +43,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
 	if listed(eventName, agent, stdout, stderr) || ranAside(args, stdin, stdout, stderr) {
 		return
 	}
-	// Legacy settings/hooks invoke --safety-scan or --async beside the primary event; no-op avoids double runs.
 	if len(args) > 1 && slices.ContainsFunc(args[1:], func(f string) bool { return f == "--safety-scan" || f == "--async" }) {
 		emit(stdout, stderr, emptyFor(agent, eventName))
 		return
@@ -132,8 +131,7 @@ func listed(flag, agent string, stdout, stderr io.Writer) bool {
 	return true
 }
 
-// printServedModel reads an Agent PreToolUse payload and prints the served model id its description lacks, or
-// nothing; the dispatch-spawn mod shows it under the subagent's row when auto mode keeps the description as written.
+// printServedModel prints the served model id for an Agent PreToolUse payload whose description lacks one, or nothing.
 func printServedModel(stdin io.Reader, stdout, stderr io.Writer) {
 	raw, err := io.ReadAll(stdin)
 	if err != nil {
