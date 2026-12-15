@@ -168,8 +168,7 @@ func (c compactor) plan(text string) (head []string, note string, tail []string,
 	if len(text) <= c.maxBytes && strings.Count(text, "\n")+1 <= c.maxLines {
 		return nil, "", nil, false
 	}
-	lines := strings.Split(text, "\n")
-	filtered, droppedPass := dropPassingNoise(lines)
+	filtered, droppedPass := dropPassingNoise(text)
 	if c.mode == cutPassOnly || (len(filtered) <= c.maxLines && joinedLen(filtered) <= c.maxBytes) {
 		note = fmt.Sprintf("[reducers: compacted %d passing test/progress lines (%d -> %d bytes)",
 			droppedPass, len(text), joinedLen(filtered))
@@ -222,21 +221,29 @@ func firstLineLabel(cmd string) string {
 	return line
 }
 
-func dropPassingNoise(lines []string) ([]string, int) {
-	kept := lines[:0]
+// dropPassingNoise keeps the lines of text that are not passing-test progress, and counts the ones it drops.
+func dropPassingNoise(text string) ([]string, int) {
+	left := strings.Count(text, "\n") + 1
+	kept := make([]string, 0, min(left, 64))
 	dropped := 0
-	for _, line := range lines {
-		trim := strings.TrimSpace(line)
-		if strings.HasPrefix(trim, "=== RUN ") ||
-			strings.HasPrefix(trim, "=== PAUSE ") ||
-			strings.HasPrefix(trim, "=== CONT ") ||
-			strings.HasPrefix(trim, "--- PASS:") {
+	for more := true; more; left-- {
+		var line string
+		line, text, more = strings.Cut(text, "\n")
+		if isPassingNoise(strings.TrimSpace(line)) {
 			dropped++
 			continue
+		}
+		if len(kept) == cap(kept) {
+			kept = slices.Grow(kept, left)
 		}
 		kept = append(kept, line)
 	}
 	return kept, dropped
+}
+
+func isPassingNoise(trim string) bool {
+	return strings.HasPrefix(trim, "=== RUN ") || strings.HasPrefix(trim, "=== PAUSE ") ||
+		strings.HasPrefix(trim, "=== CONT ") || strings.HasPrefix(trim, "--- PASS:")
 }
 
 func collectDiagnosticLines(middle []string, limit int) []string {
