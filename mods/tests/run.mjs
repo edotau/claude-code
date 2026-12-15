@@ -23,35 +23,52 @@ const resolve = (specifier, context, next) => {
 }
 registerHooks({ resolve })
 
+const args = process.argv.slice(2)
+if (args.includes('--visual')) {
+  const { agentLineScreen } = await import(pathToFileURL(join(here, 'visual.ts')).href)
+  console.log(`\nagent line (${'mods/tests/visual.ts'}):\n${agentLineScreen(100).join('\n')}`)
+  process.exit(0)
+}
+const quiet = args.includes('--quiet')
+const only = args.filter(a => !a.startsWith('--'))
 const { cases } = await import(kit)
-const only = process.argv.slice(2)
 const files = readdirSync(here)
   .filter(f => f.endsWith('.test.ts') && (only.length === 0 || only.some(o => f.includes(o))))
   .sort()
 const counts = { pass: 0, fail: 0, skip: 0 }
+const say = line => {
+  if (!quiet) console.log(line)
+}
+const held = []
+if (quiet) {
+  console.warn = (...parts) => void held.push(parts.join(' '))
+  console.error = console.warn
+  process.stderr.write = chunk => held.push(String(chunk).replace(/\n$/, '')) > 0
+}
 
 // An engine-driven case is named as skipped, so the gap the engine runner leaves stays visible.
-const runCase = async c => {
+const runCase = async (file, c) => {
   if (c.engine) {
     counts.skip++
-    console.log(`  skip  ${c.name} (drives the engine; run with claude plugin test)`)
+    say(`  skip  ${c.name} (drives the engine; run with claude plugin test)`)
     return
   }
   try {
     await c.body()
     counts.pass++
-    console.log(`  pass  ${c.name}`)
+    say(`  pass  ${c.name}`)
   } catch (err) {
     counts.fail++
-    console.log(`  FAIL  ${c.name}\n        ${String(err?.message ?? err).replaceAll('\n', '\n        ')}`)
+    console.log(`  FAIL  ${quiet ? `${file}: ` : ''}${c.name}\n        ${String(err?.message ?? err).replaceAll('\n', '\n        ')}`)
   }
 }
 
 for (const file of files) {
   const start = cases.length
   await import(pathToFileURL(join(here, file)).href)
-  console.log(`${file}:`)
-  for (const c of cases.slice(start)) await runCase(c)
+  say(`${file}:`)
+  for (const c of cases.slice(start)) await runCase(file, c)
 }
-console.log(`\n${counts.pass} pass, ${counts.fail} fail, ${counts.skip} skipped across ${files.length} files`)
+if (quiet && counts.fail > 0 && held.length > 0) console.log(held.join('\n'))
+console.log(`${quiet ? 'mods (node): ' : '\n'}${counts.pass} pass, ${counts.fail} fail, ${counts.skip} skipped across ${files.length} files`)
 process.exit(counts.fail > 0 ? 1 : 0)

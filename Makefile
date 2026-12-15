@@ -481,9 +481,12 @@ TEST_FLAGS ?= -race -count=1
 # Go tests, then mods/ under Node (tests/kit.ts) and inside the engine (claude plugin test), which runs engine tests.
 test:  ## Go tests -race, then mods/ (PKGS= TEST_FLAGS= FILES=)
 	@$(GO) test $(TEST_FLAGS) $(PKGS)
-	@node mods/tests/run.mjs $(FILES)
-	@if command -v claude >/dev/null 2>&1; then claude plugin test mods; \
-		else echo -e "$(C_NOTE)claude is not on PATH; the engine mods tests did not run"; fi
+	@node mods/tests/run.mjs --quiet $(FILES)
+	@if ! command -v claude >/dev/null 2>&1; then echo -e "$(C_NOTE)claude is not on PATH; the engine mods tests did not run"; \
+		else log=$$(mktemp); if claude plugin test mods >"$$log" 2>&1; \
+		then echo "mods (engine): $$(grep -E '^ *[0-9]+ (pass|fail)$$' "$$log" | xargs)"; rm -f "$$log"; \
+		else cat "$$log"; rm -f "$$log"; exit 1; fi; fi
+	@node mods/tests/run.mjs --visual
 
 REGRESSION_FLAGS ?= -tags=regression -race -count=1 -run 'Test.*Regression'
 
