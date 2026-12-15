@@ -74,23 +74,12 @@ func (s *Store) Unread(agent string) ([]subagents.Message, error) {
 	return s.UnreadFor(agent, "")
 }
 
-// cursorStamp is the part of readCursor that says which messages.jsonl state the cursor has caught up with.
-type cursorStamp struct {
-	Seq      int64 `json:"seq"`
-	MsgSize  int64 `json:"msg_size"`
-	MsgModNS int64 `json:"msg_mod_ns"`
-}
-
 func (s *Store) cursorMatchesMsg(cursorKey string, info os.FileInfo) bool {
 	if info == nil {
 		return false
 	}
-	raw, err := os.ReadFile(s.cursorPath(cursorKey))
-	if err != nil {
-		return false
-	}
-	var cur cursorStamp
-	return json.Unmarshal(raw, &cur) == nil && cur.Seq > 0 && cur.MsgSize == info.Size() && cur.MsgModNS == info.ModTime().UnixNano()
+	cur, err := s.loadCursor(cursorKey)
+	return err == nil && cur.Seq > 0 && cur.MsgSize == info.Size() && cur.MsgModNS == info.ModTime().UnixNano()
 }
 
 // UnreadFor returns unread messages for recipient using a per-session cursor when sessionID is non-empty.
