@@ -122,24 +122,11 @@ func (s *Segment) addWord(tok *Token, target bool) {
 // SplitWords flattens segment words (no redirect targets or heredoc delimiters) with quote and escape validation.
 func SplitWords(cmd string) ([]string, error) {
 	segments, err := SplitSegments(cmd)
-	if err != nil {
+	if len(segments) == 0 {
 		return nil, err
 	}
-	if len(segments) == 0 {
-		return nil, nil
-	}
-	if len(segments) == 1 {
-		return segments[0].Words, nil
-	}
-	n := 0
-	for _, seg := range segments {
-		n += len(seg.Words)
-	}
-	if n == 0 {
-		return nil, nil
-	}
-	words := make([]string, 0, n)
-	for _, seg := range segments {
+	words := segments[0].Words
+	for _, seg := range segments[1:] {
 		words = append(words, seg.Words...)
 	}
 	return words, nil
@@ -276,6 +263,12 @@ func scanWord(s string, start int) (Token, bool, error) {
 	}
 	if i == len(s) || isWordBoundary(s, i) {
 		return makeToken(TokenWord, s, start, i), false, nil
+	}
+	if i == start && s[i] == '\'' {
+		end := i + 2 + strings.IndexByte(s[i+1:], '\'')
+		if end > i+1 && (end == len(s) || isWordBoundary(s, end)) {
+			return Token{Kind: TokenWord, Raw: s[i:end], Text: s[i+1 : end-1], Start: i, End: end}, false, nil
+		}
 	}
 	var buf strings.Builder
 	buf.WriteString(s[start:i])
