@@ -91,7 +91,7 @@ func (c *Client) Egress(ctx context.Context, m Machine) (*Tunnel, error) {
 	}, nil
 }
 
-// waitListening returns once addr accepts, or with ssh's reason when it exits first.
+// waitListening returns once addr accepts, or with ssh's reason when it exits first (exit requeued for end()).
 func (c *Client) waitListening(ctx context.Context, addr string, ch *child, stderr *bytes.Buffer) error {
 	limit := 2 * c.opts.ConnectTimeout
 	deadline := time.NewTimer(limit)
@@ -102,7 +102,6 @@ func (c *Client) waitListening(ctx context.Context, addr string, ch *child, stde
 	for {
 		select {
 		case err := <-ch.done:
-			// Requeued so end() still sees the exit; stderr is complete because Wait has returned.
 			ch.done <- err
 			return fmt.Errorf("egress ssh exited: %s", lastLine(stderr.String(), fmt.Sprint(err)))
 		case <-ctx.Done():
@@ -140,14 +139,13 @@ func ProxyThrough(tunnel *Tunnel) error {
 	return ProxyThroughMachine(Machine{DNSName: tunnel.Runtime.EgressHost}, tunnel)
 }
 
-// ProxyThroughMachine exports HTTP(S)/ALL_PROXY for SOCKS5h tunnels and CLAUDE_CODE_REMOTE_* for child subcommands.
+// ProxyThroughMachine exports ALL/HTTP(S)_PROXY as socks5h (far-side DNS) and CLAUDE_CODE_REMOTE_* for children.
 func ProxyThroughMachine(m Machine, tunnel *Tunnel) error {
 	if tunnel == nil {
 		return nil
 	}
 	host := firstNonEmpty(m.DNSName, tunnel.Runtime.EgressHost, m.Name)
 	if len(tunnel.Runtime.Endpoints) > 0 {
-		// socks5h resolves names on the far side, so lookups leave through the machine too.
 		proxy := "socks5h://" + tunnel.Runtime.Endpoints[0].Addr
 		for _, name := range []string{"ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY", EnvRemoteProxy} {
 			if err := os.Setenv(name, proxy); err != nil {
