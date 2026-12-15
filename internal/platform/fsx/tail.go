@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"unsafe"
 )
 
 // Tail reads at most limit trailing bytes of a file as whole lines: a first line the window cuts is dropped, one
@@ -35,5 +36,8 @@ func Tail(path string, limit int64) string {
 	if info.Size() > limit {
 		_, buf, _ = bytes.Cut(buf, []byte{'\n'})
 	}
-	return string(buf)
+	if len(buf) == 0 {
+		return ""
+	}
+	return unsafe.String(&buf[0], len(buf))
 }
