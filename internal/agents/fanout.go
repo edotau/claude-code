@@ -516,7 +516,7 @@ func execMultiBrief(
 		return verb.FailRuntime(streams, "agents dispatch", err)
 	}
 	defer closeReg()
-	mgr, err := newFanOutPool(repoRoot, len(flat))
+	mgr, err := newFanOutPool(repoRoot, len(flat), streams.Err)
 	if err != nil {
 		return verb.FailRuntime(streams, "agents dispatch", err)
 	}
@@ -526,7 +526,7 @@ func execMultiBrief(
 		ProviderSlots: provSlots,
 		Hooks:         selectFanOutHooks(df, streams),
 		Launch:        labelPoolLaunch(mgr, fanOutLauncher(reg, df, workdir)),
-		Lease:         fanOutLeaser(mgr),
+		Lease:         mgr.Lease,
 		Diff:          gitx.DiffSince,
 		CheckOwns:     checkBriefOwns,
 	})
@@ -708,15 +708,11 @@ func (c *incrementalConsolidator) ensureDir(ctx context.Context, startBase strin
 		}
 		return nil
 	}
-	if c.mgr == nil {
-		return errors.New("collector worktree requires a git repo")
-	}
-	lease, err := acquirePoolLease(ctx, c.mgr, cmp.Or(startBase, c.initialBase))
+	dir, release, err := c.mgr.Lease(ctx, cmp.Or(startBase, c.initialBase))
 	if err != nil {
 		return fmt.Errorf("lease collector: %w", err)
 	}
-	c.dir = lease.Path
-	c.release = func() { _ = lease.Release(context.Background()) }
+	c.dir, c.release = dir, release
 	return nil
 }
 
@@ -862,41 +858,11 @@ func leafHandbackSteps(runner *workflow.Runner, briefs []subagents.Brief) []work
 	return steps
 }
 
-func newFanOutPool(repoRoot string, count int) (*lane.Pool, error) {
+func newFanOutPool(repoRoot string, count int, errw io.Writer) (*lane.Pool, error) {
 	if repoRoot == "" {
 		return nil, nil
 	}
-	return lane.NewPool(repoRoot, lane.PoolOptions{Slots: max(workflow.DefaultSlots+1, count+1), HoldReleased: true})
-}
-
-func fanOutLeaser(mgr *lane.Pool) workflow.LeaseFunc {
-	return func(ctx context.Context, base string) (string, func(), error) {
-		if mgr == nil {
-			return "", nil, errors.New("worktree pool unavailable outside a git repo")
-		}
-		lease, err := acquirePoolLease(ctx, mgr, base)
-		if err != nil {
-			return "", nil, err
-		}
-		return lease.Path, func() { _ = lease.Release(context.Background()) }, nil
-	}
-}
-
-func acquirePoolLease(ctx context.Context, mgr *lane.Pool, rev string) (*lane.PoolLease, error) {
-	for {
-		lease, err := mgr.TryAcquire(ctx, rev, 1)
-		if err == nil {
-			return lease, nil
-		}
-		if errors.Is(err, lane.ErrPoolFull) || !errors.Is(err, lane.ErrPoolBusy) {
-			return nil, err // a full pool frees no slot by waiting; only a slot in use is worth the wait
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
+	return lane.NewPool(repoRoot, lane.PoolOptions{Slots: max(workflow.DefaultSlots+1, count+1), HoldReleased: true, Notices: errw})
 }
 
 func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string) workflow.LaunchFunc {
@@ -969,15 +935,10 @@ func fanOutConsolidator(mgr *lane.Pool, collectorDir, base string) func(context.
 		dir := collectorDir
 		release := func() {}
 		if dir == "" {
-			if mgr == nil {
-				return subagents.Consolidation{}, errors.New("collector worktree requires a git repo")
-			}
-			lease, err := acquirePoolLease(ctx, mgr, collectorBase(parts, base))
-			if err != nil {
+			var err error
+			if dir, release, err = mgr.Lease(ctx, collectorBase(parts, base)); err != nil {
 				return subagents.Consolidation{}, fmt.Errorf("lease collector: %w", err)
 			}
-			dir = lease.Path
-			release = func() { _ = lease.Release(context.Background()) }
 		}
 		defer release()
 		leaves := partsToCollectLeaves(parts)

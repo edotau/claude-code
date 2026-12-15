@@ -6,12 +6,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -24,8 +26,15 @@ const poolStateRef = "refs/lanes-pool/state"
 // ErrPoolBusy is an immediate capacity or CAS-contention answer, never a request to wait on another agent.
 var ErrPoolBusy = errors.New("lane pool busy")
 
-// ErrPoolFull is an ErrPoolBusy no wait can clear: no slot is in use, and every idle one is dirty or locked.
-var ErrPoolFull = fmt.Errorf("%w: no pool worktree is free and none is in use", ErrPoolBusy)
+// A state write another process beat is tried again after a growing pause, for at most stateWriteWait.
+const (
+	stateRetryMin  = 5 * time.Millisecond
+	stateRetryMax  = 250 * time.Millisecond
+	stateWriteWait = 30 * time.Second
+)
+
+// leaseNoticeAfter is how long Lease waits for a worktree before it says so.
+const leaseNoticeAfter = 30 * time.Second
 
 // PoolOptions bounds this pool's requests. Root defaults to ~/worktrees/<repo>; SeedDir is optional.
 type PoolOptions struct {
@@ -34,6 +43,7 @@ type PoolOptions struct {
 	CPUBudget    int
 	SeedDir      string
 	HoldReleased bool
+	Notices      io.Writer
 }
 
 // PoolSlot is the persisted ownership record. State is active or idle; a PID is always paired with its start token.
@@ -54,16 +64,18 @@ type poolSnapshot struct {
 	Slots  []PoolSlot `json:"slots"`
 }
 
-// Pool has no cross-session mutex; every ownership transition compares the previous state blob's OID.
+// Pool serializes its own transitions; across processes each one compares the previous state blob's OID.
 type Pool struct {
 	repo     string
 	options  PoolOptions
 	pid      int
 	start    string
 	host     string
+	mu       sync.Mutex
 	held     sync.Map
 	labels   sync.Map
 	accepted sync.Map
+	unusable sync.Map
 }
 
 // PoolLease identifies exactly one acquisition. Release cannot clear a newer owner's token.
@@ -135,6 +147,55 @@ func (m *Pool) TryAcquire(ctx context.Context, revision string, weight int) (*Po
 	if err != nil {
 		return nil, err
 	}
+	lease, err := m.claim(ctx, tip, weight)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.prepare(ctx, lease.Path, tip); err != nil {
+		return nil, errors.Join(err, lease.Release(context.WithoutCancel(ctx)))
+	}
+	return lease, nil
+}
+
+// Lease waits for a worktree in use elsewhere to come free; a wait or a failed release is written to Notices.
+func (m *Pool) Lease(ctx context.Context, revision string) (string, func(), error) {
+	if m == nil {
+		return "", nil, errors.New("worktree pool unavailable outside a git repo")
+	}
+	start, told := time.Now(), false
+	for pause := stateRetryMax; ; pause = min(2*pause, 2*time.Second) {
+		lease, err := m.TryAcquire(ctx, revision, 1)
+		if err == nil {
+			return lease.Path, func() {
+				if err := lease.Release(context.WithoutCancel(ctx)); err != nil {
+					m.notice("worktree %s stays in use until this run ends: %v", lease.Path, err)
+				}
+			}, nil
+		}
+		if !errors.Is(err, ErrPoolBusy) {
+			return "", nil, err
+		}
+		if !told && time.Since(start) > leaseNoticeAfter {
+			told = true
+			m.notice("waiting for a worktree: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return "", nil, ctx.Err()
+		case <-time.After(pause):
+		}
+	}
+}
+
+func (m *Pool) notice(format string, args ...any) {
+	if m.options.Notices != nil {
+		fmt.Fprintf(m.options.Notices, format+"\n", args...)
+	}
+}
+
+func (m *Pool) claim(ctx context.Context, tip string, weight int) (*PoolLease, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	state, old, err := m.load(ctx)
 	if err != nil {
 		return nil, err
@@ -157,12 +218,8 @@ func (m *Pool) TryAcquire(ctx context.Context, revision string, weight int) (*Po
 		}
 		return nil, err
 	}
-	lease := &PoolLease{Path: slot.Path, Token: token, pool: m}
 	m.held.Store(slot.Path, token)
-	if err := m.prepare(ctx, slot.Path, tip); err != nil {
-		return nil, errors.Join(err, lease.Release(context.WithoutCancel(ctx)))
-	}
-	return lease, nil
+	return &PoolLease{Path: slot.Path, Token: token, pool: m}, nil
 }
 
 // load starts an unowned idle pool over when its lane root moved (a repository renamed, a new resolver).
@@ -225,12 +282,19 @@ func makeIdle(slot *PoolSlot) {
 	slot.Start, slot.Host, slot.Token = "", "", ""
 }
 
+// available picks a clean idle slot or adds one; only trees in use count against the limit, never leftover work.
 func (m *Pool) available(ctx context.Context, state *poolSnapshot, weight int) (int, error) {
-	if weight > m.options.CPUBudget || activeWeight(state) > m.options.CPUBudget-weight {
-		return 0, ErrPoolBusy
+	active := 0
+	for _, slot := range state.Slots {
+		if slot.State == "active" {
+			active++
+		}
+	}
+	if active >= m.options.Slots || activeWeight(state) > m.options.CPUBudget-weight {
+		return 0, fmt.Errorf("%w: %d worktrees under %s are in use", ErrPoolBusy, active, m.options.Root)
 	}
 	for i, slot := range state.Slots {
-		if slot.State != "idle" || slot.PID != 0 || slot.Token != "" {
+		if _, skip := m.unusable.Load(slot.Path); skip || slot.State != "idle" || slot.PID != 0 || slot.Token != "" {
 			continue
 		}
 		clean, err := m.reusableSlot(ctx, slot)
@@ -240,12 +304,7 @@ func (m *Pool) available(ctx context.Context, state *poolSnapshot, weight int) (
 		if clean {
 			return i, nil
 		}
-	}
-	if len(state.Slots)-m.heldIdle(state) >= m.options.Slots {
-		if activeWeight(state) == 0 {
-			return 0, fmt.Errorf("%w: all %d under %s hold uncommitted work", ErrPoolFull, len(state.Slots), m.options.Root)
-		}
-		return 0, ErrPoolBusy
+		m.unusable.Store(slot.Path, true)
 	}
 	token, err := newPoolToken()
 	if err != nil {
@@ -254,16 +313,6 @@ func (m *Pool) available(ctx context.Context, state *poolSnapshot, weight int) (
 	path := filepath.Join(m.options.Root, ".pool-"+token)
 	state.Slots = append(state.Slots, PoolSlot{Path: path, State: "idle"})
 	return len(state.Slots) - 1, nil
-}
-
-func (m *Pool) heldIdle(state *poolSnapshot) int {
-	n := 0
-	for _, slot := range state.Slots {
-		if token, ok := m.held.Load(slot.Path); ok && token == slot.Token && slot.State == "idle" {
-			n++
-		}
-	}
-	return n
 }
 
 func activeWeight(state *poolSnapshot) int {
@@ -329,37 +378,50 @@ func (m *Pool) prepare(ctx context.Context, path, tip string) error {
 
 // Release retains fan-out ownership until cleanup; other pools relinquish the lease without changing the tree.
 func (l *PoolLease) Release(ctx context.Context) error {
-	for range 8 {
-		if err := l.release(ctx); !errors.Is(err, gitx.ErrConflict) {
-			return err
-		}
-	}
-	return gitx.ErrConflict
-}
-
-func (l *PoolLease) release(ctx context.Context) error {
 	m := l.pool
 	if m == nil {
 		return errors.New("pool lease has no pool")
 	}
-	state, old, err := m.load(ctx)
-	if err != nil {
-		return err
-	}
-	for i := range state.Slots {
-		slot := &state.Slots[i]
-		if slot.Path != l.Path || slot.Token != l.Token || slot.State != "active" {
-			continue
+	return m.update(ctx, func(state *poolSnapshot) error {
+		for i := range state.Slots {
+			slot := &state.Slots[i]
+			if slot.Path != l.Path || slot.Token != l.Token || slot.State != "active" {
+				continue
+			}
+			previous := *slot
+			makeIdle(slot)
+			if m.options.HoldReleased {
+				slot.PID, slot.Start, slot.Host, slot.Token = previous.PID, previous.Start, previous.Host, previous.Token
+			}
+			return nil
 		}
-		previous := *slot
-		makeIdle(slot)
-		if m.options.HoldReleased {
-			slot.PID, slot.Start, slot.Host, slot.Token = previous.PID, previous.Start, previous.Host, previous.Token
+		return fmt.Errorf("pool lease no longer owns %q: %w", l.Path, gitx.ErrConflict)
+	})
+}
+
+// update applies change to the current state and writes it, again from a fresh read when another process wrote first.
+func (m *Pool) update(ctx context.Context, change func(*poolSnapshot) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	giveUp := time.Now().Add(stateWriteWait)
+	for pause := stateRetryMin; ; pause = min(2*pause, stateRetryMax) {
+		state, old, err := m.load(ctx)
+		if err != nil {
+			return err
 		}
-		_, err := gitx.WriteJSON(ctx, m.repo, poolStateRef, state, old)
-		return err
+		if err := change(&state); err != nil {
+			return err
+		}
+		_, err = gitx.WriteJSON(ctx, m.repo, poolStateRef, state, old)
+		if !errors.Is(err, gitx.ErrConflict) || time.Now().After(giveUp) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		case <-time.After(pause):
+		}
 	}
-	return fmt.Errorf("pool lease no longer owns %q: %w", l.Path, gitx.ErrConflict)
 }
 
 // Discard removes this pool's idle, clean worktrees outside keep and drops their slots. Active slots (a live owner,
@@ -646,11 +708,7 @@ func (m *Pool) preserveSlot(ctx context.Context, path, ref string) error {
 }
 
 func (m *Pool) finishCleanup(ctx context.Context, claimed PoolSlot, remove bool) error {
-	for range 8 {
-		state, old, err := m.load(ctx)
-		if err != nil {
-			return err
-		}
+	return m.update(ctx, func(state *poolSnapshot) error {
 		index := slices.IndexFunc(state.Slots, func(s PoolSlot) bool { return s.Path == claimed.Path })
 		if index < 0 || state.Slots[index].Token != claimed.Token {
 			return fmt.Errorf("cleanup lease changed: %s", claimed.Path)
@@ -660,9 +718,6 @@ func (m *Pool) finishCleanup(ctx context.Context, claimed PoolSlot, remove bool)
 		} else {
 			makeIdle(&state.Slots[index])
 		}
-		if _, err = gitx.WriteJSON(ctx, m.repo, poolStateRef, state, old); !errors.Is(err, gitx.ErrConflict) {
-			return err
-		}
-	}
-	return ErrPoolBusy
+		return nil
+	})
 }
