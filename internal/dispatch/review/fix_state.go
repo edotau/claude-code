@@ -28,20 +28,20 @@ type LoopState struct {
 	Base          string              `json:"base,omitempty"`
 	Head          string              `json:"head,omitempty"`
 	Lane          string              `json:"lane"`
-	Target        string              `json:"target,omitempty"` // branch the fix lane lands on; a hold ends on a land there
+	Target        string              `json:"target,omitempty"`
 	WorktreeDir   string              `json:"worktree_dir"`
 	Level         string              `json:"level,omitempty"`
-	Pool          string              `json:"pool,omitempty"` // routing pool of the fixer, kept for a later release
+	Pool          string              `json:"pool,omitempty"`
 	MaxFindings   int                 `json:"max_findings,omitempty"`
 	Iteration     int                 `json:"iteration"`
 	MaxIterations int                 `json:"max_iterations"`
 	Open          []subagents.Finding `json:"open"`
 	Resolved      []string            `json:"resolved"`
 	Deferred      []subagents.Finding `json:"deferred"`
-	Held          []subagents.Finding `json:"held,omitempty"`            // wait for the task that owns HeldFor to land
-	HeldFor       []string            `json:"held_for,omitempty"`        // the next task's paths the held findings touch
-	ReviewPatchID string              `json:"review_patch_id,omitempty"` // ledger of the unlanded fix diff's review
-	FixOpen       []subagents.Finding `json:"fix_open,omitempty"`        // that review's findings; Open stays the patch's own
+	Held          []subagents.Finding `json:"held,omitempty"`
+	HeldFor       []string            `json:"held_for,omitempty"`
+	ReviewPatchID string              `json:"review_patch_id,omitempty"`
+	FixOpen       []subagents.Finding `json:"fix_open,omitempty"`
 	Restacked     []string            `json:"restacked,omitempty"`
 	LoopCompleted bool                `json:"loop_completed"`
 	Status        string              `json:"status"`
@@ -88,15 +88,9 @@ func normalizeLoopState(st LoopState, maxIter int) LoopState {
 		st.Schema = 1
 	}
 	st.MaxIterations = maxIter
-	if st.Open == nil {
-		st.Open = []subagents.Finding{}
-	}
-	if st.Resolved == nil {
-		st.Resolved = []string{}
-	}
-	if st.Deferred == nil {
-		st.Deferred = []subagents.Finding{}
-	}
+	st.Open = workflow.NonNil(st.Open)
+	st.Resolved = workflow.NonNil(st.Resolved)
+	st.Deferred = workflow.NonNil(st.Deferred)
 	st.UpdatedAt = time.Now().UTC()
 	return st
 }
@@ -104,11 +98,8 @@ func normalizeLoopState(st LoopState, maxIter int) LoopState {
 // finalizeMaxIterations defers remaining non-blocking findings past the iteration cap so tasks stay unblocked.
 func finalizeMaxIterations(state LoopState) LoopState {
 	blocking, nonBlocking := SplitBlockingFindings(state.Open, status.SeverityLow)
-	if blocking == nil {
-		blocking = []subagents.Finding{}
-	}
 	fixBlocking, fixRest := SplitBlockingFindings(state.FixOpen, status.SeverityLow)
-	state.Open, state.FixOpen = blocking, fixBlocking
+	state.Open, state.FixOpen = workflow.NonNil(blocking), fixBlocking
 	state.Deferred = append(append(state.Deferred, nonBlocking...), fixRest...)
 	state.LoopCompleted = len(blocking)+len(fixBlocking) == 0
 	state.Status = "max_iterations"
@@ -121,8 +112,7 @@ func LoopLockPath(stateDir, lane string) string {
 	return filepath.Join(stateDir, "reviews", lane+".lock")
 }
 
-// HeldLoopStates lists the repository's fix loops that still hold findings for a task that has not landed; a
-// loop started from a lane and a land run from the main checkout are one repository by their shared git directory.
+// HeldLoopStates lists pending holds across worktrees that share a Git directory.
 func HeldLoopStates(stateDir, repo string) []LoopState {
 	files, _ := filepath.Glob(filepath.Join(stateDir, "reviews", "*-loop.json"))
 	common, _ := paths.GitCommonDir(repo)

@@ -92,6 +92,10 @@ func (c *PreflightCache) Get(key string) *Preflight {
 	c.mu.RLock()
 	pre := c.entries[key]
 	c.mu.RUnlock()
+	return pre.clone()
+}
+
+func (pre *Preflight) clone() *Preflight {
 	if pre == nil {
 		return nil
 	}
@@ -105,11 +109,9 @@ func (c *PreflightCache) Put(key string, pre *Preflight) {
 	if c == nil || key == "" || pre == nil {
 		return
 	}
-	cp := *pre
-	cp.Files = slices.Clone(pre.Files)
-	cp.StaticFindings = slices.Clone(pre.StaticFindings)
+	cp := pre.clone()
 	c.mu.Lock()
-	c.entries[key] = &cp
+	c.entries[key] = cp
 	c.mu.Unlock()
 }
 
@@ -202,15 +204,11 @@ func VerdictFromFindings(findings []subagents.Finding, bar status.Severity) (str
 	open := 0
 	hasCritical := false
 	for _, f := range findings {
-		if !IsOpenFinding(f) {
+		if !IsOpenFinding(f) || !f.Severity.AtLeast(bar) {
 			continue
 		}
-		if f.Severity.AtLeast(bar) {
-			open++
-			if f.Severity == status.SeverityCritical {
-				hasCritical = true
-			}
-		}
+		open++
+		hasCritical = hasCritical || f.Severity == status.SeverityCritical
 	}
 	if hasCritical {
 		return string(status.ReviewBlock), open

@@ -112,6 +112,7 @@ func buildVerifyScope(ctx context.Context, opts VerifyOptions) (verifyScope, err
 	}
 	sc := verifyScope{root: root, all: opts.All, test: opts.Test, scope: "all"}
 	if opts.All {
+		sc.goPkgs = []string{"./..."}
 		sc.modsTouched = fileExists(filepath.Join(root, "mods", "tsconfig.json"))
 		sc.layersHit = true
 		return sc, nil
@@ -204,7 +205,7 @@ func planVerifyRunners(sc verifyScope) []func(context.Context) VerifyCheck {
 	if sc.all || len(sc.goFiles) > 0 {
 		runs = append(runs, func(ctx context.Context) VerifyCheck { return checkGofmt(ctx, sc) })
 	}
-	if sc.all || len(sc.goPkgs) > 0 {
+	if len(sc.goPkgs) > 0 {
 		runs = append(runs,
 			func(ctx context.Context) VerifyCheck {
 				return runCmdCheck(ctx, "build", sc.root, "go", "build", "./...")
@@ -224,7 +225,7 @@ func planVerifyRunners(sc verifyScope) []func(context.Context) VerifyCheck {
 	if sc.modsTouched && fileExists(filepath.Join(sc.root, "mods", "tsconfig.json")) {
 		runs = append(runs, func(ctx context.Context) VerifyCheck { return checkModsTSC(ctx, sc) })
 	}
-	if sc.test && (sc.all || len(sc.goPkgs) > 0) {
+	if sc.test && len(sc.goPkgs) > 0 {
 		runs = append(runs, func(ctx context.Context) VerifyCheck { return checkGoTest(ctx, sc) })
 	}
 	return runs
@@ -251,19 +252,11 @@ func checkGofmt(ctx context.Context, sc verifyScope) VerifyCheck {
 }
 
 func checkGoVet(ctx context.Context, sc verifyScope) VerifyCheck {
-	targets := sc.goPkgs
-	if sc.all {
-		targets = []string{"./..."}
-	}
-	return runCmdCheck(ctx, "vet", sc.root, "go", append([]string{"vet"}, targets...)...)
+	return runCmdCheck(ctx, "vet", sc.root, "go", append([]string{"vet"}, sc.goPkgs...)...)
 }
 
 func checkGoTest(ctx context.Context, sc verifyScope) VerifyCheck {
-	targets := sc.goPkgs
-	if sc.all {
-		targets = []string{"./..."}
-	}
-	return runCmdCheck(ctx, "test", sc.root, "go", append([]string{"test", "-race"}, targets...)...)
+	return runCmdCheck(ctx, "test", sc.root, "go", append([]string{"test", "-race"}, sc.goPkgs...)...)
 }
 
 func checkGraph(ctx context.Context, sc verifyScope) VerifyCheck {

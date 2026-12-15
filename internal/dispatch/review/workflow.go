@@ -29,11 +29,10 @@ type RunState struct {
 	Current    subagents.ReviewRound
 	Judgments  []Judgment
 	Stopped    bool
-	CarryNote  string // open findings of the ledger this one supersedes, appended to each reviewer's instructions
+	CarryNote  string
 }
 
-// NewWorkflow composes review as a reusable workflow.SubWorkflow: synchronous diff/sharding/ledger preparation
-// followed by a LoopOrchestrator whose rounds run reviewers concurrently.
+// NewWorkflow prepares the diff, shards and ledger before running concurrent reviewers per round.
 func NewWorkflow(cfg Config) *workflow.SubWorkflow[RunState] {
 	rounds := newReviewRoundsWorkflow(cfg.Rounds)
 	return workflow.NewSubWorkflow("review", workflow.FuncWorkflow("review", func(ctx context.Context, st RunState) (RunState, error) {
@@ -257,7 +256,6 @@ func skippedHedgedResult(p ReviewPrompt) reviewResult {
 // reviewerScheduler enforces a work-conserving bulkhead across reviewer families while preferring unjudged shards.
 type reviewerScheduler struct {
 	mu        sync.Mutex
-	total     int
 	reviewers int
 	shards    int
 	workers   int
@@ -274,7 +272,7 @@ func newReviewerScheduler(total, reviewers, shards, workers int) *reviewerSchedu
 		rem[r] = shards
 	}
 	return &reviewerScheduler{
-		total: total, reviewers: reviewers, shards: shards, workers: workers,
+		reviewers: reviewers, shards: shards, workers: workers,
 		taken: make([]bool, total), rem: rem, inFlight: make([]int, reviewers), activeRev: reviewers,
 	}
 }
@@ -285,16 +283,13 @@ func (s *reviewerScheduler) acquire(h *hedge) (idx, rev, shard int, ok bool) {
 	if s.activeRev == 0 {
 		return 0, 0, 0, false
 	}
+	capSlots := s.workers
+	if s.workers > 1 && s.activeRev > 1 {
+		capSlots--
+	}
 	for offset := range s.reviewers {
 		r := (s.turn + offset) % s.reviewers
-		if s.rem[r] == 0 {
-			continue
-		}
-		capSlots := s.workers
-		if s.workers > 1 && s.activeRev > 1 {
-			capSlots = s.workers - 1
-		}
-		if s.inFlight[r] >= capSlots {
+		if s.rem[r] == 0 || s.inFlight[r] >= capSlots {
 			continue
 		}
 		sh := s.pickShardLocked(r, h)

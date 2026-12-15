@@ -184,7 +184,6 @@ func collectUniqueVerifyRels(repo string, findings []subagents.Finding) []string
 	seen := make(map[string]bool, len(findings))
 	rels := make([]string, 0, len(findings))
 	for _, f := range findings {
-		// An embedded line break would add a cat-file output line and void the line-count check for every finding.
 		if rel, ok := safeRepoRelSlash(repo, f.File); ok && !seen[rel] && !strings.ContainsAny(rel, "\r\n") {
 			seen[rel] = true
 			rels = append(rels, rel)
@@ -268,7 +267,6 @@ func decodeBatchBlobStream(raw []byte, blobs []batchBlobMeta) map[string][]strin
 			break
 		}
 		fields := strings.Fields(string(raw[pos:nl]))
-		// A "<oid> missing" header has no body; skip it so the blobs after it still decode.
 		if len(fields) == 2 && fields[1] == "missing" {
 			pos = nl + 1
 			continue
@@ -405,9 +403,6 @@ var loadReviewVerify = sync.OnceValues(func() (jev.Contract, error) {
 func VerifyFindings(
 	ctx context.Context, client *jev.Client, snippets map[string]string, findings []subagents.Finding,
 ) []VerifiedFinding {
-	if len(findings) == 0 {
-		return []VerifiedFinding{}
-	}
 	windows := make([]codeWindow, len(findings))
 	for i, f := range findings {
 		s := snippetFor(snippets, f)
@@ -529,7 +524,6 @@ func verifyOne(
 	}
 	matchAns, hasMatch := resp.Answers["code_matches_claim"]
 	if !hasMatch {
-		// Fail open when code_matches_claim is missing so malformed replies do not flag findings via 1-0.
 		return VerifiedFinding{Finding: f}
 	}
 	bugAns, hasBug := resp.Answers["correctness_bug"]

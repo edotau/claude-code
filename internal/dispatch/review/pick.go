@@ -157,32 +157,29 @@ func judge(round subagents.ReviewRound, bar status.Severity) status.ReviewVerdic
 }
 
 func judgeRound(round subagents.ReviewRound, bar status.Severity, settled map[ids.FindingID]bool) status.ReviewVerdict {
-	for _, finding := range round.Findings {
-		if !settled[finding.ID] && finding.Resolution == status.ResolutionOpen && finding.Severity.AtLeast(bar) {
-			return status.ReviewFixRequired
-		}
+	if roundHasOpen(round, bar, settled) {
+		return status.ReviewFixRequired
+	}
+	if len(round.Reviewers) == 0 {
+		return status.ReviewUnjudged
 	}
 	for _, shard := range round.Coverage {
 		if len(shard.Families) < shard.Required {
 			return status.ReviewUnjudged
 		}
 	}
-	if len(round.Coverage) > 0 && round.Coverage[0].Quorum && len(round.Reviewers) > 0 {
+	if len(round.Coverage) > 0 && round.Coverage[0].Quorum {
 		return status.ReviewShip
 	}
 	judged := make(map[string]bool, len(round.Reviewers))
 	for _, run := range round.Reviewers {
 		judged[run.Shard] = judged[run.Shard] || run.Status == status.ReviewerJudged
 	}
-	// Every scheduled reviewer must have judged, except a hedged one whose shard another reviewer judged.
 	for _, run := range round.Reviewers {
 		covered := run.Status == status.ReviewerHedged && judged[run.Shard]
 		if run.Status != status.ReviewerJudged && !covered {
 			return status.ReviewUnjudged
 		}
-	}
-	if len(round.Reviewers) == 0 {
-		return status.ReviewUnjudged
 	}
 	return status.ReviewShip
 }

@@ -46,11 +46,11 @@ type Config struct {
 	FinalPhase      bool
 	Concurrency     int
 	ReviewerTimeout time.Duration
-	HedgeGrace      time.Duration // wait for other reviewers once every shard is judged; zero means ReviewerTimeSlow
+	HedgeGrace      time.Duration
 	Limiter         func(context.Context) (func(), error)
 	StaticFindings  []subagents.Finding
 	Pool            route.Pool
-	Check           *graph.CheckReport // the static pre-pass's layer check, reused so the context step does not repeat it
+	Check           *graph.CheckReport
 	OnEvent         func(ReviewEvent)
 	StateDir        string
 	Owner           ids.TaskRef
@@ -103,7 +103,6 @@ type reviewResult struct {
 
 // Run stops on open findings so the main session can fix them, then request one FinalPhase verification round.
 func Run(ctx context.Context, cfg Config) (subagents.Review, error) {
-	// An interrupt must cancel ctx, not kill the process, so each reviewer dispatch records canceled instead of lost.
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	state, err := NewWorkflow(cfg).Dispatch(ctx, RunState{Config: cfg})
@@ -129,7 +128,6 @@ func prepare(ctx context.Context, cfg Config) (Config, error) {
 	if err != nil {
 		return cfg, err
 	}
-	// Pin both refs before context assembly; moving a branch must not give the receipt a different patch.
 	cfg.Base, err = gitx.RevParse(ctx, cfg.Repo, cfg.Base+"^{commit}")
 	if err != nil {
 		return cfg, fmt.Errorf("review base: %w", err)
@@ -244,13 +242,11 @@ func runReviewer(ctx context.Context, exec ReviewerExec, prompt ReviewPrompt, st
 			findings, verdict, err = Parse(output.Text)
 			findings, verdict = reopenUnchanged(findings, verdict, output.Changed)
 		}
-		// A parse that succeeded is kept even if ctx ended just after; those findings are finished and paid for.
 		if err != nil {
 			ctxErr := ctx.Err()
 			joined := errors.Join(err, ctxErr)
 			result.judgment.Error = joined.Error()
 			result.canceledByCtx = errors.Is(ctxErr, context.Canceled)
-			// A reviewer that ran out its time is not asked again; the second attempt only doubled the wait.
 			if errors.Is(joined, context.DeadlineExceeded) || errors.Is(joined, context.Canceled) {
 				break
 			}
@@ -323,10 +319,8 @@ func priorOpen(ledger Ledger) bool {
 		settled[finding.ID] = finding.Resolution != status.ResolutionOpen
 	}
 	for _, round := range ledger.Rounds {
-		for _, finding := range round.Findings {
-			if !settled[finding.ID] && finding.Resolution == status.ResolutionOpen && finding.Severity.AtLeast(ledger.Bar) {
-				return true
-			}
+		if roundHasOpen(round, ledger.Bar, settled) {
+			return true
 		}
 	}
 	return false
@@ -416,13 +410,6 @@ func packOrdered(files []gitx.FileDiff) []DiffShard {
 	var current DiffShard
 	for _, file := range files {
 		dir := path.Dir(fileKey(file))
-		if sz := fileRawLen(file); sz <= DefaultShardBytes {
-			if len(current.Files) > 0 && sz > DefaultShardBytes-current.Bytes {
-				shards, current = append(shards, current), DiffShard{}
-			}
-			current.add(dir, file)
-			continue
-		}
 		for _, part := range splitFile(file, DefaultShardBytes) {
 			sz := fileRawLen(part)
 			if len(current.Files) > 0 && sz > DefaultShardBytes-current.Bytes {

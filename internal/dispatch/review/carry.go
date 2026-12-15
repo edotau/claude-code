@@ -15,15 +15,13 @@ import (
 	"github.com/edotau/claude-code/internal/tools/gitx"
 )
 
-// carryClaimRunes bounds one carried claim in the reviewer brief. The count is not capped: the earlier ledger is
-// marked superseded as a whole, so a finding left out of the brief would never be checked again.
+// carryClaimRunes limits each claim in the brief, not the number of findings.
 const carryClaimRunes = 240
 
-// withCarry links a ledger to the one an earlier head of the same change left open, and briefs the reviewers with
-// those findings: a fix commit changes the patch id, so without the link the old findings are never looked at again.
+// withCarry briefs reviewers on open findings from an earlier head of the same change.
 func (st RunState) withCarry(ctx context.Context) RunState {
 	if st.Config.NoLLM {
-		return st // static findings are recomputed; only a reviewer can say whether a carried one still holds
+		return st
 	}
 	var prev Ledger
 	found := false
@@ -55,7 +53,7 @@ func predecessorLedger(ctx context.Context, cfg Config, patchID string) (Ledger,
 		if id == patchID {
 			continue
 		}
-		prev, ok, err := ReadLedger(stateDir, id) // a loop state or lock beside the ledgers fails the id check
+		prev, ok, err := ReadLedger(stateDir, id)
 		if err != nil || !ok || prev.Repo != cfg.Repo || prev.Base != cfg.Base || prev.Head == cfg.Head {
 			continue
 		}
@@ -69,8 +67,7 @@ func predecessorLedger(ctx context.Context, cfg Config, patchID string) (Ledger,
 	return best, found
 }
 
-// unsettledOpen lists a ledger's open findings, once each, in the order they were raised. Findings below the bar
-// are included: the ledger is superseded as a whole, so one left behind could no longer be fixed from it.
+// unsettledOpen lists distinct open findings in ledger order, including those below the bar.
 func unsettledOpen(ledger Ledger) []subagents.Finding {
 	done := settledIDs(ledger.Settled)
 	seen := map[ids.FindingID]bool{}
@@ -103,7 +100,6 @@ func carryNote(open []subagents.Finding) string {
 // handOn marks the earlier ledger as superseded once a judged round of the new one has re-checked its findings.
 func (st RunState) handOn() error {
 	prevID := st.Ledger.Supersedes
-	// No note means no reviewer saw the earlier findings this run (a static-only rerun), so nothing was re-checked.
 	if prevID == "" || st.CarryNote == "" || st.Current.Verdict == status.ReviewUnjudged {
 		return nil
 	}

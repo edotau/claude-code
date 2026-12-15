@@ -79,12 +79,12 @@ func (r *ReviewContext) query(ctx context.Context, q graph.Querier) error {
 		return fmt.Errorf("review impact: %w", err)
 	}
 	if r.Check != nil {
-		return nil // the caller's static pre-pass already ran this layer check
+		return nil
 	}
 	check, err := q.Query(ctx, graph.Query{Op: graph.OpCheck, Root: r.Repo, ReadOnlySync: true})
 	r.Check = check.Check
 	r.Notes = append(r.Notes, check.Notes...)
-	if noRules := (*graph.NoRulesError)(nil); errors.As(err, &noRules) { // reviewed without the layer check
+	if noRules := (*graph.NoRulesError)(nil); errors.As(err, &noRules) {
 		r.Check = &graph.CheckReport{}
 		r.Notes = append(r.Notes, "layer check skipped: the repository has no layers.toml")
 		return nil
@@ -261,7 +261,6 @@ func (idx *annotationIndex) indexQuality(
 func (idx annotationIndex) annotateDiff(
 	diff gitx.FileDiff, root string, impact graph.Result, origins map[graph.NodeID]string, check *graph.CheckReport,
 ) FileContext {
-	// Renames with distinct OldPath and NewPath preserve exact input slice order via direct scan.
 	if diff.OldPath != "" && diff.NewPath != "" && diff.OldPath != diff.NewPath {
 		return annotateFile(diff, root, impact, origins, check)
 	}

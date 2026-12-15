@@ -41,11 +41,6 @@ func validResolution(finding subagents.Finding, resolution status.Resolution, ci
 	if resolution == status.ResolutionContest && !validCitation(cite) {
 		return errors.New("settle: contest requires a repository-relative file:line citation")
 	}
-	return validDebt(finding, resolution, reason)
-}
-
-func validDebt(finding subagents.Finding, resolution status.Resolution, reason string) error {
-	// R39: test work is not a techdebt filing; ambiguous test-related claims must use another resolution.
 	if resolution == status.ResolutionTechdebt && testWork.MatchString(finding.Claim+" "+reason) {
 		return errors.New("settle: R39 forbids filing missing tests as techdebt")
 	}

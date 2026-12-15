@@ -120,7 +120,7 @@ func nextChunk(text string) (chunk, rest string, err error) {
 	}
 	end := scanJSONObjectEnd(text)
 	if end <= 0 {
-		return text, "", nil // parseJSON reports the syntax error
+		return text, "", nil
 	}
 	return text[:end], text[end:], nil
 }

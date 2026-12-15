@@ -260,7 +260,6 @@ func splitHunk(h gitx.Hunk, budget int) []gitx.Hunk {
 	var pieces []gitx.Hunk
 	var lines []string
 	used := 0
-	// Reserve four machine-width integers so rewritten headers cannot push an otherwise fitting fragment over budget.
 	headerBytes := len(hunkSuffix(h.Header)) + 4*20 + len("@@ -, +, @@\n")
 	for i := 0; i < len(h.Lines); {
 		end := i + 1

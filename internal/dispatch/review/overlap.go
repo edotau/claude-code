@@ -10,6 +10,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/tools/codegraph/layers"
+	"github.com/edotau/claude-code/internal/workflow"
 )
 
 const overlapFilePrefix = "file:"
@@ -33,19 +34,21 @@ type OverlapSplit struct {
 	Overlaps         []graph.Overlap     `json:"overlaps"`
 }
 
-// SplitFindingsWithOverlap holds non-blocking findings that overlap NextFiles (direct path match or 1-hop
-// graph.OpOverlaps) until that task lands, so the fix never runs ahead of it; Enabled false keeps severity gating.
+// SplitFindingsWithOverlap holds async fixes on direct or one-hop overlaps when enabled.
 func SplitFindingsWithOverlap(ctx context.Context, in OverlapInput) OverlapSplit {
 	blocking, async := SplitBlockingFindings(in.Findings, in.Bar)
 	out := OverlapSplit{
-		Blocking:         nonNilFindings(blocking),
-		Async:            nonNilFindings(async),
+		Blocking:         workflow.NonNil(blocking),
+		Async:            workflow.NonNil(async),
 		Held:             []subagents.Finding{},
 		OverlappingFiles: []string{},
 		Overlaps:         []graph.Overlap{},
 	}
+	if !in.Enabled || len(async) == 0 {
+		return out
+	}
 	nextFiles := normalizePaths(in.NextFiles)
-	if !in.Enabled || len(async) == 0 || len(nextFiles) == 0 {
+	if len(nextFiles) == 0 {
 		return out
 	}
 	asyncFiles := uniqueFindingFiles(async)
@@ -54,7 +57,7 @@ func SplitFindingsWithOverlap(ctx context.Context, in OverlapInput) OverlapSplit
 	for f := range graphHits {
 		hits[f] = true
 	}
-	out.Overlaps = nonNilOverlaps(overlaps)
+	out.Overlaps = workflow.NonNil(overlaps)
 	return partitionByOverlap(out, async, hits)
 }
 
@@ -70,8 +73,8 @@ func partitionByOverlap(out OverlapSplit, async []subagents.Finding, hits map[st
 		}
 		remAsync = append(remAsync, f)
 	}
-	out.Async = nonNilFindings(remAsync)
-	out.Held = nonNilFindings(held)
+	out.Async = workflow.NonNil(remAsync)
+	out.Held = workflow.NonNil(held)
 	for f := range fileSet {
 		out.OverlappingFiles = append(out.OverlappingFiles, f)
 	}
@@ -96,7 +99,7 @@ func queryGraphOverlaps(
 		NoHistory: true, ReadOnlySync: true, Tasks: tasks,
 	}.Normalized())
 	if err != nil {
-		return hits, nil // R40 fail-open: cold/unavailable index never blocks reviews
+		return hits, nil
 	}
 	var matched []graph.Overlap
 	for _, ov := range res.Overlaps {
@@ -183,18 +186,4 @@ func normalizePath(p string) string {
 	}
 	p = filepath.ToSlash(filepath.Clean(p))
 	return strings.TrimPrefix(p, "./")
-}
-
-func nonNilFindings(in []subagents.Finding) []subagents.Finding {
-	if in == nil {
-		return []subagents.Finding{}
-	}
-	return in
-}
-
-func nonNilOverlaps(in []graph.Overlap) []graph.Overlap {
-	if in == nil {
-		return []graph.Overlap{}
-	}
-	return in
 }

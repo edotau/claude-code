@@ -88,12 +88,15 @@ func LedgersByOwner(stateDir string, ref ids.TaskRef) ([]Ledger, error) {
 	var errs []error
 	for _, file := range files {
 		patchID := strings.TrimSuffix(filepath.Base(file), ".json")
-		ledger, _, err := ReadLedger(stateDir, patchID)
+		if strings.HasSuffix(patchID, "-loop") {
+			continue
+		}
+		ledger, exists, err := ReadLedger(stateDir, patchID)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", file, err))
 			continue
 		}
-		if ledger.Trace.Owner == ref {
+		if exists && ledger.Trace.Owner == ref {
 			out = append(out, ledger)
 		}
 	}
@@ -265,8 +268,7 @@ func removedWorktreeMatchesRepo(gone, live string) bool {
 
 // rebarLedger updates ledger.Bar and re-judges prior decided rounds against the new severity bar.
 func rebarLedger(ledger *Ledger, bar status.Severity) {
-	if ledger.Bar == bar || len(ledger.Rounds) == 0 {
-		ledger.Bar = bar
+	if ledger.Bar == bar {
 		return
 	}
 	ledger.Bar = bar

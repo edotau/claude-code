@@ -83,8 +83,7 @@ func allNonEmptyVecs(vecs [][]float32, want int) bool {
 	return true
 }
 
-// prefilterDedupePairs ranks same-file pairs by cosine, auto-dropping near-identical claims and skipping unrelated
-// pairs before querying Jev. Fails open to buildPairs whenever embeddings are unavailable.
+// prefilterDedupePairs filters by cosine similarity or falls back to buildPairs without embeddings.
 func prefilterDedupePairs(ctx context.Context, contract jev.Contract, g fileGroup) ([]indexPair, []int) {
 	vecs := embedFindings(ctx, g.findings)
 	if len(vecs) != len(g.findings) {

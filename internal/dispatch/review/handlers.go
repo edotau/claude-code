@@ -184,10 +184,7 @@ func runReviewTriageBuiltin(ctx context.Context, in TriageIn, q graph.Querier) (
 	if err != nil {
 		return TriageOut{}, err
 	}
-	maxF := in.MaxFindings
-	if maxF == 0 {
-		maxF = DefaultMaxFindings
-	}
+	maxF := cmp.Or(in.MaxFindings, DefaultMaxFindings)
 	repo, _ := workflow.RepoRoot(in.Repo)
 	triaged := workflow.NonNil(TriageAndVerifyInRepo(
 		ctx, OpenOptInJev(paths.StateDir()), repo, in.Head, in.Findings, bar, maxF,
@@ -233,16 +230,13 @@ func runReviewRunBuiltin(
 	if err != nil {
 		return RunOut{}, err
 	}
-	maxF := in.MaxFindings
-	if maxF == 0 {
-		maxF = DefaultMaxFindings
-	}
+	maxF := cmp.Or(in.MaxFindings, DefaultMaxFindings)
 	cfg := Config{
 		Repo: in.Repo, Base: in.Base, Head: in.Head, AuthorFamily: in.AuthorFamily,
 		Bar: bar, MaxFindings: maxF, Families: in.Families, Focus: in.Focus, Pool: route.Pool(in.Pool),
 		Quorum: in.Quorum, RequireAll: in.RequireAll,
 		Rounds: in.Rounds, NoLLM: in.NoLLM, FinalPhase: in.Final,
-		ReviewerTimeout: ReviewerTimeSlow, // the longest typed reviewer time; RunReview applies each agent's own
+		ReviewerTimeout: ReviewerTimeSlow,
 		Limiter:         workflow.LimiterFromContext(ctx),
 		OnEvent: func(ev ReviewEvent) {
 			workflow.EmitEvent(ctx, workflow.StreamEvent{
@@ -304,7 +298,7 @@ func collectLayerViolations(ctx context.Context, repo string, files []string, q 
 	}
 	res, err := q.Query(ctx, graph.Query{Op: graph.OpCheck, Root: repo}.Normalized())
 	if noRules := (*graph.NoRulesError)(nil); errors.As(err, &noRules) {
-		return nil, nil // the review context notes the skipped layer check
+		return nil, nil
 	}
 	if err != nil {
 		return []subagents.Finding{{

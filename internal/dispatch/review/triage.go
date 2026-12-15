@@ -61,9 +61,6 @@ func ReviewOutputSchema() json.RawMessage {
 
 // Triage deduplicates nearby findings on the same file, orders highest severity first, and caps to maxFindings.
 func Triage(findings []subagents.Finding, bar status.Severity, maxFindings int) []subagents.Finding {
-	if len(findings) == 0 {
-		return []subagents.Finding{}
-	}
 	ordered := filterFindingsByBar(findings, bar)
 	if len(ordered) == 0 {
 		return []subagents.Finding{}
@@ -73,10 +70,27 @@ func Triage(findings []subagents.Finding, bar status.Severity, maxFindings int) 
 	if maxFindings > 0 {
 		capacity = min(capacity, maxFindings)
 	}
-	if capacity <= 16 {
-		return dedupeLinear(ordered, capacity, maxFindings)
+	var byFile map[string][]int
+	if capacity > 16 {
+		byFile = make(map[string][]int, 16)
 	}
-	return dedupeIndexed(ordered, capacity, maxFindings)
+	deduped := make([]subagents.Finding, 0, capacity)
+	for _, f := range ordered {
+		if byFile == nil && duplicateFinding(deduped, f) {
+			continue
+		}
+		if byFile != nil {
+			if duplicateInPositions(deduped, byFile[f.File], f) {
+				continue
+			}
+			byFile[f.File] = append(byFile[f.File], len(deduped))
+		}
+		deduped = append(deduped, f)
+		if len(deduped) == capacity {
+			break
+		}
+	}
+	return deduped
 }
 
 func filterFindingsByBar(findings []subagents.Finding, bar status.Severity) []subagents.Finding {
@@ -100,36 +114,6 @@ func compareFindings(a, b subagents.Finding) int {
 		return c
 	}
 	return cmp.Compare(a.Line, b.Line)
-}
-
-func dedupeLinear(ordered []subagents.Finding, capacity, maxFindings int) []subagents.Finding {
-	deduped := make([]subagents.Finding, 0, capacity)
-	for _, f := range ordered {
-		if duplicateFinding(deduped, f) {
-			continue
-		}
-		deduped = append(deduped, f)
-		if len(deduped) == maxFindings {
-			break
-		}
-	}
-	return deduped
-}
-
-func dedupeIndexed(ordered []subagents.Finding, capacity, maxFindings int) []subagents.Finding {
-	deduped := make([]subagents.Finding, 0, capacity)
-	byFile := make(map[string][]int, 16)
-	for _, f := range ordered {
-		if duplicateInPositions(deduped, byFile[f.File], f) {
-			continue
-		}
-		byFile[f.File] = append(byFile[f.File], len(deduped))
-		deduped = append(deduped, f)
-		if len(deduped) == maxFindings {
-			break
-		}
-	}
-	return deduped
 }
 
 func duplicateInPositions(kept []subagents.Finding, positions []int, cand subagents.Finding) bool {
@@ -356,16 +340,13 @@ func refreshSettledVerdict(ledger *Ledger) {
 		return
 	}
 	last := &ledger.Rounds[len(ledger.Rounds)-1]
-	prefix := fmt.Sprintf("round %d interrupted:", last.N)
-	for _, note := range ledger.Notes {
-		if strings.HasPrefix(note, prefix) {
-			if judgeRound(*last, ledger.Bar, settledIDs(ledger.Settled)) == status.ReviewShip {
-				last.Verdict = status.ReviewUnjudged
-			}
-			return
-		}
-	}
 	verdict := judgeRound(*last, ledger.Bar, settledIDs(ledger.Settled))
+	if roundInterrupted(ledger.Notes, last.N) {
+		if verdict == status.ReviewShip {
+			last.Verdict = status.ReviewUnjudged
+		}
+		return
+	}
 	if verdict == status.ReviewShip && priorOpen(*ledger) {
 		verdict = status.ReviewFixRequired
 	}

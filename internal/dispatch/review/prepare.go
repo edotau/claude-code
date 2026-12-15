@@ -354,11 +354,8 @@ func ResolveReviewerCount(requested int, explicitFamilies, files []string) int {
 		return requested
 	}
 	for _, f := range files {
-		lower := strings.ToLower(filepath.ToSlash(f))
-		for _, marker := range securityPathMarkers {
-			if strings.Contains(lower, marker) {
-				return 2
-			}
+		if contextTouchesSecurityPath(filepath.ToSlash(f)) {
+			return 2
 		}
 	}
 	return 1
