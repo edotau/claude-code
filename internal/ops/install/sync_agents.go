@@ -156,6 +156,40 @@ func syncAntigravitySkillsManifest(o Options, home string, dryRun bool) *Step {
 	return applyHarnessConfigStep(o, "antigravity-skills", path, have, want, os.IsNotExist(readErr), 0o644, dryRun)
 }
 
+// retiredRules names rule files that were folded into another; sync removes their per-agent copies.
+var retiredRules = []string{"hooks"}
+
+// retireHarnessFiles removes harness-written copies that no longer have a source, then any folder they leave empty.
+func retireHarnessFiles(o Options, name, reason string, files []string, dryRun bool) []Step {
+	var steps []Step
+	for _, f := range files {
+		if s := retireFile(o, name, f, reason, dryRun); s != nil {
+			steps = append(steps, *s)
+			if !dryRun {
+				_ = os.Remove(filepath.Dir(f))
+				_ = os.Remove(filepath.Dir(filepath.Dir(f)))
+			}
+		}
+	}
+	return steps
+}
+
+// retiredUnder lists each retired name's file under dir, built by layout, skipping names that are live again.
+func retiredUnder(dir string, names []string, live func(string) bool, layout func(string) string) []string {
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		if !live(n) {
+			out = append(out, filepath.Join(dir, layout(n)))
+		}
+	}
+	return out
+}
+
+// liveRule reports whether rules/<name>.md exists under root.
+func liveRule(root string) func(string) bool {
+	return func(n string) bool { _, err := os.Stat(filepath.Join(root, "rules", n+".md")); return err == nil }
+}
+
 type ruleManifest struct {
 	Overrides map[string]struct {
 		Tier  string   `json:"tier"`
@@ -202,7 +236,8 @@ func syncAntigravityRules(o Options, root, home string, dryRun bool) []Step {
 		usedBytes += len(doc)
 		steps = append(steps, writeProjectedFile(o, "antigravity-rule", filepath.Join(dstDir, e.Name()), doc, dryRun))
 	}
-	return steps
+	old := retiredUnder(dstDir, retiredRules, liveRule(root), func(n string) string { return n + ".md" })
+	return append(steps, retireHarnessFiles(o, "retire-antigravity-rule", "rule folded into another", old, dryRun)...)
 }
 
 // retireDeadSkillLinks removes ~/.agents/skills links into root/skills whose skill was deleted or moved, so agents
@@ -610,7 +645,8 @@ func syncCopilotInstructions(o Options, root string, dryRun bool) []Step {
 		}
 		steps = append(steps, writeProjectedFile(o, "copilot-instruction", filepath.Join(dstDir, stem+suffix), doc, dryRun))
 	}
-	return steps
+	old := retiredUnder(dstDir, retiredRules, liveRule(root), func(n string) string { return n + suffix })
+	return append(steps, retireHarnessFiles(o, "retire-copilot-instruction", "rule folded into another", old, dryRun)...)
 }
 
 // retireCopilotSkillLinks removes $COPILOT_HOME/skills links that repeat a harness skill ~/.agents/skills serves.
@@ -721,7 +757,8 @@ func syncOpencodeCommands(o Options, bin string, dryRun bool) []Step {
 	for _, cmd := range vendorcfg.ProjectOpencodeCommands(bin) {
 		steps = append(steps, writeProjectedFile(o, "opencode-command", filepath.Join(dstDir, cmd.File), cmd.Data, dryRun))
 	}
-	return steps
+	old := retiredUnder(dstDir, vendorcfg.RetiredHarnessCommands, vendorcfg.IsHarnessCommand, func(n string) string { return n + ".md" })
+	return append(steps, retireHarnessFiles(o, "retire-opencode-command", "command renamed or dropped", old, dryRun)...)
 }
 
 // syncCopilotCommands writes explicit-only harness slash-command skills under $COPILOT_HOME/skills/<name>/SKILL.md.
@@ -736,7 +773,8 @@ func syncCopilotCommands(o Options, bin string, dryRun bool) []Step {
 		path := filepath.Join(dstDir, cmd.Name, cmd.File)
 		steps = append(steps, writeProjectedFile(o, "copilot-command", path, cmd.Data, dryRun))
 	}
-	return steps
+	old := retiredUnder(dstDir, vendorcfg.RetiredHarnessCommands, vendorcfg.IsHarnessCommand, func(n string) string { return filepath.Join(n, "SKILL.md") })
+	return append(steps, retireHarnessFiles(o, "retire-copilot-command", "command renamed or dropped", old, dryRun)...)
 }
 
 // syncCodexCommands writes explicit-only harness slash-command skills under $CODEX_HOME/skills/<name>/.
@@ -752,7 +790,9 @@ func syncCodexCommands(o Options, bin string, dryRun bool) []Step {
 		steps = append(steps, writeProjectedFile(o, "codex-command", filepath.Join(dir, "SKILL.md"), sk.SkillMD, dryRun))
 		steps = append(steps, writeProjectedFile(o, "codex-command-meta", filepath.Join(dir, "agents", "openai.yaml"), sk.AgentYAML, dryRun))
 	}
-	return steps
+	meta := retiredUnder(dstDir, vendorcfg.RetiredHarnessCommands, vendorcfg.IsHarnessCommand, func(n string) string { return filepath.Join(n, "agents", "openai.yaml") })
+	old := append(meta, retiredUnder(dstDir, vendorcfg.RetiredHarnessCommands, vendorcfg.IsHarnessCommand, func(n string) string { return filepath.Join(n, "SKILL.md") })...)
+	return append(steps, retireHarnessFiles(o, "retire-codex-command", "command renamed or dropped", old, dryRun)...)
 }
 
 // syncOpencodeInstructions references the core rule files from opencode's instructions array: live paths, no copies.

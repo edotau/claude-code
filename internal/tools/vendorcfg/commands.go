@@ -3,6 +3,7 @@ package vendorcfg
 import (
 	"bytes"
 	"cmp"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -31,6 +32,9 @@ type CodexProjectedSkill struct {
 	SkillMD   []byte
 	AgentYAML []byte
 }
+
+// RetiredHarnessCommands names harness commands that were renamed or dropped; sync removes their old copies.
+var RetiredHarnessCommands = []string{"verify"}
 
 var harnessCommands = []HarnessCommand{
 	{
@@ -121,6 +125,11 @@ var harnessCommands = []HarnessCommand{
 			"- Otherwise: spawn a background dispatch with `{{BIN}} agents dispatch --background` forwarding any allowlisted flags (`--agent`, `--pool`, `--provider`, `--profile`, `--model`, `--tier`, `--effort`, `--runner`, `--workdir`) before `-- <task>`.\n\n" +
 			"Report the dispatch id, route, or running dispatch list.",
 	},
+}
+
+// IsHarnessCommand reports whether name is a current harness command.
+func IsHarnessCommand(name string) bool {
+	return slices.ContainsFunc(harnessCommands, func(c HarnessCommand) bool { return c.Name == name })
 }
 
 func commandBinary(bin string) string {
