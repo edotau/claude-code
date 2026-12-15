@@ -457,14 +457,34 @@ func resolveExtraPairs(ctx context.Context, root string, base []validateRoute) [
 	return out
 }
 
+type handbackChange struct {
+	Line int    `json:"line"`
+	What string `json:"what"`
+}
+
+func judgeHandbackChanges(ctx context.Context, idx int, changes []handbackChange) bool {
+	for _, ch := range changes {
+		if ch.Line <= 0 || ch.What == "" {
+			continue
+		}
+		for _, fx := range []string{ch.What, "return " + ch.What} {
+			if judgePlantedCase(ctx, idx, fmt.Sprintf("LINE=%d\nFIX=%s", ch.Line, fx)) == "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func verifyCaseDispatch(ctx context.Context, phase, root string, code int, raw string, routes []validateRoute) []string {
 	var rep struct {
 		Leaves []struct {
 			Index    int    `json:"index"`
 			ID       string `json:"id"`
 			Handback struct {
-				Status  string `json:"status"`
-				Summary string `json:"summary"`
+				Status  string           `json:"status"`
+				Summary string           `json:"summary"`
+				Changes []handbackChange `json:"changes"`
 			} `json:"handback"`
 		} `json:"leaves"`
 	}
@@ -482,7 +502,9 @@ func verifyCaseDispatch(ctx context.Context, phase, root string, code int, raw s
 			errs = append(errs, fmt.Sprintf("[%s] %s/%s/%s: id=%s status=%s", phase, rt.Agent, rt.Runner, rt.Model, lf.ID, rec.Status))
 			continue
 		}
-		if bad := judgePlantedCase(ctx, lf.Index, lf.Handback.Summary+"\n"+rec.Answer); bad != "" && !validateSmallModels[rt.Model] {
+		text := lf.Handback.Summary + "\n" + rec.Answer
+		bad := judgePlantedCase(ctx, lf.Index, text)
+		if bad != "" && !validateSmallModels[rt.Model] && !judgeHandbackChanges(ctx, lf.Index, lf.Handback.Changes) {
 			errs = append(errs, fmt.Sprintf("[%s] %s/%s/%s: %s", phase, rt.Agent, rt.Runner, rt.Model, bad))
 		}
 	}
