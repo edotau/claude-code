@@ -9,14 +9,25 @@ import (
 // homeName is the plans folder for work outside any repository.
 const homeName = "home"
 
-// RepoName names a repository for per-repo folders: origin's repository name, else the main checkout's folder.
-func RepoName(repoRoot string) string {
+// maxOriginHops ends a chain of local clones that point at each other.
+const maxOriginHops = 8
+
+// RepoName is origin's repository name, followed through local clones, else the main checkout's folder name.
+func RepoName(repoRoot string) string { return repoName(repoRoot, maxOriginHops) }
+
+func repoName(repoRoot string, hops int) string {
 	if repoRoot == "" {
 		return homeName
 	}
 	main := repoRoot
 	if common, err := GitCommonDir(repoRoot); err == nil {
-		if name := originName(filepath.Join(common, "config")); name != "" {
+		url := originURL(filepath.Join(common, "config"))
+		if local := strings.TrimPrefix(url, "file://"); filepath.IsAbs(local) && hops > 0 {
+			if _, err := GitCommonDir(local); err == nil {
+				return repoName(local, hops-1)
+			}
+		}
+		if name := nameOf(url); name != "" {
 			return name
 		}
 		// A linked worktree shares its main checkout's name, so every lane of one repo files plans together.
@@ -30,8 +41,17 @@ func RepoName(repoRoot string) string {
 	return homeName
 }
 
-// originName reads the last path segment of origin's URL from a git config file; "" when there is none.
-func originName(configPath string) string {
+// nameOf is the last path segment of a repository URL.
+func nameOf(url string) string {
+	url = strings.TrimSuffix(strings.TrimRight(url, "/"), ".git")
+	if i := strings.LastIndexAny(url, "/:"); i >= 0 {
+		url = url[i+1:]
+	}
+	return strings.TrimLeft(url, ".")
+}
+
+// originURL reads origin's URL from a git config file; "" when there is none.
+func originURL(configPath string) string {
 	data, err := os.ReadFile(configPath)
 	if err != nil {
 		return ""
@@ -47,11 +67,7 @@ func originName(configPath string) string {
 		if !inOrigin || !ok || strings.TrimSpace(key) != "url" {
 			continue
 		}
-		url := strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(value), "/"), ".git")
-		if i := strings.LastIndexAny(url, "/:"); i >= 0 {
-			url = url[i+1:]
-		}
-		return strings.TrimLeft(url, ".")
+		return strings.TrimSpace(value)
 	}
 	return ""
 }
