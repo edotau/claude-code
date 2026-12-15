@@ -1,5 +1,4 @@
-// Package remember is the memory hook module: index and recall injection, automatic reindex, capture and meditate.
-// Every action is advisory; the module never denies, blocks or asks.
+// Package remember is the advisory memory hook: index and recall injection, reindex, capture and meditate.
 package remember
 
 import (
@@ -26,40 +25,39 @@ import (
 // Defaults for the zero fields of Options.
 const (
 	moduleName             = "remember"
-	defaultMaxBytes        = 2400 // shared per-prompt budget (keeps recall concise)
+	defaultMaxBytes        = 2400
 	defaultIndexBytes      = 2000
 	defaultLimit           = 5
 	defaultMeditateEvery   = 24 * time.Hour
 	defaultMeditateTimeout = 3 * time.Second
 	rememberJevTimeout     = 1000 * time.Millisecond
-	detachedJevTimeout     = 5 * time.Second // outside the hook a queued model can be waited for
+	detachedJevTimeout     = 5 * time.Second
 	subagentBytes          = 1024
 	subagentLimit          = 3
 )
 
 // Options configures the module; zero fields take the defaults and the harness memory and state paths.
 type Options struct {
-	MemoryDir       string // notes directory; default <ConfigDir>/memory
-	DBPath          string // bank database; default <StateDir>/memory/memory.db
-	StateDir        string // harness state root; candidates.jsonl and meditate.json live under memory/
+	MemoryDir       string
+	DBPath          string
+	StateDir        string
 	PlansDir        string
 	DraftsDir       string
 	VaultEnv        map[string]string
-	MaxBytes        int              // byte budget for one injected recall block; default 3000
-	IndexBytes      int              // byte budget for the SessionStart MEMORY.md excerpt; default 4000
-	IndexRows       int              // MEMORY.md row cap passed to WriteIndex; 0 keeps every row
-	Agent           string           // CLAUDE_CODE_HOOK_AGENT of the session: "" is Claude Code; picks which handoffs it loads and writes
-	Dispatched      bool             // the session is a dispatched child: SessionStart carries a short index excerpt only
-	Limit           int              // most hits per prompt recall; default 5
-	MeditateEvery   time.Duration    // meditate interval; default 24h
-	MeditateTimeout time.Duration    // upper bound on one meditate pass; default 3s
-	Resolver        graph.Resolver   // optional codegraph resolver for stale code citations; nil checks note links only
-	Scrubber        *redact.Scrubber // optional vault-aware scrubber for captured text; default masks built-in tokens
-	Jev             *jev.Client      // optional Open-Jev client for recall filtering and semantic capture; nil disables
-	// DetachCapture starts the Stop-time semantic capture outside the hook; nil, or an error, runs it inline.
-	DetachCapture func(event.HookInput) error
-	DetachScreen  Detacher
-	Now           func() time.Time
+	MaxBytes        int
+	IndexBytes      int
+	IndexRows       int
+	Agent           string
+	Dispatched      bool
+	Limit           int
+	MeditateEvery   time.Duration
+	MeditateTimeout time.Duration
+	Resolver        graph.Resolver
+	Scrubber        *redact.Scrubber
+	Jev             *jev.Client
+	DetachCapture   func(event.HookInput) error
+	DetachScreen    Detacher
+	Now             func() time.Time
 }
 
 // Detacher starts a prompt's Jev injection screen outside the hook; nil, or an error, screens inline instead.
@@ -243,8 +241,7 @@ func (h *handler) memState(name string) string {
 	return filepath.Join(h.opts.StateDir, "memory", name)
 }
 
-// repoOf returns the checkout root and its repo name, or empty strings outside a git checkout.
-// The name is paths.RepoName (origin's name), the one plans and note frontmatter use, not the folder's.
+// repoOf returns the checkout root and its paths.RepoName, or empty strings outside a git checkout.
 func repoOf(cwd string) (root, name string) {
 	if cwd == "" {
 		return "", ""

@@ -43,8 +43,7 @@ func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookD
 	return dec, err
 }
 
-// recallPrompt recalls unseen active notes ranked by the prompt's keywords and repo, adding up to 2 graph neighbors
-// only when a direct hit is relevant. A tight Limit makes follow-up turns on the same topic converge to 0 bytes.
+// recallPrompt recalls unseen active notes ranked by the prompt's keywords and repo, plus graph neighbors.
 func (h *handler) recallPrompt(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
 	res, err := h.promptCandidates(ctx, in)
 	if err != nil || len(res.Hits) == 0 {
@@ -71,8 +70,7 @@ func (h *handler) promptCandidates(ctx context.Context, in event.HookInput) (mem
 	return res, nil
 }
 
-// onTool injects notes linked to a repo file the tool reads or edits, each note once per session. Disables scope and
-// recency signals so non-linked file reads skip scanning repo notes completely.
+// onTool injects notes linked to a repo file the tool reads or edits, each note once per session.
 func (h *handler) onTool(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
 	if !in.IsRead() && !in.IsWrite() {
 		return allow(), nil
@@ -134,8 +132,7 @@ func (h *handler) onSubagent(ctx context.Context, in event.HookInput) (event.Hoo
 	return h.offer(win, "memory-recall", res, subagentBytes)
 }
 
-// selectPromptHits keeps active direct matches first; only if at least one direct match exists does it append up to
-// maxPromptNeighbors 1-hop graph neighbors, excluding archived notes and weak single-word leaks.
+// selectPromptHits keeps active direct matches, then up to maxPromptNeighbors 1-hop neighbors when one exists.
 func selectPromptHits(hits []memo.RecallHit, words []string) []memo.RecallHit {
 	var direct, neighbors []memo.RecallHit
 	for _, hit := range hits {
