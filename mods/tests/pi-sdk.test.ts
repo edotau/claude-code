@@ -270,7 +270,7 @@ describe('installPiTurn', () => {
   }
 
   test('registers commands and only the isolated harness-ops classifier provider', async () => {
-    const { pi, transport } = setup(frame => ({ ok: true, result: { text: `class:${String(frame.args['text'])}` } }))
+    const { pi, transport } = setup(frame => ({ ok: true, result: { text: `class:${String(frame.args?.['text'])}` } }))
     expect([...pi.commands.keys()].sort()).toEqual(['handback-schema', 'phase', 'turn-setup'])
     expect([...pi.providers.keys()]).toEqual([OPS_PROVIDER])
     const config = pi.providers.get(OPS_PROVIDER)
@@ -309,11 +309,11 @@ describe('installPiTurn', () => {
 
   test('forwards tool_call and tool_result to the hook op, honouring deny, rewrite, masking and context', async () => {
     const { pi, transport } = setup(frame => {
-      const payload = frame.args['payload'] as Record<string, unknown>
-      if (frame.args['event'] === 'PreToolUse' && payload['tool_name'] === 'bash') {
+      const payload = (frame.args?.['payload'] ?? {}) as Record<string, unknown>
+      if (frame.args?.['event'] === 'PreToolUse' && payload['tool_name'] === 'bash') {
         return { ok: true, result: { hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: 'no bash' } } }
       }
-      if (frame.args['event'] === 'PreToolUse') {
+      if (frame.args?.['event'] === 'PreToolUse') {
         return { ok: true, result: { systemMessage: 'pre note', hookSpecificOutput: { updatedInput: { path: 'safe' } } } }
       }
       return { ok: true, result: { hookSpecificOutput: { updatedToolOutput: 'masked' } } }
