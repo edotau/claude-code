@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 // configEnv carries inline opencode config; autoApproveEnv notifies hooks when --auto is active.
@@ -66,9 +68,9 @@ func errorText(raw json.RawMessage) string {
 		} `json:"data"`
 	}
 	if json.Unmarshal(raw, &obj) != nil {
-		return truncate(string(raw), errBodyMax)
+		return textx.Truncate(string(raw), errBodyMax)
 	}
-	return firstOf(obj.Message, obj.Data.Message, obj.Name, obj.Type, truncate(string(raw), errBodyMax))
+	return cmp.Or(obj.Message, obj.Data.Message, obj.Name, obj.Type, textx.Truncate(string(raw), errBodyMax))
 }
 
 // cliArgv runs a standalone server per run so cancel ends the group; --print-logs feeds run errors to the stderr tail.
@@ -211,7 +213,7 @@ func (c *cliRun) handle(ev cliEvent, raw []byte) {
 		}
 	case "error":
 		c.terminal = true
-		c.failure = firstOf(errorText(ev.Error), "opencode reported an error event without a message")
+		c.failure = cmp.Or(errorText(ev.Error), "opencode reported an error event without a message")
 	}
 }
 
@@ -231,7 +233,7 @@ func (c *cliRun) settle(err error) {
 		c.finish(status.DispatchFailed, classify(0, c.failure), c.failure, "")
 	case err != nil:
 		c.finish(status.DispatchFailed, classify(0, c.stderr.String()),
-			fmt.Sprintf("opencode run: %v: %s", err, truncate(c.stderr.String(), errBodyMax)), "")
+			fmt.Sprintf("opencode run: %v: %s", err, textx.Truncate(c.stderr.String(), errBodyMax)), "")
 	case !c.terminal:
 		c.finish(status.DispatchFailed, status.ErrSchema, "opencode run ended without a final step", "")
 	default:

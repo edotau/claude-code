@@ -107,36 +107,51 @@ func withSlotBaseURL(env []string, slotTag string) []string {
 	}
 	out := slices.Clone(env)
 	for i, kv := range out {
-		raw, ok := strings.CutPrefix(kv, "OPENCODE_CONFIG_CONTENT=")
-		if !ok {
-			continue
-		}
-		var doc map[string]any
-		if json.Unmarshal([]byte(raw), &doc) != nil {
-			continue
-		}
-		tagProviderBaseURL(doc, "providers", "settings", slotTag)
-		tagProviderBaseURL(doc, "provider", "options", slotTag)
-		if updated, err := json.Marshal(doc); err == nil {
-			out[i] = "OPENCODE_CONFIG_CONTENT=" + string(updated)
+		if raw, ok := strings.CutPrefix(kv, "OPENCODE_CONFIG_CONTENT="); ok {
+			out[i] = "OPENCODE_CONFIG_CONTENT=" + rewriteBaseURLs(raw, slotTag)
 		}
 	}
 	return out
 }
 
-func tagProviderBaseURL(doc map[string]any, mapKey, cfgKey, slotTag string) {
-	providers, _ := doc[mapKey].(map[string]any)
-	for _, entry := range providers {
-		pm, _ := entry.(map[string]any)
-		cfg, _ := pm[cfgKey].(map[string]any)
-		base, ok := cfg["baseURL"].(string)
-		if !ok || strings.Contains(base, "/s/") {
+func rewriteBaseURLs(raw, slotTag string) string {
+	const needle = `"baseURL"`
+	if !strings.Contains(raw, needle) || !json.Valid([]byte(raw)) {
+		return raw
+	}
+	var b strings.Builder
+	b.Grow(len(raw) + 64)
+	for pos := 0; pos < len(raw); {
+		rel := strings.Index(raw[pos:], needle)
+		if rel < 0 {
+			b.WriteString(raw[pos:])
+			break
+		}
+		i := pos + rel + len(needle)
+		for i < len(raw) && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == ':') {
+			i++
+		}
+		end := -1
+		if i < len(raw) && raw[i] == '"' {
+			end = strings.IndexByte(raw[i+1:], '"')
+		}
+		if end < 0 {
+			b.WriteString(raw[pos:i])
+			pos = i
 			continue
 		}
-		if tagged, changed := insertSlotTag(base, slotTag); changed {
-			cfg["baseURL"] = tagged
+		valStart, valEnd := i+1, i+1+end
+		val := raw[valStart:valEnd]
+		if !strings.Contains(val, "/s/") {
+			if tagged, ok := insertSlotTag(val, slotTag); ok {
+				val = tagged
+			}
 		}
+		b.WriteString(raw[pos:valStart])
+		b.WriteString(val)
+		pos = valEnd
 	}
+	return b.String()
 }
 
 func insertSlotTag(base, slotTag string) (string, bool) {
@@ -225,10 +240,7 @@ func (p *Pool) stopIdle() {
 
 func (p *Pool) reapOrphans() {
 	p.mu.Lock()
-	snapshot := make([]*held, 0, len(p.leases))
-	for _, h := range p.leases {
-		snapshot = append(snapshot, h)
-	}
+	snapshot := slices.Collect(maps.Values(p.leases))
 	p.mu.Unlock()
 	for _, h := range snapshot {
 		if holderAlive(h.rec.Holder) {

@@ -20,6 +20,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/servers"
 	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 const (
@@ -224,7 +225,7 @@ func (s *server) call(ctx context.Context, method, path string, body, out any) e
 		return fmt.Errorf("opencode %s %s: read: %w", method, path, err)
 	}
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("opencode %s %s: HTTP %d: %s", method, path, resp.StatusCode, truncate(string(data), errBodyMax))
+		return fmt.Errorf("opencode %s %s: HTTP %d: %s", method, path, resp.StatusCode, textx.Truncate(string(data), errBodyMax))
 	}
 	if out == nil || len(data) == 0 {
 		return nil
@@ -342,11 +343,4 @@ func (s *server) deleteSession(id string) error {
 // withoutNames drops every entry named in names, keeping order.
 func withoutNames(env []string, names ...string) []string {
 	return proc.ScrubEnv(env, proc.EnvRules{DropNames: names})
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "..."
 }

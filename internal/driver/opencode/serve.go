@@ -281,7 +281,7 @@ func scanLines(r io.Reader, out chan<- []byte, quit <-chan struct{}) {
 
 func (s *serveRun) handleLine(line []byte) bool {
 	data, ok := bytes.CutPrefix(line, sseDataPrefix)
-	if !ok {
+	if !ok || (s.sessionID != "" && !bytes.Contains(data, []byte(s.sessionID))) {
 		return false
 	}
 	var ev serveEvent
@@ -331,7 +331,7 @@ func (s *serveRun) handleProgress(ev serveEvent, raw []byte) {
 			s.stepActive = true
 		}
 		if kind, ok := passKinds[ev.Type]; ok {
-			toolName := firstOf(ev.Data.Name, ev.Data.Tool, s.tools[ev.Data.ID])
+			toolName := cmp.Or(ev.Data.Name, ev.Data.Tool, s.tools[ev.Data.ID])
 			s.trackTool(ev.Type, ev.Data.ID, toolName)
 			s.emit(subagents.StreamMsg{Kind: kind, Text: toolText(ev), ToolName: toolName, Raw: raw})
 		}
@@ -393,7 +393,7 @@ func (s *serveRun) finishError(e *serveError) {
 		s.finish(status.DispatchFailed, status.ErrFatal, "opencode reported a failed run without an error", "")
 		return
 	}
-	msg := firstOf(e.Message, e.Type)
+	msg := cmp.Or(e.Message, e.Type)
 	s.finish(status.DispatchFailed, classify(e.Status, msg), msg, "")
 }
 
@@ -503,15 +503,6 @@ func (s *serveRun) release() {
 	s.note(s.leases.Release(context.Background(), s.grant.Lease.Lease, drop))
 }
 
-func firstOf(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 // toolRules translates LaunchSpec tool filters into OpenCode v2 last-match-wins permission rules.
 func toolRules(spec subagents.LaunchSpec) []permissionRule {
 	if !spec.Tools {
@@ -539,21 +530,16 @@ func toolRules(spec subagents.LaunchSpec) []permissionRule {
 	return rules
 }
 
+var opencodeActions = map[string]string{
+	"bash": "shell", "shell": "shell",
+	"read": "read", "glob": "read", "grep": "read",
+	"edit": "edit", "write": "edit", "multiedit": "edit", "notebookedit": "edit",
+	"webfetch": "webfetch", "websearch": "webfetch",
+	"agent": "task", "task": "task", "subagent": "task",
+}
+
 func opencodeAction(tool string) string {
-	switch strings.ToLower(strings.TrimSpace(tool)) {
-	case "bash", "shell":
-		return "shell"
-	case "read", "glob", "grep":
-		return "read"
-	case "edit", "write", "multiedit", "notebookedit":
-		return "edit"
-	case "webfetch", "websearch":
-		return "webfetch"
-	case "agent", "task", "subagent":
-		return "task"
-	default:
-		return ""
-	}
+	return opencodeActions[strings.ToLower(strings.TrimSpace(tool))]
 }
 
 func appendUniqueRule(rules []permissionRule, next permissionRule) []permissionRule {

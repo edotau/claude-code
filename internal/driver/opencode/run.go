@@ -1,6 +1,7 @@
 package opencode
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"slices"
@@ -16,7 +17,7 @@ import (
 
 // eventBuffer lets a reader run ahead of a slow consumer without blocking on every delta.
 const (
-	eventBuffer      = 256
+	eventBuffer      = 32
 	deltaFlushWindow = 40 * time.Millisecond
 	deltaFlushBytes  = 512
 )
@@ -146,7 +147,7 @@ func (r *run) partial() string {
 // finish records the result, emits done and closes the event channel; only the reader goroutine calls it.
 func (r *run) finish(st status.DispatchStatus, kind status.ErrorKind, errText, answer string) {
 	if r.canceled.Load() {
-		st, kind, errText = status.DispatchCanceled, status.ErrCanceled, firstOf(errText, "canceled")
+		st, kind, errText = status.DispatchCanceled, status.ErrCanceled, cmp.Or(errText, "canceled")
 	}
 	r.comp = subagents.Completion{Trace: r.spec.Trace, Status: st, ErrorKind: kind, Error: errText, Route: r.spec.Route,
 		Budget: r.spec.Budget, Usage: r.usage, Abilities: r.spec.Abilities, FirstTokenMS: r.firstTokenMS, At: time.Now()}
