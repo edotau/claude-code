@@ -8,7 +8,6 @@ import (
 	"os"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/platform/fsx"
@@ -122,10 +121,13 @@ func (h *handler) capture(in event.HookInput) (int, error) {
 	}
 	file := h.memState(candidatesFile)
 	known := fsx.Tail(file, candidatesTail)
-	base := h.newLearningBase(in)
+	var base learning
 	added := 0
 	for _, text := range texts {
 		for _, m := range tagLine.FindAllStringSubmatch(text, -1) {
+			if base.At == "" {
+				base = h.newLearningBase(in)
+			}
 			row := h.candidate(base, m[1], m[2])
 			nextKnown, ok, err := h.appendCandidate(file, known, row)
 			if err != nil {
@@ -143,12 +145,8 @@ func (h *handler) capture(in event.HookInput) (int, error) {
 // newLearningBase builds shared metadata for one candidates.jsonl entry.
 func (h *handler) newLearningBase(in event.HookInput) learning {
 	_, repo := repoOf(in.CWD)
-	now := time.Now
-	if h.opts.Now != nil {
-		now = h.opts.Now
-	}
 	return learning{
-		At:      now().UTC().Format("2006-01-02T15:04:05Z"),
+		At:      h.opts.Now().UTC().Format("2006-01-02T15:04:05Z"),
 		Event:   string(in.Event),
 		Session: in.SessionID,
 		Repo:    repo,
