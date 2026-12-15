@@ -47,6 +47,7 @@ func (d *Driver) Version(ctx context.Context) (string, error) {
 	return strings.TrimSpace(string(result.Stdout)), nil
 }
 
+// Start launches codex exec with a non-nil Env so a nil spec Env never inherits the parent environment.
 func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagents.SessionHandle, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -61,7 +62,6 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 	}
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), d.binary, args...)
 	cmd.Dir, cmd.Stdin = spec.Workdir, stdin
-	// A non-nil empty slice prevents exec from inheriting the parent environment when Env is nil.
 	_, cmd.Env = extractModelCatalog(spec.Env)
 	proc.PrepareGroup(cmd)
 	cmd.WaitDelay = 2 * time.Second
@@ -108,8 +108,8 @@ func outputSchemaFile(schema []byte) (string, error) {
 	return f.Name(), nil
 }
 
+// arguments builds exec argv; hooks are pre-trusted (agents sync writes them) and SystemPrompt is inlined.
 func (d *Driver) arguments(spec subagents.LaunchSpec) ([]string, io.Reader) {
-	// The harness writes codex's hook file (agents sync), so a dispatch runs it without codex's per-hook review.
 	args := []string{"exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-hook-trust"}
 	if spec.Workdir != "" {
 		args = append(args, "-C", spec.Workdir)
@@ -126,7 +126,6 @@ func (d *Driver) arguments(spec subagents.LaunchSpec) ([]string, io.Reader) {
 		args = append(args, spec.SessionID)
 	}
 	prompt := spec.Prompt
-	// Inline instructions avoid silently dropping SystemPrompt and keep large prompts off argv.
 	if spec.SystemPrompt != "" {
 		prompt = spec.SystemPrompt + "\n\n" + prompt
 	}
@@ -142,6 +141,7 @@ var shellHiddenEnv = []string{"OPENAI_API_KEY", "CLAUDE_CODE_DISPATCH_TOKEN"}
 // proxyProvider names the inline Codex provider table when a dispatch routes to an explicit endpoint.
 const proxyProvider = "claude-code"
 
+// settings builds -c overrides; the shell policy inherits all env (core trims it) minus route credentials.
 func (d *Driver) settings(spec subagents.LaunchSpec) []string {
 	var args []string
 	if spec.Route.Endpoint != "" {
@@ -170,7 +170,6 @@ func (d *Driver) settings(spec subagents.LaunchSpec) []string {
 	if gate := scanGateFromEnv(spec.Env); gate != "" {
 		args = append(args, "-c", "shell_environment_policy.set.SCAN_GATE="+strconv.Quote(gate))
 	}
-	// Codex's "core" policy trims what its commands see; a leaf's shell needs the harness env, minus credentials.
 	args = append(args, "-c", `shell_environment_policy.inherit="all"`)
 	for _, name := range shellHiddenEnv {
 		args = append(args, "-c", "shell_environment_policy.filters."+name+`="exclude"`)
