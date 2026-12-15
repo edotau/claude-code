@@ -287,7 +287,7 @@ func execReviewLoopWith(
 		files = pre.Files
 		cfg.StaticFindings, cfg.Check = pre.StaticFindings, pre.Check
 		if cfg.AuthorFamily == "" {
-			cfg.AuthorFamily = cmp.Or(os.Getenv("HARNESS_AUTHOR_FAMILY"), "claude")
+			cfg.AuthorFamily = cmp.Or(os.Getenv("CLAUDE_CODE_AUTHOR_FAMILY"), "claude")
 		}
 	} else {
 		cfg, files, err = review.ResolveDefaults(ctx, repo, cfg)

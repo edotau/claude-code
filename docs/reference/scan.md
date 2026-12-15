@@ -14,7 +14,7 @@ a call no entry names is allowed.
 | OpenCode permissions | `$OPENCODE_CONFIG_DIR/opencode.jsonc` + `OPENCODE_AUTO_APPROVE` (`opencode`) | On the next tool call |
 | Compiled list | `internal/assets/settings/deny.json` | After a rebuild and `make install` |
 
-Gate modes (`SCAN_GATE`, alias `HARNESS_SCAN_GATE`): `auto` (default) enforces all denies and follows the host
+Gate modes (`SCAN_GATE`, alias `CLAUDE_CODE_SCAN_GATE`): `auto` (default) enforces all denies and follows the host
 permission preset on asks (relaxing non-explicit asks under Antigravity Turbo, Copilot `allow-all`, Codex
 `approval_policy = "never"`, OpenCode `--auto`, or `bypassPermissions`); `on` (`default-gate`)
 enforces every deny and ask unconditionally; `strict` emits `force_ask` on Antigravity and OpenCode; `off`

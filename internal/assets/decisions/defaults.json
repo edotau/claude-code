@@ -932,7 +932,7 @@
               "not_for": "Tasks that edit, fix, implement, or refactor code.",
               "examples": [
                 "List all callers of OpenVaultStore in internal/cli",
-                "Check which files reference HARNESS_CA_BUNDLE"
+                "Check which files reference CLAUDE_CODE_CA_BUNDLE"
               ]
             },
             "false": {

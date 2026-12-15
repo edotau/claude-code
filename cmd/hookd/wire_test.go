@@ -19,7 +19,7 @@ import (
 func TestTelemetryPathAndFailOpenRun(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	t.Setenv("HARNESS_HOOK_AGENT", "")
+	t.Setenv("CLAUDE_CODE_HOOK_AGENT", "")
 
 	est := time.FixedZone("EST", -5*3600)
 	ts := time.Date(2026, 12, 4, 22, 0, 0, 0, est)

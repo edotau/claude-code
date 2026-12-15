@@ -29,7 +29,7 @@ func main() {
 
 // run writes stdout exactly once, at the end, so the recover path can never follow a partial document.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
-	agent := os.Getenv("HARNESS_HOOK_AGENT")
+	agent := os.Getenv("CLAUDE_CODE_HOOK_AGENT")
 	eventName := ""
 	if len(args) > 0 {
 		eventName = args[0]

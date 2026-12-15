@@ -27,7 +27,7 @@ import (
 
 const piRegressionSecretName = "PI31_SEAL_KEY"
 
-// newPiRegressionVault initializes a HARNESS_VAULT_KEY vault at paths.VaultPath() under a t.TempDir() config dir.
+// newPiRegressionVault initializes a CLAUDE_CODE_VAULT_KEY vault at paths.VaultPath() under a t.TempDir() config dir.
 func newPiRegressionVault(t *testing.T) string {
 	t.Helper()
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())

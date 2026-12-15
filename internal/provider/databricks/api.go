@@ -116,7 +116,7 @@ func defaultProxyOptions() httpx.ProxyOptions {
 		CABundlePath: caBundleIfPresent(),
 		NoProxy:      firstEnv("NO_PROXY", "no_proxy"),
 	}
-	remoteProxy := strings.TrimSpace(os.Getenv("HARNESS_REMOTE_PROXY"))
+	remoteProxy := strings.TrimSpace(os.Getenv("CLAUDE_CODE_REMOTE_PROXY"))
 	if strings.EqualFold(remoteProxy, "tailnet_exit") {
 		return opts
 	}

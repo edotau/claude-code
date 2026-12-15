@@ -11,7 +11,7 @@ const PermissionSchema = 1
 // ScanGateEnv and ScanGateAltEnv configure whether and how the PreToolUse scan gate runs.
 const (
 	ScanGateEnv    = "SCAN_GATE"
-	ScanGateAltEnv = "HARNESS_SCAN_GATE"
+	ScanGateAltEnv = "CLAUDE_CODE_SCAN_GATE"
 )
 
 // ScanGateMode selects the PreToolUse scan gate policy; empty normalizes to ScanGateAuto.

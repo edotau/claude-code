@@ -24,7 +24,7 @@ type specificOutput struct {
 	UpdatedToolOutput  any             `json:"updatedToolOutput,omitempty"`
 }
 
-// RenderFor formats res for the calling agent dialect (HARNESS_HOOK_AGENT); empty/claude uses Claude Code JSON.
+// RenderFor formats res for the calling agent dialect (CLAUDE_CODE_HOOK_AGENT); empty/claude uses Claude Code JSON.
 func RenderFor(agent string, res Result) ([]byte, error) {
 	switch agent {
 	case "codex":

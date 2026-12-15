@@ -1035,7 +1035,7 @@ func (p *Pool) Close() error {
 	return nil
 }
 
-// ipcEnv starts the pool's IPC mux on first use and returns its HARNESS_PI_IPC_SOCK assignment, if any.
+// ipcEnv starts the pool's IPC mux on first use and returns its CLAUDE_CODE_PI_IPC_SOCK assignment, if any.
 func (p *Pool) ipcEnv() []string {
 	p.muxOnce.Do(func() {
 		if p.agentDir == "" {

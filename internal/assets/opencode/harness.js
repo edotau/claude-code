@@ -18,7 +18,7 @@ function run(event, payload, timeoutMs, extraEnv) {
     try {
       let out = ""
       const child = spawn(HOOK, [event], {
-        env: { ...process.env, ...(extraEnv || {}), HARNESS_HOOK_AGENT: "opencode" },
+        env: { ...process.env, ...(extraEnv || {}), CLAUDE_CODE_HOOK_AGENT: "opencode" },
         stdio: ["pipe", "pipe", "ignore"],
         timeout: timeoutMs,
       })
@@ -44,7 +44,7 @@ function run(event, payload, timeoutMs, extraEnv) {
 function detach(event, payload, extraEnv) {
   try {
     const child = spawn(HOOK, [event], {
-      env: { ...process.env, ...(extraEnv || {}), HARNESS_HOOK_AGENT: "opencode" },
+      env: { ...process.env, ...(extraEnv || {}), CLAUDE_CODE_HOOK_AGENT: "opencode" },
       stdio: ["pipe", "ignore", "ignore"],
       detached: true,
     })

@@ -405,7 +405,7 @@
             validates JSON-Schema <span class="font-mono text-[#f8f8f2]">handback</span> + <span class="font-mono text-[#f8f8f2]">subtree_index</span>.
           </p>
           <ul class="text-xs h-muted leading-relaxed m-0 pl-4 list-disc space-y-1">
-            <li><span class="font-mono text-[#f8f8f2]">IPCMux</span> telemetry: 0 child subprocess spawns per tool call over the same-UID 0600 <span class="font-mono text-[#f8f8f2]">proc.PeerUID</span> unix socket (<span class="font-mono text-[#f8f8f2]">HARNESS_PI_IPC_SOCK</span>), down from 3 legacy <span class="font-mono text-[#f8f8f2]">.hookd</span>/<span class="font-mono text-[#f8f8f2]">claude-code</span> spawns.</li>
+            <li><span class="font-mono text-[#f8f8f2]">IPCMux</span> telemetry: 0 child subprocess spawns per tool call over the same-UID 0600 <span class="font-mono text-[#f8f8f2]">proc.PeerUID</span> unix socket (<span class="font-mono text-[#f8f8f2]">CLAUDE_CODE_PI_IPC_SOCK</span>), down from 3 legacy <span class="font-mono text-[#f8f8f2]">.hookd</span>/<span class="font-mono text-[#f8f8f2]">claude-code</span> spawns.</li>
             <li>Dedicated per-worker <span class="font-mono text-[#f8f8f2]">cmdCh</span> writer goroutine serializes commands to each worker.</li>
             <li>Live <span class="font-mono text-[#f8f8f2]">Pool.Steer</span> on active pooled turns; only selected <span class="font-mono text-[#f8f8f2]">extension_ui_request</span> frames are forwarded.</li>
           </ul>
@@ -726,7 +726,7 @@
       { agent: "copilot", group: 2, model: "haiku (wrapper)", guard: "host copilot / -copilot", wire: "COPILOT_PROVIDER_BASE_URL, COPILOT_MODEL, BEARER_TOKEN", pkg: "internal/driver/copilot", runners: ["pi", "sdk"] },
       { agent: "gemini", group: 1, model: "haiku (wrapper)", guard: "host gemini|agy / -gemini", wire: "AGY_LLM_GATEWAY_URL, WIRE_PROTOCOL, MODELS, API_KEY", pkg: "internal/driver/gemini", runners: ["pi", "cli"] },
       { agent: "opencode", group: 2, model: "haiku (wrapper)", guard: "host opencode / -opencode", wire: "OPENCODE_CONFIG_CONTENT, OPENCODE_API_KEY", pkg: "internal/driver/opencode", runners: ["serve", "pi", "cli"] },
-      { agent: "pi (runner)", group: 2, model: "caller agent", guard: "reports caller AgentID", wire: "models.json (providers.run), X-Harness-Dispatch/Agent-Type, HARNESS_PI_IPC_SOCK (mods/shared/{pi_turn,pi_tools}.ts over IPCMux)", pkg: "internal/driver/pi", runners: ["pi"] }
+      { agent: "pi (runner)", group: 2, model: "caller agent", guard: "reports caller AgentID", wire: "models.json (providers.run), X-Harness-Dispatch/Agent-Type, CLAUDE_CODE_PI_IPC_SOCK (mods/shared/{pi_turn,pi_tools}.ts over IPCMux)", pkg: "internal/driver/pi", runners: ["pi"] }
     ];
 
     const DIR_PRESETS = {
@@ -777,7 +777,7 @@
       { upstream: "AgenticGoKit blank-import init()", canonical: "Explicit constructor wiring", surface: "cli.DefaultApp, workflow_builtins.go, cmd/hookd", guard: "Enforced by claude-code graph check (blank_import)" },
       { upstream: "Legacy commands/*.md (/plan, /review, /graph)", canonical: "Retired (commands/ empty)", surface: "skills/<name>/SKILL.md, mods/, claude-code <verb>", guard: "Never shadow native host slash commands" },
       { upstream: "Dynamic TS registerProvider chat catalogs", canonical: "Go models.json + 'harness-ops'", surface: "pi.BuildPoolModelsJSON, Pool.UpdateModels (overlayDigest), mods/shared/pi_turn.ts", guard: "Keep chat providers 100% Go-typed in models.json; TS registers only the isolated R40 'harness-ops' classifier" },
-      { upstream: "Per-call .hookd / claude-code child spawns", canonical: "IPCMux (HARNESS_PI_IPC_SOCK)", surface: "internal/driver/pi/ipc.go, mods/shared/pi_ipc.ts, cmdCh, Pool.Steer, POST /_workers/steer", guard: "0 subprocess spawns per tool call; same-UID 0600 proc.PeerUID socket with bounded Go workers" },
+      { upstream: "Per-call .hookd / claude-code child spawns", canonical: "IPCMux (CLAUDE_CODE_PI_IPC_SOCK)", surface: "internal/driver/pi/ipc.go, mods/shared/pi_ipc.ts, cmdCh, Pool.Steer, POST /_workers/steer", guard: "0 subprocess spawns per tool call; same-UID 0600 proc.PeerUID socket with bounded Go workers" },
       { upstream: "~/.pi/agent/auth.json & argv secrets", canonical: "mask.sock /vault/seal & configure login", surface: "MaskServer.SetVaultAuth, configure.RunVaultLogin, remote.ConfigureLoginOpener, remote.PushVaultEntries", guard: "Seal directly into vault-v1.db and push peers over stdin only; keep RoutePlan.Hops distinct from subtree/--depth" }
     ];
 
@@ -786,7 +786,7 @@
 
     const PI_UNITS = [
       { file: "pi.ts", summary: "Zero-dependency Pi 1.6.0 type surface shared by the other three units.", points: ["Types only; no runtime imports"] },
-      { file: "pi_ipc.ts", summary: "HarnessIPCClient over the HARNESS_PI_IPC_SOCK unix socket; frames pair with Go IPCMux in internal/driver/pi.", points: ["Env: HARNESS_PI_IPC_SOCK", "Ops: tool / hook / classify"] },
+      { file: "pi_ipc.ts", summary: "HarnessIPCClient over the CLAUDE_CODE_PI_IPC_SOCK unix socket; frames pair with Go IPCMux in internal/driver/pi.", points: ["Env: CLAUDE_CODE_PI_IPC_SOCK", "Ops: tool / hook / classify"] },
       { file: "pi_tools.ts", summary: "Dual-runtime installPiTools registers 8 harness tools for both the Pi extension and SDK hosts.", points: ["installPiTools: 8 tools", "Dual-runtime (extension + SDK)"] },
       { file: "pi_turn.ts", summary: "Turn orchestration: /turn-setup, handback, isolated 'harness-ops' R40 classifier, virtual-model phase switching.", points: ["/turn-setup command", "handback + subtree_index", "'harness-ops' classifier (R40, report-only)", "Virtual-model phase switching"] }
     ];

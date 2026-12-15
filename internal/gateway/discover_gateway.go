@@ -161,7 +161,7 @@ func discoverHTTPClient() *http.Client {
 			opts.CABundlePath = bundle
 		}
 	}
-	remoteProxy := strings.TrimSpace(os.Getenv("HARNESS_REMOTE_PROXY"))
+	remoteProxy := strings.TrimSpace(os.Getenv("CLAUDE_CODE_REMOTE_PROXY"))
 	if !strings.EqualFold(remoteProxy, "tailnet_exit") {
 		opts.ProxyURL = cmp.Or(
 			remoteProxy,

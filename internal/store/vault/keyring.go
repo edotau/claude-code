@@ -49,9 +49,9 @@ const (
 
 const (
 	// EnvKeyVar holds a root key as hex or base64; it wins over the keyring and the key command.
-	EnvKeyVar = "HARNESS_VAULT_KEY"
+	EnvKeyVar = "CLAUDE_CODE_VAULT_KEY"
 	// EnvVaultIDVar is set for the key command so one command can serve several vaults.
-	EnvVaultIDVar = "HARNESS_VAULT_ID"
+	EnvVaultIDVar = "CLAUDE_CODE_VAULT_ID"
 	// KeyringService is the OS keyring service; the account carries vault_id and kid, so no two keys share an item.
 	KeyringService = "claude-code-vault"
 	keyringPrefix  = "root-key-"
@@ -86,7 +86,7 @@ type defaultKeyProvider struct {
 	keyCmd string
 }
 
-// DefaultKeyProvider reads HARNESS_VAULT_KEY, then the OS keyring, then keyCmd (run by /bin/sh when non-empty).
+// DefaultKeyProvider reads CLAUDE_CODE_VAULT_KEY, then the OS keyring, then keyCmd (run by /bin/sh when non-empty).
 func DefaultKeyProvider(keyCmd string) KeyProvider {
 	return &defaultKeyProvider{keyCmd: strings.TrimSpace(keyCmd)}
 }

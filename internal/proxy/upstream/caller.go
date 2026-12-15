@@ -124,7 +124,7 @@ func defaultProxyOptions() httpx.ProxyOptions {
 		NoProxy:           firstEnv("NO_PROXY", "no_proxy"),
 		InactivityTimeout: defaultStreamTimeout,
 	}
-	remote := strings.TrimSpace(os.Getenv("HARNESS_REMOTE_PROXY"))
+	remote := strings.TrimSpace(os.Getenv("CLAUDE_CODE_REMOTE_PROXY"))
 	if strings.EqualFold(remote, "tailnet_exit") {
 		return opts
 	}

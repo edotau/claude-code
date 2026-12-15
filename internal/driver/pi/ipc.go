@@ -18,7 +18,7 @@ import (
 )
 
 // IPCSockEnv names the Unix socket a Pi extension dials for harness hook, tool, classify and UI calls.
-const IPCSockEnv = "HARNESS_PI_IPC_SOCK"
+const IPCSockEnv = "CLAUDE_CODE_PI_IPC_SOCK"
 
 const (
 	ipcSchema         = 1
@@ -135,10 +135,10 @@ func NewIPCMux(sockPath string, workers int, h IPCHandlers) (*IPCMux, error) {
 		jobs: make(chan ipcJob, workers), conns: map[*ipcConn]struct{}{}}, nil
 }
 
-// Path is the socket path a worker receives in HARNESS_PI_IPC_SOCK.
+// Path is the socket path a worker receives in CLAUDE_CODE_PI_IPC_SOCK.
 func (m *IPCMux) Path() string { return m.path }
 
-// Env is the HARNESS_PI_IPC_SOCK assignment for a child environment.
+// Env is the CLAUDE_CODE_PI_IPC_SOCK assignment for a child environment.
 func (m *IPCMux) Env() string { return IPCSockEnv + "=" + m.path }
 
 // Start runs the accept loop and worker goroutines until ctx ends or Close is called.
@@ -416,7 +416,7 @@ func execHook(hookBin string) func(context.Context, IPCHookArgs) (map[string]any
 			payload = json.RawMessage("{}")
 		}
 		res, _ := proc.Run(ctx, proc.Spec{Name: hookBin, Args: []string{args.Event},
-			Env: append(os.Environ(), "HARNESS_HOOK_AGENT=pi"), Stdin: bytes.NewReader(payload)})
+			Env: append(os.Environ(), "CLAUDE_CODE_HOOK_AGENT=pi"), Stdin: bytes.NewReader(payload)})
 		out := map[string]any{}
 		if len(bytes.TrimSpace(res.Stdout)) > 0 && json.Unmarshal(res.Stdout, &out) != nil {
 			return map[string]any{}, nil

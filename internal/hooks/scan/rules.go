@@ -27,7 +27,7 @@ type Lists struct {
 	Allow       []Rule
 	Skipped     []string // rows in neither the Tool nor the Tool(arg) shape
 	DefaultMode string   // settings.json permissions.defaultMode
-	EnvMode     string   // settings.json env.SCAN_GATE or env.HARNESS_SCAN_GATE
+	EnvMode     string   // settings.json env.SCAN_GATE or env.CLAUDE_CODE_SCAN_GATE
 }
 
 type settingsDoc struct {

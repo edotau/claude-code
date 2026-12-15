@@ -132,7 +132,7 @@ describe('HarnessIPCClient NDJSON correlation', () => {
     const client = clientOf(new FakeTransport(), 5)
     expect(await failure(client.call('slow'))).toBe('ipc: slow timed out after 5ms')
     const unset = new HarnessIPCClient({ path: '', transport: new FakeTransport() })
-    expect((await failure(unset.call('x'))).includes('HARNESS_PI_IPC_SOCK')).toBe(true)
+    expect((await failure(unset.call('x'))).includes('CLAUDE_CODE_PI_IPC_SOCK')).toBe(true)
   })
 
   test('close fails waiting calls', async () => {

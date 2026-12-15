@@ -90,7 +90,7 @@ behavioral defects (a parse, a lossy merge, a security boundary, a routing or co
   or spawn a real agent CLI. Mock only real boundaries (network, model calls, clock, external CLIs, process scans) using
   in-process `httptest.NewServer` or test-owned stub transports, dialers, or Unix sockets in `t.TempDir()`.
 - **Owned data only:** read and write only test-created data (`testdata/`, `t.TempDir()`, structs in the test). Never
-  touch `~/.claude`, the live vault, macOS Keychain (`t.Setenv("HARNESS_VAULT_KEY", ...)`), live `memory/`, `state/`,
+  touch `~/.claude`, the live vault, macOS Keychain (`t.Setenv("CLAUDE_CODE_VAULT_KEY", ...)`), live `memory/`, `state/`,
   `settings.json`, or `plans/`, even read-only.
 - **Minimal seams:** run nonmocked code against a hermetic `CLAUDE_CONFIG_DIR` (`t.TempDir()`). Treat more than two
   mocks as a missing seam; restore swapped package vars with `t.Cleanup`.

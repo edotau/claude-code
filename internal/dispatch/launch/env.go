@@ -146,7 +146,7 @@ func effectiveCodexScanGate(t Target, parent []string) string {
 		if v := envLookup(src, "SCAN_GATE"); v != "" {
 			return v
 		}
-		if v := envLookup(src, "HARNESS_SCAN_GATE"); v != "" {
+		if v := envLookup(src, "CLAUDE_CODE_SCAN_GATE"); v != "" {
 			return v
 		}
 	}

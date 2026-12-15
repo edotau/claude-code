@@ -49,8 +49,8 @@ curl -fsSL https://raw.githubusercontent.com/edotau/claude-code/main/bootstrap.s
 
 It checks the repository out into the config directory (a file the repository also tracks is moved to
 `state/backups/bootstrap/<time>/` first), then runs `make toolchain`, `make setup-env` and
-`make install REPLACE=1 DEV_TOOLS=0`. A re-run fast-forwards a clean checkout and reinstalls. `HARNESS_REPO` and
-`HARNESS_REF` name another source, `CLAUDE_CONFIG_DIR` another directory.
+`make install REPLACE=1 DEV_TOOLS=0`. A re-run fast-forwards a clean checkout and reinstalls. `CLAUDE_CODE_REPO` and
+`CLAUDE_CODE_REF` name another source, `CLAUDE_CONFIG_DIR` another directory.
 
 | Surface | Hooks | Mods | Setup |
 | --- | --- | --- | --- |

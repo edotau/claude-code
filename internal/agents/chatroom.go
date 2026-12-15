@@ -31,11 +31,11 @@ func NewChatroomVerb() verb.Verb {
 }
 
 func defaultChatroomSender() string {
-	return cmp.Or(strings.TrimSpace(os.Getenv("CLAUDE_CODE_AGENT")), strings.TrimSpace(os.Getenv("HARNESS_HOOK_AGENT")), "owner")
+	return cmp.Or(strings.TrimSpace(os.Getenv("CLAUDE_CODE_AGENT")), strings.TrimSpace(os.Getenv("CLAUDE_CODE_HOOK_AGENT")), "owner")
 }
 
 func defaultMCPSender() string {
-	return cmp.Or(strings.TrimSpace(os.Getenv("CLAUDE_CODE_AGENT")), strings.TrimSpace(os.Getenv("HARNESS_HOOK_AGENT")), "agent")
+	return cmp.Or(strings.TrimSpace(os.Getenv("CLAUDE_CODE_AGENT")), strings.TrimSpace(os.Getenv("CLAUDE_CODE_HOOK_AGENT")), "agent")
 }
 
 func normalizeChatroomTarget(raw string) string {

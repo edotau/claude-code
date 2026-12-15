@@ -365,7 +365,7 @@ func resolveCodexGUIScanGate(t launch.Target, parent []string) string {
 		if v := lookupEnvValue(src, "SCAN_GATE"); v != "" {
 			return v
 		}
-		if v := lookupEnvValue(src, "HARNESS_SCAN_GATE"); v != "" {
+		if v := lookupEnvValue(src, "CLAUDE_CODE_SCAN_GATE"); v != "" {
 			return v
 		}
 	}

@@ -30,7 +30,7 @@ func initTestCheckVault(t *testing.T, dir string) string {
 	}
 	t.Setenv("HOME", dir)
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	t.Setenv("HARNESS_VAULT_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
+	t.Setenv("CLAUDE_CODE_VAULT_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
 	store, _, _, err := vault.Init(context.Background(), vault.Options{Path: vaultPath})
 	if err != nil {
 		t.Fatalf("vault.Init: %v", err)

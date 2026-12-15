@@ -29,7 +29,7 @@ func TestEmptyForDialect(t *testing.T) {
 
 func TestRunEventsAndLegacyFlags(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	t.Setenv("HARNESS_HOOK_AGENT", "")
+	t.Setenv("CLAUDE_CODE_HOOK_AGENT", "")
 
 	var out, errBuf bytes.Buffer
 	run([]string{"--events"}, strings.NewReader(""), &out, &errBuf)
@@ -54,14 +54,14 @@ func TestRunEventsAndLegacyFlags(t *testing.T) {
 	if out.String() != emptyReply {
 		t.Errorf("--safety-scan stdout = %q, want %q", out.String(), emptyReply)
 	}
-	t.Setenv("HARNESS_HOOK_AGENT", "gemini")
+	t.Setenv("CLAUDE_CODE_HOOK_AGENT", "gemini")
 	out.Reset()
 	run([]string{string(event.PreToolUse), "--async"}, strings.NewReader(""), &out, &errBuf)
 	if out.Len() != 0 {
 		t.Errorf("gemini --async PreToolUse stdout = %q, want empty", out.String())
 	}
 	// Zero-argument invocation must not panic.
-	t.Setenv("HARNESS_HOOK_AGENT", "")
+	t.Setenv("CLAUDE_CODE_HOOK_AGENT", "")
 	out.Reset()
 	errBuf.Reset()
 	run(nil, strings.NewReader("{}"), &out, &errBuf)

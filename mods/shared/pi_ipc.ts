@@ -1,4 +1,4 @@
-// Persistent NDJSON client for the harness IPC socket (HARNESS_PI_IPC_SOCK); the socket transport is injected.
+// Persistent NDJSON client for the harness IPC socket (CLAUDE_CODE_PI_IPC_SOCK); the socket transport is injected.
 
 /** One request frame: a JSON line carrying a numeric correlation id, an operation, and its arguments. */
 export type PiIPCRequest = {
@@ -65,7 +65,7 @@ export const harnessEnv = (): Record<string, string | undefined> =>
 
 /** The Unix-socket path the Go harness serves IPC on, or '' when unset. */
 export const ipcSocketPath = (env: Readonly<Record<string, string | undefined>> = harnessEnv()): string =>
-  (env['HARNESS_PI_IPC_SOCK'] ?? '').trim()
+  (env['CLAUDE_CODE_PI_IPC_SOCK'] ?? '').trim()
 
 /** Normalises a thrown value to an Error. */
 export const asError = (value: unknown): Error => (value instanceof Error ? value : new Error(String(value)))
@@ -148,7 +148,7 @@ export class HarnessIPCClient {
   private connect(): Promise<PiSocket> {
     if (this.link !== undefined) return this.link
     const path = this.options.path ?? ipcSocketPath()
-    if (path === '') return Promise.reject(new Error('ipc: HARNESS_PI_IPC_SOCK is not set'))
+    if (path === '') return Promise.reject(new Error('ipc: CLAUDE_CODE_PI_IPC_SOCK is not set'))
     const link: Promise<PiSocket> = this.options.transport.connect(path).then(socket => {
       this.buffer = ''
       socket.onData(chunk => this.onData(chunk))

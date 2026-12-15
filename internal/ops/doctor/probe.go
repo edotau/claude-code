@@ -120,7 +120,7 @@ func probePayload(ev event.HookEvent, dir string) []byte {
 }
 
 func runProbe(ctx context.Context, binary, dir, name string, payload []byte) (proc.Result, time.Duration, error) {
-	env := append(os.Environ(), "CLAUDE_CONFIG_DIR="+dir, "HARNESS_HOOK_AGENT=")
+	env := append(os.Environ(), "CLAUDE_CONFIG_DIR="+dir, "CLAUDE_CODE_HOOK_AGENT=")
 	start := time.Now()
 	res, err := proc.Run(ctx, proc.Spec{Dir: dir, Name: binary, Args: []string{name}, Env: env, Stdin: bytes.NewReader(payload)})
 	return res, time.Since(start), err

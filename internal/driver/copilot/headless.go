@@ -30,7 +30,7 @@ type cliHandle struct {
 }
 
 // DenyFlagsEnv carries serialized --deny-tool/--deny-url flags from PrepareDispatchHop into headless copilot.
-const DenyFlagsEnv = "HARNESS_COPILOT_DENY_FLAGS"
+const DenyFlagsEnv = "CLAUDE_CODE_COPILOT_DENY_FLAGS"
 
 // startCLI runs `copilot -p ... --output-format json` in its own process group and normalizes events.
 func (d *Driver) startCLI(ctx context.Context, spec subagents.LaunchSpec) (subagents.SessionHandle, error) {

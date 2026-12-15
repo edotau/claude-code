@@ -75,7 +75,7 @@ claude-code install [--dry-run] [--bin-dir D] [--replace] [--root R] [--config-d
   setting the file lacks or holds with another value; `claude-code configure fmt` changes whitespace only.
 - **Every Claude launch** (the `bin/claude` shim, VS Code's `claudeProcessWrapper`) writes the template, after
   `launchConditions` and a caller's own `--settings`, to `state/settings/<sha12>.json` and passes it as `--settings`,
-  which Claude Code layers above the user file. `HARNESS_SETTINGS` names it for the session's hooks and commands.
+  which Claude Code layers above the user file. `CLAUDE_CODE_SETTINGS` names it for the session's hooks and commands.
 - **Machine fragment (owner, 2026-12-10):** `state/settings/auto-mode.json` holds settings that name this machine's
   network and must never reach the public repo (`autoMode.environment`); every snapshot merges it over the template
   (`--settings` is a source `autoMode` is read from; project files are not).

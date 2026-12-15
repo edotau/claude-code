@@ -166,7 +166,7 @@ func CABundle(stateDir string, vaultEnv map[string]string) Check {
 }
 
 func hasCAEnv(stateDir string, vaultEnv map[string]string) bool {
-	vars := []string{"HARNESS_CA_BUNDLE", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"}
+	vars := []string{"CLAUDE_CODE_CA_BUNDLE", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"}
 	for _, k := range vars {
 		if strings.TrimSpace(os.Getenv(k)) != "" || strings.TrimSpace(vaultEnv[k]) != "" {
 			return true

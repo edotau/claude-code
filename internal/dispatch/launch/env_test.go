@@ -100,7 +100,7 @@ func TestCodexCopilotOpencodeOverlays(t *testing.T) {
 		CopilotFlags:     []string{"--deny-tool", "shell(sudo:*)"},
 		CopilotDenyFlags: []string{"--deny-tool", "shell(sudo:*)"},
 	}, Access{}, nil)
-	if err != nil || !slices.Contains(cpPlan.Argv, "--deny-tool") || envLookup(cpPlan.Env, "HARNESS_COPILOT_DENY_FLAGS") == "" {
+	if err != nil || !slices.Contains(cpPlan.Argv, "--deny-tool") || envLookup(cpPlan.Env, "CLAUDE_CODE_COPILOT_DENY_FLAGS") == "" {
 		t.Fatalf("copilot overlay = argv:%v env:%v err=%v", cpPlan.Argv, cpPlan.Env, err)
 	}
 	ocPlan, err := Build(Target{
@@ -196,7 +196,7 @@ func TestCodexGUIWiringOmitsCLIFlags(t *testing.T) {
 		if !slices.Equal(plan.Argv, wantArgv) {
 			t.Fatalf("%s Argv = %v, want %v", gui, plan.Argv, wantArgv)
 		}
-		if envLookup(plan.Env, "OPENAI_API_KEY") != "cct_codex" || envLookup(plan.Env, "HARNESS_CODEX_MODEL_CATALOG") != "/tmp/catalog.json" {
+		if envLookup(plan.Env, "OPENAI_API_KEY") != "cct_codex" || envLookup(plan.Env, "CLAUDE_CODE_CODEX_MODEL_CATALOG") != "/tmp/catalog.json" {
 			t.Fatalf("%s Env missing token or catalog: %v", gui, plan.Env)
 		}
 	}

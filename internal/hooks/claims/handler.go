@@ -53,7 +53,7 @@ func New(opts Options) event.HookHandler {
 	}
 	agent := strings.TrimSpace(opts.Agent)
 	if agent == "" {
-		agent = strings.TrimSpace(os.Getenv("HARNESS_HOOK_AGENT"))
+		agent = strings.TrimSpace(os.Getenv("CLAUDE_CODE_HOOK_AGENT"))
 	}
 	if agent == "" {
 		agent = "claude"

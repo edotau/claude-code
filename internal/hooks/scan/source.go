@@ -30,7 +30,7 @@ const (
 // Options configures the permission source for one config directory and calling agent.
 type Options struct {
 	ConfigDir          string
-	Agent              string              // HARNESS_HOOK_AGENT ("claude", "gemini", "codex", "copilot", "opencode")
+	Agent              string              // CLAUDE_CODE_HOOK_AGENT ("claude", "gemini", "codex", "copilot", "opencode")
 	Mode               event.ScanGateMode  // optional explicit mode override; empty reads env then settings.json
 	GeminiConfigPath   string              // optional override for ~/.gemini/config/config.json (tests)
 	AgyCLISettingsPath string              // optional override for ~/.gemini/antigravity-cli/settings.json (tests)

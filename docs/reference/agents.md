@@ -106,7 +106,7 @@ scheduler reads the field, never the summary; the widening rule is in
 imports no driver package: the caller builds each driver with its constructor and passes it in.
 
 A stage `output` schema (`LaunchSpec.OutputSchema`) on runner `pi` stages the zero-dependency TypeScript SDK units
-(`mods/shared/{pi,pi_ipc,pi_tools,pi_turn}.ts`) and talks over a same-UID `0600` Unix socket (`HARNESS_PI_IPC_SOCK`,
+(`mods/shared/{pi,pi_ipc,pi_tools,pi_turn}.ts`) and talks over a same-UID `0600` Unix socket (`CLAUDE_CODE_PI_IPC_SOCK`,
 `pi.IPCMux`) backed by bounded Go worker goroutines (0 child `.hookd`/`claude-code` spawns per tool call). The
 `handback` tool takes the schema as parameters; its arguments become `Completion.Answer`. On the warm pool `pi_turn.ts`
 handles `/turn-setup` (`PoolRequest.Schema` and `PoolRequest.System`), routes isolated `"harness-ops"` classifier calls
@@ -212,7 +212,7 @@ usage from `context_window.current_context_tokens` and `current_context_used_per
 
 Declared gaps: prompt files are not read by the CLI; `mods/` plugins need Claude Code's hook module;
 `permissions.ask` has no launch flag, so outside allow-all an ask row prompts only because it is not allowed. SDK
-dispatches enforce `permissions.deny` in the session's permission handler (`HARNESS_COPILOT_DENY_FLAGS`).
+dispatches enforce `permissions.deny` in the session's permission handler (`CLAUDE_CODE_COPILOT_DENY_FLAGS`).
 
 ### OpenCode and the Pi runner
 

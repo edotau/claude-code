@@ -45,7 +45,7 @@ steps to add, change or remove a module are the rule: [rules/hooks.md](../../rul
 
 `claude-code agents sync [--agent all|codex|copilot|gemini|opencode]` writes each agent's own hook file so its
 interactive CLI runs `.hookd` too; `claude-code install` runs the same sync (`install.SyncAgentHooks`) for every agent
-whose config directory exists. Each entry sets `HARNESS_HOOK_AGENT=<agent>`, which picks the reply dialect
+whose config directory exists. Each entry sets `CLAUDE_CODE_HOOK_AGENT=<agent>`, which picks the reply dialect
 (`engine.RenderFor`).
 
 | Agent | File | Sync owns | Events | Reply the agent uses |
@@ -64,14 +64,14 @@ whose config directory exists. Each entry sets `HARNESS_HOOK_AGENT=<agent>`, whi
   sync command; it writes nothing.
 - The `pi` runner has no hook file: a tools-on Pi leaf loads the driver's own extension
   (`internal/driver/pi/handback.go`), whose `tool_call` listener runs `.hookd PreToolUse` with
-  `HARNESS_HOOK_AGENT=pi` (a deny or ask verdict blocks the call with the gate's reason, `updatedInput` rewrites it)
+  `CLAUDE_CODE_HOOK_AGENT=pi` (a deny or ask verdict blocks the call with the gate's reason, `updatedInput` rewrites it)
   and whose `tool_result` listener runs `PostToolUse` or `PostToolUseFailure` (a masked result replaces the output and
   non-empty `PreToolUse`/`PostToolUse` hook context is appended to the tool result). The `handback` tool is not sent.
 
 ### Handoffs on each agent
 
 Checked 2026-12-14 against codex-cli 0.174.0, GitHub Copilot CLI 1.0.126, agy 1.5.30, opencode v2.4.4 and pi 1.6.0.
-Every `remember` handler is built with the session's `HARNESS_HOOK_AGENT`, so loads and handoffs name the right agent.
+Every `remember` handler is built with the session's `CLAUDE_CODE_HOOK_AGENT`, so loads and handoffs name the right agent.
 
 | Agent | Writes a handoff at | Lease host (`hostPID`) | Lease lapses when | Provider in `for` |
 | --- | --- | --- | --- | --- |
@@ -80,7 +80,7 @@ Every `remember` handler is built with the session's `HARNESS_HOOK_AGENT`, so lo
 | copilot | PreCompact, SessionEnd | the `copilot` process, past the `bash` wrapper | the process exits | none recorded: agent match only |
 | gemini (agy) | none: agy fires no PreCompact or SessionEnd; an agent-written file is stamped | Antigravity's shared `language_server` | the host exits or the session has no prompt or stop for 2 h | none recorded: agent match only |
 | opencode | PreCompact (plugin); no SessionEnd | the `opencode` process, shared by `opencode serve` | the host exits or the session has no prompt or stop for 2 h | none recorded: agent match only |
-| pi (runner) | never: its extension runs only PreToolUse and PostToolUse | none: `HARNESS_HOOK_AGENT=pi` maps to no agent, so a pi worker loads no handoff | n/a | n/a |
+| pi (runner) | never: its extension runs only PreToolUse and PostToolUse | none: `CLAUDE_CODE_HOOK_AGENT=pi` maps to no agent, so a pi worker loads no handoff | n/a | n/a |
 
 - A shared-host session stamps `state/memory/handoff-seen/<session>` at each UserPromptSubmit and Stop; its lease
   needs the host alive and that stamp under two hours old (`sharedHostIdle`).
@@ -134,7 +134,7 @@ applies cached verdicts only (`docs/reference/memory.md`).
 On `PreCompact` it also writes `plans/<repo>/handoffs/<date>-session-<id8>.md` (first prompt, edited files, the
 session's commits, branch state, latest prompt, and any `ctxstore` indexed source pointers) and appends a row to
 `state/memory/compactions.jsonl`; the next `SessionStart` of that session names the file. `SessionStart` also loads
-the newest open handoff addressed to the session's agent (`HARNESS_HOOK_AGENT`, empty is Claude) and repo whose loader
+the newest open handoff addressed to the session's agent (`CLAUDE_CODE_HOOK_AGENT`, empty is Claude) and repo whose loader
 is gone, marks it offered, and surfaces a `systemMessage` telling the user the staged handoff will load and execute
 with their next message; the session's first `UserPromptSubmit` turns the offer into a load line that leases the
 handoff to the loader's process. A handoff whose last two loads lapsed is paused and yields only a notice. A compacted

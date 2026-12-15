@@ -2,11 +2,11 @@
 # Puts the harness on a machine that has no checkout yet: a cloud session's setup script, a fresh desktop, an ssh
 # host. Safe to re-run: an existing checkout is fast-forwarded and reinstalled.
 #   curl -fsSL https://raw.githubusercontent.com/edotau/claude-code/main/bootstrap.sh | bash
-# HARNESS_REPO and HARNESS_REF pick another source; CLAUDE_CONFIG_DIR another directory than ~/.claude.
+# CLAUDE_CODE_REPO and CLAUDE_CODE_REF pick another source; CLAUDE_CONFIG_DIR another directory than ~/.claude.
 set -euo pipefail
 
-repo="${HARNESS_REPO:-https://github.com/edotau/claude-code}"
-ref="${HARNESS_REF:-main}"
+repo="${CLAUDE_CODE_REPO:-https://github.com/edotau/claude-code}"
+ref="${CLAUDE_CODE_REF:-main}"
 dir="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}"
 
 say() { printf 'bootstrap: %s\n' "$*"; }

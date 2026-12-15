@@ -18,8 +18,8 @@ import (
 
 // Environment variables propagating an active `--remote` Tailscale peer and egress proxy to subcommands.
 const (
-	EnvRemoteHost  = "HARNESS_REMOTE_HOST"
-	EnvRemoteProxy = "HARNESS_REMOTE_PROXY"
+	EnvRemoteHost  = "CLAUDE_CODE_REMOTE_HOST"
+	EnvRemoteProxy = "CLAUDE_CODE_REMOTE_PROXY"
 )
 
 // runtimeSchema is the ServerRuntime schema version this package writes.
@@ -140,7 +140,7 @@ func ProxyThrough(tunnel *Tunnel) error {
 	return ProxyThroughMachine(Machine{DNSName: tunnel.Runtime.EgressHost}, tunnel)
 }
 
-// ProxyThroughMachine exports HTTP(S)/ALL_PROXY for SOCKS5h tunnels and HARNESS_REMOTE_* for child subcommands.
+// ProxyThroughMachine exports HTTP(S)/ALL_PROXY for SOCKS5h tunnels and CLAUDE_CODE_REMOTE_* for child subcommands.
 func ProxyThroughMachine(m Machine, tunnel *Tunnel) error {
 	if tunnel == nil {
 		return nil

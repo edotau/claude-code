@@ -187,7 +187,7 @@ func (d *Driver) settings(spec subagents.LaunchSpec) []string {
 }
 
 // modelCatalogEnv carries the verified model_catalog_json path from PrepareDispatchHop into headless codex.
-const modelCatalogEnv = "HARNESS_CODEX_MODEL_CATALOG"
+const modelCatalogEnv = "CLAUDE_CODE_CODEX_MODEL_CATALOG"
 
 func extractModelCatalog(env []string) (string, []string) {
 	child := make([]string, 0, len(env))
@@ -202,14 +202,14 @@ func extractModelCatalog(env []string) (string, []string) {
 	return path, child
 }
 
-// scanGateFromEnv extracts SCAN_GATE (or HARNESS_SCAN_GATE) from a child environment slice.
+// scanGateFromEnv extracts SCAN_GATE (or CLAUDE_CODE_SCAN_GATE) from a child environment slice.
 func scanGateFromEnv(env []string) string {
 	var alt string
 	for _, kv := range env {
 		if v, ok := strings.CutPrefix(kv, "SCAN_GATE="); ok && strings.TrimSpace(v) != "" {
 			return strings.TrimSpace(v)
 		}
-		if v, ok := strings.CutPrefix(kv, "HARNESS_SCAN_GATE="); ok && strings.TrimSpace(v) != "" {
+		if v, ok := strings.CutPrefix(kv, "CLAUDE_CODE_SCAN_GATE="); ok && strings.TrimSpace(v) != "" {
 			alt = strings.TrimSpace(v)
 		}
 	}

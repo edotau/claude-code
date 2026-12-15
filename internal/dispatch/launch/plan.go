@@ -32,7 +32,7 @@ type Target struct {
 	ScanGate            event.ScanGateMode // optional per-launch SCAN_GATE override (auto|on|strict|off)
 	VendorSettings      string             // settings JSON: agy --settings, or OPENCODE_CLI_CONFIG_CONTENT; a caller's own wins
 	CopilotFlags        []string           // session permission flags (--deny-tool, --allow-tool) for interactive copilot
-	CopilotDenyFlags    []string           // deny-only flags serialized to HARNESS_COPILOT_DENY_FLAGS for headless copilot
+	CopilotDenyFlags    []string           // deny-only flags sent as CLAUDE_CODE_COPILOT_DENY_FLAGS to headless copilot
 	CodexFlags          []string           // session -c/-a/-s flags from settings.json and SCAN_GATE policy propagation
 	CodexCatalog        string             // verified model_catalog_json path propagated to headless codex dispatches
 	OpencodePermissions string             // serialized JSON array merged into OPENCODE_CONFIG_CONTENT permissions
@@ -130,11 +130,11 @@ func Build(t Target, a Access, parent []string) (Plan, error) {
 	}
 	if len(t.CopilotDenyFlags) > 0 {
 		if raw, err := json.Marshal(t.CopilotDenyFlags); err == nil {
-			w.vars = append(w.vars, envVar{"HARNESS_COPILOT_DENY_FLAGS", string(raw)})
+			w.vars = append(w.vars, envVar{"CLAUDE_CODE_COPILOT_DENY_FLAGS", string(raw)})
 		}
 	}
 	if t.CodexCatalog != "" {
-		w.vars = append(w.vars, envVar{"HARNESS_CODEX_MODEL_CATALOG", t.CodexCatalog})
+		w.vars = append(w.vars, envVar{"CLAUDE_CODE_CODEX_MODEL_CATALOG", t.CodexCatalog})
 	}
 	w.vars = dedupEnvVars(prependHarnessEnv(t.HarnessEnv, parent, w.vars, w.unset))
 	set := make([]string, 0, len(w.vars))

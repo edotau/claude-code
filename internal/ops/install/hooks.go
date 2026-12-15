@@ -149,7 +149,7 @@ func agentHookFile(ctx context.Context, o Options, h AgentHooks, have []byte) ([
 		return bytes.ReplaceAll(assets.OpencodePlugin(), []byte(`"`+hookPlaceholder+`"`), quoted), nil
 	}
 	home, _ := os.UserHomeDir()
-	command := "HARNESS_HOOK_AGENT=" + string(h.Agent) + " " + shellPath(hook, home)
+	command := "CLAUDE_CODE_HOOK_AGENT=" + string(h.Agent) + " " + shellPath(hook, home)
 	if len(bytes.TrimSpace(have)) > 0 && !json.Valid(have) {
 		// A file that does not parse is replaced only under Force; otherwise it is left for its owner to repair.
 		if !o.Force {

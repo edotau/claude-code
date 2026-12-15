@@ -94,7 +94,7 @@ type Verdict struct {
 	Reason string
 }
 
-// HookAgent is the value of HARNESS_HOOK_AGENT: empty for Claude Code, else the CLI's dialect name.
+// HookAgent is the value of CLAUDE_CODE_HOOK_AGENT: empty for Claude Code, else the CLI's dialect name.
 type HookAgent string
 
 // ID maps the hook dialect to the agent; agy (Antigravity) is the Gemini CLI, and an unknown dialect (pi, a runner)

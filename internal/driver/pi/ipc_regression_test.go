@@ -254,7 +254,7 @@ def out(obj):
     print(json.dumps(obj), flush=True)
 def ipc_hook():
     s = socket.socket(socket.AF_UNIX)
-    s.connect(os.environ["HARNESS_PI_IPC_SOCK"])
+    s.connect(os.environ["CLAUDE_CODE_PI_IPC_SOCK"])
     s.sendall((json.dumps({"schema": 1, "id": 7, "op": "hook", "args": {"event": "PreToolUse", "payload": {}}}) + "\n").encode())
     reply = s.makefile().readline()
     s.close()

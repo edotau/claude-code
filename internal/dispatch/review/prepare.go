@@ -203,7 +203,7 @@ func ResolveDefaults(ctx context.Context, repo string, cfg Config) (Config, []st
 		cfg.Head = "HEAD"
 	}
 	if cfg.AuthorFamily == "" {
-		cfg.AuthorFamily = cmp.Or(os.Getenv("HARNESS_AUTHOR_FAMILY"), "claude")
+		cfg.AuthorFamily = cmp.Or(os.Getenv("CLAUDE_CODE_AUTHOR_FAMILY"), "claude")
 	}
 	if cfg.Base == "" {
 		base, err := inferReviewBase(ctx, repo, cfg.Head)
