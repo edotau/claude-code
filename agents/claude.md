@@ -33,8 +33,8 @@ unless the brief names one. A task too large for one leaf is reported as such, w
 - **Provider:** in-context you run on the host session's provider and profile; `model:` picks a tier there, never a
   provider. A first-party session (`ANTHROPIC_BASE_URL` is unset) runs you on Anthropic whatever else is signed in.
   A dispatch takes the gateway planner's route instead (`claude-code gateway resolve claude [--pool P]`), so work
-  that must run on another provider or pool is relayed (Relay Dispatch); `rules/agents-providers.md` → Agents and
-  dispatch.
+  that must run on another provider or pool is relayed (Relay Dispatch); `rules/agents-providers.md` → Agents,
+  dispatch and work order.
 
 ## Owns
 
