@@ -24,21 +24,22 @@ func pack(hits []Hit, budget Budget) Result {
 // bodyChunk is the first lazy body read; each later read doubles, so it never fetches more than was used.
 const bodyChunk = 8
 
-// packLazy packs head-only hits, reading bodies in chunks once a header fits the remaining budget.
-func (idx *Index) packLazy(ctx context.Context, hits []Hit, budget Budget) (Result, error) {
+// packLazy packs head-only hits, reading long bodies in chunks as they fit; a late cancel no longer drops the result.
+func packLazy(ctx context.Context, db querier, hits []Hit, budget Budget) (Result, error) {
 	if len(hits) == 0 {
 		return Result{Budget: budget, Hits: []Hit{}}, nil
 	}
 	if !slices.ContainsFunc(hits, func(h Hit) bool { return h.long }) {
 		return pack(hits, budget), nil
 	}
+	ctx = context.WithoutCancel(ctx)
 	bodies := make([]string, 0, min(bodyChunk, len(hits)))
 	return packWith(hits, budget, func(i int) (string, error) {
 		if i >= len(bodies) {
 			from := len(bodies)
 			end := min(i+max(bodyChunk, from), len(hits))
 			var err error
-			if bodies, err = idx.readBodies(ctx, hits[from:end], bodies); err != nil {
+			if bodies, err = readBodies(ctx, db, hits[from:end], bodies); err != nil {
 				return "", err
 			}
 		}
@@ -47,7 +48,7 @@ func (idx *Index) packLazy(ctx context.Context, hits []Hit, budget Budget) (Resu
 }
 
 // readBodies appends one body per hit, in hit order, reading only the long ones; a deleted section reads as empty.
-func (idx *Index) readBodies(ctx context.Context, hits []Hit, bodies []string) (_ []string, err error) {
+func readBodies(ctx context.Context, db querier, hits []Hit, bodies []string) (_ []string, err error) {
 	start := len(bodies)
 	bodies = append(bodies, make([]string, len(hits))...)
 	var args []any
@@ -69,7 +70,7 @@ func (idx *Index) readBodies(ctx context.Context, hits []Hit, bodies []string) (
 		return bodies, nil
 	}
 	q.WriteString(`) v LEFT JOIN instruction_sections s ON s.id=v.column2 ORDER BY v.column1`)
-	rows, err := idx.db.QueryContext(ctx, q.String(), args...)
+	rows, err := db.QueryContext(ctx, q.String(), args...)
 	if err != nil {
 		return bodies, err
 	}

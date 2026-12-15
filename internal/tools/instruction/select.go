@@ -43,18 +43,25 @@ func (idx *Index) Select(ctx context.Context, req Request) (Result, error) {
 			return result, err
 		}
 	}
-	if runLexical(req) {
-		if err := lexical(ctx, idx.db, req, len(paths) > 0, decodedPaths, candidates); err != nil {
+	var db querier = idx.db
+	if terms := lexicalTerms(req); runLexical(req) && len(terms) > 0 {
+		tx, done, err := idx.snapshot(ctx)
+		if err != nil {
+			return result, err
+		}
+		defer done()
+		db = tx
+		if err := lexical(ctx, db, terms, len(paths) > 0, decodedPaths, candidates); err != nil {
 			return result, err
 		}
 	}
 	if len(paths) > 0 || len(triggers) > 0 {
-		if err := idx.scoped(ctx, matchedSources(idx.pathCatalog(catalog), paths), triggers, req.Exclude, decodedPaths, candidates); err != nil {
+		if err := idx.scoped(ctx, db, matchedSources(idx.pathCatalog(catalog), paths), triggers, req.Exclude, decodedPaths, candidates); err != nil {
 			return result, err
 		}
 	}
 	hits, capped := capPathOnly(idx.rank(req, paths, triggers, candidates))
-	result, err = idx.packLazy(ctx, hits, budget)
+	result, err = packLazy(ctx, db, hits, budget)
 	if err != nil {
 		return result, err
 	}
@@ -63,6 +70,24 @@ func (idx *Index) Select(ctx context.Context, req Request) (Result, error) {
 	}
 	result.Capped = capped
 	return result, nil
+}
+
+// querier is the read side Select needs: the database, or one snapshot of it.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// snapshot opens a read transaction, so a rebuild between ranking and the late body read cannot mix two versions.
+func (idx *Index) snapshot(ctx context.Context) (querier, func(), error) {
+	conn, err := idx.db.Conn(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
+	if err != nil {
+		return nil, nil, errors.Join(err, conn.Close())
+	}
+	return tx, func() { _, _ = tx.Rollback(), conn.Close() }, nil
 }
 
 // runLexical reports whether FTS runs; path and command tool calls skip it since their lexical-only hits are dropped.
@@ -85,11 +110,7 @@ func lexicalTerms(req Request) []string {
 	return textx.Keywords(req.Text, maxLexicalTerms)
 }
 
-func lexical(ctx context.Context, db *sql.DB, req Request, needPaths bool, decoded map[string][]string, candidates map[SectionID]Hit) error {
-	terms := lexicalTerms(req)
-	if len(terms) == 0 {
-		return nil
-	}
+func lexical(ctx context.Context, db querier, terms []string, needPaths bool, decoded map[string][]string, candidates map[SectionID]Hit) error {
 	quoted := make([]string, len(terms))
 	for i, term := range terms {
 		quoted[i] = `"` + term + `"`
@@ -106,7 +127,7 @@ func lexical(ctx context.Context, db *sql.DB, req Request, needPaths bool, decod
 }
 
 func (idx *Index) scoped(
-	ctx context.Context, sources []string, triggers map[SectionID]int, exclude []SectionID,
+	ctx context.Context, db querier, sources []string, triggers map[SectionID]int, exclude []SectionID,
 	decoded map[string][]string, candidates map[SectionID]Hit,
 ) error {
 	var clauses []string
@@ -141,7 +162,7 @@ func (idx *Index) scoped(
 			args = append(args, string(id))
 		}
 	}
-	rows, err := idx.db.QueryContext(ctx, `SELECT `+sectionColumns+`, 0.0 FROM instruction_sections s WHERE `+where, args...)
+	rows, err := db.QueryContext(ctx, `SELECT `+sectionColumns+`, 0.0 FROM instruction_sections s WHERE `+where, args...)
 	if err != nil {
 		return err
 	}
