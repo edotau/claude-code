@@ -397,6 +397,9 @@ func (w *Walker) attempt(
 			ce.Kind, ce.Reason = upstream.ErrCanceled, ""
 		}
 		sum.ErrorKind, sum.Error = ce.Kind, ce.Reason
+		if ce.Message != "" {
+			sum.Error = cmp.Or(ce.Reason, string(ce.Kind)) + ": " + ce.Message
+		}
 		// A failure after the upstream answered has no status of its own; keep the one the upstream sent.
 		if ce.StatusCode != 0 {
 			sum.StatusCode = ce.StatusCode
