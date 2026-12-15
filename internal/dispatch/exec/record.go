@@ -320,7 +320,7 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 	rec.Plan = hopPlan(tries, start)
 	rec.Evidence.Terminal = out.comp.Evidence.Terminal
 	r.captureWorkspace(ctx, &rec, out.answer)
-	r.formatTouched(ctx, rec.Route.Agent, rec.Changed)
+	r.formatTouched(ctx, rec.Route, rec.Changed)
 	r.flushLog()
 	r.rec = rec
 	r.save()

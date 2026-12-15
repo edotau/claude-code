@@ -218,12 +218,14 @@ dispatches enforce `permissions.deny` in the session's permission handler (`CLAU
 
 A routed `claude-code opencode --provider P` launch passes `--standalone` (unless the caller passes it or
 `--server`): the shared background service owns its own config and env, so only a private server sees the inline
-config. That config is built once (`vendorcfg.OpencodeRouteConfig`) for the launcher, dispatches and the warm pool,
-in OpenCode 2's native dialect: `providers.claude-code` with `package`, `env`, `settings.baseURL` and one variant per
-effort level; an effort rides on `agents.build.model` and `agents.plan.model` as `provider/model#effort`. The token
-travels as `CLAUDE_CODE_DISPATCH_TOKEN` (`launch.DispatchTokenEnv`), a name OpenCode does not interpret;
-`OPENCODE_API_KEY` is neither set nor unset. An own-login launch refuses `--model` and `--effort` (the root command
-takes neither) and names `--provider`, `--profile` and `/models`.
+config. That config is built once (`vendorcfg.OpencodeRouteConfig` / `vendorcfg.OpencodeMultiWireConfig`) for the
+launcher, dispatches and the warm pool, in OpenCode 2's native dialect: `providers.claude-code` with `package`, `env`,
+`settings.baseURL` and one variant per effort level, plus `"formatter": {}` (which enables OpenCode's 26 built-in
+formatters while preserving inherited user/project custom formatter entries); an effort rides on `agents.build.model`
+and `agents.plan.model` as `provider/model#effort`. Writable `opencode run` launches also ensure `"formatter": {}` when
+unset. The token travels as `CLAUDE_CODE_DISPATCH_TOKEN` (`launch.DispatchTokenEnv`), a name OpenCode does not
+interpret; `OPENCODE_API_KEY` is neither set nor unset. An own-login launch refuses `--model` and `--effort` (the root
+command takes neither) and names `--provider`, `--profile` and `/models`.
 
 `claude-code agents sync --agent opencode` writes under `paths.OpencodeConfigDir()` (`OPENCODE_CONFIG_DIR`,
 `XDG_CONFIG_HOME`, else `~/.config/opencode`):
@@ -235,6 +237,7 @@ takes neither) and names `--provider`, `--profile` and `/models`.
 | Harness slash commands | `commands/<name>.md` (`verify`, `caps`, `fleet`, `lane`, `dbx`, `ultra-rotate`, `route-usage`, `chat`, `dispatch`) |
 | `agents/*.md` | `agents/<name>.md` with `name`, `steps` (`maxTurns`), `permissions` (from `tools`), `color`; `Plan` and `Explore` are skipped and an earlier generated copy is retired, because OpenCode ships its own |
 | `harness` MCP command | `mcp.servers.harness`; a bare `mcp.harness` from an earlier sync is removed |
+| Default multi-language formatter | `opencode.jsonc` `formatter`: `{}` when unset (enables OpenCode's built-in formatters while keeping any existing `true`, `false`, or custom entries untouched) |
 | `settings.json` UI keys, `theme/opencode.json` | `cli.json` `terminal.title`, `animations`, `scroll.speed`, `attention.notifications`, `theme`, each only when `cli.json` does not set it |
 
 The hook plugin (`internal/assets/opencode/harness.js`) pushes SessionStart, UserPromptSubmit, and per-turn
@@ -255,7 +258,8 @@ Because Pi runs with `--no-mcp`, the driver extension (`internal/driver/pi/tools
 `websearch`, `graph_slice`, `ctx_search`, `run_goroutines`, `ctx_batch`, `verify_changes`, and `run_script` tools.
 Its tool calls pass through `.hookd` from the driver's extension (`docs/reference/hooks.md` → Other agents' hook
 files), so `settings.json` deny rows, the `rtk` rewrite, output masking, and `PreToolUse`/`PostToolUse` hook context
-(path-scoped rules, post-edit lint, and claim overlaps) apply. `event.HookInput` reads Pi's `edits: [{oldText, newText}]`.
+(path-scoped rules, post-edit polyglot formatting and lint matching OpenCode's built-in formatter set via
+`analyze.FormatFiles`, and claim overlaps) apply. `event.HookInput` reads Pi's `edits: [{oldText, newText}]`.
 
 Declared gaps: path-scoped rules reach OpenCode through the hook plugin only; OpenCode has no status line setting.
 

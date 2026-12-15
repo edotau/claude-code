@@ -47,7 +47,7 @@ func sessionStartHandlers(stateDir, agent string) []event.HookHandler {
 	dispatched := os.Getenv(subagents.DispatchIDEnv) != ""
 	return []event.HookHandler{
 		remember.New(remember.Options{StateDir: stateDir, Agent: agent, Dispatched: dispatched}),
-		quality.New(quality.Options{StateDir: stateDir}),
+		quality.New(quality.Options{StateDir: stateDir, Agent: agent}),
 	}
 }
 
@@ -59,12 +59,12 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 	case event.PostToolUse:
 		return []event.HookHandler{
 			remember.New(remember.Options{StateDir: stateDir, Agent: agent}),
-			quality.New(quality.Options{StateDir: stateDir}),
+			quality.New(quality.Options{StateDir: stateDir, Agent: agent}),
 			claims.New(claims.Options{StateDir: stateDir, Agent: agent}),
 			mask.New(mask.Options{StateDir: stateDir}),
 		}
 	case event.PostToolUseFailure:
-		return []event.HookHandler{quality.New(quality.Options{StateDir: stateDir})}
+		return []event.HookHandler{quality.New(quality.Options{StateDir: stateDir, Agent: agent})}
 	case event.UserPromptSubmit:
 		return []event.HookHandler{
 			guide.New(guide.Options{StateDir: stateDir}),
@@ -91,7 +91,7 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 		return []event.HookHandler{
 			remember.New(remember.Options{StateDir: stateDir, Agent: agent, Resolver: codegraph.NewService(stateDir), DetachCapture: detachRemember}),
 			spawn.New(spawn.Options{}),
-			quality.New(quality.Options{StateDir: stateDir}),
+			quality.New(quality.Options{StateDir: stateDir, Agent: agent}),
 			mask.New(mask.Options{StateDir: stateDir}),
 		}
 	default:

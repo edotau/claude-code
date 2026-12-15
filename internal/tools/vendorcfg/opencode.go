@@ -191,6 +191,11 @@ func OpencodeProviderForWire(w route.Wire) string {
 	}
 }
 
+// OpencodeDefaultFormatter returns an empty object enabling OpenCode's built-in formatters while keeping overrides.
+func OpencodeDefaultFormatter() map[string]any {
+	return map[string]any{}
+}
+
 // OpencodeMultiWireConfig builds an OpenCode v2 config registering all four wire-native loopback proxy providers.
 func OpencodeMultiWireConfig(
 	proxyBase, keyEnv, defaultProvider, defaultModel string, effort route.Effort, models []string,
@@ -212,7 +217,8 @@ func OpencodeMultiWireConfig(
 		}
 	}
 	doc := map[string]any{
-		"$schema": "https://opencode.ai/config.json",
+		"$schema":   "https://opencode.ai/config.json",
+		"formatter": OpencodeDefaultFormatter(),
 		"providers": map[string]any{
 			OpencodeProviderAnthropic: mk(OpencodeProviderAnthropic, "@opencode/ai/providers/anthropic-compatible", "/v1"),
 			OpencodeProviderOpenAI:    mk(OpencodeProviderOpenAI, "@opencode/ai/providers/openai-compatible", "/v1"),
@@ -251,7 +257,8 @@ func OpencodeRouteConfig(r OpencodeRoute) map[string]any {
 		}
 	}
 	doc := map[string]any{
-		"$schema": "https://opencode.ai/config.json",
+		"$schema":   "https://opencode.ai/config.json",
+		"formatter": OpencodeDefaultFormatter(),
 		"providers": map[string]any{r.Provider: map[string]any{
 			"name":     r.Provider,
 			"package":  "@opencode/ai/providers/openai-compatible",

@@ -28,9 +28,10 @@ const (
 	editFormatBudget = 1500 * time.Millisecond
 )
 
-// Options names the state root (empty means paths.StateDir()) and the session's repository and plan overrides.
+// Options names the state root (empty means paths.StateDir()), hook agent dialect, and repo/plan overrides.
 type Options struct {
 	StateDir  string
+	Agent     string
 	RepoRoot  string
 	PlansDir  string
 	DraftsDir string
@@ -39,6 +40,7 @@ type Options struct {
 
 type handler struct {
 	stateDir string
+	agent    string
 	opts     Options
 	once     sync.Once
 	root     string
@@ -51,7 +53,11 @@ type handler struct {
 // New builds the quality module; it only reports or rewrites files and never blocks.
 func New(opts Options) event.HookHandler {
 	opts.VaultEnv = maps.Clone(opts.VaultEnv)
-	return &handler{stateDir: opts.StateDir, opts: opts}
+	agent := strings.TrimSpace(opts.Agent)
+	if agent == "" {
+		agent = strings.TrimSpace(os.Getenv("CLAUDE_CODE_HOOK_AGENT"))
+	}
+	return &handler{stateDir: opts.StateDir, agent: agent, opts: opts}
 }
 
 // ensureConfig resolves the repository and the plans directories once, on the first edit, never at construction.
@@ -116,50 +122,63 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	}
 }
 
-// afterEdit formats the written file immediately (queuing for Stop if busy/slow), then reports lint and plan findings.
+// afterEdit formats written files immediately (queuing busy/slow files for Stop), then reports lint and plan notes.
 func (h *handler) afterEdit(ctx context.Context, in event.HookInput, allow event.HookDecision) (event.HookDecision, error) {
 	if !in.IsWrite() {
 		return allow, nil
 	}
 	h.ensureConfig()
-	file := editedPath(in, h.root)
-	if file == "" {
+	files := editedPaths(in, h.root)
+	if len(files) == 0 {
 		return allow, nil
 	}
-	// The plan check runs first: an archived plan is formatted and linted under its new path.
-	planNote := fmt.Sprintf("Plan filing advisory: configuration unavailable: %v; edit is unaffected.", h.err)
-	if h.err == nil {
-		planNote, file = h.check(file)
-	}
-	var notes []string
-	if analyze.TestSource(file) {
-		if note := testEditNote(in); note != "" {
-			notes = append(notes, note)
-		}
-	}
+	notes, planNotes := h.prepareEditedFiles(in, files)
 	fctx, cancel := context.WithTimeout(ctx, editFormatBudget)
-	polish := analyze.PolishFiles(fctx, []string{file})
+	polish := analyze.PolishFilesFor(fctx, files, strings.EqualFold(h.agent, "opencode"))
 	cancel()
-	if len(polish.Format.Pending) > 0 {
-		if err := h.enqueue(in.SessionID, file); err != nil {
+	for _, f := range polish.Format.Pending {
+		if err := h.enqueue(in.SessionID, f); err != nil {
 			return allow, err
 		}
-	} else {
-		for _, f := range polish.Format.Formatted {
-			notes = append(notes, "formatted "+f)
-		}
+	}
+	for _, f := range polish.Format.Formatted {
+		notes = append(notes, "formatted "+f)
 	}
 	notes = append(notes, h.formatFindings(in.SessionID, polish.Findings)...)
-	notes = append(notes, h.extraEditNotes(file)...)
-	h.recordSurfaceTouch(in.SessionID, file)
-	if planNote != "" {
-		notes = append(notes, planNote)
+	for _, file := range files {
+		notes = append(notes, h.extraEditNotes(file)...)
+		h.recordSurfaceTouch(in.SessionID, file)
 	}
+	notes = append(notes, planNotes...)
 	if len(notes) == 0 {
 		return allow, nil
 	}
 	allow.Action, allow.AdditionalContext = event.ActionContext, strings.Join(notes, "\n")
 	return allow, nil
+}
+
+func (h *handler) prepareEditedFiles(in event.HookInput, files []string) (notes, planNotes []string) {
+	testChecked := false
+	if h.err != nil {
+		planNotes = append(planNotes, fmt.Sprintf("Plan filing advisory: configuration unavailable: %v; edit is unaffected.", h.err))
+	}
+	for i, file := range files {
+		if h.err == nil {
+			var note string
+			note, files[i] = h.check(file)
+			file = files[i]
+			if note != "" {
+				planNotes = append(planNotes, note)
+			}
+		}
+		if !testChecked && analyze.TestSource(file) {
+			testChecked = true
+			if note := testEditNote(in); note != "" {
+				notes = append(notes, note)
+			}
+		}
+	}
+	return notes, planNotes
 }
 
 func testEditNote(in event.HookInput) string {
