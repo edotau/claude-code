@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -593,6 +594,13 @@ func formatBenchComparisonDesc(c BenchComparison, trackTokens bool) string {
 		label, float64(c.NsDeltaBPS)/100, float64(c.BytesDeltaBPS)/100, float64(c.AllocsDeltaBPS)/100, c.PValue)
 }
 
+// bytesImproved reports a touched benchmark whose B/op drop is significant, whatever its ns/op class.
+func bytesImproved(comparisons []BenchComparison) bool {
+	return slices.ContainsFunc(comparisons, func(c BenchComparison) bool {
+		return c.Touched && slices.Contains(c.ImprovedAxes, "bytes")
+	})
+}
+
 func finalizeBenchDelta(rep *BenchReport, pairs []benchPair, opts BenchOptions) {
 	var baseNs, headNs, baseB, headB, baseA, headA, baseT, headT []float64
 	for _, p := range pairs {
@@ -613,7 +621,7 @@ func finalizeBenchDelta(rep *BenchReport, pairs []benchPair, opts BenchOptions) 
 	rep.Regressed = len(rep.RegressedBenchmarks) > 0
 	tokImproved := opts.tracksTokens() && rep.TokensDeltaBPS <= -opts.DeltaBPS
 	rep.ImprovedAny = !rep.Regressed &&
-		(len(rep.Improved) > 0 || rep.AllocsDeltaBPS <= -opts.DeltaBPS || tokImproved)
+		(len(rep.Improved) > 0 || (rep.BytesDeltaBPS <= -opts.DeltaBPS && bytesImproved(rep.Comparisons)) || rep.AllocsDeltaBPS <= -opts.DeltaBPS || tokImproved)
 	rep.Converged = !rep.ImprovedAny && !rep.Regressed
 	rep.CherryPick = buildCherryPickSummary(rep.Comparisons)
 }
