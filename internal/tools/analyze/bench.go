@@ -66,6 +66,7 @@ type BenchMetric struct {
 	OutputTokensOp    float64   `json:"output_tokens_op,omitempty"`
 	CacheReadTokensOp float64   `json:"cache_read_tokens_op,omitempty"`
 	SamplesNs         []float64 `json:"samples_ns,omitempty"`
+	SamplesBytes      []float64 `json:"samples_bytes,omitempty"`
 	SamplesTokens     []float64 `json:"samples_tokens,omitempty"`
 	MedianNsOp        float64   `json:"median_ns_op,omitempty"`
 }
@@ -561,6 +562,9 @@ func classifyBenchPair(rep *BenchReport, prev, curr BenchMetric, touched bool, o
 	}
 	c.NsDeltaBPS = floatDeltaBPS(c.BaseNsOp, c.HeadNsOp)
 	significant := c.PValue < 0 || c.PValue < significanceAlpha
+	bytesP := mannWhitneyP(prev.SamplesBytes, curr.SamplesBytes)
+	bytesSignificant := bytesP < 0 || bytesP < significanceAlpha
+	bytesRegressed := c.BytesDeltaBPS > opts.MaxRegressBPS && bytesSignificant
 	tokRegressed := opts.tracksTokens() && (prev.TokensPerOp > 0 || curr.TokensPerOp > 0) && c.TokensDeltaBPS > opts.tokenRegressCap()
 	tokImproved := opts.tracksTokens() && prev.TokensPerOp > 0 && c.TokensDeltaBPS <= -opts.DeltaBPS
 	desc := formatBenchComparisonDesc(c, opts.tracksTokens())
@@ -568,13 +572,13 @@ func classifyBenchPair(rep *BenchReport, prev, curr BenchMetric, touched bool, o
 	case (c.NsDeltaBPS > opts.MaxRegressBPS || c.BytesDeltaBPS > opts.MaxRegressBPS || tokRegressed) && !touched:
 		c.Class = "untouched"
 		rep.UntouchedNoisy = append(rep.UntouchedNoisy, desc)
-	case c.BytesDeltaBPS > opts.MaxRegressBPS || tokRegressed || (c.NsDeltaBPS > opts.MaxRegressBPS && significant):
+	case bytesRegressed || tokRegressed || (c.NsDeltaBPS > opts.MaxRegressBPS && significant):
 		c.Class = "regressed"
 		rep.RegressedBenchmarks = append(rep.RegressedBenchmarks, desc)
-	case c.NsDeltaBPS > opts.MaxRegressBPS:
+	case c.NsDeltaBPS > opts.MaxRegressBPS || c.BytesDeltaBPS > opts.MaxRegressBPS:
 		c.Class = "inconclusive"
 		rep.Inconclusive = append(rep.Inconclusive, desc)
-	case touched && ((c.NsDeltaBPS <= -opts.DeltaBPS && significant) || c.BytesDeltaBPS <= -opts.DeltaBPS || tokImproved):
+	case touched && ((c.NsDeltaBPS <= -opts.DeltaBPS && significant) || (c.BytesDeltaBPS <= -opts.DeltaBPS && bytesSignificant) || tokImproved):
 		c.Class = "improved"
 		rep.Improved = append(rep.Improved, desc)
 	default:
@@ -663,6 +667,21 @@ func inconclusiveTargets(comparisons []BenchComparison) (pkgs, names []string) {
 	return pkgs, names
 }
 
+func (m *BenchMetric) mergeBytes(extra []float64) {
+	if len(extra) == 0 {
+		return
+	}
+	samples := append(append([]float64(nil), m.SamplesBytes...), extra...)
+	if limit := 2 * maxBenchCount; len(samples) > limit {
+		samples = samples[len(samples)-limit:]
+	}
+	var sum float64
+	for _, v := range samples {
+		sum += v
+	}
+	m.SamplesBytes, m.BytesPerOp = samples, int64(sum/float64(len(samples)))
+}
+
 func mergeBenchSamples(dst, extra []BenchMetric) []BenchMetric {
 	out := append([]BenchMetric(nil), dst...)
 	index := make(map[string]int, len(out))
@@ -685,6 +704,7 @@ func mergeBenchSamples(dst, extra []BenchMetric) []BenchMetric {
 		out[i].SamplesNs = samples
 		out[i].NsPerOp = round2(sum / float64(len(samples)))
 		out[i].MedianNsOp = round2(medianFloat(samples))
+		out[i].mergeBytes(m.SamplesBytes)
 		if len(out[i].SamplesTokens) > 0 || len(m.SamplesTokens) > 0 {
 			ts := append(append([]float64(nil), out[i].SamplesTokens...), m.SamplesTokens...)
 			if limit := 2 * maxBenchCount; len(ts) > limit {

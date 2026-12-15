@@ -242,6 +242,7 @@ type benchSampleAcc struct {
 	name          string
 	iters         int64
 	ns            []float64
+	bytesSamples  []float64
 	tokens        []float64
 	bytes         int64
 	allocs        int64
@@ -256,6 +257,7 @@ func (a *benchSampleAcc) add(s BenchMetric) {
 	a.iters += s.Iterations
 	a.ns = append(a.ns, s.NsPerOp)
 	a.bytes += s.BytesPerOp
+	a.bytesSamples = append(a.bytesSamples, float64(s.BytesPerOp))
 	a.allocs += s.AllocsPerOp
 	if s.TokensPerOp > 0 || s.InputTokensOp > 0 || s.OutputTokensOp > 0 || s.CacheReadTokensOp > 0 {
 		a.hasTokenCount = true
@@ -276,6 +278,7 @@ func (a *benchSampleAcc) metric() BenchMetric {
 	m := BenchMetric{
 		Target: a.target, Name: a.name, Iterations: a.iters / n, NsPerOp: round2(sum / float64(n)),
 		BytesPerOp: a.bytes / n, AllocsPerOp: a.allocs / n, SamplesNs: a.ns, MedianNsOp: round2(medianFloat(a.ns)),
+		SamplesBytes: a.bytesSamples,
 	}
 	if a.hasTokenCount && len(a.tokens) > 0 {
 		tn := float64(len(a.tokens))
