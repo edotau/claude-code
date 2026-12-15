@@ -268,17 +268,13 @@ func suffixPrefixStart(in, secret string) int {
 }
 
 func unfinishedHeaderStart(in string) int {
-	if !strings.Contains(in, pemBeginMarker) {
-		return len(in)
-	}
-	start := strings.LastIndex(in, pemBeginMarker)
+	from := max(0, len(in)-len(pemBeginMarker)-maxPEMLabel-len(" PRIVATE KEY-----"))
+	start := strings.LastIndex(in[from:], pemBeginMarker)
 	if start < 0 {
 		return len(in)
 	}
+	start += from
 	tail := in[start+len(pemBeginMarker):]
-	if len(tail) > maxPEMLabel+len(" PRIVATE KEY-----") {
-		return len(in)
-	}
 	if !strings.ContainsAny(tail, "\r\n") && !strings.Contains(tail, "-----") {
 		return start
 	}
@@ -286,7 +282,7 @@ func unfinishedHeaderStart(in string) int {
 }
 
 func openPEMStart(in string) int {
-	if !strings.Contains(in, pemBeginMarker) {
+	if !strings.Contains(in, "BEGIN ") || !strings.Contains(in, pemBeginMarker) {
 		return len(in)
 	}
 	for offset := 0; offset < len(in); {
