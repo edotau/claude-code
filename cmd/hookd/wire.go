@@ -68,7 +68,7 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 	case event.UserPromptSubmit:
 		return []event.HookHandler{
 			guide.New(guide.Options{StateDir: stateDir}),
-			remember.New(remember.Options{StateDir: stateDir, Agent: agent}),
+			remember.New(remember.Options{StateDir: stateDir, Agent: agent, DetachScreen: detachRemember}),
 			claims.New(claims.Options{StateDir: stateDir, Agent: agent}),
 		}
 	case event.SessionStart:
@@ -89,7 +89,7 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 		return []event.HookHandler{remember.New(remember.Options{StateDir: stateDir, Agent: agent}), spawn.New(spawn.Options{})}
 	case event.Stop:
 		return []event.HookHandler{
-			remember.New(remember.Options{StateDir: stateDir, Agent: agent, Resolver: codegraph.NewService(stateDir), DetachCapture: detachCapture}),
+			remember.New(remember.Options{StateDir: stateDir, Agent: agent, Resolver: codegraph.NewService(stateDir), DetachCapture: detachRemember}),
 			spawn.New(spawn.Options{}),
 			quality.New(quality.Options{StateDir: stateDir}),
 			mask.New(mask.Options{StateDir: stateDir}),
@@ -124,12 +124,11 @@ func defaultHandlers(stateDir string) []event.HookHandler {
 	}
 }
 
-// captureFlag marks the detached child that finishes a Stop's semantic memory capture after the hook has replied.
-const captureFlag = "--capture"
+// detachedFlag marks the child that finishes remember's Jev work after the hook replied: Stop capture, prompt screen.
+const detachedFlag = "--detached"
 
-// detachCapture re-runs this binary for the capture alone; the payload reaches it through an unlinked temp file,
-// so the hook neither waits on a pipe reader nor leaves the turn's text on disk.
-func detachCapture(in event.HookInput) error {
+// detachRemember re-runs this binary for the Jev step alone, its payload in an unlinked temp file on stdin.
+func detachRemember(in event.HookInput) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -148,7 +147,7 @@ func detachCapture(in event.HookInput) error {
 	if _, err := payload.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	cmd := exec.Command(exe, string(in.Event), captureFlag)
+	cmd := exec.Command(exe, string(in.Event), detachedFlag)
 	cmd.Stdin = payload
 	proc.PrepareDetached(cmd)
 	if err := cmd.Start(); err != nil {
@@ -157,8 +156,8 @@ func detachCapture(in event.HookInput) error {
 	return cmd.Process.Release()
 }
 
-// runDetachedCapture is the child side of detachCapture: it reads the Stop payload and runs the capture alone.
-func runDetachedCapture(eventName string, stdin io.Reader, stderr io.Writer) {
+// runDetachedRemember is the child side of detachRemember: a prompt payload is screened, any other is captured.
+func runDetachedRemember(eventName string, stdin io.Reader, stderr io.Writer) {
 	raw, err := io.ReadAll(stdin)
 	if err != nil {
 		warn(stderr, "read stdin: %v", err)
@@ -169,7 +168,14 @@ func runDetachedCapture(eventName string, stdin io.Reader, stderr io.Writer) {
 		warn(stderr, "%v", err)
 		return
 	}
-	if _, err := remember.CaptureDetached(context.Background(), remember.Options{StateDir: paths.StateDir()}, in); err != nil {
+	opts := remember.Options{StateDir: paths.StateDir()}
+	if in.Event == event.UserPromptSubmit {
+		if _, err := remember.ScreenDetached(context.Background(), opts, in); err != nil {
+			warn(stderr, "screen: %v", err)
+		}
+		return
+	}
+	if _, err := remember.CaptureDetached(context.Background(), opts, in); err != nil {
 		warn(stderr, "capture: %v", err)
 	}
 }

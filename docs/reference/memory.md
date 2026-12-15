@@ -117,15 +117,16 @@ to invoke a command:
    description or snippet, a `semroute` semantic match with a shared domain word, or a code link to the task; a repo
    scope alone is no match. A subagent prompt already carrying a recall index adds nothing. Recall injects pointers
    only, including matched `#L<start>-L<end>` section spans (`[§ <heading>]`) and `[ctx_search]` markers on oversized
-   reports/feedback (`> 4 KiB`). With Open-Jev opted in, the top 3 semantically ordered hits are screened in one
-   request (`relevant` and `prompt_injection`, with `rankFilteredHits` also honoring `actionable` and
-   `contradicts_premise` when present) and only screened hits are offered; a timeout offers the unscreened hits.
+   reports/feedback (`> 4 KiB`). With Open-Jev opted in, the hook applies cached `prompt_injection` verdicts from
+   `state/memory/screen.json` (per note path and hash) and offers unscreened hits; a detached
+   `.hookd UserPromptSubmit --detached` child screens them in 500-rune chunks (at most 12) for the next prompt.
+   When the child cannot start, the hook screens inline as before (`relevant` and `prompt_injection`).
 3. **PostToolUse (`Edit|Write`):** incrementally reindexes changed `memory/**` notes into `state/memory/memory.db`,
    atomically rewrites `memory/MEMORY.md`, and spills oversized `reports/`/`feedback/` notes (`> 4 KiB`) into `ctxstore`
    for section-level `ctx_search`; edits to repo code files trigger a debounced background `/_graph/sync`.
 4. **Stop / PreCompact (capture):** appends the turn's lines tagged `DECISION`, `BUG`, `NEXT` or `NOTE` to
    `state/memory/candidates.jsonl` for reflection and notifies `/_graph/sync`. A turn with no tagged line is put to
-   Open-Jev when it is opted in; on `Stop` that question runs in a detached `.hookd Stop --capture` child (5 s
+   Open-Jev when it is opted in; on `Stop` that question runs in a detached `.hookd Stop --detached` child (5 s
    limit), so the hook replies without waiting for the model and prints no notice for a row the child adds.
    `PreCompact` also writes the session's handoff to `plans/<repo>/handoffs/<date>-session-<id8>.md`, and the
    session's next `SessionStart` names that file. Its `Recalled` section lists note and guidance pointers shown in

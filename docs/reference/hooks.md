@@ -128,7 +128,9 @@ prompt and registers `/dag` and `/ultra-rotate`.
 ## `remember` module (`internal/hooks/remember`)
 
 `remember` injects the memory index and recall, reindexes, captures and meditates (`docs/reference/memory.md`).
-On `Stop` the Open-Jev capture question runs in a detached `.hookd Stop --capture` child, outside the hook's reply.
+On `Stop` the Open-Jev capture question runs in a detached `.hookd Stop --detached` child, outside the hook's reply.
+On `UserPromptSubmit` the Open-Jev injection screen runs the same way (`.hookd UserPromptSubmit --detached`); the hook
+applies cached verdicts only (`docs/reference/memory.md`).
 On `PreCompact` it also writes `plans/<repo>/handoffs/<date>-session-<id8>.md` (first prompt, edited files, the
 session's commits, branch state, latest prompt, and any `ctxstore` indexed source pointers) and appends a row to
 `state/memory/compactions.jsonl`; the next `SessionStart` of that session names the file. `SessionStart` also loads

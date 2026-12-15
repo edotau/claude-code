@@ -111,8 +111,8 @@ func ranAside(args []string, stdin io.Reader, stdout, stderr io.Writer) bool {
 		printServedModel(stdin, stdout, stderr)
 	case len(args) > 0 && args[0] == "--subagent-statusline":
 		printSubagentStatusLine(stdin, stdout, stderr)
-	case len(args) > 1 && args[1] == captureFlag:
-		runDetachedCapture(args[0], stdin, stderr)
+	case len(args) > 1 && args[1] == detachedFlag:
+		runDetachedRemember(args[0], stdin, stderr)
 	default:
 		return false
 	}

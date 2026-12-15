@@ -58,8 +58,12 @@ type Options struct {
 	Jev             *jev.Client      // optional Open-Jev client for recall filtering and semantic capture; nil disables
 	// DetachCapture starts the Stop-time semantic capture outside the hook; nil, or an error, runs it inline.
 	DetachCapture func(event.HookInput) error
+	DetachScreen  Detacher
 	Now           func() time.Time
 }
+
+// Detacher starts a prompt's Jev injection screen outside the hook; nil, or an error, screens inline instead.
+type Detacher func(event.HookInput) error
 
 // handler is the remember module; it holds only resolved options, so one value serves every event.
 type handler struct {

@@ -797,3 +797,35 @@ const maxKeywords = 16
 
 // Keywords lowercases the text and keeps distinct words worth ranking by, in order of appearance.
 func Keywords(text string) []string { return textx.Keywords(text, maxKeywords) }
+
+// NoteText is one indexed document's content hash and its searchable name, description and body.
+type NoteText struct {
+	Hash string
+	Text string
+}
+
+// NoteTexts returns the indexed text of each path that names a document, keyed by path; unknown paths are absent.
+func (s *Store) NoteTexts(ctx context.Context, paths []string) (map[string]NoteText, error) {
+	out := make(map[string]NoteText, len(paths))
+	if len(paths) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(paths))
+	for i, p := range paths {
+		args[i] = p
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT d.path, d.hash, docs_fts.name, docs_fts.description, docs_fts.body
+		FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid WHERE d.path IN (?`+strings.Repeat(",?", len(paths)-1)+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("bank: read note texts: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var p, hash, name, desc, body string
+		if err := rows.Scan(&p, &hash, &name, &desc, &body); err != nil {
+			return nil, fmt.Errorf("bank: scan note text: %w", err)
+		}
+		out[p] = NoteText{Hash: hash, Text: strings.Join([]string{name, desc, body}, "\n")}
+	}
+	return out, rows.Err()
+}

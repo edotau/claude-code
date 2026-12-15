@@ -46,24 +46,29 @@ func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookD
 // recallPrompt recalls unseen active notes ranked by the prompt's keywords and repo, adding up to 2 graph neighbors
 // only when a direct hit is relevant. A tight Limit makes follow-up turns on the same topic converge to 0 bytes.
 func (h *handler) recallPrompt(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
-	words := bank.Keywords(in.TypedPrompt())
-	if len(words) == 0 {
-		return allow(), nil
-	}
-	_, repo := repoOf(in.CWD)
-	req := memo.RecallRequest{Query: strings.Join(words, " "), Repo: repo, Limit: h.opts.Limit + 2}
-	res, err := h.recall(ctx, req)
+	res, err := h.promptCandidates(ctx, in)
 	if err != nil || len(res.Hits) == 0 {
 		return allow(), err
 	}
 	win := windowID(in)
-	candidates := h.unseen(win, selectPromptHits(res.Hits, words))
-	if h.opts.Jev != nil && len(candidates) > maxFilterCandidates {
-		candidates = orderSemanticCandidates(h.semanticTable(), in.TypedPrompt(), candidates)
-	}
-	filtered := filterPromptHits(ctx, h.opts.Jev, in.TypedPrompt(), in.CWD, candidates)
-	res.Hits = capHits(filtered, h.opts.Limit)
+	res.Hits = capHits(h.screenPrompt(ctx, in, h.unseen(win, res.Hits)), h.opts.Limit)
 	return h.offer(win, "memory-recall", res, h.opts.MaxBytes)
+}
+
+// promptCandidates is the prompt's keyword recall narrowed to direct matches and their relevant neighbors.
+func (h *handler) promptCandidates(ctx context.Context, in event.HookInput) (memo.RecallResult, error) {
+	words := bank.Keywords(in.TypedPrompt())
+	if len(words) == 0 {
+		return memo.RecallResult{}, nil
+	}
+	_, repo := repoOf(in.CWD)
+	req := memo.RecallRequest{Query: strings.Join(words, " "), Repo: repo, Limit: h.opts.Limit + 2}
+	res, err := h.recall(ctx, req)
+	if err != nil {
+		return memo.RecallResult{}, err
+	}
+	res.Hits = selectPromptHits(res.Hits, words)
+	return res, nil
 }
 
 // onTool injects notes linked to a repo file the tool reads or edits, each note once per session. Disables scope and
