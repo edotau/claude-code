@@ -24,7 +24,8 @@
           "anthropic-beta:context-1m-*",
           "anthropic-beta:extended-cache-ttl-2025-04-11",
           "anthropic-beta:fast-mode-*",
-          "anthropic-beta:message-threads-*"
+          "anthropic-beta:message-threads-*",
+          "anthropic-beta:redact-thinking-*"
         ]
       },
       "auth": {
@@ -606,7 +607,8 @@
           "anthropic-beta:context-1m-*",
           "anthropic-beta:extended-cache-ttl-2025-04-11",
           "anthropic-beta:fast-mode-*",
-          "anthropic-beta:message-threads-*"
+          "anthropic-beta:message-threads-*",
+          "anthropic-beta:redact-thinking-*"
         ]
       },
       "gateway_endpoint": {
@@ -626,7 +628,8 @@
           "anthropic-beta:context-1m-*",
           "anthropic-beta:extended-cache-ttl-2025-04-11",
           "anthropic-beta:fast-mode-*",
-          "anthropic-beta:message-threads-*"
+          "anthropic-beta:message-threads-*",
+          "anthropic-beta:redact-thinking-*"
         ]
       },
       "auth": {

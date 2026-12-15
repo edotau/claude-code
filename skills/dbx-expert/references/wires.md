@@ -60,8 +60,8 @@ and `/s/<slot>` ahead of the client wire endpoint (`/v1/messages`, `/v1/chat/com
   gateway usage logs) and `Databricks-Model-Provider-Service` when supplied by the client or endpoint config.
 - **Experimental Anthropic betas:** `EndpointSpec.HeadersDrop` strips unsupported beta tokens from `anthropic-beta`
   before calling Databricks (`advanced-tool-use-2025-11-20`, `advisor-tool-2026-03-01`, `context-1m-*`,
-  `extended-cache-ttl-2025-04-11`, `fast-mode-*`, `message-threads-*`), preventing upstream `400` rejections while
-  preserving supported beta flags.
+  `extended-cache-ttl-2025-04-11`, `fast-mode-*`, `message-threads-*`, `redact-thinking-*`), preventing upstream
+  `400` rejections while preserving supported beta flags.
 - **Principal binding:** `Caller.Do` acquires the hop's exact `Auth` lane (`m2m` or `oauth`) and verifies
   `token.VerifyBinding(provider, profile, targetHost)` before sending bytes.
 
