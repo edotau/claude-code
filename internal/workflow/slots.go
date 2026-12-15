@@ -20,7 +20,6 @@ import (
 // Defaults of a Runner.
 const (
 	DefaultSlots    = 4
-	DefaultSlotWait = 15 * time.Minute
 	DefaultCooldown = 2 * time.Second
 )
 
@@ -54,7 +53,7 @@ type Config struct {
 	Slots         int            // leaves running at once in this process; DefaultSlots when zero
 	MinSlots      int            // optional adaptive lower bound when MaxSlots > Slots
 	MaxSlots      int            // optional adaptive upper bound; when > Slots, AIMD+Gradient2 governs concurrency
-	SlotWait      time.Duration  // how long a leaf waits for a slot; DefaultSlotWait when zero
+	SlotWait      time.Duration  // how long a leaf waits for a slot; zero waits while other leaves run, as each has its own limit
 	ProviderSlots map[string]int // optional per-"provider/profile" or per-"provider" concurrency caps
 	Spillover     SpilloverFunc  // optional fallback route selector on rate-limit/quota/transient failures
 	Cooldown      time.Duration  // pause before spillover retry; DefaultCooldown when zero, negative disables wait
@@ -133,9 +132,6 @@ func New(cfg Config) (*Runner, error) {
 	}
 	if cfg.Slots == 0 {
 		cfg.Slots = DefaultSlots
-	}
-	if cfg.SlotWait == 0 {
-		cfg.SlotWait = DefaultSlotWait
 	}
 	capSlots := max(cfg.Slots, cfg.MaxSlots)
 	r := &Runner{cfg: cfg, capSlots: capSlots, slots: make(chan int, capSlots), running: make([]ids.DispatchID, capSlots)}
@@ -230,7 +226,7 @@ func (r *Runner) tryAcquireFast(id ids.DispatchID, sem chan struct{}) (slotLease
 }
 
 func (r *Runner) acquireSlow(ctx context.Context, id ids.DispatchID, sem chan struct{}) (slotLease, error) {
-	waitCtx, cancel := context.WithTimeout(ctx, r.cfg.SlotWait)
+	waitCtx, cancel := slotContext(ctx, r.cfg.SlotWait)
 	defer cancel()
 	stopHalt := context.AfterFunc(r.halt, cancel)
 	defer stopHalt()
@@ -267,6 +263,14 @@ func (r *Runner) acquireSlow(ctx context.Context, id ids.DispatchID, sem chan st
 	case <-waitCtx.Done():
 		return slotLease{}, r.slotWaitError(ctx, id)
 	}
+}
+
+// slotContext bounds a wait for a slot by limit when one is set.
+func slotContext(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	if limit > 0 {
+		return context.WithTimeout(ctx, limit)
+	}
+	return context.WithCancel(ctx)
 }
 
 func (r *Runner) slotWaitError(ctx context.Context, id ids.DispatchID) error {

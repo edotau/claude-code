@@ -1,6 +1,7 @@
 package pi
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
@@ -41,6 +42,8 @@ func modelsJSON(r route.Resolved, keyEnv string, facts PoolModelFacts) ([]byte, 
 	if keyEnv != "" {
 		key = "$" + keyEnv
 	}
+	facts.ContextWindow = cmp.Or(r.ContextWindow, facts.ContextWindow)
+	facts.MaxTokens = cmp.Or(r.MaxOutput, facts.MaxTokens)
 	model := poolModel(r.Wire, string(r.Model), facts) // the cold run sends what the warm pool would for this model
 	model.Reasoning = r.Effort != ""
 	prov := poolProviderJSON{BaseURL: base, API: api, APIKey: key, Models: []poolModelJSON{model}}

@@ -18,20 +18,23 @@ type Resolved struct {
 	Served   ModelID    `json:"served,omitempty"` // the id the provider serves Model under, for labels and logs
 	// CLIModel is the model argument a launch hands the vendor CLI: the served id, that id with its [1m] marker, or an
 	// alias only the CLI can act on (opusplan).
-	CLIModel     string            `json:"cli_model,omitempty"`
-	Wire         Wire              `json:"wire"`
-	Runner       Runner            `json:"runner"`
-	Surface      Surface           `json:"surface"`
-	Tier         Tier              `json:"tier,omitempty"`
-	Effort       Effort            `json:"effort,omitempty"`
-	Endpoint     string            `json:"endpoint,omitempty"`
-	ViaProxy     bool              `json:"via_proxy"`
-	Direct       bool              `json:"direct"`
-	Exposure     string            `json:"exposure"` // reach.Exposure spelling; a label, never a new direct-route restriction
-	EndpointSpec *EndpointSpec     `json:"endpoint_spec,omitempty"`
-	AuthSpec     *AuthSpec         `json:"auth_spec,omitempty"`
-	ModelNaming  *ModelNamingSpec  `json:"model_naming,omitempty"`
-	Binding      *AgentBindingSpec `json:"agent_binding,omitempty"`
+	CLIModel string  `json:"cli_model,omitempty"`
+	Wire     Wire    `json:"wire"`
+	Runner   Runner  `json:"runner"`
+	Surface  Surface `json:"surface"`
+	Tier     Tier    `json:"tier,omitempty"`
+	Effort   Effort  `json:"effort,omitempty"`
+	// ContextWindow is the largest prompt the endpoint accepts and MaxOutput its longest reply, in tokens; 0 is unknown.
+	ContextWindow int               `json:"context_window,omitempty"`
+	MaxOutput     int               `json:"max_output,omitempty"`
+	Endpoint      string            `json:"endpoint,omitempty"`
+	ViaProxy      bool              `json:"via_proxy"`
+	Direct        bool              `json:"direct"`
+	Exposure      string            `json:"exposure"` // reach.Exposure spelling; a label, never a new direct-route restriction
+	EndpointSpec  *EndpointSpec     `json:"endpoint_spec,omitempty"`
+	AuthSpec      *AuthSpec         `json:"auth_spec,omitempty"`
+	ModelNaming   *ModelNamingSpec  `json:"model_naming,omitempty"`
+	Binding       *AgentBindingSpec `json:"agent_binding,omitempty"`
 }
 
 // EndpointInfo returns a cloned copy of EndpointSpec, or the zero value when unset.

@@ -197,6 +197,7 @@ func doctorChecks(opts doctor.Options) []doctor.Check {
 			return doctor.CheckManifest(filepath.Join(opts.ConfigDir, "rules", "manifest.json"))
 		}),
 		doctor.NewCheck("agent-sync", "config", checkAgentSync),
+		doctor.NewCheck("model-windows", "config", checkModelWindows),
 		doctor.NewCheck("ctxstore", "config", func(ctx context.Context) []doctor.Finding {
 			return checkCtxStore(ctx, opts.StateDir)
 		}),
@@ -247,6 +248,30 @@ func checkAgentHooks(ctx context.Context) []doctor.Finding {
 		out = append(out, f)
 	}
 	return out
+}
+
+// checkModelWindows names catalog models with no context window: each agent then sizes them at a default of its own.
+func checkModelWindows(ctx context.Context) []doctor.Finding {
+	store, err := gateway.OpenVaultReadOnly(ctx, "")
+	if err != nil {
+		return []doctor.Finding{{Status: doctor.StatusWarn, Summary: "model windows not checked", Detail: err.Error()}}
+	}
+	defer func() { _ = store.Close() }()
+	cat, err := gateway.LoadModelCatalog(store)
+	if err != nil {
+		return []doctor.Finding{{Status: doctor.StatusWarn, Summary: "model windows not checked", Detail: err.Error()}}
+	}
+	var unsized []string
+	for _, id := range cat.IDs() {
+		if meta, _ := cat.Lookup(id); meta.ContextWindow == 0 {
+			unsized = append(unsized, string(id))
+		}
+	}
+	if len(unsized) == 0 {
+		return []doctor.Finding{{Status: doctor.StatusOK, Summary: fmt.Sprintf("all %d catalog models name a context window", len(cat.IDs()))}}
+	}
+	return []doctor.Finding{{Status: doctor.StatusWarn, Summary: fmt.Sprintf("%d catalog model(s) name no context window", len(unsized)),
+		Detail: strings.Join(unsized, ", ")}}
 }
 
 // checkAgentSync dry-runs SyncAgentHarnessWith and reports any drifted instruction, subagent, rule, MCP, or shim file.

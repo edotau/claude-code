@@ -59,6 +59,8 @@ type PoolRequest struct {
 	DisallowedTools []string        `json:"disallowed_tools,omitempty"`
 	MaxTurns        int             `json:"max_turns,omitempty"`
 	DeadlineMS      int64           `json:"deadline_ms,omitempty"`
+	ContextWindow   int             `json:"context_window,omitempty"`
+	MaxOutput       int             `json:"max_output,omitempty"`
 }
 
 func (r PoolRequest) logValue() logx.Dispatch {

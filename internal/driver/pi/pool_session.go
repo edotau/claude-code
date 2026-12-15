@@ -96,6 +96,8 @@ func startPooled(
 		DisallowedTools: spec.DisallowedTools,
 		MaxTurns:        max(spec.MaxTurns, spec.Budget.MaxTurns),
 		DeadlineMS:      max(int64(0), spec.Budget.Deadline.Milliseconds()),
+		ContextWindow:   spec.Route.ContextWindow,
+		MaxOutput:       spec.Route.MaxOutput,
 	}
 	go s.run(runCtx, run, req)
 	return s

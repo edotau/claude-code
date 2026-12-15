@@ -344,14 +344,14 @@ func classify(msg string) status.ErrorKind {
 		return false
 	}
 	switch {
+	case has("context length", "context window", "too long", "maximum context"):
+		return status.ErrContext
 	case has("401", "403", "unauthorized", "forbidden", "api key"):
 		return status.ErrAuth
 	case has("429", "rate limit", "rate_limit", "too many requests", "resource_exhausted"):
 		return status.ErrRateLimit
 	case has("quota", "insufficient", "billing"):
 		return status.ErrQuota
-	case has("context length", "context window", "too long", "maximum context"):
-		return status.ErrContext
 	case has("timeout", "timed out", "500", "502", "503", "504", "529", "overloaded", "connection", "econn", "reset by peer", "broken pipe", "eof"):
 		return status.ErrTransient
 	}

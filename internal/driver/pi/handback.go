@@ -130,7 +130,11 @@ func poolSetupPrompt(req PoolRequest) (string, error) {
 		MaxTurns      int               `json:"max_turns,omitempty"`
 		DeadlineMS    int64             `json:"deadline_ms,omitempty"`
 		Handback      json.RawMessage   `json:"handback,omitempty"`
+		ContextWindow int               `json:"context_window,omitempty"` // sizes the running model, whatever models.json says
+		MaxOutput     int               `json:"max_output,omitempty"`
 	}{
+		ContextWindow: req.ContextWindow,
+		MaxOutput:     req.MaxOutput,
 		System:        req.System,
 		CodeMode:      req.CodeMode,
 		AllowedTools:  piAllowedToolsPtr(req.AllowedTools),

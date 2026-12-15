@@ -473,6 +473,9 @@ func (p *planner) resolve(c candidate, tier route.Tier) route.Resolved {
 		Direct: e.Exposure == reach.ExposureRealCredential,
 	}
 	r.Served = route.ModelID(r.DisplayModel())
+	if meta, ok := p.in.Catalog.Lookup(p.canonical(e.Model)); ok {
+		r.ContextWindow, r.MaxOutput = meta.ContextWindow, meta.MaxOutput
+	}
 	return r
 }
 

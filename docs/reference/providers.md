@@ -92,6 +92,14 @@ recorded as a `degraded` loss. `claude-fable-5-2` is an `adaptive_only` row.
 A row's `family` may be any vendor name a provider serves (`llama`, `grok`, `gemma`, ...); a row without `tier` holds
 facts only and no tier ask selects it. Facts, each measured as HTTP 200 or 400 against the serving endpoint:
 
+- `context_window`: the largest prompt the endpoint accepts, read from the refusal of one slightly over it (GPT rows
+  refuse above 922,000 or 272,000 tokens, not at the advertised total). `pick` puts it and `max_output` on
+  `route.Resolved`, so a dispatch record names them and each agent is sized from the route: Copilot gets
+  `COPILOT_PROVIDER_MAX_PROMPT_TOKENS` (less the output where the two share one window), Claude Code gets
+  `CLAUDE_CODE_MAX_CONTEXT_TOKENS` for a model that is not Claude and `[1m]` for a 1M opus or sonnet, Codex its catalog
+  entry, OpenCode a `limit`, and Pi the window of its `models.json` or, on a warm worker, of `/turn-setup`.
+  `claude-code doctor model-windows` names rows without one. The proxy words every overflow refusal as `prompt is too
+  long`, which the agents answer by compacting and trying again.
 - `max_output`: the proxy lowers `max_tokens`, `max_completion_tokens` or `max_output_tokens` above it to it
   (`ladder.Config.MaxOutput`, `CapTokens` on the anthropic, openai and responses codecs), recorded as a `degraded` loss.
 - `schema_drop`: JSON Schema keywords the model rejects in tool `parameters` (for example `["pattern", "format"]`);

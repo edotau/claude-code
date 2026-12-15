@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -330,7 +331,7 @@ func copilotWiring(r route.Resolved, a Access) wiring {
 	if api != "" {
 		w.vars = append(w.vars, envVar{"COPILOT_PROVIDER_WIRE_API", api})
 	}
-	w.vars = append(w.vars, copilotLimits(model)...)
+	w.vars = append(w.vars, copilotLimits(r)...)
 	for _, name := range routeEnv[route.AgentCopilot] {
 		if !slices.ContainsFunc(w.vars, func(v envVar) bool { return v.name == name }) {
 			w.unset = append(w.unset, name)
@@ -354,15 +355,26 @@ func copilotProvider(r route.Resolved, a Access) (typ, api, base string) {
 }
 
 // copilotLimits sizes Copilot's prompt and output from the catalog, so it compacts at the model's real window.
-func copilotLimits(model string) []envVar {
+func copilotLimits(r route.Resolved) []envVar {
 	var out []envVar
-	if n := models.DefaultContextWindow(model); n > 0 {
-		out = append(out, envVar{"COPILOT_PROVIDER_MAX_PROMPT_TOKENS", strconv.Itoa(n)})
+	window, output := routeLimits(r)
+	prompt := window
+	if r.Wire != route.WireResponses && output < window/2 {
+		prompt -= output
 	}
-	if n := models.DefaultMaxOutput(model); n > 0 {
-		out = append(out, envVar{"COPILOT_PROVIDER_MAX_OUTPUT_TOKENS", strconv.Itoa(n)})
+	if prompt > 0 {
+		out = append(out, envVar{"COPILOT_PROVIDER_MAX_PROMPT_TOKENS", strconv.Itoa(prompt)})
+	}
+	if output > 0 {
+		out = append(out, envVar{"COPILOT_PROVIDER_MAX_OUTPUT_TOKENS", strconv.Itoa(output)})
 	}
 	return out
+}
+
+// routeLimits is the route's own prompt and output limits, else the shipped catalog's for a route stored without them.
+func routeLimits(r route.Resolved) (window, output int) {
+	model := string(r.Model)
+	return cmp.Or(r.ContextWindow, models.DefaultContextWindow(model)), cmp.Or(r.MaxOutput, models.DefaultMaxOutput(model))
 }
 
 // copilotModelID is the well-known (dotted) id Copilot keys model limits and prompting on.
@@ -451,6 +463,9 @@ func claudeWiring(r route.Resolved, a Access, gui bool) wiring {
 	if r.Binding == nil && r.Surface != route.SurfaceServing && r.Surface != route.SurfaceGateway &&
 		r.NamingInfo().Prefix() == "" {
 		w.unset = append(w.unset, servingEnv[route.AgentClaude]...)
+	}
+	if window, _ := routeLimits(r); window > 0 && !strings.Contains(strings.ToLower(string(r.Model)), "claude") {
+		w.vars = append(w.vars, envVar{"CLAUDE_CODE_MAX_CONTEXT_TOKENS", strconv.Itoa(window)})
 	}
 	apiKeyHeader := strings.EqualFold(r.AuthInfo().Header, "x-api-key") ||
 		(r.AuthInfo().Header == "" && r.Surface == route.SurfaceDirect && r.Wire == route.WireAnthropic)

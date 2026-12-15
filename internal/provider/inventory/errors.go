@@ -150,6 +150,7 @@ var bodyRules = []bodyRule{
 		phrases: []string{
 			"context_length_exceeded", "context length", "context window", "maximum context",
 			"prompt is too long", "too many tokens", "input is too long", "exceeds the maximum number of tokens",
+			"exceed model maximum", "maximum model length",
 		},
 		kind: status.ErrContext,
 	},

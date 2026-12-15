@@ -204,7 +204,7 @@ var errorRules = []struct {
 	{[]int{http.StatusUnauthorized, http.StatusForbidden}, []string{"unauthorized"}, status.ErrAuth},
 	{[]int{http.StatusPaymentRequired}, []string{"quota", "insufficient", "usage limit"}, status.ErrQuota},
 	{[]int{http.StatusTooManyRequests}, []string{"rate limit"}, status.ErrRateLimit},
-	{nil, []string{"context length", "context window"}, status.ErrContext},
+	{nil, []string{"context length", "context window", "prompt is too long"}, status.ErrContext},
 }
 
 func classify(code int, msg string) status.ErrorKind {

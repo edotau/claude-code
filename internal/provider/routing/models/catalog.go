@@ -22,8 +22,9 @@ type ModelMeta struct {
 	ID     route.ModelID `json:"id"`
 	Family string        `json:"family"`
 	// Tier is empty for a facts-only row that no tier ask ever selects.
-	Tier          route.Tier         `json:"tier,omitempty"`
-	Wire          route.Wire         `json:"wire"`
+	Tier route.Tier `json:"tier,omitempty"`
+	Wire route.Wire `json:"wire"`
+	// ContextWindow is the largest prompt the endpoint accepts, as measured; a window shared with the output counts whole.
 	ContextWindow int                `json:"context_window,omitempty"`
 	MaxOutput     int                `json:"max_output,omitempty"`
 	Reasoning     bool               `json:"reasoning"`

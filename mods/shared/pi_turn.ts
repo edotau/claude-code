@@ -53,6 +53,8 @@ export type TurnConfig = {
   readonly deadline_ms?: number | undefined
   readonly handback?: Omit<PiToolDefinition, 'execute'> | undefined
   readonly virtual?: Omit<PiVirtualModelSpec, 'name'> | undefined
+  readonly context_window?: number | undefined
+  readonly max_output?: number | undefined
 }
 
 /** Live state of the current turn. */
@@ -188,6 +190,14 @@ export const switchPhase = (pi: ExtensionAPI, state: TurnState, phase: string): 
   return true
 }
 
+/** Sizes the running model from the launched route, so compaction follows the real window and not a stale models.json. */
+export const sizeModel = (model: object | undefined, cfg: TurnConfig): void => {
+  if (model === undefined) return
+  const window = cfg.context_window ?? 0
+  const output = cfg.max_output ?? 0
+  Object.assign(model, window > 0 ? { contextWindow: window } : {}, output > 0 ? { maxTokens: output } : {})
+}
+
 const applySetup = (rt: Runtime, cfg: TurnConfig, ctx: ExtensionContext): void => {
   const base = ensureBase(rt)
   rt.state = {
@@ -205,6 +215,7 @@ const applySetup = (rt: Runtime, cfg: TurnConfig, ctx: ExtensionContext): void =
   rt.pi.setActiveTools(activeToolsFor(base, cfg))
   if (cfg.handback !== undefined) registerHandback(rt, cfg.handback)
   if (cfg.virtual !== undefined) registerVirtual(rt, cfg.virtual, ctx)
+  sizeModel(ctx.model, cfg)
 }
 
 const reasonOf = (reply: Readonly<Record<string, unknown>>): string => {
