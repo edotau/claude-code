@@ -263,12 +263,55 @@ func removedWorktreeMatchesRepo(gone, live string) bool {
 	return false
 }
 
+// rebarLedger updates ledger.Bar and re-judges prior decided rounds against the new severity bar.
+func rebarLedger(ledger *Ledger, bar status.Severity) {
+	if ledger.Bar == bar || len(ledger.Rounds) == 0 {
+		ledger.Bar = bar
+		return
+	}
+	ledger.Bar = bar
+	settled := settledIDs(ledger.Settled)
+	hasPriorOpen := false
+	for i := range ledger.Rounds {
+		r := &ledger.Rounds[i]
+		if r.Verdict != status.ReviewUnjudged {
+			v := judgeRound(*r, bar, settled)
+			if v == status.ReviewShip && roundInterrupted(ledger.Notes, r.N) {
+				v = status.ReviewUnjudged
+			} else if v == status.ReviewShip && hasPriorOpen {
+				v = status.ReviewFixRequired
+			}
+			r.Verdict = v
+		}
+		hasPriorOpen = hasPriorOpen || roundHasOpen(*r, bar, settled)
+	}
+}
+
+func roundHasOpen(r subagents.ReviewRound, bar status.Severity, settled map[ids.FindingID]bool) bool {
+	for _, f := range r.Findings {
+		if !settled[f.ID] && f.Resolution == status.ResolutionOpen && f.Severity.AtLeast(bar) {
+			return true
+		}
+	}
+	return false
+}
+
+func roundInterrupted(notes []string, n int) bool {
+	prefix := fmt.Sprintf("round %d interrupted:", n)
+	for _, note := range notes {
+		if strings.HasPrefix(note, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func openLedger(cfg Config, patchID string) (Ledger, error) {
 	ledger, exists, err := ReadLedger(cfg.StateDir, patchID)
 	if err != nil {
 		return ledger, err
 	}
-	if exists && (!sameReviewRepo(ledger, cfg.Repo) || ledger.Bar != cfg.Bar) {
+	if exists && (!sameReviewRepo(ledger, cfg.Repo) || !cfg.Bar.IsValid()) {
 		return ledger, errors.New("review ledger: repository or severity bar differs from existing review")
 	}
 	if !exists {
@@ -283,7 +326,8 @@ func openLedger(cfg Config, patchID string) (Ledger, error) {
 	}
 	ledger.Repo, ledger.Base, ledger.Head = cfg.Repo, cfg.Base, cfg.Head
 	ledger.CommonDir = cmp.Or(gitCommonDir(cfg.Repo), ledger.CommonDir)
-	ledger.Bar, ledger.Cap = cfg.Bar, cfg.Rounds
+	rebarLedger(&ledger, cfg.Bar)
+	ledger.Cap = cfg.Rounds
 	return ledger, nil
 }
 
