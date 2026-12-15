@@ -5,11 +5,9 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
+	"time"
 )
 
 type plantedCase struct {
@@ -106,92 +104,41 @@ var plantedCases = []plantedCase{
 	},
 }
 
-var (
-	caseLineRE    = regexp.MustCompile(`LINE\W{0,4}(\d+)`)
-	caseFixRE     = regexp.MustCompile("FIX`?\\s*[=:]\\s*(.+)")
-	caseBacktick  = regexp.MustCompile("`([^`]+)`")
-	caseLinePref  = regexp.MustCompile(`^\d+\s+`)
-	caseLineSplit = regexp.MustCompile(`\s+LINE\W`)
-	fallbackWords = []string{"alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo", "lima"}
-)
+var fallbackWords = []string{"alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo", "lima"}
 
-func caseQuestion(idx int) string {
-	c := plantedCases[idx%len(plantedCases)]
-	lines := strings.Split(strings.TrimRight(c.src, "\n"), "\n")
-	var b strings.Builder
-	fmt.Fprintf(&b, "This Go program has one wrong line: it breaks what the comment of its function promises, and the program prints something other than %q. The program is complete below with line numbers, so no file has to be opened.\n\n", c.want)
-	for i, line := range lines {
-		fmt.Fprintf(&b, "%3d  %s\n", i+1, line)
+// casePath is the planted program route i fixes in the case repository.
+func casePath(i int) string { return fmt.Sprintf("case-%02d/main.go", i) }
+
+// caseFiles plants one program per route, case i modulo the list.
+func caseFiles(n int) map[string]string {
+	files := make(map[string]string, n)
+	for i := range n {
+		files[casePath(i)] = plantedCases[i%len(plantedCases)].src
 	}
-	b.WriteString("\nFind that line. End the summary with two lines of their own: LINE=<its number> and FIX=<the whole corrected line of code, nothing after it>, and put that number in changes[0].line and the corrected line, verbatim and with no prose, in changes[0].what. Replacing that one line must make the program print the promised output.")
-	return b.String()
+	return files
 }
 
-func judgePlantedCase(ctx context.Context, idx int, text string) string {
-	c := plantedCases[idx%len(plantedCases)]
-	lm, fm := caseLineRE.FindStringSubmatch(text), caseFixRE.FindStringSubmatch(text)
-	if len(lm) < 2 || len(fm) < 2 {
-		return fmt.Sprintf("%s: no LINE and FIX in %q", c.name, tailText(text, 200))
+// caseBrief asks route i, as an author owning only its planted program, to correct that program in place.
+func caseBrief(i int, key string, rt validateRoute) map[string]any {
+	c, pkg := plantedCases[i%len(plantedCases)], filepath.Dir(casePath(i))
+	return map[string]any{
+		"schema": 1, "key": key, "route": routeMap(rt), "role": "author", "owns": []string{casePath(i)},
+		"goal": fmt.Sprintf("The program in %s breaks what the comment of one of its functions promises, so it "+
+			"does not print %q. Find the wrong line and correct it in place.", casePath(i), c.want),
+		"context":    []string{"the comments are right and the code is wrong", "change no file but " + casePath(i)},
+		"done_check": fmt.Sprintf("go run ./%s prints %s", pkg, c.want),
+		"on_block":   "say what is missing in unfixed",
 	}
-	lineNo, _ := strconv.Atoi(lm[1])
-	fx := strings.TrimSpace(fm[1])
-	var lastOut string
-	for _, cand := range caseCandidates(fx) {
-		out := runPatchedGo(ctx, patchLine(c.src, lineNo, cand))
-		if out == c.want {
-			return ""
-		}
-		if lastOut == "" {
-			lastOut = out
-		}
-	}
-	return fmt.Sprintf("%s: LINE=%d FIX=%q prints %q, want %q", c.name, lineNo, headText(fx, 120), headText(lastOut, 160), c.want)
 }
 
-func caseCandidates(fx string) []string {
-	stripped := strings.Trim(fx, "`*\" ")
-	raw := []string{fx, stripped, caseLinePref.ReplaceAllString(stripped, "")}
-	for _, m := range caseBacktick.FindAllStringSubmatch(fx, -1) {
-		raw = append(raw, m[1])
+// runCase reports "" when case i in dir prints what its comments promise, else what it printed.
+func runCase(ctx context.Context, dir string, i int) string {
+	c := plantedCases[i%len(plantedCases)]
+	code, out := runCmd(ctx, dir, nil, 2*time.Minute, "go", "run", "./"+filepath.Dir(casePath(i)))
+	if got := strings.TrimSpace(out); code != 0 || got != c.want {
+		return fmt.Sprintf("%s: %s prints %q, want %q", c.name, casePath(i), headText(got, 160), c.want)
 	}
-	raw = append(raw, caseLineSplit.Split(fx, 2)[0])
-	seen := make(map[string]bool, len(raw))
-	out := make([]string, 0, len(raw))
-	for _, s := range raw {
-		if s != "" && !seen[s] {
-			seen[s] = true
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
-func patchLine(src string, lineNo int, fix string) string {
-	lines := strings.Split(src, "\n")
-	if lineNo < 1 || lineNo > len(lines) {
-		return src
-	}
-	lines[lineNo-1] = fix
-	return strings.Join(lines, "\n")
-}
-
-func runPatchedGo(ctx context.Context, src string) string {
-	dir, err := os.MkdirTemp("", "validate-case-*")
-	if err != nil {
-		return "ERR " + err.Error()
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	file := filepath.Join(dir, "main.go")
-	if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
-		return "ERR " + err.Error()
-	}
-	cmd := exec.CommandContext(ctx, "go", "run", file)
-	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "ERR " + tailText(string(out), 300)
-	}
-	return strings.TrimSpace(string(out))
+	return ""
 }
 
 func writeOverflowFixture(dir string) (map[int]string, error) {

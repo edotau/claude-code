@@ -42,7 +42,7 @@ const (
 // loginTask is the short prompt a sign-in check sends, where only the route matters.
 const loginTask = "Reply with the single word ok."
 
-// LiveTask is cell i's read-only question; cycling by index asks every question once a run has six cells.
+// LiveTask is cell i's question; cycling by index asks every question once a run has six cells.
 func LiveTask(i int) string {
 	return liveRules + liveTasks[i%len(liveTasks)]
 }
@@ -94,7 +94,6 @@ func LiveFinding(ctx context.Context, self string, c LiveCell) Finding {
 	task, timeout := loginTask, "90s"
 	if c.Task != "" {
 		task, timeout = c.Task, "180s"
-		args = append(args, "--read-only")
 	}
 	start := time.Now()
 	err := SelfJSON(ctx, self, &res, append(args, "--timeout", timeout, "--format", "json", "--", task)...)

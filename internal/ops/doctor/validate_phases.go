@@ -159,8 +159,8 @@ func runValidateWindows(ctx context.Context, in validatePhaseIn) (validatePhaseO
 	for _, t := range targets {
 		b := map[string]any{
 			"schema": 1, "key": t[0] + "-" + t[1] + "-" + t[2],
-			"route": map[string]any{"agent": t[0], "runner": t[1], "pool": "databricks", "model": t[2], "fallback": "none"},
-			"role":  "reviewer", "read_only": true,
+			"route":      map[string]any{"agent": t[0], "runner": t[1], "pool": "databricks", "model": t[2], "fallback": "none"},
+			"role":       "reviewer",
 			"goal":       fmt.Sprintf("The folder %s has part01.txt to part16.txt. Open them one after another in order with your file reading tool, each one whole, one file per step; do not use a shell search. The last line of each file is a mark such as MARK01-1234. At the end write in the summary the marks of part01, part08 and part16.", overflowDir),
 			"context":    []string{"the files are plain text"},
 			"done_check": "the summary holds three marks", "on_block": "say what is missing in unfixed",
@@ -408,31 +408,24 @@ func runValidatePairs(ctx context.Context, in validatePhaseIn) (validatePhaseOut
 }
 
 func dispatchCaseRoutes(ctx context.Context, phase, runDir, root string, routes []validateRoute) []string {
+	dir := filepath.Join(runDir, fmt.Sprintf("%s-cases-%d", phase, time.Now().UnixNano()))
+	if err := SmokeRepo(ctx, dir, caseFiles(len(routes))); err != nil {
+		return []string{"[" + phase + "] scratch: " + err.Error()}
+	}
 	args := []string{"agents", "dispatch", "--mode", "goroutines", "--policy", "collect-all", "--retries", "0",
 		"--provider-slots", "databricks=12,github=3,magnitude=1,anthropic=1", "--timeout", "20m", "--fanout-timeout", "3h", "--format", "json"}
 	for i, rt := range routes {
-		brief := map[string]any{
-			"schema": 1, "key": fmt.Sprintf("%s-%s-%s-%d", phase[:1], rt.Agent, rt.Model, i),
-			"route": routeMap(rt), "role": "reviewer", "read_only": true,
-			"goal":       caseQuestion(i),
-			"context":    []string{"the program in the goal is the whole program"},
-			"done_check": "the summary ends with LINE=<number> and FIX=<corrected line>, changes[0].what is that corrected line verbatim, so replacing that one line makes the program print the promised output",
-			"on_block":   "say what is missing in unfixed",
-		}
+		key := fmt.Sprintf("%s-%s-%s-%d", phase[:1], rt.Agent, rt.Model, i)
 		path := filepath.Join(runDir, fmt.Sprintf("%s-%d.json", phase, i))
-		raw, _ := json.Marshal(brief)
+		raw, _ := json.Marshal(caseBrief(i, key, rt))
 		_ = os.WriteFile(path, raw, 0o600)
 		args = append(args, "--brief", path)
-	}
-	dir, err := makeScratchAvgRepo(runDir, phase+"-cases")
-	if err != nil {
-		return []string{"[" + phase + "] scratch: " + err.Error()}
 	}
 	code, raw, errOut := runCmdSplit(ctx, dir, nil, 2*time.Hour, validateBin(), args...)
 	if raw == "" {
 		raw = errOut
 	}
-	return verifyCaseDispatch(ctx, phase, root, code, raw, routes)
+	return verifyCaseDispatch(ctx, phase, root, dir, code, raw, routes)
 }
 
 func filterPilotRoutes(routes []validateRoute, pilot []string) []validateRoute {
@@ -481,42 +474,25 @@ func resolveExtraPairs(ctx context.Context, root string, base []validateRoute) [
 	return out
 }
 
-type handbackChange struct {
-	Line int    `json:"line"`
-	What string `json:"what"`
-}
-
-func judgeHandbackChanges(ctx context.Context, idx int, changes []handbackChange) bool {
-	for _, ch := range changes {
-		if ch.Line <= 0 || ch.What == "" {
-			continue
-		}
-		for _, fx := range []string{ch.What, "return " + ch.What} {
-			if judgePlantedCase(ctx, idx, fmt.Sprintf("LINE=%d\nFIX=%s", ch.Line, fx)) == "" {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func verifyCaseDispatch(ctx context.Context, phase, root string, code int, raw string, routes []validateRoute) []string {
+// verifyCaseDispatch checks out the folded tree and runs each leaf's program; a small model's miss is a known limit.
+func verifyCaseDispatch(ctx context.Context, phase, root, dir string, code int, raw string, routes []validateRoute) []string {
 	var rep struct {
 		Leaves []struct {
-			Index    int    `json:"index"`
-			ID       string `json:"id"`
-			Handback struct {
-				Status  string           `json:"status"`
-				Summary string           `json:"summary"`
-				Changes []handbackChange `json:"changes"`
-			} `json:"handback"`
-			Err struct {
+			Index int    `json:"index"`
+			ID    string `json:"id"`
+			Err   struct {
 				Kind status.ErrorKind `json:"kind"`
 			} `json:"err"`
 		} `json:"leaves"`
+		Consolidation subagents.Consolidation `json:"consolidation"`
 	}
 	if json.Unmarshal([]byte(raw), &rep) != nil || (code != 0 && len(rep.Leaves) == 0) {
 		return []string{fmt.Sprintf("[%s] dispatch: exit=%d %s", phase, code, tailText(raw, 400))}
+	}
+	if tip := rep.Consolidation.Tip; tip == "" {
+		return []string{fmt.Sprintf("[%s] the fan-out folded no tree: %s", phase, tailText(raw, 400))}
+	} else if c, out := runCmd(ctx, dir, nil, 15*time.Second, "git", "checkout", "-q", tip); c != 0 {
+		return []string{fmt.Sprintf("[%s] checkout %s: %s", phase, tip, out)}
 	}
 	var errs []string
 	for _, lf := range rep.Leaves {
@@ -524,17 +500,15 @@ func verifyCaseDispatch(ctx context.Context, phase, root string, code int, raw s
 			continue
 		}
 		rt := routes[lf.Index]
-		rec := readDispatchRecord(root, lf.ID)
-		if rec.Status != "ok" {
-			if !validateSmallModels[rt.Model] || lf.Err.Kind != status.ErrSchema {
+		small := validateSmallModels[rt.Model]
+		if rec := readDispatchRecord(root, lf.ID); rec.Status != "ok" {
+			if !small || lf.Err.Kind != status.ErrSchema {
 				errs = append(errs, fmt.Sprintf("[%s] %s/%s/%s: id=%s status=%s", phase, rt.Agent, rt.Runner, rt.Model, lf.ID, rec.Status))
 			}
 			continue
 		}
-		text := lf.Handback.Summary + "\n" + rec.Answer
-		bad := judgePlantedCase(ctx, lf.Index, text)
-		if bad != "" && !validateSmallModels[rt.Model] && !judgeHandbackChanges(ctx, lf.Index, lf.Handback.Changes) {
-			errs = append(errs, fmt.Sprintf("[%s] %s/%s/%s: %s", phase, rt.Agent, rt.Runner, rt.Model, bad))
+		if bad := runCase(ctx, dir, lf.Index); bad != "" && !small {
+			errs = append(errs, fmt.Sprintf("[%s] %s/%s/%s: id=%s %s", phase, rt.Agent, rt.Runner, rt.Model, lf.ID, bad))
 		}
 	}
 	return errs
