@@ -30,7 +30,7 @@ import {
 } from '../shared/host'
 import {
   formatAge, formatAgentRowBody, formatNativeAgentLabel, idsIn, ingestTailDoc, newTailBuffer, parseRowMode, parseSpawn,
-  readFailure, resolveTierModel, sweepAgentReceipts, bgLine, childLine, CLAIM_EARLY_MS, linkWindows, MAIN_LOOP,
+  readFailure, resolveTierModel, sweepAgentReceipts, bgLine, childLine, CLAIM_EARLY_MS, linkWindows, MAIN_LOOP, MAIN_TYPE, typeColumn,
   type CallWindow, THIN_WRAPPERS, visibleTailLines, writeAgentReceipt, writeModeReceipt,
   type SpawnRequest, type SubagentRowMode, type TailBuffer, type TierDefaults,
 } from './rows'
@@ -160,9 +160,9 @@ export const detail = (model: string, what: string): string => {
 export const label = (agent: string, model: string, what: string): string => `${agent || '?'} ${detail(model, what)}`
 
 const evidenceText = (r: TreeRow, now: number): string => {
-  if (r.status !== 'running') return r.evidenceNote ? ` · ${r.evidenceNote}` : ''
-  const tools = r.activeTools ? ` · active tools: ${r.activeTools}` : ''
-  const progress = r.progressAt ? ` · progress ${Math.max(0, Math.floor((now - r.progressAt) / 1000))}s ago` : ''
+  if (r.status !== 'running') return r.evidenceNote ? `  ${r.evidenceNote}` : ''
+  const tools = r.activeTools ? `  active tools: ${r.activeTools}` : ''
+  const progress = r.progressAt ? `  progress ${Math.max(0, Math.floor((now - r.progressAt) / 1000))}s ago` : ''
   return tools + progress
 }
 
@@ -332,7 +332,7 @@ export const mainBgItems = (bgTasks: ReadonlyMap<string, BgTask>, model: string,
     .sort((a, b) => b.startedAt - a.startedAt)
     .map(t => ({
       id: `bg:${t.id}`,
-      agent: '',
+      agent: MAIN_TYPE,
       model: model || '?',
       provider: '',
       task: squash(t.label) || t.id,
@@ -345,7 +345,7 @@ export const agentChildRows = (
   rows: readonly TreeRow[],
   bound: ReadonlyMap<string, string>,
   bgTasks: ReadonlyMap<string, BgTask>,
-  live: ReadonlySet<string>,
+  live: ReadonlyMap<string, string>,
   now: number,
 ): Readonly<Record<string, readonly AgentRowLine[]>> => {
   const by = new Map<string, { readonly startedAt: number; readonly line: AgentRowLine }[]>()
@@ -362,7 +362,7 @@ export const agentChildRows = (
     const agentId = bound.get(r.id)
     if (r.status === 'running' && agentId !== undefined) push(agentId, r.startedAt, childLine(r, now))
   }
-  for (const task of bgTasks.values()) push(task.agentId, task.startedAt, bgLine(task, now))
+  for (const task of bgTasks.values()) push(task.agentId, task.startedAt, bgLine(task, live.get(task.agentId) ?? '', now))
   const out: Record<string, readonly AgentRowLine[]> = {}
   for (const [agentId, entries] of by) {
     entries.sort((a, b) => b.startedAt - a.startedAt)
@@ -608,7 +608,7 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     const model = resolvedModelFor(row.id, row.type, row.description, row.model)
     if (model === '') return undefined
     const label = formatNativeAgentLabel(model, row.type, row.label, row.description)
-    return { label, body: formatAgentRowBody(label, row.tokens, row.startedAt, Date.now(), row.width) }
+    return { label, body: formatAgentRowBody(row.type, label, row.tokens, row.startedAt, Date.now(), row.width) }
   }
 
   const setRowMode = (next: SubagentRowMode): string => {
@@ -767,20 +767,21 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
       return ids
     },
     rows: (rows: readonly TreeRow[], now: number) => {
-      const child = agentChildRows(rows, bound, bgTasks, live, now)
+      const types = new Map(agentList.filter(a => live.has(a.id)).map(a => [a.id, a.type]))
+      const child = agentChildRows(rows, bound, bgTasks, types, now)
       if (rowMode === 'off') return child
       const out: Record<string, readonly AgentRowLine[]> = { ...child }
       if (rowMode === 'legacy') {
         for (const a of agentList) {
           if (AGENT_ENDED.includes(a.status)) continue
           const model = resolvedModelFor(a.id, a.type, a.description, a.model)
-          if (model !== '') out[a.id] = [{ text: model }, ...(child[a.id] ?? [])]
+          if (model !== '') out[a.id] = [{ text: `${typeColumn(a.type)}${model}` }, ...(child[a.id] ?? [])]
         }
         return out
       }
       const fallbackAgents = agentList.filter(a => resolvedModelFor(a.id, a.type, a.description, a.model) === '')
       const models = modelRows(served, fallbackAgents)
-      for (const [id, model] of Object.entries(models)) out[id] = [...model.map(text => ({ text })), ...(child[id] ?? [])]
+      for (const [id, model] of Object.entries(models)) out[id] = [...model.map(text => ({ text: `${typeColumn(types.get(id) ?? '')}${text}` })), ...(child[id] ?? [])]
       return out
     },
     messageDetail: (row: MessageRow): string | undefined => messageDetail(labels, row),
@@ -986,10 +987,11 @@ const dispatchSpawn: Mod = host => {
     const lines = streamLines.length > 0 ? streamLines : localLines
     const stateText = `${active.stopping ? 'stopping' : active.status || 'running'}${active.age !== '' ? ` ${active.age}` : ''}`
     const header = [
+      active.agent || '?',
       active.model || '?',
       ...(active.provider !== '' ? [active.provider] : []),
       stateText,
-    ].join(' · ')
+    ].join('  ')
     return {
       id: active.id,
       header,

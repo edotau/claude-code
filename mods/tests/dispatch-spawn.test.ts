@@ -111,8 +111,8 @@ describe('dispatch-spawn agent_type and served model labels', () => {
     const linked = linkClaims(rows, claims, new Map())
     expect(linked.bound.get('20261211T050005.000-claude')).toBe('sub-1')
 
-    const child = agentChildRows(rows, linked.bound, new Map(), new Set(['sub-1']), startedAt + 4000)
-    expect(child['sub-1']).toEqual([{ text: 'databricks-claude-haiku-5-5: scan repo', age: '4s' }])
+    const child = agentChildRows(rows, linked.bound, new Map(), new Map([['sub-1', 'claude']]), startedAt + 4000)
+    expect(child['sub-1']).toEqual([{ text: 'Explore   databricks-claude-haiku-5-5: scan repo', age: '4s' }])
   })
 
   test('modelRows attaches served model id for Explore and normalized general-purpose/claude agents', () => {
@@ -133,32 +133,33 @@ describe('dispatch-spawn agent_type and served model labels', () => {
   })
 })
 
-describe('agent line keeps the engine shape: model id first, no agent id or type', () => {
+describe('agent line: roster type, then `<model>: <task>`, no dot separators', () => {
   const now = Date.parse('2026-12-15T05:00:00Z')
   const started = now - 203_000
   const model = 'databricks-claude-opus-5-5'
 
-  test('every row kind renders as `<model>: <task>` with the age at the right', () => {
+  test('every row kind renders as `<type> <model>: <task>` with the age at the right', () => {
     const screen = [
-      formatAgentRowBody(`${model}: Reading dispatch eval.go`, 211_021, started, now),
-      childLine({ model, description: 'Reviewing overlap.go diff', startedAt: started }, now).text,
-      bgLine({ id: 'bk1', label: 'Run make test', startedAt: started }, now).text,
+      formatAgentRowBody('Explore', `${model}: Reading dispatch eval.go`, 211_021, started, now),
+      childLine({ agent: 'opencode', model, description: 'Reviewing overlap.go diff', startedAt: started }, now).text,
+      bgLine({ id: 'bk1', label: 'Run make test', startedAt: started }, 'Explore', now).text,
       formatDispatchRow(mainBgItems(new Map([['bk1', { id: 'bk1', agentId: MAIN_LOOP, label: 'Run make test', startedAt: started }]]), model, now)[0]!, false, 72),
       formatDispatchRow({ id: 'd1', agent: 'opencode', model, provider: 'databricks', task: 'Goal: split the walker', status: 'running', age: '3m23s' }, false, 72),
     ].map(line => line.trimEnd())
     expect(screen).toEqual([
-      'databricks-claude-opus-5-5: Reading dispatch eval.go · 211,021 tokens · 3m23s',
-      'databricks-claude-opus-5-5: Reviewing overlap.go diff',
-      'Run make test',
-      '○ databricks-claude-opus-5-5: Run make test                        3m23s',
-      '○ databricks-claude-opus-5-5: Goal: split the walker               3m23s',
+      'Explore   databricks-claude-opus-5-5: Reading dispatch eval.go  211,021 tokens  3m23s',
+      'opencode  databricks-claude-opus-5-5: Reviewing overlap.go diff',
+      'Explore   Run make test',
+      '○ claude    databricks-claude-opus-5-5: Run make test              3m23s',
+      '○ opencode  databricks-claude-opus-5-5: Goal: split the walker     3m23s',
     ])
   })
 
-  test('no row carries an agent id or roster type', () => {
-    const row = formatDispatchRow({ id: 'd1', agent: 'opencode', model, provider: '', task: 'fix', status: 'running', age: '1s' }, false, 72)
-    expect(row.includes('opencode')).toBe(false)
-    expect(childLine({ model, description: 'scan', startedAt: started }, now).text.startsWith(model)).toBe(true)
+  test('every row starts with its roster type and has no dot separator', () => {
+    const row = formatDispatchRow({ id: 'd1', agent: 'opencode', model, provider: '', task: 'fix', status: 'running', age: '1s', tokens: 12_300 }, false, 72)
+    expect(row.startsWith('○ opencode')).toBe(true)
+    expect(row.includes('·')).toBe(false)
+    expect(childLine({ agent: 'codex', model, description: 'scan', startedAt: started }, now).text.startsWith('codex')).toBe(true)
   })
 
   test('the main session background row leaves the subagent rows unchanged', () => {
@@ -167,12 +168,12 @@ describe('agent line keeps the engine shape: model id first, no agent id or type
       ['bk2', { id: 'bk2', agentId: 'sub-1', label: 'go vet', startedAt: started }],
     ])
     expect(mainBgItems(tasks, model, now).map(i => i.id)).toEqual(['bg:bk1'])
-    expect(agentChildRows([], new Map(), tasks, new Set(['sub-1']), now)).toEqual({ 'sub-1': [{ text: 'go vet', age: '3m23s' }] })
+    expect(agentChildRows([], new Map(), tasks, new Map([['sub-1', 'Explore']]), now)).toEqual({ 'sub-1': [{ text: 'Explore   go vet', age: '3m23s' }] })
   })
 })
 
 describe('agent line as the engine draws it', () => {
-  test('a subagent row and a main-session background row show model ids, never an agent type', async ($, on) => {
+  test('a subagent row and a main-session background row each start with their roster type', async ($, on) => {
     const clock = mock.clock(on)
     mock.env(on, { CLAUDE_CODE_PLUGIN_DIRS: '/tmp/cfg/mods' })
     mock.store(on)
@@ -240,9 +241,9 @@ describe('agent line as the engine draws it', () => {
     const agent = (await row.findAll({ type: 'Text' })).map(t => t.text)
     const screen = [...agent, ...band].filter(line => line.trim() !== '')
 
-    expect(screen.some(line => line.includes('databricks-claude-opus-5-5: Run make test'))).toBe(true)
+    expect(screen.some(line => line.includes('○ claude    databricks-claude-opus-5-5: Run make test'))).toBe(true)
     expect(screen.some(line => line.includes('databricks-claude-haiku-5-5'))).toBe(true)
-    expect(screen.some(line => /\bExplore\s{2,}/.test(line))).toBe(false)
+    expect(screen.some(line => line.includes('Explore   databricks-claude-haiku-5-5'))).toBe(true)
 
     await $.session.end({ reason: 'other', sessionId: 'sess-visual', resume: { id: 'sess-visual' } })
   })

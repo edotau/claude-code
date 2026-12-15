@@ -167,9 +167,13 @@ const draw = async ($: Engine[0], on: Engine[1], c: Case): Promise<string[]> => 
   return lines
 }
 
-const noAgentType = (lines: readonly string[]): void => {
-  for (const type of ['Explore', 'opencode', 'codex', 'shell']) {
-    expect(lines.some(line => new RegExp(`(^|[○❯├└] )${type}\\s`).test(line))).toBe(false)
+const ROSTER = ['claude', 'codex', 'copilot', 'gemini', 'opencode', 'Explore', 'Plan']
+// typed checks that every agent line names one of the `agents/` roster types and carries no dot separator.
+const typed = (lines: readonly string[]): void => {
+  const rows = lines.filter(l => /databricks-/.test(l))
+  for (const line of rows) {
+    expect(ROSTER.some(type => new RegExp(`(^|[○❯├└] )${type}\\s`).test(line))).toBe(true)
+    expect(line.includes('·')).toBe(false)
   }
 }
 
@@ -177,8 +181,8 @@ describe('agent line gallery', () => {
   test('1 main-session background task: a band row under the session model id', async ($, on) => {
     const lines = await draw($, on, { bg: [{ id: 'bk1', description: 'Run make test' }] })
     say('main-session background task', lines)
-    expect(lines.some(l => l.includes('○ databricks-claude-opus-5-5: Run make test'))).toBe(true)
-    noAgentType(lines)
+    expect(lines.some(l => l.includes('○ claude    databricks-claude-opus-5-5: Run make test'))).toBe(true)
+    typed(lines)
   })
 
   test('2 main-session background task that finished: its row is gone', async ($, on) => {
@@ -187,11 +191,11 @@ describe('agent line gallery', () => {
     expect(lines.some(l => l.includes('Run make test'))).toBe(false)
   })
 
-  test('3 subagent: its row and the served-model line beneath it', async ($, on) => {
+  test('3 subagent: the served-model line beneath its row', async ($, on) => {
     const lines = await draw($, on, { agents: [{ id: 'ag-1', type: 'Explore', description: 'scan repo', tokenCount: 211_021 }] })
     say('subagent row', lines)
     expect(lines.some(l => l.includes('databricks-claude-haiku-5-5'))).toBe(true)
-    noAgentType(lines)
+    typed(lines)
   })
 
   test('4 subagent with its own background task: a child row under its AgentRow', async ($, on) => {
@@ -200,14 +204,14 @@ describe('agent line gallery', () => {
       bg: [{ id: 'bk3', description: 'go vet ./internal/proxy/...', agentId: 'ag-1' }],
     })
     say('subagent with a background task', lines)
-    noAgentType(lines)
+    typed(lines)
   })
 
-  test('5 band dispatch row: running, model id first', async ($, on) => {
+  test('5 band dispatch row: running, agent type then model id', async ($, on) => {
     const lines = await draw($, on, { records: [record('20261215T045655.000-opencode')] })
     say('band dispatch row, running', lines)
-    expect(lines.some(l => l.includes('○ databricks-claude-sonnet-5-5: Goal: the rewrite hook raises'))).toBe(true)
-    noAgentType(lines)
+    expect(lines.some(l => l.includes('○ opencode  databricks-claude-sonnet-5-5: Goal: the rewrite hook raises'))).toBe(true)
+    typed(lines)
   })
 
   test('6 band dispatch row with tokens', async ($, on) => {
@@ -223,8 +227,8 @@ describe('agent line gallery', () => {
       records: [record('20261215T045605.000-codex', { description: 'busy leaf', evidence: { schema: 1, active_tools: 2, last_progress: iso(5) } })],
     })
     say('band dispatch row while it works', lines)
-    expect(lines.some(l => l.includes('busy leaf · active tools: 2 · progress'))).toBe(true)
-    noAgentType(lines)
+    expect(lines.some(l => l.includes('busy leaf  active tools: 2  progress'))).toBe(true)
+    typed(lines)
   })
   test('8 more dispatch rows than the band shows: a "more" line', async ($, on) => {
     const records = Array.from({ length: 11 }, (_, i) =>
@@ -241,24 +245,24 @@ describe('agent line gallery', () => {
     expect(lines.some(l => l.includes('dispatch: could not read the tree'))).toBe(true)
   })
 
-  test('10 a selected row opens its drawer: model, provider and state, no agent type', async ($, on) => {
+  test('10 a selected row opens its drawer: agent, model, provider and state', async ($, on) => {
     const id = '20261215T045655.000-opencode'
     const lines = await draw($, on, { records: [record(id)], press: id })
     say('selected row with its drawer open', lines)
-    expect(lines.some(l => l.includes('databricks-claude-sonnet-5-5 · databricks'))).toBe(true)
-    noAgentType(lines)
+    expect(lines.some(l => l.includes('opencode  databricks-claude-sonnet-5-5  databricks'))).toBe(true)
+    typed(lines)
   })
 
-  test('11 a narrow terminal clips the task, never the model id', async ($, on) => {
+  test('11 a narrow terminal clips the row, never the agent type', async ($, on) => {
     const lines = await draw($, on, { records: [record('20261215T045655.000-opencode')], columns: 48 })
     say('narrow terminal (48 columns)', lines)
-    expect(lines.some(l => l.includes('databricks-claude-sonnet-5-5'))).toBe(true)
+    expect(lines.some(l => l.startsWith('○ opencode  databricks-claude-'))).toBe(true)
   })
 
   test('12 legacy row mode: the served-model line under the engine row', async ($, on) => {
     const lines = await draw($, on, { agents: [{ id: 'ag-1', type: 'Explore', description: 'scan repo' }], mode: 'legacy' })
     say('legacy row mode', lines)
-    noAgentType(lines)
+    typed(lines)
   })
 
 })

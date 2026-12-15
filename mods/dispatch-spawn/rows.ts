@@ -96,27 +96,39 @@ export const formatNativeAgentLabel = (
   return body === '' ? cleanModel : `${cleanModel}: ${body}`
 }
 
+// Agent-type column width: one tab stop past the longest roster name (`opencode`), so every row's model lines up.
+export const TYPE_COLUMN = 10
 
-// `left` then `right` flush to `width` cells, `left` cut to make room; with no width they join as ` · `.
+// `name` padded to the agent-type column, so a row and the lines under it start their model at one place.
+export const typeColumn = (name: string): string => {
+  const shown = name.trim() || '?'
+  return shown.padEnd(Math.max(TYPE_COLUMN, shown.length + 1))
+}
+
+// `left` then `right` flush to `width` cells, `left` cut to make room; with no width they join with two spaces.
 export const alignRight = (left: string, right: string, width?: number): string => {
   if (right === '') return left
-  if (width === undefined || width <= 0) return `${left} · ${right}`
+  if (width === undefined || width <= 0) return `${left}  ${right}`
   const room = Math.max(1, width - cellLen(right) - 2)
   const head = cellLen(left) > room ? clipCells(left, room) : left
   return `${head}${' '.repeat(Math.max(2, width - cellLen(head) - cellLen(right)))}${right}`
 }
 
-// One agent row drawn whole in the engine's shape: `<model>: <activity>`, tokens, and the age flush right.
+// One agent row drawn whole: `<type>` at a tab stop, `<model>: <activity>`, tokens, and the age flush right.
 export const formatAgentRowBody = (
+  agentType: string,
   label: string,
   tokens: number,
   startedAt: number,
   now: number,
   width?: number,
 ): string => {
-  const left = `${label}${tokens > 0 ? ` · ${tokens.toLocaleString('en-US')} tokens` : ''}`
+  const left = `${typeColumn(agentType)}${label}${tokens > 0 ? `  ${tokens.toLocaleString('en-US')} tokens` : ''}`
   return alignRight(left, startedAt > 0 ? formatAge(now - startedAt) : '', width)
 }
+
+// The main session's roster type: a Claude Code session runs the general worker, `agents/claude.md`.
+export const MAIN_TYPE = 'claude'
 
 export const receiptDirOf = (host: Host): string => {
   const root = host.files.pluginRoot().replace(/\/+$/, '')
@@ -308,24 +320,25 @@ export const visibleTailLines = (buf: TailBuffer): readonly string[] => {
   return all.slice(-MAX_DRAWER_LINES)
 }
 
-// A dispatch under its agent's row in the engine's shape, `<model>: <task>`; age flush right.
+// A dispatch under its agent's row: the dispatched agent at the type column, then `<model>: <task>`; age flush right.
 export const childLine = (
-  r: { readonly model: string; readonly description: string; readonly startedAt: number },
+  r: { readonly agent: string; readonly model: string; readonly description: string; readonly startedAt: number },
   now: number,
 ): AgentRowLine => {
   const task = squashSpaces(r.description)
   return {
-    text: `${r.model || '?'}${task !== '' ? `: ${task}` : ''}`,
+    text: `${typeColumn(r.agent)}${r.model || '?'}${task !== '' ? `: ${task}` : ''}`,
     ...(r.startedAt > 0 ? { age: formatAge(now - r.startedAt) } : {}),
   }
 }
 
-// A background shell command under its agent's row: what it does, then its age flush right.
+// A background shell command under its agent's row, its owner's roster type in the type column.
 export const bgLine = (
   task: { readonly id: string; readonly label: string; readonly startedAt: number },
+  agentType: string,
   now: number,
 ): AgentRowLine => ({
-  text: squashSpaces(task.label) || task.id,
+  text: `${typeColumn(agentType)}${squashSpaces(task.label) || task.id}`,
   ...(task.startedAt > 0 ? { age: formatAge(now - task.startedAt) } : {}),
 })
 
