@@ -23,24 +23,24 @@ import (
 type Target struct {
 	Agent               route.AgentID
 	Route               route.Resolved
-	Model               string             // own-login model as typed; routed launches use Route.Model
-	Effort              route.Effort       // own-login effort override; routed launches use Route.Effort
-	Bin                 string             // vendor binary path or bare name
-	Args                []string           // passed through to the vendor CLI after the plan's own flags
-	CapEnv              []string           // NAME=value pairs from CapEnv; values are secrets and are never printed
-	HarnessEnv          []string           // NAME=value defaults from vault env + settings.json; parent overrides win
-	ScanGate            event.ScanGateMode // optional per-launch SCAN_GATE override (auto|on|strict|off)
-	VendorSettings      string             // settings JSON: agy --settings, or OPENCODE_CLI_CONFIG_CONTENT; a caller's own wins
-	CopilotFlags        []string           // session permission flags (--deny-tool, --allow-tool) for interactive copilot
-	CopilotDenyFlags    []string           // deny-only flags sent as CLAUDE_CODE_COPILOT_DENY_FLAGS to headless copilot
-	CodexFlags          []string           // session -c/-a/-s flags from settings.json and SCAN_GATE policy propagation
-	CodexCatalog        string             // verified model_catalog_json path propagated to headless codex dispatches
-	OpencodePermissions string             // serialized JSON array merged into OPENCODE_CONFIG_CONTENT permissions
-	OpencodeAuto        bool               // stamps OPENCODE_AUTO_APPROVE=1 when --auto or bypassPermissions is active
-	Cells               []reach.CellID     // the verified cells the session's proxy credential admits; one per profile
-	Models              []string           // verified model ids gemini and opencode are handed beside Route.Model; nil lists only it
-	SettingsSnapshot    string             // claude: frozen settings file passed as --settings and named by assets.SettingsEnv
-	GUI                 string             // claude/gemini/codex: "ide", "vscode", "desktop", or "ghostty"; empty for CLI
+	Model               string
+	Effort              route.Effort
+	Bin                 string
+	Args                []string
+	CapEnv              []string
+	HarnessEnv          []string
+	ScanGate            event.ScanGateMode
+	VendorSettings      string
+	CopilotFlags        []string
+	CopilotDenyFlags    []string
+	CodexFlags          []string
+	CodexCatalog        string
+	OpencodePermissions string
+	OpencodeAuto        bool
+	Cells               []reach.CellID
+	Models              []string
+	SettingsSnapshot    string
+	GUI                 string
 }
 
 // Routed reports whether the launch runs on a resolved provider route rather than the vendor's own login.
@@ -49,15 +49,15 @@ func (t Target) Routed() bool { return t.Route.Provider != "" }
 // Access is how a routed child reaches its model: the proxy root or the upstream base, and its token.
 type Access struct {
 	BaseURL string
-	Token   string // secret: a cct_ session token or the upstream credential; never printed
-	SignIn  bool   // the route is the vendor CLI's own sign-in; Token is its stored headless token, or empty
+	Token   string
+	SignIn  bool
 }
 
 // Plan is the exec input; Env carries values and must never be printed, Set and Unset carry names only.
 type Plan struct {
 	Label string
 	Bin   string
-	Argv  []string // Argv[0] is Bin
+	Argv  []string
 	Env   []string
 	Set   []string
 	Unset []string
@@ -87,8 +87,7 @@ var ownLogin = map[route.AgentID]string{
 	route.AgentGemini: "antigravity", route.AgentOpencode: "opencode",
 }
 
-// Label is "<agent> → <provider>·<profile>/<model>", or "<agent> → <provider>/<model> (<n> profiles)" for a session
-// admitting several; an own-login launch names its sign-in.
+// Label names the launch as "<agent> → <provider>·<profile>/<model>"; an own-login launch names its sign-in.
 func Label(t Target) string {
 	who := string(t.Agent)
 	if t.GUI != "" {
@@ -122,7 +121,7 @@ func Build(t Target, a Access, parent []string) (Plan, error) {
 		if t.GUI == "" {
 			w.flags = append(w.flags, "--settings", t.SettingsSnapshot)
 		}
-		w.vars = append(w.vars, envVar{assets.SettingsEnv, t.SettingsSnapshot}) // replaces a parent session's snapshot
+		w.vars = append(w.vars, envVar{assets.SettingsEnv, t.SettingsSnapshot})
 	}
 	if t.ScanGate != "" {
 		w.vars = append(w.vars, envVar{event.ScanGateEnv, string(t.ScanGate)})
@@ -149,7 +148,7 @@ func Build(t Target, a Access, parent []string) (Plan, error) {
 	argv = append(argv, t.Args...)
 	slices.Sort(set)
 	if model := envLookup(env, "ANTHROPIC_MODEL"); !t.Routed() && t.Agent == route.AgentClaude && t.Model == "" {
-		t.Model = model // the label names the model the launch runs on: the default, or the caller's own
+		t.Model = model
 	}
 	return Plan{Label: Label(t), Bin: t.Bin, Argv: argv, Env: env, Set: set, Unset: w.unset}, nil
 }
@@ -199,15 +198,13 @@ func prependHarnessEnv(defaults, parent []string, routeVars []envVar, unset []st
 // Sources are what Resolve draws on: the proxy root for proxied routes, the registry and credentials for direct ones.
 type Sources struct {
 	ProxyRoot string
-	Dispatch  string // the dispatch id the proxy stamps on every ledger row of this token; empty for a plain launch
-	Try       int    // the dispatch's 1-based try, stamped beside Dispatch; 0 for a plain launch
-	// Profiles overrides the token's admitted profiles when an unpinned multi-profile session rotates across logins.
-	Profiles []route.ProfileID
-	// Failover is the one profile the session may fall to when its own login is limited; empty for a named route.
-	Failover route.ProfileID
-	Registry *registry.Registry
-	Minter   Minter
-	Acquirer Acquirer
+	Dispatch  string
+	Try       int
+	Profiles  []route.ProfileID
+	Failover  route.ProfileID
+	Registry  *registry.Registry
+	Minter    Minter
+	Acquirer  Acquirer
 }
 
 // Resolve gives a routed launch its access: a minted session token through the proxy, else the profile's credential.

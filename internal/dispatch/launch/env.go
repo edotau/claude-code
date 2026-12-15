@@ -19,8 +19,7 @@ import (
 // ProxyProvider is the provider id the codex and opencode configs give the routed endpoint.
 const ProxyProvider = "claude-code"
 
-// DispatchTokenEnv carries a hop's proxy token or credential to pi and opencode: a name neither vendor interprets
-// (OPENCODE_API_KEY would switch on opencode's own hosted provider with the harness token).
+// DispatchTokenEnv carries a hop's proxy token to pi and opencode under a name neither vendor interprets.
 const DispatchTokenEnv = "CLAUDE_CODE_DISPATCH_TOKEN"
 
 // DefaultClaudeModel is the main model an interactive Claude launch gets on any provider when no --model is given.
@@ -41,7 +40,6 @@ type wiring struct {
 // routeWiring maps a route onto the agent's own endpoint knobs; an own-login launch only picks the model.
 func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 	if !t.Routed() {
-		// A shell left over from a routed session must not steer an own-login launch onto that route.
 		unset := append(slices.Clone(routeEnv[t.Agent]), servingEnv[t.Agent]...)
 		var flags []string
 		if t.GUI == "" {
@@ -49,7 +47,7 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 		}
 		w := wiring{flags: flags, unset: unset}
 		if t.Agent == route.AgentClaude && t.Model == "" && envLookup(parent, "ANTHROPIC_MODEL") == "" {
-			w.vars = []envVar{{"ANTHROPIC_MODEL", DefaultClaudeModel}} // a caller's own ANTHROPIC_MODEL is kept
+			w.vars = []envVar{{"ANTHROPIC_MODEL", DefaultClaudeModel}}
 		}
 		switch t.Agent {
 		case route.AgentCopilot:
@@ -164,7 +162,6 @@ func applyOpencodeOverlay(w wiring, t Target, parent []string, routed bool) (wir
 			w.flags = append(w.flags, "--auto")
 		}
 	}
-	// Only keys cli.json leaves unset arrive here: inline CLI settings override the file while the variable is set.
 	if strings.TrimSpace(t.VendorSettings) != "" && envLookup(parent, "OPENCODE_CLI_CONFIG_CONTENT") == "" {
 		w.vars = append(w.vars, envVar{"OPENCODE_CLI_CONFIG_CONTENT", t.VendorSettings})
 	}
@@ -232,7 +229,6 @@ func geminiWiring(r route.Resolved, a Access, models []string, gui bool) wiring 
 	base := strings.TrimRight(a.BaseURL, "/")
 	proto := agyWireProtocol(r.Wire)
 	if !r.ViaProxy && proto == "genai" {
-		// agy appends /v1beta itself when AGY_LLM_GATEWAY_WIRE_PROTOCOL=genai.
 		base = strings.TrimSuffix(base, "/v1beta")
 		base = strings.TrimSuffix(base, "/v1")
 	}
@@ -316,7 +312,6 @@ func codexWiring(r route.Resolved, a Access, gui bool) wiring {
 func copilotWiring(r route.Resolved, a Access) wiring {
 	model := string(r.Model)
 	if !r.ViaProxy && a.SignIn {
-		// Copilot's own catalog lists dotted ids; it answers a dashed one with "Model ... is not available".
 		w := wiring{unset: slices.Clone(routeEnv[route.AgentCopilot]), flags: []string{"--model", r.DisplayModel()}}
 		if a.Token != "" {
 			w.vars = []envVar{{"COPILOT_GITHUB_TOKEN", a.Token}}
@@ -338,7 +333,7 @@ func copilotWiring(r route.Resolved, a Access) wiring {
 	w.vars = append(w.vars, copilotLimits(model)...)
 	for _, name := range routeEnv[route.AgentCopilot] {
 		if !slices.ContainsFunc(w.vars, func(v envVar) bool { return v.name == name }) {
-			w.unset = append(w.unset, name) // a parent shell's provider knobs must not ride a routed launch
+			w.unset = append(w.unset, name)
 		}
 	}
 	if r.Effort != "" {
@@ -382,8 +377,7 @@ func copilotLaunch(w wiring, t Target) wiring {
 	return w
 }
 
-// codexLaunch drops the wiring's -m when the caller names a model (codex refuses the flag twice) and opens the
-// tool-shell environment to the harness env: codex's "core" policy passes spawned commands a trimmed set.
+// codexLaunch drops the wiring's -m when the caller names a model and opens codex's tool-shell env to the harness env.
 func codexLaunch(w wiring, t Target) wiring {
 	if t.GUI != "" {
 		return w
@@ -401,7 +395,6 @@ func codexLaunch(w wiring, t Target) wiring {
 	}
 	w.flags = append(w.flags, "-c", `shell_environment_policy.inherit="all"`)
 	for _, name := range routeEnv[route.AgentCodex] {
-		// Names only: the route credential stays in codex's own process and out of the commands it runs.
 		w.flags = append(w.flags, "-c", "shell_environment_policy.filters."+name+`="exclude"`)
 	}
 	return w
@@ -450,7 +443,6 @@ func claudeWiring(r route.Resolved, a Access, gui bool) wiring {
 			w.vars = append(w.vars, envVar{"CLAUDE_CODE_EFFORT_LEVEL", effort})
 		}
 	} else {
-		// The full served id on every route, so Claude's status line, /model and transcript show the provider prefix.
 		w = wiring{flags: []string{"--model", r.CLIArg()}, unset: []string{"ANTHROPIC_MODEL"}}
 		if effort := claudeEffort(r.Effort); effort != "" {
 			w.flags = append(w.flags, "--effort", effort)
@@ -467,7 +459,6 @@ func claudeWiring(r route.Resolved, a Access, gui bool) wiring {
 		w.vars = append(w.vars, envVar{"ANTHROPIC_BASE_URL", base}, envVar{"ANTHROPIC_AUTH_TOKEN", a.Token})
 		w.unset = append(w.unset, "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_ENTRYPOINT")
 	case a.SignIn:
-		// The CLI's own sign-in: its stored headless token when there is one, else the login it already holds.
 		w.unset = append(w.unset, routeEnv[route.AgentClaude]...)
 		if a.Token != "" {
 			w.vars = append(w.vars, envVar{"CLAUDE_CODE_OAUTH_TOKEN", a.Token})
@@ -490,7 +481,6 @@ func applyBindingWiring(w wiring, r route.Resolved, gui bool) wiring {
 	if b.IsZero() {
 		return w
 	}
-	// Proxied or not, Claude gets full served ids (the proxy accepts them), so /model aliases show the prefix too.
 	servedPrefix := r.NamingInfo().Prefix()
 	if r.Provider.IsDatabricksWorkspace() && (r.Provider == route.ProviderAIGateway || r.Surface == route.SurfaceGateway) &&
 		(servedPrefix == "" || servedPrefix == "databricks-") {
@@ -509,8 +499,7 @@ func applyBindingWiring(w wiring, r route.Resolved, gui bool) wiring {
 	return w
 }
 
-// expandAliases replaces {alias:<name>} with the catalog's current id for that alias (models/defaults.json), so a
-// binding names "the newest sonnet" instead of a version that goes stale; an unknown alias is left as written.
+// expandAliases replaces {alias:<name>} with the catalog's current id; an unknown alias is left as written.
 func expandAliases(val string) string {
 	for strings.Contains(val, "{alias:") {
 		i := strings.Index(val, "{alias:")
@@ -551,11 +540,9 @@ var catalogAliases = sync.OnceValue(func() map[string]string {
 
 // AgentEndpoint is the base a vendor CLI or runner dials; the proxy serves OpenAI-shaped wires under /v1.
 func AgentEndpoint(r route.Resolved, a Access) string {
-	// Tokenless native CLI logins (google·agy, openai·chatgpt) use the vendor CLI's own built-in endpoint.
 	if !r.ViaProxy && a.SignIn && a.Token == "" {
 		return ""
 	}
-	// pi dials by wire; codex, opencode and copilot (off the anthropic wire) speak OpenAI shapes to the proxy.
 	vendorOpenAI := r.Runner != route.RunnerPi &&
 		(r.Agent == route.AgentCodex || r.Agent == route.AgentCopilot || r.Agent == route.AgentOpencode)
 	openAIShaped := r.Wire == route.WireOpenAI || r.Wire == route.WireResponses || vendorOpenAI
@@ -651,7 +638,6 @@ func ownLoginFlags(agent route.AgentID, model string, effort route.Effort) []str
 			flags = append(flags, "--reasoning-effort", string(effort))
 		}
 	case route.AgentOpencode:
-		// The root opencode command has no --model, and a plain id names no opencode provider: the TUI picks it.
 	default:
 		if model != "" {
 			flags = append(flags, "--model", model)
@@ -662,7 +648,7 @@ func ownLoginFlags(agent route.AgentID, model string, effort route.Effort) []str
 
 // codexFlags define one model provider by -c overrides, so codex's config.toml is never written.
 func codexFlags(base, model string, effort route.Effort) []string {
-	base = stripOpenAILeaf(strings.TrimRight(base, "/"), "") // AgentEndpoint already kept a proxy profile tag
+	base = stripOpenAILeaf(strings.TrimRight(base, "/"), "")
 	key := "model_providers." + ProxyProvider
 	flags := []string{
 		codexTrustHooks,
@@ -694,7 +680,6 @@ func opencodeWiring(r route.Resolved, a Access, t Target) (wiring, error) {
 	}
 	w := wiring{vars: []envVar{{"OPENCODE_CONFIG_CONTENT", cfg}, {DispatchTokenEnv, a.Token}}}
 	if !hasFlag(t.Args, "--standalone") && !hasFlag(t.Args, "--server") {
-		// The shared background service owns its own config and env; only a private server sees this route.
 		w.flags = append(w.flags, "--standalone")
 	}
 	return w, nil
