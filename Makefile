@@ -478,10 +478,12 @@ vet:  ## Run go vet across all packages
 
 TEST_FLAGS ?= -race -count=1
 
-# claude plugin test cannot start in 2.1.347 (session token); tests/kit.ts stands in for its kit, engine tests skip.
+# Go tests, then mods/ under Node (tests/kit.ts) and inside the engine (claude plugin test), which runs engine tests.
 test:  ## Go tests -race, then mods/ (PKGS= TEST_FLAGS= FILES=)
 	@$(GO) test $(TEST_FLAGS) $(PKGS)
 	@node mods/tests/run.mjs $(FILES)
+	@if command -v claude >/dev/null 2>&1; then claude plugin test mods; \
+		else echo -e "$(C_NOTE)claude is not on PATH; the engine mods tests did not run"; fi
 
 REGRESSION_FLAGS ?= -tags=regression -race -count=1 -run 'Test.*Regression'
 
