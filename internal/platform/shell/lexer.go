@@ -90,13 +90,7 @@ func SplitSegments(cmd string) ([]Segment, error) {
 		if err != nil {
 			return nil, err
 		}
-		if cur.Tokens == nil {
-			cur.Tokens, cur.Words = make([]Token, 0, 4), make([]string, 0, 4)
-		}
-		cur.Tokens = append(cur.Tokens, tok)
-		if !target {
-			cur.Words = append(cur.Words, tok.Text)
-		}
+		cur.addWord(&tok, target)
 		target = false
 		cur.HasSubshell = cur.HasSubshell || subshell
 		i = tok.End
@@ -104,7 +98,25 @@ func SplitSegments(cmd string) ([]Segment, error) {
 	if len(cur.Tokens) > 0 || cur.HasSubshell {
 		segments = append(segments, cur)
 	}
+	if len(segments) == 0 {
+		return nil, nil
+	}
 	return segments, nil
+}
+
+// addWord appends a word token; a redirect target or heredoc delimiter is a token but not one of the words.
+func (s *Segment) addWord(tok *Token, target bool) {
+	if s.Tokens == nil {
+		s.Tokens = make([]Token, 0, 4)
+	}
+	s.Tokens = append(s.Tokens, *tok)
+	if target {
+		return
+	}
+	if s.Words == nil {
+		s.Words = make([]string, 0, 4)
+	}
+	s.Words = append(s.Words, tok.Text)
 }
 
 // SplitWords flattens segment words (no redirect targets or heredoc delimiters) with quote and escape validation.
@@ -122,6 +134,9 @@ func SplitWords(cmd string) ([]string, error) {
 	n := 0
 	for _, seg := range segments {
 		n += len(seg.Words)
+	}
+	if n == 0 {
+		return nil, nil
 	}
 	words := make([]string, 0, n)
 	for _, seg := range segments {
