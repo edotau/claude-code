@@ -263,7 +263,8 @@ func (m *MaskServer) serveMask(w http.ResponseWriter, r *http.Request) {
 		m.serveHandoff(w, r)
 		return
 	}
-	if (r.URL.Path == "/vault/seal" || r.URL.Path == "/auth/login") && r.Method == http.MethodPost {
+	if (r.URL.Path == "/vault/seal" || r.URL.Path == "/vault/key" || r.URL.Path == "/auth/login") &&
+		r.Method == http.MethodPost {
 		m.serveVaultAuth(w, r)
 		return
 	}

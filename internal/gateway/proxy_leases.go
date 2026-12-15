@@ -57,7 +57,9 @@ func withProxyExtras(
 	cfg.ReloadWatchPath = vaultPath
 	cfg.ReloadTeams = reloadProxyTeams(vaultPath)
 	if mask, err := daemon.NewMaskServer(MaskSockPath(), lazy); err == nil {
-		mask.SetVaultAuth(newGatewayVaultAuth(lazy))
+		va := newGatewayVaultAuth(lazy)
+		va.meta.seed(vaultPath, store.Meta())
+		mask.SetVaultAuth(va)
 		cfg.Mask = mask
 	}
 	if jevUp := proxyJevUpstream(store); jevUp != "" {
@@ -98,14 +100,15 @@ func proxyJevUpstream(store *vault.Store) string {
 	return ""
 }
 
-// gatewayVaultAuth serves the mask socket's /vault/seal and /auth/login against the daemon's lazy vault.
+// gatewayVaultAuth serves the mask socket's /vault/seal, /vault/key and /auth/login against the daemon's lazy vault.
 type gatewayVaultAuth struct {
 	lazy   *lazyVault
 	forget func(context.Context, route.LoginID) error
+	meta   *vaultMetaCache
 }
 
 func newGatewayVaultAuth(lazy *lazyVault) *gatewayVaultAuth {
-	return &gatewayVaultAuth{lazy: lazy, forget: lazy.Forget}
+	return &gatewayVaultAuth{lazy: lazy, forget: lazy.Forget, meta: newVaultMetaCache()}
 }
 
 // Seal stores req.Value as a sealed secret, then drops the cached token of every login that reads that name.

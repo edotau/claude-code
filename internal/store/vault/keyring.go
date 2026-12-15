@@ -118,15 +118,15 @@ func (p *defaultKeyProvider) Get(ctx context.Context, vaultID, kid string) ([]by
 	if ctx.Err() != nil {
 		return nil, "", fmt.Errorf("vault %s: root key lookup interrupted: %w", vaultID, ctx.Err())
 	}
-	if !errors.Is(err, ErrKeyNotFound) && !errors.Is(err, ErrKeyringUnavailable) {
-		return nil, "", err
-	}
 	if p.keyCmd != "" {
-		key, err := runKeyCommand(ctx, p.keyCmd, vaultID)
-		if err != nil {
-			return nil, "", err
+		key, cmdErr := runKeyCommand(ctx, p.keyCmd, vaultID)
+		if cmdErr != nil {
+			return nil, "", cmdErr
 		}
 		return key, KeyCommand, nil
+	}
+	if !errors.Is(err, ErrKeyNotFound) && !errors.Is(err, ErrKeyringUnavailable) {
+		return nil, "", err
 	}
 	return nil, "", fmt.Errorf("vault %s: %w", vaultID, ErrKeyNotFound)
 }

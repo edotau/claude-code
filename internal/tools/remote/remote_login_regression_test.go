@@ -41,8 +41,13 @@ func newLoginStub(t *testing.T, expectOverlap int) loginStub {
 	st := loginStub{dir: dir, ssh: filepath.Join(dir, "stub-ssh"), ts: filepath.Join(dir, "stub-tailscale")}
 	sshScript := `#!/bin/sh
 dir='` + dir + `'
-host=''; prev=''
-for a in "$@"; do if [ "$prev" = "--" ] && [ -z "$host" ]; then host=$a; fi; prev=$a; done
+host=''; alias=''; prev=''
+for a in "$@"; do
+  case "$a" in HostKeyAlias=*) alias=${a#HostKeyAlias=} ;; esac
+  if [ "$prev" = "--" ] && [ -z "$host" ]; then host=$a; fi
+  prev=$a
+done
+if [ -n "$alias" ]; then host=$alias; fi
 case $host in *unreachable*) echo "ssh: connect to host $host port 22: Connection timed out" >&2; exit 255;; esac
 for a in "$@"; do printf '%s\n' "$a" >> "$dir/$host.argv"; done
 printf -- '--CALL--\n' >> "$dir/$host.argv"
