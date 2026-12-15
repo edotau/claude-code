@@ -73,13 +73,16 @@ func decisionFor(agent string, res Result) string {
 	return ""
 }
 
-// renderCodex is the Claude document as codex takes it: a rewrite needs "allow", deny needs a non-empty reason.
+// renderCodex is the Claude document as codex takes it: allow only with a rewrite, deny needs a non-empty reason.
 func renderCodex(res Result) ([]byte, error) {
 	res.MaskedOutput = nil
 	doc := document(res, decisionFor("codex", res))
 	specific := doc.HookSpecificOutput
 	if specific != nil && specific.UpdatedInput != nil && specific.PermissionDecision == "" {
 		specific.PermissionDecision = "allow"
+	}
+	if res.Event == event.PreToolUse && specific != nil && specific.PermissionDecision == "allow" && specific.UpdatedInput == nil {
+		specific.PermissionDecision, specific.DecisionReason = "", ""
 	}
 	if res.Event == event.PreToolUse && specific != nil && specific.PermissionDecision == "deny" {
 		const askHint = "codex PreToolUse cannot prompt; set SCAN_GATE=auto|off or run manually"
