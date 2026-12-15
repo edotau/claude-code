@@ -216,8 +216,11 @@ func obj(m map[string]any, key string) map[string]any {
 	return o
 }
 
-// stringList returns a list of strings, skipping non-string items.
+// stringList returns a list of strings from a decoded or Go-built list, skipping non-string items.
 func stringList(v any) []string {
+	if items, ok := v.([]string); ok {
+		return slices.Clone(items)
+	}
 	var out []string
 	if items, ok := v.([]any); ok {
 		for _, it := range items {

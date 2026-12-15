@@ -158,7 +158,7 @@ func translateOpencodeRule(row, effect, home string) (OpencodePermissionRule, bo
 		if pfx, has := strings.CutSuffix(res, ":*"); has {
 			res = strings.TrimSpace(pfx) + " *"
 		}
-		return OpencodePermissionRule{Action: "bash", Resource: cmp.Or(res, "*"), Effect: effect}, true
+		return OpencodePermissionRule{Action: "shell", Resource: cmp.Or(res, "*"), Effect: effect}, true
 	case "Edit", "Write":
 		return OpencodePermissionRule{Action: "edit", Resource: cmp.Or(expandUserPath(arg, home), "*"), Effect: effect}, true
 	case "Read":

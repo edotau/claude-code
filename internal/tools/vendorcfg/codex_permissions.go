@@ -73,7 +73,7 @@ func MapClaudeToCodexFlags(
 	return flags, nil
 }
 
-// RenderCodexHarnessRules renders Starlark prefix_rule entries from Claude settings.json Bash deny/ask rows.
+// RenderCodexHarnessRules renders Starlark prefix_rule entries from Claude settings.json Bash deny/ask/allow rows.
 func RenderCodexHarnessRules(claudeJSON []byte) ([]byte, error) {
 	src, err := decodeClaudeSettings(claudeJSON)
 	if err != nil {
@@ -83,6 +83,7 @@ func RenderCodexHarnessRules(claudeJSON []byte) ([]byte, error) {
 	var lines []string
 	lines = append(lines, codexPrefixLines(stringList(perms["deny"]), "forbidden")...)
 	lines = append(lines, codexPrefixLines(stringList(perms["ask"]), "prompt")...)
+	lines = append(lines, codexPrefixLines(stringList(perms["allow"]), "allow")...)
 	if len(lines) == 0 {
 		return nil, nil
 	}
