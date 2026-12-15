@@ -167,6 +167,7 @@ export const GOROUTINES_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
   additionalProperties: false,
   required: ['tasks'],
   properties: {
+    description: { type: 'string', description: "Short label for the run (3-5 words), shown in the run's status line" },
     concurrency: { type: 'integer', minimum: 1, maximum: 64, description: 'Max concurrent goroutines (default 8)' },
     policy: {
       type: 'string',

@@ -79,6 +79,7 @@ func (s *GoroutinesTaskSpec) UnmarshalJSON(data []byte) error {
 
 // GoroutinesRequest runs a barrier-free task DAG concurrently in Go goroutines for a single agent without subagents.
 type GoroutinesRequest struct {
+	Description    string               `json:"description,omitempty" jsonschema:"Short label for the run (3-5 words), shown in the run's status line"`
 	Concurrency    int                  `json:"concurrency,omitempty" jsonschema:"Initial or fixed concurrent goroutines (default 8)"`
 	MaxConcurrency int                  `json:"max_concurrency,omitempty" jsonschema:"Optional adaptive upper bound; defaults to min(16, tasks) when concurrency is unset"`
 	Policy         string               `json:"policy,omitempty" jsonschema:"Failure policy: all (default), fail_fast, or best_effort"`

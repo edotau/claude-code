@@ -164,6 +164,7 @@ const EXEC_SPECS: readonly PiToolSpec[] = [
     promptSnippet: 'Run independent scripts, slices, or tool calls concurrently in Go goroutines',
     parameters: schema(
       {
+        description: str("Short label for the run (3-5 words), shown in the run's status line"),
         concurrency: int('Max concurrent goroutines (default 8)'),
         policy: str('Failure policy', { enum: ['all', 'fail_fast', 'best_effort'] }),
         timeout_ms: int('Overall wall-clock timeout in ms'),

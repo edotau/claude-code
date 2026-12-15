@@ -61,11 +61,16 @@ export type DagTopology = {
   readonly flow: string
 }
 
+// What a DAG call is doing, named for the band: independent tasks, tasks with dependencies, a command batch or a CLI run.
+export type DagVerb = 'parallel' | 'concurrent' | 'batch' | 'dispatch' | 'workflow'
+
 export type DagCall = {
   readonly tool: string
+  readonly verb: DagVerb
   readonly count: number
   readonly detail: string
   readonly topology?: DagTopology
+  readonly description?: string
 }
 
 export type DagTaskOutcome = {
@@ -77,6 +82,8 @@ export type DagTaskOutcome = {
 
 export type DagHistoryEntry = {
   readonly tool: string
+  readonly verb: DagVerb
+  readonly description?: string
   readonly count: number
   readonly status: string
   readonly durationMs: number
@@ -336,36 +343,44 @@ export const describeCall = (name: string, input: unknown): DagCall | null => {
     const cmd = str(body['command'])
     const sub = cliDagCommand(cmd)
     if (sub === null) return null
-    return { tool: 'workflow', count: 1, detail: `claude-code ${sub}` }
+    return { tool: 'workflow', verb: sub === 'agents dispatch' ? 'dispatch' : 'workflow', count: 1, detail: `claude-code ${sub}` }
   }
   const tool = toolOf(name)
   if (tool === null) return null
-  if (tool === 'ctx_batch') return { tool, count: arr(body['commands']).length, detail: '' }
+  if (tool === 'ctx_batch') return { tool, verb: 'batch', count: arr(body['commands']).length, detail: '' }
   const tasks = arr(body['tasks'])
   const policy = str(body['policy'], 'all') || 'all'
   const topology = analyzeDagTasks(tasks)
-  const meta = [`barrier-free`, policy]
+  const meta = [policy]
   if (topology.depth > 0) meta.push(`d=${topology.depth}`)
   if (topology.writers > 0) meta.push(`${topology.writers}w`)
   if (topology.rules > 0) meta.push(`${topology.rules}r`)
   if (topology.cycleKeys.length > 0) meta.push('cycle!')
   if (topology.missingDeps.length > 0) meta.push('missing-dep!')
   const preview = topology.flow || keysOf(tasks)
+  const description = str(body['description']).trim()
   return {
     tool,
+    verb: topology.depth > 1 ? 'concurrent' : 'parallel',
     count: tasks.length,
     detail: `${meta.join(', ')}${preview !== '' ? `): ${preview}` : ')'}`,
     topology,
+    ...(description !== '' ? { description } : {}),
   }
 }
 
+// The band's name for a call: what it is doing, then its description when the caller gave one, as agent rows show.
+const nameOf = (verb: DagVerb, description?: string): string =>
+  description !== undefined ? `${verb}: ${description} ·` : `${verb}:`
+
 const summaryLine = (call: DagCall): string => {
-  if (call.tool === 'ctx_batch') return `dag · ctx_batch: ${plural(call.count, 'command')} running concurrently`
-  if (call.tool === 'workflow') return `dag · ${call.detail} running`
-  return `dag · run_goroutines: ${plural(call.count, 'task')} running concurrently (${call.detail}`
+  const name = nameOf(call.verb, call.description)
+  if (call.tool === 'ctx_batch') return `${name} ${plural(call.count, 'command')} running`
+  if (call.tool === 'workflow') return `${name} ${call.detail} running`
+  return `${name} ${plural(call.count, 'task')} running (${call.detail}`
 }
 
-export const parseRunOutcome = (text: string, background: boolean, fallbackMs: number): Omit<DagHistoryEntry, 'tool' | 'count' | 'flow'> => {
+export const parseRunOutcome = (text: string, background: boolean, fallbackMs: number): Omit<DagHistoryEntry, 'tool' | 'verb' | 'description' | 'count' | 'flow'> => {
   let status = background ? 'background' : 'done'
   let durationMs = fallbackMs
   let limit: string | undefined
@@ -397,7 +412,7 @@ const historyLine = (entry: DagHistoryEntry): string => {
   const note = extras.length > 0 ? ` [${extras.join(', ')}]` : ''
   const lim = entry.limit !== undefined ? `, lim=${entry.limit}` : ''
   const flow = entry.flow !== '' ? ` · ${entry.flow}` : ''
-  return `  ${entry.tool} ${entry.status} (${entry.count}t, ${entry.durationMs}ms${lim})${note}${flow}`
+  return `  ${nameOf(entry.verb, entry.description)} ${entry.status} (${entry.count}t, ${entry.durationMs}ms${lim})${note}${flow}`
 }
 
 const statusText = (
@@ -515,13 +530,15 @@ const dagTracker = (host: Host): DagController => {
       const outcome = parseRunOutcome(output.text, output.background, Math.max(0, Date.now() - startedAt))
       const entry: DagHistoryEntry = {
         tool: info.tool,
+        verb: info.verb,
+        ...(info.description !== undefined ? { description: info.description } : {}),
         count: info.count,
         flow: info.topology?.flow ?? (info.tool === 'workflow' ? info.detail : ''),
         ...outcome,
       }
       history.unshift(entry)
       if (history.length > MAX_HISTORY) history.length = MAX_HISTORY
-      lastFinishedLine = `dag · last:${historyLine(entry).trim()}`
+      lastFinishedLine = historyLine(entry).trim()
       paint()
     }
   }
