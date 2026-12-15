@@ -64,13 +64,13 @@ Dispatch with the roster types in `agents/` rather than generic built-ins (`rule
 ## Working guidelines
 
 - Lead with the result; no filler, praise, or hyperbole. State exact file paths, commands, and observations.
-- **Goroutines (`mods/dag-flow` strict mode + `hooks/guide`):** run 2+ independent reads, searches, codegraph slices,
+- **Goroutines (`mods/dag-flow` + `hooks/guide`):** run 2+ independent reads, searches, codegraph slices,
   checks or disjoint-file steps as goroutines, even on `LOW`/`MEDIUM` prompts. The dag flow is single agent or subagent
   by use case. Single agent is the default: `run_goroutines` (`mcp__harness-mods__run_goroutines` in Claude Code,
   `harness` MCP `run_goroutines` in other agents), `ctx_batch`, or `run_script` with `read_only: true`. Subagent is for
   multi-package edits and sweeps: `claude-code graph split` + disjoint worktree lanes, `claude-code workflow run`, or
-  `claude-code agents dispatch --mode goroutines`. `/dag [status | patterns | mode strict|advisory]` shows or switches it;
-  use `verify_changes`, `fleet_sync`, and `worktree_lane` (`/verify-changes`, `/fleet`, `/lane`, `/ultra-rotate`,
+  `claude-code agents dispatch --mode goroutines`. `/dag [status | patterns]` shows them; no call is
+  refused. Use `verify_changes`, `fleet_sync`, and `worktree_lane` (`/verify-changes`, `/fleet`, `/lane`, `/ultra-rotate`,
   `@slice:<sym>`, `@impact:<target>`) for deterministic readiness, rollout, and lane actions.
 - Keep functions <= 50 lines, files <= 1200 lines, imports <= 25, nesting <= 4. A comment is one line <= 120 chars
   directly above a declaration (or the package doc), in the language's doc form; nothing inside blocks, trailing or

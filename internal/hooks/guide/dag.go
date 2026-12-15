@@ -87,7 +87,7 @@ func (h *handler) poolsCold() bool {
 	return true
 }
 
-// dagComplexityTier mirrors mods/dag-flow's classifyDagComplexity, with empty denoting low (no guidance).
+// dagComplexityTier scores a prompt as medium or high, or empty for low (no guidance).
 func dagComplexityTier(prompt string) string {
 	s := strings.Trim(stripCodeSpans(prompt), dagWhitespace)
 	if strings.HasPrefix(s, "/") {

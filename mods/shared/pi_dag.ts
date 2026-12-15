@@ -1,6 +1,6 @@
 // Goroutines pattern playbook and the Pi extension that keeps it always on.
 
-import type { ExtensionAPI, PiToolCallVerdict } from './pi'
+import type { ExtensionAPI } from './pi'
 
 // Built-in concurrency pattern playbook added to the Pi system prompt.
 export const DAG_SESSION_PLAYBOOK =
@@ -22,52 +22,6 @@ export const PI_GOROUTINES_GUIDELINES: readonly string[] = [
   'Use race_group+first_k+first_success for multi-source lookup races, over+select for 1-turn map-reduce, hedge_after_ms+one_failed_eager for slow tasks, quorum for K-of-N checks, reads/owns for RW path leases, dedupe_key:"auto" for singleflight, pool_limits for per-pool caps, and detach/await_id for slow background checks.',
 ]
 
-type PatternRule = {
-  readonly id: string
-  readonly match: RegExp
-  readonly recipe: string
-}
-
-const PATTERN_RULES: readonly PatternRule[] = [
-  {
-    id: 'map-reduce',
-    match: /\b(across|every|all files|all packages|sweep|audit|inventory|scan|list all|each package)\b/i,
-    recipe: '1-turn Map-Reduce: glob/grep scout -> over: "<scout>" + read/grep -> select (flatten, unique)',
-  },
-  {
-    id: 'race',
-    match: /\b(find|locate|where|debug|diagnose|root cause|trace|search|lookup|why)\b/i,
-    recipe: 'First-win Race: race_group + first_k: 1 + trigger_rule: "first_success" + dedupe_key: "auto"',
-  },
-  {
-    id: 'rw-leases',
-    match: /\b(refactor|implement|edit|update|fix|migrate|rename|wire|add)\b/i,
-    recipe: 'RW Path Leases: reads (shared) vs owns (exclusive) in run_goroutines, or graph split for multi-package lanes',
-  },
-  {
-    id: 'hedge-fallback',
-    match: /\b(flaky|timeout|latency|slow|api|network|remote|proxy|upstream|fallback|retry)\b/i,
-    recipe: 'Hedge & Fallback: hedge_after_ms + trigger_rule: "one_failed_eager" + pool_limits',
-  },
-  {
-    id: 'quorum',
-    match: /\b(compare|verify|validate|review|evaluate|consensus|benchmark|check)\b/i,
-    recipe: 'Quorum: trigger_rule: "quorum" + quorum: K for K-of-N checks',
-  },
-]
-
-// Matches a user prompt to the 1-3 highest-fit goroutine concurrency pattern recipes.
-export const matchPromptPatterns = (prompt: string): readonly string[] => {
-  const hits: string[] = []
-  for (const rule of PATTERN_RULES) {
-    if (rule.match.test(prompt)) {
-      hits.push(rule.recipe)
-      if (hits.length >= 3) break
-    }
-  }
-  return hits
-}
-
 // Formatted catalog displayed by /dag patterns in Claude Code and Pi.
 export const renderPatternCatalog = (): string =>
   [
@@ -83,112 +37,14 @@ export const renderPatternCatalog = (): string =>
     '  9. Subagent dag flow        claude-code graph split + /lane / workflow run / agents dispatch --mode goroutines',
   ].join('\n')
 
-const PI_LOOKUP_TOOLS: ReadonlySet<string> = new Set(['read', 'grep', 'find', 'glob'])
-const PI_DAG_TOOLS: ReadonlySet<string> = new Set(['run_goroutines', 'ctx_batch', 'run_script'])
-const EXPLICIT_DAG_TERMS: readonly string[] = ['run_goroutines', 'goroutines', 'in parallel', 'concurrently', 'fan out', 'fan-out']
-const CLAUSE_CONNECTORS: readonly string[] = [' and ', ' also ', ' then ', ' plus ', '; ']
-const ACTION_VERB_RE = /\b(?:check|inspect|verify|read|search|find|trace|compare|update|fix|install|test|build|validate|review|optimize|simplify|ensure)\b/g
-
-// Reports whether a lowercased prompt explicitly asks for goroutines, parallel work or a dag.
-export const hasExplicitDagIntent = (lower: string): boolean => {
-  for (let i = 0; i < EXPLICIT_DAG_TERMS.length; i++) {
-    const term = EXPLICIT_DAG_TERMS[i] ?? ''
-    if (term !== '' && lower.includes(term)) return true
-  }
-  return /\bdag\b/.test(lower)
-}
-
-// Scores prose prompts that combine multiple action verbs across clause connectors.
-export const scoreActionClauses = (lower: string): number => {
-  let connHits = 0
-  for (let i = 0; i < CLAUSE_CONNECTORS.length; i++) {
-    const conn = CLAUSE_CONNECTORS[i] ?? ''
-    if (conn !== '' && lower.includes(conn)) connHits++
-  }
-  if (connHits === 0) return 0
-  const verbs = new Set<string>()
-  for (const m of lower.matchAll(ACTION_VERB_RE)) {
-    const tok = m[0]
-    if (tok !== undefined && tok !== '') verbs.add(tok)
-  }
-  if (lower.includes('make sure')) verbs.add('make sure')
-  if ((connHits >= 1 && verbs.size >= 3) || (connHits >= 2 && verbs.size >= 2)) return 3
-  return connHits >= 1 && verbs.size >= 2 ? 2 : 0
-}
-
-const isPiHighPrompt = (text: string): 'low' | 'medium' | 'high' => {
-  const s = text.trim()
-  if (s.length < 32 || s.startsWith('/')) return 'low'
-  const lower = s.toLowerCase()
-  const hits = matchPromptPatterns(s).length
-  const pathHits = (s.match(/(?:internal|cmd|mods|skills|rules|docs)\/[A-Za-z0-9_./*-]+/g) ?? []).length
-  const score = hits * 2 + Math.min(3, pathHits) + (hasExplicitDagIntent(lower) ? 1 : 0) + scoreActionClauses(lower)
-  return score >= 5 ? 'high' : score >= 3 ? 'medium' : 'low'
-}
-
-type PiDagState = {
-  mode: 'strict' | 'advisory'
-  tier: 'low' | 'medium' | 'high'
-  satisfied: boolean
-  enforcedOnce: boolean
-  seqLookups: number
-  matched: readonly string[]
-}
-
-const resetTurnState = (st: PiDagState, tier: PiDagState['tier'], matched: readonly string[]): void => {
-  st.tier = tier
-  st.matched = matched
-  st.satisfied = false
-  st.enforcedOnce = false
-  st.seqLookups = 0
-}
-
-const registerPiDagCommand = (pi: ExtensionAPI, st: PiDagState): void => {
-  pi.registerCommand('dag', {
-    description: 'Show the goroutines patterns or switch strict/advisory mode',
-    handler: (args, ctx) => {
-      const [tok = 'status', next] = args.trim().split(/\s+/)
-      if (tok === 'patterns') {
-        ctx.ui.notify(renderPatternCatalog(), 'info')
-        return
-      }
-      if (tok === 'mode') {
-        if (next === 'strict' || next === 'advisory') st.mode = next
-        ctx.ui.notify(`dag enforcement mode: ${st.mode}`, 'info')
-        return
-      }
-      ctx.ui.notify(`dag-flow [mode=${st.mode}, turn=${st.tier}, satisfied=${st.satisfied}] · /dag patterns for catalog`, 'info')
-    },
-  })
-}
-
-// Installs the goroutines playbook and the lookups-in-a-row guard on a Pi ExtensionAPI.
+// Adds the goroutines playbook and the /dag patterns command to a Pi ExtensionAPI.
 export const installPiDagFlow = (pi: ExtensionAPI): void => {
-  const st: PiDagState = { mode: 'strict', tier: 'low', satisfied: false, enforcedOnce: false, seqLookups: 0, matched: [] }
-
-  pi.on('session_start', () => resetTurnState(st, 'low', []))
-  pi.on('input', event => {
-    const text = event.text ?? ''
-    resetTurnState(st, isPiHighPrompt(text), matchPromptPatterns(text))
-  })
   pi.on('before_agent_start', event => {
     if (event.systemPrompt.includes('<goroutines-patterns>')) return undefined
     return { systemPrompt: `${event.systemPrompt}\n\n<goroutines-patterns>\n${DAG_SESSION_PLAYBOOK}\n</goroutines-patterns>` }
   })
-  pi.on('tool_call', (event): PiToolCallVerdict | undefined => {
-    if (PI_DAG_TOOLS.has(event.toolName)) {
-      st.satisfied = true
-      return undefined
-    }
-    if (st.mode !== 'strict' || st.satisfied || st.enforcedOnce) return undefined
-    if (!PI_LOOKUP_TOOLS.has(event.toolName)) return undefined
-    if (++st.seqLookups < (st.tier === 'high' ? 3 : 4)) return undefined
-    st.enforcedOnce = true
-    const hint = st.matched.length > 0 ? ` Suggested: ${st.matched[0]}.` : ''
-    return {
-      block: true,
-      reason: `dag-flow (strict): ${st.seqLookups} single ${event.toolName} calls in a row — run the remaining independent lookups as goroutines through run_goroutines (read_only: true).${hint}`,
-    }
+  pi.registerCommand('dag', {
+    description: 'Show the goroutines patterns',
+    handler: (_args, ctx) => ctx.ui.notify(renderPatternCatalog(), 'info'),
   })
-  registerPiDagCommand(pi, st)
 }

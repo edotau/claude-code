@@ -3,11 +3,8 @@
 import { arr, isObject, str } from '../shared/host'
 
 export {
-  hasExplicitDagIntent,
   installPiDagFlow,
-  matchPromptPatterns,
   renderPatternCatalog,
-  scoreActionClauses,
 } from '../shared/pi_dag'
 
 // Compact action description for zero-fork actions and pattern modifiers on one run_goroutines task.
