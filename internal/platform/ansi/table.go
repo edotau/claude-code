@@ -155,8 +155,7 @@ func (t Table) headerPaint(n int) func(i int, cell string) string {
 	return func(i int, cell string) string { return t.Theme.At(float64(i)/last, cell) }
 }
 
-// writeRow appends the row with each cell padded to its column and trailing spaces trimmed; paint, when set, colours
-// the cell text after its width is taken.
+// writeRow appends the row padded to its columns without trailing spaces; paint colours a cell after it is measured.
 func writeRow(buf []byte, row []string, widths []int, paint func(i int, cell string) string) []byte {
 	start := len(buf)
 	for i, cell := range row {
