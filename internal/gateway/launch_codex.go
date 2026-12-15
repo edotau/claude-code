@@ -407,7 +407,6 @@ func runCodexDesktopSession(
 	args := append([]string(nil), plan.Argv[1:]...)
 	env := withEnvOverrides(plan.Env, "CODEX_HOME", codexHome)
 	defaultDir := defaultCodexDesktopDataDir()
-	// ChatGPT.app (com.openai.codex) honors CODEX_HOME only when CODEX_ELECTRON_USER_DATA_PATH is set.
 	if !hasArgPrefix(args, "--user-data-dir") && (target.Routed() || electronLocked(defaultDir)) {
 		tmpUserDir, err := prepareCodexDesktopUserDir(defaultDir)
 		if err != nil {

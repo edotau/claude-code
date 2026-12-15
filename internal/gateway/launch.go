@@ -65,7 +65,7 @@ func runLaunchVerb(ctx context.Context, s launchSpec, args []string, streams ver
 	if len(args) > 0 && args[0] == "--launcher" {
 		name := s.verb
 		if name == "gemini" {
-			name = "agy" // one shim, bin/agy, serves both verbs
+			name = "agy"
 		}
 		if v, ok := vendorLaunchers[name]; ok {
 			return runVendorLauncher(ctx, name, v, args[1:], streams)
@@ -99,7 +99,6 @@ func runLaunchVerb(ctx context.Context, s launchSpec, args []string, streams ver
 }
 
 // RunDatabricksLaunch is the bare `databricks [MODEL] [flags] [-- args]` form: Claude Code on a Databricks profile.
-// help paints the databricks verb's usage page, which the caller's spec owns.
 func RunDatabricksLaunch(ctx context.Context, args []string, streams verb.IO, help func(io.Writer)) int {
 	var model string
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -154,8 +153,7 @@ func runClaudeLauncher(ctx context.Context, args []string, streams verb.IO) int 
 	return runLaunch(ctx, "claude", route.AgentClaude, lf, streams)
 }
 
-// offerMods adds <config dir>/mods to every Claude launch's plugin folders; a caller's own value is kept.
-// A print run gets it too: the hooks module itself starts no mod in a session that is not interactive.
+// offerMods adds <config dir>/mods to every Claude launch's plugin folders, print runs too; a caller's value is kept.
 func offerMods() {
 	if os.Getenv(paths.PluginDirsEnv) != "" {
 		return
@@ -261,39 +259,37 @@ func hasDatabricksPin(ctx context.Context, agent route.AgentID, vaultPath string
 
 // launchFlags are the launcher's own flags; rest goes to the vendor CLI untouched.
 type launchFlags struct {
-	provider  route.ProviderID
-	profile   route.ProfileID
-	account   string
-	auth      string
-	oauth     bool
-	apiKey    bool
-	model     string
-	effort    route.Effort
-	scanGate  event.ScanGateMode
-	vaultPath string
-	direct    bool
-	proxy     bool // --proxy: send an own-login launch (or a resume) through the proxy
-	// directDefault marks direct as the own-sign-in default, not the caller's flag; it never applies off Anthropic
+	provider      route.ProviderID
+	profile       route.ProfileID
+	account       string
+	auth          string
+	oauth         bool
+	apiKey        bool
+	model         string
+	effort        route.Effort
+	scanGate      event.ScanGateMode
+	vaultPath     string
+	direct        bool
+	proxy         bool
 	directDefault bool
 	dryRun        bool
 	desktop       bool
 	ide           bool
 	vscode        bool
 	ghostty       bool
-	foreground    bool // --foreground: keep an --ide/--desktop launch attached instead of detaching
+	foreground    bool
 	aiGateway     bool
 	databricks    bool
 	nativeBin     string
 	usePin        bool
-	ownLogin      bool // no selector: the agent's own provider; the model and effort defaults stay the CLI's
-	// modelProvider is the provider a prefixed --model names; an explicit selector that disagrees wins, with a note
+	ownLogin      bool
 	modelProvider route.ProviderID
-	window        bool            // --model carried the [1m] marker; the CLI is handed it back on the served id
-	alias         models.CLIAlias // the CLI's own alias the caller asked by; zero for a model id or catalog alias
-	resumed       route.Resolved  // the session's stored route when it drives this launch; the new route must match
-	resumedCells  []reach.CellID  // the cells the resumed session's credential admitted
-	modelDefault  bool            // no --model given: a held default or resumed model may step down a tier (D2)
-	heldMoved     bool            // chainLaunchPlan moved a held launch and noted it; no other move note follows
+	window        bool
+	alias         models.CLIAlias
+	resumed       route.Resolved
+	resumedCells  []reach.CellID
+	modelDefault  bool
+	heldMoved     bool
 	rest          []string
 }
 
@@ -462,7 +458,6 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	if lookErr != nil {
 		return verb.FailRuntime(streams, name, fmt.Errorf("vendor binary %q not found", target.Bin))
 	}
-	// Desktop mints its own scoped token through the helper. Skip the CLI session credential.
 	if agent == route.AgentClaude && lf.desktop && target.Route.Provider == route.ProviderDatabricks {
 		return runClaudeDesktopSession(ctx, name, target, streams)
 	}
@@ -470,7 +465,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 		warmProxyBackground()
 	}
 	if target.Route.Provider.IsDatabricksWorkspace() && lf.profile == "" && lf.resumed.Login == "" {
-		HoldLoginSlot(target.Route.Login)() // advance workspace LRU rotation across consecutive launches
+		HoldLoginSlot(target.Route.Login)()
 	}
 	access, err := launchAccessFor(ctx, target.Route, lf.vaultPath, "", 0, cellProfiles(target.Cells),
 		sessionFailover(ctx, target.Route, lf))
@@ -502,8 +497,7 @@ func newLaunchTarget(ctx context.Context, agent route.AgentID, lf launchFlags) l
 	return target
 }
 
-// vendorBinPath is the binary a launch execs: the wrapper's native path, else the one on PATH; on a miss the bare
-// name stands in, so a dry run still prints the plan.
+// vendorBinPath is the binary a launch execs: the native path, else PATH, else the bare name so a dry run prints.
 func vendorBinPath(agent route.AgentID, native string) (string, error) {
 	if native != "" {
 		return native, nil
@@ -516,8 +510,7 @@ func vendorBinPath(agent route.AgentID, native string) (string, error) {
 	return path, nil
 }
 
-// claudeLaunchSetup prepares every Claude launch: offers mods, syncs the user file, limits the picker, freezes
-// settings and records the session's route. A dry run writes nothing.
+// claudeLaunchSetup prepares a Claude launch: mods, user file, picker limit, frozen settings, session route.
 func claudeLaunchSetup(ctx context.Context, t *launch.Target, vaultPath string, dryRun bool) error {
 	if t.Agent != route.AgentClaude {
 		return nil
@@ -538,16 +531,14 @@ func claudeLaunchSetup(ctx context.Context, t *launch.Target, vaultPath string, 
 	}
 	var id string
 	if id, t.Args = launchSessionID(t.Args); id != "" && t.Routed() {
-		if err := reachdb.RecordSessionRoute(paths.StateDir(), id, t.Route, t.Cells); err != nil { // an unrecorded session could not resume on its own route
+		if err := reachdb.RecordSessionRoute(paths.StateDir(), id, t.Route, t.Cells); err != nil {
 			return fmt.Errorf("session route not recorded: %w", err)
 		}
 	}
 	return nil
 }
 
-// launchSelects reports whether the launch runs on a resolved route: a selector flag or the agent's pin. With neither,
-// Claude's own login becomes the Anthropic sign-in route, direct on the CLI's own sign-in unless --proxy is passed;
-// other agents keep their own login.
+// launchSelects reports whether the launch runs on a resolved route: a selector flag or the agent's pin.
 func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (launchFlags, bool, error) {
 	resumed := false
 	lf.modelDefault = lf.model == ""
@@ -557,10 +548,9 @@ func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (la
 			return lf, false, err
 		}
 		if rec := lf.resumed; rec.Provider != "" {
-			lf.ownLogin = rec.Provider == nativeProviderFor(agent) // own-login defaults, such as the model's effort
-			return lf, true, nil                                   // a recorded session returns to its provider and profile
+			lf.ownLogin = rec.Provider == nativeProviderFor(agent)
+			return lf, true, nil
 		}
-		// Every provider's interactive Claude launch defaults to Opus; the pin's model is for dispatched leaves.
 		lf.model = cmp.Or(lf.model, launch.DefaultClaudeModel)
 	}
 	lf.modelProvider = prefixProvider(ctx, lf.vaultPath, lf.model)
@@ -568,7 +558,7 @@ func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (la
 		lf = confirmResumeRoute(ctx, lf, nativeProviderFor(agent), os.Stdin, os.Stderr, stdinTTY())
 	}
 	if lf.provider == "" && lf.profile == "" && lf.modelProvider != "" {
-		lf.provider = lf.modelProvider // a prefixed --model (system.ai.* or databricks-*) selects its provider unless overridden
+		lf.provider = lf.modelProvider
 	}
 	if agent == route.AgentGemini {
 		lf, ok := selectGeminiLaunch(ctx, lf)
@@ -592,9 +582,7 @@ func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (la
 	return lf, true, nil
 }
 
-// finishLaunchRoute checks the resolved route up front and applies the launch's own defaults: a route missing an
-// identity field is refused, as is a resume that would leave its session's login or endpoint; a prefixed --model that
-// names another provider gets a note, and an own-login launch keeps the model's default effort unless the caller asks.
+// finishLaunchRoute checks the resolved route and applies launch defaults; a route or resume that leaves is refused.
 func finishLaunchRoute(r route.Resolved, lf launchFlags) (route.Resolved, error) {
 	if err := r.Validate(); err != nil {
 		return route.Resolved{}, err
@@ -621,7 +609,7 @@ func servedElsewhere(ctx context.Context, agent route.AgentID, rf ResolveFlags, 
 	if !errors.Is(planErr, models.ErrUnserved) {
 		return ""
 	}
-	rf.widen = true // diagnostic only: where the model is served
+	rf.widen = true
 	wider, err := PlanOrWiden(ctx, agent, rf)
 	if err != nil {
 		return ""
@@ -638,16 +626,14 @@ func servedElsewhere(ctx context.Context, agent route.AgentID, rf ResolveFlags, 
 	return "; served on " + strings.Join(logins, ", ")
 }
 
-// resumeRoute fills a resumed Claude launch from the session's stored route (provider, profile, direct, kept in
-// lf.resumed) and its model; a caller's own selector or --model wins, before or after the resume flag. A stored route
-// that is incomplete is an error unless the caller names the route again.
+// resumeRoute fills a resumed Claude launch from the session's stored route and model; a caller's selector wins.
 func resumeRoute(ctx context.Context, lf launchFlags) (launchFlags, bool, error) {
 	id, model := resumeSession(lf.rest)
 	if id == "" {
 		return lf, false, nil
 	}
 	rec, found, err := reachdb.LoadSessionRoute(paths.StateDir(), id)
-	if lf.model == "" && found && err == nil { // an overriding selector still keeps the session's model
+	if lf.model == "" && found && err == nil {
 		lf.model, lf.window = sessionModel(ctx, lf.vaultPath, rec.Route, model), longContext(rec.Route.CLIModel)
 	}
 	lf.model = cmp.Or(lf.model, model)
@@ -683,8 +669,6 @@ func launchResolveFlags(agent route.AgentID, lf launchFlags) ResolveFlags {
 
 // resolveLaunchRoute names the profile's provider, then takes the primary hop of the same plan `gateway resolve` shows.
 func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags) (route.Resolved, error) {
-	// Only a pin-driven launch may leave the pin; a caller's own --provider or --profile keeps the strict plan.
-	// An own-login default may leave too: a model Anthropic does not serve resolves where it is served, with a note.
 	pinDriven := (lf.usePin && lf.provider == "" && lf.profile == "" || lf.ownLogin) && lf.model != ""
 	lf, err := applyCLIAlias(ctx, agent, lf)
 	if err != nil {
@@ -727,7 +711,6 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 		noteHeldMove(plan, hop.Route)
 	}
 	if widened && agent != route.AgentGemini && hop.Route.Provider == nativeProviderFor(agent) {
-		// The agent's own provider serves it: run on the CLI's own login, as the native binary does, not on a vault key.
 		return route.Resolved{}, nil
 	}
 	return settleLaunchRoute(ctx, agent, lf, hop.Route)
@@ -740,11 +723,11 @@ func maybeWidenLaunchPlan(
 	if held := launchHold(plan); pinDriven && held != "" {
 		if next, ok := chainLaunchPlan(ctx, agent, rf, plan, held, lf.heldMoved); ok {
 			lf.heldMoved = true
-			return next, nil, false // a chained login runs as itself, never the CLI's own sign-in
+			return next, nil, false
 		}
 	}
 	if pinDriven && errors.Is(planErr, models.ErrUnserved) {
-		rf.widen = true // an own-login launch names its native provider itself
+		rf.widen = true
 		if wider, werr := PlanOrWiden(ctx, agent, rf); werr == nil {
 			return wider, nil, true
 		}
@@ -763,12 +746,9 @@ func maybeWidenLaunchPlan(
 	return plan, planErr, false
 }
 
-// settleLaunchRoute turns the planned hop into the route a launch runs on: its concrete endpoint, the launch's own
-// checks and defaults, every further model an alias runs, and last the strict check that no field is missing.
+// settleLaunchRoute turns the planned hop into the route a launch runs on, with its checks, defaults and alias models.
 func settleLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags, r route.Resolved) (route.Resolved, error) {
 	if lf.directDefault && r.Provider != nativeProviderFor(agent) {
-		// The direct default is for the owner's own sign-in only: a model served elsewhere goes through the proxy,
-		// so the CLI is never handed another provider's credential.
 		lf.direct, lf.directDefault = false, false
 		return resolveLaunchRoute(ctx, agent, lf)
 	}
@@ -793,8 +773,7 @@ func settleLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags,
 	return r, r.Complete()
 }
 
-// launchHold names the hold that alone refuses a launch: a session started on a held login gets only refusals
-// from the proxy until the hold ends, so the launch stops and says which login waits and until when.
+// launchHold names the hold that alone refuses a launch, saying which login waits and until when.
 func launchHold(plan route.RoutePlan) string {
 	i := slices.IndexFunc(plan.Skipped, func(s route.SkipReason) bool { return s.Gate == "quota" })
 	if len(plan.Hops) > 0 || i < 0 {
@@ -845,7 +824,6 @@ func firstDbxProfile(ctx context.Context, vaultPath string) (route.ProfileID, er
 		}
 	}
 	if len(profiles) == 0 {
-		// Routing reads registry profiles only; a ~/.databrickscfg section becomes one through import.
 		return "", errors.New("no Databricks profile in the provider registry; add yours with " +
 			"`claude-code databricks import ~/.databrickscfg --apply`")
 	}
@@ -866,7 +844,6 @@ func launchAccessFor(
 	}
 	var proxyAddr string
 	if r.ViaProxy {
-		// The daemon opens the vault as it starts; start it before this process holds the vault's file lock.
 		addr, err := ensureProxy(ctx)
 		if err != nil {
 			return launch.Access{}, fmt.Errorf("proxy: %w", err)
@@ -890,7 +867,7 @@ func launchAccessFor(
 		Dispatch: dispatch, Try: try, Failover: failover,
 	}
 	if r.ViaProxy && r.Provider.IsDatabricksWorkspace() {
-		src.Profiles = profiles // exactly the session's admitted cells; empty keeps the route's own profile
+		src.Profiles = profiles
 	}
 	if r.ViaProxy {
 		if src.Minter, err = openProxyMinter(ctx, vaultPath); err != nil {
@@ -978,7 +955,7 @@ func dryRunPath(ctx context.Context, t launch.Target, vaultPath string) (string,
 		var a launch.Access
 		if reg, err := launchRegistry(ctx, vaultPath); err == nil {
 			if prov, prof, ok := reg.Profile(r.Provider, r.Profile); ok {
-				a.BaseURL, _ = registry.Endpoint(r, prov, prof) // an unusable base shows as empty; launch reports the error
+				a.BaseURL, _ = registry.Endpoint(r, prov, prof)
 				a.SignIn = prov.EffectiveAuth(prof).Kind == string(reach.AuthCLI)
 			}
 		}
@@ -1032,7 +1009,6 @@ func PrepareDispatchHop(ctx context.Context, spec subagents.LaunchSpec) (subagen
 		return spec, err
 	}
 	applyDispatchOverlays(&target, spec.Env)
-	// A capability's secret is an extra for the child: one that cannot be read is reported and the dispatch still runs.
 	if target.CapEnv, err = capabilityEnv(ctx, r.Agent, r.Runner, ""); err != nil {
 		slog.Warn("dispatch: capability secrets not delivered", "error", err)
 		target.CapEnv = nil
@@ -1043,7 +1019,7 @@ func PrepareDispatchHop(ctx context.Context, spec subagents.LaunchSpec) (subagen
 		return spec, err
 	}
 	spec.Env = plan.Env
-	if access.Token != "" { // pi reads its key from this one name instead of guessing among the inherited *_TOKEN vars
+	if access.Token != "" {
 		spec.Env = append(spec.Env, launch.DispatchTokenEnv+"="+access.Token)
 	}
 	spec.Route.Endpoint = launch.AgentEndpoint(r, access)
@@ -1076,8 +1052,7 @@ func longContext(model string) bool {
 	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(model)), "[1m]")
 }
 
-// cliModelArg is the model argument the CLI is handed: an alias only it can act on, else the served id, with the
-// caller's [1m] marker put back.
+// cliModelArg is the model argument the CLI is handed: an alias only it acts on, else the served id with [1m] kept.
 func cliModelArg(r route.Resolved, lf launchFlags) string {
 	switch {
 	case lf.alias.Pass:
@@ -1104,8 +1079,7 @@ func launchCatalog(ctx context.Context, vaultPath string) (*models.Catalog, erro
 	return snap.cat, nil
 }
 
-// applyCLIAlias swaps one of the agent's own aliases (default, best, opusplan) for the model its row names and keeps
-// the row, so the route is planned in full on the session's provider and profile; any other name passes unchanged.
+// applyCLIAlias swaps one of the agent's own aliases (default, best, opusplan) for its row's model; others pass as is.
 func applyCLIAlias(ctx context.Context, agent route.AgentID, lf launchFlags) (launchFlags, error) {
 	if lf.model == "" {
 		return lf, nil
@@ -1120,8 +1094,7 @@ func applyCLIAlias(ctx context.Context, agent route.AgentID, lf launchFlags) (la
 	return lf, nil
 }
 
-// alsoServed checks that every further model the alias runs has a route on the same login as r, so the CLI never
-// switches to a model the session's route cannot serve; holds are ignored, as this asks what is served.
+// alsoServed checks every further model the alias runs has a route on the same login as r; holds are ignored.
 func alsoServed(ctx context.Context, agent route.AgentID, lf launchFlags, r route.Resolved) error {
 	for _, id := range lf.alias.Also {
 		rf := launchResolveFlags(agent, lf)
@@ -1140,8 +1113,7 @@ func alsoServed(ctx context.Context, agent route.AgentID, lf launchFlags, r rout
 	return nil
 }
 
-// sessionModel is the model a resumed session returns to: the CLI alias it was launched by while its transcript still
-// runs one of that alias's models, else the model the transcript last ran, else the stored one.
+// sessionModel is the model a resumed session returns to: its CLI alias, else the transcript's last model, else stored.
 func sessionModel(ctx context.Context, vaultPath string, rec route.Resolved, last string) string {
 	if cat, err := launchCatalog(ctx, vaultPath); err == nil {
 		if row, ok := cat.CLIAlias(rec.Agent, rec.CLIModel); ok {
