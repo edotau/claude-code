@@ -512,24 +512,38 @@ const describeMode = (ability: Ability | null): string =>
       ? `codemode: code_only — every tool goes through ${TOOL_NAME} or ${GOROUTINES_TOOL_NAME}`
       : `codemode: code_mode — ${TOOL_NAME}, ${GOROUTINES_TOOL_NAME}, and ${SLICE_TOOL_NAME} are available beside the usual tools`
 
+const isCompactEnabled = (raw: string | undefined): boolean => {
+  const v = (raw ?? '').trim().toLowerCase()
+  return v !== '' && v !== '0' && v !== 'false' && v !== 'off'
+}
+
+const READ_ONLY_SUBAGENTS: ReadonlySet<string> = new Set(['Explore', 'Plan'])
+const WRITE_OPS_TOOLS: ReadonlySet<string> = new Set([VERIFY_TOOL_NAME, FLEET_TOOL_NAME, LANE_TOOL_NAME])
+
 // The rtk form of a Bash call from `.hookd --compact-command`; empty, so unchanged, unless CLAUDE_CODE_RTK_REWRITE is on.
-export const compactBash = (host: Host): ToolRewrite => async call => {
-  if (call.name !== 'Bash' || !isObject(call.input) || typeof call.input['command'] !== 'string') return undefined
-  const bin = await hookdBinary(host)
-  if (bin === '') return undefined
-  const stdin = JSON.stringify({
-    hook_event_name: 'PreToolUse',
-    tool_name: 'Bash',
-    tool_input: call.input,
-    session_id: await host.session.id(),
-  })
-  const ran = await host.process.run([bin, '--compact-command'], { stdin, timeoutMs: DEFAULT_TIMEOUT_MS })
-  const line = ran.stdout.trim()
-  return line === '' || line === call.input['command'] ? undefined : { command: line }
+export const compactBash = (host: Host): ToolRewrite => {
+  let cachedSessionId: Promise<string> | undefined
+  return async call => {
+    if (call.name !== 'Bash' || !isObject(call.input) || typeof call.input['command'] !== 'string') return undefined
+    if (call.input['command'].trim() === '') return undefined
+    const bin = await hookdBinary(host)
+    if (bin === '') return undefined
+    cachedSessionId ??= host.session.id()
+    const stdin = JSON.stringify({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Bash',
+      tool_input: call.input,
+      session_id: await cachedSessionId,
+    })
+    const ran = await host.process.run([bin, '--compact-command'], { stdin, timeoutMs: DEFAULT_TIMEOUT_MS })
+    const line = ran.stdout.trim()
+    return line === '' || line === call.input['command'] ? undefined : { command: line }
+  }
 }
 
 const codemode: Mod = async host => {
-  const ability = abilityOf(await host.env.get('CODEMODE'))
+  const [rawAbility, rawCompact] = await Promise.all([host.env.get('CODEMODE'), host.env.get('CLAUDE_CODE_RTK_REWRITE')])
+  const ability = abilityOf(rawAbility)
   const owned: Disposable[] = [
     host.commands.register(
       { name: 'codemode', description: 'Show the code-mode ability for this session' },
@@ -582,6 +596,7 @@ const codemode: Mod = async host => {
           description:
             'Search local SQLite external-content FTS5 (Porter BM25 + Trigram RRF) across spilled outputs, logs, files, directories, and URLs.',
           inputSchema: CTX_SEARCH_TOOL_SCHEMA,
+          isDeferred: true,
         },
         async input => {
           const argv = ctxSearchArgsOf(input)
@@ -600,6 +615,7 @@ const codemode: Mod = async host => {
           description:
             'Run multiple shell commands concurrently, index combined output into ctx_search, and return RRF-filtered snippets or a compact preview.',
           inputSchema: CTX_BATCH_TOOL_SCHEMA,
+          isDeferred: true,
         },
         async input => {
           const argv = ctxBatchArgsOf(input)
@@ -617,6 +633,7 @@ const codemode: Mod = async host => {
           name: VERIFY_TOOL_NAME,
           description: 'Run touched-scope gofmt, build, vet, graph check, caps, markdown, mods, and optional tests concurrently.',
           inputSchema: VERIFY_TOOL_SCHEMA,
+          isDeferred: true,
         },
         async input => {
           const argv = verifyArgsOf(input)
@@ -634,6 +651,7 @@ const codemode: Mod = async host => {
           name: FLEET_TOOL_NAME,
           description: 'Inspect tailnet harness hosts (default read-only) or pass sync=true to fast-forward, install, and check.',
           inputSchema: FLEET_TOOL_SCHEMA,
+          isDeferred: true,
         },
         async input => {
           const argv = fleetArgsOf(input)
@@ -651,6 +669,7 @@ const codemode: Mod = async host => {
           name: LANE_TOOL_NAME,
           description: 'Deterministic worktree lane lifecycle: status, create (with warm Pi pre-start), gate, land, or sweep.',
           inputSchema: LANE_TOOL_SCHEMA,
+          isDeferred: true,
         },
         async input => {
           const argv = laneArgsOf(input)
@@ -666,7 +685,11 @@ const codemode: Mod = async host => {
       ),
     )
   }
-  owned.push(host.tools.rewrite(compactBash(host)))
+  if (isCompactEnabled(rawCompact)) owned.push(host.tools.rewrite(compactBash(host)))
+  const offer = host.tools.offer?.(req =>
+    req.subagentType !== undefined && READ_ONLY_SUBAGENTS.has(req.subagentType) && WRITE_OPS_TOOLS.has(req.tool) ? false : undefined,
+  )
+  if (offer !== undefined) owned.push(offer)
   if (ability === null) return disposeAll(owned)
 
   const tool = host.tools.register(

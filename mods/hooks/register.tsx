@@ -14,11 +14,12 @@ import statusline from '../statusline/index'
 import { decodeBase64, encodeBase64, joinBytes } from '../shared/base64'
 import type {
   AgentRowLine, AgentSpawnReceipt, BytesOptions, BytesResult, ChatroomPane, ChatroomView, CommandUsage,
-  DispatchBand, DispatchDetail, DispatchView, Disposable, Host, Mod, Picture, ProcessResult, PromptContextBlock,
-  RunOptions, Runner, StreamHandle, Tools, View,
+  DispatchBand, DispatchDetail, DispatchView, Disposable, Host, Mod, Picture, ProcessResult, PromptComposer,
+  PromptContextBlock, RunOptions, Runner, StreamHandle, SubmitContext, ToolOfferRule, Tools, View,
 } from '../shared/host'
 import {
   agentRowLabelOf,
+  attachedContexts,
   bandLinesOf,
   callOf,
   clipCells,
@@ -167,6 +168,9 @@ const envOf = ($: EngineInterface): ReadonlyMap<string, () => Promise<string | u
     ['CLAUDE_CODE_BIN', () => $.env.get('CLAUDE_CODE_BIN')],
     ['CLAUDE_CODE_AGENT', () => $.env.get('CLAUDE_CODE_AGENT')],
     ['CLAUDE_CODE_PLUGIN_DIRS', () => $.env.get('CLAUDE_CODE_PLUGIN_DIRS')],
+    ['CLAUDE_CODE_RTK_REWRITE', () => $.env.get('CLAUDE_CODE_RTK_REWRITE')],
+    ['CLAUDE_CODE_SIMPLE', () => $.env.get('CLAUDE_CODE_SIMPLE')],
+    ['CLAUDE_CODE_DISABLE_ATTACHMENTS', () => $.env.get('CLAUDE_CODE_DISABLE_ATTACHMENTS')],
     ['CODEMODE', () => $.env.get('CODEMODE')],
     ['TMPDIR', () => $.env.get('TMPDIR')],
     ['XDG_RUNTIME_DIR', () => $.env.get('XDG_RUNTIME_DIR')],
@@ -532,6 +536,14 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
         tools.submitRewrites.add(rewrite)
         return { dispose: () => void tools.submitRewrites.delete(rewrite) }
       },
+      onSubmitContext: (attach: SubmitContext) => {
+        tools.submitContexts.add(attach)
+        return { dispose: () => void tools.submitContexts.delete(attach) }
+      },
+      addSection: (composer: PromptComposer) => {
+        tools.sectionComposers.add(composer)
+        return { dispose: () => void tools.sectionComposers.delete(composer) }
+      },
       addContext: (block: PromptContextBlock) => {
         tools.contextBlocks.set(block.name, block)
         return { dispose: () => { if (tools.contextBlocks.get(block.name) === block) tools.contextBlocks.delete(block.name) } }
@@ -610,7 +622,12 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
     tools: {
       register: (spec, runner) => {
         const registered = $.tool
-          .register({ name: spec.name, description: spec.description, inputSchema: { ...spec.inputSchema }, isDeferred: false })
+          .register({
+            name: spec.name,
+            description: spec.description,
+            inputSchema: { ...spec.inputSchema },
+            isDeferred: spec.isDeferred ?? false,
+          })
           .then(
             r => {
               tools.served.set(r.tool, { name: spec.name, run: runner })
@@ -632,6 +649,10 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
               })
               .catch(() => undefined),
         }
+      },
+      offer: (rule: ToolOfferRule) => {
+        tools.offerRules.add(rule)
+        return { dispose: () => void tools.offerRules.delete(rule) }
       },
       intercept: decide => {
         tools.deciders.add(decide)
@@ -757,6 +778,7 @@ export const register: Register = on => {
   const commands = new Map<string, Runner>()
   const tools: Tools = {
     served: new Map(),
+    offerRules: new Set(),
     deciders: new Set(),
     rewriters: new Set(),
     watchers: new Set(),
@@ -771,6 +793,8 @@ export const register: Register = on => {
     described: new Map(),
     inputRewrites: new Set(),
     submitRewrites: new Set(),
+    submitContexts: new Set(),
+    sectionComposers: new Set(),
     contextBlocks: new Map(),
     suggesters: new Set(),
     view: { picture: null, docked: false, dismissed: null, queue: Promise.resolve() },
@@ -791,6 +815,25 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await ensureModsLoaded($, e.isInteractive, commands, tools, loaded, loadedNames)
     return next(e)
+  })
+
+  on('prompt.compose', async ($, e, next) => {
+    await ensureModsLoaded($, !e.traits.includes('print'), commands, tools, loaded, loadedNames)
+    const result = await next(e)
+    if (tools.sectionComposers.size === 0) return result
+    const req = { model: e.model, promptModel: e.promptModel, tools: e.tools, traits: e.traits }
+    const existing = new Set(result.sections.map(s => s.id))
+    const added: { readonly id: string; readonly text: string; readonly scope: 'session' }[] = []
+    for (const compose of tools.sectionComposers) {
+      try {
+        const sec = compose(req)
+        if (sec === null || sec === undefined || sec.id === '' || sec.text === '' || existing.has(sec.id)) continue
+        existing.add(sec.id)
+        added.push({ id: sec.id, text: sec.text, scope: 'session' })
+      } catch {
+      }
+    }
+    return added.length === 0 ? result : { ...result, sections: [...result.sections, ...added] }
   })
 
   on('prompt.context', async ($, e, next) => {
@@ -875,14 +918,38 @@ export const register: Register = on => {
     return runner ? runner(e.args) : next(e)
   })
 
-  on('tool.call', async (_$, sent, next) => {
-    const call = callOf(tools, sent)
-    for (const decide of tools.deciders) {
-      const verdict = decide(call)
-      if (!verdict.allow) return { deny: verdict.reason }
+  on('tool.offer', async (_$, e, next) => {
+    const out = await next(e)
+    if (!out.isOffered || tools.offerRules.size === 0) return out
+    const name = tools.served.get(e.tool)?.name ?? e.tool
+    const req = {
+      tool: name,
+      for: e.for,
+      ...(e.agentId !== undefined ? { agentId: e.agentId } : {}),
+      ...(e.subagentType !== undefined ? { subagentType: e.subagentType } : {}),
     }
-    const e = await rewrittenCall(tools, sent)
-    noteDimmed(tools, e.tool_use_id, callOf(tools, e))
+    for (const rule of tools.offerRules) {
+      try {
+        if (rule(req) === false) return { ...out, isOffered: false }
+      } catch {
+      }
+    }
+    return out
+  })
+
+  on('tool.call', async (_$, sent, next) => {
+    if (tools.deciders.size === 0 && tools.rewriters.size === 0 && tools.dimmers.size === 0 && tools.watchers.size === 0) {
+      return next(sent)
+    }
+    const initialCall = tools.deciders.size > 0 || tools.dimmers.size > 0 ? callOf(tools, sent) : undefined
+    if (initialCall !== undefined) {
+      for (const decide of tools.deciders) {
+        const verdict = decide(initialCall)
+        if (!verdict.allow) return { deny: verdict.reason }
+      }
+    }
+    const e = tools.rewriters.size > 0 ? await rewrittenCall(tools, sent) : sent
+    if (tools.dimmers.size > 0) noteDimmed(tools, e.tool_use_id, e === sent && initialCall !== undefined ? initialCall : callOf(tools, e))
     if (tools.watchers.size === 0) return next(e)
     const ended = watchCall(tools, e)
     const out = await next(e)
@@ -1021,11 +1088,21 @@ export const register: Register = on => {
     return box
   })
 
-  on('prompt.submit', async (_$, e, next) => {
+  on('prompt.submit', async ($, e, next) => {
     const text = e.command ? e.text : await rewrittenAsync(tools.submitRewrites, e.text)
+    const disabled = (await $.env.get('CLAUDE_CODE_DISABLE_ATTACHMENTS')) ?? ''
+    const extra =
+      tools.submitContexts.size === 0 || (disabled !== '' && disabled !== '0' && disabled !== 'false')
+        ? []
+        : await attachedContexts(tools.submitContexts, { text, hasCommand: e.command !== undefined })
     tools.dispatches.promptEmpty = true
     tools.dispatches.selectedId = null
-    return next(text === e.text ? e : { ...e, text })
+    if (text === e.text && extra.length === 0) return next(e)
+    return next({
+      ...e,
+      ...(text !== e.text ? { text } : {}),
+      ...(extra.length > 0 ? { context: [...(e.context ?? []), ...extra] } : {}),
+    })
   })
 
   on('prompt.autocomplete', async (_$, e, next) => {

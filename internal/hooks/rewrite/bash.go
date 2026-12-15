@@ -136,11 +136,17 @@ func CompactOn(getenv func(string) string) bool {
 
 // CompactCommand returns the rtk form of a Bash PreToolUse payload's command, or "" when it runs as written.
 func CompactCommand(in event.HookInput, opts Options) string {
-	h, ok := New(opts).(*handler)
-	if !ok || !in.IsBash() {
+	if !in.IsBash() {
 		return ""
 	}
 	cmd, _ := in.ToolCommand()
+	if strings.TrimSpace(cmd) == "" {
+		return ""
+	}
+	h, ok := New(opts).(*handler)
+	if !ok {
+		return ""
+	}
 	out, _, changed := RewriteLine(cmd, h.isCodeMode(in.SessionID))
 	if !changed {
 		return ""

@@ -13,7 +13,8 @@ import {
   type Disposable,
   type Host,
   type JsonObject,
-  type SubmitRewrite,
+  type PromptComposer,
+  type SubmitContext,
   resultLinesOf,
   type ToolCall,
   type ToolRowCall,
@@ -24,7 +25,7 @@ import {
 
 import { isPiExtensionAPI, type ExtensionAPI } from '../shared/pi'
 import {
-  DAG_CONTEXT_BLOCK_NAME,
+  DAG_COMPACT_PLAYBOOK,
   DAG_PATTERN_HINT,
   DAG_SESSION_PLAYBOOK,
   formatPatternAction,
@@ -975,7 +976,19 @@ export const findGraphTokens = (text: string): readonly { readonly kind: 'slice'
   return out
 }
 
-const graphSubmitRewriter = (host: Host, tracker: DagController): SubmitRewrite => async text => {
+const DAG_SECTION_ID = 'harness-mods:dag'
+const GOROUTINES_MCP_TOOL = 'mcp__harness-mods__run_goroutines'
+
+// Selective system-prompt section via prompt.compose (scope: session): skipped on bare/analysis or loops without run_goroutines.
+const dagSectionComposer: PromptComposer = req => {
+  if (req.traits.includes('bare') || req.traits.includes('analysis')) return null
+  if (req.tools.length > 0 && !req.tools.includes(GOROUTINES_MCP_TOOL)) return null
+  const compact = req.traits.includes('lean') || req.traits.includes('teammate')
+  return { id: DAG_SECTION_ID, text: compact ? DAG_COMPACT_PLAYBOOK : DAG_SESSION_PLAYBOOK }
+}
+
+// Attaches @slice:/@impact: expansions (batched into one graph slice call) and <dag-enforced> via invisible prompt.submit context[].
+const graphSubmitContext = (host: Host, tracker: DagController): SubmitContext => async ({ text }) => {
   const cx = classifyDagComplexity(text)
   const matched = matchPromptPatterns(text)
   tracker.onPromptComplexity(cx, matched)
@@ -983,23 +996,40 @@ const graphSubmitRewriter = (host: Host, tracker: DagController): SubmitRewrite 
   const tokens = findGraphTokens(text)
   if (tokens.length > 0) {
     const bin = await cliBinary(host)
-    const blocks = await Promise.all(
-      tokens.map(async tok => {
-        const argv =
-          tok.kind === 'slice'
-            ? [bin, 'graph', 'slice', '--no-callers', '--max-lines', '80', tok.target]
-            : [bin, 'graph', 'impact', tok.target]
-        const ran = await host.process.run(argv, { timeoutMs: EXPAND_TIMEOUT_MS }).catch(() => null)
-        if (ran === null || ran.exitCode !== 0) return null
-        const body = ran.stdout.trim()
-        if (body === '' || body === 'none') return null
-        const clipped = body.length > MAX_EXPANSION_CHARS ? `${body.slice(0, MAX_EXPANSION_CHARS)}\n…[truncated]` : body
-        return `### @${tok.kind}:${tok.target}\n${clipped}`
-      }),
-    )
-    const kept = blocks.filter((b): b is string => b !== null)
+    const sliceTargets = tokens.filter(t => t.kind === 'slice').map(t => t.target)
+    const impactTargets = tokens.filter(t => t.kind === 'impact').map(t => t.target)
+    const runs: Promise<string | null>[] = []
+    if (sliceTargets.length > 0) {
+      runs.push(
+        host.process
+          .run([bin, 'graph', 'slice', '--no-callers', '--max-lines', '80', ...sliceTargets], { timeoutMs: EXPAND_TIMEOUT_MS })
+          .then(ran => {
+            if (ran.exitCode !== 0) return null
+            const body = ran.stdout.trim()
+            if (body === '' || body === 'none') return null
+            const clipped = body.length > MAX_EXPANSION_CHARS * 2 ? `${body.slice(0, MAX_EXPANSION_CHARS * 2)}\n…[truncated]` : body
+            return `### @slice:${sliceTargets.join(' ')}\n${clipped}`
+          })
+          .catch(() => null),
+      )
+    }
+    for (const target of impactTargets) {
+      runs.push(
+        host.process
+          .run([bin, 'graph', 'impact', target], { timeoutMs: EXPAND_TIMEOUT_MS })
+          .then(ran => {
+            if (ran.exitCode !== 0) return null
+            const body = ran.stdout.trim()
+            if (body === '' || body === 'none') return null
+            const clipped = body.length > MAX_EXPANSION_CHARS ? `${body.slice(0, MAX_EXPANSION_CHARS)}\n…[truncated]` : body
+            return `### @impact:${target}\n${clipped}`
+          })
+          .catch(() => null),
+      )
+    }
+    const kept = (await Promise.all(runs)).filter((b): b is string => b !== null)
     if (kept.length > 0) {
-      host.ui.notify(`expanded ${kept.length} codegraph token(s)`)
+      host.ui.notify(`expanded ${tokens.length} codegraph token(s)`)
       parts.push(`<codegraph-context>\n${kept.join('\n\n')}\n</codegraph-context>`)
     }
   }
@@ -1008,18 +1038,17 @@ const graphSubmitRewriter = (host: Host, tracker: DagController): SubmitRewrite 
     const recipes = matched.length > 0 ? `\nRecommended for this prompt: ${matched.join(' | ')}` : ''
     parts.push(
       `<dag-enforced tier="${cx.tier}" mode="${tracker.mode()}">\n` +
-        `1-thread main DAG ready (${why}): execute independent reads, searches, slices, checks, and disjoint-file tasks concurrently in this single thread via mcp__harness-mods__run_goroutines (zero subagent overhead; or ctx_batch / run_script). Escalate to claude-code graph split worktree lanes, workflow run, or agents dispatch --mode goroutines only for multi-package edits or cross-model sweeps.\n` +
+        `1-thread main DAG ready (${why}): execute independent reads, searches, slices, checks, and disjoint-file tasks concurrently in this single thread via ${GOROUTINES_MCP_TOOL} (zero subagent overhead; or ctx_batch / run_script). Escalate to claude-code graph split worktree lanes, workflow run, or agents dispatch --mode goroutines only for multi-package edits or cross-model sweeps.\n` +
         `${DAG_PATTERN_HINT}${recipes}\n` +
         `</dag-enforced>`,
     )
   }
-  if (parts.length === 0) return undefined
-  return `${text}\n\n${parts.join('\n\n')}`
+  return parts.length === 0 ? undefined : parts
 }
 
 const installHostDagFlow = (host: Host): Disposable => {
   const tracker = dagTracker(host)
-  const ctxBlock = host.prompt.addContext?.({ name: DAG_CONTEXT_BLOCK_NAME, text: DAG_SESSION_PLAYBOOK })
+  const section = host.prompt.addSection?.(dagSectionComposer)
   const dag = host.commands.register(
     {
       name: 'dag',
@@ -1106,9 +1135,19 @@ const installHostDagFlow = (host: Host): Disposable => {
       return { text: doc.ok ? renderLane(parsed.action, doc.value) : `lane: ${doc.error}` }
     },
   )
-  const expand = host.prompt.onSubmit(graphSubmitRewriter(host, tracker))
+  const expand = host.prompt.onSubmitContext?.(graphSubmitContext(host, tracker))
   const compact = host.ui.compactToolUses(compactCall)
-  return disposeAll([tracker, dag, rotate, verify, fleet, laneCmd, expand, compact, ...(ctxBlock !== undefined ? [ctxBlock] : [])])
+  return disposeAll([
+    tracker,
+    dag,
+    rotate,
+    verify,
+    fleet,
+    laneCmd,
+    compact,
+    ...(expand !== undefined ? [expand] : []),
+    ...(section !== undefined ? [section] : []),
+  ])
 }
 
 // Dual-runtime entry: runs on Claude Code Host (via harness-mods) and standalone Pi (`pi -e mods/dag-flow/index.ts`).

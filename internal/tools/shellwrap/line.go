@@ -2,7 +2,6 @@ package shellwrap
 
 import (
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/shell"
@@ -11,6 +10,7 @@ import (
 // segFacts is what the rules read about one command segment, past env assignments and wrappers.
 type segFacts struct {
 	tool         string
+	words        []string
 	args         []string
 	sub          string
 	unclassified bool // git's subcommand is hidden behind an option the parser does not know
@@ -23,7 +23,7 @@ type segFacts struct {
 func factsOf(seg shell.Segment) segFacts {
 	words, starts := cmdWords(seg)
 	u := shell.Unwrap(words)
-	f := segFacts{tool: u.Base, args: u.Args, wrappers: u.Wrappers, progStart: -1}
+	f := segFacts{tool: u.Base, words: words, args: u.Args, wrappers: u.Wrappers, progStart: -1}
 	if u.Base == "" {
 		return f
 	}
@@ -63,25 +63,18 @@ func cmdWords(seg shell.Segment) (words []string, starts []int) {
 }
 
 // lineReason is the reason the whole line runs as typed before any rule is read, else "".
-func lineReason(segs []shell.Segment) ReasonCode {
-	for _, seg := range segs {
-		words, _ := cmdWords(seg)
+func lineReason(segs []shell.Segment, facts []segFacts) ReasonCode {
+	for i, seg := range segs {
 		switch {
 		case seg.HasSubshell:
 			return ReasonSubstitution
-		case envAltered(words):
+		case envAltered(facts[i].words):
 			return ReasonEnvAltered
-		case sources(words):
+		case facts[i].tool == "source" || facts[i].tool == "." || facts[i].tool == "eval":
 			return ReasonSourceInLine
 		}
 	}
 	return ""
-}
-
-// sources reports source, "." or eval: they run commands the line does not show.
-func sources(words []string) bool {
-	u := shell.Unwrap(words)
-	return u.Base == "source" || u.Base == "." || u.Base == "eval"
 }
 
 // envAltered reports a segment that assigns, exports, unsets or clears PATH or HOME; over-matching is safe.
@@ -89,7 +82,11 @@ func envAltered(words []string) bool {
 	if len(words) == 0 {
 		return false
 	}
-	verb := slices.Contains([]string{"export", "unset", "readonly", "declare", "typeset", "local"}, words[0])
+	verb := false
+	switch words[0] {
+	case "export", "unset", "readonly", "declare", "typeset", "local":
+		verb = true
+	}
 	for i, w := range words {
 		name, _, assign := strings.Cut(w, "=")
 		if isPathOrHome(name) && (assign || i > 0 && verb) {

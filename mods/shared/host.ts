@@ -47,7 +47,17 @@ export type ToolSpec = {
   readonly name: string
   readonly description: string
   readonly inputSchema: Readonly<Record<string, unknown>>
+  readonly isDeferred?: boolean
 }
+
+// Per-loop tool visibility query (`tool.offer`): return false to hide a tool from that loop's model.
+export type ToolOfferRequest = {
+  readonly tool: string
+  readonly for: 'list' | 'call'
+  readonly agentId?: string
+  readonly subagentType?: string
+}
+export type ToolOfferRule = (req: ToolOfferRequest) => boolean | undefined
 
 export type ToolCall = {
   readonly name: string
@@ -219,7 +229,17 @@ export type DispatchBand = {
 // Answers the text to use in place of the one given; undefined keeps it.
 export type TextRewrite = (text: string) => string | undefined
 export type SubmitRewrite = (text: string) => Promise<string | undefined> | string | undefined
+export type SubmitContextInput = { readonly text: string; readonly hasCommand: boolean }
+export type SubmitContext = (input: SubmitContextInput) => Promise<readonly string[] | undefined> | readonly string[] | undefined
 export type PromptContextBlock = { readonly name: string; readonly text: string }
+export type PromptComposeRequest = {
+  readonly model: string
+  readonly promptModel: string
+  readonly tools: readonly string[]
+  readonly traits: readonly string[]
+}
+export type PromptSection = { readonly id: string; readonly text: string }
+export type PromptComposer = (req: PromptComposeRequest) => PromptSection | null | undefined
 
 // Live in-memory token, rate-limit, and prompt-cache metrics pushed by the engine at zero API token cost.
 export type SessionMetrics = {
@@ -268,6 +288,8 @@ export type Host = {
     watch(listener: (change: PromptChange) => void): Disposable
     onInput(rewrite: TextRewrite): Disposable
     onSubmit(rewrite: SubmitRewrite): Disposable
+    onSubmitContext?(attach: SubmitContext): Disposable
+    addSection?(composer: PromptComposer): Disposable
     addContext?(block: PromptContextBlock): Disposable
     suggest(suggester: Suggester): Disposable
   }
@@ -293,6 +315,7 @@ export type Host = {
   }
   readonly tools: {
     register(spec: ToolSpec, run: (input: unknown) => Promise<CommandResult>): ToolHandle
+    offer?(rule: ToolOfferRule): Disposable
     intercept(decide: (call: ToolCall) => ToolVerdict): Disposable
     rewrite(rewrite: ToolRewrite): Disposable
     watch(watcher: CallWatcher): Disposable
@@ -327,6 +350,7 @@ export type Runner = (args: string) => Promise<CommandResult>
 type Served = { readonly name: string; readonly run: (input: unknown) => Promise<CommandResult> }
 export type Tools = {
   readonly served: Map<string, Served>
+  readonly offerRules: Set<ToolOfferRule>
   readonly deciders: Set<(call: ToolCall) => ToolVerdict>
   readonly rewriters: Set<ToolRewrite>
   readonly watchers: Set<CallWatcher>
@@ -341,6 +365,8 @@ export type Tools = {
   readonly described: Map<string, CommandUsage>
   readonly inputRewrites: Set<TextRewrite>
   readonly submitRewrites: Set<SubmitRewrite>
+  readonly submitContexts: Set<SubmitContext>
+  readonly sectionComposers: Set<PromptComposer>
   readonly contextBlocks: Map<string, PromptContextBlock>
   readonly suggesters: Set<Suggester>
   readonly view: View
@@ -764,6 +790,24 @@ export const rewrittenAsync = async (rewrites: ReadonlySet<SubmitRewrite>, text:
   for (const rewrite of rewrites) {
     try {
       out = (await rewrite(out)) ?? out
+    } catch {
+    }
+  }
+  return out
+}
+
+export const attachedContexts = async (
+  attaches: ReadonlySet<SubmitContext>,
+  input: SubmitContextInput,
+): Promise<readonly string[]> => {
+  const out: string[] = []
+  for (const attach of attaches) {
+    try {
+      const blocks = await attach(input)
+      if (blocks === undefined) continue
+      for (const block of blocks) {
+        if (block !== '') out.push(block)
+      }
     } catch {
     }
   }

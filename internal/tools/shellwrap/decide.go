@@ -75,6 +75,9 @@ func Decide(c Call) Outcome {
 	if err != nil {
 		return Outcome{Verdict: VerdictRaw, Reason: ReasonUnparsed}
 	}
+	if len(segs) == 0 {
+		return Outcome{Verdict: VerdictRaw, Reason: ReasonNoMatch}
+	}
 	facts := make([]segFacts, len(segs))
 	for i := range segs {
 		facts[i] = factsOf(segs[i])
@@ -82,10 +85,7 @@ func Decide(c Call) Outcome {
 	if c.CodeMode {
 		return strip(c.Line, facts)
 	}
-	if len(segs) == 0 {
-		return Outcome{Verdict: VerdictRaw, Reason: ReasonNoMatch}
-	}
-	if r := lineReason(segs); r != "" {
+	if r := lineReason(segs, facts); r != "" {
 		return Outcome{Verdict: VerdictRaw, Reason: r}
 	}
 	steps := make([]Step, len(segs))

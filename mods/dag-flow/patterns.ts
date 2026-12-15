@@ -3,6 +3,7 @@
 import { arr, isObject, str } from '../shared/host'
 
 export {
+  DAG_COMPACT_PLAYBOOK,
   DAG_CONTEXT_BLOCK_NAME,
   DAG_SESSION_PLAYBOOK,
   hasExplicitDagIntent,

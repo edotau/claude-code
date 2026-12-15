@@ -5,7 +5,12 @@ import type { ExtensionAPI, PiToolCallVerdict } from './pi'
 // Prefix-cached context block name injected once per session via prompt.context.
 export const DAG_CONTEXT_BLOCK_NAME = 'dagConcurrencyPatterns'
 
-// Built-in concurrency pattern playbook loaded into every session (Claude Code prompt.context and Pi system prompt).
+// Compact 2-line playbook for lean models and teammate loops where prompt budget is tight.
+export const DAG_COMPACT_PLAYBOOK =
+  'Batch 2+ independent reads, searches, codegraph slices, or checks in one run_goroutines call (zero-fork read/grep/glob/slice/select; zero subagent overhead).\n' +
+  'Use race_group+first_k for multi-source races, over+select for map-reduce, reads/owns for safe concurrent edits, and detach/await_id for slow checks.'
+
+// Built-in concurrency pattern playbook loaded selectively via prompt.compose (Claude Code) and Pi system prompt.
 export const DAG_SESSION_PLAYBOOK =
   'Within 1 thread (main conversation, zero subagent overhead), default to barrier-free Go goroutine DAG execution via ' +
   'run_goroutines (mcp__harness-mods__run_goroutines in Claude Code; run_goroutines on Pi / harness MCP) whenever 2+ ' +
