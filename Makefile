@@ -215,7 +215,7 @@ rtk:  # (install) pinned rtk release in bin/, checked against its checksums.txt;
 # =============================================================================
 # SETUP
 # =============================================================================
-.PHONY: bootstrap deps toolchain setup-env setup-vscode setup-codex setup-databricks desktop-dedupe desktop-wrapper
+.PHONY: bootstrap deps toolchain setup-env setup desktop
 bootstrap:  ## Full setup: toolchain, deps, PATH, install, sync, doctor
 	@$(MAKE) --no-print-directory toolchain
 	@$(MAKE) --no-print-directory deps
@@ -223,8 +223,7 @@ bootstrap:  ## Full setup: toolchain, deps, PATH, install, sync, doctor
 	@$(MAKE) --no-print-directory codesign-cert
 	@$(MAKE) --no-print-directory install REPLACE=1
 	@$(RUN) configure theme --apply
-	@$(MAKE) --no-print-directory setup-vscode
-	@$(MAKE) --no-print-directory setup-codex
+	@$(MAKE) --no-print-directory setup
 	@$(RUN) gateway proxy --start || echo -e "$(C_NOTE)proxy did not start (run: claude-code gateway proxy --start)"
 	@$(RUN) doctor
 	@$(RUN) configure models --check || echo -e "$(C_NOTE)models check incomplete (sign in to providers, then re-run)"
@@ -326,18 +325,15 @@ deps:  ## Install host CLIs (rg, jq, gh, rclone, restic); DRY_RUN=1
 		fi; \
 	done
 
-setup-vscode:  ## Link per-profile databricks-models tabs into VS Code
-	@if [ -x "$(CURDIR)/bin/claude-code" ]; then \
+setup:  ## VS Code tabs, Codex daemon; DATABRICKS_ONLY=1 pins routing
+	@echo "setup: VS Code extensions"; \
+	if [ -x "$(CURDIR)/bin/claude-code" ]; then \
 		"$(CURDIR)/bin/claude-code" configure vscode --apply; \
 	else \
 		echo -e "$(C_NOTE)vscode skipped: build bin/claude-code first (make install), then run claude-code configure vscode --apply"; \
 	fi
-
-setup-databricks:  ## Pin routing and all 5 agents to Databricks only
-	@$(RUN) configure databricks --only
-
-setup-codex:  ## Install and start the Codex app-server daemon if missing
-	@if ! command -v codex >/dev/null 2>&1; then echo -e "$(C_NOTE)codex skipped: codex not on PATH"; exit 0; fi; \
+	@echo "setup: Codex app-server daemon"; \
+	if ! command -v codex >/dev/null 2>&1; then echo -e "$(C_NOTE)codex skipped: codex not on PATH"; exit 0; fi; \
 	codex_home="$${CODEX_HOME:-$$HOME/.codex}"; \
 	if [ ! -x "$$codex_home/packages/app-server-daemon/current/bin/codex" ]; then \
 		echo "installing Codex app-server daemon..."; \
@@ -351,6 +347,7 @@ setup-codex:  ## Install and start the Codex app-server daemon if missing
 	else \
 		echo -e "$(C_NOTE)codex daemon did not start (run: codex app-server daemon start)"; \
 	fi
+	@if [ "$(DATABRICKS_ONLY)" = 1 ]; then echo "setup: pin routing and all 5 agents to Databricks"; $(RUN) configure databricks --only; fi
 
 toolchain:  ## Install go.mod's Go and pinned tsc to ~/.local if older
 	@ver_ge() { awk -v a="$$1" -v b="$$2" 'BEGIN{na=split(a,pa,"."); nb=split(b,pb,"."); n=(na>nb?na:nb); for(i=1;i<=n;i++){va=pa[i]+0; vb=pb[i]+0; if(va!=vb) exit(va<vb?1:0)} exit 0}'; }; \
@@ -412,17 +409,15 @@ setup-env:  ## Add the PATH line atop .bashrc; DRY_RUN=1 prints it
 	fi
 
 # A mounted share's own ~/Applications shows in Launchpad as a second handler; removing it there drops that Mac's copy.
-desktop-dedupe:  ## Remove URL Handler copies on /Volumes shares; DRY_RUN=1
-	@found=0; for app in /Volumes/*/Applications/"Claude Code URL Handler.app"; do \
+# Desktop reads processWrapper from managed settings only, and runs `<wrapper> <its bundled claude> <args>`.
+desktop:  ## macOS: dedupe URL handlers, wrap Desktop sessions; DRY_RUN=1
+	@[ "$$(uname)" = Darwin ] || { echo "desktop: macOS only"; exit 1; }; \
+	found=0; for app in /Volumes/*/Applications/"Claude Code URL Handler.app"; do \
 		[ -d "$$app" ] || continue; found=1; \
 		if [ -n "$(DRY_RUN)" ]; then echo "would remove $$app"; \
 		else rm -rf "$$app" && echo -e "$(C_OK)removed $$app"; fi; \
 	done; [ $$found = 1 ] || echo -e "$(C_NOTE)no URL handler copies on mounted shares"
-
-# Desktop reads processWrapper from managed settings only, and runs `<wrapper> <its bundled claude> <args>`.
-desktop-wrapper:  ## macOS: Desktop sessions via bin/claude (sudo); DRY_RUN=1
-	@[ "$$(uname)" = Darwin ] || { echo "desktop-wrapper: macOS only"; exit 1; }; \
-	d="/Library/Application Support/ClaudeCode"; f="$$d/managed-settings.json"; \
+	@d="/Library/Application Support/ClaudeCode"; f="$$d/managed-settings.json"; \
 	json='{"processWrapper": "$(CURDIR)/bin/claude"}'; \
 	if [ -n "$(DRY_RUN)" ]; then echo "would write $$f: $$json"; exit 0; fi; \
 	if [ -f "$$f" ] && [ "$$(cat "$$f")" != "$$json" ]; then \
@@ -443,7 +438,7 @@ FMT_WHAT   := go settings memory docs index graph skills
 FMT_KINDS  := $(filter-out $(subst $(C_COMMA), ,$(SKIP)),$(if $(filter all,$(WHAT)),$(FMT_WHAT),$(if $(filter md,$(WHAT)),docs,$(subst $(C_COMMA), ,$(WHAT)))))
 LINT_PRE   := $(if $(AUDIT_INNER),,compile)
 
-.PHONY: format lint vet test test-regression test-mods bench docs
+.PHONY: format lint vet test test-regression bench docs
 format: BIN := $(LINT_BIN)
 format: compile  ## Refresh go, settings, memory, docs, index, graph, skills
 	@for kind in $(FMT_KINDS); do case "$$kind" in \
@@ -487,18 +482,16 @@ vet:  ## Run go vet across all packages
 
 TEST_FLAGS ?= -race -count=1
 
-test:  ## Run Go tests with -race (PKGS=... TEST_FLAGS=...)
+# claude plugin test cannot start in 2.1.347 (session token); tests/kit.ts stands in for its kit, engine tests skip.
+test:  ## Go tests -race, then mods/ (PKGS= TEST_FLAGS= FILES=)
 	@$(GO) test $(TEST_FLAGS) $(PKGS)
+	@node mods/tests/run.mjs $(FILES)
 
 REGRESSION_FLAGS ?= -tags=regression -race -count=1 -run 'Test.*Regression'
 
 # Manual-only regression suites gated behind //go:build regression (PKGS=... REGRESSION_FLAGS=...).
 test-regression:
 	@$(GO) test $(REGRESSION_FLAGS) $(PKGS)
-
-# claude plugin test cannot start in 2.1.347 (session token); tests/kit.ts stands in for its kit, engine tests skip.
-test-mods:  ## Run mods/ tests under Node (FILES=name filters)
-	@node mods/tests/run.mjs $(FILES)
 
 BENCH_PKGS  ?= ./internal/workflow ./internal/tools/toolset ./internal/bank ./internal/proxy/dialect ./internal/driver/opencode ./internal/driver/pi
 BENCH_FLAGS ?= -bench=. -benchmem

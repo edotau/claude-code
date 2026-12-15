@@ -42,7 +42,7 @@ bin/.hookd --describe      # per event: modules in run order and budget_ms
 make install               # settings entries follow `.hookd --events`; syncs the other agents' hook files
 claude-code doctor hooks   # hook-wiring, hook-probe, hook-errors
 printf '%s' "$payload" | CLAUDE_CODE_HOOK_AGENT=codex bin/.hookd PreToolUse   # real payload, another agent
-cd mods && tsc --noEmit -p . && cd .. && make test-mods   # when a mod shares the event or concern
+cd mods && tsc --noEmit -p . && cd .. && make test FILES=x   # when a mod shares the event or concern
 ```
 
 **Mods and `.hookd`**

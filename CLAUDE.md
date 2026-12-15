@@ -91,7 +91,7 @@ Dispatch with the roster types in `agents/` rather than generic built-ins (`rule
 | Install committed `HEAD` into the checkout, seed settings | `make install` |
 | Check before a push | `make lint` · `make audit` |
 | Vet packages | `make vet` |
-| Run Go tests (`-race`) | `make test` (`PKGS=... TEST_FLAGS=...`) |
+| Run Go tests (`-race`), then `mods/` tests | `make test` (`PKGS=... TEST_FLAGS=... FILES=...`) |
 | Run Go benchmarks (`-benchmem`) | `make bench` (`BENCH_PKGS=... BENCH_FLAGS=...`) |
 | Report structure-map drift, plan index and layer findings | `make docs` (`WHAT=plan,graph` picks) |
 | Regenerate the package and layer map (`docs/reference/layers.md`) | `make docs WHAT=structure FIX=1` |

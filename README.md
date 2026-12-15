@@ -47,7 +47,7 @@ make bootstrap
 4. Links skills into `~/.agents/skills/`, generates `~/.gemini/config/GEMINI.md` and syncs the codex, copilot, gemini and
    opencode hook files (`claude-code agents sync --replace`).
 5. Applies themes across OpenCode, Copilot, Gemini, and Ghostty (`claude-code configure theme --apply`), links the VS
-   Code extensions (`make setup-vscode`), ensures the Codex app-server daemon is running (`make setup-codex`), and
+   Code extensions and ensures the Codex app-server daemon is running (`make setup`), and
    starts the loopback proxy (`claude-code gateway proxy --start`).
 6. Runs `claude-code doctor` and `claude-code configure models --check` to report overall health and routing readiness.
 

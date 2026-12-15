@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-// `make test-mods`: mods/tests/*.test.ts under Node, with kit.ts answering for 'claude-code/testing'.
+// `make test` (after the Go tests): mods/tests/*.test.ts under Node, with kit.ts answering for 'claude-code/testing'.
 const here = dirname(fileURLToPath(import.meta.url))
 const kit = pathToFileURL(join(here, 'kit.ts')).href
 const SOURCE_EXT = /\.[cm]?[jt]sx?$/

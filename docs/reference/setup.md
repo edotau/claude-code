@@ -24,14 +24,14 @@ make bootstrap
    `~/.gemini/config/GEMINI.md` from [CLAUDE.md](../../CLAUDE.md) and syncs the same hook files (`--agent <name>` for one).
 6. `claude-code configure theme --apply` — applies [theme/](../../theme/README.md) across OpenCode, Copilot, Gemini,
    and Ghostty (with automatic backups for `configure theme --revert`).
-7. `make setup-vscode` — stages per-profile `[PROFILE] - DBX` tabs for
+7. `make setup` — stages per-profile `[PROFILE] - DBX` tabs for
    [vscode/databricks-models](../../vscode/databricks-models/package.json), links it and
    [vscode/agents-view](../../vscode/agents-view/package.json) into existing VS Code extensions directories, and prunes
-   stale version symlinks.
-8. `make setup-codex` — installs `~/.codex/packages/app-server-daemon/current/bin/codex` via OpenAI's daemon-only
-   installer when `codex` is on `PATH` and starts the daemon.
-9. `claude-code gateway proxy --start` — starts the loopback proxy daemon on `127.0.0.1:18765` if not already running.
-10. `claude-code doctor` and `claude-code configure models --check` — reports overall health, accounts, and routing.
+   stale version symlinks; then installs `~/.codex/packages/app-server-daemon/current/bin/codex` via OpenAI's daemon-only
+   installer when `codex` is on `PATH` and starts the daemon. `DATABRICKS_ONLY=1` also pins routing and all five
+   agents to Databricks (`claude-code configure databricks --only`).
+8. `claude-code gateway proxy --start` — starts the loopback proxy daemon on `127.0.0.1:18765` if not already running.
+9. `claude-code doctor` and `claude-code configure models --check` — reports overall health, accounts, and routing.
 
 For fast day-to-day rebuilds without re-running editor/daemon setup, use `make install` or `make build`. Both build
 committed `HEAD`; commit first, or use `make compile` to build uncommitted edits into `bin/`.
@@ -95,7 +95,7 @@ It checks the repository out into the config directory (a file the repository al
 | Surface | Group | Config / Theme File | Launch Wire (Routed) | Notes |
 | --- | --- | --- | --- | --- |
 | `claude` | 1 | `~/.claude/settings.json` | `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_DEFAULT_*_MODEL` | Native Anthropic widening for unserved models |
-| `codex` | 1 | `~/.codex/config.toml`, `~/.codex/hooks.json` | `-c model_provider=claude-code ...`, `OPENAI_API_KEY` | Requires app-server daemon (`make setup-codex`) |
+| `codex` | 1 | `~/.codex/config.toml`, `~/.codex/hooks.json` | `-c model_provider=claude-code ...`, `OPENAI_API_KEY` | Requires app-server daemon (`make setup`) |
 | `gemini` | 1 | `~/.gemini/config/GEMINI.md`, `~/.gemini/config/hooks.json`, `~/.gemini/settings.json` | `AGY_LLM_GATEWAY_URL`, `AGY_LLM_GATEWAY_WIRE_PROTOCOL`, `AGY_LLM_GATEWAY_MODELS`, `AGY_LLM_GATEWAY_API_KEY` | Runs `agy`; rules synced by `agents sync`, hooks by `make install` |
 | `copilot` | 2 | `~/.copilot/settings.json`, `~/.copilot/hooks/claude-code-harness.json` | `COPILOT_PROVIDER_*`, `COPILOT_MODEL` | Open Databricks catalog; distinct workspace slot |
 | `opencode` | 2 | `~/.config/opencode/cli.json`, `~/.config/opencode/themes/gemini-plum.json`, `~/.config/opencode/plugins/claude-code-harness.js` | `OPENCODE_CONFIG_CONTENT`, `OPENCODE_API_KEY` | `OPENCODE_CLI_CONFIG_CONTENT` fallback seeds theme only if `cli.json` omits it, keeping `/theme` editable |
@@ -127,7 +127,7 @@ claude-code gateway resolve opencode --pool databricks
 
 ## Editor & Workspace Configs
 
-- **VS Code extensions (`make setup-vscode`):**
+- **VS Code extensions (`make setup`):**
   - [vscode/databricks-models](../../vscode/databricks-models/package.json) exposes validated Databricks serving
     endpoints in VS Code's chat model picker as per-profile `[PROFILE] - DBX` tabs with full served model IDs through
     the local proxy.
@@ -155,7 +155,7 @@ claude-code gateway resolve opencode --pool databricks
 | Full health check (paths, vault, credentials, proxy, prompts, remotes) | `claude-code doctor` |
 | Verify Databricks accounts and Group 1/2 model discovery | `claude-code configure models --check` |
 | Preview exact resolved route and profile without launching | `claude-code gateway resolve <agent> [--provider P] [--profile P]` |
-| Repair missing Codex app-server daemon | `make setup-codex` |
+| Repair missing Codex app-server daemon | `make setup` |
 | Repair broken VS Code extension links, `.obsolete` flags, or `extensions.json` | `claude-code configure vscode --apply` |
 | Re-apply OpenCode (`cli.json`), Copilot, Gemini, Ghostty themes | `claude-code configure theme --apply` |
 | Resync skills, compact `~/.gemini/config/GEMINI.md` and agent hook files | `claude-code agents sync --replace` |
