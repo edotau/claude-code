@@ -150,8 +150,11 @@ func runWorkflowRun(ctx context.Context, gb GraphBackend, args []string, streams
 	fs.DurationVar(&opts.FlushInterval, "flush-interval", 0, "coalesce text deltas within interval in --format stream")
 	fs.StringVar(&opts.Session, "session", "", "optional persistent working-memory session ID")
 	fs.StringVar(&opts.ParallelPolicy, "parallel-policy", "", "parallel failure policy (all|fail_fast|best_effort); empty uses the doc")
-	var rawVars verb.MultiStringFlag
-	fs.Var(&rawVars, "var", "input variable as key=value (repeatable; JSON literals parsed)")
+	var rawVars []string
+	fs.Func("var", "input variable as key=value (repeatable; JSON literals parsed)", func(v string) error {
+		rawVars = append(rawVars, v)
+		return nil
+	})
 	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "<skill|path>"))
 	if code != -1 {
 		return code
