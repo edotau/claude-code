@@ -27,11 +27,10 @@ const (
 type seenFile struct {
 	Schema   int         `json:"schema"`
 	Session  string      `json:"session"`
-	Sections []SectionID `json:"sections"`          // offered by a hook
-	Loaded   []SectionID `json:"loaded,omitempty"`  // in files the host loaded itself
-	Prompts  int         `json:"prompts,omitempty"` // prompts of this window that were given a recall block
-	Paths    []string    `json:"paths,omitempty"`   // repo-relative paths already settled by PreToolUse
-	Advice   []string    `json:"advice,omitempty"`  // once-per-window hook advice keys already offered
+	Sections []SectionID `json:"sections"`         // offered by a hook
+	Loaded   []SectionID `json:"loaded,omitempty"` // in files the host loaded itself
+	Paths    []string    `json:"paths,omitempty"`  // repo-relative paths already settled by PreToolUse
+	Advice   []string    `json:"advice,omitempty"` // once-per-window hook advice keys already offered
 }
 
 // SeenPath is the session's seen file under the state directory, or "" when either is unknown.
@@ -50,7 +49,6 @@ func cloneSeenFile(f seenFile) seenFile {
 		Session:  f.Session,
 		Sections: slices.Clone(f.Sections),
 		Loaded:   slices.Clone(f.Loaded),
-		Prompts:  f.Prompts,
 		Paths:    slices.Clone(f.Paths),
 		Advice:   slices.Clone(f.Advice),
 	}
@@ -187,19 +185,6 @@ func RecordLoaded(stateDir, window string, added []SectionID) error {
 	return withSeenLock(path, func() error {
 		file := readSeen(stateDir, window)
 		file.Loaded = mergeRecent(file.Loaded, added)
-		return writeSeen(stateDir, window, file)
-	})
-}
-
-// NotePrompt counts a prompt that was given a recall block; one that was offered nothing does not start the task.
-func NotePrompt(stateDir, window string) error {
-	path := SeenPath(stateDir, window)
-	if path == "" {
-		return nil
-	}
-	return withSeenLock(path, func() error {
-		file := readSeen(stateDir, window)
-		file.Prompts++
 		return writeSeen(stateDir, window, file)
 	})
 }

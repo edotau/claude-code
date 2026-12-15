@@ -154,12 +154,9 @@ func (h *handler) scope(in event.HookInput, req *instruction.Request) (string, [
 	return window, seenPaths
 }
 
-// record marks what was offered and, for a prompt, that the window's task has started.
-func (h *handler) record(in event.HookInput, window string, ids []instruction.SectionID, paths []string) {
+// record marks what was offered to the window.
+func (h *handler) record(window string, ids []instruction.SectionID, paths []string) {
 	_ = instruction.RecordSeenScope(h.stateDir, window, ids, paths)
-	if in.Event == event.UserPromptSubmit {
-		_ = instruction.NotePrompt(h.stateDir, window)
-	}
 }
 
 // preToolScope filters PreToolUse calls against manifest triggers and seen paths before opening SQLite.
@@ -276,7 +273,7 @@ func (h *handler) renderDecision(
 		return allow
 	}
 	// A capped section counts as offered: the pointer line names its file, and the next call must not drain the rest.
-	h.record(in, window, append(slices.Clone(injected), res.Capped...), unseenPaths)
+	h.record(window, append(slices.Clone(injected), res.Capped...), unseenPaths)
 	block = strings.TrimSuffix(block, blockClose) + more + blockClose
 	items := make([]string, len(injected))
 	for i, id := range injected {
