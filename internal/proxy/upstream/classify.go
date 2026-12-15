@@ -2,6 +2,7 @@ package upstream
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -226,6 +227,9 @@ func upstreamMessage(body []byte) string {
 		msg = nested.Message
 	case json.Unmarshal(doc.Error, &flat) == nil && flat != "":
 		msg = flat
+	}
+	if trimmed := strings.TrimSpace(msg); strings.HasPrefix(trimmed, "{") && trimmed != strings.TrimSpace(string(body)) {
+		msg = cmp.Or(upstreamMessage([]byte(trimmed)), msg)
 	}
 	msg = strings.Join(strings.Fields(msg), " ")
 	return textx.Truncate(redact.NewScrubber().String(msg), maxUpstreamMessage)

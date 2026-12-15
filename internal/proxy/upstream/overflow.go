@@ -7,7 +7,7 @@ const overflowPhrase = "prompt is too long"
 
 // OverflowWording leads a context-overflow error's message with overflowPhrase, whatever words the upstream used.
 func OverflowWording(ce *CallError, message string) string {
-	if ce == nil || ce.Kind != ErrContext || strings.Contains(strings.ToLower(message), overflowPhrase) {
+	if ce == nil || ce.Kind != ErrContext || strings.HasPrefix(strings.ToLower(message), overflowPhrase) {
 		return message
 	}
 	return overflowPhrase + ": " + message
