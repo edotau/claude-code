@@ -105,7 +105,7 @@
             </p>
           </div>
           <span class="h-inset px-2.5 py-1 rounded text-xs font-mono h-accent shrink-0">
-            4 Zero-dep Pi 1.6.0 SDK units: mods/shared/pi*.ts
+            6 Zero-dep Pi 1.6.0 SDK units: mods/shared/pi*.ts
           </span>
         </div>
 
@@ -194,7 +194,7 @@
           <div class="text-xs font-mono h-accent">INTERNAL/WORKFLOW · ENGINE &amp; RUN_GOROUTINES</div>
           <h3 class="text-sm font-semibold m-0">Airflow Trigger Rules, XCom Spill &amp; Convergent Loops</h3>
           <ul class="text-xs h-muted leading-relaxed space-y-1.5 list-disc pl-4 m-0">
-            <li><span class="font-mono text-[#f8f8f2]">trigger_rule</span>: <span class="font-mono">none_failed</span> (default), <span class="font-mono">all_success</span>, <span class="font-mono">none_failed_min_one_success</span>, <span class="font-mono">all_done</span>, <span class="font-mono">one_failed</span>.</li>
+            <li><span class="font-mono text-[#f8f8f2]">trigger_rule</span>: <span class="font-mono">none_failed</span> (default), <span class="font-mono">all_success</span>, <span class="font-mono">none_failed_min_one_success</span>, <span class="font-mono">all_done</span>, <span class="font-mono">one_failed</span>, <span class="font-mono">one_failed_eager</span>, <span class="font-mono">first_success</span>, <span class="font-mono">quorum</span>.</li>
             <li><span class="font-mono text-[#f8f8f2]">CODEMODE_DEPS_FILE</span>: automatic XCom-style spill when serialized upstream outputs exceed 16 KiB.</li>
             <li><span class="font-mono text-[#f8f8f2]">ApplyLoopVars</span>: <span class="font-mono">loop: {max_iter, until, unchanged}</span> with <span class="font-mono">status.LoopExit</span> reasons.</li>
             <li><span class="font-mono text-[#f8f8f2]">Engine.RunStream</span>: non-blocking coalescing <span class="font-mono">streamSink</span> with <span class="font-mono">ProviderSlots</span> bulkheads.</li>
@@ -262,6 +262,8 @@
             <option value="native">native (1st-party)</option>
             <option value="databricks" selected>databricks (3 workspaces)</option>
             <option value="hybrid">hybrid (opencode + copilot)</option>
+            <option value="ai-gateway">ai-gateway (Unity AI Gateway)</option>
+            <option value="manual">manual (named profile only)</option>
           </select>
         </label>
         <label class="space-y-1 text-xs min-w-0">
@@ -441,10 +443,10 @@
           </label>
           <label class="space-y-1.5 min-w-0">
             <div class="flex justify-between h-muted">
-              <span>CLAUDE_CODE_DISPATCH_DEPTH</span>
-              <span id="lbl-depth" class="font-mono text-[#f8f8f2]">depth 1 / max 3</span>
+              <span>trace.depth (dispatch record)</span>
+              <span id="lbl-depth" class="font-mono text-[#f8f8f2]">depth 1 / max 6</span>
             </div>
-            <input id="rng-depth" type="range" min="0" max="4" value="1" class="w-full accent-[#f92672]" />
+            <input id="rng-depth" type="range" min="0" max="7" value="1" class="w-full accent-[#f92672]" />
           </label>
           <label class="flex items-center gap-2.5 pt-4 cursor-pointer">
             <input id="chk-rerun" type="checkbox" class="accent-[#f92672]" />
@@ -497,7 +499,7 @@
       {
         id: "hookd",
         name: "cmd/hookd (bin/.hookd)",
-        budget: "<= 27 MiB (16.7 MiB)",
+        budget: "<= 27 MiB (17.0 MiB)",
         desc: "Standalone hook daemon never linking cli or vendor SDKs. Runs scan (sole R40 PreToolUse gate), guide (dagComplexityTier + semroute -> Open-Jev), remember, spawn, quality, claims, and mask.",
         key: "hooks/scan · hooks/guide · platform/semroute · hooks/mask"
       },
@@ -511,87 +513,31 @@
     ];
 
     const MODS = [
-      {
-        name: "statusline",
-        file: "mods/statusline/index.ts",
-        events: ["ui.render", "session.measure", "turn.complete"],
-        nouns: ["$.ui", "$.session", "$.process"],
-        summary: "Renders concurrent statusline telemetry (Nord + Gemini gradient, active workspace, context bar, diff stats) above the prompt.",
-        backing: "claude-code statusline --format json (internal/ops/statusline)"
-      },
-      {
-        name: "dispatch-spawn",
-        file: "mods/dispatch-spawn/index.ts",
-        events: ["tool.call", "agent.spawn", "ui.render"],
-        nouns: ["$.ui", "$.process", "$.state"],
-        summary: "Tracks active dispatched subagents as live interactive rows/bands above the prompt with model, provider·profile, and duration.",
-        backing: "claude-code agents dashboard --tree --format json (internal/dispatch/tree)"
-      },
-      {
-        name: "agents-chat",
-        file: "mods/agents-chat/index.ts",
-        events: ["ui.open", "command.run", "session.receive"],
-        nouns: ["$.ui", "$.process"],
-        summary: "Opens the live peer agent chatroom pane so concurrent lanes and subagents exchange messages without blocking.",
-        backing: "claude-code chatroom + MCP chatroom_send / chatroom_read (internal/dispatch/coord)"
-      },
-      {
-        name: "codemode",
-        file: "mods/codemode/index.ts",
-        events: ["tool.call", "prompt.context", "session.start"],
-        nouns: ["$.env", "$.tool", "$.mcp"],
-        summary: "Coordinates CODEMODE raw stdout behavior with .rtkwrap and exposes progressive-disclosure harness MCP script tools.",
-        backing: "internal/dispatch/codemode (run_script, run_goroutines, ctx_batch, ctx_search)"
-      },
-      {
-        name: "dag-flow",
-        file: "mods/dag-flow/index.ts",
-        events: ["prompt.submit", "tool.call", "command.run", "turn.complete", "ui.render"],
-        nouns: ["$.prompt", "$.tool", "$.ui", "$.process", "$.session"],
-        summary: "Classifies prompt complexity (MEDIUM/HIGH), injects <dag-enforced>, keeps the DAG band sticky across run_goroutines/ctx_batch/workflow CLI runs, and intercepts redundant sequential fan-out loops in strict mode (/dag mode strict|advisory|off).",
-        backing: "internal/workflow + hooks/guide/dag.go + gateway ultra-rotate + graph slice/impact"
-      },
-      {
-        name: "slash-usage",
-        file: "mods/slash-usage/index.ts",
-        events: ["command.run", "ui.open"],
-        nouns: ["$.command", "$.ui", "$.process"],
-        summary: "Provides interactive quota, spend, and provider hold summaries inline via slash command.",
-        backing: "claude-code usage --format json (internal/ops/usage, internal/observe/budget)"
-      },
-      {
-        name: "image-peek",
-        file: "mods/image-peek/index.ts",
-        events: ["tool.call", "ui.open", "ui.render"],
-        nouns: ["$.ui", "$.fs"],
-        summary: "Displays referenced screenshots and generated visual assets in a dedicated picture pane.",
-        backing: "mods/shared/base64.ts + $.ui.blit"
-      },
-      {
-        name: "autocompact",
-        file: "mods/autocompact/index.ts",
-        events: ["session.measure", "turn.complete"],
-        nouns: ["$.session", "$.ui"],
-        summary: "Monitors session token budget and triggers orderly context compaction with handoff retention.",
-        backing: "$.session.compact + hooks/remember"
-      }
+      { name: "statusline", file: "mods/statusline/index.ts", events: ["ui.render", "session.measure", "turn.start", "turn.complete", "tool.call"], nouns: ["host.ui", "host.session", "host.tools", "host.timers", "host.env"], summary: "Draws the status line: short path, served model id, context bar and diff stats; probes again after file or shell mutations.", backing: "claude-code statusline --format json (internal/ops/statusline)" },
+      { name: "dispatch-spawn", file: "mods/dispatch-spawn/index.ts", events: ["agent.spawn", "tool.call", "session.append", "command.run", "ui.render", "ui.key"], nouns: ["host.ui", "host.process", "host.session", "host.agents", "host.tools", "host.timers", "host.commands"], summary: "Shows this session's running dispatches and background tasks as rows under the status line, and labels subagent rows with the served model id (/dispatch, /subagent-row).", backing: "claude-code agents dashboard --tree --format json (internal/dispatch/tree)" },
+      { name: "agents-chat", file: "mods/agents-chat/index.ts", events: ["command.run", "ui.render", "ui.close"], nouns: ["host.ui", "host.process", "host.commands", "host.env"], summary: "Opens the peer chatroom pane and follows live messages, so concurrent lanes and subagents exchange messages without blocking.", backing: "claude-code chatroom --all --follow + MCP chatroom_send / chatroom_read (internal/dispatch/coord)" },
+      { name: "codemode", file: "mods/codemode/index.ts", events: ["tool.run", "tool.call", "command.run"], nouns: ["host.tools", "host.process", "host.session", "host.env", "host.commands"], summary: "Registers the harness tools (run_goroutines, graph_slice, ctx_search, ctx_batch, verify_changes, fleet_sync, worktree_lane, and run_script under CODEMODE) and rewrites Bash calls to their rtk form before review.", backing: "claude-code agents codemode (internal/dispatch/codemode) + .hookd --compact-command" },
+      { name: "dag-flow", file: "mods/dag-flow/index.ts", events: ["prompt.submit", "prompt.context", "tool.call", "command.run", "turn.complete", "ui.render"], nouns: ["host.prompt", "host.tools", "host.ui", "host.process", "host.session", "host.commands"], summary: "Classifies prompt complexity (MEDIUM/HIGH), injects <dag-enforced>, draws the DAG band for run_goroutines and ctx_batch, and redirects sequential fan-out loops in strict mode (/dag mode strict|advisory).", backing: "internal/workflow + hooks/guide/dag.go + gateway ultra-rotate + graph slice/impact" },
+      { name: "slash-usage", file: "mods/slash-usage/index.ts", events: ["command.run", "command.describe", "prompt.edit", "prompt.change", "prompt.autocomplete", "ui.render"], nouns: ["host.commands", "host.prompt", "host.ui"], summary: "Inline quota, spend and provider holds (/route-usage, /dbx, /caps), slash-command hints and mid-prompt autocomplete.", backing: "claude-code usage --cost --format json (internal/ops/usage, internal/observe/budget)" },
+      { name: "image-peek", file: "mods/image-peek/index.ts", events: ["prompt.edit", "prompt.change", "prompt.submit", "command.run", "ui.render", "ui.close"], nouns: ["host.ui", "host.prompt", "host.files", "host.process", "host.session", "host.env", "host.commands"], summary: "Shows pasted and referenced screenshots in a picture pane.", backing: "mods/shared/base64.ts + the engine Image element" },
+      { name: "autocompact", file: "mods/autocompact/index.ts", events: ["command.run", "turn.complete"], nouns: ["host.session", "host.ui", "host.timers", "host.commands"], summary: "Runs /milestone, a consolidating compaction after the next completed turn, and /autocompact shows its status; size-based compaction is the host's own.", backing: "host.session.compact" }
     ];
 
     const LAYERS_META = [
       { rank: "0 platform", pkgs: "internal/platform/{fsx,paths,proc,textx,ansi,parallel,httpx,redact,shell,host,jev,logx,semroute}, internal/assets", types: "paths.ResolvePlans, parallel.Map, jev.Client, semroute.Gate", bins: ["claude-code", "hookd", "rtkwrap"] },
-      { rank: "1 core", pkgs: "internal/core/{graph,ids,status,route,meter,subagents,reach,capability,memo,event,servers,loss}", types: "route.Overlay, subagents.Handback, SubtreeEntry, capability.FunctionTool", bins: ["claude-code", "hookd", "rtkwrap"] },
+      { rank: "1 core", pkgs: "internal/core/{graph,ids,status,route,meter,subagents,reach,capability,memo,event,servers,loss}", types: "route.Overlay, subagents.Handback, SubtreeEntry, capability.FunctionTool", bins: ["claude-code", "hookd"] },
       { rank: "2 store", pkgs: "internal/store/{sqlite,statefile,vault,ledger,reachdb}", types: "vault.Store (vault-v1.db), statefile.Registry, ledger.Store", bins: ["claude-code", "hookd"] },
       { rank: "3 observe", pkgs: "internal/observe/{telemetry,price,budget,usageimport,audit}", types: "meter.Budget reserve/settle, telemetry timings, audit log", bins: ["claude-code", "hookd"] },
-      { rank: "4 provider", pkgs: "internal/provider/{registry,auth,inventory,routing,databricks}", types: "ProviderSpec, ProfileSpec, pick.Plan (RoutePlan.Hops), Databricks 3-workspace", bins: ["claude-code"] },
+      { rank: "4 provider", pkgs: "internal/provider/{registry,auth,inventory,routing,databricks}", types: "ProviderSpec, ProfileSpec, pick.Plan (RoutePlan.Hops), Databricks 3-workspace; hookd links only routing/classify", bins: ["claude-code", "hookd"] },
       { rank: "5 proxy", pkgs: "internal/proxy/{msg,dialect,upstream,ladder,builtin,team,session,daemon}", types: "daemon.Server (:18765), VerifyBinding, ladder failover, /_leases, /_workers/run, MaskServer /vault/seal & /auth/login (immediate Reload)", bins: ["claude-code"] },
-      { rank: "6 tools", pkgs: "internal/tools/{toolset,codegraph,skilldoc,analyze,shellwrap,ctxstore,gitx,remote,web,browser,pki,vendorcfg}, internal/bank, internal/dbsqlx", types: "toolset.Registry, analyze.{Bench,Verify,ScanComments}, bank.Store, WorkingMemory, remote.ConfigureLoginOpener & PushVaultEntries", bins: ["claude-code", "hookd", "rtkwrap"] },
+      { rank: "6 tools", pkgs: "internal/tools/{toolset,codegraph,skilldoc,instruction,mcp,analyze,shellwrap,ctxstore,gitx,remote,web,browser,pki,vendorcfg}, internal/bank, internal/dbsqlx", types: "toolset.Registry, analyze.{Bench,Verify,ScanComments}, bank.Store, WorkingMemory, remote.ConfigureLoginOpener & PushVaultEntries", bins: ["claude-code", "hookd", "rtkwrap"] },
       { rank: "7 driver", pkgs: "internal/driver/{registry,claude,codex,copilot,gemini,opencode,pi}", types: "subagents.Driver, opencode.Pool (serve), pi.Pool (--mode rpc; strict Pi 1.6.0 models.json + UpdateModels; live Pool.Steer), pi.IPCMux (same-UID 0600 proc.PeerUID unix socket; per-worker cmdCh writer goroutine; selective extension_ui_request forwarding)", bins: ["claude-code"] },
-      { rank: "8 workflow", pkgs: "internal/workflow", types: "workflow.Engine, DAG, fan_out, ApplyLoopVars, RunStream, ProviderSlots, RegisterTyped", bins: ["claude-code"] },
-      { rank: "9 dispatch", pkgs: "internal/dispatch/{launch,exec,tree,live,contract,codemode,coord,lane,plan,review,eval}", types: "lane.RunTrain (git merge-tree CAS), eval.run, codemode MCP, review settle, plan check untracked verify paths", bins: ["claude-code"] },
-      { rank: "10 hooks", pkgs: "internal/hooks/{scan,rewrite,guide,remember,spawn,quality,claims,mask}", types: "scan (R40 sole gate + stray-comment + Python Args), guide (dagComplexityTier + semroute -> Jev)", bins: ["claude-code", "hookd"] },
+      { rank: "8 workflow", pkgs: "internal/workflow", types: "workflow.Engine, DAG, fan_out, ApplyLoopVars, RunStream, ProviderSlots, RegisterTyped", bins: ["claude-code", "hookd"] },
+      { rank: "9 dispatch", pkgs: "internal/dispatch/{launch,exec,tree,live,contract,codemode,coord,lane,plan,review,eval}", types: "lane.RunTrain (git merge-tree CAS), eval.run, codemode MCP, review settle, plan check untracked verify paths; hookd links only coord and plan", bins: ["claude-code", "hookd"] },
+      { rank: "10 hooks", pkgs: "internal/hooks/{engine,scan,rewrite,guide,remember,spawn,quality,claims,mask}", types: "scan (R40 sole gate + stray-comment + Python Args), guide (dagComplexityTier + semroute -> Jev)", bins: ["claude-code", "hookd"] },
       { rank: "11 ops", pkgs: "internal/ops/{docsweep,doctor,configure,install,migrate,usage,statusline,templates,devices}", types: "docsweep.{BuildScope,MergeChildLanes,FilterAndWriteReport,FinishSweep}, configure.RunVaultLogin", bins: ["claude-code"] },
       { rank: "12 cli", pkgs: "internal/cli, internal/verb, internal/tui, internal/gateway, internal/agents, internal/dbx", types: "cli.DefaultApp, configure login (--provider/--profile/--remote/--peers), gateway (overlayDigest Pool.UpdateModels, price.Table, MaskServer.SetVaultAuth, /_workers/steer), agents (in-process codemode.Hub + hooks + pooled Steer), dbx (remote.ConfigureLoginOpener)", bins: ["claude-code"] },
-      { rank: "13 cmd", pkgs: "cmd/claude-code, cmd/hookd (<=27MiB), cmd/rtkwrap (<5ms)", types: "Isolated main entrypoints; slim binaries never link cli or vendor SDKs", bins: ["claude-code", "hookd", "rtkwrap"] }
+      { rank: "13 main, main-slim", pkgs: "main: cmd/claude-code; main-slim: cmd/hookd (<=27MiB), cmd/rtkwrap (<5ms)", types: "Isolated main entrypoints; slim binaries never link cli or vendor SDKs", bins: ["claude-code", "hookd", "rtkwrap"] }
     ];
 
     const WORKFLOWS = {
@@ -599,56 +545,59 @@
         name: "doc-sweep",
         badge: "6-Stage Multi-Lane DAG · workflow.DocSweepProgram",
         title: "Graph-Scoped Docstring & Comment Sweep with Stale-Filtered [TAG] Memory Reports",
-        desc: "Expands --subtree via codegraph --depth, partitions dirty files into disjoint worktree lanes, folds worker candidates + subtree_index through live AST/graph stale filtering, writes memory/reports/, and validates zero regressions.",
+        desc: "Expands --subtree via codegraph --depth, partitions dirty files into disjoint worktree lanes, folds worker candidates + subtree_index through live AST/graph stale filtering, writes memory/reports/, and verifies the collector before landing.",
         cli: "claude-code clean --doc-sweep --subtree internal/platform/host --depth 1 --tag HOST --max-lanes 4 --land",
         stages: [
-          { key: "scope", kind: "builtin", use: "docsweep.scope", needs: [], badge: "Scope & Split", yaml: `key: scope\nkind: builtin\nuse: docsweep.scope\ninput_from:\n  subtree: inputs.subtree\n  diff: inputs.diff\n  depth: inputs.depth\n  max_lanes: inputs.max_lanes\noutput:\n  collector_lane, child_lanes, subtree_roots\n  dirty_files, violation_count, early_done, slices`, semantics: ["Calls graph.OpImpact with Depth = --depth (0 = seed subtree only, 1 = direct neighbors).", "Runs analyze.ScanComments across Go AST, Python structured docstrings (1-line + Args/Returns), and JS/TS/Rust/Shell.", "Partitions dirty files with graph.OpSplit and provisions disjoint collector + child worktree lanes so every fan_out Slice has a unique Workdir, Owns, and subtree root."] },
-          { key: "sweep", kind: "fan_out", use: "performer: worker", needs: ["scope"], badge: "Parallel Lanes", yaml: `key: sweep\nkind: fan_out\nperformer: worker\ncontext: fresh\nneeds: [scope]\nwhen: scope.early_done != true\nover: scope.slices\noutput:\n  edited_files: "[]path"\n  commit_oid: string\n  candidates: "[]DocCandidate"\n  subtree_index: "[]SubtreeEntry"\ncheck: [schema, owns]`, semantics: ["Fans out up to --max-lanes fresh-context workers across disjoint worktree directories.", "Workers obey 1-line <=120-char declaration docs (or Python 1-line + Args/Returns) and strip intermediate/trailing comments.", "Every worker emits both removed-comment candidates and [file:symbol]-cited subtree_index entries."] },
-          { key: "merge", kind: "builtin", use: "docsweep.merge_lanes", needs: ["scope", "sweep"], badge: "Merge Train", yaml: `key: merge\nkind: builtin\nuse: docsweep.merge_lanes\nneeds: [scope, sweep]\nwhen: scope.early_done != true\ninput_from:\n  collector_branch: scope.collector_branch\n  child_lanes: scope.child_lanes\noutput:\n  merged: int\n  ejected: int\n  passed: bool`, semantics: ["Enqueues every child lane onto scope.collector_branch via lane.EnqueueOn.", "Runs lane.RunTrain using in-memory git merge-tree --write-tree speculative rungs.", "Cleans landed child worktrees while preserving any ejected lane for inspection."] },
-          { key: "report", kind: "builtin", use: "docsweep.report", needs: ["scope", "sweep", "merge"], badge: "Stale Filter + Bank", yaml: `key: report\nkind: builtin\nuse: docsweep.report\nneeds: [scope, sweep, merge]\nwhen: scope.early_done != true\ninput_from:\n  worktree_dir: scope.collector_dir\n  tag: inputs.tag\n  worker_items: sweep.items\noutput:\n  report_path, subtree_entries, retained_count\n  dropped_stale, dropped_trivial, deduplicated, indexed`, semantics: ["Unwraps both candidates[] and subtree_index[] (invariants -> [INVARIANT], side_effects -> [SIDE_EFFECT]).", "Runs candidateStillValid against post-edit files and codegraph OpSlice, dropping ghost/deleted symbols as dropped_stale.", "Deduplicates against memory/ via bank.OpenReadOnlyContext, writes memory/reports/YYYY-MM-DD-doc-sweep-<slug>.md, and calls bank.Reindex."] },
-          { key: "validate", kind: "builtin", use: "docsweep.finish", needs: ["scope", "merge", "report"], badge: "Verify + Land", yaml: `key: validate\nkind: builtin\nuse: docsweep.finish\nneeds: [scope, merge, report]\nholds: [gate]\nwhen: scope.early_done != true\ninput_from:\n  collector_dir: scope.collector_dir\n  dirty_files: scope.dirty_files\n  land: inputs.land\noutput:\n  passed, remaining_violations, verify_ok, landed, receipt_ref`, semantics: ["Runs analyze.CheckComments on post-sweep dirty_files to prove remaining_violations == 0.", "Runs analyze.RunVerify (go build + go vet + go test -race -short) inside the collector worktree.", "When --land is set and checks pass, fast-forwards target_branch via lane.RunTrain and records refs/lanes/<lane>/landed."] },
-          { key: "gate", kind: "builtin", use: "eval.run", needs: ["scope"], badge: "Scenario Evals", yaml: `key: gate\nkind: builtin\nuse: eval.run\nneeds: [scope]\ninput_from:\n  skills: inputs.eval_skills\n  compare: none\noutput:\n  eval_ok: bool\n  round_ok: bool\n  summary: string`, semantics: ["Reuses internal/dispatch/eval scenarios.yaml replay suites (5/5 doc-sweep, 14/14 overall).", "Held by validate.holds during real runs; executes immediately during --dry-run to confirm pipeline integrity."] }
+          { key: "scope", kind: "builtin", use: "docsweep.scope", needs: [], badge: "Scope & Split", yaml: "key: scope\nkind: builtin\nuse: docsweep.scope\ninput_from:\n  depth: inputs.depth\n  diff: inputs.diff\n  dry_run: inputs.dry_run\n  max_lanes: inputs.max_lanes\n  slug: inputs.slug\n  subtree: inputs.subtree\n  target_branch: inputs.target_branch\noutput:\n  child_lanes: \"[]string\"\n  clean_skipped: int\n  collector_branch: string\n  collector_dir: string\n  collector_lane: string\n  dirty_files: \"[]string\"\n  early_done: bool\n  lane_count: int\n  root: string\n  slices: \"[]Slice\"\n  slug: string\n  subtree_roots: \"[]string\"\n  target_branch: string\n  touched_files: \"[]string\"\n  violation_count: int", semantics: ["Calls graph.OpImpact with Depth = --depth (0 = seed subtree only, 1 = direct neighbors).", "Runs analyze.ScanComments across Go AST, Python structured docstrings (1-line + Args/Returns), and JS/TS/Rust/Shell.", "Partitions dirty files with graph.OpSplit into a collector lane and disjoint child lanes; --dry-run ends here with early_done."] },
+          { key: "sweep", kind: "fan_out", use: "performer: worker", needs: ["scope"], badge: "Parallel Lanes", yaml: "key: sweep\nkind: fan_out\nperformer: worker\ncontext: fresh\nneeds: [scope]\nwhen: scope.early_done != true\nover: scope.slices\noutput:\n  candidates: \"[]DocCandidate\"\n  commit_oid: string\n  edited_files: \"[]path\"\n  subtree_index: \"[]SubtreeEntry\"\ncheck: [schema, owns]", semantics: ["Fans out up to --max-lanes fresh-context workers across disjoint worktree directories.", "Workers keep 1-line <=120-char declaration docs (or Python 1-line + Args/Returns) and delete inner and trailing comments.", "Each worker returns removed-comment candidates and [file:symbol]-cited subtree_index entries."] },
+          { key: "merge", kind: "builtin", use: "docsweep.merge_lanes", needs: ["scope", "sweep"], badge: "Merge Train", yaml: "key: merge\nkind: builtin\nuse: docsweep.merge_lanes\nneeds: [scope, sweep]\nwhen: scope.early_done != true\ninput_from:\n  child_lanes: scope.child_lanes\n  collector_branch: scope.collector_branch\n  early_done: scope.early_done\n  root: scope.root\noutput:\n  ejected: int\n  merged: int\n  passed: bool\n  summary: string", semantics: ["Enqueues every child lane onto scope.collector_branch via lane.EnqueueOn.", "Runs lane.RunTrain with in-memory git merge-tree --write-tree speculative rungs; an ejected lane stays for inspection."] },
+          { key: "report", kind: "builtin", use: "docsweep.report", needs: ["scope", "sweep", "merge"], badge: "Stale Filter + Bank", yaml: "key: report\nkind: builtin\nuse: docsweep.report\nneeds: [scope, sweep, merge]\nwhen: scope.early_done != true\ninput_from:\n  dry_run: inputs.dry_run\n  early_done: scope.early_done\n  root: scope.root\n  slug: scope.slug\n  tag: inputs.tag\n  worker_items: sweep.items\n  worktree_dir: scope.collector_dir\noutput:\n  deduplicated: int\n  dropped_stale: int\n  dropped_trivial: int\n  indexed: bool\n  report_path: string\n  retained_count: int\n  subtree_entries: int\n  tags_used: \"[]string\"\n  total_candidates: int", semantics: ["Unwraps candidates[] and subtree_index[] (invariants -> [INVARIANT], side_effects -> [SIDE_EFFECT]).", "candidateStillValid checks post-edit files and codegraph OpSlice and counts deleted symbols as dropped_stale.", "Deduplicates against memory/, writes memory/reports/YYYY-MM-DD-doc-sweep-<slug>.md and reindexes the bank."] },
+          { key: "validate", kind: "builtin", use: "docsweep.finish", needs: ["scope", "merge", "report"], badge: "Verify + Land", yaml: "key: validate\nkind: builtin\nuse: docsweep.finish\nneeds: [scope, merge, report]\nholds: [gate]\nwhen: scope.early_done != true\ninput_from:\n  collector_dir: scope.collector_dir\n  collector_lane: scope.collector_lane\n  dirty_files: scope.dirty_files\n  early_done: scope.early_done\n  land: inputs.land\n  root: scope.root\n  target_branch: scope.target_branch\noutput:\n  landed: bool\n  passed: bool\n  receipt_ref: string\n  remaining_violations: int\n  summary: string\n  verify_ok: bool", semantics: ["Re-runs analyze.CheckComments on dirty_files and analyze.RunVerify inside the collector worktree.", "With --land and passing checks, fast-forwards target_branch via lane.RunTrain and records refs/lanes/<lane>/landed."] },
+          { key: "gate", kind: "builtin", use: "eval.run", needs: ["scope"], badge: "Scenario Evals", yaml: "key: gate\nkind: builtin\nuse: eval.run\nneeds: [scope]\ninput_from:\n  skill: inputs.eval_skills\noutput:\n  bench_converged: bool\n  bench_regressed: bool\n  eval_ok: bool\n  failed: int\n  passed: int\n  regression_count: int\n  regressions: \"[]string\"\n  round_ok: bool\n  should_stop: bool\n  skills_run: int\n  total: int\n  verdict: string\n  verify_ok: bool", semantics: ["Replays the --eval-skills scenario suites (internal/dispatch/eval).", "Held by validate.holds during real runs; runs at once during --dry-run."] }
         ]
       },
       "benchmark": {
         name: "benchmark",
-        badge: "Convergent Loop DAG · workflow.BenchmarkProgram",
+        badge: "6-Stage Loop DAG · workflow.BenchmarkProgram",
         title: "Language-Agnostic Benchmark & Scenario-Eval Optimization Loop (Go First + Command Adapter)",
-        desc: "Wraps baseline -> optimize -> measure -> verify -> gate inside a declarative loop: with Round-1 early-stop within +/-1.5% (delta_bps=150), explicit N rounds, or --mode converge until plateau (safety cap 8).",
-        cli: "claude-code agents review run --benchmark ./internal/workflow --mode converge --format tree",
+        desc: "Baseline, one optimization, comparison, verification, gate and snapshot inside a declarative loop (max_iter 2 by default): stop early within the 1.5% band (delta_bps=150), run N --rounds, or use --mode converge until plateau (safety cap 8).",
+        cli: "claude-code review run --benchmark ./internal/workflow --mode converge --format tree",
         stages: [
-          { key: "baseline", kind: "builtin", use: "analyze.bench", needs: [], badge: "Baseline Stats", yaml: `key: baseline\nkind: builtin\nuse: analyze.bench\noutput:\n  lang, ns_per_op, bytes_per_op, allocs_per_op, raw`, semantics: ["Auto-detects Go (go test -bench -benchmem) or invokes universal commandBenchDriver for Python/TS/Rust.", "Captures structured ns/op, B/op, and allocs/op metrics for delta comparison."] },
-          { key: "optimize", kind: "agent", use: "performer: worker", needs: ["baseline"], badge: "Targeted Edit", yaml: `key: optimize\nkind: agent\nperformer: worker\nneeds: [baseline]\nwhen: inputs.read_only != true\noutput:\n  edited_files, hypothesis, commit_oid`, semantics: ["Receives previous iteration metrics via loop vars (iteration, prev) and targets top allocation/latency hotspots.", "Skipped cleanly during read_only baseline checks."] },
-          { key: "measure", kind: "builtin", use: "analyze.bench", needs: ["optimize"], badge: "Delta Compare", yaml: `key: measure\nkind: builtin\nuse: analyze.bench\nneeds: [optimize]\noutput:\n  delta_bps, improved, plateau, summary`, semantics: ["Computes signed basis-point improvement (delta_bps) against baseline.", "Sets plateau=true when improvement falls within +/-1.5% threshold."] },
-          { key: "verify", kind: "builtin", use: "analyze.verify", needs: ["measure"], badge: "Correctness", yaml: `key: verify\nkind: builtin\nuse: analyze.verify\nneeds: [measure]\noutput:\n  passed, summary`, semantics: ["Runs go build, go vet, and -race tests (or language adapter verify command) so speedups never break behavior."] },
-          { key: "gate", kind: "builtin", use: "eval.run", needs: ["verify"], badge: "Loop Exit Gate", yaml: `key: gate\nkind: builtin\nuse: eval.run\nneeds: [verify]\noutput:\n  eval_ok, round_ok, early_stop`, semantics: ["Evaluates workflow.BenchmarkProgram Go replay scenarios without spawning subprocess test suites.", "Resolves ApplyLoopVars stop condition and exits loop with status.LoopExit (until, unchanged, or max_iter)."] }
+          { key: "baseline", kind: "builtin", use: "analyze.bench", needs: [], badge: "Baseline Stats", yaml: "key: baseline\nkind: builtin\nuse: analyze.bench\ninput_from:\n  bench_cmd: inputs.bench_cmd\n  benchtime: inputs.benchtime\n  build_base: inputs.build_base\n  count: inputs.count\n  delta_bps: inputs.delta_bps\n  filter: inputs.filter\n  lang: inputs.lang\n  max_regress_bps: inputs.max_regress_bps\n  max_token_regress_bps: inputs.max_token_regress_bps\n  profile: inputs.profile\n  short: inputs.short\n  targets: inputs.targets\n  timeout: inputs.timeout\n  track_tokens: inputs.track_tokens\noutput:\n  bench_count: int\n  geomean_ns_op: number\n  hotspots: \"[]string\"\n  lang: string\n  metrics: \"[]BenchMetric\"\n  profile_cards: \"[]string\"\n  suite: string\n  targets: \"[]string\"\n  total_allocs_op: int\n  total_bytes_op: int\n  total_tokens_op: number", semantics: ["Auto-detects Go (go test -bench -benchmem) or runs the universal command driver for Python, TypeScript, Rust and --bench-cmd.", "Records per-benchmark metrics, hotspots and profile cards."] },
+          { key: "optimize", kind: "agent", use: "performer: worker", needs: ["baseline"], badge: "Targeted Edit", yaml: "key: optimize\nkind: agent\nperformer: worker\nneeds: [baseline]\nholds: [compare]\nwhen: inputs.optimize == true\ninput_from:\n  geomean_ns_op: baseline.geomean_ns_op\n  hotspots: baseline.hotspots\n  lang: baseline.lang\n  profile_cards: baseline.profile_cards\n  targets: baseline.targets\n  total_allocs_op: baseline.total_allocs_op\n  total_bytes_op: baseline.total_bytes_op\n  total_tokens_op: baseline.total_tokens_op\noutput:\n  changed_files: \"[]path\"\n  hypothesis: string\n  summary: string\ncheck: [schema, owns]", semantics: ["One atomic change against the clearest hotspot; the loop passes iteration and prev.", "Holds compare until it ends, and is skipped by --optimize=false, which makes the run a read-only comparison."] },
+          { key: "compare", kind: "builtin", use: "analyze.bench", needs: ["baseline"], badge: "Delta Compare", yaml: "key: compare\nkind: builtin\nuse: analyze.bench\nneeds: [baseline]\ninput_from:\n  baseline_metrics: baseline.metrics\n  bench_cmd: inputs.bench_cmd\n  benchtime: inputs.benchtime\n  count: inputs.count\n  delta_bps: inputs.delta_bps\n  filter: inputs.filter\n  lang: inputs.lang\n  max_regress_bps: inputs.max_regress_bps\n  max_token_regress_bps: inputs.max_token_regress_bps\n  profile: inputs.profile\n  quiesce_wait: inputs.quiesce_wait\n  short: inputs.short\n  targets: inputs.targets\n  timeout: inputs.timeout\n  track_tokens: inputs.track_tokens\noutput:\n  allocs_delta_bps: int\n  bench_count: int\n  bytes_delta_bps: int\n  changed_files: \"[]path\"\n  compared: bool\n  comparisons: \"[]BenchComparison\"\n  confirmed: bool\n  contended: bool\n  contended_reason: string\n  converged: bool\n  improved: \"[]string\"\n  improved_any: bool\n  inconclusive: \"[]string\"\n  interleaved: bool\n  lang: string\n  metrics: \"[]BenchMetric\"\n  ns_delta_bps: int\n  profile_cards: \"[]string\"\n  regressed: bool\n  regressed_benchmarks: \"[]string\"\n  suite: string\n  targets: \"[]string\"\n  tokens_delta_bps: int\n  total_tokens_op: number\n  untouched_noisy: \"[]string\"", semantics: ["Re-measures (interleaved with the pre-edit binary when build_base is set) and reports signed basis-point deltas per axis.", "Sets converged inside the delta_bps band and regressed past max_regress_bps; a busy host is reported as contended."] },
+          { key: "verify", kind: "builtin", use: "analyze.verify", needs: ["compare"], badge: "Correctness", yaml: "key: verify\nkind: builtin\nuse: analyze.verify\nneeds: [compare]\ninput_from:\n  bench_regressed: compare.regressed\n  lang: compare.lang\n  targets: compare.targets\n  timeout: inputs.timeout\n  verify_cmd: inputs.verify_cmd\noutput:\n  build_ok: bool\n  lang: string\n  passed: bool\n  regressed: bool\n  summary: string\n  targets: \"[]string\"\n  test_ok: bool\n  vet_ok: bool", semantics: ["Runs the language's build, vet and test commands (or --verify-cmd) so a speedup cannot hide a broken build."] },
+          { key: "gate", kind: "builtin", use: "eval.run", needs: ["compare", "verify"], badge: "Loop Exit Gate", yaml: "key: gate\nkind: builtin\nuse: eval.run\nneeds: [compare, verify]\ninput_from:\n  bench_contended: compare.contended\n  bench_converged: compare.converged\n  bench_regressed: compare.regressed\n  changed_files: compare.changed_files\n  early_stop: inputs.early_stop\n  loop_mode: inputs.mode\n  skill: inputs.eval_skills\n  verify_passed: verify.passed\noutput:\n  bench_contended: bool\n  bench_converged: bool\n  bench_regressed: bool\n  eval_ok: bool\n  failed: int\n  passed: int\n  regression_count: int\n  regressions: \"[]string\"\n  round_ok: bool\n  should_stop: bool\n  skills_run: int\n  total: int\n  verdict: string\n  verify_ok: bool", semantics: ["Combines scenario evals, verify.passed and the compare verdict into round_ok and should_stop.", "gate.should_stop ends the loop with a status.LoopExit reason."] },
+          { key: "persist", kind: "builtin", use: "analyze.bench", needs: ["compare", "gate"], badge: "Snapshot", yaml: "key: persist\nkind: builtin\nuse: analyze.bench\nneeds: [compare, gate]\nwhen: inputs.save_baseline == true && gate.round_ok == true\ninput_from:\n  lang: compare.lang\n  persist_metrics: compare.metrics\n  save: inputs.save_baseline\n  suite: compare.suite\n  targets: compare.targets\noutput:\n  saved_path: string", semantics: ["Writes the verified metrics under state/benchmarks/ for the next run's baseline (--save-baseline)."] }
         ]
       },
       "codegraph": {
         name: "codegraph",
-        badge: "Wave-Ordered Worktree Pipeline · lane.CodegraphProgram",
+        badge: "6-Stage Worktree Pipeline · lane.CodegraphProgram",
         title: "Codegraph Partitioning, Worktree Lane Seeding & Speculative Merge Train",
-        desc: "Partitions targets by import level (intra_wave_edges: 0), seeds linked worktrees with COW reflinks, runs scoped build/vet readiness gates, and lands lock-free through git-ref CAS.",
-        cli: "claude-code graph split internal/ops internal/cli --by level --format json",
+        desc: "Partitions targets into waves with no edges inside a wave, seeds linked worktrees with COW reflinks, runs scoped build/vet gates, lands through git-ref CAS and sweeps the landed lanes.",
+        cli: "claude-code worktree run <lane> internal/ops internal/cli --target main",
         stages: [
-          { key: "split", kind: "builtin", use: "graph.split", needs: [], badge: "0 Intra-Wave Edges", yaml: `key: split\nkind: builtin\nuse: graph.split\noutput:\n  waves: int\n  intra_wave_edges: int\n  parts: "[]Part"\n  slices: "[]Slice"`, semantics: ["Computes topological import levels using layers.toml and SQLite codegraph edges.", "Every Part has disjoint Owns and depends only on lower waves."] },
-          { key: "create", kind: "builtin", use: "lane.create", needs: ["split"], badge: "COW Reflink Seed", yaml: `key: create\nkind: builtin\nuse: lane.create\nneeds: [split]\noutput:\n  worktree_dir, branch, target, parent_ref`, semantics: ["Creates ~/worktrees/<repo>/<lane> and clones heavy untracked caches via clonefile (macOS) / FICLONE (Linux).", "Writes refs/lanes/<lane>/parent when stacked."] },
-          { key: "execute", kind: "agent", use: "performer: worker", needs: ["create"], badge: "Isolated Edit", yaml: `key: execute\nkind: agent\nperformer: worker\ncontext: fresh\nneeds: [create]\ncheck: [schema, cites, owns, command]`, semantics: ["Edits only owned files, verifies downward layers with graph check, and commits with zero AI attribution."] },
-          { key: "lane-gate", kind: "builtin", use: "lane.gate", needs: ["execute"], badge: "Scoped Gate", yaml: `key: lane-gate\nkind: builtin\nuse: lane.gate\nneeds: [execute]\noutput:\n  passed, exit_code, output`, semantics: ["Runs go build ./... && go vet ./... across changed packages and direct codegraph importers in a pooled verification slot."] },
-          { key: "enqueue", kind: "builtin", use: "lane.train", needs: ["lane-gate"], badge: "Speculative Ladder", yaml: `key: enqueue\nkind: builtin\nuse: lane.train\nneeds: [lane-gate]\nwhen: lane-gate.passed == true\noutput:\n  result: "landed | ejected"\n  receipt_ref, ledger_path`, semantics: ["Stacks queued lanes via git merge-tree --write-tree, verifies prefix rungs in parallel, and fast-forwards target atomically.", "Records terminal receipt at refs/lanes/<lane>/landed and StateDir/lanes/<repo>/landed-YYYYMM.jsonl."] }
+          { key: "split", kind: "builtin", use: "graph.split", needs: [], badge: "0 Intra-Wave Edges", yaml: "key: split\nkind: builtin\nuse: graph.split\noutput:\n  intra_wave_edges: int\n  parts: \"[]Part\"\n  slices: \"[]Slice\"\n  waves: int", semantics: ["Computes topological import levels from layers.toml and the SQLite codegraph.", "Every Part has disjoint Owns and depends only on lower waves. Preview: claude-code graph split --by level."] },
+          { key: "create", kind: "builtin", use: "lane.create", needs: ["split"], badge: "COW Reflink Seed", yaml: "key: create\nkind: builtin\nuse: lane.create\nneeds: [split]\noutput:\n  branch: string\n  parent_ref: string\n  target: string\n  worktree_dir: path", semantics: ["Creates ~/worktrees/<repo>/<lane> on branch worktree/<lane> under a real branch, and clones heavy untracked caches via clonefile / FICLONE.", "Writes refs/lanes/<lane>/parent when stacked."] },
+          { key: "execute", kind: "agent", use: "performer: worker", needs: ["create"], badge: "Isolated Edit", yaml: "key: execute\nkind: agent\nperformer: worker\ncontext: fresh\nneeds: [create]\ninput_from:\n  worktree_dir: create.worktree_dir\noutput:\n  commit_oid: string\n  files: \"[]path\"\ncheck: [schema, cites, owns, command]", semantics: ["Edits only owned files, verifies downward layers with graph check, and commits without AI attribution."] },
+          { key: "lane-gate", kind: "builtin", use: "lane.gate", needs: ["execute"], badge: "Scoped Gate", yaml: "key: lane-gate\nkind: builtin\nuse: lane.gate\nneeds: [execute]\ninput_from:\n  worktree_dir: create.worktree_dir\noutput:\n  exit_code: int\n  output: string\n  passed: bool\ncheck: [command]", semantics: ["Runs go build and go vet across changed packages and their direct codegraph importers in a pooled verification slot."] },
+          { key: "enqueue", kind: "builtin", use: "lane.train", needs: ["lane-gate"], badge: "Speculative Ladder", yaml: "key: enqueue\nkind: builtin\nuse: lane.train\nneeds: [lane-gate]\nwhen: lane-gate.passed == true\noutput:\n  ejected: int\n  landed: int\n  ledger_path: path\n  receipt_ref: string\n  result: \"landed | ejected\"", semantics: ["Stacks queued lanes via git merge-tree --write-tree, verifies prefix rungs in parallel, and fast-forwards the target atomically.", "Records the receipt at refs/lanes/<lane>/landed and StateDir/lanes/<repo>/landed-YYYYMM.jsonl."] },
+          { key: "sweep", kind: "builtin", use: "lane.sweep", needs: ["enqueue"], badge: "Cleanup", yaml: "key: sweep\nkind: builtin\nuse: lane.sweep\nneeds: [enqueue]\nwhen: inputs.clean == true && enqueue.result == \"landed\"\noutput:\n  branches: \"[]string\"\n  removed: \"[]path\"\n  skipped: int", semantics: ["Removes landed lane worktrees and their branches when clean is set; lanes it cannot remove are counted as skipped."] }
         ]
       },
       "evaluate-code": {
         name: "evaluate-code",
-        badge: "Cross-Family Review DAG · review.EvaluateProgram",
-        title: "Single-Pass Static + Cross-Family Model Review & Finding Settlement",
-        desc: "Runs fast static checks first, slices diff hunks, fans out cross-family reviewers with quorum/hedging, triages findings, and settles at the MEDIUM+ fix bar.",
+        badge: "5-Stage Review Loop · review.EvaluateProgram",
+        title: "Static + Cross-Family Model Review, Blocking Fixes & Receipt Stamping",
+        desc: "Static checks run before any model call, then other-family reviewers judge the diff. With --fix, blocking findings are fixed inline and MEDIUM ones go to the async lane loop (max_iter 3, unchanged on review.patch_id); without it the loop stops after one pass.",
         cli: "claude-code review run --reviewers 2 --require-all",
         stages: [
-          { key: "scope", kind: "builtin", use: "review.scope", needs: [], badge: "Diff & Surfaces", yaml: `key: scope\nkind: builtin\nuse: review.scope\noutput:\n  files, diff_stat, surfaces`, semantics: ["Collects changed files and evaluates [[surface]] triggers in layers.toml (agent-views, usage-mod, databricks-editors, databricks-agents)."] },
-          { key: "staticreview", kind: "builtin", use: "review.static", needs: ["scope"], badge: "~50ms Go Pre-Pass", yaml: `key: staticreview\nkind: builtin\nuse: review.static\nneeds: [scope]\noutput:\n  findings, clean`, semantics: ["Runs pure-Go graph check, go vet, and static lints before spending model tokens."] },
-          { key: "review", kind: "fan_out", use: "performer: reviewer", needs: ["staticreview"], badge: "Cross-Family Quorum", yaml: `key: review\nkind: fan_out\nperformer: reviewer\ncontext: fresh\nneeds: [staticreview]\noutput:\n  findings, coverage`, semantics: ["Runs independent model families per shard; failed reviewers record not_run (never zero findings)."] },
-          { key: "settle", kind: "builtin", use: "review.settle", needs: ["review"], badge: "MEDIUM+ Fix Bar", yaml: `key: settle\nkind: builtin\nuse: review.settle\nneeds: [review]\noutput:\n  settled, unfixed`, semantics: ["Deduplicates overlapping findings, enforces CRITICAL/HIGH/MEDIUM settlement, and emits UNFIXED ledger."] }
+          { key: "scope", kind: "builtin", use: "review.scope", needs: [], badge: "Diff & Reviewers", yaml: "key: scope\nkind: builtin\nuse: review.scope\ninput_from:\n  base: inputs.base\n  head: inputs.head\n  reviewers: inputs.reviewers\noutput:\n  base: string\n  files: \"[]path\"\n  head: string\n  patch_id: string\n  reviewers: \"[]string\"", semantics: ["Resolves base and head, the changed files and the patch id, and picks reviewers from families other than the author's."] },
+          { key: "review", kind: "builtin", use: "review.run", needs: ["scope"], badge: "Static + LLM", yaml: "key: review\nkind: builtin\nuse: review.run\nneeds: [scope]\ninput_from:\n  bar: inputs.bar\n  base: scope.base\n  check_overlap: inputs.check_overlap\n  focus: inputs.focus\n  head: scope.head\n  max_findings: inputs.max_findings\n  next_files: inputs.next_files\n  no_llm: inputs.no_llm\n  reviewers: inputs.reviewers\noutput:\n  async_count: int\n  blocking_count: int\n  converged: bool\n  id: string\n  loop_completed: bool\n  open_count: int\n  patch_id: string\n  total_tokens: int\n  unblocked: bool\n  verdict: string", semantics: ["Runs the static pre-pass (graph check, simplify findings), then the reviewers; --no-llm stops after the static pass.", "A failed reviewer is recorded as not_run, never as zero findings; findings below --bar are not blocking."] },
+          { key: "fix-blocking", kind: "agent", use: "performer: worker", needs: ["scope", "review"], badge: "Inline Fix", yaml: "key: fix-blocking\nkind: agent\nperformer: worker\nneeds: [scope, review]\nwhen: inputs.fix == true && review.blocking_count > 0\ninput_from:\n  files: scope.files\noutput:\n  contested: \"[]string\"\n  resolved: \"[]string\"\n  unfixed: \"[]string\"\ncheck: [schema, cites, owns, command]", semantics: ["Runs only with --fix and open blocking findings; each is resolved, contested with file:line proof, or reported unfixed."] },
+          { key: "async-loop", kind: "builtin", use: "review.async_loop", needs: ["scope", "review"], badge: "Background Fix Lane", yaml: "key: async-loop\nkind: builtin\nuse: review.async_loop\nneeds: [scope, review]\nwhen: inputs.fix == true && review.blocking_count == 0 && review.async_count > 0\ninput_from:\n  base: scope.base\n  check_overlap: inputs.check_overlap\n  head: scope.head\n  max_findings: inputs.max_findings\n  max_iterations: inputs.max_async_rounds\n  next_files: inputs.next_files\n  patch_id: review.patch_id\noutput:\n  async_count: int\n  lane: string\n  loop_completed: bool\n  pid: int\n  reused: bool\n  started: bool\n  state_file: string\n  worktree_dir: string", semantics: ["Runs only with --fix, no blocking finding and open async ones; reuses one review-fix worktree for up to --max-async-rounds rounds."] },
+          { key: "stamp", kind: "builtin", use: "review.stamp", needs: ["scope", "review"], badge: "SHIP Receipt", yaml: "key: stamp\nkind: builtin\nuse: review.stamp\nneeds: [scope, review]\nwhen: review.verdict == \"SHIP\"\ninput_from:\n  patch_id: review.patch_id\noutput:\n  patch_id: string\n  ref: string\n  verdict: string", semantics: ["Writes refs/lanes-review/<patch_id> when the verdict is SHIP."] }
         ]
       }
     };
@@ -667,38 +616,58 @@
         id: "anthropic", name: "Anthropic (subscription & Messages API)", surface: "direct", wire: "anthropic", billing: "api", host: "api.anthropic.com", base_url: "https://{host}", wire_paths: { anthropic: "", openai: "", responses: "", gemini: "" }, http_version: "1.1", headers_add: {}, headers_drop: [], served_template: "{model}", version_separator: "-",
         profiles: {
           api: { auth_kind: "key", header: "x-api-key", prefix: "", env_key: "ANTHROPIC_API_KEY", secret_ref: "ANTHROPIC_API_KEY", billing: "api", headers_add: {} },
-          ultra: { auth_kind: "cli", header: "Authorization", prefix: "Bearer", env_key: "CLAUDE_CODE_OAUTH_TOKEN", secret_ref: "CLAUDE_CODE_OAUTH_TOKEN", billing: "subscription", headers_add: { "anthropic-beta": "oauth-2025-04-20" } },
-          max: { auth_kind: "cli", header: "Authorization", prefix: "Bearer", env_key: "CLAUDE_CODE_OAUTH_TOKEN", secret_ref: "ANTHROPIC_MAX_OAUTH_TOKEN", billing: "subscription", headers_add: { "anthropic-beta": "oauth-2025-04-20" } }
+          ultra: { auth_kind: "cli", header: "Authorization", prefix: "Bearer", env_key: "CLAUDE_CODE_OAUTH_TOKEN", secret_ref: "CLAUDE_CODE_OAUTH_TOKEN", billing: "subscription", headers_add: { "anthropic-beta": "oauth-2025-04-20" } }
         },
         agents: ["claude", "opencode"],
         models: [
           { id: "claude-haiku-5-5", family: "claude", tier: "fast", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive" },
           { id: "claude-sonnet-5-5", family: "claude", tier: "standard", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive_only" },
           { id: "claude-opus-5-5", family: "claude", tier: "deep", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive_only" },
-          { id: "claude-fable-5-2", family: "claude", tier: "frontier", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive" }
+          { id: "claude-fable-5-2", family: "claude", tier: "frontier", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive_only" }
         ]
       },
       databricks: {
-        id: "databricks", name: "Databricks 3-Workspace Serving & AI Gateway", surface: "serving", wire: "anthropic", billing: "api", host: "<workspace-host>", base_url: "https://{host}/serving-endpoints", wire_paths: { anthropic: "/anthropic", openai: "", responses: "", gemini: "/gemini/v1beta" }, http_version: "auto", headers_add: {}, headers_drop: ["anthropic-beta:context-1m-2025-08-07", "anthropic-beta:interleaved-thinking-2025-05-14"], served_template: "databricks-{model}", version_separator: "-",
+        id: "databricks", name: "Databricks 3-Workspace Serving & AI Gateway", surface: "serving", wire: "anthropic", billing: "api", host: "<workspace-host>", base_url: "https://{host}/serving-endpoints", wire_paths: { anthropic: "/anthropic", openai: "", responses: "", gemini: "/gemini/v1beta" }, http_version: "auto", headers_add: {}, headers_drop: ["anthropic-beta:advanced-tool-use-2025-11-20", "anthropic-beta:advisor-tool-2026-03-01", "anthropic-beta:context-1m-*", "anthropic-beta:extended-cache-ttl-2025-04-11", "anthropic-beta:fast-mode-*", "anthropic-beta:message-threads-*", "anthropic-beta:redact-thinking-*"], served_template: "databricks-{model}", version_separator: "-",
         profiles: {
-          "sp-prod": { auth_kind: "m2m", header: "Authorization", prefix: "Bearer", env_key: "DATABRICKS_TOKEN", secret_ref: "DATABRICKS_SP_PROD_SECRET", billing: "api", headers_add: {} },
-          "sp-qa": { auth_kind: "m2m", header: "Authorization", prefix: "Bearer", env_key: "DATABRICKS_TOKEN", secret_ref: "DATABRICKS_SP_QA_SECRET", billing: "api", headers_add: {} },
-          "sp-dev": { auth_kind: "m2m", header: "Authorization", prefix: "Bearer", env_key: "DATABRICKS_TOKEN", secret_ref: "DATABRICKS_SP_DEV_SECRET", billing: "api", headers_add: {} },
-          prod: { auth_kind: "oauth", header: "Authorization", prefix: "Bearer", env_key: "DATABRICKS_TOKEN", secret_ref: "DATABRICKS_PROD_OAUTH_TOKEN", billing: "api", headers_add: {} },
-          qa: { auth_kind: "oauth", header: "Authorization", prefix: "Bearer", env_key: "DATABRICKS_TOKEN", secret_ref: "DATABRICKS_QA_OAUTH_TOKEN", billing: "api", headers_add: {} },
-          dev: { auth_kind: "oauth", header: "Authorization", prefix: "Bearer", env_key: "DATABRICKS_TOKEN", secret_ref: "DATABRICKS_DEV_OAUTH_TOKEN", billing: "api", headers_add: {} }
+          prod: { auth_kind: "m2m, then oauth", header: "Authorization", prefix: "Bearer", env_key: "DATABRICKS_TOKEN", secret_ref: "DATABRICKS_PROD_M2M | DATABRICKS_PROD_OAUTH", billing: "api", headers_add: {} },
+          qa: { auth_kind: "m2m, then oauth", header: "Authorization", prefix: "Bearer", env_key: "DATABRICKS_TOKEN", secret_ref: "DATABRICKS_QA_M2M | DATABRICKS_QA_OAUTH", billing: "api", headers_add: {} },
+          dev: { auth_kind: "m2m, then oauth", header: "Authorization", prefix: "Bearer", env_key: "DATABRICKS_TOKEN", secret_ref: "DATABRICKS_DEV_M2M | DATABRICKS_DEV_OAUTH", billing: "api", headers_add: {} }
         },
         agents: ["claude", "codex", "copilot", "gemini", "opencode"],
         models: [
           { id: "claude-haiku-5-5", family: "claude", tier: "fast", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive" },
           { id: "claude-sonnet-5-5", family: "claude", tier: "standard", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive_only" },
           { id: "claude-opus-5-5", family: "claude", tier: "deep", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive_only" },
-          { id: "claude-fable-5-2", family: "claude", tier: "frontier", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive", unserved_on_dbx: true },
+          { id: "claude-fable-5-2", family: "claude", tier: "frontier", wire: "anthropic", ctx: 1000000, max_out: 128000, thinking: "adaptive_only", unserved_on_dbx: true },
           { id: "gpt-6-1-sol", family: "gpt", tier: "standard", wire: "responses", ctx: 1050000, max_out: 128000, thinking: "" },
           { id: "gpt-6-astra", family: "gpt", tier: "frontier", wire: "responses", ctx: 1050000, max_out: 128000, thinking: "" },
           { id: "gemini-3-8-flash", family: "gemini", tier: "fast", wire: "gemini", ctx: 1048576, max_out: 65536, thinking: "" },
           { id: "gemini-4-argon", family: "gemini", tier: "frontier", wire: "gemini", ctx: 1048576, max_out: 65536, thinking: "level" },
           { id: "qwen35-122b-a10b", family: "qwen", tier: "standard", wire: "openai", ctx: 262144, max_out: 25000, thinking: "" }
+        ]
+      },
+      openai: {
+        id: "openai", name: "OpenAI (ChatGPT login & API key)", surface: "direct", wire: "responses", billing: "api", host: "api.openai.com", base_url: "https://{host}/v1", wire_paths: { anthropic: "", openai: "", responses: "", gemini: "" }, http_version: "auto", headers_add: {}, headers_drop: [], served_template: "{model}", version_separator: ".",
+        profiles: {
+          chatgpt: { auth_kind: "cli", header: "", prefix: "", env_key: "", secret_ref: "", billing: "subscription", headers_add: {} },
+          "openai-api": { auth_kind: "key", header: "Authorization", prefix: "Bearer", env_key: "OPENAI_API_KEY", secret_ref: "OPENAI_API_KEY", billing: "api", headers_add: {} }
+        },
+        agents: ["codex", "opencode"],
+        models: [
+          { id: "gpt-6-1-sol", family: "gpt", tier: "standard", wire: "responses", ctx: 1050000, max_out: 128000, thinking: "" },
+          { id: "gpt-6-astra", family: "gpt", tier: "frontier", wire: "responses", ctx: 1050000, max_out: 128000, thinking: "" }
+        ]
+      },
+      google: {
+        id: "google", name: "Google (Antigravity login & Gemini API key)", surface: "direct", wire: "gemini", billing: "api", host: "generativelanguage.googleapis.com", base_url: "https://{host}/v1beta", wire_paths: { anthropic: "", openai: "", responses: "", gemini: "" }, http_version: "auto", headers_add: {}, headers_drop: [], served_template: "{model}", version_separator: ".",
+        profiles: {
+          agy: { auth_kind: "cli", header: "", prefix: "", env_key: "", secret_ref: "", billing: "subscription", headers_add: {} },
+          "gemini-api": { auth_kind: "key", header: "x-goog-api-key", prefix: "", env_key: "GEMINI_API_KEY", secret_ref: "GEMINI_API_KEY", billing: "api", headers_add: {} }
+        },
+        agents: ["gemini", "opencode"],
+        models: [
+          { id: "gemini-3-8-flash", family: "gemini", tier: "fast", wire: "gemini", ctx: 1048576, max_out: 65536, thinking: "" },
+          { id: "gemini-4-argon", family: "gemini", tier: "frontier", wire: "gemini", ctx: 1048576, max_out: 65536, thinking: "level" }
         ]
       },
       github: {
@@ -713,19 +682,22 @@
         ]
       },
       magnitude: {
-        id: "magnitude", name: "Magnitude Local Inference", surface: "direct", wire: "openai", billing: "free", host: "127.0.0.1:10100", base_url: "http://{host}/inference", wire_paths: { anthropic: "/anthropic", openai: "/v1", responses: "/v1", gemini: "" }, http_version: "auto", headers_add: {}, headers_drop: [], served_template: "{model}", version_separator: "-",
+        id: "magnitude", name: "Magnitude Local Inference", surface: "serving", wire: "openai", billing: "free", host: "127.0.0.1:10100", base_url: "http://{host}/inference", wire_paths: { anthropic: "/anthropic", openai: "/v1", responses: "", gemini: "" }, http_version: "auto", headers_add: {}, headers_drop: [], served_template: "{model}", version_separator: "-",
         profiles: { magnitude: { auth_kind: "none", header: "", prefix: "", env_key: "", secret_ref: "", billing: "free", headers_add: {} } },
         agents: ["claude", "codex", "copilot", "gemini", "opencode"],
-        models: [{ id: "qwen3-8-27b", family: "qwen", tier: "standard", wire: "openai", ctx: 262144, max_out: 32768, thinking: "" }]
+        models: [
+          { id: "qwen4-35b-a3b", family: "qwen", tier: "standard", wire: "openai", ctx: 1048576, max_out: 32768, thinking: "" },
+          { id: "qwen3-8-27b", family: "qwen", tier: "standard", wire: "openai", ctx: 262144, max_out: 32768, thinking: "" }
+        ]
       }
     };
 
     const AGENTS_META = [
       { agent: "claude", group: 1, model: "sonnet", guard: "ends with -claude", wire: "ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN, --model", pkg: "internal/driver/claude", runners: ["pi", "cli"] },
       { agent: "codex", group: 1, model: "haiku (wrapper)", guard: "host codex / -codex", wire: "OPENAI_API_KEY, -c model_provider=claude-code", pkg: "internal/driver/codex", runners: ["pi", "cli"] },
-      { agent: "copilot", group: 2, model: "haiku (wrapper)", guard: "host copilot / -copilot", wire: "COPILOT_PROVIDER_BASE_URL, COPILOT_MODEL, BEARER_TOKEN", pkg: "internal/driver/copilot", runners: ["pi", "sdk"] },
-      { agent: "gemini", group: 1, model: "haiku (wrapper)", guard: "host gemini|agy / -gemini", wire: "AGY_LLM_GATEWAY_URL, WIRE_PROTOCOL, MODELS, API_KEY", pkg: "internal/driver/gemini", runners: ["pi", "cli"] },
-      { agent: "opencode", group: 2, model: "haiku (wrapper)", guard: "host opencode / -opencode", wire: "OPENCODE_CONFIG_CONTENT, OPENCODE_API_KEY", pkg: "internal/driver/opencode", runners: ["serve", "pi", "cli"] },
+      { agent: "copilot", group: 2, model: "haiku (wrapper)", guard: "host copilot / -copilot", wire: "COPILOT_PROVIDER_{BASE_URL,MODEL_ID,WIRE_MODEL,BEARER_TOKEN}, COPILOT_MODEL", pkg: "internal/driver/copilot", runners: ["pi", "sdk"] },
+      { agent: "gemini", group: 1, model: "haiku (wrapper)", guard: "host gemini|agy / -gemini", wire: "AGY_LLM_GATEWAY_{URL,WIRE_PROTOCOL,MODELS,API_KEY}", pkg: "internal/driver/gemini", runners: ["pi", "cli"] },
+      { agent: "opencode", group: 2, model: "haiku (wrapper)", guard: "host opencode / -opencode", wire: "OPENCODE_CONFIG_CONTENT, CLAUDE_CODE_DISPATCH_TOKEN", pkg: "internal/driver/opencode", runners: ["serve", "pi", "cli"] },
       { agent: "pi (runner)", group: 2, model: "caller agent", guard: "reports caller AgentID", wire: "models.json (providers.run), X-Harness-Dispatch/Agent-Type, CLAUDE_CODE_PI_IPC_SOCK (mods/shared/{pi_turn,pi_tools}.ts over IPCMux)", pkg: "internal/driver/pi", runners: ["pi"] }
     ];
 
@@ -745,12 +717,12 @@
         host: "<workspace-host>", base_url: "https://{host}/serving-endpoints", wire_path: "/anthropic", wire_suffix: "/v1/messages", model: "claude-sonnet-5-5", served: "databricks-claude-sonnet-5-5",
         steps: [
           { n: "1", title: "Anthropic Host Session", body: "Host uses own login; agents/*.md thin wrapper relays --pool databricks." },
-          { n: "2", title: "M2M -> OAuth Ladder Failover Tries (RoutePlan.Hops)", body: "Ladder tries paired M2M service principals (sp-prod/qa/dev) before user OAuth cells." },
-          { n: "3", title: "Isolated Child Wiring", body: "Binds child to /p/sp-prod (or /s/<slot> / X-Harness-Dispatch) with scoped cct_ token." },
-          { n: "4", title: "Proxy Upstream & Fit", body: "VerifyBinding(databricks, sp-prod, host), drops rejected betas, fits ThinkingMode." }
+          { n: "2", title: "M2M -> OAuth Ladder Failover Tries (RoutePlan.Hops)", body: "Each workspace (prod/qa/dev) has a paired M2M service principal, tried before its user OAuth sign-in." },
+          { n: "3", title: "Isolated Child Wiring", body: "Binds child to /p/prod (or /s/<slot> / X-Harness-Dispatch) with scoped cct_ token." },
+          { n: "4", title: "Proxy Upstream & Fit", body: "VerifyBinding(databricks, prod, host), drops rejected betas, fits ThinkingMode." }
         ],
-        headers: { "Content-Type": "application/json", "Authorization": "Bearer <vault:DATABRICKS_SP_PROD_SECRET>", "Dropped-Betas": "context-1m-2025-08-07, interleaved-thinking-2025-05-14", "Wire-Fit": "FitThinking(adaptive_only) + CapTokens(128000)" },
-        env: { SET: { ANTHROPIC_BASE_URL: "http://127.0.0.1:18765/p/sp-prod", ANTHROPIC_AUTH_TOKEN: "cct_<ephemeral-session-token>", ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5", ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-5", ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5", CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: "1" }, UNSET: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] }
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer <token minted from the prod M2M principal>", "Dropped-Betas": "context-1m-*, extended-cache-ttl-2025-04-11, fast-mode-*, ... (providers/defaults.json headers_drop)", "Wire-Fit": "FitThinking(adaptive_only) + CapTokens(128000)" },
+        env: { SET: { ANTHROPIC_BASE_URL: "http://127.0.0.1:18765/p/prod", ANTHROPIC_AUTH_TOKEN: "cct_<ephemeral-session-token>", ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5", ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-5", ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5", CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: "1" }, UNSET: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] }
       }
     };
 
@@ -765,12 +737,12 @@
       { upstream: "EGM path + sub_tree_root", canonical: "subtree / subtree_roots", surface: "--subtree, [subtree...], inputs.subtree, ScopeIn.Subtree, Slice.Dir", guard: "Never add sub_tree_root, dir_root, or target_tree" },
       { upstream: "EGM worker-return subtree_index", canonical: "subtree_index", surface: "subagents.Handback.SubtreeIndex ([]SubtreeEntry)", guard: "Always cite [file:symbol]; folded into docsweep.report stale filter" },
       { upstream: "EGM is_worker + Step 0..5 prose", canonical: "performer + StageKey", surface: "performer: root|worker|scout, ### Step <key>: YAML Stage", guard: "Keep control flow in fenced YAML + Go builtins, not prose branching" },
-      { upstream: "Ad-hoc graph --hops", canonical: "depth (--depth)", surface: "graph.Query.Depth, graph impact|callers --depth, doc-sweep --depth", guard: "Collision boundary: never use --hops for graph/tree distance" },
+      { upstream: "Ad-hoc graph --hops", canonical: "depth (--depth)", surface: "graph.Query.Depth, graph impact|callers --depth, clean --doc-sweep --depth", guard: "Collision boundary: never use --hops for graph/tree distance" },
       { upstream: "Provider failover tries", canonical: "hops", surface: "RoutePlan.Hops, plan.hops, internal/proxy/ladder", guard: "Collision boundary: reserve hops exclusively for routing failover" },
-      { upstream: "Vendor CLI vs transport", canonical: "agent vs runner", surface: "agent: claude|codex|copilot|gemini|opencode; runner: cli|serve|pi|sdk|http", guard: "pi is always a runner, never an agent; coworker is retired" },
+      { upstream: "Vendor CLI vs transport", canonical: "agent vs runner", surface: "agent: claude|codex|copilot|gemini|opencode; runner: cli|serve|pi|sdk|http", guard: "pi is always a runner, never an agent; coworker is a pooled worker process" },
       { upstream: "Prefixed model strings (provider/model)", canonical: "provider + profile + model", surface: "route.Overlay, route.Resolved (--pool, --tier, --fallback)", guard: "model is always a plain ID with zero route prefix" },
       { upstream: "Noodle brain/ + <50-line split", canonical: "memory/ + MEMORY.md", surface: "claude-code memory, internal/bank, hooks/remember", guard: "Never split a note by length; keep YAML frontmatter + pkg:/file:/sym:" },
-      { upstream: "Noodle brain/plans/<id>-<slug>/", canonical: "PLANS_DIR & PLAN_DRAFTS_DIR", surface: "paths.ResolvePlans (claude-code paths plans)", guard: "One resolver across CLI/hooks/launchers; drafts stay in state/drafts/" },
+      { upstream: "Noodle brain/plans/<id>-<slug>/", canonical: "PLANS_DIR & PLAN_DRAFTS_DIR", surface: "paths.ResolvePlans (claude-code paths plans)", guard: "One resolver across CLI/hooks/launchers; drafts stay in plans/<repo>/drafts/" },
       { upstream: "Worktree lockfiles / ad-hoc branches", canonical: "lane", surface: "claude-code worktree, internal/dispatch/lane, refs/lanes/<lane>/*", guard: "Zero lock files; use atomic git update-ref --stdin CAS" },
       { upstream: "Legacy secrets / secrets-out / doctor secrets", canonical: "vault & mask", surface: "store/vault (vault-v1.db), hooks/mask, platform/redact, doctor mask", guard: "vault is the sole store name; secret is only one sealed value" },
       { upstream: "Legacy safety-scan / blocking tool gates", canonical: "scan (R40 sole gate)", surface: "internal/hooks/scan, docs/reference/scan.md", guard: "No new blocking/denying hooks without explicit owner ruling (R40)" },
@@ -785,10 +757,12 @@
     let activeBinFilter = "all";
 
     const PI_UNITS = [
-      { file: "pi.ts", summary: "Zero-dependency Pi 1.6.0 type surface shared by the other three units.", points: ["Types only; no runtime imports"] },
-      { file: "pi_ipc.ts", summary: "HarnessIPCClient over the CLAUDE_CODE_PI_IPC_SOCK unix socket; frames pair with Go IPCMux in internal/driver/pi.", points: ["Env: CLAUDE_CODE_PI_IPC_SOCK", "Ops: tool / hook / classify"] },
-      { file: "pi_tools.ts", summary: "Dual-runtime installPiTools registers 8 harness tools for both the Pi extension and SDK hosts.", points: ["installPiTools: 8 tools", "Dual-runtime (extension + SDK)"] },
-      { file: "pi_turn.ts", summary: "Turn orchestration: /turn-setup, handback, isolated 'harness-ops' R40 classifier, virtual-model phase switching.", points: ["/turn-setup command", "handback + subtree_index", "'harness-ops' classifier (R40, report-only)", "Virtual-model phase switching"] }
+      { file: "pi.ts", summary: "Zero-dependency Pi 1.6.0 type surface shared by the other units.", points: ["Types and guards only", "No package imports"] },
+      { file: "pi_ipc.ts", summary: "HarnessIPCClient: NDJSON frames over the CLAUDE_CODE_PI_IPC_SOCK unix socket, paired with Go IPCMux in internal/driver/pi; the transport is injected.", points: ["Env: CLAUDE_CODE_PI_IPC_SOCK", "Ops: tool / hook / classify"] },
+      { file: "pi_net.ts", summary: "Pi-only Node socket transport and the shared IPC client; the Claude Code engine never loads it.", points: ["node:net", "defaultIPCClient"] },
+      { file: "pi_tools.ts", summary: "installPiTools registers the 8 harness tools in Pi and SDK hosts; the run_goroutines task schema here is the one mods/codemode uses.", points: ["glob, websearch, graph_slice, ctx_search", "run_goroutines, ctx_batch, verify_changes, run_script"] },
+      { file: "pi_dag.ts", summary: "DAG playbook and tool-loop guard for Pi sessions; supplies the run_goroutines guidelines.", points: ["installPiDagFlow", "PI_GOROUTINES_GUIDELINES"] },
+      { file: "pi_turn.ts", summary: "Turn orchestration: /turn-setup, handback, trace headers, the isolated 'harness-ops' classifier and virtual-model phases.", points: ["/turn-setup command", "handback + subtree_index", "'harness-ops' classifier (R40, report-only)", "Virtual-model phase switching"] }
     ];
     let activePiUnit = PI_UNITS[0].file;
 
@@ -1079,17 +1053,22 @@
       if (pool === "native") return ["anthropic", "openai", "google"].includes(provId);
       if (pool === "claude") return (provId === "anthropic" || provId === "databricks") && family === "claude";
       if (pool === "hybrid") return agent === "opencode" || agent === "copilot";
+      if (pool === "ai-gateway") return provId === "databricks";
+      if (pool === "manual") return provId === "anthropic";
       return true;
     }
 
+    const profilesIn = (pool, prov) =>
+      Object.keys(prov.profiles).filter((id) => (prov.id === "anthropic" && id === "api") === (pool === "manual"));
+
     function poolsForRow(provId, agent, family) {
-      return ["auto", "claude", "native", "databricks", "hybrid"].filter((p) => rowInPool(p, provId, agent, family));
+      return ["auto", "claude", "native", "hybrid", "databricks", "ai-gateway", "manual"].filter((p) => rowInPool(p, provId, agent, family));
     }
 
     function countPoolRows(pool) {
       let total = 0;
       Object.values(PROVIDERS).forEach((prov) => {
-        const pCount = Object.keys(prov.profiles).length;
+        const pCount = profilesIn(pool, prov).length;
         prov.agents.forEach((ag) => {
           prov.models.forEach((m) => {
             if (m.unserved_on_dbx) return;
@@ -1113,7 +1092,7 @@
     function renderSelectors(resetChildren) {
       const pool = selPool.value;
       const prov = PROVIDERS[selProvider.value] || PROVIDERS.databricks;
-      fillSelect(selProfile, Object.keys(prov.profiles), resetChildren ? null : selProfile.value);
+      fillSelect(selProfile, profilesIn(pool, prov), resetChildren ? null : selProfile.value);
       const agents = prov.agents.filter((ag) => prov.models.some((m) => rowInPool(pool, prov.id, ag, m.family)));
       fillSelect(selAgent, agents.length ? agents : prov.agents, resetChildren ? null : selAgent.value);
       const agMeta = AGENTS_META.find((a) => a.agent === selAgent.value) || AGENTS_META[0];
@@ -1170,7 +1149,7 @@
       const agMeta = AGENTS_META.find((a) => a.agent === agent) || AGENTS_META[0];
       const served = formatServed(effProv, askedModel.id);
       const wirePath = effProv.wire_paths[askedModel.wire] || "";
-      const profileCount = Object.keys(askedProv.profiles).length;
+      const profileCount = profilesIn(pool, askedProv).length;
       const servedModelCount = askedProv.models.filter((m) => !m.unserved_on_dbx && (agent !== "claude" || m.family === "claude")).length;
       const rowPools = poolsForRow(effProv.id, agent, askedModel.family);
       const totalPoolRows = countPoolRows(pool);
@@ -1201,13 +1180,13 @@
       if (currentJsonMode === "empty") {
         payload = {
           schema: 1,
-          default_pool: "auto | claude | native | databricks | hybrid",
+          default_pool: "auto | claude | native | hybrid | databricks | ai-gateway | manual",
           providers: {
             "<provider_id>": {
               id: "<provider_id>", surface: "direct | serving | cli | proxy", wire: "anthropic | openai | responses | gemini",
               endpoint: { host: "", base_url: "https://{host}/...", wire_paths: { anthropic: "", openai: "", responses: "", gemini: "" } },
               auth: { kind: "cli | oauth | m2m | key | pat | none", header: "Authorization", prefix: "Bearer", secret_ref: "" },
-              profiles: { "<profile_id>": { agents: { "<agent_id>": { runners: { default: "pi", allowed: ["pi", "cli", "serve", "sdk"] }, models: { "<model_id>": { id: "<model_id>", served: "<wire_model_id>", tier: "fast | standard | deep | frontier" } } } } } }
+              profiles: { "<profile_id>": { agents: { "<agent_id>": { runners: { default: "pi", allowed: ["pi", "cli", "serve", "sdk", "http"] }, models: { "<model_id>": { id: "<model_id>", served: "<wire_model_id>", tier: "fast | standard | deep | frontier" } } } } } }
             }
           }
         };
@@ -1330,10 +1309,10 @@
       const n = Number(rngLeaves.value);
       const depth = Number(rngDepth.value);
       const rerun = chkRerun.checked;
-      const maxDepth = 3;
+      const maxDepth = 6;
       const fanOutAllowed = depth < maxDepth;
       const activePiWorkers = rerun || !fanOutAllowed ? 2 : Math.max(2, Math.min(12, n));
-      const profiles = ["sp-prod", "sp-qa", "sp-dev", "prod", "qa", "dev"];
+      const profiles = ["prod", "qa", "dev"];
 
       document.getElementById("lbl-leaves").textContent = `${n} ${n === 1 ? "leaf" : "leaves"}`;
       document.getElementById("lbl-depth").textContent = `depth ${depth} / max ${maxDepth}`;
@@ -1364,7 +1343,7 @@
         <div class="h-panel rounded p-3 space-y-1">
           <div class="text-xs h-muted">Profile Spread</div>
           <div class="text-sm font-mono font-semibold">${Math.min(n, profiles.length)} cells</div>
-          <div class="text-xs h-muted">M2M SPs ahead of OAuth dev/qa/prod</div>
+          <div class="text-xs h-muted">each workspace: M2M principal, then user OAuth</div>
         </div>
         <div class="h-panel rounded p-3 space-y-1">
           <div class="text-xs h-muted">state/dispatch Recovery</div>
