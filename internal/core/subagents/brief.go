@@ -67,16 +67,18 @@ func (b Brief) Render() (string, error) {
 	if miss := b.Missing(); len(miss) > 0 {
 		return "", fmt.Errorf("brief is missing: %s", strings.Join(miss, ", "))
 	}
-	patch := ""
-	if !b.ReadOnly && strings.TrimSpace(b.Base) != "" {
-		patch = "\n" + patchContract + "\n"
+	withPatch := !b.ReadOnly && strings.TrimSpace(b.Base) != ""
+	withOwns := !b.ReadOnly && len(b.Owns) > 0
+	patchLen := 0
+	if withPatch {
+		patchLen += len(patchContract) + 2
 	}
-	if !b.ReadOnly && len(b.Owns) > 0 {
-		patch += "\n" + ownsContract + "\n"
+	if withOwns {
+		patchLen += len(ownsContract) + 2
 	}
 	var s strings.Builder
 	items := len(b.Owns) + len(b.Context) + len(b.RuledOut)
-	s.Grow(256 + len(b.Goal) + len(b.DoneCheck) + len(b.OnBlock) + len(patch) + 32*items)
+	s.Grow(256 + len(b.Goal) + len(b.DoneCheck) + len(b.OnBlock) + patchLen + 32*items)
 	b.writeField(&s, labelGoal, b.Goal)
 	b.writeField(&s, labelRole, string(b.Role))
 	b.writeField(&s, labelDispatch, string(b.ID))
@@ -98,7 +100,12 @@ func (b Brief) Render() (string, error) {
 	}
 	b.writeField(&s, labelDoneCheck, b.DoneCheck)
 	b.writeField(&s, labelOnBlock, b.OnBlock)
-	s.WriteString(patch)
+	if withPatch {
+		s.WriteString("\n" + patchContract + "\n")
+	}
+	if withOwns {
+		s.WriteString("\n" + ownsContract + "\n")
+	}
 	return s.String(), nil
 }
 
