@@ -1,11 +1,17 @@
 package guide
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode/utf16"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/servers"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/instruction"
 )
 
@@ -16,6 +22,10 @@ const dagBlockBody = "Execute independent shell/tool/slice steps as a barrier-fr
 	"(read_only: true) for single-pass SQLite/JSON/multi-file aggregation. Partition multi-package edits with " +
 	"claude-code graph split into disjoint worktree lanes, or use claude-code workflow run / " +
 	"claude-code agents dispatch --mode goroutines --brief ...\n"
+
+// dagColdPools keeps the first turn off agents that would each start cold.
+const dagColdPools = "The worker pools are still warming up: do this turn's steps in this session through run_goroutines, " +
+	"and dispatch agents from the next turn on.\n"
 
 // dagWhitespace matches ECMAScript trim and \s, including BOM but not U+0085.
 const dagWhitespace = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
@@ -41,7 +51,31 @@ func (h *handler) dagGuidance(in event.HookInput, _ string, _ []instruction.Sect
 	if tier == "" {
 		return ""
 	}
-	return `<dag-execution tier="` + tier + `">` + "\n" + dagBlockBody + "</dag-execution>"
+	body := dagBlockBody
+	if h.poolsCold() {
+		body += dagColdPools
+	}
+	return `<dag-execution tier="` + tier + `">` + "\n" + body + "</dag-execution>"
+}
+
+// poolsCold reports that the daemon keeps worker pools but none of its OpenCode servers or Pi workers is up yet.
+func (h *handler) poolsCold() bool {
+	files, _ := filepath.Glob(filepath.Join(h.stateDir, "coworkers", "*.json"))
+	if _, err := os.Stat(filepath.Join(h.stateDir, "coworkers")); err != nil {
+		return false
+	}
+	up := map[route.Runner]bool{}
+	for _, file := range files {
+		var rec servers.ServerRuntime
+		raw, err := os.ReadFile(file)
+		if err == nil && json.Unmarshal(raw, &rec) == nil && rec.Status == servers.ServerUp && proc.Alive(rec.PID, rec.Start) {
+			up[route.Runner(rec.Runner)] = true
+		}
+		if up[route.RunnerPi] && up[route.RunnerServe] {
+			return false
+		}
+	}
+	return true
 }
 
 // dagComplexityTier mirrors mods/dag-flow's classifyDagComplexity, with empty denoting low (no guidance).
