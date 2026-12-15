@@ -352,3 +352,76 @@ func (in HookInput) applyPatchEdits(text string) (ToolWrite, bool) {
 	flush()
 	return ToolWrite{Edits: edits}, len(edits) > 0
 }
+
+// codeModeTool is the bare tool name of a harness code-mode call in any agent's naming, or "" for another tool.
+func (in HookInput) codeModeTool() string {
+	servers := []string{"harness", "harness-mods"}
+	name := strings.ToLower(strings.TrimSpace(in.ToolName))
+	if rest, ok := strings.CutPrefix(name, "mcp__"); ok {
+		srv, tool, _ := strings.Cut(rest, "__")
+		if slices.Contains(servers, srv) {
+			return tool
+		}
+		return ""
+	}
+	if srv, tool, ok := strings.Cut(name, "/"); ok {
+		if slices.Contains(servers, srv) {
+			return tool
+		}
+		return ""
+	}
+	for _, srv := range servers {
+		if tool, ok := strings.CutPrefix(name, srv+"_"); ok {
+			return tool
+		}
+	}
+	return name
+}
+
+// isShellLanguage reports whether a code-mode language field names a shell; unset means bash.
+func (HookInput) isShellLanguage(v any) bool {
+	lang, _ := v.(string)
+	switch strings.ToLower(strings.TrimSpace(lang)) {
+	case "", "bash", "sh":
+		return true
+	}
+	return false
+}
+
+// CodeModeShell returns the shell text a harness code-mode call (run_script, ctx_execute, ctx_batch,
+// run_goroutines) would run; nil for any other tool and for scripts in a non-shell language.
+func (in HookInput) CodeModeShell() []string {
+	var out []string
+	add := func(s string) {
+		if strings.TrimSpace(s) != "" {
+			out = append(out, s)
+		}
+	}
+	switch in.codeModeTool() {
+	case "run_script":
+		if in.isShellLanguage(in.ToolInput["language"]) {
+			s, _ := in.ToolInput["script"].(string)
+			add(s)
+		}
+	case "ctx_execute":
+		if in.isShellLanguage(in.ToolInput["language"]) {
+			s, _ := in.ToolInput["code"].(string)
+			add(s)
+		}
+	case "ctx_batch":
+		cmds, _ := in.ToolInput["commands"].([]any)
+		for _, c := range cmds {
+			s, _ := c.(string)
+			add(s)
+		}
+	case "run_goroutines":
+		tasks, _ := in.ToolInput["tasks"].([]any)
+		for _, t := range tasks {
+			task, _ := t.(map[string]any)
+			if s, ok := task["script"].(string); ok && in.isShellLanguage(task["language"]) {
+				add(s)
+			}
+		}
+	}
+	return out
+}

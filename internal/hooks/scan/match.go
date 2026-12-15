@@ -57,6 +57,9 @@ func callOf(in event.HookInput, home, configDir string) call {
 			c.mcpTarget = target
 		}
 	}
+	for _, script := range in.CodeModeShell() {
+		c.commands = append(c.commands, commandsIn(script, 0)...)
+	}
 	if c.kind == kindWrite || c.kind == kindRead {
 		for _, p := range in.ToolPaths() {
 			c.paths = append(c.paths, absolute(p, c.cwd, home))
@@ -129,13 +132,21 @@ func (c call) coveredFor(v event.PermissionVerdict, r Rule) bool {
 		// Of an unknown tool's arguments only `key:value` can be judged, against the call's own input field.
 		return strings.EqualFold(r.Tool, c.tool) && (r.Arg == "" || c.inputMatches(r.Arg))
 	}
-	if !kindMatches(v, kind, c.kind, r.Tool) {
+	if !kindMatches(v, kind, c.kindFor(v, kind), r.Tool) {
 		return false
 	}
 	if r.Arg == "" || r.Arg == "*" {
 		return true
 	}
 	return c.argMatches(kind, r)
+}
+
+// kindFor is the call kind for a rule of ruleK; code-mode shell is judged by Bash deny and ask rows only.
+func (c call) kindFor(v event.PermissionVerdict, ruleK string) string {
+	if ruleK == kindBash && v != event.VerdictAllow && c.kind != kindBash && len(c.commands) > 0 {
+		return kindBash
+	}
+	return c.kind
 }
 
 // inputMatches judges a `key:value` argument against the call's input field key; `key:*` is any string value.

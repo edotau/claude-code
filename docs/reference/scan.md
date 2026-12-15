@@ -20,6 +20,10 @@ permission preset on asks (relaxing non-explicit asks under Antigravity Turbo, C
 enforces every deny and ask unconditionally; `strict` emits `force_ask` on Antigravity and OpenCode; `off`
 defers completely to the host agent.
 
+Bash deny and ask rows also judge the shell text of the harness code-mode tools
+(`run_script`, `ctx_execute`, `ctx_batch`, `run_goroutines`; shell or unset
+language only), and an allow row for them is unchanged.
+
 "Built" says whether this build of the scan can apply the entry. Nothing here reaches an agent other than Claude
 until the installed `.hookd` holds the scan: `.hookd --describe` then lists `scan` on `PreToolUse`.
 
