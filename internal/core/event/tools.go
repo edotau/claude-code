@@ -129,7 +129,6 @@ func (in HookInput) ToolCommand() (string, string) {
 // TypedPrompt is the prompt without host-written blocks; "" means a background event, not something a person asked.
 func (in HookInput) TypedPrompt() string {
 	text := in.Prompt
-	// The host wraps its own text in these tags when it submits a prompt no person typed.
 	for _, tag := range []string{"system-reminder", "task-notification"} {
 		open, end := "<"+tag, "</"+tag+">"
 		for {
@@ -139,7 +138,7 @@ func (in HookInput) TypedPrompt() string {
 			}
 			j := strings.Index(text[i:], end)
 			if j < 0 {
-				text = text[:i] // an unclosed block runs to the end of the prompt
+				text = text[:i]
 				break
 			}
 			text = text[:i] + text[i+j+len(end):]
@@ -218,7 +217,7 @@ func (f hookFields) edit() (ToolEdit, bool) {
 			return ToolEdit{Old: oldText, New: newText}, true
 		}
 	}
-	if oldText, hasOld := f["oldText"].(string); hasOld { // Pi's edits: [{oldText, newText}]
+	if oldText, hasOld := f["oldText"].(string); hasOld {
 		if newText, hasNew := f["newText"].(string); hasNew {
 			return ToolEdit{Old: oldText, New: newText}, true
 		}
@@ -388,8 +387,7 @@ func (HookInput) isShellLanguage(v any) bool {
 	return false
 }
 
-// CodeModeShell returns the shell text a harness code-mode call (run_script, ctx_execute, ctx_batch,
-// run_goroutines) would run; nil for any other tool and for scripts in a non-shell language.
+// CodeModeShell returns the shell text a harness code-mode call would run; nil for other tools and non-shell scripts.
 func (in HookInput) CodeModeShell() []string {
 	var out []string
 	add := func(s string) {
