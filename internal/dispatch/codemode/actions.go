@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/platform/parallel"
@@ -80,6 +81,9 @@ func execGoroutineRead(sp GoroutineReadSpec, item any) (any, error) {
 	text, totalLines := sliceReadLines(string(raw), sp.StartLine, sp.EndLine)
 	truncated := len(text) > maxB
 	if truncated {
+		for maxB > 0 && !utf8.RuneStart(text[maxB]) {
+			maxB--
+		}
 		text = text[:maxB]
 	}
 	return map[string]any{
@@ -146,6 +150,7 @@ func execGoroutineGrep(ctx context.Context, sp GoroutineGrepSpec, item any) (any
 
 func collectGrepMatches(ctx context.Context, roots []string, pat string, re *regexp.Regexp, limit int) ([]string, error) {
 	var out []string
+	buf := make([]byte, 0, 16<<10)
 	for _, root := range roots {
 		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, werr error) error {
 			if ctx.Err() != nil {
@@ -163,7 +168,7 @@ func collectGrepMatches(ctx context.Context, roots []string, pat string, re *reg
 			if len(out) >= limit {
 				return fs.SkipAll
 			}
-			out = scanFileMatches(p, pat, re, limit, out)
+			out = scanFileMatches(p, pat, re, limit, out, buf)
 			return nil
 		})
 		if err != nil && !errors.Is(err, fs.SkipAll) {
@@ -176,14 +181,14 @@ func collectGrepMatches(ctx context.Context, roots []string, pat string, re *reg
 	return out, nil
 }
 
-func scanFileMatches(path, pat string, re *regexp.Regexp, limit int, out []string) []string {
+func scanFileMatches(path, pat string, re *regexp.Regexp, limit int, out []string, buf []byte) []string {
 	f, err := os.Open(path)
 	if err != nil {
 		return out
 	}
 	defer func() { _ = f.Close() }()
 	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 16<<10), 256<<10)
+	sc.Buffer(buf, 16<<20)
 	lineNo := 0
 	for sc.Scan() && len(out) < limit {
 		lineNo++
