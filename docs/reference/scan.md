@@ -38,6 +38,7 @@ until the installed `.hookd` holds the scan: `.hookd --describe` then lists `sca
 | `ai-attribution-comment` | A write to a Go file that adds a comment saying it was written, generated or created by the harness or an AI agent (Claude, Codex, Copilot, Gemini, OpenCode or another) | compiled check | owner, 2026-12-14; rules/standing-requirements.md 15 | yes |
 | `stray-comment` | A write to a code file (any language) that adds a comment or docstring other than one line of at most 120 characters directly above a declaration (function, type, class, recipe, top-level key) or the package doc; comments inside blocks, trailing comments and multi-line comments go to memory/ or docs/ | compiled check | owner, 2026-12-14 | yes |
 | `read-only` | A call from a read-only dispatch (CLAUDE_CODE_READ_ONLY=1 or permission_mode plan) that edits a file or runs a shell command that writes outside /tmp | compiled check | owner, 2026-12-15 | yes |
+| `new-tests` | A write that creates a test file or adds a test function: denied while the code is uncommitted, asked once it is committed | compiled check | rules/standing-requirements.md 3; rules/testing-guidelines.md → New tests wait for the owner | yes |
 
 ## Ask list
 
@@ -53,6 +54,7 @@ asks block there while `SCAN_GATE=auto` relaxes non-explicit asks under `approva
 | `Edit(~/.ssh/**)` | The call the row names | `settings.json` | owner | yes |
 | `Read(~/.ssh/id_*)` | The call the row names | `settings.json` | owner | yes |
 | `restriction-guard` | An edit that adds a deny or ask row to settings.json or the seed template, and any edit to the gate's own code | compiled check | owner, 2026-12-08 | yes |
+| `new-tests` | A write that creates a test file or adds a test function: denied while the code is uncommitted, asked once it is committed | compiled check | rules/standing-requirements.md 3; rules/testing-guidelines.md → New tests wait for the owner | yes |
 
 ## Allow list
 
@@ -81,7 +83,6 @@ Drafts. The scan applies none of them until the owner moves one into `deny`.
 
 | Entry | Would stop | From | Verdict |
 | --- | --- | --- | --- |
-| `new-tests` | A write that creates a test file or adds a test function: denied while the code is uncommitted, asked once it is committed | rules/standing-requirements.md 3; rules/testing-guidelines.md → New tests wait for the owner | deny, then ask |
 | `test-name` | Creating a *_test.go not named after an existing source file | docs/reference/testing.md → Test file names | deny |
 | `leaf-go-test` | go test from a subagent or a linked worktree | docs/reference/testing.md → Several worktrees | deny |
 | `test-sleep` | Adding time.Sleep( to a test file | docs/reference/testing.md → What every test must satisfy | deny |

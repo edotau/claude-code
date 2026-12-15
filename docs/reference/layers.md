@@ -296,12 +296,12 @@ flowchart TB
   L_ops -->|58| L_core
   L_ops -->|76| L_platform
   L_hooks -->|2| L_dispatch
-  L_hooks -->|27| L_tools
+  L_hooks -->|30| L_tools
   L_hooks -->|1| L_provider
   L_hooks -->|1| L_observe
   L_hooks -->|3| L_store
-  L_hooks -->|67| L_core
-  L_hooks -->|72| L_platform
+  L_hooks -->|71| L_core
+  L_hooks -->|76| L_platform
   L_dispatch -->|11| L_workflow
   L_dispatch -->|55| L_tools
   L_dispatch -->|3| L_proxy

@@ -72,15 +72,36 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	if strings.TrimSpace(cmd) == "" {
 		return allow, nil
 	}
-	rewritten, note, ok := RewriteLine(cmd, h.isCodeMode(in.SessionID))
-	plan := planTimeout(in, cmd)
-	if !ok && !plan.Set && plan.Advice == "" {
-		return allow, nil
+	return h.handleBash(in, cmd, key), nil
+}
+
+func (h *handler) handleBash(in event.HookInput, cmd, key string) event.HookDecision {
+	codeMode := h.isCodeMode(in.SessionID)
+	baseCmd, zshNote, zshOK := cmd, "", false
+	if in.PermissionMode != "auto" {
+		baseCmd, zshNote, zshOK = rewriteZshWrapper(cmd, codeMode)
 	}
+	rewritten, note, ok := RewriteLine(baseCmd, codeMode)
+	if zshOK && !ok {
+		rewritten, note, ok = baseCmd, zshNote, true
+	} else if zshOK && ok {
+		note = zshNote + "; " + note
+	}
+	plan := planTimeout(in, cmd)
 	if ok && in.PermissionMode == "auto" {
 		h.addAutoBashAdvice(in, note, &plan)
 		ok, note = false, ""
 	}
+	if extra := h.adviseBashRules(in, cmd, zshOK); extra != "" {
+		plan.Advice = strings.TrimSpace(plan.Advice + "\n" + extra)
+	}
+	if !ok && !plan.Set && plan.Advice == "" {
+		return event.HookDecision{Action: event.ActionAllow, Module: ModuleName}
+	}
+	return buildBashDecision(key, rewritten, note, ok, plan)
+}
+
+func buildBashDecision(key, rewritten, note string, ok bool, plan timeoutPlan) event.HookDecision {
 	dec := event.HookDecision{Action: event.ActionAllow, Module: ModuleName, SystemMessage: note}
 	if ok || plan.Set {
 		dec.Action = event.ActionRewrite
@@ -97,11 +118,11 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	}
 	if plan.Advice != "" {
 		dec.AdditionalContext = plan.Advice
-		if !ok {
+		if !ok && !plan.Set {
 			dec.Action = event.ActionContext
 		}
 	}
-	return dec, nil
+	return dec
 }
 
 // CompactCommand returns the rtk form of a Bash PreToolUse payload's command, or "" when it runs as written.

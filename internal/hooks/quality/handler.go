@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/analyze"
+	"github.com/edotau/claude-code/internal/tools/codegraph/layers"
 )
 
 // ModuleName is the hook module's registered name.
@@ -41,6 +43,8 @@ type handler struct {
 	once     sync.Once
 	root     string
 	plans    paths.PlansPaths
+	rules    graph.Rules
+	hasRules bool
 	err      error
 }
 
@@ -59,7 +63,22 @@ func (h *handler) ensureConfig() {
 			h.root, h.err = fsx.Canonical(h.opts.RepoRoot)
 		}
 		h.plans = paths.ResolvePlans(h.root, h.opts.PlansDir, h.opts.DraftsDir, h.opts.VaultEnv)
+		if h.err == nil && h.root != "" {
+			h.rules, h.hasRules = loadRepoRules(h.root)
+		}
 	})
+}
+
+func loadRepoRules(root string) (graph.Rules, bool) {
+	for _, cand := range []string{"layers.toml", filepath.Join("internal", "assets", "layers.toml")} {
+		p := filepath.Join(root, cand)
+		if _, err := os.Stat(p); err == nil {
+			if r, lerr := layers.LoadFile(p); lerr == nil {
+				return r, true
+			}
+		}
+	}
+	return graph.Rules{}, false
 }
 
 func (h *handler) Name() string { return ModuleName }
@@ -131,6 +150,8 @@ func (h *handler) afterEdit(ctx context.Context, in event.HookInput, allow event
 		}
 	}
 	notes = append(notes, h.formatFindings(in.SessionID, polish.Findings)...)
+	notes = append(notes, h.extraEditNotes(file)...)
+	h.recordSurfaceTouch(in.SessionID, file)
 	if planNote != "" {
 		notes = append(notes, planNote)
 	}

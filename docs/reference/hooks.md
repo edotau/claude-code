@@ -59,11 +59,11 @@ Run order is registration order in `cmd/hookd/wire.go`; a module runs only for t
 
 | # | Module | Events | Effect |
 | --- | --- | --- | --- |
-| 1 | `rewrite` | PreToolUse | Rewrites Bash commands through `tools/shellwrap` (`rules/tools.md`); raises `timeout`; prefixes `Agent` `description` with served model id |
+| 1 | `rewrite` | PreToolUse | Rewrites Bash commands through `tools/shellwrap` (`rules/tools.md`) and `zsh -c` -> `bash -c`; raises `timeout`; advises single-file `Read` and fan-out `--pool databricks`; prefixes `Agent` `description` with served model id |
 | 2 | `guide` | UserPromptSubmit, PreToolUse, InstructionsLoaded, SubagentStart | Adds matched sections; records host-loaded files and core set at window start |
 | 3 | `remember` | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, Stop, PreCompact, SessionEnd | Memory; handoffs |
 | 4 | `spawn` | SubagentStart, SubagentStop, Stop, SessionEnd | Adds dispatch context; reports hand-back format; lists live background shells at Stop, stops them at SessionEnd |
-| 5 | `quality` | SessionStart, PostToolUse, PostToolUseFailure, Stop | Plan backlog; immediate format+lint on edit; Stop fallback |
+| 5 | `quality` | SessionStart, PostToolUse, PostToolUseFailure, Stop | Plan backlog; immediate format+lint, generated-file, layer/filename, and link checks on edit; Stop format + `[[surface]]` reminders |
 | 6 | `claims` | PreToolUse, PostToolUse, UserPromptSubmit | Reports file ownership overlaps and queued lanes |
 | 7 | `mask` | PostToolUse, Stop | Masks secrets in tool output (`platform/redact`); trims oversized Bash help output |
 
@@ -152,7 +152,10 @@ Every `remember` handler is built with the session's `CLAUDE_CODE_HOOK_AGENT`, s
 
 ## `rewrite` module (`internal/hooks/rewrite`)
 
-On PreToolUse it rewrites Bash commands through `tools/shellwrap` (`rules/tools.md`).
+On PreToolUse it rewrites Bash commands through `tools/shellwrap` (`rules/tools.md`) and replaces simple leading
+`zsh -c` wrappers with `bash -c` (outside `CODEMODE` and `permission_mode: auto`). It also emits once-per-window
+advisories for `zsh` invocations, standalone unpiped `cat`/`head`/`tail` reads of a single file (pointing to `Read`),
+and fan-out `claude-code agents dispatch` calls missing `--pool databricks`.
 
 It also sets the Bash `timeout` for a foreground `claude-code agents dispatch|wait --timeout D` call to
 `min(sum of D + 10 s, 10 min)` when the call's own value is lower. A background call is left alone; under
@@ -239,13 +242,17 @@ the path (`{"schema":1,"path":...}`, written whole, so a later edit replaces it)
   `.py` (`ruff`/`black`), `.sh`/`.bash` (`shfmt`), `.rs` (`rustfmt`), and config-gated `.ts`/`.js`/`.css`/`.html`
   (`biome`/`prettier`) and `.toml` (`taplo`). It then reports up to 10 repo lint findings (Go quality caps, `bash -n`,
   `json.Valid`, `mdsmith`, `ruff`). Any file locked or past the 1.5 s budget is queued in `state/quality/<session>.q/`.
+  The same pass emits report-only advisories when editing generated outputs (`docs/templates/*.md`, `scan.md`,
+  `layers.md`, `MEMORY.md`, `table_gen.go`), violating Go filename/layer/local-blank-import rules against
+  `layers.toml`, leaving a `rules/*.md` file out of `rules/manifest.json`, or breaking relative Markdown links.
 - For Go and TypeScript test replacements, the first 128 KiB of complete edits are compared for fewer checks or
   additional skips. This is a prompt to inspect coverage, not a verdict. Whole-file writes have no before image.
 - The same pass reports plan filing: a draft saved under the drafts directory, a misnamed plan, an index row with no
   file, and a finished plan it moved to the archive (`plans.go`; the one module that reports on a file after an edit).
 - At `Stop` (deadline 10 s, formatters end 3 s earlier) it claims any queued rows by renaming each to `.taken-<pid>`,
-  runs `analyze.FormatFiles` once per existing path, removes settled rows, and reports changed files in a
-  `systemMessage`. Locked or deadline-cut rows stay queued for the next `Stop`; stale claims (> 60 s) are adopted.
+  runs `analyze.FormatFiles` once per existing path, removes settled rows, drains `state/quality/<session>.s/` to
+  remind of any touched `layers.toml` `[[surface]]` checks, and reports them in a `systemMessage`. Locked or
+  deadline-cut rows stay queued for the next `Stop`; stale claims (> 60 s) are adopted.
 - At `SessionStart` it archives every plan whose tasks are all ticked (`plan.ArchiveCompleted`) and reports the
   backlog (`plan.Backlog`): open tasks and active plans as a `systemMessage`, and the five oldest plans with their
   next open task as context, with the `plan tick` forms that close a task. It reports and never holds a session.

@@ -53,6 +53,7 @@ var checks = map[string]check{
 	"stray-comment":          (*source).commentCheck,
 	"restriction-guard":      (*source).guardCheck,
 	"read-only":              (*source).readOnlyCheck,
+	"new-tests":              (*source).newTestsCheck,
 	"tmp":                    (*source).tmpCheck,
 }
 

@@ -44,12 +44,12 @@ type Judgment struct {
 // Ledger keeps the shared Review wire shape plus execution evidence and advisory receipt diagnostics.
 type Ledger struct {
 	subagents.Review
-	PatchID   string     `json:"patch_id"`
-	Judgments []Judgment `json:"judgments"`
-	Notes     []string   `json:"notes,omitempty"`
-	// Supersedes and SupersededBy chain the ledgers of one change across fix commits, which change the patch id.
-	Supersedes   string `json:"supersedes,omitempty"`
-	SupersededBy string `json:"superseded_by,omitempty"`
+	PatchID      string     `json:"patch_id"`
+	CommonDir    string     `json:"common_dir,omitempty"`
+	Judgments    []Judgment `json:"judgments"`
+	Notes        []string   `json:"notes,omitempty"`
+	Supersedes   string     `json:"supersedes,omitempty"`
+	SupersededBy string     `json:"superseded_by,omitempty"`
 }
 
 // Register is explicit wiring for the versioned format and R42 writer manifest; there is no init registration.
@@ -222,14 +222,45 @@ func validJudgment(judgment Judgment) error {
 	return nil
 }
 
-// sameReviewRepo reports whether two checkout paths belong to the same git repository via their shared git directory.
-func sameReviewRepo(a, b string) bool {
-	if a == b {
+// gitCommonDir returns the repository's canonical shared git directory, or "" if unavailable.
+func gitCommonDir(repo string) string {
+	if c, err := paths.GitCommonDir(repo); err == nil {
+		return c
+	}
+	return ""
+}
+
+// sameReviewRepo reports whether ledger and repo belong to the same git repository, including removed worktrees.
+func sameReviewRepo(ledger Ledger, repo string) bool {
+	if ledger.Repo == repo {
 		return true
 	}
-	ca, errA := paths.GitCommonDir(a)
-	cb, errB := paths.GitCommonDir(b)
-	return errA == nil && errB == nil && ca != "" && ca == cb
+	if cb := gitCommonDir(repo); cb != "" {
+		if ledger.CommonDir != "" && ledger.CommonDir == cb {
+			return true
+		}
+		if ca := gitCommonDir(ledger.Repo); ca != "" && ca == cb {
+			return true
+		}
+	}
+	if _, err := os.Stat(ledger.Repo); errors.Is(err, os.ErrNotExist) {
+		return removedWorktreeMatchesRepo(ledger.Repo, repo)
+	}
+	return false
+}
+
+func removedWorktreeMatchesRepo(gone, live string) bool {
+	cleanGone := filepath.ToSlash(filepath.Clean(gone))
+	cleanLive := filepath.ToSlash(filepath.Clean(live))
+	if strings.HasPrefix(cleanGone, cleanLive+"/.claude/worktrees/") {
+		return true
+	}
+	repoDir := filepath.Dir(filepath.Clean(gone))
+	if filepath.Base(filepath.Dir(repoDir)) == "worktrees" {
+		want := paths.RepoName(live)
+		return want != "" && filepath.Base(repoDir) == want
+	}
+	return false
 }
 
 func openLedger(cfg Config, patchID string) (Ledger, error) {
@@ -237,7 +268,7 @@ func openLedger(cfg Config, patchID string) (Ledger, error) {
 	if err != nil {
 		return ledger, err
 	}
-	if exists && (!sameReviewRepo(ledger.Repo, cfg.Repo) || ledger.Bar != cfg.Bar) {
+	if exists && (!sameReviewRepo(ledger, cfg.Repo) || ledger.Bar != cfg.Bar) {
 		return ledger, errors.New("review ledger: repository or severity bar differs from existing review")
 	}
 	if !exists {
@@ -251,6 +282,7 @@ func openLedger(cfg Config, patchID string) (Ledger, error) {
 		ledger.Trace.Owner = cfg.Owner
 	}
 	ledger.Repo, ledger.Base, ledger.Head = cfg.Repo, cfg.Base, cfg.Head
+	ledger.CommonDir = cmp.Or(gitCommonDir(cfg.Repo), ledger.CommonDir)
 	ledger.Bar, ledger.Cap = cfg.Bar, cfg.Rounds
 	return ledger, nil
 }

@@ -460,7 +460,7 @@ func (st *RunState) publishRound(ctx context.Context) error {
 		return err
 	}
 	if exists {
-		if !sameReviewRepo(latest.Repo, st.Config.Repo) || latest.Bar != st.Config.Bar {
+		if !sameReviewRepo(latest, st.Config.Repo) || latest.Bar != st.Config.Bar {
 			return errors.New("review ledger: repository or severity bar differs from existing review")
 		}
 		st.Ledger = latest
@@ -480,6 +480,9 @@ func (st *RunState) publishRound(ctx context.Context) error {
 		}
 	}
 	st.Ledger.Base, st.Ledger.Head, st.Ledger.Cap = st.Config.Base, st.Config.Head, st.Config.Rounds
+	if cd := gitCommonDir(st.Config.Repo); cd != "" {
+		st.Ledger.CommonDir = cd
+	}
 	st.Current.Usage = sumReviewerUsage(st.Current.Reviewers)
 	st.Current.EndedAt = time.Now().UTC()
 	st.Ledger.Rounds = append(st.Ledger.Rounds, st.Current)

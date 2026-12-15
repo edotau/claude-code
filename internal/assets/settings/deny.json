@@ -44,6 +44,13 @@
       "from": "owner, 2026-12-15",
       "verdict": "deny",
       "check": "read-only"
+    },
+    {
+      "id": "new-tests",
+      "why": "A write that creates a test file or adds a test function: denied while the code is uncommitted, asked once it is committed",
+      "from": "rules/standing-requirements.md 3; rules/testing-guidelines.md → New tests wait for the owner",
+      "verdict": "deny, then ask",
+      "check": "new-tests"
     }
   ],
   "allow": [
@@ -56,12 +63,6 @@
     }
   ],
   "proposed": [
-    {
-      "id": "new-tests",
-      "why": "A write that creates a test file or adds a test function: denied while the code is uncommitted, asked once it is committed",
-      "from": "rules/standing-requirements.md 3; rules/testing-guidelines.md → New tests wait for the owner",
-      "verdict": "deny, then ask"
-    },
     {
       "id": "test-name",
       "why": "Creating a *_test.go not named after an existing source file",

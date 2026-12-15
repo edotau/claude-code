@@ -22,7 +22,7 @@ type Case = {
 }
 
 const SESSION = 'sess-gallery'
-const NOW = Date.parse('2026-12-15T05:00:00Z')
+const NOW = Date.now()
 const iso = (secondsAgo: number): string => new Date(NOW - secondsAgo * 1000).toISOString()
 
 // record is one dispatch as `agents dashboard --tree` prints it, owned by this session unless said otherwise.
