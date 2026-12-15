@@ -179,8 +179,7 @@ func loginsReadingSecret(reg *registry.Registry, secret string) []route.LoginID 
 	return out
 }
 
-// graphAndBankSync is the daemon's debounced background job; the bank rides it, pulling at session start and
-// pushing after edits and at Stop.
+// graphAndBankSync is the daemon's debounced background job, which also syncs the memory bank.
 func graphAndBankSync(stateDir string) daemon.GraphSyncFunc {
 	return func(ctx context.Context, root string) error {
 		memDir, dbPath := bank.DefaultPaths()
@@ -323,7 +322,6 @@ func addServedEntries(spec registry.ProviderSpec, prof registry.ProfileSpec, ser
 		if m.Served != "" {
 			into[string(m.Served)] = struct{}{}
 		}
-		// A dispatch names the catalog id; opencode refuses a model its config does not list.
 		into[string(registry.CatalogModelFor(spec, prof, m.ID))] = struct{}{}
 	}
 }
@@ -420,10 +418,10 @@ func startProxyOnce(ctx context.Context, stateDir string, spawn func(context.Con
 	defer unlock()
 	life := &daemon.Lifecycle{StateDir: stateDir}
 	if st, err := life.Status(ctx); err == nil && st.Healthy {
-		return nil // another starter brought it up while this one waited; a second kickstart would kill that daemon
+		return nil
 	}
 	if proxyBooting(stateDir) && awaitProxyHealthy(ctx, stateDir, 0) == nil {
-		return nil // launchd's login-time copy was mid-start; it is up now and was not killed
+		return nil
 	}
 	return spawn(ctx, stateDir)
 }
@@ -500,7 +498,6 @@ func awaitProxyHealthy(ctx context.Context, stateDir string, pid int) error {
 	life := &daemon.Lifecycle{StateDir: stateDir}
 	deadline := time.Now().Add(proxyStartWait)
 	for time.Now().Before(deadline) {
-		// pid 0 is a LaunchAgent start, whose pid launchd picks; any healthy daemon then counts.
 		if st, err := life.Status(ctx); err == nil && st.Healthy && (pid == 0 || st.State.PID == pid) {
 			return nil
 		}
@@ -537,7 +534,6 @@ func spawnReplacementProxy(stateDir, exePath string) func(context.Context, *os.F
 			return 0, err
 		}
 		defer func() { _ = logFile.Close() }()
-		// --addr names the inherited listener so the successor adopts it rather than binding its default address.
 		cmd := exec.Command(exePath, "gateway", "proxy", "--serve", "--addr", addr)
 		cmd.Stdout, cmd.Stderr = logFile, logFile
 		cmd.ExtraFiles = []*os.File{listenerFile}
@@ -549,7 +545,7 @@ func spawnReplacementProxy(stateDir, exePath string) func(context.Context, *os.F
 		exited := make(chan struct{})
 		waitCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		go func() { _ = cmd.Wait(); close(exited); cancel() }() // reaps the successor whenever it exits: no zombie
+		go func() { _ = cmd.Wait(); close(exited); cancel() }()
 		pid := cmd.Process.Pid
 		if err := awaitProxyHealthy(waitCtx, stateDir, pid); err != nil {
 			if ctx.Err() == nil && waitCtx.Err() != nil {
@@ -567,10 +563,8 @@ func spawnReplacementProxy(stateDir, exePath string) func(context.Context, *os.F
 // replacementStopWait bounds each step of stopping a successor that never became healthy.
 const replacementStopWait = time.Second
 
-// terminateFailedReplacement stops a successor that never became healthy and confirms its exit, escalating to
-// SIGKILL, so endpoint recovery never races a successor that is still shutting down.
+// terminateFailedReplacement stops a never-healthy successor, escalating to SIGKILL, and confirms its exit.
 func terminateFailedReplacement(p *os.Process, exited <-chan struct{}) error {
-	// The successor leads its own session; a straggler left in it must not keep the shared listener FD open.
 	defer func() { _ = proc.SignalGroup(p, true) }()
 	if exitedWithin(exited, 0) {
 		return nil
