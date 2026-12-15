@@ -566,6 +566,9 @@ func cleanupFanOutPool(ctx context.Context, mgr *lane.Pool, errw io.Writer) {
 	if mgr == nil {
 		return
 	}
+	if err := freePoolTrees(ctx, mgr); err != nil {
+		fmt.Fprintf(errw, "pool cleanup: idle Pi workers not stopped: %v\n", err)
+	}
 	report, err := mgr.Cleanup(ctx, workflow.DefaultSlots+1, false)
 	for _, skipped := range report.Skipped {
 		fmt.Fprintf(errw, "pool cleanup: kept %s: %s\n", skipped.Path, skipped.Reason)

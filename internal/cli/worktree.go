@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/agents"
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/lane"
@@ -517,7 +518,7 @@ func runWorktreeSweep(ctx context.Context, args []string, streams verb.IO) int {
 	if code != -1 {
 		return code
 	}
-	report, err := lane.Sweep(ctx, parsed.repo, lane.SweepOptions{DryRun: *dryRun})
+	report, err := agents.SweepWorktrees(ctx, parsed.repo, *dryRun)
 	if parsed.format == "json" {
 		report.Removed, report.Branches = verb.NonNilSlice(report.Removed), verb.NonNilSlice(report.Branches)
 		report.Skipped = verb.NonNilSlice(report.Skipped)

@@ -32,6 +32,11 @@ type WarmRequest struct {
 	Count int    `json:"count,omitempty"`
 }
 
+// DropRequest asks the pool to stop its idle workers in folders about to be removed.
+type DropRequest struct {
+	Dirs []string `json:"dirs"`
+}
+
 // WarmReply is what a warm request found and did: workers ready or starting, newly started, and OpenCode servers up.
 type WarmReply struct {
 	Ready   int `json:"ready"`
@@ -63,6 +68,7 @@ type WorkerSteerer interface {
 type WorkerRunner interface {
 	RunStream(ctx context.Context, req json.RawMessage, onLine func(line []byte) error) (warm bool, err error)
 	Warm(req WarmRequest) WarmReply
+	Drop(dirs []string) int
 	Stats() WorkerStats
 }
 
@@ -85,6 +91,8 @@ func (s *Server) serveWorkers(w http.ResponseWriter, r *http.Request) {
 		s.handleWorkerRun(w, r)
 	case rest == "/warm" && r.Method == http.MethodPost:
 		s.handleWorkerWarm(w, r)
+	case rest == "/drop" && r.Method == http.MethodPost:
+		s.handleWorkerDrop(w, r)
 	case rest == "/steer" && r.Method == http.MethodPost:
 		s.handleWorkerSteer(w, r)
 	default:
@@ -103,6 +111,16 @@ func (s *Server) handleWorkerWarm(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+func (s *Server) handleWorkerDrop(w http.ResponseWriter, r *http.Request) {
+	var req DropRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&req); err != nil {
+		http.Error(w, "invalid drop request", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]int{"stopped": s.cfg.Workers.Drop(req.Dirs)})
 }
 
 func (s *Server) handleWorkerSteer(w http.ResponseWriter, r *http.Request) {
@@ -206,26 +224,37 @@ func (c *WorkerClient) RunStream(ctx context.Context, req any, onLine func(line 
 // Warm asks the daemon worker pool for idle workers in a folder and returns what it found and started.
 func (c *WorkerClient) Warm(ctx context.Context, req WarmRequest) (WarmReply, error) {
 	var out WarmReply
+	err := c.post(ctx, "/warm", req, &out)
+	return out, err
+}
+
+// Drop asks the daemon worker pool to stop its idle workers in dirs.
+func (c *WorkerClient) Drop(ctx context.Context, dirs []string) error {
+	var out struct{}
+	return c.post(ctx, "/drop", DropRequest{Dirs: dirs}, &out)
+}
+
+func (c *WorkerClient) post(ctx context.Context, path string, req, out any) error {
 	raw, err := json.Marshal(req)
 	if err != nil {
-		return out, err
+		return err
 	}
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+workerPathPrefix+"/warm", bytes.NewReader(raw))
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+workerPathPrefix+path, bytes.NewReader(raw))
 	if err != nil {
-		return out, err
+		return err
 	}
 	hreq.Header.Set("Content-Type", "application/json")
 	c.token.sign(hreq)
 	resp, err := c.http.Do(hreq)
 	if err != nil {
-		return out, err
+		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return out, errors.New("daemon workers warm: " + strings.TrimSpace(string(msg)))
+		return errors.New("daemon workers " + path + ": " + strings.TrimSpace(string(msg)))
 	}
-	return out, json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&out)
+	return json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(out)
 }
 
 // Steer sends a mid-turn steering prompt to dispatchID on the daemon's warm worker pool.

@@ -56,6 +56,8 @@ func (a piPoolAdapter) Warm(req daemon.WarmRequest) daemon.WarmReply {
 	return out
 }
 
+func (a piPoolAdapter) Drop(dirs []string) int { return a.pool.Drop(dirs) }
+
 func (a piPoolAdapter) Stats() daemon.WorkerStats {
 	st := a.pool.Stats()
 	return daemon.WorkerStats{Workers: st.Workers, Busy: st.Busy, Hits: st.Hits, Misses: st.Misses}
@@ -491,6 +493,15 @@ func WarmDaemonPiPool(ctx context.Context, cwd string, count int) daemon.WarmRep
 	}
 	out, _ := daemon.NewWorkerClient(addr, tok).Warm(wctx, daemon.WarmRequest{Cwd: dir, Tools: true, Count: count})
 	return out
+}
+
+// DropDaemonPi stops the daemon's idle Pi workers in dirs; without a daemon there are none.
+func DropDaemonPi(ctx context.Context, dirs []string) error {
+	addr, tok, ok := daemonClientAuth(ctx, route.AgentClaude)
+	if !ok || len(dirs) == 0 {
+		return nil
+	}
+	return daemon.NewWorkerClient(addr, tok).Drop(ctx, dirs)
 }
 
 // WarmDaemonPools readies the daemon's OpenCode servers and the configured number of Pi workers in cwd.

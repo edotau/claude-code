@@ -454,6 +454,26 @@ func (p *Pool) Ensure(cwd string, tools bool, want int) (ready, started int) {
 	return ready, started
 }
 
+// Drop stops the idle workers started in dirs, so those folders can be removed, and returns how many it stopped.
+func (p *Pool) Drop(dirs []string) int {
+	p.mu.Lock()
+	var gone []*worker
+	p.idle = slices.DeleteFunc(p.idle, func(w *worker) bool {
+		if !slices.Contains(dirs, w.cwd) {
+			return false
+		}
+		gone = append(gone, w)
+		return true
+	})
+	p.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, w := range gone {
+		wg.Go(w.stop)
+	}
+	wg.Wait()
+	return len(gone)
+}
+
 // startLocked starts one worker in the background; false when the pool is closed or full.
 func (p *Pool) startLocked(spot workerSpot) bool {
 	if p.closed || len(p.idle)+len(p.busy)+p.spawning >= p.maxWorkers {

@@ -243,7 +243,7 @@ func mcpLaneLand(ctx context.Context, repo string, in mcpWorktreeLaneArgs) (mcpL
 }
 
 func mcpLaneSweep(ctx context.Context, repo string, dryRun bool) (mcpLaneResult, error) {
-	rep, err := lane.Sweep(ctx, repo, lane.SweepOptions{DryRun: dryRun})
+	rep, err := SweepWorktrees(ctx, repo, dryRun)
 	if err != nil {
 		return mcpLaneResult{}, err
 	}

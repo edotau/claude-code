@@ -15,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/proxy/daemon"
+	"github.com/edotau/claude-code/internal/tools/gitx"
 	"github.com/edotau/claude-code/internal/workflow"
 )
 
@@ -95,4 +96,31 @@ func preflightRoutes(ctx context.Context, df dispatchFlags, briefs []subagents.B
 		pi[briefs[i].Key] = plan.Hops[0].Route.Runner == route.RunnerPi
 	}
 	return pi
+}
+
+// freePoolTrees stops the idle Pi workers in the pool's unused worktrees, so a cleanup can remove them.
+func freePoolTrees(ctx context.Context, mgr *lane.Pool) error {
+	slots, err := mgr.List(ctx)
+	if err != nil {
+		return err
+	}
+	var dirs []string
+	for _, slot := range slots {
+		if slot.State == "idle" {
+			dirs = append(dirs, slot.Path)
+		}
+	}
+	return gateway.DropDaemonPi(ctx, dirs)
+}
+
+// SweepWorktrees stops the idle Pi workers in repo's linked worktrees, then removes the worktrees nobody uses.
+func SweepWorktrees(ctx context.Context, repo string, dryRun bool) (lane.SweepReport, error) {
+	if trees, err := gitx.WorktreeList(ctx, repo); err == nil && !dryRun && len(trees) > 1 {
+		dirs := make([]string, 0, len(trees)-1)
+		for _, tree := range trees[1:] {
+			dirs = append(dirs, tree.Path)
+		}
+		_ = gateway.DropDaemonPi(ctx, dirs)
+	}
+	return lane.Sweep(ctx, repo, lane.SweepOptions{DryRun: dryRun})
 }
