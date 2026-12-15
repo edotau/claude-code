@@ -23,21 +23,20 @@ func (st RunState) withCarry(ctx context.Context) RunState {
 	if st.Config.NoLLM {
 		return st
 	}
-	var prev Ledger
-	found := false
 	if id := st.Ledger.Supersedes; id != "" {
-		var err error
-		prev, found, err = ReadLedger(st.Config.StateDir, id)
-		found = found && err == nil && prev.SupersededBy == ""
-	} else if len(st.Ledger.Rounds) == 0 {
-		if prev, found = predecessorLedger(ctx, st.Config, st.PatchID); found {
+		if prev, ok, err := ReadLedger(st.Config.StateDir, id); err == nil && ok && prev.SupersededBy == "" {
+			st.CarryNote = carryNote(unsettledOpen(prev))
+		}
+		return st
+	}
+	if len(st.Ledger.Rounds) == 0 {
+		if prev, ok := predecessorLedger(ctx, st.Config, st.PatchID); ok {
+			open := unsettledOpen(prev)
 			st.Ledger.Supersedes = prev.PatchID
 			st.Ledger.Notes = append(st.Ledger.Notes,
-				fmt.Sprintf("carried %d open findings from %s", len(unsettledOpen(prev)), prev.PatchID))
+				fmt.Sprintf("carried %d open findings from %s", len(open), prev.PatchID))
+			st.CarryNote = carryNote(open)
 		}
-	}
-	if found {
-		st.CarryNote = carryNote(unsettledOpen(prev))
 	}
 	return st
 }

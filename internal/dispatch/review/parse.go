@@ -222,22 +222,31 @@ func parseJSON(text string) (wireReview, error) {
 	}
 }
 
+var (
+	errDupJSONKey  = errors.New("invalid or duplicate JSON key")
+	errFindingLine = errors.New("expected SEVERITY file:line claim or VERDICT: SHIP|NEEDS_FIX")
+)
+
+func readStringField(s string, seen, bit uint8, dst *string) (string, uint8, error) {
+	if seen&bit != 0 {
+		return "", seen, errDupJSONKey
+	}
+	v, next, err := readJSONString(s)
+	*dst = v
+	return next, seen | bit, err
+}
+
 func parseTopField(s, key string, seen uint8, report *wireReview) (string, uint8, error) {
 	switch {
 	case strings.EqualFold(key, "findings"):
 		if seen&1 != 0 {
-			return "", seen, errors.New("invalid or duplicate JSON key")
+			return "", seen, errDupJSONKey
 		}
 		next, findings, err := parseFindingsValue(s)
 		report.Findings = findings
 		return next, seen | 1, err
 	case strings.EqualFold(key, "verdict"):
-		if seen&2 != 0 {
-			return "", seen, errors.New("invalid or duplicate JSON key")
-		}
-		val, next, err := readJSONString(s)
-		report.Verdict = val
-		return next, seen | 2, err
+		return readStringField(s, seen, 2, &report.Verdict)
 	default:
 		return "", seen, fmt.Errorf("unknown JSON field %q", key)
 	}
@@ -311,47 +320,27 @@ func parseFindingObject(s string) (wireFinding, string, error) {
 func parseFindingField(s, key string, seen uint8, item *wireFinding) (string, uint8, error) {
 	switch {
 	case strings.EqualFold(key, "severity"):
-		if seen&1 != 0 {
-			return "", seen, errors.New("invalid or duplicate JSON key")
-		}
-		v, next, err := readJSONString(s)
-		item.Severity = status.Severity(v)
-		return next, seen | 1, err
+		return readStringField(s, seen, 1, (*string)(&item.Severity))
 	case strings.EqualFold(key, "file"):
-		if seen&2 != 0 {
-			return "", seen, errors.New("invalid or duplicate JSON key")
-		}
-		v, next, err := readJSONString(s)
-		item.File = v
-		return next, seen | 2, err
+		return readStringField(s, seen, 2, &item.File)
 	case strings.EqualFold(key, "line"):
 		if seen&4 != 0 {
-			return "", seen, errors.New("invalid or duplicate JSON key")
+			return "", seen, errDupJSONKey
 		}
 		n, next, err := readJSONInt(s)
 		item.Line = n
 		return next, seen | 4, err
 	case strings.EqualFold(key, "claim"):
-		if seen&8 != 0 {
-			return "", seen, errors.New("invalid or duplicate JSON key")
-		}
-		v, next, err := readJSONString(s)
-		item.Claim = v
-		return next, seen | 8, err
+		return readStringField(s, seen, 8, &item.Claim)
 	case strings.EqualFold(key, "fixed"):
 		if seen&16 != 0 {
-			return "", seen, errors.New("invalid or duplicate JSON key")
+			return "", seen, errDupJSONKey
 		}
 		v, next, err := readJSONBool(s)
 		item.Fixed = v
 		return next, seen | 16, err
 	case strings.EqualFold(key, "fix"):
-		if seen&32 != 0 {
-			return "", seen, errors.New("invalid or duplicate JSON key")
-		}
-		v, next, err := readJSONString(s)
-		item.Fix = v
-		return next, seen | 32, err
+		return readStringField(s, seen, 32, &item.Fix)
 	default:
 		return "", seen, fmt.Errorf("unknown finding field %q", key)
 	}
@@ -503,19 +492,19 @@ func markdownLine(line string) string {
 func parseFindingLine(line string) (wireFinding, error) {
 	sevTok, rest, ok := cutSpaceField(line)
 	if !ok {
-		return wireFinding{}, errors.New("expected SEVERITY file:line claim or VERDICT: SHIP|NEEDS_FIX")
+		return wireFinding{}, errFindingLine
 	}
 	sev, ok := parseMarkdownSeverity(sevTok)
 	if !ok {
-		return wireFinding{}, errors.New("expected SEVERITY file:line claim or VERDICT: SHIP|NEEDS_FIX")
+		return wireFinding{}, errFindingLine
 	}
 	locTok, claimRaw, ok := cutSpaceField(rest)
 	if !ok {
-		return wireFinding{}, errors.New("expected SEVERITY file:line claim or VERDICT: SHIP|NEEDS_FIX")
+		return wireFinding{}, errFindingLine
 	}
 	colon := strings.LastIndexByte(locTok, ':')
 	if colon <= 0 || colon+1 >= len(locTok) || locTok[colon+1] < '1' || locTok[colon+1] > '9' {
-		return wireFinding{}, errors.New("expected SEVERITY file:line claim or VERDICT: SHIP|NEEDS_FIX")
+		return wireFinding{}, errFindingLine
 	}
 	n, err := strconv.Atoi(locTok[colon+1:])
 	if err != nil {
@@ -523,7 +512,7 @@ func parseFindingLine(line string) (wireFinding, error) {
 	}
 	claim := trimClaimPrefix(strings.TrimSpace(claimRaw))
 	if claim == "" {
-		return wireFinding{}, errors.New("expected SEVERITY file:line claim or VERDICT: SHIP|NEEDS_FIX")
+		return wireFinding{}, errFindingLine
 	}
 	return wireFinding{Severity: sev, File: locTok[:colon], Line: n, Claim: claim}, nil
 }

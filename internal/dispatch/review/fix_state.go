@@ -6,7 +6,6 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/workflow"
 )
 
@@ -115,14 +114,14 @@ func LoopLockPath(stateDir, lane string) string {
 // HeldLoopStates lists pending holds across worktrees that share a Git directory.
 func HeldLoopStates(stateDir, repo string) []LoopState {
 	files, _ := filepath.Glob(filepath.Join(stateDir, "reviews", "*-loop.json"))
-	common, _ := paths.GitCommonDir(repo)
+	common := gitCommonDir(repo)
 	var out []LoopState
 	for _, file := range files {
 		st, ok, err := workflow.ReadStateJSON[LoopState](file)
 		if err != nil || !ok || len(st.Held) == 0 {
 			continue
 		}
-		if other, _ := paths.GitCommonDir(st.Repo); st.Repo == repo || (common != "" && other == common) {
+		if st.Repo == repo || (common != "" && gitCommonDir(st.Repo) == common) {
 			out = append(out, st)
 		}
 	}

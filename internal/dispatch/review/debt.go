@@ -2,6 +2,7 @@ package review
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
@@ -179,10 +180,7 @@ func scoreDebtItems(markers, viols map[string]int) []DebtItem {
 		})
 	}
 	slices.SortFunc(items, func(a, b DebtItem) int {
-		if a.Score != b.Score {
-			return b.Score - a.Score
-		}
-		return strings.Compare(a.File, b.File)
+		return cmp.Or(cmp.Compare(b.Score, a.Score), strings.Compare(a.File, b.File))
 	})
 	return items
 }

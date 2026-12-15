@@ -2,6 +2,7 @@
 package review
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -372,10 +373,7 @@ func diffIdentityKey(file gitx.FileDiff) diffKey {
 }
 
 func fileKey(file gitx.FileDiff) string {
-	if file.NewPath != "" {
-		return file.NewPath
-	}
-	return file.OldPath
+	return cmp.Or(file.NewPath, file.OldPath)
 }
 
 func orderedShards(ctx context.Context, cfg Config, files []gitx.FileDiff, notes *[]string) ([]DiffShard, error) {

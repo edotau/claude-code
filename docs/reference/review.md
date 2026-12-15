@@ -26,6 +26,13 @@ claude-code agents review audit debt [<paths>...]                               
 claude-code agents review audit --benchmark [<targets>...]                                       # read-only bench baseline
 ```
 
+## Readiness checks
+
+`claude-code review verify --all` runs gofmt on existing Go files tracked by Git or untracked and not ignored.
+It skips Git metadata, including restore backups. The mods check uses the checkout's `mods/.claude-plugin/types`
+when present. Otherwise it passes the main worktree's generated types to `tsc --noEmit` via `--typeRoots`.
+If neither directory exists, the check reports `skip`. TypeScript errors still fail the check.
+
 ## Reviewers edit
 
 Owner ruling, 2026-11-26 ("allow reivews to make edits themselves to speed things up"), repeated 2026-12-15 ("not a

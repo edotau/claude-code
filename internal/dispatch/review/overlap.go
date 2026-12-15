@@ -153,15 +153,11 @@ func directPathMatch(file, target string) bool {
 }
 
 func uniqueFindingFiles(findings []subagents.Finding) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, f := range findings {
-		rel := normalizePath(f.File)
-		if rel != "" && !seen[rel] {
-			seen[rel] = true
-			out = append(out, rel)
-		}
+	raw := make([]string, len(findings))
+	for i, f := range findings {
+		raw[i] = f.File
 	}
+	out := normalizePaths(raw)
 	slices.Sort(out)
 	return out
 }

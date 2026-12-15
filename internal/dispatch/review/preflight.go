@@ -168,10 +168,7 @@ func IsOpenFinding(f subagents.Finding) bool {
 
 // IsBlockingFinding reports CRITICAL and HIGH bug defects that must be fixed before sequential tasks proceed.
 func IsBlockingFinding(f subagents.Finding) bool {
-	if !IsOpenFinding(f) {
-		return false
-	}
-	return f.Severity == status.SeverityCritical || f.Severity == status.SeverityHigh
+	return IsOpenFinding(f) && f.Severity.AtLeast(status.SeverityHigh)
 }
 
 // SplitBlockingFindings partitions open findings at or above bar into blocking bugs vs non-blocking async items.

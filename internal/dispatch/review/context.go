@@ -264,10 +264,7 @@ func (idx annotationIndex) annotateDiff(
 	if diff.OldPath != "" && diff.NewPath != "" && diff.OldPath != diff.NewPath {
 		return annotateFile(diff, root, impact, origins, check)
 	}
-	key := diff.NewPath
-	if key == "" {
-		key = diff.OldPath
-	}
+	key := fileKey(diff)
 	fc := FileContext{
 		Diff:         diff,
 		Callers:      idx.callers[key],
@@ -351,18 +348,9 @@ func annotateFile(diff gitx.FileDiff, root string, impact graph.Result, origins 
 }
 
 func matchesFile(diff gitx.FileDiff, root, file string) bool {
-	if file == "" {
-		return false
-	}
-	if filepath.IsAbs(file) {
-		rel, err := filepath.Rel(root, file)
-		if err != nil {
-			return false
-		}
-		file = rel
-	}
-	file = filepath.ToSlash(filepath.Clean(file))
-	return file == diff.OldPath || file == diff.NewPath
+	cleanRoot := filepath.Clean(root)
+	rel := normalizeRepoRel(cleanRoot, filepath.ToSlash(cleanRoot), file)
+	return rel != "" && (rel == diff.OldPath || rel == diff.NewPath)
 }
 
 func violationMatches(diff gitx.FileDiff, root, module string, violation graph.Violation) bool {

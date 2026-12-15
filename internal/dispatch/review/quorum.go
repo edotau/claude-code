@@ -1,7 +1,6 @@
 package review
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 
@@ -50,7 +49,7 @@ func testAdvisories(diffs []gitx.FileDiff) []string {
 		if len(notes) >= 32 {
 			break
 		}
-		name := cmp.Or(diff.NewPath, diff.OldPath)
+		name := fileKey(diff)
 		if !analyze.TestSource(name) {
 			continue
 		}

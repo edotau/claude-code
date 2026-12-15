@@ -98,8 +98,12 @@ func ChangedSinceBase(ctx context.Context, repo, base string) ([]string, error) 
 	if err != nil {
 		return nil, err
 	}
+	return changedSinceRef(ctx, repo, mb)
+}
+
+func changedSinceRef(ctx context.Context, repo, ref string) ([]string, error) {
 	tracked, err := proc.GitNUL(ctx, repo, "--no-optional-locks", "diff", "--name-only", "-z",
-		"--no-ext-diff", "--no-textconv", mb, "--")
+		"--no-ext-diff", "--no-textconv", ref, "--")
 	if err != nil {
 		return nil, err
 	}
@@ -324,7 +328,7 @@ func ResolveDefaults(ctx context.Context, repo string, cfg Config) (Config, []st
 	}
 	files := make([]string, 0, len(diffs))
 	for _, d := range diffs {
-		if p := cmp.Or(d.NewPath, d.OldPath); p != "" {
+		if p := fileKey(d); p != "" {
 			files = append(files, p)
 		}
 	}

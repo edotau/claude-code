@@ -1,6 +1,7 @@
 package review
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -262,10 +263,11 @@ func decodeBatchBlobStream(raw []byte, blobs []batchBlobMeta) map[string][]strin
 	out := make(map[string][]string, len(blobs))
 	pos := 0
 	for _, b := range blobs {
-		nl := indexByteAt(raw, pos, '\n')
-		if nl < 0 {
+		relNL := bytes.IndexByte(raw[pos:], '\n')
+		if relNL < 0 {
 			break
 		}
+		nl := pos + relNL
 		fields := strings.Fields(string(raw[pos:nl]))
 		if len(fields) == 2 && fields[1] == "missing" {
 			pos = nl + 1
@@ -290,32 +292,21 @@ func decodeBatchBlobStream(raw []byte, blobs []batchBlobMeta) map[string][]strin
 	return out
 }
 
-func indexByteAt(b []byte, start int, target byte) int {
-	for i := start; i < len(b); i++ {
-		if b[i] == target {
-			return i
-		}
-	}
-	return -1
-}
-
 func safeRepoRelSlash(repo, file string) (string, bool) {
 	file = strings.TrimSpace(file)
 	if file == "" {
 		return "", false
 	}
-	var rel string
+	rel := filepath.Clean(file)
 	if filepath.IsAbs(file) {
 		if strings.TrimSpace(repo) == "" {
 			return "", false
 		}
 		var err error
-		rel, err = filepath.Rel(filepath.Clean(repo), filepath.Clean(file))
+		rel, err = filepath.Rel(filepath.Clean(repo), rel)
 		if err != nil {
 			return "", false
 		}
-	} else {
-		rel = filepath.Clean(file)
 	}
 	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", false
@@ -530,7 +521,7 @@ func verifyOne(
 	codeMatches := clampUnit(matchAns.Noul)
 	correctnessBug := clampUnit(bugAns.Noul)
 	alreadyGuarded := clampUnit(resp.Answers["already_guarded"].Noul)
-	risk := clampUnit(max(1-codeMatches, alreadyGuarded))
+	risk := max(1-codeMatches, alreadyGuarded)
 	return VerifiedFinding{
 		Finding:        f,
 		Risk:           risk,
@@ -576,10 +567,7 @@ func clampUnit(v float64) float64 {
 	if math.IsNaN(v) || v < 0 {
 		return 0
 	}
-	if v > 1 {
-		return 1
-	}
-	return v
+	return min(v, 1)
 }
 
 func groupByFile(ordered []subagents.Finding) []fileGroup {

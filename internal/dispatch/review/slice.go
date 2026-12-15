@@ -80,11 +80,7 @@ func groupByDir(diffs []gitx.FileDiff) []dirGroup {
 	byDir := make(map[string]*dirGroup, len(diffs))
 	var dirs []string
 	for _, diff := range diffs {
-		name := diff.NewPath
-		if name == "" {
-			name = diff.OldPath
-		}
-		dir := path.Dir(name)
+		dir := path.Dir(fileKey(diff))
 		group, ok := byDir[dir]
 		if !ok {
 			group = &dirGroup{dir: dir}
@@ -179,14 +175,9 @@ func fileRaw(diff gitx.FileDiff) string {
 	if diff.Raw != "" {
 		return diff.Raw
 	}
-	meta := fileMetadata(diff)
-	total := len(meta)
-	for _, hunk := range diff.Hunks {
-		total += hunkRawLen(hunk)
-	}
 	var raw strings.Builder
-	raw.Grow(total)
-	raw.WriteString(meta)
+	raw.Grow(fileRawLen(diff))
+	raw.WriteString(fileMetadata(diff))
 	for _, hunk := range diff.Hunks {
 		writeHunkRaw(&raw, hunk)
 	}

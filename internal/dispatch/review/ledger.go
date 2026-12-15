@@ -69,17 +69,13 @@ func ledgerPath(stateDir, patchID string) (string, error) {
 	if _, err := hex.DecodeString(patchID); err != nil {
 		return "", fmt.Errorf("review ledger: invalid patch ID: %w", err)
 	}
-	if stateDir == "" {
-		stateDir = paths.StateDir()
-	}
+	stateDir = cmp.Or(stateDir, paths.StateDir())
 	return filepath.Join(stateDir, "reviews", patchID+".json"), nil
 }
 
 // LedgersByOwner returns the ledgers owned by ref, oldest update first, joining errors from undecodable files.
 func LedgersByOwner(stateDir string, ref ids.TaskRef) ([]Ledger, error) {
-	if stateDir == "" {
-		stateDir = paths.StateDir()
-	}
+	stateDir = cmp.Or(stateDir, paths.StateDir())
 	files, err := filepath.Glob(filepath.Join(stateDir, LedgerPattern))
 	if err != nil {
 		return nil, err

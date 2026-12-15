@@ -134,29 +134,19 @@ func discoverVerifyFiles(ctx context.Context, root string, opts VerifyOptions) (
 	if all, err := ChangedSinceBase(ctx, root, base); err == nil {
 		return all, "touched", nil
 	}
-	tracked, err := proc.GitNUL(ctx, root, "--no-optional-locks", "diff", "--name-only", "-z", "HEAD", "--")
+	all, err := changedSinceRef(ctx, root, "HEAD")
 	if err != nil {
 		return nil, "", err
 	}
-	untracked, _ := proc.GitNUL(ctx, root, "--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z")
-	all := append(tracked, untracked...)
-	slices.Sort(all)
-	return slices.Compact(all), "touched", nil
+	return all, "touched", nil
 }
 
 func normalizeVerifyPaths(root string, raw []string) []string {
 	out := make([]string, 0, len(raw))
 	for _, p := range raw {
-		clean := strings.TrimSpace(p)
-		if clean == "" {
-			continue
+		if clean := strings.TrimSpace(p); clean != "" {
+			out = append(out, repoRelPath(root, filepath.Clean(clean)))
 		}
-		if filepath.IsAbs(clean) {
-			if rel, err := filepath.Rel(root, clean); err == nil && !strings.HasPrefix(rel, "..") {
-				clean = rel
-			}
-		}
-		out = append(out, filepath.ToSlash(filepath.Clean(clean)))
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
@@ -231,13 +221,49 @@ func planVerifyRunners(sc verifyScope) []func(context.Context) VerifyCheck {
 	return runs
 }
 
+func repoGoFiles(ctx context.Context, root string) ([]string, error) {
+	files, err := proc.GitNUL(ctx, root, "--no-optional-locks", "ls-files", "--cached", "--others",
+		"--exclude-standard", "--deduplicate", "-z", "--", "*.go")
+	if err != nil {
+		return nil, err
+	}
+	out := files[:0]
+	for _, file := range files {
+		info, err := os.Lstat(filepath.Join(root, file))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode().IsRegular() {
+			out = append(out, file)
+		}
+	}
+	return out, nil
+}
+
 func checkGofmt(ctx context.Context, sc verifyScope) VerifyCheck {
 	started := time.Now()
-	args := append([]string{"-l"}, sc.goFiles...)
+	files := sc.goFiles
 	if sc.all {
-		args = []string{"-l", "."}
+		var err error
+		files, err = repoGoFiles(ctx, sc.root)
+		if err != nil {
+			return VerifyCheck{Name: "gofmt", Status: "fail", Summary: err.Error(), DurationMS: time.Since(started).Milliseconds()}
+		}
 	}
-	out, err := execInDir(ctx, sc.root, "gofmt", args...)
+	var output strings.Builder
+	var err error
+	for batch := range slices.Chunk(files, 512) {
+		var out string
+		out, err = execInDir(ctx, sc.root, "gofmt", append([]string{"-l", "--"}, batch...)...)
+		output.WriteString(out)
+		if err != nil {
+			break
+		}
+	}
+	out := output.String()
 	c := VerifyCheck{Name: "gofmt", Status: "pass", DurationMS: time.Since(started).Milliseconds()}
 	trimmed := strings.TrimSpace(out)
 	if err != nil || trimmed != "" {
@@ -321,7 +347,17 @@ func checkModsTSC(ctx context.Context, sc verifyScope) VerifyCheck {
 	if err != nil {
 		return VerifyCheck{Name: "mods", Status: "skip", Summary: "tsc not installed"}
 	}
-	return runCmdCheck(ctx, "mods", sc.root, tsc, "--noEmit", "-p", filepath.Join("mods", "tsconfig.json"))
+	args := []string{"--noEmit", "-p", filepath.Join("mods", "tsconfig.json")}
+	types := filepath.Join("mods", ".claude-plugin", "types")
+	if info, err := os.Stat(filepath.Join(sc.root, types)); err != nil || !info.IsDir() {
+		common := gitCommonDir(sc.root)
+		fallback := filepath.Join(filepath.Dir(common), types)
+		if info, err := os.Stat(fallback); common == "" || err != nil || !info.IsDir() {
+			return VerifyCheck{Name: "mods", Status: "skip", Summary: "mods/.claude-plugin/types not found"}
+		}
+		args = append(args, "--typeRoots", fallback)
+	}
+	return runCmdCheck(ctx, "mods", sc.root, tsc, args...)
 }
 
 func runCmdCheck(ctx context.Context, name, dir, bin string, args ...string) VerifyCheck {
