@@ -44,6 +44,7 @@ type Reader struct {
 	scan   *bufio.Scanner
 	source io.Reader
 	closed bool
+	data   []byte
 }
 
 func NewReader(r io.Reader) *Reader {
@@ -62,6 +63,7 @@ func (r *Reader) Next() (Frame, error) {
 		line := r.scan.Bytes()
 		if len(line) == 0 {
 			if hasData {
+				r.data = frame.Data
 				return frame, nil
 			}
 			frame = Frame{}
@@ -75,7 +77,7 @@ func (r *Reader) Next() (Frame, error) {
 			if hasData {
 				frame.Data = append(frame.Data, '\n')
 			} else {
-				frame.Data = make([]byte, 0, len(value))
+				frame.Data = r.data[:0]
 				hasData = true
 			}
 			frame.Data = append(frame.Data, value...)
@@ -85,6 +87,7 @@ func (r *Reader) Next() (Frame, error) {
 		return frame, err
 	}
 	if hasData {
+		r.data = frame.Data
 		return frame, nil
 	}
 	return frame, io.EOF
