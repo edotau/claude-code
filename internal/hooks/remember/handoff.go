@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
@@ -535,25 +536,31 @@ func gitState(ctx context.Context, cwd, since string) (branch, head string, dirt
 	}
 	ctx, cancel := context.WithTimeout(ctx, handoffGitWait)
 	defer cancel()
-	git := func(args ...string) string {
+	git := func(args ...string) (string, bool) {
 		res, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "git", Args: args})
 		if err != nil {
-			return ""
+			return "", false
 		}
-		return strings.TrimSpace(string(res.Stdout))
+		return strings.TrimSpace(string(res.Stdout)), true
 	}
-	branch, head = git("rev-parse", "--abbrev-ref", "HEAD"), git("rev-parse", "--short", "HEAD")
-	dirty = -1 // unknown until git status answers: a failed call must not read as a clean tree
-	if res, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "git", Args: []string{"status", "--porcelain"}}); err == nil {
-		dirty = 0
-		if out := strings.TrimSpace(string(res.Stdout)); out != "" {
-			dirty = strings.Count(out, "\n") + 1
-		}
-	}
+	var status, log string
+	var statusOK bool
+	var wg sync.WaitGroup
+	wg.Go(func() { branch, _ = git("rev-parse", "--abbrev-ref", "HEAD") })
+	wg.Go(func() { head, _ = git("rev-parse", "--short", "HEAD") })
+	wg.Go(func() { status, statusOK = git("status", "--porcelain") })
 	if since != "" {
-		if log := git("log", "--since="+since, "--format=%h %s", "-n", fmt.Sprint(handoffRows)); log != "" {
-			commits = strings.Split(log, "\n")
+		wg.Go(func() { log, _ = git("log", "--since="+since, "--format=%h %s", "-n", fmt.Sprint(handoffRows)) })
+	}
+	wg.Wait()
+	if dirty = -1; statusOK {
+		dirty = 0
+		if status != "" {
+			dirty = strings.Count(status, "\n") + 1
 		}
+	}
+	if log != "" {
+		commits = strings.Split(log, "\n")
 	}
 	return branch, head, dirty, commits
 }
