@@ -13,27 +13,9 @@ import slashUsage from '../slash-usage/index'
 import statusline from '../statusline/index'
 import { decodeBase64, encodeBase64, joinBytes } from '../shared/base64'
 import type {
-  AgentRowLine,
-  AgentSpawnReceipt,
-  BytesOptions,
-  BytesResult,
-  ChatroomPane,
-  ChatroomView,
-  CommandUsage,
-  DispatchBand,
-  DispatchDetail,
-  DispatchView,
-  Disposable,
-  Host,
-  Mod,
-  Picture,
-  ProcessResult,
-  PromptContextBlock,
-  RunOptions,
-  Runner,
-  StreamHandle,
-  Tools,
-  View,
+  AgentRowLine, AgentSpawnReceipt, BytesOptions, BytesResult, ChatroomPane, ChatroomView, CommandUsage,
+  DispatchBand, DispatchDetail, DispatchView, Disposable, Host, Mod, Picture, ProcessResult, PromptContextBlock,
+  RunOptions, Runner, StreamHandle, Tools, View,
 } from '../shared/host'
 import {
   agentRowLabelOf,
@@ -552,11 +534,7 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
       },
       addContext: (block: PromptContextBlock) => {
         tools.contextBlocks.set(block.name, block)
-        return {
-          dispose: () => {
-            if (tools.contextBlocks.get(block.name) === block) tools.contextBlocks.delete(block.name)
-          },
-        }
+        return { dispose: () => { if (tools.contextBlocks.get(block.name) === block) tools.contextBlocks.delete(block.name) } }
       },
     },
     env: { get: async name => env.get(name)?.() },
@@ -746,12 +724,7 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
 }
 
 const ensureModsLoaded = async (
-  $: EngineInterface,
-  isInteractive: boolean,
-  commands: Map<string, Runner>,
-  tools: Tools,
-  loaded: Disposable[],
-  loadedNames: Set<string>,
+  $: EngineInterface, isInteractive: boolean, commands: Map<string, Runner>, tools: Tools, loaded: Disposable[], loadedNames: Set<string>,
 ): Promise<void> => {
   const host = hostOf($, commands, tools)
   for (const [name, mod] of MODS) {
