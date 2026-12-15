@@ -550,7 +550,7 @@ func runPatternMode(
 		if err != nil {
 			return workflow.Result[subagents.Handback]{Status: status.ResultFailed}, err
 		}
-		return step.Run(ctx, workflow.Brief[subagents.Handback]{Brief: subagents.Brief{Base: base}})
+		return step.Run(ctx, workflow.Brief[subagents.Handback]{Base: base})
 	}
 	opts := workflow.Options[subagents.Handback]{
 		Policy: policy, MinSuccess: df.minSuccess, Merge: mergeHandbacks, Timeout: df.fanOutTimeout,
@@ -570,7 +570,7 @@ func runPatternMode(
 		if mode == loopMode {
 			fan = workflow.LoopWith(fan, dispatchLoopOptions(df))
 		}
-		return fan.Run(ctx, workflow.Brief[subagents.Handback]{Brief: subagents.Brief{Base: base}})
+		return fan.Run(ctx, workflow.Brief[subagents.Handback]{Base: base})
 	}
 	waves := make([]workflow.Wave[subagents.Handback], len(waveGroups))
 	for i, g := range waveGroups {
@@ -580,7 +580,7 @@ func runPatternMode(
 	if err != nil {
 		return workflow.Result[subagents.Handback]{Status: status.ResultFailed}, err
 	}
-	return wstep.Run(ctx, workflow.Brief[subagents.Handback]{Brief: subagents.Brief{Base: base}})
+	return wstep.Run(ctx, workflow.Brief[subagents.Handback]{Base: base})
 }
 
 // Multi-brief --mode constants and default loop round bound.
@@ -640,7 +640,7 @@ func runGoroutinesMode(
 	if err != nil {
 		return workflow.Result[subagents.Handback]{Status: status.ResultFailed}, err
 	}
-	return step.Run(ctx, workflow.Brief[subagents.Handback]{Brief: subagents.Brief{Base: base}})
+	return step.Run(ctx, workflow.Brief[subagents.Handback]{Base: base})
 }
 
 type incrementalConsolidator struct {
@@ -895,7 +895,7 @@ func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string)
 			parent: parent, dispatchID: b.ID, taskKey: tKey,
 			subtree: Subtree{Role: route.PoolRoleLeaf, Worker: df.subtree.Worker},
 			timeout: cmp.Or(b.Budget.Deadline, df.timeout), maxTurns: cmp.Or(b.Budget.MaxTurns, df.maxTurns), Tools: df.tools,
-			OutputSchema: schema, retries: leafRetries(leaf, df.retries, plan.Request.Overlay.Fallback), slotHeld: true,
+			ReadOnly: df.readOnly, OutputSchema: schema, retries: leafRetries(leaf, df.retries, plan.Request.Overlay.Fallback), slotHeld: true,
 		})
 		if runErr != nil && res.Completion.Status == "" {
 			return res.Completion, runErr

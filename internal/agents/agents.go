@@ -418,6 +418,7 @@ type dispatchFlags struct {
 	maxTurns      int
 	retries       int
 	tools         bool
+	readOnly      bool
 	scanGate      string
 	background    bool
 	live          bool
@@ -469,6 +470,7 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs.IntVar(&df.maxTurns, "max-turns", 0, "tool-turn cap for runners that pace turns (0 = roster default)")
 	fs.IntVar(&df.retries, "retries", 1, "extra tries of a failed one-hop dispatch, 0-3 (0 with --fallback none)")
 	fs.BoolVar(&df.tools, "tools", true, "allow the agent to call tools")
+	fs.BoolVar(&df.readOnly, "read-only", false, "keep tools but refuse edits and check the workdir is left unchanged")
 	fs.StringVar(&df.scanGate, "scan-gate", "", "PreToolUse scan gate mode (auto|on|strict|off)")
 	fs.BoolVar(&df.background, "background", false, "start detached and return the dispatch ID")
 	fs.BoolVar(&df.live, "live", false, "hold the dispatch handle open on a local Unix socket for steering")
@@ -704,8 +706,8 @@ func execDispatch(
 		AgentType: df.agentType, agentsDir: df.agentsDir, Role: subagents.BriefRole(df.role), parent: ids.DispatchID(df.parent),
 		subtree:   df.subtree,
 		sessionID: df.session, dispatchID: ids.DispatchID(df.dispatchID), takeoverOf: ids.DispatchID(df.takeover),
-		timeout: df.timeout, maxTurns: df.maxTurns, Tools: df.tools, scanGate: df.scanGate, Owns: df.owns, Live: df.live, HoldWait: df.live,
-		retries: dispatchRetries(df.retries, preview.Plan.Request.Overlay.Fallback),
+		timeout: df.timeout, maxTurns: df.maxTurns, Tools: df.tools, ReadOnly: df.readOnly, scanGate: df.scanGate, Owns: df.owns,
+		Live: df.live, HoldWait: df.live, retries: dispatchRetries(df.retries, preview.Plan.Request.Overlay.Fallback),
 	})
 	if runErr != nil {
 		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", runErr)

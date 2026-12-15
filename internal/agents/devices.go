@@ -324,6 +324,7 @@ type dispatchesStartParams struct {
 	Timeout   string   `json:"timeout,omitempty"`
 	Direct    bool     `json:"direct,omitempty"`
 	Tools     *bool    `json:"tools,omitempty"`
+	ReadOnly  bool     `json:"read_only,omitempty"`
 	DryRun    bool     `json:"dry_run,omitempty"`
 	Abilities []string `json:"abilities,omitempty"`
 	Workdir   string   `json:"workdir,omitempty"` // absolute host directory; default is the serve process's directory
@@ -363,6 +364,9 @@ func buildRPCDispatchArgs(p dispatchesStartParams) []string {
 	}
 	if p.Direct {
 		args = append(args, "--direct")
+	}
+	if p.ReadOnly {
+		args = append(args, "--read-only")
 	}
 	if p.Tools != nil {
 		args = append(args, fmt.Sprintf("--tools=%t", *p.Tools))

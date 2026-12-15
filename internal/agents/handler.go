@@ -72,12 +72,13 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 	}
 	trace := placeInSubtree(Nest(subagents.Trace{Dispatch: id, Parent: run.parent, TaskKey: run.taskKey, Owner: run.Owner}),
 		run.subtree.Role, hops[0].Runner)
-	env := withOwnerEnv(withScanGateEnv(ChildEnv(id), run.scanGate), trace.Owner)
+	readOnly := run.ReadOnly || run.Role == subagents.RoleReviewer || readOnlyInherited()
+	env := withReadOnlyEnv(withOwnerEnv(withScanGateEnv(ChildEnv(id), run.scanGate), trace.Owner), readOnly)
 	spec := subagents.LaunchSpec{
 		Trace: trace, Route: hops[0],
 		Prompt: run.Prompt, Workdir: run.Workdir, Env: env, Tools: run.Tools,
 		Abilities: CapDepth(ctx, run.abilities, trace, os.Stderr), AgentType: cmp.Or(run.AgentType, string(hops[0].Agent)),
-		Role: run.Role, ReadOnly: run.ReadOnly || run.Role == subagents.RoleReviewer, SessionID: run.sessionID,
+		Role: run.Role, ReadOnly: readOnly, SessionID: run.sessionID,
 		Owner:        HostSession(),
 		OutputSchema: run.OutputSchema,
 		MaxTurns:     max(0, run.maxTurns),

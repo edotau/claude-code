@@ -368,6 +368,7 @@ func buildPeerDispatchParams(fs *flag.FlagSet, df dispatchFlags, task string) di
 		Surface:   string(df.rf.Surface),
 		Role:      df.role,
 		Direct:    df.rf.Direct,
+		ReadOnly:  df.readOnly,
 		DryRun:    df.dryRun,
 		Abilities: formatDispatchAbilities(df.abilities),
 		Workdir:   df.workdir,
