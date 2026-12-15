@@ -1,5 +1,4 @@
-// The Claude Code binding for the harness mods: it gives each mod the Host of ../shared/host.ts, built on the
-// engine interface. A mod knows nothing of the engine; this file is the only one that imports 'claude-code'.
+// The Claude Code binding for the mods: builds each mod's Host (../shared/host.ts); the only importer of 'claude-code'.
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderInput, UiKeyInput } from 'claude-code'
@@ -98,8 +97,7 @@ const run = async ($: EngineInterface, argv: readonly string[], options: RunOpti
   return { exitCode: ran.exitCode, stdout: ran.stdout, stderr: ran.stderr }
 }
 
-// A long-running child as stdout lines; stderr is kept for `done`. The child is held by token so cancel closes it
-// directly: a `return()` on a spawn stream queues behind the pending read and hangs on a quiet child.
+// A long-running child as stdout lines, held by token so cancel closes it directly.
 const stream = ($: EngineInterface, argv: readonly string[], options: RunOptions = {}): StreamHandle => {
   const opened = $.process.open({ argv, ...childInit(options) })
   let stderr = ''
@@ -139,7 +137,6 @@ const stream = ($: EngineInterface, argv: readonly string[], options: RunOptions
   return {
     lines: lines(),
     done: finished.then(() => ({ exitCode, stdout: '', stderr })),
-    // SIGTERM lets the dispatch write its canceled record; close is the fallback when the signal cannot be sent.
     cancel: () =>
       void opened
         .then(({ token }) =>
@@ -215,8 +212,7 @@ const filesOf = ($: EngineInterface): Host['files'] => ({
   pluginRoot: () => $.plugin.root,
 })
 
-// A pane is tried for a drawable picture; where none is placed (narrow, or unasked below 144 columns) it is closed
-// so it never pops up later, and the picture is drawn above the prompt instead. No open asks for the keyboard.
+// Tries a pane for a drawable picture; where none is placed it is closed and the picture is drawn above the prompt.
 const placePicture = async ($: EngineInterface, view: View, picture: Picture | null): Promise<void> => {
   if (view.picture !== picture) return
   view.docked = false
@@ -756,8 +752,6 @@ export const register: Register = on => {
   }
   const loaded: Disposable[] = []
 
-  // A headless run (`claude -p`, a dispatched leaf) has no prompt to draw above, so it loads no mod and polls nothing.
-  // A start while mods are loaded is a fresh load of this plugin over the same session: nothing is loaded twice.
   on('session.start', async ($, e, next) => {
     if (!e.isInteractive || loaded.length > 0) return next(e)
     const host = hostOf($, commands, tools)
@@ -771,7 +765,6 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // `/clear` ends the conversation with no later session.start, so only an end that stops the process disposes.
   on('session.end', async (_$, e, next) => {
     if (KEEP_ON_END.has(e.reason)) {
       const out = await next(e)
@@ -790,7 +783,6 @@ export const register: Register = on => {
         try {
           listener(metrics)
         } catch {
-          // A broken listener never blocks measurement delivery.
         }
       }
     }
@@ -833,7 +825,6 @@ export const register: Register = on => {
     return out
   })
 
-  // Records what the typeahead shows for each command, so a mod can show its usage once the typeahead closes.
   on('command.describe', async (_$, e, next) => {
     const out = await next(e)
     const hint = out.argumentHint !== undefined && out.argumentHint !== '' ? { argumentHint: out.argumentHint } : {}
@@ -846,8 +837,6 @@ export const register: Register = on => {
     return runner ? runner(e.args) : next(e)
   })
 
-  // A refusal from a mod's interceptor reaches the model as the tool's error text. A guard that throws is skipped
-  // by the engine and the call goes through: a broken check never blocks (R40).
   on('tool.call', async (_$, sent, next) => {
     const call = callOf(tools, sent)
     for (const decide of tools.deciders) {
@@ -863,7 +852,6 @@ export const register: Register = on => {
     return out
   })
 
-  // Serves the tools a mod registered, after the permission check.
   on('tool.run', async (_$, e, next) => {
     const served = tools.served.get(e.tool)
     if (!served) return next(e)
@@ -871,7 +859,6 @@ export const register: Register = on => {
     return { result: out.text, content: [{ type: 'text', text: out.text }] }
   })
 
-  // The band's lines go under the status line, beside the engine's own agent rows, while a row is to spare there.
   on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
     tools.dispatches.footerColumns = e.props.columns
     const custom = e.props.isManaged
@@ -904,7 +891,6 @@ export const register: Register = on => {
     )
   })
 
-  // Interactive background-dispatch rows sit below the native prompt hint line with one blank line between them.
   on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
     const dv = tools.dispatches
     dv.promptEmpty = !e.props.isDraft
@@ -934,8 +920,6 @@ export const register: Register = on => {
 
   on('ui.key', { component: 'Prompt' }, ($, e, next) => (handleDispatchKey($, tools.dispatches, e) ? {} : next(e)))
 
-  // Bands placed `prompt`, and the rest where the status line has no row for them (or there is none), then a
-  // picture no pane holds: drawn on a terminal, its text line on any other surface.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const statusDrawn = e.surface === 'terminal' && tools.band.underStatus
     const all = bandLinesOf(await read($, bands), key => !statusDrawn || tools.promptBands.has(key))
@@ -965,7 +949,6 @@ export const register: Register = on => {
     return pictureTree($, e, picture, { columns: e.props.bodyColumns, rows: e.props.scroll.bodyRows })
   })
 
-  // A pane the person closed stays closed, inline too, until the caret picks another picture.
   on('ui.close', { id: PICTURE_PANE }, async (_$, e, next) => {
     if (e.origin.kind === 'person') {
       tools.view.docked = false
@@ -990,7 +973,6 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // Every edit and caret move of the person's, as the box stands after it; a mod may swap what the edit puts in.
   on('prompt.edit', async (_$, e, next) => {
     const inputText = e.inputText === '' ? '' : rewritten(tools.inputRewrites, e.inputText)
     const box = await next(inputText === e.inputText ? e : { ...e, inputText })
@@ -1001,7 +983,6 @@ export const register: Register = on => {
     return box
   })
 
-  // What a mod's token in the box stood for goes to the model; a slash command's line takes no rewrite.
   on('prompt.submit', async (_$, e, next) => {
     const text = e.command ? e.text : await rewrittenAsync(tools.submitRewrites, e.text)
     tools.dispatches.promptEmpty = true
@@ -1009,7 +990,6 @@ export const register: Register = on => {
     return next(text === e.text ? e : { ...e, text })
   })
 
-  // Changes no edit carried; an image paste is the engine's, so it arrives here as `engine`.
   on('prompt.change', async (_$, e, next) => {
     const out = await next(e)
     tools.dispatches.promptEmpty = e.text === ''
@@ -1020,7 +1000,6 @@ export const register: Register = on => {
     return out
   })
 
-  // Observe task-notification deliveries so mods can clear finished native background Bash tasks.
   on('session.append', async (_$, e, next) => {
     if (e.origin.kind === 'task-notification' && tools.taskNotifiers.size > 0) {
       const taskId = notificationTaskId(e.message.content)
@@ -1029,7 +1008,6 @@ export const register: Register = on => {
           try {
             notify(taskId)
           } catch {
-            // A broken listener never interferes with message delivery.
           }
         }
       }
@@ -1037,8 +1015,6 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // A collapsed message from another agent is one dim line naming its sender; a mod's label follows the name.
-  // The expanded row (ctrl+o) is the engine's own, and so is any row no labeller knows.
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
     const sender = e.props.from?.name
     if (e.props.isExpanded || sender === undefined) return next(e)
@@ -1048,7 +1024,6 @@ export const register: Register = on => {
     return <Text dimColor>{`Message from @${sender} ${label} (ctrl+o to expand)`}</Text>
   })
 
-  // Track dimmed tool calls as ToolUse renders so resumed transcripts also dim historical help output rows.
   on('ui.render', { component: 'ToolUse' }, async (_$, e, next) => {
     if (tools.dimmers.size > 0) {
       const name = tools.served.get(e.props.tool)?.name ?? e.props.tool
@@ -1057,7 +1032,6 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // Dim matched collapsed tool output (e.g. Bash --help); expanded and errored rows stay native.
   on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
     const call = tools.dimmedCalls.get(e.props.tool_use_id)
     if (tools.dimmers.size === 0 || e.props.isErrored || e.props.isExpanded || call === undefined || !shouldDim(tools.dimmers, call)) {
@@ -1080,7 +1054,6 @@ export const register: Register = on => {
     )
   })
 
-  // Observe agent.spawn launch receipts after permission review for exact tool_use_id -> agentId/model binding.
   on('agent.spawn', async (_$, e, next) => {
     const out = await next(e)
     if (!('deny' in out) && out.agentId !== undefined && out.agentId !== '' && tools.spawnListeners.size > 0) {
@@ -1095,15 +1068,12 @@ export const register: Register = on => {
         try {
           listener(receipt)
         } catch {
-          // A broken spawn listener never disrupts agent launch (R40).
         }
       }
     }
     return out
   })
 
-  // Append active subagent dispatches / background tasks as additional rows directly beneath the engine's
-  // native `AgentRow`, and optionally prefix `props.label` inline while leaving the native row interactive.
   on('ui.render', { component: 'AgentRow' }, async ($, e, next) => {
     const liveModel = e.props.lastRequest?.model ?? e.props.model
     const text =

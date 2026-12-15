@@ -90,8 +90,8 @@ help:  ## Show this help
 list:  ## Every target, one per line (scripts, completion)
 	@awk -F: '/^[a-zA-Z0-9_.%\/-]+:[^=]/ && $$1 !~ /^[._]/ {print $$1}' $(MAKEFILE_LIST) | sort -u
 
-# No $(MAKE) in this recipe, so `make -n` never starts the pipeline.
-help-check:  # (lint-help) help rows fit 80 columns and continuations align
+# Checks help rows fit 80 columns and continuations align; no $(MAKE) here, so `make -n` never starts the pipeline.
+help-check:
 	@set -o pipefail; out="$$($(HELP_TEXT) | sed 's/\x1b\[[0-9;]*m//g' | awk \
 			'length>80 && substr($$0,20) ~ / / {print "over 80: " $$0} /^   / && !/^                   [^ ]/ {print "misaligned continuation: " $$0}')" || { echo "make help failed"; exit 1; }; \
 		if [ -n "$$out" ]; then echo "help rows break the wrap rule:"; echo "$$out"; exit 1; fi
@@ -99,15 +99,13 @@ help-check:  # (lint-help) help rows fit 80 columns and continuations align
 # =============================================================================
 # BUILD & INSTALL
 # =============================================================================
-# macOS: a stable signing identity keeps the LaunchAgents' binary "the same" across rebuilds, so Background Items
-# stops notifying on every install; without the cert (`make codesign-cert`) the linker's ad-hoc signature stays.
+# macOS: a stable signing identity (`make codesign-cert`) stops Background Items notifying on every install.
 CODESIGN_ID     ?= claude-code-local
 sign = { [ "$$(uname)" != Darwin ] || ! security find-identity -p codesigning 2>/dev/null | grep -q '"$(CODESIGN_ID)"' || \
 	codesign -f -s "$(CODESIGN_ID)" -i "$(2)" "$(1)" 2>/dev/null || echo -e "$(C_NOTE)codesign $(1) failed; kept ad-hoc"; }
 
 .PHONY: compile generate build install codesign-cert clean tools-sync rtk
-# The version is the VCS stamp go embeds, so these flags and `claude-code install` yield the same bytes.
-# Build all three temps concurrently; publish only after every build succeeds.
+# Builds the three binaries concurrently with go's VCS stamp, publishing only after all succeed.
 compile:  ## Build the bin/ binaries; no install
 	@mkdir -p $(dir $(BIN))
 	@tmp=".new.$$$$"; \
@@ -135,16 +133,13 @@ generate: compile  ## Regenerate layers.md, templates and the instruction index
 	$(RUN) index templates --write
 	@echo -e "$(C_OK)generated files refreshed; review git diff"
 
-build: install  # (dev) install + format + audit; SKIP_AUDIT=1 skips the audit
+# Install + format + audit; SKIP_AUDIT=1 skips the audit.
+build: install
 	@$(MAKE) --no-print-directory format
 	@$(if $(SKIP_AUDIT),echo -e "$(C_NOTE)audit skipped (SKIP_AUDIT)")
 	@$(if $(SKIP_AUDIT),,$(MAKE) audit)
 
-# install ships committed code only (owner, 2026-12-13): it builds a shared clone checked out at HEAD, so uncommitted
-# edits in a checkout several sessions share neither reach the live binaries nor fail the build. Each run has its
-# own clone (two installs never swap files under each other) and removes it; the clone keeps go's VCS stamp and adds
-# no worktree. A tree without git is built as it is. `make compile` builds the working tree.
-# Optional steps after `claude-code install` only warn: install itself has already succeeded.
+# Installs committed HEAD from a private per-run clone (owner, 2026-12-13); optional steps after install only warn.
 install:  ## Install HEAD, seed settings; FORCE=1 reinstalls (backup)
 	@src=.; if head="$$(git rev-parse --verify -q HEAD)"; then src="$(HEAD_SRC).$$$$"; \
 		trap 'rm -rf "$(HEAD_SRC).$$$$"' EXIT; \
@@ -199,7 +194,8 @@ tools-sync:  ## Refresh stale PATH copies of the pinned tools from GOBIN
 		cp -f "$$gobin/$$t" "$$found" && echo -e "$(C_OK)tools-sync: refreshed stale $$found from $$gobin/$$t"; \
 	done
 
-rtk:  # (install) pinned rtk release in bin/, checked against its checksums.txt; warns, never fails
+# Fetches the pinned rtk release into bin/ against its checksums.txt; warns, never fails.
+rtk:
 	@if [ -z "$(FORCE_ON)" ] && bin/rtk --version 2>/dev/null | grep -qF ' $(RTK_VERSION)'; then exit 0; fi; \
 	case "$$(uname -s)-$$(uname -m)" in \
 		Linux-x86_64) a=x86_64-unknown-linux-musl;; Linux-aarch64|Linux-arm64) a=aarch64-unknown-linux-gnu;; \
@@ -408,8 +404,7 @@ setup-env:  ## Add the PATH line atop .bashrc; DRY_RUN=1 prints it
 		fi; \
 	fi
 
-# A mounted share's own ~/Applications shows in Launchpad as a second handler; removing it there drops that Mac's copy.
-# Desktop reads processWrapper from managed settings only, and runs `<wrapper> <its bundled claude> <args>`.
+# Desktop reads processWrapper from managed settings only; a mounted share's ~/Applications is a second URL handler.
 desktop:  ## macOS: dedupe URL handlers, wrap Desktop sessions; DRY_RUN=1
 	@[ "$$(uname)" = Darwin ] || { echo "desktop: macOS only"; exit 1; }; \
 	found=0; for app in /Volumes/*/Applications/"Claude Code URL Handler.app"; do \
@@ -460,7 +455,8 @@ lint:  ## Check only, never writes: go, quality, shell, help, plans
 	@echo -e "$(C_OK)lint passed"
 
 lint-%: BIN := $(LINT_BIN)
-lint-%: $(LINT_PRE)  # (lint, format) one kind of $(LINT_WHAT); CHECK=1 reports, else fixes
+# One kind of $(LINT_WHAT); CHECK=1 reports, else fixes.
+lint-%: $(LINT_PRE)
 	@case "$*" in \
 	go) if [ "$(CHECK)" = 1 ]; then u="$$(gofmt -l cmd internal)"; \
 			[ -z "$$u" ] || { echo "gofmt: needs formatting:"; echo "$$u"; exit 1; }; \
@@ -515,8 +511,7 @@ docs: compile  ## Structure map, plan index, graph findings (WHAT=, FIX=1)
 # =============================================================================
 # AUDIT
 # =============================================================================
-# Stages run in parallel on LINT_BIN, one log each, each in its own process group (set -m) so a cancel reaches
-# grandchildren. AUDIT_INNER=1 skips the sub-targets' own compile.
+# Stages run in parallel on LINT_BIN, one log and process group (set -m) each; AUDIT_INNER=1 skips sub-target compiles.
 AUDIT_LINT   ?= $(MAKE) lint SKIP=docs AUDIT_INNER=1
 # One check per kind (`make audit-<kind>`).
 AUDIT_WHAT   := vuln prompts
@@ -546,7 +541,8 @@ verify: audit  ## audit + doctor + proxy status
 	@echo -e "$(C_OK)verify passed (audit + doctor + proxy status)"
 
 audit-%: BIN := $(LINT_BIN)
-audit-%: $(AUDIT_PRE)  # (audit) one check of $(AUDIT_WHAT)
+# One check of $(AUDIT_WHAT).
+audit-%: $(AUDIT_PRE)
 	@case "$*" in \
 	vuln) if ! command -v govulncheck >/dev/null 2>&1; then echo -e "$(C_NOTE)govulncheck not installed — skipped (make install)"; \
 		elif ! curl -fsS --connect-timeout 1 -m 3 -o /dev/null https://vuln.go.dev/index/db.json 2>/dev/null; then \

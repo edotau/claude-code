@@ -1,10 +1,4 @@
-// dispatch-spawn: spawn background dispatches from `/dispatch`, show running dispatches owned by this session as
-// interactive full-width rows below the prompt hint line (with an inline live-tail and Stop drawer on click/Enter),
-// and append each subagent's active dispatches and native background Bash tasks under that subagent's `AgentRow`.
-//
-//   /dispatch [--agent <id>] [--tier <t>] [--ability <a>[=<via>]]... <task>   start one in the background
-//   /dispatch list                                                            list ones this session started
-//   /dispatch cancel <id>                                                     stop one
+// dispatch-spawn: `/dispatch` background runs, with rows below the prompt and under each subagent's `AgentRow`.
 
 import {
   arr,
@@ -289,8 +283,6 @@ export const bandLines = (
   return capRows([...fresh, ...live.map(r => `● ${rowText(r, now)}`)])
 }
 
-// ---------------------------------------------------------------------------------------------------------
-// Subagent row attachment (dispatches + native background Bash tasks)
 
 const claimDistance = (claim: Claim, row: TreeRow): number | null => {
   if (claim.agent !== '') {
@@ -375,7 +367,6 @@ export const lastLabels = (
 ): Map<string, LastLabel> => {
   const senders = new Map((agents ?? []).map(a => [a.id, a.name || a.type]))
   const next = new Map<string, LastLabel>()
-  // An entry goes only when the engine dropped its agent and the dispatch was last seen running a TTL ago.
   for (const [agentId, kept] of prev) {
     if (agents !== null && !senders.has(agentId) && kept.seenAt <= now - CLAIM_TTL_MS) continue
     next.set(agentId, { ...kept, sender: senders.get(agentId) ?? kept.sender })
@@ -455,8 +446,7 @@ export const modelRows = (
 
 const agentKey = (type: string, description: string): string => `${type.toLowerCase()}\u0000${squash(description)}`
 
-// What a message row shows after its sender: the sender's dispatch its body names, else its only kept dispatch.
-// Two kept dispatches under one sender name cannot be told apart from the row, so that row stays the engine's.
+// What a message row shows after its sender: the dispatch its body names, else the only kept one.
 export const messageDetail = (labels: ReadonlyMap<string, LastLabel>, row: MessageRow): string | undefined => {
   const named = new Set(idsIn(row.text))
   const bySender = [...labels.values()].filter(l => l.sender === row.sender)
@@ -622,7 +612,6 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     for (const [key, w] of windows) if (w.taskId === taskId) windows.set(key, { ...w, end: Date.now() })
     if (bgTasks.delete(taskId)) redraw()
   }
-  // The ids a dispatch call printed are exact, so its label needs no read that happened to see it running.
   const learn = async (id: string, agentId: string): Promise<void> => {
     for (const l of labels.values()) if (l.dispatchId === id) return
     const record = await readRecord(host, id)
@@ -662,7 +651,6 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
         return
       }
       if (rowMode === 'off') return
-      // Native mode skips the subprocess whenever `agent.spawn` fires; fall back only if no spawn receipt arrived.
       return () => {
         if (call.id === '' || !spawnedToolUses.has(call.id)) lookupServed()
       }
@@ -708,7 +696,6 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     try {
       agents = await host.agents.list()
     } catch {
-      // with no agent list, linked dispatches fall back to the band
     }
     agentList = agents ?? []
     live = new Set(agentList.filter(a => !AGENT_ENDED.includes(a.status)).map(a => a.id))
@@ -827,7 +814,6 @@ const dispatchSpawn: Mod = host => {
           scheduleTailRedraw()
         }
       } catch {
-        // An ended or missing event file leaves whatever lines already arrived.
       } finally {
         if (tailHandle === handle && !disposed) redraw()
       }
@@ -1023,7 +1009,6 @@ const dispatchSpawn: Mod = host => {
   const agentRowLabels = host.ui.labelAgentRows(tracker.labelAgentRow)
   const messageLabels = host.ui.labelMessages(tracker.messageDetail)
 
-  // Re-read the session id each poll because `/clear` continues under a new session id.
   const poll = async (): Promise<void> => {
     if (polling || disposed) return
     polling = true

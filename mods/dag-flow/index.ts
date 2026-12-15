@@ -1,10 +1,4 @@
-// dag-flow: shows in-flight barrier-free DAG calls (`run_goroutines`, `ctx_batch`) as a band above the prompt, and
-// registers `/dag` (status) and `/ultra-rotate` (next Antigravity Ultra / Databricks / Gemini rotation pick).
-// Always on: nothing here reads CODEMODE. Watching a call never changes or refuses it.
-//
-// `/ultra-rotate` reads `claude-code gateway ultra-rotate --format json` (schema 1): `{schema, tier, bucket, agent,
-// provider, profile, pool, model, agy_slug, dispatch_flags: [...], quota: {gemini_remaining, claude_3p_remaining},
-// candidates}`. Quota values are fractions 0..1. Unknown fields are ignored.
+// dag-flow: band of in-flight DAG calls (`run_goroutines`, `ctx_batch`) plus `/dag` and `/ultra-rotate`; always on.
 
 import {
   arr,
@@ -61,7 +55,7 @@ export type DagTopology = {
   readonly flow: string
 }
 
-// What a DAG call is doing, named for the band: independent tasks, tasks with dependencies, a command batch or a CLI run.
+// What a DAG call is doing, named for the band: tasks, dependent tasks, a command batch or a CLI run.
 export type DagVerb = 'parallel' | 'concurrent' | 'batch' | 'dispatch' | 'workflow'
 
 export type DagCall = {
@@ -252,8 +246,7 @@ const collectTaskDeps = (t: JsonObject): string[] => {
   return out
 }
 
-// Pure Airflow-style DAG topology analysis: computes critical-path depth, `a >> [b, c] >> d` stage flow,
-// writer/rule counts, and missing-dependency or cycle warnings without mutating input.
+// Pure DAG topology analysis: critical-path depth, stage flow, writer and rule counts, dependency and cycle warnings.
 export const analyzeDagTasks = (tasks: readonly unknown[]): DagTopology => {
   const keys: string[] = []
   const indexByKey = new Map<string, number>()

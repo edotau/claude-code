@@ -1,13 +1,4 @@
-// codemode: the harness implementation of the `code_mode` and `code_only` abilities, loaded into `runner: pi`.
-//
-// The ability arrives the same way the PATH shim reads it, through CODEMODE:
-//   CODEMODE=on    code_mode  — the model gains a `run_script` tool beside its usual tools
-//   CODEMODE=only  code_only  — every other tool call is refused; all work goes through `run_script`
-// Any other value (or none) leaves the mod inert apart from `/codemode`.
-//
-// `run_script` does not execute anything itself. It writes one typed request to
-// `claude-code agents codemode --exec --format json` on stdin and reads one typed result from stdout, so the
-// harness owns the sandbox, the shell decision (raw output, no rtk rewrite) and the record of what ran.
+// codemode: implements the `code_mode` and `code_only` abilities as a `run_script` tool, selected by CODEMODE=on|only.
 
 import { renderFleet, renderLane, renderVerify } from '../dag-flow/index'
 import {
@@ -148,7 +139,6 @@ export const formatResult = (r: ScriptResult): string => {
 }
 
 export const execute = async (host: Host, request: ScriptRequest): Promise<Result<ScriptResult>> => {
-  // The CLI enforces the script limit; the outer limit only stops a hung CLI.
   const doc = await runDocument(host, ['agents', 'codemode', '--exec', '--format', 'json'], RESULT_SCHEMAS, {
     stdin: JSON.stringify(request),
     timeoutMs: request.timeout_ms + 10_000,
@@ -727,7 +717,6 @@ const codemode: Mod = async host => {
     },
   )
   owned.push(tool)
-  // code_only without its tool would refuse every call with nowhere to send it: the interceptor needs the tool.
   if (ability === 'code_only' && (await tool.registered)) {
     owned.push(host.tools.intercept(call => verdictFor(ability, call)))
   }

@@ -1,4 +1,4 @@
-// Harness tools for Pi and Claude Code mods: each call runs server-side over the shared IPC client, no child spawns.
+// Harness tools for Pi and Claude Code mods: each call runs server-side over the shared IPC client.
 
 import { disposeAll, type Disposable, type Host } from './host'
 import { isPiExtensionAPI, type ExtensionAPI, type PiToolDefinition, type PiToolResult } from './pi'

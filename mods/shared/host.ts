@@ -1,9 +1,4 @@
-// Host surface every mod is given, plus the one way mods talk to the Go harness: running the
-// `claude-code` CLI and reading its versioned JSON output. Mods never read the harness `state/` files.
-//
-// The host (the editor or agent runtime that loads a mod) provides the process, environment, session,
-// command and UI capabilities below. Nothing here imports a runtime package, so the mods typecheck with
-// no npm dependencies.
+// Host surface every mod is given, plus the CLI runner mods use to read the harness's versioned JSON output.
 
 export type ProcessResult = {
   readonly exitCode: number
@@ -63,9 +58,7 @@ export type ToolRewrite = (call: ToolCall) => Promise<Readonly<Record<string, un
 
 export type Disposable = { dispose(): void }
 
-// A tool call as a watcher sees it: the call's id, and `agentId` when an engine subagent made it (absent on the
-// main loop). `output` is what the tool printed; `background` is true when the call returned while its command
-// went on running (a backgrounded Bash call), with `backgroundTaskId` naming that task.
+// A tool call as a watcher sees it: its id, the subagent `agentId` if any, `output`, and background task info.
 export type WatchedCall = ToolCall & { readonly id: string; readonly agentId?: string }
 export type CallOutput = {
   readonly text: string
@@ -75,8 +68,7 @@ export type CallOutput = {
 }
 export type CallWatcher = (call: WatchedCall) => ((output: CallOutput) => void) | void
 
-// One engine agent of this session: its id, as tool calls and agent rows carry it, and where its loop stands.
-// `name` is what a message row shows as its sender ('' when the call gave none, and the row then shows `type`).
+// One engine agent of this session: its id, loop state, and `name` as a message row's sender.
 export type AgentState = {
   readonly id: string
   readonly status: string
@@ -105,7 +97,6 @@ export type AgentRowView = {
   readonly model?: string
   readonly tokens: number
   readonly startedAt: number
-  // Cells the row's body may fill; absent where the surface does not measure it.
   readonly width?: number
 }
 // One line drawn beneath an agent's row; `age` is drawn flush right.
@@ -114,8 +105,7 @@ export type AgentRowLine = { readonly text: string; readonly age?: string }
 export type AgentRowText = { readonly label: string; readonly body?: string }
 export type AgentRowLabeller = (row: AgentRowView) => AgentRowText | undefined
 
-// A collapsed message row from another party, as a labeller sees it: the sender the row names and the body it carries.
-// A labeller answers what to show after the sender's name; undefined leaves the engine's row as it is.
+// A collapsed message row from another party: the sender and body a labeller sees.
 export type MessageRow = { readonly sender: string; readonly text: string }
 export type MessageLabeller = (row: MessageRow) => string | undefined
 
@@ -127,8 +117,7 @@ export type ToolHandle = Disposable & { readonly registered: Promise<boolean> }
 
 // The prompt box: the draft and the caret's offset into it, in UTF-16 code units.
 export type PromptBox = { readonly text: string; readonly cursor: number }
-// A change of the box and who made it: the person's edit, an engine write no edit carried (an image paste lands
-// so), the box emptied (a submit, `/clear`), or a recall, undo or plugin fill.
+// A change of the prompt box and who made it: the person, the engine, a submit or clear, or a recall, undo or fill.
 export type PromptChange = PromptBox & { readonly by: 'person' | 'engine' | 'clear' | 'other' }
 
 // A child's whole stdout as bytes, for output that is not text; `isCut` when it passed `maxBytes`.
@@ -137,13 +126,11 @@ export type BytesOptions = { readonly timeoutMs?: number; readonly maxBytes?: nu
 
 export type FileEntry = { readonly name: string; readonly kind: 'file' | 'dir' | 'other'; readonly mtimeMs: number }
 
-// One picture shown beside or above the prompt without the keyboard; with no `file` only `alt` is drawn.
-// `file` is an absolute path to a whole PNG of `width` x `height` pixels.
+// One picture shown beside or above the prompt without the keyboard; `file` is an absolute PNG path, else only `alt`.
 export type Picture = {
   readonly title: string
   readonly alt: string
   readonly file?: string
-  // A second, dimmer row under the alt, cut to one row: where the picture's file lies.
   readonly detail?: string
   readonly width: number
   readonly height: number
@@ -244,21 +231,15 @@ export type Host = {
     bytes(argv: readonly string[], options?: BytesOptions): Promise<BytesResult>
   }
   readonly files: {
-    // Creates the file's directories as needed.
     write(path: string, bytes: Uint8Array): Promise<void>
-    // One file or one empty directory.
     remove(path: string): Promise<void>
-    // An empty list when the directory is missing.
     list(dir: string): Promise<readonly FileEntry[]>
-    // Absolute root directory of this plugin (`$.plugin.root`), or '' when unavailable.
     pluginRoot(): string
   }
   readonly prompt: {
     read(): Promise<PromptBox>
     watch(listener: (change: PromptChange) => void): Disposable
-    // Rewrites what one edit puts in the box (typed, pasted or dragged text) before it lands.
     onInput(rewrite: TextRewrite): Disposable
-    // Rewrites a prompt's text as it is submitted, so the model reads what a token in the box stood for.
     onSubmit(rewrite: SubmitRewrite): Disposable
   }
   readonly env: {
@@ -266,64 +247,40 @@ export type Host = {
   }
   readonly session: {
     id(): Promise<string>
-    // In-process read of cwd, active model id, and free live context/rate-limit metrics.
     snapshot(): Promise<SessionSnapshot>
-    // Pushed in-memory whenever an API response moves context, rate-limit, cost, or prompt-cache figures.
     onMeasure(listener: (metrics: SessionMetrics) => void): Disposable
-    // Fired on turn boundaries, /model changes, /compact, /clear, and /resume.
     onStateChange(listener: () => void): Disposable
-    // Called whenever a background task notification arrives for this session or one of its subagents.
     onTaskNotification(listener: (taskId: string) => void): Disposable
-    // Triggers conversation compaction between turns; resolves true when compacted, false if skipped or rejected.
     compact(instructions?: string): Promise<boolean>
-    // Fired when a main-thread turn starts, before between-turn work may run.
     onTurnStart?(listener: () => void): Disposable
-    // Fired once after each completed main-thread turn.
     onTurnComplete(listener: () => void): Disposable
-    // Fired when the conversation compacts or swaps (/compact, /clear, /resume, /branch).
     onReset(listener: () => void): Disposable
   }
   readonly commands: {
     register(spec: CommandSpec, run: (args: string) => Promise<CommandResult>): Disposable
-    // The command the person can run by `name` (no slash); null when none is listed under it.
     describe(name: string): Promise<CommandUsage | null>
   }
   readonly tools: {
     register(spec: ToolSpec, run: (input: unknown) => Promise<CommandResult>): ToolHandle
     intercept(decide: (call: ToolCall) => ToolVerdict): Disposable
-    // Changes a call's input after the interceptors and before the permission check, so a review sees what runs.
     rewrite(rewrite: ToolRewrite): Disposable
-    // Sees every tool call after the interceptors let it through; it can neither change nor refuse the call.
     watch(watcher: CallWatcher): Disposable
   }
   readonly agents: {
     list(): Promise<readonly AgentState[]>
-    // Fired after `agent.spawn` resolves with an exact agentId and launched model.
     onSpawn(listener: (receipt: AgentSpawnReceipt) => void): Disposable
   }
   readonly ui: {
-    // Show (or with null, clear) a named block of lines; the same key replaces it. `status` (the default) draws it under
-    // the status line while there is a row to spare, else above the prompt; `prompt` always draws it above the prompt.
     setBand(key: string, lines: readonly string[] | null, place?: BandPlace): void
-    // Show (or with null, clear) the interactive background-dispatch picker rows below the prompt hint line.
     setDispatches(band: DispatchBand | null): void
-    // Append (or with null, clear) additional child rows under each engine agent's native `AgentRow`, by agent id.
-    // The native row itself stays untouched; a later call with the same key replaces the whole set.
     setAgentRows(key: string, rows: Readonly<Record<string, readonly AgentRowLine[]>> | null): void
-    // Rewrites the inline `label` shown beside an engine agent's name on its native `AgentRow`; undefined keeps native.
     labelAgentRows(labeller: AgentRowLabeller): Disposable
-    // Labels the one-line row of a message another agent sent; the expanded row is always the engine's own.
     labelMessages(labeller: MessageLabeller): Disposable
-    // Dims the collapsed tool-output rows of calls matching `dimmer`; expanded (`ctrl+o`) and errored rows stay native.
     dimToolOutputs(dimmer: ToolDimmer): Disposable
     notify(text: string): void
-    // Shows (or with null, hides) the one picture; a later call replaces it. Never takes the keyboard.
     setPicture(picture: Picture | null): void
-    // Shows (or with null, closes) the interactive chatroom terminal panel; a later call updates its feed.
     setChatroom(pane: ChatroomPane | null): void
-    // Registers the synchronous statusline renderer; disposing restores native/command rendering.
     setStatusLine(render: StatusLineRenderer | null): Disposable
-    // Schedules a statusline redraw after asynchronous state changes.
     invalidateStatusLine(): void
   }
   readonly timers: {
@@ -334,8 +291,7 @@ export type Host = {
 
 export type Runner = (args: string) => Promise<CommandResult>
 
-// What the hooks in `register` consult: runners by command name, tools by the name the engine lists them under
-// (the spec's own name kept beside it, which is what a mod's interceptor sees), and the live interceptors.
+// What `register` consults: runners by command name, tools by engine name (spec name kept), and live interceptors.
 type Served = { readonly name: string; readonly run: (input: unknown) => Promise<CommandResult> }
 export type Tools = {
   readonly served: Map<string, Served>
@@ -349,16 +305,13 @@ export type Tools = {
   readonly dimmers: Set<ToolDimmer>
   readonly dimmedCalls: Map<string, ToolCall>
   readonly promptWatchers: Set<(change: PromptChange) => void>
-  // Each command as the typeahead last listed it (`command.describe`), by name without the slash.
   readonly described: Map<string, CommandUsage>
   readonly inputRewrites: Set<TextRewrite>
   readonly submitRewrites: Set<SubmitRewrite>
   readonly view: View
   readonly chatroom: ChatroomView
   readonly dispatches: DispatchView
-  // Where the band's lines are drawn: under the status line while it has a row to spare, else above the prompt.
   readonly band: { underStatus: boolean }
-  // Band keys set with place `prompt`: always drawn above the prompt, never under the status line.
   readonly promptBands: Set<string>
   readonly statusLine: { render: StatusLineRenderer | null }
   readonly measureListeners: Set<(metrics: SessionMetrics) => void>
@@ -398,8 +351,6 @@ export const disposeAll = (items: readonly Disposable[]): Disposable => ({
   },
 })
 
-// ---------------------------------------------------------------------------------------------------------
-// CLI
 
 const cliBinaryCache = new WeakMap<Host, Promise<string>>()
 
@@ -497,8 +448,6 @@ export const runDocument = async (
 
 export const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-// ---------------------------------------------------------------------------------------------------------
-// Terminal cell layout helpers shared by register.tsx and UI mods
 
 const MAX_DISPATCH_WINDOW = 8
 
@@ -612,7 +561,6 @@ export const notifyState = (listeners: ReadonlySet<() => void>): void => {
     try {
       fn()
     } catch {
-      // A broken state listener never disrupts the session lifecycle.
     }
   }
 }
@@ -671,7 +619,6 @@ export const labelOf = (labellers: ReadonlySet<MessageLabeller>, row: MessageRow
       const label = labeller(row)
       if (label !== undefined && label !== '') return label
     } catch {
-      // A broken labeller only loses its own label.
     }
   }
   return undefined
@@ -686,7 +633,6 @@ export const agentRowLabelOf = (
       const text = labeller(row)
       if (text !== undefined && text.label !== '') return text
     } catch {
-      // A broken agent-row labeller leaves the engine's native label intact (R40).
     }
   }
   return undefined
@@ -724,7 +670,6 @@ export const shouldDim = (dimmers: ReadonlySet<ToolDimmer>, call: ToolCall): boo
     try {
       if (dimmer(call)) return true
     } catch {
-      // A broken dimmer leaves the engine's native row intact.
     }
   }
   return false
@@ -747,7 +692,6 @@ export const tellAll = (listeners: ReadonlySet<(change: PromptChange) => void>, 
     try {
       listener(change)
     } catch {
-      // A broken listener never interferes with the prompt box.
     }
   }
 }
@@ -758,7 +702,6 @@ export const rewritten = (rewrites: ReadonlySet<TextRewrite>, text: string): str
     try {
       out = rewrite(out) ?? out
     } catch {
-      // A broken rewrite leaves the text as it came.
     }
   }
   return out
@@ -770,7 +713,6 @@ export const rewrittenAsync = async (rewrites: ReadonlySet<SubmitRewrite>, text:
     try {
       out = (await rewrite(out)) ?? out
     } catch {
-      // A broken submit rewrite leaves the prompt untouched (R40).
     }
   }
   return out
@@ -809,7 +751,6 @@ export const watchCall = (tools: Tools, e: CallEvent): ((out: unknown) => void) 
       const end = watcher(call)
       if (end) ends.push(end)
     } catch {
-      // A broken watcher only loses its own view of this call.
     }
   }
   return (out: unknown): void => {
@@ -819,7 +760,6 @@ export const watchCall = (tools: Tools, e: CallEvent): ((out: unknown) => void) 
       try {
         end(output)
       } catch {
-        // As above: the call's result is the engine's either way.
       }
     }
   }

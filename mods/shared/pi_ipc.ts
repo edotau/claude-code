@@ -1,4 +1,4 @@
-// Persistent NDJSON client for the harness IPC socket (CLAUDE_CODE_PI_IPC_SOCK); the socket transport is injected.
+// Persistent NDJSON client for the harness IPC socket (CLAUDE_CODE_PI_IPC_SOCK); the transport is injected.
 
 /** One request frame: a JSON line carrying a numeric correlation id, an operation, and its arguments. */
 export type PiIPCRequest = {

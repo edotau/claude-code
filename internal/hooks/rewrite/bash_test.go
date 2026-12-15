@@ -41,7 +41,6 @@ func TestHandleBashAndCodeModePrecedence(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	// Non-bash tools, wrong events, and empty commands pass through unchanged.
 	for _, in := range []event.HookInput{
 		{Event: event.PreToolUse, ToolName: "Read", ToolInput: map[string]any{"command": "git status"}},
 		{Event: event.PostToolUse, ToolName: "Bash", ToolInput: map[string]any{"command": "git status"}},
@@ -52,7 +51,6 @@ func TestHandleBashAndCodeModePrecedence(t *testing.T) {
 		}
 	}
 
-	// Default mode wraps git status; a session codemode file strips rtk, while explicit CodeMode="off" overrides it.
 	dec, err := h.Handle(ctx, event.HookInput{Event: event.PreToolUse, ToolName: "Bash", ToolInput: map[string]any{"command": "git status"}})
 	if err != nil || dec.Action != event.ActionRewrite || dec.UpdatedInput["command"] != "rtk git status" {
 		t.Fatalf("wrap Bash = %+v, %v; want rewrite to rtk git status", dec, err)
@@ -68,7 +66,6 @@ func TestHandleBashAndCodeModePrecedence(t *testing.T) {
 	if err != nil || dec.Action != event.ActionRewrite || dec.UpdatedInput["command"] != "git status" {
 		t.Fatalf("session codemode strip = %+v, %v; want rewrite to git status", dec, err)
 	}
-	// Traversal session IDs are rejected, and explicit CodeMode="off" takes precedence over session files.
 	dec, err = h.Handle(ctx, event.HookInput{Event: event.PreToolUse, ToolName: "Bash", SessionID: "../sess-cm", ToolInput: map[string]any{"command": "git status"}})
 	if err != nil || dec.Action != event.ActionRewrite || dec.UpdatedInput["command"] != "rtk git status" {
 		t.Fatalf("traversal session ID = %+v, %v; want safe fallback wrap", dec, err)
