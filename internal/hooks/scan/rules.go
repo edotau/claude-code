@@ -13,21 +13,27 @@ import (
 
 // Rule is one permission row: Tool alone covers every call of that tool, Tool(Arg) narrows it.
 type Rule struct {
-	Tool        string
-	Arg         string
-	Row         string // the row as written, cited back in the verdict
-	Source      string // origin label cited in reasons, e.g. "settings.json" or "antigravity"
-	ExplicitAsk bool   // true for explicit Antigravity globalPermissionGrants.ask rows preserved under auto+Turbo
+	Tool string
+	Arg  string
+	// Row is the row as written, cited back in the verdict.
+	Row string
+	// Source is the origin label cited in reasons, e.g. "settings.json" or "antigravity".
+	Source string
+	// ExplicitAsk marks explicit Antigravity globalPermissionGrants.ask rows preserved under auto+Turbo.
+	ExplicitAsk bool
 }
 
 // Lists are the parsed permission lists plus policy metadata from settings.json (and Antigravity config on gemini).
 type Lists struct {
-	Deny        []Rule
-	Ask         []Rule
-	Allow       []Rule
-	Skipped     []string // rows in neither the Tool nor the Tool(arg) shape
-	DefaultMode string   // settings.json permissions.defaultMode
-	EnvMode     string   // settings.json env.SCAN_GATE or env.CLAUDE_CODE_SCAN_GATE
+	Deny  []Rule
+	Ask   []Rule
+	Allow []Rule
+	// Skipped are rows in neither the Tool nor the Tool(arg) shape.
+	Skipped []string
+	// DefaultMode is settings.json permissions.defaultMode.
+	DefaultMode string
+	// EnvMode is settings.json env.SCAN_GATE or env.CLAUDE_CODE_SCAN_GATE.
+	EnvMode string
 }
 
 type settingsDoc struct {

@@ -1,7 +1,4 @@
-// Package scan gives a tool call its one verdict, from named gates; auto is the default gate.
-//
-// Full deny is the owner's settings.json rows (plus Antigravity globalPermissionGrants on gemini)
-// plus the list compiled into the binary (assets settings/deny.json).
+// Package scan gives a tool call its one verdict from named gates, using settings.json rows and the compiled deny list.
 package scan
 
 import (
@@ -29,15 +26,23 @@ const (
 
 // Options configures the permission source for one config directory and calling agent.
 type Options struct {
-	ConfigDir          string
-	Agent              string              // CLAUDE_CODE_HOOK_AGENT ("claude", "gemini", "codex", "copilot", "opencode")
-	Mode               event.ScanGateMode  // optional explicit mode override; empty reads env then settings.json
-	GeminiConfigPath   string              // optional override for ~/.gemini/config/config.json (tests)
-	AgyCLISettingsPath string              // optional override for ~/.gemini/antigravity-cli/settings.json (tests)
-	CopilotHome        string              // optional override for $COPILOT_HOME (tests)
-	CodexHome          string              // optional override for $CODEX_HOME (tests)
-	OpencodeConfigDir  string              // optional override for $OPENCODE_CONFIG_DIR (tests)
-	Getenv             func(string) string // defaults to os.Getenv
+	ConfigDir string
+	// Agent is CLAUDE_CODE_HOOK_AGENT: claude, gemini, codex, copilot or opencode.
+	Agent string
+	// Mode is an optional explicit mode override; empty reads env then settings.json.
+	Mode event.ScanGateMode
+	// GeminiConfigPath optionally overrides ~/.gemini/config/config.json (tests).
+	GeminiConfigPath string
+	// AgyCLISettingsPath optionally overrides ~/.gemini/antigravity-cli/settings.json (tests).
+	AgyCLISettingsPath string
+	// CopilotHome optionally overrides $COPILOT_HOME (tests).
+	CopilotHome string
+	// CodexHome optionally overrides $CODEX_HOME (tests).
+	CodexHome string
+	// OpencodeConfigDir optionally overrides $OPENCODE_CONFIG_DIR (tests).
+	OpencodeConfigDir string
+	// Getenv defaults to os.Getenv.
+	Getenv func(string) string
 }
 
 // check is a rule built into scan and named by a compiled entry; it returns its verdict and why, or "" for no say.
@@ -68,7 +73,8 @@ type source struct {
 	opencodeConfigDir  string
 	getenv             func(string) string
 	items              []item
-	err                error // why the compiled list could not be used; every scan reports it and gives no verdict
+	// err is why the compiled list could not be used; every scan reports it and gives no verdict.
+	err error
 }
 
 // New returns the permission source for one config directory, with the compiled list made ready.

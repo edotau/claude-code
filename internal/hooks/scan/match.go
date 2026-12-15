@@ -25,13 +25,20 @@ const maxShellDepth = 3
 
 // call is one tool call in the form rows are matched against.
 type call struct {
-	kind      string         // a tool family, or "" for a tool matched by name
-	tool      string         // the tool name as the agent sent it
-	commands  []string       // Bash: every command the line runs, with wrappers peeled
-	paths     []string       // file tools: absolute, cleaned paths
-	urls      []string       // web/URL tools: target URLs or domains
-	mcpTarget string         // MCP tools: normalized "<server>/<tool>"
-	input     map[string]any // the call's input as sent, for `key:value` rows on a tool matched by name
+	// kind is a tool family, or "" for a tool matched by name.
+	kind string
+	// tool is the tool name as the agent sent it.
+	tool string
+	// commands are every command a Bash line runs, with wrappers peeled.
+	commands []string
+	// paths are the absolute, cleaned paths of file tools.
+	paths []string
+	// urls are the target URLs or domains of web tools.
+	urls []string
+	// mcpTarget is the normalized "<server>/<tool>" of an MCP tool.
+	mcpTarget string
+	// input is the call's input as sent, for `key:value` rows on a tool matched by name.
+	input     map[string]any
 	cwd       string
 	home      string
 	configDir string
@@ -117,6 +124,7 @@ func (c call) firstFor(v event.PermissionVerdict, rules []Rule) (Rule, bool) {
 	return Rule{}, false
 }
 
+// coveredFor reports whether rule r applies to the call; an unknown tool is judged by name and `key:value` input.
 func (c call) coveredFor(v event.PermissionVerdict, r Rule) bool {
 	if r.Tool == "opencode_any" {
 		return c.kind != "" && (r.Arg == "" || r.Arg == "*")
@@ -129,7 +137,6 @@ func (c call) coveredFor(v event.PermissionVerdict, r Rule) bool {
 		if c.kind == kindMCP && r.Tool != "" {
 			return mcpServerRuleMatches(r.Tool, r.Arg, c.mcpTarget)
 		}
-		// Of an unknown tool's arguments only `key:value` can be judged, against the call's own input field.
 		return strings.EqualFold(r.Tool, c.tool) && (r.Arg == "" || c.inputMatches(r.Arg))
 	}
 	if !kindMatches(v, kind, c.kindFor(v, kind), r.Tool) {
@@ -156,11 +163,11 @@ func (c call) inputMatches(arg string) bool {
 	return ok && isString && (want == "*" || want == have)
 }
 
+// kindMatches reports whether a rule kind covers a call kind; read_file deny covers writes, write_file allow reads.
 func kindMatches(v event.PermissionVerdict, ruleK, callK, ruleTool string) bool {
 	if ruleK == callK {
 		return true
 	}
-	// Antigravity: denying read_file implicitly denies write_file; allowing write_file implicitly allows read_file.
 	if v == event.VerdictDeny && strings.EqualFold(ruleTool, "read_file") && callK == kindWrite {
 		return true
 	}
@@ -204,7 +211,7 @@ func ruleKind(tool string) string {
 func commandsIn(line string, depth int) []string {
 	segments, err := shell.SplitSegments(line)
 	if err != nil {
-		return []string{strings.TrimSpace(line)} // an unparseable line is still matched as typed
+		return []string{strings.TrimSpace(line)}
 	}
 	var out []string
 	for _, seg := range segments {
@@ -213,7 +220,7 @@ func commandsIn(line string, depth int) []string {
 	return out
 }
 
-// formsOf is one command as typed, from each wrapper on (`timeout 5 sudo ls` is also `sudo ls`), and unwrapped.
+// formsOf is one command as typed, from each wrapper on, unwrapped, and without git global flags (`git -C d commit`).
 func formsOf(words []string, depth int) []string {
 	if len(words) == 0 {
 		return nil
@@ -237,7 +244,6 @@ func formsOf(words []string, depth int) []string {
 		out = append(out, strings.Join(append([]string{u.Program}, u.Args...), " "))
 	}
 	if git, ok := shell.ParseGit(words); ok && len(git.GlobalFlags)+len(git.RepoDir) > 0 {
-		// `git -C dir commit ...` is also judged as `git commit ...`, the form a row is written in.
 		out = append(out, strings.Join(append([]string{"git", git.Subcommand}, git.Args...), " "))
 	}
 	if inner := afterRtk(u); len(inner) > 0 {
