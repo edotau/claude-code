@@ -31,37 +31,42 @@ type frame struct {
 }
 
 func (*Codec) NewStreamDecoder(r io.Reader) shared.StreamDecoder {
-	rep := &loss.Report{}
-	var current usage
-	var one [1]msg.StreamEvent
-	decode := func(f shared.Frame) ([]msg.StreamEvent, error) {
-		events, err := decodeFrame(f, rep, &one)
-		for i := range events {
-			if events[i].Usage == nil {
-				continue
+	d := &streamState{}
+	return &shared.Decoder{Reader: shared.NewReader(r), Decode: d.decode, Report: &d.rep}
+}
+
+type streamState struct {
+	rep     loss.Report
+	current usage
+	one     [1]msg.StreamEvent
+}
+
+func (d *streamState) decode(f shared.Frame) ([]msg.StreamEvent, error) {
+	events, err := decodeFrame(f, &d.rep, &d.one)
+	for i := range events {
+		if events[i].Usage == nil {
+			continue
+		}
+		if events[i].Kind == msg.EventMessageStart {
+			d.current = usageOf(*events[i].Usage)
+		}
+		if events[i].Kind == msg.EventMessageDelta {
+			var partial struct {
+				Usage json.RawMessage `json:"usage"`
 			}
-			if events[i].Kind == msg.EventMessageStart {
-				current = usageOf(*events[i].Usage)
+			if err = json.Unmarshal(f.Data, &partial); err != nil {
+				return nil, err
 			}
-			if events[i].Kind == msg.EventMessageDelta {
-				var partial struct {
-					Usage json.RawMessage `json:"usage"`
-				}
-				if err = json.Unmarshal(f.Data, &partial); err != nil {
+			if len(partial.Usage) > 0 {
+				if err = json.Unmarshal(partial.Usage, &d.current); err != nil {
 					return nil, err
 				}
-				if len(partial.Usage) > 0 {
-					if err = json.Unmarshal(partial.Usage, &current); err != nil {
-						return nil, err
-					}
-				}
 			}
-			u := current.neutral()
-			events[i].Usage = &u
 		}
-		return events, err
+		u := d.current.neutral()
+		events[i].Usage = &u
 	}
-	return &shared.Decoder{Reader: shared.NewReader(r), Decode: decode, Report: rep}
+	return events, err
 }
 
 var framePool = sync.Pool{New: func() any { return new(frame) }}
