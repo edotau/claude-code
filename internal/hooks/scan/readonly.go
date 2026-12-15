@@ -61,12 +61,18 @@ func shellWrite(cmd, cwd string) string {
 // segmentWrite names a write in one segment: an output redirect to a file, or a command that writes.
 func segmentWrite(seg shell.Segment) string {
 	for i, t := range seg.Tokens {
-		if t.Kind != shell.TokenRedirect || !strings.Contains(t.Raw, ">") || strings.Contains(t.Raw, ">&") {
+		if t.Kind != shell.TokenRedirect || !strings.Contains(t.Raw, ">") {
 			continue
 		}
 		target := ""
 		if i+1 < len(seg.Tokens) {
 			target = seg.Tokens[i+1].Text
+		}
+		if fdDupRedirect(t.Raw, target) {
+			continue
+		}
+		if _, after, ok := strings.Cut(t.Raw, ">&"); ok && after != "" {
+			target = after
 		}
 		if target != "/dev/null" && !underTmp(target) {
 			return t.Raw + " " + target
@@ -89,6 +95,34 @@ func segmentWrite(seg shell.Segment) string {
 
 func inPlaceFlag(arg string) bool {
 	return strings.HasPrefix(arg, "-i") || arg == "--in-place"
+}
+
+// fdDupRedirect reports whether raw is a file-descriptor duplication or close (such as 2>&1 or >&-).
+func fdDupRedirect(raw, next string) bool {
+	_, after, ok := strings.Cut(raw, ">&")
+	if !ok {
+		return false
+	}
+	if after != "" {
+		return isFDTarget(after)
+	}
+	return isFDTarget(next)
+}
+
+func isFDTarget(s string) bool {
+	if s == "-" {
+		return true
+	}
+	s = strings.TrimSuffix(s, "-")
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // gitSubcommand skips global options such as -C dir and -c key=value to the subcommand word.

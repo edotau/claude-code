@@ -33,20 +33,25 @@ func NativeBinary(name string, skipDirs ...string) string {
 			continue
 		}
 		real, err := filepath.EvalSymlinks(p)
-		if err == nil && (skip[filepath.Dir(real)] || isResolvedShim(real)) {
-			shims = append(shims, p)
-			continue
+		if err == nil {
+			if isResolvedShim(real) {
+				shims = append(shims, p)
+				continue
+			}
+			if skip[filepath.Dir(real)] {
+				continue
+			}
 		}
 		return p
 	}
-	return shimNative(name, shims)
+	return shimNative(name, shims, skip)
 }
 
 // shimHops bounds how many shims shimNative follows from one start, so shims naming each other end.
 const shimHops = 4
 
 // shimNative follows the `# native <name> is <path>.` line each shim carries to a binary that is no shim, or "".
-func shimNative(name string, shims []string) string {
+func shimNative(name string, shims []string, skip map[string]bool) string {
 	for _, p := range shims {
 		for range shimHops {
 			real, err := filepath.EvalSymlinks(p)
@@ -54,7 +59,7 @@ func shimNative(name string, shims []string) string {
 				break
 			}
 			if !isResolvedShim(real) {
-				if _, err := exec.LookPath(real); err == nil {
+				if _, err := exec.LookPath(real); err == nil && !skip[filepath.Dir(real)] {
 					return p
 				}
 				break
