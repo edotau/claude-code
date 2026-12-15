@@ -105,6 +105,20 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	return dec, nil
 }
 
+// CompactCommand returns the rtk form of a Bash PreToolUse payload's command, or "" when it runs as written.
+func CompactCommand(in event.HookInput, opts Options) string {
+	h, ok := New(opts).(*handler)
+	if !ok || !in.IsBash() {
+		return ""
+	}
+	cmd, _ := in.ToolCommand()
+	out, _, changed := RewriteLine(cmd, h.isCodeMode(in.SessionID))
+	if !changed {
+		return ""
+	}
+	return out
+}
+
 // DecideLine evaluates a shell command line using shellwrap rules, S3 passthroughs, and CODEMODE state.
 func DecideLine(line string, codeMode bool) shellwrap.Outcome {
 	return shellwrap.Decide(shellwrap.Call{

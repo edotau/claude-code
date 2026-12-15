@@ -103,11 +103,13 @@ func emitFollowupInbox(agent, eventName string, in event.HookInput, stdout, stde
 	emit(stdout, stderr, doc)
 }
 
-// ranAside runs non-hook helper invocations: served-model lookup, subagent drawer rows, and detached capture.
+// ranAside runs non-hook helper invocations: served-model, compact command, subagent drawer rows, detached capture.
 func ranAside(args []string, stdin io.Reader, stdout, stderr io.Writer) bool {
 	switch {
 	case len(args) > 0 && args[0] == "--served-model":
 		printServedModel(stdin, stdout, stderr)
+	case len(args) > 0 && args[0] == "--compact-command":
+		printCompactCommand(stdin, stdout, stderr)
 	case len(args) > 0 && args[0] == "--subagent-statusline":
 		printSubagentStatusLine(stdin, stdout, stderr)
 	case len(args) > 1 && args[1] == detachedFlag:
@@ -148,6 +150,23 @@ func printServedModel(stdin io.Reader, stdout, stderr io.Writer) {
 	}
 	if _, served, ok := rewrite.RewriteAgentDescription(in, paths.ConfigDir(), os.Getenv); ok {
 		_, _ = fmt.Fprintln(stdout, served)
+	}
+}
+
+// printCompactCommand prints the rtk form of a Bash PreToolUse payload's command, or nothing when it runs as written.
+func printCompactCommand(stdin io.Reader, stdout, stderr io.Writer) {
+	raw, err := io.ReadAll(stdin)
+	if err != nil {
+		warn(stderr, "read stdin: %v", err)
+		return
+	}
+	in, err := engine.ParseInput(string(event.PreToolUse), raw)
+	if err != nil {
+		warn(stderr, "%v", err)
+		return
+	}
+	if line := rewrite.CompactCommand(in, rewrite.Options{}); line != "" {
+		_, _ = fmt.Fprintln(stdout, line)
 	}
 }
 
