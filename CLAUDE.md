@@ -67,7 +67,7 @@ Dispatch with the roster types in `agents/` rather than generic built-ins (`rule
   (`ctx_batch` or `run_script` with `read_only: true` for single-pass raw inspection), `claude-code graph split` +
   disjoint worktree lanes, `claude-code workflow run`, or `claude-code agents dispatch --mode goroutines` (inspect or
   toggle via `/dag [status | mode strict|advisory]`); use `verify_changes`, `fleet_sync`, and `worktree_lane`
-  (`/verify`, `/fleet`, `/lane`, `/ultra-rotate`, `@slice:<sym>`, `@impact:<target>` in `mods/`) for deterministic
+  (`/verify-changes`, `/fleet`, `/lane`, `/ultra-rotate`, `@slice:<sym>`, `@impact:<target>` in `mods/`) for deterministic
   readiness, rollout, and lane actions.
 - Keep functions <= 50 lines, files <= 1200 lines, imports <= 25, nesting <= 4. A comment is one line <= 120 chars
   directly above a declaration (or the package doc), in the language's doc form; nothing inside blocks, trailing or

@@ -968,20 +968,20 @@ const dagFlow: Mod = host => {
   )
   const verify = host.commands.register(
     {
-      name: 'verify',
+      name: 'verify-changes',
       description: 'Run touched-scope gofmt, build, vet, graph, caps, markdown, and mods checks concurrently',
       argumentHint: '[--all] [--test] [--base <ref>] [<path>...]',
     },
     async args => {
       const parsed = parseVerifyArgs(args)
-      if ('error' in parsed) return { text: `verify: ${parsed.error}` }
-      const doc = await withOpsBand(host, 'verify · running parallel readiness gate…', () =>
+      if ('error' in parsed) return { text: `verify-changes: ${parsed.error}` }
+      const doc = await withOpsBand(host, 'verify-changes · running parallel readiness gate…', () =>
         runDocument(host, ['review', 'verify', ...parsed.flags, '--format', 'json'], OPS_SCHEMAS, {
           allowNonZeroExit: true,
           timeoutMs: OPS_TIMEOUT_MS,
         }),
       )
-      return { text: doc.ok ? renderVerify(doc.value) : `verify: ${doc.error}` }
+      return { text: doc.ok ? renderVerify(doc.value) : `verify-changes: ${doc.error}` }
     },
   )
   const fleet = host.commands.register(

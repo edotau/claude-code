@@ -34,7 +34,7 @@ type CodexProjectedSkill struct {
 
 var harnessCommands = []HarnessCommand{
 	{
-		Name:         "verify",
+		Name:         "verify-changes",
 		DisplayName:  "Verify Changes",
 		Description:  "Run touched-scope gofmt, build, vet, graph check, caps, markdown, and mods checks concurrently",
 		ArgumentHint: "[--all] [--test] [--base <ref>] [<path>...]",
