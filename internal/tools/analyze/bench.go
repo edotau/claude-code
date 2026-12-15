@@ -672,19 +672,24 @@ func inconclusiveTargets(comparisons []BenchComparison) (pkgs, names []string) {
 	return pkgs, names
 }
 
+// mergeBytes adds confirmation samples; the mean moves only with enough samples for the significance test to apply.
 func (m *BenchMetric) mergeBytes(extra []float64) {
-	if len(extra) == 0 {
+	if len(extra) == 0 || len(m.SamplesBytes) == 0 {
 		return
 	}
 	samples := append(append([]float64(nil), m.SamplesBytes...), extra...)
 	if limit := 2 * maxBenchCount; len(samples) > limit {
 		samples = samples[len(samples)-limit:]
 	}
+	m.SamplesBytes = samples
+	if len(samples) < minSignificanceSamples {
+		return
+	}
 	var sum float64
 	for _, v := range samples {
 		sum += v
 	}
-	m.SamplesBytes, m.BytesPerOp = samples, int64(sum/float64(len(samples)))
+	m.BytesPerOp = int64(sum / float64(len(samples)))
 }
 
 func mergeBenchSamples(dst, extra []BenchMetric) []BenchMetric {
