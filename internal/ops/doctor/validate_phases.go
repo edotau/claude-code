@@ -74,7 +74,14 @@ func verifyPatternsPositive(code int, raw string) []string {
 		if t.Status != "passed" {
 			errs = append(errs, fmt.Sprintf("[patterns] %s: %s %s", t.Key, t.Status, t.Error))
 		}
-		outputs[t.Key] = string(t.Output)
+		var out struct {
+			Stdout string `json:"stdout"`
+		}
+		if json.Unmarshal(t.Output, &out) == nil && out.Stdout != "" {
+			outputs[t.Key] = out.Stdout
+		} else {
+			outputs[t.Key] = string(t.Output)
+		}
 	}
 	for k, want := range map[string]string{
 		"grep": "RunStream", "read": "package workflow", "glob": "bench_flow.go",
