@@ -411,7 +411,11 @@ provider to one wire shape:
 - **`opencode` (`internal/dispatch/launch/env.go`):** builds one `OPENCODE_CONFIG_CONTENT` object
   (`@ai-sdk/openai-compatible`, `options: {baseURL, apiKey: "{env:OPENCODE_API_KEY}"}`, `models: {<id>: {}}`).
 - **`copilot` (`internal/dispatch/launch/env.go`):** receives `COPILOT_PROVIDER_BASE_URL`, `COPILOT_PROVIDER_TYPE`,
-  `COPILOT_PROVIDER_WIRE_API`, `COPILOT_MODEL`, and `COPILOT_PROVIDER_BEARER_TOKEN`.
+  `COPILOT_PROVIDER_WIRE_API`, `COPILOT_MODEL`, `COPILOT_PROVIDER_BEARER_TOKEN` and the catalog's
+  `COPILOT_PROVIDER_MAX_PROMPT_TOKENS` / `MAX_OUTPUT_TOKENS`. The type follows the route's wire: `anthropic` (no wire
+  API, the proxy's Anthropic base) for Claude, `openai` + `responses` for GPT 5+, `openai` + `completions` otherwise.
+  SDK dispatches copy the same values into `sdk.ProviderConfig`. The proxy leads every context-class error with
+  `prompt is too long`, the phrase Copilot and Claude Code compact and retry on.
 
 Our harness uses the same principle in [endpoint.go](../../internal/provider/registry/endpoint.go) and
 [caller.go](../../internal/proxy/upstream/caller.go):
