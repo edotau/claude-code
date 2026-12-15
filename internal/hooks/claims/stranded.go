@@ -49,11 +49,11 @@ func isStranded(dir string, d subagents.Dispatch) bool {
 	return d.SessionID == "" || err == nil
 }
 
-// changedRecords reads the records written since this session's last scan (the first scan looks back
-// strandedWindow), then moves the scan mark to now.
+// changedRecords reads records written since the scan mark, moving it on the first scan or when a record is newer.
 func changedRecords(dir, mark string) []subagents.Dispatch {
 	since := time.Now().Add(-strandedWindow)
-	if info, err := os.Stat(mark); err == nil {
+	info, markErr := os.Stat(mark)
+	if markErr == nil {
 		since = info.ModTime()
 	}
 	now := time.Now()
@@ -62,6 +62,7 @@ func changedRecords(dir, mark string) []subagents.Dispatch {
 		return nil
 	}
 	var out []subagents.Dispatch
+	advance := markErr != nil
 	for _, e := range entries {
 		name := e.Name()
 		if !strings.HasSuffix(name, ".json") {
@@ -70,12 +71,13 @@ func changedRecords(dir, mark string) []subagents.Dispatch {
 		if info, err := e.Info(); err != nil || info.ModTime().Before(since) {
 			continue
 		}
+		advance = true
 		var d subagents.Dispatch
 		if raw, err := os.ReadFile(filepath.Join(dir, name)); err == nil && json.Unmarshal(raw, &d) == nil {
 			out = append(out, d)
 		}
 	}
-	if os.MkdirAll(filepath.Dir(mark), 0o700) == nil {
+	if advance && os.MkdirAll(filepath.Dir(mark), 0o700) == nil {
 		_ = os.WriteFile(mark, nil, 0o600)
 		_ = os.Chtimes(mark, now, now)
 	}
