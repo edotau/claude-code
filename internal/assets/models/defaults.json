@@ -61,7 +61,7 @@
     {"id": "claude-opus-4-7", "family": "claude", "tier": "deep", "wire": "anthropic", "context_window": 1000000, "max_output": 128000, "reasoning": true, "thinking": "adaptive"},
     {"id": "gpt-6-sol", "family": "gpt", "tier": "deep", "wire": "responses", "context_window": 922000, "max_output": 128000, "reasoning": true, "min_effort": "low"},
     {"id": "gpt-6-luna", "family": "gpt", "tier": "deep", "wire": "responses", "context_window": 922000, "max_output": 128000, "reasoning": true, "min_effort": "low"},
-    {"id": "gpt-5-5-pro", "family": "gpt", "tier": "deep", "wire": "responses", "context_window": 922000, "max_output": 128000, "reasoning": true, "min_effort": "low", "fixed_effort": true},
+    {"id": "gpt-5-5-pro", "family": "gpt", "tier": "deep", "wire": "responses", "context_window": 922000, "max_output": 128000, "reasoning": true, "min_effort": "medium", "fixed_effort": true},
     {"id": "glm-5-4", "family": "glm", "tier": "deep", "wire": "openai", "context_window": 1048576, "max_output": 131072, "reasoning": true},
     {"id": "claude-sonnet-4-6", "family": "claude", "tier": "standard", "wire": "anthropic", "context_window": 1000000, "max_output": 64000, "reasoning": true, "thinking": "adaptive"},
     {"id": "gemini-3-7-flash", "family": "gemini", "tier": "standard", "wire": "gemini", "context_window": 1048576, "max_output": 65536, "reasoning": true},
