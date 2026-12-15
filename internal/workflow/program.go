@@ -72,6 +72,7 @@ func CorePrograms() []*skilldoc.Doc {
 	return []*skilldoc.Doc{
 		BenchmarkProgram(),
 		DocSweepProgram(),
+		ValidateProgram(),
 	}
 }
 

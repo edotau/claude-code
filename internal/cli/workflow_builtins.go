@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/dispatch/review"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/ops/docsweep"
+	"github.com/edotau/claude-code/internal/ops/doctor"
 	"github.com/edotau/claude-code/internal/tools/analyze"
 	"github.com/edotau/claude-code/internal/tools/browser"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
@@ -174,6 +175,7 @@ func defaultWorkflowBuiltins(gb GraphBackend) *workflow.Registry {
 	registerFunctionToolBuiltin(reg, analyze.NewScanCommentsTool())
 	registerFunctionToolBuiltin(reg, analyze.NewCheckCommentsTool())
 	docsweep.RegisterBuiltins(reg, gb)
+	doctor.RegisterValidateBuiltins(reg)
 	eval.RegisterBuiltins(reg, eval.BuiltinDeps{
 		Tools:    sharedToolRegistry(),
 		Resolve:  gateway.ResolveOverlay,
@@ -193,6 +195,7 @@ func builtinWorkflowPrograms() []*skilldoc.Doc {
 		lane.CodegraphProgram(),
 		workflow.DocSweepProgram(),
 		review.EvaluateProgram(),
+		workflow.ValidateProgram(),
 	}
 }
 
