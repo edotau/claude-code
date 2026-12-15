@@ -452,6 +452,7 @@ func filterPilotRoutes(routes []validateRoute, pilot []string) []validateRoute {
 	return out
 }
 
+// resolveExtraPairs adds other agents to pool routes only; a provider route is its vendor's own login.
 func resolveExtraPairs(ctx context.Context, root string, base []validateRoute) []validateRoute {
 	used := map[string]bool{}
 	for _, rt := range base {
@@ -463,6 +464,9 @@ func resolveExtraPairs(ctx context.Context, root string, base []validateRoute) [
 	}
 	var out []validateRoute
 	for _, rt := range base {
+		if rt.Pool == "" {
+			continue
+		}
 		for _, pair := range candidates {
 			key := rt.Model + "/" + pair[0] + "/" + pair[1]
 			if used[key] {
