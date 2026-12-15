@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/proc"
-	"github.com/edotau/claude-code/internal/proxy/daemon"
 )
 
 // IPCSockEnv names the Unix socket a Pi extension dials for harness hook, tool, classify and UI calls.
@@ -98,6 +98,8 @@ type IPCMux struct {
 	started bool
 	closed  bool
 	cancel  context.CancelFunc
+	build   sync.Once
+	buildID string
 }
 
 type ipcJob struct {
@@ -314,10 +316,20 @@ func (m *IPCMux) hello() IPCHello {
 			out.Features = append(out.Features, f.name)
 		}
 	}
-	if sum, err := daemon.ExeHash(); err == nil && len(sum) >= 12 {
-		out.Build = sum[:12]
-	}
+	out.Build = m.buildID12()
 	return out
+}
+
+// buildID12 is the first 12 hex digits of this executable's SHA-256, hashed once per mux.
+func (m *IPCMux) buildID12() string {
+	m.build.Do(func() {
+		if exe, err := os.Executable(); err == nil {
+			if sum, err := fsx.SHA256File(exe); err == nil && len(sum) >= 12 {
+				m.buildID = sum[:12]
+			}
+		}
+	})
+	return m.buildID
 }
 
 // dispatch runs one op; every nil handler or handler fault answers in the fail-open shape the extension expects.
