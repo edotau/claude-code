@@ -21,14 +21,31 @@ import (
 	"github.com/edotau/claude-code/internal/provider/routing/table"
 )
 
+const liveRules = "Read-only task: do not create, edit or delete any file. Answer in at most 4 lines with file:line evidence. "
+
+var liveTasks = []string{
+	"Find one query against state/memory/memory.db that no index serves, and name the index that would.",
+	"Find one test file whose name breaks docs/reference/testing.md test file naming, or say none.",
+	"Find one test that no longer exercises the code it names (stale), or say none, and why.",
+	"Propose one missing test case for a recently changed function: its input and the expected result.",
+	"Name one function over 40 lines and how to split it into two cohesive helpers.",
+	"Find one place that reads a file on every call where a cache would serve, and how to cache it.",
+}
+
 const (
-	// liveTask is a live cell's whole prompt: one word back proves the route end to end.
-	liveTask = "Reply with the single word ok."
 	// LiveWorkers keeps the fan-out under the rate limit a workspace applies to parallel small requests.
 	LiveWorkers = 3
 	// LiveTimeout is the per-check limit doctor uses for the live matrix when --timeout is not given.
-	LiveTimeout = 4 * time.Minute
+	LiveTimeout = 20 * time.Minute
 )
+
+// loginTask is the short prompt a sign-in check sends, where only the route matters.
+const loginTask = "Reply with the single word ok."
+
+// LiveTask is cell i's read-only question; cycling by index asks every question once a run has six cells.
+func LiveTask(i int) string {
+	return liveRules + liveTasks[i%len(liveTasks)]
+}
 
 var LiveAgents = []route.AgentID{
 	route.AgentClaude, route.AgentCodex, route.AgentCopilot, route.AgentGemini, route.AgentOpencode,
@@ -40,6 +57,7 @@ type LiveCell struct {
 	Provider route.ProviderID
 	Runner   route.Runner
 	Own      route.Runner
+	Task     string
 }
 
 // OwnRunner is the agent's pinned runner where a runner default would replace it; "" leaves the choice to the planner.
@@ -73,8 +91,13 @@ func LiveFinding(ctx context.Context, self string, c LiveCell) Finding {
 	var res struct {
 		Record subagents.Dispatch `json:"record"`
 	}
+	task, timeout := loginTask, "90s"
+	if c.Task != "" {
+		task, timeout = c.Task, "180s"
+		args = append(args, "--read-only")
+	}
 	start := time.Now()
-	err := SelfJSON(ctx, self, &res, append(args, "--timeout", "90s", "--format", "json", "--", liveTask)...)
+	err := SelfJSON(ctx, self, &res, append(args, "--timeout", timeout, "--format", "json", "--", task)...)
 	took := time.Since(start).Round(100 * time.Millisecond)
 	model := res.Record.Route.DisplayModel()
 	switch {
@@ -86,7 +109,8 @@ func LiveFinding(ctx context.Context, self string, c LiveCell) Finding {
 		summary := fmt.Sprintf("%s: %s on %s", label, res.Record.Status, model)
 		return Finding{Status: StatusWarn, Summary: summary, Detail: res.Record.Error}
 	}
-	return Finding{Status: StatusOK, Summary: fmt.Sprintf("%s: ok on %s in %s", label, model, took)}
+	answer, _, _ := strings.Cut(strings.TrimSpace(res.Record.Answer), "\n")
+	return Finding{Status: StatusOK, Summary: fmt.Sprintf("%s: ok on %s in %s", label, model, took), Detail: answer}
 }
 
 // SelfJSON runs this binary and decodes its stdout; the exit code is ignored because a failed dispatch still reports.

@@ -45,7 +45,7 @@ var doctorAreas = []verb.HelpRow{
 	{Name: "decisions", Summary: "embedded System One contracts, loopback Open-Jev health and option-order stability"},
 	{Name: "git", Summary: "current branch, linked worktrees and stale lane branches"},
 	{Name: "hooks", Summary: "settings.json and agent hook files against the hook binary, a probe of each event, errors and timings"},
-	{Name: "live", Summary: "one small dispatch per agent and provider pair that has a route; the one check that starts work"},
+	{Name: "live", Summary: "one read-only code question per agent and provider pair with a route; the one check that starts work"},
 	{Name: "mcp", Summary: "Claude Code and Desktop MCP server names and transports"},
 	{Name: "prompts", Summary: "skills, rules/manifest.json and commands, rules docs"},
 	{Name: "proxy", Summary: "recorded proxy daemon, its /healthz answer and mask.sock"},

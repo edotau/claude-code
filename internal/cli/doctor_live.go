@@ -52,6 +52,9 @@ func checkLive(ctx context.Context) []doctor.Finding {
 			}
 		}
 	}
+	for i := range cells {
+		cells[i].Task = doctor.LiveTask(i)
+	}
 	out, _ := parallel.Map(ctx, doctor.LiveWorkers, cells, func(ctx context.Context, c doctor.LiveCell) (doctor.Finding, error) {
 		return doctor.LiveFinding(ctx, self, c), nil
 	})
