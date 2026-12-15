@@ -35,6 +35,7 @@ type candidate struct {
 	graph    int
 	neighbor int
 	scope    int
+	seen     bool
 }
 
 type linkRow struct {
@@ -212,8 +213,8 @@ func (s *Store) lexical(ctx context.Context, terms []string) ([]string, error) {
 	}
 	defer func() { _ = rows.Close() }()
 	out := make([]string, 0, lexLimit)
+	var p string
 	for rows.Next() {
-		var p string
 		if err := rows.Scan(&p); err != nil {
 			return nil, err
 		}
@@ -251,8 +252,8 @@ func (s *Store) fillSnippets(
 		return fmt.Errorf("bank: recall snippets: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
+	var p, snip string
 	for rows.Next() {
-		var p, snip string
 		if err := rows.Scan(&p, &snip); err != nil {
 			return err
 		}
@@ -323,11 +324,11 @@ func (s *Store) byLinks(ctx context.Context, refs []string) ([]linkRow, error) {
 	defer func() { _ = rows.Close() }()
 	var out []linkRow
 	for rows.Next() {
-		var r linkRow
+		out = append(out, linkRow{})
+		r := &out[len(out)-1]
 		if err := rows.Scan(&r.doc, &r.kind, &r.target, &r.line); err != nil {
 			return nil, err
 		}
-		out = append(out, r)
 	}
 	return out, rows.Err()
 }
@@ -367,8 +368,8 @@ func (s *Store) byScopes(ctx context.Context, req memo.RecallRequest, terms []st
 	}
 	defer func() { _ = rows.Close() }()
 	var out []scopeRow
+	var r scopeRow
 	for rows.Next() {
-		var r scopeRow
 		if err := rows.Scan(&r.doc, &r.kind); err != nil {
 			return nil, err
 		}
@@ -401,8 +402,8 @@ func (s *Store) byKeywordScopes(ctx context.Context, terms []string, category me
 	}
 	defer func() { _ = rows.Close() }()
 	var out []scopeRow
+	var r scopeRow
 	for rows.Next() {
-		var r scopeRow
 		if err := rows.Scan(&r.doc, &r.kind); err != nil {
 			return nil, err
 		}
@@ -424,11 +425,10 @@ func (s *Store) finish(
 		return 0, fmt.Errorf("bank: read recalled notes: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	kept := make(map[string]bool, len(cands))
+	var p, name, desc, typ, cat string
+	var modNS, size int64
+	var isStale, otherRepo, matchRepo, matchProj bool
 	for rows.Next() {
-		var p, name, desc, typ, cat string
-		var modNS, size int64
-		var isStale, otherRepo, matchRepo, matchProj bool
 		if err := rows.Scan(&p, &name, &desc, &typ, &cat, &modNS, &size, &isStale, &otherRepo, &matchRepo, &matchProj); err != nil {
 			return 0, err
 		}
@@ -436,7 +436,7 @@ func (s *Store) finish(
 		have.hit.Name, have.hit.Description, have.typ, have.modNS, have.hit.Size, have.hit.Stale = name, desc, memo.NoteType(typ), modNS, size, isStale
 		chosenCat, matchesExplicit := selectDocCategory(cat, req.Category, inferred)
 		have.hit.Category = chosenCat
-		kept[p] = true
+		have.seen = true
 		if (otherRepo && req.Repo != "") || (req.Category.IsValid() && !matchesExplicit) {
 			delete(cands, p)
 			continue
@@ -450,8 +450,8 @@ func (s *Store) finish(
 			have.scope += scopeBoost(req, matchRepo, matchProj) + categoryBoost(req.Category, inferred, have.hit.Category)
 		}
 	}
-	for p := range cands {
-		if !kept[p] {
+	for p, c := range cands {
+		if !c.seen {
 			delete(cands, p)
 		}
 	}
@@ -674,8 +674,8 @@ func (s *Store) semanticDocRows(ctx context.Context, repo string) ([]semDocRow, 
 	}
 	defer func() { _ = rows.Close() }()
 	var out []semDocRow
+	var p, name, desc string
 	for rows.Next() {
-		var p, name, desc string
 		if err := rows.Scan(&p, &name, &desc); err != nil {
 			return nil, err
 		}
@@ -815,8 +815,8 @@ func (s *Store) NoteTexts(ctx context.Context, paths []string) (map[string]NoteT
 		return nil, fmt.Errorf("bank: read note texts: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
+	var p, hash, name, desc, body string
 	for rows.Next() {
-		var p, hash, name, desc, body string
 		if err := rows.Scan(&p, &hash, &name, &desc, &body); err != nil {
 			return nil, fmt.Errorf("bank: scan note text: %w", err)
 		}

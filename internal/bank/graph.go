@@ -134,8 +134,8 @@ func (s *Store) loadSeedLinks(ctx context.Context, seeds []string) (map[string][
 	outNotes := map[string][]string{}
 	seenCode := map[codeTarget]bool{}
 	var code []codeTarget
+	var doc, kind, target string
 	for rows.Next() {
-		var doc, kind, target string
 		if err := rows.Scan(&doc, &kind, &target); err != nil {
 			return nil, nil, err
 		}
@@ -171,8 +171,8 @@ func (s *Store) loadSeedTargets(ctx context.Context, seeds []string) ([]string, 
 			targets = append(targets, t)
 		}
 	}
+	var p, name string
 	for rows.Next() {
-		var p, name string
 		if err := rows.Scan(&p, &name); err != nil {
 			return nil, nil, err
 		}
@@ -208,8 +208,8 @@ func (s *Store) queryOutgoingNotes(ctx context.Context, outNotes map[string][]st
 	}
 	defer func() { _ = rows.Close() }()
 	var out []neighborEdge
+	var p, name string
 	for rows.Next() {
-		var p, name string
 		if err := rows.Scan(&p, &name); err != nil {
 			return nil, err
 		}
@@ -243,8 +243,8 @@ func (s *Store) queryIncomingNotes(ctx context.Context, targets []string, nameBy
 	}
 	defer func() { _ = rows.Close() }()
 	out := make([]neighborEdge, 0, 32)
+	var doc, target string
 	for rows.Next() {
-		var doc, target string
 		if err := rows.Scan(&doc, &target); err != nil {
 			return nil, err
 		}
@@ -272,8 +272,8 @@ func (s *Store) queryCoCitedCode(ctx context.Context, code []codeTarget, seedSet
 	}
 	defer func() { _ = rows.Close() }()
 	out := make([]neighborEdge, 0, 32)
+	var e neighborEdge
 	for rows.Next() {
-		var e neighborEdge
 		if err := rows.Scan(&e.doc, &e.kind, &e.target); err != nil {
 			return nil, err
 		}
@@ -304,8 +304,8 @@ func (s *Store) loadNoteGraph(ctx context.Context) (map[string][]string, error) 
 	}
 	defer func() { _ = rows.Close() }()
 	out := map[string][]string{}
+	var doc, name string
 	for rows.Next() {
-		var doc, name string
 		if err := rows.Scan(&doc, &name); err != nil {
 			return nil, err
 		}
