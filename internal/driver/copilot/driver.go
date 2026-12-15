@@ -13,6 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
 // fleetMethod is the SDK call that starts fleet orchestration; it names the fan_out rpc switch.
@@ -106,7 +107,7 @@ func sessionConfig(spec subagents.LaunchSpec) *sdk.SessionConfig {
 		ReasoningEffort:       string(spec.Route.Effort),
 		WorkingDirectory:      spec.Workdir,
 		Streaming:             &stream,
-		OnPermissionRequest:   sdk.PermissionHandler.ApproveAll,
+		OnPermissionRequest:   permissionHandler(denyRules(spec)),
 		TrustWorkingDirectory: sdk.WorkingDirectoryTrustSession,
 		Provider:              envProvider(spec.Env),
 	}
@@ -117,6 +118,12 @@ func sessionConfig(spec subagents.LaunchSpec) *sdk.SessionConfig {
 		cfg.SystemMessage = &sdk.SystemMessageConfig{Mode: "append", Content: spec.SystemPrompt}
 	}
 	return cfg
+}
+
+// denyRules parses the deny flags the dispatch overlay put in spec.Env.
+func denyRules(spec subagents.LaunchSpec) vendorcfg.CopilotDeny {
+	flags, _ := extractDenyFlags(spec.Env)
+	return vendorcfg.ParseCopilotDeny(flags)
 }
 
 // sessionModel is the id Copilot's own catalog lists (dotted) on its native route, else the route's wire id.
