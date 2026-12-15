@@ -129,6 +129,33 @@ type ModelID string
 
 // Valid permits vendor model namespaces but rejects route prefixes and the client-only [1m] marker.
 func (id ModelID) Valid() bool {
+	if id == "" {
+		return false
+	}
+	start := 0
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		switch {
+		case c >= utf8.RuneSelf:
+			return id.validUnicode()
+		case c <= ' ' || c == '\x7f' || c == ':' || c == '@' || c == '[' || c == ']' || c == '\\':
+			return false
+		case c == '/':
+			if !id.validPart(start, i) {
+				return false
+			}
+			start = i + 1
+		}
+	}
+	return id[start:].validSegment()
+}
+
+func (id ModelID) validPart(start, end int) bool {
+	part := id[start:end]
+	return part.validSegment() && (start != 0 || !ProviderID(part).Valid())
+}
+
+func (id ModelID) validUnicode() bool {
 	if !modelText(id).plain() {
 		return false
 	}
@@ -138,8 +165,7 @@ func (id ModelID) Valid() bool {
 		case ':', '@', '·', '[', ']', '\\':
 			return false
 		case '/':
-			part := id[start:i]
-			if !part.validSegment() || (start == 0 && ProviderID(part).Valid()) {
+			if !id.validPart(start, i) {
 				return false
 			}
 			start = i + 1
@@ -185,10 +211,24 @@ type modelText string
 
 // plain requires a non-empty UTF-8 token with no whitespace or control characters.
 func (t modelText) plain() bool {
-	if t == "" || !utf8.ValidString(string(t)) {
+	if t == "" {
 		return false
 	}
-	for _, c := range t {
+	i := 0
+	for ; i < len(t); i++ {
+		if c := t[i]; c >= utf8.RuneSelf {
+			break
+		} else if c <= ' ' || c == '\x7f' {
+			return false
+		}
+	}
+	if i == len(t) {
+		return true
+	}
+	if !utf8.ValidString(string(t[i:])) {
+		return false
+	}
+	for _, c := range t[i:] {
 		if c <= ' ' || c == '\x7f' || (c >= utf8.RuneSelf && (unicode.IsSpace(c) || unicode.IsControl(c))) {
 			return false
 		}

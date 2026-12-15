@@ -278,13 +278,17 @@ func (m ModelNamingSpec) FormatServed(model ModelID) ModelID {
 		return ""
 	}
 	s := string(model)
-	if m.VersionSeparator == "." {
-		s = m.rewriteSep(s, '-', '.')
+	prefix := m.Prefix()
+	hasPrefix := prefix != ""
+	if hasPrefix && strings.HasPrefix(s, prefix) {
+		prefix = ""
 	}
-	if prefix := m.Prefix(); prefix != "" {
-		if !strings.HasPrefix(s, prefix) {
-			return ModelID(prefix + s)
-		}
+	if m.VersionSeparator == "." {
+		s = rewriteSep(prefix, s, '-', '.')
+	} else if prefix != "" {
+		s = prefix + s
+	}
+	if hasPrefix {
 		return ModelID(s)
 	}
 	if m.ServedTemplate != "" && strings.Contains(m.ServedTemplate, "{model}") {
@@ -299,10 +303,16 @@ func (m ModelNamingSpec) ParseCatalog(served ModelID) ModelID {
 		return ""
 	}
 	s := string(served)
-	if m.VersionSeparator == "." {
-		s = m.rewriteSep(s, '.', '-')
+	prefix := m.Prefix()
+	if m.VersionSeparator == "." && prefix != "" && !strings.ContainsAny(prefix, "0123456789") {
+		if rest, ok := strings.CutPrefix(s, prefix); ok && rest != "" && rest[0] != '.' {
+			return ModelID(rewriteSep("", rest, '.', '-'))
+		}
 	}
-	if prefix := m.Prefix(); prefix != "" {
+	if m.VersionSeparator == "." {
+		s = rewriteSep("", s, '.', '-')
+	}
+	if prefix != "" {
 		if rest, ok := strings.CutPrefix(s, prefix); ok && rest != "" {
 			s = rest
 		}
@@ -391,24 +401,25 @@ func (b AgentBindingSpec) IsZero() bool {
 		len(b.EnvSet) == 0 && len(b.EnvUnset) == 0 && len(b.CLIFlags) == 0 && len(b.Abilities) == 0
 }
 
-func (ModelNamingSpec) rewriteSep(id string, from, to byte) string {
-	changed := false
+func rewriteSep(prefix, id string, from, to byte) string {
+	first := -1
 	for i := 1; i+1 < len(id); i++ {
 		if id[i] == from && id[i-1] >= '0' && id[i-1] <= '9' && id[i+1] >= '0' && id[i+1] <= '9' {
-			changed = true
+			first = i
 			break
 		}
 	}
-	if !changed {
-		return id
+	if first < 0 {
+		return prefix + id
 	}
-	var stack [64]byte
+	var stack [128]byte
 	buf := stack[:0]
-	if len(id) > len(stack) {
-		buf = make([]byte, 0, len(id))
+	if len(prefix)+len(id) > len(stack) {
+		buf = make([]byte, 0, len(prefix)+len(id))
 	}
+	buf = append(buf, prefix...)
 	buf = append(buf, id...)
-	for i := 1; i+1 < len(buf); i++ {
+	for i := len(prefix) + first; i+1 < len(buf); i++ {
 		if buf[i] == from && buf[i-1] >= '0' && buf[i-1] <= '9' && buf[i+1] >= '0' && buf[i+1] <= '9' {
 			buf[i] = to
 		}
