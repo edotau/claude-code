@@ -196,22 +196,24 @@ func resolveValidateMatrix(ctx context.Context, root string) ([]validateRoute, [
 
 func pickCatalogRoutes(byModel map[string]map[string]bool) []validateRoute {
 	var cat struct {
-		Models map[string]struct {
+		Models []struct {
+			ID     string `json:"id"`
 			Family string `json:"family"`
 			Wire   string `json:"wire"`
 		} `json:"models"`
 	}
 	_ = json.Unmarshal(assets.ModelDefaults(), &cat)
-	keys := make([]string, 0, len(cat.Models))
-	for id := range cat.Models {
-		keys = append(keys, id)
-	}
-	slices.Sort(keys)
+	slices.SortFunc(cat.Models, func(a, b struct {
+		ID     string `json:"id"`
+		Family string `json:"family"`
+		Wire   string `json:"wire"`
+	}) int {
+		return strings.Compare(a.ID, b.ID)
+	})
 	counts := map[string]int{}
 	var out []validateRoute
-	for _, id := range keys {
-		m, provs := cat.Models[id], byModel[id]
-		if rt, ok := chooseModelRoute(id, m.Family, m.Wire, provs, counts); ok {
+	for _, m := range cat.Models {
+		if rt, ok := chooseModelRoute(m.ID, m.Family, m.Wire, byModel[m.ID], counts); ok {
 			out = append(out, rt)
 		}
 	}
