@@ -19,7 +19,7 @@ Current status: Features 0–11 built and live-verified across all 14 layers and
 - `agent` = vendor CLI (`claude`, `codex`, `copilot`, `gemini`, `opencode`); `pi` is a runner, never an agent.
 - `provider` = endpoint platform (`anthropic`, `openai`, `google`, `github`, `databricks`); `profile` = account under a
   provider; `model` = plain id with no route prefix.
-- `abilities` = typed capabilities (`cli:`, `mcp:`, `skill:`, `api:`, `plugin:`, `source:`) declared in
+- `abilities` = typed capabilities (`cli:`, `mcp:`, `builtin:`, `extension:`, `skill:`) declared in
   `internal/core/capability` and resolved through `internal/tools/toolset`.
 - `vault` = the single name for credential, env, and overlay storage (`store/vault`, `claude-code vault`); output
   masking is `hooks/mask` on `platform/redact` and `doctor mask`.
@@ -99,6 +99,7 @@ Dispatch with the roster types in `agents/` rather than generic built-ins (`rule
 | Check before a push | `make lint` · `make audit` |
 | Vet packages | `make vet` |
 | Run Go tests (`-race`), then `mods/` tests | `make test` (`PKGS=... TEST_FLAGS=... FILES=...`) |
+| Prove the dispatch paths on real models | `make smoke` |
 | Run Go benchmarks (`-benchmem`) | `make bench` (`BENCH_PKGS=... BENCH_FLAGS=...`) |
 | Report structure-map drift, plan index and layer findings | `make docs` (`WHAT=plan,graph` picks) |
 | Regenerate the package and layer map (`docs/reference/layers.md`) | `make docs WHAT=structure FIX=1` |
