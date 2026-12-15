@@ -280,6 +280,9 @@ func (m ModelNamingSpec) FormatServed(model ModelID) ModelID {
 	s := string(model)
 	prefix := m.Prefix()
 	hasPrefix := prefix != ""
+	if m.VersionSeparator == "." && strings.ContainsAny(prefix, "0123456789") {
+		s = m.rewriteSep("", s, '-', '.')
+	}
 	if hasPrefix && strings.HasPrefix(s, prefix) {
 		prefix = ""
 	}
