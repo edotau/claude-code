@@ -11,15 +11,17 @@ import (
 
 // line is the union of the stream-json fields this driver reads.
 type line struct {
-	Type      string  `json:"type"`
-	Subtype   string  `json:"subtype"`
-	SessionID string  `json:"session_id"`
-	Result    string  `json:"result"`
-	IsError   bool    `json:"is_error"`
-	APIStatus int     `json:"api_error_status"`
-	Usage     *usage  `json:"usage"`
-	TotalCost float64 `json:"total_cost_usd"`
-	Event     struct {
+	Type      string `json:"type"`
+	Subtype   string `json:"subtype"`
+	SessionID string `json:"session_id"`
+	Result    string `json:"result"`
+	// Structured is the report the CLI validated against --json-schema; it is the answer when present.
+	Structured json.RawMessage `json:"structured_output"`
+	IsError    bool            `json:"is_error"`
+	APIStatus  int             `json:"api_error_status"`
+	Usage      *usage          `json:"usage"`
+	TotalCost  float64         `json:"total_cost_usd"`
+	Event      struct {
 		Type  string `json:"type"`
 		Delta struct {
 			Type     string `json:"type"`
@@ -95,6 +97,9 @@ func normalize(raw []byte, now time.Time) (msgs []subagents.StreamMsg, l line, e
 			}
 		}
 	case "result":
+		if report := string(l.Structured); report != "" && report != "null" {
+			l.Result = report
+		}
 		if l.Usage != nil {
 			u := l.Usage.meter()
 			add(subagents.StreamMsg{Kind: subagents.StreamUsage, Usage: &u})

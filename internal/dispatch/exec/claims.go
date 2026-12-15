@@ -14,7 +14,7 @@ const notRun = " (not run: no command was executed)"
 
 // quietTools are the agents' tools that cannot run a command; any other tool may have run the claimed check.
 var quietTools = []string{"read", "view", "read_file", "grep", "rg", "glob", "find", "ls", "edit", "write", "patch", "apply_patch",
-	"edit_file", "file_change", "update_steps", "handback", "websearch", "webfetch", "toolsearch", "skill", "reportfindings",
+	"edit_file", "file_change", "update_steps", "handback", "websearch", "webfetch", "toolsearch", "skill", "reportfindings", "structuredoutput",
 	"ctx_search", "graph_slice"}
 
 // mayRunCommand reports a tool call that could have executed a command.

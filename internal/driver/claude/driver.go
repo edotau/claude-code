@@ -156,6 +156,9 @@ func buildArgs(spec subagents.LaunchSpec) (args, env []string, err error) {
 	if spec.SessionID != "" {
 		args = append(args, "--resume", spec.SessionID)
 	}
+	if len(spec.OutputSchema) > 0 {
+		args = append(args, "--json-schema", string(spec.OutputSchema))
+	}
 	args = appendClaudeToolFlags(args, spec)
 	env = make([]string, 0, len(spec.Env)+2)
 	for _, kv := range spec.Env {
