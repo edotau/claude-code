@@ -21,6 +21,7 @@ inputs:
   max_regress_bps: {type: int, default: 300, description: "Max tolerated regression in basis points (300 = +3.0%)"}
   track_tokens: {type: bool, default: false, description: "Track token usage metrics (tokens/op or JSON usage) and gate token regressions"}
   max_token_regress_bps: {type: int, default: 0, description: "Max tolerated token regression in basis points (0 inherits max_regress_bps when track_tokens=true)"}
+  profile: {type: string, default: "auto", enum: ["off", "auto", "deep", "ai"], description: "Distill pprof/escape/mutex/FlightRecorder and AI cache/reasoning/DAG profile cards"}
   early_stop: {type: bool, default: true, description: "Stop early when improvement falls within +/- delta_bps"}
   optimize: {type: bool, default: true, description: "Run worker optimization agent between baseline and compare"}
   eval_skills: {type: string, default: "touched", description: "Scenario eval suites: touched (skills whose metadata.paths match compare.changed_files), all, none, or skill names"}
@@ -75,9 +76,17 @@ One round runs `baseline -> optimize -> compare -> verify -> gate -> persist`:
   otherwise reports `contended: true`; the gate then says `CONTENDED`, never `REGRESSED`, and nothing is saved.
 - **Timeouts:** every `go test` and test-binary call carries its own timeout under the stage cap, so Go names a stuck
   test before the stage is killed. Pass `targets`: a full-repo compare is 37 packages and 141 benchmarks.
-- **Token tracking:** pass `--var track_tokens=true` (and optional `--var max_token_regress_bps=N`) to collect Go
+- **Token & AI profiling:** pass `--var track_tokens=true` (and optional `--var max_token_regress_bps=N`) to collect Go
   `b.ReportMetric(..., "tokens/op")` or JSON `usage`/`total_tokens` outputs from `bench_cmd` (including
   `review run --format json`, `workflow run --format json`, and `workflow eval --format json`) and gate token regressions.
+  `--var profile=auto|deep|ai|off` (default `auto`) distills differential `pprof` CPU/alloc lines, `-gcflags=-m=2`
+  escape/inliner remarks, `FlightRecorder` tail snapshots (`deep`), and AI prompt-cache bust, reasoning-bloat, and
+  DAG parallelism diagnostics into `profile_cards` for `optimize`.
+- **Multi-axis Pareto & cherry-pick:** `baseline.hotspots` surfaces leaders across all 4 axes (`ns/op`, `B/op`,
+  `allocs/op`, and `tokens/op`). Any edit that improves **at least one** axis by `>= delta_bps` while keeping every
+  other axis non-regressed (`<= max_regress_bps`) is a valid Pareto win — never require all axes to improve at once.
+  Keep edits atomic per hotspot and use `compare.cherry_pick` (`pareto_wins`, `noop_or_drag`, `keep_targets`,
+  `revert_targets`) to cherry-pick only the winning hunks and drop no-op or dragging edits.
 - **Persist:** `latest.json` is written by `persist` only after `gate.round_ok`.
 
 - **Default (`2` rounds recommended):** runs on every invocation, stopping after Round 1 if delta is already within
@@ -117,6 +126,7 @@ input_from:
   max_regress_bps: inputs.max_regress_bps
   track_tokens: inputs.track_tokens
   max_token_regress_bps: inputs.max_token_regress_bps
+  profile: inputs.profile
 output:
   lang: string
   suite: string
@@ -127,14 +137,16 @@ output:
   total_allocs_op: int
   total_tokens_op: number
   hotspots: "[]string"
+  profile_cards: "[]string"
   metrics: "[]BenchMetric"
 ```
 
 ### Step optimize: Implement optimization inferred from benchmark hotspots
 
-Inspect `baseline.hotspots`, `baseline.lang`, and `baseline.targets`. Apply one targeted, idiomatic optimization that
-reduces `ns/op`, `B/op`, or `allocs/op` without changing observable behavior or violating repo caps. Leave unrelated
-files untouched.
+Inspect `baseline.hotspots` (multi-axis `[ns,bytes,allocs,tokens]`), `baseline.profile_cards`, `baseline.lang`, and
+`baseline.targets`. Apply one atomic, isolatable optimization targeting the clearest win on *any* axis (`ns/op`,
+`B/op`, `allocs/op`, or `tokens/op`) without regressing another axis — do not require all axes to improve together, and
+never bundle unrelated tweaks whose individual impact cannot be cherry-picked cleanly. Leave unrelated files untouched.
 
 ```yaml
 key: optimize
@@ -147,6 +159,7 @@ input_from:
   lang: baseline.lang
   targets: baseline.targets
   hotspots: baseline.hotspots
+  profile_cards: baseline.profile_cards
   geomean_ns_op: baseline.geomean_ns_op
   total_bytes_op: baseline.total_bytes_op
   total_allocs_op: baseline.total_allocs_op
@@ -180,6 +193,7 @@ input_from:
   max_regress_bps: inputs.max_regress_bps
   track_tokens: inputs.track_tokens
   max_token_regress_bps: inputs.max_token_regress_bps
+  profile: inputs.profile
   timeout: inputs.timeout
   quiesce_wait: inputs.quiesce_wait
 output:
@@ -206,6 +220,7 @@ output:
   confirmed: bool
   contended: bool
   contended_reason: string
+  profile_cards: "[]string"
   metrics: "[]BenchMetric"
 ```
 

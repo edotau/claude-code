@@ -97,6 +97,7 @@ func (BenchTool) InputSchema() map[string]any {
 			"max_regress_bps":       map[string]any{"type": "integer", "description": "max tolerated regression in basis points"},
 			"track_tokens":          map[string]any{"type": "boolean", "description": "track tokens/op and gate token regressions"},
 			"max_token_regress_bps": map[string]any{"type": "integer", "description": "max tolerated token regression in basis points"},
+			"profile":               map[string]any{"type": "string", "description": "profiling mode: off|auto|deep|ai"},
 			"save":                  map[string]any{"type": "boolean", "description": "persist snapshot under state/benchmarks/"},
 			"timeout":               map[string]any{"type": "string", "description": "Go duration per go test or test-binary call"},
 			"build_base":            map[string]any{"type": "boolean", "description": "compile pre-edit test binaries, take one hotspot sample"},
@@ -127,6 +128,7 @@ type benchArgs struct {
 	MaxRegressBPS      int           `json:"max_regress_bps"`
 	TrackTokens        bool          `json:"track_tokens"`
 	MaxTokenRegressBPS int           `json:"max_token_regress_bps"`
+	Profile            string        `json:"profile"`
 	BaselineMetrics    []BenchMetric `json:"baseline_metrics"`
 	Timeout            string        `json:"timeout"`
 	BuildBase          bool          `json:"build_base"`
@@ -155,9 +157,9 @@ func (t BenchTool) Call(ctx context.Context, args map[string]any) (map[string]an
 		Targets: targets, Filter: cmp.Or(in.Filter, in.Bench), BenchTime: in.BenchTime, BenchCmd: in.BenchCmd,
 		Count: in.Count, Short: short, CompareLatest: in.CompareLatest,
 		Save: in.Save, DeltaBPS: in.DeltaBPS, MaxRegressBPS: in.MaxRegressBPS,
-		TrackTokens: in.TrackTokens, MaxTokenRegressBPS: in.MaxTokenRegressBPS, BaselineMetrics: in.BaselineMetrics,
-		Timeout: timeout, BuildBase: in.BuildBase, ChangedFiles: in.ChangedFiles, QuiesceWait: wait,
-		PersistMetrics: in.PersistMetrics, Probe: t.probe,
+		TrackTokens: in.TrackTokens, MaxTokenRegressBPS: in.MaxTokenRegressBPS, Profile: in.Profile,
+		BaselineMetrics: in.BaselineMetrics, Timeout: timeout, BuildBase: in.BuildBase, ChangedFiles: in.ChangedFiles,
+		QuiesceWait: wait, PersistMetrics: in.PersistMetrics, Probe: t.probe,
 	})
 	if err != nil {
 		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: ToolNameBench, Message: err.Error(), Inner: err}

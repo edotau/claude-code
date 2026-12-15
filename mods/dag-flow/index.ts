@@ -23,6 +23,8 @@ import {
   type ToolVerdict,
 } from '../shared/host'
 
+import { DAG_PATTERN_HINT, formatPatternAction, formatPatternTag } from './patterns'
+
 const DAG_BAND = 'dag-flow'
 const OPS_BAND = 'ops-flow'
 const DAG_SCHEMAS = [1] as const
@@ -385,17 +387,17 @@ const clipText = (text: string): string => (text.length > COMPACT_CHARS ? `${tex
 // What one run_goroutines task runs, as its tree line names it: the key, then its call, slice or script head.
 const taskText = (task: unknown): string => {
   if (!isObject(task)) return '?'
-  const slice = isObject(task['slice']) ? arr(task['slice']['targets']).map(t => str(t)).join(' ') || str(task['slice']['grep']) : ''
   const rawScript =
     str(task['script']) ||
     str(task['code']) ||
     (isObject(task['script']) ? str(task['script']['code']) || str(task['script']['script']) : '')
   const what =
     str(task['call']) ||
-    (slice !== '' ? `slice ${slice}` : '') ||
+    formatPatternAction(task) ||
     (rawScript.trim().split('\n')[0] ?? '') ||
     str(task['prompt'])
-  return clipText(`${str(task['key'], '?')}  ${what.replace(/\s+/g, ' ').trim()}`.trim())
+  const tag = formatPatternTag(task)
+  return clipText(`${str(task['key'], '?')}  ${what.replace(/\s+/g, ' ').trim()}${tag}`.trim())
 }
 
 const stepState = (status: string | undefined, call: ToolRowCall): ToolStepState => {
@@ -969,6 +971,7 @@ const graphSubmitRewriter = (host: Host, tracker: DagController): SubmitRewrite 
     parts.push(
       `<dag-enforced tier="${cx.tier}" mode="${tracker.mode()}">\n` +
         `Complexity threshold reached (${why}): execute independent lookups, slices, checks, and edits as a barrier-free DAG via mcp__harness__run_goroutines (or ctx_batch / run_script), or partition multi-package edits with claude-code graph split into disjoint worktree lanes / claude-code workflow run / agents dispatch --mode goroutines. Avoid sequential single-target loops.\n` +
+        `${DAG_PATTERN_HINT}\n` +
         `</dag-enforced>`,
     )
   }

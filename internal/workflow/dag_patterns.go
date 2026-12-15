@@ -1,0 +1,316 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"math"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+var errRaceLost = errors.New("workflow: race group already settled")
+
+// DAGMetrics summarizes concurrency efficiency, critical-path ratio, straggler skew, and pattern hits for a DAG run.
+type DAGMetrics struct {
+	TotalTaskMS    int64   `json:"total_task_ms"`
+	CriticalPathMS int64   `json:"critical_path_ms"`
+	Parallelism    float64 `json:"parallelism"`
+	CriticalRatio  float64 `json:"critical_ratio"`
+	StragglerSkew  float64 `json:"straggler_skew"`
+	StragglerKey   string  `json:"straggler_key,omitempty"`
+	DedupeHits     int     `json:"dedupe_hits,omitempty"`
+	RaceCanceled   int     `json:"race_canceled,omitempty"`
+	HedgedWins     int     `json:"hedged_wins,omitempty"`
+}
+
+type raceGroupState struct {
+	ctx    context.Context
+	cancel context.CancelCauseFunc
+	target int32
+	wins   atomic.Int32
+}
+
+type raceCoordinator struct {
+	groups map[string]*raceGroupState
+}
+
+func newRaceCoordinator[S any](parent context.Context, tasks []GoroutineTask[S]) *raceCoordinator {
+	var groups map[string]*raceGroupState
+	for _, t := range tasks {
+		name := strings.TrimSpace(t.RaceGroup)
+		if name == "" {
+			continue
+		}
+		if groups == nil {
+			groups = make(map[string]*raceGroupState)
+		}
+		need := int32(max(1, t.FirstK))
+		if existing, ok := groups[name]; ok {
+			if t.FirstK > 0 && need < existing.target {
+				existing.target = need
+			}
+			continue
+		}
+		gCtx, cancel := context.WithCancelCause(parent)
+		groups[name] = &raceGroupState{ctx: gCtx, cancel: cancel, target: need}
+	}
+	if len(groups) == 0 {
+		return nil
+	}
+	return &raceCoordinator{groups: groups}
+}
+
+func (rc *raceCoordinator) close() {
+	if rc == nil {
+		return
+	}
+	for _, g := range rc.groups {
+		g.cancel(nil)
+	}
+}
+
+func (rc *raceCoordinator) contextFor(parent context.Context, group string) context.Context {
+	if rc == nil || group == "" {
+		return parent
+	}
+	if g, ok := rc.groups[group]; ok {
+		return g.ctx
+	}
+	return parent
+}
+
+func (rc *raceCoordinator) isSettled(group string) bool {
+	if rc == nil || group == "" {
+		return false
+	}
+	g, ok := rc.groups[group]
+	return ok && g.wins.Load() >= g.target
+}
+
+func (rc *raceCoordinator) recordWin(group string) {
+	if rc == nil || group == "" {
+		return
+	}
+	g, ok := rc.groups[group]
+	if !ok {
+		return
+	}
+	if g.wins.Add(1) >= g.target {
+		g.cancel(errRaceLost)
+	}
+}
+
+func (rc *raceCoordinator) lostRace(group string, err error) bool {
+	if rc == nil || group == "" || err == nil {
+		return false
+	}
+	g, ok := rc.groups[group]
+	if !ok {
+		return false
+	}
+	return errors.Is(context.Cause(g.ctx), errRaceLost)
+}
+
+type poolTracker struct {
+	limits map[string]int
+}
+
+func newPoolTracker(raw map[string]int) *poolTracker {
+	if len(raw) == 0 {
+		return nil
+	}
+	clean := make(map[string]int, len(raw))
+	for k, v := range raw {
+		if name := strings.TrimSpace(k); name != "" && v > 0 {
+			clean[name] = v
+		}
+	}
+	if len(clean) == 0 {
+		return nil
+	}
+	return &poolTracker{limits: clean}
+}
+
+func poolAllows[S any](pt *poolTracker, pool string, tasks []GoroutineTask[S], states []uint8, staged []int) bool {
+	if pt == nil || pool == "" {
+		return true
+	}
+	capPool, ok := pt.limits[pool]
+	if !ok || capPool <= 0 {
+		return true
+	}
+	active := 0
+	for i, st := range states {
+		if st == nodeRunning && tasks[i].Pool == pool {
+			active++
+		}
+	}
+	for _, idx := range staged {
+		if tasks[idx].Pool == pool {
+			active++
+		}
+	}
+	return active < capPool
+}
+
+type hedgeResult struct {
+	val    any
+	err    error
+	backup bool
+}
+
+func runHedgedFunc(
+	ctx context.Context, delay time.Duration, primary, backup ConcurrentTaskFunc, in ConcurrentTaskInput,
+) (any, bool, error) {
+	if delay <= 0 {
+		val, err := primary(ctx, in)
+		return val, false, err
+	}
+	if backup == nil {
+		backup = primary
+	}
+	pCtx, cancelP := context.WithCancel(ctx)
+	defer cancelP()
+	bCtx, cancelB := context.WithCancel(ctx)
+	defer cancelB()
+	ch := make(chan hedgeResult, 2)
+	go func() {
+		v, err := primary(pCtx, in)
+		ch <- hedgeResult{val: v, err: err}
+	}()
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case r := <-ch:
+		return r.val, false, r.err
+	case <-timer.C:
+		return awaitHedgedPair(bCtx, cancelP, cancelB, ch, backup, in)
+	}
+}
+
+func awaitHedgedPair(
+	bCtx context.Context, cancelP, cancelB context.CancelFunc,
+	ch chan hedgeResult, backup ConcurrentTaskFunc, in ConcurrentTaskInput,
+) (any, bool, error) {
+	go func() {
+		v, err := backup(bCtx, in)
+		ch <- hedgeResult{val: v, err: err, backup: true}
+	}()
+	first := <-ch
+	if first.err == nil {
+		cancelLoser(first.backup, cancelP, cancelB)
+		return first.val, first.backup, nil
+	}
+	second := <-ch
+	if second.err == nil {
+		cancelLoser(second.backup, cancelP, cancelB)
+		return second.val, second.backup, nil
+	}
+	if !first.backup {
+		return first.val, false, first.err
+	}
+	return second.val, false, second.err
+}
+
+func cancelLoser(backupWon bool, cancelP, cancelB context.CancelFunc) {
+	if backupWon {
+		cancelP()
+		return
+	}
+	cancelB()
+}
+
+func computeDAGMetrics[S any](
+	topo *dagTopology, settled []GoroutineTaskResult[S], wallMS int64, dedupeHits, raceCanceled, hedgedWins int,
+) DAGMetrics {
+	m := DAGMetrics{DedupeHits: dedupeHits, RaceCanceled: raceCanceled, HedgedWins: hedgedWins}
+	if len(settled) == 0 {
+		return m
+	}
+	n := len(settled)
+	if topo != nil && len(topo.keys) > n {
+		n = len(topo.keys)
+	}
+	durs := make([]int64, n)
+	samples := make([]int64, 0, len(settled))
+	var maxDur int64
+	for _, r := range settled {
+		ms := r.Duration.Milliseconds()
+		if r.Index >= 0 && r.Index < len(durs) {
+			durs[r.Index] = ms
+		}
+		m.TotalTaskMS += ms
+		if r.Duration > 0 {
+			samples = append(samples, ms)
+		}
+		if ms > maxDur {
+			maxDur, m.StragglerKey = ms, r.Key
+		}
+	}
+	m.CriticalPathMS = criticalPathDuration(topo, durs)
+	denom := float64(max(int64(1), wallMS))
+	m.Parallelism = roundMetric2(float64(m.TotalTaskMS) / denom)
+	m.CriticalRatio = roundMetric2(float64(m.CriticalPathMS) / denom)
+	if len(samples) > 0 && maxDur > 0 {
+		med := medianInt64(samples)
+		m.StragglerSkew = roundMetric2(float64(maxDur) / float64(max(int64(1), med)))
+	}
+	return m
+}
+
+func criticalPathDuration(topo *dagTopology, durs []int64) int64 {
+	if topo == nil || len(topo.parents) == 0 {
+		var best int64
+		for _, d := range durs {
+			best = max(best, d)
+		}
+		return best
+	}
+	memo := make([]int64, len(topo.parents))
+	seen := make([]bool, len(topo.parents))
+	var solve func(int) int64
+	solve = func(i int) int64 {
+		if seen[i] {
+			return memo[i]
+		}
+		seen[i] = true
+		var up int64
+		for _, p := range topo.parents[i] {
+			up = max(up, solve(p))
+		}
+		if i < len(durs) {
+			memo[i] = up + durs[i]
+		} else {
+			memo[i] = up
+		}
+		return memo[i]
+	}
+	var best int64
+	for i := range topo.parents {
+		best = max(best, solve(i))
+	}
+	return best
+}
+
+func medianInt64(xs []int64) int64 {
+	cp := slices.Clone(xs)
+	slices.Sort(cp)
+	mid := len(cp) / 2
+	if len(cp)%2 == 1 {
+		return cp[mid]
+	}
+	return (cp[mid-1] + cp[mid]) / 2
+}
+
+func roundMetric2(v float64) float64 {
+	return math.Round(v*100) / 100
+}
+
+type concurrentRuntime struct {
+	outMu      sync.RWMutex
+	dedupeHits atomic.Int32
+	hedgedWins atomic.Int32
+}

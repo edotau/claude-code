@@ -8,8 +8,9 @@ import (
 )
 
 const dagBlockBody = "Execute independent shell/tool/slice steps as a barrier-free slot-filling DAG via " +
-	"run_goroutines (declaring key + optional after/owns, read_only: true for lookups; tasks start immediately as " +
-	"slots open and dependencies clear, with no wave barriers or subagent overhead), or use run_script " +
+	"run_goroutines (zero-fork read/grep/glob/select/slice + script/call/prompt; patterns: race_group/first_k, " +
+	"hedge_after_ms, over+select 1-turn map-reduce, trigger_rule quorum|first_success|one_failed_eager, " +
+	"reads/owns RW leases, dedupe_key:auto, pool_limits bulkheads, detach/await_id futures), or use run_script " +
 	"(read_only: true) for single-pass SQLite/JSON/multi-file aggregation. Partition multi-package edits with " +
 	"claude-code graph split into disjoint worktree lanes, or use claude-code workflow run / " +
 	"claude-code agents dispatch --mode goroutines --brief ...\n"
