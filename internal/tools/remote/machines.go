@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"sort"
@@ -26,8 +28,11 @@ type Options struct {
 	Grace          time.Duration // SIGTERM to SIGKILL wait on cancel; 0 = 2s
 }
 
-// Client runs every operation with one set of options.
-type Client struct{ opts Options }
+// Client runs every operation with one set of options; resolved caches whether each MagicDNS name resolves here.
+type Client struct {
+	opts     Options
+	resolved sync.Map
+}
 
 // New fills the defaults once so every call sees the same values.
 func New(opts Options) *Client {
@@ -56,6 +61,7 @@ type Machine struct {
 	ExitNode     bool   `json:"exit_node"`     // this node's active exit node
 	TailscaleSSH bool   `json:"tailscale_ssh"` // the node advertises Tailscale SSH host keys
 	Gateway      bool   `json:"gateway"`       // serves subnet routes or offers an exit node: network gear, not a harness host
+	Addr         string `json:"addr,omitempty"`
 }
 
 // IsWindows reports whether Tailscale tagged this node's OS as Windows.
@@ -131,8 +137,43 @@ func toMachine(n statusNode, self bool) Machine {
 	return Machine{
 		DNSName: dns, Name: name, OS: n.OS, Online: n.Online, Self: self,
 		ExitNode: n.ExitNode && !self, TailscaleSSH: len(n.SSHHostKeys) > 0,
-		Gateway: len(n.PrimaryRoutes) > 0 || n.ExitNodeOption,
+		Gateway: len(n.PrimaryRoutes) > 0 || n.ExitNodeOption, Addr: tailnetAddr(n.TailscaleIP),
 	}
+}
+
+// tailnetAddr picks the node's IPv4 tailnet address, else its first one.
+func tailnetAddr(ips []string) string {
+	for _, ip := range ips {
+		if a, err := netip.ParseAddr(ip); err == nil && a.Is4() {
+			return ip
+		}
+	}
+	if len(ips) > 0 {
+		return ips[0]
+	}
+	return ""
+}
+
+// destination ends ssh's argv; a MagicDNS name this host cannot resolve is reached by its tailnet IP instead.
+func (c *Client) destination(ctx context.Context, m Machine) []string {
+	if m.Addr == "" || c.resolves(ctx, m.DNSName) {
+		return []string{"--", m.DNSName}
+	}
+	return []string{"-o", "HostKeyAlias=" + m.DNSName, "--", m.Addr}
+}
+
+// resolves reports false only for a definite not-found answer, so a slow resolver keeps the MagicDNS name.
+func (c *Client) resolves(ctx context.Context, name string) bool {
+	if v, ok := c.resolved.Load(name); ok {
+		return v.(bool)
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.opts.ConnectTimeout)
+	defer cancel()
+	_, err := net.DefaultResolver.LookupHost(ctx, name)
+	dnsErr, isDNS := errors.AsType[*net.DNSError](err)
+	ok := err == nil || !isDNS || !dnsErr.IsNotFound
+	c.resolved.Store(name, ok)
+	return ok
 }
 
 func (c *Client) tailscaleBinary() (string, error) {

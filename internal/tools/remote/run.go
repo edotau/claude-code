@@ -57,7 +57,7 @@ func (c *Client) run(ctx context.Context, m Machine, extra, argv []string, s Str
 		far := append([]string{"sh", "-c", orphanGuard, "sh"}, argv...)
 		remoteCmd = shell.Join(far)
 	}
-	args := append(append(c.batchArgs(), extra...), "--", m.DNSName, remoteCmd)
+	args := append(append(append(c.batchArgs(), extra...), c.destination(ctx, m)...), remoteCmd)
 	return c.runSSH(ctx, m, args, s)
 }
 
@@ -120,7 +120,8 @@ func (c *Client) Harness(ctx context.Context, m Machine, s Streams, args ...stri
 // Attach returns the argv, binary first, that attaches a terminal to a tmux session on m; the caller execs it.
 func (c *Client) Attach(m Machine, session string) []string {
 	remote := shell.Join([]string{"tmux", "attach-session", "-t", session})
-	return []string{c.opts.SSH, "-t", "-o", c.connectTimeout(), "--", m.DNSName, remote}
+	argv := append([]string{c.opts.SSH, "-t", "-o", c.connectTimeout()}, c.destination(context.Background(), m)...)
+	return append(argv, remote)
 }
 
 // batchArgs never prompts: a password or unknown host key fails with ssh's reason instead.

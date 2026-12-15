@@ -37,8 +37,8 @@ func (c *Client) OpenURLForward(
 		errOut = io.MultiWriter(errBuf, stderr)
 	}
 	spec := strconv.Itoa(port) + ":127.0.0.1:" + strconv.Itoa(port)
-	args := append(c.batchArgs(), "-o", "ExitOnForwardFailure=yes", "-R", spec, "--", m.DNSName,
-		openURLRemoteCommand(m, authURL))
+	args := append(append(c.batchArgs(), "-o", "ExitOnForwardFailure=yes", "-R", spec), c.destination(ctx, m)...)
+	args = append(args, openURLRemoteCommand(m, authURL))
 	ch, err := c.spawn(subCtx, args, Streams{Stdin: pr, Stderr: errOut})
 	if err != nil {
 		_ = pw.Close()
