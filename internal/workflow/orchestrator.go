@@ -947,7 +947,8 @@ func finishParallel[S any](
 		var mErr error
 		merged, mErr = cfg.Merge(base, results)
 		if mErr != nil {
-			return merged, fmt.Errorf("parallel orchestrator %q merge: %w", name, mErr)
+			errs = append(errs, fmt.Errorf("parallel orchestrator %q merge: %w", name, mErr))
+			return merged, errors.Join(errs...)
 		}
 	} else {
 		for _, r := range results {

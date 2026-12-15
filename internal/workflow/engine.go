@@ -584,6 +584,21 @@ func rollupMeters(stages []StageReport) (meter.Usage, meter.Spend) {
 	return usage, spend
 }
 
+func accumulateRetryMeters(result, previous StageReport) StageReport {
+	usage, spend := rollupMeters([]StageReport{previous})
+	if usage == (meter.Usage{}) && spend == (meter.Spend{}) {
+		return result
+	}
+	var completion subagents.Completion
+	if result.Completion != nil {
+		completion = *result.Completion
+	}
+	completion.Usage = completion.Usage.Add(usage)
+	completion.Spend = completion.Spend.Add(spend)
+	result.Completion = &completion
+	return result
+}
+
 func (r *execution) runStage(ctx context.Context, st skilldoc.Stage) StageReport {
 	if err := ctx.Err(); err != nil {
 		return failedStage(st.Key, err, true)
@@ -608,7 +623,7 @@ func (r *execution) runStage(ctx context.Context, st skilldoc.Stage) StageReport
 	var result StageReport
 	retries := r.stageRetries(st)
 	for attempt := 0; ; attempt++ {
-		result = r.invoke(sctx, st)
+		result = accumulateRetryMeters(r.invoke(sctx, st), result)
 		if attempt >= retries || retryFinished(result, sctx) || !r.cooldown(sctx, st.Key, attempt) {
 			break
 		}

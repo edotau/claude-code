@@ -183,7 +183,7 @@ func runWithRetries[S any](
 		case <-timer.C:
 		case <-ctx.Done():
 			timer.Stop()
-			return out, attempt, ctx.Err()
+			return out, attempt, errors.Join(err, ctx.Err())
 		}
 	}
 	return out, capped + 1, err

@@ -23,7 +23,11 @@ func CompileProgram(doc *skilldoc.Doc) (*skilldoc.Doc, error) {
 		return nil, err
 	}
 	if findings := doc.Validate(); len(findings) > 0 {
-		return nil, fmt.Errorf("workflow program %q invalid: %s", doc.Name, findings[0].Msg)
+		messages := make([]string, len(findings))
+		for i, finding := range findings {
+			messages[i] = finding.Msg
+		}
+		return nil, fmt.Errorf("workflow program %q invalid: %s", doc.Name, strings.Join(messages, "; "))
 	}
 	return doc, nil
 }

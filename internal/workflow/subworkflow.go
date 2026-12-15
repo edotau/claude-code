@@ -69,7 +69,7 @@ func (s *subWorkflowStep[In, Out]) Run(ctx context.Context, b Brief[In]) (Result
 		}
 		return Result[Out]{
 			Status: status.ResultFailed,
-			Err:    &subagents.DispatchError{Kind: status.ErrFatal, Message: subErr.Error()},
+			Err:    &subagents.DispatchError{Kind: status.ErrFatal, Message: subErr.Error(), Cause: subErr},
 		}, nil
 	}
 	vars, err := s.toVars(b.Input)
@@ -81,14 +81,15 @@ func (s *subWorkflowStep[In, Out]) Run(ctx context.Context, b Brief[In]) (Result
 	res := Result[Out]{Status: mapWorkStatus(rep.Status), Done: rep.Status == status.WorkPassed}
 	if err != nil || rep.Status == status.WorkFailed || rep.Status == status.WorkCanceled {
 		res.Status = status.ResultFailed
-		msg := firstStageError(rep, err)
-		res.Err = &subagents.DispatchError{Kind: status.ErrFatal, Message: msg}
+		cause := stageErrors(rep, err)
+		res.Err = &subagents.DispatchError{Kind: status.ErrFatal, Cause: cause,
+			Message: strings.ReplaceAll(cause.Error(), "\n", "; ")}
 		return res, nil
 	}
 	out, decErr := s.fromReport(rep)
 	if decErr != nil {
 		res.Status = status.ResultFailed
-		res.Err = &subagents.DispatchError{Kind: status.ErrSchema, Message: decErr.Error()}
+		res.Err = &subagents.DispatchError{Kind: status.ErrSchema, Message: decErr.Error(), Cause: decErr}
 		return res, nil
 	}
 	res.Output = out
@@ -215,16 +216,11 @@ func mapWorkStatus(st status.WorkStatus) status.ResultStatus {
 	}
 }
 
-func firstStageError(rep RunReport, err error) string {
-	for _, st := range rep.Stages {
-		if st.Error != "" {
-			return st.Key + ": " + st.Error
-		}
+func stageErrors(rep RunReport, err error) error {
+	if _, joined := reportStatus(rep.Stages, true); joined != nil {
+		return joined
 	}
-	if err != nil {
-		return err.Error()
-	}
-	return "workflow failed"
+	return cmp.Or(err, errors.New("workflow failed"))
 }
 
 // SubWorkflowStats reports execution metrics and hierarchical coordinates of a SubWorkflow[S].
@@ -405,7 +401,7 @@ func (sw *SubWorkflow[S]) Run(ctx context.Context, b Brief[S]) (Result[S], error
 		return Result[S]{
 			Output: out,
 			Status: status.ResultFailed,
-			Err:    &subagents.DispatchError{Kind: status.ErrFatal, Message: err.Error()},
+			Err:    &subagents.DispatchError{Kind: status.ErrFatal, Message: err.Error(), Cause: err},
 		}, nil
 	}
 	return Result[S]{Output: out, Status: status.ResultOK, Done: true}, nil

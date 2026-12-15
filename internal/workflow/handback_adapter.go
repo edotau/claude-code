@@ -47,7 +47,7 @@ func (r *execution) agent(ctx context.Context, st skilldoc.Stage, item *Slice) S
 	for attempt := range 2 {
 		spec.Trace.Dispatch = dispatchID(spec.Route.Agent)
 		completion, err := r.runAgentStep(ctx, st.Key, model, spec)
-		result = r.accept(ctx, st, completion, err)
+		result = accumulateRetryMeters(r.accept(ctx, st, completion, err), result)
 		if result.Model == "" {
 			result.Model = model
 		}
@@ -134,6 +134,9 @@ func runnerFailure(key string, c subagents.Completion, err error) StageReport {
 	state := CompletionStatus(c, err)
 	if err == nil {
 		err = fmt.Errorf("runner ended %s: %s", c.Status, c.Error)
+		if state == status.WorkCanceled {
+			err = fmt.Errorf("%w: %w", err, context.Canceled)
+		}
 	}
 	result := failedStage(key, err, true)
 	result.Status, result.Model, result.Completion = state, c.Route.DisplayModel(), &c

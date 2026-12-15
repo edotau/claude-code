@@ -28,7 +28,6 @@ type Transition struct {
 	To          status.WorkStatus     `json:"to"`
 	By          subagents.Actor       `json:"by"`
 	Why         string                `json:"why,omitempty"`
-	SHA         string                `json:"sha,omitempty"`
 	Completion  *subagents.Completion `json:"completion,omitempty"`
 	Disposition status.Disposition    `json:"disposition,omitempty"`
 	Runner      *ResumeRunner         `json:"runner,omitempty"`

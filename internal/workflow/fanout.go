@@ -260,6 +260,7 @@ func (r *execution) forSlice(item Slice) *execution {
 	child.scope["inputs"] = map[string]any(child.inputs)
 	child.base = r.base
 	child.base.Workdir = item.Workdir
+	child.root = item.Workdir
 	child.base.Abilities = append(slices.Clone(r.base.Abilities), subagents.AbilityPlan{
 		Ability: subagents.AbilityFanOut, Asked: subagents.ViaHarness, Used: subagents.ViaHarness, Applied: true})
 	return &child
@@ -339,7 +340,7 @@ func (r *execution) sliceAgent(ctx context.Context, st skilldoc.Stage, item Slic
 	var result StageReport
 	retries := r.retryLimit(st)
 	for attempt := 0; ; attempt++ {
-		result = r.agent(ctx, st, &item)
+		result = accumulateRetryMeters(r.agent(ctx, st, &item), result)
 		if attempt >= retries || retryFinished(result, ctx) || !r.cooldown(ctx, item.Key, attempt) {
 			break
 		}
@@ -391,7 +392,7 @@ func (r *execution) postOrder(ctx context.Context, st skilldoc.Stage) StageRepor
 		worker.Key = item.Key
 		result.Workers = append(result.Workers, worker)
 		if worker.Status != status.WorkPassed {
-			result.Status, result.Error = worker.Status, worker.Error
+			result.Status, result.Error, result.Cause = worker.Status, worker.Error, worker.Cause
 			break
 		}
 	}

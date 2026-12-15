@@ -428,7 +428,7 @@ func rememberConcurrentOutput(ctx context.Context, caps *HandlerCapabilities, ke
 func cloneConcurrentState(st ConcurrentState) ConcurrentState {
 	if st.rt != nil {
 		return ConcurrentState{
-			Vars:    st.Vars,
+			Vars:    cloneVars(st.Vars),
 			Outputs: st.Outputs,
 			caps:    st.caps,
 			rt:      st.rt,

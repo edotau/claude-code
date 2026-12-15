@@ -15,12 +15,16 @@ type DispatchError struct {
 	ID      ids.DispatchID   `json:"id"`
 	Kind    status.ErrorKind `json:"kind"`
 	Message string           `json:"message"`
+	Cause   error            `json:"-"`
 }
 
 // Error renders the failure as one line.
 func (e *DispatchError) Error() string {
 	return "dispatch " + string(e.ID) + ": " + string(e.Kind) + ": " + e.Message
 }
+
+// Unwrap returns the typed error behind the failure, kept in process only.
+func (e *DispatchError) Unwrap() error { return e.Cause }
 
 // ConflictHunk is one hunk of a patch that did not apply.
 type ConflictHunk struct {

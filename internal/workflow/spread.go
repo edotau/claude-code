@@ -785,6 +785,7 @@ func (p *poolRun[T]) schedule() (poolDone[T], bool, error) {
 		}
 		if p.halted || p.fanCtx.Err() != nil {
 			p.markCanceled(idx, cmp.Or(p.fanCtx.Err(), context.Canceled))
+			p.blockSubtree(idx, p.g.topo.keys[idx])
 			continue
 		}
 		if p.running+len(p.readyBuf) < p.limit {
