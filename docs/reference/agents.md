@@ -210,8 +210,9 @@ The status line is the harness's own: sync writes `statusLine` as `{type: "comma
 statusline"}` unless the file already names another command, and `claude-code statusline` reads Copilot's live
 usage from `context_window.current_context_tokens` and `current_context_used_percentage` (its `total_*` fields stay 0).
 
-Declared gaps: prompt
-files are not read by the CLI; `mods/` plugins need Claude Code's hook module; `permissions.ask` has no launch flag.
+Declared gaps: prompt files are not read by the CLI; `mods/` plugins need Claude Code's hook module;
+`permissions.ask` has no launch flag, so outside allow-all an ask row prompts only because it is not allowed. SDK
+dispatches enforce `permissions.deny` in the session's permission handler (`HARNESS_COPILOT_DENY_FLAGS`).
 
 ### OpenCode and the Pi runner
 
