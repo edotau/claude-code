@@ -21,6 +21,7 @@ import {
   type ToolRewrite,
   type ToolVerdict,
 } from '../shared/host'
+import { GOROUTINES_OUTPUT_BYTES, GOROUTINES_TASK_SCHEMA } from '../shared/pi_tools'
 
 const REQUEST_SCHEMA = 1
 const RESULT_SCHEMAS = [1] as const
@@ -166,52 +167,12 @@ export const GOROUTINES_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
       description: 'Failure policy across tasks (default all)',
     },
     timeout_ms: { type: 'integer', minimum: 1, maximum: MAX_SCRIPT_TIMEOUT_MS, description: 'Wall-clock limit' },
+    max_output_bytes: { type: 'integer', minimum: -1, description: GOROUTINES_OUTPUT_BYTES },
+    pool_limits: { type: 'object', description: 'Optional per-pool concurrency caps (cpu, io, proc, llm)' },
     tasks: {
       type: 'array',
-      description: 'Non-empty DAG of concurrent tasks (script, call, slice, or prompt)',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['key'],
-        properties: {
-          key: { type: 'string', description: 'Unique task key referenced by downstream after lists' },
-          after: { type: 'array', items: { type: 'string' }, description: 'Upstream task keys to wait for' },
-          owns: { type: 'array', items: { type: 'string' }, description: 'Write paths; conflicting tasks serialize' },
-          read_only: { type: 'boolean', description: 'True when the task makes no file edits' },
-          trigger_rule: {
-            type: 'string',
-            enum: ['none_failed', 'all_success', 'none_failed_min_one_success', 'all_done', 'one_failed'],
-            description: 'When task runs relative to upstream results (default none_failed)',
-          },
-          retries: { type: 'integer', minimum: 0, maximum: 5, description: 'Transient retry attempts beyond initial run' },
-          retry_delay_ms: { type: 'integer', minimum: 0, maximum: 30_000, description: 'Base backoff delay between retries in ms' },
-          language: { type: 'string', enum: LANGUAGES, description: 'Script interpreter (default bash)' },
-          script: { type: 'string', description: 'Inline script; upstream outputs arrive as JSON in CODEMODE_DEPS' },
-          code: { type: 'string', description: 'Alias for script' },
-          call: { type: 'string', description: 'Upstream MCP tool target as <server>.<tool>' },
-          args: { type: 'object', description: 'JSON arguments passed to call' },
-          slice: {
-            type: 'object',
-            additionalProperties: false,
-            description: 'In-process codegraph slice query ({ targets: [...], grep, fixed_strings, callers, max_lines, no_callers, tests })',
-            properties: {
-              targets: { type: 'array', items: { type: 'string' } },
-              target: { type: 'string' },
-              grep: { type: 'string' },
-              fixed_strings: { type: 'boolean' },
-              limit: { type: 'integer', minimum: 1 },
-              context_lines: { type: 'integer', minimum: 0 },
-              callers: { type: 'integer', minimum: 0, maximum: 50 },
-              max_lines: { type: 'integer' },
-              no_callers: { type: 'boolean' },
-              tests: { type: 'boolean' },
-            },
-          },
-          prompt: { type: 'string', description: 'Direct single-agent model prompt without spawning a CLI subagent' },
-          system_prompt: { type: 'string', description: 'Optional system prompt paired with prompt' },
-          timeout_ms: { type: 'integer', minimum: 1, maximum: MAX_SCRIPT_TIMEOUT_MS },
-        },
-      },
+      description: 'DAG of concurrent tasks, each with one of script, call, slice, read, grep, glob, select or prompt',
+      items: GOROUTINES_TASK_SCHEMA,
     },
   },
 }
@@ -579,7 +540,8 @@ const codemode: Mod = async host => {
         name: GOROUTINES_TOOL_NAME,
         description:
           'Run non-sequential tasks concurrently in Go goroutines as a barrier-free DAG inside this single agent ' +
-          '(no subagent overhead). Tasks declare key, optional after/owns, and script (reading CODEMODE_DEPS), call, slice, or prompt.',
+          '(no subagent overhead). Tasks declare key, optional after/owns, and one of script (reading CODEMODE_DEPS), call, slice, ' +
+          'read, grep, glob, select, or prompt.',
         inputSchema: GOROUTINES_TOOL_SCHEMA,
       },
       async input => {

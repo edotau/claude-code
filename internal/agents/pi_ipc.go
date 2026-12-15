@@ -79,7 +79,7 @@ func runPiTool(
 		if err := json.Unmarshal(args.Input, &req); err != nil {
 			return pi.IPCToolResult{Text: err.Error(), IsError: true}, nil
 		}
-		res, err := hub.ExecGoroutines(ctx, req)
+		res, err := hub.PreviewGoroutines(ctx, req)
 		return marshalPiToolJSON(res, err, false)
 	default:
 		if fallback != nil {

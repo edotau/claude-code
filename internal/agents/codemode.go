@@ -255,7 +255,7 @@ func runCodemodeGoroutines(ctx context.Context, spec string, streams verb.IO) in
 	opts := codemodeOptions()
 	hub := codemode.NewHub(codemode.LoadServers(ctx, cwd, nil, opts), nil, toolmcp.ManagerConfig{}, opts)
 	defer func() { _ = hub.Close() }()
-	rep, err := hub.ExecGoroutines(ctx, req)
+	rep, err := hub.PreviewGoroutines(ctx, req)
 	if err != nil {
 		return verb.FailRuntime(streams, name, err)
 	}

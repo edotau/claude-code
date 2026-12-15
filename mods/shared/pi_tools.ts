@@ -62,16 +62,21 @@ const sliceSchema = schema({
   tests: { type: 'boolean' },
 })
 
-const taskSchema = schema(
+/** The output-cap wording both run_goroutines definitions show. */
+export const GOROUTINES_OUTPUT_BYTES =
+  'Inline bytes shared by all task outputs (default 16384, -1 uncut); the rest is indexed into ctx_search'
+
+/** One run_goroutines task, shared by the Pi and Claude Code tool definitions. */
+export const GOROUTINES_TASK_SCHEMA = schema(
   {
-    key: { type: 'string' },
-    after: { type: 'array', items: { type: 'string' } },
-    owns: { type: 'array', items: { type: 'string' } },
-    reads: { type: 'array', items: { type: 'string' } },
-    read_only: { type: 'boolean' },
+    key: str('Unique task key referenced by downstream after lists'),
+    after: strs('Upstream task keys to wait for'),
+    owns: strs('Write paths; conflicting tasks serialize'),
+    reads: strs('Read paths; shared with readers, serialized around writers'),
+    read_only: bool('True when the task makes no file edits'),
     speculate: { type: 'boolean' },
     language: { type: 'string', ...LANGUAGES },
-    script: { type: 'string' },
+    script: str('Inline script; upstream outputs arrive as JSON in CODEMODE_DEPS'),
     code: { type: 'string' },
     trigger_rule: {
       type: 'string',
@@ -82,17 +87,17 @@ const taskSchema = schema(
     first_k: { type: 'integer' },
     hedge_after_ms: { type: 'integer' },
     dedupe_key: { type: 'string' },
-    over: { type: 'string' },
+    over: str('Upstream key or key.field array to fan out across; the item is $item or CODEMODE_ITEM'),
     pool: { type: 'string', enum: ['cpu', 'io', 'proc', 'llm'] },
     retries: { type: 'integer' },
     retry_delay_ms: { type: 'integer' },
-    call: { type: 'string' },
+    call: str('Upstream MCP tool target as <server>.<tool>'),
     args: { type: 'object' },
     slice: sliceSchema,
-    read: { type: 'object' },
-    grep: { type: 'object' },
-    glob: { type: 'object' },
-    select: { type: 'object' },
+    read: prop('object', '{path, start_line, end_line, max_bytes}'),
+    grep: prop('object', '{pattern, paths, fixed_strings, limit}'),
+    glob: prop('object', '{pattern, path, limit}'),
+    select: prop('object', '{from, keys, flatten, unique, non_empty} over after outputs'),
     prompt: { type: 'string' },
     system_prompt: { type: 'string' },
     timeout_ms: { type: 'integer' },
@@ -192,9 +197,10 @@ const EXEC_SPECS: readonly PiToolSpec[] = [
       pool_limits: { type: 'object', description: 'Optional per-pool concurrency caps (cpu, io, proc, llm)' },
       policy: str('Failure policy', { enum: ['all', 'fail_fast', 'best_effort'] }),
       timeout_ms: int('Overall wall-clock timeout in ms'),
+      max_output_bytes: int(GOROUTINES_OUTPUT_BYTES),
       detach: bool('Run in background and return future_id immediately'),
       await_id: str('Await a previously detached future_id'),
-      tasks: { type: 'array', items: taskSchema },
+      tasks: { type: 'array', items: GOROUTINES_TASK_SCHEMA },
     }),
     timeoutMs: 620_000,
     check: input =>

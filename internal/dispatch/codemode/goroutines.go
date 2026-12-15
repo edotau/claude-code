@@ -98,6 +98,7 @@ type GoroutinesRequest struct {
 	PoolLimits     map[string]int       `json:"pool_limits,omitempty" jsonschema:"Optional per-pool concurrency caps (e.g. cpu, io, proc, llm)"`
 	Policy         string               `json:"policy,omitempty" jsonschema:"Failure policy: all (default), fail_fast, or best_effort"`
 	TimeoutMS      int                  `json:"timeout_ms,omitempty" jsonschema:"Optional overall wall-clock timeout in milliseconds"`
+	MaxOutputBytes int                  `json:"max_output_bytes,omitempty" jsonschema:"Inline bytes shared by all task outputs (default 16384, -1 uncut); the rest is indexed into ctx_search"`
 	Detach         bool                 `json:"detach,omitempty" jsonschema:"Run asynchronously in background and return future_id immediately"`
 	AwaitID        string               `json:"await_id,omitempty" jsonschema:"Await a previously detached future_id and return its result"`
 	Tasks          []GoroutinesTaskSpec `json:"tasks,omitempty" jsonschema:"DAG of concurrent tasks (required unless await_id is set)"`
@@ -503,7 +504,7 @@ func registerGoroutinesTool(s *mcp.Server, hub *Hub) {
 	mcp.AddTool(s, tool, func(
 		ctx context.Context, _ *mcp.CallToolRequest, in GoroutinesRequest,
 	) (*mcp.CallToolResult, GoroutinesResult, error) {
-		res, err := hub.ExecGoroutines(ctx, in)
+		res, err := hub.PreviewGoroutines(ctx, in)
 		if err != nil {
 			return nil, GoroutinesResult{}, err
 		}
@@ -539,27 +540,11 @@ func formatGoroutinesResult(res GoroutinesResult) string {
 		if t.Error != "" {
 			fmt.Fprintf(&b, "error: %s\n", t.Error)
 		}
-		appendTaskSummary(&b, t.Output)
+		if text := taskText(t.Output); text != "" {
+			b.WriteString(text + "\n")
+		}
 	}
 	return strings.TrimRight(b.String(), "\n")
-}
-
-func appendTaskSummary(b *strings.Builder, out any) {
-	switch v := out.(type) {
-	case nil:
-	case ScriptResult:
-		if s := strings.TrimSpace(v.Stdout); s != "" {
-			b.WriteString(s + "\n")
-		}
-		if s := strings.TrimSpace(v.Stderr); s != "" {
-			b.WriteString("[stderr] " + s + "\n")
-		}
-	default:
-		raw, err := json.Marshal(v)
-		if err == nil && len(raw) > 0 && string(raw) != "null" {
-			b.WriteString(string(raw) + "\n")
-		}
-	}
 }
 
 func (h *Hub) handleRPCGoroutines(w http.ResponseWriter, r *http.Request) {
