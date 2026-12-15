@@ -80,10 +80,18 @@ func (t Table) normalised(n int) [][]string {
 
 var cellFlattener = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
 
+// flatten skips the replacer, which allocates even without a match, when the cell holds no line break or tab.
+func flatten(cell string) string {
+	if !strings.ContainsAny(cell, "\r\n\t") {
+		return cell
+	}
+	return cellFlattener.Replace(cell)
+}
+
 func cleanRow(row []string, n int) []string {
 	cells := make([]string, n)
 	for i := 0; i < n && i < len(row); i++ {
-		cells[i] = cellFlattener.Replace(row[i])
+		cells[i] = flatten(row[i])
 	}
 	return cells
 }
