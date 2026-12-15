@@ -3,11 +3,14 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/edotau/claude-code/internal/core/capability"
 )
 
 // argumentError is how the SDK begins the reply to a call whose arguments do not match the tool's schema.
@@ -43,6 +46,55 @@ func ExplainArguments(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
 		}
 		return out, nil
 	}
+}
+
+// SchemaTool is a function tool that also declares its arguments.
+type SchemaTool interface {
+	capability.FunctionTool
+	InputSchema() map[string]any
+}
+
+// AddFunctionTools serves harness function tools; a dot in a name becomes the underscore MCP clients accept.
+func AddFunctionTools(s *sdkmcp.Server, tools ...SchemaTool) {
+	for _, tool := range tools {
+		s.AddTool(&sdkmcp.Tool{
+			Name: strings.ReplaceAll(tool.Name(), ".", "_"), Description: tool.Spec().Description, InputSchema: tool.InputSchema(),
+		}, func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			out := &sdkmcp.CallToolResult{}
+			args, err := functionArguments(tool.InputSchema(), req.Params.Arguments)
+			if err != nil {
+				out.SetError(err)
+				return out, nil
+			}
+			res, err := tool.Call(ctx, args)
+			if err != nil {
+				out.SetError(err)
+				return out, nil
+			}
+			raw, err := json.Marshal(res)
+			if err != nil {
+				return nil, err
+			}
+			out.Content, out.StructuredContent = []sdkmcp.Content{&sdkmcp.TextContent{Text: string(raw)}}, res
+			return out, nil
+		})
+	}
+}
+
+func functionArguments(schema map[string]any, raw json.RawMessage) (map[string]any, error) {
+	args := map[string]any{}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return nil, fmt.Errorf("%s: %w", argumentError, err)
+		}
+	}
+	known, _ := schema["properties"].(map[string]any)
+	for name := range args {
+		if known[name] == nil {
+			return nil, fmt.Errorf("%s: unexpected argument %q", argumentError, name)
+		}
+	}
+	return args, nil
 }
 
 // schemaNode is the part of a JSON schema that names a tool's arguments.

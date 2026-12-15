@@ -2,15 +2,19 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/browser"
+	toolmcp "github.com/edotau/claude-code/internal/tools/mcp"
 	"github.com/edotau/claude-code/internal/tools/toolset"
 	"github.com/edotau/claude-code/internal/tools/web"
 	"github.com/edotau/claude-code/internal/verb"
@@ -48,7 +52,7 @@ func networkSpec() verb.Spec {
 			{Name: "browser", Group: "PAGES", Summary: "open a URL, list installed browsers, or probe DevTools", Run: runNetworkBrowser},
 			{Name: "fetch", Group: "PAGES", Args: "<url>", Summary: "fetch a page as plain text", Run: runNetworkFetch},
 			{Name: "research", Group: "SEARCH", Args: "<query>", Summary: "search, then fetch the top pages in parallel", Run: runNetworkResearch},
-			{Name: "websearch", Group: "SEARCH", Args: "<query>", Summary: "search the web", Run: runNetworkSearch},
+			{Name: "websearch", Group: "SEARCH", Args: "<query>", Summary: "search the web; with no query, serve search, fetch and research over MCP", Run: runNetworkSearch},
 		},
 		Notes: []string{"Reads " + tavilyKeyName + " and " + braveKeyName + " from the environment, then the vault."},
 	}
@@ -134,6 +138,9 @@ func runNetworkSearch(ctx context.Context, args []string, streams verb.IO) int {
 		return code
 	}
 	query := strings.TrimSpace(strings.Join(pos, " "))
+	if query == "" && *maxResults > 0 && pipedInput(streams.In) {
+		return serveWebTools(ctx, *provider, streams)
+	}
 	if query == "" || *maxResults <= 0 {
 		fmt.Fprintln(streams.Err, "claude-code network websearch: need a <query> and --max above 0")
 		return verb.ExitUsage
@@ -155,6 +162,31 @@ func runNetworkSearch(ctx context.Context, args []string, streams verb.IO) int {
 		return verb.WriteJSONExit(streams, resp)
 	}
 	printSearchText(streams.Out, resp)
+	return verb.ExitOK
+}
+
+// pipedInput reports that another program is on the other end of stdin, as an MCP client is.
+func pipedInput(in io.Reader) bool {
+	f, ok := in.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := f.Stat()
+	return err == nil && info.Mode()&(os.ModeNamedPipe|os.ModeSocket) != 0
+}
+
+// serveWebTools serves web search, fetch and research over stdio until the client closes it.
+func serveWebTools(ctx context.Context, provider string, streams verb.IO) int {
+	fmt.Fprintln(streams.Err, "claude-code network websearch: serving MCP on stdin; give a <query> to search once")
+	searcher, err := buildWebSearcher(ctx, provider)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code network websearch: %v\n", err)
+	}
+	s := toolmcp.NewServer("web_search", "1.0.0")
+	toolmcp.AddFunctionTools(s, web.NewSearchTool(searcher), web.NewFetchTool(nil), web.NewResearchTool(searcher, nil))
+	if err := s.Run(ctx, &mcp.StdioTransport{}); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
+		return verb.FailRuntime(streams, "network websearch", err)
+	}
 	return verb.ExitOK
 }
 
