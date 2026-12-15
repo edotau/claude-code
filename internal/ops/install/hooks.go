@@ -17,10 +17,10 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
-// AgentHooks is one agent's own hook file; claude has none here because its hooks live in settings.json.
+// AgentHooks is one agent's hook file, left out when its Home directory is absent; claude's live in settings.json.
 type AgentHooks struct {
 	Agent route.AgentID
-	Home  string // the agent's config directory; without it the machine has no such agent and the file is left out
+	Home  string
 	Path  string
 }
 
@@ -122,7 +122,7 @@ func syncAgentHooks(ctx context.Context, o Options, s *Step) error {
 	}
 	mode := os.FileMode(0o644)
 	if readErr == nil {
-		s.Status = Replace // the plan may have read the file as current before the hook binary was rebuilt
+		s.Status = Replace
 		if info, err := os.Stat(s.Path); err == nil {
 			mode = info.Mode().Perm()
 		}
@@ -138,7 +138,7 @@ func syncAgentHooks(ctx context.Context, o Options, s *Step) error {
 	return fsx.WriteAtomic(s.Path, want, mode)
 }
 
-// agentHookFile is the bytes the agent's hook file should hold, given the bytes it holds now.
+// agentHookFile is the bytes the hook file should hold given its current bytes; invalid JSON is replaced only by Force.
 func agentHookFile(ctx context.Context, o Options, h AgentHooks, have []byte) ([]byte, error) {
 	hook := o.installedPath("hookd")
 	if h.Agent == route.AgentOpencode {
@@ -151,7 +151,6 @@ func agentHookFile(ctx context.Context, o Options, h AgentHooks, have []byte) ([
 	home, _ := os.UserHomeDir()
 	command := "CLAUDE_CODE_HOOK_AGENT=" + string(h.Agent) + " " + shellPath(hook, home)
 	if len(bytes.TrimSpace(have)) > 0 && !json.Valid(have) {
-		// A file that does not parse is replaced only under Force; otherwise it is left for its owner to repair.
 		if !o.Force {
 			return nil, fmt.Errorf("%s is not valid JSON; --force replaces it", filepath.Base(h.Path))
 		}
@@ -211,15 +210,14 @@ func geminiHooks(have []byte, command string) ([]byte, error) {
 	return append(encode(doc, "", "  "), '\n'), nil
 }
 
-// copilotHooks is the whole file: this install owns it. PascalCase keys make copilot send Claude's payload shape.
+// copilotHooks is the whole file; PascalCase keys give Claude's payload shape; || true stops a missing binary denying.
 func copilotHooks(command string, events []event.HookEvent) ([]byte, error) {
 	hooks := map[string][]copilotHook{}
 	for _, ev := range events {
 		key := string(ev)
 		if ev == event.SubagentStart {
-			key = "subagentStart" // the one event copilot has no PascalCase spelling for
+			key = "subagentStart"
 		}
-		// copilot denies a tool call whose preToolUse hook exits non-zero, so a missing binary must not fail.
 		bash := command + " " + string(ev) + " || true"
 		hooks[key] = []copilotHook{{Type: "command", Bash: bash, TimeoutSec: hookTimeout(ev)}}
 	}
@@ -233,12 +231,12 @@ func copilotHooks(command string, events []event.HookEvent) ([]byte, error) {
 // errCodexLayout means hooks.json is valid JSON that codex's hook layout does not describe.
 var errCodexLayout = errors.New("hooks.json does not have codex's layout: an object whose hooks hold arrays of groups")
 
-// codexDoc is a codex hooks.json opened for an edit of the handlers that run the hook binary.
+// codexDoc is a codex hooks.json open for edit: at indexes hooks in top (-1: none); groups are foreign; order is kept.
 type codexDoc struct {
 	top    []member
-	at     int                          // index of "hooks" in top; -1 when the file has none
-	groups map[string][]json.RawMessage // per event, the groups other tools own
-	order  []string                     // event keys in file order
+	at     int
+	groups map[string][]json.RawMessage
+	order  []string
 }
 
 // codexHooks is have with every handler that runs the hook binary replaced by one group per event; others stay.
