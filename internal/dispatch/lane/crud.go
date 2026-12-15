@@ -23,7 +23,7 @@ import (
 type CreateOpts struct {
 	Repo    string             // any checkout of the target repository
 	Slug    ids.LaneName       // lane name and worktree directory name
-	Branch  string             // defaults to Slug
+	Branch  string             // defaults to WorktreePrefix + Slug
 	Base    string             // revision the branch starts at; defaults to Target
 	Target  string             // branch the lane lands on; defaults to the repository's current branch
 	Root    string             // defaults to ~/worktrees/<repo>
@@ -97,7 +97,7 @@ func planCreate(ctx context.Context, opts CreateOpts) (subagents.Lane, error) {
 		return lane, err
 	}
 	lane.Path = filepath.Join(root, string(opts.Slug))
-	lane.Branch = strings.TrimPrefix(orDefault(opts.Branch, string(opts.Slug)), "refs/heads/")
+	lane.Branch = strings.TrimPrefix(orDefault(opts.Branch, WorktreePrefix+string(opts.Slug)), "refs/heads/")
 	lane.Target = strings.TrimPrefix(opts.Target, "refs/heads/")
 	if lane.Target == "" {
 		if lane.Target, err = currentBranch(ctx, opts.Repo); err != nil {
@@ -189,10 +189,10 @@ func Remove(ctx context.Context, repo, slug string, force bool) error {
 	return dropRef(ctx, repo, MetaRef(name), oid)
 }
 
-// orphan derives the default path and branch for a lane created without a metadata ref.
+// orphan derives the default path and branch for a lane without a metadata ref; it never names the real branch.
 func orphan(repo string, lane ids.LaneName) (subagents.Lane, error) {
 	root, err := laneRoot(repo, "")
-	return subagents.Lane{Name: lane, Path: filepath.Join(root, string(lane)), Branch: string(lane)}, err
+	return subagents.Lane{Name: lane, Path: filepath.Join(root, string(lane)), Branch: WorktreePrefix + string(lane)}, err
 }
 
 // mergedOrForced refuses before any deletion when an unforced removal would strand unmerged commits.

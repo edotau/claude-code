@@ -75,7 +75,8 @@ Served across every agent via the `harness` MCP server (`claude-code agents code
   automatic formatting and lint feedback.
 - **Deterministic ops tools (`verify_changes`, `fleet_sync`, `worktree_lane`):** invoke one-call parallel readiness
   checks (`review verify`), tailnet fleet status/rollout (`remote sync`), and worktree lane CRUD/gate/land/sweep
-  (`worktree create` auto-warms a Pi worker in the new directory); in Claude Code TUI mods, `/verify-changes`, `/caps`,
+  (`worktree create` makes a real branch plus `worktree/<lane>`; ask the user `from`: main or current, never choose it;
+  it auto-warms a Pi worker in the new directory); in Claude Code TUI mods, `/verify-changes`, `/caps`,
   `/fleet`, `/lane`, `/dbx`, and `@slice:<sym>` / `@impact:<target>` submit expansion run the same verbs directly.
 
 ## Off-context indexing & search (`ctx_search`, `ctx_execute`, `ctx_batch`)

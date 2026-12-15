@@ -15,7 +15,7 @@ in tracked Markdown or per-lane JSON files. Policy (when to use a lane, wave siz
 
 | Thing | Where | Package |
 | --- | --- | --- |
-| Worktree | `~/worktrees/<repo>/<lane>` (branch defaults to `<lane>`) | `internal/dispatch/lane` |
+| Worktree | `~/worktrees/<repo>/<lane>` on branch `worktree/<lane>`; the real branch `<lane>` is in the main repository | `internal/dispatch/lane` |
 | Lane record | `refs/lanes/<lane>/meta` (JSON `subagents.Lane`) | `lane` |
 | Stacked parents | `refs/lanes/<lane>/parent` (JSON `{schema: 1, parents: [...]}`) | `internal/tools/gitx` |
 | Land queue | `refs/land-queue/<target>/<20-digit-ns>-<lane>` → lane tip OID | `gitx` |
@@ -32,6 +32,16 @@ retry.
 ## Workflow
 
 ### 1. Create (or reuse review-fix lane)
+
+New work gets two branches (owner, 2026-12-15): the **real** branch `<lane>`, created in the project's repository, and
+`worktree/<lane>`, which the worktree edits on and which lands on the real one.
+
+- **Ask the user where it starts, every time:** `--from main` (fresh from main or master) or `--from current` (head of
+  the checkout it runs in). Without `--from`, a terminal prompts; elsewhere the command and `worktree_lane` create
+  nothing and return the question. Put it to the user; never pick for them.
+- **Runs are not asked:** a worktree made under a plan, review or sweep names its branch with `--base <branch>` and
+  lands on that branch.
+- The main folder stays on its branch at creation.
 
 `lane.Create` / `Ensure` adds the worktree on a new branch at `Base` (default `Target`), optionally seeds caches,
 and writes parent/meta refs (rolling back on error). Passing `--role review`, `--reuse`, or any `*review-fix*` slug
@@ -94,10 +104,16 @@ git cat-file -p refs/lanes/<lane>/landed      # or .../ejected: the LandReceipt 
 git worktree list --porcelain -z
 ```
 
-### 8. Clean
+### 8. Review in the main folder
+
+`worktree land <lane>` checks the real branch out in the project's main folder, so the changed files are there to
+review and ship. It leaves the folder alone, and prints the command to switch, when the folder has uncommitted edits or
+is on a branch with commits the real branch lacks (`lane.Present`). Merging the real branch to main is the user's step.
+
+### 9. Clean
 
 - Pass `claude-code worktree land --clean <lane>` to remove landed lanes immediately. `lane.Remove` deletes the
-  worktree, branch, and refs (refusing unmerged/dirty trees unless `--force`).
+  worktree, its `worktree/` branch, and refs (refusing unmerged/dirty trees unless `--force`); the real branch stays.
 - `lane.Sweep` removes only merged or abandoned worktrees whose recorded owner (`PID` + start) is dead; it skips
   primary, bare, locked, unknown-owner, foreign-host, live-owner, and dirty trees. Run `--dry-run` first.
 
@@ -114,5 +130,4 @@ git worktree list --porcelain -z
   `refs/lanes/<lane>/{landed,ejected}` and the monthly JSONL log.
 - A busy leader or pool is an answer, not a failure. Do not loop waiting; the live leader lands queued work.
 - Filesystem age never implies ownership. With no recorded owner, sweep keeps the tree.
-- Use the lane name (the worktree directory name) for lane operations. The branch name can differ when `Branch` was
-  set.
+- Use the lane name (the worktree directory name) for lane operations, not the `worktree/<lane>` branch.

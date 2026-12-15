@@ -37,6 +37,7 @@ type TrainResult struct {
 	Ejected  []subagents.LandReceipt `json:"ejected,omitempty"`
 	Waiting  []ids.QueueRef          `json:"waiting,omitempty"` // queued behind an unlanded parent or a duplicate
 	Warnings []string                `json:"warnings,omitempty"`
+	Review   *Presented              `json:"review,omitempty"` // where the landed work can be reviewed
 }
 
 // trainItem is one queued lane tip taken into a batch.

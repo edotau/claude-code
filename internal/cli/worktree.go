@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -16,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/dispatch/review"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/gitx"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -33,7 +35,7 @@ func worktreeSpec() verb.Spec {
 		ValueFlags: worktreeValueFlags,
 		Commands: []verb.Command{
 			{Name: "commit", Group: "LANES", Summary: "commit every change in the lane; AI-attribution footers are rejected", Run: runWorktreeCommit},
-			{Name: "create", Group: "LANES", Summary: "add a linked worktree on a new branch and record the lane", Run: runWorktreeCreate},
+			{Name: "create", Group: "LANES", Summary: "create a real branch and a worktree on its worktree/ branch", Run: runWorktreeCreate},
 			{Name: "gate", Group: "LANES", Summary: "run build and vet readiness gate in a lane or the current checkout", Run: runWorktreeGate},
 			{Name: "remove", Group: "LANES", Summary: "delete the lane's worktree, branch and refs", Run: runWorktreeRemove},
 			{Name: "status", Group: "LANES", Summary: "list lanes with ahead, behind, dirty and queued state", Run: runWorktreeStatus, Alias: "list"},
@@ -105,7 +107,8 @@ type worktreeGateOut struct {
 
 func runWorktreeCreate(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("worktree create", flag.ContinueOnError)
-	base := fs.String("base", "", "revision the lane branch starts at (default: the current branch)")
+	from := fs.String("from", "", "where the new real branch starts: main (fresh) or current (head of this checkout)")
+	base := fs.String("base", "", "existing branch a run's worktree works under and lands on; used instead of --from")
 	root := fs.String("root", "", "directory holding lane worktrees (default: ~/worktrees/<repo>)")
 	role := fs.String("role", "", "lane role (work|collector|review; review-fix slugs default to review)")
 	reuse := fs.Bool("reuse", false, "reuse an existing open lane and fast-forward it when clean and merged")
@@ -115,7 +118,14 @@ func runWorktreeCreate(ctx context.Context, args []string, streams verb.IO) int 
 	if code != -1 {
 		return code
 	}
-	ln, reused, err := lane.CreateOrReuse(ctx, parsed.repo, parsed.pos[0], *base, *root, *role, *reuse, parents)
+	opts := lane.CreateOpts{
+		Repo: parsed.repo, Slug: ids.LaneName(parsed.pos[0]), Base: *base, Root: *root,
+		Role: subagents.LaneRole(strings.TrimSpace(*role)), Reuse: *reuse,
+	}
+	for _, parent := range parents {
+		opts.Parents = append(opts.Parents, ids.LaneName(parent))
+	}
+	ln, reused, err := startLane(ctx, opts, subagents.LaneStart(strings.ToLower(strings.TrimSpace(*from))), streams)
 	if err != nil {
 		return verb.FailRuntime(streams, "worktree create", err)
 	}
@@ -127,9 +137,30 @@ func runWorktreeCreate(ctx context.Context, args []string, streams verb.IO) int 
 	if reused {
 		action = "reused"
 	}
-	fmt.Fprintf(streams.Out, "%s lane %s\n  path:   %s\n  branch: %s\n  target: %s\n  base:   %s\n",
+	fmt.Fprintf(streams.Out, "%s lane %s\n  path:        %s\n  works on:    %s\n  real branch: %s\n  started at:  %s\n",
 		action, ln.Name, ln.Path, ln.Branch, ln.Target, ln.Base)
 	return verb.ExitOK
+}
+
+// startLane asks at a terminal when the start is missing; elsewhere the question is the error, for the caller to relay.
+func startLane(
+	ctx context.Context, opts lane.CreateOpts, from subagents.LaneStart, streams verb.IO,
+) (subagents.Lane, bool, error) {
+	ln, reused, err := lane.Start(ctx, opts, from)
+	var need *lane.NeedStartError
+	if !errors.As(err, &need) {
+		return ln, reused, err
+	}
+	in, ok := streams.In.(*os.File)
+	if !ok || !textx.IsTerminal(in.Fd()) {
+		return ln, false, fmt.Errorf("%w\nask the user, then pass --from main or --from current", err)
+	}
+	fmt.Fprintf(streams.Err, "%s\nmain or current? ", need.Choice.Question())
+	answer, readErr := bufio.NewReader(in).ReadString('\n')
+	if from = subagents.LaneStart(strings.ToLower(strings.TrimSpace(answer))); from == "" {
+		return ln, false, errors.Join(errors.New("no start chosen; nothing was created"), readErr)
+	}
+	return lane.Start(ctx, opts, from)
 }
 
 func runWorktreeStatus(ctx context.Context, args []string, streams verb.IO) int {
@@ -379,6 +410,9 @@ func runWorktreeLand(ctx context.Context, args []string, streams verb.IO) int {
 	if err == nil {
 		releaseHeldFixes(ctx, parsed.repo, result.Before, result.After, streams.Err)
 	}
+	if err == nil && laneName != "" && opts.Target == laneName {
+		lane.PresentLanded(ctx, parsed.repo, ids.LaneName(laneName), &result)
+	}
 	if err == nil && *clean {
 		lane.CleanLanded(ctx, parsed.repo, result.Landed, &result.Warnings)
 	}
@@ -424,6 +458,9 @@ func writeLandResult(w io.Writer, result lane.TrainResult) {
 	}
 	for _, ref := range result.Waiting {
 		fmt.Fprintf(w, "  waiting %s\n", ref.Lane())
+	}
+	if result.Review != nil {
+		fmt.Fprintln(w, "  "+result.Review.Text())
 	}
 	for _, warning := range result.Warnings {
 		fmt.Fprintf(w, "warning: %s\n", warning)

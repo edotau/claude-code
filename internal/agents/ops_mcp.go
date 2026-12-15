@@ -9,6 +9,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/codemode"
 	"github.com/edotau/claude-code/internal/dispatch/lane"
 	"github.com/edotau/claude-code/internal/dispatch/review"
@@ -35,7 +36,8 @@ type mcpFleetSyncArgs struct {
 type mcpWorktreeLaneArgs struct {
 	Action  string `json:"action" jsonschema:"Action: status, create, gate, land, or sweep"`
 	Lane    string `json:"lane,omitempty" jsonschema:"Lane slug (required for create; optional for gate/land)"`
-	Base    string `json:"base,omitempty" jsonschema:"Base branch/revision for create"`
+	From    string `json:"from,omitempty" jsonschema:"create: where the new real branch starts, main (fresh) or current (head of this checkout). Ask the user; never choose for them"`
+	Base    string `json:"base,omitempty" jsonschema:"create: existing branch a run's worktree works under and lands on, instead of from"`
 	Reuse   bool   `json:"reuse,omitempty" jsonschema:"Reuse an existing clean lane on create"`
 	Message string `json:"message,omitempty" jsonschema:"Commit message before landing on action=land"`
 	Clean   bool   `json:"clean,omitempty" jsonschema:"Remove landed lane worktrees immediately on action=land"`
@@ -156,25 +158,22 @@ func mcpLaneCreate(ctx context.Context, repo string, in mcpWorktreeLaneArgs) (mc
 		return mcpLaneResult{}, errors.New("worktree_lane create: lane slug is required")
 	}
 	opts := lane.CreateOpts{Repo: repo, Slug: ids.LaneName(slug), Base: in.Base, Reuse: in.Reuse}
-	var (
-		ln     any
-		path   string
-		branch string
-		err    error
-	)
-	if in.Reuse {
-		got, reused, e := lane.Ensure(ctx, opts)
-		ln, path, branch, err = map[string]any{"lane": got, "reused": reused}, got.Path, got.Branch, e
-	} else {
-		got, e := lane.Create(ctx, opts)
-		ln, path, branch, err = got, got.Path, got.Branch, e
+	got, reused, err := lane.Start(ctx, opts, subagents.LaneStart(strings.ToLower(strings.TrimSpace(in.From))))
+	var need *lane.NeedStartError
+	if errors.As(err, &need) {
+		text := need.Choice.Question() + "\nNothing was created. Ask the user which one, then call again with from=main or from=current."
+		return mcpLaneResult{Schema: 1, Action: "create", Text: text, Data: need.Choice}, nil
 	}
 	if err != nil {
 		return mcpLaneResult{}, err
 	}
-	gateway.WarmDaemonPiPool(ctx, path)
-	text := fmt.Sprintf("lane %s ready: path=%s branch=%s", slug, path, branch)
-	return mcpLaneResult{Schema: 1, Action: "create", OK: true, Text: text, Data: ln}, nil
+	gateway.WarmDaemonPiPool(ctx, got.Path)
+	var data any = got
+	if in.Reuse {
+		data = map[string]any{"lane": got, "reused": reused}
+	}
+	text := fmt.Sprintf("lane %s ready: path=%s branch=%s real_branch=%s", slug, got.Path, got.Branch, got.Target)
+	return mcpLaneResult{Schema: 1, Action: "create", OK: true, Text: text, Data: data}, nil
 }
 
 func mcpLaneGate(ctx context.Context, repo string, in mcpWorktreeLaneArgs) (mcpLaneResult, error) {
@@ -228,12 +227,18 @@ func mcpLaneLand(ctx context.Context, repo string, in mcpWorktreeLaneArgs) (mcpL
 	if err != nil {
 		return mcpLaneResult{}, err
 	}
+	if slug := strings.TrimSpace(in.Lane); slug != "" && opts.Target == slug {
+		lane.PresentLanded(ctx, repo, ids.LaneName(slug), &res)
+	}
 	if in.Clean {
 		for _, r := range res.Landed {
 			_ = lane.Remove(ctx, repo, string(r.Lane), false)
 		}
 	}
 	text := fmt.Sprintf("landed=%d ejected=%d waiting=%d", len(res.Landed), len(res.Ejected), len(res.Waiting))
+	if res.Review != nil {
+		text += "\n" + res.Review.Text()
+	}
 	return mcpLaneResult{Schema: 1, Action: "land", OK: len(res.Ejected) == 0, Text: text, Data: res}, nil
 }
 

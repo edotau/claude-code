@@ -473,7 +473,12 @@ export const LANE_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
   properties: {
     action: { type: 'string', enum: ['status', 'create', 'gate', 'land', 'sweep'], description: 'Lane action' },
     lane: { type: 'string', description: 'Lane slug (required for create; optional for gate/land)' },
-    base: { type: 'string', description: 'Base branch/revision for create' },
+    from: {
+      type: 'string',
+      enum: ['main', 'current'],
+      description: 'create: where the new real branch starts. Ask the user; never choose for them',
+    },
+    base: { type: 'string', description: 'create: existing branch a run works under and lands on, instead of from' },
     reuse: { type: 'boolean', description: 'Reuse an existing clean lane on create' },
     message: { type: 'string', description: 'Commit message before landing' },
     clean: { type: 'boolean', description: 'Remove landed lanes immediately on land' },
@@ -511,6 +516,7 @@ const laneArgsOf = (input: unknown): Result<readonly string[]> => {
   if (action === 'create') {
     if (slug === '') return { ok: false, error: `${LANE_TOOL_NAME}: create requires lane` }
     const argv = ['worktree', 'create', '--format', 'json']
+    if (str(input['from']).trim() !== '') argv.push('--from', str(input['from']).trim())
     if (str(input['base']).trim() !== '') argv.push('--base', str(input['base']).trim())
     if (bool(input['reuse'])) argv.push('--reuse')
     argv.push(slug)

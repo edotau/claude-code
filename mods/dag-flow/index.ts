@@ -860,11 +860,15 @@ export const parseLaneArgs = (
   }
   if (action === 'new' || action === 'create') {
     const reuse = rest.includes('--reuse')
-    const slug = rest.find(t => !t.startsWith('-')) ?? ''
-    if (slug === '' || !TOKEN_SAFE.test(slug)) return { error: 'usage: /lane new <slug> [--reuse]' }
+    const words = rest.filter(t => !t.startsWith('-'))
+    const slug = words[0] ?? ''
+    const from = words[1] ?? ''
+    if (slug === '' || !TOKEN_SAFE.test(slug) || !['', 'main', 'current'].includes(from)) {
+      return { error: 'usage: /lane new <slug> <main|current> [--reuse]' }
+    }
     return {
       action: 'create',
-      argv: ['worktree', 'create', ...(reuse ? ['--reuse'] : []), slug, '--format', 'json'],
+      argv: ['worktree', 'create', ...(from !== '' ? ['--from', from] : []), ...(reuse ? ['--reuse'] : []), slug, '--format', 'json'],
       band: `lane · creating ${slug} (and warming pi worker)…`,
     }
   }
@@ -891,7 +895,7 @@ export const parseLaneArgs = (
     const dry = rest.includes('--dry-run')
     return { action: 'sweep', argv: ['worktree', 'sweep', ...(dry ? ['--dry-run'] : []), '--format', 'json'] }
   }
-  return { error: 'usage: /lane [status | new <slug> [--reuse] | gate [<slug>] | land [<slug>] [--clean] | sweep [--dry-run]]' }
+  return { error: 'usage: /lane [status | new <slug> <main|current> [--reuse] | gate [<slug>] | land [<slug>] [--clean] | sweep [--dry-run]]' }
 }
 
 export const renderLane = (action: string, doc: JsonObject): string => {
@@ -908,7 +912,7 @@ export const renderLane = (action: string, doc: JsonObject): string => {
   }
   if (action === 'create') {
     const verb = bool(doc['reused']) ? 'reused' : 'created'
-    return `${verb} lane ${str(doc['name'], '?')}  path=${str(doc['path'])}  branch=${str(doc['branch'])}`
+    return `${verb} lane ${str(doc['name'], '?')}  path=${str(doc['path'])}  branch=${str(doc['branch'])}  lands on=${str(doc['target'])}`
   }
   if (action === 'gate') {
     const ok = bool(doc['passed'])
@@ -923,6 +927,9 @@ export const renderLane = (action: string, doc: JsonObject): string => {
     const lines = [`landed ${landed.length}, ejected ${ejected.length}, waiting ${waiting.length}`]
     for (const r of landed) lines.push(`  landed  ${str(r['lane'])} ${str(r['tip_oid'])}`)
     for (const r of ejected) lines.push(`  ejected ${str(r['lane'])} (${str(r['reason'])})`)
+    const review = isObject(doc['review']) ? doc['review'] : {}
+    if (bool(review['ready'])) lines.push(`  ready to review in ${str(review['path'])} on branch ${str(review['branch'])}`)
+    else if (str(review['command']) !== '') lines.push(`  not checked out (${str(review['reason'])}); to review: ${str(review['command'])}`)
     return lines.join('\n')
   }
   const removed = arr(doc['removed']).length

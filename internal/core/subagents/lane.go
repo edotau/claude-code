@@ -21,6 +21,18 @@ const (
 // IsValid reports a defined lane role.
 func (r LaneRole) IsValid() bool { return r == LaneWork || r == LaneCollector || r == LaneReview }
 
+// LaneStart is the user's choice of where a new real branch begins.
+type LaneStart string
+
+// Lane starts.
+const (
+	LaneStartMain    LaneStart = "main"
+	LaneStartCurrent LaneStart = "current"
+)
+
+// IsValid reports a known start.
+func (s LaneStart) IsValid() bool { return s == LaneStartMain || s == LaneStartCurrent }
+
 // Lane is worktree metadata for one active worktree lane.
 type Lane struct {
 	Schema    int               `json:"schema"`
