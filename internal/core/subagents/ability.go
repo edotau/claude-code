@@ -9,12 +9,11 @@ type Ability string
 const (
 	AbilityFanOut   Ability = "fan_out"
 	AbilityCodeMode Ability = "code_mode"
-	AbilityCodeOnly Ability = "code_only"
 )
 
 // IsValid reports a defined ability.
 func (a Ability) IsValid() bool {
-	return a == AbilityFanOut || a == AbilityCodeMode || a == AbilityCodeOnly
+	return a == AbilityFanOut || a == AbilityCodeMode
 }
 
 // Via selects the harness, the dispatch agent's native implementation, or a named route.AgentID.

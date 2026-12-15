@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/redact"
 	"github.com/edotau/claude-code/internal/store/statefile"
+	"github.com/edotau/claude-code/internal/tools/shellwrap"
 )
 
 // ModuleName identifies the output masking hook module.
@@ -103,12 +105,7 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 		cleaned, _ := m.maskText(s)
 		return cleaned
 	}
-	trimmedOutput, trimmed := trimHelpOutput(in, candidate, defaultHelpMaxLines, defaultHelpMaxBytes, scrubHint)
-	if !trimmed && in.Event == event.PostToolUse {
-		if rcfg := statefile.ReadReducers(h.stateDir); rcfg.Has(statefile.ReducerOutputCompact) {
-			trimmedOutput, trimmed = compactVerboseOutputWithSpill(ctx, h.stateDir, in, candidate, rcfg.CompactMaxLines, rcfg.CompactMaxBytes)
-		}
-	}
+	trimmedOutput, trimmed := h.trim(ctx, in, candidate, scrubHint)
 	if count <= 0 && !trimmed {
 		return allow, nil
 	}
@@ -125,6 +122,22 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 		SystemMessage: fmt.Sprintf("mask: redacted %d sensitive value(s) from output", count),
 		Module:        ModuleName,
 	}, nil
+}
+
+// trim shortens oversized output; code mode keeps it exact, as it does for the rtk rewrite.
+func (h *handler) trim(ctx context.Context, in event.HookInput, out any, scrubHint func(string) string) (any, bool) {
+	if shellwrap.EnvCodeModeOn(os.Getenv) {
+		return out, false
+	}
+	trimmedOutput, trimmed := trimHelpOutput(in, out, defaultHelpMaxLines, defaultHelpMaxBytes, scrubHint)
+	if trimmed || in.Event != event.PostToolUse {
+		return trimmedOutput, trimmed
+	}
+	rcfg := statefile.ReadReducers(h.stateDir)
+	if !rcfg.Has(statefile.ReducerOutputCompact) {
+		return out, false
+	}
+	return compactVerboseOutputWithSpill(ctx, h.stateDir, in, out, rcfg.CompactMaxLines, rcfg.CompactMaxBytes)
 }
 
 // masker is one Handle pass; every mask.sock call shares remoteCtx so the whole pass fits one remote budget.

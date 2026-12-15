@@ -172,7 +172,7 @@ func TestRtkContractCoversEveryShimmedTool(t *testing.T) {
 
 func TestCompactCommandHonoursEveryCodeModeSource(t *testing.T) {
 	envs := []struct{ key, val string }{
-		{"CODEMODE", "on"}, {"CODEMODE", "only"}, {"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE", "on"},
+		{"CODEMODE", "on"}, {"CODEMODE", "1"}, {"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE", "on"},
 		{"OPENCODE_FLAGS", "full_codemode"},
 	}
 	for _, e := range envs {

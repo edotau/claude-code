@@ -539,7 +539,10 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
         return { dispose: () => void tools.suggesters.delete(suggester) }
       },
     },
-    env: { get: async name => env.get(name)?.() },
+    env: {
+      get: async name => env.get(name)?.(),
+      setCodeMode: value => $.env.set('CODEMODE', value).then(r => r.deny, errorText),
+    },
     session: {
       id: () => $.session.id(),
       model: () => $.session.model(),

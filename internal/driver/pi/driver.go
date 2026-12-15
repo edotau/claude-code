@@ -112,8 +112,8 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 	cmd := exec.Command(d.bin, d.buildArgv(spec, ext)...)
 	cmd.Dir = spec.Workdir
 	cmd.Env = append(append([]string{}, spec.Env...), "PI_CODING_AGENT_DIR="+dir, "PI_OFFLINE=1", "PI_SKIP_VERSION_CHECK=1")
-	if code, bound := codeAbility(spec.Abilities); bound {
-		cmd.Env = append(cmd.Env, "CODEMODE="+codeModeName(code))
+	if codeModeBound(spec.Abilities) {
+		cmd.Env = append(cmd.Env, "CODEMODE=on")
 	}
 	s, err := launch(ctx, cmd, dir, spec, resolveAbilities(spec.Abilities, d.opts.CodeModeExt), d.opts.IPC)
 	if err != nil {

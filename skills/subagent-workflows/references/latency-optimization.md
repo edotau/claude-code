@@ -58,7 +58,7 @@ decision cut `CLM-008` `10.84s -> 5.05s` (`2.15x`).
   (`Opus 5.5`) when capability gates accuracy. Prefer `--runner pi` for leaves: warm RPC workers carry a `~4.2K` system
   prompt (vs `43K–100K` full vendor CLI schemas) and avoid cold Node/CLI process startup across turns.
 - **`codemode` over `code_execution`:** where Anthropic's `code_execution_20260120` 400s on Databricks, dispatch with
-  `--runner pi --ability code_mode` (or `code_only`) or `agents codemode --mcp` (`cm.callBatch`) to run multi-step
+  `--runner pi --ability code_mode` or `agents codemode --mcp` (`cm.callBatch`) to run multi-step
   loops, filtering, and dependent lookups inside one local JS script turn on any provider.
 - **Prefetch, page size & cache hygiene:** pass `--owns` (`AppendOwnedContext`) so owned file context lands in turn 1;
   batch multi-target lookups (`claude-code graph slice a b c`, `graph impact x y --with-notes`, and

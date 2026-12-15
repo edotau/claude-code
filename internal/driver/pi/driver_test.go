@@ -52,9 +52,9 @@ func TestDriverNewConfigAndArgv(t *testing.T) {
 	}
 	argv := d.buildArgv(subagents.LaunchSpec{
 		Route: route.Resolved{Model: "fixture-m", Effort: route.EffortLow}, SessionID: "s1",
-		Abilities: []subagents.AbilityPlan{{Ability: subagents.AbilityCodeOnly, Used: subagents.ViaHarness}},
+		Abilities: []subagents.AbilityPlan{{Ability: subagents.AbilityCodeMode, Used: subagents.ViaHarness}},
 	}, "")
-	for _, want := range []string{"--mode", "rpc", "--model", "fixture-m", "--thinking", "low", "--session-id", "s1", "-e", "/ext/code.ts", "--no-builtin-tools"} {
+	for _, want := range []string{"--mode", "rpc", "--model", "fixture-m", "--thinking", "low", "--session-id", "s1", "-e", "/ext/code.ts"} {
 		if !slices.Contains(argv, want) {
 			t.Fatalf("buildArgv missing %q: %v", want, argv)
 		}
@@ -70,32 +70,20 @@ func TestBuiltinCodeModeConfigAndPool(t *testing.T) {
 		Route: route.Resolved{Model: "fixture-m", ViaProxy: true, Profile: "prod"}, Tools: true,
 		Abilities: []subagents.AbilityPlan{{Ability: subagents.AbilityCodeMode, Used: subagents.ViaHarness}},
 	}
-	onlySpec := subagents.LaunchSpec{
-		Route: onSpec.Route, Tools: true,
-		Abilities: []subagents.AbilityPlan{{Ability: subagents.AbilityCodeOnly, Used: subagents.ViaHarness}},
-	}
 	if !canUsePool(d, onSpec) {
 		t.Fatal("canUsePool(code_mode) = false, want true")
 	}
-	if canUsePool(d, onlySpec) {
-		t.Fatal("canUsePool(code_only) = true, want false (cold run writes settings.json mode=only)")
+	argv := d.buildArgv(onSpec, "")
+	for _, want := range []string{"-e", "builtin:codemode", "--tools", "+codemode"} {
+		if !slices.Contains(argv, want) {
+			t.Fatalf("buildArgv missing %q: %v", want, argv)
+		}
 	}
-	for _, tc := range []struct {
-		spec subagents.LaunchSpec
-		mode string
-	}{{onSpec, `"mode":"on"`}, {onlySpec, `"mode":"only"`}} {
-		argv := d.buildArgv(tc.spec, "")
-		for _, want := range []string{"-e", "builtin:codemode", "--tools", "+codemode"} {
-			if !slices.Contains(argv, want) {
-				t.Fatalf("buildArgv missing %q: %v", want, argv)
-			}
-		}
-		if got := string(settingsJSON(tc.spec, "")); !strings.Contains(got, tc.mode) {
-			t.Fatalf("settingsJSON = %q, want %s", got, tc.mode)
-		}
-		if plans := resolveAbilities(tc.spec.Abilities, ""); len(plans) != 1 || !plans[0].Applied {
-			t.Fatalf("resolveAbilities = %+v, want applied", plans)
-		}
+	if got := string(settingsJSON(onSpec, "")); !strings.Contains(got, `"mode":"on"`) {
+		t.Fatalf("settingsJSON = %q, want mode on", got)
+	}
+	if plans := resolveAbilities(onSpec.Abilities, ""); len(plans) != 1 || !plans[0].Applied {
+		t.Fatalf("resolveAbilities = %+v, want applied", plans)
 	}
 	prompt, err := poolSetupPrompt(PoolRequest{CodeMode: "on"})
 	if err != nil || !strings.Contains(prompt, `"codemode":"on"`) {

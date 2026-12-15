@@ -330,10 +330,10 @@ Declared gaps: path-scoped rules reach OpenCode through the hook plugin only; Op
 
 ## Abilities and `Bind`
 
-Abilities: `fan_out`, `code_mode`, `code_only`. `Registry.Bind(ability, via, route)` decides who implements one:
+Abilities: `fan_out`, `code_mode`. `Registry.Bind(ability, via, route)` decides who implements one:
 
 - `via` empty or `harness`: the harness's own implementation (the default). `fan_out` fits any route;
-  `code_mode` and `code_only` need runner `pi` (using Pi's `builtin:codemode` QuickJS sandbox, or a custom `CodeModeExt`).
+  `code_mode` needs runner `pi` (using Pi's `builtin:codemode` QuickJS sandbox, or a custom `CodeModeExt`).
 - `native`: the route agent's own row (`opencode` enables QuickJS codemode via `OPENCODE_FLAGS=full_codemode`); a named
   agent id binds that agent's row.
 - Multi-language codemode (`bash`, `sh`, `python`, `javascript`, `go`), single-agent barrier-free goroutines DAGs
@@ -472,7 +472,7 @@ claude-code agents trace [<dispatch-id>] [--dir D] [--limit N] [--format tree|js
 claude-code agents dashboard [--tree] [--dir D] [--status S[,S]]... [--owner SESSION] [--detail] [--peer NAME]
   [--format text|json]
 claude-code agents sync [--agent all|codex|copilot|gemini|opencode] [--dry-run] [--replace]  # skills, hook files
-claude-code agents codemode [on|off|only|status|--exec|--mcp|--call|--store|--load]
+claude-code agents codemode [on|off|status|--exec|--mcp|--call|--store|--load]
 claude-code agents copy [<from>:<to> | --to-desktop | --discover | --from A[,B|all] --to C[,D|all]] [--kind K,...]
   [--scope user|workspace|both] [--conflict skip|prefix|replace] [--plugin-name N] [--link] [--flatten-rules]
   [--bridge-sse] [--apply] | --rollback RUN

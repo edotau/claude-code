@@ -25,7 +25,7 @@ import (
 	"github.com/edotau/claude-code/internal/verb"
 )
 
-const agentsCodemodeLn = "claude-code agents codemode [on|off|only|status] [--format text|json]\n" +
+const agentsCodemodeLn = "claude-code agents codemode [on|off|status] [--format text|json]\n" +
 	"       claude-code agents codemode --exec < request.json\n" +
 	"       claude-code agents codemode --goroutines <json|@file|->\n" +
 	"       claude-code agents codemode --mcp [--servers a,b] [--cache D]\n" +
@@ -211,7 +211,7 @@ func runCodemodePin(ctx context.Context, pos []string, format string, streams ve
 	if len(pos) == 1 {
 		want = pos[0]
 	}
-	if len(pos) > 1 || !slices.Contains([]string{"on", "off", "only", "status"}, want) ||
+	if len(pos) > 1 || !slices.Contains([]string{"on", "off", "status"}, want) ||
 		(format != "text" && format != "json") {
 		verb.UsageLine(agentsCodemodeLn)(streams.Err)
 		return verb.ExitUsage

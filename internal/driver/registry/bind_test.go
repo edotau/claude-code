@@ -80,12 +80,12 @@ func TestBindHarnessAndPi(t *testing.T) {
 
 	wantApplied(t, g.Bind(subagents.AbilityCodeMode, subagents.ViaHarness, piRoute), subagents.ViaHarness)
 	wantApplied(t, g.Bind(subagents.AbilityCodeMode, "", piRoute), subagents.ViaHarness) // omitted means harness
-	wantApplied(t, g.Bind(subagents.AbilityCodeOnly, subagents.ViaPi, piRoute), subagents.ViaHarness)
+	wantApplied(t, g.Bind(subagents.AbilityCodeMode, subagents.ViaPi, piRoute), subagents.ViaHarness)
 	wantApplied(t, g.Bind(subagents.AbilityFanOut, subagents.ViaHarness, onRoute(route.AgentCodex, route.RunnerCLI, true)), subagents.ViaHarness)
 
 	cli := onRoute(route.AgentCodex, route.RunnerCLI, true)
 	wantRefused(t, g.Bind(subagents.AbilityCodeMode, subagents.ViaHarness, cli), `needs runner pi, route runner is "cli"`)
-	wantRefused(t, g.Bind(subagents.AbilityFanOut, subagents.ViaPi, piRoute), "pi provides code_mode/code_only only")
+	wantRefused(t, g.Bind(subagents.AbilityFanOut, subagents.ViaPi, piRoute), "pi provides code_mode only")
 	wantRefused(t, g.Bind("telepathy", subagents.ViaHarness, piRoute), `unknown ability "telepathy"`)
 	wantRefused(t, g.Bind(subagents.AbilityCodeMode, "nonesuch", piRoute), `unknown agent "nonesuch"`)
 }
@@ -208,12 +208,8 @@ func TestMapCodeModeAbilities(t *testing.T) {
 	if c := g.MapCodeMode("claude", subagents.AbilityCodeMode, direct); !c.Plan.Applied {
 		t.Fatalf("claude code_mode = %+v, want applied", c)
 	}
-	c := g.MapCodeMode("claude", subagents.AbilityCodeOnly, direct)
-	if c.Plan.Ability != subagents.AbilityCodeOnly || c.Plan.Applied || !strings.Contains(c.Plan.Reason, "has no native code_only") {
-		t.Fatalf("claude code_only = %+v, want an honest refusal", c)
-	}
-	if p := g.MapCodeMode("pi", subagents.AbilityCodeOnly, onRoute(route.AgentClaude, route.RunnerPi, false)); !p.Plan.Applied {
-		t.Fatalf("pi code_only = %+v, want applied", p)
+	if p := g.MapCodeMode("pi", subagents.AbilityCodeMode, onRoute(route.AgentClaude, route.RunnerPi, false)); !p.Plan.Applied {
+		t.Fatalf("pi code_mode = %+v, want applied", p)
 	}
 
 	u := g.MapCodeMode("gemini", subagents.AbilityCodeMode, direct)

@@ -71,7 +71,7 @@ Run order is registration order in `cmd/hookd/wire.go`; a module runs only for t
 | 4 | `spawn` | SubagentStart, SubagentStop, Stop, SessionEnd | Adds dispatch context; reports hand-back format; lists live background shells at Stop, stops them at SessionEnd |
 | 5 | `quality` | SessionStart, PostToolUse, PostToolUseFailure, Stop | Plan backlog; immediate format+lint, generated-file, layer/filename, and link checks on edit; Stop format + `[[surface]]` reminders |
 | 6 | `claims` | PreToolUse, PostToolUse, UserPromptSubmit | Reports file ownership overlaps, queued lanes and ended background dispatches |
-| 7 | `mask` | PostToolUse, Stop | Masks secrets in tool output (`platform/redact`); trims oversized Bash help output |
+| 7 | `mask` | PostToolUse, Stop | Masks secrets in tool output (`platform/redact`); trims oversized Bash output unless `CODEMODE` is on |
 
 Each module has one section below (`## <name> module`).
 

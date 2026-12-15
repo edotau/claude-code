@@ -359,7 +359,7 @@ flowchart TD
   `EffectiveMaxLevels()` (`max_levels`, default `2`) caps the level inside one sub-tree. `CapDepth` marks `fan_out`
   `applied: false` past either, and the worker executes strictly as a terminal leaf.
 - **Tier abilities:** `workflow.ParseTierAbilities` reads tier capabilities. `TierAbilities.AbilityPlans` applies
-  `fan_out` on any runner, but `code_mode` and `code_only` need Pi.
+  `fan_out` on any runner, but `code_mode` needs Pi.
 - **Folded-tree gate:** [treeGate](../../internal/agents/gate.go) checks the collector repository. The presence of
   `internal/assets/layers.toml` selects `make format WHAT=go,docs`; independently, `go.mod` selects `go vet ./...`
   and `go build ./...`. With neither marker it supplies no commands. This is not the workflow `lane.gate` stage.

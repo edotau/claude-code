@@ -19,11 +19,10 @@ func LoadRosterDir(agentsDir string) subagents.Roster {
 	return subagents.Roster(entries)
 }
 
-// TierAbilities is the typed ability set declared on a pool tier (code_mode, fan_out, code_only, tools).
+// TierAbilities is the typed ability set declared on a pool tier (code_mode, fan_out, tools).
 type TierAbilities struct {
 	CodeMode bool `json:"code_mode,omitempty"`
 	FanOut   bool `json:"fan_out,omitempty"`
-	CodeOnly bool `json:"code_only,omitempty"`
 	Tools    bool `json:"tools,omitempty"`
 }
 
@@ -38,9 +37,6 @@ func ParseTierAbilities(names []string) TierAbilities {
 		case string(subagents.AbilityFanOut), "fanout":
 			caps.FanOut = true
 			caps.Tools = true
-		case string(subagents.AbilityCodeOnly), "codeonly":
-			caps.CodeOnly = true
-			caps.Tools = true
 		case "tools":
 			caps.Tools = true
 		}
@@ -48,7 +44,7 @@ func ParseTierAbilities(names []string) TierAbilities {
 	return caps
 }
 
-// AbilityPlans are the harness plans of c on runner: fan_out fits any route, the code abilities need runner pi.
+// AbilityPlans are the harness plans of c on runner: fan_out fits any route, code_mode needs runner pi.
 func (c TierAbilities) AbilityPlans(runner route.Runner) []subagents.AbilityPlan {
 	var plans []subagents.AbilityPlan
 	add := func(ab subagents.Ability, fits bool) {
@@ -65,9 +61,6 @@ func (c TierAbilities) AbilityPlans(runner route.Runner) []subagents.AbilityPlan
 	}
 	if c.FanOut {
 		add(subagents.AbilityFanOut, true)
-	}
-	if c.CodeOnly {
-		add(subagents.AbilityCodeOnly, runner == route.RunnerPi)
 	}
 	return plans
 }

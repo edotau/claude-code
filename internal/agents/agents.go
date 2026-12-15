@@ -173,7 +173,7 @@ type abilitiesReport struct {
 }
 
 var allAbilities = []subagents.Ability{
-	subagents.AbilityFanOut, subagents.AbilityCodeMode, subagents.AbilityCodeOnly,
+	subagents.AbilityFanOut, subagents.AbilityCodeMode,
 }
 
 var allRunners = []route.Runner{

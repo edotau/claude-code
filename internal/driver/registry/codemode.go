@@ -27,13 +27,13 @@ func (g *Registry) MapCodeMode(vendor string, mode subagents.Ability, r route.Re
 	if mode == "" {
 		mode = subagents.AbilityCodeMode
 	}
-	if mode != subagents.AbilityCodeMode && mode != subagents.AbilityCodeOnly {
+	if mode != subagents.AbilityCodeMode {
 		return CodeModeTarget{
 			Vendor: vendor,
 			Plan: subagents.AbilityPlan{
 				Ability: mode,
 				Asked:   subagents.Via(vendor),
-				Reason:  fmt.Sprintf("%q is not a code-mode ability (want code_mode or code_only)", mode),
+				Reason:  fmt.Sprintf("%q is not a code-mode ability (want code_mode)", mode),
 			},
 		}
 	}

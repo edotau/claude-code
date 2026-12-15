@@ -64,7 +64,6 @@ Vendor features that every agent implements differently go through one entry poi
 | --- | --- | --- |
 | `fan_out` | One agent runs several workers at once | A workflow `kind: fan_out` step; fits any runner |
 | `code_mode` | The agent writes scripts that call its tools | The harness code-mode extension; needs runner `pi` |
-| `code_only` | Every tool call goes through scripts | The same extension; needs runner `pi` |
 
 - `--ability fan_out` (or `=harness`) binds the harness implementation. It is the default because each worker gets its
   own record, route, budget and reviewer; a native fan-out is one dispatch to the harness.

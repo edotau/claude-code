@@ -33,8 +33,8 @@ func (g *Registry) Bind(ability subagents.Ability, via subagents.Via, r route.Re
 }
 
 func (g *Registry) bindPi(p *subagents.AbilityPlan, r route.Resolved) {
-	if p.Ability != subagents.AbilityCodeMode && p.Ability != subagents.AbilityCodeOnly {
-		p.Reason = fmt.Sprintf("pi provides code_mode/code_only only, not %s; %s", p.Ability, g.whoCan(p.Ability, r))
+	if p.Ability != subagents.AbilityCodeMode {
+		p.Reason = fmt.Sprintf("pi provides code_mode only, not %s; %s", p.Ability, g.whoCan(p.Ability, r))
 		return
 	}
 	g.bindHarness(p, r)
@@ -79,7 +79,7 @@ func harnessCan(a subagents.Ability, r route.Resolved) bool {
 	switch a {
 	case subagents.AbilityFanOut:
 		return true
-	case subagents.AbilityCodeMode, subagents.AbilityCodeOnly:
+	case subagents.AbilityCodeMode:
 		return r.Runner == route.RunnerPi
 	}
 	return false

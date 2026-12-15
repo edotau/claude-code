@@ -1,4 +1,4 @@
-// codemode: implements the `code_mode` and `code_only` abilities as a `run_script` tool, selected by CODEMODE=on|only.
+// codemode: the goroutines tools, `run_script`, and `/codemode on|off` at any time.
 
 import { renderFleet, renderLane, renderVerify } from '../dag-flow/index'
 import {
@@ -17,9 +17,7 @@ import {
   type JsonObject,
   type Mod,
   type Result,
-  type ToolCall,
   type ToolRewrite,
-  type ToolVerdict,
 } from '../shared/host'
 import { GOROUTINES_DESCRIPTION, GOROUTINES_OUTPUT_BYTES, GOROUTINES_TASK_SCHEMA } from '../shared/pi_tools'
 
@@ -36,28 +34,15 @@ export const LANE_TOOL_NAME = 'worktree_lane'
 const DEFAULT_SCRIPT_TIMEOUT_MS = 120_000
 const MAX_SCRIPT_TIMEOUT_MS = 600_000
 
-export type Ability = 'code_mode' | 'code_only'
 export type Language = 'bash' | 'sh' | 'python' | 'javascript' | 'go'
 
 const LANGUAGES: readonly Language[] = ['bash', 'sh', 'python', 'javascript', 'go']
 
-// Same spellings as shellwrap.CodeModeOn: on, 1 and true mean code_mode; only means code_only.
-export const abilityOf = (value: string | undefined): Ability | null => {
-  switch ((value ?? '').trim().toLowerCase()) {
-    case 'only':
-      return 'code_only'
-    case 'on':
-    case '1':
-    case 'true':
-      return 'code_mode'
-    default:
-      return null
-  }
-}
+// Same spellings as shellwrap.CodeModeOn, which the rtk shim and .hookd read from the same variable.
+export const isCodeModeOn = (value: string | undefined): boolean => ['on', '1', 'true'].includes((value ?? '').trim().toLowerCase())
 
 export type ScriptRequest = {
   readonly schema: typeof REQUEST_SCHEMA
-  readonly ability: Ability
   readonly session: string
   readonly language: Language
   readonly script: string
@@ -88,7 +73,7 @@ export const TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
 }
 
 // Validate the model's tool input into a request; anything off-schema is refused with a reason it can act on.
-export const requestOf = (input: unknown, ability: Ability, session: string): Result<ScriptRequest> => {
+export const requestOf = (input: unknown, session: string): Result<ScriptRequest> => {
   if (!isObject(input)) return { ok: false, error: `${TOOL_NAME}: input must be an object` }
   const script = str(input['script'])
   if (script.trim() === '') return { ok: false, error: `${TOOL_NAME}: script is empty` }
@@ -103,7 +88,6 @@ export const requestOf = (input: unknown, ability: Ability, session: string): Re
     ok: true,
     value: {
       schema: REQUEST_SCHEMA,
-      ability,
       session,
       language: language as Language,
       script,
@@ -146,12 +130,6 @@ export const execute = async (host: Host, request: ScriptRequest): Promise<Resul
   })
   return doc.ok ? { ok: true, value: resultOf(doc.value) } : doc
 }
-
-// code_only lets run_script and run_goroutines through; code_mode never refuses.
-export const verdictFor = (ability: Ability, call: ToolCall): ToolVerdict =>
-  ability === 'code_mode' || call.name === TOOL_NAME || call.name === GOROUTINES_TOOL_NAME
-    ? { allow: true }
-    : { allow: false, reason: `code_only: call ${call.name} from ${TOOL_NAME} or ${GOROUTINES_TOOL_NAME} instead` }
 
 export const GOROUTINES_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
   type: 'object',
@@ -505,12 +483,19 @@ const laneArgsOf = (input: unknown): Result<readonly string[]> => {
   return { ok: false, error: `${LANE_TOOL_NAME}: unknown action '${action}'` }
 }
 
-const describeMode = (ability: Ability | null): string =>
-  ability === null
-    ? `codemode: off (CODEMODE unset); ${GOROUTINES_TOOL_NAME} and ${SLICE_TOOL_NAME} are available`
-    : ability === 'code_only'
-      ? `codemode: code_only — every tool goes through ${TOOL_NAME} or ${GOROUTINES_TOOL_NAME}`
-      : `codemode: code_mode — ${TOOL_NAME}, ${GOROUTINES_TOOL_NAME}, and ${SLICE_TOOL_NAME} are available beside the usual tools`
+const describeMode = (on: boolean): string =>
+  on ? 'codemode: on (exact shell output, rtk off)' : 'codemode: off (rtk shortens shell output)'
+
+// Answers `/codemode [on|off|status]`; commands started after a switch inherit CODEMODE, so rtk follows at once.
+export const runCodemode = async (host: Host, args: string): Promise<string> => {
+  const want = args.trim().toLowerCase()
+  if (want === 'on' || want === 'off') {
+    const deny = await host.env.setCodeMode(want)
+    return deny === undefined ? describeMode(want === 'on') : `codemode: not switched (${deny})`
+  }
+  if (want !== '' && want !== 'status') return 'usage: /codemode [on|off|status]'
+  return describeMode(isCodeModeOn(await host.env.get('CODEMODE')))
+}
 
 const isCompactEnabled = (raw: string | undefined): boolean => {
   const v = (raw ?? '').trim().toLowerCase()
@@ -542,12 +527,15 @@ export const compactBash = (host: Host): ToolRewrite => {
 }
 
 const codemode: Mod = async host => {
-  const [rawAbility, rawCompact] = await Promise.all([host.env.get('CODEMODE'), host.env.get('CLAUDE_CODE_RTK_REWRITE')])
-  const ability = abilityOf(rawAbility)
+  const [rawCodeMode, rawCompact] = await Promise.all([host.env.get('CODEMODE'), host.env.get('CLAUDE_CODE_RTK_REWRITE')])
   const owned: Disposable[] = [
     host.commands.register(
-      { name: 'codemode', description: 'Show the code-mode ability for this session' },
-      async () => ({ text: describeMode(ability) }),
+      {
+        name: 'codemode',
+        description: 'Switch exact shell output on or off for this session; rtk follows',
+        argumentHint: '[on|off|status]',
+      },
+      async args => ({ text: await runCodemode(host, args) }),
     ),
     host.tools.register(
       {
@@ -567,128 +555,124 @@ const codemode: Mod = async host => {
       },
     ),
   ]
-  if (ability !== 'code_only') {
-    owned.push(
-      host.tools.register(
-        {
-          name: SLICE_TOOL_NAME,
-          description:
-            'Extract complete enclosing Go/Python/TypeScript/Markdown declaration bodies plus direct caller spans in one call.',
-          inputSchema: SLICE_TOOL_SCHEMA,
-        },
-        async input => {
-          const argv = sliceArgsOf(input)
-          if (!argv.ok) return { text: argv.error }
-          try {
-            const doc = await runDocument(host, argv.value, RESULT_SCHEMAS)
-            return { text: doc.ok ? formatSliceDoc(doc.value) : `${SLICE_TOOL_NAME}: ${doc.error}` }
-          } catch (err) {
-            return { text: `${SLICE_TOOL_NAME}: ${errorText(err)}` }
-          }
-        },
-      ),
-      host.tools.register(
-        {
-          name: CTX_SEARCH_TOOL_NAME,
-          description:
-            'Search local SQLite external-content FTS5 (Porter BM25 + Trigram RRF) across spilled outputs, logs, files, directories, and URLs.',
-          inputSchema: CTX_SEARCH_TOOL_SCHEMA,
-          isDeferred: true,
-        },
-        async input => {
-          const argv = ctxSearchArgsOf(input)
-          if (!argv.ok) return { text: argv.error }
-          try {
-            const doc = await runDocument(host, argv.value, RESULT_SCHEMAS)
-            return { text: doc.ok ? formatCtxSearchDoc(doc.value) : `${CTX_SEARCH_TOOL_NAME}: ${doc.error}` }
-          } catch (err) {
-            return { text: `${CTX_SEARCH_TOOL_NAME}: ${errorText(err)}` }
-          }
-        },
-      ),
-      host.tools.register(
-        {
-          name: CTX_BATCH_TOOL_NAME,
-          description:
-            'Run multiple shell commands concurrently, index combined output into ctx_search, and return RRF-filtered snippets or a compact preview.',
-          inputSchema: CTX_BATCH_TOOL_SCHEMA,
-          isDeferred: true,
-        },
-        async input => {
-          const argv = ctxBatchArgsOf(input)
-          if (!argv.ok) return { text: argv.error }
-          try {
-            const doc = await runDocument(host, argv.value, RESULT_SCHEMAS)
-            return { text: doc.ok ? formatCtxBatchDoc(doc.value) : `${CTX_BATCH_TOOL_NAME}: ${doc.error}` }
-          } catch (err) {
-            return { text: `${CTX_BATCH_TOOL_NAME}: ${errorText(err)}` }
-          }
-        },
-      ),
-      host.tools.register(
-        {
-          name: VERIFY_TOOL_NAME,
-          description: 'Run touched-scope gofmt, build, vet, graph check, caps, markdown, mods, and optional tests concurrently.',
-          inputSchema: VERIFY_TOOL_SCHEMA,
-          isDeferred: true,
-        },
-        async input => {
-          const argv = verifyArgsOf(input)
-          if (!argv.ok) return { text: argv.error }
-          try {
-            const doc = await runDocument(host, argv.value, RESULT_SCHEMAS, { allowNonZeroExit: true, timeoutMs: 180_000 })
-            return { text: doc.ok ? renderVerify(doc.value) : `${VERIFY_TOOL_NAME}: ${doc.error}` }
-          } catch (err) {
-            return { text: `${VERIFY_TOOL_NAME}: ${errorText(err)}` }
-          }
-        },
-      ),
-      host.tools.register(
-        {
-          name: FLEET_TOOL_NAME,
-          description: 'Inspect tailnet harness hosts (default read-only) or pass sync=true to fast-forward, install, and check.',
-          inputSchema: FLEET_TOOL_SCHEMA,
-          isDeferred: true,
-        },
-        async input => {
-          const argv = fleetArgsOf(input)
-          if (!argv.ok) return { text: argv.error }
-          try {
-            const doc = await runDocument(host, argv.value, RESULT_SCHEMAS, { allowNonZeroExit: true, timeoutMs: 180_000 })
-            return { text: doc.ok ? renderFleet(doc.value) : `${FLEET_TOOL_NAME}: ${doc.error}` }
-          } catch (err) {
-            return { text: `${FLEET_TOOL_NAME}: ${errorText(err)}` }
-          }
-        },
-      ),
-      host.tools.register(
-        {
-          name: LANE_TOOL_NAME,
-          description: 'Deterministic worktree lane lifecycle: status, create (with warm Pi pre-start), gate, land, or sweep.',
-          inputSchema: LANE_TOOL_SCHEMA,
-          isDeferred: true,
-        },
-        async input => {
-          const argv = laneArgsOf(input)
-          if (!argv.ok) return { text: argv.error }
-          try {
-            const doc = await runDocument(host, argv.value, RESULT_SCHEMAS, { allowNonZeroExit: true, timeoutMs: 180_000 })
-            const action = isObject(input) ? str(input['action']) : ''
-            return { text: doc.ok ? renderLane(action, doc.value) : `${LANE_TOOL_NAME}: ${doc.error}` }
-          } catch (err) {
-            return { text: `${LANE_TOOL_NAME}: ${errorText(err)}` }
-          }
-        },
-      ),
-    )
-  }
+  owned.push(
+    host.tools.register(
+      {
+        name: SLICE_TOOL_NAME,
+        description:
+          'Extract complete enclosing Go/Python/TypeScript/Markdown declaration bodies plus direct caller spans in one call.',
+        inputSchema: SLICE_TOOL_SCHEMA,
+      },
+      async input => {
+        const argv = sliceArgsOf(input)
+        if (!argv.ok) return { text: argv.error }
+        try {
+          const doc = await runDocument(host, argv.value, RESULT_SCHEMAS)
+          return { text: doc.ok ? formatSliceDoc(doc.value) : `${SLICE_TOOL_NAME}: ${doc.error}` }
+        } catch (err) {
+          return { text: `${SLICE_TOOL_NAME}: ${errorText(err)}` }
+        }
+      },
+    ),
+    host.tools.register(
+      {
+        name: CTX_SEARCH_TOOL_NAME,
+        description:
+          'Search local SQLite external-content FTS5 (Porter BM25 + Trigram RRF) across spilled outputs, logs, files, directories, and URLs.',
+        inputSchema: CTX_SEARCH_TOOL_SCHEMA,
+        isDeferred: true,
+      },
+      async input => {
+        const argv = ctxSearchArgsOf(input)
+        if (!argv.ok) return { text: argv.error }
+        try {
+          const doc = await runDocument(host, argv.value, RESULT_SCHEMAS)
+          return { text: doc.ok ? formatCtxSearchDoc(doc.value) : `${CTX_SEARCH_TOOL_NAME}: ${doc.error}` }
+        } catch (err) {
+          return { text: `${CTX_SEARCH_TOOL_NAME}: ${errorText(err)}` }
+        }
+      },
+    ),
+    host.tools.register(
+      {
+        name: CTX_BATCH_TOOL_NAME,
+        description:
+          'Run multiple shell commands concurrently, index combined output into ctx_search, and return RRF-filtered snippets or a compact preview.',
+        inputSchema: CTX_BATCH_TOOL_SCHEMA,
+        isDeferred: true,
+      },
+      async input => {
+        const argv = ctxBatchArgsOf(input)
+        if (!argv.ok) return { text: argv.error }
+        try {
+          const doc = await runDocument(host, argv.value, RESULT_SCHEMAS)
+          return { text: doc.ok ? formatCtxBatchDoc(doc.value) : `${CTX_BATCH_TOOL_NAME}: ${doc.error}` }
+        } catch (err) {
+          return { text: `${CTX_BATCH_TOOL_NAME}: ${errorText(err)}` }
+        }
+      },
+    ),
+    host.tools.register(
+      {
+        name: VERIFY_TOOL_NAME,
+        description: 'Run touched-scope gofmt, build, vet, graph check, caps, markdown, mods, and optional tests concurrently.',
+        inputSchema: VERIFY_TOOL_SCHEMA,
+        isDeferred: true,
+      },
+      async input => {
+        const argv = verifyArgsOf(input)
+        if (!argv.ok) return { text: argv.error }
+        try {
+          const doc = await runDocument(host, argv.value, RESULT_SCHEMAS, { allowNonZeroExit: true, timeoutMs: 180_000 })
+          return { text: doc.ok ? renderVerify(doc.value) : `${VERIFY_TOOL_NAME}: ${doc.error}` }
+        } catch (err) {
+          return { text: `${VERIFY_TOOL_NAME}: ${errorText(err)}` }
+        }
+      },
+    ),
+    host.tools.register(
+      {
+        name: FLEET_TOOL_NAME,
+        description: 'Inspect tailnet harness hosts (default read-only) or pass sync=true to fast-forward, install, and check.',
+        inputSchema: FLEET_TOOL_SCHEMA,
+        isDeferred: true,
+      },
+      async input => {
+        const argv = fleetArgsOf(input)
+        if (!argv.ok) return { text: argv.error }
+        try {
+          const doc = await runDocument(host, argv.value, RESULT_SCHEMAS, { allowNonZeroExit: true, timeoutMs: 180_000 })
+          return { text: doc.ok ? renderFleet(doc.value) : `${FLEET_TOOL_NAME}: ${doc.error}` }
+        } catch (err) {
+          return { text: `${FLEET_TOOL_NAME}: ${errorText(err)}` }
+        }
+      },
+    ),
+    host.tools.register(
+      {
+        name: LANE_TOOL_NAME,
+        description: 'Deterministic worktree lane lifecycle: status, create (with warm Pi pre-start), gate, land, or sweep.',
+        inputSchema: LANE_TOOL_SCHEMA,
+        isDeferred: true,
+      },
+      async input => {
+        const argv = laneArgsOf(input)
+        if (!argv.ok) return { text: argv.error }
+        try {
+          const doc = await runDocument(host, argv.value, RESULT_SCHEMAS, { allowNonZeroExit: true, timeoutMs: 180_000 })
+          const action = isObject(input) ? str(input['action']) : ''
+          return { text: doc.ok ? renderLane(action, doc.value) : `${LANE_TOOL_NAME}: ${doc.error}` }
+        } catch (err) {
+          return { text: `${LANE_TOOL_NAME}: ${errorText(err)}` }
+        }
+      },
+    ),
+  )
   if (isCompactEnabled(rawCompact)) owned.push(host.tools.rewrite(compactBash(host)))
   const offer = host.tools.offer?.(req =>
     req.subagentType !== undefined && READ_ONLY_SUBAGENTS.has(req.subagentType) && WRITE_OPS_TOOLS.has(req.tool) ? false : undefined,
   )
   if (offer !== undefined) owned.push(offer)
-  if (ability === null) return disposeAll(owned)
-
   const tool = host.tools.register(
     {
       name: TOOL_NAME,
@@ -696,9 +680,10 @@ const codemode: Mod = async host => {
         'Run a bash, sh, python, javascript, or go script through the harness with raw output (no rtk rewrite). ' +
         'Batch several tool calls in one script and print only what you need.',
       inputSchema: TOOL_SCHEMA,
+      isDeferred: !isCodeModeOn(rawCodeMode),
     },
     async input => {
-      const request = requestOf(input, ability, await host.session.id())
+      const request = requestOf(input, await host.session.id())
       if (!request.ok) return { text: request.error }
       try {
         const result = await execute(host, request.value)
@@ -709,9 +694,6 @@ const codemode: Mod = async host => {
     },
   )
   owned.push(tool)
-  if (ability === 'code_only' && (await tool.registered)) {
-    owned.push(host.tools.intercept(call => verdictFor(ability, call)))
-  }
   return disposeAll(owned)
 }
 

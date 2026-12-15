@@ -42,7 +42,7 @@ func TestDecideWrapsOnlyEligibleCommands(t *testing.T) {
 }
 
 func TestDecideCodeMode(t *testing.T) {
-	for _, mode := range []string{"on", "only"} {
+	for _, mode := range []string{"on", "1"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("CODEMODE", mode)
 			on := CodeModeOn(os.Getenv("CODEMODE"))

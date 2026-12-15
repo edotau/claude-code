@@ -46,8 +46,9 @@ Model-facing shell commands run in their compact `rtk` form; the `rewrite` hook 
 - **Shell (`bash` / `sh` only):** harness shell execution standardizes on `bash` or POSIX `sh` (never `zsh`); in hosts
   whose built-in command tool defaults to `zsh`, wrap commands in `bash -c '...'` / `sh -c '...'` or use MCP
   `run_script` / `ctx_execute` (`language: "bash"` or `"sh"`).
-- **Code mode** (`CODEMODE=on|only`, `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=on`, `OPENCODE_FLAGS=full_codemode`, or a
-  `state/rtkwrap/sessions/<session>` file, `shell-codemode` v1) turns wrapping off for the session (`verdict: raw`,
+- **Code mode** (`CODEMODE=on|off`, switched at any time in Claude Code with `/codemode on|off`,
+  `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=on`, `OPENCODE_FLAGS=full_codemode`, or a `state/rtkwrap/sessions/<session>` file,
+  `shell-codemode` v1) turns wrapping and the `mask` hook's output trimming off for the session (`verdict: raw`,
   `reason: codemode`) and strips typed `rtk <tool>` / `rtk bypass` prefixes (`verdict: stripped`), so scripts receive
   exact stdout. It stays session-wide: under Claude Code's Code Mode a script's Bash call reaches `tool.call` with
   nothing that tells it from the model's own.

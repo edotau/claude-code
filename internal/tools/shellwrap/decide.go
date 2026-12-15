@@ -214,10 +214,10 @@ func strippable(f segFacts) (drop, bypass bool) {
 	return IsShimTool(f.args[0]), false
 }
 
-// CodeModeOn reports whether a CODEMODE value turns code mode on: on, only, 1 or true.
+// CodeModeOn reports whether a CODEMODE value turns code mode on: on, 1 or true.
 func CodeModeOn(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "on", "only", "1", "true":
+	case "on", "1", "true":
 		return true
 	}
 	return false

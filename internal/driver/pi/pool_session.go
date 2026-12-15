@@ -48,11 +48,7 @@ func canUsePool(d *Driver, spec subagents.LaunchSpec) bool {
 	if spec.SessionID != "" && sessionFile(d.opts.SessionDir, spec.SessionID) == "" {
 		return false
 	}
-	code, bound := codeAbility(spec.Abilities)
-	if !bound {
-		return true
-	}
-	return d.opts.CodeModeExt == "" && code == subagents.AbilityCodeMode && spec.Tools
+	return !codeModeBound(spec.Abilities) || (d.opts.CodeModeExt == "" && spec.Tools)
 }
 
 func poolRouteSurface(r route.Resolved) route.Surface {
@@ -72,7 +68,7 @@ func startPooled(
 		done:   make(chan struct{}), closed: make(chan struct{}),
 	}
 	var codeMode string
-	if code, bound := codeAbility(spec.Abilities); bound && code == subagents.AbilityCodeMode {
+	if codeModeBound(spec.Abilities) {
 		codeMode = "on"
 	}
 	req := PoolRequest{

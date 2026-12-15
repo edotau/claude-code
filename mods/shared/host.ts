@@ -280,6 +280,7 @@ export type Host = {
   }
   readonly env: {
     get(name: string): Promise<string | undefined>
+    setCodeMode(value: 'on' | 'off'): Promise<string | undefined>
   }
   readonly session: {
     id(): Promise<string>

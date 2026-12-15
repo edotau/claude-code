@@ -118,42 +118,24 @@ const silentWait = 20 * time.Minute
 // settingsJSON holds Pi's idle limit, and its built-in codemode when that ability runs without a custom extension.
 func settingsJSON(spec subagents.LaunchSpec, customExt string) []byte {
 	doc := map[string]any{"httpIdleTimeoutMs": silentWait.Milliseconds()}
-	if code, bound := codeAbility(spec.Abilities); bound && customExt == "" {
-		doc["codemode"] = map[string]any{"mode": codeModeName(code)}
+	if codeModeBound(spec.Abilities) && customExt == "" {
+		doc["codemode"] = map[string]any{"mode": "on"}
 	}
 	raw, _ := json.Marshal(doc)
 	return append(raw, '\n')
-}
-
-func codeModeName(code subagents.Ability) string {
-	if code == subagents.AbilityCodeOnly {
-		return "only"
-	}
-	return "on"
 }
 
 // isolation is Pi's own lockdown: nothing discovered from the work dir or the user's home.
 var isolation = []string{"--no-context-files", "--no-mcp", "--no-approve", "--no-extensions", "--no-skills",
 	"--no-prompt-templates", "--no-themes"}
 
-// codeAbility returns the harness code-mode plan, if one is bound, as the strongest ask (code_only over code_mode).
-func codeAbility(plans []subagents.AbilityPlan) (subagents.Ability, bool) {
-	found, which := false, subagents.AbilityCodeMode
-	for _, p := range plans {
-		if !harnessCodePlan(p) {
-			continue
-		}
-		found = true
-		if p.Ability == subagents.AbilityCodeOnly {
-			which = subagents.AbilityCodeOnly
-		}
-	}
-	return which, found
+// codeModeBound reports whether a harness code_mode plan is among plans.
+func codeModeBound(plans []subagents.AbilityPlan) bool {
+	return slices.ContainsFunc(plans, harnessCodePlan)
 }
 
 func harnessCodePlan(p subagents.AbilityPlan) bool {
-	return (p.Ability == subagents.AbilityCodeMode || p.Ability == subagents.AbilityCodeOnly) &&
-		(p.Used == subagents.ViaHarness || p.Used == "")
+	return p.Ability == subagents.AbilityCodeMode && (p.Used == subagents.ViaHarness || p.Used == "")
 }
 
 // resolveAbilities marks each harness code-mode plan applied; Pi uses CodeModeExt when set, else builtin:codemode.
@@ -258,12 +240,12 @@ func (d *Driver) buildArgv(spec subagents.LaunchSpec, handbackExt string) []stri
 
 // appendToolArgv keeps extension tools enabled when disabling builtins, since --no-tools disables both.
 func appendToolArgv(argv []string, spec subagents.LaunchSpec, customExt string, hasExt bool) []string {
-	code, bound := codeAbility(spec.Abilities)
+	bound := codeModeBound(spec.Abilities)
 	tools, constrained := effectiveColdTools(spec)
 	switch {
 	case bound && customExt != "":
 		argv = append(argv, "-e", customExt)
-		if code == subagents.AbilityCodeOnly || (spec.Tools && constrained && len(tools) == 0) {
+		if spec.Tools && constrained && len(tools) == 0 {
 			return append(argv, "--no-builtin-tools")
 		}
 		if spec.Tools && constrained {
