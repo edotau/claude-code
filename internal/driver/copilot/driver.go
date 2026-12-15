@@ -90,7 +90,6 @@ func (d *Driver) newClient(spec subagents.LaunchSpec, args ...string) (c *sdk.Cl
 	if d.cliPath == "" {
 		return nil, errors.New("copilot client: empty cli path")
 	}
-	// A non-nil empty slice keeps the SDK from falling back to the process environment.
 	env := append([]string{}, spec.Env...)
 	return sdk.NewClient(&sdk.ClientOptions{
 		Connection:       sdk.StdioConnection{Path: d.cliPath, Args: args},
