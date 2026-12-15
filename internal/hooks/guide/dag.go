@@ -1,7 +1,9 @@
 package guide
 
 import (
+	"regexp"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/tools/instruction"
@@ -15,38 +17,19 @@ const dagBlockBody = "Execute independent shell/tool/slice steps as a barrier-fr
 	"claude-code graph split into disjoint worktree lanes, or use claude-code workflow run / " +
 	"claude-code agents dispatch --mode goroutines --brief ...\n"
 
+// dagWhitespace matches ECMAScript trim and \s, including BOM but not U+0085.
+const dagWhitespace = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+
+var (
+	dagListLine = regexp.MustCompile(`^(?:[-*]|\d+[.)])[` + dagWhitespace + `]`)
+	dagPath     = regexp.MustCompile(`(?:internal|cmd|mods|skills|rules|docs|agents)/[A-Za-z0-9_./*-]+|` +
+		`\b[A-Za-z0-9_-]+\.(?:go|ts|tsx|py|yaml|md)\b|@(?:slice|impact):[A-Za-z0-9_./:#-]+`)
+)
+
 var dagKeywords = []string{
-	"in parallel",
-	"concurrently",
-	"dag",
-	"goroutines",
-	"series of commands",
-	"all three",
-	"across all",
-	"across ",
-	"sweep",
-	"audit",
-	"evaluate",
-	"compare",
-	"refactor",
-	"implement",
-	"migrate",
-	"fan out",
-	"fan-out",
-	"benchmark",
-	"worktree",
-	"lanes",
-	"wave",
-	"packages",
-}
-
-var dagActionVerbs = []string{
-	"run ", "execute ", "check ", "build ", "test ", "verify ", "inspect ", "update ", "fix ", "deploy ",
-	"refactor ", "implement ", "sweep ", "migrate ", "audit ",
-}
-
-var dagPathMarkers = []string{
-	"internal/", "cmd/", "mods/", "skills/", "rules/", "docs/", "agents/", ".go", ".ts", ".tsx", ".py",
+	"in parallel", "concurrently", "dag", "goroutines", "refactor", "sweep", "implement", "migrate",
+	"fan out", "fan-out", "audit", "evaluate", "benchmark", "across ", "wave", "lanes", "worktrees",
+	"subagents", "followed by", " && ",
 }
 
 // dagGuidance returns a tier-tagged <dag-execution> block on every medium/high-complexity UserPromptSubmit prompt.
@@ -66,10 +49,20 @@ func needsDAGGuidance(prompt string) bool {
 	return dagComplexityTier(prompt) != ""
 }
 
-// dagComplexityTier classifies a prompt as high, medium, or empty based on list, path, and multi-step signals.
+// dagComplexityTier mirrors mods/dag-flow's classifyDagComplexity, with empty denoting low (no guidance).
 func dagComplexityTier(prompt string) string {
-	s := strings.TrimSpace(prompt)
-	if len(s) < 50 || strings.HasPrefix(s, "/") {
+	s := strings.Trim(stripCodeSpans(prompt), dagWhitespace)
+	if strings.HasPrefix(s, "/") {
+		return ""
+	}
+	units := 0
+	for _, r := range s {
+		units += utf16.RuneLen(r)
+		if units >= 50 {
+			break
+		}
+	}
+	if units < 50 {
 		return ""
 	}
 	score := scoreListLines(s) + scorePathTokens(s) + scoreMultiSignals(s)
@@ -85,7 +78,7 @@ func dagComplexityTier(prompt string) string {
 func scoreListLines(s string) int {
 	count := 0
 	for line := range strings.SplitSeq(s, "\n") {
-		if isListLine(strings.TrimSpace(line)) {
+		if dagListLine.MatchString(strings.Trim(line, dagWhitespace)) {
 			count++
 		}
 	}
@@ -100,11 +93,8 @@ func scoreListLines(s string) int {
 
 func scorePathTokens(s string) int {
 	seen := map[string]bool{}
-	for tok := range strings.FieldsSeq(s) {
-		clean := strings.Trim(tok, "`,.;:()[]\"'")
-		if clean != "" && containsAny(clean, dagPathMarkers) {
-			seen[clean] = true
-		}
+	for _, target := range dagPath.FindAllString(s, -1) {
+		seen[target] = true
 	}
 	if len(seen) >= 4 {
 		return 3
@@ -118,58 +108,14 @@ func scorePathTokens(s string) int {
 	return 0
 }
 
+// ECMAScript lowercases dotted capital I to two code points, unlike Go's simple case mapping.
 func scoreMultiSignals(s string) int {
-	score := 0
-	if countBacktickSpans(s) >= 2 {
-		score += 2
-	}
-	lower := strings.ToLower(s)
-	hasVerb := containsAny(lower, dagActionVerbs)
-	if hasVerb && (strings.Contains(s, "&&") || strings.Contains(s, "; ")) {
-		score += 2
-	}
-	hits := countMatches(lower, dagKeywords)
-	if hits >= 2 {
-		score += 2
-	} else if hits == 1 && (hasVerb || strings.Contains(s, "`") || strings.Contains(s, ",") || strings.Contains(lower, " and ")) {
-		score++
-	}
-	return score
-}
-
-func isListLine(line string) bool {
-	if len(line) < 3 {
-		return false
-	}
-	if strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "* ") {
-		return true
-	}
-	i := 0
-	for i < len(line) && line[i] >= '0' && line[i] <= '9' {
-		i++
-	}
-	return i > 0 && i+1 < len(line) && (line[i] == '.' || line[i] == ')') && line[i+1] == ' '
-}
-
-func countBacktickSpans(s string) int {
-	return strings.Count(s, "`") / 2
-}
-
-func countMatches(s string, needles []string) int {
-	n := 0
-	for _, needle := range needles {
-		if strings.Contains(s, needle) {
-			n++
+	lower := strings.ToLower(strings.ReplaceAll(s, "İ", "i\u0307"))
+	hits := 0
+	for _, keyword := range dagKeywords {
+		if strings.Contains(lower, keyword) {
+			hits++
 		}
 	}
-	return n
-}
-
-func containsAny(s string, needles []string) bool {
-	for _, n := range needles {
-		if strings.Contains(s, n) {
-			return true
-		}
-	}
-	return false
+	return min(hits, 2)
 }
