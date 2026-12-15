@@ -72,6 +72,10 @@ Dispatch with the roster types in `agents/` rather than generic built-ins (`rule
 - Keep functions <= 50 lines, files <= 1200 lines, imports <= 25, nesting <= 4. A comment is one line <= 120 chars
   directly above a declaration (or the package doc), in the language's doc form; nothing inside blocks, trailing or
   multi-line (scan `stray-comment`). Other context goes in `memory/` or `docs/`.
+- **A real branch before any worktree:** ask the user whether new work starts fresh from main or from the head of the
+  current branch, then `claude-code worktree create <name> --from main|current`; never choose for them, and never use
+  `git worktree add -b` or `EnterWorktree` by name (scan `git-branch`). Finish with `worktree land <name>`, so the real
+  branch is in the main folder to review and ship, or report the switch command it prints.
 - Edit in disjoint worktrees when running parallel lanes; root-shared files (`go.mod`, `go.sum`, `internal/assets/layers.toml`,
   `README.md`, `Makefile`, `CLAUDE.md`, `internal/cli/root.go`) are owned by the root coordinator.
 - Unless told otherwise, after verifying a change, automatically commit it (or land the lane) and run `make install`

@@ -39,6 +39,7 @@ until the installed `.hookd` holds the scan: `.hookd --describe` then lists `sca
 | `stray-comment` | A write to a code file (any language) that adds a comment or docstring other than one line of at most 120 characters directly above a declaration (function, type, class, recipe, top-level key) or the package doc; comments inside blocks, trailing comments and multi-line comments go to memory/ or docs/ | compiled check | owner, 2026-12-14 | yes |
 | `read-only` | A call from a read-only dispatch (CLAUDE_CODE_READ_ONLY=1 or permission_mode plan) that edits a file or runs a shell command that writes outside /tmp | compiled check | owner, 2026-12-15 | yes |
 | `new-tests` | A write that creates a test file or adds a test function: denied while the code is uncommitted, asked once it is committed | compiled check | rules/standing-requirements.md 3; rules/testing-guidelines.md → New tests wait for the owner | yes |
+| `git-branch` | A worktree on a new branch made around claude-code worktree create: git worktree add that creates a branch outside /tmp, or EnterWorktree without a path; the answer says to ask the user where the real branch starts | compiled check | owner, 2026-12-15; rules/standing-requirements.md 28 | yes |
 
 ## Ask list
 

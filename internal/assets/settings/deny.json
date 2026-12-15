@@ -51,6 +51,13 @@
       "from": "rules/standing-requirements.md 3; rules/testing-guidelines.md → New tests wait for the owner",
       "verdict": "deny, then ask",
       "check": "new-tests"
+    },
+    {
+      "id": "git-branch",
+      "why": "A worktree on a new branch made around claude-code worktree create: git worktree add that creates a branch outside /tmp, or EnterWorktree without a path; the answer says to ask the user where the real branch starts",
+      "from": "owner, 2026-12-15; rules/standing-requirements.md 28",
+      "verdict": "deny",
+      "check": "git-branch"
     }
   ],
   "allow": [

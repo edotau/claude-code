@@ -45,3 +45,7 @@ Entries the scan gate enforces or proposes from this file are indexed by id in
 26. **Extend before adding:** check the existing modules, mods, verbs and types before a new one (R §Design rulings).
 27. **Comments are one-line declaration docs:** <= 120 chars above a declaration or the package doc, every language;
     other context goes to `memory/` or `docs/` (owner, 2026-12-14; `rules/quality.md` → Comments; scan `stray-comment`).
+28. **A real branch per worktree:** new work gets a branch in the project's repository, started where the user says
+    (fresh from main, or the head of the current branch), and its worktree works on `worktree/<name>`; finished work is
+    put in the main folder to review (owner, 2026-12-15; `skills/subagent-workflows/references/worktrees.md`; scan
+    `git-branch`).
