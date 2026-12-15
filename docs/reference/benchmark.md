@@ -30,6 +30,7 @@ Go program directly.
 | `--delta-bps` / `--max-regress-bps` | Convergence band (`150` = +/-1.5%) and regression guard (`300` = +3.0%) |
 | `--track-tokens` / `--max-token-regress-bps` | Collect `b.ReportMetric(..., "tokens/op")` or JSON `usage`/`total_tokens` and gate token regressions |
 | `--profile off\|auto\|deep\|ai` | Distill differential `pprof` CPU/alloc lines, `-gcflags=-m=2` escape remarks, `FlightRecorder` tail snapshots (`deep`), and AI cache/reasoning/DAG diagnostics |
+| `workflow run benchmark --var brief="<edits>"` | Edits the optimizer worker makes, and no others; empty (default) lets it pick one |
 | `--optimize=false` | Run read-only `baseline -> compare -> verify -> gate` without spawning an optimizer worker |
 | `--eval-skills touched\|all\|none\|<names>` | Scenario evaluation gate reusing Go workflow and skill `scenarios` suites |
 

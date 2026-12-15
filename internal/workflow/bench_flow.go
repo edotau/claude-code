@@ -10,7 +10,8 @@ import (
 const benchOptimizeProse = "Inspect baseline.hotspots (multi-axis [ns,bytes,allocs,tokens]), baseline.profile_cards, " +
 	"baseline.lang, and baseline.targets. Apply one atomic, isolatable optimization targeting the clearest win on any " +
 	"axis (ns/op, B/op, allocs/op, or tokens/op) without regressing another axis; do not require all axes to improve " +
-	"together, and never bundle unrelated tweaks whose individual impact cannot be cherry-picked cleanly."
+	"together, and never bundle unrelated tweaks whose individual impact cannot be cherry-picked cleanly. " +
+	"When brief is not empty, make the edits it names and no others; an edit already in place needs no change."
 
 // BenchmarkProgram returns the native Go workflow program for multi-round benchmark optimization and regression loops.
 func BenchmarkProgram() *skilldoc.Doc {
@@ -45,6 +46,7 @@ func benchmarkInputs() map[string]skilldoc.InputSpec {
 		"lang":                  {Type: "string", Default: "auto", Enum: []string{"auto", "go", "typescript", "python", "rust", "command"}},
 		"targets":               {Type: "string", Default: ""},
 		"filter":                {Type: "string", Default: ""},
+		"brief":                 {Type: "string", Default: ""},
 		"bench_cmd":             {Type: "string", Default: ""},
 		"verify_cmd":            {Type: "string", Default: ""},
 		"benchtime":             {Type: "string", Default: "200ms"},
@@ -108,7 +110,7 @@ func benchOptimizeStage() skilldoc.Stage {
 			"lang": "baseline.lang", "targets": "baseline.targets", "hotspots": "baseline.hotspots",
 			"profile_cards": "baseline.profile_cards", "geomean_ns_op": "baseline.geomean_ns_op",
 			"total_bytes_op": "baseline.total_bytes_op", "total_allocs_op": "baseline.total_allocs_op",
-			"total_tokens_op": "baseline.total_tokens_op",
+			"total_tokens_op": "baseline.total_tokens_op", "brief": "inputs.brief",
 		},
 		Output: SchemaFields(map[string]string{
 			"changed_files": "[]path", "hypothesis": "string", "summary": "string",
