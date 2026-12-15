@@ -19,26 +19,31 @@ import (
 
 // ModelMeta contains static limits; zero limits mean unknown, never unlimited.
 type ModelMeta struct {
-	ID            route.ModelID      `json:"id"`
-	Family        string             `json:"family"`
-	Tier          route.Tier         `json:"tier,omitempty"` // empty: a facts-only row that no tier ask ever selects
+	ID     route.ModelID `json:"id"`
+	Family string        `json:"family"`
+	// Tier is empty for a facts-only row that no tier ask ever selects.
+	Tier          route.Tier         `json:"tier,omitempty"`
 	Wire          route.Wire         `json:"wire"`
 	ContextWindow int                `json:"context_window,omitempty"`
 	MaxOutput     int                `json:"max_output,omitempty"`
 	Reasoning     bool               `json:"reasoning"`
 	Thinking      route.ThinkingMode `json:"thinking,omitempty"`
-	SchemaDrop    []string           `json:"schema_drop,omitempty"`   // tool-schema keywords the endpoint rejects with 400
-	MinEffort     route.Effort       `json:"min_effort,omitempty"`    // lowest reasoning effort accepted; "none" is a 400
-	NoStore       bool               `json:"no_store,omitempty"`      // the chat endpoint rejects the `store` field with 400
-	ContentParts  bool               `json:"content_parts,omitempty"` // the chat endpoint answers with content as typed parts
-	Aliases       []string           `json:"aliases,omitempty"`
+	// SchemaDrop lists tool-schema keywords the endpoint rejects with 400.
+	SchemaDrop []string `json:"schema_drop,omitempty"`
+	// MinEffort is the lowest reasoning effort accepted; "none" is a 400.
+	MinEffort route.Effort `json:"min_effort,omitempty"`
+	// NoStore marks a chat endpoint that rejects the `store` field with 400.
+	NoStore bool `json:"no_store,omitempty"`
+	// ContentParts marks a chat endpoint that answers with content as typed parts.
+	ContentParts bool     `json:"content_parts,omitempty"`
+	Aliases      []string `json:"aliases,omitempty"`
 }
 
-// Catalog is immutable after construction. Returned rows and alias slices are copies.
+// Catalog is immutable after construction; cli is keyed by agent and name. Returned rows and alias slices are copies.
 type Catalog struct {
 	rows    map[route.ModelID]ModelMeta
 	aliases map[string]route.ModelID
-	cli     map[string]CLIAlias // keyed by agent and name
+	cli     map[string]CLIAlias
 }
 
 // NewCatalog validates all rows before publishing the catalog.
@@ -69,12 +74,12 @@ func NewCatalog(rows []ModelMeta) (*Catalog, error) {
 	return c, nil
 }
 
+// catalogDocument is the versioned catalog file; CLIAliases are names a vendor CLI resolves itself (see CLIAlias).
 type catalogDocument struct {
-	Schema  int                      `json:"schema"`
-	Models  []ModelMeta              `json:"models"`
-	Aliases map[string]route.ModelID `json:"aliases,omitempty"`
-	// CLIAliases are names a vendor CLI resolves itself; each row is a strict set (see CLIAlias).
-	CLIAliases []CLIAlias `json:"cli_aliases,omitempty"`
+	Schema     int                      `json:"schema"`
+	Models     []ModelMeta              `json:"models"`
+	Aliases    map[string]route.ModelID `json:"aliases,omitempty"`
+	CLIAliases []CLIAlias               `json:"cli_aliases,omitempty"`
 }
 
 // SchemaJSON renders the JSON Schema for model catalog documents via google/jsonschema-go.
@@ -152,7 +157,6 @@ func validateMeta(row ModelMeta) error {
 	if err := ValidatePlainModelID(string(row.ID)); err != nil {
 		return err
 	}
-	// Any vendor family a provider serves may carry facts; only an empty or path-shaped name is malformed.
 	if row.Family == "" || ValidatePlainModelID(row.Family) != nil {
 		return fmt.Errorf("model %q: invalid family %q", row.ID, row.Family)
 	}
