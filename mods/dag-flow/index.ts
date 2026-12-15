@@ -30,6 +30,7 @@ const MAX_GRAPH_EXPANSIONS = 4
 const MAX_EXPANSION_CHARS = 3_000
 const MAX_HISTORY = 8
 const KEY_PREVIEW = 4
+const COMPACT_CHARS = 80
 const STAGE_PREVIEW = 4
 const GROUP_PREVIEW = 3
 const TIERS: ReadonlySet<string> = new Set(['frontier', 'deep', 'standard'])
@@ -374,6 +375,18 @@ const textOf = (call: DagCall): string => {
 }
 
 const summaryLine = (call: DagCall): string => rowOf(call.verb, textOf(call))
+
+// The one-line input a collapsed run_goroutines or ctx_batch row draws: its description and task flow or count.
+export const compactCall = (call: ToolCall): Readonly<Record<string, unknown>> | undefined => {
+  if (toolOf(call.name) === null) return undefined
+  const dag = describeCall(call.name, call.input)
+  if (dag === null) return undefined
+  const clip = (text: string): string => (text.length > COMPACT_CHARS ? `${text.slice(0, COMPACT_CHARS - 1)}…` : text)
+  if (dag.tool === 'ctx_batch') return { commands: plural(dag.count, 'command') }
+  const flow = dag.topology?.flow || keysOf(arr(isObject(call.input) ? call.input['tasks'] : undefined))
+  const tasks = clip(flow !== '' ? `${plural(dag.count, 'task')}: ${flow}` : plural(dag.count, 'task'))
+  return dag.description !== undefined ? { description: clip(dag.description), tasks } : { tasks }
+}
 
 export const parseRunOutcome = (text: string, background: boolean, fallbackMs: number): Omit<DagHistoryEntry, 'tool' | 'verb' | 'description' | 'count' | 'flow'> => {
   let status = background ? 'background' : 'done'
@@ -1030,7 +1043,8 @@ const dagFlow: Mod = host => {
     },
   )
   const expand = host.prompt.onSubmit(graphSubmitRewriter(host, tracker))
-  return disposeAll([tracker, dag, rotate, verify, fleet, laneCmd, expand])
+  const compact = host.ui.compactToolUses(compactCall)
+  return disposeAll([tracker, dag, rotate, verify, fleet, laneCmd, expand, compact])
 }
 
 export default dagFlow

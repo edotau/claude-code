@@ -39,6 +39,7 @@ import {
   bandLinesOf,
   callOf,
   clipCells,
+  compactedInput,
   dispatchFallbackLines,
   dispatchWindow,
   errorText,
@@ -691,6 +692,15 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
           },
         }
       },
+      compactToolUses: compactor => {
+        tools.compactors.add(compactor)
+        return {
+          dispose: () => {
+            tools.compactors.delete(compactor)
+            $.ui.invalidate('ui.render')
+          },
+        }
+      },
       notify: text => $.ui.toast(text),
       setPicture: picture => setPicture($, tools.view, picture),
       setChatroom: pane => setChatroom($, tools.chatroom, pane),
@@ -733,6 +743,7 @@ export const register: Register = on => {
     agentRowLabellers: new Set(),
     labellers: new Set(),
     dimmers: new Set(),
+    compactors: new Set(),
     dimmedCalls: new Map(),
     promptWatchers: new Set(),
     described: new Map(),
@@ -1025,11 +1036,11 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'ToolUse' }, async (_$, e, next) => {
-    if (tools.dimmers.size > 0) {
-      const name = tools.served.get(e.props.tool)?.name ?? e.props.tool
-      noteDimmed(tools, e.props.tool_use_id, { name, input: e.props.input })
-    }
-    return next(e)
+    const name = tools.served.get(e.props.tool)?.name ?? e.props.tool
+    if (tools.dimmers.size > 0) noteDimmed(tools, e.props.tool_use_id, { name, input: e.props.input })
+    if (e.props.isExpanded === true || tools.compactors.size === 0) return next(e)
+    const input = compactedInput(tools.compactors, { name, input: e.props.input })
+    return next(input === undefined ? e : { ...e, props: { ...e.props, input } })
   })
 
   on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {

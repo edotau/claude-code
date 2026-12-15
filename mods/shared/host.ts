@@ -112,6 +112,9 @@ export type MessageLabeller = (row: MessageRow) => string | undefined
 // Predicate deciding whether a collapsed tool-output row should be drawn dimmed in the transcript.
 export type ToolDimmer = (call: ToolCall) => boolean
 
+// The short input a collapsed tool-use row draws in place of the call's own, or undefined to draw it as sent.
+export type ToolCompactor = (call: ToolCall) => Readonly<Record<string, unknown>> | undefined
+
 // A registered tool; `registered` settles false when the host refused it, so a mod can skip what depends on it.
 export type ToolHandle = Disposable & { readonly registered: Promise<boolean> }
 
@@ -277,6 +280,7 @@ export type Host = {
     labelAgentRows(labeller: AgentRowLabeller): Disposable
     labelMessages(labeller: MessageLabeller): Disposable
     dimToolOutputs(dimmer: ToolDimmer): Disposable
+    compactToolUses(compactor: ToolCompactor): Disposable
     notify(text: string): void
     setPicture(picture: Picture | null): void
     setChatroom(pane: ChatroomPane | null): void
@@ -303,6 +307,7 @@ export type Tools = {
   readonly agentRowLabellers: Set<AgentRowLabeller>
   readonly labellers: Set<MessageLabeller>
   readonly dimmers: Set<ToolDimmer>
+  readonly compactors: Set<ToolCompactor>
   readonly dimmedCalls: Map<string, ToolCall>
   readonly promptWatchers: Set<(change: PromptChange) => void>
   readonly described: Map<string, CommandUsage>
@@ -673,6 +678,22 @@ export const shouldDim = (dimmers: ReadonlySet<ToolDimmer>, call: ToolCall): boo
     }
   }
   return false
+}
+
+// The first compactor's short input for call; one that throws is skipped, so the row draws as sent.
+export const compactedInput = (
+  compactors: ReadonlySet<ToolCompactor>,
+  call: ToolCall,
+): Readonly<Record<string, unknown>> | undefined => {
+  for (const compact of compactors) {
+    try {
+      const input = compact(call)
+      if (input !== undefined) return input
+    } catch {
+      continue
+    }
+  }
+  return undefined
 }
 
 export const resultLinesOf = (output: unknown): readonly string[] => {
