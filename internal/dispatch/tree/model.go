@@ -209,7 +209,7 @@ func blocks(t Tree) []*repoBlock {
 	return repos
 }
 
-// repoNameOf names the repository holding cwd; names caches the answer because each lookup reads the disk.
+// repoNameOf names cwd's repository, by ~/worktrees/<repo>/<lane> once either is removed; names caches disk reads.
 func repoNameOf(cwd string, names map[string]string) string {
 	if cwd == "" {
 		return noRepository
@@ -218,10 +218,14 @@ func repoNameOf(cwd string, names map[string]string) string {
 		return name
 	}
 	name := noRepository
-	if root, err := paths.RepoRoot(cwd); err == nil {
+	root, err := paths.RepoRoot(cwd)
+	if err == nil {
+		_, err = paths.GitCommonDir(root)
+	}
+	if err == nil {
 		name = field(paths.RepoName(root))
 	} else if lanes := filepath.Dir(filepath.Dir(cwd)); filepath.Base(lanes) == "worktrees" {
-		name = field(filepath.Base(filepath.Dir(cwd))) // a removed lane: ~/worktrees/<repo>/<lane> still names its repo
+		name = field(filepath.Base(filepath.Dir(cwd)))
 	}
 	names[cwd] = name
 	return name

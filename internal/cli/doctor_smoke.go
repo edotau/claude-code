@@ -24,6 +24,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
+	"github.com/edotau/claude-code/internal/tools/gitx"
 )
 
 // smokeRun is one smoke check: this binary, a temp folder for its repositories, and the model picked per need.
@@ -84,9 +85,25 @@ func checkSmoke(ctx context.Context) []doctor.Finding {
 		out = append(out, doctor.Finding{Status: doctor.StatusFail, Summary: "a run changed the agents' home configs or the main checkout"})
 	}
 	if !slices.ContainsFunc(out, func(f doctor.Finding) bool { return f.Status == doctor.StatusFail }) {
-		_ = os.RemoveAll(root)
+		removeSmoke(context.WithoutCancel(ctx), root)
 	}
 	return out
+}
+
+// removeSmoke deletes the temp repositories and the worktrees their fan-outs kept warm in the shared lane root.
+func removeSmoke(ctx context.Context, root string) {
+	repos, _ := filepath.Glob(filepath.Join(root, "*"))
+	for _, repo := range repos {
+		trees, err := gitx.WorktreeList(ctx, repo)
+		if err != nil || len(trees) < 2 {
+			continue
+		}
+		for _, tree := range trees[1:] {
+			_ = gitx.WorktreeRemove(ctx, repo, tree.Path, true)
+		}
+		_ = os.Remove(filepath.Dir(trees[1].Path))
+	}
+	_ = os.RemoveAll(root)
 }
 
 // homeState sums the owner's agent configs and the main checkout's changes.
