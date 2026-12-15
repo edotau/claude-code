@@ -16,6 +16,12 @@ type Extractor interface {
 	Extract(ctx context.Context, root, rel, module string, src []byte) (FileFacts, error)
 }
 
+// SymbolExtractor is an Extractor that can list a file's symbols without the edges and quality findings.
+type SymbolExtractor interface {
+	Extractor
+	Symbols(ctx context.Context, rel, module string, src []byte) []graph.Node
+}
+
 type BlankImport struct {
 	FromPkg string
 	ToPkg   string

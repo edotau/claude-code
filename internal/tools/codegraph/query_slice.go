@@ -389,8 +389,12 @@ func (s *sliceSession) parseFile(ctx context.Context, rel, abs string) (*parsedS
 			continue
 		}
 		// Pass empty root so GoExtractor parses only this file without scanning package siblings.
-		facts, _ := e.Extract(ctx, "", rel, s.idx.module, src)
 		pf.lang = e.Lang()
+		if se, ok := e.(extract.SymbolExtractor); ok {
+			pf.symbols = sortSliceSymbols(se.Symbols(ctx, rel, s.idx.module, src))
+			break
+		}
+		facts, _ := e.Extract(ctx, "", rel, s.idx.module, src)
 		pf.symbols = sortSliceSymbols(facts.Symbols)
 		break
 	}

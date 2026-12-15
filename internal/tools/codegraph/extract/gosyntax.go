@@ -60,6 +60,23 @@ func (*GoExtractor) Extract(ctx context.Context, root, rel, module string, src [
 }
 
 func parseGo(rel, module string, src []byte) (goFile, error) {
+	g, err := parseGoDecls(rel, module, src)
+	if g.ast != nil {
+		g.facts.Quality = AnalyzeGoQuality(rel, g.set, g.ast, g.facts.File.Lines, g.facts.File.IsTest)
+	}
+	return g, err
+}
+
+// Symbols returns the declarations Extract would report for one file, without resolving names, edges or quality.
+func (*GoExtractor) Symbols(ctx context.Context, rel, module string, src []byte) []graph.Node {
+	if ctx.Err() != nil {
+		return nil
+	}
+	g, _ := parseGoDecls(rel, module, src)
+	return g.facts.Symbols
+}
+
+func parseGoDecls(rel, module string, src []byte) (goFile, error) {
 	g := goFile{facts: newFacts(rel, src, graph.LangGo, module), set: token.NewFileSet()}
 	f, err := parser.ParseFile(g.set, rel, src, parser.ParseComments|parser.AllErrors|parser.SkipObjectResolution)
 	g.ast = f
@@ -72,7 +89,6 @@ func parseGo(rel, module string, src []byte) (goFile, error) {
 	g.facts.File.IsTest = g.facts.File.IsTest || strings.HasSuffix(f.Name.Name, "_test")
 	g.facts.Edges = append(g.facts.Edges, factEdge(&g.facts, g.facts.Pkg.ID, g.facts.File.ID, graph.EdgeDeclares, 1))
 	g.decls = goDeclarations(&g.facts, g.set, f)
-	g.facts.Quality = AnalyzeGoQuality(rel, g.set, f, g.facts.File.Lines, g.facts.File.IsTest)
 	return g, err
 }
 
