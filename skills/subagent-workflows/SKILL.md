@@ -1,9 +1,8 @@
 ---
 name: subagent-workflows
 description: >-
-  Orchestrate multi-agent work (fan-out, lanes, waves, tournament): briefs, dispatch, fan-in, hand-back, and git
-  worktree lanes (create, stack, readiness gate, merge train, receipts, sweep). Use for fanning out tasks,
-  dispatching agents, running plans, choosing agent shapes, or creating, landing, or cleaning worktree lanes.
+  Orchestrate multi-agent work (fan-out, briefs, dispatch, fan-in, hand-back) and git worktree lanes (stack, gate,
+  land, sweep). Use for fanning out tasks, dispatching agents, choosing agent shapes, running plans, or lane work.
 schema: 1
 route:
   pool: auto
@@ -72,14 +71,9 @@ Every request that reaches dispatch runs these four in order. Go computes what i
 | Plan waves | plan task lines (`claude-code plan run <plan>`) | steps are known up front |
 | Typed workflow | `SKILL.md` stages or `internal/workflow` | `Goroutines`/`Parallel`/`DAG`/`ConcurrentAgent` + `loop:` |
 
-Use `claude-code agents dispatch` (`--brief`, `--wave`, `--mode goroutines|fan-out|tournament|loop`, `--max-iter`, `--until`,
-`--loop-timeout`, `--fanout-timeout`, `--policy`, `--min-success`, `--provider-slots`, `--role`,
-`--ability code_mode|code_only`, `--format text|json|stream`) for typed Go runs (auto-format/lint on finish). Multiple
-`--brief` flags without `--wave` default to `--mode goroutines` (barrier-free slot scheduling on `after` and `owns`; pass
-`--mode fan-out` or `--wave` for explicit wave barriers). Single-agent series of independent shell/tool steps execute
-in-process via `run_goroutines` (`mods/dag-flow` + `<dag-execution>` prompt hint) without subagent spawn overhead. Also
-use `claude-code workflow builtins|inspect|run|eval <skill>` (builtins `graph.*`, `lane.*`, `plan.*`, `review.*`, `web.*`,
-`memory.*`, `browser.*`, `analyze.*`, shared `memo.Store` + COW `WorkingMemory`), and `claude-code agents tail [-f]`.
+Typed Go runs use `claude-code agents dispatch` ([flags](references/agent-verbs.md#headless-dispatch-flags)) and
+`claude-code workflow builtins|inspect|run|eval <skill>`; independent shell/tool steps of one agent run in-process via
+`run_goroutines` (`mods/dag-flow`) with no subagent spawn. Follow a run with `claude-code agents tail [-f]`.
 
 ## Leaf types
 
@@ -125,13 +119,11 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
 
 - **A plan's tasks:** `claude-code plan run <plan>` (a lane per task, verify gate, tick with the SHA, one end review,
   land; `--concurrency` default 2; `--dry-run` prints waves; stops before `plan archive`).
-- **Concurrency (other fan-out):** `kind: fan_out` runs up to `max_parallel` (default 5) over disjoint `owns`. Tune with
-  `--tier` and `--parallel-policy fail_fast` ([agent-verbs.md](references/agent-verbs.md#performance-and-route-efficiency),
-  [latency-optimization.md](references/latency-optimization.md)).
-- **Databricks pool:** when the prompt names Databricks (or for standing subagent fan-out in a first-party session),
-  dispatch via `claude-code agents dispatch --pool databricks` so every leaf uses `/serving-endpoints` (never AI
-  Gateway or first-party pins). Confirm with `gateway resolve <agent> --pool databricks`; cap wide waves with
-  `--provider-slots databricks=2`.
+- **Other fan-out:** `kind: fan_out` runs up to `max_parallel` (default 5) over disjoint `owns`, tuned by `--tier` and
+  `--parallel-policy fail_fast` ([agent-verbs.md](references/agent-verbs.md#performance-and-route-efficiency)).
+- **Databricks pool:** when the prompt names Databricks (or for standing fan-out in a first-party session), pass
+  `--pool databricks` so every leaf uses `/serving-endpoints`, never AI Gateway or first-party pins. Confirm with
+  `gateway resolve <agent> --pool databricks`; cap wide waves with `--provider-slots databricks=2`.
 - **Owner layer:** a contract (`internal/dispatch/contract`) records the unit, owned paths, limits, and holders; only
   the owning session closes it, never the dispatch's hand-back ([lane-orchestrator.md](references/lane-orchestrator.md)).
 - **Coordination:** `claude-code agents claims --add|--ls` manages advisory claims; notify live holders via
@@ -144,13 +136,7 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
 - **Check every return yourself:** record fields, the diff within owned paths, and one claim re-run
   ([prompts.md](references/prompts.md) → Checking a return). Findings go straight back to fixing.
 - **Review and land (other fan-out):** `claude-code review run --base <b> --head <h> --author-family <f>`, then
-  `worktree land --clean`. Past review round 3, only `CRITICAL` and concrete bugs block; the rest goes to
-  `memory/techdebt/`.
-
-## Shared tree
-
-Keep the main shell at the repo root with absolute paths; inspect lanes via `git -C <lane> status --short` and
-`git -C <lane> diff <base> -- <owned paths>` (unit files: [lane-orchestrator.md](references/lane-orchestrator.md)).
+  `worktree land --clean`. Past round 3 only `CRITICAL` and concrete bugs block; the rest goes to `memory/techdebt/`.
 
 ## Gotchas
 
@@ -158,3 +144,5 @@ Keep the main shell at the repo root with absolute paths; inspect lanes via `git
 - Most leaves fail: the brief or plan is wrong; fix it before sending more. Unowned edits: revert only leaf hunks.
 - Missing credential/route fails with `auth` or `no route`: diagnose via `claude-code doctor` or `gateway resolve`.
 - `partial_output` never means success; only status `ok` with an `answer` does.
+- Keep the main shell at the repo root with absolute paths; inspect lanes with `git -C <lane> status --short` and
+  `git -C <lane> diff <base> -- <owned paths>` ([lane-orchestrator.md](references/lane-orchestrator.md)).

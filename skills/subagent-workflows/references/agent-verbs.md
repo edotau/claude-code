@@ -106,6 +106,10 @@ claude-code agents dispatch [--background] [--agent A] [--provider P] [--profile
        [--format text|json] -- <task>
 ```
 
+- Multi-brief runs add `--wave`, `--mode goroutines|fan-out|tournament|loop`, `--max-iter`, `--until`,
+  `--loop-timeout`, `--fanout-timeout`, `--policy`, `--min-success` and `--provider-slots`, and auto-format/lint on
+  finish. Several `--brief` flags without `--wave` default to `--mode goroutines` (barrier-free slots on `after` and
+  `owns`); `--mode fan-out` or `--wave` adds wave barriers.
 - Route flags apply to one dispatch without changing pins. Pair `--provider` with `--profile`.
 - `--workdir` sets the run's working directory (default: current directory); `changed` on the record is read there.
 - Tools are on by default (`--tools=true`); the task text is the whole prompt, so put the full brief in it.
