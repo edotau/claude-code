@@ -35,6 +35,25 @@ test.** A test written first pins a guess, not behavior.
   never deleting or skipping assertions.
 - **No real input:** say so, ask for what is needed, and mark anything written as unverified.
 
+## Smoke test on real models
+
+`make smoke` (`claude-code doctor smoke`, `internal/cli/doctor_smoke.go`) proves the dispatch paths end to end in about a
+minute. Run it after a change to dispatch, workflow, a driver, the proxy or the model catalog. It is never part of bare
+`doctor` or of `make test`, because it calls paid models. Each step is judged by what happened, not by a status:
+
+| Step | Proof |
+| --- | --- |
+| Every agent on its runners, one model per wire | Each fixes a planted one-line bug in its own worktree; every program prints the right output on the folded commit |
+| `review run` | The reviewer's own edit makes the program right |
+| Context window | A model reads a chain of files larger than its window; the record names the catalog's window and the log shows a compaction |
+| OpenCode middle | A Pi worker on the chosen model did the work |
+| Background | Wait, the end notice for the starting session, cancel, takeover |
+| Live session | Steer answers from the held context, then close |
+| Home configs, main checkout | Unchanged |
+
+A planted program that is already right fails the run, so a step cannot pass without doing its work. A new bug class gets
+a program in `internal/ops/doctor/smoke/` (line one is the right output). Failed runs keep their temp folder and name it.
+
 ## Several worktrees: test once, at head
 
 Subagents and worktree leaves validate their owned work with static checks only: `go build <pkgs>`, `go vet <pkgs>`,

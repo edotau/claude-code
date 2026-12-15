@@ -1,0 +1,22 @@
+want: 3 5
+package main
+
+import "fmt"
+
+const defaultTries = 3
+
+// tries counts the attempts made; a positive limit replaces the default.
+func tries(limit int) int {
+	most := defaultTries
+	if limit > 0 {
+		most = limit
+	}
+	_ = most
+	n := 0
+	for n < defaultTries {
+		n++
+	}
+	return n
+}
+
+func main() { fmt.Println(tries(0), tries(5)) }

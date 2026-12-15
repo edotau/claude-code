@@ -433,7 +433,7 @@ FMT_WHAT   := go settings memory docs index graph skills
 FMT_KINDS  := $(filter-out $(subst $(C_COMMA), ,$(SKIP)),$(if $(filter all,$(WHAT)),$(FMT_WHAT),$(if $(filter md,$(WHAT)),docs,$(subst $(C_COMMA), ,$(WHAT)))))
 LINT_PRE   := $(if $(AUDIT_INNER),,compile)
 
-.PHONY: format lint vet test test-regression bench docs
+.PHONY: format lint vet test smoke test-regression bench docs
 format: BIN := $(LINT_BIN)
 format: compile  ## Refresh go, settings, memory, docs, index, graph, skills
 	@for kind in $(FMT_KINDS); do case "$$kind" in \
@@ -488,6 +488,10 @@ test:  ## Go tests -race, then mods/ (PKGS= TEST_FLAGS= FILES=)
 		echo; echo "agent line and tool rows, every case (mods/tests/agent-line.test.ts, drawn by the engine):"; \
 		awk '/^--- agent line case ---$$/{p=1;next} /^--- end case ---$$/{p=0;print "";next} p' "$$log"; rm -f "$$log"; \
 		else cat "$$log"; rm -f "$$log"; exit 1; fi; fi
+
+# One model per wire and every agent, on real briefs in temp repositories; run it after a change to dispatch or a driver.
+smoke:  ## Dispatch paths end to end on real models (about a minute)
+	@$(RUN) doctor smoke --all
 
 REGRESSION_FLAGS ?= -tags=regression -race -count=1 -run 'Test.*Regression'
 

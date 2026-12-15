@@ -44,10 +44,11 @@ var doctorAreas = []verb.HelpRow{
 	{Name: "decisions", Summary: "embedded System One contracts, loopback Open-Jev health and option-order stability"},
 	{Name: "git", Summary: "current branch, linked worktrees and stale lane branches"},
 	{Name: "hooks", Summary: "settings.json and agent hook files against the hook binary, a probe of each event, errors and timings"},
-	{Name: "live", Summary: "one read-only code question per agent and provider pair with a route; the one check that starts work"},
+	{Name: "live", Summary: "one read-only code question per agent and provider pair with a route"},
 	{Name: "mcp", Summary: "Claude Code and Desktop MCP server names and transports"},
 	{Name: "prompts", Summary: "skills, rules/manifest.json and commands, rules docs"},
 	{Name: "proxy", Summary: "recorded proxy daemon, its /healthz answer and mask.sock"},
+	{Name: "smoke", Summary: "the dispatch paths end to end on real models in temp repositories (5 to 10 minutes); run it after a change to them"},
 	{Name: "vault", Summary: "vault store health, secret and env names, credential-like file names"},
 }
 
@@ -65,8 +66,9 @@ func doctorSpec() verb.Spec {
 		Notes: []string{
 			"With no argument the default checks run; an area, check or group name runs",
 			"only those (for example: doctor hooks, doctor paths vault, doctor network).",
-			"Every check only reads: nothing is fixed, written or started. The one exception is",
-			"live, which starts one small dispatch per route and is never part of bare doctor.",
+			"Every check only reads: nothing is fixed, written or started. The exceptions are",
+			"live, one small dispatch per route, and smoke, which has agents edit programs in temp",
+			"repositories; neither is part of bare doctor.",
 		},
 		Fallback: runDoctorChecks,
 		Bare:     true,
@@ -128,12 +130,15 @@ func runDoctorChecks(ctx context.Context, args []string, streams verb.IO) int {
 	return writeDoctorOutput(streams, out, *format, *all || ansi.IsTTY(streams.Out))
 }
 
-// checkTimeout gives the live matrix its own limit unless --timeout was passed: its dispatches outlast 5 s.
+// checkTimeout gives live and smoke their own limits unless --timeout was passed: their dispatches outlast 5 s.
 func checkTimeout(fs *flag.FlagSet, pos []string, given time.Duration) time.Duration {
 	explicit := false
 	fs.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "timeout" })
 	if !explicit && slices.Contains(pos, "live") {
 		return doctor.LiveTimeout
+	}
+	if !explicit && slices.Contains(pos, "smoke") {
+		return doctor.SmokeTimeout
 	}
 	return given
 }
@@ -220,6 +225,7 @@ func doctorAreaChecks(opts doctor.Options, hookTelemetry *doctor.HookTelemetry) 
 		doctor.NewCheck("hook-errors", "hooks", hookTelemetry.Errors),
 		doctor.NewCheck("agent-hooks", "hooks", checkAgentHooks),
 		doctor.NewCheck("live", "live", checkLive),
+		doctor.NewCheck("smoke", "smoke", checkSmoke),
 		doctor.MCP(doctor.MCPSources(opts), opts.RepoRoot, gateway.DeclaredCapabilities()),
 		doctor.Repository(opts.RepoRoot),
 		doctor.Secrets(vaultPath, opts.ConfigDir),

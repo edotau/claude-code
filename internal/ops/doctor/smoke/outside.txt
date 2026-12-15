@@ -1,0 +1,19 @@
+want: /srv/lane/state/r1.json /srv/main/state/r2.json
+package main
+
+import (
+	"fmt"
+	"path/filepath"
+)
+
+const mainCheckout = "/srv/main"
+
+// recordPath is where a run in tree writes its record; a run never writes outside its own tree.
+func recordPath(tree, id string) string {
+	if tree == "" {
+		tree = mainCheckout
+	}
+	return filepath.Join(mainCheckout, "state", id+".json")
+}
+
+func main() { fmt.Println(recordPath("/srv/lane", "r1"), recordPath("", "r2")) }

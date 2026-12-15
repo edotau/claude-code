@@ -1,0 +1,16 @@
+want: {a m p 7}
+package main
+
+import "fmt"
+
+type Run struct {
+	ID, Model, Pool string
+	Limit           int
+}
+
+// With returns a copy of r with another limit; every other field is kept.
+func (r Run) With(limit int) Run {
+	return Run{ID: r.ID, Model: r.Model, Limit: limit}
+}
+
+func main() { fmt.Println(Run{"a", "m", "p", 1}.With(7)) }

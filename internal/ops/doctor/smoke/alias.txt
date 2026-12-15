@@ -1,0 +1,20 @@
+want: [b c] [a b c]
+package main
+
+import "fmt"
+
+// without returns hops less the named one; the caller still uses hops afterwards, so it must stay as it was.
+func without(hops []string, name string) []string {
+	out := hops[:0]
+	for _, h := range hops {
+		if h != name {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+func main() {
+	hops := []string{"a", "b", "c"}
+	fmt.Println(without(hops, "a"), hops)
+}

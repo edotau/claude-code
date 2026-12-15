@@ -1,0 +1,20 @@
+want: 1 3
+package main
+
+import "fmt"
+
+// attempts runs do once and then up to retries more times until it succeeds; it returns the number of runs.
+func attempts(retries int, do func(n int) bool) int {
+	n := 0
+	for n < retries {
+		n++
+		if do(n) {
+			break
+		}
+	}
+	return n
+}
+
+func main() {
+	fmt.Println(attempts(0, func(int) bool { return true }), attempts(2, func(int) bool { return false }))
+}

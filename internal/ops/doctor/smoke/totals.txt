@@ -1,0 +1,20 @@
+want: 400
+package main
+
+import "fmt"
+
+// Meter holds the tokens one session used.
+type Meter struct{ used int }
+
+// Report takes the session's running total, which the server repeats with every step.
+func (m *Meter) Report(total int) {
+	m.used += total
+}
+
+func main() {
+	var m Meter
+	for _, total := range []int{100, 250, 400} {
+		m.Report(total)
+	}
+	fmt.Println(m.used)
+}

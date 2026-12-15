@@ -1,0 +1,16 @@
+want: true false
+package main
+
+import (
+	"fmt"
+	"time"
+)
+
+// Fresh reports whether a token of this age has used less than half of its lifetime; callers renew it otherwise.
+func Fresh(age, lifetime time.Duration) bool {
+	return age < lifetime
+}
+
+func main() {
+	fmt.Println(Fresh(10*time.Minute, 30*time.Minute), Fresh(20*time.Minute, 30*time.Minute))
+}

@@ -1,0 +1,20 @@
+want: <nil>
+package main
+
+import (
+	"context"
+	"fmt"
+)
+
+// closeSession frees the remote session; it fails on a context that is already canceled.
+func closeSession(ctx context.Context) error { return ctx.Err() }
+
+// stop cancels the turn and then always frees the session.
+func stop(ctx context.Context) error {
+	turn, cancel := context.WithCancel(ctx)
+	cancel()
+	<-turn.Done()
+	return closeSession(turn)
+}
+
+func main() { fmt.Println(stop(context.Background())) }
