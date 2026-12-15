@@ -475,6 +475,7 @@ func renderFanOutDryRun(
 		plan, err := resolveBriefRoute(ctx, b, df)
 		if err != nil || len(plan.Hops) == 0 {
 			code = verb.ExitRuntime
+			fmt.Fprintf(streams.Err, "claude-code agents dispatch: brief %d (%s) has no route: %s\n", i, b.Key, cmp.Or(errString(err), plan.Reason))
 		}
 		rendered, _ := b.Render()
 		prev.Leaves[i] = fanOutLeafReview{Index: i, Brief: b, Plan: plan, Render: rendered}
