@@ -11,17 +11,14 @@ import (
 	"time"
 )
 
-// Scan is what one pass over a log found: lines that are not JSON events, and the hook faults the strict reader finds.
+// Scan is one log pass: Malformed non-event lines, Faults (failed hook rows since), FaultErr (first strict reject).
 type Scan struct {
 	Malformed int
-	// Faults are the hook rows that failed at or after since, as HookFaults lists them.
-	Faults []Event
-	// FaultErr is the first line the strict reader rejects; Faults stop there, as in HookFaults.
-	FaultErr error
+	Faults    []Event
+	FaultErr  error
 }
 
-// Scan reads the log once and feeds visit every line that decodes as an event, so a caller gets its own aggregate and
-// HookFaults from one decode; a missing log yields an empty Scan. The error is an open or read failure.
+// Scan feeds visit each decodable event in one read; a missing log gives an empty Scan, the error is open/read failure.
 func (r *Recorder) Scan(since time.Time, visit func(Event)) (scan Scan, err error) {
 	file, err := os.Open(r.path)
 	if errors.Is(err, os.ErrNotExist) {

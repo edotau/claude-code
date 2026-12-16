@@ -11,7 +11,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 )
 
-// Event is the JSONL carrier; hook dimensions are Kind=hook, Name=module, SubKind=hook event.
+// Event is the JSONL carrier (Kind=hook, Name=module, SubKind=hook event); Items, Repo are optional, schema stays 1.
 type Event struct {
 	Schema     int                   `json:"schema"`
 	Timestamp  time.Time             `json:"at"`
@@ -20,12 +20,12 @@ type Event struct {
 	SubKind    string                `json:"sub_kind,omitempty"`
 	ElapsedMS  float64               `json:"elapsed_ms"`
 	Bytes      int                   `json:"bytes"`
-	Items      []string              `json:"items,omitempty"` // section ids or note names offered; optional, schema stays 1
+	Items      []string              `json:"items,omitempty"`
 	Overrun    bool                  `json:"overrun,omitempty"`
-	Error      string                `json:"error,omitempty"`   // Sanitized diagnostic text, never credentials.
-	Detail     string                `json:"detail,omitempty"`  // A hook error's scrubbed, bounded message.
-	Session    string                `json:"session,omitempty"` // Full session id; joins a row to session.json.
-	Repo       string                `json:"repo,omitempty"`    // paths.RepoName of the hook's cwd; optional, so schema stays 1.
+	Error      string                `json:"error,omitempty"`
+	Detail     string                `json:"detail,omitempty"`
+	Session    string                `json:"session,omitempty"`
+	Repo       string                `json:"repo,omitempty"`
 	DispatchID ids.DispatchID        `json:"dispatch,omitempty"`
 	Agent      string                `json:"agent,omitempty"`
 	Runner     string                `json:"runner,omitempty"`
