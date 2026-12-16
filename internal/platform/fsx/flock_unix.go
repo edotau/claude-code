@@ -21,8 +21,7 @@ func flock(file *os.File, exclusive bool) error {
 	}
 }
 
-// OpenLocked opens path and takes an exclusive non-blocking advisory lock on the same file descriptor.
-// Closing the returned file releases the lock. If contended, file is nil and ok is false.
+// OpenLocked opens path with an exclusive non-blocking lock; closing the file releases it; contended is nil, false.
 func OpenLocked(path string) (file *os.File, ok bool, err error) {
 	file, err = os.Open(path)
 	if err != nil {
@@ -44,16 +43,16 @@ func OpenLocked(path string) (file *os.File, ok bool, err error) {
 	}
 }
 
-// TryLock takes an exclusive advisory lock on an existing file without waiting; ok is false when another holder has it.
+// TryLock locks an existing file without waiting; ok is false when held; a missing file locks nothing.
 func TryLock(path string) (unlock func(), ok bool) {
 	file, free, err := OpenLocked(path)
 	if err != nil {
-		return func() {}, true // nothing to guard: the file is gone or unreadable, which the caller reports itself
+		return func() {}, true
 	}
 	if !free {
 		return func() {}, false
 	}
-	return func() { _ = file.Close() }, true // closing the descriptor releases the lock
+	return func() { _ = file.Close() }, true
 }
 
 // WithFileLock creates or opens path, holds an exclusive blocking advisory lock across fn, and unlocks on return.

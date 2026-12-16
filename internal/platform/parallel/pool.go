@@ -80,7 +80,6 @@ func mapWorker[In, Out any](ctx context.Context, jobs <-chan int, items []In, ou
 			fail(err)
 			return
 		}
-		// Each index has one owner; the wait group publishes all writes before Map returns.
 		out[index] = value
 	}
 }

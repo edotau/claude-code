@@ -109,7 +109,6 @@ func SystemdAvailable(ctx context.Context) bool {
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	state := strings.TrimSpace(string(out))
-	// `is-system-running` exits non-zero on "degraded" even though user units run normally.
 	return (err == nil && state == "running") || state == "running" || state == "degraded"
 }
 

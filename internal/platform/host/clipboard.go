@@ -56,7 +56,6 @@ func clipboardProcess(ctx context.Context, paste bool) (*exec.Cmd, error) {
 			continue
 		}
 		cmd := exec.CommandContext(ctx, path, choice.args...)
-		// Clipboard utilities may fork a server; inherited pipes must not outlive cancellation indefinitely.
 		cmd.WaitDelay = time.Second
 		return cmd, nil
 	}

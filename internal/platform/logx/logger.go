@@ -70,7 +70,7 @@ func ParseLevel(s string) (Level, bool) {
 }
 
 var (
-	defaultLevelVar slog.LevelVar // zero value is slog.LevelInfo
+	defaultLevelVar slog.LevelVar
 	defaultPtr      atomic.Pointer[Logger]
 )
 
@@ -151,11 +151,11 @@ func (l *Logger) Component(name string) *Logger {
 	return l.With("component", name)
 }
 
-// Dispatch names one dispatch in a log record; an empty field is left out.
+// Dispatch names one dispatch in a log record; an empty field is left out and Agent stands in for AgentType.
 type Dispatch struct {
-	AgentType string // roster agent type; Agent stands in for it when empty
+	AgentType string
 	Agent     string
-	Model     string // served model id
+	Model     string
 	Provider  string
 	Profile   string
 	Runner    string

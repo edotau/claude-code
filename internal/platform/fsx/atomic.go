@@ -14,16 +14,13 @@ func WriteAtomic(path string, data []byte, perm os.FileMode) error {
 	return err
 }
 
-// WriteAtomicNoSync replaces path via same-directory staging and atomic rename without fsync.
-// Use for regenerable or ephemeral files (formatted source, transient queues, local status) where torn reads must not
-// happen but power-loss durability is unnecessary.
+// WriteAtomicNoSync replaces path by same-directory staging and rename without fsync, for regenerable files.
 func WriteAtomicNoSync(path string, data []byte, perm os.FileMode) error {
 	_, err := writeAtomic(path, data, perm, false, false)
 	return err
 }
 
-// WriteAtomicNoSyncStat is WriteAtomicNoSync returning the staged descriptor's FileInfo (ModTime and Size match path;
-// Name is the staging file's basename) without a post-rename path Stat.
+// WriteAtomicNoSyncStat is WriteAtomicNoSync returning the staged file's FileInfo, so no post-rename Stat is needed.
 func WriteAtomicNoSyncStat(path string, data []byte, perm os.FileMode) (os.FileInfo, error) {
 	return writeAtomic(path, data, perm, false, true)
 }

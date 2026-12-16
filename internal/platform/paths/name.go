@@ -12,7 +12,7 @@ const homeName = "home"
 // maxOriginHops ends a chain of local clones that point at each other.
 const maxOriginHops = 8
 
-// RepoName is origin's repository name, followed through local clones, else the main checkout's folder name.
+// RepoName is origin's repository name through local clones, else the main checkout's folder name (worktrees share it).
 func RepoName(repoRoot string) string { return repoName(repoRoot, maxOriginHops) }
 
 func repoName(repoRoot string, hops int) string {
@@ -30,7 +30,6 @@ func repoName(repoRoot string, hops int) string {
 		if name := nameOf(url); name != "" {
 			return name
 		}
-		// A linked worktree shares its main checkout's name, so every lane of one repo files plans together.
 		if filepath.Base(common) == ".git" {
 			main = filepath.Dir(common)
 		}

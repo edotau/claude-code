@@ -73,7 +73,7 @@ var configuredGradient = sync.OnceValue(func() []RGB {
 	}
 	if dir := ansiConfigDir(); dir != "" {
 		if raw, err := os.ReadFile(filepath.Join(dir, "theme", "statusline.json")); err == nil {
-			_ = json.Unmarshal(raw, &cfg) // an unreadable file falls back to the default ramp
+			_ = json.Unmarshal(raw, &cfg)
 		}
 	}
 	if stops, ok := GradientStops(cfg.Gradient); ok {

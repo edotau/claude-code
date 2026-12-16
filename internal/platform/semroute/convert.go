@@ -16,8 +16,7 @@ type tensorInfo struct {
 	Offsets [2]int `json:"data_offsets"`
 }
 
-// Convert builds a SEMT1 table from a model2vec safetensors file (one F32 "embeddings" tensor) and its vocab, where
-// vocab[i] names row i; rows are quantized to int8 with one scale each.
+// Convert builds a SEMT1 table from a model2vec safetensors file and vocab (vocab[i] names row i), int8 per row.
 func Convert(safetensors []byte, vocab []string) ([]byte, error) {
 	rows, dim, data, err := embeddingsTensor(safetensors)
 	if err != nil {

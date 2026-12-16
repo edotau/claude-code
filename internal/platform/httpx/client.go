@@ -53,8 +53,7 @@ type Options struct {
 	NoProxy               string
 	Proxy                 ProxyOptions
 	MaxIdleConns          int
-	// HTTP1 keeps the client on HTTP/1.1, for hosts whose HTTP/2 flow control paces large request bodies.
-	HTTP1 bool
+	HTTP1                 bool
 }
 
 func effectiveOptions(opts Options) Options {

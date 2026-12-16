@@ -74,8 +74,7 @@ func expandHome(path string) string {
 	return filepath.Join(home, path[2:])
 }
 
-// PlanRepos lists the repo folders under <configDir>/plans, the names plans and memory scopes file by; a missing
-// plans directory lists none.
+// PlanRepos lists the repo folders under <configDir>/plans, the names plans and memory scopes file by.
 func PlanRepos(configDir string) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Join(configDir, "plans"))
 	if err != nil && !os.IsNotExist(err) {

@@ -16,13 +16,12 @@ type Palette struct {
 	Heading Style
 }
 
-// Theme binds a Palette and a gradient ramp to a colour decision made once per output stream.
+// Theme binds a Palette and gradient Stops to a colour decision per stream; no Stops or DepthBasic uses the Palette.
 type Theme struct {
 	Enabled bool
 	Palette Palette
-	// Stops is the gradient ramp; empty, or Depth at DepthBasic, paints the Palette's 16-colour styles instead.
-	Stops []RGB
-	Depth Depth
+	Stops   []RGB
+	Depth   Depth
 }
 
 // DefaultPalette is the harness colour scheme.

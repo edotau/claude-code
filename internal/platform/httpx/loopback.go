@@ -62,7 +62,6 @@ func dialLoopback(ctx context.Context, network, address string) (net.Conn, error
 	if !isLocalhost(host) {
 		return dialer.DialContext(ctx, network, address)
 	}
-	// Never resolve localhost through DNS or hosts files that could point outside the machine.
 	if network == "tcp6" {
 		return dialer.DialContext(ctx, network, net.JoinHostPort("::1", port))
 	}

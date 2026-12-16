@@ -5,11 +5,10 @@ import (
 	"time"
 )
 
+// DefaultEndpoint is the local System One endpoint; DefaultTimeout bounds a request so callers fail open.
 const (
-	// DefaultEndpoint is the local Open-Jev System One decision endpoint.
 	DefaultEndpoint = "http://127.0.0.1:11401/v1/systemone"
-	// DefaultTimeout bounds per-request inference latency so callers fail open quickly.
-	DefaultTimeout = 1500 * time.Millisecond
+	DefaultTimeout  = 1500 * time.Millisecond
 )
 
 // Band represents a three-way decision band for a noul predicate probability.

@@ -35,12 +35,10 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 	if grace <= 0 {
 		grace = 2 * time.Second
 	}
-	// Cancellation below signals the group; exec's default cancellation would kill only its leader.
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), spec.Name, spec.Args...)
 	cmd.Dir, cmd.Env, cmd.Stdin = spec.Dir, spec.Env, spec.Stdin
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	// Bound output-pipe draining when descendants retain inherited descriptors after their parent exits.
 	cmd.WaitDelay = grace
 	PrepareGroup(cmd)
 	if err := cmd.Start(); err != nil {
@@ -75,7 +73,6 @@ func waitCommand(ctx context.Context, cmd *exec.Cmd, grace time.Duration, done <
 		exited = true
 	case <-timer.C:
 	}
-	// The leader may exit before descendants, so the group is still killed when Wait has already returned.
 	killErr := SignalGroup(cmd.Process, true)
 	if !exited {
 		waitErr = <-done
