@@ -21,7 +21,6 @@ func ParseInput(eventName string, raw []byte) (event.HookInput, error) {
 		}
 	}
 	in.Raw = raw
-	// argv wins over the payload because copilot payloads carry no event key.
 	if name := strings.TrimSpace(eventName); name != "" {
 		in.Event = event.HookEvent(name)
 	}
@@ -34,7 +33,6 @@ func canonicalEvent(name event.HookEvent) event.HookEvent {
 	if strings.EqualFold(string(name), "PreInvocation") {
 		return event.UserPromptSubmit
 	}
-	// Argv spellings such as copilot's "preToolUse" resolve to the canonical name.
 	for _, known := range event.HookEvent("").Known() {
 		if strings.EqualFold(string(name), string(known)) {
 			return known

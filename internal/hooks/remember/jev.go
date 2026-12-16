@@ -19,7 +19,7 @@ import (
 const (
 	memoryFilterContract     = "memory_filter"
 	memoryCaptureContract    = "memory_capture"
-	maxFilterCandidates      = 3 // Jev answers one request at a time: 3 candidates x 2 questions took 365 ms (2026-12-14)
+	maxFilterCandidates      = 3
 	maxCandidateBodyRunes    = 500
 	maxCaptureUserRunes      = 500
 	maxCaptureAssistantRunes = 2000
@@ -31,8 +31,7 @@ const (
 	defaultChoiceMinProb     = 0.6
 )
 
-// filterQuestionNames are asked per candidate. actionable and contradicts_premise were dropped on 2026-12-14: with
-// them the batch took ~615 ms and timed out behind guide; relevance and injection screening fit in ~365 ms.
+// filterQuestionNames are the relevance and injection questions asked per candidate.
 var filterQuestionNames = []string{"relevant", "prompt_injection"}
 
 var loadMemoryRegistry = sync.OnceValues(func() (*jev.Registry, error) {
@@ -48,8 +47,7 @@ func loadContract(name string) (jev.Contract, bool) {
 	return c, ok
 }
 
-// filterPromptHits screens the top maxFilterCandidates recall hits in one prefix-cached Jev batch, failing open
-// on errors; hits past the batch are not offered, since none of them was screened.
+// filterPromptHits screens the top recall hits in one cached Jev batch and fails open; later hits are not offered.
 func filterPromptHits(
 	ctx context.Context, client *jev.Client, prompt, cwd string, hits []memo.RecallHit,
 ) []memo.RecallHit {

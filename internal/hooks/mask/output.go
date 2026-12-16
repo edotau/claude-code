@@ -31,12 +31,12 @@ const maxRemoteBudget = 300 * time.Millisecond
 
 // Options configures the PostToolUse and Stop secret-masking hook handler.
 type Options struct {
-	StateDir string             // state root for mask.sock; defaults to paths.StateDir()
-	SockPath string             // explicit unix socket path; defaults to <StateDir>/mask.sock
-	Timeout  time.Duration      // shared socket budget per pass; defaults to 250ms, capped at 300ms
-	Values   []string           // optional literal values for the local fallback scrubber
-	Client   *redact.MaskClient // optional preconfigured mask socket client
-	Scrubber *redact.Scrubber   // optional preconfigured local fallback scrubber
+	StateDir string
+	SockPath string
+	Timeout  time.Duration
+	Values   []string
+	Client   *redact.MaskClient
+	Scrubber *redact.Scrubber
 }
 
 type handler struct {
@@ -145,7 +145,7 @@ type masker struct {
 	h         *handler
 	remoteCtx context.Context
 	cancel    context.CancelFunc
-	remoteOff bool // set after the first remote failure so later leaves skip the socket and use local masking
+	remoteOff bool
 }
 
 // newMasker caps the shared remote budget at maxRemoteBudget, well inside the engine's 500ms handler deadline.
@@ -263,7 +263,6 @@ func (m *masker) remoteMask(text string) (string, int) {
 	if res.Masked <= 0 {
 		return text, 0
 	}
-	// Re-scrub the remote reply so a misbehaving socket cannot reintroduce a locally known secret.
 	if s := m.h.scrubber; s != nil {
 		return s.String(res.Text), res.Masked
 	}

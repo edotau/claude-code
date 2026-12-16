@@ -16,9 +16,9 @@ const CompiledSchema = 1
 // Entry is one named item of the compiled list: rows matched like settings.json rows, or a check built into scan.
 type Entry struct {
 	ID      string   `json:"id"`
-	Why     string   `json:"why"`     // what it stops, one line; shown in the index
-	From    string   `json:"from"`    // the rule or ruling it enforces
-	Verdict string   `json:"verdict"` // deny, ask, or "deny, then ask"; a check decides, rows always deny
+	Why     string   `json:"why"`
+	From    string   `json:"from"`
+	Verdict string   `json:"verdict"`
 	Rows    []string `json:"rows,omitempty"`
 	Check   string   `json:"check,omitempty"`
 }
@@ -27,7 +27,7 @@ type Entry struct {
 type Compiled struct {
 	Schema   int     `json:"schema"`
 	Deny     []Entry `json:"deny"`
-	Allow    []Entry `json:"allow,omitempty"` // checks that answer allow, ahead of every ask
+	Allow    []Entry `json:"allow,omitempty"`
 	Proposed []Entry `json:"proposed,omitempty"`
 }
 

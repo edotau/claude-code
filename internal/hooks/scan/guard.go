@@ -98,7 +98,7 @@ func addedRestriction(path string, in event.HookInput) string {
 		}
 	}
 	held := append(slices.Clone(before.Permissions.Deny), before.Permissions.Ask...)
-	for _, row := range after.Permissions.Ask { // a row moved from deny to ask loosens, so it is not an addition
+	for _, row := range after.Permissions.Ask {
 		if !slices.Contains(held, row) {
 			return "permissions.ask: " + row
 		}

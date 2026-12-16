@@ -26,23 +26,15 @@ const (
 
 // Options configures the permission source for one config directory and calling agent.
 type Options struct {
-	ConfigDir string
-	// Agent is CLAUDE_CODE_HOOK_AGENT: claude, gemini, codex, copilot or opencode.
-	Agent string
-	// Mode is an optional explicit mode override; empty reads env then settings.json.
-	Mode event.ScanGateMode
-	// GeminiConfigPath optionally overrides ~/.gemini/config/config.json (tests).
-	GeminiConfigPath string
-	// AgyCLISettingsPath optionally overrides ~/.gemini/antigravity-cli/settings.json (tests).
+	ConfigDir          string
+	Agent              string
+	Mode               event.ScanGateMode
+	GeminiConfigPath   string
 	AgyCLISettingsPath string
-	// CopilotHome optionally overrides $COPILOT_HOME (tests).
-	CopilotHome string
-	// CodexHome optionally overrides $CODEX_HOME (tests).
-	CodexHome string
-	// OpencodeConfigDir optionally overrides $OPENCODE_CONFIG_DIR (tests).
-	OpencodeConfigDir string
-	// Getenv defaults to os.Getenv.
-	Getenv func(string) string
+	CopilotHome        string
+	CodexHome          string
+	OpencodeConfigDir  string
+	Getenv             func(string) string
 }
 
 // check is a rule built into scan and named by a compiled entry; it returns its verdict and why, or "" for no say.
@@ -76,8 +68,7 @@ type source struct {
 	opencodeConfigDir  string
 	getenv             func(string) string
 	items              []item
-	// err is why the compiled list could not be used; every scan reports it and gives no verdict.
-	err error
+	err                error
 }
 
 // New returns the permission source for one config directory, with the compiled list made ready.

@@ -9,10 +9,7 @@ import (
 // semanticExcerptBytes bounds the section text embedded per hit; the heading and first paragraph carry the topic.
 const semanticExcerptBytes = 700
 
-// semanticShortlist replaces stage 1's Jev skim with cosine ranking when the skill_suggest contract turns it on
-// (semantic_shortlist > 0) and the table is installed. Calibration on 47 replayed prompts (plan Phase 2): Jev's own
-// top pick was inside the cosine top 3 every time, while cosine's top 1 matched it 57 % of the time, so the shortlist
-// keeps three. ok is false when the caller should use the full Jev path.
+// semanticShortlist replaces stage 1 with a three-hit cosine ranking when semantic_shortlist > 0.
 func semanticShortlist(
 	table *semroute.Table, contract jev.Contract, prompt string, hits []instruction.Hit,
 ) (shortlist []instruction.Hit, ok bool) {

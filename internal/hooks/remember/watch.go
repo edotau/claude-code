@@ -34,13 +34,13 @@ func (h *handler) onWrite(ctx context.Context, in event.HookInput) (event.HookDe
 	}
 	root, repo := repoOf(in.CWD)
 	var msgs []string
-	if strings.HasPrefix(rel, handoffsDir+"/") { // before the reindex, which reads the header for a claim
+	if strings.HasPrefix(rel, handoffsDir+"/") {
 		if msg := h.stampHandoff(filepath.Join(h.opts.MemoryDir, filepath.FromSlash(rel)), in.SessionID, repo); msg != "" {
 			msgs = append(msgs, msg)
 		}
 	}
 	if sameDir(root, h.opts.MemoryDir) {
-		repo = "" // a session inside the bank's own checkout has no project; its name must not scope the note
+		repo = ""
 	}
 	res, err := h.reindex(ctx, rel, repo)
 	if err != nil {
@@ -137,8 +137,7 @@ func (h *handler) reportNotice(rel string) string {
 		rel, strings.Join(missing, ", "))
 }
 
-// reindex opens the bank read-write, brings it in line with the files, gives a note this write created the session's
-// repo (D2), rewrites MEMORY.md when it changed, and inspects feedback writes for missing category or overlap (R40).
+// reindex syncs the bank with the files, gives a new note the session's repo (D2), and rewrites MEMORY.md on change.
 func (h *handler) reindex(ctx context.Context, rel, repo string) (res reindexResult, err error) {
 	store, err := bank.Open(ctx, h.opts.MemoryDir, h.opts.DBPath)
 	if err != nil {
@@ -152,7 +151,7 @@ func (h *handler) reindex(ctx context.Context, rel, repo string) (res reindexRes
 	if res.stats, err = store.Reindex(ctx); err != nil || res.stats.Busy {
 		return res, err
 	}
-	if !known { // a moved or copied note keeps the scopes it had under its old path
+	if !known {
 		if res.scoped, err = store.ScopeCreated(ctx, rel, repo); err != nil {
 			return res, err
 		}

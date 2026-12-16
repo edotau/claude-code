@@ -19,19 +19,17 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
-// Bounds on an auto-loaded handoff: the header sits in the first bytes, and the body is cut so a long one cannot
-// flood a new session's context.
+// Bounds on an auto-loaded handoff: the header sits in the first bytes and the body is cut to fit a session context.
 const (
 	autoloadHeadBytes   = 4 << 10
 	autoloadMaxBytes    = 6 << 10
 	handoffPreviewRunes = 90
 	autoloadLog         = "handoff-autoload.jsonl"
-	claimLockTries      = 20 // with claimLockWait, a first prompt waits at most 200 ms for the handoff's lock
+	claimLockTries      = 20
 	claimLockWait       = 10 * time.Millisecond
 )
 
-// sessionAgent is the agent CLI this session runs under, from the hook dialect; "unknown" for a runner such as pi,
-// which no handoff names, so that session writes an unaddressed handoff and loads none.
+// sessionAgent is the agent CLI this session runs under; "unknown" for a runner such as pi, which loads no handoff.
 func (h *handler) sessionAgent() route.AgentID {
 	if id := memo.HookAgent(h.opts.Agent).ID(); id != "" {
 		return id
@@ -39,10 +37,7 @@ func (h *handler) sessionAgent() route.AgentID {
 	return "unknown"
 }
 
-// autoloadHandoff returns the newest handoff addressed to this session's agent and repo whose loader is gone or never
-// came, as model context and a user-facing startup notice, offering it to this session until the first prompt
-// (settleOffer) loads it. A handoff paused after two unfinished loads yields only a notice.
-// Anything unreadable or unwritable is logged and skipped: the hook never blocks a session start.
+// autoloadHandoff offers the newest handoff for this agent and repo whose loader is gone; the first prompt loads it.
 func (h *handler) autoloadHandoff(in event.HookInput, repo string) (string, string) {
 	if in.AgentID != "" || in.Source.Continues() || in.SessionID == "" {
 		return "", ""
@@ -86,8 +81,7 @@ func newestFirst(files []string) []string {
 	return out
 }
 
-// verdictFor reads path and decides whether session, running as target in repo, may load it; ok is true when it may.
-// An unreadable file is logged and skipped.
+// verdictFor decides whether session, running as target in repo, may load path; an unreadable file is skipped.
 func (h *handler) verdictFor(path string, target memo.HandoffTarget, owner ids.TaskRef, repo, session string) (string, memo.Verdict, bool) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -100,8 +94,7 @@ func (h *handler) verdictFor(path string, target memo.HandoffTarget, owner ids.T
 	return string(raw), v, v.Load
 }
 
-// offerHandoff writes this session's offer in place of any earlier one and returns the text before it. The lock is not
-// waited for, and the file is read again under it, so of several simultaneous starts one offers and the rest move on.
+// offerHandoff writes this session's offer over any earlier one and returns the text before it.
 func (h *handler) offerHandoff(path string, target memo.HandoffTarget, owner ids.TaskRef, repo, session string) (string, memo.Verdict, bool) {
 	unlock, free := fsx.TryLock(path)
 	if !free {
@@ -132,8 +125,7 @@ func (h *handler) offerFile(session string) string {
 	return h.memState(filepath.Join("handoff-offers", safeName(session)))
 }
 
-// settleOffer acts once per offered session, at its first prompt: the offer becomes the load, or, when a newer start
-// replaced the offer or another session loaded the handoff, it returns context and a user notice naming that session.
+// settleOffer acts once per offered session at its first prompt: the offer becomes the load, or names the holder.
 func (h *handler) settleOffer(_ context.Context, session string) (string, string) {
 	if session == "" {
 		return "", ""
@@ -145,13 +137,12 @@ func (h *handler) settleOffer(_ context.Context, session string) (string, string
 	}
 	note, sysMsg, done := h.claimOffered(strings.TrimSpace(string(raw)), session)
 	if done {
-		_ = os.Remove(marker) // a failed remove settles again at the next prompt, which then finds its own load
+		_ = os.Remove(marker)
 	}
 	return note, sysMsg
 }
 
-// claimOffered replaces this session's offer with its load under the handoff's lock; done is false when the lock is
-// busy (with a note to hold the work) or the load could not be written, so the next prompt tries again.
+// claimOffered replaces this session's offer with its load under the lock; done is false when it is busy or unwritable.
 func (h *handler) claimOffered(path, session string) (note, sysMsg string, done bool) {
 	unlock, free := lockWithin(path)
 	if !free {
@@ -214,9 +205,7 @@ func (h *handler) newLoad(session string) memo.HandoffLoad {
 	}
 }
 
-// retireOwnHandoff marks this session's compaction handoff superseded by itself at a prompt after the compaction: the
-// session kept going, so the handoff was its own resume point and is not left for the next session. A handoff another
-// start was offered stays with that session; a later compaction rewrites the file open.
+// retireOwnHandoff marks the session's compaction handoff superseded by itself at a prompt after the compaction.
 func (h *handler) retireOwnHandoff(session, dir string) {
 	path := h.sessionHandoff(session, dir)
 	if path == "" {
@@ -245,8 +234,7 @@ func (h *handler) retireOwnHandoff(session, dir string) {
 	}
 }
 
-// takenBy names the session holding the handoff instead of this one: its schema-1 claimant, a loader still running,
-// or the session whose newer start replaced this one's offer; "" when this session may load it.
+// takenBy names the session holding the handoff instead of this one, or "" when this session may load it.
 func (h *handler) takenBy(hdr memo.HandoffHeader, session string) string {
 	switch {
 	case hdr.Claim != nil && hdr.Claim.Session != session:
@@ -392,8 +380,7 @@ func nextFirst(text string) string {
 	return strings.TrimSpace(next + "\n\n" + rest)
 }
 
-// withHeaderLine drops the offer comment from the header and inserts line after the agent comment; false when the
-// text has no agent comment line. Only the comments right after the agent's are searched: the hook writes there.
+// withHeaderLine drops the offer comment and inserts line after the agent comment; false when there is none.
 func withHeaderLine(text, line string) (string, bool) {
 	lines := strings.Split(text, "\n")
 	for i, l := range lines {
@@ -450,8 +437,7 @@ func (h *handler) autoloadNote(what, path, session, detail string) {
 	}
 }
 
-// onSessionEnd leaves a new handoff when this session loaded one and then edited files or committed; otherwise the
-// load lapses with the session's process.
+// onSessionEnd leaves a new handoff when this session loaded one and then edited files or committed.
 func (h *handler) onSessionEnd(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
 	if in.AgentID != "" || in.SessionID == "" || h.loadedHandoff(h.handoffFolder(in.CWD), in.SessionID) == "" {
 		return allow(), nil

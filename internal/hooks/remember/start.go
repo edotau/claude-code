@@ -17,20 +17,18 @@ import (
 
 // The rolling session note a new session starts from, and how much of it SessionStart carries.
 const (
-	activeContextFile  = "activeContext.md"
-	activeContextBytes = 2048
-	// dispatchedIndexBytes: 689 of 995 session starts in four days were dispatched children, at 5.8 KB each.
+	activeContextFile    = "activeContext.md"
+	activeContextBytes   = 2048
 	dispatchedIndexBytes = 1000
 )
 
-// onStart injects the repo's MEMORY.md section and a report-only stale count, and marks the shown notes seen.
-// A dispatched child starts from a brief, so it gets a short excerpt and none of the host session's status or notes.
+// onStart injects the repo's MEMORY.md section and a stale count; a dispatched child gets only a short excerpt.
 func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.HookDecision, err error) {
 	root, repo := repoOf(in.CWD)
 	if root != "" {
 		h.triggerGraphSync(ctx, root)
 	}
-	store, err := h.openRead() // one read-only open serves the index and the host status
+	store, err := h.openRead()
 	if err != nil {
 		return allow(), err
 	}
@@ -45,11 +43,11 @@ func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.Ho
 		if err := h.hostStatus(ctx, store, in, repo, &b); err != nil {
 			return allow(), err
 		}
-		if loaded == "" { // a loaded handoff is newer than the rolling note and covers the same ground
+		if loaded == "" {
 			active = h.activeContext(repo)
 		}
 	}
-	out := loaded // first: SessionStart modules share one budget that cuts the end, and the offer is already written
+	out := loaded
 	if b.Len() > 0 {
 		out = strings.TrimLeft(out+"\n\n<memory-index>\n"+strings.TrimRight(b.String(), "\n")+"\n</memory-index>", "\n")
 	}
@@ -75,7 +73,7 @@ func (h *handler) hostStatus(ctx context.Context, store *bank.Store, in event.Ho
 		}
 	}
 	b.WriteString(h.meditateStatus())
-	if path := h.sessionHandoff(in.SessionID, h.handoffFolder(in.CWD)); path != "" { // set when this session was compacted before
+	if path := h.sessionHandoff(in.SessionID, h.handoffFolder(in.CWD)); path != "" {
 		fmt.Fprintf(b, "\nHandoff for this session, written before its last compaction: %s\n", path)
 	}
 	return nil
@@ -93,14 +91,13 @@ func excerptHits(excerpt string) []memo.RecallHit {
 	return hits
 }
 
-// activeContext is the rolling session note, scrubbed, kept to the repo's own section (D4) and cut on a line within
-// its budget; a new session has no transcript of its own, so this note is where it learns what the last one left open.
+// activeContext is the rolling session note, scrubbed, kept to the repo's own section (D4) and cut within budget.
 func (h *handler) activeContext(repo string) string {
 	raw, err := os.ReadFile(filepath.Join(h.opts.MemoryDir, activeContextFile))
 	if err != nil {
 		return ""
 	}
-	repos, _ := paths.PlanRepos(filepath.Dir(h.opts.MemoryDir)) // no plans folders: every section is shared
+	repos, _ := paths.PlanRepos(filepath.Dir(h.opts.MemoryDir))
 	text := repoSections(strings.TrimSpace(h.opts.Scrubber.String(string(raw))), repo, repos)
 	return wholeSections(text, activeContextBytes)
 }
@@ -108,7 +105,7 @@ func (h *handler) activeContext(repo string) string {
 // wholeSections keeps the leading "##"/"###" sections that fit budget whole, so a note is never cut mid-paragraph.
 func wholeSections(text string, budget int) string {
 	var b, sec strings.Builder
-	body := false // a heading with no body yet stays attached to the block below it
+	body := false
 	for line := range strings.SplitSeq(text+"\n## ", "\n") {
 		heading := strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### ")
 		if heading && body {
@@ -178,8 +175,7 @@ func hostLoaded(raw string) string {
 	return b.String()
 }
 
-// repoIndex renders the session repo's MEMORY.md section from the bank within budget; the host already loaded the
-// file's Global section, so it is not repeated here.
+// repoIndex renders the session repo's MEMORY.md section from the bank within budget, without the Global section.
 func repoIndex(ctx context.Context, store *bank.Store, repo string, budget int) (string, error) {
 	if repo == "" || store == nil {
 		return "", nil
@@ -191,8 +187,7 @@ func repoIndex(ctx context.Context, store *bank.Store, repo string, budget int) 
 	return bank.RepoIndex(idx, repo, budget), nil
 }
 
-// repoSections keeps the text before the first "## " heading and every section except those headed by another
-// repo's name, so a note with no repo sections reads as before and each repo sees only its own.
+// repoSections keeps the text before the first "## " heading and every section not headed by another repo's name.
 func repoSections(text, repo string, repos []string) string {
 	var b strings.Builder
 	keep := true

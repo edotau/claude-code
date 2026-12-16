@@ -27,9 +27,9 @@ const (
 type cutMode int
 
 const (
-	cutFull     cutMode = iota // passing-test noise, then a head, diagnostics and tail cut
-	cutPassOnly                // go test kept raw by rule: passing-test noise only, never a failure or its detail
-	cutNone                    // any other command the rule table keeps raw: left whole
+	cutFull cutMode = iota
+	cutPassOnly
+	cutNone
 )
 
 // cutModeFor reads the rule table: a line it keeps raw is not summarized here either (rtk-wrapped lines are not kept).

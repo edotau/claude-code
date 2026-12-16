@@ -38,7 +38,7 @@ func (s *source) attributionCheck(in event.HookInput, c call) (event.PermissionV
 func addedAttribution(path string, w event.ToolWrite) string {
 	var before, after []string
 	if w.Whole {
-		raw, _ := os.ReadFile(path) // a new file has no lines before
+		raw, _ := os.ReadFile(path)
 		before, after = strings.Split(string(raw), "\n"), strings.Split(w.Content, "\n")
 	}
 	for _, e := range w.Edits {

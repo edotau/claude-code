@@ -48,8 +48,7 @@ var loadSkillContract = sync.OnceValues(func() (jev.Contract, error) {
 	return contract, nil
 })
 
-// filterPromptLexicalHits keeps path/trigger hits intact; with the semantic table installed, multi-hit lexical rows
-// are cut to the cosine shortlist (Jev verify only when skill_suggest.semantic_verify is set), else two-stage Jev.
+// filterPromptLexicalHits keeps path/trigger hits and cuts multi-hit rows to the cosine shortlist, else two-stage Jev.
 func filterPromptLexicalHits(
 	ctx context.Context, client *jev.Client, table *semroute.Table, prompt string, hits []instruction.Hit,
 ) ([]instruction.Hit, bool) {
@@ -72,8 +71,6 @@ func filterPromptLexicalHits(
 	if contract, err := loadSkillContract(); err == nil {
 		if shortlist, ok := semanticShortlist(table, contract, prompt, lexical); ok {
 			if contract.Threshold("semantic_verify", 0) <= 0 {
-				// Jev cannot verify inside the window (measured 2026-12-14: 323-481 ms per stage-2 call against a
-				// 400 ms window), so the cosine shortlist is the answer and Jev stays free for remember's filter.
 				return append(keptMapped, shortlist...), false
 			}
 			verified, promoted := verifyShortlist(jctx, client, contract, prompt, shortlist)
@@ -98,15 +95,13 @@ func verifyShortlist(
 	return verified, len(verified) > 0
 }
 
-// stage2Floor is the window left after stage 1 below which the verify call is not started (one call measured 210 ms on
-// 2026-12-04 and 323-481 ms on 2026-12-14).
+// stage2Floor is the window left after stage 1 below which the stage-2 verify call is not started.
 const stage2Floor = 250 * time.Millisecond
 
 // jevReplyMargin is the part of the module deadline kept for the fail-open reply after Jev gives up.
 const jevReplyMargin = 60 * time.Millisecond
 
-// jevWindow is one deadline for both Jev stages: guideJevTimeout from now, ending jevReplyMargin before the module's
-// own deadline, so a slow Jev falls back to the plain hits instead of the engine dropping the whole reply as overrun.
+// jevWindow is one deadline for both Jev stages, ending jevReplyMargin before the module deadline.
 func jevWindow(ctx context.Context, now time.Time) (context.Context, context.CancelFunc) {
 	end := now.Add(guideJevTimeout)
 	if dl, ok := ctx.Deadline(); ok && dl.Add(-jevReplyMargin).Before(end) {
@@ -132,7 +127,7 @@ func rerankHits(ctx context.Context, client *jev.Client, prompt string, hits []i
 		return nil, false
 	}
 	if dl, ok := ctx.Deadline(); ok && time.Until(dl) < stage2Floor {
-		return shortlisted, false // one Jev call takes ~210 ms: verify cannot finish, so stage 1's ranked cut stands
+		return shortlisted, false
 	}
 	verified, err := stage2Verify(ctx, client, contract, prompt, shortlisted)
 	if err != nil {

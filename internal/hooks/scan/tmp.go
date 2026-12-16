@@ -67,7 +67,7 @@ func bashInTmp(cmd, cwd string) bool {
 	named := inside
 	for _, seg := range segments {
 		if seg.HasRedirect || seg.HasSubshell || seg.HasHeredoc || len(seg.Words) == 0 {
-			return false // a target or a script this check cannot read
+			return false
 		}
 		if strings.ContainsAny(seg.Words[0], "$`~=") {
 			return false
@@ -101,5 +101,5 @@ func tmpWord(word string, inside bool) (ok, path bool) {
 	if filepath.IsAbs(word) {
 		return underTmp(word), true
 	}
-	return inside, false // a relative word is only known to be in /tmp when the command runs there
+	return inside, false
 }

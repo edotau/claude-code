@@ -18,9 +18,9 @@ const spawnJevTimeout = 1200 * time.Millisecond
 // Options keeps recall optional so the hook does not open a memory store on its own.
 type Options struct {
 	Logger   *slog.Logger
-	StateDir string // optional state root for machine-local jev.json opt-in
+	StateDir string
 	Recall   func(context.Context, event.HookInput) (string, error)
-	Jev      *jev.Client // optional loopback Open-Jev client for SubagentStop handback verification; nil disables
+	Jev      *jev.Client
 }
 
 type handler struct {

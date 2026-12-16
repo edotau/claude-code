@@ -20,8 +20,7 @@ const (
 	graphPingTimeout = 50 * time.Millisecond
 )
 
-// triggerGraphSync asks the running loopback proxy daemon to enqueue a debounced background codegraph+memory sync
-// for root. It is best-effort and bounded to 50 ms so hooks never stall when the daemon is stopped or busy.
+// triggerGraphSync asks the loopback proxy daemon for a debounced codegraph+memory sync of root, bounded to 50 ms.
 func (h *handler) triggerGraphSync(ctx context.Context, root string) {
 	if root == "" || h.opts.StateDir == "" || isUnderMemory(root, h.opts.MemoryDir) {
 		return
@@ -46,11 +45,10 @@ func (h *handler) triggerGraphSync(ctx context.Context, root string) {
 	if deadline, ok := reqCtx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
-	// HTTP/1.0 by hand: net/http would add 3 MB and about 1 ms to every hook start for this one best-effort ping.
 	head := fmt.Sprintf("POST %s HTTP/1.0\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n",
 		graphSyncPath, addr, len(body))
 	if _, err := conn.Write(append([]byte(head), body...)); err == nil {
-		_, _ = bufio.NewReader(conn).ReadString('\n') // the status line: the daemon has taken the request
+		_, _ = bufio.NewReader(conn).ReadString('\n')
 	}
 }
 

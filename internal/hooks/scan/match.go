@@ -25,19 +25,12 @@ const maxShellDepth = 3
 
 // call is one tool call in the form rows are matched against.
 type call struct {
-	// kind is a tool family, or "" for a tool matched by name.
-	kind string
-	// tool is the tool name as the agent sent it.
-	tool string
-	// commands are every command a Bash line runs, with wrappers peeled.
-	commands []string
-	// paths are the absolute, cleaned paths of file tools.
-	paths []string
-	// urls are the target URLs or domains of web tools.
-	urls []string
-	// mcpTarget is the normalized "<server>/<tool>" of an MCP tool.
+	kind      string
+	tool      string
+	commands  []string
+	paths     []string
+	urls      []string
 	mcpTarget string
-	// input is the call's input as sent, for `key:value` rows on a tool matched by name.
 	input     map[string]any
 	cwd       string
 	home      string
