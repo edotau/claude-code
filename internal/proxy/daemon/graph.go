@@ -78,7 +78,7 @@ func (g *graphScheduler) Enqueue(root string) bool {
 		g.entries[root] = e
 	}
 	if e.running {
-		e.dirty = true // a sync is already running; mark dirty so one follow-up pass runs right after
+		e.dirty = true
 		return true
 	}
 	if e.timer != nil {

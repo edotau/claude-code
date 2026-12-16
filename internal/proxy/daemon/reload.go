@@ -11,18 +11,17 @@ import (
 
 const defaultReloadInterval = 5 * time.Second
 
-// teamReloader hot-reloads proxy team rules when a watched config/vault file's mtime advances, throttled to avoid
-// per-request stat syscalls and requiring no fsnotify dependency.
+// teamReloader hot-reloads proxy team rules when a watched file's mtime advances, throttled, with no fsnotify.
 type teamReloader struct {
 	watchPath string
 	interval  time.Duration
 	load      func() (*team.Teams, error)
 	logf      func(string, ...any)
 
-	nextCheck atomic.Int64 // unix nanos when the next mtime check is allowed
+	nextCheck atomic.Int64
 	mu        sync.RWMutex
 	lastMod   int64
-	failedMod int64 // suppresses repeated failing reloads for the same file mtime
+	failedMod int64
 	current   *team.Teams
 }
 

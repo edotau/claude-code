@@ -30,13 +30,13 @@ import (
 	"github.com/edotau/claude-code/internal/proxy/upstream"
 )
 
+// Daemon defaults: DefaultAddr is the shared loopback address; retire drains streams, then closes idle conns.
 const (
-	// DefaultAddr is the shared daemon's loopback address; a busy port falls back to a free loopback port.
 	DefaultAddr        = "127.0.0.1:18765"
 	defaultMaxBody     = 32 << 20
 	drainTimeout       = 2 * time.Minute
-	retireDrainTimeout = 30 * time.Minute // background stream drain after FD handoff; exits at once when inflight is 0
-	retireIdleGrace    = 2 * time.Second  // keep-alive conns get one Connection: close reply before idle ones are closed
+	retireDrainTimeout = 30 * time.Minute
+	retireIdleGrace    = 2 * time.Second
 )
 
 // PlanInput is what the planner sees of one call; the body is not passed.
@@ -73,24 +73,24 @@ type Sessions interface {
 	Count() int
 }
 
-// Config wires a Server; Walker, Planner and Sessions are required.
+// Config wires a Server; Walker, Planner and Sessions are required, and nil injected pools or syncs are left off.
 type Config struct {
 	Addr             string
-	Listener         net.Listener // pre-adopted inherited loopback listener; nil binds Addr on Listen
+	Listener         net.Listener
 	StateDir         string
 	Walker           Walker
 	Planner          Planner
-	Pin              func(context.Context) context.Context // one overlay snapshot per call for Planner and Walker
+	Pin              func(context.Context) context.Context
 	Sessions         Sessions
 	Teams            *team.Teams
-	ReloadTeams      func() (*team.Teams, error) // optional mtime-triggered reloader for proxy-teams overlay
-	ReloadWatchPath  string                      // file path watched for mtime changes (e.g. vault-v1.db)
-	Leases           servers.LeaseManager        // C13: the opencode pool, injected; nil when none
-	Workers          WorkerRunner                // persistent RPC worker pool (pi), injected; nil when none
-	Dispatches       DispatchManager             // daemon-owned detached dispatches, injected; nil when none
-	GraphSync        GraphSyncFunc               // debounced background codegraph+memory sync, injected; nil when none
-	GraphDebounce    time.Duration               // quiet window before running a queued graph sync; default 3s
-	JevUpstream      string                      // optional Open-Jev base URL forwarded on loopback /v1/systemone
+	ReloadTeams      func() (*team.Teams, error)
+	ReloadWatchPath  string
+	Leases           servers.LeaseManager
+	Workers          WorkerRunner
+	Dispatches       DispatchManager
+	GraphSync        GraphSyncFunc
+	GraphDebounce    time.Duration
+	JevUpstream      string
 	Mask             *MaskServer
 	SpawnReplacement func(ctx context.Context, listenerFile *os.File) (int, error)
 	ExeHash          string
@@ -109,7 +109,7 @@ type Server struct {
 	jev          *jevForwarder
 	teamsRel     *teamReloader
 	inflight     atomic.Int64
-	status       atomic.Value // servers.ServerStatus
+	status       atomic.Value
 	handoffMu    sync.Mutex
 	handedOffPID int
 	admit        admission
@@ -179,8 +179,7 @@ func (s *Server) Listen(ctx context.Context) error {
 	return nil
 }
 
-// AdoptInheritedListener claims InheritListenerFDEnv and keeps it only when it is bound to addr (or addr is empty):
-// the caller's address wins over a stale or foreign inherited FD, which is closed so the daemon binds addr itself.
+// AdoptInheritedListener keeps InheritListenerFDEnv only when bound to addr (or addr is empty); a stale FD is closed.
 func AdoptInheritedListener(addr string, logf func(format string, args ...any)) net.Listener {
 	ln, err := ClaimInheritedListener()
 	if err != nil {
@@ -244,7 +243,6 @@ func (s *Server) Serve(ctx context.Context) error {
 		_ = s.ln.Close()
 		return err
 	}
-	// Mark ServerUp before accepting on s.ln so an inherited shared listener never answers 503 during mask startup.
 	s.status.Store(servers.ServerUp)
 	errc := make(chan error, 1)
 	go func() { errc <- s.http.Serve(s.ln) }()
@@ -281,8 +279,7 @@ func (s *Server) startMask(ctx context.Context) error {
 // shutdown drains the HTTP server; a retired daemon first hands the shared listen queue and held admissions over.
 func (s *Server) shutdown(timeout time.Duration, retired bool) error {
 	if retired {
-		// Status stays up: /healthz on an old conn is forwarded from here on, and one read just before must not say 503.
-		_ = s.ln.Close() // only this process's FD; the successor's copy keeps the socket listening
+		_ = s.ln.Close()
 		s.retiring.Store(true)
 		s.admit.release(true)
 		time.Sleep(retireIdleGrace)
@@ -300,8 +297,7 @@ func (s *Server) shutdown(timeout time.Duration, retired bool) error {
 	return err
 }
 
-// gatedHandoff holds new lease and dispatch starts while a successor boots, so a retiring daemon grants none; an
-// if-idle request counts work only after the hold, so no lease or dispatch can start between the count and the handoff.
+// gatedHandoff holds lease and dispatch starts while a successor boots; an if-idle request counts work after the hold.
 func (s *Server) gatedHandoff(ctx context.Context, req HandoffRequest) (int, error) {
 	s.admit.hold()
 	if req.IfIdle {
@@ -314,12 +310,12 @@ func (s *Server) gatedHandoff(ctx context.Context, req HandoffRequest) (int, err
 	if err != nil {
 		s.admit.release(false)
 	}
-	return pid, err // on success shutdown releases the hold once this daemon stops accepting
+	return pid, err
 }
 
 // handoffBusy counts the calls, leases and dispatches a handoff would cut off right now.
 func (s *Server) handoffBusy(ctx context.Context) HandoffBusy {
-	b := HandoffBusy{Inflight: s.inflight.Load(), Leases: max(0, s.leaseCount(ctx))} // a failed probe (-1) is not busy
+	b := HandoffBusy{Inflight: s.inflight.Load(), Leases: max(0, s.leaseCount(ctx))}
 	if s.cfg.Dispatches != nil {
 		b.Dispatches = s.cfg.Dispatches.Active()
 	}
@@ -357,7 +353,7 @@ func (s *Server) forwardToSuccessor(w http.ResponseWriter, r *http.Request) {
 // admission is the hold on lease and dispatch starts during a handoff; forward is set once the successor took over.
 type admission struct {
 	mu      sync.Mutex
-	held    chan struct{} // non-nil while held; closed on release
+	held    chan struct{}
 	forward bool
 }
 
@@ -467,9 +463,9 @@ func (s *Server) admitRequest(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	if s.retiring.Load() {
-		w.Header().Set("Connection", "close") // a reused keep-alive conn reconnects to the successor next time
+		w.Header().Set("Connection", "close")
 		if r.URL.Path == "/healthz" {
-			s.forwardToSuccessor(w, r) // the address is served by the successor; this daemon's own 503 would mislead
+			s.forwardToSuccessor(w, r)
 			return false
 		}
 	}
@@ -616,7 +612,7 @@ func (s *Server) teams() *team.Teams {
 // traceOf names the call's dispatch, try and agent: the path tag, else the token's claims, else a warm worker's header.
 func traceOf(r *http.Request, shape callShape, claims auth.SessionClaims) (ids.DispatchID, int, route.AgentID) {
 	if shape.dispatch != "" && string(shape.dispatch) != claims.Dispatch {
-		return shape.dispatch, 0, claims.Agent // a tag naming another dispatch says nothing about this token's try
+		return shape.dispatch, 0, claims.Agent
 	}
 	if claims.Dispatch != "" {
 		return ids.DispatchID(claims.Dispatch), claims.Try, claims.Agent
@@ -626,7 +622,7 @@ func traceOf(r *http.Request, shape callShape, claims auth.SessionClaims) (ids.D
 		return "", 0, claims.Agent
 	}
 	try, _ := strconv.Atoi(r.Header.Get(servers.HeaderTry))
-	agent := route.AgentID(id.Agent()) // the worker's shared token names the pool's agent, the dispatch id its own
+	agent := route.AgentID(id.Agent())
 	if !agent.Valid() {
 		if hdr := route.AgentID(strings.ToLower(strings.TrimSpace(r.Header.Get(servers.HeaderAgentType)))); hdr.Valid() {
 			agent = hdr
@@ -646,7 +642,7 @@ func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionCla
 	model = model.Normalize()
 	dispatch, try, agent := traceOf(r, shape, claims)
 	agentType := ""
-	if claims.Dispatch == "" && dispatch != "" { // the same warm-worker headers that named the dispatch
+	if claims.Dispatch == "" && dispatch != "" {
 		agentType = strings.TrimSpace(r.Header.Get(servers.HeaderAgentType))
 	}
 	profile := shape.profile

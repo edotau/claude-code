@@ -148,7 +148,7 @@ func (m *MaskServer) Listen(ctx context.Context) error {
 
 // bindAndSwap binds at a temporary name and renames it over path, so a live predecessor's path never goes missing.
 func bindAndSwap(ctx context.Context, path string) (net.Listener, os.FileInfo, error) {
-	tmp := filepath.Join(filepath.Dir(path), fmt.Sprintf(".mask.%d.sock", os.Getpid())) // short: sun_path is ~104 bytes
+	tmp := filepath.Join(filepath.Dir(path), fmt.Sprintf(".mask.%d.sock", os.Getpid()))
 	if err := removeStaleSocket(tmp); err != nil {
 		return nil, nil, err
 	}
@@ -157,7 +157,7 @@ func bindAndSwap(ctx context.Context, path string) (net.Listener, os.FileInfo, e
 		return nil, nil, err
 	}
 	if uln, ok := ln.(*net.UnixListener); ok {
-		uln.SetUnlinkOnClose(false) // Close() unlinks only when the path's inode still matches boundInfo
+		uln.SetUnlinkOnClose(false)
 	}
 	fail := func(err error) (net.Listener, os.FileInfo, error) {
 		_ = ln.Close()
@@ -294,7 +294,6 @@ func (m *MaskServer) serveMask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *MaskServer) mask(ctx context.Context, text string) (string, int) {
-	// Demand refresh avoids polling gaps; an unreadable vault must not return unmasked opaque tokens.
 	if err := m.Reload(ctx); err != nil {
 		return "[REDACTED]", 1
 	}
@@ -311,10 +310,9 @@ func (m *MaskServer) serveHandoff(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": ErrHandoffUnsupported.Error()})
 		return
 	}
-	var req HandoffRequest // an empty body is a plain handoff, as sent by callers that predate the field
+	var req HandoffRequest
 	data, rerr := io.ReadAll(io.LimitReader(r.Body, maxMaskBody))
 	if rerr != nil || (len(data) > 0 && json.Unmarshal(data, &req) != nil) {
-		// A cut-off {"if_idle":true must not turn into an unconditional handoff of a busy daemon.
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "handoff request unreadable"})
 		return
@@ -323,7 +321,7 @@ func (m *MaskServer) serveHandoff(w http.ResponseWriter, r *http.Request) {
 	if busy, ok := errors.AsType[*BusyError](err); ok {
 		w.WriteHeader(http.StatusConflict)
 		_ = json.NewEncoder(w).Encode(handoffReply{Error: busy.Error(), Busy: &busy.Busy})
-		return // nothing was spawned or clobbered, so the endpoints need no recovery
+		return
 	}
 	if err != nil {
 		code := http.StatusServiceUnavailable
