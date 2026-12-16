@@ -27,8 +27,7 @@ const (
 	failedFetchCap   = 5 * time.Minute
 )
 
-// ServedEntry is one cached listing; TTL is the freshness window recorded when the listing was written.
-// Failures and RetryAt record consecutive failed fetches; the old Models stay served meanwhile.
+// ServedEntry is one cached listing with its TTL; Failures and RetryAt track failed fetches, old Models stay served.
 type ServedEntry struct {
 	Host      string              `json:"host,omitempty"`
 	FetchedAt time.Time           `json:"fetched_at"`

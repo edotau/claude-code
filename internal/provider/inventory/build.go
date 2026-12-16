@@ -17,18 +17,17 @@ const inventorySchema = 1
 // defaultNearest is how many suggestions NearestModels returns when the caller passes no positive limit.
 const defaultNearest = 5
 
-// CellSpec is one candidate agent × login × wire × runner cell with the models it may carry.
+// CellSpec is one candidate agent × login × wire × runner cell; RequireVerified keeps only models in Verified.
 type CellSpec struct {
-	Agent         route.AgentID
-	Provider      route.ProviderID
-	Profile       route.ProfileID
-	Login         route.LoginID
-	Wire          route.Wire
-	Runner        route.Runner
-	Direct        bool
-	Models        []route.ModelID
-	RequireServed bool
-	// RequireVerified keeps only models in Verified; Verified is plain data read from the reach store by the caller.
+	Agent           route.AgentID
+	Provider        route.ProviderID
+	Profile         route.ProfileID
+	Login           route.LoginID
+	Wire            route.Wire
+	Runner          route.Runner
+	Direct          bool
+	Models          []route.ModelID
+	RequireServed   bool
 	RequireVerified bool
 	Verified        map[route.ModelID]bool
 }

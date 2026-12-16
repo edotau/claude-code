@@ -14,12 +14,10 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 )
 
-// Error kinds this package adds beside core/status; upstream reuses transient so status.ErrorKind.IsValid holds.
+// Error kinds beside core/status: ErrUnserved (not served on this login), ErrUpstream (provider 5xx, transient).
 const (
-	// ErrUnserved means the model or endpoint is not served on this login; core/status has no value for it yet.
 	ErrUnserved status.ErrorKind = "unserved"
-	// ErrUpstream is a provider-side 5xx failure, an alias of status.ErrTransient.
-	ErrUpstream = status.ErrTransient
+	ErrUpstream                  = status.ErrTransient
 )
 
 // ReasonDeprecated labels the model mark of a login whose provider answered that the model is deprecated.
@@ -47,7 +45,7 @@ func (e *ReachError) Error() string {
 	switch {
 	case e.Profile != "":
 		b.WriteString(" " + string(e.Provider.Login(e.Profile)))
-	case e.Provider != "": // a listing error knows no profile; Login would print a dangling "provider·"
+	case e.Provider != "":
 		b.WriteString(" " + string(e.Provider))
 	}
 	if e.Model != "" {

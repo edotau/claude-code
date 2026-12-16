@@ -29,9 +29,7 @@ type CallResult struct {
 	Untested   bool
 }
 
-// Caller makes one real call for a cell; the proxy wiring supplies the implementation. Every result names the served
-// id, wire and endpoint it targeted, also for a failed or untested call; an error means the target itself could not
-// be worked out, which stops discovery rather than storing a guessed row.
+// Caller makes one real call for a cell; an error means the target is unknown and stops discovery.
 type Caller interface {
 	Call(ctx context.Context, cell reach.Cell) (CallResult, error)
 }
@@ -69,8 +67,7 @@ func (d *discovery) store(c reach.Check) {
 	d.fail(err)
 }
 
-// Options shapes one run: AllVersions keeps every model id of the input, otherwise the newest two per line; Skip,
-// when set, names the cells whose stored row stays as it is; OnStart receives the exact count of cells to probe.
+// Options shapes one run: AllVersions keeps every model, Skip leaves a cell's stored row, OnStart gets the probe count.
 type Options struct {
 	AllVersions bool
 	Skip        func(reach.Cell) bool
@@ -132,8 +129,7 @@ func selectDiscoverCells(in reach.MatrixInput, opt Options) []reach.Cell {
 	return cells
 }
 
-// buildCheck turns one call outcome into a row; no field is filled in for the caller, so an incomplete result fails
-// Check.Complete and stops the run.
+// buildCheck turns one call outcome into a row; an incomplete result fails Check.Complete and stops the run.
 func buildCheck(cell reach.Cell, res CallResult) reach.Check {
 	chk := reach.Check{
 		Schema: reach.MatrixSchema, Cell: cell, Served: res.Served, Wire: res.Wire, Endpoint: res.Endpoint,
