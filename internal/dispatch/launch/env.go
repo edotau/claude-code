@@ -248,16 +248,26 @@ func geminiWiring(r route.Resolved, a Access, models []string, gui bool) wiring 
 	if !gui {
 		flags = agyModelFlags(agyModel, r.Effort)
 	}
-	var unset []string
-	if r.ViaProxy {
-		unset = []string{"AGY_LLM_GATEWAY_CA_CERT", "AGY_LLM_GATEWAY_HEADERS"}
-	}
-	return wiring{vars: []envVar{
+	vars := []envVar{
 		{"AGY_LLM_GATEWAY_URL", base},
 		{"AGY_LLM_GATEWAY_WIRE_PROTOCOL", proto},
 		{"AGY_LLM_GATEWAY_MODELS", agyModelList(model, r.Effort, models)},
 		{"AGY_LLM_GATEWAY_API_KEY", a.Token},
-	}, unset: unset, flags: flags}
+	}
+	var unset []string
+	if r.ViaProxy {
+		unset = []string{"AGY_LLM_GATEWAY_CA_CERT", "AGY_LLM_GATEWAY_HEADERS", "GEMINI_API_KEY", "GOOGLE_API_KEY"}
+	}
+	if r.ViaProxy && gui {
+		vars = append(vars, agyPlatformPlaceholders...)
+	}
+	return wiring{vars: vars, unset: unset, flags: flags}
+}
+
+// agyPlatformPlaceholders let a host's agent-platform authenticate pass while the gateway serves every prompt.
+var agyPlatformPlaceholders = []envVar{
+	{"GOOGLE_CLOUD_PROJECT", "claude-code-gateway"},
+	{"GOOGLE_CLOUD_LOCATION", "global"},
 }
 
 // agyModelFlags names the model and, when the label allows it, the effort flags of one CLI gemini launch.

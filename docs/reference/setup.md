@@ -117,9 +117,12 @@ its **Binary path** to the routed entry point: `~/.claude/bin/host/databricks/co
 finds on PATH and reports a custom binary as not installed, so leave its **Binary path** empty and add the
 environment variable `CLAUDE_CODE_HOST_PROVIDER=databricks`. The launcher turns it into the `--provider databricks
 --` prefix for `acp`, runs T3's `--version`, `acp --help` and `usage --json` checks natively, and drops the variable
-before starting `agy`. Set its **Authentication method** to **Gemini API key** with a placeholder key such as
-`databricks-gateway` and press **Connect**: on the gateway `agy` accepts any method but returns no Google tier, so
-**Google account** sign-in never finishes, and the key is never sent to Google. The
+before starting `agy`. Set its **Authentication method** to **Agent Platform (Vertex AI)**, leave **API key** empty,
+fill **GCP project** and **GCP location** with placeholders such as `databricks-gateway` and `global`, and press
+**Connect**. On the gateway `agy` returns no Google tier, so **Google account** sign-in never finishes, and any
+Gemini key (`GEMINI_API_KEY`, `GOOGLE_API_KEY` or ACP `_meta.apiKey`) sends prompts to Google instead of the proxy.
+The routed launch therefore drops both key variables and sets placeholder `GOOGLE_CLOUD_PROJECT` and
+`GOOGLE_CLOUD_LOCATION`, which T3 strips from the environment it passes, so Agent Platform's authenticate passes. The
 default instances keep running on each vendor's own login and model list. The `databricks/` folder is written only
 while the Databricks provider has an enabled profile. OpenCode 2.4.4's `serve` registered no provider from inline or
 file config, so the OpenCode entry point needs 2.5.1 or later.
