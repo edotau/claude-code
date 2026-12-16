@@ -20,70 +20,55 @@ import (
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
+// Pool timings: health checks and strikes, holder liveness, idle stop, and the doubling spawn backoff.
 const (
 	defaultPoolSize = 2
-	// GET /api/info spacing; two misses in a row replace the server
-	healthEvery = 30 * time.Second
-	// how often a lease's holder process is checked for life
-	holderEvery   = 2 * time.Second
-	healthStrikes = 2
-	// warm servers stop after this long with no leased session
-	idleAfter = 15 * time.Minute
-	// first pause before another warm spawn after a failed start; doubles
-	backoffBase = 5 * time.Second
-	backoffMax  = 2 * time.Minute
+	healthEvery     = 30 * time.Second
+	holderEvery     = 2 * time.Second
+	healthStrikes   = 2
+	idleAfter       = 15 * time.Minute
+	backoffBase     = 5 * time.Second
+	backoffMax      = 2 * time.Minute
 )
 
-// carriedNames and carriedPrefixes are the environment a warm server runs with; the rest goes to each session.
+// carriedNames and carriedPrefixes are the environment a warm server runs with; specNames go per session.
 var (
 	carriedNames    = []string{"HOME", "PATH", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG"}
 	carriedPrefixes = []string{"OPENCODE_", "XDG_"}
-	// specNames are delivered per session so callers with different shell settings can share servers.
-	specNames = []string{"HOME", "USER"}
+	specNames       = []string{"HOME", "USER"}
 )
 
 // Pool keeps warm `opencode serve` processes and leases one session per seat; it implements servers.LeaseManager.
 type Pool struct {
-	bin    string
-	size   int
-	mu     sync.Mutex
-	slots  []*slot
-	leases map[string]*held
-	// a warm server is spawning; one spawns at a time
-	busy bool
-	// latest background failure, reported by LastError
+	bin     string
+	size    int
+	mu      sync.Mutex
+	slots   []*slot
+	leases  map[string]*held
+	busy    bool
 	lastErr error
-	// spawn env Warm used per spec key; every refill of that key reuses it
-	warmed map[string][]string
-	// latest lease or release; the idle stop counts from here
+	warmed  map[string][]string
 	lastUse time.Time
-	// the idle stop emptied the pool; the next lease or Warm refills it
-	asleep bool
-	// warm spawns that failed or never passed a health check in a row; sets the backoff
-	failed int
-	// no warm spawn starts before this; leases in the meantime take the cold path
+	asleep  bool
+	failed  int
 	retryAt time.Time
 	life    context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 	logger  *logx.Logger
-	// coworker record directory; empty disables records
-	recDir string
-	// this process, named as the holder of every record
-	holder servers.Holder
+	recDir  string
+	holder  servers.Holder
 }
 
 // slot is one warm server; it seats one session at a time.
 type slot struct {
-	tag string
-	// digest of the bin and server-specific environment it serves
-	key    string
-	spec   warmSpec
-	srv    *server
-	status servers.ServerStatus
-	seated bool
-	misses int
-	// passed a health check; only then does the spawn backoff clear
+	tag     string
+	key     string
+	spec    warmSpec
+	srv     *server
+	status  servers.ServerStatus
+	seated  bool
+	misses  int
 	healthy bool
 }
 
