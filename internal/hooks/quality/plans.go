@@ -130,7 +130,7 @@ func (h *handler) backlog(allow event.HookDecision) event.HookDecision {
 	var notes []string
 	archived, err := plan.ArchiveCompleted(h.plans.Plans, false)
 	if err != nil && len(archived) == 0 {
-		return allow // no plans directory for this repository: nothing to report
+		return allow
 	}
 	for _, entry := range archived {
 		notes = append(notes, "Plan archived (all tasks complete): "+entry.To)
@@ -176,7 +176,7 @@ func (h *handler) citing(name string) []string {
 	for _, pattern := range []string{"*.md", "rules/*.md", "docs/reference/*.md", "agents/*.md"} {
 		files, err := filepath.Glob(filepath.Join(h.root, pattern))
 		if err != nil {
-			continue // a malformed pattern is a programming error; the note only loses that folder
+			continue
 		}
 		for _, file := range files {
 			if raw, err := os.ReadFile(file); err == nil && strings.Contains(string(raw), name) {

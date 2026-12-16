@@ -34,7 +34,6 @@ func endsInGrep(cmd string) bool {
 	if err != nil || len(segs) == 0 {
 		return false
 	}
-	// Op names the operator after a segment: an && before the last list's grep means an earlier exit 1 skipped it.
 	for _, seg := range slices.Backward(segs[:len(segs)-1]) {
 		if seg.Op == ";" || seg.Op == "\n" || seg.Op == "&" {
 			break
@@ -47,7 +46,7 @@ func endsInGrep(cmd string) bool {
 	if len(words) > 0 && words[0] == "rtk" {
 		words = words[1:]
 	}
-	if len(words) > 0 && words[0] == "bypass" { // `rtk bypass rg` is the uncut form of the same tool
+	if len(words) > 0 && words[0] == "bypass" {
 		words = words[1:]
 	}
 	if len(words) == 0 {

@@ -24,12 +24,13 @@ type queued struct {
 	Path   string `json:"path"`
 }
 
+// Queue row constants; a claim older than staleClaim is adopted, and stopReserve covers proc.Run's 2 s cleanup.
 const (
 	queueSchema = 1
 	rowExt      = ".json"
 	takenMark   = ".taken-"
-	staleClaim  = 60 * time.Second // a claim this old belongs to a Stop that was cut off
-	stopReserve = 3 * time.Second  // proc.Run's 2 s group cleanup and row settling fit before stopBudget
+	staleClaim  = 60 * time.Second
+	stopReserve = 3 * time.Second
 )
 
 func (h *handler) queueDir(session string) string {
@@ -79,14 +80,14 @@ func claimRows(dir string) queue {
 		base, ok := claimable(e)
 		queued := strings.HasSuffix(e.Name(), rowExt)
 		if !ok || (queued && held[base]) {
-			continue // a path with a claim, live or stale, belongs to the Stop that holds or adopts that claim
+			continue
 		}
 		c := claim{taken: filepath.Join(dir, base+mine), row: filepath.Join(dir, base+rowExt)}
 		if !q.take(filepath.Join(dir, e.Name()), c) {
 			continue
 		}
 		q.load(c)
-		if !queued { // adopting a stale claim also takes the row written since, so one Stop owns the path
+		if !queued {
 			again := claim{taken: c.taken + "-row", row: c.row}
 			if _, err := os.Lstat(c.row); err == nil && q.take(c.row, again) {
 				q.load(again)
@@ -111,7 +112,7 @@ func claimedBases(entries []os.DirEntry) map[string]bool {
 func claimable(e os.DirEntry) (string, bool) {
 	name := e.Name()
 	if strings.HasPrefix(name, ".") || e.IsDir() {
-		return "", false // a WriteAtomic staging file or a stray directory
+		return "", false
 	}
 	if base, ok := strings.CutSuffix(name, rowExt); ok {
 		return base, true
@@ -130,14 +131,14 @@ func (q *queue) take(from string, c claim) bool {
 		if !os.IsNotExist(err) {
 			q.lines = append(q.lines, "could not claim queue row "+from+": "+err.Error())
 		}
-		return false // another Stop won the row
+		return false
 	}
 	now := time.Now()
 	if err := os.Chtimes(c.taken, now, now); err != nil {
 		if !os.IsNotExist(err) {
 			q.lines = append(q.lines, "could not claim queue row "+from+": "+err.Error())
 		}
-		return false // adopted by another Stop between the rename and the stamp
+		return false
 	}
 	return true
 }
