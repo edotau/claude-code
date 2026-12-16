@@ -191,7 +191,7 @@ func TopLevelRaw(body []byte, key string) ([]byte, bool) {
 	return found, hit
 }
 
-// HasAnyTopLevel reports whether body is a top-level JSON object containing at least one of keys.
+// HasAnyTopLevel reports whether body is a JSON object with one of keys; malformed input reports true for the caller.
 func HasAnyTopLevel(body []byte, keys ...string) bool {
 	hit := false
 	ok := ScanTopLevel(body, func(k, _ []byte, _, _ int) bool {
@@ -204,7 +204,7 @@ func HasAnyTopLevel(body []byte, keys ...string) bool {
 		return true
 	})
 	if !ok {
-		return true // malformed or non-object: let caller's existing unmarshal path decide
+		return true
 	}
 	return hit
 }
