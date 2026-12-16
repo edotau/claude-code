@@ -181,6 +181,9 @@ func duplicateCerts(path string) int {
 		if block, raw = pem.Decode(raw); block == nil {
 			return dups
 		}
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
 		if seen[string(block.Bytes)] {
 			dups++
 		}
