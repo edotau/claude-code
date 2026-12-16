@@ -2,10 +2,13 @@ package install
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -29,6 +32,38 @@ func syncHostShims(o Options, home, binDir, bin string, dryRun bool) []Step {
 		}
 		step := Step{Name: name + "-host", Path: filepath.Join(dir, name), Reason: "host entry point for " + native}
 		steps = append(steps, syncHostShim(o, step, renderHostShim(bin, name, native), dryRun))
+	}
+	return append(steps, syncRoutedHostShims(o, binDir, dir, bin, route.ProviderDatabricks, dryRun)...)
+}
+
+// syncRoutedHostShims writes host/<provider>/{codex,agy}: each runs its vendor's protocol server on the route.
+func syncRoutedHostShims(o Options, binDir, hostDir, bin string, provider route.ProviderID, dryRun bool) []Step {
+	sub, group := filepath.Join(hostDir, string(provider)), string(provider)+"-host-shims"
+	if info, err := os.Lstat(sub); err == nil && !info.IsDir() {
+		return []Step{{Name: group, Path: sub, Status: Skipped, Reason: "existing path is not a directory"}}
+	}
+	providers, err := shimProviders(context.Background())
+	if err != nil {
+		return []Step{{Name: group, Path: sub, Status: Skipped, Reason: "provider registry unreadable: " + err.Error()}}
+	}
+	registered := slices.Contains(providers, string(provider))
+	if registered && !dryRun {
+		if err := os.MkdirAll(sub, 0o755); err != nil {
+			return []Step{{Name: group, Path: sub, Status: Failed, Reason: err.Error()}}
+		}
+	}
+	var steps []Step
+	for _, name := range []string{"codex", "agy"} {
+		label, path := name+"-"+string(provider), filepath.Join(sub, name)
+		native := paths.NativeBinary(name, binDir, hostDir, sub)
+		if !registered || native == "" || filepath.Base(native) != name {
+			if s := retireHostShim(label, path, dryRun); s != nil {
+				steps = append(steps, *s)
+			}
+			continue
+		}
+		step := Step{Name: label + "-host", Path: path, Reason: "host entry point for " + native + " on " + string(provider)}
+		steps = append(steps, syncHostShim(o, step, renderRoutedHostShim(bin, name, native, provider), dryRun))
 	}
 	return steps
 }
@@ -91,4 +126,16 @@ func renderHostShim(bin, name, native string) []byte {
 		"fi\n"+
 		"exec \"$cc\" %s --launcher%s \"$@\"\n",
 		name, shDoubleQuote(bin), shDoubleQuote(native), direct, name, boundary, name, boundary)
+}
+
+// renderRoutedHostShim hands native probes through and starts everything else on the provider's route.
+func renderRoutedHostShim(bin, name, native string, provider route.ProviderID) []byte {
+	return fmt.Appendf(nil, shimHead+"%s entry point for external hosts on the %s provider.\n"+
+		"cc=%s\nnative=%s\n"+
+		"if [ -f \"$native\" ] && [ -x \"$native\" ] && [ ! \"$native\" -ef \"$0\" ]; then\n"+
+		"  case \"${1:-}\" in --version|--help|-h) exec \"$native\" \"$@\" ;; esac\n"+
+		"  exec \"$cc\" %s --launcher \"$native\" --provider %s -- \"$@\"\n"+
+		"fi\n"+
+		"exec \"$cc\" %s --launcher --provider %s -- \"$@\"\n",
+		name, provider, shDoubleQuote(bin), shDoubleQuote(native), name, provider, name, provider)
 }

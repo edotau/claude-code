@@ -30,12 +30,13 @@ type vendorLauncher struct {
 	valueFlags []string // global flags that may precede a subcommand and take one value
 	parse      bool     // read the launcher's own flags; false leaves every argument to the vendor CLI
 	usePin     bool     // a bare launch runs on the agent's pin; false keeps the vendor's own login
+	server     string
 }
 
 // vendorLaunchers are the shims `claude-code agents sync` installs, keyed by launcher verb.
 var vendorLaunchers = map[string]vendorLauncher{
 	"agy": {
-		agent: route.AgentGemini, bin: "agy", parse: true, usePin: true,
+		agent: route.AgentGemini, bin: "agy", parse: true, usePin: true, server: "acp",
 		native: []string{"acp", "agent", "agents", "changelog", "conversations", "help", "install",
 			"mcp", "mic-serve", "models", "plugin", "plugins", "remote-control", "update", "usage"},
 		boolFlags: []string{"--debug", "-d", "--verbose"}, valueFlags: []string{"--workspace", "--config-dir"},
@@ -45,6 +46,7 @@ var vendorLaunchers = map[string]vendorLauncher{
 		native: []string{"a", "agents", "app", "app-server", "apply", "archive", "cloud", "completion", "debug",
 			"delete", "doctor", "exec-server", "features", "help", "login", "logout", "mcp", "migrate-nfs-db",
 			"migrate-rollouts", "plugin", "queue", "remote-control", "sandbox", "unarchive", "update"},
+		server:    "app-server",
 		boolFlags: []string{"--oss", "--search", "--strict-config", "--no-alt-screen", "--no-daemon", "--worktree"},
 		valueFlags: []string{"-c", "--config", "--enable", "--disable", "-m", "--model", "-p", "--profile",
 			"-s", "--sandbox", "-a", "--ask-for-approval", "-C", "--cd", "--add-dir", "-i", "--image",
@@ -67,6 +69,12 @@ var vendorLaunchers = map[string]vendorLauncher{
 // runVendorLauncher handles a bin shim: native subcommands pass through, anything else launches with the overlays.
 func runVendorLauncher(ctx context.Context, name string, v vendorLauncher, args []string, streams verb.IO) int {
 	native, args := takeNative(v.bin, args)
+	if lf, rest, ok, err := takeHostRoute(args); err != nil {
+		fmt.Fprintf(streams.Err, "claude-code %s: %v\n", name, err)
+		return verb.ExitUsage
+	} else if ok {
+		return runHostRoute(ctx, name, v, native, lf, rest, streams)
+	}
 	if isNativeSubcommand(v, args) {
 		return execNative(v.bin, native, args, streams)
 	}
@@ -119,6 +127,12 @@ func isNativeSubcommand(v vendorLauncher, args []string) bool {
 	case "--version", "-v", "-V", "--help", "-h":
 		return true
 	}
+	i := subcommandAt(v, args)
+	return i >= 0 && slices.Contains(v.native, args[i])
+}
+
+// subcommandAt is the index of the first argument after the vendor's global flags, or -1 when none follows them.
+func subcommandAt(v vendorLauncher, args []string) int {
 	for i := 0; i < len(args); i++ {
 		name, _, hasVal := strings.Cut(args[i], "=")
 		switch {
@@ -129,10 +143,56 @@ func isNativeSubcommand(v vendorLauncher, args []string) bool {
 				i++
 			}
 		default:
-			return slices.Contains(v.native, args[i])
+			return i
 		}
 	}
-	return false
+	return -1
+}
+
+// takeHostRoute reads a leading `--provider <p> [launcher flags] --` route prefix a routed host entry point writes.
+func takeHostRoute(args []string) (launchFlags, []string, bool, error) {
+	if len(args) == 0 || (args[0] != "--provider" && !strings.HasPrefix(args[0], "--provider=")) {
+		return launchFlags{}, nil, false, nil
+	}
+	sep := slices.Index(args, "--")
+	if sep < 0 {
+		return launchFlags{}, nil, false, nil
+	}
+	lf, help, err := parseLaunchArgs(args[:sep+1])
+	if err != nil {
+		return launchFlags{}, nil, false, err
+	}
+	if help || lf.provider == "" || len(lf.rest) > 0 {
+		return launchFlags{}, nil, false, nil
+	}
+	return lf, args[sep+1:], true, nil
+}
+
+// isHostProbe reports a version or help probe, which runs the native binary with no route.
+func isHostProbe(v vendorLauncher, args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "--version", "-v", "-V", "--help", "-h":
+		return true
+	}
+	i := subcommandAt(v, args)
+	return i >= 0 && i+1 < len(args) && args[i] == v.server && (args[i+1] == "-h" || args[i+1] == "--help")
+}
+
+// runHostRoute runs a routed host entry point's call: the protocol server on the route, probes native.
+func runHostRoute(ctx context.Context, name string, v vendorLauncher, native string, lf launchFlags, rest []string,
+	streams verb.IO) int {
+	if isHostProbe(v, rest) {
+		return execNative(v.bin, native, rest, streams)
+	}
+	lf.rest, lf.nativeBin, lf.usePin = rest, native, v.usePin
+	if i := subcommandAt(v, rest); v.server != "" && i >= 0 && rest[i] == v.server {
+		lf.hostServer = true
+		return runLaunch(ctx, name, v.agent, lf, streams)
+	}
+	return runLaunchOrDetach(ctx, name, v.agent, lf, rest, streams)
 }
 
 func execNative(bin, native string, args []string, streams verb.IO) int {

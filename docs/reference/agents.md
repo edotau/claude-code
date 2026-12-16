@@ -36,7 +36,10 @@ How the harness starts work on a vendor CLI. Design: `plans/claude-code/archive/
 - **Launcher shims (`<verb> --launcher`):** `internal/gateway/launcher.go` `vendorLaunchers` lists, per vendor,
   the management subcommands that run the native binary unchanged; anything else launches with the overlays.
   `agy` parses the launcher's own flags and runs on its pin; `codex` and `copilot` parse none (`-p` is theirs), and
-  `copilot` stays on its own login. Mappings: Codex, Copilot and OpenCode launch and settings sync, below.
+  `copilot` stays on its own login. A call that starts with `--provider <p> ... --` (the `bin/host/<provider>/`
+  entry points) runs on that route; the vendor's protocol server (`app-server` for Codex, `acp` for `agy`) starts with
+  no per-session model flag, and `--version` or `--help` probes stay native.
+  Mappings: Codex, Copilot and OpenCode launch and settings sync, below.
 - **Antigravity launch overlay (`claude-code agy` / `claude-code gemini`):** translates `~/.claude/settings.json` on
   the fly into `agy --settings <JSON>`, layers vault `env` plus non-`CLAUDE_*` `settings.json` `.env` onto all launched
   and dispatched children, passes native `agy` subcommands straight through under `--launcher`, and warm-starts the

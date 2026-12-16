@@ -305,6 +305,7 @@ type launchFlags struct {
 	resumedCells  []reach.CellID
 	modelDefault  bool
 	heldMoved     bool
+	hostServer    bool
 	rest          []string
 }
 
@@ -503,7 +504,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 func newLaunchTarget(ctx context.Context, agent route.AgentID, lf launchFlags) launch.Target {
 	target := launch.Target{
 		Agent: agent, Model: lf.model, Effort: lf.effort, ScanGate: lf.scanGate, Args: lf.rest,
-		GUI: lf.guiKind(), HarnessEnv: loadHarnessEnv(ctx, lf.vaultPath),
+		GUI: lf.guiKind(), HarnessEnv: loadHarnessEnv(ctx, lf.vaultPath), HostServer: lf.hostServer,
 	}
 	applyLaunchOverlays(&target, lf.rest)
 	appendCodexOverlayFlags(&target)

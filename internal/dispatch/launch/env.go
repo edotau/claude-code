@@ -43,7 +43,7 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 	if !t.Routed() {
 		unset := append(slices.Clone(routeEnv[t.Agent]), servingEnv[t.Agent]...)
 		var flags []string
-		if t.GUI == "" {
+		if t.GUI == "" && !t.HostServer {
 			flags = ownLoginFlags(t.Agent, t.Model, t.Effort)
 		}
 		w := wiring{flags: flags, unset: unset, vars: ownLoginClaudeModel(t, parent)}
@@ -65,7 +65,7 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 	case route.AgentCopilot:
 		w = copilotLaunch(copilotWiring(r, a), t, parent)
 	case route.AgentGemini:
-		w = geminiWiring(r, a, t.Models, t.GUI != "")
+		w = geminiWiring(r, a, t.Models, t.GUI != "" || t.HostServer)
 	case route.AgentOpencode:
 		var err error
 		if w, err = opencodeWiring(r, a, t); err != nil {
@@ -102,7 +102,7 @@ func applySessionOverlay(w wiring, t Target, parent []string, routed bool) (wiri
 		}
 		w.unset = append(w.unset, heldIDEEnv(parent)...)
 	case route.AgentGemini:
-		if t.GUI == "" {
+		if t.GUI == "" && !t.HostServer {
 			w.flags = dropPassedFlags(w.flags, t.Args, "--model", "--effort")
 			w.flags = appendAgySettingsFlag(w.flags, t.VendorSettings, t.Args)
 		}

@@ -41,6 +41,7 @@ type Target struct {
 	Models              []string
 	SettingsSnapshot    string
 	GUI                 string
+	HostServer          bool
 }
 
 // Routed reports whether the launch runs on a resolved provider route rather than the vendor's own login.
