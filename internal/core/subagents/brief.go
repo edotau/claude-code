@@ -29,29 +29,27 @@ const (
 	briefReadOnly  = "read-only"
 )
 
-// Brief is the cold-start input of one leaf; agent and model live in Route.
+// Brief is the cold-start input of one leaf (agent and model in Route); Base is the git revision its patch is against.
 type Brief struct {
-	Schema int            `json:"schema" yaml:"schema"`
-	ID     ids.DispatchID `json:"id,omitempty" yaml:"id"` // stamped before launch
-	Key    ids.OrderKey   `json:"key,omitempty" yaml:"key,omitempty"`
-	After  []ids.OrderKey `json:"after,omitempty" yaml:"after,omitempty"`
-	Route  route.Overlay  `json:"route,omitzero" yaml:"route"`
-	// Base is the git revision the leaf starts from; its edits are collected as a patch against it.
-	Base          string    `json:"base,omitempty" yaml:"base"`
-	AgentType     string    `json:"agent_type,omitempty" yaml:"agent_type,omitempty"`
-	Role          BriefRole `json:"role,omitempty" yaml:"role"`
-	Goal          string    `json:"goal" yaml:"goal"`
-	Owns          []string  `json:"owns,omitempty" yaml:"owns"`
-	ReadOnly      bool      `json:"read_only,omitempty" yaml:"read_only"`
-	Context       []string  `json:"context,omitempty" yaml:"context"`
-	ShellContexts []string  `json:"shell_contexts,omitempty" yaml:"shell_contexts"` // named YAML packs from contexts/<name>.yaml
-	RuledOut      []string  `json:"ruled_out,omitempty" yaml:"ruled_out"`
-	// Recall points at the notes and guidance sections found for this brief; a leaf opens the ones it needs.
-	Recall    []RecallRef      `json:"recall,omitempty" yaml:"recall"`
-	DoneCheck string           `json:"done_check" yaml:"done_check"`
-	OnBlock   string           `json:"on_block,omitempty" yaml:"on_block"`
-	Budget    meter.BudgetSpec `json:"budget,omitzero" yaml:"budget"`
-	Input     json.RawMessage  `json:"input,omitempty" yaml:"-"` // a typed step's input
+	Schema        int              `json:"schema" yaml:"schema"`
+	ID            ids.DispatchID   `json:"id,omitempty" yaml:"id"`
+	Key           ids.OrderKey     `json:"key,omitempty" yaml:"key,omitempty"`
+	After         []ids.OrderKey   `json:"after,omitempty" yaml:"after,omitempty"`
+	Route         route.Overlay    `json:"route,omitzero" yaml:"route"`
+	Base          string           `json:"base,omitempty" yaml:"base"`
+	AgentType     string           `json:"agent_type,omitempty" yaml:"agent_type,omitempty"`
+	Role          BriefRole        `json:"role,omitempty" yaml:"role"`
+	Goal          string           `json:"goal" yaml:"goal"`
+	Owns          []string         `json:"owns,omitempty" yaml:"owns"`
+	ReadOnly      bool             `json:"read_only,omitempty" yaml:"read_only"`
+	Context       []string         `json:"context,omitempty" yaml:"context"`
+	ShellContexts []string         `json:"shell_contexts,omitempty" yaml:"shell_contexts"`
+	RuledOut      []string         `json:"ruled_out,omitempty" yaml:"ruled_out"`
+	Recall        []RecallRef      `json:"recall,omitempty" yaml:"recall"`
+	DoneCheck     string           `json:"done_check" yaml:"done_check"`
+	OnBlock       string           `json:"on_block,omitempty" yaml:"on_block"`
+	Budget        meter.BudgetSpec `json:"budget,omitzero" yaml:"budget"`
+	Input         json.RawMessage  `json:"input,omitempty" yaml:"-"`
 }
 
 // patchContract tells an editing leaf how its work is collected.
@@ -208,10 +206,9 @@ func (t BriefText) Brief() Brief {
 	b.OnBlock = sc.onBlock.value()
 	b.ID = ids.DispatchID(sc.dispatch.value())
 	b.Base = sc.base.value()
-	if len(b.Owns) == 1 && strings.Contains(b.Owns[0], ", ") { // one inline value may list several paths: "Owns: a.go, b.go"
+	if len(b.Owns) == 1 && strings.Contains(b.Owns[0], ", ") {
 		b.Owns = strings.Split(b.Owns[0], ", ")
 	}
-	// A scout brief says read-only in place of owned paths, on the Owns line or in the goal.
 	if BriefText.ownsReadOnly("", b.Owns) || (len(b.Owns) == 0 && BriefText(b.Goal).containsFold(briefReadOnly)) {
 		b.ReadOnly, b.Owns = true, nil
 	}

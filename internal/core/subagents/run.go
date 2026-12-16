@@ -145,7 +145,7 @@ type Run struct {
 	RunnerStart string            `json:"runner_start,omitempty"`
 	Rev         int               `json:"rev"`
 	Created     time.Time         `json:"created"`
-	Status      status.WorkStatus `json:"status"` // snapshot of the owner's log, not the agent's self-report
+	Status      status.WorkStatus `json:"status"`
 	Route       route.Overlay     `json:"route,omitzero"`
 	Budget      meter.BudgetSpec  `json:"budget,omitzero"`
 	Orders      []Order           `json:"orders"`
@@ -296,7 +296,7 @@ type Edge struct {
 	To       string     `json:"to"`
 	Kind     EdgeKind   `json:"kind"`
 	Source   EdgeSource `json:"source"`
-	Evidence []string   `json:"evidence,omitempty"` // shared paths or importing symbols, including indirect edges
+	Evidence []string   `json:"evidence,omitempty"`
 }
 
 // Gate is a plan decision affecting only Blocks; it is not a hook safety gate.
@@ -356,7 +356,7 @@ type Check struct {
 	Verdict  status.Verdict `json:"verdict"`
 	Reason   string         `json:"reason,omitempty"`
 	Command  string         `json:"command,omitempty"`
-	Exit     int            `json:"exit"` // -1 when the command could not start
+	Exit     int            `json:"exit"`
 	MS       int64          `json:"ms,omitempty"`
 	Evidence string         `json:"evidence,omitempty"`
 	By       Actor          `json:"by"`

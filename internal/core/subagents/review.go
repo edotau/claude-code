@@ -55,12 +55,12 @@ type ReviewRound struct {
 	Reviewers       []ReviewerRun        `json:"reviewers"`
 	Findings        []Finding            `json:"findings"`
 	Suppressed      []SuppressedFinding  `json:"suppressed,omitempty"`
-	Verdict         status.ReviewVerdict `json:"verdict"` // SHIP needs a judgment and no open finding at or above Bar
+	Verdict         status.ReviewVerdict `json:"verdict"`
 	ReviewedSHA     string               `json:"reviewed_sha,omitempty"`
 	ReviewedPatchID string               `json:"reviewed_patch_id,omitempty"`
 	Usage           meter.Usage          `json:"usage,omitzero"`
-	StartedAt       time.Time            `json:"started_at,omitzero"` // reviewers dispatched
-	EndedAt         time.Time            `json:"ended_at,omitzero"`   // round written to the ledger; a later settle moves Updated, not this
+	StartedAt       time.Time            `json:"started_at,omitzero"`
+	EndedAt         time.Time            `json:"ended_at,omitzero"`
 }
 
 type ShardCoverage struct {
@@ -91,7 +91,7 @@ type ReviewerRun struct {
 type Finding struct {
 	ID         ids.FindingID     `json:"id"`
 	Key        ids.FindingKey    `json:"key"`
-	Severity   status.Severity   `json:"severity"` // the original severity; resolution never changes it
+	Severity   status.Severity   `json:"severity"`
 	File       string            `json:"file"`
 	Line       int               `json:"line"`
 	Claim      string            `json:"claim"`

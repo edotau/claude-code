@@ -12,8 +12,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 )
 
-// TakeoverFailedSuffix names the marker a sweep writes beside a lost record whose takeover could not start, so the
-// owner's main session is told to finish the run (owner, 2026-12-13, D3).
+// TakeoverFailedSuffix names the marker a sweep writes beside a lost record whose takeover could not start.
 const TakeoverFailedSuffix = ".takeover-failed"
 
 // OwnerIndexDir holds one <owner>.ids file per owning session beside the records, listing each record id it owns.
@@ -58,32 +57,32 @@ type Dispatch struct {
 	Plan            *route.RoutePlan      `json:"plan,omitempty"`
 	Budget          meter.BudgetSpec      `json:"budget,omitzero"`
 	Limit           *meter.LimitHit       `json:"limit,omitempty"`
-	Usage           meter.Usage           `json:"usage"`                   // every try summed: what was charged
-	Answered        meter.Usage           `json:"answered_usage,omitzero"` // the last try alone, when more than one ran
+	Usage           meter.Usage           `json:"usage"`
+	Answered        meter.Usage           `json:"answered_usage,omitzero"`
 	Spend           meter.Spend           `json:"spend"`
 	Context         *meter.Context        `json:"context,omitempty"`
 	Abilities       []AbilityPlan         `json:"abilities,omitempty"`
-	Answer          string                `json:"answer,omitempty"`           // masked terminal answer, clipped at MaxRecordAnswerBytes
-	AnswerTruncated bool                  `json:"answer_truncated,omitempty"` // true when full answer lives only in .events.jsonl
+	Answer          string                `json:"answer,omitempty"`
+	AnswerTruncated bool                  `json:"answer_truncated,omitempty"`
 	PartialOutput   string                `json:"partial_output,omitempty"`
 	AgentType       string                `json:"agent_type,omitempty"`
 	Role            BriefRole             `json:"role,omitempty"`
-	Description     string                `json:"description,omitempty"` // the task's first line, scrubbed and clipped
+	Description     string                `json:"description,omitempty"`
 	ReportedModel   string                `json:"reported_model,omitempty"`
 	SessionID       string                `json:"session_id,omitempty"`
 	CWD             string                `json:"cwd,omitempty"`
-	Harness         string                `json:"harness,omitempty"` // the harness build revision, so a label can be tied to code
-	Head            string                `json:"head,omitempty"`    // CWD's git HEAD when the dispatch started
+	Harness         string                `json:"harness,omitempty"`
+	Head            string                `json:"head,omitempty"`
 	PID             int                   `json:"pid,omitempty"`
 	PIDStart        string                `json:"pid_start,omitempty"`
 	Owner           string                `json:"owner,omitempty"`
-	Detached        bool                  `json:"detached,omitempty"` // true when owned by the proxy daemon
+	Detached        bool                  `json:"detached,omitempty"`
 	Live            bool                  `json:"live,omitempty"`
 	Launch          *LaunchReceipt        `json:"launch,omitempty"`
 	Serve           *servers.Lease        `json:"serve,omitempty"`
 	Changed         []string              `json:"changed,omitempty"`
-	Base            string                `json:"base,omitempty"`  // the git revision the leaf started from
-	Patch           string                `json:"patch,omitempty"` // unified diff against Base, computed by the harness
+	Base            string                `json:"base,omitempty"`
+	Patch           string                `json:"patch,omitempty"`
 	FirstTokenMS    int64                 `json:"first_token_ms,omitempty"`
 	DurationMS      int64                 `json:"duration_ms,omitempty"`
 	Losses          []loss.Loss           `json:"losses,omitempty"`
@@ -112,14 +111,14 @@ type Completion struct {
 	Abilities       []AbilityPlan         `json:"abilities,omitempty"`
 	PartialOutput   string                `json:"partial_output,omitempty"`
 	Answer          string                `json:"answer"`
-	Structured      json.RawMessage       `json:"structured,omitempty"` // the validated typed output
+	Structured      json.RawMessage       `json:"structured,omitempty"`
 	Base            string                `json:"base,omitempty"`
-	Patch           string                `json:"patch,omitempty"` // unified diff against Base, computed by the harness
+	Patch           string                `json:"patch,omitempty"`
 	Handback        *Handback             `json:"handback,omitempty"`
 	Verify          *Check                `json:"verify,omitempty"`
-	FindingsOpen    *int                  `json:"findings_open"` // nil is unjudged; a pointer to zero is judged clean
+	FindingsOpen    *int                  `json:"findings_open"`
 	Changed         []string              `json:"changed,omitempty"`
-	ChildrenRunning []ids.DispatchID      `json:"children_running,omitempty"` // relay exit does not finish its children
+	ChildrenRunning []ids.DispatchID      `json:"children_running,omitempty"`
 	SessionID       string                `json:"session_id,omitempty"`
 	FirstTokenMS    int64                 `json:"first_token_ms,omitempty"`
 	At              time.Time             `json:"at"`

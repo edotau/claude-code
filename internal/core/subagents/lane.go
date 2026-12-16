@@ -82,7 +82,7 @@ type LandReceipt struct {
 	TipOID      string            `json:"tip_oid"`
 	BeforeOID   string            `json:"before_oid"`
 	AfterOID    string            `json:"after_oid,omitempty"`
-	Result      status.LandStatus `json:"result"` // landed or ejected; not the lane's lifecycle status
+	Result      status.LandStatus `json:"result"`
 	Reason      EjectReason       `json:"reason,omitempty"`
 	Detail      string            `json:"detail,omitempty"`
 	ResolverDir string            `json:"resolver_dir,omitempty"`

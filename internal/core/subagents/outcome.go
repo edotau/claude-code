@@ -48,25 +48,24 @@ type LeafOutcome struct {
 	Apply      status.ApplyStatus  `json:"apply"`
 	Route      route.Resolved      `json:"route"`
 	Usage      meter.Usage         `json:"usage"`
-	Handback   *Handback           `json:"handback,omitempty"` // the leaf's own hand-back, so a coordinator can tell leaves apart
-	Touched    []string            `json:"touched,omitempty"`  // paths the patch changed
-	Outside    []string            `json:"outside,omitempty"`  // changed paths the leaf does not own
+	Handback   *Handback           `json:"handback,omitempty"`
+	Touched    []string            `json:"touched,omitempty"`
+	Outside    []string            `json:"outside,omitempty"`
 	Conflict   *MergeConflict      `json:"conflict,omitempty"`
 	Err        *DispatchError      `json:"err,omitempty"`
-	Redispatch ids.DispatchID      `json:"redispatch,omitempty"` // the retry that replaced this leaf
+	Redispatch ids.DispatchID      `json:"redispatch,omitempty"`
 }
 
-// Consolidation is the result of folding every leaf's patch onto one base, then gating and polishing it.
+// Consolidation folds every leaf's patch onto one base, then gates it; Formatted lists paths the format step changed.
 type Consolidation struct {
-	Schema int                 `json:"schema"`
-	Base   string              `json:"base"`
-	Tip    string              `json:"tip,omitempty"`
-	Status status.ResultStatus `json:"status"`
-	Leaves []LeafOutcome       `json:"leaves"`
-	Gate   []Check             `json:"gate,omitempty"`
-	Polish *LeafOutcome        `json:"polish,omitempty"`
-	// Formatted lists the paths the format step changed, committed as the consolidator's own change.
-	Formatted []string `json:"formatted,omitempty"`
+	Schema    int                 `json:"schema"`
+	Base      string              `json:"base"`
+	Tip       string              `json:"tip,omitempty"`
+	Status    status.ResultStatus `json:"status"`
+	Leaves    []LeafOutcome       `json:"leaves"`
+	Gate      []Check             `json:"gate,omitempty"`
+	Polish    *LeafOutcome        `json:"polish,omitempty"`
+	Formatted []string            `json:"formatted,omitempty"`
 }
 
 // LoopOutcome says how a bounded loop of dispatches ended and how many rounds it ran.

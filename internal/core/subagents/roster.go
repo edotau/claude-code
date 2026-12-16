@@ -174,8 +174,7 @@ func (*RosterEntry) nextFence(line string, curChar byte, curLen int) (byte, int)
 	return curChar, curLen
 }
 
-// WorkerPrompt returns the leaf system prompt for direct execution; thin relay entries inherit claude.md only
-// when wantContract is true (a BriefRole or structured Handback contract is requested).
+// WorkerPrompt returns the leaf system prompt; thin relay entries inherit claude.md only when wantContract is true.
 func (r RosterEntry) WorkerPrompt(roster Roster, wantContract bool) string {
 	if !r.OmitClaudeMd {
 		return r.LeafPrompt()
