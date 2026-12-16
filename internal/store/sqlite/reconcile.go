@@ -19,20 +19,20 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
+// Stamp constants: stampFlag marks single-schema hash stamps in user_version, apart from legacy v1..v999 ints.
 const (
-	// stampFlag marks single-schema hash stamps in PRAGMA user_version so they never collide with legacy v1..v999 ints.
 	stampFlag        = 0x40000000
 	legacyVersionCap = 1000
 )
 
 var errConcurrentSchemaChange = errors.New("sqlite: concurrent schema version change")
 
-// Schema declares a store's single canonical SQLite DDL; Reconcile diffs live databases against it.
+// Schema declares a store's canonical DDL; empty DBPath means :memory:, MigrationsDir defaults to <state>/migrations.
 type Schema struct {
-	Name          string // store name under migrations/, e.g. "memory", "ledger", "codegraph", "instruction"
-	DDL           string // full current declarative SQL schema
-	DBPath        string // empty for :memory: handles (skips on-disk migration index & backups)
-	MigrationsDir string // optional override; default is <nearest "state" ancestor or dir(DBPath)>/migrations
+	Name          string
+	DDL           string
+	DBPath        string
+	MigrationsDir string
 }
 
 // MigrationIndex is the machine-local index.json written under <migrationsDir>/<store>/.
@@ -46,10 +46,10 @@ type MigrationIndex struct {
 	Entries      []MigrationEntry `json:"entries"`
 }
 
-// MigrationEntry records one baseline, adopt, or drift migration applied on this machine.
+// MigrationEntry records one baseline, adopt, or migrate Kind applied on this machine.
 type MigrationEntry struct {
 	Seq        int    `json:"seq"`
-	Kind       string `json:"kind"` // baseline, adopt, migrate
+	Kind       string `json:"kind"`
 	FromHash   string `json:"from_hash,omitempty"`
 	ToHash     string `json:"to_hash"`
 	Stamp      int    `json:"stamp"`
@@ -81,7 +81,7 @@ type ddlCacheEntry struct {
 	err   error
 }
 
-var targetDDLCache sync.Map // raw DDL string -> *ddlCacheEntry
+var targetDDLCache sync.Map
 
 type matchCacheKey struct {
 	dbPath     string
@@ -258,7 +258,7 @@ func Reconcile(ctx context.Context, db *sql.DB, s Schema) error {
 
 func fastPathSynced(ctx context.Context, db *sql.DB, storeDir, targetHash string) bool {
 	if storeDir == "" {
-		return false // :memory: handles have no migration index; always inspect live catalog directly
+		return false
 	}
 	idx := loadMigrationIndex(storeDir, "")
 	if idx.CurrentHash != targetHash || idx.CurrentSeq == 0 || idx.CatalogHash == "" {

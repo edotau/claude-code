@@ -20,7 +20,7 @@ func fileDSN(path, query string) string {
 	return u.String() + "?" + query
 }
 
-// Open opens (creating if needed) a WAL-mode database; BeginTx issues BEGIN IMMEDIATE via _txlock.
+// Open opens a WAL-mode database on one connection (uniform PRAGMAs); BeginTx issues BEGIN IMMEDIATE via _txlock.
 func Open(path string) (*sql.DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("sqlite: create dir: %w", err)
@@ -31,7 +31,6 @@ func Open(path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: open %s: %w", path, err)
 	}
-	// One connection keeps PRAGMA state uniform and serializes in-process writes; DSN sets the pragmas once.
 	db.SetMaxOpenConns(1)
 	if err := db.PingContext(context.Background()); err != nil {
 		_ = db.Close()

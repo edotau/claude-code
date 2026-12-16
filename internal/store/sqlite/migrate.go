@@ -15,9 +15,8 @@ func UserVersion(ctx context.Context, db *sql.DB) (int, error) {
 	return v, nil
 }
 
-// Snapshot writes a transactionally consistent copy of the database at src to dst, WAL content included.
+// Snapshot copies src to a new dst via VACUUM INTO on a mode=ro handle (query_only refuses it); dst must not exist.
 func Snapshot(ctx context.Context, src, dst string) error {
-	// VACUUM INTO is refused under query_only, so this handle is read-only by mode alone; dst must not exist.
 	db, err := sql.Open(driverName, fileDSN(src, "mode=ro&_pragma=busy_timeout(5000)"))
 	if err != nil {
 		return fmt.Errorf("sqlite: open %s: %w", src, err)

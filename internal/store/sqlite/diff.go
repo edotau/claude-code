@@ -8,7 +8,7 @@ import (
 )
 
 type driftPlan struct {
-	Kind       string // baseline, adopt, migrate
+	Kind       string
 	Statements []string
 	NeedsFKOff bool
 	Summary    string
@@ -269,7 +269,7 @@ func rebuildTableStmts(live, target tableInfo) ([]string, error) {
 	var dstCols, srcExprs []string
 	for _, col := range target.Columns {
 		if col.Hidden != 0 {
-			continue // generated columns are recomputed by SQLite on insert
+			continue
 		}
 		old, ok := live.ColByName[strings.ToLower(col.Name)]
 		if !ok {
