@@ -1,5 +1,3 @@
-// The Claude Code binding for the mods: builds each mod's Host (../shared/host.ts); the only importer of 'claude-code'.
-
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderInput } from 'claude-code'
 
@@ -890,7 +888,7 @@ export const register: Register = on => {
     const room = Math.max(0, e.props.maxRows - own)
     if (room > 0 !== tools.band.underStatus) {
       tools.band.underStatus = room > 0
-      $.ui.invalidate('ui.render') // the band above the prompt takes the lines up, or hands them back
+      $.ui.invalidate('ui.render')
     }
     if (lines.length === 0 || room === 0) return next(base)
     const { Box, Text } = $.ui.resolve(e)

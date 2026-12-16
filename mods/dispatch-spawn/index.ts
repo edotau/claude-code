@@ -1,5 +1,3 @@
-// dispatch-spawn: `/dispatch` background runs, with rows below the prompt and under each subagent's `AgentRow`.
-
 import {
   arr,
   checkSchema,

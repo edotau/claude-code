@@ -1,5 +1,3 @@
-// Host surface every mod is given, plus the CLI runner mods use to read the harness's versioned JSON output.
-
 import type { AgentRowLine } from '../types'
 
 export type { AgentRowLine }
@@ -126,7 +124,6 @@ export type MessageLabeller = (row: MessageRow) => string | undefined
 // Predicate deciding whether a collapsed tool-output row should be drawn dimmed in the transcript.
 export type ToolDimmer = (call: ToolCall) => boolean
 
-// The short input a collapsed tool-use row draws in place of the call's own, or undefined to draw it as sent.
 // A tool call as its collapsed row sees it: name and input, then its output and outcome once it resolved.
 export type ToolRowCall = ToolCall & { readonly isRunning: boolean; readonly isErrored: boolean; readonly output?: unknown }
 // One step's state on a tree row: in flight, finished, or failed.
