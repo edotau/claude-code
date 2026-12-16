@@ -7,7 +7,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/shell"
 )
 
-// segFacts is what the rules read about one segment, past env assignments and wrappers; progStart is -1 without a program.
+// segFacts is what the rules read about one segment, past env assignments and wrappers; progStart is -1 if none.
 type segFacts struct {
 	tool         string
 	words        []string
