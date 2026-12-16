@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -46,11 +45,10 @@ func syncRoutedHostShims(
 	if info, err := os.Lstat(sub); err == nil && !info.IsDir() {
 		return []Step{{Name: group, Path: sub, Status: Skipped, Reason: "existing path is not a directory"}}
 	}
-	providers, err := shimProviders(context.Background())
+	registered, err := routeProviderEnabled(context.Background(), provider)
 	if err != nil {
 		return []Step{{Name: group, Path: sub, Status: Skipped, Reason: "provider registry unreadable: " + err.Error()}}
 	}
-	registered := slices.Contains(providers, string(provider))
 	if registered && !dryRun {
 		if err := os.MkdirAll(sub, 0o755); err != nil {
 			return []Step{{Name: group, Path: sub, Status: Failed, Reason: err.Error()}}

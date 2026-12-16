@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/store/vault"
@@ -33,16 +35,8 @@ func RenderProviderShim(bin string) []byte {
 
 // shimProviders lists the registry providers with an enabled profile of their own; a machine with no vault lists none.
 func shimProviders(ctx context.Context) ([]string, error) {
-	store, err := vault.OpenReadOnly(ctx, vault.Options{Path: paths.VaultPath(), Timeout: 2 * time.Second})
-	if errors.Is(err, vault.ErrNotInitialized) || errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = store.Close() }()
-	reg, err := registry.LoadFromVault(assets.ProviderDefaults(), store)
-	if err != nil {
+	reg, err := shimRegistry(ctx)
+	if reg == nil || err != nil {
 		return nil, err
 	}
 	var out []string
@@ -58,6 +52,31 @@ func shimProviders(ctx context.Context) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// shimRegistry loads the provider registry from the vault; nil with no error when no vault exists yet.
+func shimRegistry(ctx context.Context) (*registry.Registry, error) {
+	store, err := vault.OpenReadOnly(ctx, vault.Options{Path: paths.VaultPath(), Timeout: 2 * time.Second})
+	if errors.Is(err, vault.ErrNotInitialized) || errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = store.Close() }()
+	return registry.LoadFromVault(assets.ProviderDefaults(), store)
+}
+
+// routeProviderEnabled reports an enabled provider with an enabled account, its implicit one included.
+func routeProviderEnabled(ctx context.Context, provider route.ProviderID) (bool, error) {
+	reg, err := shimRegistry(ctx)
+	if reg == nil || err != nil {
+		return false, err
+	}
+	if spec, ok := reg.Provider(provider); !ok || spec.Disabled {
+		return false, nil
+	}
+	return slices.ContainsFunc(reg.Accounts(provider), func(p registry.ProfileSpec) bool { return !p.Disabled }), nil
 }
 
 // syncProviderShims writes claude-provider and one claude-<provider> link per shimProviders entry into the bin dir.
