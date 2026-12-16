@@ -23,14 +23,10 @@ import (
 	"github.com/edotau/claude-code/internal/store/ledger"
 )
 
+// SchemaVersion is the ledger UsageRow version; maxLineBytes caps a JSONL line at 8 MiB; readerBufSize is the buffer.
 const (
-	// SchemaVersion is the ledger's UsageRow schema version, so imported and appended rows carry one number.
 	SchemaVersion = ledger.SchemaVersion
-
-	// maxLineBytes caps a single JSONL line at 8 MiB to guard memory while reading large transcripts.
-	maxLineBytes = 8 * 1024 * 1024
-
-	// readerBufSize is the initial bufio.Reader buffer size used for JSONL scanning.
+	maxLineBytes  = 8 * 1024 * 1024
 	readerBufSize = 64 * 1024
 )
 
@@ -107,8 +103,7 @@ func discoverRoot(ctx context.Context, root string, keep func(rel string, d fs.D
 	return found, walkErr
 }
 
-// parseJSONLFile scans lines up to 8 MiB each from fromOffset (0 if the file shrank below it). With replay, fn also
-// sees every earlier line so it can rebuild per-file state, but only lines at or after fromOffset are reported.
+// parseJSONLFile scans lines from fromOffset (0 if out of range); replay feeds earlier lines to fn unreported.
 func parseJSONLFile(
 	ctx context.Context,
 	path string,
@@ -176,7 +171,6 @@ func scanLines(
 		}
 		into := &res
 		if offset < emitFrom {
-			// A replayed line only feeds fn's state; its rows and skip count were reported by an earlier pass.
 			into = &ParseResult{}
 		}
 		advance, stop := consumeLine(into, offset, raw, rawLen, tooLong, errors.Is(err, io.EOF), fn)
@@ -210,7 +204,6 @@ func consumeLine(
 	if len(trimmed) == 0 {
 		return rawLen, false
 	}
-	// If a trailing line at EOF lacks a newline and is not valid JSON yet, hold the offset for the next pass.
 	if !hasNewline && atEOF && !json.Valid(trimmed) {
 		return 0, true
 	}
@@ -342,7 +335,6 @@ func (u *usd) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	amount.Mul(amount, big.NewRat(int64(meter.MicrosPerUSD), 1))
-	// Round half up, once: floor((2n + d) / 2d).
 	twice := new(big.Int).Lsh(amount.Num(), 1)
 	micros := twice.Add(twice, amount.Denom()).Quo(twice, new(big.Int).Lsh(amount.Denom(), 1))
 	if micros.IsInt64() {

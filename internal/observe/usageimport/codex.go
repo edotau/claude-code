@@ -37,8 +37,7 @@ func (n *CodexNormalizer) Discover(ctx context.Context) ([]string, error) {
 	})
 }
 
-// ParseFile reports rows at or after fromOffset; earlier lines are replayed, since a cumulative total only becomes a
-// delta against the totals, model and session seen before it.
+// ParseFile replays earlier lines for state and reports only rows at or after fromOffset.
 func (n *CodexNormalizer) ParseFile(ctx context.Context, path string, fromOffset int64) (ParseResult, error) {
 	state := &codexFileState{
 		sessionID: strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)),
