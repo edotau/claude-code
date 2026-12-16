@@ -23,12 +23,12 @@ const (
 	Remove Action = "remove"
 )
 
-// Desired explicitly defines ownership for this call; omitted keys are never inferred to be harness-managed.
+// Desired owns only the keys it names; nil Models leaves the picker alone and PickerKey is required with Models.
 type Desired struct {
 	Settings  map[string]any
 	Remove    []string
-	Models    *reach.Inventory // Nil leaves the picker alone; an empty inventory writes an empty array.
-	PickerKey string           // Required with Models because the consuming extension owns the setting name.
+	Models    *reach.Inventory
+	PickerKey string
 }
 
 // Edit uses raw JSON to distinguish a present null from an absent value without losing numeric precision.
