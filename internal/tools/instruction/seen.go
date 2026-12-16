@@ -17,7 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// The seen store is one file per context window; seenMax caps the newest ids kept, so an older one may be offered again.
+// The seen store is one file per context window; seenMax caps the newest ids kept (older ones may be re-offered).
 const (
 	seenSchema = 1
 	seenMax    = 512
