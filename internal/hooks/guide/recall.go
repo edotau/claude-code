@@ -31,7 +31,6 @@ const ModuleName = "guide"
 var forwarders = map[string]bool{"codex": true, "copilot": true, "gemini": true, "opencode": true, "Explore": true}
 
 // promptFloor leaves weak word matches out of every prompt recall when no Jev client judges the hits.
-// `claude-code index replay` compares floors: over 97 sessions floor 7 offered 67% of the bytes floor 5 did.
 const promptFloor = 7
 
 // pointerChars is how much of a word-matched section a prompt recall shows; the file holds the rest.
@@ -48,14 +47,22 @@ const (
 
 // Options configures the instruction guidance recall and path hook handler.
 type Options struct {
-	StateDir     string                // state root for DB and hook-sessions; defaults to paths.StateDir()
-	ConfigDir    string                // config root for rules/manifest.json; defaults to paths.ConfigDir()
-	DBPath       string                // explicit sqlite path; defaults to <StateDir>/instruction/guidance.db
-	ManifestPath string                // explicit manifest path; defaults to <ConfigDir>/rules/manifest.json
-	Manifest     *instruction.Manifest // optional preloaded manifest
-	MaxBytes     int                   // byte budget per call; 0 uses the manifest's budget for the request kind
-	Floor        float64               // word-match floor with no Jev client; 0 uses promptFloor, negative keeps every match
-	Jev          *jev.Client           // optional Open-Jev client for two-stage disclosure; nil disables
+	// StateDir is the state root for the DB and hook-sessions; defaults to paths.StateDir().
+	StateDir string
+	// ConfigDir is the config root for rules/manifest.json; defaults to paths.ConfigDir().
+	ConfigDir string
+	// DBPath is an explicit sqlite path; defaults to <StateDir>/instruction/guidance.db.
+	DBPath string
+	// ManifestPath is an explicit manifest path; defaults to <ConfigDir>/rules/manifest.json.
+	ManifestPath string
+	// Manifest is an optional preloaded manifest.
+	Manifest *instruction.Manifest
+	// MaxBytes is the byte budget per call; 0 uses the manifest's budget for the request kind.
+	MaxBytes int
+	// Floor is the word-match floor with no Jev client; 0 uses promptFloor, negative keeps every match.
+	Floor float64
+	// Jev is an optional Open-Jev client for two-stage disclosure; nil disables.
+	Jev *jev.Client
 }
 
 type handler struct {
@@ -270,12 +277,11 @@ func (h *handler) renderDecision(
 	in event.HookInput, window string, unseenPaths []string, res instruction.Result, promoted bool,
 ) event.HookDecision {
 	allow := event.HookDecision{Action: event.ActionAllow, Module: ModuleName}
-	more := moreLines(res.Capped) // reserved inside the budget, so the pointer lines never push a block past it
+	more := moreLines(res.Capped)
 	block, injected := formatBlockWithScores(res.Hits, res.Budget.Bytes-len(more), pointerRule(in, promoted))
 	if block == "" || len(injected) == 0 {
 		return allow
 	}
-	// A capped section counts as offered: the pointer line names its file, and the next call must not drain the rest.
 	h.record(window, append(slices.Clone(injected), res.Capped...), unseenPaths)
 	block = strings.TrimSuffix(block, blockClose) + more + blockClose
 	items := make([]string, len(injected))
@@ -351,6 +357,7 @@ func (h *handler) recordLoaded(ctx context.Context, in event.HookInput) error {
 	return instruction.RecordLoaded(h.stateDir, windowKey(in), ids)
 }
 
+// buildRequest maps a hook input to a recall request; false means the event needs no recall.
 func (h *handler) buildRequest(in event.HookInput) (instruction.Request, bool) {
 	req := instruction.Request{Workdir: strings.TrimSpace(in.CWD)}
 	if h.maxBytes > 0 {
@@ -359,12 +366,11 @@ func (h *handler) buildRequest(in event.HookInput) (instruction.Request, bool) {
 	switch in.Event {
 	case event.UserPromptSubmit:
 		req.For = instruction.ForPrompt
-		// With no judge, word matches recall only what the always-loaded rules left out; skills and docs arrive by path.
 		req.RulesOnly = h.jev == nil
 		req.Text = strings.TrimSpace(in.TypedPrompt())
 		req.Paths = extractToolPaths(in)
 		req.Command = extractToolCommand(in)
-	case event.SubagentStart: // a worker's brief is its task: one recall on it, in the worker's own window
+	case event.SubagentStart:
 		if forwarders[strings.TrimSpace(in.AgentName)] {
 			return instruction.Request{}, false
 		}
@@ -383,7 +389,6 @@ func (h *handler) buildRequest(in event.HookInput) (instruction.Request, bool) {
 	if req.Text == "" && len(req.Paths) == 0 && req.Command == "" {
 		return instruction.Request{}, false
 	}
-	// Conversational prompts with no keywords, paths, command, or @tokens match nothing; skip opening SQLite.
 	if req.For == instruction.ForPrompt && len(req.Paths) == 0 && req.Command == "" &&
 		!strings.Contains(req.Text, "/") && !strings.Contains(req.Text, "@") && len(textx.Keywords(req.Text, 1)) == 0 {
 		return instruction.Request{}, false
@@ -491,7 +496,7 @@ func (h *handler) resolveManifest(cwd string) instruction.Manifest {
 	if h.manifest != nil {
 		return *h.manifest
 	}
-	m, _ := instruction.ManifestOrDefault(h.manifestCandidates(cwd)...) // an unreadable manifest means the default
+	m, _ := instruction.ManifestOrDefault(h.manifestCandidates(cwd)...)
 	return m
 }
 
@@ -509,9 +514,7 @@ func (h *handler) manifestCandidates(cwd string) []string {
 	return out
 }
 
-// pointerRule picks the hits sent as one line naming their file. On a prompt that is a word-only match: the words
-// suggest the section, they do not prove it is needed. Before a tool call that is a path match unless the call
-// writes a file in the section's scope: a command or read that names a path rarely needs the rule's body.
+// pointerRule picks the hits sent as one pointer line: word-only prompt matches and path matches on non-writes.
 func pointerRule(in event.HookInput, promoted bool) func(instruction.Hit) bool {
 	switch {
 	case in.Event == event.UserPromptSubmit && !promoted:
