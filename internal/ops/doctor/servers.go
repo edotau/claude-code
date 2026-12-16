@@ -17,8 +17,7 @@ type MCPSource struct {
 	Path string
 }
 
-// MCP inventories configuration only; it never connects to or starts a server. A non-nil set also reports
-// servers and allowed tools that no capability declares.
+// MCP inventories configuration only, never starting a server; a non-nil set also reports undeclared servers and tools.
 func MCP(sources []MCPSource, repo string, set *capability.Set) Check {
 	return NewCheck("mcp", "mcp", func(ctx context.Context) []Finding {
 		var out []Finding

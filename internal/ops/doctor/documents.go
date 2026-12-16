@@ -38,7 +38,6 @@ func documentDirectory(ctx context.Context, root, name string) []Finding {
 			out = append(out, finding(StatusWarn, name+": path unreadable", "", ""))
 			return nil
 		}
-		// SKILL.md is left to the prompts check, so one broken skill is reported once.
 		if !isPromptDocument(path, entry) {
 			return nil
 		}

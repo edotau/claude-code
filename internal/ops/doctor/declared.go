@@ -49,7 +49,7 @@ func undeclaredServers(source string, servers map[string]json.RawMessage, set *c
 	var out []Finding
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
 		var server serverLaunch
-		_ = json.Unmarshal(servers[name], &server) // an entry that does not decode is judged by its name alone
+		_ = json.Unmarshal(servers[name], &server)
 		switch {
 		case declaresServer(set, name, server):
 		case !launchesCommand(set, server.Command):

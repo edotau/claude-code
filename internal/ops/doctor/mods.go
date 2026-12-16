@@ -49,7 +49,6 @@ func ModsTools(configDir string) Check {
 			return []Finding{finding(StatusSkip, "no mods folder: "+dir, "", "")}
 		}
 		typecheck := finding(StatusSkip, "tsc not run: the engine has not written .claude-plugin/types yet", "", "")
-		// tsconfig.json covers hooks/register.tsx, which types against the declarations the engine writes on load.
 		if _, err := os.Stat(filepath.Join(dir, ".claude-plugin", "types", "claude-code", "index.d.ts")); err == nil {
 			typecheck = modsTool(ctx, dir, "tsc", []string{"-p", dir}, "")
 		}
@@ -90,7 +89,7 @@ func modsWired(dir string) []Finding {
 	listed := listedMods(src)
 	for _, e := range entries {
 		if _, err := os.Stat(filepath.Join(dir, e.Name(), "index.ts")); err != nil {
-			continue // not a mod: shared code, hooks, types
+			continue
 		}
 		status, summary := StatusOK, "mod loaded by the plugin: "+e.Name()
 		if !listed[e.Name()] {
@@ -133,12 +132,11 @@ func modsTool(ctx context.Context, dir, name string, args []string, after string
 	}
 	if after != "" {
 		section, rest, found := strings.Cut(text, after)
-		if !found { // the tool stopped before its findings: a launch failure, a cancel or a crash is not "clean"
+		if !found {
 			return finding(StatusFail, label+" did not reach "+strconv.Quote(after), firstBad(section+fmt.Sprint(err), true), "")
 		}
-		text, _, _ = strings.Cut(rest, "Plugin directory checks") // the submission notes below are not load errors
+		text, _, _ = strings.Cut(rest, "Plugin directory checks")
 	}
-	// Under a heading the exit code also counts the notes cut above, so only a killed or canceled run fails there.
 	died := res.ExitCode < 0 || ctx.Err() != nil
 	if bad := firstBad(text, after == ""); bad != "" || died || (after == "" && (err != nil || res.ExitCode != 0)) {
 		return finding(StatusFail, label+" reports a problem", cmp.Or(bad, fmt.Sprint(err)), "")

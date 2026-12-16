@@ -31,7 +31,6 @@ func Run(ctx context.Context, checks []Check, timeout time.Duration) Report {
 		findings []Finding
 		run      CheckRun
 	}
-	// The mapper never returns an error, so no check cancels its siblings.
 	outs, _ := parallel.Map(ctx, len(checks), checks, func(ctx context.Context, c Check) (outcome, error) {
 		began := time.Now()
 		found := runOne(ctx, c, timeout)

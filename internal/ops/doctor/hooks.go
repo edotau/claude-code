@@ -74,13 +74,11 @@ func hookEvent(event string, groups []hookGroup, configDir, home, stamp string) 
 func hookBinary(label, command, configDir, home, stamp string) []Finding {
 	program, ok := staticProgram(command, configDir, home)
 	if !ok {
-		// A shell one-liner belongs to another tool; it is not a harness hook, so it is skipped, not a warning.
 		return []Finding{finding(StatusSkip, label+": external shell hook, not inspected", "command not executed", "")}
 	}
 	if program == "" || strings.ContainsAny(program, "$`\r\n") {
 		return []Finding{finding(StatusWarn, label+": binary is empty or dynamic", "", "")}
 	}
-	// Relative hook paths depend on the session's cwd, not the settings directory.
 	if strings.ContainsRune(program, '/') && !filepath.IsAbs(program) {
 		return []Finding{finding(StatusWarn, label+": binary path is relative to the session", "", "")}
 	}
@@ -126,7 +124,6 @@ func hookStamp(label, path, want string) Finding {
 	if revision == "" || want == "" {
 		return finding(StatusWarn, label+": build stamp unavailable", "hook or claude-code has no VCS stamp", "")
 	}
-	// Match paths.BuildStamp's twelve-character revision and dirty suffix, not arbitrary build settings.
 	got := revision[:min(12, len(revision))] + dirty
 	if got != want {
 		return finding(StatusWarn, label+": build stamp differs from claude-code", "", "")

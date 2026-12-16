@@ -45,7 +45,6 @@ func agentBinary(ctx context.Context, name string) Finding {
 	if err != nil {
 		return finding(StatusWarn, name+": not on PATH", "", "")
 	}
-	// Finish child cleanup before Run's outer timeout can stop waiting for this check.
 	budget := 2 * time.Second
 	if deadline, ok := ctx.Deadline(); ok {
 		budget = min(budget, time.Until(deadline)-versionCleanup)

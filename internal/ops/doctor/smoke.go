@@ -16,7 +16,7 @@ import (
 // SmokeTimeout is the limit of the smoke check when --timeout is not given.
 const SmokeTimeout = 45 * time.Minute
 
-// smokeFiles are programs with one wrong line each, of a kind this harness once had; line one is the right output.
+// smokeFiles are programs with one wrong line each; line one is the right output.
 //
 //go:embed smoke/*.txt
 var smokeFiles embed.FS
