@@ -73,6 +73,7 @@ func (n *OpencodeNormalizer) parseOpencodeJSONL(ctx context.Context, path string
 	})
 }
 
+// parseJSONOrJSONL reads a whole document, ignoring fromOffset, and falls back to JSONL when it is malformed.
 func (n *OpencodeNormalizer) parseJSONOrJSONL(ctx context.Context, path string, fromOffset int64) (ParseResult, error) {
 	if err := ctx.Err(); err != nil {
 		return ParseResult{}, err
@@ -83,7 +84,6 @@ func (n *OpencodeNormalizer) parseJSONOrJSONL(ctx context.Context, path string, 
 	}
 	defer func() { _ = file.Close() }()
 
-	// No offset shortcut: a document is rewritten in place, so the same size can hold new counts.
 	size := info.Size()
 	mtimeNS := info.ModTime().UnixNano()
 	data, err := io.ReadAll(io.LimitReader(file, maxLineBytes))
@@ -97,7 +97,6 @@ func (n *OpencodeNormalizer) parseJSONOrJSONL(ctx context.Context, path string, 
 	defaultSession := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	rows, _, malformed := n.parseRecordBytes(path, "0", defaultSession, trimmed)
 	if !malformed {
-		// One valid document is done even with no usage yet; only text that is not one document is read as JSONL.
 		return ParseResult{Rows: rows, NextOffset: size, MtimeNS: mtimeNS}, nil
 	}
 	return n.parseOpencodeJSONL(ctx, path, fromOffset)
