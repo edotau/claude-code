@@ -155,7 +155,7 @@ func servedLabel(
 
 // launchModelNames maps an OpenCode route's listed models to their served ids, the names its picker shows.
 func launchModelNames(ctx context.Context, r route.Resolved, ids []string) map[string]string {
-	if r.Agent != route.AgentOpencode || len(ids) == 0 {
+	if r.Agent != route.AgentOpencode {
 		return nil
 	}
 	reg, err := launchRegistry(ctx, "")
