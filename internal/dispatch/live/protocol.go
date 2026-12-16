@@ -16,9 +16,10 @@ import (
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
+// Bounds on a client's one request line: the time it may take to arrive and its size in bytes.
 const (
-	requestWait  = 5 * time.Second // a local client writes its one request line at once
-	requestBytes = 1 << 20         // cap on one request line
+	requestWait  = 5 * time.Second
+	requestBytes = 1 << 20
 )
 
 // Request uses the public stream schema so each connection is a single versioned turn request.
@@ -52,6 +53,7 @@ func (s *Session) accept() {
 	}
 }
 
+// serve reads one bounded NDJSON request line from a same-uid peer and answers it.
 func (s *Session) serve(conn *net.UnixConn) {
 	defer s.release(conn)
 	uid, err := proc.PeerUID(conn)
@@ -63,12 +65,10 @@ func (s *Session) serve(conn *net.UnixConn) {
 		s.registry.record(fmt.Errorf("live: peer uid %d differs from process uid", uid))
 		return
 	}
-	// A silent or endless peer must not pin this goroutine: bound the wait and the request line.
 	if err := conn.SetReadDeadline(time.Now().Add(requestWait)); err != nil {
 		s.registry.record(fmt.Errorf("live request deadline: %w", err))
 		return
 	}
-	// A line reader, rather than a decoder, prevents a client from omitting the NDJSON boundary.
 	line, err := bufio.NewReader(io.LimitReader(conn, requestBytes)).ReadBytes('\n')
 	if err != nil {
 		s.registry.record(fmt.Errorf("live request line: %w", err))
@@ -101,6 +101,7 @@ func (s *Session) release(conn *net.UnixConn) {
 	}
 }
 
+// dispatch starts a turn through Steer (SessionHandle has no SendTurn) or routes the request to the active turn.
 func (s *Session) dispatch(conn *net.UnixConn, request Request) error {
 	s.mu.Lock()
 	if s.closed {
@@ -122,7 +123,6 @@ func (s *Session) dispatch(conn *net.UnixConn, request Request) error {
 		s.timer.Stop()
 	}
 	s.mu.Unlock()
-	// SessionHandle has no SendTurn; held handles use Steer for idle prompts as well as running turns.
 	if err := s.handle.Steer(s.ctx, request.Prompt); err != nil {
 		s.mu.Lock()
 		s.finishLocked(t, errors.New("live prompt submission failed"))
