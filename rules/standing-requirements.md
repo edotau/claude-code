@@ -19,7 +19,7 @@ Entries the scan gate enforces or proposes from this file are indexed by id in
 5. **No new restriction hooks:** the `scan` gate is the one hook that denies or asks; no other hook module, rule or
    skill restricts (owner, 2026-12-09; R §Scope and method; C 3).
 6. **No new restrictions (R40):** every other check reports and never blocks, denies, asks or waits; an entry joins
-   the gate only when the owner asks (R §Design rulings; D M3, M4).
+   the gate only when the owner asks (R §Design rulings; D M3, M4). The one exception is the Stop hold (31).
 7. **Strict downward layers:** imports follow `internal/assets/layers.toml`, ranks `0 platform`..`13 cmd` (C 2; D M1).
 8. **Three binaries:** `claude-code`, `.hookd`, `.rtkwrap`; quality checks fold into `graph check` (D M2).
 9. **Explicit constructors:** no blank-import registration of drivers, codecs, hooks or checks (D C15; C 2).
@@ -57,3 +57,6 @@ Entries the scan gate enforces or proposes from this file are indexed by id in
 30. **Solve the problem before restricting it:** when an agent's action carries a risk (two writers, a cut-off edit, a
     false claim), write the code that handles it, such as a check on the result, a lane or a commit and re-review.
     Taking the ability away is not a solution (owner, 2026-12-15; with 5 and 6).
+31. **A task is complete only when its open items are:** a Claude session's Stop holds while its open-items ledger
+    has an `open` item; `waiting` (needs the owner) and `blocked` items do not hold, and three unchanged holds let the
+    stop through (owner, 2026-12-16; `docs/reference/hooks.md` → Stop hold; `claude-code items`).

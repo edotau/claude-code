@@ -11,6 +11,8 @@ import (
 
 // reply is the Claude Code hook document; a decision comes only from Result.Permission, never from a handler.
 type reply struct {
+	Decision           string          `json:"decision,omitempty"`
+	Reason             string          `json:"reason,omitempty"`
 	HookSpecificOutput *specificOutput `json:"hookSpecificOutput,omitempty"`
 	SystemMessage      string          `json:"systemMessage,omitempty"`
 }
@@ -34,7 +36,7 @@ func RenderFor(agent string, res Result) ([]byte, error) {
 	case "copilot":
 		return renderCopilot(res)
 	default:
-		return encodeLine(document(res, decisionFor(agent, res)), res.Event)
+		return encodeLine(withHold(document(res, decisionFor(agent, res)), res), res.Event)
 	}
 }
 
@@ -166,6 +168,20 @@ func encodeLine(doc any, ev event.HookEvent) ([]byte, error) {
 		return nil, fmt.Errorf("render %s hook reply: %w", ev, err)
 	}
 	return buf.Bytes(), nil
+}
+
+// withHold adds Claude's Stop hold: decision block with the reason, and the hold's notice for the owner.
+func withHold(doc reply, res Result) reply {
+	if res.Event != event.Stop {
+		return doc
+	}
+	if res.Hold.Hold {
+		doc.Decision, doc.Reason = "block", res.Hold.Reason
+	}
+	if res.Hold.Notice != "" {
+		doc.SystemMessage = strings.TrimSpace(doc.SystemMessage + "\n" + res.Hold.Notice)
+	}
+	return doc
 }
 
 // Render returns one JSON line; a result with no effect renders as "{}", which Claude Code reads as "continue".

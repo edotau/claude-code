@@ -13,6 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/hooks/claims"
 	"github.com/edotau/claude-code/internal/hooks/engine"
 	"github.com/edotau/claude-code/internal/hooks/guide"
+	"github.com/edotau/claude-code/internal/hooks/hold"
 	"github.com/edotau/claude-code/internal/hooks/mask"
 	"github.com/edotau/claude-code/internal/hooks/quality"
 	"github.com/edotau/claude-code/internal/hooks/remember"
@@ -30,6 +31,7 @@ func wireRunnerForEvent(stateDir, configDir, agent string, ev event.HookEvent) *
 	opts := engine.Options{
 		Telemetry: telemetry.NewRecorder(telemetryPath(stateDir, time.Now())),
 		Scanner:   scan.New(scan.Options{ConfigDir: configDir, Agent: agent}), // the only place a verdict source is wired
+		Holder:    hold.New(stateDir),
 	}
 	if ev == "" {
 		return engine.NewRunner(opts, defaultHandlers(stateDir)...)

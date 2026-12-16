@@ -94,6 +94,9 @@ declares = ["type", "interface", "const", "method"]
   dir   = "internal/core/event"
   about = "stream event, envelope, hook input and decision types"
   [[layer.sub]]
+  dir   = "internal/core/openitems"
+  about = "Ledger, Item, State: a session's open items, which hold its Stop"
+  [[layer.sub]]
   dir   = "internal/core/servers"
   about = "ServerSpec, ServerRuntime, Endpoint, Lease"
   [[layer.sub]]

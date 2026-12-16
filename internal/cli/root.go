@@ -46,6 +46,7 @@ func DefaultApp(gb GraphBackend) *App {
 		NewCtxVerb(),
 		NewGraphVerb(gb),
 		NewIndexVerb(),
+		NewItemsVerb(),
 		NewMemoryVerb(),
 		NewPathsVerb(),
 		NewPlanVerb(),

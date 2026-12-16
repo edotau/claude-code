@@ -19,6 +19,7 @@ type HookInput struct {
 	// AgentTranscriptPath is the subagent's own transcript, which holds a report sent through a tool.
 	AgentTranscriptPath  string `json:"agent_transcript_path,omitempty"`
 	LastAssistantMessage string `json:"last_assistant_message,omitempty"`
+	StopHookActive       bool   `json:"stop_hook_active,omitempty"`
 	Trigger              string `json:"trigger,omitempty"` // PreCompact: manual or auto
 	// Source is SessionStart's reason; an agent that sends none reads as a new session.
 	Source StartSource `json:"source,omitempty"`
@@ -61,6 +62,7 @@ func (in *HookInput) UnmarshalJSON(data []byte) error {
 		AgentID:              fields.text("agent_id", "agentId"),
 		AgentTranscriptPath:  fields.text("agent_transcript_path", "agentTranscriptPath"),
 		LastAssistantMessage: fields.text("last_assistant_message", "lastAssistantMessage"),
+		StopHookActive:       fields.flag("stop_hook_active", "stopHookActive"),
 		Trigger:              fields.text("trigger"),
 		Source:               StartSource(fields.text("source")),
 		FilePath:             fields.text("file_path"),
@@ -94,6 +96,16 @@ func (f hookFields) text(keys ...string) string {
 		}
 	}
 	return ""
+}
+
+// flag returns the first boolean-valued alias, false when none is set.
+func (f hookFields) flag(keys ...string) bool {
+	for _, key := range keys {
+		if value, ok := f[key].(bool); ok {
+			return value
+		}
+	}
+	return false
 }
 
 // intPtr returns the first integer-valued alias, or nil when absent or non-integral.

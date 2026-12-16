@@ -40,12 +40,14 @@ type Options struct {
 	Timeout           time.Duration
 	PromptBudgetBytes int
 	Scanner           event.HookScanner // the one verdict source, asked on PreToolUse; nil means no verdicts
+	Holder            event.StopHolder
 }
 
 // Runner holds handlers in registration order, which is the only order they ever run in.
 type Runner struct {
 	handlers          []event.HookHandler
 	scanner           event.HookScanner
+	holder            event.StopHolder
 	telemetry         *telemetry.Recorder
 	timeout           time.Duration
 	promptBudgetBytes int
@@ -67,7 +69,8 @@ type Result struct {
 	Event             event.HookEvent
 	PermissionMode    string
 	Permission        event.PermissionDecision // zero when no scanner answered
-	UpdatedInput      map[string]any           // full tool input after rewrites; nil when no handler rewrote it
+	Hold              event.StopHold
+	UpdatedInput      map[string]any // full tool input after rewrites; nil when no handler rewrote it
 	AdditionalContext string
 	SystemMessage     string
 	MaskedOutput      any
@@ -80,6 +83,7 @@ func NewRunner(opts Options, handlers ...event.HookHandler) *Runner {
 	r := &Runner{
 		handlers:          slices.Clone(handlers),
 		scanner:           opts.Scanner,
+		holder:            opts.Holder,
 		telemetry:         opts.Telemetry,
 		timeout:           opts.Timeout,
 		promptBudgetBytes: opts.PromptBudgetBytes,
@@ -116,6 +120,9 @@ func (r *Runner) Run(ctx context.Context, in event.HookInput) Result {
 	}
 	if res.Permission.Verdict != event.VerdictDeny { // a denied call never runs, so no module prepares it
 		res, timings = r.runHandlers(ctx, in, res, timings)
+	}
+	if in.Event == event.Stop && r.holder != nil {
+		res.Hold = askHolder(ctx, r.holder, in)
 	}
 	if len(timings) > 0 {
 		repo := repoName(in.CWD)

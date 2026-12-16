@@ -75,6 +75,22 @@ Run order is registration order in `cmd/hookd/wire.go`; a module runs only for t
 
 Each module has one section below (`## <name> module`).
 
+## Stop hold (open items)
+
+A task is complete only when its open items are (owner, 2026-12-16; `rules/standing-requirements.md` 31). This is the
+one hold outside the `scan` gate, and like the gate it is set by the engine, not by a module: `engine.Options.Holder`
+(`internal/hooks/hold`) is asked on every Claude `Stop` and renders `{"decision":"block","reason":…}`. Other agents'
+replies are unchanged.
+
+- **Ledger:** `state/open-items/<session>.json` (`internal/core/openitems`, `statefile.ReadOpenItems`), one per
+  session. An item is `open`, `done`, `waiting` (needs the owner) or `blocked`; only `open` holds.
+- **Automatic capture:** a final reply whose last line is `UNFIXED: a; b` adds `a` and `b` as open items;
+  `UNFIXED: none` adds nothing.
+- **Closing items:** `claude-code items list|add <text>|done <id>…|wait <id>… --reason <why>|block <id>… --reason
+  <why>` (`--session` defaults to `CLAUDE_CODE_SESSION_ID`).
+- **Loop guard:** three holds in a row with an unchanged ledger let the stop through with a notice; a read error or
+  holder panic lets it through too, as a notice.
+
 ## Invocation and registration
 
 - **Invocation:** `.hookd <Event>` with the agent's hook payload as JSON on stdin.
