@@ -83,7 +83,6 @@ func TestOpencodeSettingsAndOverlay(t *testing.T) {
 	if err != nil || len(rules) == 0 {
 		t.Fatalf("MapClaudeToOpencodePermissions = %+v, err=%v", rules, err)
 	}
-	// Last-match-wins: deny rules must trail allow rules.
 	if rules[len(rules)-1].Effect != "deny" || rules[0].Effect != "allow" {
 		t.Fatalf("unexpected OpenCode rule precedence order: %+v", rules)
 	}

@@ -96,7 +96,6 @@ func TestSecretsWithEnvKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Reopening resolves the same env key and reads what was sealed.
 	s = openVault(t, vault.Options{Path: path})
 	if got, err := s.GetSecret(t.Context(), "alpha"); err != nil || got != secretValue+"alpha" {
 		t.Fatalf("GetSecret = %q, %v", got, err)
@@ -106,7 +105,6 @@ func TestSecretsWithEnvKey(t *testing.T) {
 	}
 	_ = s.Close()
 
-	// A different key fails authentication without echoing the plaintext.
 	t.Setenv(vault.EnvKeyVar, otherKeyHex)
 	s = openVault(t, vault.Options{Path: path})
 	_, err = s.GetSecret(t.Context(), "alpha")
@@ -164,7 +162,6 @@ func TestEnvAndOverlays(t *testing.T) {
 func TestInitKeyBootstrap(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "v.db")
 
-	// With no keyring the minted key is returned once, for the caller to show the user.
 	s, minted, source, err := vault.Init(t.Context(), vault.Options{Path: path, KeyProvider: noKeyring{}})
 	if err != nil {
 		t.Fatalf("Init: %v", err)
@@ -177,7 +174,6 @@ func TestInitKeyBootstrap(t *testing.T) {
 	}
 	_ = s.Close()
 
-	// Re-initializing a vault holding sealed secrets never mints a replacement key.
 	if _, _, _, err := vault.Init(t.Context(), vault.Options{Path: path, KeyProvider: noKeyring{}}); !errors.Is(err, vault.ErrKeyNotFound) {
 		t.Fatalf("re-Init without key = %v; want ErrKeyNotFound", err)
 	}
@@ -218,7 +214,6 @@ func TestRotateKey(t *testing.T) {
 	}
 	_ = s.Close()
 
-	// The old key no longer opens the re-sealed secrets, and fails cleanly.
 	stale := newMemKeys()
 	_ = stale.Put(t.Context(), vaultID, "k2", oldKey)
 	s = openVault(t, vault.Options{Path: path, KeyProvider: stale})

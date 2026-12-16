@@ -15,7 +15,6 @@ func TestLoadTLSConfigAndExportEnv(t *testing.T) {
 	if err := os.WriteFile(caPath, selfSignedCertPEM(t, 3, time.Now().Add(time.Hour)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Missing env bundles are optional; explicit extra bundles are required.
 	t.Setenv("SSL_CERT_FILE", filepath.Join(dir, "missing.pem"))
 	t.Setenv("NODE_EXTRA_CA_CERTS", "")
 

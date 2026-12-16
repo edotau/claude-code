@@ -77,7 +77,7 @@ func hold(t *testing.T) (*Registry, *Session, *echoHandle) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("live sockets authenticate peers via credentials only darwin and linux expose")
 	}
-	dir, err := os.MkdirTemp("/tmp", "live-") // macOS sun_path is 104 bytes; t.TempDir() can exceed it
+	dir, err := os.MkdirTemp("/tmp", "live-")
 	if err != nil {
 		t.Fatalf("MkdirTemp: %v", err)
 	}
@@ -115,7 +115,6 @@ func roundTrip(t *testing.T, path, request string) []event.StreamEnvelope {
 	if _, err := conn.Write([]byte(request)); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	// The server may answer a whole line and hang up before this half-close; darwin then reports ENOTCONN.
 	if err := conn.CloseWrite(); err != nil && !errors.Is(err, syscall.ENOTCONN) {
 		t.Fatalf("close write: %v", err)
 	}
@@ -146,7 +145,6 @@ func TestServe(t *testing.T) {
 	for _, tc := range cases {
 		checkReply(t, tc.name, roundTrip(t, session.Path(), tc.request), tc.kind, tc.text)
 	}
-	// A served turn ends with an OK result carrying the answer; rejected lines never reach the driver.
 	done := roundTrip(t, session.Path(), `{"schema":1,"prompt":"again"}`+"\n")
 	if len(done) != 2 || done[1].Result == nil || done[1].Result.Status != status.DispatchOK ||
 		done[1].Result.Answer != "echo:again" {
@@ -184,7 +182,6 @@ func TestReject(t *testing.T) {
 	reg, session, h := hold(t)
 	const marker = "quiet-marker-5150"
 
-	// Unterminated: the peer hangs up before the NDJSON boundary.
 	conn := dial(t, session.Path())
 	if _, err := conn.Write([]byte(`{"schema":1,"prompt":"` + marker + `"}`)); err != nil {
 		t.Fatalf("write: %v", err)
@@ -194,7 +191,6 @@ func TestReject(t *testing.T) {
 	}
 	expectHangup(t, "unterminated", conn)
 
-	// Oversized: one line past the cap, never terminated and never half-closed, so only the cap can end the read.
 	conn = dial(t, session.Path())
 	wrote := make(chan struct{})
 	go func() {
@@ -202,13 +198,12 @@ func TestReject(t *testing.T) {
 		close(wrote)
 	}()
 	expectHangup(t, "oversized", conn)
-	<-wrote // the write ends with the server's close, whether or not every byte landed
+	<-wrote
 
 	if n := requestLineErrors(t, reg, marker); n != 2 {
 		t.Fatalf("recorded %d request-line errors, want 2: %v", n, reg.Errors())
 	}
 
-	// Neither rejection pinned or closed the session: the next well-formed request is served.
 	lines := roundTrip(t, session.Path(), `{"schema":1,"prompt":"after"}`+"\n")
 	if len(lines) != 2 || lines[1].Result == nil || lines[1].Result.Answer != "echo:after" {
 		t.Fatalf("follow-up turn = %+v", lines)
@@ -225,7 +220,6 @@ func expectHangup(t *testing.T, name string, conn *net.UnixConn) {
 	if errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("%s: server held the connection past %v instead of rejecting it", name, clientWait)
 	}
-	// A reset is a clean hang-up too: the server discards unread bytes when it closes.
 	if len(got) != 0 {
 		t.Fatalf("%s: server replied %q to a rejected request", name, got)
 	}
@@ -252,7 +246,6 @@ func TestLiveInterrupt(t *testing.T) {
 	h.holdTurn = true
 	h.mu.Unlock()
 
-	// Idle interrupt reports idle without signaling Cancel.
 	idleReply := roundTrip(t, session.Path(), `{"schema":1,"interrupt":true}`+"\n")
 	checkReply(t, "idle interrupt", idleReply, "idle", "no active turn to interrupt")
 

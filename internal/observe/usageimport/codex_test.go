@@ -32,7 +32,6 @@ func TestTranscriptNormalizersParseAndReplay(t *testing.T) {
 	if err := os.WriteFile(codexPath, []byte(line1+line2), 0o600); err != nil {
 		t.Fatalf("write codex log: %v", err)
 	}
-	// Starting at len(line1) replays line1 for model and prior totals, emitting only line2's delta.
 	xRes, err := usageimport.NewCodexNormalizer().ParseFile(ctx, codexPath, int64(len(line1)))
 	if err != nil || len(xRes.Rows) != 1 {
 		t.Fatalf("Codex ParseFile = (%+v, %v), want 1 delta row", xRes.Rows, err)

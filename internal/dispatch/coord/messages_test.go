@@ -33,7 +33,6 @@ func TestMessagesMonotonicAcrossConcurrentSenders(t *testing.T) {
 	}
 	close(start)
 	wg.Wait()
-	// Reopen to prove sequence and cursor state live on disk, not just in this Store instance.
 	reopened := coord.NewStore(root)
 	messages, err := reopened.History("", 0)
 	if err != nil || len(messages) != workers+2 {

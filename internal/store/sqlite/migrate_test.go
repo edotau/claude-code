@@ -82,7 +82,6 @@ func TestReconcileBaselineDriftBackupAndIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Drift 1: additive column emits ALTER TABLE ADD COLUMN, backs up DB, and logs step SQL in state/migrations/notes/.
 	addSchema := sqlite.Schema{Name: "notes", DDL: notesAddedColDDL, DBPath: path}
 	if err := sqlite.Reconcile(t.Context(), db, addSchema); err != nil {
 		t.Fatalf("Reconcile add col: %v", err)
@@ -96,7 +95,6 @@ func TestReconcileBaselineDriftBackupAndIndex(t *testing.T) {
 		t.Fatalf("missing pre-migration backup: %v", err)
 	}
 
-	// Drift 2: widened CHECK triggers 12-step table rebuild preserving rows and recreating indexes.
 	wideSchema := sqlite.Schema{Name: "notes", DDL: notesWidenedCheckDDL, DBPath: path}
 	if err := sqlite.Reconcile(t.Context(), db, wideSchema); err != nil {
 		t.Fatalf("Reconcile widen check: %v", err)

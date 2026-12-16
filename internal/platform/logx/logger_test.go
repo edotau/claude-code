@@ -68,7 +68,6 @@ func TestDispatchAttrsAndNilSafety(t *testing.T) {
 		t.Fatalf("expected fallback agent_type, got: %s", buf.String())
 	}
 
-	// Nil receiver must safely route to Default() without panicking.
 	prevDefault := Default()
 	SetDefault(Discard())
 	t.Cleanup(func() { SetDefault(prevDefault) })

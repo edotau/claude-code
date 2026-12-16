@@ -64,7 +64,6 @@ func TestRunSearchAndBudget(t *testing.T) {
 		return msg.ContentPart{Kind: msg.PartToolCall, ToolCallID: "id1", ToolName: SearchToolName, Arguments: json.RawMessage(raw)}
 	}
 	budget := &Budget{MaxUses: 1}
-	// Invalid and overlong queries fail without charging Uses or invoking the backend.
 	if part, r := ic.Run(context.Background(), call(`{"query":"   "}`), budget); !part.IsError || r.Outcome != OutcomeError || r.Code != CodeInvalidInput || budget.Uses != 0 {
 		t.Fatalf("blank query: part=%+v round=%+v uses=%d", part, r, budget.Uses)
 	}
@@ -72,7 +71,6 @@ func TestRunSearchAndBudget(t *testing.T) {
 	if part, r := ic.Run(context.Background(), call(longQ), budget); !part.IsError || r.Code != CodeQueryTooLong || called != 0 {
 		t.Fatalf("overlong query: part=%+v round=%+v called=%d", part, r, called)
 	}
-	// Backend errors map to error codes and never charge Uses.
 	searchErr = ErrRateLimited
 	if _, r := ic.Run(context.Background(), call(`{"query":"go"}`), budget); r.Outcome != OutcomeError || r.Code != CodeTooManyRequests || budget.Uses != 0 {
 		t.Fatalf("rate limit: round=%+v uses=%d", r, budget.Uses)
@@ -81,7 +79,6 @@ func TestRunSearchAndBudget(t *testing.T) {
 	if _, r := ic.Run(context.Background(), call(`{"query":"go"}`), budget); r.Outcome != OutcomeError || r.Code != CodeUnavailable || budget.Uses != 0 {
 		t.Fatalf("unavailable: round=%+v uses=%d", r, budget.Uses)
 	}
-	// Successful search caps hits to MaxResults and charges Uses; next call hits MaxUses.
 	searchErr = nil
 	hits = make([]Hit, MaxResults+2)
 	part, r := ic.Run(context.Background(), call(`{"query":" go "}`), budget)

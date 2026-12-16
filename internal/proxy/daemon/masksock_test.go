@@ -111,7 +111,6 @@ func TestMaskSocket(t *testing.T) {
 	if !admitsPeers(t, client, path) {
 		return
 	}
-	// Steps run in order against one server: each Mask reloads the vault, so the edits take effect on demand.
 	steps := []struct {
 		name   string
 		edit   func()
@@ -168,7 +167,7 @@ func TestSplitDispatch(t *testing.T) {
 		path     string
 		dispatch ids.DispatchID
 		rest     string
-		wire     route.Wire // empty: the remaining path is not a wire endpoint
+		wire     route.Wire
 	}{
 		{"/v1/messages", "", "/v1/messages", route.WireAnthropic},
 		{"/p/prod/messages", "", "/messages", route.WireAnthropic},

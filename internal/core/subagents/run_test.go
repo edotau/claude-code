@@ -35,7 +35,6 @@ func TestTraceChildAndHandbackFooter(t *testing.T) {
 		t.Fatalf("Handback.Footer() = %q", got)
 	}
 
-	// Regression: a Goal mentioning "read-only" must not erase explicit Owns on BriefText round-trip.
 	b := subagents.Brief{
 		Goal:      "Add read-only cache mode to vault open",
 		Owns:      []string{"internal/store/vault/open.go"},

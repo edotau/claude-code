@@ -73,7 +73,6 @@ func TestNormalizeSubagentTypeAndHandleAgent(t *testing.T) {
 }
 
 func TestHandleAgentJevRosterAdvisory(t *testing.T) {
-	// A Databricks-routed host session sets these; they would re-prefix the label and turn context into rewrite.
 	for _, k := range []string{"ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL"} {
 		t.Setenv(k, "")
 	}

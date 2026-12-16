@@ -15,7 +15,6 @@ import (
 func TestReaperMarksDeadRunningLost(t *testing.T) {
 	dir := t.TempDir()
 	deadID := ids.DispatchID("20261204T120200.000-claude")
-	// Preserve extra fields while transitioning a running record with a stale PID start token to lost.
 	deadRaw := `{"id":"20261204T120200.000-claude","status":"running","pid":` +
 		jsonInt(os.Getpid()) + `,"pid_start":"stale-start-token-mismatch","extra_field":"keep"}`
 	deadPath := filepath.Join(dir, string(deadID)+".json")

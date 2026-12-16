@@ -18,9 +18,10 @@ import (
 	"github.com/edotau/claude-code/internal/platform/redact"
 )
 
+// Fixture secrets: envSecret reaches the dispatch via the launch environment, extraSecret via the scrubber.
 const (
-	envSecret   = "opaque-dispatch-fixture-776655" // reaches the dispatch through the launch environment
-	extraSecret = "opaque-scrubber-fixture-443322" // registered on the supervisor's scrubber
+	envSecret   = "opaque-dispatch-fixture-776655"
+	extraSecret = "opaque-scrubber-fixture-443322"
 	dispatchID  = ids.DispatchID("20260102T030405.000-redact")
 )
 
@@ -92,7 +93,7 @@ func runFake(t *testing.T, ctx context.Context, sup *Supervisor, spec subagents.
 	select {
 	case res := <-done:
 		return res
-	case <-time.After(3 * time.Second): // a guard against a deadlock, not a wait for work
+	case <-time.After(3 * time.Second):
 		t.Fatal("Run did not return: dispatch deadlocked")
 		return Result{}
 	}
@@ -175,7 +176,7 @@ func TestRunRetriesAOneHopDispatchOnce(t *testing.T) {
 	run := func(trace subagents.Trace, comp subagents.Completion, retries int) Result {
 		t.Helper()
 		sup := New(t.TempDir(), fakeDriver{session: newFake(comp, subagents.StreamMsg{Kind: subagents.StreamUsage, Usage: &used})}, nil).WithRetries(retries)
-		sup.pause = 0 // the wait itself is checked live; here only the number of tries matters
+		sup.pause = 0
 		return runFake(t, context.Background(), sup, subagents.LaunchSpec{Trace: trace})
 	}
 	standalone := subagents.Trace{Dispatch: dispatchID}

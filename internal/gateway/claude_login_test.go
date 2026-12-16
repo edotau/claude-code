@@ -81,7 +81,6 @@ func TestClaudeUsesClaudeAILoginAndSnapshotGuard(t *testing.T) {
 	}
 	proxyDbx := completeTestRoute("qa", "https://qa.example/serving-endpoints")
 
-	// No credentials file and no Keychain entry -> headless fallback disables remoteControlAtStartup.
 	resetClaudeLoginProbe(t, func(context.Context, string) bool { return false })
 	if claudeUsesClaudeAILogin(ctx, directUltra, vaultPath) {
 		t.Fatal("claudeUsesClaudeAILogin = true without login, want false")
@@ -90,7 +89,6 @@ func TestClaudeUsesClaudeAILoginAndSnapshotGuard(t *testing.T) {
 		t.Fatalf("headless snapshot remoteControlAtStartup = %q, want false", got)
 	}
 
-	// File-backed or Keychain claude.ai login -> direct ultra keeps remoteControlAtStartup; Databricks proxy disables it.
 	if runtime.GOOS == "darwin" {
 		resetClaudeLoginProbe(t, func(context.Context, string) bool { return true })
 	} else {

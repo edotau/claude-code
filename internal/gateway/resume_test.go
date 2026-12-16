@@ -104,7 +104,6 @@ func TestFinishLaunchRouteAllowsAccountMove(t *testing.T) {
 	if _, err := finishLaunchRoute(same, launchFlags{resumed: stored}); err != nil {
 		t.Fatalf("finishLaunchRoute(same) = %v, want nil", err)
 	}
-	// D9 (owner 2026-12-12): a resume may move to another login or endpoint, with a note, instead of being refused.
 	otherLogin := completeTestRoute("user-qa", "https://dev.example/serving-endpoints")
 	if got, err := finishLaunchRoute(otherLogin, launchFlags{resumed: stored, model: "claude-sonnet-5-5"}); err != nil ||
 		got.Login != otherLogin.Login {

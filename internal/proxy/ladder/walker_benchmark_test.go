@@ -63,7 +63,6 @@ func buildLargeAnthropicBody(model string) []byte {
 			},
 		}
 	}
-	// Marshal with model/stream/max_tokens/thinking at the front as vendor CLIs send them.
 	tail, err := json.Marshal(map[string]any{
 		"tools":    tools,
 		"messages": msgs,

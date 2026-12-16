@@ -18,7 +18,6 @@ func TestStripAndStyle(t *testing.T) {
 	if painted != "\x1b[1;32mok\x1b[0m" {
 		t.Fatalf("Paint enabled = %q", painted)
 	}
-	// Strip removes CSI, OSC (BEL and ST), two-byte ESC and unterminated sequences while keeping UTF-8.
 	seq := painted + " \x1b]0;title\x07\x1b]8;;https://example.test\x1b\\café\x1bM\x1b[38"
 	if got := ansi.Strip(seq); got != "ok café" {
 		t.Fatalf("Strip = %q, want %q", got, "ok café")

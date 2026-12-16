@@ -245,7 +245,7 @@ func TestEveryHelpPageRunsAndStopsNesting(t *testing.T) {
 		for _, sub := range positionalRows(page) {
 			subPage := helpOf(t, app, name, sub)
 			if subPage == page {
-				continue // an argument (doctor's areas), not a subcommand
+				continue
 			}
 			subPages++
 			if deeper := positionalRows(subPage); len(deeper) > 0 {
@@ -283,7 +283,7 @@ func pageRows(page string) (headings []string, rows map[string][]string) {
 		case heading != "" && strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   "):
 			rows[heading] = append(rows[heading], strings.Fields(line)[0])
 		case line[0] != ' ':
-			heading = "" // notes end the grouped rows
+			heading = ""
 		}
 	}
 	return headings, rows

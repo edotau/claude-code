@@ -30,7 +30,6 @@ func TestScrubberMasksRegisteredLiterals(t *testing.T) {
 }
 
 func TestScrubberLongerSecretWinsOverPrefix(t *testing.T) {
-	// Registration order must not matter: the longer value is never left with a visible tail.
 	for _, s := range []*redact.Scrubber{
 		redact.NewScrubber(shortPrefix, longSecret),
 		redact.NewScrubber(longSecret, shortPrefix),
@@ -46,7 +45,6 @@ func TestScrubberLongerSecretWinsOverPrefix(t *testing.T) {
 }
 
 func TestScrubberOverlappingMatchesCountOnce(t *testing.T) {
-	// "fixture-alpha" overlaps the end of shortPrefix; both spans merge into one redaction.
 	s := redact.NewScrubber(shortPrefix, "fixture-alpha")
 
 	in := "x opaque-fixture-alpha y"
@@ -64,7 +62,6 @@ func TestScrubberIgnoresEmptyValuesButMasksShortOnes(t *testing.T) {
 	if got := s.String("plain text"); got != "plain text" {
 		t.Fatalf("an empty registered value changed output: %q", got)
 	}
-	// A caller that names a value as secret gets it masked however short.
 	if got, want := s.String("pin q7 here"), "pin [REDACTED] here"; got != want {
 		t.Fatalf("String = %q; want %q", got, want)
 	}

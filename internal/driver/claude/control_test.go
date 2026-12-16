@@ -60,7 +60,6 @@ func TestControllerFIFOQueueingAndInterrupt(t *testing.T) {
 	go func() { err3 <- ctrl.SendMessage(context.Background(), "turn-3") }()
 	waitQueueLen(t, ctrl, 2)
 
-	// Completing turn-1 dispatches turn-2 only, preserving FIFO order for turn-3.
 	ctrl.NotifyEvent("result", "")
 	if err := <-err2; err != nil {
 		t.Fatalf("turn-2 err: %v", err)

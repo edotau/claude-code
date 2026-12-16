@@ -17,7 +17,6 @@ func TestQuoteJoinRoundTripsThroughSplitWords(t *testing.T) {
 	if !slices.Equal(got, argv) {
 		t.Fatalf("round trip = %q; want %q", got, argv)
 	}
-	// Safe tokens stay bare so generated command lines remain readable.
 	if got := shell.Quote("internal/platform/shell-test.go"); got != "internal/platform/shell-test.go" {
 		t.Fatalf("Quote(safe) = %q; want it unquoted", got)
 	}

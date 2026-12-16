@@ -66,7 +66,6 @@ func TestWavesThreadsOutputAndNextBaseAndChecksOwnsUpfront(t *testing.T) {
 	w1b := LeafWith[wavePayload, wavePayload](r, "w1b", WithOwns("b.go"), WithBase("rev0"))
 	w2 := LeafWith[wavePayload, wavePayload](r, "w2", WithOwns("a.go"))
 
-	// Overlap inside wave 1 must fail at construction, before any leaf runs.
 	bad := LeafWith[wavePayload, wavePayload](r, "dup", WithOwns("a.go"))
 	if _, err := Waves(r, WaveOptions[wavePayload]{FanOut: Options[wavePayload]{Merge: mergePayloads}},
 		Wave[wavePayload]{Steps: []Step[wavePayload, wavePayload]{w1a, bad}}); err == nil {
@@ -144,7 +143,6 @@ func TestTournamentPicksJudgeWinnerWithOverlappingOwns(t *testing.T) {
 			return subagents.Completion{Status: status.DispatchFailed, Error: "err"}, nil
 		}
 	})
-	// All three candidates target the SAME file: allowed in Tournament because each runs in its own isolated lease.
 	c0 := LeafWith[tourneyScore, tourneyScore](r, "slow", WithOwns("same.go"), WithBase("HEAD"))
 	c1 := LeafWith[tourneyScore, tourneyScore](r, "fast", WithOwns("same.go"), WithBase("HEAD"))
 	c2 := LeafWith[tourneyScore, tourneyScore](r, "broken", WithOwns("same.go"), WithBase("HEAD"))

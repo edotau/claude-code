@@ -243,14 +243,12 @@ func TestAsStepEnforcesMaxDepthAndIsConcurrentSafe(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Depth 2 already in ctx -> nextDepth 3 exceeds MaxDepth 2.
 	deepCtx := workflow.WithNesting(t.Context(), []string{"root", "mid"}, 2)
 	res, err := step.Run(deepCtx, workflow.Brief[subIn]{Input: subIn{Topic: "x"}})
 	if err != nil || res.Status != status.ResultFailed || res.Err == nil || !strings.Contains(res.Err.Message, "max workflow depth 2 exceeded") {
 		t.Fatalf("expected max depth failure, got res=%+v err=%v", res, err)
 	}
 
-	// Concurrent runs with distinct ctx emitters must not race on shared Engine.
 	var wg sync.WaitGroup
 	for i := range 2 {
 		wg.Add(1)

@@ -34,8 +34,7 @@ var (
 	copilotFanOut  = subagents.Switch{Kind: subagents.SwitchRPC, Name: "fleet", Value: "start"}
 )
 
-// testRegistry mirrors the shipped catalog's shape: claude code_mode is verified but direct-only on cli,
-// opencode code_mode is unverified, and copilot fan_out is verified on its sdk runner.
+// testRegistry mirrors the catalog: claude code_mode direct-only on cli, opencode unverified, copilot sdk fan_out.
 func testRegistry(t *testing.T) *Registry {
 	t.Helper()
 	g, err := New(
@@ -79,7 +78,7 @@ func TestBindHarnessAndPi(t *testing.T) {
 	piRoute := onRoute(route.AgentCodex, route.RunnerPi, false)
 
 	wantApplied(t, g.Bind(subagents.AbilityCodeMode, subagents.ViaHarness, piRoute), subagents.ViaHarness)
-	wantApplied(t, g.Bind(subagents.AbilityCodeMode, "", piRoute), subagents.ViaHarness) // omitted means harness
+	wantApplied(t, g.Bind(subagents.AbilityCodeMode, "", piRoute), subagents.ViaHarness)
 	wantApplied(t, g.Bind(subagents.AbilityCodeMode, subagents.ViaPi, piRoute), subagents.ViaHarness)
 	wantApplied(t, g.Bind(subagents.AbilityFanOut, subagents.ViaHarness, onRoute(route.AgentCodex, route.RunnerCLI, true)), subagents.ViaHarness)
 
@@ -124,7 +123,6 @@ func TestBindExplicitAgent(t *testing.T) {
 	g := testRegistry(t)
 	codexCLI := onRoute(route.AgentCodex, route.RunnerCLI, false)
 
-	// A verified row on another agent runs on that agent's own route, so this route's runner and directness do not apply.
 	p := g.Bind(subagents.AbilityCodeMode, subagents.Via(route.AgentClaude), codexCLI)
 	wantApplied(t, p, subagents.ViaNative)
 	if p.Agent != route.AgentClaude {
@@ -136,7 +134,6 @@ func TestBindExplicitAgent(t *testing.T) {
 		t.Fatalf("copilot switch = %+v, want %+v", p.Switch, copilotFanOut)
 	}
 
-	// Unverified stays unverified even when named explicitly; the reason lists what would fit instead.
 	p = g.Bind(subagents.AbilityCodeMode, subagents.Via(route.AgentOpencode), onRoute(route.AgentCodex, route.RunnerPi, false))
 	wantRefused(t, p, "unverified")
 	if !strings.Contains(p.Reason, "can run it here: harness") {
@@ -156,7 +153,7 @@ func TestMapCodeModeVendors(t *testing.T) {
 	if c.Vendor != "claude" || c.Agent != route.AgentClaude || c.Runner != route.RunnerCLI || !c.Plan.Applied {
 		t.Fatalf("claude target = %+v", c)
 	}
-	p := g.MapCodeMode("PI", "", piRoute) // vendor is case-insensitive; an empty mode means code_mode
+	p := g.MapCodeMode("PI", "", piRoute)
 	if p.Vendor != "pi" || p.Runner != route.RunnerPi || p.Plan.Ability != subagents.AbilityCodeMode || p.Plan.Used != subagents.ViaHarness {
 		t.Fatalf("pi target = %+v", p)
 	}
@@ -190,7 +187,6 @@ func TestMapCodeModeAuto(t *testing.T) {
 		})
 	}
 
-	// With nothing applicable, auto reports the first preference's refusal rather than inventing a binding.
 	only, err := New(stubDriver{agent: route.AgentOpencode, runners: []route.Runner{route.RunnerServe}})
 	if err != nil {
 		t.Fatal(err)

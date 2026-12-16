@@ -27,7 +27,6 @@ func TestFormatFilesGoInProcess(t *testing.T) {
 	if !strings.Contains(string(got), "func Foo(x int) int {\n\treturn x + 1\n}") {
 		t.Fatalf("formatted go = %q", string(got))
 	}
-	// Second pass is a no-op (not listed in Formatted).
 	again := FormatFiles(context.Background(), []string{goFile})
 	if len(again.Formatted) != 0 || len(again.Failures) != 0 {
 		t.Fatalf("second pass = %+v, want no-op", again)
@@ -56,7 +55,6 @@ func TestFormatFilesSkipsUnmanagedAndSyntaxError(t *testing.T) {
 
 func TestFormatFilesLocalFormatterConfigOptIn(t *testing.T) {
 	dir := t.TempDir()
-	// Project with .prettierrc and fake project-local node_modules/.bin/prettier.
 	if err := os.WriteFile(filepath.Join(dir, ".prettierrc"), []byte("{}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

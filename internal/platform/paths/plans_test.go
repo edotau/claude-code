@@ -40,13 +40,11 @@ func TestResolvePlansPrecedence(t *testing.T) {
 	absDrafts := filepath.Join(t.TempDir(), "drafts-abs")
 	vaultEnv := map[string]string{"PLANS_DIR": "vault-plans", "PLAN_DRAFTS_DIR": "vault-drafts"}
 
-	// Vault env applies when neither flag nor process env is set; relative values anchor at the repo root.
 	got := paths.ResolvePlans(root, "", "", vaultEnv)
 	if got.Plans != filepath.Join(root, "vault-plans") || got.PlansSource != paths.SourceVaultEnv {
 		t.Fatalf("vault env: got %q (%s)", got.Plans, got.PlansSource)
 	}
 
-	// Process env beats vault env; an absolute value is kept as is.
 	t.Setenv("PLANS_DIR", "env-plans")
 	t.Setenv("PLAN_DRAFTS_DIR", absDrafts)
 	got = paths.ResolvePlans(root, "", "", vaultEnv)
@@ -57,7 +55,6 @@ func TestResolvePlansPrecedence(t *testing.T) {
 		t.Fatalf("env drafts: got %q (%s); want absolute path unchanged", got.Drafts, got.DraftsSource)
 	}
 
-	// A flag beats everything.
 	got = paths.ResolvePlans(root, "flag-plans", "", vaultEnv)
 	if got.Plans != filepath.Join(root, "flag-plans") || got.PlansSource != paths.SourceFlag {
 		t.Fatalf("flag: got %q (%s)", got.Plans, got.PlansSource)
@@ -116,7 +113,6 @@ func TestRepoNameOutsideRepository(t *testing.T) {
 	if got := paths.RepoName(""); got != "home" {
 		t.Fatalf("RepoName(\"\") = %q; want %q", got, "home")
 	}
-	// A directory without .git still files under its own folder name.
 	if got := paths.RepoName(filepath.Join(t.TempDir(), "scratch")); got != "scratch" {
 		t.Fatalf("RepoName(non-repo dir) = %q; want %q", got, "scratch")
 	}

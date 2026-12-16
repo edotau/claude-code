@@ -36,7 +36,7 @@ func TestCacheDoBacksOffAFailingSource(t *testing.T) {
 	if _, err := c.Do(ctx, login, Slot{Bind: "oauth"}, mint); err == nil || runs != 2 {
 		t.Fatalf("another source of the same login backs off apart: err=%v runs=%d", err, runs)
 	}
-	now, broken = now.Add(7*time.Second), false // 5 s plus at most 20 % jitter has passed
+	now, broken = now.Add(7*time.Second), false
 	if tok, err := c.Do(ctx, login, slot, mint); err != nil || tok.Value == "" || runs != 3 {
 		t.Fatalf("after the backoff: err=%v runs=%d", err, runs)
 	}

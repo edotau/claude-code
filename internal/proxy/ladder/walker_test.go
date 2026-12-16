@@ -21,7 +21,6 @@ import (
 )
 
 const (
-	// upstreamDetail stands for provider error text, which must never reach the client.
 	upstreamDetail = "upstream-private-detail-778899"
 	streamHead     = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_fixture\",\"model\":\"fixture-sonnet\",\"usage\":{\"input_tokens\":11,\"output_tokens\":1}}}\n\n" +
 		"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
@@ -80,18 +79,20 @@ func (c cancelOnFirstByte) Write(p []byte) (int, error) {
 	return c.ResponseWriter.Write(p)
 }
 
+// walkCase: served is empty when no hop answered in full, tries lists upstream status per try, requests and inputTokens
+// bound the ledger row from below, and body is a substring the client must receive.
 type walkCase struct {
 	name          string
 	first, second http.HandlerFunc
 	buffered      bool
 	clientCancels bool
 	status        int
-	served        route.ProfileID // empty: no hop answered in full
-	tries         []int           // upstream status per try
+	served        route.ProfileID
+	tries         []int
 	errKind       status.ErrorKind
-	requests      int64  // lower bound on the ledger row
-	inputTokens   int64  // lower bound on the ledger row
-	body          string // substring the client must have received
+	requests      int64
+	inputTokens   int64
+	body          string
 }
 
 var (

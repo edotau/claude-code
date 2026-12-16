@@ -82,7 +82,6 @@ func TestConsolidateDeterminismUnderShuffledCompletion(t *testing.T) {
 		{Index: 1, ID: ids.DispatchID("d-1"), Owns: []string{"b.txt"}, Base: base1, Patch: pB1, Status: status.ResultOK},
 		{Index: 2, ID: ids.DispatchID("d-2"), Owns: []string{"c.txt"}, Base: base1, Patch: pC1, Status: status.ResultOK},
 	}
-	// Shuffled arrival order (2, 0, 1) on an identical second repo.
 	leaves2 := []lane.CollectLeaf{
 		{Index: 2, ID: ids.DispatchID("d-2"), Owns: []string{"c.txt"}, Base: base2, Patch: pC1, Status: status.ResultOK},
 		{Index: 0, ID: ids.DispatchID("d-0"), Owns: []string{"a.txt"}, Base: base2, Patch: pA1, Status: status.ResultOK},
@@ -113,7 +112,6 @@ func TestConsolidateOwnsOverlapAndOutsideOwnsRejected(t *testing.T) {
 	if err := lane.CheckOwns(overlap); err == nil {
 		t.Fatal("expected CheckOwns error for overlapping pkg/")
 	}
-	// More specific glob (pkg/*_test.go) is disjoint from pkg/ by specificity rule.
 	specific := []lane.CollectLeaf{
 		{Index: 0, ID: "d-0", Owns: []string{"pkg/"}},
 		{Index: 1, ID: "d-1", Owns: []string{"pkg/*_test.go"}},

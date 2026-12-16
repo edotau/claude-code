@@ -53,7 +53,6 @@ func TestCredentialClientRedirects(t *testing.T) {
 		"NewClient":               NewClient(Options{Timeout: 2 * time.Second, DialTimeout: time.Second}),
 		"WithSameOriginRedirects": WithSameOriginRedirects(&http.Client{Timeout: 2 * time.Second}),
 	}
-	// Refused targets are never dialed, so documentation addresses stay unreached.
 	targets := []redirectCase{
 		{"no redirect", "", true},
 		{"same origin", home.URL + "/final", true},

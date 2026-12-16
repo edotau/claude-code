@@ -16,7 +16,6 @@ func TestCDPPortFromEnv(t *testing.T) {
 		t.Fatalf("CDPPortFromEnv() = %d, want %d", got, DefaultCDPPort)
 	}
 
-	// Invalid primary port falls back to CHROME_REMOTE_DEBUGGING_PORT.
 	t.Setenv("CDP_PORT", "70000")
 	t.Setenv("CHROME_REMOTE_DEBUGGING_PORT", "9333")
 	if got := CDPPortFromEnv(); got != 9333 {

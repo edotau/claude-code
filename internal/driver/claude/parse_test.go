@@ -44,7 +44,6 @@ func TestNormalizeDeltas(t *testing.T) {
 	if len(msgs) != 1 || msgs[0].Kind != subagents.StreamThinking || msgs[0].Text != "hmm" {
 		t.Fatalf("thinking delta = %+v", msgs)
 	}
-	// Other stream events, hook chatter and whole assistant text blocks add nothing; text comes from deltas only.
 	for _, raw := range []string{
 		`{"type":"stream_event","event":{"type":"message_start"}}`,
 		`{"type":"system","subtype":"hook_started"}`,

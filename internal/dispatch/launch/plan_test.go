@@ -54,7 +54,6 @@ func TestBuildRoutedAndOwnLogin(t *testing.T) {
 	if want := []string{"claude", "--model", "fixture-sonnet", "--print"}; !slices.Equal(plan.Argv, want) {
 		t.Fatalf("Argv = %v, want %v", plan.Argv, want)
 	}
-	// Own-login launches must strip stale routed variables so parent shells cannot hijack them.
 	own, err := Build(Target{Agent: route.AgentClaude, Bin: "claude", Model: "fixture-model"}, Access{}, parent)
 	if err != nil {
 		t.Fatalf("Build own-login: %v", err)
@@ -179,9 +178,8 @@ func startTestDaemon(t *testing.T, planner *daemonTestPlanner) string {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { _ = srv.Serve(ctx); close(done) }() // Serve ends with the cancel below; its error says only that
+	go func() { _ = srv.Serve(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	// Poll /healthz so tests never race Serve's transition to ServerUp.
 	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		resp, err := http.Get("http://" + srv.Addr() + "/healthz")
 		if err == nil {

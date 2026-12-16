@@ -195,7 +195,6 @@ func TestOverlayBoundary(t *testing.T) {
 			}
 		})
 	}
-	// An unknown provider is reported, never refused: new platforms load unchanged.
 	reg := loadFixture(t, `{"providers":[{"id":"acme","wire":"openai"}]}`)
 	if _, ok := reg.Provider("acme"); !ok {
 		t.Fatal("unknown provider row was dropped")

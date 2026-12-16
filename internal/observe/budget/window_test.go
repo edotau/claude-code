@@ -9,7 +9,6 @@ import (
 )
 
 func TestWindowForCalendarBounds(t *testing.T) {
-	// Sunday 2026-12-06 15:30 UTC belongs to the Monday-anchored week starting 2026-11-30.
 	now := time.Date(2026, 12, 6, 10, 30, 0, 0, time.FixedZone("EST", -5*3600))
 
 	dStart, dEnd := budget.WindowFor(meter.ScopeDay, now)

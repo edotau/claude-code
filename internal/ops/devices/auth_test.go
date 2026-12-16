@@ -78,7 +78,6 @@ func TestWhoIsIdentityRequiresStableNodeAndExactPeer(t *testing.T) {
 }
 
 func TestWhoIsRejectsNonTailnetBeforeLookup(t *testing.T) {
-	// A future regression must not launch an installed Tailscale CLI even on a developer machine.
 	t.Setenv("PATH", t.TempDir())
 	for _, peer := range []string{"192.0.2.1", "2001:db8::1", "devhost", "100.64.0.7:1234"} {
 		got, err := WhoIs(context.Background(), peer)

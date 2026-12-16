@@ -22,7 +22,6 @@ func writeDoc(t *testing.T, path, body string) {
 }
 
 func TestCheckMarkdown(t *testing.T) {
-	// Empty PATH keeps CheckMarkdown on built-in checks without invoking an external mdsmith binary.
 	t.Setenv("PATH", t.TempDir())
 	root := t.TempDir()
 	writeDoc(t, filepath.Join(root, "target.md"), "# Target\n")

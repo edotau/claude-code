@@ -56,12 +56,10 @@ func TestSyncAgentHarnessIdempotentAndProvenance(t *testing.T) {
 			t.Fatalf("step %s (%s) failed: %s", s.Name, s.Path, s.Reason)
 		}
 	}
-	// Sync owns its target paths (owner, 2026-12-14): a differing ~/.codex/AGENTS.md is overwritten.
 	codexRules, _ := os.ReadFile(filepath.Join(home, ".codex", "AGENTS.md"))
 	if strings.TrimSpace(string(codexRules)) == "hand authored" {
 		t.Fatalf("codex AGENTS.md was not synced: %q", string(codexRules))
 	}
-	// Dead ~/.gemini/agents/stale.md is retired and self-relay gemini.md is omitted.
 	if _, err := os.Stat(filepath.Join(home, ".gemini", "agents", "stale.md")); !os.IsNotExist(err) {
 		t.Fatal("stale ~/.gemini/agents/stale.md was not retired")
 	}
@@ -71,7 +69,6 @@ func TestSyncAgentHarnessIdempotentAndProvenance(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".gemini", "config", "agents", "claude.md")); err != nil {
 		t.Fatalf("missing ~/.gemini/config/agents/claude.md: %v", err)
 	}
-	// A second run, dry, reports every step Unchanged.
 	dry := SyncAgentHarnessWith(root, binDir, backupDir, "all", true)
 	for _, s := range dry {
 		if s.Status != Unchanged {

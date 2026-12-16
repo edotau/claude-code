@@ -74,8 +74,7 @@ func BenchmarkPostToolBash(b *testing.B) {
 // benchStrandedRecords approximates a dispatch folder after weeks of fan-outs, nearly all owned by other sessions.
 const benchStrandedRecords = 5000
 
-// BenchmarkPromptStranded is the UserPromptSubmit tail: a dispatch folder that changed since the last prompt's check,
-// so the stranded scan reads this session's indexed records and stats nothing else.
+// BenchmarkPromptStranded measures the UserPromptSubmit stranded scan after the dispatch folder changed.
 func BenchmarkPromptStranded(b *testing.B) {
 	h, repo, state := benchClaims(b)
 	dir := filepath.Join(state, "dispatch")

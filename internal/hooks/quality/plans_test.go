@@ -29,7 +29,6 @@ func TestPlanDraftAndFilingDiagnostics(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	// Unrelated files and non-edit calls produce a silent allow.
 	dec, err := h.Handle(ctx, event.HookInput{Event: event.PostToolUse, ToolName: "Write", ToolInput: map[string]any{"file_path": filepath.Join(repo, "main.go")}})
 	if err != nil || dec.Action != event.ActionAllow || dec.AdditionalContext != "" {
 		t.Fatalf("non-plan edit = %+v, %v; want silent allow", dec, err)
@@ -39,7 +38,6 @@ func TestPlanDraftAndFilingDiagnostics(t *testing.T) {
 		t.Fatalf("PreToolUse = %+v, %v; want allow", dec, err)
 	}
 
-	// Drafts emit a filing reminder; badly named or unindexed plans emit naming/index diagnostics.
 	dec, err = h.Handle(ctx, event.HookInput{Event: event.PostToolUse, ToolName: "Write", ToolInput: map[string]any{"file_path": filepath.Join(draftsDir, "idea.md")}})
 	if err != nil || dec.Action != event.ActionContext || !strings.Contains(dec.AdditionalContext, "draft") {
 		t.Fatalf("draft edit = %+v, %v; want draft advisory", dec, err)

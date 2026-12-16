@@ -96,7 +96,6 @@ func TestPoolAcquireLIFOAndSpawningCap(t *testing.T) {
 	p.mu.Lock()
 	p.spawning = 1
 	p.mu.Unlock()
-	// With 1 busy + 1 spawning == maxWorkers (2), Warm must be a no-op without exceeding capacity.
 	p.Warm("/repo", false)
 	p.mu.Lock()
 	gotSpawning := p.spawning

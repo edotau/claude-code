@@ -48,7 +48,6 @@ func TestPoolTopologyAndCatalog(t *testing.T) {
 		t.Fatalf("EffectiveOverlay = %+v", ov)
 	}
 
-	// Mutating returned topology must not alias catalog state.
 	active.Middle.Capabilities[0] = "mutated"
 	again, _ := cat.Active()
 	if again.Middle.Capabilities[0] != "code_mode" {
@@ -90,7 +89,6 @@ func TestOverlayMergeAndIsZero(t *testing.T) {
 	if switched.Provider != ProviderAnthropic || switched.Profile != "" || switched.Account != "personal" || switched.Auth != "" {
 		t.Fatalf("Merge switching provider leaked stale identity: %+v", switched)
 	}
-	// Mutating merged env must not alias base.Env.
 	kept.Env["A"] = "mutated"
 	if base.Env["A"] != "1" {
 		t.Fatalf("Merge aliased base.Env: %+v", base.Env)

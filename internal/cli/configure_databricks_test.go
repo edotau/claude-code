@@ -41,7 +41,6 @@ func seedDatabricksTestSandbox(t *testing.T) (*vault.Store, string, string) {
 		t.Fatalf("vault.Init: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	// Seed one enabled Databricks profile with v2 structured auth so overlay round-trip matches live vaults.
 	raw, err := registry.MarshalOverlay(map[route.ProviderID]registry.ProviderSpec{
 		route.ProviderDatabricks: {
 			ID:       route.ProviderDatabricks,
@@ -82,7 +81,6 @@ func TestDatabricksOnlyApplyAndRevert(t *testing.T) {
 	t.Cleanup(func() { _ = reopened.Close() })
 	assertDatabricksOnlyState(t, reopened, codexPath, ocPath)
 
-	// Simulate intervening user edits made while in Databricks-only mode; surgical revert must preserve them.
 	codexRaw, _ := os.ReadFile(codexPath)
 	codexEdited := strings.Replace(string(codexRaw), "animations = false", "animations = false\nscroll_speed = 2", 1)
 	if err := os.WriteFile(codexPath, []byte(codexEdited), 0o644); err != nil {

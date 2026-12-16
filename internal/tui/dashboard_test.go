@@ -80,7 +80,6 @@ func TestDashboardRunLifecycleAndErrors(t *testing.T) {
 
 func verifyEscapeNavKeyParsing(t *testing.T) {
 	t.Helper()
-	// Non-quit terminal sequences (SS3 arrows, OSC color report, CSI focus-in) must never trigger keyQuit.
 	input := "\x1bOA\x1bOB\x1b]11;rgb:0000/0000/0000\x07\x1b[I\x1b[A\x1b[B\x1b"
 	ch := make(chan navKey, 8)
 	readNavKeys(strings.NewReader(input), ch)

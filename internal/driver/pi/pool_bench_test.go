@@ -66,7 +66,6 @@ for line in sys.stdin:
 	defer func() { _ = pool.Close() }()
 
 	req := PoolRequest{Provider: "anthropic-dev", Model: "claude-sonnet-5-5", Prompt: "bench", Workdir: dir}
-	// Prime one warm worker before timing so benchmark measures warm reuse path.
 	if _, err := pool.Run(context.Background(), req, func([]byte) error { return nil }); err != nil {
 		b.Fatalf("warmup Run: %v", err)
 	}

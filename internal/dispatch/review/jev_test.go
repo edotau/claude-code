@@ -135,7 +135,6 @@ func TestDedupeSemantic(t *testing.T) {
 		t.Fatalf("NewClient: %v", err)
 	}
 	findings := []subagents.Finding{
-		// Distinct lines (>3 apart) and <3 shared words so lexical Triage keeps both for semantic dedupe.
 		{ID: "a-low-dup", Severity: status.SeverityLow, File: "a.go", Line: 40, Claim: "response stream leaks fd"},
 		{ID: "a-crit", Severity: status.SeverityCritical, File: "a.go", Line: 10, Claim: "unclosed HTTP body on error"},
 		{ID: "a-med-diff", Severity: status.SeverityMedium, File: "a.go", Line: 90, Claim: "off by one pagination"},
@@ -143,7 +142,6 @@ func TestDedupeSemantic(t *testing.T) {
 		{ID: "fail-2", Severity: status.SeverityLow, File: "fail.go", Line: 50, Claim: "mutex not held"},
 	}
 	got := DedupeSemantic(context.Background(), client, findings)
-	// Triage order: a-crit (CRITICAL), fail-1 (HIGH), a-med-diff (MEDIUM), a-low-dup (dropped), fail-2 (LOW).
 	wantIDs := []string{"a-crit", "fail-1", "a-med-diff", "fail-2"}
 	if len(got) != len(wantIDs) {
 		t.Fatalf("got %d findings %+v, want %v", len(got), got, wantIDs)

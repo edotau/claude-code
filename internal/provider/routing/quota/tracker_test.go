@@ -126,7 +126,7 @@ func TestRecordFailureBacksOffAndSuccessClears(t *testing.T) {
 	if burst := hold(now.Add(time.Millisecond)); burst > 2*time.Second {
 		t.Fatalf("a second failure inside the hold counted as a new strike: %s then %s", first, burst)
 	}
-	second := hold(now.Add(3 * time.Second)) // past the first hold, inside the window that keeps the strike count
+	second := hold(now.Add(3 * time.Second))
 	if first <= 0 || first > 2*time.Second || second <= 2*time.Second || second > 4*time.Second {
 		t.Fatalf("holds = %s then %s, want up to 2s then up to 4s", first, second)
 	}
@@ -167,7 +167,7 @@ func TestOwnBackoffAndProviderHoldStayApart(t *testing.T) {
 	if err := writer.RecordAuthFailure(login, now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	reader, err := NewTracker(path) // another process: it must read a hold that has only the harness's own part
+	reader, err := NewTracker(path)
 	if err != nil {
 		t.Fatalf("a second tracker cannot read the state: %v", err)
 	}

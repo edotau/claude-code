@@ -49,7 +49,6 @@ func TestModelRefWireShape(t *testing.T) {
 	if err != nil || string(data) != `{"providerID":"dbx-gateway","id":"meta/llama-4-maverick"}` {
 		t.Fatalf("serve body model = %s, %v", data, err)
 	}
-	// opencode splits -m at the first slash only, so the namespace survives the cli runner too.
 	argv := cliArgv(subagents.LaunchSpec{Prompt: "hi"}, &ref)
 	i := slices.Index(argv, "-m")
 	if i < 0 || i+1 >= len(argv) || argv[i+1] != "dbx-gateway/meta/llama-4-maverick" {

@@ -29,7 +29,6 @@ about = "Applications"
 func miniModule(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	// Sync probes Git even with NoHistory; keep inherited Git settings away from any real checkout.
 	t.Setenv("GIT_DIR", filepath.Join(root, "absent-git-dir"))
 	t.Setenv("GIT_WORK_TREE", root)
 	for name, text := range map[string]string{
@@ -73,7 +72,6 @@ func openGraph(t *testing.T, root string) *codegraph.Index {
 
 func syncGraph(t *testing.T, idx *codegraph.Index, full bool) codegraph.SyncReport {
 	t.Helper()
-	// Syntax extraction exercises real calls/imports without spawning a Go loader or reading Git history.
 	report, err := idx.Sync(t.Context(), codegraph.SyncOptions{Full: full, SyntaxOnly: true, NoHistory: true})
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +139,6 @@ func TestSplitLevelsAndCheckSource(t *testing.T) {
 	if clean.Check == nil || !clean.Check.Complete || !clean.Check.Clean || len(clean.Check.Violations) != 0 {
 		t.Fatalf("clean module: %+v", clean.Check)
 	}
-	// Check reads current source even with SyncSkip, not the clean import graph already in SQLite.
 	writeFixture(t, root, "base/value.go",
 		"package base\nimport \"example.test/mini/peer\"\nfunc Value() int { return peer.Idle() }\n")
 	broken := queryGraph(t, idx, graph.Query{Op: graph.OpCheck})

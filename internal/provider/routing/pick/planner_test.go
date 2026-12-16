@@ -243,7 +243,6 @@ func TestDatabricksPoolOverridesAgentPinAndExcludesNonDatabricks(t *testing.T) {
 	cat := dbxCatalog(t)
 	tbl := dbxTable(t, "auto")
 	inv := multiProfileInventory()
-	// Even if anthropic is healthy, --pool databricks must strictly exclude it across all fallback modes.
 	inv.Logins[route.ProviderAnthropic.Login("main")] = reach.LoginState{
 		Login: route.ProviderAnthropic.Login("main"), Health: reach.HealthOK,
 	}
@@ -281,7 +280,6 @@ func TestDatabricksProviderAndDefaultPoolStrictness(t *testing.T) {
 		Login: route.ProviderAnthropic.Login("main"), Health: reach.HealthOK,
 	}
 
-	// --provider databricks without --pool drops anthropic pin and stays strictly on Databricks under FallbackAll.
 	provPlan, err := Plan(Input{
 		Overlay:   route.Overlay{Agent: route.AgentClaude, Provider: route.ProviderDatabricks, Fallback: route.FallbackAll},
 		Task:      "implement parser",
@@ -296,7 +294,6 @@ func TestDatabricksProviderAndDefaultPoolStrictness(t *testing.T) {
 		}
 	}
 
-	// Table default pool=databricks overrides non-Databricks claude pin unless --provider anthropic is explicit.
 	tblPlan, err := Plan(Input{
 		Overlay:   route.Overlay{Agent: route.AgentClaude},
 		Task:      "implement parser",
@@ -320,7 +317,6 @@ func TestDatabricksPoolRejectsAnthropicOnlyModelAndHonorsRunner(t *testing.T) {
 	cat := dbxCatalog(t)
 	inv := multiProfileInventory()
 
-	// claude-fable-5-2 is only on anthropic; --pool databricks must fail with ErrUnserved.
 	_, err := Plan(Input{
 		Overlay:   route.Overlay{Agent: route.AgentClaude, Pool: route.PoolDatabricks, Model: "claude-fable-5-2"},
 		Inventory: inv, Catalog: cat, Table: dbxTable(t, "auto"), Now: now,
@@ -329,7 +325,6 @@ func TestDatabricksPoolRejectsAnthropicOnlyModelAndHonorsRunner(t *testing.T) {
 		t.Fatalf("unserved on databricks: err = %v; want ErrUnserved", err)
 	}
 
-	// Explicit --runner cli with --pool databricks must not fail against table's default runner=pi.
 	cliPlan, err := Plan(Input{
 		Overlay:   route.Overlay{Agent: route.AgentClaude, Pool: route.PoolDatabricks, Runner: route.RunnerCLI},
 		Task:      "implement parser",
@@ -373,7 +368,6 @@ func TestDatabricksRotationSkipsNeedsLoginAndSpreadsAcrossHealthyProfiles(t *tes
 	}
 	want := []route.ProfileID{"dev", "prod", "digitalbtd-digitalbtd-user-dev", "digitalbtd-digitalbtd-user-prod"}
 
-	// Concurrent dispatches hit all 4 ready profiles, skipping qa/empty/cold/anthropic.
 	seen := map[route.ProfileID]int{}
 	var acquired []slots.Slot
 	for range 4 {
@@ -392,7 +386,6 @@ func TestDatabricksRotationSkipsNeedsLoginAndSpreadsAcrossHealthyProfiles(t *tes
 		}
 	}
 
-	// Sequential dispatches after release still round-robin via least-recently-picked Last sequence.
 	seq := map[route.ProfileID]int{}
 	for range 4 {
 		r, sl := dispatchAndAcquire(t, inv, cat, tbl, sm, now)
@@ -451,12 +444,10 @@ func TestDatabricksServedNotReadyAndAutoFallbackCatalog(t *testing.T) {
 	cat := dbxCatalog(t)
 	inv := multiProfileInventory()
 	dev := route.ProviderDatabricks.Login("dev")
-	// Mark dev's prefixed Databricks model not ready; must skip dev and pick another healthy profile.
 	inv.Served[dev] = []reach.ServedModel{
 		{ID: "databricks-claude-sonnet-5-5", Family: "claude", Wire: route.WireAnthropic, Ready: false, State: "NOT_READY"},
 	}
 
-	// Table with only non-Databricks auto entries still resolves Databricks catalog models under --pool databricks.
 	autoOnlyTbl, err := table.LoadJSON([]byte(`{
 		"schema": 1,
 		"pool": "auto",

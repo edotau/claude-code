@@ -27,7 +27,6 @@ func TestLoadJSONLookupAndComputeSpend(t *testing.T) {
 	if _, ok := tbl.Lookup("cloud", "acme-alpha", before); ok {
 		t.Fatal("expected no match before effective date")
 	}
-	// Route prefixes, separators and -latest suffix normalize to the canonical model key.
 	mid := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	row, ok := tbl.Lookup("other", "agent@acct/acme.alpha-latest", mid)
 	if !ok || row.InputPerMTok != 500_000 {

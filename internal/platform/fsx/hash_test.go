@@ -9,7 +9,7 @@ import (
 
 func TestSHA256BytesMatchesFileDigest(t *testing.T) {
 	data := []byte("abc")
-	const want = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // FIPS 180-2 vector
+	const want = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
 	if got := fsx.SHA256Bytes(data); got != want {
 		t.Fatalf("SHA256Bytes = %s; want %s", got, want)

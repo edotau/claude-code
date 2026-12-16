@@ -82,7 +82,6 @@ func verifyReadyQueueAndBoundedAcquire(t *testing.T) {
 				close(slowStarted)
 				<-releaseSlow
 			case "after-fast":
-				// Unblocking slow only after after-fast starts proves no wave barrier held it behind slow.
 				<-slowStarted
 				close(releaseSlow)
 			}

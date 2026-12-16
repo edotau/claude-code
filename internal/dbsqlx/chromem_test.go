@@ -39,7 +39,6 @@ func TestChromemInMemoryAndPersistentRAG(t *testing.T) {
 		t.Fatalf("BuildContext = (%+v, %v)", rag, err)
 	}
 	_ = be.Close()
-	// Reopen persistent directory and verify knowledge persisted across instances.
 	reopened, err := dbsqlx.Open(ctx, cfg)
 	if err != nil {
 		t.Fatalf("reopen chromem: %v", err)
