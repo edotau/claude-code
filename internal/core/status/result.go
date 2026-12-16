@@ -18,12 +18,12 @@ func (s ResultStatus) IsValid() bool {
 // ApplyStatus is what happened when a leaf's patch was applied onto the base.
 type ApplyStatus string
 
-// Apply statuses.
+// Apply statuses; rejected means the patch touched paths the leaf does not own, empty that it changed nothing.
 const (
 	ApplyApplied  ApplyStatus = "applied"
 	ApplyConflict ApplyStatus = "conflict"
-	ApplyRejected ApplyStatus = "rejected" // the patch touched paths the leaf does not own
-	ApplyEmpty    ApplyStatus = "empty"    // the leaf changed nothing
+	ApplyRejected ApplyStatus = "rejected"
+	ApplyEmpty    ApplyStatus = "empty"
 )
 
 // IsValid reports one of the four values.

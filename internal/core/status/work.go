@@ -4,17 +4,17 @@ package status
 // WorkStatus is where a run, order, stage, step or failure job stands.
 type WorkStatus string
 
-// Work statuses. WorkReady is derived from dependencies and is never written to a log.
+// Work statuses; ready is derived from dependencies and never logged, blocked is an open gate or hold.
 const (
-	WorkPending  WorkStatus = "pending"  // defined; dependencies not yet passed
-	WorkReady    WorkStatus = "ready"    // every dependency passed, no gate or hold
-	WorkBlocked  WorkStatus = "blocked"  // an open gate, a hold, or a claim the owner chose to wait on
-	WorkRunning  WorkStatus = "running"  // a dispatch is in flight or the owner is working it
-	WorkPassed   WorkStatus = "passed"   // judged good
-	WorkFailed   WorkStatus = "failed"   // judged not good; a repair or retry may follow
-	WorkStopped  WorkStatus = "stopped"  // ended cleanly without a verdict
-	WorkSkipped  WorkStatus = "skipped"  // never started because a dependency did not pass
-	WorkCanceled WorkStatus = "canceled" // stopped on request
+	WorkPending  WorkStatus = "pending"
+	WorkReady    WorkStatus = "ready"
+	WorkBlocked  WorkStatus = "blocked"
+	WorkRunning  WorkStatus = "running"
+	WorkPassed   WorkStatus = "passed"
+	WorkFailed   WorkStatus = "failed"
+	WorkStopped  WorkStatus = "stopped"
+	WorkSkipped  WorkStatus = "skipped"
+	WorkCanceled WorkStatus = "canceled"
 )
 
 // IsValid reports one of the nine values.
@@ -69,11 +69,11 @@ type JobStatus string
 
 // Job statuses share their words with WorkStatus so running and passed mean one thing everywhere.
 const (
-	JobPending JobStatus = "pending" // queued or dispatched, not started
-	JobRunning JobStatus = "running" // a worker holds it
-	JobPassed  JobStatus = "passed"  // finished; see JobOutcome
-	JobFailed  JobStatus = "failed"  // finished with an error
-	JobStopped JobStatus = "stopped" // canceled or superseded by a newer job with the same key
+	JobPending JobStatus = "pending"
+	JobRunning JobStatus = "running"
+	JobPassed  JobStatus = "passed"
+	JobFailed  JobStatus = "failed"
+	JobStopped JobStatus = "stopped"
 )
 
 // IsValid reports one of the five values.
@@ -91,11 +91,11 @@ func (s JobStatus) Terminal() bool { return s == JobPassed || s == JobFailed || 
 // JobOutcome says what a passed job did; it is set only with JobPassed.
 type JobOutcome string
 
-// Job outcomes.
+// Job outcomes; fallback means the tools-on run did the work and the typed batch did not apply.
 const (
-	OutcomeChanged   JobOutcome = "changed"   // files changed
-	OutcomeUnchanged JobOutcome = "unchanged" // nothing to write
-	OutcomeFallback  JobOutcome = "fallback"  // the tools-on run did the work; the typed batch did not apply
+	OutcomeChanged   JobOutcome = "changed"
+	OutcomeUnchanged JobOutcome = "unchanged"
+	OutcomeFallback  JobOutcome = "fallback"
 )
 
 // IsValid reports one of the three values.

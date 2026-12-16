@@ -39,11 +39,11 @@ func (s HandbackStatus) Done() bool { return s == HandbackDone || s == HandbackW
 // ReviewerStatus says whether one reviewer produced a judgment in one round.
 type ReviewerStatus string
 
-// Reviewer statuses.
+// Reviewer statuses; not_run is a failed or unparsable run after one retry, hedged was canceled after a grace period.
 const (
 	ReviewerJudged ReviewerStatus = "judged"
-	ReviewerNotRun ReviewerStatus = "not_run" // failed or unparsable after one retry; never zero findings
-	ReviewerHedged ReviewerStatus = "hedged"  // canceled after a grace period because another reviewer judged its shard
+	ReviewerNotRun ReviewerStatus = "not_run"
+	ReviewerHedged ReviewerStatus = "hedged"
 )
 
 // IsValid reports one of the three values.
@@ -54,12 +54,12 @@ func (s ReviewerStatus) IsValid() bool {
 // ReviewVerdict is the result of one review round, also stored on a lane's review ref.
 type ReviewVerdict string
 
-// Review verdicts.
+// Review verdicts; unjudged means no reviewer judged and is never read as SHIP.
 const (
 	ReviewShip        ReviewVerdict = "SHIP"
 	ReviewFixRequired ReviewVerdict = "FIX REQUIRED"
 	ReviewBlock       ReviewVerdict = "BLOCK"
-	ReviewUnjudged    ReviewVerdict = "unjudged" // no reviewer judged; never read as SHIP
+	ReviewUnjudged    ReviewVerdict = "unjudged"
 )
 
 // IsValid reports one of the four values.
@@ -74,11 +74,11 @@ func (v ReviewVerdict) IsValid() bool {
 // Resolution says how a finding was settled.
 type Resolution string
 
-// Resolutions.
+// Resolutions; contest needs a file:line cite.
 const (
 	ResolutionOpen     Resolution = "open"
 	ResolutionFix      Resolution = "fix"
-	ResolutionContest  Resolution = "contest" // needs a file:line cite
+	ResolutionContest  Resolution = "contest"
 	ResolutionEscalate Resolution = "escalate"
 	ResolutionTechdebt Resolution = "techdebt"
 	ResolutionDropped  Resolution = "dropped"
@@ -96,12 +96,12 @@ func (r Resolution) IsValid() bool {
 // Severity ranks a finding and names the fix bar.
 type Severity string
 
-// Severities, lowest first.
+// Severities, lowest first: style; edge-case or cap breach; wrong on a normal path; data loss or crash.
 const (
-	SeverityLow      Severity = "LOW"      // style, naming, comments
-	SeverityMedium   Severity = "MEDIUM"   // wrong only on an edge case, or a quality-cap breach
-	SeverityHigh     Severity = "HIGH"     // wrong behaviour on a normal path
-	SeverityCritical Severity = "CRITICAL" // data loss, security hole, crash or corruption on a normal path
+	SeverityLow      Severity = "LOW"
+	SeverityMedium   Severity = "MEDIUM"
+	SeverityHigh     Severity = "HIGH"
+	SeverityCritical Severity = "CRITICAL"
 )
 
 // Rank returns 1 for LOW up to 4 for CRITICAL, and 0 for an unknown value.
