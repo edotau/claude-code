@@ -91,7 +91,7 @@ func (h *handle) toolStart(d *sdk.ToolExecutionStartData) {
 	h.mu.Lock()
 	h.toolNames[d.ToolCallID] = d.ToolName
 	h.mu.Unlock()
-	args, _ := json.Marshal(d.Arguments) // display text only; an unencodable argument shows as empty
+	args, _ := json.Marshal(d.Arguments)
 	h.emit(subagents.StreamMsg{Kind: subagents.StreamToolUse, ToolName: d.ToolName, Text: string(args)})
 }
 
