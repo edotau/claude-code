@@ -42,7 +42,7 @@ type ProviderSpec struct {
 	Options         map[string]any                           `json:"options,omitempty"`
 }
 
-// ProfileSpec is one account on a provider; secret fields hold vault names, never raw values.
+// ProfileSpec is one account on a provider; secrets are vault names; Agents/Runners (empty = any) take unasked routes.
 type ProfileSpec struct {
 	ID               route.ProfileID                          `json:"id,omitempty"`
 	Provider         route.ProviderID                         `json:"provider,omitempty"`
@@ -61,11 +61,10 @@ type ProfileSpec struct {
 	WorkspaceHost    string                                   `json:"workspace_host,omitempty"`
 	Account          string                                   `json:"account,omitempty"`
 	Models           []string                                 `json:"models,omitempty"`
-	// Agents and Runners name who is routed here unasked; empty means any. A request naming the profile lifts both.
-	Agents   []route.AgentID `json:"agents,omitempty"`
-	Runners  []route.Runner  `json:"runners,omitempty"`
-	Disabled bool            `json:"disabled,omitempty"`
-	Options  map[string]any  `json:"options,omitempty"`
+	Agents           []route.AgentID                          `json:"agents,omitempty"`
+	Runners          []route.Runner                           `json:"runners,omitempty"`
+	Disabled         bool                                     `json:"disabled,omitempty"`
+	Options          map[string]any                           `json:"options,omitempty"`
 }
 
 // BoundHost is the one host string a credential of p is bound to and checked against, taken from the first set field.
