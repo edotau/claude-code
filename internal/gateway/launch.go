@@ -150,6 +150,9 @@ func runClaudeLauncher(ctx context.Context, args []string, streams verb.IO) int 
 		fmt.Fprintf(streams.Err, "claude-code claude: %v\n", err)
 		return verb.ExitUsage
 	}
+	if isRoutedAuthStatus(lf) {
+		return printRouteAuthStatus(ctx, lf, streams)
+	}
 	if isNativeClaudeSubcommand(lf.rest) {
 		return execNativeClaude(native, lf.rest, streams)
 	}
