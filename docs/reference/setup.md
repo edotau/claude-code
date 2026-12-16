@@ -98,7 +98,7 @@ off your shell PATH. Selecting the executable is optional and does not change th
 | `host/codex` | Executes a leading `app-server` directly with the host's arguments and environment. |
 | `host/opencode` | Executes a leading `serve` directly, preserving the host's address, port and credentials. |
 | `host/pi` | Keeps RPC launches on the harness path for proxy routes and a fresh process token. |
-| `host/databricks/codex` | Runs the host's `app-server` on the Databricks route: proxy model provider, model list from verified `reach.db` rows, PID-bound proxy token. |
+| `host/databricks/codex` | Runs the host's `app-server` on the Databricks route: proxy model provider, model list from verified `reach.db` rows shown under their served names (`databricks-gpt-6-luna`), PID-bound proxy token. |
 | `host/databricks/agy` | Runs the host's `acp` server on the Databricks route through `AGY_LLM_GATEWAY_*`, with the verified gateway model list and no per-session model flag. |
 
 All of them execute leading `--version`, `--help` and `-h` probes directly; the `databricks/` pair also runs

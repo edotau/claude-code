@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -256,7 +257,7 @@ func codexEntry(v verifiedModel, cat *models.Catalog, bundled []map[string]any, 
 	}
 	e := make(map[string]any, len(src))
 	maps.Copy(e, src)
-	e["slug"], e["display_name"] = string(v.id), string(v.id)
+	e["slug"], e["display_name"] = string(v.id), string(cmp.Or(v.served, v.id))
 	e["description"] = "Databricks endpoint " + string(v.served)
 	if meta.ContextWindow > 0 {
 		e["context_window"], e["max_context_window"] = meta.ContextWindow, meta.ContextWindow
