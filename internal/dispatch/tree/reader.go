@@ -44,16 +44,23 @@ type Reader struct {
 	mu      sync.Mutex
 	cache   map[string]int
 	ordered []Record
+	scanned time.Time
+	settled time.Time
 }
+
+// racyMargin widens git's racily-clean window so a coarse filesystem mtime cannot hide a rewrite in the same tick.
+const racyMargin = 2 * time.Second
 
 func NewReader(dir string) *Reader {
 	return &Reader{dir: dir}
 }
 
-// Read keeps errors visible and shares immutable records only while identity, size and modification time agree.
+// Read shares a cached record only while identity, size and mtime agree and the mtime predates the last scan.
 func (r *Reader) Read() ReadResult {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	start := time.Now()
+	r.settled, r.scanned = r.scanned.Add(-racyMargin), start
 	entries, err := r.recordNames()
 	if err != nil {
 		return ReadResult{Records: []Record{}, Issues: []Issue{{File: r.dir, Reason: err.Error()}}}
@@ -78,7 +85,7 @@ func (r *Reader) recordNames() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	names, err := dir.Readdirnames(-1)
 	names = slices.DeleteFunc(names, func(name string) bool {
 		return !strings.HasSuffix(name, ".json") || strings.HasPrefix(name, ".")
@@ -129,7 +136,8 @@ func (r *Reader) readBatch(entries []string, records []Record) int {
 		}
 		if found {
 			old := r.ordered[idx]
-			if old.info != nil && os.SameFile(old.info, info) && old.Size == info.Size() && old.Modified.Equal(info.ModTime()) {
+			if old.info != nil && os.SameFile(old.info, info) && old.Size == info.Size() &&
+				old.Modified.Equal(info.ModTime()) && old.Modified.Before(r.settled) {
 				records[i] = old
 				cached++
 				continue

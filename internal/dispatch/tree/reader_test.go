@@ -38,6 +38,12 @@ func TestReaderCachingAndMalformedFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".hidden.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	settled := time.Now().Add(-time.Hour)
+	for _, name := range []string{string(d1.ID) + ".json", "bad.json", "mismatch.json"} {
+		if err := os.Chtimes(filepath.Join(dir, name), settled, settled); err != nil {
+			t.Fatal(err)
+		}
+	}
 	r := NewReader(dir)
 	first := r.Read()
 	if first.Loaded != 3 || first.Cached != 0 || len(first.Records) != 3 {
