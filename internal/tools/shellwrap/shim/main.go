@@ -11,9 +11,10 @@ import (
 	"github.com/edotau/claude-code/internal/tools/shellwrap"
 )
 
+// rtkName is the compact-output tool; exitNoExec is the shell's "command not found" status.
 const (
 	rtkName    = "rtk"
-	exitNoExec = 127 // the shell's "command not found" status
+	exitNoExec = 127
 )
 
 // Main runs the command args[0] names; it returns only when exec fails or for the binary's own verbs.
@@ -107,7 +108,7 @@ func selfFile() os.FileInfo {
 	return fi
 }
 
-// resolve finds name on dirs past any shim directory, and returns dirs without the shim directories.
+// resolve finds name on dirs past any shim directory (a relative entry uses the cwd) and returns dirs without shims.
 func resolve(dirs []string, name string, self os.FileInfo) (string, []string) {
 	if strings.ContainsRune(name, '/') {
 		return name, dirs
@@ -116,7 +117,7 @@ func resolve(dirs []string, name string, self os.FileInfo) (string, []string) {
 	var kept []string
 	for _, d := range dirs {
 		p := filepath.Join(d, name)
-		fi, err := os.Stat(p) // a relative entry resolves against the cwd, as the shell does
+		fi, err := os.Stat(p)
 		if err == nil && isShim(p, fi, self) {
 			continue
 		}

@@ -217,8 +217,9 @@ func targets(r ruleDoc, tool string, tables map[string]*table) []string {
 	return sortedKeys(tables)
 }
 
+// add files a rule under keep or wrap, dropping its command match since the table key already resolves it.
 func add(t *table, r shellwrap.Rule) {
-	r.Match.Command = nil // already resolved into the table key
+	r.Match.Command = nil
 	if r.Action == shellwrap.ActionKeep {
 		t.keep = append(t.keep, r)
 		return
