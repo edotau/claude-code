@@ -6,8 +6,7 @@ import (
 	"fmt"
 )
 
-// WithTx runs fn in a transaction, committing on nil and rolling back on error or panic.
-// Databases from Open use _txlock=immediate, so the transaction begins with BEGIN IMMEDIATE.
+// WithTx runs fn in a transaction (BEGIN IMMEDIATE on Open handles), committing on nil, rolling back on error or panic.
 func WithTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

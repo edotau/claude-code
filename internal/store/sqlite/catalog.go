@@ -251,7 +251,7 @@ func loadTableColumns(ctx context.Context, db *sql.DB, table string) ([]columnIn
 			return nil, err
 		}
 		if hidden == 1 {
-			continue // skip internal rowid/hidden columns; retain normal (0) and generated (2/3) columns
+			continue
 		}
 		cols = append(cols, columnInfo{
 			Name:    name,
@@ -583,7 +583,6 @@ func extractRefClause(clause string) string {
 		if (i > 0 && isIdentChar(lower[i-1])) || (i+10 < len(lower) && isIdentChar(lower[i+10])) {
 			continue
 		}
-		// Keep the referencing column name or FOREIGN KEY(...) prefix so swapping deferrability across FKs is detected.
 		head := firstToken(clause)
 		if isTableConstraint(head) {
 			return normalizeSQL(clause)
