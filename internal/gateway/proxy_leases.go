@@ -21,6 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/provider/auth"
+	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/proxy/daemon"
 	"github.com/edotau/claude-code/internal/proxy/team"
@@ -295,17 +296,15 @@ func addServedModelsFor(reg *registry.Registry, into map[string]any) {
 		return
 	}
 	cache := dbxServedCache()
-	now := time.Now().UTC()
 	for _, spec := range reg.AllProviders() {
 		for alias, target := range spec.ModelAliases {
 			into[string(alias)] = struct{}{}
 			into[string(target)] = struct{}{}
 		}
 		for _, prof := range reg.Accounts(spec.ID) {
-			served, ok, _ := cache.Get(string(spec.ID.Login(prof.ID)), now)
-			if ok {
-				addServedEntries(spec, prof, served, into)
-			}
+			cache.VisitEntry(string(spec.ID.Login(prof.ID)), func(e inventory.ServedEntry) {
+				addServedEntries(spec, prof, e.Models, into)
+			})
 			if spec.ID == route.ProviderDatabricks {
 				if gw, hasGW := cachedGatewayModelsForHost(cache, prof.WorkspaceHost); hasGW {
 					addGatewayModelNames(gw, into)
@@ -313,9 +312,9 @@ func addServedModelsFor(reg *registry.Registry, into map[string]any) {
 			}
 		}
 	}
-	if entry, ok := cache.Entry(gatewayCacheKey); ok {
-		addGatewayModelNames(entry.Models, into)
-	}
+	cache.VisitEntry(gatewayCacheKey, func(e inventory.ServedEntry) {
+		addGatewayModelNames(e.Models, into)
+	})
 }
 
 func addServedEntries(spec registry.ProviderSpec, prof registry.ProfileSpec, served []reach.ServedModel, into map[string]any) {

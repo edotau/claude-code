@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/google/jsonschema-go/jsonschema"
 
@@ -156,7 +157,7 @@ func SchemaJSON() ([]byte, error) {
 func Load(defaultsJSON, overlayJSON []byte) (*Registry, error) {
 	defaults := builtinDefaults()
 	if len(bytes.TrimSpace(defaultsJSON)) > 0 {
-		decoded, err := decode("defaults", defaultsJSON)
+		decoded, err := decodeDefaults(defaultsJSON)
 		if err != nil {
 			return nil, err
 		}
@@ -172,6 +173,28 @@ func Load(defaultsJSON, overlayJSON []byte) (*Registry, error) {
 	}
 	merged := mergeProviders(defaults, overlay)
 	return &Registry{providers: merged, drift: DiffOverlay(defaults, overlay), issues: findIssues(merged)}, nil
+}
+
+// defaultsCache keeps the last decoded defaults document, which every Load reads without changing.
+var defaultsCache struct {
+	mu   sync.Mutex
+	raw  []byte
+	rows []ProviderSpec
+}
+
+// decodeDefaults decodes the defaults document once per distinct content; callers must treat the rows as read-only.
+func decodeDefaults(raw []byte) ([]ProviderSpec, error) {
+	defaultsCache.mu.Lock()
+	defer defaultsCache.mu.Unlock()
+	if defaultsCache.rows != nil && bytes.Equal(defaultsCache.raw, raw) {
+		return defaultsCache.rows, nil
+	}
+	rows, err := decode("defaults", raw)
+	if err != nil {
+		return nil, err
+	}
+	defaultsCache.raw, defaultsCache.rows = bytes.Clone(raw), rows
+	return rows, nil
 }
 
 // LoadFromVault reads the "providers" overlay from the vault; a nil store or a missing overlay means none.

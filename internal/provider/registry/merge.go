@@ -53,12 +53,14 @@ func mergeBindings(
 	if len(base) == 0 && len(over) == 0 {
 		return nil
 	}
-	out := cloneBindings(base)
-	if out == nil {
-		out = make(map[route.AgentID]route.AgentBindingSpec, len(over))
+	out := make(map[route.AgentID]route.AgentBindingSpec, max(len(base), len(over)))
+	for id, b := range base {
+		if _, ok := over[id]; !ok {
+			out[id] = b.Clone()
+		}
 	}
 	for id, b := range over {
-		if prev, ok := out[id]; ok {
+		if prev, ok := base[id]; ok {
 			out[id] = prev.Merge(b)
 		} else {
 			out[id] = b.Clone()
