@@ -12,8 +12,8 @@ type MicroUSD int64
 
 // Money scale.
 const (
-	MicrosPerUSD  MicroUSD = 1_000_000 // micro-USD in one dollar
-	tokensPerMTok int64    = 1_000_000 // tokens in one price unit
+	MicrosPerUSD  MicroUSD = 1_000_000
+	tokensPerMTok int64    = 1_000_000
 )
 
 // Dollars converts to float64 dollars for display or ratios; never sum the result.
@@ -33,7 +33,7 @@ func (m MicroUSD) FormatUSD() string {
 	if m < 0 {
 		buf[n] = '-'
 		n++
-		v = uint64(-(m + 1)) + 1 // safe for the minimum int64
+		v = uint64(-(m + 1)) + 1
 	}
 	buf[n] = '$'
 	n++
@@ -59,10 +59,10 @@ type Billing string
 
 // Billing kinds.
 const (
-	BillingAPI          Billing = "api"          // charged per use at the price row
-	BillingSubscription Billing = "subscription" // a plan already paid for; no marginal charge
-	BillingFree         Billing = "free"         // an endpoint with no charge
-	BillingUnknown      Billing = "unknown"      // not stated, or a sum over different kinds
+	BillingAPI          Billing = "api"
+	BillingSubscription Billing = "subscription"
+	BillingFree         Billing = "free"
+	BillingUnknown      Billing = "unknown"
 )
 
 // Valid reports one of the four kinds.
@@ -82,8 +82,8 @@ type Spend struct {
 	USDMicros    MicroUSD `json:"usd_micros,omitempty"`
 	ShadowMicros MicroUSD `json:"shadow_micros,omitempty"`
 	Billing      Billing  `json:"billing,omitempty"`
-	PriceRef     string   `json:"price,omitempty"`     // "<source>:<provider>/<model>@<YYYY-MM-DD>" the amount came from
-	Estimated    bool     `json:"estimated,omitempty"` // true when any part is an estimate rather than a count
+	PriceRef     string   `json:"price,omitempty"`
+	Estimated    bool     `json:"estimated,omitempty"`
 }
 
 // Add returns the sum; billing and price ref survive only when both sides agree (an empty side defers to the other).
@@ -120,9 +120,9 @@ type PriceRow struct {
 	OutputPerMTok     MicroUSD    `json:"output"`
 	CacheReadPerMTok  MicroUSD    `json:"cache_read,omitempty"`
 	CacheWritePerMTok MicroUSD    `json:"cache_write,omitempty"`
-	ReasoningPerMTok  MicroUSD    `json:"reasoning,omitempty"` // 0 = reasoning is priced as output
-	Currency          string      `json:"currency,omitempty"`  // "" or "USD"
-	Tiers             []PriceTier `json:"tiers,omitempty"`     // ascending by threshold; the base rates are the fallback
+	ReasoningPerMTok  MicroUSD    `json:"reasoning,omitempty"`
+	Currency          string      `json:"currency,omitempty"`
+	Tiers             []PriceTier `json:"tiers,omitempty"`
 }
 
 // PriceTier holds the rates of a call whose prompt is larger than AbovePromptTokens; they replace the base rates whole.
@@ -135,8 +135,7 @@ type PriceTier struct {
 	ReasoningPerMTok  MicroUSD `json:"reasoning,omitempty"`
 }
 
-// TierFor returns the tier u's prompt size selects. Only a single call (Requests == 1) has a prompt size of its own:
-// a summed row crosses no threshold, so it keeps the base rates.
+// TierFor returns the tier u's prompt size selects; only a single call (Requests == 1) crosses a threshold.
 func (p PriceRow) TierFor(u Usage) (PriceTier, bool) {
 	if u.Requests != 1 {
 		return PriceTier{}, false

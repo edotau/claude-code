@@ -8,13 +8,13 @@ const SubscriptionSchema = 1
 // Anthropic subscription (claude.ai login) rate-limit headers; names observed on a 200 answer on 2026-12-12.
 const (
 	HeaderUnifiedStatus        = "anthropic-ratelimit-unified-status"
-	HeaderUnifiedReset         = "anthropic-ratelimit-unified-reset" // unix seconds
+	HeaderUnifiedReset         = "anthropic-ratelimit-unified-reset"
 	HeaderUnifiedClaim         = "anthropic-ratelimit-unified-representative-claim"
 	HeaderUnifiedFallbackPct   = "anthropic-ratelimit-unified-fallback-percentage"
 	HeaderUnifiedOverageStatus = "anthropic-ratelimit-unified-overage-status"
 	HeaderUnifiedOverageReason = "anthropic-ratelimit-unified-overage-disabled-reason"
 	HeaderUnified7dStatus      = "anthropic-ratelimit-unified-7d-status"
-	HeaderUnified7dUtilization = "anthropic-ratelimit-unified-7d-utilization" // 0..1
+	HeaderUnified7dUtilization = "anthropic-ratelimit-unified-7d-utilization"
 	HeaderUnified7dReset       = "anthropic-ratelimit-unified-7d-reset"
 )
 
@@ -24,7 +24,7 @@ type SubscriptionStatus string
 // Subscription statuses; only allowed is observed on unified-status, rejected was seen on overage-status.
 const (
 	SubscriptionAllowed        SubscriptionStatus = "allowed"
-	SubscriptionAllowedWarning SubscriptionStatus = "allowed_warning" // unverified
+	SubscriptionAllowedWarning SubscriptionStatus = "allowed_warning"
 	SubscriptionRejected       SubscriptionStatus = "rejected"
 )
 
@@ -32,7 +32,7 @@ const (
 type SubscriptionWindow struct {
 	Seen        bool               `json:"seen,omitempty"`
 	Status      SubscriptionStatus `json:"status,omitempty"`
-	Utilization float64            `json:"utilization,omitempty"` // fraction of the window's cap, 0..1
+	Utilization float64            `json:"utilization,omitempty"`
 	ResetAt     time.Time          `json:"reset_at,omitzero"`
 }
 
@@ -42,7 +42,7 @@ type SubscriptionLimits struct {
 	ObservedAt          time.Time          `json:"observed_at"`
 	Status              SubscriptionStatus `json:"status,omitempty"`
 	ResetAt             time.Time          `json:"reset_at,omitzero"`
-	RepresentativeClaim string             `json:"representative_claim,omitempty"` // seven_day observed
+	RepresentativeClaim string             `json:"representative_claim,omitempty"`
 	SevenDay            SubscriptionWindow `json:"seven_day,omitzero"`
 	FallbackPercentage  float64            `json:"fallback_percentage,omitempty"`
 	OverageStatus       SubscriptionStatus `json:"overage_status,omitempty"`
@@ -65,8 +65,7 @@ func (l SubscriptionLimits) PeakAt(now time.Time) float64 {
 	return 0
 }
 
-// Limited reports rule 4's header trigger: a refusing status, or a window at or past holdAt. The warning status is
-// still served, so it counts only through its utilization.
+// Limited reports rule 4's trigger: a refusing status or a window at or past holdAt.
 func (l SubscriptionLimits) Limited(holdAt float64) bool {
 	if !l.Seen() {
 		return false
@@ -77,15 +76,15 @@ func (l SubscriptionLimits) Limited(holdAt float64) bool {
 
 // Subscription routing bars (rules 4 and 8); Go defaults the routing overlay may override.
 const (
-	DefaultSubscriptionHoldAt    = 0.95 // rule 4: hold the subscription at or past this utilization
-	DefaultSubscriptionLeafBelow = 0.80 // rule 8: leaves may use the subscription below this utilization
+	DefaultSubscriptionHoldAt    = 0.95
+	DefaultSubscriptionLeafBelow = 0.80
 )
 
 // SubscriptionPolicy holds the two utilization bars and the leaf switch; zero bars take the defaults.
 type SubscriptionPolicy struct {
 	HoldAt    float64 `json:"hold_at,omitempty"`
 	LeafBelow float64 `json:"leaf_below,omitempty"`
-	Leaves    bool    `json:"leaves,omitempty"` // rule 8: dispatched leaves may bill the subscription and its failover
+	Leaves    bool    `json:"leaves,omitempty"`
 }
 
 // Resolved fills zero bars with the defaults.
@@ -117,19 +116,19 @@ type SubscriptionLimitHit struct {
 
 // Billing rule numbers a subscription-first routing decision logs.
 const (
-	BillingRuleHeld  = 2 // the subscription login is held: the failover login leads
-	BillingRuleProbe = 3 // the hold ended and the subscription answered: its counters clear
-	BillingRuleHold  = 4 // a stated limit or utilization at the bar: hold the subscription login
-	BillingRuleRetry = 5 // a short 429: wait, replay once
-	BillingRuleAuth  = 6 // the subscription login was refused: the failover login serves
-	BillingRuleAPI   = 7 // the metered login answered 400/401/403 as auth or quota: a Databricks hop serves
-	BillingRuleLeaf  = 8 // a dispatched leaf: subscription below the leaf bar, else credit, else the standing pool
+	BillingRuleHeld  = 2
+	BillingRuleProbe = 3
+	BillingRuleHold  = 4
+	BillingRuleRetry = 5
+	BillingRuleAuth  = 6
+	BillingRuleAPI   = 7
+	BillingRuleLeaf  = 8
 )
 
 // SubscriptionAnswer is what the proxy saw of one answer from a subscription login.
 type SubscriptionAnswer struct {
 	Limits     SubscriptionLimits
-	Limited    bool          // a 429 or a quota refusal
-	Quota      bool          // the refusal classified as quota, not rate limit
-	RetryAfter time.Duration // zero when the answer stated none
+	Limited    bool
+	Quota      bool
+	RetryAfter time.Duration
 }
