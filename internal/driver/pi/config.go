@@ -329,6 +329,7 @@ type modelSliceCache struct {
 	wire  route.Wire
 	ids   []string
 	facts map[string]PoolModelFacts
+	names map[string]string
 	built []poolModelJSON
 }
 
@@ -342,12 +343,13 @@ func sameModelFacts(a, b PoolModelFacts) bool {
 
 func cachedPoolModels(cache *[]modelSliceCache, sp PoolProviderSpec) []poolModelJSON {
 	for _, c := range *cache {
-		if c.wire != sp.Wire || len(c.ids) != len(sp.Models) || &c.ids[0] != &sp.Models[0] || len(c.facts) != len(sp.Facts) {
+		if c.wire != sp.Wire || len(c.ids) != len(sp.Models) || &c.ids[0] != &sp.Models[0] || len(c.facts) != len(sp.Facts) ||
+			len(c.names) != len(sp.Names) {
 			continue
 		}
 		match := true
 		for _, id := range sp.Models {
-			if !sameModelFacts(c.facts[id], sp.Facts[id]) {
+			if !sameModelFacts(c.facts[id], sp.Facts[id]) || c.names[id] != sp.Names[id] {
 				match = false
 				break
 			}
@@ -359,8 +361,11 @@ func cachedPoolModels(cache *[]modelSliceCache, sp PoolProviderSpec) []poolModel
 	built := make([]poolModelJSON, len(sp.Models))
 	for i, id := range sp.Models {
 		built[i] = poolModel(sp.Wire, id, sp.Facts[id])
+		if name := sp.Names[id]; name != "" {
+			built[i].Name = name
+		}
 	}
-	*cache = append(*cache, modelSliceCache{wire: sp.Wire, ids: sp.Models, facts: sp.Facts, built: built})
+	*cache = append(*cache, modelSliceCache{wire: sp.Wire, ids: sp.Models, facts: sp.Facts, names: sp.Names, built: built})
 	return built
 }
 

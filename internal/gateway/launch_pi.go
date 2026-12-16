@@ -13,12 +13,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/driver/pi"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/auth"
+	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/store/vault"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -119,7 +121,7 @@ func piLaunchSpecs(ctx context.Context, addr string, store *vault.Store) ([]pi.P
 		return nil, err
 	}
 	prices := UsagePriceTable()
-	cells := map[piCell][]string{}
+	cells, names := map[piCell][]string{}, map[piCell]map[string]string{}
 	facts := map[string]pi.PoolModelFacts{}
 	for _, e := range inv.Entries {
 		if e.Runner != route.RunnerPi || !e.Verified {
@@ -130,6 +132,10 @@ func piLaunchSpecs(ctx context.Context, addr string, store *vault.Store) ([]pi.P
 			cells[c] = append(cells[c], id)
 			meta, ok := cat.Lookup(e.Model)
 			facts[id] = piFactsFromMeta(prices, e.Model, meta, ok)
+			if names[c] == nil {
+				names[c] = map[string]string{}
+			}
+			names[c][id] = piServedName(reg, e)
 		}
 	}
 	out := make([]pi.PoolProviderSpec, 0, len(cells))
@@ -137,12 +143,24 @@ func piLaunchSpecs(ctx context.Context, addr string, store *vault.Store) ([]pi.P
 		base := launch.ProxyBaseForSurface(addr, c.profile, c.surface)
 		slices.Sort(ids)
 		out = append(out, pi.PoolProviderSpec{Wire: c.wire, Profile: c.profile, Surface: c.surface,
-			BaseURL: piWireBaseURL(base, c.wire), Models: ids, Facts: facts})
+			BaseURL: piWireBaseURL(base, c.wire), Models: ids, Facts: facts, Names: names[c]})
 	}
 	if len(out) == 0 {
 		return nil, errors.New("pi: the inventory holds no verified Pi route; run claude-code gateway models --discover")
 	}
 	return out, nil
+}
+
+// piServedName is the id an entry's endpoint serves its model under, shown as the model's name in Pi's picker.
+func piServedName(reg *registry.Registry, e reach.ReachEntry) string {
+	if e.Surface == route.SurfaceGateway {
+		return gatewayServedPrefix + string(e.Model)
+	}
+	spec, prof, ok := reg.Profile(e.Provider, e.Profile)
+	if !ok {
+		return string(e.Model)
+	}
+	return string(registry.ServedModelFor(spec, prof, e.Model))
 }
 
 // piEnv is the caller's env, then each harness entry it leaves unset, with the launch token replacing any earlier one.

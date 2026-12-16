@@ -78,6 +78,7 @@ type PoolProviderSpec struct {
 	BaseURL string
 	Models  []string
 	Facts   map[string]PoolModelFacts
+	Names   map[string]string
 }
 
 // PoolModelCost is a model's price in USD per million tokens, as Pi's models.json carries it.
