@@ -16,13 +16,13 @@ import (
 	"github.com/edotau/claude-code/internal/store/sqlite"
 )
 
-// ReindexStats says what one pass over the notes directory did.
+// ReindexStats says what one pass did; Busy means another writer held the bank until the context ended.
 type ReindexStats struct {
 	Scanned int           `json:"scanned"`
 	Changed int           `json:"changed"`
 	Moved   int           `json:"moved"`
 	Removed int           `json:"removed"`
-	Busy    bool          `json:"busy,omitempty"` // another writer held the bank until the context ended; nothing changed
+	Busy    bool          `json:"busy,omitempty"`
 	Elapsed time.Duration `json:"elapsed"`
 }
 
@@ -40,9 +40,7 @@ type docStat struct {
 // errBusy says the bank lock stayed held until the caller's context ended.
 var errBusy = errors.New("bank: another writer holds the bank")
 
-// Reindex brings the database in line with the files: only files whose size or mtime changed are re-read.
-// It holds the bank lock from before the scan to after the write; if the context ends while another writer holds
-// it, Reindex returns Busy stats and a nil error without touching anything.
+// Reindex re-reads files whose size or mtime changed under the bank lock; Busy stats and nil error if the lock is lost.
 func (s *Store) Reindex(ctx context.Context) (ReindexStats, error) {
 	release, err := lockBank(ctx, s.lockPath)
 	if errors.Is(err, errBusy) {
@@ -305,8 +303,7 @@ func deleteDoc(ctx context.Context, tx *sql.Tx, p string) error {
 	return nil
 }
 
-// upsertDoc writes one file's row and, unless it is a record, its search text, links and frontmatter scopes;
-// scopes from other sources stay, except a working-directory repo guess once the frontmatter names a repo.
+// upsertDoc writes a file's row, text, links and scopes; a frontmatter repo replaces the cwd repo guess.
 func (s *Store) upsertDoc(ctx context.Context, tx *sql.Tx, n indexed) error {
 	f := n.Frontmatter
 	pinned := f.Extra[pinnedKey] == "true"
@@ -323,7 +320,7 @@ func (s *Store) upsertDoc(ctx context.Context, tx *sql.Tx, n indexed) error {
 		stmt{`DELETE FROM docs_fts WHERE rowid = (SELECT id FROM docs WHERE path = ?)`, []any{n.Path}},
 		stmt{`DELETE FROM links WHERE doc = ? AND source = 'note'`, []any{n.Path}},
 		stmt{`DELETE FROM doc_scopes WHERE doc = ? AND source = 'frontmatter'`, []any{n.Path}})
-	if f.Repo != "" { // the note names its repo, so the guess taken from a session's working directory is dropped
+	if f.Repo != "" {
 		stmts = append(stmts, stmt{
 			`DELETE FROM doc_scopes WHERE doc = ? AND scope_kind = 'repo' AND source = 'cwd'`, []any{n.Path}})
 	}
