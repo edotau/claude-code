@@ -197,7 +197,7 @@ func verifyWindowLeaves(ctx context.Context, root, dir string, code int, raw str
 		} `json:"leaves"`
 		Consolidation subagents.Consolidation `json:"consolidation"`
 	}
-	if code != 0 || json.Unmarshal([]byte(raw), &rep) != nil {
+	if json.Unmarshal([]byte(raw), &rep) != nil || (code != 0 && len(rep.Leaves) == 0) {
 		return []string{"[windows] dispatch: " + tailText(raw, 400)}
 	}
 	if tip := rep.Consolidation.Tip; tip != "" {
