@@ -594,7 +594,7 @@ func buildBriefTopology(briefs []subagents.Brief) (*dagTopology, []ids.OrderKey,
 	for i, idx := range order {
 		orderedKeys[i] = ids.OrderKey(keys[idx])
 	}
-	return &dagTopology{keys: keys, parents: parents, children: children, depths: depths, order: order}, orderedKeys, nil
+	return &dagTopology{keys: keys, parents: parents, children: children, order: order}, orderedKeys, nil
 }
 
 type goroutinesPool[T any] struct {

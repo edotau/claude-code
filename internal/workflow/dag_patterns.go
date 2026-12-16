@@ -228,37 +228,39 @@ func computeDAGMetrics[S any](
 	topo *dagTopology, settled []GoroutineTaskResult[S], wallMS int64, dedupeHits, raceCanceled, hedgedWins int,
 ) DAGMetrics {
 	m := DAGMetrics{DedupeHits: dedupeHits, RaceCanceled: raceCanceled, HedgedWins: hedgedWins}
-	if len(settled) == 0 {
+	var maxDur int64
+	for i := range settled {
+		ms := settled[i].Duration.Milliseconds()
+		m.TotalTaskMS += ms
+		if ms > maxDur {
+			maxDur, m.StragglerKey = ms, settled[i].Key
+		}
+	}
+	if maxDur == 0 {
 		return m
 	}
 	n := len(settled)
-	if topo != nil && len(topo.keys) > n {
-		n = len(topo.keys)
+	if topo != nil {
+		n = max(n, len(topo.keys))
 	}
 	durs := make([]int64, n)
 	samples := make([]int64, 0, len(settled))
-	var maxDur int64
-	for _, r := range settled {
+	for i := range settled {
+		r := &settled[i]
 		ms := r.Duration.Milliseconds()
 		if r.Index >= 0 && r.Index < len(durs) {
 			durs[r.Index] = ms
 		}
-		m.TotalTaskMS += ms
 		if r.Duration > 0 {
 			samples = append(samples, ms)
-		}
-		if ms > maxDur {
-			maxDur, m.StragglerKey = ms, r.Key
 		}
 	}
 	m.CriticalPathMS = criticalPathDuration(topo, durs)
 	denom := float64(max(int64(1), wallMS))
 	m.Parallelism = roundMetric2(float64(m.TotalTaskMS) / denom)
 	m.CriticalRatio = roundMetric2(float64(m.CriticalPathMS) / denom)
-	if len(samples) > 0 && maxDur > 0 {
-		med := medianInt64(samples)
-		m.StragglerSkew = roundMetric2(float64(maxDur) / float64(max(int64(1), med)))
-	}
+	med := medianInt64(samples)
+	m.StragglerSkew = roundMetric2(float64(maxDur) / float64(max(int64(1), med)))
 	return m
 }
 
@@ -296,14 +298,13 @@ func criticalPathDuration(topo *dagTopology, durs []int64) int64 {
 	return best
 }
 
-func medianInt64(xs []int64) int64 {
-	cp := slices.Clone(xs)
-	slices.Sort(cp)
-	mid := len(cp) / 2
-	if len(cp)%2 == 1 {
-		return cp[mid]
+func medianInt64(samples []int64) int64 {
+	slices.Sort(samples)
+	mid := len(samples) / 2
+	if len(samples)%2 == 1 {
+		return samples[mid]
 	}
-	return (cp[mid-1] + cp[mid]) / 2
+	return (samples[mid-1] + samples[mid]) / 2
 }
 
 func roundMetric2(v float64) float64 {

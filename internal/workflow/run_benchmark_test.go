@@ -3,6 +3,7 @@ package workflow_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/core/status"
@@ -88,6 +89,39 @@ func BenchmarkConcurrentAgent(b *testing.B) {
 		st, err := agent.Execute(ctx, nil)
 		if err != nil || len(st.Outputs) != 5 {
 			b.Fatalf("ConcurrentAgent: %+v, %v", st, err)
+		}
+	}
+}
+
+func BenchmarkDispatchScale(b *testing.B) {
+	for _, size := range []int{32, 256, 1024, 4096} {
+		for _, width := range []int{1, 8, size} {
+			b.Run(fmt.Sprintf("nodes=%d/width=%d", size, width), func(b *testing.B) {
+				benchDispatchGraph(b, size, width)
+			})
+		}
+	}
+}
+
+func benchDispatchGraph(b *testing.B, size, width int) {
+	tasks := make([]workflow.GoroutineTask[int], size)
+	increment := func(_ context.Context, n int) (int, error) { return n + 1, nil }
+	for i := range tasks {
+		tasks[i] = workflow.TaskFunc(fmt.Sprintf("task%d", i), increment)
+		if i >= width {
+			tasks[i].After = []string{tasks[i-width].Key}
+		}
+	}
+	cfg := workflow.GoroutinesConfig[int]{
+		Concurrency: 4,
+		Fold:        func(n int, _ workflow.GoroutineTaskResult[int]) (int, error) { return n + 1, nil },
+	}
+	orch := workflow.NewGoroutinesOrchestrator("scale", cfg, tasks...)
+	ctx := b.Context()
+	b.ReportAllocs()
+	for b.Loop() {
+		if n, err := orch.Dispatch(ctx, 0); err != nil || n != size {
+			b.Fatalf("completed %d/%d tasks: %v", n, size, err)
 		}
 	}
 }

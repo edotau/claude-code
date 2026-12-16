@@ -1,15 +1,16 @@
 package analyze
 
 import (
-	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 var (
-	pyDeclHeaderRe = regexp.MustCompile(`^\s*((async\s+)?def|class)\s+([A-Za-z_]\w*)`)
-	pyControlRe    = regexp.MustCompile(`^(if|elif|else|for|while|try|except|finally|with|match|case|async\s+(for|with))\b`)
-	pyDocQuoteRe   = regexp.MustCompile(`^[rRuUbBfF]{0,2}("""|''')`)
+	pyDeclHeaderRe = textx.LazyRegexp(`^\s*((async\s+)?def|class)\s+([A-Za-z_]\w*)`)
+	pyControlRe    = textx.LazyRegexp(`^(if|elif|else|for|while|try|except|finally|with|match|case|async\s+(for|with))\b`)
+	pyDocQuoteRe   = textx.LazyRegexp(`^[rRuUbBfF]{0,2}("""|''')`)
 )
 
 func scanPythonComments(rel string, src []byte) []CommentSpan {
@@ -22,10 +23,10 @@ func scanPythonComments(rel string, src []byte) []CommentSpan {
 		if t == "" {
 			continue
 		}
-		if m := pyDeclHeaderRe.FindStringSubmatch(line); m != nil {
+		if m := pyDeclHeaderRe().FindStringSubmatch(line); m != nil {
 			curSym = "sym:" + rel + "." + m[3]
 		}
-		if m := pyDocQuoteRe.FindStringSubmatch(t); m != nil {
+		if m := pyDocQuoteRe().FindStringSubmatch(t); m != nil {
 			sp, nextIdx, ok := parsePyDocstringSpan(rel, curSym, lines, i, m[0], m[1])
 			if ok {
 				out = append(out, sp)
@@ -55,7 +56,7 @@ func parsePyDocstringSpan(rel, sym string, lines []string, i int, openTok, quote
 		} else {
 			sp.Placement = PlacementDeclDoc
 		}
-		if pyControlRe.MatchString(prev) {
+		if pyControlRe().MatchString(prev) {
 			sp.Placement, sp.Violation = PlacementInline, ViolationStray
 		} else if utf8.RuneCountInString(t) > maxDocCommentRunes {
 			sp.Violation = ViolationOver120
@@ -70,7 +71,7 @@ func parsePyDocstringSpan(rel, sym string, lines []string, i int, openTok, quote
 		File: rel, StartLine: i + 1, EndLine: end + 1, Lang: "python", Symbol: sym,
 		Placement: PlacementDeclDoc, Text: compactSpanText(strings.Join(lines[i:end+1], " ")),
 	}
-	if prev == "" || pyControlRe.MatchString(prev) {
+	if prev == "" || pyControlRe().MatchString(prev) {
 		sp.Placement, sp.Violation = PlacementMultiline, ViolationMultiline
 		return sp, end, true
 	}
@@ -132,11 +133,11 @@ func validatePyStructuredDoc(lines []string, start, end, openLen int, quote stri
 func parsePyHashComment(rel, sym string, lines []string, i int) (CommentSpan, bool) {
 	t := strings.TrimSpace(lines[i])
 	if strings.HasPrefix(t, "#") {
-		if commentDirectiveRe.MatchString(t) {
+		if commentDirectiveRe().MatchString(t) {
 			return CommentSpan{File: rel, StartLine: i + 1, EndLine: i + 1, Lang: "python", Symbol: sym, Placement: PlacementDirective, Text: compactSpanText(t)}, true
 		}
-		prevHash := i > 0 && strings.HasPrefix(strings.TrimSpace(lines[i-1]), "#") && !commentDirectiveRe.MatchString(strings.TrimSpace(lines[i-1]))
-		nextDecl := i+1 < len(lines) && pyDeclHeaderRe.MatchString(lines[i+1])
+		prevHash := i > 0 && strings.HasPrefix(strings.TrimSpace(lines[i-1]), "#") && !commentDirectiveRe().MatchString(strings.TrimSpace(lines[i-1]))
+		nextDecl := i+1 < len(lines) && pyDeclHeaderRe().MatchString(lines[i+1])
 		sp := CommentSpan{File: rel, StartLine: i + 1, EndLine: i + 1, Lang: "python", Symbol: sym, Text: compactSpanText(t)}
 		switch {
 		case prevHash:
@@ -153,7 +154,7 @@ func parsePyHashComment(rel, sym string, lines []string, i int) (CommentSpan, bo
 	}
 	if idx := trailingMarkerIdx(t, "#"); idx > 0 {
 		tail := strings.TrimSpace(t[idx:])
-		if !commentDirectiveRe.MatchString(tail) {
+		if !commentDirectiveRe().MatchString(tail) {
 			return CommentSpan{File: rel, StartLine: i + 1, EndLine: i + 1, Lang: "python", Symbol: sym, Placement: PlacementTrailing, Violation: ViolationStray, Text: compactSpanText(tail)}, true
 		}
 	}

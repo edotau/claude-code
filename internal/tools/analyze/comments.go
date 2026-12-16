@@ -8,13 +8,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 const maxDocCommentRunes = 120
@@ -73,14 +73,14 @@ type CommentScanReport struct {
 }
 
 var (
-	commentDirectiveRe = regexp.MustCompile(`^(//go:|//\s*\+build|//nolint|//lint:|//export |//line |//\s*(Output|Unordered output):|///\s*<|//\s*(eslint|@ts-|prettier-ignore|biome-ignore|istanbul|c8 )|/\*\s*(eslint|istanbul|c8 |prettier-ignore)|#!|#\s*-\*-|#\s*(noqa|type:|pylint:|pyright:|mypy:|fmt:|isort:|ruff:|pragma|shellcheck|yaml-language-server|syntax=|escape=|check=|cython:)|--\s*(name|migrate):)`)
-	cLikeDeclRe        = regexp.MustCompile(`^((export|default|declare|abstract|async|public|private|protected|static|final|unsafe|pub(\([\w:]+\))?)\s+)*(function|class|interface|type|enum|const|let|var|struct|union|impl|fn|trait|mod|namespace|module|object|fun|func|record|typedef|import)\b`)
-	cMethodDeclRe      = regexp.MustCompile(`^\s+([\w<>\[\],.?]+\s+)*[A-Za-z_$][\w$]*\s*(<[^>]*>)?\([^;]*\)[^;=]*\{\s*$`)
-	shDeclRe           = regexp.MustCompile(`^(function\s+[\w:-]+|[A-Za-z_][\w:-]*\s*\(\s*\))`)
-	makeDeclRe         = regexp.MustCompile(`^([^\s#=:][^#=:]*::?([^=]|$)|[A-Za-z_][\w.-]*\s*[?:+!]?=|(define|include|-include|ifeq|ifneq|ifdef|ifndef|export)\b)`)
-	yamlDeclRe         = regexp.MustCompile(`^([A-Za-z0-9_"'.$-][^:#]*:(\s|$)|---|- )`)
-	tomlDeclRe         = regexp.MustCompile(`^(\[|[A-Za-z0-9_"'.-]+\s*=)`)
-	controlLineRe      = regexp.MustCompile(`^\s*(if|else|for|while|switch|catch|with|do|try|return)\b`)
+	commentDirectiveRe = textx.LazyRegexp(`^(//go:|//\s*\+build|//nolint|//lint:|//export |//line |//\s*(Output|Unordered output):|///\s*<|//\s*(eslint|@ts-|prettier-ignore|biome-ignore|istanbul|c8 )|/\*\s*(eslint|istanbul|c8 |prettier-ignore)|#!|#\s*-\*-|#\s*(noqa|type:|pylint:|pyright:|mypy:|fmt:|isort:|ruff:|pragma|shellcheck|yaml-language-server|syntax=|escape=|check=|cython:)|--\s*(name|migrate):)`)
+	cLikeDeclRe        = textx.LazyRegexp(`^((export|default|declare|abstract|async|public|private|protected|static|final|unsafe|pub(\([\w:]+\))?)\s+)*(function|class|interface|type|enum|const|let|var|struct|union|impl|fn|trait|mod|namespace|module|object|fun|func|record|typedef|import)\b`)
+	cMethodDeclRe      = textx.LazyRegexp(`^\s+([\w<>\[\],.?]+\s+)*[A-Za-z_$][\w$]*\s*(<[^>]*>)?\([^;]*\)[^;=]*\{\s*$`)
+	shDeclRe           = textx.LazyRegexp(`^(function\s+[\w:-]+|[A-Za-z_][\w:-]*\s*\(\s*\))`)
+	makeDeclRe         = textx.LazyRegexp(`^([^\s#=:][^#=:]*::?([^=]|$)|[A-Za-z_][\w.-]*\s*[?:+!]?=|(define|include|-include|ifeq|ifneq|ifdef|ifndef|export)\b)`)
+	yamlDeclRe         = textx.LazyRegexp(`^([A-Za-z0-9_"'.$-][^:#]*:(\s|$)|---|- )`)
+	tomlDeclRe         = textx.LazyRegexp(`^(\[|[A-Za-z0-9_"'.-]+\s*=)`)
+	controlLineRe      = textx.LazyRegexp(`^\s*(if|else|for|while|switch|catch|with|do|try|return)\b`)
 )
 
 // ScanComments inspects target code files and classifies every comment and docstring span.
@@ -355,7 +355,7 @@ func classifyGoCommentGroup(
 		File: rel, StartLine: start, EndLine: end, Lang: "go",
 		Symbol: enclosingGoSymbol(pkgDir, start, scopes), Text: compactSpanText(rawText),
 	}
-	if len(cg.List) == 1 && commentDirectiveRe.MatchString(strings.TrimSpace(cg.List[0].Text)) {
+	if len(cg.List) == 1 && commentDirectiveRe().MatchString(strings.TrimSpace(cg.List[0].Text)) {
 		span.Placement = PlacementDirective
 		return span
 	}
@@ -413,12 +413,12 @@ func scanLineStyleComments(rel, lang string, src []byte) []CommentSpan {
 			continue
 		}
 		if strings.HasPrefix(t, marker) {
-			if commentDirectiveRe.MatchString(t) {
+			if commentDirectiveRe().MatchString(t) {
 				out = append(out, CommentSpan{File: rel, StartLine: i + 1, EndLine: i + 1, Lang: lang, Placement: PlacementDirective, Text: compactSpanText(t)})
 				continue
 			}
-			prevIsComment := i > 0 && strings.HasPrefix(strings.TrimSpace(lines[i-1]), marker) && !commentDirectiveRe.MatchString(strings.TrimSpace(lines[i-1]))
-			nextIsDecl := i+1 < len(lines) && !controlLineRe.MatchString(lines[i+1]) && matchesAnyRe(lines[i+1], declRe)
+			prevIsComment := i > 0 && strings.HasPrefix(strings.TrimSpace(lines[i-1]), marker) && !commentDirectiveRe().MatchString(strings.TrimSpace(lines[i-1]))
+			nextIsDecl := i+1 < len(lines) && !controlLineRe().MatchString(lines[i+1]) && matchesAnyRe(lines[i+1], declRe)
 			sp := CommentSpan{File: rel, StartLine: i + 1, EndLine: i + 1, Lang: lang, Symbol: "file:" + rel, Text: compactSpanText(t)}
 			switch {
 			case prevIsComment:
@@ -434,7 +434,7 @@ func scanLineStyleComments(rel, lang string, src []byte) []CommentSpan {
 			out = append(out, sp)
 		} else if idx := trailingMarkerIdx(t, marker); idx > 0 {
 			tail := strings.TrimSpace(t[idx:])
-			if !commentDirectiveRe.MatchString(tail) {
+			if !commentDirectiveRe().MatchString(tail) {
 				out = append(out, CommentSpan{File: rel, StartLine: i + 1, EndLine: i + 1, Lang: lang, Symbol: "file:" + rel, Placement: PlacementTrailing, Violation: ViolationStray, Text: compactSpanText(tail)})
 			}
 		}
@@ -442,23 +442,23 @@ func scanLineStyleComments(rel, lang string, src []byte) []CommentSpan {
 	return out
 }
 
-func lineStyleSpec(lang string) (string, []*regexp.Regexp) {
+func lineStyleSpec(lang string) (string, []textx.Pattern) {
 	switch lang {
 	case "shell":
-		return "#", []*regexp.Regexp{shDeclRe}
+		return "#", []textx.Pattern{shDeclRe}
 	case "make":
-		return "#", []*regexp.Regexp{makeDeclRe}
+		return "#", []textx.Pattern{makeDeclRe}
 	case "yaml":
-		return "#", []*regexp.Regexp{yamlDeclRe}
+		return "#", []textx.Pattern{yamlDeclRe}
 	case "toml":
-		return "#", []*regexp.Regexp{tomlDeclRe}
+		return "#", []textx.Pattern{tomlDeclRe}
 	default:
-		return "//", []*regexp.Regexp{cLikeDeclRe, cMethodDeclRe}
+		return "//", []textx.Pattern{cLikeDeclRe, cMethodDeclRe}
 	}
 }
 
-func matchesAnyRe(line string, res []*regexp.Regexp) bool {
-	return slices.ContainsFunc(res, func(r *regexp.Regexp) bool { return r.MatchString(line) })
+func matchesAnyRe(line string, res []textx.Pattern) bool {
+	return slices.ContainsFunc(res, func(r textx.Pattern) bool { return r().MatchString(line) })
 }
 
 func trailingMarkerIdx(t, marker string) int {

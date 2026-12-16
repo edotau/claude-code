@@ -3,12 +3,12 @@ package scan
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 // maxCommentRunes is the one-line comment cap from rules/quality.md.
@@ -28,52 +28,52 @@ type commentStyle struct {
 	block  bool
 	python bool
 	raw    []string
-	decl   []*regexp.Regexp
+	decl   []textx.Pattern
 }
 
 var (
-	goDecl      = regexp.MustCompile(`^(func|type|var|const|package)\b`)
-	cTopDecl    = regexp.MustCompile(`^((export|default|declare|abstract|async|public|private|protected|static|final|unsafe|pub(\([\w:]+\))?)\s+)*(function|class|interface|type|enum|const|let|var|struct|union|impl|fn|trait|mod|namespace|module|object|fun|func|record|typedef|import)\b`)
-	cMethod     = regexp.MustCompile(`^\s+([\w<>\[\],.?]+\s+)*[A-Za-z_$][\w$]*\s*(<[^>]*>)?\([^;]*\)[^;=]*\{\s*$`)
-	rustFn      = regexp.MustCompile(`^\s*(pub(\([\w:]+\))?\s+)?((async|const|unsafe|extern\s+"\w+")\s+)*fn\s`)
-	pyDecl      = regexp.MustCompile(`^\s*((async\s+)?def|class)\s|^\s*@\w`)
-	shDecl      = regexp.MustCompile(`^(function\s+[\w:-]+|[A-Za-z_][\w:-]*\s*\(\s*\))`)
-	makeDecl    = regexp.MustCompile(`^([^\s#=:][^#=:]*::?([^=]|$)|[A-Za-z_][\w.-]*\s*[?:+!]?=|(define|include|-include|ifeq|ifneq|ifdef|ifndef|export)\b)`)
-	yamlDecl    = regexp.MustCompile(`^([A-Za-z0-9_"'.$-][^:#]*:(\s|$)|---|- )`)
-	tomlDecl    = regexp.MustCompile(`^(\[|[A-Za-z0-9_"'.-]+\s*=)`)
-	dockerDecl  = regexp.MustCompile(`^[A-Z]+\s`)
-	sqlDecl     = regexp.MustCompile(`(?i)^(create|alter|drop|insert|select|with|update|delete|grant|begin|commit)\b`)
-	luaDecl     = regexp.MustCompile(`^(local\s+)?function\b|^\w+\s*=\s*function\b`)
-	rbDecl      = regexp.MustCompile(`^\s*(def|class|module)\s`)
-	envDecl     = regexp.MustCompile(`^(export\s+)?[A-Za-z_]\w*=`)
-	cssDecl     = regexp.MustCompile(`^\S.*\{\s*$`)
-	controlWord = regexp.MustCompile(`^\s*(if|else|for|while|switch|catch|with|do|try|return)\b`)
-	pyControl   = regexp.MustCompile(`^(if|elif|else|for|while|try|except|finally|with|match|case|async\s+(for|with))\b`)
-	pyDocOpen   = regexp.MustCompile(`^[rRuUbBfF]{0,2}("""|''')`)
-	blockTail   = regexp.MustCompile(`^\*(\s|/|$)`)
-	directive   = regexp.MustCompile(`^(//go:|//\s*\+build|//nolint|//lint:|//export |//line |//\s*(Output|Unordered output):|///\s*<|//\s*(eslint|@ts-|prettier-ignore|biome-ignore|istanbul|c8 )|/\*\s*(eslint|istanbul|c8 |prettier-ignore)|#!|#\s*-\*-|#\s*(noqa|type:|pylint:|pyright:|mypy:|fmt:|isort:|ruff:|pragma|shellcheck|yaml-language-server|syntax=|escape=|check=|cython:)|--\s*(name|migrate):)`)
+	goDecl      = textx.LazyRegexp(`^(func|type|var|const|package)\b`)
+	cTopDecl    = textx.LazyRegexp(`^((export|default|declare|abstract|async|public|private|protected|static|final|unsafe|pub(\([\w:]+\))?)\s+)*(function|class|interface|type|enum|const|let|var|struct|union|impl|fn|trait|mod|namespace|module|object|fun|func|record|typedef|import)\b`)
+	cMethod     = textx.LazyRegexp(`^\s+([\w<>\[\],.?]+\s+)*[A-Za-z_$][\w$]*\s*(<[^>]*>)?\([^;]*\)[^;=]*\{\s*$`)
+	rustFn      = textx.LazyRegexp(`^\s*(pub(\([\w:]+\))?\s+)?((async|const|unsafe|extern\s+"\w+")\s+)*fn\s`)
+	pyDecl      = textx.LazyRegexp(`^\s*((async\s+)?def|class)\s|^\s*@\w`)
+	shDecl      = textx.LazyRegexp(`^(function\s+[\w:-]+|[A-Za-z_][\w:-]*\s*\(\s*\))`)
+	makeDecl    = textx.LazyRegexp(`^([^\s#=:][^#=:]*::?([^=]|$)|[A-Za-z_][\w.-]*\s*[?:+!]?=|(define|include|-include|ifeq|ifneq|ifdef|ifndef|export)\b)`)
+	yamlDecl    = textx.LazyRegexp(`^([A-Za-z0-9_"'.$-][^:#]*:(\s|$)|---|- )`)
+	tomlDecl    = textx.LazyRegexp(`^(\[|[A-Za-z0-9_"'.-]+\s*=)`)
+	dockerDecl  = textx.LazyRegexp(`^[A-Z]+\s`)
+	sqlDecl     = textx.LazyRegexp(`(?i)^(create|alter|drop|insert|select|with|update|delete|grant|begin|commit)\b`)
+	luaDecl     = textx.LazyRegexp(`^(local\s+)?function\b|^\w+\s*=\s*function\b`)
+	rbDecl      = textx.LazyRegexp(`^\s*(def|class|module)\s`)
+	envDecl     = textx.LazyRegexp(`^(export\s+)?[A-Za-z_]\w*=`)
+	cssDecl     = textx.LazyRegexp(`^\S.*\{\s*$`)
+	controlWord = textx.LazyRegexp(`^\s*(if|else|for|while|switch|catch|with|do|try|return)\b`)
+	pyControl   = textx.LazyRegexp(`^(if|elif|else|for|while|try|except|finally|with|match|case|async\s+(for|with))\b`)
+	pyDocOpen   = textx.LazyRegexp(`^[rRuUbBfF]{0,2}("""|''')`)
+	blockTail   = textx.LazyRegexp(`^\*(\s|/|$)`)
+	directive   = textx.LazyRegexp(`^(//go:|//\s*\+build|//nolint|//lint:|//export |//line |//\s*(Output|Unordered output):|///\s*<|//\s*(eslint|@ts-|prettier-ignore|biome-ignore|istanbul|c8 )|/\*\s*(eslint|istanbul|c8 |prettier-ignore)|#!|#\s*-\*-|#\s*(noqa|type:|pylint:|pyright:|mypy:|fmt:|isort:|ruff:|pragma|shellcheck|yaml-language-server|syntax=|escape=|check=|cython:)|--\s*(name|migrate):)`)
 )
 
 var (
-	cStyle    = commentStyle{line: []string{"//"}, block: true, raw: []string{"`"}, decl: []*regexp.Regexp{cTopDecl, cMethod, rustFn}}
-	hashStyle = func(d *regexp.Regexp) commentStyle {
-		return commentStyle{line: []string{"#"}, decl: []*regexp.Regexp{d}}
+	cStyle    = commentStyle{line: []string{"//"}, block: true, raw: []string{"`"}, decl: []textx.Pattern{cTopDecl, cMethod, rustFn}}
+	hashStyle = func(d textx.Pattern) commentStyle {
+		return commentStyle{line: []string{"#"}, decl: []textx.Pattern{d}}
 	}
 	dockerStyle   = hashStyle(dockerDecl)
 	makeStyle     = hashStyle(makeDecl)
 	commentStyles = map[string]commentStyle{
-		".go": {line: []string{"//"}, block: true, raw: []string{"`"}, decl: []*regexp.Regexp{goDecl}},
+		".go": {line: []string{"//"}, block: true, raw: []string{"`"}, decl: []textx.Pattern{goDecl}},
 		".ts": cStyle, ".tsx": cStyle, ".js": cStyle, ".jsx": cStyle, ".mjs": cStyle, ".cjs": cStyle,
 		".rs": cStyle, ".java": cStyle, ".kt": cStyle, ".swift": cStyle, ".c": cStyle, ".h": cStyle,
 		".cc": cStyle, ".cpp": cStyle, ".hpp": cStyle, ".cs": cStyle, ".scala": cStyle, ".dart": cStyle,
-		".py": {line: []string{"#"}, python: true, raw: []string{`"""`, `'''`}, decl: []*regexp.Regexp{pyDecl}},
+		".py": {line: []string{"#"}, python: true, raw: []string{`"""`, `'''`}, decl: []textx.Pattern{pyDecl}},
 		".sh": hashStyle(shDecl), ".bash": hashStyle(shDecl), ".zsh": hashStyle(shDecl),
 		".mk": makeStyle, ".yaml": hashStyle(yamlDecl), ".yml": hashStyle(yamlDecl), ".toml": hashStyle(tomlDecl),
 		".rb": hashStyle(rbDecl), ".env": hashStyle(envDecl), ".dockerfile": dockerStyle,
-		".sql":  {line: []string{"--"}, block: true, decl: []*regexp.Regexp{sqlDecl}},
-		".lua":  {line: []string{"--"}, decl: []*regexp.Regexp{luaDecl}},
-		".css":  {block: true, decl: []*regexp.Regexp{cssDecl}},
-		".scss": {line: []string{"//"}, block: true, decl: []*regexp.Regexp{cssDecl}},
+		".sql":  {line: []string{"--"}, block: true, decl: []textx.Pattern{sqlDecl}},
+		".lua":  {line: []string{"--"}, decl: []textx.Pattern{luaDecl}},
+		".css":  {block: true, decl: []textx.Pattern{cssDecl}},
+		".scss": {line: []string{"//"}, block: true, decl: []textx.Pattern{cssDecl}},
 	}
 )
 
@@ -186,7 +186,7 @@ func (st commentStyle) allowed(cur []string, i int) bool {
 	}
 	kind, text := st.comment(t)
 	switch {
-	case kind == noComment || directive.MatchString(text):
+	case kind == noComment || directive().MatchString(text):
 		return true
 	case kind == strayComment:
 		return false
@@ -200,7 +200,7 @@ func (st commentStyle) allowed(cur []string, i int) bool {
 // fileTop reports line i as the module doc: every line before it is blank or a directive such as a shebang.
 func (st commentStyle) fileTop(cur []string, i int) bool {
 	for _, l := range cur[:i] {
-		if t := strings.TrimSpace(l); t != "" && !directive.MatchString(t) {
+		if t := strings.TrimSpace(l); t != "" && !directive().MatchString(t) {
 			return false
 		}
 	}
@@ -215,7 +215,7 @@ func (st commentStyle) comment(t string) (commentKind, string) {
 		}
 		return strayComment, t
 	}
-	if st.block && blockTail.MatchString(t) {
+	if st.block && blockTail().MatchString(t) {
 		return strayComment, t
 	}
 	for _, m := range st.line {
@@ -262,20 +262,20 @@ func (st commentStyle) commentAt(cur []string, i int) bool {
 		return false
 	}
 	kind, text := st.comment(strings.TrimSpace(cur[i]))
-	return kind != noComment && !directive.MatchString(text)
+	return kind != noComment && !directive().MatchString(text)
 }
 
 func (st commentStyle) declAt(cur []string, i int) bool {
-	if i >= len(cur) || controlWord.MatchString(cur[i]) {
+	if i >= len(cur) || controlWord().MatchString(cur[i]) {
 		return false
 	}
-	return slices.ContainsFunc(st.decl, func(re *regexp.Regexp) bool { return re.MatchString(cur[i]) })
+	return slices.ContainsFunc(st.decl, func(re textx.Pattern) bool { return re().MatchString(cur[i]) })
 }
 
 // pyDocstring checks whether line i opens a valid 1-line module doc or structured def/class docstring.
 func pyDocstring(cur []string, i int) (doc, ok bool) {
 	t := strings.TrimSpace(cur[i])
-	m := pyDocOpen.FindStringSubmatch(t)
+	m := pyDocOpen().FindStringSubmatch(t)
 	if m == nil {
 		return false, false
 	}
@@ -286,9 +286,9 @@ func pyDocstring(cur []string, i int) (doc, ok bool) {
 	body := t[len(m[0]):]
 	oneLine := len(body) >= 3 && strings.HasSuffix(body, m[1]) && !strings.Contains(body[:len(body)-3], m[1])
 	if oneLine {
-		return true, !pyControl.MatchString(prev) && utf8.RuneCountInString(t) <= maxCommentRunes
+		return true, !pyControl().MatchString(prev) && utf8.RuneCountInString(t) <= maxCommentRunes
 	}
-	if prev == "" || pyControl.MatchString(prev) {
+	if prev == "" || pyControl().MatchString(prev) {
 		return true, false
 	}
 	return true, validPyStructuredDoc(cur, i, len(m[0]), m[1])
