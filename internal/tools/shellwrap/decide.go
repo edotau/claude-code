@@ -7,34 +7,34 @@ import (
 	"github.com/edotau/claude-code/internal/platform/shell"
 )
 
-// WrapVerdict is what happened to a command.
+// WrapVerdict is what happened to a command: wrapped (rtk put in front), raw (ran as typed) or stripped (code mode).
 type WrapVerdict string
 
 const (
-	VerdictWrapped  WrapVerdict = "wrapped"  // rtk was put in front
-	VerdictRaw      WrapVerdict = "raw"      // ran as typed
-	VerdictStripped WrapVerdict = "stripped" // code mode: an rtk prefix was dropped
+	VerdictWrapped  WrapVerdict = "wrapped"
+	VerdictRaw      WrapVerdict = "raw"
+	VerdictStripped WrapVerdict = "stripped"
 )
 
-// ReasonCode says why a command ran as it did.
+// ReasonCode says why a command ran as it did; "rule" means a keep rule decided and Rule names it.
 type ReasonCode string
 
 const (
-	ReasonRule          ReasonCode = "rule"            // a keep rule decided; Rule names it
-	ReasonNoMatch       ReasonCode = "no_match"        // no rule is about this command
-	ReasonCodeMode      ReasonCode = "codemode"        // scripts read raw output, so nothing gains rtk
-	ReasonNotPipe       ReasonCode = "not_pipe"        // stdout is a terminal or file, not the agent's pipe
-	ReasonLineUnseen    ReasonCode = "line_unseen"     // the call is not one of the tool line's segments
-	ReasonNotToolShell  ReasonCode = "not_tool_shell"  // the caller is not an agent's tool shell
-	ReasonFDRedirect    ReasonCode = "fd_redirect"     // stdout is redirected inside the line
-	ReasonPipeline      ReasonCode = "pipeline_output" // the rule's pipe safety forbids this position
-	ReasonSubstitution  ReasonCode = "substitution"    // a subshell or substitution reads the output
-	ReasonSourceInLine  ReasonCode = "source_in_line"  // source, . or eval runs unseen commands
-	ReasonEnvAltered    ReasonCode = "env_altered"     // the line changes PATH or HOME
-	ReasonWrapper       ReasonCode = "wrapper"         // sudo, timeout and similar run the command, not the shell
-	ReasonUnparsed      ReasonCode = "unparsed"        // the lexer rejected the line
-	ReasonEngineMissing ReasonCode = "engine_missing"  // no rtk binary on PATH
-	ReasonEngineVerb    ReasonCode = "engine_verb"     // code mode: an rtk verb that is not a shimmed tool
+	ReasonRule          ReasonCode = "rule"
+	ReasonNoMatch       ReasonCode = "no_match"
+	ReasonCodeMode      ReasonCode = "codemode"
+	ReasonNotPipe       ReasonCode = "not_pipe"
+	ReasonLineUnseen    ReasonCode = "line_unseen"
+	ReasonNotToolShell  ReasonCode = "not_tool_shell"
+	ReasonFDRedirect    ReasonCode = "fd_redirect"
+	ReasonPipeline      ReasonCode = "pipeline_output"
+	ReasonSubstitution  ReasonCode = "substitution"
+	ReasonSourceInLine  ReasonCode = "source_in_line"
+	ReasonEnvAltered    ReasonCode = "env_altered"
+	ReasonWrapper       ReasonCode = "wrapper"
+	ReasonUnparsed      ReasonCode = "unparsed"
+	ReasonEngineMissing ReasonCode = "engine_missing"
+	ReasonEngineVerb    ReasonCode = "engine_verb"
 )
 
 // BypassRule is the keep rule an `rtk bypass <cmd>` call hits; the decision log counts it.
@@ -155,7 +155,7 @@ func combine(line string, facts []segFacts, steps []Step) Outcome {
 		if s.Verdict == VerdictWrapped {
 			at = append(at, facts[i].progStart)
 		} else if s.Reason != ReasonNoMatch && out.Reason == ReasonNoMatch {
-			out.Reason, out.Rule = s.Reason, s.Rule // the first segment a wrap rule wanted explains a raw line
+			out.Reason, out.Rule = s.Reason, s.Rule
 		}
 	}
 	if len(at) == 0 {

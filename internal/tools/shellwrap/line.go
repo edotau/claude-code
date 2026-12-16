@@ -7,16 +7,16 @@ import (
 	"github.com/edotau/claude-code/internal/platform/shell"
 )
 
-// segFacts is what the rules read about one command segment, past env assignments and wrappers.
+// segFacts is what the rules read about one segment, past env assignments and wrappers; progStart is -1 if none.
 type segFacts struct {
 	tool         string
 	words        []string
 	args         []string
 	sub          string
-	unclassified bool // git's subcommand is hidden behind an option the parser does not know
+	unclassified bool
 	wrappers     []string
-	progStart    int   // byte offset of the program word in the line, -1 when the segment has none
-	argStarts    []int // byte offset of each word in args
+	progStart    int
+	argStarts    []int
 }
 
 // factsOf reads one segment; redirect targets are dropped so they never pose as arguments.

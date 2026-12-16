@@ -17,12 +17,14 @@ type Surface string
 
 const SurfaceShim Surface = "shim"
 
-const longChars = "abcdefghijklmnopqrstuvwxyz0123456789-" // characters a logged long option may hold
+// longChars are the characters a logged long option may hold.
+const longChars = "abcdefghijklmnopqrstuvwxyz0123456789-"
 
+// Decision log limits: schema version, flag names kept per line, and chars kept per flag name.
 const (
 	decisionSchema = 2
-	logFlagMax     = 12 // flag names kept per line
-	logFlagLen     = 32 // chars kept per flag name
+	logFlagMax     = 12
+	logFlagLen     = 32
 )
 
 // Decision is one line of the append-only decision log (shell-decisions v2); flag values are never stored.
@@ -99,7 +101,7 @@ func optionName(arg string) string {
 func shortCWD() string {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return "unknown: " + err.Error() // a deleted cwd still gets its line counted
+		return "unknown: " + err.Error()
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
