@@ -111,7 +111,7 @@ func planTargetMCP(env Env, reg *vendorcfg.Registry, target Vendor, items []MCPI
 	}
 	rep = mcpLosses(rep).With(extraLoss...)
 	if existed && bytes.Equal(encoded, existing) {
-		return nil, rep, nil // every server is already there; no write to plan
+		return nil, rep, nil
 	}
 	return []FileOp{{
 		Vendor:  target,

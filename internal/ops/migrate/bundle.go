@@ -146,13 +146,13 @@ type Command struct {
 	Body        string `json:"body"`
 }
 
-// Subagent is one agent definition with canonical tool capabilities.
+// Subagent is one agent definition with canonical tool capabilities; nil Tools means unrestricted.
 type Subagent struct {
 	Source      Vendor         `json:"source"`
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	Prompt      string         `json:"prompt"`
-	Tools       []ToolCap      `json:"tools,omitempty"` // nil means unrestricted (all tools)
+	Tools       []ToolCap      `json:"tools,omitempty"`
 	ToolsSet    bool           `json:"tools_set,omitempty"`
 	Model       string         `json:"model,omitempty"`
 	MaxTurns    int            `json:"max_turns,omitempty"`
@@ -170,17 +170,17 @@ type Rule struct {
 	Body        string      `json:"body"`
 }
 
-// Options configures Discover, Plan, and Apply.
+// Options configures Discover, Plan, and Apply; PluginName defaults to "migrated-settings" for Antigravity.
 type Options struct {
 	From         []Vendor
 	To           []Vendor
 	Kinds        []Kind
 	Scope        Scope
 	Conflict     ConflictPolicy
-	PluginName   string // Antigravity plugin folder name (default "migrated-settings")
-	LinkSkills   bool   // Symlink skills into ~/.agents/skills instead of copying when supported
-	FlattenRules bool   // Inline always_on rules for targets without a rules/ directory
-	BridgeSSE    bool   // Rewrite legacy SSE servers to "npx -y mcp-remote <url>" when target lacks SSE
+	PluginName   string
+	LinkSkills   bool
+	FlattenRules bool
+	BridgeSSE    bool
 }
 
 // OpAction classifies a planned filesystem mutation.
@@ -192,14 +192,14 @@ const (
 	OpCopyDir OpAction = "copy_dir"
 )
 
-// FileOp is one planned write, symlink, or directory copy produced by Plan.
+// FileOp is one planned write, symlink, or directory copy produced by Plan; Content stays out of JSON.
 type FileOp struct {
 	Vendor    Vendor   `json:"vendor"`
 	Kind      Kind     `json:"kind"`
 	Action    OpAction `json:"action"`
 	Path      string   `json:"path"`
-	SourceDir string   `json:"source_dir,omitempty"` // for OpCopyDir or OpSymlink
-	Content   []byte   `json:"-"`                    // omitted from JSON so secrets are never echoed
+	SourceDir string   `json:"source_dir,omitempty"`
+	Content   []byte   `json:"-"`
 	Bytes     int      `json:"bytes,omitempty"`
 	Existed   bool     `json:"existed,omitempty"`
 	Summary   string   `json:"summary,omitempty"`
