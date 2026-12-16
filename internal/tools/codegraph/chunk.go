@@ -19,7 +19,6 @@ type declSpan struct {
 // opChunks packs each part's declarations into reading-order chunks from stored line ranges; nothing is re-parsed.
 func (idx *Index) opChunks(ctx context.Context, q graph.Query, res *graph.Result) error {
 	if q.By == "" {
-		// Level waves put a package after everything it imports, which is the reading order chunks promise.
 		q.By = graph.SplitLevel
 	}
 	s, split, unresolved, err := idx.buildSplit(ctx, q)
@@ -39,7 +38,6 @@ func (idx *Index) opChunks(ctx context.Context, q graph.Query, res *graph.Result
 		for _, id := range part.Packages {
 			dirs = append(dirs, id.Value())
 		}
-		// stronglyConnected emits dependencies first, so its order is the reading order inside a part.
 		slices.SortFunc(dirs, func(a, b string) int { return position[a] - position[b] })
 		c := &chunker{part: part.ID, target: q.TargetLines}
 		for _, dir := range dirs {
@@ -57,7 +55,6 @@ func (idx *Index) opChunks(ctx context.Context, q graph.Query, res *graph.Result
 func (idx *Index) chunkPackage(ctx context.Context, c *chunker, files []fileRow, tests bool) error {
 	active := make([]fileRow, 0, len(files))
 	for _, file := range files {
-		// A host-excluded Go file may hold no symbol rows of its own, so it has no declaration spans to cut at.
 		if (file.isTest && !tests) || file.state == stateExcluded {
 			continue
 		}
@@ -143,7 +140,6 @@ func finalizeFileSpans(file fileRow, spans []declSpan) []declSpan {
 	if file.lines == 0 {
 		return nil
 	}
-	// Go, Python and TypeScript symbols carry declaration ranges worth cutting at; other files stay whole.
 	whole := declSpan{span: graph.Span{Path: file.path, StartLine: 1, EndLine: file.lines}}
 	for _, span := range spans {
 		whole.symbols = append(whole.symbols, span.symbols...)

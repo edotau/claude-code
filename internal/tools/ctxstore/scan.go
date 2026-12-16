@@ -23,7 +23,7 @@ type resolvedTarget struct {
 	path     string
 	isDir    bool
 	isURL    bool
-	isOutput bool // a stored command output, found by its path from any directory
+	isOutput bool
 }
 
 // outputPrefixes start the generated path of a stored command output (exec, batch, hook spill).
@@ -193,7 +193,7 @@ func (s *Store) ensureFileIndexed(
 	err := s.db.QueryRowContext(ctx,
 		`SELECT mtime_ns, sha256 FROM sources WHERE worktree = ? AND path = ?`, srcWT, relPath,
 	).Scan(&curMtime, &curHash)
-	if err == nil && curMtime == mtimeNS { // not the size: bytes_total is the scrubbed length
+	if err == nil && curMtime == mtimeNS {
 		_, _ = s.db.ExecContext(ctx, `UPDATE sources SET accessed_ts = ? WHERE worktree = ? AND path = ?`,
 			time.Now().UnixMilli(), srcWT, relPath)
 		return 0, 0, nil

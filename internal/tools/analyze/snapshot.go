@@ -246,7 +246,7 @@ func gitDirtyRelPaths(ctx context.Context, dir string) []string {
 		}
 		files = append(files, e[3:])
 		if e[0] == 'R' || e[0] == 'C' {
-			i++ // -z puts a rename's source path in the next entry
+			i++
 		}
 	}
 	return files

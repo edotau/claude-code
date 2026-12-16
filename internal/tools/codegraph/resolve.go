@@ -87,7 +87,6 @@ func (idx *Index) resolveTargets(ctx context.Context, targets []string, includeT
 	for _, target := range targets {
 		rows := idx.expandTarget(ctx, target)
 		if kept := withoutTests(rows, includeTests); len(kept) > 0 {
-			// A target that names only test nodes was asked for on purpose, so it survives the filter.
 			rows = kept
 		}
 		if len(rows) == 0 {

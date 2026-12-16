@@ -149,7 +149,7 @@ func formatParsedGo(
 		buf.Grow(len(src) + 64)
 	}
 	defer func() {
-		if buf.Cap() <= 1<<20 { // avoid retaining giant buffers in the pool
+		if buf.Cap() <= 1<<20 {
 			goFormatBufPool.Put(buf)
 		}
 	}()
@@ -169,7 +169,6 @@ func formatParsedGo(
 		return fset, nil, src
 	}
 	res.Format.Formatted = append(res.Format.Formatted, file)
-	// Re-parse only when bytes changed so reported line numbers match the formatted file on disk.
 	nextSet := token.NewFileSet()
 	if reparsed, err := parser.ParseFile(nextSet, file, formatted, parser.ParseComments|parser.SkipObjectResolution); err == nil {
 		return nextSet, reparsed, append([]byte(nil), formatted...)

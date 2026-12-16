@@ -22,7 +22,7 @@ type Hunk struct {
 type FileDiff struct {
 	OldPath string `json:"old_path"`
 	NewPath string `json:"new_path"`
-	Status  string `json:"status"` // A, M, D or R; mode-only and type changes are M.
+	Status  string `json:"status"`
 	Binary  bool   `json:"binary"`
 	Added   int    `json:"added"`
 	Removed int    `json:"removed"`

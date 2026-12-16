@@ -129,7 +129,6 @@ func (s *Service) Readme(ctx context.Context, root, readmeFile, rulesPath string
 	case check:
 		diff, err := layers.CheckReadme(readmeFile, rules, built, view)
 		if err == nil && !scanned.scan.Complete {
-			// A partly read tree cannot prove the block current, so the check never reports equal.
 			diff.Equal = false
 			diff.Changed = append(slices.Clone(diff.Changed), scanned.incomplete())
 		}

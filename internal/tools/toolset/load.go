@@ -22,7 +22,7 @@ type overlayDoc struct {
 type overlayEntry struct {
 	id     string
 	remove bool
-	toggle bool // the row has no kind: only its enabled flag changes on the existing row
+	toggle bool
 	row    capability.Capability
 }
 

@@ -15,25 +15,19 @@ import (
 
 // Codec converts one vendor's config document to and from Config.
 type Codec interface {
-	// Name is the vendor: claude, codex, copilot, gemini, opencode or pi.
 	Name() string
-	// Format is FormatJSON, FormatJSONC, FormatTOML or FormatYAML.
 	Format() string
-	// Decode reads the document; vendor-only top-level keys land in Config.Extra.
 	Decode(raw []byte) (Config, loss.Report, error)
-	// Encode splices cfg into existing, keeping unknown keys and formatting; unchanged sections keep their bytes.
 	Encode(cfg Config, existing []byte) ([]byte, loss.Report, error)
 }
 
 // treeCodec is the shared engine: each vendor supplies the mapping between its tree and Config.
 type treeCodec struct {
-	name   string
-	format string
-	// managed lists the top-level keys the codec maps; every other key is Extra.
+	name    string
+	format  string
 	managed []string
 	decode  func(tree map[string]any) (Config, []loss.Loss)
-	// encode edits tree only for sections where cur != next.
-	encode func(tree map[string]any, cur, next Config) []loss.Loss
+	encode  func(tree map[string]any, cur, next Config) []loss.Loss
 }
 
 func (c treeCodec) Name() string   { return c.name }

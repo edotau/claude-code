@@ -15,15 +15,12 @@ import (
 	"github.com/edotau/claude-code/internal/platform/httpx"
 )
 
+// Tavily search defaults: endpoint, hit count, topic and depth used when the request leaves them unset.
 const (
-	// DefaultEndpoint is the default Tavily search endpoint.
-	DefaultEndpoint = "https://api.tavily.com/search"
-	// DefaultMaxResults is the default number of search hits requested when MaxResults is unset.
+	DefaultEndpoint   = "https://api.tavily.com/search"
 	DefaultMaxResults = 5
-	// DefaultTopic is the default search topic when Topic is unset.
-	DefaultTopic = "general"
-	// DefaultDepth is the default search depth when Depth is unset.
-	DefaultDepth = "basic"
+	DefaultTopic      = "general"
+	DefaultDepth      = "basic"
 
 	defaultSearchTimeout = 30 * time.Second
 )

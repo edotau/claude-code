@@ -113,7 +113,6 @@ func mapCodexNotifications(src map[string]any, out map[string]any) {
 	if !hasInput && !hasPush {
 		return
 	}
-	// An omitted toggle retains Codex's enabled default for that event.
 	input, push = input || !hasInput, push || !hasPush
 	if input == push {
 		out["tui.notifications"] = input
@@ -166,7 +165,7 @@ type CodexProxyConfig struct {
 	Effort              string
 	CatalogPath         string
 	StreamIdleTimeoutMS int
-	Auth                *CodexProxyAuth // non-nil writes auth table and drops env_key; nil writes env_key and drops auth
+	Auth                *CodexProxyAuth
 }
 
 type tomlEdit struct {

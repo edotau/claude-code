@@ -48,7 +48,6 @@ func Open(ctx context.Context, root, stateDir string) (*Index, error) {
 	}
 	dbPath, repoDir, _, err := paths.GraphDBPath(stateDir, canonical)
 	if err != nil {
-		// Outside git there is no stable repository namespace, so the index lives for one process.
 		return OpenMemory(ctx, canonical)
 	}
 	if _, statErr := os.Stat(dbPath); errors.Is(statErr, os.ErrNotExist) {
@@ -63,7 +62,6 @@ func Open(ctx context.Context, root, stateDir string) (*Index, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	// A seeded copy carries the base checkout's root; claim it now so pruning judges this file by this checkout.
 	if err := writeMeta(ctx, db, map[string]string{metaRoot: canonical}); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -133,7 +131,6 @@ func (idx *Index) prepare(ctx context.Context) error {
 }
 
 func (idx *Index) loadModule(ctx context.Context) {
-	// A missing row leaves module empty; the next sync fills it.
 	_ = idx.db.QueryRowContext(ctx, "SELECT value FROM meta WHERE key = ?", metaModule).Scan(&idx.module)
 }
 
@@ -160,7 +157,6 @@ func seedDB(ctx context.Context, repoDir, dbPath string) {
 		if err := copyDB(ctx, candidate, dbPath); err != nil {
 			continue
 		}
-		// A database published first by another process is that process's to judge, so it is never removed here.
 		return
 	}
 }
@@ -240,7 +236,6 @@ func copyDB(ctx context.Context, src, dst string) error {
 	if !validDB(ctx, temp) {
 		return fmt.Errorf("seed from %s is not a current index", src)
 	}
-	// Link fails when dst exists, so a database another process created meanwhile is never replaced.
 	return os.Link(temp, dst)
 }
 

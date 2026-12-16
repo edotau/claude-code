@@ -64,7 +64,6 @@ func antigravityServerDecode(name string, m map[string]any) MCPServer {
 }
 
 func antigravityServerEncode(_ map[string]any, s MCPServer) (map[string]any, []loss.Loss) {
-	// Antigravity plugin mcp_config.json only allows: command, args, env, cwd, url, headers, disabled, variables.
 	env, defaults := cleanAntigravityEnv(s.Env)
 	headers, hdrDefaults := normalizeMapWithDefaults(s.Headers)
 	mergeDefaults(defaults, hdrDefaults)
@@ -141,7 +140,7 @@ func cleanAntigravityEnv(env map[string]string) (map[string]string, map[string]s
 	defaults := map[string]string{}
 	for k, v := range env {
 		if IsPassthroughEnv(k, v) {
-			continue // Antigravity stdio inherits OS env; pass-through entries are redundant.
+			continue
 		}
 		norm, d := NormalizePlaceholders(v)
 		out[k] = norm

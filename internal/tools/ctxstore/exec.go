@@ -47,7 +47,7 @@ func (s *Store) Execute(ctx context.Context, req memo.CtxExecRequest) (memo.CtxE
 	sid := cmp.Or(strings.TrimSpace(req.SessionID), FallbackSessionID(wt))
 	previewCap := cmp.Or(req.MaxOutputBytes, s.config(wt).MaxPreviewBytes)
 	timeout := resolveExecTimeout(req.TimeoutMS)
-	_ = s.Prune(ctx, wt) // retention runs here and in Search and Batch; the hook's spill has no time for it
+	_ = s.Prune(ctx, wt)
 	started := time.Now()
 	procRes, runErr, timedOut, err := s.runLanguage(ctx, lang, req.Code, req.File, req.Args, filepath.FromSlash(wt), timeout)
 	if err != nil {
@@ -129,7 +129,7 @@ func buildInterpreterArgs(interp [2]string, code, file string, args []string, di
 		return append([]string{interp[1], code, "--"}, args...), nil
 	}
 	if interp[0] == "bash" || interp[0] == "sh" {
-		return append([]string{interp[1], code, interp[0]}, args...), nil // the word after the code is $0
+		return append([]string{interp[1], code, interp[0]}, args...), nil
 	}
 	return append([]string{interp[1], code}, args...), nil
 }

@@ -71,7 +71,6 @@ func scanImports(ctx context.Context, root string, rules graph.Rules, tests bool
 	}
 	result := importScan{scan: scan}
 	if err != nil {
-		// Files that failed to parse make the scan incomplete; the report says so instead of failing.
 		result.notes = append(result.notes, fmt.Sprintf("import scan incomplete: %v", err))
 	}
 	return result, nil
@@ -141,7 +140,6 @@ func (idx *Index) opView(ctx context.Context, q graph.Query, res *graph.Result) 
 	}
 	level := graph.ViewLevel(q.Level)
 	if level == "" && !ok {
-		// Without a rule file every package is unassigned, so the layer view would be one box.
 		level = graph.ViewPackage
 	}
 	scanned, err := scanImports(ctx, idx.root, rules, q.Tests, q.Op)
@@ -150,7 +148,6 @@ func (idx *Index) opView(ctx context.Context, q graph.Query, res *graph.Result) 
 	}
 	var violations []graph.Violation
 	if ok {
-		// Violations come from the whole tree so an edge keeps its verdict whatever the view is limited to.
 		whole := q
 		whole.Targets = nil
 		violations = layers.Check(rules, scanned.checkInput(whole)).Violations

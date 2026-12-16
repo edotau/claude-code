@@ -50,8 +50,8 @@ type Doc struct {
 	Sections  []Section
 	Stages    []Stage
 	Scenarios *ScenarioFile
-	Refs      []string // files under references/, slash paths relative to Dir
-	Lines     int      // SKILL.md lines, fenced stage blocks excluded
+	Refs      []string
+	Lines     int
 	Problems  []Finding
 }
 

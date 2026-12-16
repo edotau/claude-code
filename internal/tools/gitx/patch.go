@@ -20,7 +20,6 @@ func DiffSince(ctx context.Context, worktree, base string) (string, error) {
 	if _, err := run(ctx, worktree, false, "add", "-A"); err != nil {
 		return "", err
 	}
-	// Fixed prefixes, rename detection and no drivers keep the bytes independent of the user's diff config.
 	result, err := run(ctx, worktree, false, "diff", "--cached", "--binary", "--full-index", "-M", "--no-color",
 		"--no-ext-diff", "--no-textconv", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/", tip, "--")
 	return string(result.Stdout), err

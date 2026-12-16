@@ -24,7 +24,7 @@ type ScenarioFile struct {
 type Scenario struct {
 	ID           string         `yaml:"scenario_id"`
 	Description  string         `yaml:"description"`
-	EvalType     string         `yaml:"eval_type"` // replay | live | chat
+	EvalType     string         `yaml:"eval_type"`
 	Step         string         `yaml:"step"`
 	Input        map[string]any `yaml:"input"`
 	Fixture      string         `yaml:"fixture"`

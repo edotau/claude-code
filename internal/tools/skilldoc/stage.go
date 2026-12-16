@@ -70,9 +70,9 @@ type Stage struct {
 	AutoMemory  bool              `yaml:"auto_memory"`
 	Limits      LimitList         `yaml:"limits"`
 
-	Cond  *When  `yaml:"-"` // parsed When; nil when absent
-	Prose string `yaml:"-"` // the performer's prompt: section text outside fenced blocks
-	Line  int    `yaml:"-"` // 1-based line of the block's first line
+	Cond  *When  `yaml:"-"`
+	Prose string `yaml:"-"`
+	Line  int    `yaml:"-"`
 }
 
 // ArtifactRef names a file a fresh performer receives.
@@ -85,7 +85,7 @@ type ArtifactRef struct {
 // OnFail is what a failed step becomes.
 type OnFail struct {
 	Retry     int    `yaml:"retry"`
-	Then      string `yaml:"then"` // fail | placeholder | repair
+	Then      string `yaml:"then"`
 	Text      string `yaml:"text"`
 	Stage     string `yaml:"stage"`
 	MaxRounds int    `yaml:"max_rounds"`

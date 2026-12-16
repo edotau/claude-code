@@ -11,7 +11,6 @@ import (
 // serverShape maps one vendor's MCP server object to and from MCPServer.
 type serverShape struct {
 	decode func(name string, m map[string]any) MCPServer
-	// encode merges s into prev (nil for a new server), keeping keys the vendor has but MCPServer does not.
 	encode func(prev map[string]any, s MCPServer) (map[string]any, []loss.Loss)
 }
 

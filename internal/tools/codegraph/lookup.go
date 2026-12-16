@@ -16,8 +16,7 @@ import (
 
 const defaultLookupLimit = 5
 
-// Lookup queries the repo's existing codegraph SQLite DB (read-only, never syncs) for symbols or files matching
-// query terms or activePaths. A missing index returns nil, nil so recall never fails on an unindexed repo.
+// Lookup reads the existing codegraph DB without syncing; a missing index returns nil, nil.
 func Lookup(ctx context.Context, stateDir, root, query string, activePaths []string, limit int) ([]memo.GraphHit, error) {
 	if stateDir == "" {
 		stateDir = paths.StateDir()
@@ -67,7 +66,6 @@ func lookupTargets(query string, activePaths []string) []string {
 			targets = append(targets, s)
 		}
 	}
-	// Preserve identifier case (e.g. ComputeSum) because codegraph symbol lookups match Go/TS symbol casing.
 	fields := strings.FieldsFunc(query, func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '.' && r != '/' && r != '-'
 	})

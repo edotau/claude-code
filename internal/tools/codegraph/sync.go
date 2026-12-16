@@ -115,7 +115,6 @@ func (idx *Index) planSync(ctx context.Context, opts SyncOptions) (syncPlan, err
 	}
 	changed := meta[metaExtractor] != extractorVersion || meta[metaToolchain] != runtime.Version() ||
 		meta[metaGoModHash] != plan.gomodHash || meta[metaModule] != plan.module
-	// A read-only caller cannot re-type, so it keeps the old identity and leaves the rebuild to a shell sync.
 	plan.full = opts.Full || meta[metaExtractor] == "" || (changed && !opts.ReadOnlySync)
 	if err := idx.listFiles(ctx, &plan); err != nil {
 		return plan, err
@@ -247,7 +246,6 @@ func (idx *Index) scanOne(ctx context.Context, plan syncPlan, scan *fileScan) {
 		scan.err = fmt.Errorf("extract %s: %w", scan.rel, errors.Join(err, errors.New("no file facts")))
 		return
 	}
-	// A parse error keeps whatever facts the extractor recovered; the file is marked unparsed.
 	facts.Unparsed = facts.Unparsed || err != nil
 	scan.facts = facts
 	scan.excluded = extractor.Lang() == graph.LangGo && plan.goExcluded(scan.rel, src)
@@ -263,7 +261,6 @@ func (idx *Index) applySyntax(ctx context.Context, tx *sql.Tx, plan syncPlan, sc
 			return err
 		}
 	}
-	// Nothing listed is stale and nothing indexed vanished: the index already holds this tree, tidied by its last write.
 	if !plan.full && len(scans) == 0 && !plan.vanished() {
 		return writeSyncMeta(ctx, tx, idx.root, plan)
 	}
@@ -319,7 +316,6 @@ func touchScans(ctx context.Context, tx *sql.Tx, scans []fileScan) ([]*fileScan,
 			changed = append(changed, scan)
 			continue
 		}
-		// Key and hash guard against a row a concurrent sync rewrote since the stamps were read.
 		_, err := tx.ExecContext(ctx, `UPDATE files SET size = ?, mtime_ns = ?
 			WHERE node = (SELECT id FROM nodes WHERE key = ?) AND hash = ?`, scan.size, scan.mtime, "file:"+scan.rel, scan.hash)
 		if err != nil {
@@ -355,7 +351,6 @@ func (w *writer) deleteUnlisted(plan syncPlan, scans []fileScan) (int, error) {
 		if err != nil {
 			return deleted, err
 		}
-		// No row means the symbol moved to another file in this sync and stays indexed under its old row id.
 		if n, _ := result.RowsAffected(); n > 0 {
 			delete(w.ids, sym.key)
 		}
@@ -365,7 +360,6 @@ func (w *writer) deleteUnlisted(plan syncPlan, scans []fileScan) (int, error) {
 
 // deleteFile drops one file row and what cascades from it; implements edges it owned force a later recompute.
 func (w *writer) deleteFile(id int64, key graph.NodeID) error {
-	// An empty shape_hash never equals a computed one, so the typed pass reloads every package for implements.
 	_, err := w.tx.ExecContext(w.ctx, `UPDATE packages SET shape_hash = '' WHERE node = (SELECT pkg FROM nodes WHERE id = ?1)
 		AND EXISTS (SELECT 1 FROM edges WHERE owner = ?1 AND kind = 'implements')`, id)
 	if err != nil {
@@ -375,7 +369,6 @@ func (w *writer) deleteFile(id int64, key graph.NodeID) error {
 	if err != nil {
 		return err
 	}
-	// The key guards against a row id reused by a concurrent sync since the stamps were read.
 	result, err := w.tx.ExecContext(w.ctx, "DELETE FROM nodes WHERE id = ? AND key = ?", id, string(key))
 	if err != nil {
 		return err
@@ -393,7 +386,6 @@ func (w *writer) deleteFile(id int64, key graph.NodeID) error {
 // tidyNodes keeps derived rows deterministic: package stamps, module containment, and no orphan packages.
 func tidyNodes(ctx context.Context, tx *sql.Tx, module string) error {
 	statements := []string{
-		// Importers of a package about to vanish are re-typed: an empty src_hash never matches a real one.
 		`UPDATE packages SET src_hash = '' WHERE node IN (
 		   SELECT f.pkg FROM edges e JOIN nodes f ON f.id = e.src JOIN nodes d ON d.id = e.dst
 		   WHERE e.kind = 'imports' AND d.kind = 'package' AND d.origin = 'local' AND f.pkg <> d.id
@@ -586,7 +578,6 @@ func (w *writer) writeNodes(module string, scans []*fileScan) ([]int64, error) {
 		if scan.facts.File.Lang != graph.LangGo {
 			continue
 		}
-		// A re-parsed Go file is back at the syntax tier, so its package is untyped and stale until the typed pass runs.
 		_, err = w.tx.ExecContext(w.ctx, "UPDATE packages SET typed = 0, src_hash = '' WHERE node = ?",
 			w.ids[scan.facts.File.Pkg].id)
 		if err != nil {
@@ -650,7 +641,6 @@ func (w *writer) writePackages(scans []*fileScan) error {
 		}
 	}
 	for id, scan := range best {
-		// A Markdown or excluded file never renames a package that a buildable Go file already named.
 		if _, exists := w.ids[id]; exists && packageRank(scan) < 2 {
 			continue
 		}
@@ -683,7 +673,6 @@ func (w *writer) writeFileNodes(scan *fileScan) (int64, error) {
 	}
 	for _, sym := range facts.Symbols {
 		delete(stale, sym.ID)
-		// A host-excluded twin (foo_linux.go beside foo_darwin.go) must not take over the buildable declaration.
 		if cur, ok := w.ids[sym.ID]; ok && cur.file != fileID && scan.excluded {
 			continue
 		}

@@ -76,7 +76,7 @@ func claudeServerDecode(name string, m map[string]any) MCPServer {
 func claudeServerEncode(prev map[string]any, s MCPServer) (map[string]any, []loss.Loss) {
 	kind := orNil(s.Transport)
 	if _, spelt := prev["type"]; prev != nil && !spelt && s.Transport == inferTransport(s.Command, s.URL) {
-		kind = nil // the user left the type implicit and it still reads the same
+		kind = nil
 	}
 	m := merged(prev, map[string]any{
 		"type":    kind,

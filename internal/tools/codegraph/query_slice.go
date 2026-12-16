@@ -389,7 +389,6 @@ func (s *sliceSession) parseFile(ctx context.Context, rel, abs string) (*parsedS
 		if !e.Supports(rel) {
 			continue
 		}
-		// Pass empty root so GoExtractor parses only this file without scanning package siblings.
 		pf.lang = e.Lang()
 		if se, ok := e.(extract.SymbolExtractor); ok {
 			pf.symbols = sortSliceSymbols(se.Symbols(ctx, rel, s.idx.module, src))
@@ -580,7 +579,6 @@ func splitColonLineRange(s string) (string, int, int, bool) {
 	if err != nil || n <= 0 {
 		return "", 0, 0, false
 	}
-	// Support rg file:line:col output by peeling one more numeric segment when base ends with :line.
 	if idx2 := strings.LastIndexByte(base, ':'); idx2 > 0 {
 		if lineNum, err2 := strconv.Atoi(base[idx2+1:]); err2 == nil && lineNum > 0 {
 			return base[:idx2], lineNum, lineNum, true
@@ -732,7 +730,6 @@ func sliceBodyWindow(lines []string, declStart, declEnd, focus, maxLines int) (i
 	if winStart == declStart {
 		return winStart, winEnd, true, formatLineBlock(lines, winStart, winEnd)
 	}
-	// Keep the declaration signature line visible above a centered slice of a long function.
 	width := len(strconv.Itoa(declEnd))
 	header := fmt.Sprintf("%*d | %s\n%*s | ...\n", width, declStart, lines[declStart-1], width, "")
 	return winStart, winEnd, true, header + formatLineBlockWidth(lines, winStart, winEnd, width)
@@ -920,7 +917,6 @@ func grepWithRG(
 ) ([]grepHit, error) {
 	res, err := runRG(ctx, rgBin, root, pattern, scopes, fixed, tests, ignore)
 	if res.ExitCode == 2 && !fixed {
-		// Retry invalid regex patterns (such as bare parentheses) as literal strings.
 		res, err = runRG(ctx, rgBin, root, pattern, scopes, true, tests, ignore)
 	}
 	if res.ExitCode == 1 {

@@ -23,7 +23,6 @@ const (
 
 // syncHistory is step 7; a repository without commits or without git records an empty head and no error.
 func (idx *Index) syncHistory(ctx context.Context, opts SyncOptions, report *SyncReport) {
-	// The two reads are independent git processes, so they run side by side: every graph query waits on both.
 	dirty, statusDone := false, make(chan struct{})
 	go func() {
 		defer close(statusDone)

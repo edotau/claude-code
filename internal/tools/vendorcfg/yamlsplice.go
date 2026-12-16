@@ -67,7 +67,7 @@ func (y *yamlSplicer) set(path []string, v any) error {
 		return err
 	}
 	if !replacing {
-		start = end // insert after the last entry, at its indentation
+		start = end
 		if end > 0 && y.src[end-1] != '\n' {
 			text = "\n" + text
 		}

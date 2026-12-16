@@ -32,8 +32,7 @@ type typedLoad struct {
 	implements []graph.Edge
 	all        bool
 	context    string
-	// syntax holds re-extracted facts of files the checker rejected, keyed by path.
-	syntax map[string]extract.FileFacts
+	syntax     map[string]extract.FileFacts
 }
 
 // typedPass is steps 4-6: re-type packages whose sources changed, then importers of any package whose API changed.
@@ -100,7 +99,6 @@ func (idx *Index) fallbackFacts(ctx context.Context, load typedLoad) map[string]
 			if err != nil || extractor == nil {
 				continue
 			}
-			// A parse error still returns the facts the extractor recovered; the file is then marked unparsed.
 			found, err := extractor.Extract(ctx, idx.root, rel, idx.module, src)
 			found.Unparsed = found.Unparsed || err != nil
 			facts[rel] = found
@@ -279,7 +277,6 @@ func writeTyped(ctx context.Context, tx *sql.Tx, load typedLoad, current map[str
 		}
 		pkg, loaded := load.packages[dir]
 		if !loaded {
-			// The loader returned nothing for this directory; stamp the attempt so it is not retried every sync.
 			_, err = tx.ExecContext(ctx, "UPDATE packages SET src_hash = ?, typed = 0 WHERE node = ?", current[dir], pkgRef.id)
 		} else {
 			err = w.writeTypedPackage(pkgRef.id, pkg, current[dir], load.syntax)

@@ -8,13 +8,11 @@ import (
 	"github.com/edotau/claude-code/internal/core/capability"
 )
 
+// Tool names: list installed browsers, probe a local CDP port, and open a URL in a browser.
 const (
-	// ToolNameStatus lists installed browsers detected on the host.
 	ToolNameStatus = "browser.status"
-	// ToolNameProbe checks whether a local Chrome DevTools Protocol port is reachable.
-	ToolNameProbe = "browser.probe"
-	// ToolNameOpen launches a URL in the detected or requested browser.
-	ToolNameOpen = "browser.open"
+	ToolNameProbe  = "browser.probe"
+	ToolNameOpen   = "browser.open"
 )
 
 // StatusTool adapts Detect to capability.FunctionTool.

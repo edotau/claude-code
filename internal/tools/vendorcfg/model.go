@@ -18,18 +18,18 @@ const (
 // Config is the vendor-neutral configuration; secrets appear only as env-variable names, never as values.
 type Config struct {
 	Schema         int                   `json:"schema"`
-	Agent          route.AgentID         `json:"agent,omitempty"` // the codec that decoded it; "pi" for the pi runner
+	Agent          route.AgentID         `json:"agent,omitempty"`
 	Model          route.ModelID         `json:"model,omitempty"`
 	Effort         route.Effort          `json:"effort,omitempty"`
-	Provider       route.ProviderID      `json:"provider,omitempty"` // the vendor's name for the endpoint, as written
+	Provider       route.ProviderID      `json:"provider,omitempty"`
 	BaseURL        string                `json:"base_url,omitempty"`
-	APIKeyEnv      string                `json:"api_key_env,omitempty"` // the variable holding the token
+	APIKeyEnv      string                `json:"api_key_env,omitempty"`
 	PlansDirectory string                `json:"plans_directory,omitempty"`
 	Env            map[string]string     `json:"env,omitempty"`
-	MCPServers     []MCPServer           `json:"mcp_servers,omitempty"` // sorted by Name after Decode
-	Hooks          map[string][]HookRule `json:"hooks,omitempty"`       // key = the vendor's event name
+	MCPServers     []MCPServer           `json:"mcp_servers,omitempty"`
+	Hooks          map[string][]HookRule `json:"hooks,omitempty"`
 	Features       map[string]any        `json:"features,omitempty"`
-	Extra          map[string]any        `json:"extra,omitempty"` // vendor-only top-level keys, written back only to Agent
+	Extra          map[string]any        `json:"extra,omitempty"`
 }
 
 // MCPServer is one MCP server entry; Transport is stdio, http or sse.

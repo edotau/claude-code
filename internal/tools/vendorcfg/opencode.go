@@ -153,20 +153,14 @@ func opencodeServerEncode(prev map[string]any, s MCPServer) (map[string]any, []l
 	return merged(prev, fields), items
 }
 
-// OpencodeRoute is one routed OpenAI-compatible endpoint an inline OpenCode config names.
+// OpencodeRoute is one routed endpoint: Provider id, Base URL, KeyEnv bearer variable name, Model, Models, Effort.
 type OpencodeRoute struct {
-	// Provider is the id used in model references (provider/model).
 	Provider string
-	// Base is the endpoint base URL.
-	Base string
-	// KeyEnv names the environment variable holding the bearer token; the value never enters the config.
-	KeyEnv string
-	// Model is the default model; "" leaves the root model to OpenCode.
-	Model string
-	// Models lists every model id the provider serves; Model is added when missing.
-	Models []string
-	// Effort is the reasoning effort for the build and plan agents; "" sets none.
-	Effort route.Effort
+	Base     string
+	KeyEnv   string
+	Model    string
+	Models   []string
+	Effort   route.Effort
 }
 
 // Wire-native OpenCode v2 provider IDs; WireOpenAI keeps "claude-code" for config compatibility.

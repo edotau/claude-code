@@ -21,12 +21,13 @@ import (
 	"github.com/edotau/claude-code/internal/store/statefile"
 )
 
+// Bench ledger glob and writer package; the default convergence band is +/-1.50% and the regression alert +3.00%.
 const (
 	BenchLedgerPattern = "benchmarks/*/*.json"
 	BenchWriterPackage = "github.com/edotau/claude-code/internal/tools/analyze"
 
-	defaultDeltaBPS      = 150 // +/-1.50% convergence band
-	defaultMaxRegressBPS = 300 // +3.00% regression alert threshold
+	defaultDeltaBPS      = 150
+	defaultMaxRegressBPS = 300
 	maxBenchCount        = 10
 	defaultBenchCount    = 6
 	significanceAlpha    = 0.05
