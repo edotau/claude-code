@@ -27,11 +27,11 @@ type Drift struct {
 	Name, Reason string
 }
 
-// Render builds every generated template; a placeholder says what belongs in its field.
+// Render builds every generated template; a placeholder names its field and a render error shows in the file.
 func Render() []File {
 	var handback bytes.Buffer
 	if err := json.Indent(&handback, []byte(spawn.HandbackShape()), "", "  "); err != nil {
-		handback.Reset() // HandbackShape is always one JSON object; show it unindented rather than drop the template
+		handback.Reset()
 		handback.WriteString(spawn.HandbackShape())
 	}
 	brief := subagents.Brief{
@@ -47,7 +47,7 @@ func Render() []File {
 		OnBlock:   "<what to report on a missing credential, a red check, an unowned file or a missing dependency>",
 	}
 	briefText, err := brief.Render()
-	if err != nil { // the placeholders fill every required field; an error shows in the file and trips the drift check
+	if err != nil {
 		briefText = err.Error()
 	}
 	report := memo.Report{
