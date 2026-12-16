@@ -75,7 +75,7 @@ type Hit struct {
 	Site  string   `json:"site,omitempty"`
 }
 
-// Result is the one answer type for every Op.
+// Result is the one answer type for every Op; Surfaces is what impact reaches.
 type Result struct {
 	Schema     int          `json:"schema"`
 	Op         Op           `json:"op"`
@@ -91,7 +91,7 @@ type Result struct {
 	Overlaps   []Overlap    `json:"overlaps,omitempty"`
 	Chunks     []Chunk      `json:"chunks,omitempty"`
 	Slices     []CodeSlice  `json:"slices,omitempty"`
-	Surfaces   []Surface    `json:"surfaces,omitempty"` // impact: declared surfaces the targets reach
+	Surfaces   []Surface    `json:"surfaces,omitempty"`
 	Unresolved []string     `json:"unresolved,omitempty"`
 	More       int          `json:"more,omitempty"`
 	Notes      []string     `json:"notes,omitempty"`
