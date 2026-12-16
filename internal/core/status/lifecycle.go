@@ -40,10 +40,10 @@ func (s GateStatus) IsValid() bool { return s == GateOpen || s == GateAnswered |
 // LaneStatus is where a worktree lane stands outside the land queue.
 type LaneStatus string
 
-// Lane statuses.
+// Lane statuses; ready means build, vet and review are done.
 const (
 	LaneOpen    LaneStatus = "open"
-	LaneReady   LaneStatus = "ready" // build, vet and review are done
+	LaneReady   LaneStatus = "ready"
 	LaneRemoved LaneStatus = "removed"
 )
 

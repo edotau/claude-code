@@ -3,13 +3,13 @@ package status
 // DispatchStatus is where one dispatch, hop result, envelope, event or tree row stands.
 type DispatchStatus string
 
-// Dispatch statuses.
+// Dispatch statuses; failed carries an error kind and budget, lost means the process left no terminal record.
 const (
 	DispatchRunning  DispatchStatus = "running"
-	DispatchOK       DispatchStatus = "ok"       // ran to its end and answered
-	DispatchFailed   DispatchStatus = "failed"   // see the error kind and the budget
-	DispatchCanceled DispatchStatus = "canceled" // stopped on request
-	DispatchLost     DispatchStatus = "lost"     // the process is gone and left no terminal record
+	DispatchOK       DispatchStatus = "ok"
+	DispatchFailed   DispatchStatus = "failed"
+	DispatchCanceled DispatchStatus = "canceled"
+	DispatchLost     DispatchStatus = "lost"
 )
 
 // IsValid reports one of the five values.
@@ -46,7 +46,7 @@ func (s DispatchStatus) CanMoveTo(next DispatchStatus) bool {
 // ErrorKind says how a dispatch or an upstream call failed.
 type ErrorKind string
 
-// Error kinds.
+// Error kinds; context means the prompt did not fit the model's context window.
 const (
 	ErrAuth      ErrorKind = "auth"
 	ErrRateLimit ErrorKind = "rate_limit"
@@ -57,7 +57,7 @@ const (
 	ErrCanceled  ErrorKind = "canceled"
 	ErrUsage     ErrorKind = "usage"
 	ErrSchema    ErrorKind = "schema"
-	ErrContext   ErrorKind = "context" // the prompt did not fit the model's context window
+	ErrContext   ErrorKind = "context"
 )
 
 // IsValid reports one of the ten values.
