@@ -172,7 +172,7 @@ describe('agent line: roster type, then `<model>: <task>`, no dot separators', (
       formatDispatchRow({ id: 'd1', agent: 'opencode', model, provider: 'databricks', task: 'Goal: split the walker', status: 'running', age: '3m23s' }, false, 72),
     ].map(line => line.trimEnd())
     expect(screen).toEqual([
-      'Explore   databricks-claude-opus-5-5: Reading dispatch eval.go  211,021 tokens  3m23s',
+      'Explore   databricks-claude-opus-5-5: Reading dispatch eval.go  211.0k tokens  3m23s',
       'opencode  databricks-claude-opus-5-5: Reviewing overlap.go diff',
       'Explore   Run make test',
       '○ claude    databricks-claude-opus-5-5: Run make test              3m23s',

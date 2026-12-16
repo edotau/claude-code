@@ -2,7 +2,8 @@
 // `.runtime/agent-names/` receipt persistence consumed by `bin/.hookd --subagent-statusline`.
 
 import {
-  cellLen, clipCells, isObject, num, str, utf8Bytes, type AgentRowLine, type Host, type JsonObject, type Result,
+  cellLen, clipCells, formatCompactTokens, isObject, num, str, utf8Bytes, type AgentRowLine, type Host, type JsonObject,
+  type Result,
 } from '../shared/host'
 
 export type SubagentRowMode = 'native' | 'legacy' | 'off'
@@ -129,7 +130,7 @@ export const formatAgentRowBody = (
   now: number,
   width?: number,
 ): string => {
-  const left = `${typeColumn(agentType)}${label}${tokens > 0 ? `  ${tokens.toLocaleString('en-US')} tokens` : ''}`
+  const left = `${typeColumn(agentType)}${label}${tokens > 0 ? `  ${formatCompactTokens(tokens)} tokens` : ''}`
   return alignRight(left, startedAt > 0 ? formatAge(now - startedAt) : '', width)
 }
 
