@@ -21,14 +21,11 @@ const prefacePartialBytes = 4000
 // TakeoverNote says why a takeover was unusual; empty means the prior was cut off by a stall, idle or deadline limit.
 type TakeoverNote string
 
-// Takeover notes; each reports, none refuses.
+// Takeover notes (each reports, none refuses): prior still running, prior ended ok, or prior failed with no limit hit.
 const (
-	// TakeoverPriorRunning is a prior whose record still says running.
 	TakeoverPriorRunning TakeoverNote = "prior_running"
-	// TakeoverPriorOK is a prior that ended ok.
-	TakeoverPriorOK TakeoverNote = "prior_ok"
-	// TakeoverNoCutoff is a prior that failed or was canceled without hitting a limit.
-	TakeoverNoCutoff TakeoverNote = "no_cutoff"
+	TakeoverPriorOK      TakeoverNote = "prior_ok"
+	TakeoverNoCutoff     TakeoverNote = "no_cutoff"
 )
 
 // Takeover runs a successor that inherits prior's workdir, lane and session, prefaced by where prior stopped.

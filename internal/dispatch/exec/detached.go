@@ -22,27 +22,26 @@ import (
 	"github.com/edotau/claude-code/internal/proxy/daemon"
 )
 
+// Detached limits; maxTrackedDetached caps finished entries kept in daemon memory, and active runs are never evicted.
 const (
-	// maxTrackedDetached caps finished entries retained in daemon memory; active runs are never evicted.
 	maxTrackedDetached   = 256
 	detachedRecordWait   = 2 * time.Second
 	detachedCancelGrace  = 10 * time.Second
 	detachedFallbackPoll = 250 * time.Millisecond
 )
 
+// detachedEntry is one tracked run; owner is the host session that started it.
 type detachedEntry struct {
-	info daemon.DetachedInfo
-	// owner is the host session that started the run.
+	info  daemon.DetachedInfo
 	owner string
 	cmd   *exec.Cmd
 	done  chan struct{}
 }
 
-// DetachedManager supervises daemon-owned background dispatches and wakes Wait callers without disk polling.
+// DetachedManager supervises daemon-owned background dispatches; onEnd (nil: none) hears each end.
 type DetachedManager struct {
-	exe string
-	dir string
-	// onEnd is told of each run's end; nil tells no one.
+	exe     string
+	dir     string
 	onEnd   func(owner string, run daemon.DetachedInfo)
 	mu      sync.Mutex
 	entries map[ids.DispatchID]*detachedEntry
