@@ -1,7 +1,6 @@
 package agents
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -16,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/lane"
@@ -25,6 +23,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tui"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -84,7 +83,7 @@ func runAgentsDashboard(ctx context.Context, args []string, streams verb.IO) int
 	}
 	board := tui.NewDashboard(streams.Out)
 	var err error
-	if !ansi.IsTTY(streams.Out) {
+	if out, ok := streams.Out.(*os.File); !ok || !textx.IsTerminal(out.Fd()) {
 		snap, _ := fetch(ctx)
 		err = board.RenderOnce(snap)
 	} else {
@@ -354,51 +353,6 @@ func followDispatchOutput(dir string, reader *tree.Reader) tui.DetailFunc {
 		}
 		return row.Dispatch.PartialOutput
 	}
-}
-
-func tailDispatchEvents(path string) []string {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = f.Close() }()
-	var text strings.Builder
-	var lines []string
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
-	for sc.Scan() {
-		var env event.StreamEnvelope
-		if json.Unmarshal(sc.Bytes(), &env) != nil {
-			continue
-		}
-		lines = appendStreamPreview(lines, &text, env)
-	}
-	if sc.Err() != nil {
-		return nil
-	}
-	if s := strings.TrimSpace(text.String()); s != "" {
-		lines = append(lines, strings.Split(s, "\n")...)
-	}
-	if len(lines) > followTailLines {
-		lines = lines[len(lines)-followTailLines:]
-	}
-	return lines
-}
-
-func appendStreamPreview(lines []string, text *strings.Builder, env event.StreamEnvelope) []string {
-	switch env.Kind {
-	case subagents.StreamText:
-		text.WriteString(env.Text)
-	case subagents.StreamToolUse:
-		if s := strings.TrimSpace(text.String()); s != "" {
-			lines = append(lines, strings.Split(s, "\n")...)
-			text.Reset()
-		}
-		lines = append(lines, "[tool] "+env.ToolName)
-	case subagents.StreamStatus, subagents.StreamError:
-		lines = append(lines, "["+env.Kind+"] "+strings.TrimSpace(env.Text))
-	}
-	return lines
 }
 
 // dashboardLanes lists the lanes of the repository holding the working directory; outside one it returns a note.

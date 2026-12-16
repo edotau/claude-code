@@ -447,3 +447,48 @@ func writeDispatchTextResult(w io.Writer, preview dispatchPreview, res dispatche
 	}
 	verb.WriteLine(w, cmp.Or(c.Answer, c.PartialOutput))
 }
+
+func tailDispatchEvents(path string) []string {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	var text strings.Builder
+	var lines []string
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	for sc.Scan() {
+		var env event.StreamEnvelope
+		if json.Unmarshal(sc.Bytes(), &env) != nil {
+			continue
+		}
+		lines = appendStreamPreview(lines, &text, env)
+	}
+	if sc.Err() != nil {
+		return nil
+	}
+	if s := strings.TrimSpace(text.String()); s != "" {
+		lines = append(lines, strings.Split(s, "\n")...)
+	}
+	if len(lines) > followTailLines {
+		lines = lines[len(lines)-followTailLines:]
+	}
+	return lines
+}
+
+func appendStreamPreview(lines []string, text *strings.Builder, env event.StreamEnvelope) []string {
+	switch env.Kind {
+	case subagents.StreamText:
+		text.WriteString(env.Text)
+	case subagents.StreamToolUse:
+		if s := strings.TrimSpace(text.String()); s != "" {
+			lines = append(lines, strings.Split(s, "\n")...)
+			text.Reset()
+		}
+		lines = append(lines, "[tool] "+env.ToolName)
+	case subagents.StreamStatus, subagents.StreamError:
+		lines = append(lines, "["+env.Kind+"] "+strings.TrimSpace(env.Text))
+	}
+	return lines
+}
