@@ -4,14 +4,14 @@ package loss
 // Kind says what happened to one value the target could not hold as given.
 type Kind string
 
-// Loss kinds.
+// Loss kinds: left out, weakened, kept as extras, printed as a patch, comments lost, or no form exists.
 const (
-	Dropped     Kind = "dropped"      // the target has no place for it; it was left out
-	Degraded    Kind = "degraded"     // written in a weaker form, named in Detail
-	Extra       Kind = "extra"        // a vendor-only key kept under extras, not portable
-	NotWritten  Kind = "not_written"  // the target file belongs to the vendor or the user; printed as a patch
-	CommentLost Kind = "comment_lost" // comments or formatting did not survive the transcode
-	Unsupported Kind = "unsupported"  // no form exists and leaving it out would change the meaning
+	Dropped     Kind = "dropped"
+	Degraded    Kind = "degraded"
+	Extra       Kind = "extra"
+	NotWritten  Kind = "not_written"
+	CommentLost Kind = "comment_lost"
+	Unsupported Kind = "unsupported"
 )
 
 // IsValid reports one of the six values.
@@ -23,12 +23,12 @@ func (k Kind) IsValid() bool {
 	return false
 }
 
-// Loss is one value that did not carry across unchanged.
+// Loss is one value that did not carry across unchanged, by target Vendor, source Path (hooks[2]), Kind and Detail.
 type Loss struct {
-	Vendor string `json:"vendor"` // the agent whose config, or the wire whose message, is the target
-	Path   string `json:"path"`   // where in the source it sat, such as hooks[2] or permissions.ask
+	Vendor string `json:"vendor"`
+	Path   string `json:"path"`
 	Kind   Kind   `json:"kind"`
-	Detail string `json:"detail,omitempty"` // what was written or why not
+	Detail string `json:"detail,omitempty"`
 }
 
 // Report lists every loss of one encode or translation; it informs and never refuses.
