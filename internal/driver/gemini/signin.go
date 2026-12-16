@@ -10,8 +10,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// SignIn reports whether agy holds a login. agy has no status verb, so the OAuth token file's existence stands in;
-// the file is only stat-ed, never opened.
+// SignIn reports whether agy holds a login by stat-ing its OAuth token file, since agy has no status verb.
 func (d *Driver) SignIn(_ context.Context) (subagents.SignIn, error) {
 	out := subagents.SignIn{Schema: subagents.SignInSchema, Agent: route.AgentGemini}
 	bin := agyBinary()
