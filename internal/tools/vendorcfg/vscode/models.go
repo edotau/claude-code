@@ -191,7 +191,7 @@ func buildVSCodeModelsForSurface(
 			continue // AI Gateway endpoints expose only Gemini models
 		}
 		rec := vscodeModelRecord{
-			ModelID: id, Name: id, Wire: string(clientWire), Path: wirePath, ToolCalling: true,
+			ModelID: id, Name: cmp.Or(string(m.Served), id), Wire: string(clientWire), Path: wirePath, ToolCalling: true,
 			Vision: isVisionFamily(family),
 		}
 		if cat != nil {
