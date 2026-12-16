@@ -41,13 +41,13 @@ func (a Action) Valid() bool {
 	}
 }
 
-// Entry accepts sanitized identifiers and metadata, never credentials, bodies, command output or raw errors.
+// Entry accepts sanitized identifiers and metadata (Subject is a secret's name, never its value), never credentials.
 type Entry struct {
 	Schema    int               `json:"schema"`
 	Timestamp time.Time         `json:"at"`
 	Action    Action            `json:"action"`
 	Actor     string            `json:"actor"`
-	Subject   string            `json:"subject"` // A secret's name, never its value.
+	Subject   string            `json:"subject"`
 	Detail    map[string]string `json:"detail,omitempty"`
 	Trace     ids.DispatchID    `json:"trace,omitempty"`
 }
