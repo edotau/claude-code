@@ -19,13 +19,13 @@ const (
 	optCLIProfile  = "cli_profile"
 )
 
-// ProfileInfo describes one Databricks profile without any secret value; only presence flags are reported.
+// ProfileInfo describes one Databricks profile (Name is the config section, RegistryID the match); no secrets.
 type ProfileInfo struct {
-	Name            string          `json:"name"`               // the ~/.databrickscfg section name
-	RegistryID      route.ProfileID `json:"registry,omitempty"` // the registry profile id, when one matches
+	Name            string          `json:"name"`
+	RegistryID      route.ProfileID `json:"registry,omitempty"`
 	Host            string          `json:"host,omitempty"`
 	Auth            reach.AuthKind  `json:"auth,omitempty"`
-	AuthType        string          `json:"auth_type,omitempty"` // the config file's auth_type key, verbatim
+	AuthType        string          `json:"auth_type,omitempty"`
 	Billing         meter.Billing   `json:"billing,omitempty"`
 	HasClientID     bool            `json:"has_client_id,omitempty"`
 	HasClientSecret bool            `json:"has_client_secret,omitempty"`

@@ -123,7 +123,6 @@ func matchHostOrProfile(reg *registry.Registry, raw string) (string, error) {
 }
 
 func resolveEnvProfile(reg *registry.Registry, profile string) (registry.ProviderSpec, registry.ProfileSpec, error) {
-	// Authentication can retry principals within a workspace, never switch workspaces.
 	if profile == "" {
 		profile = "default"
 	}

@@ -71,15 +71,11 @@ const DefaultCheckCacheTTL = 5 * time.Minute
 // checkWorkers bounds how many workspace profiles CheckAllWith probes at once.
 const checkWorkers = 4
 
-// CheckOptions tunes one check run; the zero value reuses fresh listings and keeps any OAuth cooldown hold.
+// CheckOptions tunes one check run (cache TTL, refresh, no-cache, OAuth cooldown retry); zero reuses fresh listings.
 type CheckOptions struct {
-	// ForceRefresh skips the listing cache and allows the one-shot OAuth cooldown retry.
-	ForceRefresh bool
-	// CacheTTL is the listing reuse window; zero selects DefaultCheckCacheTTL unless NoCache is set.
-	CacheTTL time.Duration
-	// NoCache always fetches listings live without clearing an OAuth cooldown hold.
-	NoCache bool
-	// CooldownRetry clears a cooling-down OAuth hold and tries one live refresh, as an explicit check asks.
+	ForceRefresh  bool
+	CacheTTL      time.Duration
+	NoCache       bool
 	CooldownRetry bool
 }
 
@@ -235,7 +231,6 @@ func (c *checker) profile(ctx context.Context, prov registry.ProviderSpec, prof 
 	wg.Wait()
 	if prof.Auth == reach.AuthOAuth && host != "" &&
 		oauthStatus.Health == reach.HealthUnconfigured && spStatus.Health != reach.HealthOK {
-		// An oauth workspace with no healthy SP and no stored sign-in needs an interactive login.
 		oauthStatus = AuthStatus{Configured: true, Health: reach.HealthNeedsLogin, Error: auth.ErrNeedsLogin.Error()}
 	}
 	res.SP = spStatus
@@ -301,7 +296,6 @@ func (c *checker) probe(
 ) (auth.Token, AuthStatus) {
 	tok, err := c.acq.AcquireForAuth(ctx, prov, prof, kind)
 	if c.retry && err != nil && kind == reach.AuthOAuth && strings.Contains(err.Error(), "cooling down") {
-		// One-shot refresh only on an explicit check: a routine run keeps the hold so /oidc/v1/token is not spammed.
 		_ = c.acq.ForgetOAuth(ctx, prof)
 		tok, err = c.acq.AcquireForAuth(ctx, prov, prof, kind)
 	}
