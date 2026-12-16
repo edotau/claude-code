@@ -24,11 +24,11 @@ const (
 	maxLine     = 16 << 20
 )
 
-// Session is one running headless claude process; it implements subagents.SessionHandle.
+// Session is one headless claude process (subagents.SessionHandle); ctrl is set only in spec.Live mode.
 type Session struct {
 	spec     subagents.LaunchSpec
 	cmd      *exec.Cmd
-	ctrl     *controller // non-nil in spec.Live stream-json input mode
+	ctrl     *controller
 	stderr   *tailBuffer
 	events   chan subagents.StreamMsg
 	done     chan struct{}
@@ -43,7 +43,7 @@ type Session struct {
 	sawDone  bool
 	final    line
 	parseErr error
-	stopWhy  error // set when we ended the process: context.Canceled or context.DeadlineExceeded
+	stopWhy  error
 	comp     subagents.Completion
 }
 
@@ -89,7 +89,7 @@ func (s *Session) stop(why error) {
 	case <-s.done:
 	case <-time.After(killGrace):
 	}
-	_ = proc.SignalGroup(s.cmd.Process, true) // reaches descendants that outlive the leader
+	_ = proc.SignalGroup(s.cmd.Process, true)
 }
 
 // run reads stdout to EOF, waits for the process and publishes the completion.
@@ -102,10 +102,10 @@ func (s *Session) run(out io.Reader) {
 	}
 	scanErr := sc.Err()
 	if scanErr != nil {
-		_, _ = io.Copy(io.Discard, out) // keep the child from blocking on a full pipe
+		_, _ = io.Copy(io.Discard, out)
 	}
 	waitErr := s.cmd.Wait()
-	_ = proc.SignalGroup(s.cmd.Process, true) // descendants may still hold the group after the leader exits
+	_ = proc.SignalGroup(s.cmd.Process, true)
 	if s.ctrl != nil {
 		_ = s.ctrl.Close(waitErr)
 	}
@@ -150,7 +150,7 @@ func (s *Session) handle(raw []byte) {
 		case s.events <- m:
 		case <-s.stopping:
 			return
-		default: // a consumer that does not drain loses events, never blocks the process
+		default:
 		}
 	}
 }
