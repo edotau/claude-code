@@ -160,7 +160,7 @@ func piServedName(reg *registry.Registry, e reach.ReachEntry) string {
 	if !ok {
 		return string(e.Model)
 	}
-	return string(registry.ServedModelFor(spec, prof, e.Model))
+	return string(registry.ServedInProfile(spec, prof, e.Model, listedModels(string(e.Provider.Login(e.Profile)))))
 }
 
 // piEnv is the caller's env, then each harness entry it leaves unset, with the launch token replacing any earlier one.
