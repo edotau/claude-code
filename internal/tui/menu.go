@@ -13,10 +13,9 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
+// DefaultGroup heads Items with no group; MaxMenuWidth caps rendered line width.
 const (
-	// DefaultGroup is used when an Item omits an explicit group heading.
-	DefaultGroup = "COMMANDS"
-	// MaxMenuWidth is the hard upper bound on rendered menu line width.
+	DefaultGroup  = "COMMANDS"
 	MaxMenuWidth  = DefaultWidth
 	rowIndent     = "  "
 	colGap        = "  "
@@ -121,7 +120,7 @@ func RenderMenuWithTheme(items []Item, width int, theme ansi.Theme) string {
 	}
 	limit := clampWidth(width, MaxMenuWidth, MaxMenuWidth)
 	cmdWidth := commandWidth(items, limit, len(rowIndent))
-	last, row := float64(max(len(items)-1, 1)), 0 // each command takes its row's colour down the gradient
+	last, row := float64(max(len(items)-1, 1)), 0
 	var b strings.Builder
 	for i, sec := range sections {
 		if i > 0 {
@@ -169,7 +168,7 @@ func RenderNumbered(items []Item, width int, theme ansi.Theme) string {
 	}
 	limit := clampWidth(width, MaxMenuWidth, MaxMenuWidth)
 	numWidth := len(strconv.Itoa(len(items)))
-	prefixLen := len(rowIndent) + numWidth + 3 // "  [N] "
+	prefixLen := len(rowIndent) + numWidth + 3
 	cmdWidth := commandWidth(items, limit, prefixLen)
 	var b strings.Builder
 	lastGroup := ""

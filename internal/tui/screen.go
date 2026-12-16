@@ -21,8 +21,7 @@ const (
 	escShowCursor     = "\x1b[?25h"
 )
 
-// Screen manages terminal escape sequences and theme output for a target io.Writer.
-// All control escape helpers are no-ops when !ansi.ColorEnabled(Out).
+// Screen manages terminal escape sequences and theme output for Out; its escape helpers do nothing without color.
 type Screen struct {
 	Out   io.Writer
 	Width int
