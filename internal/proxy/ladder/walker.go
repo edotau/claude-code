@@ -22,12 +22,13 @@ import (
 	"github.com/edotau/claude-code/internal/proxy/upstream"
 )
 
+// Walk limits, holds and refusal reasons; shortLimitWait caps a replay wait, deprecatedHold outlasts hiding listings.
 const (
 	defaultMaxTries = 8
 	maxBufferedBody = 64 << 20
 	unservedHold    = 24 * time.Hour
-	shortLimitWait  = 10 * time.Second    // the longest a short subscription limit is waited out before its replay
-	deprecatedHold  = 30 * 24 * time.Hour // listings hide a deprecated model, so no call would renew a shorter mark
+	shortLimitWait  = 10 * time.Second
+	deprecatedHold  = 30 * 24 * time.Hour
 	reasonRefused   = "refused"
 	reasonCooldown  = "cooldown"
 )
@@ -67,61 +68,46 @@ type StateRecorder interface {
 	MarkModelCooldown(login route.LoginID, model route.ModelID, statusCode int, reason string, until time.Time) error
 }
 
-// Config wires a Walker; Codecs and Sender are required, the recorders are optional.
+// Config wires a Walker; Codecs and Sender are required, and a nil hook or recorder takes its default or is skipped.
 type Config struct {
-	Codecs  *dialect.Registry
-	Sender  Sender
-	Ledger  UsageSink
-	Quota   QuotaRecorder
-	State   StateRecorder
-	Billing func(route.LoginID) meter.Billing
-	// Subscription reads the billing rules' utilization bars per answer, so a changed overlay needs no restart;
-	// nil takes the defaults.
+	Codecs       *dialect.Registry
+	Sender       Sender
+	Ledger       UsageSink
+	Quota        QuotaRecorder
+	State        StateRecorder
+	Billing      func(route.LoginID) meter.Billing
 	Subscription func() meter.SubscriptionPolicy
-	// Snapshot runs once at the start of Serve and returns the Config the whole walk uses, so every hook of one
-	// request reads the same registry and catalog; nil walks with this Config as is.
-	Snapshot func(context.Context) Config
-	// Profiles is sent with each hop so the caller resolves its endpoint from the same snapshot; nil uses the caller's.
-	Profiles upstream.Profiles
-	MaxTries int
-	Now      func() time.Time
-	OnError  func(error) // bookkeeping failures (ledger, quota, state); never fails the call
-	// Served maps a hop's catalog model to the id its provider serves (registry.ServedModel); nil sends it as is.
-	Served func(route.Resolved) route.ModelID
-	// Surface resolves a proxied hop's upstream endpoint surface when target.Surface is SurfaceProxy.
-	Surface func(route.Resolved) route.Surface
-	// Thinking names the thinking shapes a hop's model accepts (the catalog's ModelMeta.Thinking); nil changes nothing.
-	Thinking func(route.Resolved) route.ThinkingMode
-	// MaxOutput is a hop model's output-token cap (ModelMeta.MaxOutput); nil or 0 relays the asked limit.
-	MaxOutput func(route.Resolved) int
-	// SchemaDrop names tool-schema keywords a hop's model rejects (ModelMeta.SchemaDrop); nil changes nothing.
-	SchemaDrop func(route.Resolved) []string
-	// ContentParts says a hop's model answers with content as typed parts (ModelMeta.ContentParts); nil relays as sent.
+	Snapshot     func(context.Context) Config
+	Profiles     upstream.Profiles
+	MaxTries     int
+	Now          func() time.Time
+	OnError      func(error)
+	Served       func(route.Resolved) route.ModelID
+	Surface      func(route.Resolved) route.Surface
+	Thinking     func(route.Resolved) route.ThinkingMode
+	MaxOutput    func(route.Resolved) int
+	SchemaDrop   func(route.Resolved) []string
 	ContentParts func(route.Resolved) bool
-	// TextCalls says a hop's model may write a tool call as text (ModelMeta.TextCalls); nil makes no call from text.
-	TextCalls func(route.Resolved) bool
-	// OnUnserved runs when the upstream classifies a model call as deprecated or unserved; nil skips matrix updates.
-	OnUnserved func(route.Resolved, *upstream.CallError)
-	// OnLimitHit runs on every 429 or quota answer, report-only, so real limit shapes get recorded; nil skips it.
-	OnLimitHit func(route.Resolved, *upstream.CallError)
+	TextCalls    func(route.Resolved) bool
+	OnUnserved   func(route.Resolved, *upstream.CallError)
+	OnLimitHit   func(route.Resolved, *upstream.CallError)
 }
 
 // Walker serves calls; it is safe for concurrent use.
 type Walker struct{ cfg Config }
 
-// Call is one client request; Body is in Wire and is never logged.
+// Call is one client request; Body is in Wire and never logged, Try is the token's dispatch try (0 unknown).
 type Call struct {
-	ID       string
-	Wire     route.Wire
-	Body     []byte
-	Header   http.Header
-	Stream   bool
-	Plan     route.RoutePlan
-	Agent    route.AgentID
-	Dispatch ids.DispatchID
-	Try      int // the dispatch's try the caller's token names; 0 when unknown
-	Session  string
-	// AgentType is the roster agent type a warm worker names for the turn; empty when the caller sent none.
+	ID        string
+	Wire      route.Wire
+	Body      []byte
+	Header    http.Header
+	Stream    bool
+	Plan      route.RoutePlan
+	Agent     route.AgentID
+	Dispatch  ids.DispatchID
+	Try       int
+	Session   string
 	AgentType string
 }
 
@@ -230,7 +216,7 @@ func (w *Walker) walk(ctx context.Context, call Call, src dialect.Codec, out *cl
 			return nil
 		}
 		if w.apiRefused(hop.Route, last) {
-			refused = last // billing rule 7: the client reads Anthropic's own message when no later hop serves
+			refused = last
 		}
 		if reminted == nil {
 			reminted, waited = map[string]bool{}, map[string]bool{}
@@ -247,7 +233,7 @@ func (w *Walker) walk(ctx context.Context, call Call, src dialect.Codec, out *cl
 		return &upstream.CallError{Kind: upstream.ErrUpstream, Reason: reasonCooldown, StatusCode: http.StatusServiceUnavailable}
 	}
 	if refused != nil && tried != route.ProviderAnthropic {
-		return refused // rules 2-6 keep the last Anthropic answer; only another provider's failure yields to it
+		return refused
 	}
 	return last
 }
@@ -275,8 +261,7 @@ func (w *Walker) metered(t route.Resolved) bool {
 	return t.Provider != route.ProviderMagnitude && w.bills(t).Charged()
 }
 
-// skipMetered records a metered hop as skipped, unsent, in a session on a subscription login: a failure there never
-// moves the session to a metered login (D1); the hold is recorded and the client gets the error.
+// skipMetered records a metered hop as skipped, unsent, in a subscription session, so a failure never moves it (D1).
 func (w *Walker) skipMetered(t route.Resolved, onSub bool, res *Result) bool {
 	if !onSub || !w.metered(t) {
 		return false
@@ -381,7 +366,7 @@ func (w *Walker) after(
 	}
 	switch rule {
 	case meter.BillingRuleHold, meter.BillingRuleAuth, meter.BillingRuleAPI:
-		return stepNext // the rule moved the login's traffic; x-should-retry: false must not strand this request
+		return stepNext
 	}
 	return stepStop
 }
@@ -409,7 +394,6 @@ func (w *Walker) attempt(
 		if ce.Message != "" {
 			sum.Error = cmp.Or(ce.Reason, string(ce.Kind)) + ": " + ce.Message
 		}
-		// A failure after the upstream answered has no status of its own; keep the one the upstream sent.
 		if ce.StatusCode != 0 {
 			sum.StatusCode = ce.StatusCode
 		}
@@ -458,7 +442,7 @@ func (w *Walker) exchange(
 		usage, relayed, firstAt, ce = relayBuffered(src, dst, resp, out, plain, w.cfg.Now, tools...)
 	}
 	res.Usage = mergeUsage(res.Usage, usage)
-	if ce == nil && w.subscription(target) { // after the relay, so a stored reading never delays the first byte
+	if ce == nil && w.subscription(target) {
 		limits := upstream.ReadSubscription(resp.Header, w.cfg.Now())
 		w.noteSubscription(target, target.Model, meter.SubscriptionAnswer{Limits: limits})
 	}
@@ -602,7 +586,7 @@ func (w *Walker) noteFailure(t route.Resolved, ce *upstream.CallError) int {
 	if ce.Kind == upstream.ErrUnserved {
 		hold := unservedHold
 		if ce.Reason == upstream.ReasonDeprecated && namesModel(ce.Message, t) {
-			hold = deprecatedHold // only when the provider's text names this model, not a deprecated parameter
+			hold = deprecatedHold
 		}
 		if ce.Reason == upstream.ReasonDeprecated {
 			slog.Info("ladder: provider answered deprecated", "login", t.Login, "model", t.DisplayModel(),
@@ -629,8 +613,7 @@ func (w *Walker) subscription(t route.Resolved) bool {
 	return w.cfg.Quota != nil && w.bills(t) == meter.BillingSubscription
 }
 
-// noteSubscription applies the subscription billing rules to one answer and logs the rule that fired; model scopes
-// the answer (empty: the whole login).
+// noteSubscription applies the billing rules to one answer and logs the rule that fired; an empty model is the login.
 func (w *Walker) noteSubscription(t route.Resolved, model route.ModelID, a meter.SubscriptionAnswer) int {
 	var policy meter.SubscriptionPolicy
 	if w.cfg.Subscription != nil {
@@ -646,8 +629,7 @@ func (w *Walker) noteSubscription(t route.Resolved, model route.ModelID, a meter
 	return rule
 }
 
-// limitModel is the model a limit answer holds: the called one when the answer names it or is per-minute tokens,
-// else empty for the whole login (D2, as RecordGateway's PerModel).
+// limitModel is the model a limit answer holds: the called one if named or per-minute tokens, else the login (D2).
 func limitModel(t route.Resolved, ce *upstream.CallError) route.ModelID {
 	if ce.Reason == upstream.ReasonTPM || (ce.Message != "" && namesModel(ce.Message, t)) {
 		return t.Model
@@ -671,8 +653,7 @@ func namesModel(message string, t route.Resolved) bool {
 	return strings.Contains(m, strings.ToLower(string(t.Model))) || strings.Contains(m, strings.ToLower(t.DisplayModel()))
 }
 
-// noteQuota holds the login on a plain 429, a transport failure or a 401/403; the model on the rest of the hold class.
-// A subscription login's limits go through the billing rules instead; the rule that fired is returned.
+// noteQuota holds the login or model on a limit or failure, and returns the billing rule that fired for a subscription.
 func (w *Walker) noteQuota(t route.Resolved, ce *upstream.CallError, now time.Time) int {
 	if w.subscription(t) && ce.Holds() {
 		return w.noteSubscription(t, limitModel(t, ce), meter.SubscriptionAnswer{
@@ -699,11 +680,9 @@ func (w *Walker) noteQuota(t route.Resolved, ce *upstream.CallError, now time.Ti
 		}
 		w.report(w.recordQuotaExhausted(t, model, now.Add(ce.RetryAfter), now))
 	case upstream.ErrUpstream, upstream.ErrTimeout:
-		// A codec or size failure is ours, not the upstream's; it earns no hold.
 		if ce.Kind == upstream.ErrUpstream && ce.StatusCode < 500 && ce.Reason != upstream.ReasonTransport {
 			return 0
 		}
-		// A refused dial or TLS failure is the login's host; an answered 5xx or a slow reply is the model's.
 		model := t.Model
 		if ce.StatusCode == 0 && ce.Reason == upstream.ReasonTransport && ce.Kind == upstream.ErrUpstream {
 			model = ""
@@ -746,7 +725,6 @@ func (w *Walker) settle(ctx context.Context, call Call, res Result, out *clientW
 			row.Billing = w.cfg.Billing(t.Login)
 		}
 	}
-	// A stream that failed after its first byte still reached the client and counts as a request.
 	if res.Served != nil || out.wrote {
 		row.Usage.Requests = max(row.Usage.Requests, 1)
 		if n := len(res.Tries); n > 0 {
