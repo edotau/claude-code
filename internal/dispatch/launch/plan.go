@@ -86,7 +86,7 @@ func VendorBin(agent route.AgentID) string {
 // ownLogin names the sign-in a vendor CLI uses when no route is given.
 var ownLogin = map[route.AgentID]string{
 	route.AgentClaude: "claude.ai", route.AgentCodex: "chatgpt", route.AgentCopilot: "github",
-	route.AgentGemini: "antigravity", route.AgentOpencode: "opencode",
+	route.AgentGemini: "antigravity", route.AgentOpencode: "opencode", route.AgentQwen: "qwen",
 }
 
 // Label names the launch as "<agent> → <provider>·<profile>/<model>"; an own-login launch names its sign-in.

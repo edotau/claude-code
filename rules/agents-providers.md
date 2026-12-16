@@ -39,7 +39,8 @@ Tiers, plans, lanes and the commit steps: [docs/reference/workflow.md](../docs/r
   flight (`/dag [status | patterns]`); it never refuses a call.
 
 The roster is [agents/](../agents): `claude.md` is the general worker, `Plan.md` and `Explore.md` replace the host's
-own, and `codex.md`, `copilot.md`, `gemini.md`, `opencode.md` only forward to `claude-code agents dispatch`. Drivers,
+own, and `codex.md`, `copilot.md`, `gemini.md`, `opencode.md` only forward to `claude-code agents dispatch`. `qwen`
+(Qwen Code) is launch only, on the `magnitude` provider (`claude-code qwen`, `bin/host/magnitude/qwen`). Drivers,
 runners, the dispatch record and flags: [docs/reference/agents.md](../docs/reference/agents.md).
 
 | Launch path | Provider and profile | Model |

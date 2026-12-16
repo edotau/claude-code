@@ -17,12 +17,13 @@ const (
 	AgentCopilot  AgentID = "copilot"
 	AgentGemini   AgentID = "gemini"
 	AgentOpencode AgentID = "opencode"
+	AgentQwen     AgentID = "qwen"
 )
 
 // Valid reports a canonical agent, never a runner or an alias.
 func (id AgentID) Valid() bool {
 	switch id {
-	case AgentClaude, AgentCodex, AgentCopilot, AgentGemini, AgentOpencode:
+	case AgentClaude, AgentCodex, AgentCopilot, AgentGemini, AgentOpencode, AgentQwen:
 		return true
 	}
 	return false

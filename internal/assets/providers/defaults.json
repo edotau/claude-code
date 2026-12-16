@@ -886,6 +886,18 @@
           "env_unset": [],
           "cli_flags": [],
           "abilities": []
+        },
+        "qwen": {
+          "agent": "qwen",
+          "label": "qwen",
+          "group": 2,
+          "pools": [],
+          "runners": {"default": "cli", "allowed": ["cli"]},
+          "via_proxy": true,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
         }
       },
       "profiles": {}

@@ -47,6 +47,7 @@ func NewLaunchVerbs() []verb.Verb {
 		{"copilot", route.AgentCopilot, "", "start the Copilot CLI on its own login or a provider profile"},
 		{"gemini", route.AgentGemini, "", "start agy (Gemini) on its own login or a provider profile"},
 		{"opencode", route.AgentOpencode, "", "start OpenCode on its own login or a provider profile"},
+		{"qwen", route.AgentQwen, "", "start Qwen Code on its own login or a provider profile"},
 	}
 	verbs := make([]verb.Verb, 0, len(specs)+1)
 	verbs = append(verbs, newPiVerb())

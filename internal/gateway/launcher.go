@@ -60,6 +60,11 @@ var vendorLaunchers = map[string]vendorLauncher{
 		boolFlags:  []string{"--print-logs", "--standalone", "--wizard"},
 		valueFlags: []string{"--log-level", "--server", "--completions"},
 	},
+	"qwen": {
+		agent: route.AgentQwen, bin: "qwen", server: "--acp",
+		native: []string{"agents", "attach", "auth", "autofix-pr", "batch", "board", "channel", "daemon", "extensions",
+			"hooks", "mcp", "memory", "review", "sandbox", "serve", "sessions", "update"},
+	},
 	"copilot": {
 		agent: route.AgentCopilot, bin: "copilot", // -p is copilot's --prompt; a bare copilot stays on its own login
 		native: []string{"app", "completion", "config", "help", "init", "instruction", "login", "lsp", "mcp",

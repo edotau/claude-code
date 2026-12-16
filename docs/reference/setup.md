@@ -101,6 +101,7 @@ off your shell PATH. Selecting the executable is optional and does not change th
 | `host/databricks/codex` | Runs the host's `app-server` on the Databricks route: proxy model provider, model list from verified `reach.db` rows shown under their served names (`databricks-gpt-6-luna`), PID-bound proxy token. |
 | `host/databricks/opencode` | Runs the host's `serve` on the Databricks route: the four proxy providers, models named by served id, are merged into the host's `OPENCODE_CONFIG_CONTENT` (its own keys win); no `--standalone` or `--auto`. Needs OpenCode 2.5.1 or later. |
 | `host/databricks/agy` | Runs the host's `acp` server on the Databricks route through `AGY_LLM_GATEWAY_*`, with the verified gateway model list and no per-session model flag. |
+| `host/magnitude/qwen` | Runs Qwen Code's `--acp` server on the local Magnitude route through the proxy: `OPENAI_BASE_URL` is `/p/magnitude/v1`, the PID-bound token is `OPENAI_API_KEY`, `OPENAI_MODEL` is the route's model, and `QWEN_OAUTH` is unset. Written only while the magnitude provider has an enabled profile. |
 
 All of them execute leading `--version`, `--help` and `-h` probes directly; the `databricks/` pair also runs
 `app-server --help` and `acp --help` natively. Other calls go through the existing Go
@@ -116,6 +117,11 @@ its **Binary path** to the routed entry point: `~/.claude/bin/host/databricks/co
 default instances keep running on each vendor's own login and model list. The `databricks/` folder is written only
 while the Databricks provider has an enabled profile. OpenCode 2.4.4's `serve` registered no provider from inline or
 file config, so the OpenCode entry point needs 2.5.1 or later.
+
+For Qwen Code on the local models, install it once (`npm install -g @qwen-code/qwen-code`) and rerun
+`claude-code agents sync`. In T3, open Settings > Providers > Qwen Code, turn the instance on, set **Executable
+override** to `~/.claude/bin/host/magnitude/qwen` and leave **Authentication method** empty. T3 keeps its own
+`--acp --experimental-skills` arguments, and the picker lists the model Magnitude serves (`qwen4-35b-a3b`).
 
 ## Agent & Runner Map
 

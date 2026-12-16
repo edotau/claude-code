@@ -71,6 +71,8 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 		if w, err = opencodeWiring(r, a, t, parent); err != nil {
 			return wiring{}, err
 		}
+	case route.AgentQwen:
+		w = qwenWiring(r, a)
 	default:
 		return wiring{}, fmt.Errorf("launch: unknown agent %q", t.Agent)
 	}
@@ -192,6 +194,7 @@ var routeEnv = map[route.AgentID][]string{
 	route.AgentGemini: {"AGY_LLM_GATEWAY_URL", "AGY_LLM_GATEWAY_WIRE_PROTOCOL", "AGY_LLM_GATEWAY_MODELS",
 		"AGY_LLM_GATEWAY_API_KEY"},
 	route.AgentOpencode: {"OPENCODE_CONFIG_CONTENT", DispatchTokenEnv},
+	route.AgentQwen:     {"OPENAI_BASE_URL", "OPENAI_API_KEY", "OPENAI_MODEL", "OPENAI_WIRE_API", "QWEN_OAUTH"},
 }
 
 // servingEnv are the names only a Databricks launch sets; any other launch drops what a parent session left.

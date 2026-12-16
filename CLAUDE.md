@@ -16,7 +16,8 @@ Current status: Features 0–11 built and live-verified across all 14 layers and
 
 ## Vocabulary
 
-- `agent` = vendor CLI (`claude`, `codex`, `copilot`, `gemini`, `opencode`); `pi` is a runner, never an agent.
+- `agent` = vendor CLI (`claude`, `codex`, `copilot`, `gemini`, `opencode`, and `qwen` for launches on `magnitude`
+  only); `pi` is a runner, never an agent.
 - `provider` = endpoint platform (`anthropic`, `openai`, `google`, `github`, `databricks`); `profile` = account under a
   provider; `model` = plain id with no route prefix.
 - `abilities` = typed capabilities (`cli:`, `mcp:`, `builtin:`, `extension:`, `skill:`) declared in

@@ -889,6 +889,10 @@ func agentsForProvider(p route.ProviderID) []route.AgentID {
 		return []route.AgentID{route.AgentGemini, route.AgentOpencode}
 	case route.ProviderGitHub:
 		return []route.AgentID{route.AgentCopilot, route.AgentOpencode}
+	case route.ProviderMagnitude:
+		return []route.AgentID{
+			route.AgentClaude, route.AgentCodex, route.AgentCopilot, route.AgentGemini, route.AgentOpencode, route.AgentQwen,
+		}
 	default:
 		return []route.AgentID{
 			route.AgentClaude, route.AgentCodex, route.AgentCopilot, route.AgentGemini, route.AgentOpencode,
@@ -902,6 +906,8 @@ func runnersFor(agent route.AgentID, _ route.ProviderID) []route.Runner {
 		return []route.Runner{route.RunnerSDK, route.RunnerCLI, route.RunnerPi}
 	case route.AgentOpencode:
 		return []route.Runner{route.RunnerServe, route.RunnerCLI, route.RunnerPi}
+	case route.AgentQwen:
+		return []route.Runner{route.RunnerCLI}
 	default:
 		return []route.Runner{route.RunnerCLI, route.RunnerPi}
 	}

@@ -33,11 +33,15 @@ func syncHostShims(o Options, home, binDir, bin string, dryRun bool) []Step {
 		step := Step{Name: name + "-host", Path: filepath.Join(dir, name), Reason: "host entry point for " + native}
 		steps = append(steps, syncHostShim(o, step, renderHostShim(bin, name, native), dryRun))
 	}
-	return append(steps, syncRoutedHostShims(o, binDir, dir, bin, route.ProviderDatabricks, dryRun)...)
+	dbx := []string{"codex", "opencode", "agy"}
+	steps = append(steps, syncRoutedHostShims(o, binDir, dir, bin, route.ProviderDatabricks, dbx, dryRun)...)
+	return append(steps, syncRoutedHostShims(o, binDir, dir, bin, route.ProviderMagnitude, []string{"qwen"}, dryRun)...)
 }
 
-// syncRoutedHostShims writes host/<provider>/{codex,opencode,agy}: each runs its vendor's protocol server on the route.
-func syncRoutedHostShims(o Options, binDir, hostDir, bin string, provider route.ProviderID, dryRun bool) []Step {
+// syncRoutedHostShims writes host/<provider>/<name> for each name: each runs its vendor's protocol server on the route.
+func syncRoutedHostShims(
+	o Options, binDir, hostDir, bin string, provider route.ProviderID, names []string, dryRun bool,
+) []Step {
 	sub, group := filepath.Join(hostDir, string(provider)), string(provider)+"-host-shims"
 	if info, err := os.Lstat(sub); err == nil && !info.IsDir() {
 		return []Step{{Name: group, Path: sub, Status: Skipped, Reason: "existing path is not a directory"}}
@@ -53,7 +57,7 @@ func syncRoutedHostShims(o Options, binDir, hostDir, bin string, provider route.
 		}
 	}
 	var steps []Step
-	for _, name := range []string{"codex", "opencode", "agy"} {
+	for _, name := range names {
 		label, path := name+"-"+string(provider), filepath.Join(sub, name)
 		native := paths.NativeBinary(name, binDir, hostDir, sub)
 		if !registered || native == "" || filepath.Base(native) != name {
