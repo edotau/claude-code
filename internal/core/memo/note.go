@@ -2,7 +2,7 @@ package memo
 
 import "time"
 
-// Frontmatter holds the parsed YAML header of a memory note in Claude Code native layout.
+// Frontmatter holds the parsed YAML header of a note; Scope "global" keeps it in every repo's recall.
 type Frontmatter struct {
 	Name        string            `json:"name"`
 	Description string            `json:"description"`
@@ -12,7 +12,7 @@ type Frontmatter struct {
 	Repo        string            `json:"repo,omitempty"`
 	Project     string            `json:"project,omitempty"`
 	Keywords    []string          `json:"keywords,omitempty"`
-	Scope       string            `json:"scope,omitempty"` // "global" keeps a note in every repo's recall
+	Scope       string            `json:"scope,omitempty"`
 	Extra       map[string]string `json:"extra,omitempty"`
 }
 
