@@ -22,8 +22,8 @@ type ConnectFunc func(context.Context, ServerConfig) (*sdkmcp.ClientSession, err
 // ManagerConfig is what a Manager applies to every server it connects; the zero value caches nothing.
 type ManagerConfig struct {
 	Schema       int           `json:"schema"`
-	CacheTTL     time.Duration `json:"cache_ttl,omitempty"`     // above zero, read-only tools are marked cacheable
-	CacheEntries int           `json:"cache_entries,omitempty"` // results the caller's cache may hold per server
+	CacheTTL     time.Duration `json:"cache_ttl,omitempty"`
+	CacheEntries int           `json:"cache_entries,omitempty"`
 }
 
 // Server is one connected upstream server and the tools discovered on it.
@@ -41,7 +41,7 @@ type Manager struct {
 
 	mu      sync.Mutex
 	servers map[string]*Server
-	closes  int // counts Close calls, so a connect that began before one is not kept after it
+	closes  int
 }
 
 // NewManager builds a Manager over cfgs, keyed by the name callers ask for; a nil connect means Connect.
@@ -97,7 +97,7 @@ func (m *Manager) Server(ctx context.Context, name string) (*Server, error) {
 		_ = s.session.Close()
 		return nil, fmt.Errorf("mcp %q: manager closed while connecting", name)
 	}
-	if existing, ok := m.servers[name]; ok { // a concurrent caller connected first: keep its session
+	if existing, ok := m.servers[name]; ok {
 		_ = s.session.Close()
 		return existing, nil
 	}

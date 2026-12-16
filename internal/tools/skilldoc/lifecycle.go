@@ -23,7 +23,7 @@ type Lifecycle struct {
 type Phase struct {
 	Key      string   `yaml:"key" json:"key"`
 	Title    string   `yaml:"title" json:"title,omitempty"`
-	Workflow string   `yaml:"workflow" json:"workflow"` // A skill name, or "agent:<name>" / "verb:<path>" for what exists already.
+	Workflow string   `yaml:"workflow" json:"workflow"`
 	Consumes []string `yaml:"consumes" json:"consumes,omitempty"`
 	Produces []string `yaml:"produces" json:"produces,omitempty"`
 	Optional bool     `yaml:"optional" json:"optional,omitempty"`
@@ -46,8 +46,7 @@ func ParseLifecycle(src []byte) (*Lifecycle, error) {
 	return &l, nil
 }
 
-// Validate reports duplicate or malformed keys, unknown artifact kinds, workflows that known rejects, and
-// consumed kinds no earlier phase produces; known nil skips the workflow check.
+// Validate reports bad keys, artifact kinds, workflows known rejects (nil skips) and unproduced consumed kinds.
 func (l *Lifecycle) Validate(path string, known func(workflow string) bool) []Finding {
 	var out []Finding
 	add := func(msg string) {
@@ -79,8 +78,7 @@ func (l *Lifecycle) Validate(path string, known func(workflow string) bool) []Fi
 	return out
 }
 
-// KnownWorkflow resolves a phase workflow under root: skills/<name>/SKILL.md, agents/<name>.md, or a verb path
-// that verb accepts (its words after "verb:"); verb nil rejects every verb.
+// KnownWorkflow resolves a phase workflow to a skill, agent or verb path under root; nil verb rejects verbs.
 func KnownWorkflow(root string, verb func(words []string) bool) func(workflow string) bool {
 	return func(workflow string) bool {
 		if name, ok := strings.CutPrefix(workflow, "agent:"); ok {

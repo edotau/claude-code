@@ -30,7 +30,7 @@ func StripJSONC(src []byte) []byte {
 	return out
 }
 
-// stripComments blanks // and /* */ comments outside strings, keeping newlines.
+// stripComments blanks
 func stripComments(src []byte) []byte {
 	out := bytes.Clone(src)
 	for i := 0; i < len(out); i++ {
@@ -46,7 +46,7 @@ func stripComments(src []byte) []byte {
 	return out
 }
 
-// blankLine blanks a // comment starting at i and returns the index of its last byte.
+// blankLine blanks a
 func blankLine(out []byte, i int) int {
 	for ; i < len(out) && out[i] != '\n'; i++ {
 		out[i] = ' '
@@ -96,7 +96,7 @@ type jsonMember struct {
 	keyStart int
 	valStart int
 	valEnd   int
-	comma    int // offset of the comma after the value, or -1
+	comma    int
 }
 
 // jsonObject is the layout of one object: its braces and members in document order.
@@ -127,7 +127,7 @@ func (j *jsonSplicer) set(path []string, v any) error {
 	if m, ok := obj.member(key); ok {
 		valueUnit := unit
 		if lineStart(plain, m.keyStart) == lineStart(plain, obj.open) {
-			valueUnit = "" // a member on its object's opening line belongs to a one-line object: stay on one line
+			valueUnit = ""
 		}
 		text, err := renderJSON(v, lineIndent(j.src, m.keyStart), valueUnit)
 		if err != nil {

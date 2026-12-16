@@ -107,7 +107,6 @@ func CASUpdate(ctx context.Context, repo, ref, newSHA, oldSHA string) error {
 		return fmt.Errorf("update %s: new object ID is required", ref)
 	}
 	if oldSHA == "" {
-		// CAS requires both IDs in one hash format, so the new ID's length names the repository's zero ID.
 		oldSHA = strings.Repeat("0", len(newSHA))
 	}
 	return CAS(ctx, repo, ref, newSHA, oldSHA)

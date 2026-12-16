@@ -103,7 +103,6 @@ func ToolToSpec(tool *sdkmcp.Tool) capability.ToolSpec {
 func buildTransport(cfg ServerConfig) (sdkmcp.Transport, error) {
 	switch cfg.ResolvedTransport() {
 	case capability.TransportStdio:
-		// Do not bind stdio process lifetime to handshake ctx; session.Close handles teardown cleanly.
 		cmd := exec.Command(cfg.Command, cfg.Args...)
 		cmd.WaitDelay = terminateDuration
 		if len(cfg.Env) > 0 {

@@ -19,7 +19,7 @@ import (
 // Document formats a codec reads and writes.
 const (
 	FormatJSON  = "json"
-	FormatJSONC = "jsonc" // JSON with // and /* */ comments and trailing commas
+	FormatJSONC = "jsonc"
 	FormatTOML  = "toml"
 	FormatYAML  = "yaml"
 )
@@ -32,7 +32,7 @@ var errNotSurgical = errors.New("vendorcfg: edit cannot be spliced in place")
 
 // splicer edits one document in place; paths name object keys from the root.
 type splicer interface {
-	atomic(path []string) bool // the value at path is written as one unit, so its children cannot be edited alone
+	atomic(path []string) bool
 	set(path []string, v any) error
 	del(path []string) error
 	bytes() []byte

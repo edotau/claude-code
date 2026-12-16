@@ -190,7 +190,6 @@ func (s *splitter) project() {
 			}
 			seen[dir] = true
 			if s.inScope[dir] {
-				// A selected package carries its own edges, so the search stops there.
 				found = append(found, dir)
 				continue
 			}
@@ -275,7 +274,6 @@ func (s *splitter) layerRanks() map[string]int {
 func (s *splitter) layerWaves() []splitUnit {
 	ranks := s.layerRanks()
 	components, owner, levels := s.componentLevels()
-	// A component never ranks below what it imports, so an upward import still lands in an earlier wave.
 	effective := make([]int, len(components))
 	keys := make([][2]int, len(components))
 	for i, component := range components {
@@ -504,7 +502,6 @@ func (s *splitter) finish(parts []graph.Part, partOf map[string]int, waves int) 
 			dir := id.Value()
 			for _, dep := range s.proj[dir] {
 				other := parts[partOf[dep]]
-				// An edge inside one part has one owner; only an edge between parts of a wave breaks parallel work.
 				if other.Wave == part.Wave && other.ID != part.ID && s.by != graph.SplitDir {
 					split.IntraWaveEdges++
 				}
@@ -723,7 +720,6 @@ func (idx *Index) importOverlaps(ctx context.Context, q graph.Query, scopes []ta
 	if err != nil {
 		return err
 	}
-	// Depth 0 is the unset default of one hop; graph.Unbounded walks to the cap.
 	hops := 0
 	if q.Depth != 0 {
 		hops = walkDepth(q.Depth) - 1

@@ -36,8 +36,7 @@ func ProjectInstruction(agent string, claudeMD []byte) []byte {
 	return []byte(strings.TrimRight(body, "\r\n") + "\n")
 }
 
-// ProjectAntigravityRule renders a scoped Antigravity rule under ~/.gemini/config/rules/<name>.md.
-// Returns ok=false when the rendered document exceeds Antigravity's 24 KB per-file limit.
+// ProjectAntigravityRule renders a scoped Antigravity rule; ok=false when it exceeds the 24 KB file limit.
 func ProjectAntigravityRule(name string, raw []byte, paths []string, core bool) ([]byte, bool, error) {
 	_, body, _ := textx.SplitFrontmatter(string(raw))
 	body = strings.TrimLeft(body, "\r\n")
@@ -88,8 +87,7 @@ func ProjectCopilotInstruction(name string, raw []byte, paths []string, core boo
 	return doc, err == nil
 }
 
-// ProjectSubagent renders a Claude agent prompt (<root>/agents/<name>.md) for target vendor format.
-// Target must be one of "antigravity", "gemini", "codex", "copilot", or "opencode".
+// ProjectSubagent renders a Claude agent prompt for the antigravity, gemini, codex, copilot or opencode target.
 func ProjectSubagent(target, name string, raw []byte) (string, []byte, error) {
 	fmText, body, hasFM := textx.SplitFrontmatter(string(raw))
 	meta := map[string]any{}
@@ -189,7 +187,6 @@ func copilotSubagentTools(meta map[string]any) []string {
 			out = append(out, alias)
 		}
 	}
-	// A tools list drops MCP servers unless named, and the harness server is the one agents sync installs.
 	return append(out, "harness")
 }
 
@@ -216,7 +213,7 @@ func copilotToolAlias(tool string) string {
 func renderOpencodeSubagent(name, desc, body string, meta map[string]any) (string, []byte, error) {
 	id := strings.ToLower(name)
 	fm := map[string]any{
-		"name":        id, // the id in the file, so a case-preserving volume cannot fork Plan.md from plan
+		"name":        id,
 		"description": desc,
 		"mode":        "subagent",
 	}

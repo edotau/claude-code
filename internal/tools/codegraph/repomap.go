@@ -13,7 +13,6 @@ import (
 )
 
 const (
-	// RepoMapSubdir is the memory/ subdirectory where generated per-repo codegraph map notes live.
 	RepoMapSubdir = "codegraph"
 	maxMapGroups  = 40
 	maxMapEdges   = 30

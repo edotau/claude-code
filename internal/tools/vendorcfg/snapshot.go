@@ -20,20 +20,17 @@ type ClaudeSnapshotOptions struct {
 	DisableRemoteControl bool
 }
 
-// ClaudeSnapshot freezes the settings of one headless dispatched Claude leaf: the embedded template after
-// launchConditions (disabling remoteControlAtStartup), the machine fragment, then over (a caller's own settings JSON).
+// ClaudeSnapshot freezes a headless leaf's settings: template with launchConditions, machine fragment, then over.
 func ClaudeSnapshot(over []byte, dryRun bool) (string, error) {
 	return ClaudeSnapshotWith(over, ClaudeSnapshotOptions{DisableRemoteControl: true}, dryRun)
 }
 
-// ClaudeSnapshotModels is ClaudeSnapshotWith for a launch whose picker is limited to available (settings
-// "availableModels"); none leaves the picker unlimited.
+// ClaudeSnapshotModels is ClaudeSnapshotWith with the model picker limited to available; none is unlimited.
 func ClaudeSnapshotModels(over []byte, available []string, dryRun bool) (string, error) {
 	return ClaudeSnapshotWith(over, ClaudeSnapshotOptions{AvailableModels: available}, dryRun)
 }
 
-// ClaudeSnapshotWith freezes the settings of one Claude process the harness starts, written once to
-// state/settings/<sha12>.json. Equal content shares one file and nothing edits it. A dry run computes the path only.
+// ClaudeSnapshotWith writes one Claude process's settings once to state/settings/<sha12>.json; dryRun only names it.
 func ClaudeSnapshotWith(over []byte, opts ClaudeSnapshotOptions, dryRun bool) (string, error) {
 	var doc map[string]any
 	if err := json.Unmarshal(assets.SettingsTemplate(), &doc); err != nil {
@@ -67,12 +64,10 @@ func ClaudeSnapshotWith(over []byte, opts ClaudeSnapshotOptions, dryRun bool) (s
 	return path, nil
 }
 
-// ClaudeLayers is every frozen setting before any launch condition: the embedded template with the machine fragment
-// over it. Install writes it into the user settings file, so a session the launcher does not start has it too.
+// ClaudeLayers is the embedded template with the machine fragment over it, before any launch condition.
 func ClaudeLayers() ([]byte, error) { return mergeMachineFragment(assets.SettingsTemplate()) }
 
-// machineFragment is this machine's settings that belong in every snapshot but never in the public repo, such as
-// autoMode.environment naming internal hosts; it lives in state, beside the snapshots.
+// machineFragment is the state-dir file of machine-only settings merged into every snapshot.
 func machineFragment() string { return filepath.Join(paths.StateDir(), "settings", "auto-mode.json") }
 
 // mergeMachineFragment layers machineFragment over the template; a missing file adds nothing.

@@ -10,12 +10,10 @@ import (
 	"github.com/edotau/claude-code/internal/core/capability"
 )
 
+// Tool names for multi-provider search, bounded page fetch, and parallel search-then-fetch research.
 const (
-	// ToolNameSearch is the canonical FunctionTool name for multi-provider web search.
-	ToolNameSearch = "web.search"
-	// ToolNameFetch is the canonical FunctionTool name for bounded page fetching.
-	ToolNameFetch = "web.fetch"
-	// ToolNameResearch is the canonical FunctionTool name for parallel search-then-fetch research.
+	ToolNameSearch   = "web.search"
+	ToolNameFetch    = "web.fetch"
 	ToolNameResearch = "web.research"
 )
 

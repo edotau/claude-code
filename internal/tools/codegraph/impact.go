@@ -30,7 +30,6 @@ func (idx *Index) opImpact(ctx context.Context, q graph.Query, res *graph.Result
 	} else {
 		starts, res.Unresolved = idx.resolveTargets(ctx, q.Targets, q.Tests)
 	}
-	// A surface also matches a path the index does not hold (an asset, a mod), so the paths as given count too.
 	if rules, ok := idx.fileRules(); ok {
 		res.Surfaces = layers.SurfacesFor(rules, append(startPaths(starts), changed...))
 	}
@@ -260,7 +259,6 @@ func hunkRanges(patch string) map[string][]lineRange {
 		if match[2] != "" {
 			count, _ = strconv.Atoi(match[2])
 		}
-		// A pure deletion has count 0 and sits between two lines; widen it so the enclosing symbol is found.
 		end := start + max(count, 1) - 1
 		if count == 0 {
 			end = start + 1

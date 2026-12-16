@@ -11,7 +11,7 @@ import (
 // Registry maps vendor names to codecs; it is built by explicit calls, never by package init.
 type Registry struct {
 	codecs map[string]Codec
-	names  []string // registration order
+	names  []string
 }
 
 // NewRegistry returns an empty registry.

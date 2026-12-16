@@ -172,7 +172,7 @@ func splitOversized(chunk memo.CtxChunk, limit int) []memo.CtxChunk {
 			head := cutUTF8(line, limit-1)
 			cur, line = []string{head}, line[len(head):]
 			flush()
-			startLine-- // the rest is still the same source line
+			startLine--
 		}
 		lb := len(line) + 1
 		if curBytes+lb > limit && len(cur) > 0 {
@@ -202,7 +202,7 @@ func chunkGoAST(text, filePath string) []memo.CtxChunk {
 			continue
 		}
 		if end < cursor {
-			continue // it shares its line with the previous declaration, whose chunk holds the whole line
+			continue
 		}
 		start = max(cursor, min(start, len(lines)))
 		end = min(max(start, end), len(lines))

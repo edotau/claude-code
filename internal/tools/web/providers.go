@@ -330,7 +330,6 @@ func Research(ctx context.Context, searcher Searcher, httpClient *http.Client, r
 	if client == nil {
 		client = httpx.NewClient(httpx.Options{Timeout: defaultFetchTimeout})
 	}
-	// HTML markup typically expands extracted text 4-8x; cap raw reads to avoid fetching 2 MiB for 8 KiB.
 	const researchHTMLHeadroom = 8
 	fetchCap := min(int64(pageCap)*researchHTMLHeadroom, DefaultMaxBytes)
 	fetched, _ := parallel.Map(context.WithoutCancel(ctx), conc, searchResp.Results[:limit], func(_ context.Context, hit SearchHit) (ResearchPage, error) {

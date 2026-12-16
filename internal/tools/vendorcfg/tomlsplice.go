@@ -16,18 +16,18 @@ import (
 // tomlEntry is one `key = value` line; key is relative to its section and may be dotted.
 type tomlEntry struct {
 	key      []string
-	line     int // offset of the start of the entry's first line
+	line     int
 	valStart int
 	valEnd   int
-	end      int // offset just past the newline that ends the entry
+	end      int
 }
 
 // tomlSection is the root (empty path) or one [table] or [[array]] header with the entries under it.
 type tomlSection struct {
 	path    []string
 	array   bool
-	line    int // offset of the header line; 0 for the root
-	body    int // offset just past the header line
+	line    int
+	body    int
 	entries []tomlEntry
 }
 

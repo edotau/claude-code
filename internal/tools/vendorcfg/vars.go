@@ -16,8 +16,7 @@ var (
 	reNeutralVar    = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 )
 
-// NormalizePlaceholders rewrites vendor-specific env-var placeholders into neutral ${VAR} form.
-// Any ${VAR:-default} defaults are returned in defaults keyed by variable name.
+// NormalizePlaceholders rewrites vendor env-var placeholders to ${VAR}, returning ${VAR:-default} defaults by name.
 func NormalizePlaceholders(s string) (string, map[string]string) {
 	if s == "" || !strings.ContainsAny(s, "${") {
 		return s, nil
@@ -40,8 +39,7 @@ func NormalizePlaceholders(s string) (string, map[string]string) {
 	return out, defaults
 }
 
-// FormatPlaceholders converts neutral ${VAR} references into a vendor's placeholder spelling.
-// Supported forms: "${%s}", "${env:%s}", "{env:%s}".
+// FormatPlaceholders converts ${VAR} references to the vendor form "${%s}", "${env:%s}" or "{env:%s}".
 func FormatPlaceholders(s, form string) string {
 	if s == "" || form == "" || form == "${%s}" {
 		return s

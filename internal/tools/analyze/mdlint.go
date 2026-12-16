@@ -98,7 +98,6 @@ func runMarkdown(ctx context.Context, root, bin, verb string, paths []string) ([
 		args = append(args, "--no-build")
 	}
 	args = append(args, "--")
-	// mdsmith matches its per-path overrides and ignores against relative paths, so name files from root.
 	for _, path := range paths {
 		if rel, err := filepath.Rel(root, path); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
 			path = rel
@@ -122,7 +121,7 @@ func runMarkdown(ctx context.Context, root, bin, verb string, paths []string) ([
 	if runErr != nil && len(findings) == 0 {
 		return nil, fmt.Errorf("mdsmith %s failed without diagnostics: %w; %s", verb, runErr, result.Stderr)
 	}
-	for i := range findings { // callers work with the absolute paths they passed in
+	for i := range findings {
 		if f := findings[i].File; f != "" && !filepath.IsAbs(f) {
 			findings[i].File = filepath.Join(root, f)
 		}

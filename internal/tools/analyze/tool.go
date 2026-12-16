@@ -10,12 +10,10 @@ import (
 	"github.com/edotau/claude-code/internal/core/capability"
 )
 
+// Tool names: report-only Markdown checks, language-agnostic benchmarks with convergence, and build/vet/test verify.
 const (
-	// ToolNameCheckMarkdown runs report-only Markdown link and frontmatter checks.
 	ToolNameCheckMarkdown = "analyze.check_markdown"
-	// ToolNameBench runs language-agnostic benchmarks, compares deltas, and checks convergence.
-	ToolNameBench = "analyze.bench"
-	// ToolNameVerify runs build, vet, test, and benchmark regression checks.
+	ToolNameBench         = "analyze.bench"
 	ToolNameVerify        = "analyze.verify"
 	ToolNameScanComments  = "analyze.scan_comments"
 	ToolNameCheckComments = "analyze.check_comments"

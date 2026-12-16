@@ -20,8 +20,7 @@ var copilotSettingsGaps = []note{
 	{"permissions", "projected as launch flags, not settings"},
 }
 
-// MapClaudeToCopilotSettings maps settings.json onto Copilot settings keys; unmapped source keys come back as losses.
-// binPath is the installed claude-code binary that renders statusLine.
+// MapClaudeToCopilotSettings maps settings.json onto Copilot keys, returning unmapped keys as losses.
 func MapClaudeToCopilotSettings(claudeSettingsJSON []byte, binPath string) (map[string]any, []loss.Loss) {
 	src, err := decodeClaudeSettings(claudeSettingsJSON)
 	if err != nil {

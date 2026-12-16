@@ -279,9 +279,7 @@ func (idx *Index) pkgEdges(ctx context.Context, tests, external bool) ([]graph.P
 		return nil, err
 	}
 	if files == 0 {
-		// A never-synced index (sync skip) still answers from source, at the cost of one import scan.
 		rules, _ := idx.fileRules()
-		// Parse failures only shrink the scan; the edges that were read are still true.
 		scan, _ := extract.ScanImports(ctx, idx.root, rules.Ignore, tests)
 		return scan.PkgEdges, ctx.Err()
 	}
@@ -457,7 +455,6 @@ func (idx *Index) opPackages(ctx context.Context, q graph.Query, res *graph.Resu
 	var frontier []int64
 	for _, row := range starts {
 		frontier = walk.start(frontier, row.id)
-		// A file or symbol target also stands for its package when looking for importers.
 		if reverse && row.pkgID != 0 {
 			frontier = walk.start(frontier, row.pkgID)
 		}
@@ -560,7 +557,6 @@ func (idx *Index) scopedPkgEdges(ctx context.Context, q graph.Query, scope map[i
 		if reverse {
 			side = edge.To
 		}
-		// A never-synced index has no node rows to scope by, so the scanned edges are matched to the targets directly.
 		unsynced := files == 0 && (len(q.Targets) == 0 || layers.MatchesTarget(q.Targets, side.Value()))
 		if keys[side] || unsynced {
 			res.PkgEdges = append(res.PkgEdges, edge)
