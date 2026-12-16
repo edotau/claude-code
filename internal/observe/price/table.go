@@ -122,7 +122,6 @@ func (t *Table) ComputeSpend(provider, model string, billing meter.Billing, u me
 	}
 	row, ok := t.Lookup(provider, model, at)
 	if !ok {
-		// An estimate with no PriceRef distinguishes missing prices from genuinely zero-cost usage such as free.
 		return meter.Spend{Billing: billing, Estimated: !u.IsZero() && billing != meter.BillingFree}
 	}
 	ref := "table:" + row.Provider + "/" + row.Model + "@" + row.EffectiveFrom.Format(meter.DayLayout)
@@ -194,8 +193,7 @@ func providerKey(provider string) string {
 	return strings.ToLower(strings.TrimSpace(provider))
 }
 
-// modelKey removes route spelling ("<provider>:" and "<agent>@<login>/") only: a vendor namespace such as
-// "team/model" is part of the model, and two namespaces may carry different rates.
+// modelKey strips route spelling ("<provider>:", "<agent>@<login>/") but keeps vendor namespaces like "team/model".
 func modelKey(model string) string {
 	model = strings.ToLower(strings.TrimSpace(model))
 	if i := strings.LastIndex(model, ":"); i >= 0 {
