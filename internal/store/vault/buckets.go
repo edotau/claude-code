@@ -12,6 +12,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
+// Bucket and meta names, the one SchemaVersion, FirstKID (RotateKey increments), the MaxSettingsBackups ring cap.
 const (
 	bucketMeta            = "meta"
 	bucketSecrets         = "secrets"
@@ -25,15 +26,11 @@ const (
 	metaKID       = "kid"
 	metaCreatedAt = "created_at"
 
-	// SchemaVersion is the only layout this package reads or writes.
-	SchemaVersion = "1"
-	// FirstKID names the key generation of a fresh vault; RotateKey increments it.
-	FirstKID = "k1"
-	// MaxSettingsBackups caps the settings_backups ring; older snapshots are dropped first.
+	SchemaVersion      = "1"
+	FirstKID           = "k1"
 	MaxSettingsBackups = 20
-	// backupIDLayout is RFC3339 with fixed-width nanoseconds in UTC, so IDs sort lexically in time order.
-	backupIDLayout = "2006-01-02T15:04:05.000000000Z07:00"
-	vaultIDBytes   = 16
+	backupIDLayout     = "2006-01-02T15:04:05.000000000Z07:00"
+	vaultIDBytes       = 16
 )
 
 var allBuckets = []string{

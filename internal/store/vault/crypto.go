@@ -13,8 +13,8 @@ import (
 	"strings"
 )
 
+// RootKeySize is the byte length of every root key and derived subkey; nonceSize and infoPrefix shape each seal.
 const (
-	// RootKeySize is the length in bytes of every root key and derived subkey.
 	RootKeySize = 32
 	nonceSize   = 12
 	infoPrefix  = "claude-code:vault:v1:"
