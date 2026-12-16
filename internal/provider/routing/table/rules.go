@@ -28,7 +28,7 @@ type TierEntry struct {
 // Defaults indexes ordered candidates by tier then pool.
 type Defaults map[route.Tier]map[route.Pool][]TierEntry
 
-// Table is a snapshot. Rotation is advanced by the dispatch owner, never by a planning read.
+// Table is a snapshot with subscription-first billing bars; the dispatch owner advances rotation.
 type Table struct {
 	pool       route.Pool
 	fallback   route.FallbackMode
@@ -39,7 +39,7 @@ type Table struct {
 	runners    []RunnerDefault
 	pools      route.PoolCatalog
 	cursor     uint64
-	// subscription holds the subscription-first billing bars and the leaf switch.
+
 	subscription meter.SubscriptionPolicy
 }
 
@@ -51,15 +51,14 @@ func (t *Table) Subscription() meter.SubscriptionPolicy {
 	return t.subscription
 }
 
-// RunnerDefault makes one runner the default for a verified cell (agent, provider, model family) when a request
-// names no runner. A row is added only with its evidence; a cell without a row keeps the agent's own runner.
+// RunnerDefault is a runner default for a verified cell, kept only with its evidence report and YYYY-MM-DD date.
 type RunnerDefault struct {
 	Agent    route.AgentID    `json:"agent"`
 	Provider route.ProviderID `json:"provider"`
 	Family   string           `json:"family"`
 	Runner   route.Runner     `json:"runner"`
-	Evidence string           `json:"evidence"` // the report that verified the cell
-	Verified string           `json:"verified"` // the date of that report, YYYY-MM-DD
+	Evidence string           `json:"evidence"`
+	Verified string           `json:"verified"`
 }
 
 // RunnerDefault answers the default runner of a cell; false when the cell has no row.
@@ -108,6 +107,7 @@ func validateRunnerDefaults(rows []RunnerDefault) error {
 	return nil
 }
 
+// tableDocument is the JSON form of a Table; subscription tunes hold_at, leaf_below and the leaves switch.
 type tableDocument struct {
 	Schema     int                     `json:"schema"`
 	Pool       route.Pool              `json:"pool,omitempty"`
@@ -119,7 +119,7 @@ type tableDocument struct {
 	Runners    []RunnerDefault         `json:"runner_defaults,omitempty"`
 	Pools      route.PoolCatalog       `json:"agent_pools,omitzero"`
 	Cursor     uint64                  `json:"cursor,omitempty"`
-	// Subscription tunes subscription-first billing: hold_at, leaf_below and the leaves switch.
+
 	Subscription meter.SubscriptionPolicy `json:"subscription,omitzero"`
 }
 
