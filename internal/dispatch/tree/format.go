@@ -54,10 +54,10 @@ func field(value string) string {
 	}, value)
 }
 
-// View is how a tree is drawn: the colours, the columns available, and whether a row carries its id, role and runner.
+// View draws a tree: colours, width in columns (0 is unbounded, as piped), and whether rows show id, role and runner.
 type View struct {
 	Theme  ansi.Theme
-	Width  int // columns available; 0 means unbounded, as when piped
+	Width  int
 	Detail bool
 	Now    time.Time
 }
@@ -164,9 +164,9 @@ func clip(c cell, n int) cell {
 	return append(out, seg{"…", role})
 }
 
-// Columns of a dispatch row, left to right.
+// Columns of a dispatch row, left to right; the lead holds guides, marker and agent.
 const (
-	colLead = iota // guides, marker and agent
+	colLead = iota
 	colModel
 	colProvider
 	colTokens
@@ -241,7 +241,7 @@ func (dr drawer) row(n *Node, lead string) row {
 		if d.Status == status.DispatchRunning {
 			return r
 		}
-		return plain // a finished row reads in the terminal's own colour: legible, while running rows keep theirs
+		return plain
 	}
 	text := func(s string, r ansi.Role) cell {
 		if s == "" {
