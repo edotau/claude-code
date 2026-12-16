@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"sync"
 )
 
 // BuildStamp is the revision the binary was built from, "-dirty" for a modified tree, "" when go recorded none.
@@ -38,6 +39,9 @@ func vcsStamp() string {
 	return rev + dirty
 }
 
+// configCache maps an absolute config dir to its resolved form; only a resolved path is kept.
+var configCache sync.Map
+
 // ConfigDir resolves existing symlinks but does not require configuration to have been created yet.
 func ConfigDir() string {
 	dir := ClaudeDir()
@@ -45,10 +49,15 @@ func ConfigDir() string {
 	if err != nil {
 		return dir
 	}
-	if resolved, err := filepath.EvalSymlinks(absolute); err == nil {
-		return resolved
+	if hit, ok := configCache.Load(absolute); ok {
+		return hit.(string)
 	}
-	return absolute
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return absolute
+	}
+	configCache.Store(absolute, resolved)
+	return resolved
 }
 
 func StateDir() string {
