@@ -107,7 +107,6 @@ func stageAsset(ctx context.Context, source, target, dst, name string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	// Never merge partial cache contents into an asset created while the copy was in progress.
 	if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
 		_ = os.Rename(staged, target)
 	}

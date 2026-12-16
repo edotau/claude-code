@@ -19,8 +19,8 @@ import (
 	"github.com/edotau/claude-code/internal/tools/codegraph/layers"
 )
 
+// VerifySchemaVersion is the versioned JSON schema emitted by VerifyReport.
 const (
-	// VerifySchemaVersion is the versioned JSON schema emitted by VerifyReport.
 	VerifySchemaVersion = 1
 	verifyOutputCap     = 4 << 10
 )

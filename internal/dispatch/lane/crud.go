@@ -21,18 +21,18 @@ import (
 
 // CreateOpts describes one new lane. Empty Branch, Base, Target and Root take the documented defaults.
 type CreateOpts struct {
-	Repo    string             // any checkout of the target repository
-	Slug    ids.LaneName       // lane name and worktree directory name
-	Branch  string             // defaults to WorktreePrefix + Slug
-	Base    string             // revision the branch starts at; defaults to Target
-	Target  string             // branch the lane lands on; defaults to the repository's current branch
-	Root    string             // defaults to ~/worktrees/<repo>
-	Seed    bool               // copy-on-write untracked caches from Repo into the new worktree
-	Reuse   bool               // reuse an existing matching worktree lane (auto-enabled for review-fix lanes)
-	Session string             // owning session slug, recorded as metadata only
-	Role    subagents.LaneRole // defaults to work
-	Owns    []string           // declared ownership globs
-	Parents []ids.LaneName     // lanes this lane is stacked on
+	Repo    string
+	Slug    ids.LaneName
+	Branch  string
+	Base    string
+	Target  string
+	Root    string
+	Seed    bool
+	Reuse   bool
+	Session string
+	Role    subagents.LaneRole
+	Owns    []string
+	Parents []ids.LaneName
 	Trace   subagents.Trace
 }
 
@@ -185,7 +185,6 @@ func Remove(ctx context.Context, repo, slug string, force bool) error {
 	if err := removeTree(ctx, repo, lane.Path, force); err != nil {
 		return err
 	}
-	// git branch -d judges merged against HEAD; mergedOrForced already judged it against the lane's own target.
 	if err := removeBranch(ctx, repo, lane.Branch, force || lane.Target != ""); err != nil {
 		return err
 	}

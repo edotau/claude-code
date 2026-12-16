@@ -425,8 +425,7 @@ func (m *Pool) update(ctx context.Context, change func(*poolSnapshot) error) err
 	}
 }
 
-// Discard removes this pool's idle, clean worktrees outside keep and drops their slots. Active slots (a live owner,
-// or a foreign host's) and dirty trees stay; each one that stays or fails is returned in skipped with its reason.
+// Discard removes idle, clean pool worktrees outside keep; live-owned slots and dirty trees stay, listed in skipped.
 func (m *Pool) Discard(ctx context.Context, keep map[string]bool) (removed []string, skipped []SweepSkipped, err error) {
 	state, old, err := m.load(ctx)
 	if err != nil {
@@ -454,7 +453,6 @@ func (m *Pool) Discard(ctx context.Context, keep map[string]bool) (removed []str
 		drop = append(drop, slot.Path)
 	}
 	state.Slots = slots
-	// The slots leave the state before any tree is deleted, so no acquirer can claim a tree that is going away.
 	if _, err := gitx.WriteJSON(ctx, m.repo, poolStateRef, state, old); err != nil {
 		return nil, skipped, err
 	}

@@ -23,10 +23,10 @@ type StartChoice struct {
 	Lane          ids.LaneName `json:"lane"`
 	Main          string       `json:"main"`
 	MainCommit    string       `json:"main_commit"`
-	MainBehind    int          `json:"main_behind,omitempty"` // commits on origin's copy that the local branch lacks
+	MainBehind    int          `json:"main_behind,omitempty"`
 	Current       string       `json:"current"`
 	CurrentCommit string       `json:"current_commit"`
-	Dirty         bool         `json:"dirty,omitempty"` // the checkout has edits that neither start includes
+	Dirty         bool         `json:"dirty,omitempty"`
 }
 
 // NeedStartError means the user has not said where the new branch starts; nothing was created.

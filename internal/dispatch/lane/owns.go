@@ -23,7 +23,7 @@ type pattern struct {
 	segs  []string
 	deep  bool
 	class class
-	lits  int // literal characters, separators included; the first measure of specificity
+	lits  int
 }
 
 // token is one element of a segment glob; class brackets are kept as any-one-character, a superset.
