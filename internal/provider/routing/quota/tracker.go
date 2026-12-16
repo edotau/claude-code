@@ -33,15 +33,14 @@ const (
 	authHold    = 5 * time.Minute
 )
 
-// Hold is an observed denial, not a proactive budget restriction. Until and Reason are what the provider stated;
-// Own is the harness's own backoff after a failure, kept apart so a success clears it and nothing the provider said.
+// Hold is an observed denial; Until and Reason are the provider's, Own is the harness's backoff (OwnReason, Strikes).
 type Hold struct {
 	Until     time.Time `json:"until,omitzero"`
 	Seen      time.Time `json:"seen"`
 	Reason    string    `json:"reason,omitempty"`
 	Own       time.Time `json:"own_until,omitzero"`
-	OwnReason string    `json:"own_reason,omitempty"` // ReasonFailure or ReasonAuth
-	Strikes   int       `json:"strikes,omitempty"`    // consecutive failures behind Own
+	OwnReason string    `json:"own_reason,omitempty"`
+	Strikes   int       `json:"strikes,omitempty"`
 }
 
 // end is when the key is free again: the later of the provider's hold and the harness's own backoff.
@@ -52,18 +51,14 @@ func (h Hold) end() time.Time {
 	return h.Until
 }
 
-// Snapshot is detached state. The empty model key denotes a login-wide or scope-wide hold.
+// Snapshot is detached state; an empty model key is a login-wide hold; surface maps key by SurfaceScopeKey.
 type Snapshot struct {
-	Schema int                                      `json:"schema"`
-	Holds  map[route.LoginID]map[route.ModelID]Hold `json:"holds"`
-	// SurfaceHolds scopes holds by SurfaceScopeKey(login, auth, surface) so principals and surfaces stay isolated.
-	SurfaceHolds map[string]map[route.ModelID]Hold `json:"surface_holds,omitempty"`
-	// Subscriptions holds each subscription login's last limit reading and counters; absent for other logins.
-	Subscriptions map[route.LoginID]Subscription `json:"subscriptions,omitempty"`
-	// Gateways holds each AI Gateway login's last refused reading; absent for every other provider's logins.
-	Gateways map[route.LoginID]Gateway `json:"gateways,omitempty"`
-	// SurfaceGateways holds each scoped gateway cell's last refused reading, keyed by SurfaceScopeKey.
-	SurfaceGateways map[string]Gateway `json:"surface_gateways,omitempty"`
+	Schema          int                                      `json:"schema"`
+	Holds           map[route.LoginID]map[route.ModelID]Hold `json:"holds"`
+	SurfaceHolds    map[string]map[route.ModelID]Hold        `json:"surface_holds,omitempty"`
+	Subscriptions   map[route.LoginID]Subscription           `json:"subscriptions,omitempty"`
+	Gateways        map[route.LoginID]Gateway                `json:"gateways,omitempty"`
+	SurfaceGateways map[string]Gateway                       `json:"surface_gateways,omitempty"`
 }
 
 type fileStamp struct {
@@ -271,7 +266,7 @@ func nextFailureHold(hold Hold, retryAfter time.Duration, now time.Time) Hold {
 	strikes := 1
 	switch {
 	case hold.OwnReason != ReasonFailure:
-	case hold.Own.After(now): // calls failing inside one backoff are one failure, so a burst does not reach the cap
+	case hold.Own.After(now):
 		strikes = hold.Strikes
 	case !now.After(hold.Own.Add(failureMax)):
 		strikes = hold.Strikes + 1
@@ -298,7 +293,7 @@ func (t *Tracker) RecordSuccess(login route.LoginID, model route.ModelID, now ti
 	if t == nil {
 		return nil
 	}
-	_ = t.Refresh() // another process may have written the hold; an unreadable file leaves the last snapshot
+	_ = t.Refresh()
 	t.mu.RLock()
 	held := clearableBucket(t.state.Holds[login], model)
 	t.mu.RUnlock()
@@ -339,7 +334,7 @@ func clearBucketOwn(models map[route.ModelID]Hold, model route.ModelID, now time
 		}
 		hold.Own, hold.OwnReason, hold.Strikes = time.Time{}, "", 0
 		if next[key] = hold; !hold.Until.After(now) {
-			delete(next, key) // nothing the provider stated is still running
+			delete(next, key)
 		}
 	}
 	return next, true
@@ -404,7 +399,7 @@ func isLegacyDatabricksLogin(login route.LoginID, keep map[route.ProfileID]bool)
 		return true
 	}
 	if login.Provider() != route.ProviderDatabricks {
-		return false // a gw-* profile under another provider is that provider's own
+		return false
 	}
 	return strings.HasPrefix(string(login.Profile()), "gw-") || (len(keep) > 0 && !keep[login.Profile()])
 }
@@ -469,7 +464,7 @@ func mergeHold(previous, hold Hold) (Hold, bool) {
 		if hold.Until.IsZero() || previous.Until.After(hold.Until) {
 			return previous, false
 		}
-		hold.Own, hold.OwnReason, hold.Strikes = previous.Own, previous.OwnReason, previous.Strikes // ours stays as it was
+		hold.Own, hold.OwnReason, hold.Strikes = previous.Own, previous.OwnReason, previous.Strikes
 		return hold, true
 	}
 	if hold.Until.IsZero() || previous.Until.After(hold.Until) {

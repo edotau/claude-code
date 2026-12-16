@@ -8,17 +8,18 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 )
 
+// Gateway holds: an unstated 429 waits a minute as Record429, an unstated quota refusal 30 minutes, none past a day.
 const (
 	reasonGateway    = "gateway"
-	gatewayRateHold  = time.Minute      // a gateway 429 that states no Retry-After; the same default as Record429
-	gatewayQuotaHold = 30 * time.Minute // a gateway quota refusal that states none; as RecordQuotaExhausted
-	gatewayStatedMax = 24 * time.Hour   // no stated wait is believed past a day
+	gatewayRateHold  = time.Minute
+	gatewayQuotaHold = 30 * time.Minute
+	gatewayStatedMax = 24 * time.Hour
 )
 
-// Gateway is one AI Gateway login's last refused reading; it keeps which gateway header names the answer carried.
+// Gateway is one AI Gateway login's last refused reading; Model is the held model, empty for a login-wide hold.
 type Gateway struct {
 	Limits meter.GatewayLimits `json:"limits,omitzero"`
-	Model  route.ModelID       `json:"model,omitempty"` // the held model; empty for a login-wide hold
+	Model  route.ModelID       `json:"model,omitempty"`
 }
 
 // RecordGateway holds an AI Gateway login (or Databricks gateway surface) after a refused gateway answer.
@@ -47,7 +48,7 @@ func (t *Tracker) RecordSurfaceGateway(
 		return err
 	}
 	if !a.Quota && !a.PerModel {
-		model = "" // a plain 429 is the scope's
+		model = ""
 	}
 	wait := gatewayWait(a)
 	if provider == route.ProviderAIGateway && auth == "" && surface == "" {
