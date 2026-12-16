@@ -21,22 +21,21 @@ import (
 // LoginSchemaVersion is the JSON schema version of LoginResult.
 const LoginSchemaVersion = 1
 
-// LoginProgress describes a live per-workspace milestone during LoginAll.
+// LoginProgress describes a per-workspace milestone during LoginAll; Stage is start, browser, ok or failed.
 type LoginProgress struct {
 	Index   int
 	Total   int
 	Profile route.ProfileID
-	Stage   string // "start" | "browser" | "ok" | "failed"
+	Stage   string
 	Err     error
 }
 
-// LoginOpts configures a Databricks U2M OAuth + M2M credential sign-in run.
+// LoginOpts configures a Databricks U2M OAuth + M2M sign-in run; Paste is read beside the callback listener.
 type LoginOpts struct {
-	Profile   string
-	User      bool
-	NoBrowser bool
-	Port      int
-	// Paste, when set, is read for the redirected URL or code beside the callback listener.
+	Profile    string
+	User       bool
+	NoBrowser  bool
+	Port       int
 	Paste      io.Reader
 	OpenURL    func(authURL string) error
 	OnProgress func(LoginProgress)

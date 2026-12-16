@@ -22,8 +22,7 @@ import (
 const (
 	runPollDefault = 2 * time.Second
 	runEnvKey      = "ml_env"
-	// runEnvClient "4" is the serverless environment version that installs spec.dependencies.
-	runEnvClient = "4"
+	runEnvClient   = "4"
 )
 
 // RunOpts is one serverless notebook run: Source is the script body, Language PYTHON or SQL (default PYTHON).
@@ -221,7 +220,6 @@ func (c apiClient) waitRun(ctx context.Context, res RunResult, interval time.Dur
 	}
 	res.LifeCycleState, res.ResultState = run.State.LifeCycleState, run.State.ResultState
 	res.RunPageURL = run.RunPageURL
-	// get-output answers only for a task run id; a multi-task parent run id is rejected.
 	res.TaskRunID = res.RunID
 	if len(run.Tasks) > 0 && run.Tasks[0].RunID != 0 {
 		res.TaskRunID = run.Tasks[0].RunID
