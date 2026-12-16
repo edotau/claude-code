@@ -68,7 +68,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	_ = os.Chmod(path, 0o600) // reach.db stays owner-only like login-state.json and quota.json
+	_ = os.Chmod(path, 0o600)
 	return &Store{db: db}, nil
 }
 
@@ -103,8 +103,7 @@ func (s *Store) Put(ctx context.Context, c reach.Check) error {
 	return nil
 }
 
-// PutAll replaces the rows of one discovery run in a single transaction, so a reader sees the matrix before the run
-// or after it, never part of it; one incomplete check refuses the whole run.
+// PutAll replaces one discovery run's rows in one transaction; one incomplete check refuses the whole run.
 func (s *Store) PutAll(ctx context.Context, checks []reach.Check) error {
 	for _, c := range checks {
 		if err := c.Complete(); err != nil {
@@ -115,7 +114,7 @@ func (s *Store) PutAll(ctx context.Context, checks []reach.Check) error {
 	if err != nil {
 		return fmt.Errorf("reachdb: begin: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }() // a no-op after Commit
+	defer func() { _ = tx.Rollback() }()
 	for _, c := range checks {
 		if _, err := tx.ExecContext(ctx, putSQL, putArgs(c)...); err != nil {
 			return fmt.Errorf("reachdb: put %s: %w", c.Cell.ID(), err)
