@@ -38,8 +38,7 @@ func resolveRepo(cwd string) (repo, commonDir string) {
 	return repo, commonDir
 }
 
-// treeDiffStatRepo counts the branch's lines against its base (committed, uncommitted and untracked) and names the
-// base's kind ("pin", "fork" or ""); ok=false means no repository or git ran out of time.
+// treeDiffStatRepo counts branch lines against its base and names the base kind; ok=false: no repo or git timed out.
 func treeDiffStatRepo(cwd, repo, commonDir string) (adds, dels int, kind string, ok bool) {
 	if cwd == "" {
 		cwd = "."
@@ -70,8 +69,7 @@ func treeDiffStatRepo(cwd, repo, commonDir string) (adds, dels int, kind string,
 	return adds + extra, dels, kind, true
 }
 
-// branchBaseWithCommon is the diff base: a claudeBase pin, the claudeForkPoint, a non-default upstream, else the
-// merge-base with the default branch (the upstream when on the default branch); "" when unknown.
+// branchBaseWithCommon is the diff base (pin, fork point, upstream or default merge-base); "" when unknown.
 func branchBaseWithCommon(ctx context.Context, cwd, repo, commonDir string) (base, kind string) {
 	gitDir := repoGitDir(repo, commonDir)
 	branch := readHeadBranch(gitDir)
@@ -315,14 +313,14 @@ func untrackedLines(ctx context.Context, cwd string) int {
 		if i >= untrackedFileCap || ctx.Err() != nil {
 			break
 		}
-		total += fileLines(filepath.Join(cwd, rel)) // ls-files prints paths relative to the dir it ran in
+		total += fileLines(filepath.Join(cwd, rel))
 	}
 	return total
 }
 
 // fileLines counts lines of a small text file; binary (NUL in the head) or oversized counts zero.
 func fileLines(path string) int {
-	fi, err := os.Lstat(path) // Lstat: a symlink to a file elsewhere is not untracked lines
+	fi, err := os.Lstat(path)
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() > untrackedByteCap || fi.Size() == 0 {
 		return 0
 	}
