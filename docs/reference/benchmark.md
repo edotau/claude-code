@@ -67,3 +67,14 @@ The second benchmark command runs a control on the current source. A `CONVERGED`
 the binaries on an idle host, and compare the samples with `benchstat`. Check the smaller `BenchmarkConcurrentAgent`
 and `BenchmarkGoroutinesOrchestrator` cases alongside the scaling results. Time fresh CLI processes separately
 using matched build flags, command arguments and checkout. The command driver includes shell startup.
+
+`skills/systems-practices/scripts/cli-latency.py` times fresh processes of two builds in alternating order with no
+shell. It pipes stdout, so `agents dashboard` renders once, and writes `base.txt` and `head.txt` in benchstat format:
+
+```bash
+git archive <base> | tar -x -C /tmp/base && (cd /tmp/base && go build -o /tmp/cc-base ./cmd/claude-code)
+go build -o /tmp/cc-head ./cmd/claude-code
+skills/systems-practices/scripts/cli-latency.py --base /tmp/cc-base --head /tmp/cc-head --rounds 20 \
+  --out /tmp/cli --case 'graph check' --case 'graph stats' --case 'agents dashboard --tree --status running'
+benchstat /tmp/cli/base.txt /tmp/cli/head.txt
+```

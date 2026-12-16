@@ -25,6 +25,8 @@ Language forms: Go is in `skills/golang/references/systems.md`.
   `phys_footprint`, Windows private working set), not total RSS, which counts shared and file-backed pages.
 - Change one thing, compare against a baseline on the same machine and workload, and record the delta and platform in
   the report. Never fake a win by forcing pages out of memory or throttling what the user is touching.
+- Compare fresh-process latency of two builds with `scripts/cli-latency.py` (alternating rounds, benchstat output;
+  `docs/reference/benchmark.md` → Measuring dispatch and CLI launch).
 - Lock the sizes that matter: a compile-time or startup assertion on the size of a hot record type catches the field
   that silently doubles memory across a million instances. Loosen a lock only after measuring peak memory.
 
