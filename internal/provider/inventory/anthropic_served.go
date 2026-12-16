@@ -25,12 +25,12 @@ type anthropicListing struct {
 	LastID  string `json:"last_id"`
 }
 
-// AnthropicAuth is how one login authenticates: the header and its value prefix from the profile's auth spec.
+// AnthropicAuth is one login's auth: Header (x-api-key or Authorization), Prefix (Bearer or empty), Token, Extra.
 type AnthropicAuth struct {
-	Header string            // "x-api-key" or "Authorization"
-	Prefix string            // "Bearer" for a sign-in token, "" for an API key
-	Token  string            // secret: sent only to baseURL, never logged
-	Extra  map[string]string // profile headers, such as the sign-in beta header
+	Header string
+	Prefix string
+	Token  string
+	Extra  map[string]string
 }
 
 // FetchAnthropicModels lists the models one Anthropic login may call at baseURL, following has_more pages.
@@ -61,8 +61,7 @@ func FetchAnthropicModels(ctx context.Context, client *http.Client, baseURL stri
 	return out, nil
 }
 
-// catalogID drops a trailing -YYYYMMDD snapshot date ("claude-haiku-4-5-20251001" -> "claude-haiku-4-5"), the
-// catalog's spelling; the listing's own id stays as Served.
+// catalogID drops a trailing -YYYYMMDD snapshot date, the catalog's spelling; the listing id stays as Served.
 func catalogID(id string) route.ModelID {
 	if i := strings.LastIndexByte(id, '-'); i > 0 && len(id)-i == 9 && strings.Trim(id[i+1:], "0123456789") == "" {
 		return route.ModelID(id[:i])
