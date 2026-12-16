@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -32,9 +33,14 @@ func syncHostShims(o Options, home, binDir, bin string, dryRun bool) []Step {
 		step := Step{Name: name + "-host", Path: filepath.Join(dir, name), Reason: "host entry point for " + native}
 		steps = append(steps, syncHostShim(o, step, renderHostShim(bin, name, native), dryRun))
 	}
-	dbx := []string{"codex", "opencode", "agy"}
-	steps = append(steps, syncRoutedHostShims(o, binDir, dir, bin, route.ProviderDatabricks, dbx, dryRun)...)
-	return append(steps, syncRoutedHostShims(o, binDir, dir, bin, route.ProviderMagnitude, []string{"qwen"}, dryRun)...)
+	for _, h := range launch.HostRoutes() {
+		names := make([]string, len(h.Agents))
+		for i, agent := range h.Agents {
+			names[i] = launch.VendorBin(agent)
+		}
+		steps = append(steps, syncRoutedHostShims(o, binDir, dir, bin, h.Provider, names, dryRun)...)
+	}
+	return steps
 }
 
 // syncRoutedHostShims writes host/<provider>/<name> for each name: each runs its vendor's protocol server on the route.

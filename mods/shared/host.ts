@@ -1,5 +1,3 @@
-// Host surface every mod is given, plus the CLI runner mods use to read the harness's versioned JSON output.
-
 import type { AgentRowLine } from '../types'
 
 export type { AgentRowLine }
@@ -85,6 +83,7 @@ export type CallWatcher = (call: WatchedCall) => ((output: CallOutput) => void) 
 
 // One engine agent of this session: its id, loop state, and `name` as a message row's sender.
 export type AgentState = {
+  readonly hasRow?: boolean
   readonly id: string
   readonly status: string
   readonly name: string
@@ -125,7 +124,6 @@ export type MessageLabeller = (row: MessageRow) => string | undefined
 // Predicate deciding whether a collapsed tool-output row should be drawn dimmed in the transcript.
 export type ToolDimmer = (call: ToolCall) => boolean
 
-// The short input a collapsed tool-use row draws in place of the call's own, or undefined to draw it as sent.
 // A tool call as its collapsed row sees it: name and input, then its output and outcome once it resolved.
 export type ToolRowCall = ToolCall & { readonly isRunning: boolean; readonly isErrored: boolean; readonly output?: unknown }
 // One step's state on a tree row: in flight, finished, or failed.
@@ -314,6 +312,7 @@ export type Host = {
     setBand(key: string, lines: readonly string[] | null, place?: BandPlace): void
     setDispatches(band: DispatchBand | null): void
     setAgentRows(key: string, rows: Readonly<Record<string, readonly AgentRowLine[]>> | null): void
+    linkAgentResults(canOpen: (agentId: string) => boolean): Disposable
     labelAgentRows(labeller: AgentRowLabeller): Disposable
     labelMessages(labeller: MessageLabeller): Disposable
     dimToolOutputs(dimmer: ToolDimmer): Disposable
@@ -342,6 +341,7 @@ export type Tools = {
   readonly watchers: Set<CallWatcher>
   readonly taskNotifiers: Set<(taskId: string) => void>
   readonly spawnListeners: Set<(receipt: AgentSpawnReceipt) => void>
+  canOpenAgent: ((agentId: string) => boolean) | undefined
   readonly agentRowLabellers: Set<AgentRowLabeller>
   readonly labellers: Set<MessageLabeller>
   readonly dimmers: Set<ToolDimmer>
@@ -379,6 +379,7 @@ export type ChatroomView = {
 }
 
 export type DispatchView = {
+  transcript?: string | undefined
   band: DispatchBand | null
   selectedId: string | null
   promptEmpty: boolean
@@ -552,6 +553,43 @@ export const formatDispatchRow = (item: DispatchItem, active: boolean, cols: num
       : clipCells(lead, availLeft)
   const gap = Math.max(2, cols - cellLen(left) - cellLen(right))
   return `${left}${' '.repeat(gap)}${right}`
+}
+
+// Use the current band even when a press came from a drawing that preceded a poll.
+export const toggleDispatch = (view: DispatchView, id: string): void => {
+  const band = view.band
+  if (!band?.rows.some(row => row.id === id)) return
+  view.selectedId = band.expanded?.id === id ? null : id
+  band.onToggle(view.selectedId)
+}
+
+type DispatchKey = { readonly key: string; readonly ctrl?: boolean; readonly meta?: boolean; readonly shift?: boolean }
+
+// An empty prompt hands plain Down to native tasks first. Shift+Down always enters the dispatch rows.
+export const handleDispatchKey = (view: DispatchView, e: DispatchKey): boolean => {
+  const band = view.band
+  if (!view.promptEmpty || !band?.rows.length) return false
+  const plain = !e.ctrl && !e.meta
+  if (view.selectedId === null) {
+    if (!plain || e.key !== 'down' || (!e.shift && view.engineHasManage)) return false
+    view.selectedId = band.rows[0]?.id ?? null
+    return true
+  }
+  const idx = band.rows.findIndex(row => row.id === view.selectedId)
+  if (idx < 0) {
+    view.selectedId = null
+    return false
+  }
+  if (plain && e.key === 'down') view.selectedId = band.rows[idx + 1]?.id ?? view.selectedId
+  else if (plain && e.key === 'up') view.selectedId = band.rows[idx - 1]?.id ?? null
+  else if (plain && e.key === 'return') toggleDispatch(view, view.selectedId)
+  else if (plain && (e.key === 'backspace' || e.key === 'delete')) band.onStop(view.selectedId)
+  else if (e.key === 'escape' && band.expanded) band.onToggle(null)
+  else {
+    view.selectedId = null
+    return e.key === 'escape'
+  }
+  return true
 }
 
 export const dispatchWindow = (

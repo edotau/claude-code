@@ -48,6 +48,38 @@ type Target struct {
 // Routed reports whether the launch runs on a resolved provider route rather than the vendor's own login.
 func (t Target) Routed() bool { return t.Route.Provider != "" }
 
+// HostDriven reports a launch whose host (a GUI window or a protocol client) picks the model, so no model flags go.
+func (t Target) HostDriven() bool { return t.GUI != "" || t.HostServer }
+
+// hostServers is the protocol-server subcommand an external host starts, for each agent that has one.
+var hostServers = map[route.AgentID]string{
+	route.AgentCodex: "app-server", route.AgentGemini: "acp", route.AgentOpencode: "serve", route.AgentQwen: "--acp",
+}
+
+// HostServerArg names the agent's protocol-server subcommand; "" when it has none.
+func HostServerArg(agent route.AgentID) string { return hostServers[agent] }
+
+// HostRoute is one provider whose agents get a routed host entry point, bin/host/<provider>/<vendor bin>.
+type HostRoute struct {
+	Provider route.ProviderID
+	Agents   []route.AgentID
+}
+
+// hostRoutes are the routed host entry points; each agent listed has a hostServers entry.
+var hostRoutes = []HostRoute{
+	{route.ProviderDatabricks, []route.AgentID{route.AgentCodex, route.AgentOpencode, route.AgentGemini}},
+	{route.ProviderMagnitude, []route.AgentID{route.AgentQwen}},
+}
+
+// HostRoutes returns a copy of the routed host entry points install writes.
+func HostRoutes() []HostRoute {
+	out := make([]HostRoute, len(hostRoutes))
+	for i, h := range hostRoutes {
+		out[i] = HostRoute{Provider: h.Provider, Agents: slices.Clone(h.Agents)}
+	}
+	return out
+}
+
 // Access is how a routed child reaches its model: the proxy root or the upstream base, and its token.
 type Access struct {
 	BaseURL string

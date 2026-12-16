@@ -11,7 +11,7 @@ import {
   type Claim,
 } from '../dispatch-spawn/index'
 import { bgLine, childLine, formatAgentRowBody, MAIN_LOOP } from '../dispatch-spawn/rows'
-import { formatDispatchRow } from '../shared/host'
+import { formatDispatchRow, handleDispatchKey, toggleDispatch, type DispatchView } from '../shared/host'
 
 describe('dispatch-spawn agent_type and served model labels', () => {
   test('Pi stays a runner across the dispatch stream, dashboard and row labels', () => {
@@ -275,7 +275,30 @@ describe('agent line as the engine draws it', () => {
 })
 
 describe('dispatch-spawn AgentRow rendering', () => {
-  test('renders served model id beneath AgentRow in auto mode', async ($, on) => {
+  test('mouse and Enter toggle only the selected execution, even with duplicate labels', () => {
+    const calls: (string | null)[] = []
+    const item = { agent: 'gemini', model: 'flash', provider: '', task: 'check', status: 'running', age: '1s' }
+    const view: DispatchView = {
+      band: {
+        rows: ['a', 'b'].map(id => ({ ...item, id })),
+        onToggle: id => { calls.push(id) },
+        onStop: () => { throw new Error('opening and closing must never cancel') },
+      },
+      promptEmpty: true, engineHasManage: true, footerColumns: 90, selectedId: null,
+    }
+    expect(handleDispatchKey(view, { key: 'down' })).toBe(false)
+    expect(handleDispatchKey(view, { key: 'down', shift: true })).toBe(true)
+    toggleDispatch(view, 'b')
+    expect(view.selectedId).toBe('b')
+    if (!view.band) throw new Error('missing dispatch band')
+    view.band = { ...view.band, expanded: { id: 'b', header: '', task: '', lines: [], canStop: true } }
+    expect(handleDispatchKey(view, { key: 'return' })).toBe(true)
+    expect(view.selectedId).toBe(null)
+    toggleDispatch(view, 'expired')
+    expect(calls).toEqual(['b', null])
+  })
+
+  test('renders the served model and opens the native transcript by agent id', async ($, on) => {
     const clock = mock.clock(on)
     mock.env(on, { CLAUDE_CODE_PLUGIN_DIRS: '/tmp/cfg/mods' })
     mock.store(on)
@@ -303,7 +326,12 @@ describe('dispatch-spawn AgentRow rendering', () => {
       value: { sysname: 'Darwin', release: '24.0.0', machine: 'arm64', packageManagers: [], runtimes: ['node'] },
     }))
     on('session.surfaces', async () => ({ value: ['terminal'] }))
-    on('agent.list', async () => ({ value: [exploreAgent] }))
+    const opened: string[] = []
+    on('ui.view', async (_$, e) => {
+      opened.push(e.agentId ?? '')
+      return { value: {} }
+    })
+    on('agent.list', async () => ({ value: [exploreAgent, { ...exploreAgent, id: 'ag-2' }] }))
     on('process.run', async (_$, e) => {
       if (e.argv.includes('--served-model')) {
         return {
@@ -349,6 +377,25 @@ describe('dispatch-spawn AgentRow rendering', () => {
     expect(await row.keepsBeneath()).toBe(true)
     const texts = (await row.findAll({ type: 'Text' })).map(t => t.text)
     expect(texts.some(t => t.includes('databricks-claude-haiku-5-5'))).toBe(true)
+
+    const result = (agentId: string, columns = 110, isExpanded = false) => $.ui.mount({
+      plugin: 'harness-mods',
+      surface: 'terminal',
+      component: 'ToolResult',
+      viewport: { columns, rows: 32, isFullscreen: true },
+      props: {
+        tool: 'Agent', tool_use_id: `launch-${agentId}`, isErrored: false, isExpanded,
+        output: { status: 'async_launched', agentId },
+      },
+    })
+    const launch = await result('ag-2')
+    expect(await launch.keepsBeneath()).toBe(true)
+    await launch.press({ key: 'agent-view:ag-2' })
+    expect(opened).toEqual(['ag-2'])
+    for (const site of [await result('external'), await result('ag-1', 48), await result('ag-1', 110, true)]) {
+      expect(await site.keepsBeneath()).toBe(true)
+      expect(await site.findAll({ type: 'Button' })).toHaveLength(0)
+    }
 
     await $.session.end({ reason: 'other', sessionId: 'sess-agentrow', resume: { id: 'sess-agentrow' } })
   })

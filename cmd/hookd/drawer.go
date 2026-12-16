@@ -149,6 +149,9 @@ func formatSubagentDrawerContent(task subagentDrawerTask, saved subagentSavedRec
 	if activity != "" {
 		head = model + ": " + activity
 	}
+	if name := sanitizePrintable(saved.AgentType); name != "" && !strings.EqualFold(name, "pi") {
+		head = fmt.Sprintf("%-9s %s", name, head)
+	}
 	parts := []string{head}
 	if task.TokenCount != nil && *task.TokenCount >= 0 && *task.TokenCount < float64(math.MaxInt64) {
 		parts = append(parts, formatIntCommas(int64(*task.TokenCount))+" tokens")

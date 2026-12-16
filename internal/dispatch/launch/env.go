@@ -43,7 +43,7 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 	if !t.Routed() {
 		unset := append(slices.Clone(routeEnv[t.Agent]), servingEnv[t.Agent]...)
 		var flags []string
-		if t.GUI == "" && !t.HostServer {
+		if !t.HostDriven() {
 			flags = ownLoginFlags(t.Agent, t.Model, t.Effort)
 		}
 		w := wiring{flags: flags, unset: unset, vars: ownLoginClaudeModel(t, parent)}
@@ -65,7 +65,7 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 	case route.AgentCopilot:
 		w = copilotLaunch(copilotWiring(r, a), t, parent)
 	case route.AgentGemini:
-		w = geminiWiring(r, a, t.Models, t.GUI != "" || t.HostServer)
+		w = geminiWiring(r, a, t.Models, t.HostDriven())
 	case route.AgentOpencode:
 		var err error
 		if w, err = opencodeWiring(r, a, t, parent); err != nil {
@@ -75,6 +75,9 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 		w = qwenWiring(r, a)
 	default:
 		return wiring{}, fmt.Errorf("launch: unknown agent %q", t.Agent)
+	}
+	if len(w.vars) > 0 {
+		w.unset = append(w.unset, routeOverrides[t.Agent]...)
 	}
 	var err error
 	if w, err = applySessionOverlay(w, t, parent, true); err != nil {
@@ -104,7 +107,7 @@ func applySessionOverlay(w wiring, t Target, parent []string, routed bool) (wiri
 		}
 		w.unset = append(w.unset, heldIDEEnv(parent)...)
 	case route.AgentGemini:
-		if t.GUI == "" && !t.HostServer {
+		if !t.HostDriven() {
 			w.flags = dropPassedFlags(w.flags, t.Args, "--model", "--effort")
 			w.flags = appendAgySettingsFlag(w.flags, t.VendorSettings, t.Args)
 		}
@@ -197,6 +200,12 @@ var routeEnv = map[route.AgentID][]string{
 	route.AgentQwen:     {"OPENAI_BASE_URL", "OPENAI_API_KEY", "OPENAI_MODEL", "OPENAI_WIRE_API", "QWEN_OAUTH"},
 }
 
+// routeOverrides are names a vendor reads ahead of the endpoint a route sets; a wiring that sets one drops them.
+var routeOverrides = map[route.AgentID][]string{
+	route.AgentGemini: {"GEMINI_API_KEY", "GOOGLE_API_KEY"},
+	route.AgentQwen:   {"QWEN_OAUTH", "OPENAI_WIRE_API"},
+}
+
 // servingEnv are the names only a Databricks launch sets; any other launch drops what a parent session left.
 var servingEnv = map[route.AgentID][]string{
 	route.AgentClaude: {"ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
@@ -256,7 +265,7 @@ func geminiWiring(r route.Resolved, a Access, models []string, gui bool) wiring 
 	}
 	var unset []string
 	if r.ViaProxy {
-		unset = []string{"AGY_LLM_GATEWAY_CA_CERT", "AGY_LLM_GATEWAY_HEADERS", "GEMINI_API_KEY", "GOOGLE_API_KEY"}
+		unset = []string{"AGY_LLM_GATEWAY_CA_CERT", "AGY_LLM_GATEWAY_HEADERS"}
 	}
 	if r.ViaProxy && gui {
 		vars = append(vars, agyPlatformPlaceholders...)

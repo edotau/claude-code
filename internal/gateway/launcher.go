@@ -15,6 +15,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
@@ -30,13 +31,12 @@ type vendorLauncher struct {
 	valueFlags []string
 	parse      bool
 	usePin     bool
-	server     string
 }
 
 // vendorLaunchers are the shims `claude-code agents sync` installs, keyed by launcher verb.
 var vendorLaunchers = map[string]vendorLauncher{
 	"agy": {
-		agent: route.AgentGemini, bin: "agy", parse: true, usePin: true, server: "acp",
+		agent: route.AgentGemini, bin: "agy", parse: true, usePin: true,
 		native: []string{"acp", "agent", "agents", "changelog", "conversations", "help", "install",
 			"mcp", "mic-serve", "models", "plugin", "plugins", "remote-control", "update", "usage"},
 		boolFlags: []string{"--debug", "-d", "--verbose"}, valueFlags: []string{"--workspace", "--config-dir"},
@@ -46,7 +46,6 @@ var vendorLaunchers = map[string]vendorLauncher{
 		native: []string{"a", "agents", "app", "app-server", "apply", "archive", "cloud", "completion", "debug",
 			"delete", "doctor", "exec-server", "features", "help", "login", "logout", "mcp", "migrate-nfs-db",
 			"migrate-rollouts", "plugin", "queue", "remote-control", "sandbox", "unarchive", "update"},
-		server:    "app-server",
 		boolFlags: []string{"--oss", "--search", "--strict-config", "--no-alt-screen", "--no-daemon", "--worktree"},
 		valueFlags: []string{"-c", "--config", "--enable", "--disable", "-m", "--model", "-p", "--profile",
 			"-s", "--sandbox", "-a", "--ask-for-approval", "-C", "--cd", "--add-dir", "-i", "--image",
@@ -56,12 +55,11 @@ var vendorLaunchers = map[string]vendorLauncher{
 		agent: route.AgentOpencode, bin: "opencode",
 		native: []string{"acp", "api", "auth", "debug", "machine", "mcp", "mini", "models", "pair", "plugin", "reload",
 			"run", "serve", "service", "session", "stats", "uninstall", "update", "upgrade"},
-		server:     "serve",
 		boolFlags:  []string{"--print-logs", "--standalone", "--wizard"},
 		valueFlags: []string{"--log-level", "--server", "--completions"},
 	},
 	"qwen": {
-		agent: route.AgentQwen, bin: "qwen", server: "--acp",
+		agent: route.AgentQwen, bin: "qwen",
 		native: []string{"agents", "attach", "auth", "autofix-pr", "batch", "board", "channel", "daemon", "extensions",
 			"hooks", "mcp", "memory", "review", "sandbox", "serve", "sessions", "update"},
 	},
@@ -166,7 +164,7 @@ func hostProviderArgs(v vendorLauncher, args []string) []string {
 		return args
 	}
 	_ = os.Unsetenv(hostProviderEnv)
-	if v.server == "" || (len(args) > 0 && (args[0] == "--provider" || strings.HasPrefix(args[0], "--provider="))) {
+	if launch.HostServerArg(v.agent) == "" || (len(args) > 0 && (args[0] == "--provider" || strings.HasPrefix(args[0], "--provider="))) {
 		return args
 	}
 	return append([]string{"--provider", p, "--"}, args...)
@@ -201,7 +199,7 @@ func isHostProbe(v vendorLauncher, args []string) bool {
 		return true
 	}
 	i := subcommandAt(v, args)
-	return i >= 0 && i+1 < len(args) && args[i] == v.server && (args[i+1] == "-h" || args[i+1] == "--help")
+	return i >= 0 && i+1 < len(args) && args[i] == launch.HostServerArg(v.agent) && (args[i+1] == "-h" || args[i+1] == "--help")
 }
 
 // runHostRoute runs the protocol server on the route; probes and management subcommands run native.
@@ -212,7 +210,7 @@ func runHostRoute(ctx context.Context, name string, v vendorLauncher, native str
 	}
 	lf.rest, lf.nativeBin, lf.usePin = rest, native, v.usePin
 	i := subcommandAt(v, rest)
-	if v.server != "" && i >= 0 && rest[i] == v.server {
+	if server := launch.HostServerArg(v.agent); server != "" && i >= 0 && rest[i] == server {
 		lf.hostServer = true
 		return runLaunch(ctx, name, v.agent, lf, streams)
 	}

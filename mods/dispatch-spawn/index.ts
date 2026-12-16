@@ -1,5 +1,3 @@
-// dispatch-spawn: `/dispatch` background runs, with rows below the prompt and under each subagent's `AgentRow`.
-
 import {
   arr,
   checkSchema,
@@ -491,6 +489,7 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     windows.set(key, taskId !== undefined && taskId !== '' ? { ...w, taskId } : { ...w, end: Date.now() })
   }
   let live = new Set<string>()
+  const viewable = new Set<string>()
   let agentList: readonly AgentState[] = []
   let latestRows: readonly TreeRow[] = []
   let rowMode: SubagentRowMode = 'native'
@@ -592,6 +591,7 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
   const onSpawn = (receipt: AgentSpawnReceipt): void => {
     setBounded(spawnReceipts, receipt.agentId, receipt)
     noteToolUse(receipt.toolUseId)
+    viewable.add(receipt.agentId)
     if (!THIN_WRAPPERS.has(receipt.subagentType.toLowerCase())) {
       const model = resolveTierModel(receipt.model, tierDefaults)
       syncReceipt(receipt.agentId, receipt.subagentType, model, receipt.description)
@@ -730,6 +730,8 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     }
     agentList = agents ?? []
     live = new Set(agentList.filter(a => !AGENT_ENDED.includes(a.status)).map(a => a.id))
+    viewable.clear()
+    for (const a of agentList) if (a.hasRow && live.has(a.id)) viewable.add(a.id)
     labels = lastLabels(rows, bound, labels, agents, Date.now())
     if (Date.now() - lastModeTouch >= MODE_TOUCH_MS) syncModeReceipt(rowMode)
     if (rowMode === 'native') {
@@ -746,6 +748,7 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     await readMainModel()
   }
   const onReset = (): void => {
+    viewable.clear()
     spawnReceipts.clear()
     spawnedToolUses.clear()
     writtenReceipts.clear()
@@ -756,6 +759,7 @@ const subagentTracker = (host: Host, redraw: () => void, getSession: () => strin
     onSpawn,
     onReset,
     onTaskDone: dropBg,
+    canOpen: (id: string) => rowMode === 'native' && viewable.has(id),
     labelAgentRow,
     setRowMode,
     rowModeStatus: statusText,
@@ -1041,6 +1045,7 @@ const dispatchSpawn: Mod = host => {
   const spawns = host.agents.onSpawn(tracker.onSpawn)
   const resets = host.session.onReset(tracker.onReset)
   const taskNotifications = host.session.onTaskNotification(id => tracker.onTaskDone(id))
+  const links = host.ui.linkAgentResults(tracker.canOpen)
   const agentRowLabels = host.ui.labelAgentRows(tracker.labelAgentRow)
   const messageLabels = host.ui.labelMessages(tracker.messageDetail)
 
@@ -1181,17 +1186,8 @@ const dispatchSpawn: Mod = host => {
   }
 
   return disposeAll([
-    command,
-    rowModeCmd,
-    poller,
-    ageTicker,
-    watching,
-    spawns,
-    resets,
-    taskNotifications,
-    agentRowLabels,
-    messageLabels,
-    cleanup,
+    command, rowModeCmd, poller, ageTicker, watching, spawns, resets, taskNotifications,
+    links, agentRowLabels, messageLabels, cleanup,
   ])
 }
 
