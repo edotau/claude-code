@@ -8,34 +8,29 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 )
 
+// Subscription limits: a 429 under shortLimit is short (rule 5), two inside shortWindow hold for shortHold (rule 4).
 const (
-	shortLimit         = time.Minute      // a 429 asking for less than this is a short limit (rule 5)
-	shortWindow        = 5 * time.Minute  // two short limits inside it are a hold (rule 4)
-	shortHold          = 15 * time.Minute // that hold's length
-	unstatedHold       = 30 * time.Minute // a limit that states no end; doubles per consecutive one
+	shortLimit         = time.Minute
+	shortWindow        = 5 * time.Minute
+	shortHold          = 15 * time.Minute
+	unstatedHold       = 30 * time.Minute
 	unstatedMax        = 5 * time.Hour
-	statedMax          = 8 * 24 * time.Hour // no stated reset is believed past the longest window plus a day
-	utilizationStep    = 0.01               // a reading is stored only when it moved this far, so most answers write nothing
+	statedMax          = 8 * 24 * time.Hour
+	utilizationStep    = 0.01
 	reasonSubscription = "subscription"
 )
 
-// Subscription is one subscription login's last limit reading and counters; it outlives the hold it explains.
+// Subscription is a login's last limit reading and counters; Yield leads the failover until the bar, Model is the held one.
 type Subscription struct {
 	Limits  meter.SubscriptionLimits `json:"limits,omitzero"`
-	Rule    int                      `json:"rule,omitempty"`    // the billing rule behind the current hold
-	Strikes int                      `json:"strikes,omitempty"` // consecutive limits that stated no end
-	Short   time.Time                `json:"short,omitzero"`    // the last short limit
-	// Yield is set by utilization at the bar on an answer the provider still allowed: until then the failover login
-	// leads and this login stays a hop, so a failing failover never strands the session.
-	Yield time.Time `json:"yield,omitzero"`
-	// Model is the model the current hold names (Holds[login][Model]); empty for a login-wide hold (D2).
-	Model route.ModelID `json:"model,omitempty"`
+	Rule    int                      `json:"rule,omitempty"`
+	Strikes int                      `json:"strikes,omitempty"`
+	Short   time.Time                `json:"short,omitzero"`
+	Yield   time.Time                `json:"yield,omitzero"`
+	Model   route.ModelID            `json:"model,omitempty"`
 }
 
-// RecordSubscription applies billing rules 3-5 to one answer from a subscription login and returns the rule that
-// fired, 0 for none. An ordinary answer whose reading has not moved takes a read lock only and writes nothing.
-// model scopes the answer: a limit naming its model holds that model only, empty holds the login (D2); an allowed
-// answer passes the model it served, so it settles a login-wide hold or that model's own.
+// RecordSubscription applies billing rules 3-5 to one answer, scoped by model, and returns the rule that fired, 0 for none.
 func (t *Tracker) RecordSubscription(
 	login route.LoginID, model route.ModelID, a meter.SubscriptionAnswer, policy meter.SubscriptionPolicy, now time.Time,
 ) (int, error) {
@@ -55,13 +50,13 @@ func (t *Tracker) RecordSubscription(
 		switch {
 		case !limited:
 			if free, _ := state.Available(login, model, now); !free || !settles(sub, model) {
-				break // a stream that ended inside a hold, or another model's answer, says nothing about the hold
+				break
 			}
 			if sub.Rule == meter.BillingRuleHold {
 				rule = meter.BillingRuleProbe
 			}
 			sub.Rule, sub.Strikes, sub.Yield, sub.Model = 0, 0, time.Time{}, ""
-		case !a.Limited: // an answer that was served never holds the login; the failover only goes first
+		case !a.Limited:
 			rule, sub.Rule = meter.BillingRuleHold, meter.BillingRuleHold
 			sub.Yield = yieldEnd(a, now)
 		case shortAnswer(a) && now.Sub(sub.Short) >= shortWindow:
@@ -83,7 +78,7 @@ func (t *Tracker) RecordSubscription(
 
 // subscriptionMoved reports whether an ordinary answer changes what is stored: a probe to settle, or a new reading.
 func (t *Tracker) subscriptionMoved(login route.LoginID, model route.ModelID, limits meter.SubscriptionLimits) bool {
-	_ = t.Refresh() // another process may have written the hold this answer settles
+	_ = t.Refresh()
 	t.mu.RLock()
 	sub := t.state.Subscriptions[login]
 	t.mu.RUnlock()
@@ -112,7 +107,7 @@ func statedEnd(a meter.SubscriptionAnswer, now time.Time) (time.Time, bool) {
 	stated := a.Limits.Limited(0) || (a.Limits.Seen() && !a.Limited)
 	switch {
 	case stated && a.Limits.ResetAt.After(now):
-		return minTime(a.Limits.ResetAt, now.Add(statedMax)), true // a malformed reset header must not hold forever
+		return minTime(a.Limits.ResetAt, now.Add(statedMax)), true
 	case a.RetryAfter >= shortLimit:
 		return now.Add(a.RetryAfter), true
 	}
@@ -137,7 +132,7 @@ func holdEnd(a meter.SubscriptionAnswer, sub *Subscription, held, now time.Time)
 		return now.Add(shortHold)
 	}
 	if held.After(now) {
-		return held // parallel requests limited inside one running hold are one episode, so one strike
+		return held
 	}
 	wait := min(unstatedHold<<min(sub.Strikes, 4), unstatedMax)
 	sub.Strikes++

@@ -187,7 +187,7 @@ func (t *Tracker) RecordSurfaceSuccess(
 	if auth == "" && surface == "" {
 		return t.RecordSuccess(login, model, now)
 	}
-	_ = t.Refresh() // another process may have written the hold; an unreadable file leaves the last snapshot
+	_ = t.Refresh()
 	t.mu.RLock()
 	held := clearableSurface(t.state, login, auth, surface, model)
 	t.mu.RUnlock()
