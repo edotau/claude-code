@@ -20,17 +20,22 @@ import (
 // The seen store is one file per context window (a session, or one subagent in it): what it was already offered.
 const (
 	seenSchema = 1
-	seenMax    = 512 // newest ids kept; an older one may be offered again in a very long session
+	// seenMax caps the newest ids kept; an older one may be offered again in a very long session.
+	seenMax = 512
 	seenDir    = "hook-sessions"
 )
 
 type seenFile struct {
-	Schema   int         `json:"schema"`
-	Session  string      `json:"session"`
-	Sections []SectionID `json:"sections"`         // offered by a hook
-	Loaded   []SectionID `json:"loaded,omitempty"` // in files the host loaded itself
-	Paths    []string    `json:"paths,omitempty"`  // repo-relative paths already settled by PreToolUse
-	Advice   []string    `json:"advice,omitempty"` // once-per-window hook advice keys already offered
+	Schema  int    `json:"schema"`
+	Session string `json:"session"`
+	// Sections are the ids offered by a hook.
+	Sections []SectionID `json:"sections"`
+	// Loaded are the ids in files the host loaded itself.
+	Loaded []SectionID `json:"loaded,omitempty"`
+	// Paths are repo-relative paths already settled by PreToolUse.
+	Paths []string `json:"paths,omitempty"`
+	// Advice holds once-per-window hook advice keys already offered.
+	Advice []string `json:"advice,omitempty"`
 }
 
 // SeenPath is the session's seen file under the state directory, or "" when either is unknown.
@@ -91,6 +96,7 @@ func readSeen(stateDir, window string) seenFile {
 	return file
 }
 
+// writeSeen stores a window's file without fsync: it is session-local and rebuilt by offering again.
 func writeSeen(stateDir, window string, file seenFile) error {
 	file.Schema, file.Session = seenSchema, strings.TrimSpace(window)
 	data, err := json.Marshal(file)
@@ -98,7 +104,6 @@ func writeSeen(stateDir, window string, file seenFile) error {
 		return err
 	}
 	path := SeenPath(stateDir, window)
-	// Session-local and rebuilt by offering again, so no fsync: on darwin F_FULLFSYNC costs milliseconds per tool call.
 	info, err := fsx.WriteAtomicNoSyncStat(path, append(data, '\n'), 0o600)
 	if err != nil {
 		seenCache.Delete(path)
