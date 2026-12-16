@@ -26,11 +26,11 @@ type Streams struct {
 	Stderr io.Writer
 }
 
-// Result is how one remote command ended.
+// Result is how one remote command ended; ExitCode is -1 when ssh never exited normally, SSHFailed when ssh exited 255.
 type Result struct {
 	Machine   string        `json:"machine"`
-	ExitCode  int           `json:"exit_code"`  // the remote status; -1 when ssh never exited normally
-	SSHFailed bool          `json:"ssh_failed"` // ssh exited 255, so the command may never have run
+	ExitCode  int           `json:"exit_code"`
+	SSHFailed bool          `json:"ssh_failed"`
 	Elapsed   time.Duration `json:"elapsed"`
 }
 
@@ -39,8 +39,7 @@ func (c *Client) Run(ctx context.Context, m Machine, argv []string, s Streams) (
 	return c.run(ctx, m, nil, argv, s)
 }
 
-// RunForward is Run with a reverse forward: m's 127.0.0.1:port reaches this machine's 127.0.0.1:port while it runs.
-// The forward ends with the command, and ssh fails at once when m cannot bind the port.
+// RunForward is Run with a reverse forward of m's 127.0.0.1:port to this machine's, ending with the command.
 func (c *Client) RunForward(ctx context.Context, m Machine, port int, argv []string, s Streams) (Result, error) {
 	spec := strconv.Itoa(port) + ":127.0.0.1:" + strconv.Itoa(port)
 	return c.run(ctx, m, []string{"-o", "ExitOnForwardFailure=yes", "-R", spec}, argv, s)
@@ -105,9 +104,7 @@ func isWindowsBareWord(s string) bool {
 	return true
 }
 
-// orphanGuard ends the far command within a second of its ssh session closing; with no tty nothing else would.
-// sshd's session process is the parent; Tailscale SSH keeps the parent and drops the session leader instead.
-// macOS ps has no sid column and prints its keyword list, so anything but a number falls back to the parent.
+// orphanGuard ends the far command within a second of its ssh session closing.
 const orphanGuard = `s=$(ps -o sid= -p $$ 2>/dev/null | tr -d ' '); case $s in ''|*[!0-9]*) s=$PPID ;; esac; ` +
 	`(while ps -p $PPID >/dev/null 2>&1 && ps -p $s >/dev/null 2>&1 && ps -p $$ >/dev/null 2>&1; do sleep 1; done; ` +
 	`kill $$ 2>/dev/null) </dev/null >/dev/null 2>&1 & exec "$@"`
@@ -134,6 +131,7 @@ func (c *Client) connectTimeout() string {
 	return "ConnectTimeout=" + strconv.Itoa(secs)
 }
 
+// runSSH runs ssh and sets SSHFailed on exit 255 unless our own cancel caused it.
 func (c *Client) runSSH(ctx context.Context, m Machine, args []string, s Streams) (Result, error) {
 	res := Result{Machine: m.DNSName, ExitCode: -1}
 	if err := ctx.Err(); err != nil {
@@ -153,7 +151,6 @@ func (c *Client) runSSH(ctx context.Context, m Machine, args []string, s Streams
 	res.Elapsed = time.Since(start)
 	if ch.cmd.ProcessState != nil {
 		res.ExitCode = ch.cmd.ProcessState.ExitCode()
-		// ssh also exits 255 on our own cancel signal, which is not a transport failure.
 		res.SSHFailed = res.ExitCode == sshFailure && ctx.Err() == nil
 	}
 	if _, exited := errors.AsType[*exec.ExitError](waitErr); exited && ctx.Err() == nil {
@@ -168,11 +165,10 @@ type child struct {
 	done chan error
 }
 
-// spawn detaches from ctx's cancel: end() signals the whole group, where exec's own cancel kills only ssh.
+// spawn detaches from ctx's cancel so end() signals the whole group, and bounds pipe copying by Grace after ssh exits.
 func (c *Client) spawn(ctx context.Context, args []string, s Streams) (*child, error) {
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.opts.SSH, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = s.Stdin, s.Stdout, s.Stderr
-	// Bounds pipe copying when a descendant keeps an inherited descriptor open after ssh exits.
 	cmd.WaitDelay = c.opts.Grace
 	setGroup(cmd)
 	if err := cmd.Start(); err != nil {
@@ -183,14 +179,13 @@ func (c *Client) spawn(ctx context.Context, args []string, s Streams) (*child, e
 	return ch, nil
 }
 
-// end terminates the whole group, escalating to SIGKILL after grace, and returns once ssh is reaped.
+// end terminates the group, escalating to SIGKILL after grace or an early leader exit, and returns once ssh is reaped.
 func (ch *child) end(grace time.Duration) error {
 	termErr := signalGroup(ch.cmd.Process, false)
 	timer := time.NewTimer(grace)
 	defer timer.Stop()
 	select {
 	case err := <-ch.done:
-		// The leader can exit before its descendants, so the group still gets SIGKILL.
 		return errors.Join(termErr, signalGroup(ch.cmd.Process, true), ignoreSignalExit(err))
 	case <-timer.C:
 	}

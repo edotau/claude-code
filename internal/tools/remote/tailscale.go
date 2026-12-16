@@ -12,16 +12,16 @@ import (
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
-// NodeStatus is this node's own tailnet state.
+// NodeStatus is this node's tailnet state; ExitNode is the carrying peer, Warning is set when routes were unreadable.
 type NodeStatus struct {
 	Name             string   `json:"name"`
 	DNSName          string   `json:"dns_name"`
-	Backend          string   `json:"backend"` // Running, Stopped, NeedsLogin, ...
+	Backend          string   `json:"backend"`
 	Addresses        []string `json:"addresses"`
 	Online           bool     `json:"online"`
-	ExitNode         string   `json:"exit_node"` // the peer carrying this node's traffic; "" = none
+	ExitNode         string   `json:"exit_node"`
 	AdvertisedRoutes []string `json:"advertised_routes"`
-	Warning          string   `json:"warning,omitempty"` // set when the routes could not be read
+	Warning          string   `json:"warning,omitempty"`
 }
 
 // Status reads this node's state; routes come from the local prefs, which may need operator rights.
@@ -110,10 +110,8 @@ func (c *Client) Apply(ctx context.Context, args []string, s Streams) error {
 	if err != nil {
 		return err
 	}
-	// No own process group, unlike ssh: Ctrl-C at the terminal must reach a waiting `tailscale up` directly.
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = s.Stdin, s.Stdout, s.Stderr
-	// Bounds pipe copying when the PATH wrapper script leaves a descendant holding a descriptor.
 	cmd.WaitDelay = c.opts.Grace
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("tailscale %s: %w", args[0], err)
@@ -209,7 +207,6 @@ func TailscaleRouteArgv(peer string, machines []Machine) ([]string, error) {
 	case "off":
 		return RouteArgs(""), nil
 	case "":
-		// An empty value (an unset shell variable) must not match a nameless node or read as "off".
 		return nil, fmt.Errorf("--route needs a peer name or off")
 	}
 	m, err := findMachine(machines, peer)
