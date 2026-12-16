@@ -56,8 +56,7 @@ ON CONFLICT(id) DO UPDATE SET
 	try = excluded.try
 `
 
-// AppendAndIndex indexes row and appends it to the JSONL log in one transaction. An id is immutable: a row whose id
-// is already indexed is a no-op and is not logged, which is exactly what Follow rebuilds from the log.
+// AppendAndIndex indexes and logs row in one transaction; a row whose id is already indexed is a no-op, not logged.
 func (s *Store) AppendAndIndex(ctx context.Context, row meter.UsageRow) error {
 	if s == nil || s.db == nil {
 		return errors.New("ledger: nil store")

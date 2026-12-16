@@ -53,8 +53,7 @@ func (l *Log) Append(row meter.UsageRow) error {
 	return fsx.AppendLine(l.path, data, 0o600)
 }
 
-// ReadFrom streams complete JSONL rows starting at byte offset and returns the new byte offset.
-// If the file shrank below offset, reading restarts at 0; partial trailing lines are left for the next call.
+// ReadFrom streams complete JSONL rows from byte offset (0 if the file shrank) and returns the new offset.
 func (l *Log) ReadFrom(offset int64, fn func(row meter.UsageRow, nextOffset int64) error) (int64, error) {
 	if l == nil || l.path == "" {
 		return 0, errors.New("ledger: empty log path")
@@ -81,12 +80,12 @@ func (l *Log) ReadFrom(offset int64, fn func(row meter.UsageRow, nextOffset int6
 	return readLinesFrom(bufio.NewReader(file), offset, fn)
 }
 
+// readLinesFrom decodes rows from r and stops before an unterminated trailing fragment.
 func readLinesFrom(r *bufio.Reader, cur int64, fn func(meter.UsageRow, int64) error) (int64, error) {
 	for {
 		line, err := r.ReadBytes('\n')
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				// Leave cur before an unfinished trailing fragment without a terminating newline.
 				return cur, nil
 			}
 			return cur, fmt.Errorf("ledger: read log at %d: %w", cur, err)
@@ -170,6 +169,7 @@ func decodeLegacyRow(trimmed []byte, fallback meter.UsageRow) (meter.UsageRow, e
 	}, nil
 }
 
+// normalizeRow fills defaults and moves a subscription or free row's charge to shadow spend; only api rows cost money.
 func normalizeRow(row meter.UsageRow) meter.UsageRow {
 	if row.Schema == 0 {
 		row.Schema = SchemaVersion
@@ -185,7 +185,6 @@ func normalizeRow(row meter.UsageRow) meter.UsageRow {
 	if row.Billing == "" && row.Spend.Billing != "" {
 		row.Billing = row.Spend.Billing
 	}
-	// Only api rows cost money: a charge on a subscription or free row is its list equivalent, so it moves to shadow.
 	if row.Billing == meter.BillingSubscription || row.Billing == meter.BillingFree {
 		if row.Spend.ShadowMicros == 0 {
 			row.Spend.ShadowMicros = row.Spend.USDMicros
