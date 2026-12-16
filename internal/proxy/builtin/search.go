@@ -12,23 +12,22 @@ import (
 	"github.com/edotau/claude-code/internal/proxy/msg"
 )
 
-// Bounds carried at today's values (D11): rounds per call, results per search, query length.
+// Bounds at today's values (D11): rounds, results, query length; SearchToolName is the wire name the model calls.
 const (
 	MaxRounds      = 10
 	MaxResults     = 5
 	MaxQueryLength = 500
-	// SearchToolName is the wire name the client declares and the model calls.
 	SearchToolName = "web_search"
 )
 
 // Outcome is how one round ended.
 type Outcome string
 
-// Round outcomes.
+// Round outcomes; error means the backend failed and is not charged against max uses, limit means max uses reached.
 const (
 	OutcomeOK    Outcome = "ok"
-	OutcomeError Outcome = "error" // the backend failed; the round is not charged against max uses
-	OutcomeLimit Outcome = "limit" // max uses reached
+	OutcomeError Outcome = "error"
+	OutcomeLimit Outcome = "limit"
 )
 
 // Error codes the model receives in a failed tool result.
