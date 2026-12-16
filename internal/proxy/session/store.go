@@ -73,7 +73,7 @@ func (s *Store) Mint(claims auth.SessionClaims) (string, Entry, error) {
 	return token, e, nil
 }
 
-// Validate verifies the signature and expiry, refuses revoked nonces and dead bound processes, and marks it seen.
+// Validate verifies the token, refuses revoked nonces and dead bound processes (rechecking revocation after the probe).
 func (s *Store) Validate(token string) (auth.SessionClaims, error) {
 	claims, err := s.signer.Verify(token)
 	if err != nil {
@@ -98,7 +98,6 @@ func (s *Store) Validate(token string) (auth.SessionClaims, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Re-check revocation after releasing mu for the ps probe so a concurrent Revoke is never undone.
 	if _, revoked := s.revoked[claims.Nonce]; revoked {
 		return auth.SessionClaims{}, ErrRevoked
 	}
