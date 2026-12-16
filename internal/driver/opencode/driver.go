@@ -20,15 +20,12 @@ import (
 // knownMajor is the protocol this driver speaks: opencode 2.x, the /api session server and `run --standalone`.
 const knownMajor = "2."
 
-// Options tunes the driver; the zero value is usable.
+// Options tunes the driver; Leases is tried before the local pool, Provider maps a route to a provider id.
 type Options struct {
 	PoolSize int
-	// Leases, when non-nil, acquires sessions from a shared daemon pool before falling back to the local pool.
-	Leases servers.LeaseManager
-	// Provider names opencode's provider id for a route; nil means the route's provider name. "" is unmappable.
+	Leases   servers.LeaseManager
 	Provider func(route.Resolved) string
-	// Logger receives structured driver and pool lifecycle logs; nil falls back to logx.Default().
-	Logger *logx.Logger
+	Logger   *logx.Logger
 }
 
 // Driver runs opencode on the serve runner (a leased session) or the cli runner (`opencode run`).

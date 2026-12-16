@@ -23,17 +23,13 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
+// Server limits: the Basic-auth password env, listen wait, stderr tail, quoted error bytes and the reply cap.
 const (
-	// serve requires it and every client call sends it as Basic auth
 	passwordEnv = "OPENCODE_SERVER_PASSWORD"
-	// how long a fresh serve may take to print its listening line
-	listenWait = 30 * time.Second
-	// stderr kept per child for failure reasons
-	tailBytes = 4096
-	// reply bytes quoted in an HTTP error
-	errBodyMax = 300
-	// largest reply body read from the server
-	replyMax = 32 << 20
+	listenWait  = 30 * time.Second
+	tailBytes   = 4096
+	errBodyMax  = 300
+	replyMax    = 32 << 20
 )
 
 // errTeardown marks a session whose deletion was not confirmed, so its server may still be running it.
@@ -53,14 +49,10 @@ type server struct {
 	exited   chan struct{}
 	stderr   *tail
 	stopOnce sync.Once
-	// coworker id carried in the child env; empty when the server is not recorded
-	id servers.ServerID
-	// runs once after the process group is gone
-	onStop func()
-	// orders record writes against the removal
-	recMu sync.Mutex
-	// the record was removed; later writes are skipped
-	recGone bool
+	id       servers.ServerID
+	onStop   func()
+	recMu    sync.Mutex
+	recGone  bool
 }
 
 // tail keeps the last bytes a child wrote so a failure can say why without keeping the whole log.
@@ -250,14 +242,13 @@ func (s *server) info(ctx context.Context) (serverInfo, error) {
 	return info, err
 }
 
-// sessionOpts are the per-run settings a leased session is created with.
+// sessionOpts are a leased session's per-run settings; Cold keeps it off the warm servers.
 type sessionOpts struct {
 	ID          string
 	Title       string
 	Model       *modelRef
 	Permissions []permissionRule
-	// an explicit session id or the caller's choice keeps the run off the warm servers
-	Cold bool
+	Cold        bool
 }
 
 type modelRef struct {
