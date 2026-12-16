@@ -30,8 +30,7 @@ type ScopeProposal struct {
 	Alias string        `json:"alias"`
 }
 
-// Unscoped lists the notes with no repo or project row; every repo's recall and index show them as Global. A note whose
-// frontmatter says `scope: global` is left out: it is Global on purpose and no backfill may scope it.
+// Unscoped lists notes with no repo or project row, shown as Global; `scope: global` notes are left out.
 func (s *Store) Unscoped(ctx context.Context) ([]memo.IndexRow, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT path, name, description, type FROM docs d WHERE kind = 'note'
 		AND NOT EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind IN ('repo','project'))
@@ -103,8 +102,7 @@ func (s *Store) KnownNote(ctx context.Context, rel string) (bool, error) {
 	return n > 0, nil
 }
 
-// ScopeCreated gives a newly created note the session's repo, unless its frontmatter names a repo, a project or
-// `scope: global`; it reports whether a row was written.
+// ScopeCreated scopes a new note to the session's repo unless its frontmatter names a repo, project or global.
 func (s *Store) ScopeCreated(ctx context.Context, rel, repo string) (bool, error) {
 	if repo == "" {
 		return false, nil
@@ -126,15 +124,14 @@ func (s *Store) ScopeCreated(ctx context.Context, rel, repo string) (bool, error
 	return true, s.SetScope(ctx, sc)
 }
 
-// ProposeScopes matches each Global note's path, name and description against the other repos' names; current and
-// any repo whose name is part of it are skipped, so the harness's own notes stay Global.
+// ProposeScopes matches Global notes against other repos' names, skipping the current repo and names it contains.
 func ProposeScopes(notes []memo.IndexRow, repos []string, current string) []ScopeProposal {
 	aliases := repoAliases(repos, current)
 	var out []ScopeProposal
 	for _, n := range notes {
 		text := strings.ToLower(n.Path + " " + n.Name + " " + n.Description)
 		for _, a := range aliases {
-			if !hasWord(text, strings.ToLower(a.alias)) { // folder names may carry capitals; the note text is lowered
+			if !hasWord(text, strings.ToLower(a.alias)) {
 				continue
 			}
 			sc := memo.DocScope{DocID: memo.DocID(n.Path), Kind: memo.ScopeRepo, Value: a.repo, Source: SourceManual}
@@ -146,8 +143,7 @@ func ProposeScopes(notes []memo.IndexRow, repos []string, current string) []Scop
 
 type repoAlias struct{ repo, alias string }
 
-// repoAliases names each repo by its full name, the name without a prefix other repos share ("digitalbtd-"), and the
-// first word of that rest when no other repo uses it and it is at least six letters ("insilico").
+// repoAliases names each repo by full name, name minus a shared prefix, and its first word when unique and 6+ letters.
 func repoAliases(repos []string, current string) []repoAlias {
 	first := map[string]int{}
 	for _, r := range repos {
@@ -187,7 +183,7 @@ func wordUnique(repos []string, own, word string) bool {
 
 // hasWord reports whether word occurs in text bounded by non-alphanumeric characters or the ends.
 func hasWord(text, word string) bool {
-	if word == "" { // a repo folder named "x-" leaves an empty rest; an empty word matches nothing
+	if word == "" {
 		return false
 	}
 	for i := 0; ; {

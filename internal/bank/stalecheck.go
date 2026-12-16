@@ -18,8 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/store/sqlite"
 )
 
-// CheckStale reports every citation that no longer resolves without mutating database state.
-// Safe on read-only stores; call MarkStale on a read-write store to persist staleness flags.
+// CheckStale reports citations that no longer resolve without mutating the db; MarkStale persists the flags.
 func (s *Store) CheckStale(ctx context.Context, resolver graph.Resolver, root string) ([]memo.StaleLink, error) {
 	names, err := s.noteNames(ctx)
 	if err != nil {

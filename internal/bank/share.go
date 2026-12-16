@@ -22,8 +22,7 @@ type ShareReport struct {
 	Pushed    bool   `json:"pushed"`
 }
 
-// ShareBank commits the bank's changes, rebases onto origin and pushes, when the bank has an origin remote.
-// stateDir holds the lock and the stamp that spaces runs ShareMinGap apart, failures included.
+// ShareBank commits, rebases onto origin and pushes when an origin exists; stateDir holds the lock and run stamp.
 func ShareBank(ctx context.Context, bankDir, stateDir string, now time.Time) (ShareReport, error) {
 	if _, err := os.Stat(filepath.Join(bankDir, ".git")); err != nil {
 		return ShareReport{Skipped: "not a git checkout"}, nil

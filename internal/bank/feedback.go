@@ -45,7 +45,7 @@ type FeedbackResolution struct {
 
 // FeedbackWriteResult describes how RememberFeedback resolved and applied (or dry-ran) a feedback write.
 type FeedbackWriteResult struct {
-	Action     string             `json:"action"` // appended, created, unchanged, dry-run
+	Action     string             `json:"action"`
 	Path       string             `json:"path"`
 	File       string             `json:"file,omitempty"`
 	Resolution FeedbackResolution `json:"resolution"`

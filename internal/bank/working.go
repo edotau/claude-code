@@ -27,8 +27,7 @@ var ErrEmptySessionID = errors.New("bank: working memory requires a non-empty se
 // Compile-time contract verification for WorkingMemory.
 var _ memo.SessionForker = (*WorkingMemory)(nil)
 
-// WorkingMemory wraps an optional read-only persistent memo.Store with session-scoped working memory.
-// Forked child sessions read ancestor entries plus their own writes and commit cleanly on pass.
+// WorkingMemory wraps an optional read-only memo.Store with session-scoped memory; forked children read ancestors.
 type WorkingMemory struct {
 	mu          sync.RWMutex
 	base        memo.Store
@@ -305,7 +304,6 @@ func (w *WorkingMemory) loadSessionChain(sid string) ([]memo.Entry, error) {
 		chain = append(chain, cur)
 	}
 	w.mu.RUnlock()
-	// Append oldest ancestor first so child entries appear newest and take precedence.
 	var combined []memo.Entry
 	seenID := map[memo.EntryID]bool{}
 	for _, c := range slices.Backward(chain) {
@@ -457,7 +455,6 @@ func rankSessionEntries(entries []memo.Entry, req memo.RecallRequest) []memo.Rec
 			matched = append(matched, scored{entry: entry, match: m, order: len(entries) - i})
 		}
 	}
-	// Rank lexically first so session entries share the bank's RRF scale (weight / (rrfK + rank)).
 	sort.SliceStable(matched, func(i, j int) bool {
 		if matched[i].match != matched[j].match {
 			return matched[i].match > matched[j].match

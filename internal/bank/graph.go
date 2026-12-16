@@ -22,8 +22,7 @@ type neighborEdge struct {
 	target string
 }
 
-// expandNeighbors pulls 1-hop connected notes (wikilinks, backlinks, and co-cited code links) from the top direct
-// recall seeds so related notes join the candidate set at a lower graph weight than direct matches.
+// expandNeighbors adds 1-hop linked notes from the top recall seeds at a lower graph weight than direct matches.
 func (s *Store) expandNeighbors(ctx context.Context, cands map[string]*candidate, lex []string) error {
 	seeds := topSeeds(cands, lex)
 	if len(seeds) == 0 {
@@ -77,8 +76,7 @@ func topSeeds(cands map[string]*candidate, lex []string) []string {
 	return seeds
 }
 
-// queryNeighborEdges finds notes linked to or from seeds via wikilinks (kind='note') or shared pkg/file/sym refs
-// using direct indexed lookups (no 7-way UNION or CROSS JOIN self-join).
+// queryNeighborEdges finds notes linked to or from seeds by wikilink or shared pkg/file/sym ref, via indexed lookups.
 func (s *Store) queryNeighborEdges(ctx context.Context, seeds []string) ([]neighborEdge, error) {
 	seedSet := make(map[string]bool, len(seeds))
 	for _, p := range seeds {

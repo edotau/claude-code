@@ -9,11 +9,11 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
-// RepoMapOptions configures persisting a rendered codegraph map note into the memory bank.
+// RepoMapOptions configures persisting a codegraph map note into the bank; SkipReindex leaves reindexing to the caller.
 type RepoMapOptions struct {
 	MemoryDir   string
 	DBPath      string
-	SkipReindex bool // skip Reindex/WriteIndex when the caller runs it next (e.g. install)
+	SkipReindex bool
 }
 
 // RepoMapSyncResult describes one repo's codegraph-to-memory sync.

@@ -14,15 +14,12 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
+// Index limits: maxIndexBytes keeps MEMORY.md under the 24.4 KB host load limit, hostIndexBytes is the folded target.
 const (
-	// globalTitle heads the notes that belong to no repo or project.
-	globalTitle     = "Global"
-	maxIndexReports = 5
-	// maxIndexBytes keeps MEMORY.md under the host's 24.4 KB load limit; past it the host cuts the file's tail.
-	maxIndexBytes = 24000
-	// hostIndexBytes is the folded MEMORY.md target: the host loads it into every session of every repo.
-	hostIndexBytes = 12000
-	// HostIndexLineCap is the line ceiling Claude Code's native MEMORY.md loader reads before truncating.
+	globalTitle      = "Global"
+	maxIndexReports  = 5
+	maxIndexBytes    = 24000
+	hostIndexBytes   = 12000
 	HostIndexLineCap = 200
 )
 
@@ -149,8 +146,7 @@ func orderSections(sections map[string]*memo.IndexSection) []memo.IndexSection {
 	return out
 }
 
-// RenderIndex writes the index as Markdown. maxRows > 0 keeps each section's share of that many rows, pinned and
-// newest first, and ends a cut section with a count of what was left out; 0 keeps every row.
+// RenderIndex writes the index as Markdown; maxRows > 0 keeps each section's newest pinned rows and counts the rest.
 func RenderIndex(idx memo.NoteIndex, maxRows int) string {
 	return fitIndex(idx, maxRows, 0, false)
 }
@@ -160,8 +156,7 @@ func RenderHostIndex(idx memo.NoteIndex, maxRows int) string {
 	return fitIndex(idx, maxRows, 0, true)
 }
 
-// fitIndex renders with the widest description cap whose output fits maxIndexBytes, else the narrowest cap.
-// With fold set, every section but Global is one count line: the host loads this one file for every repo.
+// fitIndex renders with the widest description cap that fits maxIndexBytes; fold makes non-Global sections one line.
 func fitIndex(idx memo.NoteIndex, maxRows, sizeHint int, fold bool) string {
 	limit := maxIndexBytes
 	if fold {
@@ -223,8 +218,7 @@ func renderSectionRows(b *strings.Builder, rows []memo.IndexRow, keep, descCap i
 	}
 }
 
-// RepoIndex renders one repo or project section's rows within budget bytes, for the session start in that repo;
-// it returns "" when the index has no such section.
+// RepoIndex renders one section's rows within budget bytes for a session start; "" when the section is missing.
 func RepoIndex(idx memo.NoteIndex, title string, budget int) string {
 	for _, sec := range idx.Sections {
 		if sec.Title != title || title == globalTitle {
@@ -239,7 +233,7 @@ func RepoIndex(idx memo.NoteIndex, title string, budget int) string {
 			renderSectionRows(&b, sec.Rows, keep, descCap)
 			return b.Len() <= budget
 		}
-		for _, descCap := range indexDescCaps { // every row at the widest cap that fits, then fewer rows
+		for _, descCap := range indexDescCaps {
 			if render(len(sec.Rows), descCap) {
 				return b.String()
 			}
@@ -303,9 +297,7 @@ func preserveManualTail(want, existing string) string {
 // DefaultIndexRows keeps MEMORY.md under the host's 200-line cap for a memory index file.
 const DefaultIndexRows = 180
 
-// WriteIndex regenerates MEMORY.md and reports whether its bytes changed; an unchanged file is not rewritten.
-// It takes the bank lock so the file is built from the database as one writer left it; when the context ends
-// while another writer holds the lock it writes nothing and returns false with a nil error.
+// WriteIndex regenerates MEMORY.md under the bank lock; it reports a byte change and returns false if ctx ends first.
 func (s *Store) WriteIndex(ctx context.Context, maxRows int) (bool, error) {
 	release, err := lockBank(ctx, s.lockPath)
 	if errors.Is(err, errBusy) {
@@ -333,7 +325,6 @@ func (s *Store) writeIndexHeld(ctx context.Context, maxRows int) (bool, error) {
 			return false, nil
 		}
 	}
-	// MEMORY.md is regenerated from durable notes and SQLite, so skip Darwin F_FULLFSYNC while keeping atomic rename.
 	if err := fsx.WriteAtomicNoSync(target, []byte(want), 0o644); err != nil {
 		return false, fmt.Errorf("bank: write %s: %w", target, err)
 	}

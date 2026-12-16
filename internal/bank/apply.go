@@ -133,7 +133,7 @@ func RenderNote(n memo.Note) string {
 	for k, v := range f.Extra {
 		meta[k] = v
 		if v == "true" || v == "false" {
-			meta[k] = v == "true" // the native loader reads pinned as a boolean
+			meta[k] = v == "true"
 		}
 	}
 	set := func(key string, vals []string) {
@@ -193,8 +193,7 @@ func InitLayout(dir string) (InitResult, error) {
 	return InitLayoutWithArchive(dir, false)
 }
 
-// InitLayoutWithArchive ensures the native memory tree exists, omitting or pruning an empty archive/ dir when off-disk
-// archiving is enabled so opted-in machines keep no unused local archive folder.
+// InitLayoutWithArchive ensures the native memory tree exists, pruning an empty archive/ when off-disk archiving is on.
 func InitLayoutWithArchive(dir string, offDiskArchive bool) (InitResult, error) {
 	var res InitResult
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -214,7 +213,7 @@ func InitLayoutWithArchive(dir string, offDiskArchive bool) (InitResult, error) 
 		}
 	}
 	if offDiskArchive {
-		_ = os.Remove(filepath.Join(dir, "archive")) // removes archive/ only if empty; pending files stay intact
+		_ = os.Remove(filepath.Join(dir, "archive"))
 	}
 	for _, f := range starterBankFiles {
 		p := filepath.Join(dir, f.name)

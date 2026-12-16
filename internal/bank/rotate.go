@@ -12,10 +12,9 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
+// Rotation defaults: handoffs older than DefaultHandoffMaxAge move to archive/, history past the byte cap rotates.
 const (
-	// DefaultHandoffMaxAge is how long session handoffs stay in memory/handoffs/ before rotating to archive/.
-	DefaultHandoffMaxAge = 14 * 24 * time.Hour
-	// DefaultHistoryMaxBytes caps sessionHistory.md before older ## sections rotate into monthly archive files.
+	DefaultHandoffMaxAge   = 14 * 24 * time.Hour
 	DefaultHistoryMaxBytes = 32 * 1024
 )
 
@@ -36,8 +35,7 @@ type RotateReport struct {
 	MisplacedRootNotes     []string `json:"misplaced_root_notes,omitempty"`
 }
 
-// RotateBank moves aged handoffs into archive/handoffs/, rotates sessionHistory.md overflow into monthly archive
-// files, and reports loose root markdown notes without ever splitting or moving topic notes.
+// RotateBank archives aged handoffs, rotates sessionHistory.md overflow monthly, and reports loose root notes unmoved.
 func RotateBank(bankDir string, now time.Time, opts RotateOptions) (RotateReport, error) {
 	if opts.HandoffMaxAge <= 0 {
 		opts.HandoffMaxAge = DefaultHandoffMaxAge

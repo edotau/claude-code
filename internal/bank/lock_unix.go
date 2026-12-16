@@ -14,8 +14,7 @@ import (
 // lockPoll is how often a waiting writer retries; the free case never sleeps.
 const lockPoll = 2 * time.Millisecond
 
-// lockBank takes the exclusive advisory lock on path, waiting until ctx ends; a context that ends first gives errBusy.
-// The kernel drops the lock when the process dies, so a crashed writer never strands the bank.
+// lockBank takes the exclusive advisory lock on path until ctx ends (errBusy); the kernel frees it if the process dies.
 func lockBank(ctx context.Context, path string) (func(), error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
