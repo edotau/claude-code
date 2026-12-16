@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -82,7 +81,7 @@ func (CheckPlansTool) Call(_ context.Context, args map[string]any) (map[string]a
 }
 
 // planName is the rulings.md naming pattern; the date part is additionally checked as a real calendar date.
-var planName = regexp.MustCompile(`^20[0-9]{2}-[0-9]{2}-[0-9]{2}-[a-z0-9-]+\.md$`)
+var planName = textx.LazyRegexp(`^20[0-9]{2}-[0-9]{2}-[0-9]{2}-[a-z0-9-]+\.md$`)
 
 // CheckPlans is report-only: findings never become an error; only filesystem failures return one.
 func CheckPlans(repoRoot, plansDir string) ([]analyze.Finding, error) {
@@ -159,7 +158,7 @@ func relativeFindings(repoRoot string, findings []analyze.Finding) []analyze.Fin
 }
 
 func validPlanName(name string) bool {
-	if !planName.MatchString(name) {
+	if !planName().MatchString(name) {
 		return false
 	}
 	_, err := time.Parse("2006-01-02", name[:len("2006-01-02")])
@@ -254,7 +253,7 @@ type planDocument struct {
 	findings []analyze.Finding
 }
 
-var planCheckbox = regexp.MustCompile(`^\s*[-*+]\s+\[[ xX~!-]\]\s+([A-Za-z0-9][A-Za-z0-9.-]*)(?:\s|$)`)
+var planCheckbox = textx.LazyRegexp(`^\s*[-*+]\s+\[[ xX~!-]\]\s+([A-Za-z0-9][A-Za-z0-9.-]*)(?:\s|$)`)
 
 func checkPlanTasks(file, text string) []analyze.Finding {
 	src := strings.TrimPrefix(text, "\ufeff")
@@ -292,7 +291,7 @@ func (d *planDocument) readBlocks(lines []string, start int) {
 			}
 			continue
 		}
-		if match := planCheckbox.FindStringSubmatch(line); match != nil {
+		if match := planCheckbox().FindStringSubmatch(line); match != nil {
 			owner = d.checkbox(match[1], i+1)
 		} else if strings.HasPrefix(strings.TrimSpace(line), "#") {
 			owner = -1

@@ -138,13 +138,14 @@ func validateGlobs(ignore []string) error {
 }
 
 func ignoredPath(rel string, ignore []string) bool {
-	parts := strings.Split(rel, "/")
-	for i, part := range parts {
+	end := -1
+	for part := range strings.SplitSeq(rel, "/") {
+		end += 1 + len(part)
 		if part == ".git" || part == "vendor" || part == "node_modules" {
 			return true
 		}
 		for _, pattern := range ignore {
-			name := strings.Join(parts[:i+1], "/")
+			name := rel[:end]
 			if !strings.Contains(pattern, "/") {
 				name = part
 			}

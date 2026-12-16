@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 // Peer is a host this machine calls; its bearer, when it has one, lives in the vault under TokenName.
@@ -20,9 +20,9 @@ type Peer struct {
 	HasToken bool   `json:"has_token"`
 }
 
-var peerName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+var peerName = textx.LazyRegexp(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
-func ValidPeerName(name string) bool { return peerName.MatchString(name) }
+func ValidPeerName(name string) bool { return peerName().MatchString(name) }
 
 // TokenName is the vault secret holding a peer's bearer; secrets never go in peers.json.
 func TokenName(name string) string {

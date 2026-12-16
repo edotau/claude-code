@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 
@@ -93,9 +92,9 @@ type PlanDoc struct {
 	Gates map[ids.GateKey]status.GateStatus
 }
 
-var checkbox = regexp.MustCompile(`^(\s*[-*] \[)([ xX])(\]\s+)(.*)$`)
-var taskHead = regexp.MustCompile(`^(?:Phase\s+)?([0-9]+\.[0-9]+[a-z]?|R[0-9]+|[a-z][a-z0-9-]*)(?:[\s:]+|$)(.*)$`)
-var trailingSHA = regexp.MustCompile(`\s+\(([0-9a-fA-F]{7,64})\)\s*$`)
+var checkbox = textx.LazyRegexp(`^(\s*[-*] \[)([ xX])(\]\s+)(.*)$`)
+var taskHead = textx.LazyRegexp(`^(?:Phase\s+)?([0-9]+\.[0-9]+[a-z]?|R[0-9]+|[a-z][a-z0-9-]*)(?:[\s:]+|$)(.*)$`)
+var trailingSHA = textx.LazyRegexp(`\s+\(([0-9a-fA-F]{7,64})\)\s*$`)
 
 // Read reads one specific plan file.
 func Read(path string) (PlanDoc, error) {
@@ -150,7 +149,7 @@ func (d *PlanDoc) scan(body string, offset int) error {
 			i, parent = end, -1
 			continue
 		}
-		if checkbox.MatchString(lines[i]) {
+		if checkbox().MatchString(lines[i]) {
 			parent = d.taskLine(lines[i], i+offset+1)
 		}
 		if strings.HasPrefix(line, "#") {
@@ -187,7 +186,7 @@ func blockEnd(lines []string, start int, marker string) (int, error) {
 }
 
 func (d *PlanDoc) taskLine(line string, n int) int {
-	m := checkbox.FindStringSubmatch(line)
+	m := checkbox().FindStringSubmatch(line)
 	body := strings.TrimSpace(m[4])
 	clean := strings.ReplaceAll(body, "~~", "")
 	first := strings.Fields(clean)
@@ -202,16 +201,16 @@ func (d *PlanDoc) taskLine(line string, n int) int {
 		d.Gates[ids.GateKey(first[0])] = s
 		return -1
 	}
-	head := taskHead.FindStringSubmatch(clean)
+	head := taskHead().FindStringSubmatch(clean)
 	if head == nil {
 		return -1
 	}
 	t := Task{ID: ids.OrderKey(head[1]), Status: status.WorkPending, Line: n, checkbox: true}
 	parts := strings.Split(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(head[2]), "—")), " — ")
-	t.Title = strings.TrimSpace(trailingSHA.ReplaceAllString(parts[0], ""))
+	t.Title = strings.TrimSpace(trailingSHA().ReplaceAllString(parts[0], ""))
 	if m[2] != " " {
 		t.Status = status.WorkPassed
-		if match := trailingSHA.FindStringSubmatch(clean); match != nil {
+		if match := trailingSHA().FindStringSubmatch(clean); match != nil {
 			t.SHA = match[1]
 		}
 	}
@@ -233,7 +232,7 @@ func readAttribute(t *Task, attr string) {
 	if !ok {
 		return
 	}
-	value = strings.TrimSpace(trailingSHA.ReplaceAllString(value, ""))
+	value = strings.TrimSpace(trailingSHA().ReplaceAllString(value, ""))
 	switch strings.ToLower(strings.TrimSpace(key)) {
 	case "owns":
 		t.Owns = splitList(value)
@@ -492,7 +491,7 @@ func validateMarks(sha, strikeReason string) error {
 	if sha != "" && strikeReason != "" {
 		return errors.New("tick: choose a SHA or a cancellation reason")
 	}
-	if sha != "" && !trailingSHA.MatchString(" ("+sha+")") {
+	if sha != "" && !trailingSHA().MatchString(" ("+sha+")") {
 		return errors.New("tick: invalid commit SHA")
 	}
 	return nil
@@ -513,14 +512,14 @@ func projectTask(doc PlanDoc, lines []string, taskID, sha, reason string) ([]str
 }
 
 func tickLine(line, sha, reason string) string {
-	m := checkbox.FindStringSubmatch(line)
+	m := checkbox().FindStringSubmatch(line)
 	body := strings.ReplaceAll(m[4], " — IN_PROGRESS", "")
 	if start := strings.Index(body, "~~"); start >= 0 {
 		if end := strings.LastIndex(body, "~~"); end > start {
 			body = body[start+2 : end]
 		}
 	}
-	body = strings.TrimSpace(trailingSHA.ReplaceAllString(body, ""))
+	body = strings.TrimSpace(trailingSHA().ReplaceAllString(body, ""))
 	switch {
 	case reason != "":
 		return m[1] + "x" + m[3] + "~~" + body + "~~ (" + reason + ")"

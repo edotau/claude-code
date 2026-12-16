@@ -9,11 +9,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	iofs "io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
@@ -73,10 +73,11 @@ func runAgentsDashboard(ctx context.Context, args []string, streams verb.IO) int
 	if code != -1 {
 		return code
 	}
+	reader := tree.NewReader(f.dir)
 	if f.tree {
-		return renderDashboardTree(streams, tree.Build(readSettled(f.dir)), f)
+		return renderDashboardTree(streams, tree.Build(readSettled(f.dir, reader)), f)
 	}
-	fetch := func(ctx context.Context) (tui.Snapshot, error) { return dashboardSnapshot(ctx, f.dir), nil }
+	fetch := func(ctx context.Context) (tui.Snapshot, error) { return dashboardSnapshot(ctx, f.dir, reader), nil }
 	if f.format == "json" {
 		snap, _ := fetch(ctx)
 		return verb.WriteJSONExit(streams, snap)
@@ -89,7 +90,7 @@ func runAgentsDashboard(ctx context.Context, args []string, streams verb.IO) int
 	} else {
 		ctx, stop := cancelOnSignal(ctx)
 		defer stop()
-		err = board.RunInteractive(ctx, streams.In, f.interval, fetch, followDispatchOutput(f.dir))
+		err = board.RunInteractive(ctx, streams.In, f.interval, fetch, followDispatchOutput(f.dir, reader))
 	}
 	if err != nil {
 		return verb.FailRuntime(streams, "agents dashboard", err)
@@ -99,36 +100,39 @@ func runAgentsDashboard(ctx context.Context, args []string, streams verb.IO) int
 
 // readSettled reads the dispatch records; when a running one's process is gone it reaps (writes lost) and rereads,
 // as agents jobs does, so the board never shows a dead dispatch as running.
-func readSettled(dir string) tree.ReadResult {
-	read := tree.NewReader(dir).Read()
+func readSettled(dir string, reader *tree.Reader) tree.ReadResult {
+	read := reader.Read()
 	for _, record := range read.Records {
 		d := record.Dispatch
 		if d != nil && d.Status == status.DispatchRunning && d.PID > 0 && d.PIDStart != "" && !proc.Alive(d.PID, d.PIDStart) {
 			takeOverLost(dir, tree.NewReaper(dir).Reap().Changed)
-			return tree.NewReader(dir).Read()
+			return reader.Read()
 		}
 	}
 	return read
 }
 
 // dashboardSnapshot reads dispatch trees, live sessions, lanes, proxy/vault health, and today's usage.
-func dashboardSnapshot(ctx context.Context, dir string) tui.Snapshot {
+func dashboardSnapshot(ctx context.Context, dir string, reader *tree.Reader) tui.Snapshot {
 	now := time.Now()
 	snap := tui.Snapshot{UpdatedAt: now}
-	read := readSettled(dir)
-	snap.Dispatches = dashboardDispatches(read, now)
+	var group sync.WaitGroup
+	var state statusline.State
+	var note string
+	group.Go(func() { snap.Sessions = liveHostSessions(now) })
+	group.Go(func() { snap.Lanes, note = dashboardLanes(ctx) })
+	group.Go(func() { state = statusline.ReadState(ctx, statusline.ReadOptions{Budget: time.Second}) })
+	read := readSettled(dir, reader)
 	selected := dashboardTree(tree.Build(read))
+	snap.Dispatches = dashboardDispatches(selected, now)
 	snap.DispatchTree = &selected
 	for _, issue := range read.Issues {
 		snap.Health.Notes = append(snap.Health.Notes, "dispatch records: "+issue.Reason)
 	}
-	snap.Sessions = liveHostSessions(now)
-	lanes, note := dashboardLanes(ctx)
-	snap.Lanes = lanes
+	group.Wait()
 	if note != "" {
 		snap.Health.Notes = append(snap.Health.Notes, note)
 	}
-	state := statusline.ReadState(ctx, statusline.ReadOptions{Budget: time.Second})
 	snap.Health.ProxyStatus, snap.Health.ProxyAddress = state.Proxy.Status, state.Proxy.Addr
 	snap.Health.VaultStatus = dashboardVaultStatus(&snap.Health)
 	snap.Usage = tui.UsageState{
@@ -139,7 +143,7 @@ func dashboardSnapshot(ctx context.Context, dir string) tui.Snapshot {
 
 func dashboardVaultStatus(health *tui.HealthState) string {
 	_, err := os.Stat(paths.VaultPath())
-	if errors.Is(err, iofs.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) {
 		return "missing"
 	}
 	if err != nil {
@@ -150,8 +154,7 @@ func dashboardVaultStatus(health *tui.HealthState) string {
 }
 
 // dashboardDispatches flattens the parent/child tree: every running tree first, then newest finished roots.
-func dashboardDispatches(read tree.ReadResult, now time.Time) []tui.DispatchRow {
-	built := dashboardTree(tree.Build(read))
+func dashboardDispatches(built tree.Tree, now time.Time) []tui.DispatchRow {
 	var out []tui.DispatchRow
 	for _, g := range built.Groups {
 		for _, root := range g.Roots {
@@ -336,13 +339,13 @@ func formatSessionRow(sf hostSessionFile, now time.Time) tui.SessionRow {
 }
 
 // followDispatchOutput tails streamed text, tool calls, and errors from a dispatch's events file.
-func followDispatchOutput(dir string) tui.DetailFunc {
+func followDispatchOutput(dir string, reader *tree.Reader) tui.DetailFunc {
 	return func(id string) string {
 		lines := tailDispatchEvents(filepath.Join(dir, id+".events.jsonl"))
 		if len(lines) > 0 {
 			return strings.Join(lines, "\n")
 		}
-		row := lookupDispatches(tree.NewReader(dir).Read(), []string{id})[0]
+		row := lookupDispatches(reader.Read(), []string{id})[0]
 		if row.Dispatch == nil {
 			return ""
 		}

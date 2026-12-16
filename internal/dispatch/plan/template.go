@@ -9,7 +9,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,7 +26,7 @@ import (
 const TemplateFile = "docs/templates/plan.md"
 
 // placeholder is a template slot the author fills: an angle token of two or more characters, or the date pattern.
-var placeholder = regexp.MustCompile("<[A-Za-z][^<>\n]+>|YYYY-MM-DD")
+var placeholder = textx.LazyRegexp("<[A-Za-z][^<>\n]+>|YYYY-MM-DD")
 
 // Meta names one new plan; Scaffold writes it into the template's frontmatter, title and paths.
 type Meta struct {
@@ -145,7 +144,7 @@ func ShapeOf(template []byte) (Shape, error) {
 			shape.Required = append(shape.Required, name)
 		}
 		header := n+1 < len(lines) && tableRule(lines[n+1])
-		if placeholder.MatchString(trimmed) && !header {
+		if placeholder().MatchString(trimmed) && !header {
 			shape.holders[trimmed] = struct{}{}
 		}
 	})

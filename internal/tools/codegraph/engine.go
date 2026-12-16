@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/graph"
@@ -53,15 +54,42 @@ func (idx *Index) Query(ctx context.Context, q graph.Query) (graph.Result, error
 	if err := idx.syncFor(ctx, q, &res); err != nil {
 		return res, err
 	}
-	snapshot, err := idx.snapshot(ctx)
-	if err != nil {
-		return res, err
+	if res.Snapshot.Root == "" && (q.Op == graph.OpCheck || q.Op == graph.OpView || q.Op == graph.OpStats) {
+		return idx.sourceReport(ctx, q, res, handler)
 	}
-	res.Snapshot = snapshot
+	if res.Snapshot.Root == "" {
+		snapshot, err := idx.snapshot(ctx)
+		if err != nil {
+			return res, err
+		}
+		res.Snapshot = snapshot
+	}
 	if err := handler(idx, ctx, q, &res); err != nil {
 		return res, fmt.Errorf("codegraph %s: %w", q.Op, err)
 	}
 	return res, nil
+}
+
+// sourceReport reads the SQLite snapshot while the independent layer scan reads the checkout.
+func (idx *Index) sourceReport(ctx context.Context, q graph.Query, res graph.Result, handler opFunc) (graph.Result, error) {
+	var snapshot graph.Snapshot
+	var snapshotErr error
+	var group sync.WaitGroup
+	group.Go(func() { snapshot, snapshotErr = idx.snapshot(ctx) })
+	report := res
+	err := handler(idx, ctx, q, &report)
+	group.Wait()
+	if snapshotErr != nil {
+		return res, snapshotErr
+	}
+	if report.Snapshot.RulesHash != "" {
+		snapshot.RulesHash = report.Snapshot.RulesHash
+	}
+	report.Snapshot = snapshot
+	if err != nil {
+		return report, fmt.Errorf("codegraph %s: %w", q.Op, err)
+	}
+	return report, nil
 }
 
 // syncFor skips check and view, and avoids full sync on OpSlice file targets or syntax-only symbol lookups.
@@ -82,32 +110,43 @@ func (idx *Index) syncFor(ctx context.Context, q graph.Query, res *graph.Result)
 		opts.NoHistory = true
 	}
 	report, err := idx.Sync(ctx, opts)
+	if err == nil {
+		res.Snapshot = report.Snapshot
+	}
 	res.Notes = append(res.Notes, report.Notes...)
 	return err
 }
 
+// snapshot can skip SQL for a read-only checkout without a database, whose in-memory index is always empty.
 func (idx *Index) snapshot(ctx context.Context) (graph.Snapshot, error) {
+	snap := graph.Snapshot{Root: idx.root, Langs: make(map[graph.Lang]int)}
+	if rules, ok := idx.fileRules(); ok {
+		snap.RulesHash = rules.Hash
+	}
+	if idx.readOnly && idx.dbPath == "" {
+		return snap, ctx.Err()
+	}
 	meta, err := readMeta(ctx, idx.db)
 	if err != nil {
 		return graph.Snapshot{}, err
 	}
-	snap := graph.Snapshot{Root: idx.root, Module: meta[metaModule], Head: meta[metaHead], Context: meta[metaContext],
-		Dirty: meta[metaDirty] == "1", Truncated: meta[metaTruncated] == "1", Langs: make(map[graph.Lang]int)}
+	snap.Module, snap.Head, snap.Context = meta[metaModule], meta[metaHead], meta[metaContext]
+	snap.Dirty, snap.Truncated = meta[metaDirty] == "1", meta[metaTruncated] == "1"
 	snap.SyncedAt, _ = time.Parse(time.RFC3339Nano, meta[metaSyncedAt])
 	snap.DroppedCalls, _ = strconv.Atoi(meta[metaDroppedCalls])
 	err = idx.db.QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM files),
-		(SELECT COUNT(*) FROM nodes WHERE kind = 'package' AND origin = 'local' AND lang <> 'markdown'),
+		(SELECT COUNT(*) FROM nodes WHERE id IN (SELECT id FROM nodes WHERE kind = 'package') AND origin = 'local' AND lang <> 'markdown'),
 		(SELECT COUNT(*) FROM nodes WHERE kind = 'symbol'),
 		(SELECT COUNT(*) FROM edges),
 		(SELECT COUNT(*) FROM packages WHERE typed = 1),
-		(SELECT COUNT(*) FROM files fl JOIN nodes f ON f.id = fl.node JOIN packages p ON p.node = f.pkg
+		(SELECT COUNT(*) FROM files fl CROSS JOIN nodes f ON f.id = fl.node JOIN packages p ON p.node = f.pkg
 		   WHERE p.typed = 1 AND f.lang = 'go' AND fl.state IN ('extracted', 'unparsed'))`).Scan(
 		&snap.Files, &snap.Packages, &snap.Symbols, &snap.Edges, &snap.TypedPackages, &snap.FallbackFiles)
 	if err != nil {
 		return snap, err
 	}
-	err = queryRows(ctx, idx.db, "SELECT lang, COUNT(*) FROM nodes WHERE kind = 'file' GROUP BY lang", nil,
+	err = queryRows(ctx, idx.db, "SELECT lang, COUNT(*) FROM nodes WHERE id IN (SELECT id FROM nodes WHERE kind = 'file') GROUP BY lang", nil,
 		func(rows *sql.Rows) error {
 			var lang string
 			var count int
@@ -125,9 +164,6 @@ func (idx *Index) snapshot(ctx context.Context) (graph.Snapshot, error) {
 		return snap, err
 	}
 	snap.StalePackages = len(dirtyPackages(current, stored))
-	if rules, ok := idx.fileRules(); ok {
-		snap.RulesHash = rules.Hash
-	}
 	return snap, nil
 }
 

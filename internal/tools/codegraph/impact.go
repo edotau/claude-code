@@ -3,17 +3,17 @@ package codegraph
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/codegraph/layers"
 )
 
-var hunkHeader = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
+var hunkHeader = textx.LazyRegexp(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
 
 type lineRange struct{ start, end int }
 
@@ -251,7 +251,7 @@ func hunkRanges(patch string) map[string][]lineRange {
 			current = strings.TrimSpace(name)
 			continue
 		}
-		match := hunkHeader.FindStringSubmatch(line)
+		match := hunkHeader().FindStringSubmatch(line)
 		if match == nil || current == "" {
 			continue
 		}

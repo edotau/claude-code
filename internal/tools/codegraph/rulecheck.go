@@ -63,8 +63,9 @@ type importScan struct {
 	notes []string
 }
 
-func scanImports(ctx context.Context, root string, rules graph.Rules, tests bool) (importScan, error) {
-	scan, err := extract.ScanImports(ctx, root, rules.Ignore, tests)
+func scanImports(ctx context.Context, root string, rules graph.Rules, tests bool, op graph.Op) (importScan, error) {
+	opts := extract.ImportOptions{Tests: tests, SkipQuality: op != graph.OpCheck, NeedSymbols: shapeFilter(rules, op)}
+	scan, err := extract.ScanImportsWith(ctx, root, rules.Ignore, opts)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return importScan{}, ctxErr
 	}
@@ -74,6 +75,24 @@ func scanImports(ctx context.Context, root string, rules graph.Rules, tests bool
 		result.notes = append(result.notes, fmt.Sprintf("import scan incomplete: %v", err))
 	}
 	return result, nil
+}
+
+// shapeFilter limits symbol extraction to packages potentially covered by declaration rules.
+func shapeFilter(rules graph.Rules, op graph.Op) func(string) bool {
+	var patterns []string
+	for _, layer := range rules.Layers {
+		if op != graph.OpStats && len(layer.Declares) > 0 {
+			patterns = append(patterns, layer.Dirs...)
+		}
+	}
+	return func(dir string) bool {
+		for _, pattern := range patterns {
+			if layers.MatchGlob(pattern, dir) {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // incomplete says why the scan did not cover the whole tree.
@@ -103,7 +122,7 @@ func (idx *Index) opCheck(ctx context.Context, q graph.Query, res *graph.Result)
 	if !ok {
 		return &graph.NoRulesError{Root: idx.root, File: defaultRulesFile}
 	}
-	scanned, err := scanImports(ctx, idx.root, rules, rules.Tests != graph.TestsExempt || q.Tests)
+	scanned, err := scanImports(ctx, idx.root, rules, rules.Tests != graph.TestsExempt || q.Tests, q.Op)
 	if err != nil {
 		return err
 	}
@@ -125,7 +144,7 @@ func (idx *Index) opView(ctx context.Context, q graph.Query, res *graph.Result) 
 		// Without a rule file every package is unassigned, so the layer view would be one box.
 		level = graph.ViewPackage
 	}
-	scanned, err := scanImports(ctx, idx.root, rules, q.Tests)
+	scanned, err := scanImports(ctx, idx.root, rules, q.Tests, q.Op)
 	if err != nil {
 		return err
 	}
@@ -147,18 +166,20 @@ func (idx *Index) opView(ctx context.Context, q graph.Query, res *graph.Result) 
 
 // opStats adds the per-layer line counts, from the layer view with tests counted, when a rule file exists.
 func (idx *Index) opStats(ctx context.Context, q graph.Query, res *graph.Result) error {
-	if _, ok, err := idx.rules(q.Rules); err != nil || !ok {
+	rules, ok, err := idx.rules(q.Rules)
+	if err != nil || !ok {
 		return err
 	}
-	vq := q
-	vq.Tests, vq.Level, vq.Targets = true, string(graph.ViewLayer), nil
-	if err := idx.opView(ctx, vq, res); err != nil {
+	scanned, err := scanImports(ctx, idx.root, rules, true, graph.OpStats)
+	if err != nil {
 		return err
 	}
-	res.PkgEdges = nil
-	if res.View != nil {
-		res.View.Edges = nil
-	}
+	scan := scanned.scan
+	view := layers.BuildView(rules, graph.ViewLayer, scan.Packages, scan.Files, scan.PkgEdges, nil)
+	view.Edges = nil
+	res.View = &view
+	res.Snapshot.RulesHash = rules.Hash
+	res.Notes = append(res.Notes, scanned.notes...)
 	return nil
 }
 

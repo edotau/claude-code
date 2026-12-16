@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/platform/fsx"
@@ -67,7 +68,7 @@ type sliceKey struct {
 	start, end int
 }
 
-var defaultSliceExtractors = extract.DefaultExtractors()
+var defaultSliceExtractors = sync.OnceValue(extract.DefaultExtractors)
 
 // IsFileSliceTargets reports whether every target names an existing regular file confined inside root.
 func IsFileSliceTargets(root string, targets []string) bool {
@@ -384,7 +385,7 @@ func (s *sliceSession) parseFile(ctx context.Context, rel, abs string) (*parsedS
 		return nil, err
 	}
 	pf := &parsedSliceFile{rel: rel, abs: abs, lines: splitFileLines(src)}
-	for _, e := range defaultSliceExtractors {
+	for _, e := range defaultSliceExtractors() {
 		if !e.Supports(rel) {
 			continue
 		}

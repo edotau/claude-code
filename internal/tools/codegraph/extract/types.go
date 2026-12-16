@@ -2,6 +2,7 @@
 package extract
 
 import (
+	"bytes"
 	"context"
 	"path"
 	"slices"
@@ -74,7 +75,7 @@ func sourceLines(src []byte) int {
 	if len(src) == 0 {
 		return 0
 	}
-	n := strings.Count(string(src), "\n")
+	n := bytes.Count(src, []byte("\n"))
 	if src[len(src)-1] != '\n' {
 		n++
 	}

@@ -4,13 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 // Markers around the generated README structure section; the begin marker carries the two hashes.
@@ -45,11 +45,11 @@ type treeLayer struct {
 }
 
 var (
-	beginRe = regexp.MustCompile(`rules=(\S+) tree=(\S+) -->`)
-	layerRe = regexp.MustCompile(`^(\S+)  rank (\d+)  (.*)$`)
-	dirRe   = regexp.MustCompile(`^\[( |x)\] (\S+)(?:  (.*))?$`)
-	edgeRe  = regexp.MustCompile(`^\s*(\S+) (?:-->|-\.->)\|([^|]*)\| (\S+)$`)
-	nodeRe  = regexp.MustCompile(`[^A-Za-z0-9_]`)
+	beginRe = textx.LazyRegexp(`rules=(\S+) tree=(\S+) -->`)
+	layerRe = textx.LazyRegexp(`^(\S+)  rank (\d+)  (.*)$`)
+	dirRe   = textx.LazyRegexp(`^\[( |x)\] (\S+)(?:  (.*))?$`)
+	edgeRe  = textx.LazyRegexp(`^\s*(\S+) (?:-->|-\.->)\|([^|]*)\| (\S+)$`)
+	nodeRe  = textx.LazyRegexp(`[^A-Za-z0-9_]`)
 )
 
 // normalizeDirs cleans, de-duplicates and sorts directories so every hash and render sees one canonical list.
@@ -198,7 +198,7 @@ func writeDirs(sb *strings.Builder, prefix string, dirs []treeDir) {
 
 // mermaidID prefixes and sanitizes a layer name so it can never collide with a Mermaid keyword such as "end".
 func mermaidID(name graph.LayerName) string {
-	return "L_" + nodeRe.ReplaceAllString(string(name), "_")
+	return "L_" + nodeRe().ReplaceAllString(string(name), "_")
 }
 
 // structureMermaid lists layers highest rank first, then the view's real edges between layers.
@@ -305,20 +305,20 @@ type structureFacts struct {
 func parseStructure(block string) structureFacts {
 	f := structureFacts{layers: map[string]string{}, dirs: map[string]treeDir{}, edges: map[string]string{}}
 	for raw := range strings.SplitSeq(block, "\n") {
-		if m := beginRe.FindStringSubmatch(raw); m != nil && strings.HasPrefix(raw, StructureBeginPrefix) {
+		if m := beginRe().FindStringSubmatch(raw); m != nil && strings.HasPrefix(raw, StructureBeginPrefix) {
 			f.rulesHash, f.treeHash = m[1], m[2]
 			continue
 		}
-		if m := edgeRe.FindStringSubmatch(raw); m != nil {
+		if m := edgeRe().FindStringSubmatch(raw); m != nil {
 			f.edges[m[1]+" -> "+m[3]] = m[2]
 			continue
 		}
 		line := strings.TrimLeft(raw, "│├└─ ")
-		if m := layerRe.FindStringSubmatch(line); m != nil {
+		if m := layerRe().FindStringSubmatch(line); m != nil {
 			f.layers[m[1]] = "rank " + m[2] + ", " + m[3]
 			continue
 		}
-		if m := dirRe.FindStringSubmatch(line); m != nil {
+		if m := dirRe().FindStringSubmatch(line); m != nil {
 			dir := strings.TrimSuffix(m[2], "/")
 			f.dirs[dir] = treeDir{dir: dir, about: m[3], built: m[1] == "x"}
 		}

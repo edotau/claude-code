@@ -126,24 +126,21 @@ func (idx *Index) typedSkip(opts SyncOptions) string {
 
 // packageState returns each Go package's hash over its buildable files and the stamps of the last typed attempt.
 func (idx *Index) packageState(ctx context.Context) (map[string]string, map[string]pkgStamp, error) {
-	parts := make(map[string][]string)
-	err := queryRows(ctx, idx.db, `SELECT p.path, f.path, fl.hash FROM nodes f
-		JOIN files fl ON fl.node = f.id JOIN nodes p ON p.id = f.pkg
-		WHERE f.kind = 'file' AND f.lang = 'go' AND fl.state <> 'excluded' ORDER BY p.path, f.path`, nil,
+	current := make(map[string]string)
+	err := queryRows(ctx, idx.db, `SELECT p.path, group_concat(f.path || ' ' || fl.hash, char(10) ORDER BY f.path)
+		FROM files fl CROSS JOIN nodes f ON f.id = fl.node JOIN nodes p ON p.id = f.pkg
+		WHERE f.kind = 'file' AND f.lang = 'go' AND fl.state <> 'excluded' GROUP BY p.path`, nil,
 		func(rows *sql.Rows) error {
-			var dir, file, hash string
-			if err := rows.Scan(&dir, &file, &hash); err != nil {
+			var dir string
+			var content []byte
+			if err := rows.Scan(&dir, &content); err != nil {
 				return err
 			}
-			parts[dir] = append(parts[dir], file+" "+hash)
+			current[dir] = fsx.SHA256Bytes(content)
 			return nil
 		})
 	if err != nil {
 		return nil, nil, err
-	}
-	current := make(map[string]string, len(parts))
-	for dir, lines := range parts {
-		current[dir] = fsx.SHA256Bytes([]byte(strings.Join(lines, "\n")))
 	}
 	stored := make(map[string]pkgStamp)
 	err = queryRows(ctx, idx.db, `SELECT n.path, n.id, p.src_hash, p.api_hash, p.shape_hash

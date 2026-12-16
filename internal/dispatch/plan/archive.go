@@ -6,11 +6,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 // ArchiveDirName is the subdirectory under a plans root holding completely ticked-off plans.
@@ -51,7 +51,7 @@ func IsCompletelyTicked(src []byte) (int, bool) {
 // tally counts the task checkboxes outside fenced blocks; next is the first open one's line.
 func tally(raw string) (open, done int, next string) {
 	walk(strings.SplitSeq(unix(raw), "\n"), func(_ int, line string, fenced bool) {
-		m := checkbox.FindStringSubmatch(line)
+		m := checkbox().FindStringSubmatch(line)
 		switch {
 		case fenced || len(m) == 0:
 		case strings.EqualFold(m[2], "x"):
@@ -106,7 +106,7 @@ func ArchiveFile(path string) (string, error) {
 }
 
 // planLink is a relative Markdown link to a .md file, with an optional fragment.
-var planLink = regexp.MustCompile(`\]\(([^)#\s:]+\.md)(#[^)]*)?\)`)
+var planLink = textx.LazyRegexp(`\]\(([^)#\s:]+\.md)(#[^)]*)?\)`)
 
 // repointLinks keeps links whole across the move: siblings and archived plans that cite name, and name's own links.
 func repointLinks(dir, name, dest string) error {
@@ -158,8 +158,8 @@ func rewriteLinks(file string, to func(target string) string) error {
 		return fmt.Errorf("read plan for link repair: %w", err)
 	}
 	next := proseOnly(string(raw), func(prose string) string {
-		return planLink.ReplaceAllStringFunc(prose, func(link string) string {
-			m := planLink.FindStringSubmatch(link)
+		return planLink().ReplaceAllStringFunc(prose, func(link string) string {
+			m := planLink().FindStringSubmatch(link)
 			return "](" + to(m[1]) + m[2] + ")"
 		})
 	})
@@ -170,7 +170,7 @@ func rewriteLinks(file string, to func(target string) string) error {
 }
 
 // inlineCode is a code span; a link written inside one is an example, not a link.
-var inlineCode = regexp.MustCompile("`[^`\n]*`")
+var inlineCode = textx.LazyRegexp("`[^`\n]*`")
 
 // proseOnly applies edit to the Markdown outside fenced blocks and code spans and returns the text put back together.
 func proseOnly(src string, edit func(string) string) string {
@@ -181,7 +181,7 @@ func proseOnly(src string, edit func(string) string) string {
 			return
 		}
 		last := 0
-		for _, span := range inlineCode.FindAllStringIndex(line, -1) {
+		for _, span := range inlineCode().FindAllStringIndex(line, -1) {
 			out.WriteString(edit(line[last:span[0]]))
 			out.WriteString(line[span[0]:span[1]])
 			last = span[1]

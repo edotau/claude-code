@@ -31,8 +31,11 @@ type Tree struct {
 // Build never hides a readable dispatch because its parent is missing, cyclic or belongs to another run.
 func Build(result ReadResult) Tree {
 	tree := Tree{Schema: 1, Groups: []Group{}, Issues: slices.Clone(result.Issues)}
-	records := slices.Clone(result.Records)
-	slices.SortFunc(records, compareRecords)
+	records := result.Records
+	if !slices.IsSortedFunc(records, compareRecords) {
+		records = slices.Clone(records)
+		slices.SortFunc(records, compareRecords)
+	}
 	nodes := make([]*Node, 0, len(records))
 	byID := make(map[ids.DispatchID]int, len(records))
 	files := make([]string, 0, len(records))

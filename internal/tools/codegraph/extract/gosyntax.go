@@ -77,6 +77,15 @@ func (*GoExtractor) Symbols(ctx context.Context, rel, module string, src []byte)
 }
 
 func parseGoDecls(rel, module string, src []byte) (goFile, error) {
+	g, err := parseGoFile(rel, module, src)
+	if g.ast != nil {
+		g.facts.Edges = append(g.facts.Edges, factEdge(&g.facts, g.facts.Pkg.ID, g.facts.File.ID, graph.EdgeDeclares, 1))
+		g.decls = goDeclarations(&g.facts, g.set, g.ast)
+	}
+	return g, err
+}
+
+func parseGoFile(rel, module string, src []byte) (goFile, error) {
 	g := goFile{facts: newFacts(rel, src, graph.LangGo, module), set: token.NewFileSet()}
 	f, err := parser.ParseFile(g.set, rel, src, parser.ParseComments|parser.AllErrors|parser.SkipObjectResolution)
 	g.ast = f
@@ -87,8 +96,6 @@ func parseGoDecls(rel, module string, src []byte) (goFile, error) {
 	}
 	g.facts.Pkg.Name = strings.TrimSuffix(f.Name.Name, "_test")
 	g.facts.File.IsTest = g.facts.File.IsTest || strings.HasSuffix(f.Name.Name, "_test")
-	g.facts.Edges = append(g.facts.Edges, factEdge(&g.facts, g.facts.Pkg.ID, g.facts.File.ID, graph.EdgeDeclares, 1))
-	g.decls = goDeclarations(&g.facts, g.set, f)
 	return g, err
 }
 

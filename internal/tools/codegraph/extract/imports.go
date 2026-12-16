@@ -17,6 +17,17 @@ import (
 )
 
 func ScanImports(ctx context.Context, root string, ignore []string, includeTests bool) (ImportScan, error) {
+	return ScanImportsWith(ctx, root, ignore, ImportOptions{Tests: includeTests})
+}
+
+// ImportOptions lets layer reports omit unused facts without losing syntax errors or build constraints.
+type ImportOptions struct {
+	Tests       bool
+	SkipQuality bool
+	NeedSymbols func(dir string) bool
+}
+
+func ScanImportsWith(ctx context.Context, root string, ignore []string, opts ImportOptions) (ImportScan, error) {
 	module, err := ReadModule(root)
 	if err != nil {
 		return ImportScan{}, err
@@ -28,17 +39,18 @@ func ScanImports(ctx context.Context, root string, ignore []string, includeTests
 	}
 	nested := nestedModules(files)
 	scannable := slices.DeleteFunc(files, func(rel string) bool {
-		return !scanGoPath(rel, includeTests) || inNestedModule(rel, nested)
+		return !scanGoPath(rel, opts.Tests) || inNestedModule(rel, nested)
 	})
-	// Merged in file order. On 900 files 4 workers halve wall time for 23% more CPU; every core adds 65% CPU for 10 ms.
 	scanned, err := parallel.Map(ctx, scanWorkers, scannable, func(_ context.Context, rel string) (scannedFile, error) {
-		facts, included, err := scanImportFile(root, rel, module)
+		facts, included, err := scanImportFile(root, rel, module, opts)
 		return scannedFile{facts, included, err}, nil
 	})
 	if err != nil {
 		result.Complete = false
 		return result, err
 	}
+	result.Files = make([]graph.Node, 0, len(scanned))
+	result.Packages = make([]graph.Node, 0, len(scanned))
 	var failures []error
 	for _, f := range scanned {
 		if f.err != nil {
@@ -57,7 +69,7 @@ func ScanImports(ctx context.Context, root string, ignore []string, includeTests
 }
 
 // scanWorkers bounds the parallel file scans of one ScanImports.
-const scanWorkers = 4
+const scanWorkers = 8
 
 // scannedFile is one file's scan: a parse failure is kept beside the facts, which may still be included.
 type scannedFile struct {
@@ -97,7 +109,7 @@ func inNestedModule(rel string, dirs []string) bool {
 	return false
 }
 
-func scanImportFile(root, rel, module string) (FileFacts, bool, error) {
+func scanImportFile(root, rel, module string, opts ImportOptions) (FileFacts, bool, error) {
 	src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil {
 		return FileFacts{}, false, fmt.Errorf("read %s: %w", rel, err)
@@ -109,20 +121,27 @@ func scanImportFile(root, rel, module string) (FileFacts, bool, error) {
 	if !match {
 		return FileFacts{}, false, nil
 	}
-	g, err := parseGo(rel, module, src)
+	g, err := parseGoFile(rel, module, src)
 	if g.ast == nil {
 		return g.facts, false, err
 	}
 	if !build.Default.CgoEnabled && importsC(g.ast) {
 		return FileFacts{}, false, nil
 	}
+	if !opts.SkipQuality {
+		g.facts.Quality = AnalyzeGoQuality(rel, g.set, g.ast, g.facts.File.Lines, g.facts.File.IsTest)
+	}
+	if opts.NeedSymbols == nil || opts.NeedSymbols(g.facts.Pkg.Path) {
+		decls := goDeclarations(&g.facts, g.set, g.ast)
+		g.facts.Symbols = shapeSymbols(decls)
+		g.facts.Edges = nil
+	}
 	goImports(&g.facts, g.set, g.ast, module, "")
-	g.facts.Symbols = shapeSymbols(g.decls)
 	return g.facts, true, err
 }
 
 func shapeSymbols(decls []goDecl) []graph.Node {
-	var symbols []graph.Node
+	symbols := make([]graph.Node, 0, len(decls))
 	for _, decl := range decls {
 		// Interface members are not top-level methods for a layer's declaration-shape policy.
 		if _, member := decl.node.(*ast.Field); !member {
