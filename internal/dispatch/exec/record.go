@@ -108,14 +108,21 @@ func envNames(env []string) []string {
 	return slices.Compact(names)
 }
 
-// save writes the record atomically so readers never see a torn file.
+// save writes the record atomically and lists a new record under its owner, so an owner scans only its own records.
 func (r *dispatchRun) save() {
 	data, err := json.MarshalIndent(r.rec, "", "  ")
 	if err != nil {
 		r.collect(fmt.Errorf("exec: encode record: %w", err))
 		return
 	}
-	r.collect(fsx.WriteAtomicNoSync(r.sup.RecordPath(r.rec.ID), data, 0o600))
+	path := r.sup.RecordPath(r.rec.ID)
+	if err := fsx.WriteAtomicNoSync(path, data, 0o600); err != nil || r.indexed || r.rec.Owner == "" {
+		r.collect(err)
+		return
+	}
+	r.indexed = true
+	idx := filepath.Join(filepath.Dir(path), subagents.OwnerIndexDir, r.rec.Owner+".ids")
+	r.collect(fsx.AppendLine(idx, []byte(r.rec.ID), 0o600))
 }
 
 // markStarted rewrites the running record with the hop that started and, for a serve run, its lease path.

@@ -114,6 +114,7 @@ type Result struct {
 
 // dispatchRun holds the state of one Run call.
 type dispatchRun struct {
+	indexed   bool
 	sup       *Supervisor
 	spec      subagents.LaunchSpec
 	rec       subagents.Dispatch

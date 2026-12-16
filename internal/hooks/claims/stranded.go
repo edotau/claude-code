@@ -13,7 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
-// strandedWindow bounds the first scan: the dispatch directory keeps thousands of finished records.
+// strandedWindow bounds the first scan of an owner's indexed records.
 const strandedWindow = 24 * time.Hour
 
 // strandedGrace re-reads records staged just before the mark and renamed in after it; markOnce drops repeats.
@@ -29,7 +29,7 @@ func (h *handler) stranded(in event.HookInput) string {
 	}
 	dir := filepath.Join(h.stateDir, "dispatch")
 	var notes []string
-	for _, d := range changedRecords(dir, filepath.Join(h.stateDir, "claims", "stranded-"+in.SessionID)) {
+	for _, d := range changedRecords(dir, in.SessionID, filepath.Join(h.stateDir, "claims", "stranded-"+in.SessionID)) {
 		if d.Owner != in.SessionID || !isStranded(dir, d) || !markOnce(filepath.Join(dir, string(d.ID)+".main")) {
 			continue
 		}
@@ -50,8 +50,8 @@ func isStranded(dir string, d subagents.Dispatch) bool {
 	return d.SessionID == "" || err == nil
 }
 
-// changedRecords reads records written since the scan mark; a folder untouched since the mark holds none.
-func changedRecords(dir, mark string) []subagents.Dispatch {
+// changedRecords reads the owner's indexed records written since the scan mark; a folder untouched since then has none.
+func changedRecords(dir, owner, mark string) []subagents.Dispatch {
 	now := time.Now()
 	since := now.Add(-strandedWindow)
 	if last, err := os.Stat(mark); err == nil && !last.ModTime().After(now) {
@@ -60,20 +60,20 @@ func changedRecords(dir, mark string) []subagents.Dispatch {
 			return nil
 		}
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
 	var out []subagents.Dispatch
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".json") {
+	ids, _ := os.ReadFile(filepath.Join(dir, subagents.OwnerIndexDir, owner+".ids"))
+	seen := map[string]bool{}
+	for id := range strings.SplitSeq(string(ids), "\n") {
+		if id = strings.TrimSpace(id); id == "" || seen[id] {
 			continue
 		}
-		if info, err := e.Info(); err != nil || info.ModTime().Before(since) {
+		seen[id] = true
+		path := filepath.Join(dir, id+".json")
+		if info, err := os.Stat(path); err != nil || info.ModTime().Before(since) {
 			continue
 		}
 		var d subagents.Dispatch
-		if raw, err := os.ReadFile(filepath.Join(dir, e.Name())); err == nil && json.Unmarshal(raw, &d) == nil {
+		if raw, err := os.ReadFile(path); err == nil && json.Unmarshal(raw, &d) == nil {
 			out = append(out, d)
 		}
 	}

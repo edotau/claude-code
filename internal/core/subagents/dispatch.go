@@ -16,6 +16,9 @@ import (
 // owner's main session is told to finish the run (owner, 2026-12-13, D3).
 const TakeoverFailedSuffix = ".takeover-failed"
 
+// OwnerIndexDir holds one <owner>.ids file per owning session beside the records, listing each record id it owns.
+const OwnerIndexDir = "owners"
+
 type ExecutionEvidence struct {
 	ToolsRequested    bool      `json:"tools_requested"`
 	ReadOnly          bool      `json:"read_only"`
