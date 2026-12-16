@@ -15,8 +15,7 @@ type CreditSource interface {
 	Credit(ctx context.Context, login route.LoginID) (grant meter.Credit, ok bool, err error)
 }
 
-// CreditLeft is the grant minus the login's charged spend since the grant was set, never below zero. ok is false
-// when no grant is set; a grant past its expiry has nothing left. It measures only and refuses nothing.
+// CreditLeft is the grant minus charged spend since it was set, floored at zero; ok is false without a grant.
 func CreditLeft(
 	ctx context.Context, login route.LoginID, src CreditSource, now time.Time,
 ) (left meter.MicroUSD, expires time.Time, ok bool, err error) {
