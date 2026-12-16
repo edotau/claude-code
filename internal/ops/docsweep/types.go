@@ -102,6 +102,7 @@ type FinishIn struct {
 	DirtyFiles    []string `json:"dirty_files"`
 	EarlyDone     bool     `json:"early_done"`
 	Land          bool     `json:"land"`
+	Iteration     int      `json:"iteration"`
 }
 
 // FinishOut reports comment compliance, code verification, and optional merge-train landing status.

@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/graph"
+	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/dispatch/lane"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -36,7 +38,8 @@ func BuildScope(ctx context.Context, q graph.Querier, in ScopeIn) (ScopeOut, err
 	targetBranch := resolveTargetBranch(ctx, root, in.TargetBranch)
 	seeds := gatherSeedTargets(ctx, root, rawTargets, in.Diff)
 	expanded := expandGraphSubtree(ctx, q, root, seeds, depth)
-	scanRep, err := analyze.ScanComments(ctx, analyze.CommentScanOptions{Root: root, Paths: expanded})
+	scanRoot := collectorCheckout(ctx, root, slug)
+	scanRep, err := analyze.ScanComments(ctx, analyze.CommentScanOptions{Root: scanRoot, Paths: expanded})
 	if err != nil {
 		return ScopeOut{}, err
 	}
@@ -59,11 +62,26 @@ func BuildScope(ctx context.Context, q graph.Querier, in ScopeIn) (ScopeOut, err
 	return provisionSweepLanes(ctx, q, out, scanRep.Violations, maxLanes)
 }
 
+// collectorLaneName names the lane a sweep with slug collects its workers' edits on.
+func collectorLaneName(slug string) string { return "doc-sweep-" + slug }
+
+// collectorCheckout is the existing collector lane's checkout, else root, so a later round scans what is left.
+func collectorCheckout(ctx context.Context, root, slug string) string {
+	ln, _, ok, err := lane.Load(ctx, root, ids.LaneName(collectorLaneName(slug)))
+	if err != nil || !ok || ln.Path == "" {
+		return root
+	}
+	if info, statErr := os.Stat(ln.Path); statErr != nil || !info.IsDir() {
+		return root
+	}
+	return ln.Path
+}
+
 func provisionSweepLanes(
 	ctx context.Context, q graph.Querier, out ScopeOut, violations []analyze.CommentSpan, maxLanes int,
 ) (ScopeOut, error) {
 	parts := splitDirtyFiles(ctx, q, out.Root, out.DirtyFiles, maxLanes)
-	collectorName := "doc-sweep-" + out.Slug
+	collectorName := collectorLaneName(out.Slug)
 	collector, _, err := lane.CreateOrReuse(ctx, out.Root, collectorName, out.TargetBranch, "", "", true, nil)
 	if err != nil {
 		return out, fmt.Errorf("create collector lane %s: %w", collectorName, err)

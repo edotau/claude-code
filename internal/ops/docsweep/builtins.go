@@ -87,6 +87,10 @@ func FinishSweep(ctx context.Context, in FinishIn) (FinishOut, error) {
 		Passed:              checkRep.Passed && verRep.Passed,
 		Summary:             formatFinishSummary(checkRep.ViolationCount, verRep),
 	}
+	if !out.Passed && out.VerifyOK && in.Iteration > 0 && in.Iteration < workflow.DocSweepRounds {
+		out.Summary += "; another round follows"
+		return out, nil
+	}
 	if out.Passed && in.Land && strings.TrimSpace(in.CollectorLane) != "" {
 		if out, err = landCollectorLane(ctx, root, in, out); err != nil {
 			return out, err

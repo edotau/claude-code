@@ -17,6 +17,9 @@ const docSweepWorkerProse = "Inspect the slice's subtree, violations, and owns f
 	"summary, and its invariants and side_effects as [file:symbol] claims. Run local build/vet and commit owned files " +
 	"without AI attribution."
 
+// DocSweepRounds is how many rounds a sweep gets: a later round sends workers after what the last one left.
+const DocSweepRounds = 2
+
 // subtreeEntryType is the shape of one subtree_index entry a doc-sweep worker hands back (subagents.SubtreeEntry).
 const subtreeEntryType = "{path:string,summary:string,invariants:[]string,side_effects:[]string}"
 
@@ -34,6 +37,10 @@ func DocSweepProgram() *skilldoc.Doc {
 				"stale filtering and [TAG] memory reports. Use when sweeping comments across codegraph-connected files.",
 			Schema: 1,
 			Inputs: docSweepInputs(),
+			Loop: skilldoc.Loop{
+				MaxIter: DocSweepRounds,
+				Until:   []string{"scope.early_done == true", "validate.passed == true"},
+			},
 			Route:  route.Overlay{Pool: route.PoolAuto, Tier: route.TierStandard, Runner: route.RunnerCLI},
 			Writes: []string{"**"},
 			Uses:   []string{"cli:graph", "cli:workflow", "cli:memory"},
@@ -145,6 +152,7 @@ func docSweepValidateStage() skilldoc.Stage {
 			"root": "scope.root", "collector_lane": "scope.collector_lane",
 			"collector_dir": "scope.collector_dir", "target_branch": "scope.target_branch",
 			"dirty_files": "scope.dirty_files", "early_done": "scope.early_done", "land": "inputs.land",
+			"iteration": "inputs.iteration",
 		},
 		Output: SchemaFields(map[string]string{
 			"passed": "bool", "remaining_violations": "int", "verify_ok": "bool",
