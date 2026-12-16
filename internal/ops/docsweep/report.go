@@ -61,12 +61,19 @@ func collectCandidatesAndSubtrees(
 			continue
 		}
 		var wrapped struct {
-			Candidates   []DocCandidate           `json:"candidates"`
-			SubtreeIndex []subagents.SubtreeEntry `json:"subtree_index"`
+			Candidates   json.RawMessage `json:"candidates"`
+			SubtreeIndex json.RawMessage `json:"subtree_index"`
 		}
-		if json.Unmarshal(raw, &wrapped) == nil {
-			out = append(out, wrapped.Candidates...)
-			subtrees = append(subtrees, wrapped.SubtreeIndex...)
+		if json.Unmarshal(raw, &wrapped) != nil {
+			continue
+		}
+		var cands []DocCandidate
+		if json.Unmarshal(wrapped.Candidates, &cands) == nil {
+			out = append(out, cands...)
+		}
+		var entries []subagents.SubtreeEntry
+		if json.Unmarshal(wrapped.SubtreeIndex, &entries) == nil {
+			subtrees = append(subtrees, entries...)
 		}
 	}
 	for _, entry := range subtrees {

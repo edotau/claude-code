@@ -65,7 +65,7 @@ func MergeChildLanes(ctx context.Context, in MergeLanesIn) (MergeLanesOut, error
 	return MergeLanesOut{Merged: len(res.Landed), Ejected: len(res.Ejected), Passed: passed, Summary: summary}, nil
 }
 
-// FinishSweep validates comment compliance and build/vet/test correctness inside the collector lane and lands if asked.
+// FinishSweep verifies the collector lane, lands it if asked, and fails with the reason when either step did not pass.
 func FinishSweep(ctx context.Context, in FinishIn) (FinishOut, error) {
 	if in.EarlyDone {
 		return FinishOut{Passed: true, VerifyOK: true, Summary: "dry-run or zero dirty files; nothing to verify"}, nil
@@ -87,10 +87,15 @@ func FinishSweep(ctx context.Context, in FinishIn) (FinishOut, error) {
 		Passed:              checkRep.Passed && verRep.Passed,
 		Summary:             formatFinishSummary(checkRep.ViolationCount, verRep),
 	}
-	if !out.Passed || !in.Land || strings.TrimSpace(in.CollectorLane) == "" {
-		return out, nil
+	if out.Passed && in.Land && strings.TrimSpace(in.CollectorLane) != "" {
+		if out, err = landCollectorLane(ctx, root, in, out); err != nil {
+			return out, err
+		}
 	}
-	return landCollectorLane(ctx, root, in, out)
+	if !out.Passed {
+		return out, fmt.Errorf("doc-sweep did not finish: %s", out.Summary)
+	}
+	return out, nil
 }
 
 func landCollectorLane(ctx context.Context, root string, in FinishIn, out FinishOut) (FinishOut, error) {

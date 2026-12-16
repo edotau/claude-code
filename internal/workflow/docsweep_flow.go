@@ -9,9 +9,20 @@ import (
 
 const docSweepWorkerProse = "Inspect the slice's subtree, violations, and owns files inside worktree_dir. Rewrite " +
 	"declaration docs to fit the 1-line <= 120-char rule (or Python 1-line summary + Args/Returns <= 120 chars/line), " +
-	"delete intermediate, trailing, and unstructured multi-line comments, and verify removed comments against live code " +
-	"in candidates (retain, drop_stale, drop_trivial with [TAG] and evidence) plus subtree_index citing [file:symbol]. " +
-	"Run local build/vet and commit owned files without AI attribution."
+	"delete intermediate, trailing, and unstructured multi-line comments. A comment on a struct field or on a member of " +
+	"a grouped const, var or type block is inside a block too: delete it, folding what it says into the one-line doc " +
+	"above the block where it fits. Hand back each removed comment that explains why as a candidate: claim is what it " +
+	"said, disposition retain when it still holds in live code, drop_stale when the code no longer does that, " +
+	"drop_trivial when it only restated the code. Add one subtree_index entry per package touched: path, a one-line " +
+	"summary, and its invariants and side_effects as [file:symbol] claims. Run local build/vet and commit owned files " +
+	"without AI attribution."
+
+// subtreeEntryType is the shape of one subtree_index entry a doc-sweep worker hands back (subagents.SubtreeEntry).
+const subtreeEntryType = "{path:string,summary:string,invariants:[]string,side_effects:[]string}"
+
+// docCandidateType is the shape of one candidate a doc-sweep worker hands back (docsweep.DocCandidate).
+const docCandidateType = "{symbol:string,file:path,line:int,tag:string,claim:string," +
+	"disposition:retain|drop_stale|drop_trivial,evidence:string}"
 
 // DocSweepProgram returns the native Go workflow program for graph-scoped docstring and comment cleanup.
 func DocSweepProgram() *skilldoc.Doc {
@@ -88,7 +99,8 @@ func docSweepFanOutStage() skilldoc.Stage {
 		Owns: []string{"**"}, Check: []string{"schema", "owns"}, Prose: docSweepWorkerProse,
 		Output: SchemaFields(map[string]string{
 			"edited_files": "[]path", "commit_oid": "string",
-			"candidates": "[]DocCandidate", "subtree_index": "[]SubtreeEntry",
+			"candidates":    "[]" + docCandidateType,
+			"subtree_index": "[]" + subtreeEntryType,
 		}),
 	}
 }

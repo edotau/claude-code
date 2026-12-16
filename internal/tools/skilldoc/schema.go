@@ -65,6 +65,9 @@ func typeSchema(expr string) *jsonschema.Schema {
 	if elem, ok := strings.CutPrefix(expr, "[]"); ok {
 		return &jsonschema.Schema{Type: "array", Items: typeSchema(elem)}
 	}
+	if body, ok := strings.CutPrefix(expr, "{"); ok && strings.HasSuffix(body, "}") {
+		return objectSchema(strings.TrimSuffix(body, "}"))
+	}
 	if strings.Contains(expr, "|") {
 		var enum []any
 		for v := range strings.SplitSeq(expr, "|") {
@@ -81,6 +84,21 @@ func typeSchema(expr string) *jsonschema.Schema {
 		return &jsonschema.Schema{Type: "boolean"}
 	}
 	return &jsonschema.Schema{}
+}
+
+// objectSchema maps "name:type,name:type" to an object whose every named field is required.
+func objectSchema(body string) *jsonschema.Schema {
+	props := map[string]*jsonschema.Schema{}
+	var names []string
+	for field := range strings.SplitSeq(body, ",") {
+		name, expr, ok := strings.Cut(field, ":")
+		if name = strings.TrimSpace(name); ok && name != "" {
+			props[name] = typeSchema(expr)
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return &jsonschema.Schema{Type: "object", Properties: props, Required: names}
 }
 
 // OutputSchema compiles the output schema of the stage ref ("key" or "parent/key"); nil when it has none.
