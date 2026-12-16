@@ -100,14 +100,14 @@ type ResolveFlags struct {
 	Pool                 string
 	Fallback             string
 	Task                 string
-	Session              string // sticks a named model to one of its equally good logins (pick.Input.Session)
+	Session              string
 	Format               string
 	VaultPath            string
 	Direct               bool
-	Batch                bool // a dispatched call: widening never lands on a subscription-billed profile
-	noSub                bool // set by PlanOrWiden on its widening steps only
-	widen                bool // Provider is a launch's or session's own, not a caller's ask: an unserved model may leave it
-	keepProviderProfiles bool // loads every profile of Provider while preserving asked=Profile
+	Batch                bool
+	noSub                bool
+	widen                bool
+	keepProviderProfiles bool
 	verbose              bool
 }
 
@@ -378,7 +378,6 @@ func LoadRoutingTable(store *vault.Store) (*table.Table, error) {
 	if err != nil || store == nil {
 		return tbl, err
 	}
-	// configure agents writes agent-records; an unreadable or invalid record leaves the table's own pins.
 	if rec, err := LoadAgentRecords(store); err == nil && len(rec.Agents) > 0 {
 		if overlaid, err := tbl.WithPins(rec.Agents); err == nil {
 			return overlaid, nil
@@ -425,7 +424,7 @@ func HoldLoginSlot(login route.LoginID) (release func()) {
 	sm := slots.OpenLazy(filepath.Join(paths.StateDir(), "providers"), slots.DefaultPerLoginCap)
 	slot, err := sm.Acquire(slots.Slot{Login: login})
 	if err != nil {
-		return func() {} // without the slot file the leaf still runs; only the spread is lost
+		return func() {}
 	}
 	return func() { _ = sm.Release(slot.ID) }
 }
@@ -442,12 +441,11 @@ func loginInFlight(login route.LoginID) int {
 	return sm.InFlight(login)
 }
 
-// PoolTopologyFor is ResolvePoolTopology over the vault at vaultPath (the default one when empty), so a routing
-// overlay's agent_pools reaches every caller the daemon's own pools read it for.
+// PoolTopologyFor is ResolvePoolTopology over the vault at vaultPath (the default one when empty).
 func PoolTopologyFor(ctx context.Context, vaultPath, profile string) (*route.PoolTopology, error) {
 	store, err := OpenVaultReadOnly(ctx, vaultPath)
 	if err != nil {
-		return ResolvePoolTopology(nil, profile) // no vault: the shipped pools
+		return ResolvePoolTopology(nil, profile)
 	}
 	defer func() { _ = store.Close() }()
 	return ResolvePoolTopology(store, profile)
@@ -506,17 +504,16 @@ func defaultRoutingTable() (*table.Table, error) {
 }
 
 type inventoryFilter struct {
-	agent    route.AgentID
-	provider route.ProviderID
-	profile  route.ProfileID
-	pool     route.Pool
-	model    route.ModelID
-	account  string
-	auth     route.AuthMode
-	direct   bool
-	noSub    bool            // drops subscription-billed profiles (a batch call's widening)
-	asked    route.ProfileID // the profile the request names; it is reachable past its own agents and runners lists
-	// fallbacks are agent-on-login pairs the routing record names as fallbacks; each is reachable like asked.
+	agent     route.AgentID
+	provider  route.ProviderID
+	profile   route.ProfileID
+	pool      route.Pool
+	model     route.ModelID
+	account   string
+	auth      route.AuthMode
+	direct    bool
+	noSub     bool
+	asked     route.ProfileID
 	fallbacks map[fallbackCell]bool
 }
 
@@ -780,8 +777,7 @@ func appendAgentCellsWith(
 	return cells
 }
 
-// directEligible is true when a direct-surface provider can be dialed without the proxy; pi on CLI-auth profiles
-// (such as Anthropic subscription OAuth) routes via the proxy so the proxy attaches the required auth headers.
+// directEligible is true when a direct-surface provider can be dialed without the proxy.
 func directEligible(
 	spec registry.ProviderSpec, prof registry.ProfileSpec, agent route.AgentID, runner route.Runner, wire route.Wire,
 ) bool {
@@ -867,7 +863,7 @@ func modelsForProvider(spec registry.ProviderSpec, listed []reach.ServedModel, c
 		return out
 	}
 	if spec.ID == route.ProviderMagnitude {
-		return nil // local inference serves only models loaded by the running daemon
+		return nil
 	}
 	var out []route.ModelID
 	for _, id := range cat.IDs() {
@@ -1012,7 +1008,7 @@ func formatRoutePlanText(w io.Writer, plan route.RoutePlan, verbose bool) {
 func FormatRouteHopsText(w io.Writer, hops []route.Hop) {
 	for _, hop := range hops {
 		r := hop.Route
-		shown := r.Provider.Login(r.Profile).Route(r.Agent, route.ModelID(r.DisplayModel())) // the served id, not the catalog's
+		shown := r.Provider.Login(r.Profile).Route(r.Agent, route.ModelID(r.DisplayModel()))
 		line := fmt.Sprintf("  %d. [%s] %s  wire=%s runner=%s surface=%s",
 			hop.N, hop.Role, shown, r.Wire, r.Runner, r.Surface)
 		fmt.Fprintln(w, textx.Truncate(line, 80))

@@ -21,8 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/store/vault"
 )
 
-// overlaySnapshot holds the immutable read-only tables decoded from one vault state so a single launch or plan does
-// not reopen vault-v1.db and re-decode shipped JSON defaults repeatedly.
+// overlaySnapshot holds the immutable tables decoded from one vault state, so a launch or plan reads the vault once.
 type overlaySnapshot struct {
 	reg         *registry.Registry
 	cat         *models.Catalog
@@ -31,15 +30,14 @@ type overlaySnapshot struct {
 	env         map[string]string
 	hasVault    bool
 	secretNames map[string]bool
-	digest      string // overlayDigest of the rows decoded; "" when they could not all be read
+	digest      string
 }
 
 var overlayCache struct {
-	mu    sync.Mutex
-	path  string
-	stamp fileStamp
-	snap  *overlaySnapshot
-	// keepLast is the daemon's: a failed reload serves snap, logs once per run of failures and rests until retryAt.
+	mu       sync.Mutex
+	path     string
+	stamp    fileStamp
+	snap     *overlaySnapshot
 	keepLast bool
 	failed   bool
 	retryAt  time.Time
@@ -59,12 +57,11 @@ func resetOverlayCache() {
 	overlayCache.mu.Unlock()
 }
 
-// loadOverlaySnapshot opens vaultPath read-only at most once per (path, db file stamp) and decodes the provider
-// registry, model catalog, routing table, agent records, non-secret env bucket, and secret names together.
+// loadOverlaySnapshot opens vaultPath read-only once per (path, db stamp) and decodes every overlay table together.
 func loadOverlaySnapshot(ctx context.Context, vaultPath string) (*overlaySnapshot, error) {
 	dbPath := DefaultVaultPath(vaultPath)
 	if pinned, ok := ctx.Value(pinnedKey{}).(*pinnedOverlay); ok && pinned.path == dbPath {
-		return pinned.snap, nil // a proxied call plans and walks on the one snapshot the daemon pinned (D15)
+		return pinned.snap, nil
 	}
 	stamp := statFileStamp(dbPath)
 	overlayCache.mu.Lock()
@@ -113,7 +110,7 @@ func readOverlaySnapshot(ctx context.Context, vaultPath string, prev *overlaySna
 	}
 	digest := overlayDigest(store)
 	if prev != nil && digest != "" && digest == prev.digest {
-		return prev, nil // only another bucket (a token mint, a backoff) moved the file: keep the decoded tables
+		return prev, nil
 	}
 	snap, err := decodeOverlaySnapshot(store)
 	if err != nil {
@@ -213,7 +210,7 @@ func decodeOverlaySnapshot(store *vault.Store) (*overlaySnapshot, error) {
 
 // liveOverlay hands the daemon the current registry and catalog per call; seed serves until the first reload succeeds.
 type liveOverlay struct {
-	path string // resolved once: paths.VaultPath walks symlinks, too slow for several calls per hop
+	path string
 	seed *overlaySnapshot
 	warn sync.Once
 }

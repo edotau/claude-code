@@ -34,8 +34,8 @@ type fileStamp struct {
 // proxyPlanStamp is what one cached plan was built from; logins holds one digest per loginFiles entry.
 type proxyPlanStamp struct {
 	bucket   int64
-	overlay  string    // overlayDigest; a token mint or backoff moves the vault file but not this
-	vault    fileStamp // only when the digest could not be read
+	overlay  string
+	vault    fileStamp
 	training fileStamp
 	reach    [2]fileStamp
 	logins   [len(loginFiles)]uint64
@@ -84,7 +84,7 @@ type proxyPlanCache struct {
 	entries map[proxyPlanKey]proxyPlanEntry
 
 	digestMu sync.Mutex
-	digests  [len(loginFiles)]loginDigest // reparsed only when a file's stat changes
+	digests  [len(loginFiles)]loginDigest
 }
 
 func newProxyPlanCache() *proxyPlanCache {
@@ -169,12 +169,11 @@ func mixDigest(parts ...uint64) uint64 {
 
 // loginRows holds the login-keyed fields of quota, login-state and pool files; schema and sequence feed no plan.
 type loginRows struct {
-	Slots        []json.RawMessage                 `json:"slots"`
-	Last         map[route.LoginID]json.RawMessage `json:"last"`
-	Holds        map[route.LoginID]json.RawMessage `json:"holds"`
-	SurfaceHolds map[string]json.RawMessage        `json:"surface_holds"`
-	Logins       map[route.LoginID]json.RawMessage `json:"logins"`
-	// Subscription holds and Yields (quota.json) reorder hops like holds do.
+	Slots         []json.RawMessage                 `json:"slots"`
+	Last          map[route.LoginID]json.RawMessage `json:"last"`
+	Holds         map[route.LoginID]json.RawMessage `json:"holds"`
+	SurfaceHolds  map[string]json.RawMessage        `json:"surface_holds"`
+	Logins        map[route.LoginID]json.RawMessage `json:"logins"`
 	Subscriptions map[route.LoginID]json.RawMessage `json:"subscriptions"`
 }
 
@@ -201,7 +200,7 @@ func digestLoginFile(path string, st fileStamp) loginDigest {
 		var row struct {
 			Login route.LoginID `json:"login"`
 		}
-		_ = json.Unmarshal(slot, &row) // an undecodable slot names no login, so it lands in shared
+		_ = json.Unmarshal(slot, &row)
 		acc.add("slot", row.Login, slot)
 	}
 	acc.addMap("last", rows.Last)

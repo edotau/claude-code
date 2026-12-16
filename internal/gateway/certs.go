@@ -15,8 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/verb"
 )
 
-// caEnv names the machine's CA bundle (paths.CABundle, under state/certs) in the standard variables every TLS stack
-// reads: Go on Linux (SSL_CERT_FILE), Node CLIs (NODE_EXTRA_CA_CERTS), Python and curl. Empty when no bundle exists.
+// caEnv names the machine's CA bundle (paths.CABundle) in the standard variables every TLS stack reads.
 func caEnv() map[string]string {
 	bundle := paths.CABundle()
 	if _, err := os.Stat(bundle); err != nil {
@@ -25,8 +24,7 @@ func caEnv() map[string]string {
 	return pki.ExportEnv(bundle)
 }
 
-// applyNetworkEnv sets the CA and corporate proxy variables in this process where they are unset, before any HTTP
-// client is built; the proxy calls it at start so its upstream calls see the network the agents it serves see.
+// applyNetworkEnv sets the CA and corporate proxy variables in this process where unset, before any HTTP client exists.
 func applyNetworkEnv(ctx context.Context) {
 	env := caEnv()
 	if _, _, active := remote.ActiveRemoteEnv(); !active {
@@ -61,9 +59,7 @@ func mergeVaultCorpProxyEnv(ctx context.Context, env map[string]string) map[stri
 // corpProxyLookup bounds the DNS check that decides whether this machine is on the network the proxy serves.
 const corpProxyLookup = 1500 * time.Millisecond
 
-// corpProxyEnv maps the vault's CORP_PROXY and CORP_NO_PROXY onto the standard proxy variables, in both cases, when
-// the proxy host resolves (on the corporate network); elsewhere it returns nil, so an unreachable proxy never breaks
-// a launch. NO_PROXY always keeps loopback, so agents still reach the harness proxy.
+// corpProxyEnv maps the vault's CORP_PROXY and CORP_NO_PROXY onto the standard proxy variables when the host resolves.
 func corpProxyEnv(ctx context.Context, env map[string]string) map[string]string {
 	proxy := strings.TrimSpace(env["CORP_PROXY"])
 	if proxy == "" {

@@ -25,24 +25,23 @@ import (
 const (
 	agyUsageTimeout      = 2500 * time.Millisecond
 	agyQuotaCacheTTL     = 60 * time.Second
-	defaultAgyMinQuota   = 0.005 // <0.5% displays as 0% in agy usage and refuses turns
+	defaultAgyMinQuota   = 0.005
 	defaultAgyHoldWindow = 15 * time.Minute
 )
 
 type agyQuotaSnapshot struct {
-	probedAt          time.Time
-	signedOut         bool
-	exhausted         bool
-	remaining         float64
-	resetUntil        time.Time
-	nextReset         time.Time
-	fiveHourRemaining float64
-	fiveHourReset     time.Time
-	fiveHourPresent   bool
-	weeklyRemaining   float64
-	weeklyReset       time.Time
-	weeklyPresent     bool
-	// Claude 3p bucket (Google AI Ultra): remaining defaults to 1 when agy reports no such bucket.
+	probedAt                time.Time
+	signedOut               bool
+	exhausted               bool
+	remaining               float64
+	resetUntil              time.Time
+	nextReset               time.Time
+	fiveHourRemaining       float64
+	fiveHourReset           time.Time
+	fiveHourPresent         bool
+	weeklyRemaining         float64
+	weeklyReset             time.Time
+	weeklyPresent           bool
 	claudeRemaining         float64
 	claudeExhausted         bool
 	claudeResetUntil        time.Time
@@ -79,7 +78,7 @@ var agyQuotaCache struct {
 func defaultProbeAgyUsage(ctx context.Context) ([]byte, bool, error) {
 	bin, err := agyHubBinPath()
 	if err != nil || bin == "" {
-		return nil, false, nil // fail open when agy is not installed (e.g. headless CI)
+		return nil, false, nil
 	}
 	pctx, cancel := context.WithTimeout(ctx, agyUsageTimeout)
 	defer cancel()
@@ -377,8 +376,7 @@ func googleHasAccount(ctx context.Context, vaultPath, want string) bool {
 	return false
 }
 
-// widenGeminiLaunchOnGoogle steps from a held or deprecated pinned model (e.g. agy/gemini-4-argon) to the additional
-// Google tier-table routes (gemini-4-carbon, gemini-4-neon) before leaving Google for AI Gateway.
+// widenGeminiLaunchOnGoogle steps from a held or deprecated pinned model to the other Google tier-table routes first.
 func widenGeminiLaunchOnGoogle(ctx context.Context, lf launchFlags, rf ResolveFlags) (route.RoutePlan, bool) {
 	if lf.model != "" || rf.Provider != string(route.ProviderGoogle) {
 		return route.RoutePlan{}, false
@@ -453,8 +451,7 @@ func widenGeminiLaunchToDatabricks(ctx context.Context, lf launchFlags, rf Resol
 	return route.RoutePlan{}, false
 }
 
-// widenGeminiLaunchToAIGateway provides the natural final fallback to AI Gateway Gemini endpoints when bare
-// `claude-code gemini` (no `--provider` flag) has no healthy Google route.
+// widenGeminiLaunchToAIGateway is the final fallback to AI Gateway Gemini when no Google route is healthy.
 func widenGeminiLaunchToAIGateway(ctx context.Context, lf launchFlags, rf ResolveFlags) (route.RoutePlan, bool) {
 	if !lf.ownLogin || lf.profile != "" || lf.auth != "" || lf.account != "" {
 		return route.RoutePlan{}, false

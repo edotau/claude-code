@@ -26,14 +26,14 @@ func listedModels(login string) []reach.ServedModel {
 
 // DatabricksDiscoverRequest scopes one Databricks model discovery run (serving and gateway groups).
 type DatabricksDiscoverRequest struct {
-	Acq               *auth.Acquirer // shared with the preceding check; nil mints tokens anew
+	Acq               *auth.Acquirer
 	VaultPath         string
 	Profile           route.ProfileID
-	Full              bool // verify all workspace endpoints, not only catalog models
-	All               bool // re-probe cells even when reach.db is fresh
+	Full              bool
+	All               bool
 	AllowedPrincipals map[route.ProfileID]map[reach.AuthKind]bool
-	Progress          io.Writer // per-cell progress; nil is quiet
-	ErrWriter         io.Writer // notes for skipped groups; nil is quiet
+	Progress          io.Writer
+	ErrWriter         io.Writer
 }
 
 // DatabricksDiscoverReport is a discovery run's rows, its call and skip totals and the per-login summary text.

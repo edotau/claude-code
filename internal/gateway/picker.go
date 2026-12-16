@@ -21,9 +21,7 @@ type pickModel struct {
 	gateway       bool
 }
 
-// availableModels is the list Claude Code's picker is limited to (settings "availableModels"), or nil when the
-// route's provider has none. It always carries the launch's own CLI argument, and refuses a Claude model of the
-// route that the list leaves out, since Claude Code would otherwise switch to its default model without stopping.
+// availableModels is the list Claude Code's picker is limited to, or nil when the route's provider has none.
 func availableModels(ctx context.Context, t *launch.Target) ([]string, error) {
 	r := t.Route
 	var kept []pickModel
@@ -44,7 +42,7 @@ func availableModels(ctx context.Context, t *launch.Target) ([]string, error) {
 			return nil, err
 		}
 	default:
-		return nil, nil // no other provider's list is known to Claude Code's picker
+		return nil, nil
 	}
 	if len(kept) == 0 {
 		return nil, nil
@@ -68,8 +66,7 @@ func availableModels(ctx context.Context, t *launch.Target) ([]string, error) {
 
 func isClaudeID(id string) bool { return strings.Contains(strings.ToLower(id), "claude") }
 
-// databricksPicks lists the Claude models with an ok row, serving or gateway, on a profile of the session's cells,
-// two versions per line, under the id each row is served as (a gateway model as system.ai.<id>).
+// databricksPicks lists the session's ok Claude models, two versions per line, under the id each row is served as.
 func databricksPicks(ctx context.Context, cells []reach.CellID) ([]pickModel, error) {
 	rows, err := verifiedRows(ctx)
 	if err != nil {
@@ -80,7 +77,7 @@ func databricksPicks(ctx context.Context, cells []reach.CellID) ([]pickModel, er
 	var picks []pickModel
 	for _, c := range checks {
 		c := c.Cell
-		if c.Provider == route.ProviderDatabricks && isClaudeID(string(c.Model)) && // serving and gateway rows alike
+		if c.Provider == route.ProviderDatabricks && isClaudeID(string(c.Model)) &&
 			slices.Contains(profiles, c.Profile) && !slices.ContainsFunc(picks, func(m pickModel) bool { return m.plain == c.Model }) {
 			served, gw := servedOf(checks, profiles, c.Model)
 			picks = append(picks, pickModel{plain: c.Model, served: served, gateway: gw})
@@ -137,8 +134,7 @@ func matchesAIGatewayProfile(cell reach.Cell, profiles []route.ProfileID) bool {
 	return ok && slices.Contains(profiles, prof)
 }
 
-// anthropicPicks lists the Claude models in the login's cached listing, two versions per line; a login with no
-// listing is refused so launches never proceed without a verified model list (D3).
+// anthropicPicks lists the Claude models in the login's cached listing, two versions per line.
 func anthropicPicks(login route.LoginID) ([]pickModel, error) {
 	entry, ok := inventory.NewServedCache(filepath.Join(paths.StateDir(), "providers", "served-cache.json"), 0).
 		Entry(string(login))

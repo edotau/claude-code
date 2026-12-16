@@ -152,8 +152,7 @@ func gatewayVerified(v map[reach.CellID]bool, prof route.ProfileID, group reach.
 	return v[reach.Cell{Provider: route.ProviderDatabricks, Profile: prof, Group: group, Model: plain}.ID()]
 }
 
-// verifiedModels lists the profile's ok gateway models that it does not also serve, as plain-id listing rows.
-// Served stays empty: a system.ai. spelling in a listing marks the whole login as the gateway profile for ordering.
+// verifiedModels lists the profile's ok gateway models it does not also serve, as plain-id rows with Served empty.
 func (g *gatewayGroup) verifiedModels(prof route.ProfileID, v map[reach.CellID]bool) []reach.ServedModel {
 	var out []reach.ServedModel
 	for _, m := range g.list {

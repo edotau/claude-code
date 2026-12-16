@@ -29,7 +29,7 @@ const ultraRotateLine = "claude-code gateway ultra-rotate [--tier standard|deep|
 
 // ultraCandidate is one rotation slot: a Google AI Ultra bucket model, a Google API-key model, or a Databricks model.
 type ultraCandidate struct {
-	Bucket   string // claude_3p | databricks | gemini | gemini_api
+	Bucket   string
 	Agent    route.AgentID
 	Provider route.ProviderID
 	Profile  route.ProfileID
@@ -281,7 +281,7 @@ func advanceUltraRotation(ctx context.Context, path string, cands []ultraCandida
 	defer unlock()
 	st := ultraRotation{Schema: 1, Counts: map[string]int{}}
 	if raw, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(raw, &st) // a corrupt state file restarts the rotation
+		_ = json.Unmarshal(raw, &st)
 	}
 	if st.Counts == nil {
 		st.Counts = map[string]int{}

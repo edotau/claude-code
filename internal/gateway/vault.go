@@ -61,7 +61,6 @@ func vaultSpec() verb.Spec {
 			{Name: "pull", Group: "TRANSFER", Summary: "fetch named entries from another tailnet machine's vault", Run: runVaultPull},
 			{Name: "push", Group: "TRANSFER", Summary: "seal named entries in other tailnet machines' vaults", Run: runVaultPush},
 		},
-		// Bare vault (or flags only, e.g. --format json) lists every bucket, as the old harness did.
 		Fallback: runVaultLS,
 	}
 }
@@ -265,7 +264,7 @@ func execVaultGet(ctx context.Context, dbPath, name string, envBucket, export bo
 		fmt.Fprintf(streams.Err, "claude-code vault get: %v\n", err)
 		return verb.ExitRuntime
 	}
-	if export { // owner exception to R14 (2026-12-08): a program such as the VS Code task board reads its token this way
+	if export {
 		fmt.Fprintf(streams.Out, "%s=%s\n", name, val)
 		return verb.ExitOK
 	}
@@ -551,7 +550,6 @@ func execOverlaySet(store *vault.Store, pos []string, streams verb.IO) int {
 		fmt.Fprintf(streams.Err, "claude-code vault overlay set: overlay %q is not valid JSON\n", pos[0])
 		return verb.ExitUsage
 	}
-	// The reader falls back to shipped defaults on a document its loader rejects, so refuse it before the write.
 	if err := checkOverlay(pos[0], raw); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code vault overlay set: overlay %q not stored: %v\n", pos[0], err)
 		return verb.ExitUsage
@@ -640,8 +638,7 @@ func runVaultImport(ctx context.Context, args []string, streams verb.IO) int {
 	return execVaultImport(ctx, DefaultVaultPath(dbPath), fromPath, verb.SplitCSV(namesRaw), format, streams)
 }
 
-// execVaultImportEnv seals each NAME=value line of a .env file (the old harness's `vault export` output) as a secret;
-// blank lines, # comments and an "export " prefix are skipped, and one pair of surrounding quotes is removed.
+// execVaultImportEnv seals each NAME=value line of a .env file as a secret, skipping blanks, # comments and "export ".
 func execVaultImportEnv(ctx context.Context, dstPath, envFile string, streams verb.IO) int {
 	raw, err := os.ReadFile(envFile)
 	if err != nil {
@@ -865,7 +862,7 @@ func capabilityEnv(ctx context.Context, agent route.AgentID, runner route.Runner
 func LoadCapabilities(ctx context.Context) (capability.Set, error) {
 	store, closeStore := OptionalVault(ctx)
 	defer closeStore()
-	var overlays toolset.OverlayReader // a typed nil *vault.Store must not reach the interface
+	var overlays toolset.OverlayReader
 	if store != nil {
 		overlays = store
 	}

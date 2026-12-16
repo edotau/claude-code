@@ -15,8 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
-// settingsSnapshot freezes this launch's settings with the caller's --settings on top and the picker limited to
-// available; disableRemote turns off remoteControlAtStartup when the session does not run on a live claude.ai login.
+// settingsSnapshot freezes this launch's settings with the caller's --settings on top and the picker limited.
 func settingsSnapshot(args, available []string, disableRemote, dryRun bool) (string, []string, error) {
 	caller, rest, err := takeSettingsFlag(args)
 	if err != nil {
@@ -27,9 +26,7 @@ func settingsSnapshot(args, available []string, disableRemote, dryRun bool) (str
 	return path, rest, err
 }
 
-// syncUserSettings keeps the user settings file in the owner's shape at every launch: "model" is removed (/model
-// saves its pick there) and each key of assets.UserSettings that is missing is added; a value the owner set stays.
-// The other keys keep their order; a symlinked file stays a link.
+// syncUserSettings keeps the user settings file in the owner's shape each launch, adding missing UserSettings keys.
 func syncUserSettings(configDir string) error {
 	path, err := filepath.EvalSymlinks(filepath.Join(configDir, "settings.json"))
 	if errors.Is(err, os.ErrNotExist) {

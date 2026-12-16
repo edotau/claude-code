@@ -73,7 +73,7 @@ func RouteLoginProblem(
 	var why string
 	for _, prof := range profiles {
 		if spec.Disabled || prof.Disabled {
-			why = cmp.Or(why, "login is disabled") // a disabled login is no usable candidate, whatever its auth mode
+			why = cmp.Or(why, "login is disabled")
 			continue
 		}
 		if why = profileLoginProblem(ctx, acq, logins, spec, prof); why == "" {
@@ -113,7 +113,6 @@ func noStoredCredential(
 }
 
 // markUnconfigured sets key and PAT logins with no stored value to unconfigured, in memory, so a plan leaves them out.
-// Uses the cached overlay snapshot's secret name index so planning never reopens the vault or decrypts secrets.
 func markUnconfigured(
 	ctx context.Context, vaultPath string, reg *registry.Registry, logins map[route.LoginID]reach.LoginState,
 ) error {
@@ -122,7 +121,7 @@ func markUnconfigured(
 		return fmt.Errorf("read stored credentials: %w", err)
 	}
 	if !snap.hasVault {
-		return nil // no vault file yet: each login keeps the health its state file records
+		return nil
 	}
 	for _, spec := range reg.AllProviders() {
 		for _, prof := range reg.Accounts(spec.ID) {
@@ -220,8 +219,7 @@ func ResolveOverlay(ctx context.Context, overlay route.Overlay) (route.Resolved,
 	return plan.Hops[0].Route, nil
 }
 
-// DeadLoginNotes names each provider and profile the workflow routes to that has no usable login. It only informs:
-// runtime preflight still decides, so a mark that has since healed never stops a pipeline here.
+// DeadLoginNotes names each provider and profile the workflow routes to that has no usable login; it only informs.
 func DeadLoginNotes(ctx context.Context, doc *skilldoc.Doc) []string {
 	routes := Routes(doc)
 	if len(routes) == 0 {

@@ -208,7 +208,7 @@ func allowedHubOrigin(origin string) bool {
 	}
 	low := strings.ToLower(origin)
 	if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") {
-		return true // permits vscode-webview:// origins from VS Code's Antigravity panel
+		return true
 	}
 	u, err := url.Parse(origin)
 	return err == nil && httpx.IsLoopbackHost(u.Host)

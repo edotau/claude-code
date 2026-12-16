@@ -18,9 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/provider/registry"
 )
 
-// resumeSession names the session a launch resumes and the model its transcript last ran on (under
-// <config dir>/projects): -r/--resume <id>, or --continue's newest transcript for the current folder. Both are "" when
-// args resume nothing; the model is "" when the transcript names none.
+// resumeSession names the session a launch resumes and the model its transcript last ran on; "" when none.
 func resumeSession(args []string) (id, model string) {
 	id, cont := resumeTarget(args)
 	projects := filepath.Join(paths.ConfigDir(), "projects")
@@ -63,8 +61,7 @@ func resumeTarget(args []string) (id string, cont bool) {
 	return id, cont
 }
 
-// hoistResumeOverrides moves a resume's --provider, --profile or --model out of the passthrough, so one written after
-// the resume flag overrides the session's record like one written before it; a value set earlier is kept.
+// hoistResumeOverrides moves a resume's --provider, --profile or --model out of the passthrough; an earlier one stays.
 func hoistResumeOverrides(lf launchFlags) launchFlags {
 	if id, cont := resumeTarget(lf.rest); id == "" && !cont {
 		return lf
@@ -97,8 +94,7 @@ func hoistResumeOverrides(lf launchFlags) launchFlags {
 	return lf
 }
 
-// newestTranscript is --continue's session: the most recent transcript of the current folder's project directory,
-// which Claude Code names by the resolved working directory with every non-alphanumeric rune turned into "-".
+// newestTranscript is --continue's session: the most recent transcript of the current folder's project directory.
 func newestTranscript(projects string) string {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -147,9 +143,7 @@ func lastAssistantModel(raw []byte) string {
 	return ""
 }
 
-// confirmResumeRoute settles a resumed session whose transcript model names another provider than the agent's own:
-// on a terminal it asks; yes (the default) resumes there, no resumes on the agent's provider under the model's plain
-// id. Without a terminal it resumes where the transcript ran and says so.
+// confirmResumeRoute settles a resumed session whose transcript model names another provider than the agent's own.
 func confirmResumeRoute(ctx context.Context, lf launchFlags, native route.ProviderID, in io.Reader, out io.Writer, tty bool) launchFlags {
 	if !tty {
 		fmt.Fprintf(out, "note: resuming on %s, where this session last ran %s\n", lf.modelProvider, lf.model)

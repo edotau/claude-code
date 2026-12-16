@@ -20,8 +20,7 @@ import (
 
 const claudeKeychainTimeout = time.Second
 
-// probeClaudeKeychain checks whether the macOS Keychain holds Claude Code's claude.ai credentials entry without
-// reading its secret payload; tests swap it so no subprocess runs.
+// probeClaudeKeychain checks whether the macOS Keychain holds Claude Code's claude.ai entry without reading its secret.
 var probeClaudeKeychain = defaultProbeClaudeKeychain
 
 var claudeLoginCache struct {
@@ -29,8 +28,7 @@ var claudeLoginCache struct {
 	found map[string]bool
 }
 
-// claudeUsesClaudeAILogin reports whether a Claude launch runs on the CLI's live claude.ai OAuth sign-in (Keychain or
-// .credentials.json) instead of an injected bearer, API key, or headless CLAUDE_CODE_OAUTH_TOKEN.
+// claudeUsesClaudeAILogin reports whether a launch runs on the CLI's live claude.ai sign-in, not an injected login.
 func claudeUsesClaudeAILogin(ctx context.Context, r route.Resolved, vaultPath string) bool {
 	if os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") != "" {
 		return false
@@ -53,8 +51,7 @@ func claudeUsesClaudeAILogin(ctx context.Context, r route.Resolved, vaultPath st
 	return hasClaudeAILogin(ctx, paths.ConfigDir())
 }
 
-// hasClaudeAILogin checks <configDir>/.credentials.json and (on macOS) the matching Keychain service entry once per
-// process so interactive launches prefer the live claude.ai session over a headless vault token without adding latency.
+// hasClaudeAILogin checks .credentials.json and (on macOS) the Keychain entry once per process.
 func hasClaudeAILogin(ctx context.Context, configDir string) bool {
 	clean := filepath.Clean(configDir)
 	claudeLoginCache.mu.Lock()
@@ -123,8 +120,7 @@ func readClaudeOAuth(configDir string) (claudeOAuth, bool) {
 	return doc.ClaudeAiOauth, true
 }
 
-// claudeKeychainService matches Claude Code's macOS Keychain naming: default ~/.claude has no suffix, custom dirs add
-// the first 8 hex chars of sha256(configDir).
+// claudeKeychainService matches Claude Code's Keychain naming: no suffix for ~/.claude, else 8 hex of sha256(dir).
 func claudeKeychainService(configDir, home string) string {
 	const base = "Claude Code-credentials"
 	clean := filepath.Clean(configDir)
@@ -138,6 +134,5 @@ func claudeKeychainService(configDir, home string) string {
 func defaultProbeClaudeKeychain(ctx context.Context, service string) bool {
 	pctx, cancel := context.WithTimeout(ctx, claudeKeychainTimeout)
 	defer cancel()
-	// Omit -w so Keychain only verifies item existence and never reads secret material or triggers a prompt.
 	return exec.CommandContext(pctx, "security", "find-generic-password", "-s", service).Run() == nil
 }

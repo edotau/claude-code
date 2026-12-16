@@ -50,7 +50,6 @@ func (lf launchFlags) guiKind() string {
 	case lf.ghostty:
 		return "ghostty"
 	case lf.ide:
-		// On Linux/WSL without Antigravity IDE installed, --ide launches VS Code with the Antigravity extension.
 		if runtime.GOOS == "linux" {
 			if _, err := lookVendor("antigravity-ide"); err != nil {
 				if _, _, cerr := resolveVSCodeCLI(); cerr == nil {
@@ -285,8 +284,7 @@ func signInItems(gui string) []string {
 	return append(items, filepath.Join("User", "globalStorage", "state.vscdb"), filepath.Join("User", "globalStorage", "storage.json"))
 }
 
-// copySignIn snapshots the sign-in into tmpDir; copies, not links, since two live instances sharing one cookie or
-// state database can corrupt it. Missing items are skipped; the first copy error is returned.
+// copySignIn copies the sign-in into tmpDir, skipping missing items and returning the first copy error.
 func copySignIn(gui, defaultDir, tmpDir string) error {
 	if defaultDir == "" {
 		return nil
@@ -658,8 +656,7 @@ func setJSONString(store map[string]json.RawMessage, key, val string) (bool, err
 	return true, nil
 }
 
-// runGeminiGUISession supervises a one-time Antigravity IDE/Desktop launch so the PID-bound proxy token stays live
-// until the window closes and no persistent settings or existing running windows are touched.
+// runGeminiGUISession supervises a one-time Antigravity IDE/Desktop launch so the PID-bound token lives till it closes.
 func runGeminiGUISession(ctx context.Context, verbName, gui string, plan launch.Plan, streams verb.IO) int {
 	args := append([]string(nil), plan.Argv[1:]...)
 	cleanup, args, err := prepareGeminiGUIDataDir(gui, args, streams)
@@ -705,8 +702,7 @@ func shouldDetachGUI(agent route.AgentID, gui string) bool {
 	return gui == "vscode" && agent != route.AgentGemini
 }
 
-// runLaunchOrDetach hands GUI sessions to a detached `<verb> --foreground` child so the terminal comes back;
-// the child mints its own PID-bound token and supervises the window, so the session outlives this process.
+// runLaunchOrDetach hands GUI sessions to a detached `<verb> --foreground` child so the terminal comes back.
 func runLaunchOrDetach(ctx context.Context, name string, agent route.AgentID, lf launchFlags, args []string,
 	streams verb.IO) int {
 	gui := lf.guiKind()

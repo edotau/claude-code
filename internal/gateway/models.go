@@ -44,13 +44,13 @@ type modelRow struct {
 	Fresh    bool             `json:"fresh"`
 	Task     string           `json:"task,omitempty"` // the listing's task type; a value without "chat" is not a chat model
 	Limits   *modelLimits     `json:"limits,omitempty"`
-	note     string           // listing fetch state for the STATE text, e.g. a failed refresh cooling down
+	note     string
 }
 
 // modelLimits holds both observations of a model's token limits, each under its source; neither replaces the other.
 type modelLimits struct {
-	Listed  tokenLimits `json:"listed,omitzero"`  // what the provider's own listing reported for this login
-	Catalog tokenLimits `json:"catalog,omitzero"` // the catalog fact; the proxy caps output tokens by this one
+	Listed  tokenLimits `json:"listed,omitzero"`
+	Catalog tokenLimits `json:"catalog,omitzero"`
 }
 
 // tokenLimits is one observation; zero means that source said nothing.
@@ -116,8 +116,8 @@ func listGatewayModels(ctx context.Context, provider, profile, group, format str
 		return verb.FailRuntime(streams, "gateway models", err)
 	}
 	reg, err := LoadProviderRegistry(store)
-	cat, _ := LoadModelCatalog(store) // without a catalog the rows carry the listing's limits alone
-	_ = store.Close()                 // the registry is a copy; a close error cannot change the rows
+	cat, _ := LoadModelCatalog(store)
+	_ = store.Close()
 	if err != nil {
 		return verb.FailRuntime(streams, "gateway models", err)
 	}
@@ -380,7 +380,6 @@ func stampLoginHost(
 		st = reach.LoginState{Login: login, Provider: spec.ID, Profile: prof.ID, Auth: prof.Auth, Health: reach.HealthUnknown}
 	}
 	st.HostURL = host
-	// The registry row is the source of a login's auth kind; the planner orders a workspace's profiles by it.
 	if kind := reach.AuthKind(spec.EffectiveAuth(prof).Kind); kind.Valid() {
 		st.Auth = kind
 	}
@@ -577,7 +576,6 @@ func fetchGitHubServed(
 	}
 	out := make([]reach.ServedModel, 0, len(listed))
 	for _, m := range listed {
-		// The listing's spelling is kept beside the catalog id: no rule turns "gpt-4o-2024-05-13" back correctly.
 		m.Served, m.ID = m.ID, registry.CatalogModel(spec, m.ID)
 		out = append(out, m)
 	}
@@ -596,7 +594,7 @@ func refreshGitHubServed(
 	cache := inventory.NewServedCache(filepath.Join(provStateDir, "served-cache.json"), 0)
 	profiles := reg.Accounts(spec.ID)
 	caller := ctx
-	ctx, cancel := context.WithTimeout(ctx, githubListTimeout) // one bound for every login: a plan waits this long at most
+	ctx, cancel := context.WithTimeout(ctx, githubListTimeout)
 	defer cancel()
 	for _, prof := range profiles {
 		login := string(prof.Login())
@@ -605,10 +603,10 @@ func refreshGitHubServed(
 			continue
 		}
 		if ctx.Err() != nil {
-			break // the bound is spent; the logins not reached are listed by a later plan
+			break
 		}
 		listed, err := fetchGitHubServed(ctx, vaultPath, spec, prof)
-		if err != nil && caller.Err() == nil { // our own bound running out is this login's failure, a caller's cancel is not
+		if err != nil && caller.Err() == nil {
 			failed, _ := cache.PutFailure(login, prof.BaseURL, now)
 			slog.Info("gateway: github model listing failed, cooling down", "login", login, "error", err,
 				"failures", failed.Failures, "retry_at", failed.RetryAt)
@@ -647,7 +645,6 @@ func refreshMagnitudeServed(
 		}
 		listed, err := fetchMagnitudeModels(ctx, base)
 		if err != nil || len(listed) == 0 {
-			// Evict stale loopback models immediately when Magnitude unloads or stops.
 			_ = cache.PutHost(login, base, nil, now)
 			continue
 		}
@@ -700,8 +697,7 @@ func fetchMagnitudeModels(ctx context.Context, base string) ([]reach.ServedModel
 	return mergeSharedIDs(out), nil
 }
 
-// mergeSharedIDs prefers a local: raw id over hf: stock so Magnitude auto-loads custom builds; ties among local:
-// variants keep the highest -<N>gb capacity build instead of folding to an unroutable bare family ID.
+// mergeSharedIDs prefers a local: raw id over hf: stock so Magnitude auto-loads custom builds.
 func mergeSharedIDs(listed []reach.ServedModel) []reach.ServedModel {
 	at := make(map[route.ModelID]int, len(listed))
 	out := make([]reach.ServedModel, 0, len(listed))
@@ -772,9 +768,7 @@ func normalizeMagnitudeModel(raw string) (route.ModelID, string) {
 	return route.ModelID(part), ""
 }
 
-// refreshAnthropicServed pairs each enabled Anthropic login with the models it serves, so a claude-* catalog row is
-// matched to logins instead of assumed. An API-key login lists /v1/models; a sign-in login cannot (401) and takes the
-// listing of an API-key login on the same host, written under its own login so the pairing is explicit.
+// refreshAnthropicServed pairs each enabled Anthropic login with the models it serves, so claude-* rows match logins.
 func refreshAnthropicServed(
 	ctx context.Context, vaultPath string, reg *registry.Registry, filter inventoryFilter,
 	provStateDir string, now time.Time,
@@ -811,8 +805,7 @@ func refreshAnthropicServed(
 	}
 }
 
-// signInListing lists a sign-in login with the CLI's own claude.ai access token when no API-key login on its host
-// could (an org key without anthropic-workspace-id answers 400); the token is read per call and never stored.
+// signInListing lists a sign-in login with the CLI's claude.ai token when no API-key login on its host could.
 func signInListing(
 	ctx context.Context, cache *inventory.ServedCache, spec registry.ProviderSpec, prof registry.ProfileSpec,
 	base string, now time.Time,

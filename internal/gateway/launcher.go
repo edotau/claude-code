@@ -24,12 +24,12 @@ import (
 // vendorLauncher is how one vendor's bin shim (`<verb> --launcher`) re-enters the launcher.
 type vendorLauncher struct {
 	agent      route.AgentID
-	bin        string   // native binary name
-	native     []string // subcommands that manage the CLI and start no model session: passed straight through
-	boolFlags  []string // global flags that may precede a subcommand and take no value
-	valueFlags []string // global flags that may precede a subcommand and take one value
-	parse      bool     // read the launcher's own flags; false leaves every argument to the vendor CLI
-	usePin     bool     // a bare launch runs on the agent's pin; false keeps the vendor's own login
+	bin        string
+	native     []string
+	boolFlags  []string
+	valueFlags []string
+	parse      bool
+	usePin     bool
 	server     string
 }
 
@@ -42,7 +42,7 @@ var vendorLaunchers = map[string]vendorLauncher{
 		boolFlags: []string{"--debug", "-d", "--verbose"}, valueFlags: []string{"--workspace", "--config-dir"},
 	},
 	"codex": {
-		agent: route.AgentCodex, bin: "codex", usePin: true, // -p is codex's own config profile, so nothing is parsed
+		agent: route.AgentCodex, bin: "codex", usePin: true,
 		native: []string{"a", "agents", "app", "app-server", "apply", "archive", "cloud", "completion", "debug",
 			"delete", "doctor", "exec-server", "features", "help", "login", "logout", "mcp", "migrate-nfs-db",
 			"migrate-rollouts", "plugin", "queue", "remote-control", "sandbox", "unarchive", "update"},
@@ -53,7 +53,7 @@ var vendorLaunchers = map[string]vendorLauncher{
 			"--remote", "--remote-auth-token-env", "--local-provider"},
 	},
 	"opencode": {
-		agent: route.AgentOpencode, bin: "opencode", // a bare opencode stays on its own login and shared service
+		agent: route.AgentOpencode, bin: "opencode",
 		native: []string{"acp", "api", "auth", "debug", "machine", "mcp", "mini", "models", "pair", "plugin", "reload",
 			"run", "serve", "service", "session", "stats", "uninstall", "update", "upgrade"},
 		server:     "serve",
@@ -66,7 +66,7 @@ var vendorLaunchers = map[string]vendorLauncher{
 			"hooks", "mcp", "memory", "review", "sandbox", "serve", "sessions", "update"},
 	},
 	"copilot": {
-		agent: route.AgentCopilot, bin: "copilot", // -p is copilot's --prompt; a bare copilot stays on its own login
+		agent: route.AgentCopilot, bin: "copilot",
 		native: []string{"app", "completion", "config", "help", "init", "instruction", "login", "lsp", "mcp",
 			"memories", "plugin", "sandbox", "sessions", "skill", "update", "version", "workflow"},
 	},
@@ -244,8 +244,7 @@ func ownLoginOpencodeFlags(ctx context.Context, agent route.AgentID, lf launchFl
 		"or pick the model with /models in the TUI")
 }
 
-// loadHarnessEnv merges the state/certs CA variables, non-Claude settings.json env defaults, vault env entries (later
-// wins) and the corporate proxy where it resolves; the caller's own environment still overrides every one of them.
+// loadHarnessEnv merges the CA variables, non-Claude settings.json env, vault env entries and the corporate proxy.
 func loadHarnessEnv(ctx context.Context, vaultPath string) []string {
 	merged := caEnv()
 	if merged == nil {
@@ -261,7 +260,7 @@ func loadHarnessEnv(ctx context.Context, vaultPath string) []string {
 			}
 		}
 		for k, v := range corpProxyEnv(ctx, snap.env) {
-			if _, set := merged[k]; !set { // an explicit proxy variable in settings or the vault wins
+			if _, set := merged[k]; !set {
 				merged[k] = v
 			}
 		}
@@ -276,8 +275,7 @@ func loadHarnessEnv(ctx context.Context, vaultPath string) []string {
 	return out
 }
 
-// loadVendorSettings is the settings JSON a launch hands the vendor: agy's --settings overlay, or the cli.json keys
-// opencode's own file leaves unset; "" for an agent with no such channel.
+// loadVendorSettings is the settings JSON a launch hands the vendor (agy --settings, opencode cli.json keys), or "".
 func loadVendorSettings(agent route.AgentID) string {
 	switch agent {
 	case route.AgentGemini:

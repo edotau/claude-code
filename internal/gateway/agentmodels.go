@@ -32,8 +32,7 @@ type verifiedModel struct {
 	id, served route.ModelID
 }
 
-// applyAgentModels limits a Codex-on-Databricks session's model list to the verified GPT models on the responses wire.
-// Call it after the session's cells are known: in runLaunch after sessionCells, and in PrepareDispatchHop.
+// applyAgentModels limits a Codex-on-Databricks session's models to the verified GPT ones on the responses wire.
 func applyAgentModels(ctx context.Context, t *launch.Target) error {
 	if !t.Route.Provider.IsDatabricksWorkspace() || t.Agent != route.AgentCodex {
 		return nil
@@ -208,9 +207,7 @@ func readCodexBundledModels(ctx context.Context, bin string) ([]map[string]any, 
 	return bundled.Models, nil
 }
 
-// writeCodexCatalog writes the catalog codex reads from model_catalog_json and returns the ids it lists. A model's
-// limits and reasoning range come from the harness catalog; the fields only codex knows come from codex's bundled entry
-// of the same model. A model missing either is left out and logged. The file name carries a hash of the content.
+// writeCodexCatalog writes the catalog codex reads from model_catalog_json and returns the ids it lists.
 func writeCodexCatalog(ctx context.Context, bin string, cat *models.Catalog, verified []verifiedModel) (string, []route.ModelID, error) {
 	bundledModels, err := readCodexBundledModels(ctx, bin)
 	if err != nil {
@@ -281,7 +278,7 @@ func bundledTwin(bundled []map[string]any, id route.ModelID) map[string]any {
 	}
 	wantParts := strings.Split(want, "-")
 	var best map[string]any
-	bestMatch := 1 // require at least "gpt-<major>" (2 shared tokens) before falling back to a series template
+	bestMatch := 1
 	for _, b := range bundled {
 		slug, _ := b["slug"].(string)
 		norm := strings.ReplaceAll(slug, ".", "-")

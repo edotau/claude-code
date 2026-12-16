@@ -137,9 +137,7 @@ func OpencodeProvider(r route.Resolved) string {
 	return string(r.Provider)
 }
 
-// launchModelList is the verified Databricks/AI Gateway models gemini or opencode may run on the session's profiles;
-// the launch model is not repeated here. Another agent or provider lists only its launch model (nil).
-// servedLabel is the id a profile's endpoint serves model under, shown as the model's name in a vendor's picker.
+// servedLabel is the id a profile's endpoint serves model under, shown as its name in a vendor's picker.
 func servedLabel(
 	reg *registry.Registry, provider route.ProviderID, profile route.ProfileID, surface route.Surface, model route.ModelID,
 ) string {
@@ -169,6 +167,7 @@ func launchModelNames(ctx context.Context, r route.Resolved, ids []string) map[s
 	return names
 }
 
+// launchModelList is the verified Databricks/AI Gateway models gemini or opencode may run, minus the launch model.
 func launchModelList(ctx context.Context, r route.Resolved, profiles []route.ProfileID) []string {
 	if !r.ViaProxy || (r.Agent != route.AgentGemini && r.Agent != route.AgentOpencode) ||
 		(r.Agent == route.AgentGemini && r.Wire != route.WireGemini) {
@@ -225,7 +224,6 @@ func compareDatabricksGeminiModels(a, b route.ModelID) int {
 	if ra != rb {
 		return ra - rb
 	}
-	// Unknown Gemini 3/4 versions sort descending so newer minor releases precede older ones.
 	if ra == 9 || ra == 19 {
 		return strings.Compare(string(b), string(a))
 	}
