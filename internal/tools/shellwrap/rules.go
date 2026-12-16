@@ -17,18 +17,20 @@ type RuleID string
 // Action is what a matching rule does with a command segment.
 type Action string
 
+// Actions: wrap runs behind rtk; keep runs as typed and is checked before every wrap rule.
 const (
-	ActionWrap Action = "wrap" // run behind rtk
-	ActionKeep Action = "keep" // run as typed; checked before every wrap rule
+	ActionWrap Action = "wrap"
+	ActionKeep Action = "keep"
 )
 
 // PipeSafety says at which pipeline positions a wrapped command keeps its meaning.
 type PipeSafety string
 
+// Pipe safety: none is never in a pipeline, producer only first in one, both at any position.
 const (
-	PipeNone     PipeSafety = "none"     // never inside a pipeline
-	PipeProducer PipeSafety = "producer" // only as the first command of a pipeline
-	PipeBoth     PipeSafety = "both"     // at any position
+	PipeNone     PipeSafety = "none"
+	PipeProducer PipeSafety = "producer"
+	PipeBoth     PipeSafety = "both"
 )
 
 // Rule is one compiled row of a rule file; the YAML description stays in the file because nothing reads it at run time.
@@ -50,10 +52,9 @@ type Match struct {
 	Unclassified bool     `yaml:"unclassified"`
 }
 
-// toolTable is one tool's rules in evaluation order, built by rulegen from the any file and the tool's own file.
+// toolTable is one tool's rules in evaluation order; longSingleDash tools take single-dash words as whole options.
 type toolTable struct {
-	keep, wrap []Rule
-	// longSingleDash marks tools whose single-dash words are whole options (go -json, find -print0), never clusters.
+	keep, wrap     []Rule
 	longSingleDash bool
 }
 
