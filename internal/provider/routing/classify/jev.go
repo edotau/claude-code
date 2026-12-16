@@ -13,10 +13,9 @@ import (
 	"github.com/edotau/claude-code/internal/platform/jev"
 )
 
+// JevTimeout bounds each routing call so callers fail open; DefaultJevEndpoint is the loopback System One endpoint.
 const (
-	// JevTimeout bounds per-call System One routing classification so callers fail open quickly.
-	JevTimeout = 1000 * time.Millisecond
-	// DefaultJevEndpoint is the loopback Open-Jev System One decision endpoint.
+	JevTimeout         = 1000 * time.Millisecond
 	DefaultJevEndpoint = jev.DefaultEndpoint
 )
 
@@ -40,14 +39,14 @@ var loadRoutingContract = sync.OnceValues(func() (jev.Contract, error) {
 	return c, nil
 })
 
-// JevVerdict holds the calibrated System One routing outcome and diagnostic probabilities.
+// JevVerdict holds the calibrated routing outcome; Accepted is false on low confidence.
 type JevVerdict struct {
 	Tier       route.Tier
 	Confidence float64
 	TopProb    float64
 	Margin     float64
 	Features   map[string]float64
-	Accepted   bool // true if direct choice or composite features crossed threshold; false = low confidence
+	Accepted   bool
 }
 
 // JevClient is explicitly wired and loopback-only; no ambient environment variable enables it.
@@ -139,10 +138,10 @@ func evaluateRoutingContract(contract jev.Contract, resp jev.Response) (JevVerdi
 	return verdict, nil
 }
 
+// applyCompositeFeatureGate escalates to deep (keeping frontier at top prob >= 0.5) or drops to fast on feature scores.
 func applyCompositeFeatureGate(verdict *JevVerdict, contract jev.Contract) {
 	deepScore, fastScore := compositeRoutingScores(verdict.Features)
 	if deepScore >= contract.Threshold("deep_score_min", 0.65) {
-		// Preserve frontier when already top-ranked with >= 0.5 probability; otherwise escalate to deep.
 		if verdict.Tier != route.TierFrontier || verdict.TopProb < 0.5 {
 			verdict.Tier = route.TierDeep
 		}
