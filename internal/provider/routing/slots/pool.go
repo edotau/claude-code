@@ -205,6 +205,7 @@ func (m *Manager) update(change func(*diskState) error) error {
 	})
 }
 
+// readPool decodes the state file into a zero value so null or a missing schema cannot reset accounting.
 func readPool(path string) (diskState, error) {
 	state := newState()
 	raw, err := os.ReadFile(path)
@@ -214,7 +215,6 @@ func readPool(path string) (diskState, error) {
 	if err != nil {
 		return state, err
 	}
-	// Decode into the zero value so null or a missing schema cannot silently reset accounting.
 	state = diskState{}
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return state, fmt.Errorf("slot state: %w", err)
