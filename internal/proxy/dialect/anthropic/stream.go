@@ -225,6 +225,8 @@ func (s *streamWriter) open(index int, b any) error {
 	s.blocks[index] = true
 	return s.send("content_block_start", map[string]any{"index": index, "content_block": b})
 }
+
+// initial opens no block for an empty start; the first delta determines the block kind.
 func (s *streamWriter) initial(ev msg.StreamEvent) error {
 	if ev.Thinking != "" || ev.Signature != "" {
 		ev.Kind = msg.EventThinkingDelta
@@ -234,7 +236,7 @@ func (s *streamWriter) initial(ev msg.StreamEvent) error {
 		ev.Kind = msg.EventTextDelta
 		return s.delta(ev)
 	}
-	return nil // The first delta, not an ambiguous empty start, determines the block kind.
+	return nil
 }
 func (s *streamWriter) toolStart(ev msg.StreamEvent) error {
 	b := map[string]any{"type": "tool_use", "id": ev.ToolCallID, "name": ev.ToolName, "input": map[string]any{}}

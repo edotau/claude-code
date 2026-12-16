@@ -17,7 +17,7 @@ func (*Codec) CapTokens(body []byte, limit int) ([]byte, loss.Report) {
 
 var adaptiveThinkRaw = []byte(`{"type":"adaptive"}`)
 
-// FitThinking reshapes the top-level thinking field to what mode accepts; other shapes and unknown modes pass as is.
+// FitThinking reshapes thinking to what mode accepts; adaptive plus a budget counts as enabled, disabled is dropped.
 func (*Codec) FitThinking(body []byte, mode route.ThinkingMode) ([]byte, loss.Report) {
 	var rep loss.Report
 	if !mode.Adaptive() {
@@ -43,7 +43,7 @@ func (*Codec) FitThinking(body []byte, mode route.ThinkingMode) ([]byte, loss.Re
 		return body, rep
 	}
 	switch {
-	case typ == "enabled", typ == "adaptive" && hadBudget: // a budget beside adaptive is rejected like enabled
+	case typ == "enabled", typ == "adaptive" && hadBudget:
 		think["type"] = json.RawMessage(`"adaptive"`)
 		delete(think, "budget_tokens")
 		enc, err := json.Marshal(think)
@@ -55,7 +55,7 @@ func (*Codec) FitThinking(body []byte, mode route.ThinkingMode) ([]byte, loss.Re
 			shared.Note(&rep, wire, "thinking.budget_tokens", loss.Dropped, "model takes adaptive thinking, not a token budget")
 		}
 	case typ == "disabled" && mode == route.ThinkingAdaptiveOnly:
-		delete(doc, "thinking") // the model rejects disabled; without the field it thinks adaptively
+		delete(doc, "thinking")
 		shared.Note(&rep, wire, "thinking.type", loss.Degraded, "model cannot turn thinking off; adaptive thinking runs")
 	default:
 		return body, rep

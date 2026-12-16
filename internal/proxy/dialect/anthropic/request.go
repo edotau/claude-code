@@ -73,11 +73,12 @@ func (*Codec) DecodeRequest(raw []byte) (req msg.Request, rep loss.Report, err e
 // defaultMaxTokens fills max_tokens for translated requests that set none; 32k fits every current Claude model.
 const defaultMaxTokens = 32000
 
+// EncodeRequest writes a Messages body, filling max_tokens when the caller left it out.
 func (*Codec) EncodeRequest(req msg.Request) ([]byte, loss.Report, error) {
 	var rep loss.Report
 	maxTokens := req.MaxTokens
 	if maxTokens <= 0 {
-		maxTokens = defaultMaxTokens // Messages requires max_tokens; OpenAI-shaped callers may leave it out
+		maxTokens = defaultMaxTokens
 	}
 	req, markTools := withBreakpoints(req)
 	o := map[string]any{"model": req.Model, "messages": encodeTurns(req.Messages, &rep), "max_tokens": maxTokens}
