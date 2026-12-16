@@ -43,7 +43,10 @@ func syncRoutedHostShims(o Options, binDir, hostDir, bin string, provider route.
 		return []Step{{Name: group, Path: sub, Status: Skipped, Reason: "existing path is not a directory"}}
 	}
 	providers, err := shimProviders(context.Background())
-	registered := err == nil && slices.Contains(providers, string(provider))
+	if err != nil {
+		return []Step{{Name: group, Path: sub, Status: Skipped, Reason: "provider registry unreadable: " + err.Error()}}
+	}
+	registered := slices.Contains(providers, string(provider))
 	if registered && !dryRun {
 		if err := os.MkdirAll(sub, 0o755); err != nil {
 			return []Step{{Name: group, Path: sub, Status: Failed, Reason: err.Error()}}
