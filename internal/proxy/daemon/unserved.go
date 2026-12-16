@@ -12,15 +12,13 @@ import (
 	"github.com/edotau/claude-code/internal/proxy/ladder"
 )
 
-// writeUnserved answers a model this session's login does not serve with a 400 that names the logins serving it and
-// the relaunch that continues the conversation there. A 503 would read as "overloaded", and the client retries in vain.
+// writeUnserved answers a model this login does not serve with a 400 naming the serving logins and the relaunch.
 func (s *Server) writeUnserved(ctx context.Context, w http.ResponseWriter, shape callShape, in PlanInput, planErr error) bool {
 	if !errors.Is(planErr, models.ErrUnserved) {
 		return false
 	}
 	msg := planErr.Error()
 	if logins, first := s.servingLogins(ctx, in); len(logins) > 0 {
-		// A session token stays confined to its launch profiles, so the move is a relaunch the person runs.
 		msg += "; served on " + strings.Join(logins, ", ") + "; to continue this conversation there, exit and run: claude --continue --profile " +
 			string(first.Profile) + " --model " + first.DisplayModel()
 	}
