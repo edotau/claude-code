@@ -6,8 +6,7 @@ type DirNote struct {
 	About string `toml:"about" json:"about"`
 }
 
-// Layer is one ranked layer of layers.toml.
-// Rank is the effective rank; RankOverride is the optional pinned "rank" key, so layers can share a rank.
+// Layer is one ranked layer of layers.toml; RankOverride pins the "rank" key so layers can share a rank.
 type Layer struct {
 	Name         LayerName    `toml:"name" json:"name"`
 	Rank         int          `toml:"-" json:"rank"`
@@ -29,11 +28,11 @@ type Waiver struct {
 	Until  string `toml:"until" json:"until,omitempty"`
 }
 
-// Surface names what else to verify when a change touches When: a consumer the import graph cannot see.
+// Surface is a consumer the import graph cannot see: changed paths matching When mean its Verify files need a check.
 type Surface struct {
 	Name   string   `toml:"name" json:"name"`
-	When   []string `toml:"when" json:"when"`     // globs of changed paths that reach the surface
-	Verify []string `toml:"verify" json:"verify"` // globs of the files that make up the surface
+	When   []string `toml:"when" json:"when"`
+	Verify []string `toml:"verify" json:"verify"`
 	Run    []string `toml:"run" json:"run,omitempty"`
 	Why    string   `toml:"why" json:"why"`
 }

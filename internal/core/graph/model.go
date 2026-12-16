@@ -75,16 +75,15 @@ type Snapshot struct {
 	Langs         map[Lang]int `json:"langs,omitempty"`
 }
 
-// Group is one bucket of a view.
+// Group is one bucket of a view; TestLines is the part of Lines in _test.go files.
 type Group struct {
-	Name     string `json:"name"`
-	Rank     int    `json:"rank"`
-	Packages int    `json:"packages"`
-	Files    int    `json:"files"`
-	Lines    int    `json:"lines"`
-	// TestLines is the part of Lines that sits in _test.go files.
-	TestLines int  `json:"test_lines,omitempty"`
-	Built     bool `json:"built"`
+	Name      string `json:"name"`
+	Rank      int    `json:"rank"`
+	Packages  int    `json:"packages"`
+	Files     int    `json:"files"`
+	Lines     int    `json:"lines"`
+	TestLines int    `json:"test_lines,omitempty"`
+	Built     bool   `json:"built"`
 }
 
 // GroupEdge is a roll-up edge between two groups; Violation is empty when allowed.
