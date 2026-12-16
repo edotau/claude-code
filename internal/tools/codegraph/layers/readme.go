@@ -75,7 +75,7 @@ func TreeHash(builtDirs []string) string {
 	return fsx.SHA256Bytes([]byte(strings.Join(normalizeDirs(builtDirs), "\n")))[:12]
 }
 
-// RenderStructure renders the whole marker-delimited block; the same inputs always give the same bytes.
+// RenderStructure renders the whole marker-delimited block, with blank lines around fences for Markdown lint.
 func RenderStructure(rules graph.Rules, builtDirs []string, v graph.View) string {
 	layers, unassigned := buildTree(rules, builtDirs)
 	var sb strings.Builder
@@ -84,7 +84,7 @@ func RenderStructure(rules graph.Rules, builtDirs []string, v graph.View) string
 	writeTree(&sb, layers, unassigned)
 	sb.WriteString("```\n\n```mermaid\n")
 	sb.WriteString(structureMermaid(layers, v))
-	sb.WriteString("```\n\n") // blank lines around the fences keep the block Markdown-lint clean
+	sb.WriteString("```\n\n")
 	sb.WriteString(StructureEnd)
 	return sb.String()
 }

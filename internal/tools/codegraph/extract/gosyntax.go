@@ -332,6 +332,7 @@ func unwrapped(expr ast.Expr) ast.Expr {
 	return expr
 }
 
+// call records a call edge; function literals have no symbol, so the enclosing declaration stays the owner.
 func (w *syntaxWalk) call(call *ast.CallExpr) {
 	switch fun := unwrapped(call.Fun).(type) {
 	case *ast.Ident:
@@ -351,7 +352,6 @@ func (w *syntaxWalk) call(call *ast.CallExpr) {
 		}
 		w.emitCandidates(fun.Sel.Name, true, graph.EdgeCalls, fun.Sel.Pos())
 	case *ast.FuncLit:
-		// Literals have no separate symbol; traversal retains the enclosing declaration as owner.
 	default:
 		w.g.facts.DroppedCalls++
 	}

@@ -140,10 +140,10 @@ func scanImportFile(root, rel, module string, opts ImportOptions) (FileFacts, bo
 	return g.facts, true, err
 }
 
+// shapeSymbols drops interface members, which are not top-level methods for a layer's declaration-shape policy.
 func shapeSymbols(decls []goDecl) []graph.Node {
 	symbols := make([]graph.Node, 0, len(decls))
 	for _, decl := range decls {
-		// Interface members are not top-level methods for a layer's declaration-shape policy.
 		if _, member := decl.node.(*ast.Field); !member {
 			symbols = append(symbols, decl.sym)
 		}

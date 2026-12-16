@@ -121,11 +121,11 @@ func localImportPath(pkg *packages.Package) string {
 	return pkg.PkgPath
 }
 
+// resolvePackage resolves one package; FirstError is collapsed to one line because the checker wraps errors.
 func (r *typedResolver) resolvePackage(pkg *packages.Package) TypedPackage {
 	imp := localImportPath(pkg)
 	result := TypedPackage{Dir: importDir(imp, r.module), ImportPath: imp, TypeErrors: len(pkg.Errors)}
 	if len(pkg.Errors) > 0 {
-		// The checker spreads one error over several lines; a note is a single line.
 		result.FirstError = strings.Join(strings.Fields(pkg.Errors[0].Error()), " ")
 	}
 	bad, allBad := r.errorFiles(pkg)
