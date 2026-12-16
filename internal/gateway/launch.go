@@ -48,7 +48,8 @@ func NewLaunchVerbs() []verb.Verb {
 		{"gemini", route.AgentGemini, "", "start agy (Gemini) on its own login or a provider profile"},
 		{"opencode", route.AgentOpencode, "", "start OpenCode on its own login or a provider profile"},
 	}
-	verbs := make([]verb.Verb, 0, len(specs))
+	verbs := make([]verb.Verb, 0, len(specs)+1)
+	verbs = append(verbs, newPiVerb())
 	for _, s := range specs {
 		verbs = append(verbs, verb.Verb{Name: s.verb, Summary: s.summary,
 			Run: func(ctx context.Context, args []string, streams verb.IO) int {

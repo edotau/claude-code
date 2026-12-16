@@ -326,6 +326,15 @@ files), so `settings.json` deny rows, the `rtk` rewrite, output masking, and `Pr
 (path-scoped rules, post-edit polyglot formatting and lint matching OpenCode's built-in formatter set via
 `analyze.FormatFiles`, and claim overlaps) apply. `event.HookInput` reads Pi's `edits: [{oldText, newText}]`.
 
+`bin/pi` is a shim for `claude-code pi --launcher`, so a host that runs Pi itself (T3 Code's `pi --mode rpc`) gets the
+harness's routes. Management subcommands and probes (`auth`, `config`, `install`, `list`, `mcp`, `update`,
+`--version`, `--help`, `--export`) run native Pi unchanged. Any other launch writes one provider per profile, surface
+and wire into `paths.PiDir()/models.json`, from the closed inventory's verified Pi-runner entries and pointed at the
+loopback proxy. Each provider's `apiKey` is `$CLAUDE_CODE_DISPATCH_TOKEN`, and that value marks the entries the
+launcher owns: a later launch replaces only those, and a provider of the owner's with the same name wins. The launcher
+then execs Pi with a proxy token bound to that PID. Interactive Pi keeps the owner's own sessions, extensions and
+skills; the harness tools and `.hookd` hooks reach dispatched Pi leaves only.
+
 Declared gaps: path-scoped rules reach OpenCode through the hook plugin only; OpenCode has no status line setting.
 
 ## Abilities and `Bind`

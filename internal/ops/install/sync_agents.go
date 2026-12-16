@@ -991,7 +991,14 @@ func findNativeBinaryForHome(name, home, skipDir string) string {
 	if name == "agy" {
 		return gemini.NativeBinary(home, skipDir)
 	}
-	return paths.NativeBinary(name, skipDir)
+	found := paths.NativeBinary(name, skipDir)
+	if found == "" || filepath.Dir(found) != filepath.Clean(skipDir) {
+		return found
+	}
+	if real, err := filepath.EvalSymlinks(found); err == nil && filepath.Dir(real) != filepath.Clean(skipDir) {
+		return real
+	}
+	return ""
 }
 
 // writeProjectedFile writes a synced target; a differing file is backed up first, as sync owns every target path.
