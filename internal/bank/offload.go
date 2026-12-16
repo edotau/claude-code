@@ -24,10 +24,9 @@ import (
 	"github.com/edotau/claude-code/internal/store/vault"
 )
 
+// ArchiveEnvFile sits beside memory.db in state/memory/; DefaultArchiveMinAge spares files from an active session.
 const (
-	// ArchiveEnvFile lives under state/memory/ beside memory.db so tests isolate it with --db.
-	ArchiveEnvFile = ".env"
-	// DefaultArchiveMinAge avoids offloading archive files created during an active session.
+	ArchiveEnvFile       = ".env"
 	DefaultArchiveMinAge = "14d"
 )
 
@@ -779,9 +778,9 @@ func removeArchivedLocal(archiveDir string, files []archiveCandidate) (int, erro
 		return nil
 	})
 	for _, dir := range slices.Backward(dirs) {
-		_ = os.Remove(dir) // succeeds only when empty; non-empty subdirs with fresh files stay
+		_ = os.Remove(dir)
 	}
-	_ = os.Remove(archiveDir) // removes archiveDir only when all local archive files have been offloaded
+	_ = os.Remove(archiveDir)
 	return removed, nil
 }
 

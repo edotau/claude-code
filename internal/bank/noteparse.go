@@ -24,11 +24,11 @@ var (
 // pinnedKey is the Frontmatter.Extra key that carries metadata.pinned.
 const pinnedKey = "pinned"
 
-// Document kinds stored in docs.kind.
+// Document kinds stored in docs.kind: note (named, ranked), bank (rolling, listed), record (fingerprint only).
 const (
-	kindNote   = "note"   // names itself in frontmatter; listed in MEMORY.md and ranked by recall
-	kindBank   = "bank"   // a top-level rolling file; listed, too broad to rank
-	kindRecord = "record" // a report, handoff or archive; fingerprint only
+	kindNote   = "note"
+	kindBank   = "bank"
+	kindRecord = "record"
 )
 
 // indexed is a parsed file plus its kind.
@@ -95,8 +95,7 @@ func isHandoffRel(rel string) bool {
 	return len(parts) == 4 && parts[0] == "plans" && parts[2] == "handoffs"
 }
 
-// realRef drops placeholders written in prose (`file:line`, `sym:<pkg>.<Name>`): a file or package ref needs a
-// slash or a dot, a symbol ref needs a dot, and none holds angle brackets or an ellipsis.
+// realRef drops prose placeholders: file/pkg refs need a slash or dot, sym refs a dot, none holds <> or an ellipsis.
 func realRef(l memo.LinkRef) bool {
 	t := l.Target
 	if strings.ContainsAny(t, "<>…") || strings.HasPrefix(t, ":") {
@@ -206,7 +205,7 @@ func scanLinks(rel, text string, bodyLine int) (wiki []string, code []memo.LinkR
 		}
 		for _, m := range mdLinkRe.FindAllStringSubmatch(line, -1) {
 			if strings.HasPrefix(m[1], "/") || strings.Contains(m[1], "://") {
-				continue // a link out of the bank is not a note link
+				continue
 			}
 			if target := path.Join(path.Dir(rel), m[1]); !strings.HasPrefix(target, "..") {
 				wiki = appendOnce(wiki, seen, target)

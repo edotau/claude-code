@@ -9,17 +9,13 @@ import (
 	"github.com/edotau/claude-code/internal/core/memo"
 )
 
+// Tool names: recall ranks notes, reindex refreshes memory.db and MEMORY.md, stale lists stale citations.
 const (
-	// ToolNameRecall ranks relevant memory notes for a query and active paths.
-	ToolNameRecall = "memory.recall"
-	// ToolNameReindex updates memory.db from markdown notes and refreshes MEMORY.md.
-	ToolNameReindex = "memory.reindex"
-	// ToolNameStale reports memory notes carrying stale code citations.
-	ToolNameStale = "memory.stale"
-	// ToolNameRemember records a session-scoped working memory entry.
+	ToolNameRecall   = "memory.recall"
+	ToolNameReindex  = "memory.reindex"
+	ToolNameStale    = "memory.stale"
 	ToolNameRemember = "memory.remember"
-	// ToolNameArchive offloads, lists, or restores memory/archive bundles via rclone.
-	ToolNameArchive = "memory.archive"
+	ToolNameArchive  = "memory.archive"
 )
 
 // StoreResolver optionally supplies an already-open memo.Store from context (for example a workflow's shared store).

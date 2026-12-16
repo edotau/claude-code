@@ -74,8 +74,7 @@ type noteResolver struct {
 	alias  map[string]string
 }
 
-// MigrateIndices builds graph edges and scopes in memory.db from existing Markdown index files (index.md, catalog.md,
-// MEMORY.md, or explicit opts.Files). Repeated runs with unchanged inputs perform zero writes.
+// MigrateIndices builds graph edges and scopes from index.md, catalog.md, MEMORY.md or opts.Files; reruns write none.
 func (s *Store) MigrateIndices(ctx context.Context, opts MigrateOptions) (MigrateStats, error) {
 	if err := s.requireWritable(); err != nil {
 		return MigrateStats{}, err
@@ -228,7 +227,7 @@ func parseIndexFile(text string, res *noteResolver) []indexEntry {
 			continue
 		}
 		label, rawTarget, tail := strings.TrimSpace(m[1]), strings.TrimSpace(m[2]), m[3]
-		tail, _, _ = strings.Cut(tail, " → ") // strip generated RenderIndex graph suffix to avoid self-feeding loops
+		tail, _, _ = strings.Cut(tail, " → ")
 		clean, anchor := splitIndexTarget(rawTarget)
 		doc := res.resolve(clean)
 		if doc == "" {

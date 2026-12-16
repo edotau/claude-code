@@ -46,7 +46,7 @@ type NearDuplicate struct {
 
 // Nomination is a recurring feedback/report pattern nominated for a principle note or structural hook check.
 type Nomination struct {
-	Kind       string   `json:"kind"` // "principle" | "structural-hook"
+	Kind       string   `json:"kind"`
 	Slug       string   `json:"slug"`
 	Title      string   `json:"title"`
 	Scope      string   `json:"scope,omitempty"`
@@ -108,7 +108,7 @@ type ReflectAction struct {
 	Source     string   `json:"source"`
 	Tag        string   `json:"tag"`
 	Repo       string   `json:"repo,omitempty"`
-	Kind       string   `json:"kind"` // feedback | decision | note | skip
+	Kind       string   `json:"kind"`
 	TargetPath string   `json:"target_path,omitempty"`
 	Title      string   `json:"title,omitempty"`
 	Summary    string   `json:"summary"`
