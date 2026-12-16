@@ -22,9 +22,10 @@ const (
 	wrapperDescPrefix           = "Thin forwarding wrapper to "
 )
 
+// tierRouteCache maps *semroute.Table to []semroute.Route; agentRouteCache maps agentRouteKey to []semroute.Route.
 var (
-	tierRouteCache  sync.Map // *semroute.Table -> []semroute.Route
-	agentRouteCache sync.Map // agentRouteKey -> []semroute.Route
+	tierRouteCache  sync.Map
+	agentRouteCache sync.Map
 )
 
 type agentRouteKey struct {
