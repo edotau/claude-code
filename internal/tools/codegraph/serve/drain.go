@@ -11,8 +11,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// The SDK drops in-flight replies at reader EOF, so piped stdin would get no answers; EOF waits for pending replies.
-
 // wireMsg is the part of a JSON-RPC message needed to pair requests with responses.
 type wireMsg struct {
 	ID     json.RawMessage `json:"id"`
@@ -22,7 +20,7 @@ type wireMsg struct {
 	} `json:"params"`
 }
 
-// pending is the set of client request ids that have not been answered yet; keys are decoded string or number ids.
+// pending holds unanswered client request ids; EOF waits on it because the SDK drops in-flight replies at reader EOF.
 type pending struct {
 	mu      sync.Mutex
 	ids     map[any]struct{}

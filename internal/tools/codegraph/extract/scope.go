@@ -147,6 +147,7 @@ func (r *resolver) Visit(node ast.Node) ast.Visitor {
 	return r
 }
 
+// expr resolves names in an expression; a selector resolves only its operand, as .Sel has no qualified resolution.
 func (r *resolver) expr(node ast.Node) bool {
 	switch n := node.(type) {
 	case *ast.Ident:
@@ -157,7 +158,7 @@ func (r *resolver) expr(node ast.Node) bool {
 		r.funcType(n.Type)
 		r.body(n.Body)
 	case *ast.SelectorExpr:
-		ast.Walk(r, n.X) // .Sel is never resolved: there is no qualified resolution.
+		ast.Walk(r, n.X)
 	case *ast.StructType:
 		r.open()
 		defer r.close()

@@ -25,8 +25,8 @@ func AnalyzeGoQuality(rel string, fset *token.FileSet, f *ast.File, lines int, i
 	return out
 }
 
+// sourceLine is the physical line of pos, ignoring //line directives because chunks slice the real file.
 func sourceLine(fset *token.FileSet, pos token.Pos) int {
-	// Physical positions must not be rewritten by //line directives: chunks slice the actual source file.
 	return fset.PositionFor(pos, false).Line
 }
 

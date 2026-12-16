@@ -68,6 +68,7 @@ func ListFiles(ctx context.Context, root string, ignore []string, maxFiles int) 
 	return walkFiles(ctx, root, ignore, maxFiles)
 }
 
+// gitFiles lists tracked and untracked files, using Lstat so a symlink never pulls in a file outside the root.
 func gitFiles(ctx context.Context, root string, ignore []string, maxFiles int) ([]string, bool, error) {
 	listed, err := proc.GitNUL(ctx, root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	if err != nil {
@@ -83,7 +84,6 @@ func gitFiles(ctx context.Context, root string, ignore []string, maxFiles int) (
 		if ignoredPath(rel, ignore) {
 			continue
 		}
-		// Lstat keeps a tracked symlink from pulling a file outside the root into the index.
 		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -157,6 +157,7 @@ func ignoredPath(rel string, ignore []string) bool {
 	return false
 }
 
+// globPath matches a slash-separated glob with ** segments; a trailing ** also matches zero segments.
 func globPath(pattern, name string) bool {
 	p, ps, more := strings.Cut(pattern, "/")
 	n, ns, tail := strings.Cut(name, "/")
@@ -168,7 +169,6 @@ func globPath(pattern, name string) bool {
 	}
 	match, _ := path.Match(p, n)
 	if match && more && !tail {
-		// A trailing ** also matches zero segments, so "state/**" covers the directory "state" itself.
 		return ps == "**"
 	}
 	if !match || more != tail {
@@ -200,8 +200,8 @@ func MatchBuildContext(rel string, src []byte) bool {
 	return err == nil && match
 }
 
+// matchBuildContext defers to go/build MatchFile for platform aliases, release tags and constraint placement.
 func matchBuildContext(rel string, src []byte) (bool, error) {
-	// MatchFile owns the platform aliases, release tags and legacy constraint placement rules.
 	bc := build.Default
 	bc.OpenFile = func(string) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(src)), nil }
 	return bc.MatchFile(".", path.Base(rel))
