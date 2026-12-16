@@ -58,14 +58,13 @@ func (c *Catalog) addAlias(alias string, id route.ModelID) error {
 	return nil
 }
 
-// CLIAlias is a model name a vendor CLI resolves by itself (Claude's default, best, opusplan). A launch plans Model,
-// and each of Also, on the session's own provider and profile. Every field is required, Also and Pass included.
+// CLIAlias is a CLI-resolved model name; a launch plans Model and each Also model, and Pass hands the CLI the alias.
 type CLIAlias struct {
 	Name  string          `json:"name"`
 	Agent route.AgentID   `json:"agent"`
 	Model route.ModelID   `json:"model"`
-	Also  []route.ModelID `json:"also"` // further models the alias runs; the session's route must serve them too
-	Pass  bool            `json:"pass"` // hand the CLI the alias itself: only it can act on it (a plan/execute split)
+	Also  []route.ModelID `json:"also"`
+	Pass  bool            `json:"pass"`
 }
 
 // UnmarshalJSON refuses a row that leaves any field out or adds one, so no alias leans on a default.
