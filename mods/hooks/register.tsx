@@ -1,7 +1,7 @@
 // The Claude Code binding for the mods: builds each mod's Host (../shared/host.ts); the only importer of 'claude-code'.
 
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, RenderInput, UiKeyInput } from 'claude-code'
+import type { EngineInterface, Register, RenderInput } from 'claude-code'
 
 import agentsChat from '../agents-chat/index'
 import autocompact from '../autocompact/index'
@@ -29,6 +29,8 @@ import {
   errorText,
   fitCells,
   formatDispatchRow,
+  handleDispatchKey,
+  isObject,
   labelOf,
   metricsOf,
   noteDimmed,
@@ -41,6 +43,7 @@ import {
   rewrittenCall,
   shouldDim,
   tellAll,
+  toggleDispatch,
   watchCall,
   withKey,
 } from '../shared/host'
@@ -333,11 +336,7 @@ const pictureTree = (
 
 const setDispatches = ($: EngineInterface, view: DispatchView, band: DispatchBand | null): void => {
   view.band = band
-  if (band === null || band.rows.length === 0) {
-    view.selectedId = null
-  } else if (view.selectedId !== null && !band.rows.some(r => r.id === view.selectedId)) {
-    view.selectedId = band.rows[0]?.id ?? null
-  }
+  if (view.selectedId !== null && !band?.rows.some(r => r.id === view.selectedId)) view.selectedId = null
   $.ui.invalidate('ui.render')
 }
 
@@ -426,12 +425,7 @@ const dispatchTree = (
         key={`dispatch-row:${row.id}`}
         plain
         dimColor={!active}
-        onPress={() => {
-          const closing = band.expanded?.id === row.id
-          view.selectedId = closing ? null : row.id
-          band.onToggle(closing ? null : row.id)
-          $.ui.invalidate('ui.render')
-        }}
+        onPress={() => toggleDispatch(view, row.id)}
       >
         {formatDispatchRow(row, active, cols)}
       </Button>
@@ -449,55 +443,6 @@ const dispatchTree = (
       ) : null}
     </Box>
   )
-}
-
-// Keyboard navigation over the dispatch rows from an empty prompt; returns true when the key was consumed.
-const handleDispatchKey = ($: EngineInterface, view: DispatchView, e: UiKeyInput): boolean => {
-  const band = view.band
-  if (!view.promptEmpty || band === null || band.rows.length === 0) return false
-  if (view.selectedId === null) {
-    if (e.key === 'down' && !e.ctrl && !e.meta && (e.shift === true || !view.engineHasManage)) {
-      view.selectedId = band.rows[0]?.id ?? null
-      $.ui.invalidate('ui.render')
-      return true
-    }
-    return false
-  }
-  const idx = band.rows.findIndex(r => r.id === view.selectedId)
-  if (idx < 0) {
-    view.selectedId = null
-    return false
-  }
-  if (e.key === 'down' && !e.ctrl && !e.meta) {
-    const nextRow = band.rows[Math.min(band.rows.length - 1, idx + 1)]
-    if (nextRow !== undefined) view.selectedId = nextRow.id
-    $.ui.invalidate('ui.render')
-    return true
-  }
-  if (e.key === 'up' && !e.ctrl && !e.meta) {
-    view.selectedId = idx === 0 ? null : (band.rows[idx - 1]?.id ?? null)
-    $.ui.invalidate('ui.render')
-    return true
-  }
-  if (e.key === 'return' && !e.ctrl && !e.meta) {
-    band.onToggle(view.selectedId)
-    $.ui.invalidate('ui.render')
-    return true
-  }
-  if ((e.key === 'backspace' || e.key === 'delete') && !e.ctrl && !e.meta) {
-    band.onStop(view.selectedId)
-    $.ui.invalidate('ui.render')
-    return true
-  }
-  if (e.key === 'escape') {
-    if (band.expanded !== undefined) band.onToggle(null)
-    else view.selectedId = null
-    $.ui.invalidate('ui.render')
-    return true
-  }
-  view.selectedId = null
-  $.ui.invalidate('ui.render')
-  return false
 }
 
 // A command the typeahead has not listed yet still has its description from `$.command.list()`, without a hint.
@@ -663,6 +608,7 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
           return {
             id: a.id,
             status: a.status,
+            hasRow: a.hasRow,
             name: a.name ?? '',
             type: a.type,
             description: a.description,
@@ -683,6 +629,10 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
       setDispatches: band => setDispatches($, tools.dispatches, band),
       setAgentRows: (key, rows) =>
         void update($, agentRows, all => withKey(all, key, rows === null ? null : { ...rows })).catch(() => undefined),
+      linkAgentResults: canOpen => {
+        tools.canOpenAgent = canOpen
+        return { dispose: () => { tools.canOpenAgent = undefined } }
+      },
       labelAgentRows: labeller => {
         tools.agentRowLabellers.add(labeller)
         $.ui.invalidate('ui.render')
@@ -774,6 +724,7 @@ export const register: Register = on => {
     taskNotifiers: new Set(),
     spawnListeners: new Set(),
     agentRowLabellers: new Set(),
+    canOpenAgent: undefined,
     labellers: new Set(),
     dimmers: new Set(),
     compactors: new Set(),
@@ -965,10 +916,10 @@ export const register: Register = on => {
     }
     const tail =
       dv.selectedId !== null || band.expanded !== undefined
-        ? ' · ↑/↓ select · Enter toggle · Del stop · Esc back'
+        ? '↑/↓ select · Enter toggle · Del stop · Esc back'
         : dv.engineHasManage
-          ? ' · shift+↓ dispatches'
-          : ' · ↓ to manage'
+          ? 'shift+↓ dispatches'
+          : '↓ to manage'
     const base = e.props.tail === undefined ? { ...e, props: { ...e.props, tail } } : e
     const rawCols = e.viewport?.columns ?? (dv.footerColumns > 0 ? dv.footerColumns : 100)
     const cols = Math.max(36, rawCols - 4)
@@ -981,9 +932,23 @@ export const register: Register = on => {
     )
   })
 
-  on('ui.key', { component: 'Prompt' }, ($, e, next) => (handleDispatchKey($, tools.dispatches, e) ? {} : next(e)))
+  on('ui.key', { component: 'Prompt' }, ($, e, next) => {
+    const view = tools.dispatches
+    const before = view.selectedId
+    const handled = handleDispatchKey(view, e)
+    if (before !== view.selectedId) $.ui.invalidate('ui.render')
+    return handled ? {} : next(e)
+  })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const dv = tools.dispatches
+    if (e.surface === 'terminal' && dv.transcript !== e.props.view?.agentId) {
+      dv.transcript = e.props.view?.agentId
+      const selected = dv.selectedId !== null
+      dv.selectedId = null
+      if (dv.band?.expanded) dv.band.onToggle(null)
+      else if (selected) $.ui.invalidate('ui.render')
+    }
     const statusDrawn = e.surface === 'terminal' && tools.band.underStatus
     const all = bandLinesOf(await read($, bands), key => !statusDrawn || tools.promptBands.has(key))
     const fallback = e.surface === 'terminal' ? [] : dispatchFallbackLines(tools.dispatches.band)
@@ -1124,6 +1089,25 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
+    const { tool, output, isErrored, isExpanded } = e.props
+    if (
+      tool === 'Agent' && e.surface === 'terminal' && e.viewport?.isFullscreen && e.viewport.columns >= 70 &&
+      !isExpanded && !isErrored && isObject(output) && output['status'] === 'async_launched'
+    ) {
+      const agentId = output['agentId']
+      if (typeof agentId !== 'string' || !tools.canOpenAgent?.(agentId)) return next(e)
+      const { Box, Button } = $.ui.resolve(e)
+      const open = async (): Promise<void> => {
+        const { deny } = await $.ui.view({ agentId })
+        if (deny) $.ui.toast(deny)
+      }
+      return (
+        <Box flexDirection="row" gap={1}>
+          {await next(e)}
+          <Button key={`agent-view:${agentId}`} plain dimColor onPress={open}>Open agent ↗</Button>
+        </Box>
+      )
+    }
     const call = tools.dimmedCalls.get(e.props.tool_use_id)
     if (tools.dimmers.size === 0 || e.props.isErrored || e.props.isExpanded || call === undefined || !shouldDim(tools.dimmers, call)) {
       return next(e)

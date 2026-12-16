@@ -426,13 +426,13 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
   ctrl+o shows the full input. `/dag [status | plan <file> | workflow [<skill>] | split <path>...]` previews
   versioned (schema 1) plan waves, workflow stages/lifecycles, and `graph split` layers; `/ultra-rotate` supports
   `--dry-run`, `--tier`, `--no-databricks`, `--no-offset-gemini`, and `--gemini-api`.
-- **Band:** `dispatch-spawn` draws one dim row under the status line, next to the engine's own agent rows, per
-  running dispatch whose record's `owner` is this session, read every 5 s from
-  `claude-code agents dashboard --tree --status running --owner <session> --format json`, however the dispatch was
-  started. Rows are newest first, at most 8, then `… <n> more`; a `/dispatch` spawn the tree does not list yet comes
-  first, with no age. The status line gives a mod five rows at most, its own text among them, so rows past that
-  fold into `… <n> more` too. Where it has no row to spare, and on a surface with no status line, the rows are drawn
-  above the prompt instead. When the read fails the band shows `dispatch: could not read the tree: <reason>`. A
+- **Dispatch controls.** On the terminal, `dispatch-spawn` draws the session's standalone dispatches in
+  `PromptHint`. It polls `claude-code agents dashboard --tree --status running --owner <session> --format json`
+  every five seconds. The window holds up to eight rows and an overflow count. Click a row or use Shift+Down
+  and Enter to toggle its drawer. Plain Down stays with Claude when its manage hint is present. Switching
+  native transcripts clears the dispatch selection and releases the drawer's `agents tail` follower. Neither
+  closing the drawer nor losing a selected row transfers the stop action to a sibling.
+  When the read fails the band shows `dispatch: could not read the tree: <reason>`. A
   dispatch shown in an engine agent's row is left out of the band. Records with `evidence.schema: 1` show active
   tools and time since text or a tool transition; the band lists running dispatches only, so terminal evidence notes
   (`read-only violation`, `missing result`, `silent no-op`, `no edits observed`) show in `agents result`, not the
@@ -449,6 +449,14 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
   fallback beneath `AgentRow` (`└ ● <model>`) and yields the bottom drawer back to stock Claude. Active subagent
   dispatches (`├ ● …`) and native background Bash tasks (`<description|cmd> <age>`) continue rendering beneath
   `AgentRow` in both modes and clear on `TaskStop`, `session.append` (`task-notification`), or when the subagent ends.
+- **Opening a transcript.** In native mode the fullscreen terminal shows **Open agent ↗** beside an individual
+  background Agent result at 70 columns or wider. The `ToolResult` hook retains the host result and sends its
+  exact `agentId` to `$.ui.view` on press. The native task rows also open directly, including a wrapper's own
+  transcript when its child line is clicked. For grouped launches or narrower screens use those rows.
+  `/subagent-row off` removes the result action and `/subagent-row native` restores it.
+  Claude Code 2.1.350 rejects dispatch IDs in `ui.view`, additions to `AgentRow.rowIds` and assistant tool calls
+  in `session.append`. Standalone Pi and OpenCode dispatches therefore retain the existing drawer. They have
+  no native transcript or native launch announcement. The statusline mod does not own any of these controls.
 - **Message rows:** the engine's collapsed row for a subagent's hand-back (`Message from @copilot`) gains the
   subagent's last dispatch after the name: `Message from @copilot databricks-claude-sonnet-5-5: Goal: cut CPU…`
   (`Host.ui.labelMessages`, `ui.render` `UserMessage`). The label is kept after the dispatch ends: from a read that
