@@ -10,7 +10,7 @@ import (
 	"syscall"
 )
 
-// WithFileLock serializes a read/modify/atomic-replace transaction using a separate, stable lock inode.
+// WithFileLock serializes a read/modify/replace transaction on a stable lock inode; closing the fd releases it.
 func WithFileLock(path string, fn func() error) (err error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -29,6 +29,5 @@ func WithFileLock(path string, fn func() error) (err error) {
 	if err != nil {
 		return err
 	}
-	// Closing the descriptor releases the lock even when fn fails or panics.
 	return fn()
 }
