@@ -57,14 +57,14 @@ func validateLimit(limit meter.Limit) error {
 	}
 }
 
-// Measured reads the amount a limit of kind counts from usage u and its spend.
+// Measured reads what a limit of kind counts: charged spend, output tokens or total tokens (reasoning is in output).
 func Measured(kind meter.Budget, u meter.Usage, spend meter.Spend) int64 {
 	switch kind {
 	case meter.BudgetCost, meter.BudgetSpend:
-		return int64(spend.USDMicros) // Subscription shadow cost is not charged spend.
+		return int64(spend.USDMicros)
 	case meter.BudgetOutput:
 		return u.OutputTokens
 	default:
-		return u.TotalTokens() // Reasoning is already included in output.
+		return u.TotalTokens()
 	}
 }
