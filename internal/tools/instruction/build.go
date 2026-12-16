@@ -89,8 +89,7 @@ func discover(root string, sources []SourceSpec) (map[string]fileStamp, error) {
 	return statCandidates(root, candidates)
 }
 
-// expandGlob lists the files under root that match pattern; unlike fs.Glob it returns a directory read error,
-// so an unreadable rules/ never looks like an empty one and drops its sections from the index.
+// expandGlob lists files under root matching pattern; unlike fs.Glob it returns directory read errors.
 func expandGlob(root, pattern string) ([]string, error) {
 	if strings.Contains(pattern, "**") {
 		return walkGlob(root, pattern)
@@ -111,10 +110,10 @@ func expandGlob(root, pattern string) ([]string, error) {
 	return matches, nil
 }
 
-// matchNames expands one path segment in dir; a symlinked skill directory counts as a directory, as it always has.
+// matchNames expands one segment in dir; a literal name is left for statCandidates to drop, a symlink counts as a dir.
 func matchNames(root, dir, seg string, last bool) ([]string, error) {
 	if !strings.ContainsAny(seg, "*?[") {
-		return []string{path.Join(dir, seg)}, nil // statCandidates drops a literal name that does not exist
+		return []string{path.Join(dir, seg)}, nil
 	}
 	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(dir)))
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
@@ -125,7 +124,7 @@ func matchNames(root, dir, seg string, last bool) ([]string, error) {
 	}
 	var names []string
 	for _, e := range entries {
-		keep := e.IsDir() || e.Type()&os.ModeSymlink != 0 // a middle segment names a directory
+		keep := e.IsDir() || e.Type()&os.ModeSymlink != 0
 		if last {
 			keep = !e.IsDir()
 		}

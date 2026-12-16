@@ -166,13 +166,11 @@ func ResolveDefaults(rootFlag, dbFlag, manifestFlag string) (root, dbPath string
 		manifest, err = LoadManifest(manifestFlag)
 		return root, dbPath, manifest, err
 	}
-	// A root without a readable rules/manifest.json is indexed under the default manifest.
 	manifest, _ = ManifestOrDefault(filepath.Join(root, "rules", "manifest.json"))
 	return root, dbPath, manifest, nil
 }
 
-// ManifestOrDefault is the first candidate that loads, else the default manifest; err is the first failure other
-// than a missing file, for the caller that reports a manifest it could not read.
+// ManifestOrDefault returns the first candidate that loads, else the default; err is the first non-missing failure.
 func ManifestOrDefault(candidates ...string) (Manifest, error) {
 	var firstErr error
 	for _, candidate := range candidates {

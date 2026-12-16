@@ -40,9 +40,9 @@ func (idx *Index) CoreIDs(ctx context.Context, workdir string) ([]SectionID, err
 	return ids, nil
 }
 
-// coreHits lists every section, applies the manifest policy as rank does, and keeps the core tier in source order.
+// coreHits lists every section, applies the manifest policy as rank does, and keeps the core tier in source order;
+// the row number rides in the score column so file order survives the map.
 func (idx *Index) coreHits(ctx context.Context, workdir string, exclude []SectionID) ([]Hit, error) {
-	// The row number rides in the score column so collect can scan it and the file order survives the map.
 	rows, err := idx.db.QueryContext(ctx, `SELECT `+sectionColumns+`, CAST(s.num AS REAL) FROM instruction_sections s`)
 	if err != nil {
 		return nil, err

@@ -35,16 +35,16 @@ type Section struct {
 	Priority int        `json:"priority"`
 }
 
+// Request is one recall call; Floor drops word-match-only hits below it (0 keeps all), RulesOnly non-rules ones.
 type Request struct {
-	For     SelectFor
-	Text    string
-	Paths   []string
-	Command string
-	Workdir string
-	Budget  *Budget
-	Exclude []SectionID
-	Floor   float64 // a word-match-only hit scoring below it is not selected; 0 keeps every hit
-	// RulesOnly leaves out a word-match-only hit from outside a rules directory; path and trigger matches are unaffected.
+	For       SelectFor
+	Text      string
+	Paths     []string
+	Command   string
+	Workdir   string
+	Budget    *Budget
+	Exclude   []SectionID
+	Floor     float64
 	RulesOnly bool
 }
 
@@ -57,13 +57,13 @@ type Hit struct {
 	long    bool
 }
 
+// Result is the selected hits and block; Capped lists sections a path match left out under the per-file cap.
 type Result struct {
-	Hits      []Hit  `json:"hits"`
-	Block     string `json:"block"`
-	UsedBytes int    `json:"used_bytes"`
-	Budget    Budget `json:"budget"`
-	// Capped lists the sections a path match left out under the per-file cap; they count as offered once.
-	Capped []SectionID `json:"capped,omitempty"`
+	Hits      []Hit       `json:"hits"`
+	Block     string      `json:"block"`
+	UsedBytes int         `json:"used_bytes"`
+	Budget    Budget      `json:"budget"`
+	Capped    []SectionID `json:"capped,omitempty"`
 }
 
 type BuildStats struct {
