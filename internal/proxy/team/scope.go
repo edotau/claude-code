@@ -81,18 +81,18 @@ func LifetimeOf(h Host) Lifetime {
 	return LifeShared
 }
 
-// Team is one row of the proxy-teams document.
+// Team is one proxy-teams row: Reserved is 0-16, TokenBudget is per day (0 = unbounded), Overlay layers on the ask.
 type Team struct {
 	Name        Name          `json:"name"`
 	Kinds       []WorkKind    `json:"kinds,omitempty"`
 	Host        Host          `json:"host"`
 	Lifetime    Lifetime      `json:"lifetime,omitempty"`
-	Reserved    int           `json:"reserved,omitempty"` // 0-16
+	Reserved    int           `json:"reserved,omitempty"`
 	Borrow      Borrow        `json:"borrow,omitempty"`
 	Fallback    []Name        `json:"fallback,omitempty"`
 	Default     bool          `json:"default,omitempty"`
-	TokenBudget int64         `json:"token_budget,omitempty"` // per day; 0 = unbounded
-	Overlay     route.Overlay `json:"overlay,omitzero"`       // routing selectors layered on the caller's ask
+	TokenBudget int64         `json:"token_budget,omitempty"`
+	Overlay     route.Overlay `json:"overlay,omitzero"`
 }
 
 // Facts are the trace facts Of reads; interactive, group, memory, carried, nested, lane, else single.
@@ -117,10 +117,10 @@ func Of(f Facts) WorkKind {
 	return KindSingle
 }
 
-// Scope is one live scoped proxy record.
+// Scope is one live scoped proxy record; Ref is "<team>@<id>".
 type Scope struct {
 	Schema  int       `json:"schema"`
-	Ref     string    `json:"ref"` // "<team>@<id>"
+	Ref     string    `json:"ref"`
 	Team    Name      `json:"team"`
 	ID      string    `json:"id"`
 	PID     int       `json:"pid"`
