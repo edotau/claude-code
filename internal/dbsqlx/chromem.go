@@ -58,7 +58,6 @@ func NewChromem(cfg BackendConfig, emb Embedder) (*Chromem, error) {
 		history:    make(map[string][]ChatMessage),
 		instanceID: newProviderInstanceID(),
 	}
-	// Collections must exist even on read-only opens so Recall/SearchKnowledge never dereference nil.
 	if err := c.InitSchema(context.Background()); err != nil {
 		return nil, err
 	}

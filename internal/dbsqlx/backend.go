@@ -158,8 +158,7 @@ type HybridSearchConfig struct {
 	SemanticWeight float64 `json:"semantic_weight,omitempty" toml:"semantic_weight"`
 }
 
-// BackendConfig configures an optional memory backend (sqlite, memory, chromem, or pgvector).
-// Connection is omitted from JSON serialization because postgres URLs may carry credentials.
+// BackendConfig configures an optional memory backend (sqlite, memory, chromem, pgvector); Connection stays out of JSON.
 type BackendConfig struct {
 	Provider                ProviderKind       `json:"provider,omitempty" toml:"provider"`
 	Connection              string             `json:"-" toml:"connection"`

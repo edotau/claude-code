@@ -18,8 +18,7 @@ const localProbeTimeout = 250 * time.Millisecond
 
 var embedModelHints = []string{"qwen", "jev", "embed", "nomic", "bge", "mxbai"}
 
-// ProbeLocalEmbedder resolves an explicit CLAUDE_EMBED_* config or probes local Magnitude, Ollama, and llama.cpp
-// loopback endpoints for a running embedding model (preferring qwen/jev/embed ids) with lazy dimension inference.
+// ProbeLocalEmbedder resolves CLAUDE_EMBED_* config or probes loopback Magnitude, Ollama and llama.cpp embedders.
 func ProbeLocalEmbedder(ctx context.Context) (Embedder, EmbeddingConfig, bool) {
 	if prov := strings.TrimSpace(os.Getenv("CLAUDE_EMBED_PROVIDER")); prov != "" {
 		cfg := EmbeddingConfig{
@@ -152,8 +151,7 @@ func pickEmbedModel(ids []string) (string, bool) {
 	return "", false
 }
 
-// SemanticRank ingests docs into a dbsqlx backend configured by cfg (defaulting to in-memory chromem) and returns
-// ordered doc IDs ranked by semantic similarity for RRF fusion in bank.Store.Recall.
+// SemanticRank ingests docs into a backend from cfg (default in-memory chromem) and returns IDs ranked for RRF fusion.
 func SemanticRank(ctx context.Context, cfg BackendConfig, docs []Document, query string, limit int) ([]string, error) {
 	if strings.TrimSpace(query) == "" || len(docs) == 0 {
 		return nil, nil
