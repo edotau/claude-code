@@ -17,8 +17,7 @@ func ServedModelFor(provider ProviderSpec, prof ProfileSpec, model route.ModelID
 	return provider.EffectiveModelNamingFor(prof).FormatServed(model)
 }
 
-// ServedIn is the id a login serves model under: the listing's own spelling when it has one, else ServedModel's
-// rule. Under a prefix, a listed bare id with no prefixed twin is a workspace's own endpoint and stays as is.
+// ServedIn is the id a login serves model under: its listed spelling, else ServedModel's rule; a bare listed id stays.
 func ServedIn(provider ProviderSpec, model route.ModelID, listed []reach.ServedModel) route.ModelID {
 	return ServedInProfile(provider, ProfileSpec{}, model, listed)
 }

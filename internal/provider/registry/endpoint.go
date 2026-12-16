@@ -34,7 +34,7 @@ func Endpoint(r route.Resolved, provider ProviderSpec, profile ProfileSpec) (str
 	return base, nil
 }
 
-// baseTemplate: hop endpoint, else hop EndpointSpec base, else gateway surface template, else profile/provider base.
+// baseTemplate picks hop, gateway, then profile or provider base; a bare-host profile base fills a {host} template.
 func baseTemplate(
 	r route.Resolved, provider ProviderSpec, profile ProfileSpec, eff, hopEp route.EndpointSpec, useGateway bool,
 ) (template, host string) {
@@ -53,7 +53,6 @@ func baseTemplate(
 		}
 		return eff.BaseURL, host
 	}
-	// A bare-host profile base fills a {host} template (an imported workspace); otherwise it is the endpoint.
 	if profBase != "" && (!bareHost(profBase) || !strings.Contains(provBase, "{host}")) {
 		return profBase, host
 	}
