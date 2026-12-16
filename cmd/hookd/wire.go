@@ -31,7 +31,9 @@ func wireRunnerForEvent(stateDir, configDir, agent string, ev event.HookEvent) *
 	opts := engine.Options{
 		Telemetry: telemetry.NewRecorder(telemetryPath(stateDir, time.Now())),
 		Scanner:   scan.New(scan.Options{ConfigDir: configDir, Agent: agent}), // the only place a verdict source is wired
-		Holder:    hold.New(stateDir),
+	}
+	if agent == "" || agent == "claude" {
+		opts.Holder = hold.New(stateDir)
 	}
 	if ev == "" {
 		return engine.NewRunner(opts, defaultHandlers(stateDir)...)

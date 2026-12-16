@@ -68,6 +68,7 @@ func (h *Holder) settle(l openitems.Ledger, before string, out event.StopHold) e
 		return out
 	}
 	if err := statefile.WriteOpenItems(h.dir, l); err != nil {
+		out.Hold, out.Reason = false, ""
 		out.Notice = strings.TrimSpace(out.Notice + " open items not saved: " + err.Error())
 	}
 	return out
