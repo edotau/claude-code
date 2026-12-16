@@ -50,16 +50,16 @@ type ScaleEvent struct {
 	Gradient float64     `json:"gradient"`
 }
 
-// AdaptiveConfig configures bounds, cooldowns, and AIMD + Gradient2 thresholds for AdaptiveLimiter.
+// AdaptiveConfig sets AdaptiveLimiter bounds, cooldowns and AIMD + Gradient2 thresholds; zero fields take defaults.
 type AdaptiveConfig struct {
 	Min              int
 	Initial          int
 	Max              int
-	Cooldown         time.Duration // default 500ms; negative disables scale-up/gradient/idle cooldown
-	ThrottleCooldown time.Duration // anti-stampede debounce for concurrent 429s; default min(Cooldown/4, 150ms)
-	TargetGradient   float64       // minimum gradient required to scale up (default 0.72)
-	TrimGradient     float64       // gradient below which latency queueing trims limit by 1 (default 0.58)
-	BackoffFactor    float64       // multiplicative shed factor on throttle/idle (default 0.70)
+	Cooldown         time.Duration
+	ThrottleCooldown time.Duration
+	TargetGradient   float64
+	TrimGradient     float64
+	BackoffFactor    float64
 	Now              func() time.Time
 }
 
@@ -379,7 +379,6 @@ func (l *AdaptiveLimiter) awaitWaiter(ctx context.Context, w *adaptiveWaiter, ad
 func (l *AdaptiveLimiter) cancelWaiter(w *adaptiveWaiter) {
 	l.mu.Lock()
 	if w.granted {
-		// Release already handed a slot to w; drain its buffered token and forward capacity.
 		<-w.ch
 		l.inflight--
 		l.wakeLocked()

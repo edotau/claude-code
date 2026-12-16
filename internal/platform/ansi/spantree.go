@@ -7,13 +7,13 @@ import (
 	"strings"
 )
 
-// SpanNode is one timed node in a rendered workflow, review, eval, or dispatch span tree.
+// SpanNode is one timed node of a span tree; Status is ok, fail, warn, skip or running.
 type SpanNode struct {
 	ID         string
 	ParentID   string
 	Label      string
 	Kind       string
-	Status     string // ok | fail | warn | skip | running
+	Status     string
 	DurationMS float64
 	Detail     string
 	Children   []*SpanNode

@@ -22,7 +22,6 @@ func startTimeOS(_ context.Context, pid int) (string, error) {
 		return "", fmt.Errorf("malformed /proc/%d/stat", pid)
 	}
 	fields := strings.Fields(text[end+2:])
-	// Field 3 (state) is index 0 after ") "; field 22 (starttime) is index 19.
 	if len(fields) <= 19 || fields[19] == "" {
 		return "", fmt.Errorf("no start time for PID %d", pid)
 	}

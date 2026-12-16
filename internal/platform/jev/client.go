@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const maxResponseBytes = 4 << 20 // 4 MiB cap prevents unbounded memory growth from local responses.
+const maxResponseBytes = 4 << 20
 
 // Client calls a local loopback Open-Jev /v1/systemone endpoint without linking net/http.
 type Client struct {
@@ -313,7 +313,6 @@ func dialLoopback(ctx context.Context, network, address string) (net.Conn, error
 	if !strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
 		return dialer.DialContext(ctx, network, address)
 	}
-	// Never resolve localhost via DNS; dial loopback addresses directly.
 	if network == "tcp6" {
 		return dialer.DialContext(ctx, network, net.JoinHostPort("::1", port))
 	}

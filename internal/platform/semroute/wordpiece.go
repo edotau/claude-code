@@ -1,5 +1,4 @@
-// Package semroute routes text by cosine similarity over a static (model2vec-style) embedding table, so a hook or a
-// router can decide without a model call and escalate only when the top match is weak or too close to the next one.
+// Package semroute routes text by cosine similarity over a static model2vec-style table, with no model call.
 package semroute
 
 import (
@@ -7,14 +6,14 @@ import (
 	"unicode"
 )
 
+// maxWordRunes and maxTokens mirror upstream WordPiece max_input_chars_per_word (longer is [UNK]) and encode max_length.
 const (
-	maxWordRunes  = 100 // upstream WordPiece max_input_chars_per_word: a longer word is [UNK]
-	maxTokens     = 512 // upstream model2vec encode max_length
+	maxWordRunes  = 100
+	maxTokens     = 512
 	subwordPrefix = "##"
 )
 
-// tokenize applies the BERT normalizer and pre-tokenizer, then greedy WordPiece; unknown words are dropped, as
-// model2vec drops [UNK] before pooling.
+// tokenize applies the BERT normalizer, pre-tokenizer and greedy WordPiece, dropping unknown words as model2vec does.
 func (t *Table) tokenize(text string) []int {
 	var ids []int
 	for _, word := range preTokenize(normalize(text)) {
@@ -63,7 +62,7 @@ func stripAccents(s string) string {
 		switch folded, ok := accentFold[r]; {
 		case ok:
 			b.WriteString(folded)
-		case unicode.Is(unicode.Mn, r): // an already-decomposed combining mark
+		case unicode.Is(unicode.Mn, r):
 		default:
 			b.WriteRune(r)
 		}

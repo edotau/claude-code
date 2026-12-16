@@ -8,13 +8,13 @@ import (
 	"unicode/utf8"
 )
 
-// QualityHit is one Go source-cap violation reported by CheckGoQuality (Rank 0, stdlib-only).
+// QualityHit is one Go source-cap violation from CheckGoQuality (Rank 0, stdlib-only); Severity is MEDIUM or LOW.
 type QualityHit struct {
 	File     string
 	Line     int
 	EndLine  int
 	Rule     string
-	Severity string // "MEDIUM" or "LOW"
+	Severity string
 	Message  string
 }
 
@@ -59,14 +59,12 @@ func qualityHit(file string, start, end int, rule, sev string, val, capVal int) 
 }
 
 func physicalLine(fset *token.FileSet, pos token.Pos) int {
-	// Physical positions ignore //line directives so line numbers match the actual source file.
 	return fset.PositionFor(pos, false).Line
 }
 
 func goControlDepth(n ast.Node) int {
 	depth, maxDepth := 0, 0
 	var stack []bool
-	// An `else if` continues its parent chain at the same depth rather than adding a nested level.
 	chained := make(map[ast.Node]bool)
 	ast.Inspect(n, func(n ast.Node) bool {
 		if n == nil {

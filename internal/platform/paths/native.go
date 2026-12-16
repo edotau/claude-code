@@ -14,9 +14,7 @@ const ShimExec = `exec "$cc" `
 // shimMaxBytes is larger than any shim install writes; vendor binaries at the same paths run to hundreds of MB.
 const shimMaxBytes = 4096
 
-// NativeBinary finds name on PATH as its vendor installed it, or "" when none is there. It skips <config dir>/bin,
-// each of skipDirs, links resolving into those directories and every harness shim, so a shim in one directory never
-// names a shim in another as the native binary (that loop execs the launcher forever).
+// NativeBinary finds name on PATH as its vendor installed it, skipping <config dir>/bin, skipDirs and harness shims.
 func NativeBinary(name string, skipDirs ...string) string {
 	binDir := filepath.Join(ConfigDir(), "bin")
 	skip := map[string]bool{binDir: true}

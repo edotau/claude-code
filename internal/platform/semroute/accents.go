@@ -2,8 +2,7 @@
 
 package semroute
 
-// accentFold maps a lowercase precomposed Latin letter to its letters without combining marks, as BertNormalizer's
-// strip_accents does; runes outside these blocks keep their marks.
+// accentFold maps a lowercase precomposed Latin letter to its unmarked letters, as BertNormalizer strip_accents does.
 var accentFold = map[rune]string{
 	0x00E0: "a",
 	0x00E1: "a",

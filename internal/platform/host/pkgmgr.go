@@ -33,14 +33,13 @@ func DetectPkgMgr() PkgMgr {
 	return DetectPkgMgrWith(runtime.GOOS, ResolveTool)
 }
 
-// DetectPkgMgrWith selects the preferred package manager for goos using the supplied lookup function.
+// DetectPkgMgrWith picks the preferred package manager for goos via lookup; native managers precede Linuxbrew.
 func DetectPkgMgrWith(goos string, look func(string) (string, bool)) PkgMgr {
 	var order []PkgMgr
 	switch goos {
 	case "darwin":
 		order = []PkgMgr{PkgBrew, PkgPort}
 	case "linux":
-		// Native system managers precede Linuxbrew so kernel/FUSE tools resolve from the distro.
 		order = []PkgMgr{PkgApt, PkgDnf, PkgPacman, PkgZypper, PkgApk, PkgBrew}
 	case "windows":
 		order = []PkgMgr{PkgWinget, PkgScoop, PkgChoco}

@@ -55,7 +55,6 @@ func (c *MaskClient) Mask(ctx context.Context, text string) (MaskResult, error) 
 		return fallback, fmt.Errorf("mask request: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
-	// Expiry and cancellation both end the blocked read or write through the connection's deadline.
 	defer context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })()
 	status, body, err := postJSON(conn, "/mask", payload)
 	if err != nil {
@@ -71,8 +70,7 @@ func (c *MaskClient) Mask(ctx context.Context, text string) (MaskResult, error) 
 	return result, nil
 }
 
-// postJSON speaks HTTP/1.0 by hand: its reply is never chunked and ends at close, and net/http would add 3 MB and
-// about 1 ms to every hook start for this one local call.
+// postJSON speaks HTTP/1.0 by hand, so its reply is unchunked and net/http stays out of every hook start.
 func postJSON(conn net.Conn, path string, payload []byte) (int, io.Reader, error) {
 	head := fmt.Sprintf("POST %s HTTP/1.0\r\nHost: unix\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n",
 		path, len(payload))
@@ -112,7 +110,6 @@ func decodeMaskResponse(body io.Reader) (MaskResult, error) {
 		Text   *string `json:"text"`
 		Masked *int    `json:"masked"`
 	}
-	// Do not return decoder details, which may quote sensitive response fragments.
 	if json.Unmarshal(data, &wire) != nil || wire.Text == nil || wire.Masked == nil || *wire.Masked < 0 {
 		return MaskResult{}, errors.New("invalid mask response")
 	}

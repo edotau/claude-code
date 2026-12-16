@@ -7,8 +7,7 @@ import (
 	"unsafe"
 )
 
-// Tail reads at most limit trailing bytes of a file as whole lines: a first line the window cuts is dropped, one
-// that starts exactly at the window is kept. An unreadable file reads as "".
+// Tail reads up to limit trailing bytes as whole lines, dropping a line the window cuts; unreadable reads as "".
 func Tail(path string, limit int64) string {
 	f, err := os.Open(path)
 	if err != nil {

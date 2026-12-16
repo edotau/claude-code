@@ -14,15 +14,13 @@ const (
 	ellipsis        = "…"
 )
 
-// Table renders a fixed-width, left-aligned column table; output depends only on its fields.
+// Table renders a fixed-width column table; Keep columns trim last, Theme paints the header (zero Theme: plain).
 type Table struct {
 	Columns  []string
 	Rows     [][]string
 	MaxWidth int
-	// Keep lists columns trimmed only after every other column is at its minimum width.
-	Keep []int
-	// Theme paints the header across its gradient and dims the rule; the zero Theme leaves the table plain.
-	Theme Theme
+	Keep     []int
+	Theme    Theme
 }
 
 // Render returns the table: header, dash rule, then rows, each line newline-terminated without trailing spaces.
@@ -114,8 +112,7 @@ func measure(rows [][]string, n int) []int {
 	return widths
 }
 
-// fitWidths trims the widest column (lowest index wins ties) until the table fits or all hit minColumnWidth;
-// kept columns are only trimmed once the others are at the minimum.
+// fitWidths trims the widest column (lowest index wins ties) to fit; kept columns trim last, down to minColumnWidth.
 func fitWidths(widths []int, limit int, keep []int) []int {
 	avail := limit - len(columnGap)*(len(widths)-1)
 	total := 0

@@ -50,7 +50,7 @@ func ReadSecretLine(in *os.File, w io.Writer, prompt string) (string, error) {
 			restore()
 			signal.Stop(sigs)
 			if p, err := os.FindProcess(os.Getpid()); err == nil {
-				_ = p.Signal(sig) // default action now applies, so the process ends as an interrupt would
+				_ = p.Signal(sig)
 			}
 		case <-done:
 		}

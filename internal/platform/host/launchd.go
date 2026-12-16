@@ -71,7 +71,6 @@ func RenderPlist(p AgentPlist) ([]byte, error) {
 		return nil, fmt.Errorf("render launch agent: %w", err)
 	}
 	const doctype = `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`
-	// launchd rejects <true></true> as an invalid property list (plutil accepts it); encoding/xml cannot self-close.
 	body := strings.NewReplacer("<true></true>", "<true/>", "<false></false>", "<false/>").Replace(string(data))
 	return []byte(xml.Header + doctype + "\n" + body + "\n"), nil
 }

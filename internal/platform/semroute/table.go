@@ -12,23 +12,20 @@ import (
 	"sync"
 )
 
-// SEMT1 layout, little-endian: magic[8] | dim u32 | rows u32 | blobLen u32 | reserved u32 | offsets[(rows+1)] u32 |
-// blob (tokens sorted by bytes) | scales[rows] f32 | data[rows*dim] i8. Row i belongs to the i-th sorted token, so a
-// lookup is one binary search and the file needs no parse step after it is read.
+// SEMT1 is a little-endian file read as is; TableFile is its name under <state>/semroute/, joined by DefaultPath.
 const (
 	magic      = "SEMT1\x00\x00\x00"
 	headerSize = 24
-	// TableFile is the table name under <state>/semroute/; DefaultPath joins it.
-	TableFile = "potion-base-8M.semt"
+	TableFile  = "potion-base-8M.semt"
 )
 
-// Table is a read-only static embedding table.
+// Table is a read-only embedding table; offsets are (rows+1) u32, scales rows f32 and data rows*dim i8.
 type Table struct {
 	dim, rows int
-	offsets   []byte // (rows+1) u32
+	offsets   []byte
 	blob      []byte
-	scales    []byte // rows f32
-	data      []byte // rows*dim i8
+	scales    []byte
+	data      []byte
 }
 
 // DefaultPath is where install writes the table: <stateDir>/semroute/potion-base-8M.semt.
@@ -43,7 +40,8 @@ func Load(path string) (*Table, error) {
 	return parse(raw)
 }
 
-var shared sync.Map // path -> *sharedTable
+// shared maps a path to its *sharedTable.
+var shared sync.Map
 
 type sharedTable struct {
 	once sync.Once
@@ -97,8 +95,7 @@ func (t *Table) lookup(piece string) int {
 	return -1
 }
 
-// Embed is the unit-length mean of the text's token rows (model2vec StaticModel.encode with normalize); nil when the
-// text has no known token.
+// Embed is the unit-length mean of the text's token rows (model2vec encode, normalized); nil with no known token.
 func (t *Table) Embed(text string) []float32 {
 	ids := t.tokenize(text)
 	if len(ids) == 0 {
