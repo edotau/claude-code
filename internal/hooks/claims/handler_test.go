@@ -27,7 +27,6 @@ func TestClaimOverlapAndIsolation(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	// Non-edit tools and missing session IDs never error; missing session emits an advisory.
 	dec, err := h.Handle(ctx, event.HookInput{Event: event.PreToolUse, ToolName: "Read", ToolInput: map[string]any{"file_path": target}})
 	if err != nil || dec.Action != event.ActionAllow || dec.AdditionalContext != "" {
 		t.Fatalf("Read decision = %+v, %v; want silent allow", dec, err)
@@ -37,7 +36,6 @@ func TestClaimOverlapAndIsolation(t *testing.T) {
 		t.Fatalf("missing session decision = %+v, %v; want context advisory", dec, err)
 	}
 
-	// Same-holder edits allow silently; a second session on the same canonical path triggers an overlap note.
 	editA := event.HookInput{Event: event.PreToolUse, ToolName: "Edit", SessionID: "sess-a", ToolInput: map[string]any{"file_path": "app.go"}}
 	for i := range 2 {
 		dec, err = h.Handle(ctx, editA)
@@ -84,7 +82,6 @@ func TestPeerMessagesInjectedOnceOnHookEvents(t *testing.T) {
 	if err != nil || dec.Action != event.ActionContext || !strings.Contains(dec.AdditionalContext, "END_MARKER") {
 		t.Fatalf("PostToolUse inbox = (%+v, %v), want full peer message", dec, err)
 	}
-	// Cursor advanced: a second hook call must not re-inject the same message.
 	again, err := h.Handle(context.Background(), event.HookInput{Event: event.PostToolUse, ToolName: "Read"})
 	if err != nil || again.Action != event.ActionAllow || again.AdditionalContext != "" {
 		t.Fatalf("second PostToolUse = (%+v, %v), want silent allow", again, err)
@@ -104,7 +101,6 @@ func TestGeminiPeerMessagesInjectedOnPromptSkippedOnPostTool(t *testing.T) {
 	h := claims.New(claims.Options{Store: store, RepoRoot: repo, OwnerPID: os.Getpid(), Agent: "gemini"})
 	ctx := context.Background()
 
-	// PostToolUse on gemini drops AdditionalContext, so inbox must not be consumed there.
 	post, err := h.Handle(ctx, event.HookInput{Event: event.PostToolUse, ToolName: "Read"})
 	if err != nil || post.Action != event.ActionAllow || post.AdditionalContext != "" {
 		t.Fatalf("gemini PostToolUse = (%+v, %v), want silent allow", post, err)

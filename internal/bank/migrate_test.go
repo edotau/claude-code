@@ -31,7 +31,7 @@ func seedLegacyIndexBank(t *testing.T) *Store {
 	if err := os.WriteFile(filepath.Join(s.Dir(), "index.md"), []byte(legacyIndex), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	reindexBank(t, s, 3, 3, 0, 0) // index.md itself is skipped, not indexed as a doc
+	reindexBank(t, s, 3, 3, 0, 0)
 	return s
 }
 

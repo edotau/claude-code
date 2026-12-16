@@ -26,7 +26,6 @@ func TestGraphSchedulerCoalescesAndNeverOverlaps(t *testing.T) {
 	}, 20*time.Millisecond, nil)
 	defer sched.Stop()
 
-	// Burst of 5 rapid enqueues for the same repo coalesces into 1 run.
 	for range 5 {
 		if !sched.Enqueue("/tmp/repo-a") {
 			t.Fatal("Enqueue returned false")

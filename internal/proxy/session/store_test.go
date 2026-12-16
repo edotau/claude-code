@@ -38,7 +38,6 @@ func TestStoreMintValidateRevoke(t *testing.T) {
 	if _, err := store.Validate(tok + "x"); err == nil {
 		t.Fatal("Validate should reject tampered token")
 	}
-	// A valid token signed outside this Store is admitted on first Validate.
 	extTok, err := signer.Mint(auth.SessionClaims{Profiles: []route.ProfileID{"p2"}})
 	if err != nil {
 		t.Fatalf("external Mint: %v", err)
@@ -80,13 +79,11 @@ func TestStoreAliveAndExpirySweep(t *testing.T) {
 	if _, err := store.Validate(tokA); err != nil || probes != 1 {
 		t.Fatalf("throttled Validate should skip alive probe: err=%v probes=%d", err, probes)
 	}
-	// Once aliveRecheck passes and the bound process is dead, Validate auto-revokes.
 	now = now.Add(aliveRecheck + time.Second)
 	alive = false
 	if _, err := store.Validate(tokA); !errors.Is(err, ErrRevoked) || probes != 2 || store.Count() != 0 {
 		t.Fatalf("dead PID: err=%v probes=%d count=%d", err, probes, store.Count())
 	}
-	// Expired sessions are dropped by List and Count.
 	if _, _, err := store.Mint(auth.SessionClaims{
 		Profiles: []route.ProfileID{"p2"}, IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Minute).Unix(),
 	}); err != nil {

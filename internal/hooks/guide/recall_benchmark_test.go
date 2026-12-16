@@ -69,7 +69,6 @@ func BenchmarkGuideHandlePreToolPath(b *testing.B) {
 		ToolName:  "Read",
 		ToolInput: map[string]any{"file_path": filepath.Join(root, "internal/bank/graph.go")},
 	}
-	// Prime once so the steady-state hot path (already seen) is measured without disk write skew.
 	if _, err := h.Handle(b.Context(), in); err != nil {
 		b.Fatal(err)
 	}

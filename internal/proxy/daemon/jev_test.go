@@ -89,7 +89,6 @@ func TestJevForwarderProxiesSystemOneAndHealth(t *testing.T) {
 		t.Fatalf("upstream hits = %d, want 2", hits.Load())
 	}
 
-	// Disabled when JevUpstream is empty: /v1/systemone is not registered.
 	disabled := newJevTestServer(t, "").Handler()
 	recOff := httptest.NewRecorder()
 	disabled.ServeHTTP(recOff, httptest.NewRequest(http.MethodPost, "http://127.0.0.1"+jevSystemOnePath, strings.NewReader(`{}`)))
@@ -190,7 +189,6 @@ func TestJevForwarderCooldownRecoveryAndPayloadCap(t *testing.T) {
 		t.Fatalf("during cooldown: code=%d hits=%d, want 503/0", recHold.Code, hits.Load())
 	}
 
-	// Expire breaker hold without sleeping and verify upstream forwarding + 4 MiB request/response cap.
 	fwd.holdUntilNs.Store(time.Now().Add(-time.Millisecond).UnixNano())
 	recOK := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, jevSystemOnePath, strings.NewReader(oversized))

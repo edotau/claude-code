@@ -18,7 +18,6 @@ func TestClipboardAndLaunchctlGuards(t *testing.T) {
 	if _, err := host.Paste(canceled); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Paste(canceled) = %v, want context.Canceled", err)
 	}
-	// Empty PATH guarantees no clipboard command resolves or spawns.
 	t.Setenv("PATH", t.TempDir())
 	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
 		if err := host.Copy(context.Background(), "hi"); !errors.Is(err, host.ErrClipboardUnavailable) {
@@ -28,7 +27,6 @@ func TestClipboardAndLaunchctlGuards(t *testing.T) {
 			t.Fatalf("Paste(empty PATH) = %v, want ErrClipboardUnavailable", err)
 		}
 	}
-	// Invalid flag-like arguments fail before launchctl is ever spawned.
 	err := host.Bootstrap(context.Background(), "-bad", "/tmp/a.plist")
 	if runtime.GOOS == "darwin" && err == nil {
 		t.Fatal("Bootstrap(-bad) succeeded, want validation error")

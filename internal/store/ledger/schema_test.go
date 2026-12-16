@@ -28,7 +28,6 @@ func fixtureRows() []meter.UsageRow {
 			Spend: meter.Spend{USDMicros: 50}},
 		{ID: "wire:c", Timestamp: day1, Source: meter.SourceWire, Agent: "alpha", Provider: "acme", Model: "m-large",
 			Billing: meter.BillingAPI, Usage: meter.Usage{InputTokens: 7, Requests: 1}, Spend: meter.Spend{USDMicros: 70}},
-		// A subscription row arrives carrying a list price; the ledger must move it to shadow, never charge it.
 		{ID: "wire:d", Timestamp: day2, Source: meter.SourceWire, Agent: "beta", Provider: "globex", Model: "m-small",
 			Billing: meter.BillingSubscription, Usage: meter.Usage{InputTokens: 3, Requests: 1},
 			Spend: meter.Spend{USDMicros: 700}},
@@ -47,7 +46,7 @@ func seed(t *testing.T) (dbPath, logPath string) {
 	}
 	rows := fixtureRows()
 	dup := rows[0]
-	dup.Usage.InputTokens = 9999 // an id is immutable: the first row under it wins
+	dup.Usage.InputTokens = 9999
 	for _, row := range append(rows, dup) {
 		if err := st.AppendAndIndex(ctx, row); err != nil {
 			t.Fatalf("AppendAndIndex(%s): %v", row.ID, err)
@@ -83,7 +82,6 @@ func TestOpenReadOnlyBoundaries(t *testing.T) {
 	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a read-only open must not create the index: stat err = %v", err)
 	}
-	// A read-only store refuses writes rather than silently dropping them.
 	ro := openRO(t, dbPath, "")
 	row := fixtureRows()[0]
 	row.ID = "wire:ro"
@@ -100,7 +98,6 @@ func TestRollupsByDayAgentProviderModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Rollups: %v", err)
 	}
-	// Ordered day DESC, then provider, profile, model, agent, billing.
 	want := []struct {
 		key        meter.RollupKey
 		input      int64
@@ -144,7 +141,6 @@ func TestSubscriptionRowsNeverCharge(t *testing.T) {
 
 func TestDuplicateIDsAreIdempotent(t *testing.T) {
 	dbPath, logPath := seed(t)
-	// Rows are appended to one file per year beside the log path, so every yearly file is counted.
 	files, err := filepath.Glob(strings.TrimSuffix(logPath, filepath.Ext(logPath)) + "-*" + filepath.Ext(logPath))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("yearly logs beside %s: %v, %v", logPath, files, err)
@@ -157,11 +153,9 @@ func TestDuplicateIDsAreIdempotent(t *testing.T) {
 		}
 		raw = append(raw, part...)
 	}
-	// The duplicate was neither indexed nor logged.
 	if lines := bytes.Count(raw, []byte("\n")); lines != len(fixtureRows()) {
 		t.Fatalf("log has %d lines, want %d", lines, len(fixtureRows()))
 	}
-	// Recent orders newest first, so wire:b precedes wire:a; wire:a keeps the first write's 10 input tokens.
 	rows, err := openRO(t, dbPath, logPath).Recent(context.Background(), Filter{Agent: "alpha", Model: "m-small"}, 0)
 	if err != nil || len(rows) != 2 || rows[1].ID != "wire:a" || rows[1].Usage.InputTokens != 10 {
 		t.Fatalf("Recent = %+v, %v; want [wire:b wire:a] with wire:a at 10 input tokens", rows, err)
@@ -176,7 +170,6 @@ func TestFollowRebuildsSameRollups(t *testing.T) {
 		t.Fatalf("Open rebuilt: %v", err)
 	}
 	t.Cleanup(func() { _ = rebuilt.Close() })
-	// The first Follow indexes every logged row; the second finds the cursor at the end and does nothing.
 	for i, want := range []int{len(fixtureRows()), 0} {
 		if n, err := rebuilt.Follow(ctx); err != nil || n != want {
 			t.Fatalf("Follow #%d = %d, %v; want %d", i+1, n, err, want)

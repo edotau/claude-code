@@ -82,13 +82,11 @@ func TestAdaptiveThrottleDebounceAndSSTHRESH(t *testing.T) {
 	if afterFirst != 7 {
 		t.Fatalf("after throttle: limit = %d, want 7", afterFirst)
 	}
-	// Sibling 429 within ThrottleCooldown must not double-cut.
 	clk.Advance(20 * time.Millisecond)
 	l2.Release(OutcomeThrottle)
 	if got := lim.Limit(); got != afterFirst {
 		t.Fatalf("within ThrottleCooldown: limit = %d, want %d", got, afterFirst)
 	}
-	// Recovery above ssthresh (7) must step +1 (AIMD), not slow-start jump.
 	clk.Advance(250 * time.Millisecond)
 	runBatchWithClock(t, lim, clk, 7, 15*time.Millisecond, OutcomeOK)
 	if got := lim.Limit(); got != 8 {
@@ -103,7 +101,6 @@ func TestAdaptiveGradientTrimAndIdleDecay(t *testing.T) {
 	})
 	runBatchWithClock(t, lim, clk, 4, 10*time.Millisecond, OutcomeOK)
 	clk.Advance(100 * time.Millisecond)
-	// A 12x latency spike exceeds Gradient2 tolerance and trims one slot without a throttle response.
 	runBatchWithClock(t, lim, clk, 6, 120*time.Millisecond, OutcomeOK)
 	if got := lim.Limit(); got != 5 {
 		t.Fatalf("after latency spike: limit = %d, want 5", got)
@@ -112,7 +109,6 @@ func TestAdaptiveGradientTrimAndIdleDecay(t *testing.T) {
 		t.Fatalf("last reason = %q, want %q", st.LastEvent.Reason, ScaleGradient)
 	}
 	clk.Advance(100 * time.Millisecond)
-	// Low utilization (< 30%: 1 inflight out of 5) triggers idle decay.
 	for range 6 {
 		runBatchWithClock(t, lim, clk, 1, 10*time.Millisecond, OutcomeOK)
 	}
@@ -129,7 +125,6 @@ func TestAdaptiveIdleDecayAfterMaxSaturation(t *testing.T) {
 	lim := NewAdaptiveLimiter(AdaptiveConfig{
 		Min: 2, Initial: 6, Max: 6, Cooldown: 10 * time.Millisecond, Now: clk.Now,
 	})
-	// Saturate at Max=6 (no ScaleUp occurs), then drop to 1 inflight; idle decay must still trigger.
 	runBatchWithClock(t, lim, clk, 6, 10*time.Millisecond, OutcomeOK)
 	clk.Advance(50 * time.Millisecond)
 	for range 6 {

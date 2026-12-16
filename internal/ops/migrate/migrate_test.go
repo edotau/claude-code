@@ -64,7 +64,6 @@ func seedClaudeHome(t *testing.T, env Env) {
 // checkAntigravityPlugin asserts the applied plugin: its manifest, the prefixed agent and the promoted command.
 func checkAntigravityPlugin(t *testing.T, pluginDir string) {
 	t.Helper()
-	// Check plugin.json parses.
 	rawPlugin, err := os.ReadFile(filepath.Join(pluginDir, "plugin.json"))
 	if err != nil {
 		t.Fatalf("missing plugin.json: %v", err)
@@ -74,7 +73,6 @@ func checkAntigravityPlugin(t *testing.T, pluginDir string) {
 		t.Fatalf("invalid plugin.json: %s", rawPlugin)
 	}
 
-	// Check reserved agent name "research" was prefixed to "claude-research" with mapped tools.
 	rawAgent, err := os.ReadFile(filepath.Join(pluginDir, "agents", "claude-research.md"))
 	if err != nil {
 		t.Fatalf("expected prefixed agent claude-research.md: %v", err)
@@ -84,7 +82,6 @@ func checkAntigravityPlugin(t *testing.T, pluginDir string) {
 		t.Fatalf("unexpected antigravity agent:\n%s", agentText)
 	}
 
-	// Check command was promoted to skill.
 	if _, err := os.Stat(filepath.Join(pluginDir, "skills", "review", "SKILL.md")); err != nil {
 		t.Fatalf("expected promoted command skill review/SKILL.md: %v", err)
 	}
@@ -94,7 +91,6 @@ func TestClaudeToAntigravityPlanApplyRollback(t *testing.T) {
 	env := testEnv(t)
 	seedClaudeHome(t, env)
 
-	// Discover should find Claude items.
 	inv, err := Discover(env, Options{Scope: ScopeUser})
 	if err != nil {
 		t.Fatalf("Discover failed: %v", err)
@@ -103,7 +99,6 @@ func TestClaudeToAntigravityPlanApplyRollback(t *testing.T) {
 		t.Fatalf("unexpected inventory: %+v", inv)
 	}
 
-	// Plan Claude -> Antigravity plugin.
 	plan, err := Plan(env, Options{
 		From:       []Vendor{VendorClaude},
 		To:         []Vendor{VendorAntigravity},
@@ -117,7 +112,6 @@ func TestClaudeToAntigravityPlanApplyRollback(t *testing.T) {
 		t.Fatal("expected planned ops for antigravity")
 	}
 
-	// Apply and verify outputs.
 	backupRoot := filepath.Join(t.TempDir(), "backups")
 	res, err := Apply(plan, backupRoot)
 	if err != nil {
@@ -127,7 +121,6 @@ func TestClaudeToAntigravityPlanApplyRollback(t *testing.T) {
 
 	checkAntigravityPlugin(t, pluginDir)
 
-	// Rollback should remove newly created plugin files.
 	if err := Rollback(res.BackupDir); err != nil {
 		t.Fatalf("Rollback failed: %v", err)
 	}
@@ -148,7 +141,6 @@ description = "Draft commit"
 prompt = "Summarize {{args}} as a commit message."
 `)
 
-	// Codex + Gemini -> Claude.
 	plan, err := Plan(env, Options{
 		From: []Vendor{VendorCodex, VendorGemini},
 		To:   []Vendor{VendorClaude},
@@ -195,7 +187,6 @@ func TestCursorRulesToAntigravityGlobExpansionAndCap(t *testing.T) {
 		t.Fatalf("expected expanded prefixed globs, got:\n%s", out)
 	}
 
-	// Oversized rule (>24 KB) must report loss.Unsupported and not truncate.
 	big := Rule{Source: VendorClaude, Name: "huge", Trigger: TriggerAlwaysOn, Body: strings.Repeat("a", 25*1024)}
 	outBig, lostBig := RenderRule(VendorAntigravity, big)
 	if len(outBig) != 0 || len(lostBig) != 1 || lostBig[0].Kind != loss.Unsupported {

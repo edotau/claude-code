@@ -71,7 +71,6 @@ func TestReconcileRebuildPreservesSequenceGeneratedFTSAndTriggers(t *testing.T) 
 		t.Fatalf("Inspect = (%+v, %v), want InSync=true", rep, err)
 	}
 
-	// Verify sqlite_sequence preserved (> 2) and retained trigger still fires on new insert.
 	res, err := db.ExecContext(ctx, "INSERT INTO docs (title, body, kind) VALUES ('Gamma', 'fresh-feedback', 'feedback')")
 	if err != nil {
 		t.Fatalf("insert post-rebuild: %v", err)

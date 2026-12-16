@@ -9,8 +9,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/memo"
 )
 
-// openBenchGraphBank seeds a realistic bank: 150 active notes with wikilinks/code links plus 1,500 archive records
-// so full-table scans over docs immediately show up in benchmark latency and allocations.
+// openBenchGraphBank seeds 150 linked active notes and 1,500 archive records so full-table scans show in benchmarks.
 func openBenchGraphBank(b *testing.B) *Store {
 	b.Helper()
 	ctx := b.Context()

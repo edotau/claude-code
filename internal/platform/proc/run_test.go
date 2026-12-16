@@ -23,7 +23,6 @@ func TestRunAndLivenessGuards(t *testing.T) {
 	if err == nil || res.ExitCode != -1 {
 		t.Fatalf("Run(missing) = (%+v, %v), want ExitCode -1 and error", res, err)
 	}
-	// Self-exec with -test.run=^$ exercises Run stdout and exit handling without external CLI tools.
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatalf("os.Executable: %v", err)

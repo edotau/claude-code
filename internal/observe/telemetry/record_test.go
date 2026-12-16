@@ -47,7 +47,6 @@ func TestRecorderRoundTripAndSummarize(t *testing.T) {
 	if err != nil || len(got) != 2 {
 		t.Fatalf("Summarize = (%+v, %v), want 2 summaries", got, err)
 	}
-	// Summaries are sorted by Kind/Name/SubKind/Model: "dispatch" precedes "hook".
 	if got[0].Kind != "dispatch" || got[0].Errors != 1 || got[0].Model != "m1" {
 		t.Fatalf("dispatch summary = %+v", got[0])
 	}

@@ -18,7 +18,7 @@ func TestConnectStdioSurvivesHandshakeCancel(t *testing.T) {
 	}
 	connCtx, cancel := context.WithTimeout(t.Context(), cfg.EffectiveTimeout())
 	sess, err := Connect(connCtx, cfg)
-	cancel() // Canceling handshake ctx must not kill the live stdio subprocess.
+	cancel()
 	if err != nil {
 		t.Fatalf("Connect(stdio): %v", err)
 	}

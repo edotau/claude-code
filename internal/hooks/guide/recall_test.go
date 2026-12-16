@@ -67,7 +67,6 @@ func TestGuideRecallAndSessionDedup(t *testing.T) {
 	if err != nil || dec.Action != event.ActionContext || !strings.Contains(dec.AdditionalContext, "Alpha Rule") || len(dec.AdditionalContext) > opts.MaxBytes {
 		t.Fatalf("first recall = %+v, %v; want bounded context containing Alpha Rule", dec, err)
 	}
-	// Repeat calls in the same session (including a fresh handler) skip seen sections; other sessions still match.
 	if dec, err := h.Handle(ctx, prompt); err != nil || dec.Action != event.ActionAllow {
 		t.Fatalf("repeat recall = %+v, %v; want allow after dedup", dec, err)
 	}
@@ -117,7 +116,7 @@ func TestGuideInstructionsLoadedSuppressesCoreRecall(t *testing.T) {
 
 func seedCoreAndSkillIndex(t *testing.T, root string, manifest instruction.Manifest) string {
 	t.Helper()
-	skillDir := filepath.Join(root, "rules") // word matches on a prompt recall rules only
+	skillDir := filepath.Join(root, "rules")
 	if err := os.MkdirAll(skillDir, 0o755); err != nil {
 		t.Fatal(err)
 	}

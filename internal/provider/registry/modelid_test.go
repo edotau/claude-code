@@ -15,7 +15,7 @@ func TestServedModelMappingsRoundTrip(t *testing.T) {
 		catalog, served route.ModelID
 	}{
 		{dots, "claude-opus-5-5", "claude-opus-5.5"},
-		{dots, "model-3-5-1", "model-3.5.1"}, // adjacent separators share a digit
+		{dots, "model-3-5-1", "model-3.5.1"},
 		{dots, "o4-mini", "o4-mini"},
 		{prefix, "claude-opus-5-5", "ws-claude-opus-5-5"},
 		{ProviderSpec{}, "plain", "plain"},

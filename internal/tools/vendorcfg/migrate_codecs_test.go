@@ -65,7 +65,6 @@ API_KEY = "${MY_API_KEY:-fallback}"
 
 	checkAntigravityServers(t, out)
 
-	// Reverse direction: antigravity -> codex should recover bearer_token_env_var and env_http_headers.
 	backTOML, _, err := reg.Convert("antigravity", "codex", out, nil)
 	if err != nil {
 		t.Fatalf("Convert antigravity->codex failed: %v", err)

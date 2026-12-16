@@ -1,7 +1,6 @@
 schema: 1
 tool: git
 rules:
-  # Keep rules first: first match wins.
   - id: git.commit
     description: A commit is never wrapped.
     match: {subcommand: [commit]}
@@ -41,7 +40,6 @@ rules:
     action: keep
     reason: rtk drops the flag, so the file is never written
 
-  # Wrap rules: last match wins.
   - id: git.read
     description: Compact status, log, diff, show and the other subcommands rtk summarizes.
     match:

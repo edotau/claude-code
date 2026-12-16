@@ -26,7 +26,6 @@ func newTrainRepo(t *testing.T) trainRepo {
 	t.Helper()
 	f := trainRepo{root: t.TempDir(), config: t.TempDir()}
 	f.repo, f.state = filepath.Join(f.root, "repo"), filepath.Join(f.config, "state")
-	// Git subprocesses must not inherit a caller's index, identity, config, hooks or repository selection.
 	for _, entry := range os.Environ() {
 		key, value, _ := strings.Cut(entry, "=")
 		if strings.HasPrefix(key, "GIT_") {
@@ -152,7 +151,6 @@ func TestTrainBisectsGateFailure(t *testing.T) {
 	f := newTrainRepo(t)
 	good := f.enqueue(t, "good", "good.txt", false)
 	bad := f.enqueue(t, "bad", "broken.txt", false)
-	// The base and good lane pass; only a tree containing the bad lane fails this shell builtin.
 	result := f.run(t, "test ! -e broken.txt")
 	if len(result.Landed) != 1 || len(result.Ejected) != 1 {
 		t.Fatalf("bisected result = %+v", result)
@@ -199,7 +197,6 @@ func assertLedger(t *testing.T, f trainRepo, want []subagents.LandReceipt) {
 	t.Helper()
 	byPath := map[string][]subagents.LandReceipt{}
 	for _, receipt := range want {
-		// Use each receipt's UTC month so crossing a month boundary cannot make the test flaky.
 		path := filepath.Join(f.state, "lanes", "repo", "landed-"+receipt.At.UTC().Format("200601")+".jsonl")
 		byPath[path] = append(byPath[path], receipt)
 	}

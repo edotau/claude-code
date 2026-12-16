@@ -27,7 +27,6 @@ func TestTokenDualClockExpiry(t *testing.T) {
 	if tok.Valid(base.Add(9*time.Minute+30*time.Second), time.Minute) {
 		t.Fatal("expected token invalid within 1m skew")
 	}
-	// Wall clock rolled backward: monotonic clock must still catch expiry when ttl elapsed.
 	tok.ExpiresAt = base.Add(24 * time.Hour)
 	if tok.Valid(base.Add(10*time.Minute), time.Minute) {
 		t.Fatal("expected monotonic ttl check to expire token despite future wall-clock ExpiresAt")

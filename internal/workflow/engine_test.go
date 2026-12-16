@@ -99,7 +99,6 @@ func TestEngineAgentAndFanOut(t *testing.T) {
 }
 
 func TestRunLoopConvergenceUntilAndNoProgress(t *testing.T) {
-	// 1. Stops via until expression on iteration 2 when review.converged flips true.
 	doc, handlers := workflow.DAG("rev", workflow.DocStep{
 		Key: "review",
 		Handler: func(_ context.Context, _ skilldoc.Stage, vars workflow.Vars) (any, error) {
@@ -112,7 +111,6 @@ func TestRunLoopConvergenceUntilAndNoProgress(t *testing.T) {
 	if err != nil || rep.Loop == nil || rep.Loop.Iterations != 2 || rep.Loop.Exit != status.LoopUntil {
 		t.Fatalf("doc loop converged = %+v, %v", rep, err)
 	}
-	// 2. Stops early via until expression on open_count.
 	doc2, h2 := workflow.DAG("rev-until", workflow.DocStep{
 		Key: "review",
 		Handler: func(_ context.Context, _ skilldoc.Stage, vars workflow.Vars) (any, error) {
@@ -125,7 +123,6 @@ func TestRunLoopConvergenceUntilAndNoProgress(t *testing.T) {
 	if err != nil || rep2.Loop == nil || rep2.Loop.Iterations != 3 || rep2.Loop.Exit != status.LoopUntil {
 		t.Fatalf("doc loop until = %+v, %v", rep2, err)
 	}
-	// 3. Stops early on unchanged when patch_id repeats across rounds.
 	doc3, h3 := workflow.DAG("rev-stall", workflow.DocStep{
 		Key: "review",
 		Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
@@ -413,7 +410,6 @@ func verifyFailFastForksAndWaitDrain(t *testing.T) {
 		t.Fatalf("ParallelFailFast err = %v, want only root failure without sibling cancel noise", err)
 	}
 	<-siblingCanceled
-	// Wait() without draining Chunks() on a tiny buffer=1 must never deadlock.
 	sDoc, sh := workflow.DAG("drain",
 		workflow.DocStep{Key: "s1", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			return map[string]any{"a": 1}, nil
@@ -509,7 +505,6 @@ func TestFanOutFailFastSkipsQueuedSlices(t *testing.T) {
 
 func verifyParallelCanceledFanOut(t *testing.T) {
 	t.Helper()
-	// A sibling fan_out canceled under ParallelFailFast must not leak context.Canceled into top-level err.
 	fanStarted := make(chan struct{})
 	parDoc := &skilldoc.Doc{
 		Name: "par-fan-ff",
@@ -557,7 +552,6 @@ func TestRunStreamParentCancelUnblocksFullBuffer(t *testing.T) {
 		}},
 	)
 	stream := (&workflow.Engine{Builtins: h}).RunStream(ctx, doc, nil, nil, workflow.WithBufferSize(1))
-	// Cancel parent ctx without reading Chunks() or calling stream.Cancel(); Wait() must return promptly.
 	cancel()
 	if _, err := stream.Wait(); err == nil {
 		t.Fatal("canceled RunStream returned nil error")

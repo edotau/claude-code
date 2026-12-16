@@ -55,7 +55,7 @@ func TestSpilloverRetriesOnFallbackProfileAfterRateLimit(t *testing.T) {
 	var seenProfiles []string
 	r, err := New(Config{
 		Slots:    2,
-		Cooldown: -1, // skip real sleep in unit test
+		Cooldown: -1,
 		Spillover: func(_ context.Context, failed route.Overlay, _ status.ErrorKind) (route.Overlay, bool) {
 			if failed.Profile == "dev" {
 				failed.Profile = "qa"

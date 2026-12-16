@@ -18,7 +18,7 @@ import (
 
 func TestCaptureScrubsBeforeTruncationAndHashing(t *testing.T) {
 	secrets := []string{"opaque-hook-fixture-445566", "opaque-hook-fixture-778899"}
-	prefix := strings.Repeat("a", maxLearning-12) // The raw secret straddles the truncation boundary.
+	prefix := strings.Repeat("a", maxLearning-12)
 	wantText := prefix + "[REDACTED]-…"
 	sum := sha256.Sum256([]byte("NOTE\x00" + wantText))
 	wantHash := hex.EncodeToString(sum[:])[:16]
@@ -45,7 +45,6 @@ func TestCaptureScrubsBeforeTruncationAndHashing(t *testing.T) {
 					t.Fatal("registered secret persisted")
 				}
 			}
-			// Different raw secrets yield the same scrubbed text and therefore the same deduplication hash.
 			input = captureInput(t, prefix+secrets[1]+"-after-boundary")
 			if n, err := h.capture(input); err != nil || n != 0 {
 				t.Fatalf("scrubbed duplicate capture = %d, %v; want zero", n, err)
@@ -111,7 +110,7 @@ func assertPrivateCandidate(t *testing.T, path string, raw []byte, text, hash st
 	}
 	wantMode := os.FileMode(0o600)
 	if runtime.GOOS == "windows" {
-		wantMode = 0o666 // Windows exposes the writable bit, not POSIX owner/group permissions.
+		wantMode = 0o666
 	}
 	if info.Mode().Perm() != wantMode {
 		t.Fatalf("candidates mode = %04o; want %04o", info.Mode().Perm(), wantMode)

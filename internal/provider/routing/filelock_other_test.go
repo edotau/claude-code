@@ -37,13 +37,14 @@ func closedInventory() reach.Inventory {
 	}}
 }
 
+// planCase: hops are "<role> <route>" in dispatch order, skips sorted "<gate> <route>", reason a RoutePlan.Reason part.
 type planCase struct {
 	name    string
 	overlay route.Overlay
 	edit    func(*pick.Input)
-	hops    []string // "<role> <route>" in dispatch order
-	skips   []string // "<gate> <route>", sorted
-	reason  string   // substring of RoutePlan.Reason
+	hops    []string
+	skips   []string
+	reason  string
 	wantErr error
 }
 

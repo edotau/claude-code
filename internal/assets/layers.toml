@@ -3,11 +3,7 @@ module = "github.com/edotau/claude-code"
 tests  = "same"
 ignore = ["mods/**", "container/**", "plans/**", "memory/**", "state/**"]
 
-# Lowest first (ranks 0-13; matches plans/claude-code/archive/2026-12-04-directory-structure.md).
-# A layer may import any layer above it in this file, never one below it.
-# Layers omit `rank` to take prev+1 (starting at 0); `main-slim` sets `rank = 13`
-# so all three binaries share rank 13 while remaining isolated from one another.
-
+# Layers run lowest first (ranks 0-13) and import only layers above them; `main-slim` pins rank 13.
 [[layer]]
 name     = "platform"
 dirs     = ["internal/platform/*/**", "internal/assets/**"]
@@ -334,9 +330,7 @@ dirs  = ["cmd/hookd/**", "cmd/rtkwrap/**"]
 about = "slim standalone binaries (.hookd <= 27 MiB, .rtkwrap < 5 ms) that never link cli or vendor SDKs"
 reach = "any-lower"
 
-# Surfaces: consumers the import graph cannot see. `graph impact` lists a row when a target or a changed file
-# matches `when`; the row names the files to check, the commands to run and why. A report, never a gate (R40).
-
+# Surfaces list consumers the import graph cannot see; `graph impact` reports a row whose `when` matches (never a gate).
 [[surface]]
 name   = "agent-views"
 when   = ["internal/dispatch/**", "internal/core/subagents/**", "internal/core/event/stream.go",

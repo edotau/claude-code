@@ -58,7 +58,6 @@ func TestSyncAllIncrementalWire(t *testing.T) {
 	if all[0].Spend.USDMicros != 10_000 || all[1].Spend.USDMicros != 0 || all[1].Spend.ShadowMicros != 50_000 {
 		t.Fatalf("unexpected wire spend normalization: %+v, %+v", all[0].Spend, all[1].Spend)
 	}
-	// Second run with unchanged file and cursor does no work; appending one line imports only the delta.
 	stats, err = usageimport.SyncAll(ctx, norms, func(p string) usageimport.Cursor { return cursors[p] }, save)
 	if err != nil || stats.FilesUpdated != 0 || stats.RowsImported != 0 {
 		t.Fatalf("repeat SyncAll = (%+v, %v), want no updates", stats, err)

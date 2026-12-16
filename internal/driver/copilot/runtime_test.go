@@ -11,7 +11,6 @@ import (
 
 func TestCachedRuntimeVersionSelection(t *testing.T) {
 	tmp := t.TempDir()
-	// Isolate cacheRoots from host user directories so only test fixtures are scanned.
 	t.Setenv("HOME", tmp)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(tmp, "xdg"))
 	cacheRoot := filepath.Join(tmp, "cache")

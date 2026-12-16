@@ -113,7 +113,6 @@ func verifyRegistryCacheAndEviction(t *testing.T) {
 	if err != nil || readCalls.Load() != 1 || out2["nested"].(map[string]any)["v"] != 1 {
 		t.Fatalf("cache miss or aliasing: calls=%d out2=%v err=%v", readCalls.Load(), out2, err)
 	}
-	// Filling maxEntries=2 with b and c evicts the oldest entry (a).
 	for _, q := range []string{"b", "c", "a"} {
 		if _, err := reg.CallTool(ctx, "demo.read", map[string]any{"q": q}); err != nil {
 			t.Fatalf("read %s: %v", q, err)

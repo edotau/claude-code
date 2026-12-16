@@ -11,7 +11,7 @@ import (
 
 func TestConfigCheckValidatesSettingsAndRoster(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", dir) // no machine fragment: the frozen settings are the template alone
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), assets.SettingsTemplate(), 0o600); err != nil {
 		t.Fatal(err)
 	}

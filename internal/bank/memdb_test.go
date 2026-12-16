@@ -169,7 +169,7 @@ func TestReindexMovePreservesRowAndMetadata(t *testing.T) {
 		bankInt(t, s, "SELECT count(*) FROM docs WHERE path = 'cache.md'") != 0 {
 		t.Fatal("move lost links or retained the old path")
 	}
-	indexText(t, s, true) // MEMORY.md folds repo rows to a count; the full render still lists each one
+	indexText(t, s, true)
 	idx, err := s.Index(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -188,7 +188,7 @@ func TestReindexDeletesBothEqualContentNotes(t *testing.T) {
 	}
 	putNote(t, s, "keep.md", "---\nname: Keep\ndescription: survives\n---\nUnrelated.\n")
 	reindexBank(t, s, 3, 3, 0, 0)
-	indexText(t, s, true) // MEMORY.md folds repo rows to a count; the full render still lists each one
+	indexText(t, s, true)
 	idx, err := s.Index(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -202,7 +202,6 @@ func TestReindexDeletesBothEqualContentNotes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Astra M4: a hash may own multiple vanished paths; deleting just one leaves a ghost note.
 	reindexBank(t, s, 1, 0, 0, 2)
 	if bankInt(t, s, "SELECT count(*) FROM docs") != 1 ||
 		bankInt(t, s, "SELECT count(*) FROM docs WHERE path IN ('first.md', 'second.md')") != 0 ||
@@ -297,5 +296,5 @@ func TestWriteIndexRepoSectionsAndNoRewrite(t *testing.T) {
 	if err != nil || !info.ModTime().Equal(stamp) {
 		t.Fatalf("unchanged MEMORY.md was rewritten: %v", err)
 	}
-	reindexBank(t, s, 3, 0, 0, 0) // MEMORY.md is generated output, never another indexed note.
+	reindexBank(t, s, 3, 0, 0, 0)
 }

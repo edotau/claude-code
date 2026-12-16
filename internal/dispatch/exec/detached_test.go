@@ -43,7 +43,6 @@ func TestRecordPersistsAnswerWithConfigurableCap(t *testing.T) {
 	t.Run("clipped on utf8 rune boundary over cap", func(t *testing.T) {
 		MaxRecordAnswerBytes = 5
 		dir := t.TempDir()
-		// "abc" (3 bytes) + "é" (2 bytes) + "é" (2 bytes) => cap 5 keeps "abcé".
 		sess := newFake(subagents.Completion{Status: status.DispatchOK, Answer: "abcéé"})
 		sup := New(dir, fakeDriver{session: sess}, nil)
 		id := ids.DispatchID("20261207T224601.000-claude")
@@ -118,7 +117,6 @@ func TestDetachedManagerCancelAndCrashSettle(t *testing.T) {
 	dir := t.TempDir()
 	mgr := NewDetachedManager("/bin/sh", dir)
 
-	// Crash without terminal record -> settled as lost immediately on exit.
 	crashID := ids.DispatchID("20261207T224800.000-claude")
 	crashRec := filepath.Join(dir, string(crashID)+".json")
 	crashScript := `printf '{"schema":2,"id":"` + string(crashID) + `","status":"running"}' > "` + crashRec + `"; exit 2`
@@ -132,7 +130,6 @@ func TestDetachedManagerCancelAndCrashSettle(t *testing.T) {
 		t.Fatalf("crash snap = %+v, err = %v; want lost", snap, err)
 	}
 
-	// Live sleep -> Cancel terminates it and settles promptly.
 	cancelID := ids.DispatchID("20261207T224801.000-claude")
 	if _, err := mgr.Start(context.Background(), daemon.DetachedStart{
 		ID: cancelID, Agent: route.AgentClaude, Workdir: dir, Args: []string{"-c", "sleep 30"},

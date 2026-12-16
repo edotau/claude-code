@@ -43,7 +43,6 @@ func TestPlanApplyRevertRoundTripAndGuards(t *testing.T) {
 		t.Fatalf("expected removed key 'old' to be absent: %v", tree)
 	}
 
-	// Applying a stale plan after the file has changed must fail.
 	if _, err := Apply(plan, ApplyOptions{}); err == nil {
 		t.Fatal("stale Apply succeeded, want error")
 	}

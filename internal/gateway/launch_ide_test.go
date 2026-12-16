@@ -495,12 +495,10 @@ func TestCodexIDEExtensionsAndUserDir(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(donorExt, "extensions.json"),
 		[]byte(`[{"identifier":{"id":"openai.chatgpt"},"relativeLocation":"openai.chatgpt-26.1209.0-darwin-arm64"}]`), 0o600)
 
-	// Direct reuse when primary already contains openai.chatgpt.
 	gotDirect, err := ensureCodexIDEExtensions(t.TempDir(), donorExt, []string{primaryExt})
 	if err != nil || gotDirect != donorExt {
 		t.Fatalf("direct ensureCodexIDEExtensions = (%q, %v), want %q", gotDirect, err, donorExt)
 	}
-	// Merged directory when bridging from donor into primary IDE.
 	merged, err := ensureCodexIDEExtensions(t.TempDir(), primaryExt, []string{donorExt})
 	if err != nil {
 		t.Fatalf("merged ensureCodexIDEExtensions: %v", err)
@@ -512,7 +510,6 @@ func TestCodexIDEExtensionsAndUserDir(t *testing.T) {
 	if err != nil || !strings.Contains(string(manifest), `"openai.chatgpt"`) || !strings.Contains(string(manifest), `"golang.go"`) {
 		t.Fatalf("merged extensions.json mismatch: err=%v body=%s", err, manifest)
 	}
-	// User dir splices chatgpt.openOnStartup while keeping existing settings.
 	srcData := filepath.Join(root, "Code")
 	_ = os.MkdirAll(filepath.Join(srcData, "User"), 0o755)
 	_ = os.WriteFile(filepath.Join(srcData, "User", "settings.json"), []byte("{\n  // keep\n  \"editor.fontSize\": 13\n}\n"), 0o600)

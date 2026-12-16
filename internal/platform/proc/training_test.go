@@ -35,7 +35,6 @@ func TestTrainingHoldLifecycleAndOwnerGuard(t *testing.T) {
 		t.Fatalf("ActiveTrainingHold = (%+v, %v), want active %q", got, ok, hold.Summary())
 	}
 
-	// Mismatched PID must not clobber a different live owner.
 	if released, err := proc.ReleaseTrainingHold(path, pid+1); err == nil || released {
 		t.Fatalf("ReleaseTrainingHold(other pid) = (%v, %v), want (false, err)", released, err)
 	}
@@ -72,7 +71,6 @@ func TestActiveTrainingHoldExpiresStaleTokenWithoutMutatingDisk(t *testing.T) {
 	if _, ok := proc.ActiveTrainingHold(path); ok {
 		t.Fatal("ActiveTrainingHold(stale token) = true, want false")
 	}
-	// Read-only invariant: ActiveTrainingHold must not remove stale files from disk.
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("stale hold file was removed on read: %v", err)
 	}

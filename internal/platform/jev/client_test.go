@@ -178,7 +178,6 @@ func TestClientHealth(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// Exercise localhost dialing against the local httptest server too.
 	localhostEndpoint := strings.Replace(srv.URL, "127.0.0.1", "localhost", 1) + "/v1/systemone"
 	client, err := NewClient(localhostEndpoint, time.Second)
 	if err != nil {

@@ -30,7 +30,6 @@ func TestRollupFiltersAndTotals(t *testing.T) {
 		}
 	}
 
-	// Mixed billing sums to unknown; only api rows contribute real spend.
 	_, spend, err := st.Totals(ctx, Filter{})
 	if err != nil {
 		t.Fatalf("Totals: %v", err)

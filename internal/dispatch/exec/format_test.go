@@ -43,7 +43,6 @@ func TestFormatTouchedOnlyFormatsDispatchEdits(t *testing.T) {
 	}
 	ctx := context.Background()
 	r.dirtySnap = analyze.SnapshotDirty(ctx, repo)
-	// Simulate a dispatched agent creating a new messy Go file during its run.
 	newFile := filepath.Join(repo, "new.go")
 	if err := os.WriteFile(newFile, []byte("package p\nfunc   Added( a int )int{return a+1}\n"), 0o644); err != nil {
 		t.Fatal(err)

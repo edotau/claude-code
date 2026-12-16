@@ -1,5 +1,4 @@
-# Rules for every tool. Keep rules here run before each tool's own keep rules; first match wins.
-# Wrap rules here must name their tools in match.command; they stand for tools that need no file of their own.
+# Rules for every tool: keep rules run first (first match wins); wrap rules name their tools, last match wins.
 schema: 1
 tool: any
 rules:
@@ -23,7 +22,6 @@ rules:
     action: keep
     reason: rtk would summarize output a program parses
 
-  # Wrap rules: last match wins (rtk's table order). Pipe safety follows `rtk rewrite` 1.1.0 on each tool.
   - id: any.compact-producer
     description: Tools rtk compacts, also as the first command of a pipeline.
     match: {command: [wc, tree, du, df, ps, diff, golangci-lint]}

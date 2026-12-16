@@ -71,7 +71,6 @@ func TestSplitFindingsWithOverlapDirectAndGraphPromotion(t *testing.T) {
 		t.Fatalf("unexpected split details: async=%+v files=%v overlaps=%+v", split.Async, split.OverlappingFiles, split.Overlaps)
 	}
 
-	// Querier errors fail open while still preserving direct file intersection.
 	errQ := &stubOverlapQuerier{err: errors.New("graph unavailable")}
 	failOpen := SplitFindingsWithOverlap(t.Context(), OverlapInput{
 		Enabled:   true,

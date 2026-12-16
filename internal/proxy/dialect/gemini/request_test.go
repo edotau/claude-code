@@ -35,7 +35,6 @@ func TestRequestRoundTripAndToolIdentity(t *testing.T) {
 	if got.ToolChoice == nil || got.ToolChoice.Name != "lookup" || got.Thinking == nil || got.Thinking.BudgetTokens != 512 || got.Thinking.Effort != route.EffortMedium {
 		t.Fatalf("decoded choice/thinking mismatch: %+v %+v", got.ToolChoice, got.Thinking)
 	}
-	// Omitted functionCall/functionResponse IDs are synthesized and correlated in conversation order.
 	noID := `{"contents":[{"role":"model","parts":[{"functionCall":{"name":"fn","args":{}}}]},{"role":"user","parts":[{"functionResponse":{"name":"fn","response":{"ok":true}}}]}]}`
 	synth, rep, err := c.DecodeRequest([]byte(noID))
 	if err != nil || synth.Messages[0].Parts[0].ToolCallID == "" || synth.Messages[0].Parts[0].ToolCallID != synth.Messages[1].Parts[0].ToolCallID || rep.Count(loss.Degraded) == 0 {
@@ -69,7 +68,6 @@ func TestFitThinkingZeroBudgetAndLevel(t *testing.T) {
 	if _, has := doc.Gen.Think["thinkingBudget"]; !has {
 		t.Fatalf("thinkingBudget unexpectedly removed from %s", out)
 	}
-	// ThinkingLevel models still convert thinkingBudget into thinkingLevel.
 	lvlIn := []byte(`{"generationConfig":{"thinkingConfig":{"thinkingBudget":4096}}}`)
 	lvlOut, lvlRep := c.FitThinking(lvlIn, route.ThinkingLevel)
 	if lvlRep.Count(loss.Degraded) == 0 || !json.Valid(lvlOut) {

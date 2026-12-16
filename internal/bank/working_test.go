@@ -231,7 +231,6 @@ func TestOpenReadOnlyContextBatchCommitAndEviction(t *testing.T) {
 	if err != nil || len(res.Hits) == 0 {
 		t.Fatalf("reloaded parent missed committed entry: %+v, err=%v", res, err)
 	}
-	// Resuming the same session in a fresh WorkingMemory must generate collision-free entry IDs.
 	_ = reloaded.Remember(t.Context(), "p1", memo.Entry{Title: "E3", Body: "resumedthree"})
 	third := NewWorkingMemory(ro, sessionDir)
 	resAll, err := third.Recall(t.Context(), memo.RecallRequest{SessionID: "p1", Limit: 10})
@@ -246,14 +245,12 @@ func verifyWorkingMemoryEviction(t *testing.T) {
 	ctx := t.Context()
 	wm := NewWorkingMemory(nil, t.TempDir())
 	wm.SetMaxSessions(2)
-	// Recalling a nonexistent session must not leak metadata into loaded/loadLocks/lastUsed.
 	_, _ = wm.Recall(ctx, memo.RecallRequest{Query: "missing", SessionID: "ghost"})
 	if len(wm.loaded) != 0 || len(wm.loadLocks) != 0 || len(wm.lastUsed) != 0 {
 		t.Fatalf("nonexistent recall leaked maps: loaded=%d locks=%d used=%d", len(wm.loaded), len(wm.loadLocks), len(wm.lastUsed))
 	}
 	_ = wm.Remember(ctx, "s1", memo.Entry{Body: "firstone"})
 	_ = wm.Remember(ctx, "s2", memo.Entry{Body: "secondone"})
-	// Touch s1 via Recall so s2 becomes the LRU victim when s3 arrives.
 	if r, _ := wm.Recall(ctx, memo.RecallRequest{Query: "firstone", SessionID: "s1"}); len(r.Hits) != 1 {
 		t.Fatalf("expected s1 hit before eviction, got %d", len(r.Hits))
 	}

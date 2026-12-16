@@ -73,7 +73,7 @@ func TestRunnerAbandonsOverBudgetHandler(t *testing.T) {
 		defer close(exited)
 		<-ctx.Done()
 		deadline <- ctx.Err()
-		<-release // Deliberately ignore cancellation until the runner has returned.
+		<-release
 		return event.HookDecision{SystemMessage: "late output must be discarded"}, nil
 	}}
 	t.Cleanup(func() {
@@ -127,7 +127,6 @@ func TestRunnerPreservesMaskedOutputForPostToolUseAndStop(t *testing.T) {
 			if wire["systemMessage"] != "output scrubbed" {
 				t.Fatalf("notification lost in wire output: %#v", wire)
 			}
-			// Stop has no hookSpecificOutput schema; its mask remains available in Result to hosted callers.
 			if ev == event.PostToolUse {
 				want := map[string]any{"hookEventName": string(ev), "updatedToolOutput": masked}
 				if !reflect.DeepEqual(wire["hookSpecificOutput"], want) {

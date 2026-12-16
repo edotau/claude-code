@@ -68,8 +68,6 @@ func TestFilterPromptHitsClassificationAndBatch(t *testing.T) {
 	if !ok {
 		t.Fatal("memory_filter contract not found")
 	}
-	// The batch cap is below this case's five outcomes, so the request and the ranking are checked on all five;
-	// the cap itself is pinned in TestFilterPromptHitsBatchCapAndFailOpen.
 	built, ok := buildFilterRequest(contract, "add safety block", "/repo", hits)
 	if !ok {
 		t.Fatal("buildFilterRequest failed")

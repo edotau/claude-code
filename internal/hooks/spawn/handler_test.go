@@ -30,7 +30,6 @@ func TestSpawnDispatchContextAndRecall(t *testing.T) {
 	if err != nil || dec.Action != event.ActionContext || !strings.Contains(dec.AdditionalContext, "decision: keep hooks advisory") {
 		t.Fatalf("SubagentStart recall = %+v, %v; want context with recall text", dec, err)
 	}
-	// Oversized recall is truncated with an ellipsis; recall errors degrade to an advisory note.
 	long := spawn.New(spawn.Options{Logger: logger, Recall: func(context.Context, event.HookInput) (string, error) {
 		return strings.Repeat("a", 1500), nil
 	}})
@@ -114,7 +113,6 @@ func TestSpawnHandbackSchema(t *testing.T) {
 			t.Errorf("%s: advisory = %q (%v), want it to mention %q", tc.name, dec.AdditionalContext, err, tc.want)
 		}
 	}
-	// A session's own Stop is not a hand-back: the same bad object stays silent there.
 	raw, _ := json.Marshal(map[string]string{"last_assistant_message": `{"status":"FINISHED"}` + "\nUNFIXED: none"})
 	if dec, _ := h.Handle(context.Background(), payload(t, event.Stop, string(raw))); dec.AdditionalContext != "" {
 		t.Errorf("Stop got a schema advisory: %q", dec.AdditionalContext)

@@ -24,7 +24,6 @@ func TestWriteAtomicCreatesParentsAndAppliesPerm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The owner-write bit is the one permission every OS reports faithfully.
 	if info.Mode().Perm()&0o200 != 0 {
 		t.Fatalf("mode = %v; want the read-only perm passed to WriteAtomic", info.Mode().Perm())
 	}
@@ -49,7 +48,6 @@ func TestWriteAtomicReplacesWholeFileAndLeavesNoStaging(t *testing.T) {
 
 func TestWriteAtomicFailureCleansStagingAndKeepsTarget(t *testing.T) {
 	dir := t.TempDir()
-	// A non-empty directory at the destination makes the final rename fail on every OS.
 	target := filepath.Join(dir, "occupied")
 	if err := os.MkdirAll(filepath.Join(target, "child"), 0o755); err != nil {
 		t.Fatal(err)

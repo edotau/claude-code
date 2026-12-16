@@ -107,7 +107,6 @@ func TestRunReviewFixDryRunReuseQueueCapAndMaxRoundDeferral(t *testing.T) {
 		t.Fatalf("second dry-run = %+v, want reused lane %s", r2, r1.Lane)
 	}
 
-	// Once round >= maxIter, non-blocking MEDIUM findings defer to techdebt while HIGH remains actionable.
 	seedReviewFixLedger(t, stateDir, repo, patchID, 3, findings)
 	r3 := runFix("--root", repo, "--dry-run", "--bar", "MEDIUM", "--max-iter", "3", "--format", "json", patchID)
 	if len(r3.Actionable) != 1 || r3.Actionable[0].ID != "f-high" || len(r3.DeferredTechdebt) != 2 {

@@ -150,7 +150,6 @@ func TestLintValidAndMalformedPlans(t *testing.T) {
 }
 
 func TestReadyFrontier(t *testing.T) {
-	// Authored prerequisites use after/blocked_by; decisions use gates.
 	src := taskBlock(`tasks:
   - {id: base, title: Base, status: done}
   - {id: client, title: Client, after: [base], gates: [D1]}

@@ -30,7 +30,6 @@ func TestStreamStateAndVerdicts(t *testing.T) {
 	if st.usage.InputTokens != 40 || st.usage.OutputTokens != 12 || st.usage.CacheReadTokens != 5 {
 		t.Fatalf("usage = %+v, want 40/12/5", st.usage)
 	}
-	// Rejected prompts and provider error stop reasons must fail with classified error kinds.
 	bad := newState()
 	bad.handle([]byte(`{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"429 rate limit exceeded"}}`), now)
 	bad.handle([]byte(`{"type":"agent_settled","aborted":false}`), now)

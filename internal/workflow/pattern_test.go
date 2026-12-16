@@ -348,13 +348,11 @@ func TestLoopTypedDoneBoundAndHooksInvariant(t *testing.T) {
 		return okCompletion(t, boxOutput{Round: in.Round + 1}, false), nil
 	}, nil, hooks)
 
-	// Loop hits bound=2 without Done -> stops at 2 with Done==false.
 	lp := workflow.Loop(workflow.Leaf[boxOutput, boxOutput](r, leafSpec("never-done")), 2)
 	res, err := lp.Run(context.Background(), workflow.Brief[boxOutput]{})
 	if err != nil || res.Done || res.Output.Round != 2 || len(res.Leaves) != 2 {
 		t.Fatalf("bound loop: done=%v round=%d leaves=%d err=%v", res.Done, res.Output.Round, len(res.Leaves), err)
 	}
-	// Failed leaf still fires Error and After hooks.
 	failStep := workflow.Leaf[boxOutput, boxOutput](r, leafSpec("fail-once"))
 	fres, _ := failStep.Run(context.Background(), workflow.Brief[boxOutput]{})
 	if fres.Status != status.ResultFailed {
