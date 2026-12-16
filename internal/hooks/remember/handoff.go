@@ -26,28 +26,29 @@ import (
 	"github.com/edotau/claude-code/internal/tools/instruction"
 )
 
-// Bounds on what one handoff reads and keeps, so a long session cannot stall the PreCompact hook.
+// Bounds on one handoff so a long session cannot stall PreCompact: tail/head transcript bytes read, runes per prompt,
+// rows per section, and the git and ctxstore spill budgets.
 const (
-	handoffTail     = 1 << 20  // transcript bytes read from the end
-	handoffHead     = 64 << 10 // transcript bytes read from the start, for the first prompt
-	handoffText     = 400      // runes kept of one prompt
-	handoffRows     = 20       // rows kept per section
+	handoffTail     = 1 << 20 
+	handoffHead     = 64 << 10
+	handoffText     = 400     
+	handoffRows     = 20      
 	handoffGitWait  = 300 * time.Millisecond
-	handoffSpill    = 120 * time.Millisecond // budget to store the full text of a cut prompt in ctxstore
+	handoffSpill    = 120 * time.Millisecond
 	handoffsDir     = "handoffs"
 	compactionsFile = "compactions.jsonl"
 )
 
-// handoffFacts is what a compaction handoff is built from; text fields are already scrubbed.
+// handoffFacts is what a compaction handoff is built from; text fields are scrubbed, commits run oldest first.
 type handoffFacts struct {
 	session, task, latest          string
 	files, discoveries, done, next []string
-	commits                        []string // made since the session began, oldest first
+	commits                        []string
 	recalled, guidance             []string
-	spilled                        []string // ctx_search pointers: recent ctxstore sources and cut prompts
+	spilled                        []string
 	branch, head, trigger, repo    string
-	host                           string        // the machine whose ctxstore holds the spilled rows
-	agent                          route.AgentID // the CLI whose next session loads this handoff
+	host                           string       
+	agent                          route.AgentID
 	provider                       route.ProviderID
 	continues                      string
 	owner                          ids.TaskRef
@@ -171,7 +172,7 @@ func (h *handler) collectHandoff(ctx context.Context, in event.HookInput) handof
 		firstPrompt = first[0]
 		f.task = scrub(firstPrompt)
 	}
-	rows := transcriptRows(fsx.Tail(in.TranscriptPath, handoffTail)) // parsed once: the tail is the costly read
+	rows := transcriptRows(fsx.Tail(in.TranscriptPath, handoffTail))
 	if prompts := typedPrompts(rows); len(prompts) > 0 {
 		latestPrompt = prompts[len(prompts)-1]
 		f.latest = scrub(latestPrompt)
@@ -187,7 +188,7 @@ func (h *handler) collectHandoff(ctx context.Context, in event.HookInput) handof
 	}
 	var commits []string
 	f.branch, f.head, f.dirty, commits = gitState(ctx, in.CWD, sessionStart(head))
-	slices.Reverse(commits) // git lists newest first; every section reads oldest to newest
+	slices.Reverse(commits)
 	f.commits = commits
 	f.recalled, f.guidance = h.recalledPointers(in.SessionID)
 	f.spilled = h.ctxStorePointers(in.SessionID)
@@ -196,12 +197,11 @@ func (h *handler) collectHandoff(ctx context.Context, in event.HookInput) handof
 	return f
 }
 
-// spillCutPrompts stores the scrubbed full text of a prompt the handoff cut, so the next session can read it with
-// ctx_search; a store that does not answer leaves the cut text as it was (R40: the handoff never waits or fails).
+// spillCutPrompts stores the scrubbed full text of a cut prompt for ctx_search; an unanswering store changes nothing.
 func (h *handler) spillCutPrompts(ctx context.Context, in event.HookInput, f *handoffFacts, first, latest string) {
 	full := func(s string) string { return strings.TrimSpace(h.opts.Scrubber.String(s)) }
 	cut := func(s string) bool {
-		line := h.opts.Scrubber.String(oneLine(s)) // the same text collectHandoff truncated
+		line := h.opts.Scrubber.String(oneLine(s))
 		return line != "" && textx.Truncate(line, handoffText) != line
 	}
 	firstCut, latestCut := cut(first), cut(latest) && latest != first
@@ -292,7 +292,7 @@ func (f *handoffFacts) addTagged(tag, text string) {
 		f.done = appendUnique(f.done, text)
 	case "NEXT":
 		f.next = appendUnique(f.next, text)
-	default: // NOTE and BUG
+	default:
 		f.discoveries = appendUnique(f.discoveries, text)
 	}
 }
@@ -306,13 +306,12 @@ func HandoffExample() string {
 		agent: "<claude|codex|copilot|gemini|opencode>", branch: "<branch>", head: "<sha>", trigger: "<auto|manual>",
 		recalled: []string{"<recalled note path>"}, guidance: []string{"<guidance section id>"},
 		spilled: []string{"ctx_search:<spill path> (<kind>, <size>)"}, host: "<host>",
-		at: time.Date(2006, 1, 2, 15, 4, 5, 0, time.UTC), // fixed, so the generated template never drifts by date
+		at: time.Date(2006, 1, 2, 15, 4, 5, 0, time.UTC),
 	})
 }
 
 func renderHandoff(f handoffFacts) string {
 	var b strings.Builder
-	// Comments, not frontmatter, so the handoff stays a record and out of recall.
 	b.WriteString(memo.HandoffHeader{
 		Agent: f.agent, Target: memo.HandoffTarget{Agent: f.agent, Provider: f.provider}, Status: memo.HandoffOpen,
 		Continues: f.continues, Owner: f.owner, Session: f.session, Repo: f.repo,
@@ -331,13 +330,11 @@ func renderHandoff(f handoffFacts) string {
 	section("Files", f.files)
 	section("Discoveries", f.discoveries)
 	section("Recalled", append(slices.Clone(lastRows(f.recalled, handoffRows)), lastRows(f.guidance, handoffRows)...))
-	// Spills get their own section so ctxstore pointers never push recalled notes out of the Recalled cap.
 	spilledTitle := "Spilled"
 	if f.host != "" {
 		spilledTitle += " (ctxstore on " + f.host + ")"
 	}
 	section(spilledTitle, f.spilled)
-	// Commits and decisions are capped apart, so many of one never push the other out of the handoff.
 	section("Work done", append(lastRows(f.commits, handoffRows), lastRows(f.done, handoffRows)...))
 	status := []string{"at " + firstNonBlank(f.head, "(no commit)") + " " + f.at.Format(time.RFC3339)}
 	switch {
@@ -355,8 +352,7 @@ func renderHandoff(f handoffFacts) string {
 	return b.String()
 }
 
-// stampHandoff fills the header fields a hand-written handoff left out from this session, so by default it loads in
-// the next session of the same agent CLI and repo and never in this one; a field the writer set (agent: gemini) stays.
+// stampHandoff fills unset header fields so the handoff loads in the next same-agent, same-repo session; set fields stay.
 func (h *handler) stampHandoff(path, session, repo string) string {
 	unlock, free := fsx.TryLock(path)
 	if !free {
@@ -433,7 +429,7 @@ func (h *handler) sessionHandoff(session, dir string) string {
 	if len(matches) == 0 {
 		return ""
 	}
-	slices.Sort(matches) // names start with the date, so the last one is the newest
+	slices.Sort(matches)
 	return matches[len(matches)-1]
 }
 
@@ -462,8 +458,7 @@ func transcriptRows(text string) []handoffRow {
 	return rows
 }
 
-// typedPrompts returns what the user typed: a plain string, or the text blocks of a message sent with an image.
-// A row that carries a tool result is the harness answering a tool call, never a prompt.
+// typedPrompts returns what the user typed (a string or image-message text blocks), never tool-result rows.
 func typedPrompts(rows []handoffRow) []string {
 	var out []string
 	for _, row := range rows {
@@ -527,8 +522,7 @@ func editedFiles(raw json.RawMessage) []string {
 	return out
 }
 
-// gitState reads the branch, short HEAD, dirty file count and the commits made since the session began; a slow or
-// missing git yields empty values.
+// gitState reads branch, short HEAD, dirty count and commits since session start; slow or missing git yields empties.
 func gitState(ctx context.Context, cwd, since string) (branch, head string, dirty int, commits []string) {
 	root, _ := repoOf(cwd)
 	if root == "" {
