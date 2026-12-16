@@ -17,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
@@ -138,6 +139,36 @@ func OpencodeProvider(r route.Resolved) string {
 
 // launchModelList is the verified Databricks/AI Gateway models gemini or opencode may run on the session's profiles;
 // the launch model is not repeated here. Another agent or provider lists only its launch model (nil).
+// servedLabel is the id a profile's endpoint serves model under, shown as the model's name in a vendor's picker.
+func servedLabel(
+	reg *registry.Registry, provider route.ProviderID, profile route.ProfileID, surface route.Surface, model route.ModelID,
+) string {
+	if surface == route.SurfaceGateway {
+		return gatewayServedPrefix + string(model)
+	}
+	spec, prof, ok := reg.Profile(provider, profile)
+	if !ok {
+		return string(model)
+	}
+	return string(registry.ServedInProfile(spec, prof, model, listedModels(string(provider.Login(profile)))))
+}
+
+// launchModelNames maps an OpenCode route's listed models to their served ids, the names its picker shows.
+func launchModelNames(ctx context.Context, r route.Resolved, ids []string) map[string]string {
+	if r.Agent != route.AgentOpencode || len(ids) == 0 {
+		return nil
+	}
+	reg, err := launchRegistry(ctx, "")
+	if err != nil {
+		return nil
+	}
+	names := make(map[string]string, len(ids)+1)
+	for _, id := range append(slices.Clone(ids), string(r.Model)) {
+		names[id] = servedLabel(reg, r.Provider, r.Profile, r.Surface, route.ModelID(id))
+	}
+	return names
+}
+
 func launchModelList(ctx context.Context, r route.Resolved, profiles []route.ProfileID) []string {
 	if !r.ViaProxy || (r.Agent != route.AgentGemini && r.Agent != route.AgentOpencode) ||
 		(r.Agent == route.AgentGemini && r.Wire != route.WireGemini) {

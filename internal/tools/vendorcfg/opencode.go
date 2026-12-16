@@ -315,6 +315,20 @@ func SpliceOpencodeProxyProvider(have []byte, r OpencodeRoute) ([]byte, error) {
 	return want, err
 }
 
+// NameOpencodeModels sets the picker name of every provider's model listed in names; other models keep their id.
+func NameOpencodeModels(doc map[string]any, names map[string]string) {
+	providers, _ := doc["providers"].(map[string]any)
+	for _, p := range providers {
+		prov, _ := p.(map[string]any)
+		models, _ := prov["models"].(map[string]any)
+		for id, m := range models {
+			if entry, ok := m.(map[string]any); ok && names[id] != "" {
+				entry["name"] = names[id]
+			}
+		}
+	}
+}
+
 // OpencodeModel is one model entry: its effort variants plus the catalog's context and output limits when known.
 func OpencodeModel(id string) map[string]any {
 	entry := map[string]any{"variants": OpencodeVariants()}

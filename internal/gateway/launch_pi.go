@@ -13,14 +13,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/driver/pi"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/auth"
-	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/store/vault"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -135,7 +133,7 @@ func piLaunchSpecs(ctx context.Context, addr string, store *vault.Store) ([]pi.P
 			if names[c] == nil {
 				names[c] = map[string]string{}
 			}
-			names[c][id] = piServedName(reg, e)
+			names[c][id] = servedLabel(reg, e.Provider, e.Profile, e.Surface, e.Model)
 		}
 	}
 	out := make([]pi.PoolProviderSpec, 0, len(cells))
@@ -149,18 +147,6 @@ func piLaunchSpecs(ctx context.Context, addr string, store *vault.Store) ([]pi.P
 		return nil, errors.New("pi: the inventory holds no verified Pi route; run claude-code gateway models --discover")
 	}
 	return out, nil
-}
-
-// piServedName is the id an entry's endpoint serves its model under, shown as the model's name in Pi's picker.
-func piServedName(reg *registry.Registry, e reach.ReachEntry) string {
-	if e.Surface == route.SurfaceGateway {
-		return gatewayServedPrefix + string(e.Model)
-	}
-	spec, prof, ok := reg.Profile(e.Provider, e.Profile)
-	if !ok {
-		return string(e.Model)
-	}
-	return string(registry.ServedInProfile(spec, prof, e.Model, listedModels(string(e.Provider.Login(e.Profile)))))
 }
 
 // piEnv is the caller's env, then each harness entry it leaves unset, with the launch token replacing any earlier one.

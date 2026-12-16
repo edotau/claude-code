@@ -95,5 +95,6 @@ func populateLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlag
 		return err
 	}
 	target.Models = launchModelList(ctx, target.Route, cellProfiles(target.Cells))
+	target.ModelNames = launchModelNames(ctx, target.Route, target.Models)
 	return applyAgentModels(ctx, target)
 }

@@ -1019,6 +1019,7 @@ func PrepareDispatchHop(ctx context.Context, spec subagents.LaunchSpec) (subagen
 	}
 	target := launch.Target{Agent: r.Agent, Route: r, HarnessEnv: loadHarnessEnv(ctx, "")}
 	target.Models = launchModelList(ctx, r, []route.ProfileID{r.Profile})
+	target.ModelNames = launchModelNames(ctx, r, target.Models)
 	if err := applyAgentModels(ctx, &target); err != nil {
 		return spec, err
 	}

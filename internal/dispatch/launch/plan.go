@@ -39,6 +39,7 @@ type Target struct {
 	OpencodeAuto        bool
 	Cells               []reach.CellID
 	Models              []string
+	ModelNames          map[string]string
 	SettingsSnapshot    string
 	GUI                 string
 	HostServer          bool

@@ -701,7 +701,9 @@ func opencodeWiring(r route.Resolved, a Access, t Target) (wiring, error) {
 		err error
 	)
 	if r.ViaProxy {
-		cfg, err = opencodeProxyConfig(a.BaseURL, r.Wire, string(r.Model), t.Models, r.Effort, t.OpencodePermissions)
+		cfg, err = opencodeProxyConfig(
+			a.BaseURL, r.Wire, string(r.Model), t.Models, t.ModelNames, r.Effort, t.OpencodePermissions,
+		)
 	} else {
 		cfg, err = opencodeConfig(AgentEndpoint(r, a), string(r.Model), t.Models, r.Effort, t.OpencodePermissions)
 	}
@@ -717,11 +719,13 @@ func opencodeWiring(r route.Resolved, a Access, t Target) (wiring, error) {
 
 // opencodeProxyConfig builds a 4-wire native OpenCode v2 config so proxied sessions avoid cross-wire translation.
 func opencodeProxyConfig(
-	base string, wire route.Wire, model string, models []string, effort route.Effort, permsJSON string,
+	base string, wire route.Wire, model string, models []string, names map[string]string, effort route.Effort,
+	permsJSON string,
 ) (string, error) {
 	doc := vendorcfg.OpencodeMultiWireConfig(
 		base, DispatchTokenEnv, vendorcfg.OpencodeProviderForWire(wire), model, effort, models,
 	)
+	vendorcfg.NameOpencodeModels(doc, names)
 	if strings.TrimSpace(permsJSON) != "" {
 		doc["permissions"] = json.RawMessage(permsJSON)
 	}
