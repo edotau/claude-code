@@ -156,6 +156,7 @@ func runClaudeLauncher(ctx context.Context, args []string, streams verb.IO) int 
 	if isNativeClaudeSubcommand(lf.rest) {
 		return execNativeClaude(native, lf.rest, streams)
 	}
+	lf = hoistPrefixedModel(ctx, lf)
 	lf.nativeBin = native
 	lf.usePin = true
 	return runLaunch(ctx, "claude", route.AgentClaude, lf, streams)

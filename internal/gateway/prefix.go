@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/route"
@@ -19,6 +20,36 @@ func prefixProvider(ctx context.Context, vaultPath, model string) route.Provider
 		return ""
 	}
 	return prefixProviderIn(reg, model)
+}
+
+// hoistPrefixedModel moves a passthrough --model with a provider prefix into the launcher's own, so it picks the route.
+func hoistPrefixedModel(ctx context.Context, lf launchFlags) launchFlags {
+	if lf.model != "" {
+		return lf
+	}
+	for i := 0; i < len(lf.rest); i++ {
+		name, value, hasValue := strings.Cut(lf.rest[i], "=")
+		if name == "--" {
+			return lf
+		}
+		if name != "--model" {
+			continue
+		}
+		end := i + 1
+		if !hasValue {
+			if end >= len(lf.rest) {
+				return lf
+			}
+			value, end = lf.rest[end], end+1
+		}
+		if prefixProvider(ctx, lf.vaultPath, value) == "" {
+			return lf
+		}
+		lf.model, lf.window = string(route.ModelID(value).Normalize()), longContext(value)
+		lf.rest = slices.Concat(lf.rest[:i], lf.rest[end:])
+		return lf
+	}
+	return lf
 }
 
 func prefixProviderIn(reg *registry.Registry, model string) route.ProviderID {
