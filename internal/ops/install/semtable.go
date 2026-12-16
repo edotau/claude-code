@@ -18,8 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/semroute"
 )
 
-// The semantic gate's table comes from one pinned upstream revision (minishlab/potion-base-8M, MIT); each file is
-// checked against its sha256 before it is converted, so a moved branch or a proxy rewrite never reaches the hooks.
+// The semantic gate's table comes from one pinned potion-base-8M revision, each file checked against its sha256.
 const (
 	semTableRevision = "bf8b056651a2c21b8d2565580b8569da283cab23"
 	semTableBase     = "https://huggingface.co/minishlab/potion-base-8M/resolve/" + semTableRevision + "/"
@@ -44,8 +43,7 @@ func planSemanticTable(o Options) []Step {
 	return []Step{s}
 }
 
-// buildSemanticTable fetches, checks and converts the pinned files; no network leaves the gate off (R40: the step
-// is skipped with a note, never failed, and the hooks keep their Jev path).
+// buildSemanticTable fetches, checks and converts the pinned files; with no network the step is skipped with a note.
 func buildSemanticTable(ctx context.Context, s *Step) error {
 	client := httpx.NewClient(httpx.Options{Timeout: semTableTimeout})
 	client.CheckRedirect = hubRedirect
@@ -74,8 +72,7 @@ func buildSemanticTable(ctx context.Context, s *Step) error {
 	return nil
 }
 
-// hubRedirect lets a download follow the hub's redirect to its CDN (https, *.huggingface.co or *.hf.co) and nowhere
-// else; the sha256 pin is what proves the bytes, the host list only keeps the request on the hub's own servers.
+// hubRedirect lets a download follow the hub's redirect to its https CDN (*.huggingface.co, *.hf.co) and nowhere else.
 func hubRedirect(req *http.Request, via []*http.Request) error {
 	host := req.URL.Hostname()
 	hub := host == "huggingface.co" || strings.HasSuffix(host, ".huggingface.co") || host == "hf.co" ||

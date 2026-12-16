@@ -7,10 +7,10 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
-// owner describes an existing file at an install target.
+// owner describes an existing file at an install target; ours means it belongs to the install of root.
 type owner struct {
 	exists     bool
-	ours       bool // belongs to the install of root
+	ours       bool
 	link       bool
 	dir        bool
 	linkTarget string

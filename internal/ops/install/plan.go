@@ -12,7 +12,7 @@ import (
 // Status is the planned action of a step before Apply and its outcome after.
 type Status string
 
-// Planned actions (Plan) and outcomes (Apply); Absent and Skipped are the same in both.
+// Planned actions (Plan) and outcomes (Apply); Absent and Skipped match in both; Unchanged keeps an identical file.
 const (
 	Install   Status = "install"
 	Replace   Status = "replace"
@@ -21,7 +21,7 @@ const (
 	Skipped   Status = "skipped"
 	Installed Status = "installed"
 	Replaced  Status = "replaced"
-	Unchanged Status = "unchanged" // the fresh build is byte-identical to the installed file, which stays
+	Unchanged Status = "unchanged"
 	Kept      Status = "kept"
 	Failed    Status = "failed"
 )
@@ -41,15 +41,15 @@ const (
 	KindPlugin   Kind = "plugin"
 )
 
-// Step is one planned action and, after Apply, its result.
+// Step is one planned action and, after Apply, its result; Name is the cmd dir, Open the unfixed hook wiring findings.
 type Step struct {
 	Kind     Kind
-	Name     string // cmd directory for build and codesign steps
-	Path     string // file or link written
-	Target   string // link target
+	Name     string
+	Path     string
+	Target   string
 	Status   Status
 	Reason   string
-	Open     []string // hook wiring findings in an existing settings.json that this run did not fix
+	Open     []string
 	Bytes    int64
 	Duration time.Duration
 }
@@ -66,24 +66,23 @@ type Link struct {
 	Target string
 }
 
-// Options points the install at any directories.
+// Options points the install at any directories; Binaries defaults to the three harness binaries, Plugins to none.
 type Options struct {
-	Root        string   // repository being installed
-	BinDir      string   // receives one executable per binary
-	ConfigDir   string   // receives a starter settings.json when none exists
-	CodesignID  string   // macOS only; empty skips signing
-	Binaries    []Binary // default is the three harness binaries under their installed names
-	Links       []Link
-	Replace     bool      // replace targets that belong to another install
-	Force       bool      // rewrite every target this install owns, settings.json included (backed up first)
-	SkipBuild   bool      // skip go build and install prebuilt binaries from <Root>/bin
-	tree        *headTree // the committed tree this run builds from; set by execute
-	BackupDir   string    // receives the previous settings.json before Force rewrites it
-	GoCommand   string
-	SeedContent []byte       // default is generated: hook bindings from the hook binary plus the status line
-	AgentHooks  []AgentHooks // other agents' hook files; each is synced when its agent's directory exists
-	Plugins     []string     // Claude Code plugin ids to install (TemplatePlugins); none plans no plugin step
-	// SemanticTable plans the pinned static embedding table for the hooks' semantic gate (network on first install).
+	Root          string
+	BinDir        string
+	ConfigDir     string
+	CodesignID    string
+	Binaries      []Binary
+	Links         []Link
+	Replace       bool
+	Force         bool
+	SkipBuild     bool
+	tree          *headTree
+	BackupDir     string
+	GoCommand     string
+	SeedContent   []byte
+	AgentHooks    []AgentHooks
+	Plugins       []string
 	SemanticTable bool
 }
 
@@ -91,7 +90,6 @@ func (o Options) binaries() []Binary {
 	if len(o.Binaries) > 0 {
 		return o.Binaries
 	}
-	// The hook and wrapper install as dot files so they stay out of shell completion beside claude-code.
 	return []Binary{{"claude-code", "claude-code"}, {"hookd", ".hookd"}, {"rtkwrap", ".rtkwrap"}}
 }
 

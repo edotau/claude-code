@@ -63,7 +63,7 @@ func FilterActiveRows(rows []installRow) []installRow {
 		switch r.step.Status {
 		case Unchanged, Kept, Keep, Skipped:
 			if len(r.step.Open) > 0 {
-				out = append(out, r) // the owner needs to see the hook wiring this run left open
+				out = append(out, r)
 			}
 			continue
 		default:

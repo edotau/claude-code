@@ -31,22 +31,20 @@ type statusLine struct {
 	Padding int    `json:"padding"`
 }
 
-// Seed is what a settings.json is built from.
+// Seed is what a settings.json is built from; Home paths read "$HOME/..." and ModsDir is absolute.
 type Seed struct {
-	Layers     []byte // the frozen settings written into the file (vendorcfg.ClaudeLayers); nil leaves them out
+	Layers     []byte
 	HookBin    string
 	HarnessBin string
-	Home       string   // paths under it read "$HOME/..."
-	ModsDir    string   // absolute plugin folder, since the host expands no variable in an env value; "" leaves it out
-	Events     []string // one hook entry each
+	Home       string
+	ModsDir    string
+	Events     []string
 }
 
 // seedUnit is one indent level of a file this package writes.
 const seedUnit = "  "
 
-// SeedDocument builds settings.json: the frozen layers over the user keys (assets.UserSettings), the schema, the status
-// line, one hook entry per event and the mods plugin folder, top-level keys in the schema's order. "model" is left
-// out: the /model picker saves its pick there, for every session on the machine.
+// SeedDocument builds settings.json: frozen layers, user keys, schema, status line, hook entries, mods dir; no model.
 func SeedDocument(in Seed) ([]byte, error) {
 	raw := assets.UserSettings()
 	if in.Layers != nil {
