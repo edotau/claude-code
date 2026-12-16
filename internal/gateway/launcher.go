@@ -56,6 +56,7 @@ var vendorLaunchers = map[string]vendorLauncher{
 		agent: route.AgentOpencode, bin: "opencode", // a bare opencode stays on its own login and shared service
 		native: []string{"acp", "api", "auth", "debug", "machine", "mcp", "mini", "models", "pair", "plugin", "reload",
 			"run", "serve", "service", "session", "stats", "uninstall", "update", "upgrade"},
+		server:     "serve",
 		boolFlags:  []string{"--print-logs", "--standalone", "--wizard"},
 		valueFlags: []string{"--log-level", "--server", "--completions"},
 	},

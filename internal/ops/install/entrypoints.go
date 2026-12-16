@@ -36,7 +36,7 @@ func syncHostShims(o Options, home, binDir, bin string, dryRun bool) []Step {
 	return append(steps, syncRoutedHostShims(o, binDir, dir, bin, route.ProviderDatabricks, dryRun)...)
 }
 
-// syncRoutedHostShims writes host/<provider>/{codex,agy}: each runs its vendor's protocol server on the route.
+// syncRoutedHostShims writes host/<provider>/{codex,opencode,agy}: each runs its vendor's protocol server on the route.
 func syncRoutedHostShims(o Options, binDir, hostDir, bin string, provider route.ProviderID, dryRun bool) []Step {
 	sub, group := filepath.Join(hostDir, string(provider)), string(provider)+"-host-shims"
 	if info, err := os.Lstat(sub); err == nil && !info.IsDir() {
@@ -53,7 +53,7 @@ func syncRoutedHostShims(o Options, binDir, hostDir, bin string, provider route.
 		}
 	}
 	var steps []Step
-	for _, name := range []string{"codex", "agy"} {
+	for _, name := range []string{"codex", "opencode", "agy"} {
 		label, path := name+"-"+string(provider), filepath.Join(sub, name)
 		native := paths.NativeBinary(name, binDir, hostDir, sub)
 		if !registered || native == "" || filepath.Base(native) != name {

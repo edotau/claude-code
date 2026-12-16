@@ -68,7 +68,7 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 		w = geminiWiring(r, a, t.Models, t.GUI != "" || t.HostServer)
 	case route.AgentOpencode:
 		var err error
-		if w, err = opencodeWiring(r, a, t); err != nil {
+		if w, err = opencodeWiring(r, a, t, parent); err != nil {
 			return wiring{}, err
 		}
 	default:
@@ -169,7 +169,7 @@ func applyOpencodeOverlay(w wiring, t Target, parent []string, routed bool) (wir
 	}
 	if t.OpencodeAuto || hasFlag(t.Args, "--auto") {
 		w.vars = append(w.vars, envVar{"OPENCODE_AUTO_APPROVE", "1"})
-		if t.OpencodeAuto && !hasFlag(t.Args, "--auto") {
+		if t.OpencodeAuto && !t.HostServer && !hasFlag(t.Args, "--auto") {
 			w.flags = append(w.flags, "--auto")
 		}
 	}
@@ -695,23 +695,26 @@ func codexFlags(base, model string, effort route.Effort) []string {
 	return flags
 }
 
-func opencodeWiring(r route.Resolved, a Access, t Target) (wiring, error) {
+func opencodeWiring(r route.Resolved, a Access, t Target, parent []string) (wiring, error) {
 	var (
 		cfg string
 		err error
 	)
-	if r.ViaProxy {
+	switch {
+	case t.HostServer && r.ViaProxy:
+		cfg, err = hostOpencodeConfig(envLookup(parent, "OPENCODE_CONFIG_CONTENT"), a.BaseURL, t.Models, t.ModelNames)
+	case r.ViaProxy:
 		cfg, err = opencodeProxyConfig(
 			a.BaseURL, r.Wire, string(r.Model), t.Models, t.ModelNames, r.Effort, t.OpencodePermissions,
 		)
-	} else {
+	default:
 		cfg, err = opencodeConfig(AgentEndpoint(r, a), string(r.Model), t.Models, r.Effort, t.OpencodePermissions)
 	}
 	if err != nil {
 		return wiring{}, err
 	}
 	w := wiring{vars: []envVar{{"OPENCODE_CONFIG_CONTENT", cfg}, {DispatchTokenEnv, a.Token}}}
-	if !hasFlag(t.Args, "--standalone") && !hasFlag(t.Args, "--server") {
+	if !t.HostServer && !hasFlag(t.Args, "--standalone") && !hasFlag(t.Args, "--server") {
 		w.flags = append(w.flags, "--standalone")
 	}
 	return w, nil
@@ -740,6 +743,37 @@ func opencodeConfig(base, model string, models []string, effort route.Effort, pe
 	})
 	if strings.TrimSpace(permsJSON) != "" {
 		doc["permissions"] = json.RawMessage(permsJSON)
+	}
+	raw, err := json.Marshal(doc)
+	return string(raw), err
+}
+
+// hostOpencodeConfig adds the four proxy providers to a host server's inline config, keeping every key the host set.
+func hostOpencodeConfig(parent, base string, models []string, names map[string]string) (string, error) {
+	var doc map[string]any
+	if strings.TrimSpace(parent) != "" {
+		if err := json.Unmarshal([]byte(parent), &doc); err != nil {
+			return "", fmt.Errorf("OPENCODE_CONFIG_CONTENT: %w", err)
+		}
+	}
+	if doc == nil {
+		doc = map[string]any{}
+	}
+	harness := vendorcfg.OpencodeMultiWireConfig(base, DispatchTokenEnv, "", "", "", models)
+	vendorcfg.NameOpencodeModels(harness, names)
+	for key, val := range harness {
+		if _, set := doc[key]; !set {
+			doc[key] = val
+		}
+	}
+	own, okOwn := doc["providers"].(map[string]any)
+	add, okAdd := harness["providers"].(map[string]any)
+	if okOwn && okAdd {
+		for name, p := range add {
+			if _, set := own[name]; !set {
+				own[name] = p
+			}
+		}
 	}
 	raw, err := json.Marshal(doc)
 	return string(raw), err

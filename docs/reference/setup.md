@@ -99,6 +99,7 @@ off your shell PATH. Selecting the executable is optional and does not change th
 | `host/opencode` | Executes a leading `serve` directly, preserving the host's address, port and credentials. |
 | `host/pi` | Keeps RPC launches on the harness path for proxy routes and a fresh process token. |
 | `host/databricks/codex` | Runs the host's `app-server` on the Databricks route: proxy model provider, model list from verified `reach.db` rows shown under their served names (`databricks-gpt-6-luna`), PID-bound proxy token. |
+| `host/databricks/opencode` | Runs the host's `serve` on the Databricks route: the four proxy providers, models named by served id, are merged into the host's `OPENCODE_CONFIG_CONTENT` (its own keys win); no `--standalone` or `--auto`. Needs OpenCode 2.5.1 or later. |
 | `host/databricks/agy` | Runs the host's `acp` server on the Databricks route through `AGY_LLM_GATEWAY_*`, with the verified gateway model list and no per-session model flag. |
 
 All of them execute leading `--version`, `--help` and `-h` probes directly; the `databricks/` pair also runs
@@ -110,11 +111,11 @@ found, sync removes the `host/` script it wrote and leaves files from other inst
 These entry points do not start a shared server or change the host's settings.
 
 To use Databricks models in T3 Code, add a second instance next to the default one under Settings > Providers and set
-its **Binary path** to the routed entry point. Use a Codex instance for `~/.claude/bin/host/databricks/codex` and an
-Antigravity instance for `~/.claude/bin/host/databricks/agy`. The default instances keep running on each vendor's own
-login and model list. The `databricks/` folder is written only while the Databricks provider has an enabled profile.
-OpenCode has no routed entry point: OpenCode 2.4.4's `serve` lists only its built-in integrations, never providers
-from `OPENCODE_CONFIG_CONTENT` or `opencode.json`, so T3 could not offer them.
+its **Binary path** to the routed entry point: `~/.claude/bin/host/databricks/codex` for Codex,
+`~/.claude/bin/host/databricks/opencode` for OpenCode and `~/.claude/bin/host/databricks/agy` for Antigravity. The
+default instances keep running on each vendor's own login and model list. The `databricks/` folder is written only
+while the Databricks provider has an enabled profile. OpenCode 2.4.4's `serve` registered no provider from inline or
+file config, so the OpenCode entry point needs 2.5.1 or later.
 
 ## Agent & Runner Map
 
