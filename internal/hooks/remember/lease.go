@@ -31,16 +31,9 @@ func hostPID() int {
 	pid := os.Getppid()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	rows, err := proc.Table(ctx)
-	if err != nil {
-		return pid
-	}
-	byPID := make(map[int]proc.Process, len(rows))
-	for _, r := range rows {
-		byPID[r.PID] = r
-	}
+	procs := proc.NewSnapshot(ctx)
 	for range 8 {
-		row, ok := byPID[pid]
+		row, ok := procs.Process(pid)
 		if !ok || row.PPID <= 1 || !slices.Contains(shells, commandName(row.Command)) {
 			return pid
 		}

@@ -223,6 +223,7 @@ func doctorAreaChecks(opts doctor.Options, hookTelemetry *doctor.HookTelemetry) 
 		doctor.HookWiring(filepath.Join(opts.ConfigDir, "settings.json"), doctor.UserHome()),
 		doctor.HookProbe(filepath.Join(opts.ConfigDir, "settings.json"), doctor.UserHome()),
 		doctor.NewCheck("hook-errors", "hooks", hookTelemetry.Errors),
+		doctor.NewCheck("hook-latency", "hooks", hookTelemetry.Latency),
 		doctor.NewCheck("agent-hooks", "hooks", checkAgentHooks),
 		doctor.NewCheck("live", "live", checkLive),
 		doctor.NewCheck("smoke", "smoke", checkSmoke),

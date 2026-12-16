@@ -16,28 +16,21 @@ import (
 // snapshotMark is in every command the host's Bash tool and Monitor run, and in no MCP server or host git process.
 const snapshotMark = "/shell-snapshots/snapshot-"
 
-// shellTableWait bounds the one ps read a Stop or SessionEnd makes.
+// shellTableWait bounds the process reads a Stop or SessionEnd makes.
 const shellTableWait = 2 * time.Second
 
 // toolShells are the host session's live background shells: its children running a snapshot shell in their own group.
 func toolShells(ctx context.Context) []proc.Process {
 	ctx, cancel := context.WithTimeout(ctx, shellTableWait)
 	defer cancel()
-	rows, err := proc.Table(ctx)
-	if err != nil {
-		return nil
-	}
-	byPID := make(map[int]proc.Process, len(rows))
-	for _, p := range rows {
-		byPID[p.PID] = p
-	}
-	host, ok := hostSession(byPID, os.Getpid())
+	procs := proc.NewSnapshot(ctx)
+	host, ok := hostSession(procs, os.Getpid())
 	if !ok {
 		return nil
 	}
 	var out []proc.Process
-	for _, p := range rows {
-		if p.PPID == host && p.PGID == p.PID && strings.Contains(p.Command, snapshotMark) {
+	for _, p := range procs.Children(host) {
+		if p.PGID == p.PID && strings.Contains(p.Command, snapshotMark) {
 			out = append(out, p)
 		}
 	}
@@ -45,8 +38,8 @@ func toolShells(ctx context.Context) []proc.Process {
 }
 
 // hostSession finds the claude process that ran this hook; a hook started from a tool shell (a probe) has none.
-func hostSession(byPID map[int]proc.Process, self int) (int, bool) {
-	p, ok := byPID[self]
+func hostSession(procs *proc.Snapshot, self int) (int, bool) {
+	p, ok := procs.Process(self)
 	for hops := 0; ok && p.PID > 1 && hops < 32; hops++ {
 		if p.PID != self && strings.Contains(p.Command, snapshotMark) {
 			return 0, false
@@ -54,7 +47,7 @@ func hostSession(byPID map[int]proc.Process, self int) (int, bool) {
 		if p.PID != self && isHostCommand(p.Command) {
 			return p.PID, true
 		}
-		p, ok = byPID[p.PPID]
+		p, ok = procs.Process(p.PPID)
 	}
 	return 0, false
 }

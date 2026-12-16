@@ -32,6 +32,7 @@ func NewHookTelemetry(files []string, hookd string) *HookTelemetry {
 type hookAgg struct {
 	groups   map[[2]string]*HookStat
 	sessions map[string]*SessionStat
+	recent   map[[2]string][]float64
 }
 
 func (h *HookTelemetry) load() {
@@ -41,10 +42,10 @@ func (h *HookTelemetry) load() {
 		if err == nil {
 			h.built = info.ModTime()
 		}
-		agg := hookAgg{groups: map[[2]string]*HookStat{}, sessions: map[string]*SessionStat{}}
+		agg := hookAgg{groups: map[[2]string]*HookStat{}, sessions: map[string]*SessionStat{}, recent: map[[2]string][]float64{}}
 		for _, events := range h.scanFiles() {
 			for _, e := range events {
-				agg.add(e)
+				agg.add(e, h.built)
 			}
 		}
 		h.agg = agg
@@ -75,11 +76,50 @@ func (h *HookTelemetry) scanFiles() [][]telemetry.Event {
 	return events
 }
 
-func (a hookAgg) add(e telemetry.Event) {
-	if e.Kind == "hook" {
-		AddHookSample(a.groups, e)
-		AddSessionSample(a.sessions, e, e.Items)
+func (a hookAgg) add(e telemetry.Event, built time.Time) {
+	if e.Kind != "hook" {
+		return
 	}
+	AddHookSample(a.groups, e)
+	AddSessionSample(a.sessions, e, e.Items)
+	if !e.Timestamp.Before(built) {
+		key := [2]string{e.SubKind, e.Name}
+		a.recent[key] = append(a.recent[key], e.ElapsedMS)
+	}
+}
+
+// hookP95BudgetMS is the p95 one module may take on one event before hook-latency names it: hooks run in the turn.
+const hookP95BudgetMS = 50
+
+// hookBudgetMinRuns keeps a module with fewer runs since the build out of hook-latency: its p95 is one sample.
+const hookBudgetMinRuns = 20
+
+// Latency names each module whose p95 since the installed hook binary was built is over hookP95BudgetMS; report-only.
+func (h *HookTelemetry) Latency(context.Context) []Finding {
+	h.load()
+	if h.stat != nil {
+		return []Finding{{Status: StatusSkip, Summary: "hook binary not installed", Detail: h.hookd}}
+	}
+	var out []Finding
+	checked := 0
+	for key, ms := range h.agg.recent {
+		if len(ms) < hookBudgetMinRuns {
+			continue
+		}
+		checked++
+		sorted := slices.Sorted(slices.Values(ms))
+		if p95 := NearestRank(sorted, 95); p95 > hookP95BudgetMS {
+			out = append(out, Finding{Status: StatusWarn, Summary: fmt.Sprintf(
+				"%s %s p95 %.1f ms over the %d ms budget (p50 %.1f ms, max %.1f ms, %d runs)",
+				key[0], key[1], p95, hookP95BudgetMS, NearestRank(sorted, 50), sorted[len(sorted)-1], len(ms))})
+		}
+	}
+	slices.SortFunc(out, func(a, b Finding) int { return strings.Compare(a.Summary, b.Summary) })
+	if len(out) == 0 {
+		return []Finding{{Status: StatusOK, Summary: fmt.Sprintf("%d module-event pairs within the %d ms p95 budget since %s",
+			checked, hookP95BudgetMS, h.built.Local().Format("01-02 15:04"))}}
+	}
+	return out
 }
 
 // Errors counts module errors recorded since the installed hook binary was built; older rows are history.

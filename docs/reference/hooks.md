@@ -96,12 +96,14 @@ Each module has one section below (`## <name> module`).
 
 ## Health checks and telemetry
 
-- **Health:** `claude-code doctor hooks` runs three checks on top of the binary and stamp rows. `hook-wiring`
+- **Health:** `claude-code doctor hooks` runs four checks on top of the binary and stamp rows. `hook-wiring`
   (`event.HookCatalog.Wiring`) compares `settings.json` with the catalog: a declared event with no entry (`missing`), an
   entry that passes another event's name than its key (`mismatch`), an event no module declares (`undeclared`), an
   invalid `matcher`, and a `timeout` below `budget_ms`. `hook-probe` runs `.hookd` once per declared event on an empty
   config directory and checks exit 0, one JSON document and no `.hookd:` line on stderr, after a malformed payload as
-  the control. `hook-errors` lists the module errors recorded since the installed binary was built.
+  the control. `hook-errors` lists the module errors recorded since the installed binary was built. `hook-latency`
+  names each module and event whose p95 since that build is over 50 ms (20 runs or more), with its p50, max and run
+  count; it only reports.
 - **At SessionStart** `.hookd` itself adds a `systemMessage` naming the wiring findings and the module errors of the
   last 24 h since its build, so a missing entry or a failing module shows in the next session, not days later.
 - **Telemetry:** one row per module run (elapsed ms, context bytes added, overrun, health word) in
@@ -236,7 +238,8 @@ in its own process group: a background Bash task or a Monitor; MCP servers and t
 `Stop` it lists the ones still running (pid, uptime, command) as a `systemMessage`, so finished ones get stopped and
 live watches are kept on purpose; it stops nothing. At `SessionEnd` it sends `SIGTERM` to each one's process group
 (`proc.SignalGroup`) and logs it. A `.hookd` started from a tool shell, such as a `doctor hooks` probe, finds a tool
-shell between itself and `claude` and acts on nothing. The process table is one `ps` read (`proc.Table`, 2 s cap).
+shell between itself and `claude` and acts on nothing. The process reads are kernel sysctls on macOS and one `ps`
+read elsewhere (`proc.Snapshot`, 2 s cap).
 
 ## `quality` module (`internal/hooks/quality`)
 
