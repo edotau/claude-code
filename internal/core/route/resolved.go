@@ -7,30 +7,27 @@ import (
 	"strings"
 )
 
-// Resolved is an execution target with no ambient defaults and no credential bytes.
+// Resolved is an execution target with no ambient defaults or credential bytes; 0 token limits mean unknown.
 type Resolved struct {
-	Agent    AgentID    `json:"agent"`
-	Provider ProviderID `json:"provider"`
-	Profile  ProfileID  `json:"profile"`
-	Login    LoginID    `json:"login"`
-	Auth     string     `json:"auth,omitempty"` // reach.AuthKind spelling of the resolved principal lane
-	Model    ModelID    `json:"model"`
-	Served   ModelID    `json:"served,omitempty"` // the id the provider serves Model under, for labels and logs
-	// CLIModel is the model argument a launch hands the vendor CLI: the served id, that id with its [1m] marker, or an
-	// alias only the CLI can act on (opusplan).
-	CLIModel string  `json:"cli_model,omitempty"`
-	Wire     Wire    `json:"wire"`
-	Runner   Runner  `json:"runner"`
-	Surface  Surface `json:"surface"`
-	Tier     Tier    `json:"tier,omitempty"`
-	Effort   Effort  `json:"effort,omitempty"`
-	// ContextWindow is the largest prompt the endpoint accepts and MaxOutput its longest reply, in tokens; 0 is unknown.
+	Agent         AgentID           `json:"agent"`
+	Provider      ProviderID        `json:"provider"`
+	Profile       ProfileID         `json:"profile"`
+	Login         LoginID           `json:"login"`
+	Auth          string            `json:"auth,omitempty"`
+	Model         ModelID           `json:"model"`
+	Served        ModelID           `json:"served,omitempty"`
+	CLIModel      string            `json:"cli_model,omitempty"`
+	Wire          Wire              `json:"wire"`
+	Runner        Runner            `json:"runner"`
+	Surface       Surface           `json:"surface"`
+	Tier          Tier              `json:"tier,omitempty"`
+	Effort        Effort            `json:"effort,omitempty"`
 	ContextWindow int               `json:"context_window,omitempty"`
 	MaxOutput     int               `json:"max_output,omitempty"`
 	Endpoint      string            `json:"endpoint,omitempty"`
 	ViaProxy      bool              `json:"via_proxy"`
 	Direct        bool              `json:"direct"`
-	Exposure      string            `json:"exposure"` // reach.Exposure spelling; a label, never a new direct-route restriction
+	Exposure      string            `json:"exposure"`
 	EndpointSpec  *EndpointSpec     `json:"endpoint_spec,omitempty"`
 	AuthSpec      *AuthSpec         `json:"auth_spec,omitempty"`
 	ModelNaming   *ModelNamingSpec  `json:"model_naming,omitempty"`
@@ -121,8 +118,7 @@ func (r Resolved) ID() RouteID {
 	return r.Provider.Login(r.Profile).Route(r.Agent, r.Model)
 }
 
-// Validate reports the identity fields a resolved model must carry together: provider, profile, login, the plain and
-// served ids, and the endpoint base URL it is sent to; a launch refuses a route missing any of them up front.
+// Validate reports the identity fields a route must carry: provider, profile, login, model ids and endpoint base URL.
 func (r Resolved) Validate() error {
 	hasServed := r.Served != "" || r.Model != ""
 	hasEndpoint := r.EndpointSpec != nil && r.EndpointSpec.BaseURL != ""
@@ -161,9 +157,7 @@ func (provider ProviderID) On(profile ProfileID) string {
 	return ""
 }
 
-// Complete is the strict check a stored session route passes: Validate's identity fields, a valid shape, and the
-// model argument, exposure, endpoint and auth row the launch settled. One missing field fails the whole value, so a
-// partial route is never resumed onto some other account, profile or model.
+// Complete is the strict check a stored session route passes: Validate plus shape, model argument, exposure and auth.
 func (r Resolved) Complete() error {
 	if err := r.Validate(); err != nil {
 		return err

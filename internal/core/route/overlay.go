@@ -2,7 +2,7 @@ package route
 
 import "maps"
 
-// Overlay is the shared launch and dispatch request schema; empty selectors defer to the resolver.
+// Overlay is the shared launch and dispatch schema; empty selectors defer to the resolver; Env never holds credentials.
 type Overlay struct {
 	Agent    AgentID           `json:"agent,omitempty"`
 	Provider ProviderID        `json:"provider,omitempty"`
@@ -17,7 +17,7 @@ type Overlay struct {
 	Pool     Pool              `json:"pool,omitempty"`
 	Fallback FallbackMode      `json:"fallback,omitempty"`
 	Direct   bool              `json:"direct,omitempty"`
-	Env      map[string]string `json:"env,omitempty"` // non-secret values or vault references, never credential bytes
+	Env      map[string]string `json:"env,omitempty"`
 }
 
 // Clone returns a copy of o that shares no env map with the receiver.

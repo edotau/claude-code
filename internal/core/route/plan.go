@@ -6,21 +6,21 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 )
 
-// RouteRequest captures the inputs to a decision; all route selectors use the shared Overlay schema.
+// RouteRequest captures a decision's inputs on the shared Overlay schema; Session is an affinity key.
 type RouteRequest struct {
 	Overlay      Overlay `json:"overlay"`
 	Task         string  `json:"task,omitempty"`
 	Tools        bool    `json:"tools"`
 	PromptTokens int     `json:"prompt_tokens,omitempty"`
-	Session      string  `json:"session,omitempty"` // affinity key, not a credential
+	Session      string  `json:"session,omitempty"`
 }
 
-// Hop is one admitted execution target; the slice order in RoutePlan is the dispatch order.
+// Hop is one admitted target; N is its 1-based dispatch position and an empty After has no error-class condition.
 type Hop struct {
-	N      int                `json:"n"` // 1-based position in the plan
+	N      int                `json:"n"`
 	Route  Resolved           `json:"route"`
 	Role   HopRole            `json:"role"`
-	After  []status.ErrorKind `json:"after,omitempty"` // empty means no error-class condition
+	After  []status.ErrorKind `json:"after,omitempty"`
 	Reason string             `json:"reason,omitempty"`
 	Trace  []DecisionTrace    `json:"trace,omitempty"`
 }

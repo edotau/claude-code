@@ -106,12 +106,12 @@ func (e Effort) Valid() bool {
 // ThinkingMode names which thinking shapes a model accepts on its wire; empty is unknown and changes nothing.
 type ThinkingMode string
 
-// Thinking modes, each measured against the serving endpoint (HTTP 200 or 400 per shape).
+// Thinking modes by accepted shape: budget, adaptive, adaptive_only (no budget or disabled) and gemini level.
 const (
-	ThinkingBudget       ThinkingMode = "budget"        // enabled with budget_tokens, or disabled; adaptive is rejected
-	ThinkingAdaptive     ThinkingMode = "adaptive"      // adaptive or disabled; a token budget is rejected
-	ThinkingAdaptiveOnly ThinkingMode = "adaptive_only" // adaptive or no field; a budget and disabled are rejected
-	ThinkingLevel        ThinkingMode = "level"         // gemini wire: thinkingLevel only; any thinkingBudget is rejected
+	ThinkingBudget       ThinkingMode = "budget"
+	ThinkingAdaptive     ThinkingMode = "adaptive"
+	ThinkingAdaptiveOnly ThinkingMode = "adaptive_only"
+	ThinkingLevel        ThinkingMode = "level"
 )
 
 // Valid reports a known mode or the empty unknown one.
