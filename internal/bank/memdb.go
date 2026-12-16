@@ -28,9 +28,7 @@ func isIndexFile(rel string) bool {
 	return rel == IndexFile || rel == "index.md" || rel == "catalog.md"
 }
 
-// bankSchema is the single canonical SQLite schema for the memory bank; Reconcile handles machine-local migrations.
-// kind: a note names itself in frontmatter; a bank file sits at the top level; anything else is a record, which gets
-// a fingerprint row only (no search text, no links) so reports and archives cost nothing at recall time.
+// bankSchema is the bank's SQLite schema; docs.kind is note, bank or record (records get a fingerprint row only).
 const bankSchema = `
 CREATE TABLE docs(
   id          INTEGER PRIMARY KEY,
@@ -84,11 +82,11 @@ var (
 	_ memo.StaleMarker = (*Store)(nil)
 )
 
-// Store reads and writes one memory bank: the note files in dir and their index in db.
+// Store reads and writes one memory bank: note files in dir, their index in db; lockPath is empty when read-only.
 type Store struct {
 	db       *sql.DB
 	dir      string
-	lockPath string // advisory lock file beside the database; empty for a read-only store
+	lockPath string
 	now      func() time.Time
 	jev      *jev.Client
 	sem      *semroute.Table
