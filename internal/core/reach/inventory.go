@@ -7,11 +7,11 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 )
 
-// ServedModel records a provider's listing facts; zero token limits mean unknown, not unlimited.
+// ServedModel records a provider's listing facts (Served spelling, Task type; "" unknown); zero limits mean unknown.
 type ServedModel struct {
 	ID            route.ModelID `json:"id"`
-	Served        route.ModelID `json:"served,omitempty"` // the listing's own spelling when ID was normalized from it
-	Task          string        `json:"task,omitempty"`   // the listing's task type, such as "llm/v1/chat"; "" is unknown
+	Served        route.ModelID `json:"served,omitempty"`
+	Task          string        `json:"task,omitempty"`
 	Family        string        `json:"family,omitempty"`
 	Wire          route.Wire    `json:"wire"`
 	ContextWindow int           `json:"context_window,omitempty"`
