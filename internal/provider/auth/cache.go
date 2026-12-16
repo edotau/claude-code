@@ -22,18 +22,13 @@ import (
 // MintFunc produces a fresh token; the cache runs at most one per (login, auth) lane at a time.
 type MintFunc func(ctx context.Context) (Token, error)
 
-// Slot says what a cached token is bound to and where it persists.
+// Slot binds a cached token: Auth lane, Bind inputs (a new Bind misses), SecretName vault key, LoginHold rest, Skew.
 type Slot struct {
-	// Auth scopes the cache lane so m2m and oauth tokens on one workspace login never overwrite each other.
-	Auth reach.AuthKind
-	// Bind ties the token to its inputs (host, client id, secret hash); a different Bind is a miss.
-	Bind string
-	// SecretName is the sealed vault secret that persists the value; empty keeps the token in memory only.
+	Auth       reach.AuthKind
+	Bind       string
 	SecretName string
-	// LoginHold is how long the source rests after a failure only a new sign-in can fix; zero uses the usual backoff.
-	LoginHold time.Duration
-	// Skew overrides the cache's default expiry buffer when positive.
-	Skew time.Duration
+	LoginHold  time.Duration
+	Skew       time.Duration
 }
 
 type cacheKey struct {
@@ -44,7 +39,7 @@ type cacheKey struct {
 // Cache holds minted tokens per (login, auth) lane in memory and, for slots that name a secret, in the vault.
 type Cache struct {
 	open  Opener
-	vault *handle // one call's access; nil on a shared cache, so each public call takes its own
+	vault *handle
 	skew  time.Duration
 	now   func() time.Time
 	state *cacheState
@@ -63,8 +58,8 @@ type cacheEntry struct {
 	set      bool
 	bind     string
 	token    Token
-	forgotAt int64              // UnixNano of last Forget/ForgetLogin; forces OAuth refresh past sealed.Exp
-	fails    map[string]failure // by Slot.Bind: unscoped sources sharing a login back off apart
+	forgotAt int64
+	fails    map[string]failure
 }
 
 type forceRefreshKey struct{}
@@ -172,7 +167,7 @@ func (c *Cache) Do(ctx context.Context, login route.LoginID, slot Slot, mint Min
 		return Token{}, fmt.Errorf("%w (cooling down after %d failures, retry in %s)",
 			f.err, f.count, f.retryAt.Sub(now).Round(time.Second))
 	}
-	c.vault.drop() // the source runs with the vault closed, so other logins read and write meanwhile
+	c.vault.drop()
 	mintCtx := ctx
 	if entry.forgotAt > 0 {
 		mintCtx = withForceRefresh(ctx, entry.forgotAt)
@@ -186,7 +181,7 @@ func (c *Cache) settle(
 	ctx context.Context, entry *cacheEntry, key cacheKey, slot Slot, token Token, err error,
 ) (Token, error) {
 	if err != nil && ctx.Err() != nil {
-		return Token{}, err // a cancelled caller says nothing about the source
+		return Token{}, err
 	}
 	hadFail := len(entry.fails) > 0
 	if err == nil && slot.SecretName == "" && !hadFail {
@@ -194,16 +189,16 @@ func (c *Cache) settle(
 		entry.set, entry.bind, entry.token, entry.forgotAt = true, slot.Bind, token, 0
 		return token, nil
 	}
-	wctx := context.WithoutCancel(ctx) // the source already ran: its result is recorded even if the caller has left
+	wctx := context.WithoutCancel(ctx)
 	v, verr := c.vault.get(wctx, true)
 	if verr != nil {
 		verr = fmt.Errorf("auth: record %s: %w", key.login, verr)
 	}
 	if err != nil {
 		if errors.Is(err, ErrNoCredential) && errors.Is(err, ErrNeedsLogin) {
-			c.clearFail(v, entry, key, slot.Bind) // no sign-in is stored: no source ran, so nothing cools down
+			c.clearFail(v, entry, key, slot.Bind)
 		} else {
-			f := entry.fail(key.login, slot, err, c.now()) // from the failure, not the start: slow mints still wait
+			f := entry.fail(key.login, slot, err, c.now())
 			c.storeFail(v, key, slot.Bind, f)
 		}
 		if verr != nil {
@@ -407,7 +402,7 @@ func (c *Cache) entryExpiringWithin(entry *cacheEntry, window time.Duration) boo
 	case entry.gate <- struct{}{}:
 		defer entry.unlock()
 	default:
-		return false // already refreshing on another goroutine
+		return false
 	}
 	return entry.set && !entry.token.ExpiresAt.IsZero() && !entry.token.Valid(c.now(), window)
 }
@@ -419,7 +414,7 @@ func (e *cacheEntry) fail(login route.LoginID, slot Slot, err error, now time.Ti
 	}
 	bind := slot.Bind
 	count := e.fails[bind].count + 1
-	if slot.LoginHold > 0 && errors.Is(err, ErrNeedsLogin) { // retrying cannot help; a sign-in clears the hold at once
+	if slot.LoginHold > 0 && errors.Is(err, ErrNeedsLogin) {
 		e.fails[bind] = failure{err: err, count: count, retryAt: now.Add(slot.LoginHold)}
 		slog.Debug("auth: sign-in needed, source rests until one is stored", "login", login, "bind", bindLabel(bind),
 			"rest", slot.LoginHold, "error", failText(err))
@@ -493,11 +488,11 @@ func (c *Cache) remembered(v *vault.Store, entry *cacheEntry, key cacheKey, bind
 	}
 	row, found := c.loadFails(v, key).Binds[bindLabel(bind)]
 	if !found {
-		delete(entry.fails, bind) // cleared elsewhere: a success, or a sign-in's Forget
+		delete(entry.fails, bind)
 		return failure{}, false
 	}
 	if ok && f.retryAt.Equal(row.RetryAt) {
-		return f, true // this process's own failure: keep its wrapped error
+		return f, true
 	}
 	f = failure{err: errors.New(row.Error), count: row.Count, retryAt: row.RetryAt}
 	if entry.fails == nil {

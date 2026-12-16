@@ -19,14 +19,12 @@ import (
 	"github.com/edotau/claude-code/internal/store/vault"
 )
 
+// SessionPrefix marks a per-run proxy token and ClientPrefix an editor token; SessionTTL is nominal.
 const (
-	// SessionPrefix marks a signed per-run proxy token; ClientPrefix marks a long-lived editor token.
-	SessionPrefix = "cct_"
-	ClientPrefix  = "cck_"
-	// RouterSecretName is the vault secret holding the HMAC root; it never leaves the harness.
+	SessionPrefix    = "cct_"
+	ClientPrefix     = "cck_"
 	RouterSecretName = "CLAUDE_CODE_ROUTER_SECRET"
-	// SessionTTL is nominal: the bound process, checked by the proxy, is the real limit.
-	SessionTTL = 365 * 24 * time.Hour
+	SessionTTL       = 365 * 24 * time.Hour
 
 	sessionKeyLabel = "claude-code session token v1"
 	routerSecretLen = 32
@@ -34,10 +32,9 @@ const (
 	tokenIDLen      = 8
 )
 
+// ErrSessionToken covers any malformed or forged token; ErrSessionExpired means a good signature past exp.
 var (
-	// ErrSessionToken covers every malformed or forged token; the cause is not told apart for callers.
-	ErrSessionToken = errors.New("auth: invalid session token")
-	// ErrSessionExpired means the signature is good and exp has passed.
+	ErrSessionToken   = errors.New("auth: invalid session token")
 	ErrSessionExpired = errors.New("auth: session token expired")
 )
 
@@ -54,7 +51,7 @@ type SessionClaims struct {
 	Unconfined bool              `json:"fo,omitempty"`
 	Agent      route.AgentID     `json:"a,omitempty"`
 	Dispatch   string            `json:"d,omitempty"`
-	Try        int               `json:"t,omitempty"` // which try of Dispatch this token was minted for
+	Try        int               `json:"t,omitempty"`
 }
 
 // SessionSigner mints and verifies cct_ tokens with a key derived from the router secret.

@@ -26,17 +26,15 @@ import (
 	"github.com/edotau/claude-code/internal/store/vault"
 )
 
+// databricksCLIClient is the vendor's public OAuth client id; DatabricksCLIPort is its first loopback port.
 const (
-	// databricksCLIClient is the vendor's public OAuth client id and its registered loopback port range.
 	databricksCLIClient = "databricks-cli"
-	// DatabricksCLIPort is the first loopback port the vendor client's redirect URL registers.
-	DatabricksCLIPort = 8020
+	DatabricksCLIPort   = 8020
 
 	proactiveRefreshWindow = 5 * time.Minute
 	gracefulMinValidity    = 30 * time.Second
-	// signInRest rests a refused refresh token so the endpoint is not retried for an hour or until sign-in.
-	signInRest    = time.Hour
-	callbackGrace = 2 * time.Second
+	signInRest             = time.Hour
+	callbackGrace          = 2 * time.Second
 )
 
 // PKCE is one proof-key pair (RFC 7636, S256); Verifier is secret until the code exchange.
@@ -56,20 +54,17 @@ func GeneratePKCE() (PKCE, error) {
 	return PKCE{Verifier: verifier, Challenge: base64.RawURLEncoding.EncodeToString(sum[:]), Method: "S256"}, nil
 }
 
-// OAuthConfig describes one authorization-code endpoint pair for a public client.
+// OAuthConfig describes one public-client endpoint pair; RedirectPort 0 picks a free port, ExplicitPort pins it.
 type OAuthConfig struct {
-	AuthURL  string
-	TokenURL string
-	ClientID string
-	Scopes   []string
-	GroupID  string
-	Host     string
-	// RedirectPort is the loopback port to listen on; 0 picks a free one (or 8020..8040 for databricks-cli).
+	AuthURL      string
+	TokenURL     string
+	ClientID     string
+	Scopes       []string
+	GroupID      string
+	Host         string
 	RedirectPort int
-	// ExplicitPort pins RedirectPort so a busy port fails immediately instead of scanning fallback ports.
 	ExplicitPort bool
-	// RedirectURL overrides the default "http://127.0.0.1:<port>/callback" for clients with a fixed one.
-	RedirectURL string
+	RedirectURL  string
 }
 
 // SealedOAuth is the vault payload of an oauth login; Exp is the access token's unix expiry.
@@ -165,7 +160,7 @@ func (a *Acquirer) refreshOAuth(
 	since := forceRefreshSince(ctx)
 	token := oauthToken(provider, profile, sealed)
 	if sealed.liveWithin(token, a.now(), proactiveRefreshWindow) && (since == 0 || sealed.Sealed > since) {
-		return token, nil // another process rotated it while this one waited for the lock
+		return token, nil
 	}
 	if sealed.Refresh == "" {
 		return Token{}, fmt.Errorf("auth: %s: no refresh token: %w", login, ErrNeedsLogin)
@@ -186,12 +181,11 @@ func (a *Acquirer) refreshOAuth(
 		return Token{}, fmt.Errorf("auth: %s: oauth refresh: %w", login, rerr)
 	}
 	next := a.sealedFrom(reply, sealed.Refresh)
-	// The rotated refresh token must be sealed before use, even for a caller that left: the old one may be spent.
 	if err := a.sealOAuth(context.WithoutCancel(ctx), profile, next); err != nil {
 		return Token{}, err
 	}
 	tok := oauthToken(provider, profile, next)
-	tok.Source = SourceMint // a live refresh grant ran; settle logs it, unlike a sealed-token vault hit
+	tok.Source = SourceMint
 	tok.stampExpiry(a.now(), tok.ExpiresAt)
 	return tok, nil
 }
@@ -464,7 +458,7 @@ func (s *callbackServer) readPasted(r io.Reader, state, expectedHost string) {
 	line, err := bufio.NewReader(r).ReadString('\n')
 	line = strings.TrimSpace(line)
 	if line == "" {
-		return // closed or empty stdin leaves the listener as the only path
+		return
 	}
 	_ = err
 	result := callbackResult{code: line}
