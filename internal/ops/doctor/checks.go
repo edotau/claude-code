@@ -20,10 +20,9 @@ import (
 	"github.com/edotau/claude-code/internal/tools/vendorcfg/desktop"
 )
 
+// Doctor limits: the hookd size budget (27 MiB), the tailnet probe's ssh connect timeout, and the mask probe timeout.
 const (
-	// hookBinaryLimit is the hookd size budget (27 MiB).
-	hookBinaryLimit = 27 << 20
-	// doctorSSHTimeout is the ssh connect timeout of the tailnet probe; a probe is bounded by twice this.
+	hookBinaryLimit  = 27 << 20
 	doctorSSHTimeout = 2 * time.Second
 	MaskProbeTimeout = time.Second
 )
@@ -50,7 +49,6 @@ func MCPSources(opts Options) []MCPSource {
 	if opts.RepoRoot != opts.ConfigDir {
 		sources = append(sources, MCPSource{Name: "Code project", Path: filepath.Join(opts.RepoRoot, ".mcp.json")})
 	}
-	// With an explicit config root Claude Code reads no ~/.claude.json, so neither does this inventory.
 	if os.Getenv("CLAUDE_CONFIG_DIR") == "" {
 		if home, err := os.UserHomeDir(); err == nil {
 			sources = append(sources, MCPSource{Name: "Code home", Path: filepath.Join(home, ".claude.json")})
@@ -135,23 +133,21 @@ func ObserveFiles(kind string) []string {
 
 // HookStat is one hook module's timings for one event; Bytes is the total context it added.
 type HookStat struct {
-	Event  string  `json:"event"`
-	Module string  `json:"module"`
-	Count  int     `json:"count"`
-	P50MS  float64 `json:"p50_ms"`
-	P95MS  float64 `json:"p95_ms"`
-	Bytes  int     `json:"context_bytes"`
-	Errors int     `json:"errors"`
-	// LastError is the most recent failure's time and scrubbed detail; empty when none carried one.
+	Event     string    `json:"event"`
+	Module    string    `json:"module"`
+	Count     int       `json:"count"`
+	P50MS     float64   `json:"p50_ms"`
+	P95MS     float64   `json:"p95_ms"`
+	Bytes     int       `json:"context_bytes"`
+	Errors    int       `json:"errors"`
 	LastError string    `json:"last_error,omitempty"`
 	Ms        []float64 `json:"-"`
 }
 
 type HooksReport struct {
-	Files     []string    `json:"files"`
-	Malformed int         `json:"malformed_lines"`
-	Hooks     []*HookStat `json:"hooks"`
-	// Sessions are the five sessions hooks injected the most context into; the totals count every session.
+	Files        []string       `json:"files"`
+	Malformed    int            `json:"malformed_lines"`
+	Hooks        []*HookStat    `json:"hooks"`
 	Sessions     []*SessionStat `json:"sessions"`
 	SessionCount int            `json:"session_count"`
 	ContextBytes int            `json:"session_context_bytes"`
@@ -230,7 +226,7 @@ func AddHookSample(groups map[[2]string]*HookStat, e telemetry.Event) {
 	st.Bytes += e.Bytes
 	if e.Error != "" {
 		st.Errors++
-		if e.Detail != "" { // rows are read oldest first, so the last one kept is the most recent
+		if e.Detail != "" {
 			st.LastError = e.Timestamp.Local().Format("01-02 15:04") + "  " + e.Detail
 		}
 	}
@@ -279,8 +275,7 @@ func CheckRemote(ctx context.Context) []Finding {
 	return out
 }
 
-// remoteFinding warns on an online peer whose sshd refused this account (owner, 2026-12-13: only online peers are
-// probed, so a refusal is one to fix), and skips a Windows peer that runs no ssh server.
+// remoteFinding warns on an online peer whose sshd refused this account, and skips a Windows peer with no ssh server.
 func remoteFinding(m remote.Machine, r remote.ProbeResult) Finding {
 	switch {
 	case r.OK:

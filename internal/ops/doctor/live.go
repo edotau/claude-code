@@ -32,10 +32,9 @@ var liveTasks = []string{
 	"Find one place that reads a file on every call where a cache would serve, and how to cache it.",
 }
 
+// Live matrix limits: LiveWorkers keeps parallel small requests under a workspace's rate limit; LiveTimeout is the default per-check limit.
 const (
-	// LiveWorkers keeps the fan-out under the rate limit a workspace applies to parallel small requests.
 	LiveWorkers = 3
-	// LiveTimeout is the per-check limit doctor uses for the live matrix when --timeout is not given.
 	LiveTimeout = 20 * time.Minute
 )
 
@@ -69,7 +68,7 @@ func OwnRunner(tbl *table.Table, agent route.AgentID, provider route.ProviderID)
 	if !replaced {
 		return ""
 	}
-	shipped, _ := table.LoadJSON(assets.RoutingDefaults()) // a stored pin may name no runner; the shipped pin does
+	shipped, _ := table.LoadJSON(assets.RoutingDefaults())
 	for _, t := range []*table.Table{tbl, shipped} {
 		if pin, ok := t.Pin(agent); ok && pin.Runner != "" {
 			return pin.Runner
@@ -122,12 +121,10 @@ func SelfJSON(ctx context.Context, self string, into any, args ...string) error 
 	return nil
 }
 
+// Sample limits: baseline runs on the cell's own runner, the longest silence a run may show, and one run's timeout.
 const (
-	// SampleBaseline is how many runs the cell's own runner gets: enough to know its longest run.
-	SampleBaseline = 10
-	// sampleQuiet is the longest silence a run may show; a longer one reads to the owner as an idle agent.
-	sampleQuiet = 30 * time.Second
-	// SampleRunTimeout ends one run; a run that needs it has already failed the comparison.
+	SampleBaseline   = 10
+	sampleQuiet      = 30 * time.Second
 	SampleRunTimeout = "120s"
 )
 
@@ -137,7 +134,7 @@ var runnerFields = []string{"serve"}
 // SampleJob is one brief on one runner; even numbers read a file, odd ones edit one.
 type SampleJob struct {
 	Runner route.Runner
-	Own    bool // a baseline run on the cell's own runner
+	Own    bool
 	N      int
 }
 
@@ -147,8 +144,8 @@ type SampleRun struct {
 	Ok     bool
 	Why    string
 	Took   time.Duration
-	Quiet  time.Duration // longest silence between two events of the run
-	Fields []string      // the record's field names: its shape
+	Quiet  time.Duration
+	Fields []string
 }
 
 func WriteSampleFixture(dir, token string) error {
@@ -183,7 +180,7 @@ func SampleResult(rec subagents.Dispatch, answer, dir, token string, n int) (boo
 func LongestQuiet(events string, start time.Time, took time.Duration) time.Duration {
 	f, err := os.Open(events)
 	if err != nil {
-		return took // no event log: the whole run was silent as far as a watcher can tell
+		return took
 	}
 	defer func() { _ = f.Close() }()
 	last, longest := start, time.Duration(0)
@@ -199,7 +196,7 @@ func LongestQuiet(events string, start time.Time, took time.Duration) time.Durat
 		longest, last = max(longest, ev.Timestamp.Sub(last)), ev.Timestamp
 	}
 	if sc.Err() != nil {
-		return took // unreadable event log: treat like a missing one
+		return took
 	}
 	return max(longest, start.Add(took).Sub(last))
 }
@@ -209,7 +206,7 @@ type sampleSummary struct {
 	runs, ok       int
 	longest, quiet time.Duration
 	why            string
-	fields         []string // fields every ok run's record carries
+	fields         []string
 }
 
 func (s sampleSummary) Finding(label string) Finding {
@@ -242,8 +239,7 @@ func Summarize(runs []SampleRun, own bool) sampleSummary {
 	return s
 }
 
-// CompareSample applies the owner's criteria: every Pi run right, none slower than twice the own runner's longest,
-// none silent past sampleQuiet, and the same record shape.
+// CompareSample requires every Pi run right, none slower than twice the own longest, none too quiet, same record shape.
 func CompareSample(label string, own, pi sampleSummary) Finding {
 	var misses []string
 	if pi.ok != pi.runs || pi.runs == 0 {

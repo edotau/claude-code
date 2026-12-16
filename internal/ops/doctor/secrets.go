@@ -39,7 +39,6 @@ func secretNames(ctx context.Context, path string) (out []Finding) {
 	} else {
 		out = append(out, namedEntries("secrets", names)...)
 	}
-	// The vault exposes env through AllEnv; discard values before constructing any findings.
 	env, err := store.AllEnv()
 	if err != nil {
 		return append(out, finding(StatusWarn, "vault env names unavailable", "", ""))
