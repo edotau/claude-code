@@ -117,7 +117,9 @@ its **Binary path** to the routed entry point: `~/.claude/bin/host/databricks/co
 finds on PATH and reports a custom binary as not installed, so leave its **Binary path** empty and add the
 environment variable `CLAUDE_CODE_HOST_PROVIDER=databricks`. The launcher turns it into the `--provider databricks
 --` prefix for `acp`, runs T3's `--version`, `acp --help` and `usage --json` checks natively, and drops the variable
-before starting `agy`. Sign the instance in with Google once when T3 asks; model calls still go to Databricks. The
+before starting `agy`. Set its **Authentication method** to **Gemini API key** with a placeholder key such as
+`databricks-gateway` and press **Connect**: on the gateway `agy` accepts any method but returns no Google tier, so
+**Google account** sign-in never finishes, and the key is never sent to Google. The
 default instances keep running on each vendor's own login and model list. The `databricks/` folder is written only
 while the Databricks provider has an enabled profile. OpenCode 2.4.4's `serve` registered no provider from inline or
 file config, so the OpenCode entry point needs 2.5.1 or later.
