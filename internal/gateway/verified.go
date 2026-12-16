@@ -22,8 +22,7 @@ import (
 	"github.com/edotau/claude-code/internal/store/reachdb"
 )
 
-// reachRows is one snapshot of the reach store's ok rows; planning, the session set and the model picker share it,
-// so one launch never acts on two versions of the matrix.
+// reachRows is one snapshot of the reach store's ok rows, shared by planning, the session set and the model picker.
 type reachRows struct {
 	checks []reach.Check
 	cells  map[reach.CellID]bool
@@ -57,8 +56,7 @@ func resetReachCache() {
 	reachCache.mu.Unlock()
 }
 
-// verifiedRows reads the ok rows once per process and again only when the store's files change, so a plan made
-// inside the proxy does not open the database.
+// verifiedRows reads the ok rows once per process and again only when the store's files change.
 func verifiedRows(ctx context.Context) (*reachRows, error) {
 	path := filepath.Join(paths.StateDir(), "providers", "reach.db")
 	stamp := [2]fileStamp{statFileStamp(path), walFileStamp(path + "-wal")}
@@ -163,8 +161,7 @@ func verifiedForRegistry(reg *registry.Registry, base map[reach.CellID]bool) map
 	return out
 }
 
-// loadVerifiedCells is the planner's view of the snapshot; a missing or unreadable store yields an empty set, which
-// leaves every Databricks cell out rather than falling back to a listing.
+// loadVerifiedCells is the planner's view of the snapshot; a missing or unreadable store yields an empty set.
 func loadVerifiedCells(ctx context.Context) map[reach.CellID]bool {
 	rows, err := verifiedRows(ctx)
 	if err != nil {
@@ -173,7 +170,6 @@ func loadVerifiedCells(ctx context.Context) map[reach.CellID]bool {
 	return rows.cells
 }
 
-// markCellUnserved records a runtime deprecated or unserved failure as CheckFail in reach.db so routing drops it.
 // recordLimitHit appends each 429 or quota answer to providers/limit-hits.jsonl (report-only) for tuning hold_at.
 func recordLimitHit(provDir string) func(route.Resolved, *upstream.CallError) {
 	path := filepath.Join(provDir, "limit-hits.jsonl")
@@ -207,6 +203,7 @@ func recordLimitHit(provDir string) func(route.Resolved, *upstream.CallError) {
 	}
 }
 
+// markCellUnserved records a runtime deprecated or unserved failure as CheckFail in reach.db so routing drops it.
 func markCellUnserved(stateDir string, reg *registry.Registry) func(route.Resolved, *upstream.CallError) {
 	dbPath := filepath.Join(stateDir, "providers", "reach.db")
 	return func(t route.Resolved, ce *upstream.CallError) {

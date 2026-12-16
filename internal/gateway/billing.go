@@ -16,13 +16,10 @@ import (
 	"github.com/edotau/claude-code/internal/provider/routing/table"
 )
 
-// LeafBilling applies billing rule 8 to a dispatch that named no pool, provider or profile: with the routing
-// overlay's subscription.leaves switch on, the agent's subscription login serves while its last-seen utilization is
-// under leaf_below, then its failover login while credit is left; otherwise the flags are returned unchanged and the
-// standing pool serves. It advises the route only: any lookup that fails leaves the flags as they were.
+// LeafBilling applies billing rule 8 to a dispatch naming no pool, provider or profile; it only advises the route.
 func LeafBilling(ctx context.Context, agent route.AgentID, rf ResolveFlags, now time.Time) ResolveFlags {
 	if namesRoute(rf) {
-		return rf // rule 1: a named route stands, and a continued dispatch keeps the login it started on
+		return rf
 	}
 	snap, err := loadOverlaySnapshot(ctx, rf.VaultPath)
 	if err != nil || !snap.tbl.Subscription().Leaves {
@@ -33,11 +30,11 @@ func LeafBilling(ctx context.Context, agent route.AgentID, rf ResolveFlags, now 
 		return rf
 	}
 	if p := prefixProviderIn(snap.reg, rf.Model); p != "" && p != pin.Provider {
-		return rf // a provider-prefixed model is not served on the pin's subscription
+		return rf
 	}
 	failover := failoverProfile(snap.reg, snap.tbl, agent, pin.Provider, pin.Profile)
 	if failover == "" {
-		return rf // the rule is for a subscription with a failover login; other agents keep their route
+		return rf
 	}
 	login := pin.Provider.Login(pin.Profile)
 	choice := leafLogin(ctx, snap.tbl.Subscription(), login, pin.Provider.Login(failover), rf.VaultPath, now)
@@ -56,8 +53,7 @@ func namesRoute(rf ResolveFlags) bool {
 		rf.Account != "" || rf.Auth != "" || rf.OAuth || rf.APIKey
 }
 
-// subscriptionPolicy reads the routing overlay's bars through the stamp-cached snapshot, so the proxy follows a
-// changed overlay without a restart; an unreadable vault gives the defaults.
+// subscriptionPolicy reads the overlay's bars through the stamp-cached snapshot; an unreadable vault gives defaults.
 func subscriptionPolicy() meter.SubscriptionPolicy {
 	snap, err := loadOverlaySnapshot(context.Background(), "")
 	if err != nil {
@@ -82,8 +78,7 @@ func leafLogin(
 	return ""
 }
 
-// creditLeft reports whether login still has credit; no grant, or a ledger or vault that cannot be read, counts as
-// credit left, so a missing record never moves a leaf off the login.
+// creditLeft reports whether login still has credit; no grant or an unreadable ledger or vault counts as credit left.
 func creditLeft(ctx context.Context, login route.LoginID, vaultPath string, now time.Time) bool {
 	store, err := OpenVaultReadOnly(ctx, vaultPath)
 	if err != nil {
@@ -113,15 +108,14 @@ func cmpLogin(l route.LoginID) string {
 // launchTiers is the step-down order for a held model at launch (D2), strongest first.
 var launchTiers = [...]route.Tier{route.TierFrontier, route.TierDeep, route.TierStandard, route.TierFast}
 
-// stepDownLaunch moves a launch whose model is held on a free subscription login to the next lower tier that login
-// serves (D2); a model the caller passed with --model is kept, with a note. false leaves the launch as it was.
+// stepDownLaunch moves a launch whose model is held on a free subscription login to the next lower tier it serves (D2).
 func stepDownLaunch(ctx context.Context, agent route.AgentID, lf launchFlags, plan route.RoutePlan) (launchFlags, bool) {
 	snap, err := loadOverlaySnapshot(ctx, lf.vaultPath)
 	if err != nil {
 		return lf, false
 	}
 	q, now := quotaState(), time.Now()
-	model, ok := snap.cat.Canonical(lf.model) // the default arrives as the alias "opus"; skips name the plain id
+	model, ok := snap.cat.Canonical(lf.model)
 	if !ok {
 		model = route.ModelID(lf.model)
 	}
@@ -142,8 +136,7 @@ func stepDownLaunch(ctx context.Context, agent route.AgentID, lf launchFlags, pl
 	return lf, true
 }
 
-// heldSubscriptionModel is the subscription login the plan skipped for a hold on the requested model while the login
-// is free; skips of other models (the alias's sibling models) are not this launch's.
+// heldSubscriptionModel is the subscription login the plan skipped for a hold on the requested model while it is free.
 func heldSubscriptionModel(
 	reg *registry.Registry, q quota.Snapshot, plan route.RoutePlan, model route.ModelID, now time.Time,
 ) (route.LoginID, bool) {
@@ -162,8 +155,7 @@ func heldSubscriptionModel(
 	return "", false
 }
 
-// lowerTierModel is the first model below model in the routing tiers, on login's provider and profile, that the
-// login has free.
+// lowerTierModel is the first model below model in the routing tiers that login's provider and profile has free.
 func lowerTierModel(
 	tbl *table.Table, agent route.AgentID, login route.LoginID, model route.ModelID, q quota.Snapshot, now time.Time,
 ) (route.ModelID, bool) {
@@ -190,9 +182,7 @@ func tierEntries(tbl *table.Table, tier route.Tier) []table.TierEntry {
 	return append(tbl.Entries(tier, route.PoolClaude), tbl.Entries(tier, route.PoolNative)...)
 }
 
-// chainLaunchPlan starts a launch whose login is held on the routing record's same-provider fallback login, else on
-// the Databricks pool, for the same model (D10), with a note unless quiet (a re-resolve of a launch already noted);
-// false when neither serves it.
+// chainLaunchPlan starts a held launch on the same-provider fallback login, else Databricks, for the same model (D10).
 func chainLaunchPlan(
 	ctx context.Context, agent route.AgentID, rf ResolveFlags, plan route.RoutePlan, held string, quiet bool,
 ) (route.RoutePlan, bool) {

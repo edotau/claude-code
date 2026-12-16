@@ -84,9 +84,7 @@ func launchProfileAllowed(reg *registry.Registry, provider route.ProviderID, pro
 	return true
 }
 
-// sessionCells names the cells a launch's proxy credential admits. A proxied Databricks/AI Gateway launch with no named
-// profile admits the profiles verified for the model in its endpoint group (a system.ai. model: the gateway group);
-// a named profile keeps that one; a resume admits stored cells.
+// sessionCells names the cells a launch's proxy credential admits; a named profile keeps one, a resume stored cells.
 func sessionCells(ctx context.Context, r route.Resolved, lf launchFlags) ([]reach.CellID, error) {
 	own := []reach.CellID{routeCell(r)}
 	if !r.ViaProxy || !r.Provider.IsDatabricksWorkspace() {
@@ -127,8 +125,7 @@ func sessionCells(ctx context.Context, r route.Resolved, lf launchFlags) ([]reac
 	return out, nil
 }
 
-// launchSessionID names the session a launch runs: the caller's --session-id, the one it resumes, or a new id the
-// launcher adds as --session-id so the route can be recorded under it. "" when the run keeps no session.
+// launchSessionID names the session a launch runs, or "" when the run keeps none.
 func launchSessionID(args []string) (string, []string) {
 	if id := flagValue(args, "--session-id"); id != "" {
 		return id, args
@@ -140,14 +137,14 @@ func launchSessionID(args []string) (string, []string) {
 		name, _, _ := strings.Cut(a, "=")
 		return name == "-r" || name == "--resume" || name == "-c" || name == "--continue"
 	})
-	if resuming || slices.Contains(args, "--no-session-persistence") { // a bare -r opens Claude's picker: no id yet
+	if resuming || slices.Contains(args, "--no-session-persistence") {
 		return "", args
 	}
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
 		return "", args
 	}
-	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80 // version 4, RFC 4122 variant
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
 	id := fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 	return id, append(append([]string{}, args...), "--session-id", id)
 }
@@ -164,8 +161,7 @@ func flagValue(args []string, name string) string {
 	return ""
 }
 
-// admitClaimed keeps only the hops on a profile the session's credential admits, so a request never leaves its set,
-// one profile or several, for a sibling, a failover or a widened route alike.
+// admitClaimed keeps only the hops on a profile the session's credential admits.
 func admitClaimed(plan route.RoutePlan, profiles []route.ProfileID) (route.RoutePlan, error) {
 	kept := make([]route.Hop, 0, len(plan.Hops))
 	for _, h := range plan.Hops {
@@ -183,8 +179,7 @@ func admitClaimed(plan route.RoutePlan, profiles []route.ProfileID) (route.Route
 	return plan, nil
 }
 
-// admittedHold names the hold that dropped an admitted profile's hop, so a pinned session's refusal says when it ends
-// instead of pointing at the other profiles it may not use.
+// admittedHold names the hold that dropped an admitted profile's hop, so a pinned session's refusal says when it ends.
 func admittedHold(plan route.RoutePlan, profiles []route.ProfileID) string {
 	for _, sk := range plan.Skipped {
 		if sk.Gate == "quota" && sk.Route.Valid() && slices.Contains(profiles, sk.Route.Login().Profile()) {
@@ -194,9 +189,7 @@ func admittedHold(plan route.RoutePlan, profiles []route.ProfileID) string {
 	return ""
 }
 
-// sessionFailover names the profile a proxied session may fall to when its own login is limited: for a subscription
-// login only the local magnitude model, since a running session never moves to a metered login (D1); for a metered
-// Anthropic login a Databricks profile serving its model (billing rule 7). A named launch gets none (rule 1).
+// sessionFailover names the profile a proxied session may fall to when its login is limited; a named launch has none.
 func sessionFailover(ctx context.Context, r route.Resolved, lf launchFlags) route.ProfileID {
 	named := lf.profile != "" || (lf.provider != "" && !lf.ownLogin) || lf.auth != "" || lf.account != "" ||
 		lf.oauth || lf.apiKey
@@ -214,9 +207,9 @@ func sessionFailover(ctx context.Context, r route.Resolved, lf launchFlags) rout
 	case subscriptionBilled(prof):
 		return localFailover(ctx, r, lf.vaultPath)
 	case r.Provider == route.ProviderAnthropic && prof.Billing == meter.BillingAPI:
-		return databricksFailover(ctx, r, lf.vaultPath) // billing rule 7: a refused metered login falls to Databricks
+		return databricksFailover(ctx, r, lf.vaultPath)
 	}
-	return "" // a Databricks session keeps its own cells
+	return ""
 }
 
 // databricksFailover names the Databricks profile the planner leads with for the session's model, "" when none serves.
@@ -249,8 +242,7 @@ func localFailover(ctx context.Context, r route.Resolved, vaultPath string) rout
 	return ""
 }
 
-// failoverProfile is the routing record's first fallback for agent on the same provider under another profile;
-// a manual-only profile (pools ["manual"], such as anthropic·api) is never moved to unasked.
+// failoverProfile is the routing record's first fallback for agent on the same provider under another profile.
 func failoverProfile(
 	reg *registry.Registry, tbl *table.Table, agent route.AgentID, provider route.ProviderID, own route.ProfileID,
 ) route.ProfileID {
@@ -275,8 +267,7 @@ func quotaState() quota.Snapshot {
 	return tracker.Snapshot()
 }
 
-// claimFailover returns a session's failover profile and the profiles its credential admits with it; a session on
-// several profiles, or one that already holds the failover, has none.
+// claimFailover returns a session's failover profile and the profiles its credential admits with it.
 func claimFailover(profiles []route.ProfileID, failover route.ProfileID, multi bool) (route.ProfileID, []route.ProfileID) {
 	if failover == "" || multi || slices.Contains(profiles, failover) {
 		return "", profiles
@@ -284,9 +275,7 @@ func claimFailover(profiles []route.ProfileID, failover route.ProfileID, multi b
 	return failover, append(slices.Clone(profiles), failover)
 }
 
-// withFailover adds the session's failover login as a sibling hop, and leads with it while the session's own login is
-// held (billing rule 2). A local (magnitude) failover runs its own model and only ever goes last (D1); a metered one
-// must serve the same model. The plan comes back unchanged when the failover serves nothing.
+// withFailover adds the session's failover login as a sibling hop, leading with it while its own is held (rule 2).
 func withFailover(
 	ctx context.Context, agent route.AgentID, rf ResolveFlags, claims []route.ProfileID, failover route.ProfileID,
 	plan route.RoutePlan, planErr error,
@@ -298,11 +287,11 @@ func withFailover(
 	if len(plan.Hops) == 0 {
 		held := admittedHold(plan, claims)
 		if held == "" {
-			return plan, planErr // only a hold moves the session; an unserved model stays an error
+			return plan, planErr
 		}
 		rule := meter.BillingRuleHeld
 		if hop.Route.Provider.IsDatabricksWorkspace() {
-			rule = meter.BillingRuleAPI // a held metered login moving to Databricks continues rule 7, not rule 2
+			rule = meter.BillingRuleAPI
 		}
 		slog.Info("gateway: billing rule", "rule", rule, "to", hop.Route.Login, "why", held)
 		hop.Role, hop.N = route.HopLead, 1
@@ -315,7 +304,7 @@ func withFailover(
 	hop.Role = route.HopSibling
 	if lead := plan.Hops[0].Route.Login; !local && quotaState().Subscriptions[lead].Yield.After(time.Now()) {
 		slog.Info("gateway: billing rule", "rule", meter.BillingRuleHeld, "to", hop.Route.Login, "why", "utilization at the bar")
-		plan.Hops = append([]route.Hop{hop}, plan.Hops...) // the subscription stays a hop behind its failover
+		plan.Hops = append([]route.Hop{hop}, plan.Hops...)
 		return plan, planErr
 	}
 	plan.Hops = append(plan.Hops, hop)

@@ -59,13 +59,12 @@ func autostartProxyDarwin(ctx context.Context) (string, error) {
 	if loaded && !changed {
 		return "", nil
 	}
-	// Loading runs RunAtLoad; a proxy already up would push that one onto a fallback port, so hand over first.
 	if note, err := stopIdleProxyForAgent(ctx); note != "" || err != nil {
 		return note, err
 	}
 	domain := fmt.Sprintf("gui/%d", os.Getuid())
 	if loaded {
-		_ = host.Bootout(ctx, domain, path) // a changed plist only takes effect after a reload
+		_ = host.Bootout(ctx, domain, path)
 	}
 	if err := host.Bootstrap(ctx, domain, path); err != nil {
 		return fmt.Sprintf("autostart: wrote %s; launchd loads it at next login (%v)", path, err), nil
@@ -116,8 +115,7 @@ func autostartProxySystemd(ctx context.Context) (string, error) {
 	return "autostart: enabled " + proxySystemdUnit + ".service", nil
 }
 
-// stopIdleProxyForAgent stops a running idle proxy so the login service takes the default port; a busy one is left
-// running and the note says the agent loads on the next install.
+// stopIdleProxyForAgent stops a running idle proxy so the login service takes the default port; a busy one is left.
 func stopIdleProxyForAgent(ctx context.Context) (string, error) {
 	life := proxyController{}.lifecycle()
 	st, err := life.Status(ctx)
@@ -130,8 +128,7 @@ func stopIdleProxyForAgent(ctx context.Context) (string, error) {
 	return "", life.Stop(ctx)
 }
 
-// kickstartProxyAgent starts the proxy through its login service when one is loaded, so the daemon runs in the login
-// session even when the caller is an ssh session; false means start it directly.
+// kickstartProxyAgent starts the proxy through its loaded login service; false means start it directly.
 func kickstartProxyAgent(ctx context.Context) bool {
 	switch runtime.GOOS {
 	case "darwin":

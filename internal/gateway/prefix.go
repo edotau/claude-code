@@ -9,8 +9,7 @@ import (
 	"github.com/edotau/claude-code/internal/provider/registry"
 )
 
-// prefixProvider names the provider whose served-name prefix the model carries ("databricks-claude-sonnet-5-5" ->
-// databricks, "system.ai.claude-fable-5-2" -> ai-gateway); "" when no provider prefixes it.
+// prefixProvider names the provider whose served-name prefix the model carries, or "" when none does.
 func prefixProvider(ctx context.Context, vaultPath, model string) route.ProviderID {
 	if model == "" {
 		return ""

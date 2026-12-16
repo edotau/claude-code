@@ -33,7 +33,7 @@ const probeBodyLimit = 256 * 1024
 type prober struct {
 	reg  *registry.Registry
 	up   *upstream.Caller
-	wire route.Wire // --wire: forces both sides onto one wire, listed or not
+	wire route.Wire
 }
 
 func runGatewayProbe(ctx context.Context, args []string, streams verb.IO) int {

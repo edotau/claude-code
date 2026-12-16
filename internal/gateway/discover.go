@@ -63,8 +63,8 @@ type discoverCaller struct {
 	lazy      *lazyVault
 	up        *upstream.Caller
 	lists     map[route.LoginID][]reach.ServedModel
-	wires     map[route.ModelID]route.Wire // each model's wire, from the first listing that names it
-	gw        *gatewayGroup                // set when the run covers the gateway group
+	wires     map[route.ModelID]route.Wire
+	gw        *gatewayGroup
 	vaultPath string
 }
 
@@ -177,13 +177,13 @@ type discoverOpts struct {
 	vaultPath         string
 	allowedPrincipals map[route.ProfileID]map[reach.AuthKind]bool
 	progress          io.Writer
-	acq               *auth.Acquirer // shared with a preceding check so its in-memory tokens are reused; nil mints anew
+	acq               *auth.Acquirer
 }
 
 // discoverRun is the input and caller one run works on.
 type discoverRun struct {
 	in     reach.MatrixInput
-	listed []route.ModelID // every model the covered listings name, before the catalog narrows it
+	listed []route.ModelID
 	group  string
 	caller *discoverCaller
 }
@@ -202,7 +202,7 @@ func loadDiscoverRegistryAndCatalog(ctx context.Context, opt discoverOpts) (*reg
 		cat, err = LoadModelCatalog(vs)
 	}
 	if vs != nil {
-		_ = vs.Close() // the registry is a copy; a close error cannot change the rows
+		_ = vs.Close()
 	}
 	return reg, cat, err
 }
@@ -282,7 +282,7 @@ func discoverRows(
 		return nil, nil, err
 	}
 	counts := map[string]*callCounts{}
-	var run []reach.Check // Discover calls put one row at a time; the run is stored only when all of it succeeded
+	var run []reach.Check
 	iopt, put := discoverCallbacks(opt, r.in, r.group, stored, counts, &run)
 	if err := inventory.Discover(ctx, r.in, r.caller, iopt, put); err != nil {
 		return nil, nil, err
@@ -614,7 +614,6 @@ func (d *discoverCaller) Call(ctx context.Context, cell reach.Cell) (inventory.C
 	list := d.lists[login]
 	served := registry.ServedInProfile(spec, prof, cell.Model, list)
 	sm, listed := listedModel(spec, prof, list, cell.Model)
-	// A model this profile does not list still has the wire another profile's listing gives it.
 	target, err := d.target(ctx, cell, spec, prof, served, cmp.Or(sm.Wire, d.wires[cell.Model]))
 	if err != nil {
 		return inventory.CallResult{}, err
@@ -666,7 +665,7 @@ func (d *discoverCaller) target(
 	if w, ok := registry.ModelWireFor(spec, prof, cell.Model); wire == "" && ok {
 		wire = w
 	}
-	if !wire.Valid() { // no listing or registry row names the wire: refuse rather than guess one
+	if !wire.Valid() {
 		return route.Resolved{}, fmt.Errorf("no wire known for %s", cell.ID())
 	}
 	r := route.Resolved{
@@ -709,7 +708,7 @@ func minimalBody(wire route.Wire, model route.ModelID) []byte {
 	default:
 		doc = map[string]any{"model": model, "max_tokens": discoverMaxTokens, "messages": msgs}
 	}
-	body, _ := json.Marshal(doc) // fixed-shape maps of strings and numbers always marshal
+	body, _ := json.Marshal(doc)
 	return body
 }
 

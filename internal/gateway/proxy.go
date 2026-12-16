@@ -46,7 +46,6 @@ func (proxyController) lifecycle() *daemon.Lifecycle {
 
 // Serve runs the daemon in the foreground until ctx ends, SIGINT/SIGTERM arrives, or a successor takes over :18765.
 func (proxyController) Serve(ctx context.Context, addr string) error {
-	// Claim any inherited listener FD before spawning warm worker pools so children never inherit FD 3 or its env var.
 	inheritedLn := daemon.AdoptInheritedListener(addr, func(format string, args ...any) {
 		fmt.Fprintf(os.Stderr, "proxy: "+format+"\n", args...)
 	})
@@ -57,7 +56,7 @@ func (proxyController) Serve(ctx context.Context, addr string) error {
 	}()
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	defer holdProxyBoot(ctx, paths.StateDir())() // a starter that sees the mark waits; it does not kill this daemon
+	defer holdProxyBoot(ctx, paths.StateDir())()
 	cfg, closeDeps, err := loadProxyConfig(ctx, addr)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -74,7 +73,7 @@ func (proxyController) Serve(ctx context.Context, addr string) error {
 	if err := srv.Listen(ctx); err != nil {
 		return err
 	}
-	inheritedLn = nil // srv now owns closing the listener on shutdown
+	inheritedLn = nil
 	if err := refuseSecondProxy(ctx, srv.Addr(), cfg.Addr); err != nil {
 		return err
 	}
@@ -85,7 +84,7 @@ func (proxyController) Serve(ctx context.Context, addr string) error {
 func holdProxyBoot(ctx context.Context, stateDir string) (release func()) {
 	unlock, err := lockStateFile(ctx, proxyBootLock(stateDir), proxyStartWait)
 	if err != nil {
-		return func() {} // the mark is advisory: without it a starter may restart this daemon once
+		return func() {}
 	}
 	release = sync.OnceFunc(unlock)
 	go func() {
@@ -107,7 +106,7 @@ func refuseSecondProxy(ctx context.Context, bound, want string) error {
 	}
 	h, err := (&daemon.Lifecycle{}).Probe(ctx, want)
 	if err != nil || !h.OK || h.PID == os.Getpid() {
-		return nil // the address is held by something else, or by nothing that answers: the fallback port stands
+		return nil
 	}
 	return fmt.Errorf("a proxy daemon (pid %d) already serves %s; stop it with --stop or replace it with --restart", h.PID, want)
 }
@@ -177,7 +176,6 @@ func restartProxyIfChanged(ctx context.Context, life *daemon.Lifecycle, st daemo
 		return busyNote(st.Health), nil
 	}
 	if st.Healthy {
-		// IfIdle makes the old daemon recount its work when it serves the request, closing the gap after st.Health.
 		if _, herr := life.Handoff(ctx, daemon.HandoffRequest{IfIdle: true}); herr == nil {
 			return restartedNote(st), nil
 		} else if busy, ok := errors.AsType[*daemon.BusyError](herr); ok {
@@ -199,8 +197,7 @@ func restartProxyIfChanged(ctx context.Context, life *daemon.Lifecycle, st daemo
 	return "unchanged", nil
 }
 
-// busyNote names the harness work a replacement would cut off; an install's --if-changed restart then waits for the
-// next install, while an explicit --restart still replaces the daemon at once.
+// busyNote names the harness work a replacement would cut off, or "" when idle.
 func busyNote(h *daemon.Health) string {
 	if h == nil || h.Inflight+int64(h.Leases)+int64(h.Dispatches) == 0 {
 		return ""
@@ -231,15 +228,13 @@ func FormatProxyStatus(st daemon.Status) string {
 }
 
 // lazyVault opens the vault per access, so the long-lived daemon holds its file lock only to read or write.
-// mu orders this process's read-write opens; acq lives for the daemon so tokens and backoffs outlast one request.
 type lazyVault struct {
 	mu        sync.Mutex
 	acq       *auth.Acquirer
 	vaultPath string
 }
 
-// NewVaultAcquirer returns one Acquirer that opens vaultPath per access (shared lock to read, serialized exclusive
-// write) and keeps minted tokens and backoffs in memory, so several checks in one process mint each token once.
+// NewVaultAcquirer returns one Acquirer that opens vaultPath per access and keeps minted tokens and backoffs in memory.
 func NewVaultAcquirer(vaultPath string) *auth.Acquirer {
 	lazy := &lazyVault{acq: auth.NewAcquirer(nil, nil), vaultPath: vaultPath}
 	return lazy.acq.Opening(lazy.open)
@@ -425,8 +420,7 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 	return cfg, func() { closeExtras(); closeDeps() }, nil
 }
 
-// buildProxyWalker wires the registry and catalog hooks through one overlay snapshot per request, so a changed
-// overlay reaches the next request and never splits one.
+// buildProxyWalker wires the registry and catalog hooks through one overlay snapshot per request.
 func buildProxyWalker(
 	live *liveOverlay, caller *upstream.Caller, settler ladder.UsageSink, stateDir, provDir string,
 ) (*ladder.Walker, error) {
@@ -473,7 +467,7 @@ func servedModel(reg *registry.Registry) func(route.Resolved) route.ModelID {
 		if t.ModelNaming != nil && t.ModelNaming.Prefix() == gatewayServedPrefix {
 			return t.ModelNaming.FormatServed(t.Model)
 		}
-		if t.Surface == route.SurfaceGateway { // a gateway hop on a serving profile: stampGateway set the system.ai. id
+		if t.Surface == route.SurfaceGateway {
 			return t.Served
 		}
 		prov, prof, _ := reg.Profile(t.Provider, t.Profile)
@@ -548,7 +542,6 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 			return admitClaimed(cached, admitted)
 		}
 	}
-	// No vault mutex: the plan path opens read-only, and an Acquire holds the write lock only to record a mint.
 	rf = resolveProxyProvider(ctx, rf, in.Claims.Profiles, multiProfile)
 	plan, err := planProxyRoute(ctx, agent, rf, in.Claims.Dispatch == "", gwEnv)
 	if failover != "" {
@@ -611,7 +604,7 @@ func planProxyRoute(
 	ctx context.Context, agent route.AgentID, rf ResolveFlags, interactive bool, _ route.ProfileID,
 ) (route.RoutePlan, error) {
 	provID := route.ProviderID(rf.Provider)
-	rf.widen = true // the provider is the session's route, not a caller's ask
+	rf.widen = true
 	if !provID.IsDatabricksWorkspace() || (rf.Profile != "" && isManualProfile(ctx, provID, route.ProfileID(rf.Profile))) {
 		return PlanOrWiden(ctx, agent, rf)
 	}
@@ -665,7 +658,6 @@ func mergeWorkspaceHops(
 	case len(plan.Hops) == 0:
 		return plan, err
 	case wideOK && interactive && loginInFlight(pinnedLogin) > 0:
-		// A busy pinned login goes last, not away: admitClaimed may leave it the only hop the credential admits.
 		wide.Hops = appendSiblingHops(sibs, plan.Hops)
 		return wide, nil
 	case wideOK:
@@ -712,10 +704,8 @@ func appendSiblingHops(base, extra []route.Hop) []route.Hop {
 	return out
 }
 
-// PlanOrWiden widens a model unserved on the agent pin (e.g. fable on Databricks) to native or any provider; a
-// provider the caller named is returned as planned, and only a launch or proxied call (rf.widen) may leave its own.
+// PlanOrWiden widens a model unserved on the agent pin (e.g. fable on Databricks) to native or any provider.
 func PlanOrWiden(ctx context.Context, agent route.AgentID, rf ResolveFlags) (route.RoutePlan, error) {
-	// A batch call that names no profile and not the native provider stays off subscription profiles, even on --pool auto.
 	native := nativeProviderFor(agent)
 	rf.noSub = rf.Batch && rf.Profile == "" && route.ProviderID(rf.Provider) != native
 	plan, err := planCall(ctx, agent, rf)
@@ -724,7 +714,6 @@ func PlanOrWiden(ctx context.Context, agent route.AgentID, rf ResolveFlags) (rou
 			return wider, nil
 		}
 	}
-	// An explicit --profile never widens (E12); a caller-given provider is replaced only when rf.widen allows it.
 	kept := rf.Provider != "" && (!rf.widen || !errors.Is(err, models.ErrUnserved))
 	if len(plan.Hops) > 0 || rf.Model == "" || rf.Fallback != "" || rf.Profile != "" || kept {
 		return plan, err
@@ -744,7 +733,6 @@ func PlanOrWiden(ctx context.Context, agent route.AgentID, rf ResolveFlags) (rou
 			bestPlan, bestErr = wider, werr
 		}
 	}
-	// The agent pin may name the launch provider too, so only the all-providers fallback reaches the model's own.
 	rf.Provider, rf.Profile, rf.Fallback = "", "", string(route.FallbackAll)
 	if rf.Pool == "" {
 		rf.Pool = string(route.PoolAuto)
