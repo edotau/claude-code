@@ -25,8 +25,7 @@ const (
 	maxEmbedRespBytes    = 8 << 20
 )
 
-// NewEmbedder constructs an embedding service for cfg (dummy, openai-compatible/qwen/jev/magnitude, or ollama).
-// Passing dims <= 0 lets HTTP embedders infer vector dimensions from the first response instead of hardcoding 1536.
+// NewEmbedder builds an embedder for cfg (dummy, openai-compatible, ollama); dims <= 0 infers dimensions lazily.
 func NewEmbedder(cfg EmbeddingConfig, dims int) (Embedder, error) {
 	timeout := time.Duration(cfg.TimeoutSeconds) * time.Second
 	if timeout <= 0 {
