@@ -18,7 +18,7 @@ import (
 // defaultRecentLimit bounds Recent queries when a non-positive limit is passed.
 const defaultRecentLimit = 100
 
-// Filter selects usage rows by time window and attribute equality.
+// Filter selects usage rows by time window and attribute equality; a non-nil Zone makes Rollups group by its days.
 type Filter struct {
 	Since    time.Time
 	Until    time.Time
@@ -28,12 +28,10 @@ type Filter struct {
 	Model    string
 	Billing  meter.Billing
 	Source   meter.Source
-	// Zone is the zone whose calendar days Rollups groups by; nil keeps the stored UTC day.
-	Zone *time.Location
+	Zone     *time.Location
 }
 
-// dayBucketSQL is the stored UTC day, or a bucket no local midnight can split when days are regrouped in another
-// zone: a quarter hour for the usual offsets, one minute for a zone whose offset is not a whole quarter hour.
+// dayBucketSQL is the UTC day, or a quarter-hour (minute for odd offsets) bucket for regrouping days in zone.
 func dayBucketSQL(zone *time.Location) string {
 	if zone == nil || zone == time.UTC {
 		return "day"
@@ -393,12 +391,12 @@ func unmarshalOptionalSlice[T any](raw string, dst *[]T) error {
 	return json.Unmarshal([]byte(raw), dst)
 }
 
+// buildWhere returns the WHERE clause and args for f, bounding the indexed day column so a scan becomes a range.
 func buildWhere(f Filter) (string, []any) {
 	var (
 		clauses []string
 		args    []any
 	)
-	// day is the UTC date of ts (rowArgs) and the only indexed time column: its bound turns a full scan into a range.
 	if !f.Since.IsZero() {
 		clauses = append(clauses, "day >= ?", "ts >= ?")
 		args = append(args, f.Since.UTC().Format(meter.DayLayout), formatTS(f.Since))
