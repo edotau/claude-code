@@ -22,7 +22,7 @@ const (
 	seenSchema = 1
 	// seenMax caps the newest ids kept; an older one may be offered again in a very long session.
 	seenMax = 512
-	seenDir    = "hook-sessions"
+	seenDir = "hook-sessions"
 )
 
 type seenFile struct {
