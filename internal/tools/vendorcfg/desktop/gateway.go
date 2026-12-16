@@ -323,6 +323,7 @@ func withoutOurGatewayProfile(entries []json.RawMessage) []json.RawMessage {
 	return out
 }
 
+// applyGatewayChanges lists the writes that open Desktop in 3p mode, which revert undoes from the saved state.
 func applyGatewayChanges(
 	opts GatewayOptions,
 	meta map[string]json.RawMessage,
@@ -344,7 +345,6 @@ func applyGatewayChanges(
 		}
 		changes = append(changes, gatewayChange{path: lay.state, data: marshalIndented(st)})
 	}
-	// Desktop opens in 3p only when the persisted mode says so; revert puts back the value saved in state.
 	if c, ok := deploymentModeChange(snaps[lay.cfg], lay.cfg, json.RawMessage(`"3p"`)); ok {
 		changes = append(changes, c)
 	}
@@ -420,8 +420,7 @@ func cfgHas3pMode(data []byte) bool {
 	return json.Unmarshal(obj["deploymentMode"], &mode) == nil && mode == "3p"
 }
 
-// revertDeploymentModeChange puts back the deploymentMode saved at apply (absent stays absent); with no saved
-// state, a leftover 3p goes to 1p so Desktop 19.x reopens on its own sign-in.
+// revertDeploymentModeChange restores the saved deploymentMode; with no saved state a leftover 3p becomes 1p.
 func revertDeploymentModeChange(s snapshot, state gatewayState, hasState bool, path string) (gatewayChange, bool) {
 	switch {
 	case state.PreviousModePresent && len(bytes.TrimSpace(state.PreviousMode)) > 0:
