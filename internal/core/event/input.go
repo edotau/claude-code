@@ -2,33 +2,30 @@ package event
 
 import "encoding/json"
 
-// HookInput is a lenient hook JSON view; missing or wrong-typed fields read as zero and unknown keys survive in Raw.
+// HookInput is a lenient hook JSON view: bad fields read as zero, unknown keys stay in Raw; no Source is a new session.
 type HookInput struct {
-	Event          HookEvent      `json:"hook_event_name"`
-	SessionID      string         `json:"session_id,omitempty"`
-	CWD            string         `json:"cwd,omitempty"`
-	TranscriptPath string         `json:"transcript_path,omitempty"`
-	Prompt         string         `json:"prompt,omitempty"`
-	ToolName       string         `json:"tool_name,omitempty"`
-	ToolInput      map[string]any `json:"tool_input,omitempty"`
-	ToolResponse   any            `json:"tool_response,omitempty"`
-	Error          string         `json:"error,omitempty"`           // PostToolUseFailure: the tool's failure text
-	PermissionMode string         `json:"permission_mode,omitempty"` // default, acceptEdits, plan, auto, ...
-	AgentName      string         `json:"agent_name,omitempty"`
-	AgentID        string         `json:"agent_id,omitempty"`
-	// AgentTranscriptPath is the subagent's own transcript, which holds a report sent through a tool.
-	AgentTranscriptPath  string `json:"agent_transcript_path,omitempty"`
-	LastAssistantMessage string `json:"last_assistant_message,omitempty"`
-	StopHookActive       bool   `json:"stop_hook_active,omitempty"`
-	Trigger              string `json:"trigger,omitempty"` // PreCompact: manual or auto
-	// Source is SessionStart's reason; an agent that sends none reads as a new session.
-	Source StartSource `json:"source,omitempty"`
-	// FilePath and LoadReason are InstructionsLoaded fields: the file the host loaded and session_start, compact, ...
-	FilePath      string `json:"file_path,omitempty"`
-	LoadReason    string `json:"load_reason,omitempty"`
-	Model         string `json:"model,omitempty"`
-	InvocationNum *int   `json:"invocation_num,omitempty"`
-	Raw           []byte `json:"-"`
+	Event                HookEvent      `json:"hook_event_name"`
+	SessionID            string         `json:"session_id,omitempty"`
+	CWD                  string         `json:"cwd,omitempty"`
+	TranscriptPath       string         `json:"transcript_path,omitempty"`
+	Prompt               string         `json:"prompt,omitempty"`
+	ToolName             string         `json:"tool_name,omitempty"`
+	ToolInput            map[string]any `json:"tool_input,omitempty"`
+	ToolResponse         any            `json:"tool_response,omitempty"`
+	Error                string         `json:"error,omitempty"`
+	PermissionMode       string         `json:"permission_mode,omitempty"`
+	AgentName            string         `json:"agent_name,omitempty"`
+	AgentID              string         `json:"agent_id,omitempty"`
+	AgentTranscriptPath  string         `json:"agent_transcript_path,omitempty"`
+	LastAssistantMessage string         `json:"last_assistant_message,omitempty"`
+	StopHookActive       bool           `json:"stop_hook_active,omitempty"`
+	Trigger              string         `json:"trigger,omitempty"`
+	Source               StartSource    `json:"source,omitempty"`
+	FilePath             string         `json:"file_path,omitempty"`
+	LoadReason           string         `json:"load_reason,omitempty"`
+	Model                string         `json:"model,omitempty"`
+	InvocationNum        *int           `json:"invocation_num,omitempty"`
+	Raw                  []byte         `json:"-"`
 }
 
 // StartSource is why a SessionStart fired: startup, resume, clear or compact.

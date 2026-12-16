@@ -6,7 +6,7 @@ import "slices"
 // HookEvent is an agent hook event name; unknown names can still be retained by HookInput.
 type HookEvent string
 
-// Hook events handled by the harness.
+// Hook events handled by the harness; InstructionsLoaded is observe-only.
 const (
 	SessionStart       HookEvent = "SessionStart"
 	UserPromptSubmit   HookEvent = "UserPromptSubmit"
@@ -19,7 +19,6 @@ const (
 	Stop               HookEvent = "Stop"
 	SessionEnd         HookEvent = "SessionEnd"
 	Notification       HookEvent = "Notification"
-	// InstructionsLoaded is observe-only: the host tells which instruction file it loaded itself, and why.
 	InstructionsLoaded HookEvent = "InstructionsLoaded"
 )
 
