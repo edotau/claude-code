@@ -21,8 +21,7 @@ func CodeModeVendors() []string {
 	return []string{"claude", "pi", "opencode"}
 }
 
-// MapCodeMode maps a code-mode request to one of the three supporting vendors: claude, pi, or opencode.
-// An empty or "auto" vendor prefers the route's own vendor first, then falls back in deterministic order.
+// MapCodeMode maps a code-mode request to claude, pi or opencode; empty or "auto" prefers the route's own vendor.
 func (g *Registry) MapCodeMode(vendor string, mode subagents.Ability, r route.Resolved) CodeModeTarget {
 	if mode == "" {
 		mode = subagents.AbilityCodeMode

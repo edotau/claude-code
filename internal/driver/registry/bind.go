@@ -48,6 +48,7 @@ func (g *Registry) bindHarness(p *subagents.AbilityPlan, r route.Resolved) {
 	p.Reason = fmt.Sprintf("harness %s needs runner pi, route runner is %q; %s", p.Ability, r.Runner, g.whoCan(p.Ability, r))
 }
 
+// bindNative plans a verified native row for another agent without this route's runner or directness checks.
 func (g *Registry) bindNative(p *subagents.AbilityPlan, agent route.AgentID, r route.Resolved) {
 	p.Agent = agent
 	var first string
@@ -57,7 +58,7 @@ func (g *Registry) bindNative(p *subagents.AbilityPlan, agent route.AgentID, r r
 		}
 		why := rowMisfit(row, r)
 		if agent != r.Agent && row.Verified {
-			why = "" // another agent runs on its own route, so this route's runner and directness do not apply
+			why = ""
 		}
 		if why == "" {
 			sw := row.Switch
