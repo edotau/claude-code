@@ -20,7 +20,7 @@ const (
 	reasonSubscription = "subscription"
 )
 
-// Subscription is a login's last limit reading and counters; Yield leads the failover until the bar, Model is the held one.
+// Subscription is a login's last limit reading and counters; Yield leads the failover, Model is the held one.
 type Subscription struct {
 	Limits  meter.SubscriptionLimits `json:"limits,omitzero"`
 	Rule    int                      `json:"rule,omitempty"`
@@ -30,7 +30,7 @@ type Subscription struct {
 	Model   route.ModelID            `json:"model,omitempty"`
 }
 
-// RecordSubscription applies billing rules 3-5 to one answer, scoped by model, and returns the rule that fired, 0 for none.
+// RecordSubscription applies billing rules 3-5 to one answer, scoped by model; it returns the rule fired, 0 for none.
 func (t *Tracker) RecordSubscription(
 	login route.LoginID, model route.ModelID, a meter.SubscriptionAnswer, policy meter.SubscriptionPolicy, now time.Time,
 ) (int, error) {

@@ -51,7 +51,7 @@ func (h Hold) end() time.Time {
 	return h.Until
 }
 
-// Snapshot is detached state; an empty model key is a login-wide hold, SurfaceHolds and SurfaceGateways key by SurfaceScopeKey.
+// Snapshot is detached state; an empty model key is a login-wide hold; surface maps key by SurfaceScopeKey.
 type Snapshot struct {
 	Schema          int                                      `json:"schema"`
 	Holds           map[route.LoginID]map[route.ModelID]Hold `json:"holds"`
