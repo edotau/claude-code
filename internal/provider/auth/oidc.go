@@ -16,8 +16,8 @@ import (
 	"github.com/edotau/claude-code/internal/provider/registry"
 )
 
+// DatabricksCLIPortMax is the last loopback fallback port registered for databricks-cli.
 const (
-	// DatabricksCLIPortMax is the last loopback fallback port registered for databricks-cli.
 	DatabricksCLIPortMax = 8040
 
 	oidcWellKnownPath    = "/oidc/.well-known/oauth-authorization-server"

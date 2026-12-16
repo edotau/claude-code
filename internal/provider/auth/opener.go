@@ -7,8 +7,7 @@ import (
 	"github.com/edotau/claude-code/internal/store/vault"
 )
 
-// Opener opens the vault for one access; write asks for the read-write open, and release closes the store.
-// A nil store with a nil error means there is no vault, as with NewAcquirer(nil, ...).
+// Opener opens the vault for one access (write asks read-write; release closes it); a nil store means no vault.
 type Opener func(ctx context.Context, write bool) (store *vault.Store, release func(), err error)
 
 // fixedOpener serves one caller-owned store, which the caller closes; a nil store is no vault.

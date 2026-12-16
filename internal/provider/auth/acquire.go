@@ -42,19 +42,17 @@ const (
 	IdentitySP   = "sp"
 )
 
+// DefaultSkew is how long before expiry a cached token stops being served; commandTTL caches auth command output.
 const (
-	// DefaultSkew is how long before expiry a cached token stops being served.
-	DefaultSkew = time.Minute
-	// commandTTL is the cache life of an auth command's output.
+	DefaultSkew    = time.Minute
 	commandTTL     = 5 * time.Minute
 	commandTimeout = 30 * time.Second
 )
 
+// ErrNoCredential means no source holds a value; ErrNeedsLogin means only an interactive sign-in restores the login.
 var (
-	// ErrNoCredential means no source holds a value for the login.
 	ErrNoCredential = errors.New("no credential stored")
-	// ErrNeedsLogin means only an interactive sign-in can restore the login.
-	ErrNeedsLogin = errors.New("interactive login required")
+	ErrNeedsLogin   = errors.New("interactive login required")
 )
 
 // Token is one usable credential; Value is secret and must never be logged (use Fingerprint).
@@ -68,8 +66,8 @@ type Token struct {
 	Identity   string
 	Exposure   reach.Exposure
 	Binding    reach.AccountBinding
-	mintedMono time.Time     // in-process monotonic anchor for dual-clock expiry across sleep/wake jumps
-	ttl        time.Duration // nominal lifetime from mintedMono
+	mintedMono time.Time
+	ttl        time.Duration
 }
 
 func (t *Token) stampExpiry(now, expiresAt time.Time) {
@@ -128,7 +126,7 @@ func (t Token) Apply(req *http.Request) {
 // Acquirer resolves a profile's credential for all six auth kinds; it never refuses a profile by scope.
 type Acquirer struct {
 	open    Opener
-	vault   *handle // set only on the per-call copy from bound
+	vault   *handle
 	http    *http.Client
 	cache   *Cache
 	now     func() time.Time
@@ -372,10 +370,9 @@ func (a *Acquirer) cli(
 	if isBound && err == nil {
 		return bound, nil
 	}
-	if isBound { // a generic token names no account; it is used, and the account's own failure is shown
+	if isBound {
 		slog.Warn("auth: account token unavailable, using the provider's generic sources", "error", err)
 	}
-	// A profile naming its own secret never falls back to the provider's key: that is another account's credential.
 	name := cleanSecretRef(cmp.Or(eff.SecretRef, profile.SecretName, provider.EnvKey))
 	if value := a.getenv(name); value != "" {
 		token.Value, token.Source = value, SourceEnv
@@ -394,7 +391,6 @@ func (a *Acquirer) cli(
 		return token, nil
 	}
 	token.ExpiresAt = a.now().Add(commandTTL)
-	// The status command's output is discarded: it may contain account details or tokens.
 	slot := Slot{Auth: reach.AuthCLI, Bind: "cli-status"}
 	return a.cache.Do(ctx, profile.Login(), slot, func(ctx context.Context) (Token, error) {
 		if _, err := runAuthCommand(ctx, eff.AuthCommand); err != nil {

@@ -18,9 +18,9 @@ import (
 	"github.com/edotau/claude-code/internal/provider/registry"
 )
 
+// tokenPath is the OIDC token endpoint; maxTokenBody bounds a reply read.
 const (
-	tokenPath = "/oidc/v1/token"
-	// maxTokenBody bounds a token endpoint reply; real replies are a few kilobytes.
+	tokenPath    = "/oidc/v1/token"
 	maxTokenBody = 1 << 20
 )
 
@@ -175,7 +175,6 @@ func (a *Acquirer) postToken(
 		return tokenReply{}, fmt.Errorf("token endpoint: read reply: %w", httpx.SafeError(err))
 	}
 	var reply tokenReply
-	// A non-JSON body is described by its status alone, so an echoed secret never reaches an error.
 	decodeErr := json.Unmarshal(body, &reply)
 	if resp.StatusCode != http.StatusOK || reply.Error != "" {
 		return tokenReply{}, &TokenEndpointError{
