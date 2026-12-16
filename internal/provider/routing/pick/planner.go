@@ -24,15 +24,15 @@ import (
 // Input contains frozen planning facts; optional Jev runs first into ClassifiedTier, and Refresh runs before Plan.
 type Input struct {
 	Overlay        route.Overlay
-	ClassifiedTier route.Tier // optional classifier tier; unlike Overlay.Tier it never drops an agent pin
-	Session        string     // the caller's session; equally good logins of a named model are then picked by it, not by load
+	ClassifiedTier route.Tier
+	Session        string
 	Task           string
 	Inventory      reach.Inventory
 	Catalog        *models.Catalog
 	Table          *table.Table
 	Quota          *quota.Tracker
 	Slots          *slots.Manager
-	Training       string // non-empty description of active local GPU/MPS training; skips local magnitude routes
+	Training       string
 	Now            time.Time
 }
 
@@ -45,8 +45,8 @@ type planner struct {
 	entries []table.TierEntry
 	quota   quota.Snapshot
 	slots   slots.Snapshot
-	last    reach.ReachEntry                // the most recently admitted hop's entry; seeds host pairing for later ordering
-	spelled map[route.ModelID]route.ModelID // a provider's own spelling of a served model -> the inventory's id; lazy
+	last    reach.ReachEntry
+	spelled map[route.ModelID]route.ModelID
 }
 
 type candidate struct {
@@ -56,7 +56,7 @@ type candidate struct {
 	group         int
 	readiness     int
 	endpointOrder int
-	offRunner     int // 1 when the cell has a default runner and this is another one; it then sorts after its twin
+	offRunner     int
 	role          route.HopRole
 	source        string
 }
@@ -153,7 +153,6 @@ func (p *planner) poolLocked() bool {
 	if o.Pool != "" {
 		return o.Pool != route.PoolAuto
 	}
-	// An auth or account selector names its own route, as --provider does, so the default pool does not lock it out.
 	return o.Provider == "" && o.Auth == "" && o.Account == "" &&
 		(p.ask.Pool == route.PoolDatabricks || p.ask.Pool == route.PoolAIGateway)
 }
@@ -161,20 +160,16 @@ func (p *planner) poolLocked() bool {
 func (p *planner) primaryPin() (table.Pin, bool) {
 	o := p.in.Overlay
 	pin, pinned := p.in.Table.Pin(o.Agent)
-	// Explicit tier/pool requests select rotation rather than silently keeping a pinned model.
 	if o.Tier != "" || o.Pool != "" {
 		pin, pinned = table.Pin{}, false
 	}
-	// Switching providers or surfaces drops an incompatible or serving-only agent pin.
 	if pinned && !p.pinCompatibleWithOverlay(pin) {
 		pin, pinned = table.Pin{}, false
 	}
-	// Auth, account or gateway filters can switch to a sibling profile on the pinned provider (e.g. ultra -> api).
 	if pinned && (o.Auth != "" || o.Account != "" || p.ask.Surface != "" || o.Provider == route.ProviderAIGateway) &&
 		o.Profile == "" && pin.Profile != "" && !p.hasProfileCell(pin.Agent, cmp.Or(o.Provider, pin.Provider), pin.Profile) {
 		pin.Profile = ""
 	}
-	// Google falls back from agy CLI sign-in to configured Google API accounts when agy is held or unconfigured.
 	if pinned && pin.Provider == route.ProviderGoogle && o.Profile == "" && pin.Profile != "" &&
 		!p.hasHealthyProfileCell(pin.Agent, pin.Provider, pin.Profile) {
 		pin.Profile = ""
@@ -182,13 +177,12 @@ func (p *planner) primaryPin() (table.Pin, bool) {
 	if pinned && p.poolLocked() && !p.pinInPool(pin) {
 		pin, pinned = table.Pin{}, false
 	}
-	// An explicit --model change drops the pin's old runner so the new model's defaultRunner or open cell wins.
 	if pinned && p.ask.Model != "" && o.Runner == "" && p.ask.Model != p.canonical(pin.Model) {
 		pin.Runner = ""
 	}
 	pin = p.overlayPin(pin)
 	if d, ok := p.defaultRunner(pin.Agent, pin.Provider, pin.Model); ok {
-		pin.Runner = d // a verified cell's default stands in for the pin's runner when the request names none
+		pin.Runner = d
 	}
 	return pin, pinned
 }
@@ -284,7 +278,6 @@ func (p *planner) canonical(id route.ModelID) route.ModelID {
 	if plain, ok := p.spelled[id]; ok {
 		return plain
 	}
-	// An unlisted databricks- or system.ai. spelling is its catalog id; versionless claude-opus maps to opus.
 	plain := strings.TrimPrefix(strings.TrimPrefix(string(id), "databricks-"), "system.ai.")
 	for _, name := range []string{plain, strings.TrimPrefix(plain, "claude-")} {
 		if resolved, ok := p.in.Catalog.Canonical(name); ok {
@@ -297,8 +290,7 @@ func (p *planner) canonical(id route.ModelID) route.ModelID {
 	return id
 }
 
-// canonicalGemini maps Google's dotted/preview Gemini ids (e.g. gemini-3.8-flash, gemini-3.1-flash-lite-preview)
-// back to the hyphenated inventory or catalog id served by Databricks and AI Gateway.
+// canonicalGemini maps Google's dotted or preview Gemini ids back to the hyphenated inventory or catalog id.
 func (p *planner) canonicalGemini(plain string) (route.ModelID, bool) {
 	if !strings.HasPrefix(plain, "gemini-") {
 		return "", false
@@ -383,7 +375,7 @@ func (p *planner) validateRequestedModel() error {
 func (p *planner) notChatTask() string {
 	for _, listing := range p.in.Inventory.Served {
 		for _, m := range listing {
-			if !m.Chat() && (servedMatches(route.ProviderDatabricks, m.ID, p.ask.Model) || servedMatches(route.ProviderAIGateway, m.ID, p.ask.Model)) { // also matches the bare id
+			if !m.Chat() && (servedMatches(route.ProviderDatabricks, m.ID, p.ask.Model) || servedMatches(route.ProviderAIGateway, m.ID, p.ask.Model)) {
 				return m.Task
 			}
 		}
@@ -486,7 +478,7 @@ func (p *planner) fallbackCandidate(entry reach.ReachEntry) (candidate, bool) {
 		return c, true
 	}
 	if p.recordNamed(entry) {
-		return candidate{}, false // a record fallback's cell is admitted only through its own pin
+		return candidate{}, false
 	}
 	if p.ask.Fallback == route.FallbackPin || !p.fallbackScope(entry, false) {
 		return candidate{}, false
@@ -556,7 +548,7 @@ func (p *planner) pinFallback(entry reach.ReachEntry) (candidate, bool) {
 		}
 		sameModel := len(p.plan.Hops) > 0 && entry.Model == p.plan.Hops[0].Route.Model
 		if record && !sameModel {
-			continue // a record fallback serves the lead's model only, so the billing route changes and the model does not
+			continue
 		}
 		effort := pin.Effort
 		if p.ask.Effort != "" {
@@ -604,8 +596,7 @@ func (p *planner) leadAgent() route.AgentID {
 	return p.ask.Agent
 }
 
-// fallbackScope keeps a fallback inside the asked route; a routing-record fallback is owner-named, so the pool lock
-// does not drop it (subscription-first billing, rule 4's api hop).
+// fallbackScope keeps a fallback inside the asked route; the pool lock does not drop an owner-named record fallback.
 func (p *planner) fallbackScope(entry reach.ReachEntry, record bool) bool {
 	o := p.in.Overlay
 	if !matchesRunner(entry.Runner, o.Runner) || !p.matchesOverlayFilters(entry) {
@@ -820,7 +811,6 @@ func (p *planner) pickTied(tied []candidate, following bool) int {
 	}
 	best := p.slots.PickLeastLoaded(logins)
 	if heads > 0 && heads <= len(logins) {
-		// a service principal leads its workspace unless another profile carries strictly less load
 		h := p.slots.PickLeastLoaded(logins[:heads])
 		sp := p.loginHasAuth(h, tied, reach.AuthM2M)
 		if following || sp && p.slots.InFlight(h) <= p.slots.InFlight(best) {
@@ -832,7 +822,7 @@ func (p *planner) pickTied(tied []candidate, following bool) int {
 		if heads > 0 && heads <= len(logins) {
 			pool = logins[:heads]
 		}
-		best = stickyLogin(p.in.Session, pool) // one session keeps one login, so its prompt cache stays warm
+		best = stickyLogin(p.in.Session, pool)
 	}
 	return p.bestCandidateIndex(tied, best)
 }

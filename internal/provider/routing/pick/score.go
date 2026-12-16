@@ -244,7 +244,6 @@ func loginHealth(login route.LoginID, state reach.LoginState, now time.Time) (st
 	}
 	switch {
 	case state.Health == "", state.Health == reach.HealthOK, state.Health == reach.HealthUnknown:
-	// A login error mark ends with inventory's condemn hold, so the login is tried again without a manual check.
 	case state.Health == reach.HealthError && now.Sub(state.UpdatedAt) >= reach.CondemnHold:
 	default:
 		return "login", fmt.Sprintf("login %s is %s", id, state.Health)
@@ -259,7 +258,6 @@ func observedHealth(state reach.RouteState, now time.Time) (string, string) {
 	if state.CooldownUntil.After(now) {
 		return "held", fmt.Sprintf("%s; held until %s", state.Reason, state.CooldownUntil.Format(time.RFC3339Nano))
 	}
-	// An expired temporary hold is not a permanent unhealthy mark. Absent observations prove neither state.
 	if state.CooldownUntil.IsZero() && !state.Healthy &&
 		(!state.UpdatedAt.IsZero() || state.Reason != "" || state.StatusCode != 0) {
 		return "available", fmt.Sprintf("unhealthy observation: %s (HTTP %d)", state.Reason, state.StatusCode)
@@ -274,7 +272,7 @@ func (p *planner) tierRank(e reach.ReachEntry) (int, route.Effort, bool) {
 			Model: p.canonical(entry.Model), Runner: entry.Runner,
 		}
 		if d, ok := p.defaultRunner(e.Agent, e.Provider, pin.Model); ok && pin.Runner != "" {
-			pin.Runner = d // the tier row's place belongs to the cell's default runner
+			pin.Runner = d
 		}
 		if p.matches(e, pin) {
 			return i, entry.Effort, true
