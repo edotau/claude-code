@@ -7,7 +7,7 @@ const DayLayout = "2006-01-02"
 
 // RollupKey groups usage rows into one roll-up line.
 type RollupKey struct {
-	Day      string  `json:"day"` // YYYY-MM-DD in the ledger's zone
+	Day      string  `json:"day"`
 	Agent    string  `json:"agent,omitempty"`
 	Provider string  `json:"provider"`
 	Profile  string  `json:"profile"`

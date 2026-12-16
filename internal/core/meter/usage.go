@@ -10,12 +10,12 @@ import (
 
 // Usage is the one token-count value: a single call, a hop, a dispatch or any roll-up of them.
 type Usage struct {
-	InputTokens      int64 `json:"input_tokens"`                    // uncached input only
-	OutputTokens     int64 `json:"output_tokens"`                   // everything produced, reasoning included
-	CacheReadTokens  int64 `json:"cache_read_tokens,omitempty"`     // input served from the prompt cache
-	CacheWriteTokens int64 `json:"cache_creation_tokens,omitempty"` // input written to the prompt cache
-	ReasoningTokens  int64 `json:"reasoning_tokens,omitempty"`      // share of OutputTokens labelled reasoning
-	Requests         int64 `json:"calls,omitempty"`                 // model calls summed; 0 = unknown
+	InputTokens      int64 `json:"input_tokens"`
+	OutputTokens     int64 `json:"output_tokens"`
+	CacheReadTokens  int64 `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int64 `json:"cache_creation_tokens,omitempty"`
+	ReasoningTokens  int64 `json:"reasoning_tokens,omitempty"`
+	Requests         int64 `json:"calls,omitempty"`
 }
 
 // Add returns the field-wise sum of u and other; neither operand changes.
@@ -55,10 +55,10 @@ type Source string
 
 // Usage sources.
 const (
-	SourceProxy      Source = "proxy"      // scraped from the upstream reply by the proxy
-	SourceTranscript Source = "transcript" // imported from a vendor's local session store
-	SourceWire       Source = "wire"       // the vendor CLI's own result events, written by the dispatch
-	SourceEstimate   Source = "estimate"   // no counts arrived; an estimate keeps the call visible
+	SourceProxy      Source = "proxy"
+	SourceTranscript Source = "transcript"
+	SourceWire       Source = "wire"
+	SourceEstimate   Source = "estimate"
 )
 
 // Valid reports one of the four sources.
@@ -72,11 +72,11 @@ func (s Source) Valid() bool {
 
 // TrySummary is one upstream attempt behind a proxy row (C12: the per-call log lives on the ledger row).
 type TrySummary struct {
-	Hop          int              `json:"hop"` // 1-based attempt number within the call
+	Hop          int              `json:"hop"`
 	Provider     string           `json:"provider"`
 	Profile      string           `json:"profile,omitempty"`
 	Model        string           `json:"model"`
-	Wire         string           `json:"wire,omitempty"` // codec spoken upstream, such as anthropic or openai
+	Wire         string           `json:"wire,omitempty"`
 	StatusCode   int              `json:"status_code,omitempty"`
 	FirstTokenMS int64            `json:"first_token_ms,omitempty"`
 	DurationMS   int64            `json:"duration_ms,omitempty"`
@@ -90,11 +90,11 @@ func (t TrySummary) Failed() bool { return t.ErrorKind != "" || t.Error != "" }
 // UsageRow is the one persisted usage record: one observed unit of usage in the ledger.
 type UsageRow struct {
 	Schema       int            `json:"schema"`
-	ID           string         `json:"id"` // "<source>:<source key>", the dedup key
-	Timestamp    time.Time      `json:"at"` // when the call settled, UTC
+	ID           string         `json:"id"`
+	Timestamp    time.Time      `json:"at"`
 	Source       Source         `json:"source"`
 	Agent        string         `json:"agent,omitempty"`
-	AgentType    string         `json:"agent_type,omitempty"` // proxy rows of a warm worker's turn: the roster agent type
+	AgentType    string         `json:"agent_type,omitempty"`
 	Provider     string         `json:"provider"`
 	Profile      string         `json:"profile"`
 	Model        string         `json:"model"`
@@ -103,10 +103,10 @@ type UsageRow struct {
 	Spend        Spend          `json:"spend"`
 	Run          ids.RunID      `json:"run,omitempty"`
 	Dispatch     ids.DispatchID `json:"dispatch,omitempty"`
-	Try          int            `json:"try,omitempty"` // proxy rows only: the dispatch's 1-based try that made the call
+	Try          int            `json:"try,omitempty"`
 	SessionID    string         `json:"session,omitempty"`
 	FirstTokenMS int64          `json:"first_token_ms,omitempty"`
 	DurationMS   int64          `json:"total_ms,omitempty"`
-	Tries        []TrySummary   `json:"tries,omitempty"`  // proxy rows only
-	Losses       []loss.Loss    `json:"losses,omitempty"` // proxy rows only: what the wire translation dropped
+	Tries        []TrySummary   `json:"tries,omitempty"`
+	Losses       []loss.Loss    `json:"losses,omitempty"`
 }

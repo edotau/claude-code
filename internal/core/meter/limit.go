@@ -16,7 +16,7 @@ const (
 	ScopeMonth    LimitScope = "month"
 	ScopeSession  LimitScope = "session"
 	ScopeDispatch LimitScope = "dispatch"
-	ScopeStage    LimitScope = "stage" // above the dispatch: report only, M5 D5
+	ScopeStage    LimitScope = "stage"
 	ScopeOrder    LimitScope = "order"
 	ScopeRun      LimitScope = "run"
 )
@@ -35,7 +35,7 @@ type LimitAction string
 
 // Limit actions. M5 D6: report only; nothing is held or refused on a limit.
 const (
-	ActionReport LimitAction = "report" // recorded and shown; nothing else happens
+	ActionReport LimitAction = "report"
 )
 
 // Valid reports a known action.
@@ -46,12 +46,12 @@ type Limit struct {
 	Name     string      `json:"name"`
 	Budget   Budget      `json:"budget"`
 	Scope    LimitScope  `json:"scope"`
-	Provider string      `json:"provider,omitempty"` // empty = every provider
-	Profile  string      `json:"profile,omitempty"`  // empty = every profile of the provider
+	Provider string      `json:"provider,omitempty"`
+	Profile  string      `json:"profile,omitempty"`
 	Ceiling  int64       `json:"ceiling"`
-	WarnAt   int64       `json:"warn_at,omitempty"` // 0 = no warning level
+	WarnAt   int64       `json:"warn_at,omitempty"`
 	Action   LimitAction `json:"action"`
-	Source   string      `json:"source,omitempty"` // where it was authored: default, overlay, env, persona, ...
+	Source   string      `json:"source,omitempty"`
 }
 
 // Off reports that the limit has no ceiling.
@@ -75,9 +75,9 @@ type LimitEval struct {
 	Limit       Limit     `json:"limit"`
 	Used        int64     `json:"used"`
 	Remaining   int64     `json:"remaining"`
-	Pct         float64   `json:"pct"` // used as a percentage of the ceiling; 0 when the limit is off
+	Pct         float64   `json:"pct"`
 	Exceeded    bool      `json:"exceeded,omitempty"`
-	Warning     bool      `json:"warning,omitempty"` // at or past WarnAt and not yet exceeded
+	Warning     bool      `json:"warning,omitempty"`
 	WindowStart time.Time `json:"window_start"`
 	WindowEnd   time.Time `json:"window_end"`
 }
@@ -109,7 +109,7 @@ type LimitHit struct {
 
 // Hold is a recorded pre-call estimate; under M5 D6 it informs only and never gates a call.
 type Hold struct {
-	ID              string         `json:"id"` // equals the call id it reserves for
+	ID              string         `json:"id"`
 	Provider        string         `json:"provider"`
 	Profile         string         `json:"profile,omitempty"`
 	Dispatch        ids.DispatchID `json:"dispatch,omitempty"`

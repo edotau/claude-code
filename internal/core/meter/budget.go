@@ -7,19 +7,19 @@ type Budget string
 
 // Budgets.
 const (
-	BudgetDeadline Budget = "deadline" // the attempt's wall-clock limit
-	BudgetStall    Budget = "stall"    // silent before any output
-	BudgetIdle     Budget = "idle"     // silent after output or a tool call
-	BudgetOutput   Budget = "output"   // the model's output token limit
-	BudgetContext  Budget = "context"  // the window overflowed again after the one re-pick
-	BudgetTokens   Budget = "tokens"   // a token cap; the limit's scope says which
-	BudgetCost     Budget = "cost"     // the agent's own money or credit cap
-	BudgetTurns    Budget = "turns"    // the agent's own turn cap
-	BudgetSpend    Budget = "spend"    // the harness's session or day spend cap
-	BudgetChildren Budget = "children" // live children per parent
-	BudgetDepth    Budget = "depth"    // nesting depth
-	BudgetLeaves   Budget = "leaves"   // a contract's sub-contract count
-	BudgetContract Budget = "contract" // legacy, read-only: new writes use tokens, leaves or deadline
+	BudgetDeadline Budget = "deadline"
+	BudgetStall    Budget = "stall"
+	BudgetIdle     Budget = "idle"
+	BudgetOutput   Budget = "output"
+	BudgetContext  Budget = "context"
+	BudgetTokens   Budget = "tokens"
+	BudgetCost     Budget = "cost"
+	BudgetTurns    Budget = "turns"
+	BudgetSpend    Budget = "spend"
+	BudgetChildren Budget = "children"
+	BudgetDepth    Budget = "depth"
+	BudgetLeaves   Budget = "leaves"
+	BudgetContract Budget = "contract"
 )
 
 // Valid reports one of the twelve current values or the legacy contract value (it still reads from old records).
@@ -58,7 +58,7 @@ type BudgetSpec struct {
 	Stall          time.Duration `json:"stall,omitempty"`
 	Idle           time.Duration `json:"idle,omitempty"`
 	MaxOutputBytes int64         `json:"max_output_bytes,omitempty"`
-	MaxContextPct  int           `json:"max_context_pct,omitempty"` // 1..100 of the launched window
+	MaxContextPct  int           `json:"max_context_pct,omitempty"`
 	MaxTokens      int64         `json:"max_tokens,omitempty"`
 	MaxCostMicros  MicroUSD      `json:"max_cost_micros,omitempty"`
 	MaxTurns       int           `json:"max_turns,omitempty"`
