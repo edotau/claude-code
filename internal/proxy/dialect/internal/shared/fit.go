@@ -42,7 +42,7 @@ func CapTokens(body []byte, limit int, wire route.Wire, keys ...string) ([]byte,
 	return out, rep
 }
 
-// DropSchemaKeywords removes keywords from every function tool's parameters schema; unchanged bodies keep their bytes.
+// DropSchemaKeywords drops keywords from tool parameter schemas, keeping numbers exact; unchanged bodies keep bytes.
 func DropSchemaKeywords(body []byte, drop []string, wire route.Wire) ([]byte, loss.Report) {
 	var rep loss.Report
 	var doc map[string]json.RawMessage
@@ -50,7 +50,7 @@ func DropSchemaKeywords(body []byte, drop []string, wire route.Wire) ([]byte, lo
 		return body, rep
 	}
 	dec := json.NewDecoder(bytes.NewReader(doc["tools"]))
-	dec.UseNumber() // keep integer bounds and enums exactly as sent
+	dec.UseNumber()
 	var tools []map[string]any
 	if dec.Decode(&tools) != nil {
 		return body, rep
