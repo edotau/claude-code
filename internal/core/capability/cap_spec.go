@@ -20,7 +20,7 @@ type ToolSpec struct {
 	Cacheable   bool   `json:"cacheable,omitempty"`
 }
 
-// Capability is a vendor-neutral declaration; commands and checks are data, never executed by core.
+// Capability is a vendor-neutral declaration; Env holds vault refs only, empty Runners/Agents mean defaults/all.
 type Capability struct {
 	ID        string            `json:"id"`
 	Kind      Kind              `json:"kind"`
@@ -30,10 +30,10 @@ type Capability struct {
 	Check     []string          `json:"check,omitempty"`
 	URL       string            `json:"url,omitempty"`
 	Transport Transport         `json:"transport,omitempty"`
-	Env       map[string]string `json:"env,omitempty"` // non-secret values or vault references, never credential bytes
+	Env       map[string]string `json:"env,omitempty"`
 	Tools     []ToolSpec        `json:"tools,omitempty"`
-	Runners   []route.Runner    `json:"runners,omitempty"` // empty uses kind defaults; explicit lists replace defaults
-	Agents    []route.AgentID   `json:"agents,omitempty"`  // empty applies to all canonical agents
+	Runners   []route.Runner    `json:"runners,omitempty"`
+	Agents    []route.AgentID   `json:"agents,omitempty"`
 	Access    Access            `json:"access"`
 	Enabled   bool              `json:"enabled"`
 }
