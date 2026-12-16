@@ -37,6 +37,7 @@ func (u agyUsage) toMeter() meter.Usage {
 	}
 }
 
+// agyEvent is one agy stream line; result.structured_output is the --json-schema object, absent without that flag.
 type agyEvent struct {
 	Event          string `json:"event"`
 	ConversationID string `json:"conversation_id"`
@@ -50,21 +51,21 @@ type agyEvent struct {
 		Error     json.RawMessage `json:"error"`
 	} `json:"step_update"`
 	Result struct {
-		ConversationID string    `json:"conversation_id"`
-		Status         string    `json:"status"`
-		Response       string    `json:"response"`
-		Error          string    `json:"error"`
-		Usage          *agyUsage `json:"usage"`
-		// StructuredOutput is the object agy validated against --json-schema; absent without that flag.
+		ConversationID   string          `json:"conversation_id"`
+		Status           string          `json:"status"`
+		Response         string          `json:"response"`
+		Error            string          `json:"error"`
+		Usage            *agyUsage       `json:"usage"`
 		StructuredOutput json.RawMessage `json:"structured_output"`
 	} `json:"result"`
 }
 
+// agyError is agy's error object; status is an RPC code (DEADLINE_EXCEEDED) and reason a cause (print_timeout).
 type agyError struct {
 	ShortError string `json:"short_error"`
 	Retryable  bool   `json:"retryable"`
-	Status     string `json:"status"` // an RPC code such as DEADLINE_EXCEEDED, UNAUTHENTICATED, RESOURCE_EXHAUSTED
-	Reason     string `json:"reason"` // a snake_case cause such as print_timeout
+	Status     string `json:"status"`
+	Reason     string `json:"reason"`
 }
 
 // Parser turns agy stdout and stderr lines into normalized events and one outcome; it is not safe for concurrent use.
@@ -72,16 +73,16 @@ type Parser struct {
 	sessionID    string
 	trajectoryID string
 	text         strings.Builder
-	streamed     strings.Builder // text and thinking in stream order, kept for partial output
+	streamed     strings.Builder
 	usage        meter.Usage
 	toolOpen     bool
 	sawResult    bool
 	resultOK     bool
 	response     string
-	errText      string // the most specific failure text seen: AGY_ERROR, result error, step error, stderr error line
+	errText      string
 	errKind      status.ErrorKind
-	permDenied   string // tool name auto-denied by headless --print, if observed on stderr
-	abandonedBg  bool   // true when stderr reported terminating background task(s) on exit
+	permDenied   string
+	abandonedBg  bool
 	stderrTail   []string
 }
 
@@ -179,7 +180,6 @@ func (p *Parser) tool(name, state string) []subagents.StreamMsg {
 func (p *Parser) result(ev agyEvent) []subagents.StreamMsg {
 	r := ev.Result
 	p.sawResult, p.response = true, r.Response
-	// With --json-schema the validated object is the answer; response can also carry an earlier free-form turn.
 	if out := bytes.TrimSpace(r.StructuredOutput); len(out) > 0 && !bytes.Equal(out, []byte("null")) {
 		p.response = string(out)
 	}
@@ -386,10 +386,10 @@ var httpCode = regexp.MustCompile(`(?i)\b(?:code|http)[ :]+([1-5][0-9]{2})\b`)
 // classRule matches a failure by HTTP code range or wording; the first matching rule in classRules wins.
 type classRule struct {
 	kind     status.ErrorKind
-	codes    []int // exact codes; nil means any code passes this half
-	minCode  int   // a code at or above this matches; 0 means unused
+	codes    []int
+	minCode  int
 	words    []string
-	needBoth bool // code and wording must both match (context overflow is a 400 with overflow wording)
+	needBoth bool
 }
 
 // classRules follow the proxy's upstream table: auth, quota and rate limit stay distinct, 5xx is transient.
@@ -403,7 +403,7 @@ var classRules = []classRule{
 		"rate limit", "rate_limit", "too many requests"}},
 	{kind: status.ErrTransient, minCode: http.StatusInternalServerError, words: []string{
 		"unavailable", "transport error", "connection reset", "connection refused"}},
-	{kind: status.ErrTimeout, words: []string{"timeout", "deadline_exceeded"}}, // after 5xx: a 504 is transient
+	{kind: status.ErrTimeout, words: []string{"timeout", "deadline_exceeded"}},
 	{kind: status.ErrContext, codes: []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge}, needBoth: true,
 		words: []string{"context length", "context window", "too long", "maximum context", "too many tokens"}},
 	{kind: status.ErrUsage, minCode: http.StatusBadRequest, words: []string{
@@ -424,7 +424,7 @@ func Classify(text string, retryable bool) status.ErrorKind {
 	low := strings.ToLower(text)
 	code := 0
 	if m := httpCode.FindStringSubmatch(text); m != nil {
-		code, _ = strconv.Atoi(m[1]) // the regexp admits only three digits, so Atoi cannot fail
+		code, _ = strconv.Atoi(m[1])
 	}
 	for _, r := range classRules {
 		if r.match(code, low) {

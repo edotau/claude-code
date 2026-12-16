@@ -202,7 +202,6 @@ func (s *Session) supervise(stdout, stderr *lineWriter) {
 	waitErr := s.cmd.Wait()
 	stdout.flush()
 	stderr.flush()
-	// The run is over: anything left in the group (agy's language server) is reaped with it.
 	reapErr := proc.SignalGroup(s.cmd.Process, true)
 	s.mu.Lock()
 	if s.stallTimer != nil {
@@ -247,7 +246,6 @@ func (s *Session) outcome(waitErr, reapErr error) subagents.Completion {
 			s.cmd.ProcessState.ExitCode(), c.Error)
 	}
 	var exitErr *exec.ExitError
-	// ErrWaitDelay only means a descendant held the pipe after agy exited; the stream is already complete.
 	if waitErr != nil && !errors.As(waitErr, &exitErr) && !errors.Is(waitErr, exec.ErrWaitDelay) {
 		c.Error = joinText(c.Error, "wait: "+waitErr.Error())
 		if c.Status == status.DispatchOK {

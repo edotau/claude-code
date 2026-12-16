@@ -8,8 +8,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// NativeBinary is the agy that runs as Antigravity ships it: the auto-managed hub binary ~/.gemini/bin/agy, unless
-// PATH holds a native agy outside home (a system install wins over the per-user hub).
+// NativeBinary returns the hub agy ~/.gemini/bin/agy, unless PATH holds a native agy outside home, which wins.
 func NativeBinary(home string, skipDirs ...string) string {
 	found := paths.NativeBinary("agy", skipDirs...)
 	if home == "" {
