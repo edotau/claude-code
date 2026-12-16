@@ -30,11 +30,11 @@ type Claim struct {
 	Kind        ClaimKind `json:"kind"`
 	Subject     string    `json:"subject"`
 	Holder      string    `json:"holder"`
-	AgentID     string    `json:"agent_id,omitempty"` // opaque subagent or dispatch ID, not route.AgentID
+	AgentID     string    `json:"agent_id,omitempty"`
 	Trace       *Trace    `json:"trace,omitempty"`
 	At          time.Time `json:"at"`
 	HolderStart string    `json:"holder_start,omitempty"`
-	Released    bool      `json:"released,omitempty"` // releases the earlier matching kind, subject and holder
+	Released    bool      `json:"released,omitempty"`
 }
 
 // UnmarshalJSON decodes a claim and maps a legacy owner_start row onto HolderStart.

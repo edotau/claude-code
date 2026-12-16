@@ -31,9 +31,8 @@ type SignIn struct {
 	Detail  string        `json:"detail,omitempty"`
 }
 
-// SignInDriver is the optional interface a Driver implements to report and start its login.
+// SignInDriver is the optional Driver interface to report and start a login; LoginArgv runs on the terminal.
 type SignInDriver interface {
 	SignIn(ctx context.Context) (SignIn, error)
-	// LoginArgv is the vendor binary's interactive login command, run on the terminal.
 	LoginArgv() []string
 }

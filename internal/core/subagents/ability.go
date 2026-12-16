@@ -66,7 +66,7 @@ type AbilityRow struct {
 	Switch     Switch         `json:"switch"`
 	DirectOnly bool           `json:"direct_only"`
 	Runners    []route.Runner `json:"runners"`
-	Verified   bool           `json:"verified"` // live-checked; unverified rows are visible but not bound
+	Verified   bool           `json:"verified"`
 }
 
 // AbilityPlan records the binding decision; unapplied abilities explain why without refusing the dispatch.
@@ -75,7 +75,7 @@ type AbilityPlan struct {
 	Asked   Via           `json:"asked"`
 	Used    Via           `json:"used"`
 	Agent   route.AgentID `json:"agent,omitempty"`
-	Switch  *Switch       `json:"switch,omitempty"` // absent for harness implementations
+	Switch  *Switch       `json:"switch,omitempty"`
 	Applied bool          `json:"applied"`
 	Reason  string        `json:"reason,omitempty"`
 }
