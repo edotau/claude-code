@@ -8,8 +8,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/graph"
 )
 
-// RecallWeights tunes the relative contribution of each recall signal.
-// Zero fields fall back to default RRF weights; negative values explicitly disable that signal (0.0).
+// RecallWeights tunes each recall signal; zero falls back to the default weight, negative disables it.
 type RecallWeights struct {
 	Lex      float64 `json:"lex,omitempty"`
 	Graph    float64 `json:"graph,omitempty"`
@@ -108,8 +107,7 @@ type NoteLookup interface {
 	NotesFor(ctx context.Context, nodes []graph.NodeID) ([]IndexRow, error)
 }
 
-// Store is the read-only recall and staleness-check contract consumed by hooks and flows without importing bank.
-// CheckStale must never mutate database state so read-only bank handles can safely invoke it.
+// Store is the read-only recall and stale-check contract; CheckStale never mutates database state.
 type Store interface {
 	NoteLookup
 	Recall(ctx context.Context, req RecallRequest) (RecallResult, error)
@@ -121,24 +119,21 @@ type StaleMarker interface {
 	MarkStale(ctx context.Context, resolver graph.Resolver, root string) ([]StaleLink, error)
 }
 
-// WorkingStore extends Store with session-scoped working memory shared across workflow stages and loop rounds.
-// Implementations must reject an empty sessionID on Remember to prevent accidental cross-run leakage.
+// WorkingStore extends Store with session-scoped memory; Remember rejects an empty sessionID.
 type WorkingStore interface {
 	Store
 	Remember(ctx context.Context, sessionID string, entry Entry) error
 	ClearSession(ctx context.Context, sessionID string) error
 }
 
-// SessionForker extends WorkingStore with copy-on-write child session scopes for parallel branches and subworkflows.
-// Forked child sessions read parent entries plus their own writes, and CommitSession merges them on branch pass.
+// SessionForker extends WorkingStore with copy-on-write child sessions that CommitSession merges into the parent.
 type SessionForker interface {
 	WorkingStore
 	ForkSession(parentID, childID string) error
 	CommitSession(ctx context.Context, childID, parentID string) error
 }
 
-// Relevant keeps a hit that a code link ties to the task, shares two of the query's words (one when the query has
-// one), or matches an inferred feedback category with a category trigger term in its text.
+// Relevant keeps a hit with a code link, two query words (one if single), or an inferred category trigger term.
 func (h RecallHit) Relevant(words []string) bool {
 	for _, l := range h.MatchedLinks {
 		if l.Kind.IsCode() {
