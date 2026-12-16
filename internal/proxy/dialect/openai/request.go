@@ -50,8 +50,11 @@ func (*Codec) DecodeRequest(raw []byte) (req msg.Request, rep loss.Report, err e
 	}
 	req.Tools = decodeTools(tools, &rep)
 	req.ToolChoice, err = decodeChoice(pick)
-	if effort != "" {
+	switch {
+	case effort == "none" || effort.Valid():
 		req.Thinking = &msg.ThinkingConfig{Enabled: effort != "none", Effort: effort}
+	case effort != "":
+		shared.Note(&rep, wire, "reasoning_effort", loss.Dropped, "unknown effort "+string(effort))
 	}
 	req.Extra = o.Extras(wire, &rep)
 	return req, rep, err
