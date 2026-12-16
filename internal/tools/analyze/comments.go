@@ -73,7 +73,7 @@ type CommentScanReport struct {
 }
 
 var (
-	commentDirectiveRe = textx.LazyRegexp(`^(//go:|//\s*\+build|//nolint|//lint:|//export |//line |//\s*(Output|Unordered output):|///\s*<|//\s*(eslint|@ts-|prettier-ignore|biome-ignore|istanbul|c8 )|/\*\s*(eslint|istanbul|c8 |prettier-ignore)|#!|#\s*-\*-|#\s*(noqa|type:|pylint:|pyright:|mypy:|fmt:|isort:|ruff:|pragma|shellcheck|yaml-language-server|syntax=|escape=|check=|cython:)|--\s*(name|migrate):)`)
+	commentDirectiveRe = textx.LazyRegexp(`^(//go:|//\s*Code generated .* DO NOT EDIT\.|//\s*\+build|//nolint|//lint:|//export |//line |//\s*(Output|Unordered output):|///\s*<|//\s*(eslint|@ts-|prettier-ignore|biome-ignore|istanbul|c8 )|/\*\s*(eslint|istanbul|c8 |prettier-ignore)|#!|#\s*-\*-|#\s*(noqa|type:|pylint:|pyright:|mypy:|fmt:|isort:|ruff:|pragma|shellcheck|yaml-language-server|syntax=|escape=|check=|cython:)|--\s*(name|migrate):)`)
 	cLikeDeclRe        = textx.LazyRegexp(`^((export|default|declare|abstract|async|public|private|protected|static|final|unsafe|pub(\([\w:]+\))?)\s+)*(function|class|interface|type|enum|const|let|var|struct|union|impl|fn|trait|mod|namespace|module|object|fun|func|record|typedef|import)\b`)
 	cMethodDeclRe      = textx.LazyRegexp(`^\s+([\w<>\[\],.?]+\s+)*[A-Za-z_$][\w$]*\s*(<[^>]*>)?\([^;]*\)[^;=]*\{\s*$`)
 	shDeclRe           = textx.LazyRegexp(`^(function\s+[\w:-]+|[A-Za-z_][\w:-]*\s*\(\s*\))`)
@@ -363,14 +363,15 @@ func classifyGoCommentGroup(
 		span.Placement, span.Violation = PlacementTrailing, ViolationStray
 		return span
 	}
-	if end > start || len(cg.List) > 1 {
+	doc := goDocLines(cg.List)
+	if fset.Position(doc[len(doc)-1].End()).Line > start || len(doc) > 1 {
 		span.Placement, span.Violation = PlacementMultiline, ViolationMultiline
 		if d, ok := decls[end+1]; ok {
 			span.Symbol = d.symbol
 		}
 		return span
 	}
-	if d, ok := decls[start+1]; ok {
+	if d, ok := decls[end+1]; ok {
 		span.Symbol = d.symbol
 		if d.isPkg {
 			span.Placement = PlacementFileHeader
@@ -384,6 +385,18 @@ func classifyGoCommentGroup(
 	}
 	span.Placement, span.Violation = PlacementInline, ViolationStray
 	return span
+}
+
+// goDocLines drops a group's trailing directives and the bare `//` gofmt writes before them.
+func goDocLines(list []*ast.Comment) []*ast.Comment {
+	n := len(list)
+	for n > 1 && commentDirectiveRe().MatchString(strings.TrimSpace(list[n-1].Text)) {
+		n--
+	}
+	for n > 1 && n < len(list) && strings.TrimSpace(list[n-1].Text) == "//" {
+		n--
+	}
+	return list[:n]
 }
 
 func enclosingGoSymbol(pkgDir string, line int, scopes []goScopeSpan) string {
