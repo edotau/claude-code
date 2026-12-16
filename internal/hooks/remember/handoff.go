@@ -29,10 +29,10 @@ import (
 // Bounds on one handoff so a long session cannot stall PreCompact: tail/head transcript bytes read, runes per prompt,
 // rows per section, and the git and ctxstore spill budgets.
 const (
-	handoffTail     = 1 << 20 
+	handoffTail     = 1 << 20
 	handoffHead     = 64 << 10
-	handoffText     = 400     
-	handoffRows     = 20      
+	handoffText     = 400
+	handoffRows     = 20
 	handoffGitWait  = 300 * time.Millisecond
 	handoffSpill    = 120 * time.Millisecond
 	handoffsDir     = "handoffs"
@@ -47,7 +47,7 @@ type handoffFacts struct {
 	recalled, guidance             []string
 	spilled                        []string
 	branch, head, trigger, repo    string
-	host                           string       
+	host                           string
 	agent                          route.AgentID
 	provider                       route.ProviderID
 	continues                      string
@@ -352,7 +352,7 @@ func renderHandoff(f handoffFacts) string {
 	return b.String()
 }
 
-// stampHandoff fills unset header fields so the handoff loads in the next same-agent, same-repo session; set fields stay.
+// stampHandoff fills unset header fields so the handoff loads in the next same-agent, same-repo session.
 func (h *handler) stampHandoff(path, session, repo string) string {
 	unlock, free := fsx.TryLock(path)
 	if !free {
