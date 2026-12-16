@@ -121,7 +121,6 @@ func run(ctx context.Context, o Options, s *Step, prior []Step) {
 		return
 	}
 	if s.Kind == KindCodesign {
-		// planBuild always puts a codesign step directly after its build step; SkipBuild still signs prebuilt binaries.
 		if bin := prior[len(prior)-1].Status; bin != Installed && bin != Replaced && (!o.SkipBuild || bin != Unchanged) {
 			s.Status, s.Reason = Skipped, "binary "+string(bin)
 			return
@@ -177,7 +176,6 @@ func build(ctx context.Context, o Options, s *Step) error {
 	}
 	staging := filepath.Join(o.BinDir, "."+s.Name+".staging")
 	defer func() { _ = os.Remove(staging) }()
-	// Seeded with the installed binary, go finds the output up to date and skips the link, most of the build time.
 	reuse := s.Status == Replace && !o.Force
 	if reuse {
 		if err := copyFile(s.Path, staging); err != nil {
@@ -188,7 +186,6 @@ func build(ctx context.Context, o Options, s *Step) error {
 	if err != nil {
 		return err
 	}
-	// The same flags and tree as the Makefile, so make install and this install produce identical files.
 	cmd := exec.CommandContext(ctx, goCmd, "build", "-trimpath", "-ldflags=-s -w", "-o", staging, "./cmd/"+s.Name)
 	cmd.Dir = src
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -205,7 +202,6 @@ func build(ctx context.Context, o Options, s *Step) error {
 			return err
 		}
 		if same {
-			// Leaving the file in place keeps its inode and signature, so macOS does not re-notify.
 			s.Status = Unchanged
 			return nil
 		}
@@ -213,8 +209,7 @@ func build(ctx context.Context, o Options, s *Step) error {
 	return os.Rename(staging, s.Path)
 }
 
-// headTree is the one tree an install run builds every binary from, resolved on the first build step: HEAD is
-// read once, so a commit landing mid-install cannot give the three binaries different revisions.
+// headTree is the one tree an install run builds every binary from, resolved once at the first build step.
 type headTree struct {
 	once    sync.Once
 	dir     string
@@ -236,11 +231,7 @@ func (t *headTree) remove() {
 	}
 }
 
-// committedTree returns the tree to build and its cleanup: a private clone checked out at the root's HEAD.
-// Install ships committed code only (owner, 2026-12-13), so an uncommitted edit of this or another session in a
-// shared checkout neither reaches the binaries nor fails the build. A clone per run means two installs never
-// swap files under each other; it shares the root's objects, keeps go's VCS stamp and adds no worktree. A root
-// that is not a git checkout (an unpacked release) is built as it is.
+// committedTree returns a private clone at the root's HEAD to build from and its cleanup; a non-git root builds as is.
 func committedTree(ctx context.Context, root string) (string, func(), error) {
 	head, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--verify", "-q", "HEAD").Output()
 	if err != nil {

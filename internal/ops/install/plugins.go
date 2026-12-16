@@ -62,8 +62,7 @@ func TemplatePlugins() []string {
 	return ids
 }
 
-// nativeClaude is the claude CLI past the harness shim in ~/.claude/bin, whose launcher is for sessions, not plugin
-// commands; "" when none is on PATH.
+// nativeClaude is the claude CLI past the harness shim in ~/.claude/bin; "" when none is on PATH.
 func nativeClaude() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -72,8 +71,7 @@ func nativeClaude() string {
 	return paths.NativeBinary("claude", filepath.Join(home, ".claude", "bin"))
 }
 
-// claudeCLI runs native claude on the install's config directory within limit; the default directory sets no
-// CLAUDE_CONFIG_DIR, since Claude Code keys its keychain entry by that variable.
+// claudeCLI runs native claude on the install's config directory within limit; the default sets no CLAUDE_CONFIG_DIR.
 func claudeCLI(ctx context.Context, o Options, limit time.Duration, args ...string) ([]byte, error) {
 	bin := nativeClaude()
 	if bin == "" {
@@ -149,8 +147,7 @@ func cliError(out []byte, err error) string {
 	return err.Error()
 }
 
-// missingLSPCommands names each LSP server command of id's marketplace entry that is not on PATH; a lookup that
-// fails reports nothing.
+// missingLSPCommands names each LSP server command of id's marketplace entry not on PATH; a failed lookup reports none.
 func missingLSPCommands(ctx context.Context, o Options, id string) []string {
 	name, market, ok := strings.Cut(id, "@")
 	if !ok {

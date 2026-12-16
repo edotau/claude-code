@@ -46,7 +46,7 @@ func buildCodegraphIndex(ctx context.Context, o Options, s *Step) error {
 	changed, _, err := bank.WriteRepoMap(ctx, bank.RepoMapOptions{
 		MemoryDir:   memDir,
 		DBPath:      filepath.Join(o.ConfigDir, "state", "memory", "memory.db"),
-		SkipReindex: true, // buildMemoryIndex runs immediately after and reindexes memory.db + MEMORY.md once
+		SkipReindex: true,
 	}, m.NotePath, m.Content)
 	if err != nil {
 		return err

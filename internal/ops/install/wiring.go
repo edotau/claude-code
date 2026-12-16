@@ -16,10 +16,10 @@ import (
 	"github.com/edotau/claude-code/internal/platform/shell"
 )
 
-// hookWiring is what settings.json and the installed hook binary disagree on, as far as install repairs it.
+// hookWiring is what settings.json and the hook binary disagree on: declared events missing, unused event keys.
 type hookWiring struct {
-	missing []string // declared events with no entry
-	unused  []string // event keys holding an entry for an event no module declares
+	missing []string
+	unused  []string
 }
 
 func (w hookWiring) clean() bool { return len(w.missing) == 0 && len(w.unused) == 0 }
@@ -70,8 +70,8 @@ func wiringOf(cat event.HookCatalog, raw []byte, binary string) hookWiring {
 
 // reconcileHooks adds missing hook entries and drops unused ones; a layout it cannot write back is left alone.
 func reconcileHooks(ctx context.Context, o Options, s *Step, apply bool) {
-	s.Reason, s.Open = ownerFile, nil            // the plan's findings are stale once the fresh hook binary is installed
-	target, err := filepath.EvalSymlinks(s.Path) // a linked settings.json stays a link
+	s.Reason, s.Open = ownerFile, nil
+	target, err := filepath.EvalSymlinks(s.Path)
 	if err != nil {
 		return
 	}
@@ -139,7 +139,7 @@ func editHooks(raw []byte, cat event.HookCatalog, w hookWiring, hook string) ([]
 	stale := func(command string) bool {
 		segments, err := shell.SplitSegments(command)
 		if err != nil || len(segments) != 1 {
-			return false // a compound command also runs the owner's own work, so it stays and is reported
+			return false
 		}
 		arg, runs := event.SettingsHook{Command: command}.EventArg(filepath.Base(hook))
 		return runs && !declared[arg]

@@ -53,7 +53,7 @@ func encode(v any, prefix, unit string) []byte {
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent(prefix, unit)
-	_ = enc.Encode(v) // strings and the hook group always encode
+	_ = enc.Encode(v)
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
 }
 
@@ -114,8 +114,8 @@ type hookDoc struct {
 	unit  string
 	top   []member
 	hooks []member
-	at    int    // index of "hooks" in top; -1 when the file has none yet
-	tail  []byte // what follows the closing brace, usually one newline
+	at    int
+	tail  []byte
 }
 
 // openHooks parses raw and proves that writing it back unchanged gives the same bytes; otherwise errLayout.

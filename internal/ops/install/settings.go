@@ -100,8 +100,7 @@ func generateSeed(ctx context.Context, o Options, s *Step) ([]byte, error) {
 	return SeedDocument(Seed{Layers: layers, HookBin: hook, HarnessBin: harness, Home: home, ModsDir: modsDir(o), Events: events})
 }
 
-// modsDir is <config dir>/mods when it holds the mods plugin, else "": a session the launcher does not start
-// (desktop app, cloud, ssh) loads the plugin only from the settings env, since nothing sets its process env.
+// modsDir is <config dir>/mods when it holds the mods plugin, else "", for sessions the launcher does not start.
 func modsDir(o Options) string {
 	dir, err := filepath.Abs(filepath.Join(o.ConfigDir, "mods"))
 	if err != nil {
@@ -123,8 +122,7 @@ func modsDir(o Options) string {
 	return ""
 }
 
-// layerSettings is raw with each top-level key and env entry the seed has and raw lacks, keys in the schema's order.
-// A value the owner set stays, and the hooks block is left to reconcileHooks.
+// layerSettings is raw plus each top-level key and env entry the seed has and raw lacks, in schema order.
 func layerSettings(raw, seed []byte) ([]byte, []string, error) {
 	d, err := openHooks(raw)
 	if err != nil {
@@ -177,7 +175,7 @@ func layerEnv(have, want json.RawMessage, unit string) (json.RawMessage, []strin
 
 // reconcileLayers gives an existing settings.json the seed's keys it lacks and the schema's key order.
 func reconcileLayers(ctx context.Context, o Options, s *Step, apply bool) {
-	target, err := filepath.EvalSymlinks(s.Path) // a linked settings.json stays a link
+	target, err := filepath.EvalSymlinks(s.Path)
 	if err != nil {
 		return
 	}
@@ -206,8 +204,7 @@ func reconcileLayers(ctx context.Context, o Options, s *Step, apply bool) {
 	}
 }
 
-// writeLayers replaces the file with the layered bytes; the backup is the hook edit's when this run made one, since
-// backups are named to the second and a later one would replace the owner's original.
+// writeLayers replaces the file with the layered bytes; the backup is the hook edit's when this run made one.
 func writeLayers(o Options, s *Step, target string, edited []byte, note string) {
 	mode := os.FileMode(0o644)
 	if info, err := os.Stat(target); err == nil {
