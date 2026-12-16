@@ -22,11 +22,10 @@ const strandedGrace = 2 * time.Second
 // strandedTail is how much of a stranded run's partial output the notice quotes: the tail is where it stopped.
 const strandedTail = 400
 
-// stranded tells the owner session, once per record, to finish a run that was lost and could not be taken over
-// (owner, 2026-12-13, D3): a takeover that failed or was lost, or a lost record with no session to resume.
+// stranded tells the owner session, once per record, to finish a lost run that could not be taken over.
 func (h *handler) stranded(in event.HookInput) string {
 	if in.AgentID != "" || strings.TrimSpace(in.SessionID) == "" {
-		return "" // a subagent's events leave this to the main session
+		return ""
 	}
 	dir := filepath.Join(h.stateDir, "dispatch")
 	var notes []string
@@ -39,8 +38,7 @@ func (h *handler) stranded(in event.HookInput) string {
 	return strings.Join(notes, "\n")
 }
 
-// isStranded holds for a takeover that ended lost or failed, and for a lost run that has no session to resume or
-// whose takeover could not start.
+// isStranded holds for a takeover that ended lost or failed, or a lost run with no session or takeover start.
 func isStranded(dir string, d subagents.Dispatch) bool {
 	if d.Trace.TakeoverOf != "" {
 		return d.Status == status.DispatchLost || d.Status == status.DispatchFailed
