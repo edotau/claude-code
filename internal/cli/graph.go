@@ -391,7 +391,6 @@ func execImpactWithNotes(ctx context.Context, gb GraphBackend, q graph.Query, fo
 		notes = append(notes, strings.Join(strings.Fields(label+"  "+row.Description), " "))
 	}
 	if format == "json" {
-		// Override omitempty only here so an opted-in lookup always yields a notes array.
 		return verb.WriteJSONExit(streams, struct {
 			graph.Result
 			Notes []string `json:"notes"`
@@ -408,7 +407,6 @@ func impactNodeIDs(res graph.Result) []graph.NodeID {
 	for _, node := range res.Nodes {
 		nodes = append(nodes, node.ID)
 	}
-	// From can name the original target even when it is not itself a hit.
 	for _, hit := range res.Hits {
 		nodes = append(nodes, hit.Node.ID, hit.From)
 	}
@@ -734,7 +732,6 @@ func runGraphReadme(ctx context.Context, gb GraphBackend, args []string, streams
 		fmt.Fprintf(streams.Err, "claude-code graph readme: %v\n", err)
 		return verb.ExitRuntime
 	}
-	// R40: drift is a report and exits 0; only --check --exit-code turns it into a failing exit.
 	driftCode := verb.ExitOK
 	if checkFlag && exitCode && !res.Equal {
 		driftCode = verb.ExitRuntime
@@ -768,7 +765,6 @@ func finishGraphReadme(streams verb.IO, res ReadmeResult, format, fileFlag strin
 func runGraphQuery(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("query", &g)
-	// query always answers JSON, so that is its default and its only accepted format.
 	_ = fs.Set("format", "json")
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"json"}, streams,
 		"usage: claude-code graph query [--root <dir>] [--format json] < query.json")
@@ -786,7 +782,6 @@ func runGraphQuery(ctx context.Context, gb GraphBackend, args []string, streams 
 		return verb.ExitUsage
 	}
 	if q.Rules == "-" {
-		// Standard input already carried the query, so there is nothing left to read a rule file from.
 		fmt.Fprintln(streams.Err, `claude-code graph query: "rules": "-" is not supported; pass a rule file path`)
 		return verb.ExitUsage
 	}

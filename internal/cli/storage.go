@@ -349,7 +349,7 @@ func loadStorageAgent(ctx context.Context, t storageTarget) (string, error) {
 	case loaded && !changed:
 		return "restarted the agent", host.Kickstart(ctx, storageAgentTarget(), true)
 	case loaded:
-		_ = host.Bootout(ctx, domain, path) // a changed plist only takes effect after a reload
+		_ = host.Bootout(ctx, domain, path)
 	}
 	return "loaded " + storageAgentLabel + "; it mounts again at every login", host.Bootstrap(ctx, domain, path)
 }
@@ -399,7 +399,6 @@ func runStorageUnmount(ctx context.Context, args []string, streams verb.IO) int 
 		return verb.FailRuntime(streams, "storage unmount", err)
 	}
 	if !waitStorageMount(ctx, t.Dir, false) {
-		// The service's rclone unmounts on SIGTERM; a mount started by hand is unmounted directly.
 		if err := unmountStorageDir(ctx, t.Dir); err != nil {
 			return verb.FailRuntime(streams, "storage unmount", err)
 		}

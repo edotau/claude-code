@@ -34,8 +34,8 @@ func checkLive(ctx context.Context) []doctor.Finding {
 		return []doctor.Finding{{Status: doctor.StatusFail, Summary: "vault unreadable", Detail: err.Error()}}
 	}
 	reg, err := gateway.LoadProviderRegistry(store)
-	tbl, _ := gateway.LoadRoutingTable(store) // nil without a table: every cell then keeps the planner's runner
-	_ = store.Close()                         // the registry is a copy; a close error cannot change the cells
+	tbl, _ := gateway.LoadRoutingTable(store)
+	_ = store.Close()
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.StatusFail, Summary: "provider registry unreadable", Detail: err.Error()}}
 	}
@@ -46,7 +46,6 @@ func checkLive(ctx context.Context) []doctor.Finding {
 				continue
 			}
 			cells = append(cells, doctor.LiveCell{Agent: agent, Provider: provider.ID, Own: doctor.OwnRunner(tbl, agent, provider.ID)})
-			// The Pi runner is the other way a pooled workspace provider is reached, and it breaks apart from vendor CLIs.
 			if provider.ID.IsDatabricksWorkspace() {
 				cells = append(cells, doctor.LiveCell{Agent: agent, Provider: provider.ID, Runner: route.RunnerPi})
 			}
@@ -80,8 +79,7 @@ func parseLiveSample(cell, model string, runs int) (liveSample, error) {
 	return s, nil
 }
 
-// liveSampleFlags registers --cell, --runs and --model; the returned func swaps the selected checks for the sample
-// when --cell was given, with a time limit that fits its runs three at a time.
+// liveSampleFlags registers --cell, --runs and --model and returns the func that swaps checks for the sample.
 func liveSampleFlags(fs *flag.FlagSet) func([]doctor.Check, time.Duration) ([]doctor.Check, time.Duration, error) {
 	cell := fs.String("cell", "", "with live: sample one cell, <agent>@<provider>/pi, on its own runner and on Pi")
 	runs := fs.Int("runs", 50, "with --cell: Pi runs in the sample (the own runner gets up to 10)")
@@ -110,7 +108,7 @@ func (s liveSample) check(ctx context.Context) []doctor.Finding {
 		return []doctor.Finding{{Status: doctor.StatusFail, Summary: "no temp directory for the sample", Detail: err.Error()}}
 	}
 	defer func() { _ = os.RemoveAll(root) }()
-	var own route.Runner // named, so the baseline stays on the vendor runner once pi is the cell's default
+	var own route.Runner
 	if store, err := gateway.OpenVaultStore(ctx, ""); err == nil {
 		tbl, _ := gateway.LoadRoutingTable(store)
 		_ = store.Close()

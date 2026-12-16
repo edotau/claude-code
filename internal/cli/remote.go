@@ -206,7 +206,6 @@ func runRemoteAttach(ctx context.Context, args []string, streams verb.IO) int {
 	if a.format == "json" {
 		return verb.WriteJSONExit(streams, argv)
 	}
-	// Exec replaces this process so the terminal belongs to ssh; it returns only on failure.
 	return verb.FailRuntime(streams, "remote attach", syscall.Exec(gateway.VendorBin(argv[0]), argv, os.Environ()))
 }
 
@@ -237,7 +236,7 @@ func runRemoteEgress(ctx context.Context, args []string, streams verb.IO) int {
 		fmt.Fprintf(streams.Out, "egress via %s: %s\n", m.Name, tunnel.Path)
 	}
 	if len(tunnel.Runtime.Endpoints) == 0 {
-		return verb.ExitOK // tailnet_exit: nothing was opened, direct traffic already leaves through m
+		return verb.ExitOK
 	}
 	if a.format != "json" {
 		fmt.Fprintf(streams.Out, "socks5://%s (pid %d); Ctrl-C closes it\n",
@@ -269,7 +268,6 @@ func (a *App) runRouted(ctx context.Context, route, host string, rest []string, 
 	if err != nil {
 		return verb.FailRuntime(streams, cmd, err)
 	}
-	// ssh leads its own process group, so an interrupt must close the tunnel or it outlives this run.
 	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer func() { stop(); _ = tunnel.Close() }()
 	go func() { <-sigCtx.Done(); _ = tunnel.Close(); stop() }()

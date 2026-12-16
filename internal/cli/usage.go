@@ -193,7 +193,7 @@ func runUsageBy(ctx context.Context, store *ledger.Store, f ledger.Filter, a usa
 	if err != nil {
 		return verb.FailRuntime(streams, "usage", err)
 	}
-	if len(rows) >= usage.TraceRowCap { // totals over a cut window are understated, so say it was cut
+	if len(rows) >= usage.TraceRowCap {
 		fmt.Fprintf(streams.Err, "claude-code usage: only the newest %d rows were read; narrow the window for full totals\n", usage.TraceRowCap)
 	}
 	groups := usage.RollupByTrace(rows, dim, dispatchTraces(), limit)
@@ -363,7 +363,7 @@ func usageCreditGrant(a usageCreditArgs, grant meter.Credit, now time.Time) (met
 	if err != nil {
 		return grant, fmt.Errorf("--expires: %w", err)
 	}
-	grant.Expires = day.AddDate(0, 0, 1) // the named day is the last one the grant covers
+	grant.Expires = day.AddDate(0, 0, 1)
 	if !grant.Expires.After(now) {
 		return grant, fmt.Errorf("--expires %s is already past; the grant would be expired", a.expires)
 	}

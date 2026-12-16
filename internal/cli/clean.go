@@ -154,7 +154,7 @@ func cleanCandidates(stateDir string, now time.Time) ([]cleanCandidate, error) {
 	err := filepath.WalkDir(stateDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if errors.Is(walkErr, fs.ErrNotExist) || errors.Is(walkErr, fs.ErrPermission) {
-				return nil // a file removed mid-walk or an unreadable directory is not this sweep's to judge
+				return nil
 			}
 			return walkErr
 		}

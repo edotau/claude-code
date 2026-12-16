@@ -338,8 +338,7 @@ func skipText(skipped []route.SkipReason) string {
 	return strings.Join(parts, "; ")
 }
 
-// reportPreflight prints the preflight and, when an open order has no route, fails the whole plan before any order
-// starts (owner, 2026-12-13); --ignore-preflight is the owner's override. It returns -1 to go on.
+// reportPreflight prints the preflight, fails the plan when an open order has no route, and returns -1 to go on.
 func reportPreflight(streams verb.IO, planID ids.PlanID, rows []preflightRow, ignore bool) int {
 	unresolved := 0
 	for _, r := range rows {
@@ -404,20 +403,19 @@ func orderPrompt(ord subagents.Order) string {
 	return title
 }
 
-// planLanes gives each order of one plan run its own lane cut from the run's collector, lands a passed order on
-// the collector and ticks its task, and once the run ends lands the reviewed collector on the target (D1, D3).
+// planLanes gives each order its own lane off the collector; poolSeen trees pre-date the run and are never removed.
 type planLanes struct {
 	tasks       map[ids.OrderKey]plan.Task
 	integration subagents.Integration
 	repo        string
 	doc         plan.PlanDoc
 	collector   subagents.Lane
-	store       *workflow.RunStore // end-phase steps go to its finish.jsonl; nil records nothing
+	store       *workflow.RunStore
 	docSweep    bool
 	mu          sync.Mutex
 	lanes       map[ids.OrderKey]subagents.Lane
-	poolSeen    map[string]bool // pool trees that existed before this run; the run never removes them
-	poolKnown   bool            // poolSeen is complete; without it the run removes no pool tree
+	poolSeen    map[string]bool
+	poolKnown   bool
 }
 
 func newPlanLanes(ctx context.Context, repo string, doc plan.PlanDoc) (*planLanes, error) {
@@ -479,8 +477,7 @@ func (p *planLanes) sweepPool(ctx context.Context, w io.Writer) {
 	}
 }
 
-// open cuts the order's lane from the collector's tip, or reuses a kept lane of that name that targets this run's
-// collector with its uncommitted edits; it lands on the collector.
+// open cuts the order's lane from the collector's tip, or reuses a kept lane of that name, and lands on the collector.
 func (p *planLanes) open(ctx context.Context, ord subagents.Order) (subagents.Lane, error) {
 	ln, err := lane.Create(ctx, lane.CreateOpts{
 		Repo: p.repo, Slug: p.doc.ID.Lane(ord.Key), Target: p.collector.Branch, Owns: ord.Owns,
@@ -515,8 +512,7 @@ func (p *planLanes) syncOwns(ctx context.Context, ln subagents.Lane, owns []stri
 	return ln, nil
 }
 
-// land commits the passed order's owned edits, lands them on the collector through the train with the task's
-// verify as its gate, ticks the task with the commit and removes the lane; a lane that did not land is kept.
+// land commits an order's edits, lands them on the collector via the train, ticks its task and removes the lane.
 func (p *planLanes) land(ctx context.Context, ord subagents.Order, completion subagents.Completion) error {
 	p.mu.Lock()
 	ln, ok := p.lanes[ord.Key]
@@ -552,8 +548,7 @@ func (p *planLanes) land(ctx context.Context, ord subagents.Order, completion su
 	return err
 }
 
-// finish reviews target..collector, fixes open MEDIUM+ findings in the collector for up to maxReviewFixRounds rounds
-// (D3), and lands the collector when the review ships; otherwise the last findings are reported and the collector
+// finish reviews target..collector, fixes MEDIUM+ findings up to maxReviewFixRounds, and lands the collector on SHIP.
 // is left for the main session (R40: report, never block).
 func (p *planLanes) finish(ctx context.Context, w io.Writer) error {
 	defer p.sweepPool(context.WithoutCancel(ctx), w)
@@ -635,15 +630,12 @@ func (p *planLanes) checkOrSweepDocs(ctx context.Context, w io.Writer) {
 	p.note(sweepStart, workflow.FinishEvent{Phase: "doc-sweep", Changed: code == verb.ExitOK, Error: reason})
 }
 
-// reviewAndFix reviews the collector and, while the verdict is not SHIP, runs one fixer round in the collector and
-// reviews again; it stops at SHIP, after maxReviewFixRounds fix rounds, or when a round changes nothing.
+// reviewAndFix reviews the collector and runs fixer rounds until SHIP, maxReviewFixRounds or a no-change round.
 func (p *planLanes) reviewAndFix(ctx context.Context, w io.Writer) (subagents.Review, error) {
-	// The fork point, not the target's tip: a target that moved during the run would read as removed commits.
 	base, err := gitx.MergeBase(ctx, p.repo, p.collector.Target, p.collector.Branch)
 	if err != nil {
 		return subagents.Review{}, err
 	}
-	// Reviewed from the collector's own tree: the static pre-pass reads files on disk, and p.repo's are the target's.
 	cfg := review.Config{Repo: p.collector.Path, Base: base, Head: p.collector.Branch, Rounds: 1, Bar: status.SeverityMedium,
 		Owner: p.doc.ID.Task("review")}
 	for round := 1; ; round++ {
@@ -676,8 +668,7 @@ func (p *planLanes) reviewAndFix(ctx context.Context, w io.Writer) (subagents.Re
 	}
 }
 
-// fixCollector dispatches one reviewer-fixer into the collector through the review fix path, waits for it, commits
-// its edits there, and reports whether the collector's tip moved.
+// fixCollector runs one reviewer-fixer in the collector, commits its edits and reports whether the tip moved.
 func (p *planLanes) fixCollector(ctx context.Context, base string, round int) (bool, error) {
 	ref := "refs/heads/" + p.collector.Branch + "^{commit}"
 	before, err := gitx.RevParse(ctx, p.repo, ref)

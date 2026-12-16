@@ -109,7 +109,7 @@ func replaySessions(dir string, limit int) ([]instruction.ReplaySession, error) 
 type transcriptRow struct {
 	Type      string `json:"type"`
 	IsMeta    bool   `json:"isMeta"`
-	IsSummary bool   `json:"isCompactSummary"` // the engine's own text after a compaction, never typed
+	IsSummary bool   `json:"isCompactSummary"`
 	Message   struct {
 		Role    string          `json:"role"`
 		Content json.RawMessage `json:"content"`
@@ -124,7 +124,7 @@ func transcriptPrompts(path string) ([]string, error) {
 	}
 	defer func() { _ = f.Close() }()
 	var out []string
-	r := bufio.NewReaderSize(f, 1<<20) // tool results make single lines of several megabytes
+	r := bufio.NewReaderSize(f, 1<<20)
 	for {
 		line, err := r.ReadBytes('\n')
 		var row transcriptRow

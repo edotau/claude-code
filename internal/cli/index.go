@@ -103,7 +103,7 @@ func runGenerated(docs generatedDocs, args []string, streams verb.IO) int {
 func writeGenerated(docs generatedDocs, dir string, files []templates.File, format string, streams verb.IO) int {
 	changed, err := templates.Write(dir, files)
 	if format == "json" {
-		if err != nil { // a failed write is a runtime error; only drift is report-only
+		if err != nil {
 			return verb.FailRuntime(streams, docs.verb, err)
 		}
 		return verb.WriteJSONExit(streams, map[string]any{"changed": changed})

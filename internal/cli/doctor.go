@@ -179,7 +179,7 @@ func doctorOptions() doctor.Options {
 		Binaries:  doctor.InstalledBinaries(),
 	}
 	if store, err := gateway.OpenVaultReadOnly(context.Background(), ""); err == nil {
-		opts.VaultEnv, _ = store.AllEnv() // missing env only drops vault overrides from the paths rows
+		opts.VaultEnv, _ = store.AllEnv()
 		_ = store.Close()
 	}
 	opts.RepoRoot = opts.ConfigDir
@@ -193,7 +193,6 @@ func doctorOptions() doctor.Options {
 
 // doctorChecks is doctor.Default plus the checks that live above the ops layer's reach: mask and remote.
 func doctorChecks(opts doctor.Options) []doctor.Check {
-	// ProxyURL stays empty: the recorded daemon's /healthz is checkDaemon's row, and no default port is guessed.
 	return append(doctor.Default(opts),
 		doctor.NewCheck("daemon", "proxy", checkDaemon),
 		doctor.NewCheck("mask", "proxy", checkMask),
@@ -460,7 +459,7 @@ func formatAuditText(w io.Writer, rep doctor.AuditReport) {
 
 // checkMask verifies the built-in scrubber and, when the proxy serves it, the mask.sock round trip.
 func checkMask(ctx context.Context) []doctor.Finding {
-	sample := "token ghp_" + strings.Repeat("a1B2", 9) // shaped like a GitHub token, built here so no literal exists
+	sample := "token ghp_" + strings.Repeat("a1B2", 9)
 	out := make([]doctor.Finding, 0, 2)
 	local := redact.NewScrubber().MatchCount(sample)
 	builtin := doctor.Finding{Status: doctor.StatusOK, Summary: "built-in scrubber masks a token-shaped sample"}
