@@ -1,5 +1,4 @@
-// Package vault is the bbolt-backed store for sealed secrets, harness env values, JSON overlays, caches and
-// settings backups. Secret values are never logged, printed or placed in error text.
+// Package vault is the bbolt-backed store for sealed secrets, env values, JSON overlays, caches and settings backups.
 package vault
 
 import (
@@ -28,13 +27,13 @@ type Options struct {
 	Timeout     time.Duration
 }
 
-// Store is one open vault. The root key is resolved on first secret access and cached until Close.
+// Store is one open vault; mu guards meta, key and source. The root key resolves on first secret access until Close.
 type Store struct {
 	db       *bolt.DB
 	path     string
 	provider KeyProvider
 
-	mu     sync.Mutex // guards meta, key and source, and serializes secret sealing against RotateKey
+	mu     sync.Mutex
 	meta   Meta
 	key    []byte
 	source KeySource

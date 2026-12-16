@@ -10,9 +10,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-// RotateKey stores the new key under the next kid, then re-seals and switches kid in one tx; the old kid's keyring
-// item is never touched, so a crash on either side of the commit leaves the key the file needs. An env- or
-// command-sourced vault gets the same keyring copy when a keyring exists, and the caller still installs newKey.
+// RotateKey stores a new key under the next kid, then re-seals every secret and switches kid in one transaction.
 func (s *Store) RotateKey(ctx context.Context) (newKID string, rotatedCount int, newKey []byte, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -44,7 +42,6 @@ func (s *Store) RotateKey(ctx context.Context) (newKID string, rotatedCount int,
 		return writeMeta(tx, next)
 	})
 	if err != nil {
-		// The item already stored under newKID is unused: meta still names the old kid, and a retry overwrites it.
 		clear(newKey)
 		return "", 0, nil, err
 	}
@@ -87,7 +84,6 @@ func resealAll(tx *bolt.Tx, oldKey []byte, oldSC sealContext, newKey []byte, new
 	if err != nil {
 		return 0, err
 	}
-	// Writes happen after the walk because bbolt forbids mutating a bucket inside ForEach.
 	for name, sealed := range resealed {
 		if err := b.Put([]byte(name), sealed); err != nil {
 			return 0, fmt.Errorf("vault: re-seal %q: %w", name, err)
