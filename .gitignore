@@ -131,3 +131,4 @@ dev-mods/
 node_modules/
 /scripts/jev/
 /scripts/magnitude/
+/cc-plugin-buddy/
