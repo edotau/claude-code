@@ -212,7 +212,10 @@ On `UserPromptSubmit` (including Antigravity's `PreInvocation`), `guide` expands
 (`internal/hooks/guide/tokens.go`), in every agent. When an interactive prompt describes a multi-step command list or
 parallelizable actions, `guide` also emits a short `<dag-execution>` advisory (`harness/dag#barrier-free`,
 `internal/hooks/guide/dag.go`) pointing single agent work to `run_goroutines` and subagent work to `agents dispatch
---mode goroutines`. In interactive Claude Code sessions, the always-on `mods/dag-flow` mod watches `run_goroutines` and
+--mode goroutines`. At `PreToolUse` it adds an `in-turn` hint after every three read-only lookups in a row (`Read`,
+`Grep`, `Glob`, and Bash reads such as `rg`, `sed -n`, `cat`, `git status` or `claude-code graph`, after any leading
+`cd <dir> &&`); a goroutine call (`run_goroutines`, `ctx_batch`, `run_script`, `agents dispatch`) resets the count,
+and the hint only advises. In interactive Claude Code sessions, the always-on `mods/dag-flow` mod watches `run_goroutines` and
 `ctx_batch` to draw the goroutines in flight above the prompt and registers `/dag` and `/ultra-rotate`.
 
 ## `remember` module (`internal/hooks/remember`)

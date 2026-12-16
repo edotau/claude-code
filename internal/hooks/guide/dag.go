@@ -26,7 +26,7 @@ const dagInTurnHint = `<dag-execution tier="in-turn">` + "\n" +
 	"through run_goroutines (read_only: true).\n" +
 	"</dag-execution>"
 
-// dagTurnLookups is how many single lookups in one turn bring the in-turn hint.
+// dagTurnLookups is how many single lookups in a row, with no goroutine call between, bring the in-turn hint.
 const dagTurnLookups = 3
 
 // dagColdPools keeps the first turn off agents that would each start cold.
@@ -42,8 +42,11 @@ var (
 		`\b[A-Za-z0-9_-]+\.(?:go|ts|tsx|py|yaml|md)\b|@(?:slice|impact):[A-Za-z0-9_./:#-]+`)
 	dagWordRE     = regexp.MustCompile(`\bdag\b`)
 	dagActionRE   = regexp.MustCompile(`\b(?:check|inspect|verify|read|search|find|trace|compare|update|fix|install|test|build|validate|review|optimize|simplify|ensure)\b`)
-	hookLookupCmd = regexp.MustCompile(`^(?:rtk\s+)?(?:rg|grep|git\s+grep|find|go\s+test|git\s+log)\b`)
-	hookDagCmd    = regexp.MustCompile(`\bclaude-code\s+(?:workflow\s+run|plan\s+run|review\s+run|graph\s+split|agents\s+dispatch)\b`)
+	hookLookupCmd = regexp.MustCompile(`^(?:rtk\s+)?(?:rg|grep|find|ls|cat|head|tail|wc|stat|jq|sed\s+-n|` +
+		`git\s+(?:grep|log|show|diff|status|branch|rev-parse|merge-base)|go\s+(?:test|vet|build|list)|python3?\s+-I\s+-c|` +
+		`claude-code\s+(?:graph|paths|doctor|memory\s+recall|worktree\s+status|agents\s+dashboard|gateway\s+(?:resolve|models|proxy\s+--status)))\b`)
+	hookCdPrefix = regexp.MustCompile(`^cd\s+\S+\s*(?:&&|;)\s*`)
+	hookDagCmd   = regexp.MustCompile(`\bclaude-code\s+(?:workflow\s+run|plan\s+run|review\s+run|graph\s+split|agents\s+dispatch)\b`)
 )
 
 var (
@@ -213,36 +216,36 @@ func (h *handler) resetDagTurn(in event.HookInput) {
 	}
 }
 
-// preToolDagGuidance hints once per turn after dagTurnLookups single lookups; the turn file's size is the count.
+// preToolDagGuidance hints after each streak of dagTurnLookups single lookups; a goroutine call ends the streak.
 func (h *handler) preToolDagGuidance(in event.HookInput) string {
 	if in.Event != event.PreToolUse {
 		return ""
 	}
-	mark := ""
-	if isHookDagCall(in) {
-		mark = strings.Repeat(".", dagTurnLookups)
-	} else if isHookLookupCall(in) {
-		mark = "."
+	dag, lookup := isHookDagCall(in), false
+	if !dag {
+		lookup = isHookLookupCall(in)
 	}
 	path := ""
-	if mark != "" {
+	if dag || lookup {
 		path = h.dagTurnPath(in)
 	}
 	if path == "" {
+		return ""
+	}
+	if dag {
+		_ = os.Remove(path)
 		return ""
 	}
 	seen := int64(0)
 	if fi, err := os.Stat(path); err == nil {
 		seen = fi.Size()
 	}
-	if seen >= dagTurnLookups {
+	if seen+1 < dagTurnLookups {
+		appendDagTurn(path, ".")
 		return ""
 	}
-	appendDagTurn(path, mark)
-	if len(mark) == 1 && seen+1 == dagTurnLookups {
-		return dagInTurnHint
-	}
-	return ""
+	_ = os.Remove(path)
+	return dagInTurnHint
 }
 
 func appendDagTurn(path, mark string) {
@@ -297,7 +300,11 @@ func isHookLookupCall(in event.HookInput) bool {
 	}
 	if in.IsBash() {
 		cmd, _ := in.ToolCommand()
-		return !strings.Contains(cmd, "claude-code") && hookLookupCmd.MatchString(strings.TrimSpace(cmd))
+		cmd = strings.TrimSpace(cmd)
+		for loc := hookCdPrefix.FindStringIndex(cmd); loc != nil; loc = hookCdPrefix.FindStringIndex(cmd) {
+			cmd = cmd[loc[1]:]
+		}
+		return !hookDagCmd.MatchString(cmd) && hookLookupCmd.MatchString(cmd)
 	}
 	return false
 }
