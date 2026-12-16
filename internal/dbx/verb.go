@@ -44,7 +44,6 @@ var valueFlags = []string{
 
 func runDatabricks(ctx context.Context, args []string, streams verb.IO) int {
 	spec := verbSpec()
-	// A first word that is no subcommand is the model of a launch: `databricks claude-opus-5-5`.
 	sub, _, help := verb.ExtractSubcommand(args, valueFlags)
 	if _, known := spec.Find(sub); sub != "" && sub != "help" && !help && !known {
 		return runLaunch(ctx, args, streams)
@@ -216,8 +215,7 @@ func ExecCheck(ctx context.Context, env Env, profile string) ([]provdbx.ProfileC
 	return ExecCheckWith(ctx, env, profile, nil, provdbx.CheckOptions{})
 }
 
-// ExecCheckWith checks through acq when non-nil, so a following discovery reuses its in-memory tokens.
-// A one-profile check retries a cooling-down OAuth hold only when opts asks for it or forces a refresh.
+// ExecCheckWith checks through acq when non-nil (reused by a following discovery); a one-profile check retries cooldown only on request.
 func ExecCheckWith(
 	ctx context.Context, env Env, profile string, acq *auth.Acquirer, opts provdbx.CheckOptions,
 ) ([]provdbx.ProfileCheck, error) {
