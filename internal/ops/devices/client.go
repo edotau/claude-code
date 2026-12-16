@@ -96,7 +96,6 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		return err
 	}
 	if resp.StatusCode/100 != 2 {
-		// An admission failure is a top-level Error; an RPC refusal (scope) keeps its RPCResponse body for Call.
 		var failure Error
 		if json.Unmarshal(data, &failure) == nil && failure.Code != "" {
 			return fmt.Errorf("host %d %s: %s", resp.StatusCode, failure.Code, failure.Message)

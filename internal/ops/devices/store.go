@@ -24,13 +24,13 @@ var (
 	ErrUnauthorized = errors.New("device credential not authorized")
 )
 
-// Device contains only the verifier, never the clear-text bearer token.
+// Device holds only the verifier, never the bearer token; an empty Scope from older registries reads as view.
 type Device struct {
 	DeviceID      DeviceID  `json:"device_id"`
 	TailscaleNode string    `json:"tailscale_node"`
 	TailscaleUser string    `json:"tailscale_user"`
 	Name          string    `json:"name"`
-	Scope         Scope     `json:"scope,omitempty"` // empty in older registries; reads as view
+	Scope         Scope     `json:"scope,omitempty"`
 	TokenHash     string    `json:"token_hash"`
 	PairedAt      time.Time `json:"paired_at"`
 	LastSeen      time.Time `json:"last_seen"`
@@ -211,7 +211,7 @@ func (s *Store) load() (registry, bool, error) {
 	if info.Size() > maxRegistryBytes {
 		return doc, false, errors.New("paired-device registry exceeds its size limit")
 	}
-	doc = registry{} // An existing document must carry schema explicitly, including an otherwise empty registry.
+	doc = registry{}
 	decoder := json.NewDecoder(io.LimitReader(file, maxRegistryBytes+1))
 	if err := decoder.Decode(&doc); err != nil {
 		return doc, false, fmt.Errorf("decode paired devices: %w", err)

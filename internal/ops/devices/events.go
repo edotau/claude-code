@@ -29,8 +29,7 @@ func newBroadcasts() broadcasts {
 	return broadcasts{clients: make(map[chan SessionEvent]struct{}), seq: uint64(time.Now().UnixMilli())}
 }
 
-// Publish pushes display metadata after the snapshot source changed; Serve's watch calls it on every change.
-// A slow client is disconnected and resumes from its last event id, or resnapshots once it has fallen out of history.
+// Publish pushes display metadata on each change; a slow client is dropped and resumes by event id or resnapshots.
 func (s *Server) Publish(session SessionStatus) error {
 	clean, err := s.cleanSession(session)
 	if err != nil {
@@ -87,8 +86,7 @@ func validSessionID(id string) bool {
 	return true
 }
 
-// subscribe returns the live channel, the events after `after` still in history, the current seq, and whether
-// `after` could be served from history.
+// subscribe returns the live channel, retained events after `after`, the current seq and whether history covered it.
 func (b *broadcasts) subscribe(after uint64) (<-chan SessionEvent, []SessionEvent, uint64, bool, func()) {
 	client := make(chan SessionEvent, 32)
 	b.mu.Lock()
@@ -160,7 +158,7 @@ func (s *Server) follow(w http.ResponseWriter, r *http.Request, caller admission
 				return
 			}
 			if next.Seq <= sent {
-				continue // already replayed from history
+				continue
 			}
 			if sent = next.Seq; !sendEvent(w, next) {
 				return
@@ -174,8 +172,7 @@ func (s *Server) follow(w http.ResponseWriter, r *http.Request, caller admission
 	}
 }
 
-// still rechecks a stored grant before each write, so a revoke ends a stream at its next event; identity is
-// rechecked by WhoIs at every heartbeat.
+// still rechecks a stored grant per write (a revoke ends the stream) and WhoIs identity at every heartbeat.
 func (s *Server) still(caller admission) bool {
 	var err error
 	switch {

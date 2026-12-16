@@ -13,8 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/tools/remote"
 )
 
-// Identity uses stable node and numeric user ids; mutable names never decide admission.
-// A tagged node has an empty User and is admitted only after redeeming a pairing challenge.
+// Identity uses stable node and user ids, never names; a tagged node has an empty User and needs a pairing challenge.
 type Identity struct {
 	Node string
 	User string
@@ -70,7 +69,6 @@ func (reply whoisReply) identity(ip netip.Addr) (Identity, error) {
 	if reply.Node == nil || reply.Node.StableID == "" {
 		return Identity{}, errors.New("no node identified by Tailscale")
 	}
-	// Use node addresses, not AllowedIPs: a routed subnet must not impersonate its router.
 	if !hasAddress(reply.Node.Addresses, ip) {
 		return Identity{}, errors.New("socket peer address is not owned by the Tailscale identity")
 	}

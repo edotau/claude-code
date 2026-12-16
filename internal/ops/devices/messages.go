@@ -34,13 +34,13 @@ func (id DeviceID) Validate() error {
 	return err
 }
 
-// Level is the host's admission policy; the CLI reads it from DEVICES_AUTH or --auth.
+// Level is the admission policy: tailnet admits same-user peers, cached needs a device token, always needs approval.
 type Level string
 
 const (
-	Tailnet Level = "tailnet" // same-user tailnet peers need nothing more; paired devices still work
-	Cached  Level = "cached"  // every caller presents a paired device token
-	Always  Level = "always"  // every connection needs a fresh host approval
+	Tailnet Level = "tailnet"
+	Cached  Level = "cached"
+	Always  Level = "always"
 )
 
 func ParseLevel(value string) (Level, error) {
@@ -174,7 +174,7 @@ const (
 	Snapshot EventType = "snapshot"
 	Update   EventType = "status"
 	Done     EventType = "done"
-	Reset    EventType = "reset" // the resume point fell out of the buffer; a fresh snapshot follows
+	Reset    EventType = "reset"
 )
 
 // SessionEvent is one SSE data payload; Seq is the SSE id that Last-Event-ID resumes after.
