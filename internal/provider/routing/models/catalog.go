@@ -17,31 +17,23 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 )
 
-// ModelMeta contains static limits; zero limits mean unknown, never unlimited.
+// ModelMeta holds static limits and endpoint quirks of one model; zero limits mean unknown, never unlimited.
 type ModelMeta struct {
-	ID     route.ModelID `json:"id"`
-	Family string        `json:"family"`
-	// Tier is empty for a facts-only row that no tier ask ever selects.
-	Tier route.Tier `json:"tier,omitempty"`
-	Wire route.Wire `json:"wire"`
-	// ContextWindow is the largest prompt the endpoint accepts, as measured; a window shared with the output counts whole.
+	ID            route.ModelID      `json:"id"`
+	Family        string             `json:"family"`
+	Tier          route.Tier         `json:"tier,omitempty"`
+	Wire          route.Wire         `json:"wire"`
 	ContextWindow int                `json:"context_window,omitempty"`
 	MaxOutput     int                `json:"max_output,omitempty"`
 	Reasoning     bool               `json:"reasoning"`
 	Thinking      route.ThinkingMode `json:"thinking,omitempty"`
-	// SchemaDrop lists tool-schema keywords the endpoint rejects with 400.
-	SchemaDrop []string `json:"schema_drop,omitempty"`
-	// MinEffort is the lowest reasoning effort accepted; "none" is a 400.
-	MinEffort route.Effort `json:"min_effort,omitempty"`
-	// NoStore marks a chat endpoint that rejects the `store` field with 400.
-	NoStore bool `json:"no_store,omitempty"`
-	// FixedEffort marks a responses model that refuses a change of effort inside a conversation with 400.
-	FixedEffort bool `json:"fixed_effort,omitempty"`
-	// ContentParts marks a chat endpoint that answers with content as typed parts.
-	ContentParts bool `json:"content_parts,omitempty"`
-	// TextCalls marks a model that at times writes a tool call as text, or sends one in the same chunk as its reasoning.
-	TextCalls bool     `json:"text_calls,omitempty"`
-	Aliases   []string `json:"aliases,omitempty"`
+	SchemaDrop    []string           `json:"schema_drop,omitempty"`
+	MinEffort     route.Effort       `json:"min_effort,omitempty"`
+	NoStore       bool               `json:"no_store,omitempty"`
+	FixedEffort   bool               `json:"fixed_effort,omitempty"`
+	ContentParts  bool               `json:"content_parts,omitempty"`
+	TextCalls     bool               `json:"text_calls,omitempty"`
+	Aliases       []string           `json:"aliases,omitempty"`
 }
 
 // Catalog is immutable after construction; cli is keyed by agent and name. Returned rows and alias slices are copies.
