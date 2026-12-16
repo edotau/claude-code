@@ -23,14 +23,12 @@ import (
 // SnapshotSchema is the schema version of Snapshot emitted by `claude-code statusline --format json`.
 const SnapshotSchema = 1
 
-// Gradient layout constants: user:short-path | full-model-id · ctx bar | +adds -dels.
+// Layout constants; bodyLift lightens the path separator gray, ccMargin is the 4 columns Claude Code keeps free.
 const (
 	sepPath  = " | "
 	sepMinor = " · "
 	barCells = 10
-	// bodyLift mixes the separator gray after the path toward white so it reads on dark backgrounds.
 	bodyLift = 0.35
-	// ccMargin is the columns Claude Code keeps around the statusline: a 2-cell indent plus 2 at the right.
 	ccMargin = 4
 )
 
@@ -69,10 +67,11 @@ type cell struct {
 // brk is a separator of n cells at cell index at; a wrapped row starts after it.
 type brk struct{ at, n int }
 
+// cellBuf holds painted cells; body is the index of the first cell after the path and its separator.
 type cellBuf struct {
 	cells []cell
 	brks  []brk
-	body  int // first cell after the path and its separator
+	body  int
 }
 
 func (b *cellBuf) push(s string, kind cellKind) {
@@ -246,7 +245,8 @@ func routedModelPrefix(profile string, routed bool) string {
 	}
 }
 
-var quotaTrackers sync.Map // path -> *quota.Tracker
+// quotaTrackers caches a *quota.Tracker per path.
+var quotaTrackers sync.Map
 
 func cachedQuotaTracker(path string) (*quota.Tracker, error) {
 	if v, ok := quotaTrackers.Load(path); ok {
@@ -552,11 +552,12 @@ func wrapCells(out *strings.Builder, b cellBuf, mode colorMode, col, width int) 
 	return col
 }
 
+// appendCell paints one cell; a filled cell is regular weight so ━ is not thicker than the ─ track.
 func appendCell(buf []byte, c cell, mode colorMode, tone, dim rgb, cur *spanStyle) []byte {
 	switch c.kind {
 	case kindSep, kindEmpty:
 		buf = appendTransition(buf, mode, dim, false, cur)
-	case kindFilled: // regular weight: a bold ━ draws thicker than the ─ track beside it
+	case kindFilled:
 		buf = appendTransition(buf, mode, tone, false, cur)
 	default:
 		buf = appendTransition(buf, mode, tone, true, cur)

@@ -73,7 +73,6 @@ func ReadState(ctx context.Context, opts ReadOptions) State {
 		now = now.UTC()
 	}
 
-	// The proxy probe runs beside the ledger read so a contended database cannot starve it of the shared budget.
 	proxy := make(chan ProxyState, 1)
 	go func() { proxy <- readProxyState(ctx, stateDir, opts.ProxyPath) }()
 	var st State

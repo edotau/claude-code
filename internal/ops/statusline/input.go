@@ -32,13 +32,12 @@ type WorkspaceInput struct {
 	ProjectDir string `json:"project_dir,omitempty"`
 }
 
-// ContextWindowInput carries context window size and utilization from Claude Code's statusline payload.
+// ContextWindowInput carries context size and use from the statusline payload; Copilot's current_context_* is live.
 type ContextWindowInput struct {
-	ContextWindowSize int64   `json:"context_window_size"`
-	UsedPercentage    float64 `json:"used_percentage"`
-	TotalInputTokens  int64   `json:"total_input_tokens,omitempty"`
-	TotalOutputTokens int64   `json:"total_output_tokens,omitempty"`
-	// Copilot reports live context use in current_context_* while its total_* counters stay cumulative.
+	ContextWindowSize         int64       `json:"context_window_size"`
+	UsedPercentage            float64     `json:"used_percentage"`
+	TotalInputTokens          int64       `json:"total_input_tokens,omitempty"`
+	TotalOutputTokens         int64       `json:"total_output_tokens,omitempty"`
 	CurrentContextTokens      int64       `json:"current_context_tokens,omitempty"`
 	CurrentContextUsedPercent float64     `json:"current_context_used_percentage,omitempty"`
 	CurrentUsage              *UsageInput `json:"current_usage,omitempty"`
@@ -133,7 +132,6 @@ func ParseInput(raw []byte) (Input, error) {
 	if in.RateLimits.SevenDay == nil && len(in.Quota) > 0 {
 		in.RateLimits.SevenDay = quotaToRateWindow(in.Quota, time.Now())
 	}
-	// Copilot reports live usage under current_context_* while its total_* counters stay cumulative.
 	if cw := &in.ContextWindow; cw.CurrentContextTokens > 0 {
 		if cw.UsedPercentage <= 0 && cw.CurrentContextUsedPercent > 0 {
 			cw.UsedPercentage = cw.CurrentContextUsedPercent
@@ -218,7 +216,6 @@ func (in Input) Context() meter.Context {
 		}
 		return ctx
 	}
-	// Claude Code's used_percentage is relative to autoCompactWindow, not the model window; rebase on live tokens.
 	if u := cw.CurrentUsage; u != nil {
 		ctx.UsedTokens = u.ContextTokens()
 		if win > 0 && ctx.UsedTokens > 0 {

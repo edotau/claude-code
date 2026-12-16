@@ -10,9 +10,9 @@ import (
 // rgb is one colour with int channels so mixing math never wraps.
 type rgb [3]int
 
+// sgrReset resets styling; userGreen is the PS1 bold green for the user name.
 const (
-	sgrReset = "\x1b[0m"
-	// userGreen is the PS1 bold green the old harness drew "user" in.
+	sgrReset  = "\x1b[0m"
 	userGreen = "\x1b[01;32m"
 )
 
