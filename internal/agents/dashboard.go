@@ -23,7 +23,6 @@ import (
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
-	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tui"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -83,7 +82,7 @@ func runAgentsDashboard(ctx context.Context, args []string, streams verb.IO) int
 	}
 	board := tui.NewDashboard(streams.Out)
 	var err error
-	if out, ok := streams.Out.(*os.File); !ok || !textx.IsTerminal(out.Fd()) {
+	if !ansi.IsTTY(streams.Out) {
 		snap, _ := fetch(ctx)
 		err = board.RenderOnce(snap)
 	} else {

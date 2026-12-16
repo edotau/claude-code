@@ -10,17 +10,10 @@ import (
 
 const esc = 0x1b
 
-// IsTTY reports whether w is an *os.File attached to a character device; stdlib only, no cgo or x/term.
+// IsTTY reports whether w is an *os.File on a terminal (a termios query, so /dev/null is not one); stdlib only.
 func IsTTY(w io.Writer) bool {
 	f, ok := w.(*os.File)
-	if !ok || f == nil {
-		return false
-	}
-	info, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	return info.Mode()&os.ModeCharDevice != 0
+	return ok && f != nil && isTerminal(f)
 }
 
 // ColorEnabled applies the colour policy: NO_COLOR wins, then CLICOLOR_FORCE/FORCE_COLOR, then TERM=dumb, then IsTTY.
