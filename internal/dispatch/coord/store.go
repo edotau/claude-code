@@ -52,6 +52,14 @@ func (s *Store) Dir() string {
 	return s.dir
 }
 
+// ClaimsPath is the file the store keeps active claims in; a reader can skip work while its mtime holds still.
+func (s *Store) ClaimsPath() string {
+	if s == nil {
+		return ""
+	}
+	return s.path(claimsFile)
+}
+
 func (s *Store) checkReady() error {
 	if s == nil || s.dir == "" {
 		return errors.New("coord: empty store directory")

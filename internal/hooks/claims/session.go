@@ -1,0 +1,79 @@
+package claims
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/subagents"
+)
+
+// sessionTwin claims the session once per process and, when the claims file changed, names each other live holder once.
+func (h *handler) sessionTwin(in event.HookInput) string {
+	session := strings.TrimSpace(in.SessionID)
+	if in.AgentID != "" || session == "" || h.store == nil {
+		return ""
+	}
+	start, err := h.ensureOwner()
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Join(h.stateDir, "claims")
+	self := fmt.Sprintf("%d:%s", h.ownerPID, session)
+	mark := filepath.Join(dir, "session-"+holderKey(self, start))
+	var active []subagents.Claim
+	if last, statErr := os.Stat(mark); statErr == nil {
+		if claims, err := os.Stat(h.store.ClaimsPath()); err != nil || claims.ModTime().Before(last.ModTime()) {
+			return ""
+		}
+		active, err = h.store.Active()
+	} else {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return ""
+		}
+		active, err = h.store.Claim(subagents.Claim{
+			Kind: subagents.ClaimSession, Subject: session, Holder: self, HolderStart: start,
+		})
+		if err == nil {
+			markOnce(mark)
+		}
+	}
+	if err != nil {
+		return ""
+	}
+	now := time.Now()
+	_ = os.Chtimes(mark, now, now)
+	var notes []string
+	for _, c := range active {
+		if c.Kind != subagents.ClaimSession || c.Subject != session || c.Holder == self {
+			continue
+		}
+		if markOnce(filepath.Join(dir, "twin-"+holderKey(self+"|"+c.Holder, start+c.HolderStart))) {
+			notes = append(notes, twinNote(session, c))
+		}
+	}
+	return strings.Join(notes, "\n")
+}
+
+// holderKey names a marker by holder and process start, so a reused PID never inherits an old process's markers.
+func holderKey(holder, start string) string {
+	sum := sha256.Sum256([]byte(holder + "\x00" + start))
+	return hex.EncodeToString(sum[:8])
+}
+
+// twinNote tells the session that another live process is attached to it, without stopping either.
+func twinNote(session string, c subagents.Claim) string {
+	pid, _, _ := strings.Cut(c.Holder, ":")
+	since := ""
+	if c.HolderStart != "" {
+		since = ", started " + c.HolderStart
+	}
+	return fmt.Sprintf("Session advisory: this conversation (session %s) is also open in another live process "+
+		"(pid %s%s). Each copy runs its own turns and tools, so work can happen twice; keep one copy open. "+
+		"Nothing is blocked.", session, pid, since)
+}

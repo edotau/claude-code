@@ -70,7 +70,7 @@ Run order is registration order in `cmd/hookd/wire.go`; a module runs only for t
 | 3 | `remember` | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, Stop, PreCompact, SessionEnd | Memory; handoffs |
 | 4 | `spawn` | SubagentStart, SubagentStop, Stop, SessionEnd | Adds dispatch context; reports hand-back format; lists live background shells at Stop, stops them at SessionEnd |
 | 5 | `quality` | SessionStart, PostToolUse, PostToolUseFailure, Stop | Plan backlog; immediate format+lint, generated-file, layer/filename, and link checks on edit; Stop format + `[[surface]]` reminders |
-| 6 | `claims` | PreToolUse, PostToolUse, UserPromptSubmit | Reports file ownership overlaps, queued lanes and ended background dispatches |
+| 6 | `claims` | PreToolUse, PostToolUse, UserPromptSubmit | Reports file ownership overlaps, queued lanes, ended background dispatches and a session open in two processes |
 | 7 | `mask` | PostToolUse, Stop | Masks secrets in tool output (`platform/redact`); trims oversized Bash output unless `CODEMODE` is on |
 
 Each module has one section below (`## <name> module`).
@@ -294,6 +294,13 @@ The same two events tell the main session, once per run, that a `--background` d
 status, any error and the `agents result <id>` to read. The proxy daemon leaves the notice when the run ends
 (`coord.PostFinished`, `state/coord/finished/<session>/<id>.json`); `agents wait` and `agents result` in that session
 clear it first, so a result already read is not announced.
+
+The same two events also catch one conversation open in two processes, such as a session resumed in a second editor
+while the first still runs. Each process holds a `session` claim on its session id (`state/coord/claims.jsonl`, keyed
+`<pid>:<session>`, dropped when the process ends). When another live process holds the same session, each copy is told
+once, naming the other's pid and start time, so the same work does not run twice. It never blocks. After its first
+claim a process reads the claims again only when that file has changed since its last look
+(`state/claims/session-<key>`).
 
 ## `mask` module (`internal/hooks/mask`)
 

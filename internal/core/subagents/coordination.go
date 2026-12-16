@@ -8,18 +8,21 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 )
 
-// ClaimKind determines whether a claim's subject is a file path, an OrderID or a lane name.
+// ClaimKind determines whether a claim's subject is a file path, an OrderID, a lane name or a session id.
 type ClaimKind string
 
 // Claim subjects. Concurrency slots are deliberately not claims (C11).
 const (
-	ClaimFile  ClaimKind = "file"
-	ClaimOrder ClaimKind = "order"
-	ClaimLane  ClaimKind = "lane"
+	ClaimFile    ClaimKind = "file"
+	ClaimOrder   ClaimKind = "order"
+	ClaimLane    ClaimKind = "lane"
+	ClaimSession ClaimKind = "session"
 )
 
 // IsValid reports a defined claim kind.
-func (k ClaimKind) IsValid() bool { return k == ClaimFile || k == ClaimOrder || k == ClaimLane }
+func (k ClaimKind) IsValid() bool {
+	return k == ClaimFile || k == ClaimOrder || k == ClaimLane || k == ClaimSession
+}
 
 // Claim reports who is working on a subject; it never reserves or counts a concurrency slot.
 type Claim struct {

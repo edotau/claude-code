@@ -101,7 +101,7 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 				parts = append(parts, note)
 			}
 		}
-		for _, note := range []string{h.inbox(in), h.finished(in), h.stranded(in)} {
+		for _, note := range []string{h.sessionTwin(in), h.inbox(in), h.finished(in), h.stranded(in)} {
 			if note != "" {
 				parts = append(parts, note)
 			}
