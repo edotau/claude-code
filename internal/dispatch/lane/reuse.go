@@ -17,7 +17,7 @@ import (
 
 // RestackResult summarizes how Restack synchronized a reused worktree lane against its target branch.
 type RestackResult struct {
-	Action          string   `json:"action"` // up_to_date, fast_forwarded, rebased, conflict_dropped, dirty_skipped
+	Action          string   `json:"action"`
 	BeforeOID       string   `json:"before_oid"`
 	AfterOID        string   `json:"after_oid"`
 	ConflictedFiles []string `json:"conflicted_files,omitempty"`

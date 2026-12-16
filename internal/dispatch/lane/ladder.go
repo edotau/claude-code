@@ -18,12 +18,12 @@ const maxRounds = 64
 
 // TrainOptions configures one train run. Empty Target is main; empty Gate is go build ./... && go vet ./....
 type TrainOptions struct {
-	Repo     string      // any checkout of the target repository
-	Target   string      // short branch name the queue lands on
-	StateDir string      // root of lanes/<repo>/landed-YYYYMM.jsonl; empty means paths.StateDir()
-	Gate     string      // optional trusted shell command replacing build and vet
-	Batch    int         // most queue items stacked per round; defaults to 8
-	Pool     PoolOptions // scratch verification worktree pool
+	Repo     string
+	Target   string
+	StateDir string
+	Gate     string
+	Batch    int
+	Pool     PoolOptions
 }
 
 // TrainResult reports one run. Holder is set, and Leader false, when a live leader already owns the train.
@@ -35,9 +35,9 @@ type TrainResult struct {
 	After    string                  `json:"after,omitempty"`
 	Landed   []subagents.LandReceipt `json:"landed,omitempty"`
 	Ejected  []subagents.LandReceipt `json:"ejected,omitempty"`
-	Waiting  []ids.QueueRef          `json:"waiting,omitempty"` // queued behind an unlanded parent or a duplicate
+	Waiting  []ids.QueueRef          `json:"waiting,omitempty"`
 	Warnings []string                `json:"warnings,omitempty"`
-	Review   *Presented              `json:"review,omitempty"` // where the landed work can be reviewed
+	Review   *Presented              `json:"review,omitempty"`
 }
 
 // trainItem is one queued lane tip taken into a batch.
@@ -204,7 +204,6 @@ func (t *train) stack(ctx context.Context, base string, items []trainItem) (stri
 // rung returns the commit after landing it on tip, or conflict output when the merge does not apply cleanly.
 func (t *train) rung(ctx context.Context, tip string, it trainItem) (string, string, error) {
 	lane := it.entry.TipOID
-	// One merge base answers both ancestry questions: it equals whichever side the other already contains.
 	base, err := gitx.MergeBase(ctx, t.opts.Repo, tip, lane)
 	if err != nil {
 		return "", "", err

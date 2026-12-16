@@ -308,13 +308,12 @@ func ArchiveCompleted(plansDir string, dryRun bool) ([]ArchiveEntry, error) {
 	return out, nil
 }
 
-// Outstanding is one active plan that still has open tasks; Next is its first open task line.
+// Outstanding is one active plan with open tasks; Next is its first open task, Problem why it cannot be read.
 type Outstanding struct {
-	Path string `json:"path"`
-	Open int    `json:"open"`
-	Done int    `json:"done"`
-	Next string `json:"next,omitempty"`
-	// Problem is why `plan ready` and `plan tick` cannot read the plan; its boxes are then edited by hand.
+	Path    string `json:"path"`
+	Open    int    `json:"open"`
+	Done    int    `json:"done"`
+	Next    string `json:"next,omitempty"`
 	Problem string `json:"problem,omitempty"`
 }
 

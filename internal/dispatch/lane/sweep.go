@@ -29,9 +29,9 @@ type SweepOwner struct {
 type SweepOptions struct {
 	Root         string
 	Target       string
-	Owners       map[string]SweepOwner // keys are absolute worktree paths
+	Owners       map[string]SweepOwner
 	DryRun       bool
-	Force        bool // permits dirty removal, never overrides a live owner
+	Force        bool
 	KeepBranches bool
 }
 
@@ -360,7 +360,6 @@ func (c *cleaner) branch(ctx context.Context, tree gitx.Worktree) error {
 		return nil
 	}
 	if !c.opts.DryRun {
-		// Git rechecks checked-out and merged status under its own ref transaction; never force branch deletion.
 		if err := gitx.BranchDelete(ctx, c.repo, tree.Branch, false); err != nil {
 			c.skip(tree.Branch, "git retained branch: "+err.Error())
 			return nil

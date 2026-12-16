@@ -132,7 +132,6 @@ func resolveEvalMode(evalMode, mode string) string {
 	if em := strings.TrimSpace(evalMode); em != "" {
 		return em
 	}
-	// Ignore parent workflow loop modes (default|rounds|converge) inherited via stageInput.
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "replay", "live", "all":
 		return strings.ToLower(strings.TrimSpace(mode))

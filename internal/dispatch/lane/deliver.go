@@ -20,8 +20,8 @@ type DeliverOpts struct {
 	Repo          string
 	Lane          subagents.Lane
 	Message       string
-	Gate          string        // train gate; empty is go build ./... && go vet ./...
-	Wait          time.Duration // how long to wait on another leader's train; 0 is 10 minutes
+	Gate          string
+	Wait          time.Duration
 }
 
 // Delivery is what Deliver did: the lane's commit, and whether the target carries it or why it does not.
@@ -32,8 +32,7 @@ type Delivery struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
-// Deliver commits the lane's edits when every edited path is under its Owns, then queues the branch tip and runs
-// the train until the target carries it or the train ejects it. A tip already on the target is landed as it is.
+// Deliver commits the lane's edits under its Owns, then queues the tip and runs the train until it lands or ejects.
 func Deliver(ctx context.Context, o DeliverOpts) (Delivery, error) {
 	var files []string
 	var err error

@@ -19,13 +19,13 @@ import (
 // State is one lane's metadata plus its live position against Target; it is computed and never stored.
 type State struct {
 	subagents.Lane
-	Ahead   int    `json:"ahead"`             // commits on the lane branch not on Target
-	Behind  int    `json:"behind"`            // commits on Target not on the lane branch
-	Dirty   bool   `json:"dirty"`             // uncommitted or untracked changes in the worktree
-	Queued  bool   `json:"queued"`            // a land-queue ref for the lane exists on Target
-	Landed  bool   `json:"landed"`            // refs/lanes/<lane>/landed exists
-	Ejected bool   `json:"ejected"`           // refs/lanes/<lane>/ejected exists
-	Problem string `json:"problem,omitempty"` // why a live field could not be measured
+	Ahead   int    `json:"ahead"`
+	Behind  int    `json:"behind"`
+	Dirty   bool   `json:"dirty"`
+	Queued  bool   `json:"queued"`
+	Landed  bool   `json:"landed"`
+	Ejected bool   `json:"ejected"`
+	Problem string `json:"problem,omitempty"`
 }
 
 // Status lists every recorded lane; a lane whose worktree is gone reports status removed.

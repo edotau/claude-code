@@ -19,10 +19,10 @@ import (
 type CollectLeaf struct {
 	Index    int
 	ID       ids.DispatchID
-	Owns     []string // directory prefix, file or glob entries; the most specific match owns a path
+	Owns     []string
 	ReadOnly bool
 	Base     string
-	Patch    string // git diff --binary --full-index against Base
+	Patch    string
 	Status   status.ResultStatus
 	Route    route.Resolved
 	Usage    meter.Usage
@@ -38,7 +38,7 @@ type Polish func(ctx context.Context, base, tip string, touched []string) (Colle
 
 // CollectOptions configures one consolidation; empty Format, Lint or Test skips that check, a nil func skips its step.
 type CollectOptions struct {
-	Dir        string // the collector worktree; it must be clean
+	Dir        string
 	Format     string
 	Lint       string
 	Test       string
