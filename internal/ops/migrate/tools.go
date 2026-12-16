@@ -60,7 +60,7 @@ func decodeOneTool(v Vendor, name string) []ToolCap {
 	return nil
 }
 
-// EncodeTools maps ToolCap values to native names; unrestricted Antigravity gets the full set, not its read-only default.
+// EncodeTools maps ToolCap values to native names; unrestricted Antigravity gets the full set, not read-only.
 func EncodeTools(v Vendor, caps []ToolCap, toolsSet bool) ([]string, []loss.Loss) {
 	if !toolsSet {
 		if v == VendorAntigravity {

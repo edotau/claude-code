@@ -96,8 +96,7 @@ func (idx *Index) requestScope(req Request) ([]string, map[SectionID]int, error)
 	return ScopeRequest(idx.manifest, idx.root, req)
 }
 
-// ScopeRequest resolves repo-relative paths and manifest command triggers without opening SQLite.
-// The trigger map holds each section's 1-based place in its trigger's list; the first listed leads.
+// ScopeRequest resolves paths and command triggers without SQLite; the map holds each section's 1-based trigger rank.
 func ScopeRequest(m Manifest, defaultWorkdir string, req Request) ([]string, map[SectionID]int, error) {
 	paths := append([]string(nil), req.Paths...)
 	workdir := req.Workdir

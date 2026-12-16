@@ -549,7 +549,6 @@ func (p *planLanes) land(ctx context.Context, ord subagents.Order, completion su
 }
 
 // finish reviews target..collector, fixes MEDIUM+ findings up to maxReviewFixRounds, and lands the collector on SHIP.
-// is left for the main session (R40: report, never block).
 func (p *planLanes) finish(ctx context.Context, w io.Writer) error {
 	defer p.sweepPool(context.WithoutCancel(ctx), w)
 	p.syncCollector(ctx)

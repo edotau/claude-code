@@ -42,7 +42,7 @@ type modelRow struct {
 	Ready    bool             `json:"ready"`
 	State    string           `json:"state,omitempty"`
 	Fresh    bool             `json:"fresh"`
-	Task     string           `json:"task,omitempty"` // the listing's task type; a value without "chat" is not a chat model
+	Task     string           `json:"task,omitempty"`
 	Limits   *modelLimits     `json:"limits,omitempty"`
 	note     string
 }

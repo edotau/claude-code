@@ -79,8 +79,7 @@ func (c cancelOnFirstByte) Write(p []byte) (int, error) {
 	return c.ResponseWriter.Write(p)
 }
 
-// walkCase: served is empty when no hop answered in full, tries lists upstream status per try, requests and inputTokens
-// bound the ledger row from below, and body is a substring the client must receive.
+// walkCase is one ladder walk: expected served model, per-try statuses, ledger lower bounds and a body substring.
 type walkCase struct {
 	name          string
 	first, second http.HandlerFunc

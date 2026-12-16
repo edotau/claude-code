@@ -151,7 +151,6 @@ func (s Spec) takeMode(args []string) (Handler, []string, bool) {
 		if !ok || !isFlag {
 			continue
 		}
-		// `graph --sync skip` is the value flag, `graph --sync` the subcommand: a value follows only the flag.
 		if slices.Contains(s.ValueFlags, name) && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
 			continue
 		}

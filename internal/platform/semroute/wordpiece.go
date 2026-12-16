@@ -6,7 +6,7 @@ import (
 	"unicode"
 )
 
-// maxWordRunes and maxTokens mirror upstream WordPiece max_input_chars_per_word (longer is [UNK]) and encode max_length.
+// maxWordRunes and maxTokens mirror WordPiece max_input_chars_per_word (longer is [UNK]) and max_length.
 const (
 	maxWordRunes  = 100
 	maxTokens     = 512

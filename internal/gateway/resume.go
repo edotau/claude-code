@@ -136,7 +136,7 @@ func lastAssistantModel(raw []byte) string {
 		if json.Unmarshal(line, &entry) != nil || entry.Type != "assistant" {
 			continue
 		}
-		if m := entry.Message.Model; m != "" && !strings.HasPrefix(m, "<") { // "<synthetic>" marks harness-made turns
+		if m := entry.Message.Model; m != "" && !strings.HasPrefix(m, "<") {
 			return m
 		}
 	}
