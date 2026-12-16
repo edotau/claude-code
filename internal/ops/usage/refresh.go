@@ -12,16 +12,16 @@ import (
 // SyncCursorSource is the cursor key whose UpdatedAt is when the last complete Sync finished.
 const SyncCursorSource = "usage-sync"
 
-// Import refresh bounds (D11 names no interval): a report older than StaleAfter re-imports for at most RefreshBudget.
+// Import refresh bounds: a report older than StaleAfter re-imports for at most RefreshBudget, so reports stay quick.
 const (
 	StaleAfter    = 5 * time.Minute
-	RefreshBudget = 3 * time.Second // a report must stay quick; an unfinished import resumes on the next report
+	RefreshBudget = 3 * time.Second
 )
 
-// Refresh says whether a report refreshed the import and what that run did; it never fails the report.
+// Refresh says whether a report refreshed the import and what that run did; LastSync is zero when never synced.
 type Refresh struct {
 	Ran      bool        `json:"ran"`
-	LastSync time.Time   `json:"last_sync,omitzero"` // when the previous complete sync finished; zero = never
+	LastSync time.Time   `json:"last_sync,omitzero"`
 	Summary  SyncSummary `json:"summary"`
 	TimedOut bool        `json:"timed_out,omitempty"`
 	Error    string      `json:"error,omitempty"`

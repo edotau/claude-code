@@ -265,7 +265,7 @@ func ParseSince(raw string, now time.Time) (time.Time, error) {
 // TraceRowCap bounds how many ledger rows one --by report sums.
 const TraceRowCap = 1_000_000
 
-// ParseLimit reads "tokens=N", "output=N" or "spend=USD" into a report-only limit over dim; empty means none.
+// ParseLimit reads "tokens=N", "output=N" or "spend=USD" into a report-only limit; the ceiling is whole units >= 1.
 func ParseLimit(raw string, dim GroupDimension) (*meter.Limit, error) {
 	if raw == "" {
 		return nil, nil
@@ -277,7 +277,6 @@ func ParseLimit(raw string, dim GroupDimension) (*meter.Limit, error) {
 	if budget == meter.BudgetSpend {
 		n *= float64(meter.MicrosPerUSD)
 	}
-	// The ceiling is whole units: a fraction below one, NaN, an infinity or a value past int64 names no limit.
 	if !ok || err != nil || !known || !(n >= 1 && n < 1<<62) {
 		return nil, fmt.Errorf("invalid --limit %q (want tokens=N, output=N or spend=USD)", raw)
 	}

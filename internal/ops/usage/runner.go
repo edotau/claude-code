@@ -131,8 +131,9 @@ func indexLedgerByDispatch(rows []meter.UsageRow) map[ids.DispatchID]*dispatchLe
 	return out
 }
 
+// OTPS bounds: post-TTFT intervals under minOTPSDecodeMS are single-chunk flushes, not steady decode.
 const (
-	minOTPSDecodeMS = 100 // sub-100ms post-TTFT intervals are single-chunk flushes, not steady decode
+	minOTPSDecodeMS = 100
 	minOTPSTokens   = 16
 )
 
