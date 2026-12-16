@@ -13,6 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/textx"
+	"github.com/edotau/claude-code/internal/tools/analyze"
 )
 
 // DecodeJSONObject extracts the trailing JSON object from answer; the roster's closing UNFIXED line is not part of it.
@@ -110,6 +111,7 @@ func (r *dispatchRun) settleAnswer(ctx context.Context, out hopOutcome, tries []
 	}
 	if schema || r.spec.Tools {
 		out, tries = r.continueEmpty(ctx, out, tries)
+		out, tries = r.continueUnedited(ctx, out, tries)
 	}
 	if !schema {
 		if raw, err := DecodeJSONObject(out.answer); err == nil {
@@ -184,6 +186,30 @@ func (r *dispatchRun) continueEmpty(ctx context.Context, out hopOutcome, tries [
 		out, tries = r.turn(ctx, tries, out.try.Route, func(s *subagents.LaunchSpec) { s.Prompt, s.SessionID = prompt, session })
 	}
 	return out, tries
+}
+
+// uneditedPrompt asks a writing session that reported its task without changing a file to make the edit.
+const uneditedPrompt = "You reported the task, but no file in your working directory changed. Make the edit the task " +
+	"asks for with your file tools now, check it, then give your final "
+
+// continueUnedited gives an author whose answer left the workdir unchanged one more turn in the same session.
+func (r *dispatchRun) continueUnedited(ctx context.Context, out hopOutcome, tries []HopTry) (hopOutcome, []HopTry) {
+	if !r.spec.ExpectEdit || r.dirtySnap.Root == "" || out.session == "" || out.try.Status != status.DispatchOK || ctx.Err() != nil {
+		return out, tries
+	}
+	if ws, _ := r.dirtySnap.Delta(analyze.SnapshotDirty(ctx, r.dirtySnap.Root)); ws != "unchanged" {
+		return out, tries
+	}
+	ending := continueReport
+	if len(r.spec.OutputSchema) == 0 {
+		ending = continueText
+	}
+	prompt, session := uneditedPrompt+ending, out.session
+	again, tries := r.turn(ctx, tries, out.try.Route, func(s *subagents.LaunchSpec) { s.Prompt, s.SessionID = prompt, session })
+	if again.try.Status != status.DispatchOK || strings.TrimSpace(again.answer) == "" {
+		return out, tries
+	}
+	return again, tries
 }
 
 // quoteThought shows a model the plan it stopped on, since thinking a call does not make it.
