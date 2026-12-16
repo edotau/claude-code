@@ -22,6 +22,9 @@ func syncHostShims(o Options, home, binDir, bin string, dryRun bool) []Step {
 	for _, name := range []string{"claude", "codex", "opencode", "pi"} {
 		native := paths.NativeBinary(name, binDir, dir)
 		if native == "" || filepath.Base(native) != name {
+			if s := retireHostShim(name, filepath.Join(dir, name), dryRun); s != nil {
+				steps = append(steps, *s)
+			}
 			continue
 		}
 		step := Step{Name: name + "-host", Path: filepath.Join(dir, name), Reason: "host entry point for " + native}
@@ -51,6 +54,22 @@ func syncHostShim(o Options, step Step, want []byte, dryRun bool) Step {
 		return step
 	}
 	return *writeLauncherShim(o, step, want, false)
+}
+
+// retireHostShim removes a host shim this install wrote once its native binary is gone; foreign files stay.
+func retireHostShim(name, path string, dryRun bool) *Step {
+	if _, foreign, err := readShim(path); err != nil || foreign {
+		return nil
+	}
+	step := Step{Name: name + "-host", Path: path, Status: Replace, Reason: "native " + name + " not found; retired"}
+	if dryRun {
+		return &step
+	}
+	step.Status = Replaced
+	if err := os.Remove(path); err != nil {
+		step.Status, step.Reason = Failed, err.Error()
+	}
+	return &step
 }
 
 // renderHostShim hands native probes and servers straight through and keeps host flags out of Claude's profile parser.

@@ -102,6 +102,8 @@ off your shell PATH. Selecting the executable is optional and does not change th
 All four execute leading `--version`, `--help` and `-h` probes directly. Other calls go through the existing Go
 launcher. The scripts remember the native executable found at sync time so GUI hosts can use a minimal PATH.
 If a vendor installation moves, rerun `claude-code agents sync`. A missing target falls back to launcher discovery.
+Sync writes `bin/pi` before `host/pi`, so a Pi upgrade reaches both scripts in one run. When a vendor CLI is no longer
+found, sync removes the `host/` script it wrote and leaves files from other installations alone.
 These entry points do not start a shared server or change the host's settings.
 
 ## Agent & Runner Map

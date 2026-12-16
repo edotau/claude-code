@@ -66,10 +66,10 @@ func syncGlobalShims(o Options, home, binDir, bin string, dryRun bool) []Step {
 		steps = append(steps, *s)
 	}
 	steps = append(steps, syncProviderShims(o, home, binDir, bin, dryRun)...)
-	steps = append(steps, syncHostShims(o, home, binDir, bin, dryRun)...)
 	if s := syncLauncherShim(o, "pi", "pi", home, binDir, bin, dryRun); s != nil {
 		steps = append(steps, *s)
 	}
+	steps = append(steps, syncHostShims(o, home, binDir, bin, dryRun)...)
 	steps = append(steps, syncLocalHarnessLinks(home, binDir, dryRun)...)
 	return steps
 }
