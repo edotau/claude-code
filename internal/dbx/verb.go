@@ -215,7 +215,7 @@ func ExecCheck(ctx context.Context, env Env, profile string) ([]provdbx.ProfileC
 	return ExecCheckWith(ctx, env, profile, nil, provdbx.CheckOptions{})
 }
 
-// ExecCheckWith checks through acq when non-nil (reused by a following discovery); a one-profile check retries cooldown only on request.
+// ExecCheckWith checks through acq when non-nil so a following discovery reuses its tokens.
 func ExecCheckWith(
 	ctx context.Context, env Env, profile string, acq *auth.Acquirer, opts provdbx.CheckOptions,
 ) ([]provdbx.ProfileCheck, error) {
