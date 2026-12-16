@@ -9,10 +9,10 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
+// ApplyOptions sets the backup directory and an optional Verify check that must not call Apply or Revert.
 type ApplyOptions struct {
 	BackupsDirectory string
-	// Verify adds a caller check after built-in verification; it must not call Apply or Revert recursively.
-	Verify func(View) error
+	Verify           func(View) error
 }
 
 // Backup names a private on-disk recovery record, including the original path, presence and permissions.
