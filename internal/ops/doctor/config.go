@@ -3,6 +3,7 @@ package doctor
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -122,18 +123,22 @@ func checkRosterDir(agentsDir string) []Finding {
 	return append([]Finding{finding(st, fmt.Sprintf("%d agent roster definitions checked", len(entries)), "", "")}, out...)
 }
 
-// CABundle reports when state/certs has PEM/CRT files but lacks a usable corp-ca-bundle.pem and no CA env is set.
+// CABundle reports a corp-ca-bundle.pem with repeated certificates, or state/certs PEM files with no usable bundle.
 func CABundle(stateDir string, vaultEnv map[string]string) Check {
 	return NewCheck("ca-bundle", "config", func(_ context.Context) []Finding {
+		certsDir := filepath.Join(stateDir, "certs")
+		expected := filepath.Join(certsDir, "corp-ca-bundle.pem")
+		if n := duplicateCerts(expected); n > 0 {
+			return []Finding{finding(StatusWarn, fmt.Sprintf("corp-ca-bundle.pem repeats %d certificate(s); curl refuses it", n),
+				expected, "remove the repeated PEM blocks")}
+		}
 		if hasCAEnv(stateDir, vaultEnv) {
 			return nil
 		}
-		certsDir := filepath.Join(stateDir, "certs")
 		entries, err := os.ReadDir(certsDir)
 		if err != nil {
 			return nil
 		}
-		expected := filepath.Join(certsDir, "corp-ca-bundle.pem")
 		if info, err := os.Stat(expected); err == nil {
 			if info.IsDir() || info.Size() == 0 {
 				return []Finding{finding(StatusWarn, "corp-ca-bundle.pem is empty or a directory", expected,
@@ -162,6 +167,25 @@ func CABundle(stateDir string, vaultEnv map[string]string) Check {
 			fmt.Sprintf("mv %s %s", filepath.Join(certsDir, drifted[0]), expected),
 		)}
 	})
+}
+
+// duplicateCerts counts certificate blocks a PEM bundle repeats; LibreSSL clients such as curl reject such a bundle.
+func duplicateCerts(path string) int {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	seen, dups := map[string]bool{}, 0
+	for {
+		var block *pem.Block
+		if block, raw = pem.Decode(raw); block == nil {
+			return dups
+		}
+		if seen[string(block.Bytes)] {
+			dups++
+		}
+		seen[string(block.Bytes)] = true
+	}
 }
 
 func hasCAEnv(stateDir string, vaultEnv map[string]string) bool {
