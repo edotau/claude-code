@@ -1,7 +1,4 @@
-// Package assets holds the embedded built-in defaults: providers, routing and prices.
-//
-// Every document is JSON with a top-level "schema" key. Accessors return copies, so a caller can never change
-// the bytes another caller reads.
+// Package assets holds the embedded built-in defaults (JSON with a "schema" key); accessors return copies.
 package assets
 
 import (
@@ -66,15 +63,13 @@ func DecisionDefaults() []byte { return clone(decisionDefaults) }
 // SettingsTemplate returns a copy of the starter settings.json (settings/template.json); it has no "schema" key.
 func SettingsTemplate() []byte { return clone(settingsTemplate) }
 
-// UserSettings returns a copy of the keys every user settings.json carries (settings/user.json): they stay visible and
-// editable there, so a launch fills in a missing one and never overwrites one the owner set.
+// UserSettings returns a copy of the keys every user settings.json carries (settings/user.json); launch fills gaps.
 func UserSettings() []byte { return clone(userSettings) }
 
-// SettingsOrder is the top-level keys of settings.json in the order its schema lists them (settings/order.json, the
-// "properties" of json.schemastore.org/claude-code-settings.json); a written settings.json follows it.
+// SettingsOrder returns the top-level settings.json keys in schema order (settings/order.json); writes follow it.
 func SettingsOrder() []string {
 	var keys []string
-	_ = json.Unmarshal(settingsOrder, &keys) // embedded and checked by the build's tests
+	_ = json.Unmarshal(settingsOrder, &keys)
 	return keys
 }
 
