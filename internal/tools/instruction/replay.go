@@ -12,12 +12,12 @@ type ReplaySession struct {
 	Prompts []string
 }
 
-// ReplayPolicy says which prompts of a window trigger recall and which lexical hits are kept.
+// ReplayPolicy picks the prompts that trigger (FirstOnly) and drops lexical hits below Floor or outside rules/.
 type ReplayPolicy struct {
 	Name      string  `json:"name"`
-	FirstOnly bool    `json:"first_only,omitempty"` // only a window's first prompt triggers
-	Floor     float64 `json:"floor,omitempty"`      // a lexical hit scoring below it is left out
-	RulesOnly bool    `json:"rules_only,omitempty"` // a lexical hit from outside a rules directory is left out
+	FirstOnly bool    `json:"first_only,omitempty"`
+	Floor     float64 `json:"floor,omitempty"`
+	RulesOnly bool    `json:"rules_only,omitempty"`
 }
 
 // ReplayLeft is one section the first policy offered in a window and this policy never did.
@@ -28,14 +28,14 @@ type ReplayLeft struct {
 	Reason  string    `json:"reason"`
 }
 
-// ReplayRow is one policy's totals over every session, and what it left out against the first policy.
+// ReplayRow is one policy's totals over all sessions; Left lists the closest calls, highest score first.
 type ReplayRow struct {
 	Policy   ReplayPolicy `json:"policy"`
-	Triggers int          `json:"triggers"` // prompts that received at least one section
+	Triggers int          `json:"triggers"`
 	Sections int          `json:"sections"`
 	Bytes    int          `json:"bytes"`
 	LeftOut  int          `json:"left_out"`
-	Left     []ReplayLeft `json:"left,omitempty"` // highest scores first: the closest calls
+	Left     []ReplayLeft `json:"left,omitempty"`
 }
 
 // ReplayReport compares recall trigger policies on the same recorded prompts.
@@ -46,8 +46,7 @@ type ReplayReport struct {
 	Rows     []ReplayRow `json:"rows"`
 }
 
-// Replay runs each policy over each session with its own seen list, as the guide hook would; it writes nothing.
-// The first policy is the baseline the others are compared against; samples caps each row's Left list.
+// Replay runs each policy over each session with its own seen list, writing nothing; the first policy is the baseline.
 func (idx *Index) Replay(
 	ctx context.Context, sessions []ReplaySession, policies []ReplayPolicy, samples int,
 ) (ReplayReport, error) {

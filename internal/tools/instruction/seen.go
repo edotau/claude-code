@@ -17,25 +17,21 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// The seen store is one file per context window (a session, or one subagent in it): what it was already offered.
+// The seen store is one file per context window; seenMax caps the newest ids kept, so an older one may be offered again.
 const (
 	seenSchema = 1
-	// seenMax caps the newest ids kept; an older one may be offered again in a very long session.
-	seenMax = 512
-	seenDir = "hook-sessions"
+	seenMax    = 512
+	seenDir    = "hook-sessions"
 )
 
+// seenFile lists what a window was offered: hook sections, host-loaded ids, PreToolUse-settled paths, advice keys.
 type seenFile struct {
-	Schema  int    `json:"schema"`
-	Session string `json:"session"`
-	// Sections are the ids offered by a hook.
+	Schema   int         `json:"schema"`
+	Session  string      `json:"session"`
 	Sections []SectionID `json:"sections"`
-	// Loaded are the ids in files the host loaded itself.
-	Loaded []SectionID `json:"loaded,omitempty"`
-	// Paths are repo-relative paths already settled by PreToolUse.
-	Paths []string `json:"paths,omitempty"`
-	// Advice holds once-per-window hook advice keys already offered.
-	Advice []string `json:"advice,omitempty"`
+	Loaded   []SectionID `json:"loaded,omitempty"`
+	Paths    []string    `json:"paths,omitempty"`
+	Advice   []string    `json:"advice,omitempty"`
 }
 
 // SeenPath is the session's seen file under the state directory, or "" when either is unknown.

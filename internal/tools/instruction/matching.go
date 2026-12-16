@@ -74,7 +74,8 @@ func anyGlob(patterns []string, value string) bool {
 	return false
 }
 
-var cmdWordsCache sync.Map // trigger command string -> []string
+// cmdWordsCache maps a trigger command string to its []string words.
+var cmdWordsCache sync.Map
 
 func commandWords(command string) ([]string, error) {
 	if cached, ok := cmdWordsCache.Load(command); ok {
@@ -95,22 +96,21 @@ func (idx *Index) requestScope(req Request) ([]string, map[SectionID]int, error)
 	return ScopeRequest(idx.manifest, idx.root, req)
 }
 
-// ScopeRequest resolves normalized repo-relative paths and manifest command triggers without opening SQLite.
+// ScopeRequest resolves repo-relative paths and manifest command triggers without opening SQLite.
+// The trigger map holds each section's 1-based place in its trigger's list; the first listed leads.
 func ScopeRequest(m Manifest, defaultWorkdir string, req Request) ([]string, map[SectionID]int, error) {
 	paths := append([]string(nil), req.Paths...)
 	workdir := req.Workdir
 	if workdir == "" {
 		workdir = defaultWorkdir
 	}
-	triggers := map[SectionID]int{} // section -> 1-based place in its trigger's list; the first listed leads
+	triggers := map[SectionID]int{}
 	command := req.Command
 	if command == "" && req.For == ForCommand {
 		command = req.Text
 	}
 	segments, err := shell.SplitSegments(command)
 	if err != nil {
-		// A heredoc body or prose with an apostrophe does not lex; the first line still names the commands, and
-		// failing here would drop the guidance for the whole call.
 		first, _, _ := strings.Cut(command, "\n")
 		if segments, err = shell.SplitSegments(first); err != nil {
 			segments = nil
@@ -153,11 +153,11 @@ func promptPaths(text, workdir string) []string {
 	return existingWords(words, workdir)
 }
 
-// existingWords keeps the words that name an existing file or directory, so flags, subcommands and typos scope nothing.
+// existingWords keeps words naming an existing file or directory (a Go package pattern names its directory).
 func existingWords(words []string, workdir string) []string {
 	var kept []string
 	for _, w := range words {
-		target := strings.TrimSuffix(strings.TrimSuffix(w, "..."), "/") // a Go package pattern names its directory
+		target := strings.TrimSuffix(strings.TrimSuffix(w, "..."), "/")
 		if target == "" && w != "" {
 			target = "/"
 		}
@@ -175,8 +175,7 @@ func existingWords(words []string, workdir string) []string {
 	return kept
 }
 
-// matchTriggers records matching trigger sections and returns how many leading command/subcommand words to skip
-// before checking remaining arguments for existing file paths.
+// matchTriggers records matching trigger sections and returns how many leading words to skip before path checks.
 func matchTriggers(m Manifest, words []string, hits map[SectionID]int) (int, error) {
 	lead := 0
 	for lead < len(words) && strings.Contains(words[lead], "=") {
@@ -186,7 +185,7 @@ func matchTriggers(m Manifest, words []string, hits map[SectionID]int) (int, err
 	if len(cmdWords) == 0 {
 		return len(words), nil
 	}
-	skip := lead + 1 // always skip the command executable itself
+	skip := lead + 1
 	forms := commandForms(cmdWords)
 	for _, trigger := range m.Triggers {
 		for _, command := range trigger.Commands {
@@ -227,8 +226,7 @@ type commandForm struct {
 	offset int
 }
 
-// commandForms is the command as typed plus the command an `rtk` or `rtk bypass` prefix wraps, each with its tool
-// named by base name: the rewrite hook runs first, so a trigger for `go test` must still see `rtk go test`.
+// commandForms is the command as typed plus the one an `rtk` or `rtk bypass` prefix wraps, tools by base name.
 func commandForms(words []string) []commandForm {
 	if len(words) == 0 {
 		return nil
@@ -263,7 +261,6 @@ func (idx *Index) workdirInHarness(workdir string) bool {
 	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return true
 	}
-	// Linked git worktrees outside the main checkout share the harness git common dir.
 	commonWork, errW := paths.GitCommonDir(dir)
 	commonRoot, errR := paths.GitCommonDir(root)
 	return errW == nil && errR == nil && resolveRealPath(commonWork) == resolveRealPath(commonRoot)
