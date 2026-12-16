@@ -187,16 +187,20 @@ func isHostProbe(v vendorLauncher, args []string) bool {
 	return i >= 0 && i+1 < len(args) && args[i] == v.server && (args[i+1] == "-h" || args[i+1] == "--help")
 }
 
-// runHostRoute runs a routed host entry point's call: the protocol server on the route, probes native.
+// runHostRoute runs the protocol server on the route; probes and management subcommands run native.
 func runHostRoute(ctx context.Context, name string, v vendorLauncher, native string, lf launchFlags, rest []string,
 	streams verb.IO) int {
 	if isHostProbe(v, rest) {
 		return execNative(v.bin, native, rest, streams)
 	}
 	lf.rest, lf.nativeBin, lf.usePin = rest, native, v.usePin
-	if i := subcommandAt(v, rest); v.server != "" && i >= 0 && rest[i] == v.server {
+	i := subcommandAt(v, rest)
+	if v.server != "" && i >= 0 && rest[i] == v.server {
 		lf.hostServer = true
 		return runLaunch(ctx, name, v.agent, lf, streams)
+	}
+	if i >= 0 && slices.Contains(v.native, rest[i]) {
+		return execNative(v.bin, native, rest, streams)
 	}
 	return runLaunchOrDetach(ctx, name, v.agent, lf, rest, streams)
 }
