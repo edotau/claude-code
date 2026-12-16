@@ -15,8 +15,7 @@ const (
 	levelMediumMax = 8192
 )
 
-// FitThinking rewrites a thinkingBudget as a thinkingLevel for a model that rejects budgets, and drops
-// includeThoughts when a non-level model receives thinkingBudget=0 (which Vertex rejects with 400).
+// FitThinking turns thinkingBudget into thinkingLevel for level models, else drops includeThoughts at budget 0.
 func (*Codec) FitThinking(body []byte, mode route.ThinkingMode) ([]byte, loss.Report) {
 	var rep loss.Report
 	if !bytes.Contains(body, []byte(`"thinkingBudget"`)) {
@@ -29,13 +28,13 @@ func (*Codec) FitThinking(body []byte, mode route.ThinkingMode) ([]byte, loss.Re
 	}
 	var budget int
 	if json.Unmarshal(think["thinkingBudget"], &budget) != nil {
-		return body, rep // no budget in the request
+		return body, rep
 	}
 	if mode != route.ThinkingLevel {
 		return dropZeroBudgetThoughts(body, doc, gen, think, budget)
 	}
 	delete(think, "thinkingBudget")
-	if _, has := think["thinkingLevel"]; !has && budget >= 0 { // a negative budget asks for the model's own default
+	if _, has := think["thinkingLevel"]; !has && budget >= 0 {
 		think["thinkingLevel"] = json.RawMessage(`"` + levelFor(budget) + `"`)
 	}
 	out, ok := marshalThinking(doc, gen, think)
