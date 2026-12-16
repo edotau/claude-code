@@ -87,7 +87,6 @@ func resolveFleetTargets(ctx context.Context, c *Client, wanted []string) ([]Mac
 			out = append(out, m)
 		case !m.Online || m.isMobileOS() || m.IsWindows():
 		case m.Gateway:
-			// A rollout must never pull or install on the router that carries the LAN; naming it still works.
 			skipped = append(skipped, fmt.Sprintf("%s: gateway (serves routes or an exit node)", m.Name))
 		default:
 			peers = append(peers, m)

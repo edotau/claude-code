@@ -113,7 +113,6 @@ func (c *Client) waitForwardStart(
 	defer timer.Stop()
 	select {
 	case waitErr := <-ch.done:
-		// Requeue so ch.end still reaps the process group cleanly after reading stderr.
 		ch.done <- waitErr
 		return fmt.Errorf("open url forward %s:%d: %s", host, port, lastLine(errBuf.String(), fmt.Sprint(waitErr)))
 	case <-ctx.Done():

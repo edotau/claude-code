@@ -19,13 +19,13 @@ import (
 // macAppCLI is the CLI bundled inside the macOS app, used when no tailscale is on PATH.
 const macAppCLI = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 
-// Options points the package at binaries and sets its timeouts; zero values take the defaults below.
+// Options sets the tailscale, ssh and far harness binaries and the connect and cancel timeouts; zero takes defaults.
 type Options struct {
-	Tailscale      string        // tailscale binary; "" = PATH, then the macOS app's CLI
-	SSH            string        // ssh binary; "" = "ssh" on PATH
-	Harness        string        // the far side's harness binary; "" = "claude-code"
-	ConnectTimeout time.Duration // ssh ConnectTimeout; 0 = 5s
-	Grace          time.Duration // SIGTERM to SIGKILL wait on cancel; 0 = 2s
+	Tailscale      string
+	SSH            string
+	Harness        string
+	ConnectTimeout time.Duration
+	Grace          time.Duration
 }
 
 // Client runs every operation with one set of options; resolved caches whether each MagicDNS name resolves here.
@@ -51,16 +51,16 @@ func New(opts Options) *Client {
 	return &Client{opts: opts}
 }
 
-// Machine is one tailnet node as `tailscale status --json` reports it.
+// Machine is one tailnet node from `tailscale status --json`; Gateway marks subnet or exit-node gear.
 type Machine struct {
-	DNSName      string `json:"dns_name"` // MagicDNS name without the trailing dot; the ssh destination
-	Name         string `json:"name"`     // first label of DNSName
+	DNSName      string `json:"dns_name"`
+	Name         string `json:"name"`
 	OS           string `json:"os"`
 	Online       bool   `json:"online"`
-	Self         bool   `json:"self"`          // this node
-	ExitNode     bool   `json:"exit_node"`     // this node's active exit node
-	TailscaleSSH bool   `json:"tailscale_ssh"` // the node advertises Tailscale SSH host keys
-	Gateway      bool   `json:"gateway"`       // serves subnet routes or offers an exit node: network gear, not a harness host
+	Self         bool   `json:"self"`
+	ExitNode     bool   `json:"exit_node"`
+	TailscaleSSH bool   `json:"tailscale_ssh"`
+	Gateway      bool   `json:"gateway"`
 	Addr         string `json:"addr,omitempty"`
 }
 
@@ -95,14 +95,14 @@ func IsLocalHost(host string) bool {
 	}
 }
 
+// statusNode is one node of `tailscale status --json`; PrimaryRoutes are routes it serves.
 type statusNode struct {
-	DNSName     string   `json:"DNSName"`
-	TailscaleIP []string `json:"TailscaleIPs"`
-	OS          string   `json:"OS"`
-	Online      bool     `json:"Online"`
-	ExitNode    bool     `json:"ExitNode"`
-	SSHHostKeys []string `json:"sshHostKeys"`
-	// PrimaryRoutes lists the subnet routes this node currently serves; ExitNodeOption means it offers an exit node.
+	DNSName        string   `json:"DNSName"`
+	TailscaleIP    []string `json:"TailscaleIPs"`
+	OS             string   `json:"OS"`
+	Online         bool     `json:"Online"`
+	ExitNode       bool     `json:"ExitNode"`
+	SSHHostKeys    []string `json:"sshHostKeys"`
 	PrimaryRoutes  []string `json:"PrimaryRoutes"`
 	ExitNodeOption bool     `json:"ExitNodeOption"`
 }
@@ -320,10 +320,10 @@ func ProbeMachines(ctx context.Context, c *Client, targets []Machine) []ProbeRes
 
 type Command func(c *Client, m Machine, argv []string, s Streams) (Result, error)
 
-// Leading global flags that route a whole invocation through a tailnet machine.
+// Leading global flags: host runs the far claude-code; remote sends outbound traffic through the machine.
 const (
-	RouteHost   = "host"   // run the far side's claude-code with the remaining args
-	routeRemote = "remote" // run here with outbound traffic leaving through the machine
+	RouteHost   = "host"
+	routeRemote = "remote"
 )
 
 // PeelRoute splits a leading `--host <h>` / `--remote <h>` (or `=<h>`) off args; host is "" when the value is absent.

@@ -9,13 +9,13 @@ import (
 	"time"
 )
 
-// ProbeKind tells an unauthorized account and an absent ssh server apart from an unexplained failure.
+// ProbeKind tells denied (sshd refused the account), no_server (port 22 closed on an online peer) and failed.
 type ProbeKind string
 
 const (
 	ProbeAnswered ProbeKind = "answered"
-	ProbeDenied   ProbeKind = "denied"    // sshd answered and refused this account
-	ProbeNoServer ProbeKind = "no_server" // port 22 refused or dropped on a peer the tailnet shows online
+	ProbeDenied   ProbeKind = "denied"
+	ProbeNoServer ProbeKind = "no_server"
 	ProbeFailed   ProbeKind = "failed"
 )
 
