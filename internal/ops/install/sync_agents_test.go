@@ -169,3 +169,73 @@ func TestSyncAgyHubLinkDeduplicatesAndPreservesCustomSymlink(t *testing.T) {
 		t.Fatalf("syncAgyHubLink custom symlink = %+v, want Kept", step3)
 	}
 }
+
+// TestSyncHostShims verifies host entry point creation, idempotence, and foreign file preservation.
+func TestSyncHostShims(t *testing.T) {
+	home := t.TempDir()
+	binDir := filepath.Join(home, ".claude", "bin")
+	vendorDir := filepath.Join(home, "vendor")
+	cc := filepath.Join(binDir, "claude-code")
+	for _, dir := range []string{binDir, vendorDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range append([]string{cc}, vendorBins(vendorDir)...) {
+		if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("PATH", vendorDir)
+	assertHostSteps(t, syncHostShims(Options{}, home, binDir, cc, false), Installed)
+	assertHostShims(t, filepath.Join(binDir, "host"))
+	assertHostSteps(t, syncHostShims(Options{}, home, binDir, cc, true), Unchanged)
+	claudeHost := filepath.Join(binDir, "host", "claude")
+	mustWrite(t, claudeHost, "foreign\n")
+	after := syncHostShims(Options{}, home, binDir, cc, false)
+	if len(after) != 4 || after[0].Status != Skipped {
+		t.Fatalf("foreign host shim steps = %+v, want claude Skipped", after)
+	}
+	if raw, err := os.ReadFile(claudeHost); err != nil || string(raw) != "foreign\n" {
+		t.Fatalf("foreign claude shim modified: %q, err=%v", string(raw), err)
+	}
+}
+
+func vendorBins(dir string) []string {
+	names := []string{"claude", "codex", "opencode", "pi"}
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = filepath.Join(dir, n)
+	}
+	return out
+}
+
+func assertHostSteps(t *testing.T, steps []Step, want Status) {
+	t.Helper()
+	if len(steps) != 4 {
+		t.Fatalf("len(steps) = %d, want 4: %+v", len(steps), steps)
+	}
+	for _, s := range steps {
+		if s.Status != want {
+			t.Fatalf("step %s (%s) = %s (%s), want %s", s.Name, s.Path, s.Status, s.Reason, want)
+		}
+	}
+}
+
+func assertHostShims(t *testing.T, hostDir string) {
+	t.Helper()
+	checks := []struct{ name, want string }{
+		{"claude", `exec "$cc" claude --launcher "$native" -- "$@"`},
+		{"codex", "--version|--help|-h|app-server"},
+		{"opencode", "--version|--help|-h|serve"},
+		{"pi", `exec "$cc" pi --launcher "$native" "$@"`},
+	}
+	for _, c := range checks {
+		raw, err := os.ReadFile(filepath.Join(hostDir, c.name))
+		if err != nil || !strings.Contains(string(raw), c.want) {
+			t.Fatalf("%s shim missing %q (err=%v):\n%s", c.name, c.want, err, string(raw))
+		}
+	}
+}

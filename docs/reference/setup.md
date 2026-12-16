@@ -57,7 +57,7 @@ It checks the repository out into the config directory (a file the repository al
 | Surface | Hooks | Mods | Setup |
 | --- | --- | --- | --- |
 | CLI and VS Code through `bin/claude` | `settings.json` | launcher sets `CLAUDE_CODE_PLUGIN_DIRS` | `make bootstrap` |
-| A host that takes one binary path (T3 Code) | `settings.json` | launcher sets `CLAUDE_CODE_PLUGIN_DIRS` | `bin/claude`, or `bin/claude-anthropic` / `bin/claude-databricks` (the launcher with `--provider` set before the host's arguments), written by `make install` |
+| A host that takes one binary path (T3 Code) | `settings.json` | launcher sets `CLAUDE_CODE_PLUGIN_DIRS` | Use `bin/host/claude` for native CLI flags. The separate `bin/claude-anthropic` and `bin/claude-databricks` launchers select a provider explicitly. |
 | Desktop app, local session | `settings.json` | `env.CLAUDE_CODE_PLUGIN_DIRS` in `settings.json` | none beyond `make install` |
 | Desktop app, ssh session | the remote host's `settings.json` | the same key there | `bootstrap.sh` on the remote host |
 | Cloud session (claude.ai/code) | `settings.json` the setup script seeds | the same key, or the variable set on the cloud environment | `bootstrap.sh` as the environment's setup script |
@@ -84,6 +84,25 @@ It checks the repository out into the config directory (a file the repository al
   results; with the name unset it stops at "no search API key configured". A host outside the environment's allowed
   domains answers 403 at the proxy, which `network research` reports as a fetch error on that page.
 - **Claude Science** chats document no hook or plugin surface.
+
+## CLI entry points for external hosts
+
+`make install` and `claude-code agents sync` create an executable under `~/.claude/bin/host/` for each supported CLI
+they find. In [T3 Code provider settings](https://t3.codes/docs/install), use the absolute path as the provider's
+**Binary path**. Leave the host in charge of session IDs, transport flags and process lifetime. Keep this directory
+off your shell PATH. Selecting the executable is optional and does not change the terminal launchers.
+
+| Executable | Behavior |
+| --- | --- |
+| `host/claude` | Passes host arguments after the harness option separator. Claude keeps `-p` for print mode and the launcher still applies its route and mods. |
+| `host/codex` | Executes a leading `app-server` directly with the host's arguments and environment. |
+| `host/opencode` | Executes a leading `serve` directly, preserving the host's address, port and credentials. |
+| `host/pi` | Keeps RPC launches on the harness path for proxy routes and a fresh process token. |
+
+All four execute leading `--version`, `--help` and `-h` probes directly. Other calls go through the existing Go
+launcher. The scripts remember the native executable found at sync time so GUI hosts can use a minimal PATH.
+If a vendor installation moves, rerun `claude-code agents sync`. A missing target falls back to launcher discovery.
+These entry points do not start a shared server or change the host's settings.
 
 ## Agent & Runner Map
 
