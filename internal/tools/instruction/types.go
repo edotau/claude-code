@@ -35,7 +35,7 @@ type Section struct {
 	Priority int        `json:"priority"`
 }
 
-// Request is one recall call; Floor drops word-match-only hits below it (0 keeps all), RulesOnly drops those outside rules/.
+// Request is one recall call; Floor drops word-match-only hits below it (0 keeps all), RulesOnly non-rules ones.
 type Request struct {
 	For       SelectFor
 	Text      string
