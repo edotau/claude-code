@@ -44,6 +44,5 @@ func (s LoginState) Condemns(now time.Time) bool {
 	if now.Sub(s.UpdatedAt) >= CondemnHold {
 		return false
 	}
-	// An expired mark beside an expiry still ahead means the token was replaced after the mark.
 	return s.Health != HealthExpired || !now.Before(s.ExpiresAt)
 }

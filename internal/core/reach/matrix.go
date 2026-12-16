@@ -67,7 +67,7 @@ type Cell struct {
 	Model    route.ModelID    `json:"model"`
 }
 
-// Check is one stored row: a cell, what it is served as, and what one real call to it returned.
+// Check is one stored row: a cell, its served id, and one real call's result (0 status when untested).
 type Check struct {
 	Schema     int           `json:"schema"`
 	Cell       Cell          `json:"cell"`
@@ -75,13 +75,12 @@ type Check struct {
 	Wire       route.Wire    `json:"wire"`
 	Endpoint   string        `json:"endpoint"`
 	Status     CheckStatus   `json:"status"`
-	HTTPStatus int           `json:"http_status"` // 0 when no call was made (untested, or the request never left)
-	ErrorKind  string        `json:"error_kind"`  // "" only for ok; else the failure class or why it is untested
+	HTTPStatus int           `json:"http_status"`
+	ErrorKind  string        `json:"error_kind"`
 	CheckedAt  time.Time     `json:"checked_at"`
 }
 
-// SessionRoute is what a launched session runs on for its whole life: its complete route and the verified cells its
-// proxy credential admits. A resume reuses exactly this set.
+// SessionRoute is a launched session's full route and the verified cells its proxy credential admits; resume reuses it.
 type SessionRoute struct {
 	Schema int            `json:"schema"`
 	Route  route.Resolved `json:"route"`
