@@ -2,6 +2,7 @@ package gemini
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/loss"
@@ -104,7 +105,7 @@ func (*Codec) EncodeRequest(req msg.Request) ([]byte, loss.Report, error) {
 	var rep loss.Report
 	contents := []any{}
 	names := map[string]string{}
-	for _, m := range req.Messages {
+	for _, m := range mergeResults(req.Messages) {
 		contents = append(contents, encodeContent(resolveNames(m, names, &rep), &rep))
 	}
 	o := map[string]any{"contents": contents}
@@ -139,6 +140,24 @@ func (*Codec) EncodeRequest(req msg.Request) ([]byte, loss.Report, error) {
 	shared.Merge(o, req.Extra, wire, &rep)
 	b, err := json.Marshal(o)
 	return b, rep, err
+}
+
+// mergeResults joins back-to-back tool-result messages: Gemini takes every response to one call turn in one content.
+func mergeResults(msgs []msg.Message) []msg.Message {
+	out := make([]msg.Message, 0, len(msgs))
+	for _, m := range msgs {
+		if n := len(out); n > 0 && out[n-1].Role == m.Role && onlyResults(m) && onlyResults(out[n-1]) {
+			out[n-1].Parts = append(slices.Clone(out[n-1].Parts), m.Parts...)
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// onlyResults reports a message made of tool results alone.
+func onlyResults(m msg.Message) bool {
+	return len(m.Parts) > 0 && !slices.ContainsFunc(m.Parts, func(p msg.ContentPart) bool { return p.Kind != msg.PartToolResult })
 }
 
 func resolveNames(m msg.Message, names map[string]string, rep *loss.Report) msg.Message {
