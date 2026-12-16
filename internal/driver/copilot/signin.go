@@ -12,8 +12,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// SignIn reports the GitHub logins the native copilot CLI records in <copilot home>/config.json; only login names
-// are read, never the credentials the CLI keeps elsewhere.
+// SignIn reports the GitHub logins in <copilot home>/config.json, reading login names only, never credentials.
 func (d *Driver) SignIn(_ context.Context) (subagents.SignIn, error) {
 	out := subagents.SignIn{Schema: subagents.SignInSchema, Agent: route.AgentCopilot}
 	bin := paths.NativeBinary("copilot")

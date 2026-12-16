@@ -22,7 +22,7 @@ import (
 // eventBuffer bounds the public stream; overflow drops stream events but never the accumulated answer.
 const eventBuffer = 1024
 
-// handle owns one SDK client and session; the SDK read loop feeds it through on.
+// handle owns one SDK client and session; msgs ends with the answer, streamed marks ids already sent as deltas.
 type handle struct {
 	client      *sdk.Client
 	session     *sdk.Session
@@ -36,10 +36,10 @@ type handle struct {
 	finished  bool
 	comp      subagents.Completion
 	usage     meter.Usage
-	msgs      []string // finished assistant messages; the last is the answer
+	msgs      []string
 	pending   strings.Builder
 	thinking  strings.Builder
-	streamed  map[string]bool // message or reasoning ids already emitted as deltas
+	streamed  map[string]bool
 	toolNames map[string]string
 	started   time.Time
 }
