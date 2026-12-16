@@ -57,7 +57,7 @@ func (h *handler) onCapture(ctx context.Context, in event.HookInput) (event.Hook
 	if n > 0 {
 		msgs = append(msgs, fmt.Sprintf("memory: captured %d tagged learnings for reflection", n))
 	}
-	if in.Event == event.PreCompact { // the context is about to be cut: leave the session a handoff to resume from
+	if in.Event == event.PreCompact {
 		path, hoErr := h.writeHandoff(ctx, in)
 		err = errors.Join(err, hoErr)
 		if path != "" {
@@ -78,8 +78,7 @@ func (h *handler) onCapture(ctx context.Context, in event.HookInput) (event.Hook
 	return notify(strings.Join(msgs, "; ")), err
 }
 
-// captureSemantic asks Jev whether the turn holds a lasting fact. On Stop the call goes to a detached process when
-// one is wired: the reply does not depend on the answer, and the model's half second would hold every stop.
+// captureSemantic asks Jev whether the turn holds a lasting fact; on Stop it detaches the call when one is wired.
 func (h *handler) captureSemantic(ctx context.Context, in event.HookInput) (int, error) {
 	if in.Event == event.Stop && h.opts.DetachCapture != nil && h.opts.DetachCapture(in) == nil {
 		return 0, nil
