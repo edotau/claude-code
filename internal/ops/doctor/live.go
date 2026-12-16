@@ -32,7 +32,7 @@ var liveTasks = []string{
 	"Find one place that reads a file on every call where a cache would serve, and how to cache it.",
 }
 
-// Live matrix limits: LiveWorkers keeps parallel small requests under a workspace's rate limit; LiveTimeout is the default per-check limit.
+// Live matrix limits: LiveWorkers caps parallel requests under the rate limit; LiveTimeout is the default per-check limit.
 const (
 	LiveWorkers = 3
 	LiveTimeout = 20 * time.Minute
