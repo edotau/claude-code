@@ -26,8 +26,7 @@ import (
 	"github.com/edotau/claude-code/internal/tools/instruction"
 )
 
-// Bounds on one handoff so a long session cannot stall PreCompact: tail/head transcript bytes read, runes per prompt,
-// rows per section, and the git and ctxstore spill budgets.
+// Bounds on one handoff, so a long session cannot stall the PreCompact hook.
 const (
 	handoffTail     = 1 << 20
 	handoffHead     = 64 << 10
