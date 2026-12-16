@@ -15,8 +15,7 @@ var style string
 //go:embed app.js
 var script string
 
-// ServePage serves only fixed assets; it never reads the filesystem or interpolates host state.
-// The listener performs Tailscale admission before calling it.
+// ServePage serves fixed assets only, never reading the filesystem or host state; the listener admits callers first.
 func ServePage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")

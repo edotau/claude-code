@@ -13,10 +13,10 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
-// Peer is a host this machine calls; its bearer, when it has one, lives in the vault under TokenName.
+// Peer is a host this machine calls (URL is http://<tailnet ip>:<port>); its bearer lives in the vault under TokenName.
 type Peer struct {
 	Name     string `json:"name"`
-	URL      string `json:"url"` // http://<tailnet ip>:<port>; the host checks the Host header against it
+	URL      string `json:"url"`
 	HasToken bool   `json:"has_token"`
 }
 

@@ -10,7 +10,7 @@ let challenge = fragment.get('schema') === '1' ? fragment.get('c') : null;
 fragment.delete('c');
 history.replaceState(null, '', location.pathname);
 let token = '';
-let active = false; // streaming; a tailnet-level host admits its own user with no token
+let active = false;
 let lastId = '';
 let sessions = new Map();
 const lifetime = new AbortController();

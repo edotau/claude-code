@@ -46,7 +46,7 @@ func PairURI(address, token string) (string, error) {
 	return link.String(), nil
 }
 
-// MintPairing is host-local only. Minting invalidates the previous challenge; restarting loses all challenges.
+// MintPairing is host-local only; it replaces the previous challenge, keeps a monotonic deadline and dies on restart.
 func (s *Server) MintPairing() (PairChallenge, error) {
 	token, err := randomToken("ccp_", 16)
 	if err != nil {
@@ -58,7 +58,7 @@ func (s *Server) MintPairing() (PairChallenge, error) {
 	}
 	s.challenge.mu.Lock()
 	defer s.challenge.mu.Unlock()
-	expires := time.Now().Add(PairingTTL) // Retain the monotonic deadline even if the host's wall clock changes.
+	expires := time.Now().Add(PairingTTL)
 	s.challenge.hash, s.challenge.expires, s.challenge.active = sha256.Sum256([]byte(token)), expires, true
 	return PairChallenge{Schema: Schema, Token: token, ExpiresAt: expires.UTC(), PairURI: uri}, nil
 }
@@ -104,7 +104,6 @@ func (s *Server) redeem(request PairAccept, identity Identity) (PairResult, erro
 	if err := s.devices.Add(device); err != nil {
 		return PairResult{}, err
 	}
-	// Commit the registry before consuming the challenge; concurrent redeemers hold the same mutex.
 	s.challenge.active, s.challenge.hash = false, [sha256.Size]byte{}
 	return PairResult{Schema: Schema, Device: device.Registration(), Token: token}, nil
 }

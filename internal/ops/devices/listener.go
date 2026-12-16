@@ -21,22 +21,18 @@ type Method struct {
 	Call  func(ctx context.Context, params []byte) (any, error)
 }
 
-// Config has no bind-address override: TailscaleAddress is always used, plus 127.0.0.1 when Loopback is set.
+// Config binds TailscaleAddress (plus loopback if set); Port 0 is any free port, empty Grant is view, zero Poll is 2s.
 type Config struct {
 	StateDir string
-	Port     int // Zero asks the kernel for an available port on the Tailscale address.
+	Port     int
 	Level    Level
-	Grant    Scope // scope a redeemed pairing code receives; empty means view
-	// Sessions must return current, read-only display metadata and honor context cancellation.
+	Grant    Scope
 	Sessions func(context.Context) ([]SessionStatus, error)
 	Methods  map[string]Method
-	// Loopback verifies a local caller's bearer; nil leaves loopback unbound.
 	Loopback func(token string) bool
-	// Notify tells the host operator about an approval request; nil drops the notice.
-	Notify func(message string)
-	// Scrubber should include the embedding application's vault values; built-in token masking always runs.
+	Notify   func(message string)
 	Scrubber *redact.Scrubber
-	Poll     time.Duration // session watch interval; zero means 2s
+	Poll     time.Duration
 }
 
 // Server owns its listeners. No handler is exported that could accidentally be served on another interface.
