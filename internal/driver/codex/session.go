@@ -60,10 +60,10 @@ func (h *session) stop(cause error) error {
 	return h.killErr
 }
 
+// watch stops the child on ctx cancellation so its signal error reaches Wait and Close.
 func (h *session) watch(ctx context.Context) {
 	select {
 	case <-ctx.Done():
-		// stop records signal errors for Wait and Close even when there is no direct cancellation caller.
 		if err := h.stop(ctx.Err()); err != nil {
 			return
 		}
@@ -91,6 +91,7 @@ func (h *session) Close() error {
 	return err
 }
 
+// emit sends msg, giving up once stopped so cancellation reaps the child without an Events reader.
 func (h *session) emit(msg subagents.StreamMsg) {
 	msg.Timestamp = time.Now().UTC()
 	h.mu.Lock()
@@ -104,7 +105,6 @@ func (h *session) emit(msg subagents.StreamMsg) {
 		return
 	default:
 	}
-	// Cancellation must reap the child even if the caller has stopped draining Events.
 	select {
 	case h.events <- msg:
 	case <-h.stopped:
