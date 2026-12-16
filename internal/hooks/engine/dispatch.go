@@ -39,7 +39,7 @@ type Options struct {
 	Telemetry         *telemetry.Recorder
 	Timeout           time.Duration
 	PromptBudgetBytes int
-	Scanner           event.HookScanner // the one verdict source, asked on PreToolUse; nil means no verdicts
+	Scanner           event.HookScanner
 	Holder            event.StopHolder
 }
 
@@ -58,7 +58,7 @@ type Run struct {
 	Module    string
 	ElapsedMS float64
 	Bytes     int
-	Items     []string // what the module's context named; copied from its decision
+	Items     []string
 	Overrun   bool
 	Panicked  bool
 	Error     string
@@ -68,14 +68,14 @@ type Run struct {
 type Result struct {
 	Event             event.HookEvent
 	PermissionMode    string
-	Permission        event.PermissionDecision // zero when no scanner answered
+	Permission        event.PermissionDecision
 	Hold              event.StopHold
-	UpdatedInput      map[string]any // full tool input after rewrites; nil when no handler rewrote it
+	UpdatedInput      map[string]any
 	AdditionalContext string
 	SystemMessage     string
 	MaskedOutput      any
 	Runs              []Run
-	Warnings          []string // engine faults (telemetry write, handler metadata panic) for stderr
+	Warnings          []string
 }
 
 // NewRunner copies the handler list so later changes to the caller's slice cannot reorder a run.
@@ -118,7 +118,7 @@ func (r *Runner) Run(ctx context.Context, in event.HookInput) Result {
 		res.Permission, sr = r.scan(ctx, in)
 		res, timings = r.fold(in, res, sr, timings)
 	}
-	if res.Permission.Verdict != event.VerdictDeny { // a denied call never runs, so no module prepares it
+	if res.Permission.Verdict != event.VerdictDeny {
 		res, timings = r.runHandlers(ctx, in, res, timings)
 	}
 	if in.Event == event.Stop && r.holder != nil {
@@ -168,7 +168,7 @@ func (r *Runner) scan(ctx context.Context, in event.HookInput) (event.Permission
 	out := handled(event.HookDecision{}, got.err)
 	if got.err != nil {
 		got.decision = event.PermissionDecision{}
-	} else if len(got.decision.Skipped) > 0 { // the verdict stands; the rows it could not judge are reported
+	} else if len(got.decision.Skipped) > 0 {
 		out.health, out.err = healthError, "settings.json rows not applied: "+strings.Join(got.decision.Skipped, ", ")
 	}
 	elapsed := float64(time.Since(started)) / float64(time.Millisecond)

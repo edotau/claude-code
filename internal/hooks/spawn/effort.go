@@ -16,13 +16,12 @@ import (
 
 const (
 	recallLimit  = 1024
-	handbackTail = 256 << 10 // transcript bytes read from the end to find a hand-back
+	handbackTail = 256 << 10
 	handbackTool = "SubagentHandback"
-	briefFloor   = 40 // runes; a shorter prompt is a short in-session ask, not a brief
+	briefFloor   = 40
 )
 
 func (h *handler) dispatchContext(ctx context.Context, in event.HookInput) string {
-	// Log the brief's size, not its text: a slow leaf is often a long brief, and this is where that shows.
 	missing := missingBrief(in.Prompt)
 	h.logger.InfoContext(ctx, "spawn dispatch brief", "session", in.SessionID, "agent", in.AgentName,
 		"prompt_chars", utf8.RuneCountInString(in.Prompt), "brief_missing", len(missing))
@@ -63,7 +62,7 @@ func missingBrief(prompt string) []string {
 func HandbackShape() string {
 	var b strings.Builder
 	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false) // the placeholders use angle brackets; escaped they read as \u003c
+	enc.SetEscapeHTML(false)
 	err := enc.Encode(subagents.Handback{
 		Status: status.HandbackDone, Summary: "<what was done>", Files: []string{"<path>"},
 		Verify: []string{"<command> -> <result>"}, Unfixed: []string{},
@@ -81,10 +80,9 @@ func (h *handler) handback(ctx context.Context, in event.HookInput) string {
 	message := lastMessage(in)
 	issue := footerIssue(message)
 	schema, detail := "absent", ""
-	if in.Event == event.SubagentStop { // a session's own Stop is not a hand-back
+	if in.Event == event.SubagentStop {
 		schema, detail = schemaIssue(message, subagents.BriefText(in.Prompt).Brief().DoneCheck != "")
 	}
-	// Log shape, not answer text: handbacks may contain private task material.
 	h.logger.InfoContext(ctx, "spawn handback summary", "event", in.Event, "session", in.SessionID,
 		"agent", in.AgentName, "message_chars", utf8.RuneCountInString(message), "format", issue, "schema", schema)
 	advisory := formatHandbackAdvisory(issue, schema, detail)
@@ -120,7 +118,6 @@ func lastMessage(in event.HookInput) string {
 	if text := strings.TrimSpace(in.LastAssistantMessage); text != "" {
 		return text
 	}
-	// A report sent through the SubagentHandback tool leaves that field empty; the subagent's transcript holds it.
 	if in.AgentTranscriptPath != "" {
 		return transcriptHandback(fsx.Tail(in.AgentTranscriptPath, handbackTail))
 	}
@@ -163,8 +160,7 @@ func transcriptHandback(tail string) string {
 	return ""
 }
 
-// schemaIssue checks a hand-back's final JSON object against subagents.Handback. The code is a closed word that is
-// safe to log; the detail quotes the reply and goes only into the advisory.
+// schemaIssue checks a hand-back's final JSON object against subagents.Handback; the code is safe to log.
 func schemaIssue(message string, checkRequested bool) (code, detail string) {
 	object, found := finalObject(message)
 	if !found {
@@ -193,7 +189,7 @@ func finalObject(message string) (string, bool) {
 	}
 	body = strings.TrimSpace(strings.TrimSuffix(body, "```"))
 	lines := strings.Split(body, "\n")
-	for i, line := range lines { // forward, so the outermost object is tried before its own nested lines
+	for i, line := range lines {
 		if !strings.HasPrefix(strings.TrimSpace(line), "{") {
 			continue
 		}
@@ -201,7 +197,7 @@ func finalObject(message string) (string, bool) {
 		dec := json.NewDecoder(strings.NewReader(rest))
 		var any map[string]json.RawMessage
 		if dec.Decode(&any) == nil && strings.TrimSpace(rest[dec.InputOffset():]) == "" {
-			return rest, true // an object quoted earlier in the prose never ends where the hand-back ends
+			return rest, true
 		}
 	}
 	return "", false

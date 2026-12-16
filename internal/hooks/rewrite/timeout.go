@@ -60,7 +60,6 @@ func wantedTimeout(cmd string) (time.Duration, bool) {
 }
 
 // segmentTimeout reads --timeout from one `claude-code agents dispatch|wait` segment; a background dispatch is skipped.
-// A wait with no --timeout (CLI default 30m) or --timeout 0 (no limit) wants the Bash maximum.
 func segmentTimeout(words []string) (time.Duration, bool) {
 	u := shell.Unwrap(words)
 	if u.Base == "rtk" {

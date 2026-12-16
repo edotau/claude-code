@@ -13,8 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
-// sharedHostIdle is how long a session on a shared host (agy's language server, opencode serve) may go without a
-// prompt or a stop before its lease lapses: the host process outlives every session it serves.
+// sharedHostIdle is how long a session on a shared host may go without a prompt or stop before its lease lapses.
 const sharedHostIdle = 2 * time.Hour
 
 // shells are the wrappers a CLI may run a hook command through; the lease skips them to the CLI process.
@@ -25,8 +24,7 @@ func sharedHost(agent route.AgentID) bool {
 	return agent == route.AgentGemini || agent == route.AgentOpencode
 }
 
-// hostPID is the process whose life holds this session's lease: the hook's parent, or past it any shell wrapper up to
-// the CLI that ran it. A process table that cannot be read leaves the parent.
+// hostPID is the process whose life holds the session lease: the hook's parent, or the CLI past any shell wrapper.
 func hostPID() int {
 	pid := os.Getppid()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -58,8 +56,7 @@ func commandName(command string) string {
 	return base
 }
 
-// loadAlive reports a load's lease still held: its host process runs and, on a shared host, its session was active
-// within sharedHostIdle.
+// loadAlive reports a load's lease still held: its host process runs and, on a shared host, it was active recently.
 func (h *handler) loadAlive(l memo.HandoffLoad) bool {
 	return LeaseHeld(h.opts.StateDir, l, h.opts.Now())
 }

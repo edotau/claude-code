@@ -47,22 +47,14 @@ const (
 
 // Options configures the instruction guidance recall and path hook handler.
 type Options struct {
-	// StateDir is the state root for the DB and hook-sessions; defaults to paths.StateDir().
-	StateDir string
-	// ConfigDir is the config root for rules/manifest.json; defaults to paths.ConfigDir().
-	ConfigDir string
-	// DBPath is an explicit sqlite path; defaults to <StateDir>/instruction/guidance.db.
-	DBPath string
-	// ManifestPath is an explicit manifest path; defaults to <ConfigDir>/rules/manifest.json.
+	StateDir     string
+	ConfigDir    string
+	DBPath       string
 	ManifestPath string
-	// Manifest is an optional preloaded manifest.
-	Manifest *instruction.Manifest
-	// MaxBytes is the byte budget per call; 0 uses the manifest's budget for the request kind.
-	MaxBytes int
-	// Floor is the word-match floor with no Jev client; 0 uses promptFloor, negative keeps every match.
-	Floor float64
-	// Jev is an optional Open-Jev client for two-stage disclosure; nil disables.
-	Jev *jev.Client
+	Manifest     *instruction.Manifest
+	MaxBytes     int
+	Floor        float64
+	Jev          *jev.Client
 }
 
 type handler struct {

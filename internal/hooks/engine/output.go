@@ -52,7 +52,7 @@ func decisionFor(agent string, res Result) string {
 	case event.VerdictAsk:
 		if agent == "opencode" {
 			if res.PermissionMode == "bypassPermissions" || res.PermissionMode == "dontAsk" {
-				return "deny" // headless/dispatched opencode cannot prompt; unrelaxed asks must stop
+				return "deny"
 			}
 			if res.Permission.ForceAsk {
 				return "force_ask"
@@ -62,9 +62,8 @@ func decisionFor(agent string, res Result) string {
 		if claude || agent == "gemini" || agent == "copilot" {
 			return "ask"
 		}
-		return "deny" // codex PreToolUse replies reject "ask", so unrelaxed asks block
+		return "deny"
 	case event.VerdictAllow:
-		// Never emit "allow" on unmatched fallthrough calls: let each host agent's own permission mode decide.
 		if res.Permission.Explicit {
 			return "allow"
 		}
@@ -110,7 +109,7 @@ func renderGemini(res Result) ([]byte, error) {
 			}
 			return encodeLine(map[string]any{"decision": d, "reason": res.Permission.Reason}, res.Event)
 		}
-		return nil, nil // silent so Antigravity's own gate decides; "{}" is treated as an empty deny decision
+		return nil, nil
 	case event.PostToolUse:
 		return []byte("{}\n"), nil
 	case event.SessionStart, event.UserPromptSubmit:
@@ -195,7 +194,6 @@ func document(res Result, decision string) reply {
 	if specific, ok := specificFor(res, decision); ok {
 		doc.HookSpecificOutput = &specific
 	} else if res.Event == event.SubagentStop && res.AdditionalContext != "" {
-		// SubagentStop has no context channel, so a hand-back advisory would be dropped; show it as a notice.
 		doc.SystemMessage = strings.TrimSpace(doc.SystemMessage + "\n" + res.AdditionalContext)
 	}
 	return doc

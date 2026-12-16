@@ -93,7 +93,7 @@ func parseCodexTopLevelTOML(text string) (approval, sandbox string) {
 			continue
 		}
 		if strings.HasPrefix(s, "[") {
-			break // top-level keys appear before the first [table] section
+			break
 		}
 		k, v, ok := strings.Cut(s, "=")
 		if !ok {
@@ -207,7 +207,6 @@ func mergeOpencodeJSON(raw []byte, explicitAsk bool, out *VendorPolicy) {
 			}
 			var act, eff string
 			if perm := strField(m, "permission"); perm != "" {
-				// OpenCode v1 rules use {permission, pattern, action}; legacy rules use {action, resource, effect}.
 				act, eff = perm, cmp.Or(strField(m, "action"), strField(m, "effect"))
 			} else {
 				act, eff = strField(m, "action"), strField(m, "effect")
