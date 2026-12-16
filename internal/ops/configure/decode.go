@@ -224,7 +224,6 @@ func encodeMapping(n *yaml.Node, path string) (json.RawMessage, error) {
 }
 
 func encodeScalar(n *yaml.Node, path string) (json.RawMessage, error) {
-	// JSON number spelling survives without float64 rounding; YAML-only spellings use the YAML decoder below.
 	if (n.Tag == "!!int" || n.Tag == "!!float") && json.Valid([]byte(n.Value)) {
 		return json.RawMessage(n.Value), nil
 	}

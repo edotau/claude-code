@@ -16,13 +16,13 @@ import (
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
-// ThemeKind says how a source reaches its target: keys merged, settings lines merged, or the file copied.
+// ThemeKind says how a source reaches its target: keys merged, "key = value" lines merged, or the file copied.
 type ThemeKind string
 
 const (
 	ThemeKeys  ThemeKind = "keys"
 	ThemeFile  ThemeKind = "file"
-	ThemeLines ThemeKind = "lines" // "key = value" settings merged into the owner's file, other lines kept
+	ThemeLines ThemeKind = "lines"
 )
 
 // Theme edit actions; skip carries a reason and is never written.
@@ -38,13 +38,13 @@ const noStatuslineConfig = "no statusline style config in the rebuild yet"
 // statuslineReadInPlace: platform/ansi reads the gradient key from the theme directory itself, so nothing is copied.
 const statuslineReadInPlace = "read in place from the config directory's theme/: its gradient key colours claude-code output"
 
-// ThemeTarget is one theme source and the tool file it belongs in; Path is empty when the tool has no known file.
+// ThemeTarget maps a Source under the theme directory to a tool file Path; Skip is a fixed no-target reason.
 type ThemeTarget struct {
-	Source string // path under the theme directory
+	Source string
 	Tool   string
 	Path   string
 	Kind   ThemeKind
-	Skip   string // fixed reason this source has no target
+	Skip   string
 }
 
 // ThemeEdit is one planned change: one key for ThemeKeys sources, the whole file (empty Key) for ThemeFile.
@@ -56,7 +56,7 @@ type ThemeEdit struct {
 	Key    string    `json:"key,omitempty"`
 	Action string    `json:"action"`
 	Reason string    `json:"reason,omitempty"`
-	value  any       // the key's value, or the source bytes for a whole file
+	value  any
 }
 
 // ThemeBackup records one rewritten target; Existed is false when apply created it, so revert removes it.
@@ -162,7 +162,6 @@ func planTarget(dir string, t ThemeTarget) ([]ThemeEdit, error) {
 	}
 	switch t.Kind {
 	case ThemeFile:
-		// A theme file may add its own folder, but only inside a config directory the tool already made.
 		if _, err := os.Stat(filepath.Dir(filepath.Dir(t.Path))); err != nil {
 			return []ThemeEdit{skipped(base, "target directory missing")}, nil
 		}
