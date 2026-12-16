@@ -75,6 +75,7 @@ var vendorLaunchers = map[string]vendorLauncher{
 // runVendorLauncher handles a bin shim: native subcommands pass through, anything else launches with the overlays.
 func runVendorLauncher(ctx context.Context, name string, v vendorLauncher, args []string, streams verb.IO) int {
 	native, args := takeNative(v.bin, args)
+	args = hostProviderArgs(v, args)
 	if lf, rest, ok, err := takeHostRoute(args); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code %s: %v\n", name, err)
 		return verb.ExitUsage
@@ -153,6 +154,22 @@ func subcommandAt(v vendorLauncher, args []string) int {
 		}
 	}
 	return -1
+}
+
+// hostProviderEnv names a provider for a host that can set its agent's env but not its binary (T3 Code's Antigravity).
+const hostProviderEnv = "CLAUDE_CODE_HOST_PROVIDER"
+
+// hostProviderArgs turns hostProviderEnv into a route prefix and drops it, so the agent's own shells never inherit it.
+func hostProviderArgs(v vendorLauncher, args []string) []string {
+	p := strings.TrimSpace(os.Getenv(hostProviderEnv))
+	if p == "" {
+		return args
+	}
+	_ = os.Unsetenv(hostProviderEnv)
+	if v.server == "" || (len(args) > 0 && (args[0] == "--provider" || strings.HasPrefix(args[0], "--provider="))) {
+		return args
+	}
+	return append([]string{"--provider", p, "--"}, args...)
 }
 
 // takeHostRoute reads a leading `--provider <p> [launcher flags] --` route prefix a routed host entry point writes.

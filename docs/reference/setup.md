@@ -112,8 +112,12 @@ found, sync removes the `host/` script it wrote and leaves files from other inst
 These entry points do not start a shared server or change the host's settings.
 
 To use Databricks models in T3 Code, add a second instance next to the default one under Settings > Providers and set
-its **Binary path** to the routed entry point: `~/.claude/bin/host/databricks/codex` for Codex,
-`~/.claude/bin/host/databricks/opencode` for OpenCode and `~/.claude/bin/host/databricks/agy` for Antigravity. The
+its **Binary path** to the routed entry point: `~/.claude/bin/host/databricks/codex` for Codex and
+`~/.claude/bin/host/databricks/opencode` for OpenCode. Antigravity is different: T3 fully checks only an `agy` it
+finds on PATH and reports a custom binary as not installed, so leave its **Binary path** empty and add the
+environment variable `CLAUDE_CODE_HOST_PROVIDER=databricks`. The launcher turns it into the `--provider databricks
+--` prefix for `acp`, runs T3's `--version`, `acp --help` and `usage --json` checks natively, and drops the variable
+before starting `agy`. Sign the instance in with Google once when T3 asks; model calls still go to Databricks. The
 default instances keep running on each vendor's own login and model list. The `databricks/` folder is written only
 while the Databricks provider has an enabled profile. OpenCode 2.4.4's `serve` registered no provider from inline or
 file config, so the OpenCode entry point needs 2.5.1 or later.
