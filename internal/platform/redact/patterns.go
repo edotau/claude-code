@@ -172,6 +172,7 @@ func hasAnyTokenPrefix(in string) bool {
 	return strings.Contains(in, "-ant-") || strings.Contains(in, "dapi")
 }
 
+// appendLiteralSpans adds every occurrence of value, stepping one byte so overlapping literals are all masked.
 func appendLiteralSpans(spans []matchSpan, in, value string) []matchSpan {
 	for offset := 0; offset < len(in); {
 		index := strings.Index(in[offset:], value)
@@ -180,7 +181,6 @@ func appendLiteralSpans(spans []matchSpan, in, value string) []matchSpan {
 		}
 		start := offset + index
 		spans = append(spans, matchSpan{start, start + len(value)})
-		// Searching one byte later also masks tails of overlapping registered literals.
 		offset = start + 1
 	}
 	return spans

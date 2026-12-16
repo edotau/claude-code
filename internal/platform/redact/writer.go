@@ -17,9 +17,9 @@ const pemEndKeep = len("-----END ") + maxPEMLabel + len(" PRIVATE KEY-----")
 type maskState int
 
 const (
-	maskNone  maskState = iota
-	maskToken           // inside a token whose replacement is already written; its tail is dropped as it arrives
-	maskPEM             // inside a private-key block whose replacement is already written
+	maskNone maskState = iota
+	maskToken
+	maskPEM
 )
 
 // MaskingWriter holds at most writerWindow plus one write: an open token or PEM body is dropped, never buffered.
@@ -29,7 +29,7 @@ type MaskingWriter struct {
 	scrubber *Scrubber
 	pending  []byte
 	state    maskState
-	sigOpen  bool // the open token is a session token that has not reached its ".<hmac>" part yet
+	sigOpen  bool
 	err      error
 }
 
@@ -75,10 +75,8 @@ func (w *MaskingWriter) Flush() error {
 	case maskPEM:
 		w.consume(len(w.pending))
 	case maskToken:
-		// Only a "." that never got its signature can be pending here; it was not part of the token.
 		w.emitBytes(w.pending, len(w.pending))
 	default:
-		// A truncated private-key block is still sensitive, even without its closing delimiter.
 		in := pendingView(w.pending)
 		if spans := w.scrubber.spans(in, true); len(spans) > 0 {
 			w.emit(replaceSpans(in, spans), len(w.pending))
@@ -95,7 +93,6 @@ func (w *MaskingWriter) release() {
 	in := pendingView(w.pending)
 	tokens := tokenMatches(in)
 	if start := openPEMStart(in); start < len(in) {
-		// The tail stays pending for skipPEM: it may hold the first bytes of the END delimiter.
 		w.suppress(in, start, max(start, len(in)-pemEndKeep), maskPEM, tokens)
 		return
 	}
@@ -143,7 +140,6 @@ func (w *MaskingWriter) skipToken() bool {
 			break
 		}
 		if i+1 == len(w.pending) {
-			// The next write decides whether this "." starts the signature or ends a sentence.
 			w.consume(i)
 			return false
 		}
@@ -196,6 +192,7 @@ func pendingView(b []byte) string {
 	return unsafe.String(unsafe.SliceData(b), len(b))
 }
 
+// emit writes out and consumes pending; a write error is sticky so a partial replacement is never retried.
 func (w *MaskingWriter) emit(out string, consumed int) {
 	if len(out) > 0 {
 		n, err := io.WriteString(w.dst, out)
@@ -203,7 +200,6 @@ func (w *MaskingWriter) emit(out string, consumed int) {
 			err = io.ErrShortWrite
 		}
 		if err != nil {
-			// A sticky error prevents retrying a partially emitted replacement and duplicating output.
 			w.err = err
 			return
 		}
