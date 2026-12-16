@@ -16,12 +16,11 @@ import (
 	"github.com/edotau/claude-code/internal/platform/ansi"
 )
 
-// IO bundles standard streams for a CLI invocation so verbs avoid global stdio.
+// IO bundles a CLI invocation's streams; usageFix rewrites help text, as agents spells a subcommand as a mode flag.
 type IO struct {
-	In  io.Reader
-	Out io.Writer
-	Err io.Writer
-	// usageFix rewrites a subcommand's help text: under agents a tool's subcommand is spelled as a mode flag.
+	In       io.Reader
+	Out      io.Writer
+	Err      io.Writer
 	usageFix func(string) string
 }
 
@@ -38,19 +37,19 @@ func (s IO) Normalized() IO {
 	return s
 }
 
-// Verb is one top-level CLI command registered explicitly on App.
+// Verb is one top-level CLI command registered explicitly on App; Spec is set by FromSpec.
 type Verb struct {
 	Name    string
 	Summary string
 	Run     func(ctx context.Context, args []string, io IO) int
-	Spec    func() Spec // set by FromSpec; agents lists such a verb one level down, as mode flags
+	Spec    func() Spec
 }
 
 // PaintUsage writes one usage page to w in w's theme; every verb's help and usage error goes through it.
 func PaintUsage(w io.Writer, usage func(io.Writer)) {
 	var page bytes.Buffer
 	usage(&page)
-	_, _ = io.WriteString(w, ansi.ThemeFor(w).Help(page.String())) // help output has no fallback channel
+	_, _ = io.WriteString(w, ansi.ThemeFor(w).Help(page.String()))
 }
 
 // Exit codes returned by CLI verbs.

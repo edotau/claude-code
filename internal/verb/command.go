@@ -24,31 +24,30 @@ type HelpRow struct{ Name, Summary string }
 
 type Handler func(ctx context.Context, args []string, streams IO) int
 
-// Command is one subcommand row of a verb: where it lists, what it says and what runs it.
+// Command is a subcommand row: Group heads it, Args are its positionals, Alias and Unlisted keep a spelling off help.
 type Command struct {
-	Name    string
-	Group   string // one-word heading the row lists under
-	Args    string // positionals after the name, shown on the subcommand's own page
-	Summary string
-	Run     Handler
-	Alias   string // second spelling for the same handler; never listed
-	// Unlisted routes a spelling that programs already running still call, and keeps it off the help page.
+	Name     string
+	Group    string
+	Args     string
+	Summary  string
+	Run      Handler
+	Alias    string
 	Unlisted bool
 }
 
-// Spec is one verb's page: its help, dispatch table and completion all come from this one value.
+// Spec is one verb's page: help, dispatch and completion come from it; Bare, Modes and Fallback shape dispatch.
 type Spec struct {
-	Name       string     // the words after claude-code: "vault", "agents claims"
-	Synopsis   []string   // usage lines after the name; empty means the generated one
-	Commands   []Command  // one level only; below it a spec sets modes
-	Rows       []tui.Item // listed rows that are arguments, not subcommands (doctor's areas)
-	Flags      []HelpRow  // FLAGS rows no flag.FlagSet at this level declares
+	Name       string
+	Synopsis   []string
+	Commands   []Command
+	Rows       []tui.Item
+	Flags      []HelpRow
 	Notes      []string
 	ValueFlags []string
-	Fallback   Handler // runs when no subcommand is named (nil = usage error)
-	base       string  // the verb's own name when this spec was placed under another (see under)
-	Bare       bool    // the fallback is the verb's own flag form: it takes every other word and prints -h
-	Modes      bool    // commands are picked by --name: below a subcommand there are only flags
+	Fallback   Handler
+	base       string
+	Bare       bool
+	Modes      bool
 }
 
 // FromSpec is the verb whose help, dispatch and completion all come from spec.
@@ -79,7 +78,7 @@ func (s Spec) Find(name string) (Handler, bool) {
 }
 
 func Dispatch(ctx context.Context, args []string, streams IO, s Spec) int {
-	if s.base != "" { // the handlers name themselves by the verb's own spelling; show this level's instead
+	if s.base != "" {
 		streams.usageFix = s.respell
 	}
 	if s.Modes {
@@ -90,7 +89,7 @@ func Dispatch(ctx context.Context, args []string, streams IO, s Spec) int {
 	sub, rest, help := ExtractSubcommand(args, s.ValueFlags)
 	run, known := s.Find(sub)
 	switch {
-	case known: // at a modes level this is the pre-flag spelling, run instead of refused
+	case known:
 		return run(ctx, rest, streams)
 	case help && s.Bare && sub == "":
 		return s.Fallback(ctx, args, streams)
@@ -123,7 +122,7 @@ func (s IO) fixUsage(usage func(io.Writer)) func(io.Writer) {
 	return func(w io.Writer) {
 		var page strings.Builder
 		usage(&page)
-		_, _ = io.WriteString(w, s.usageFix(page.String())) // help output has no fallback channel
+		_, _ = io.WriteString(w, s.usageFix(page.String()))
 	}
 }
 
@@ -210,7 +209,7 @@ func WriteHelpPage(w io.Writer, name string, synopsis []string, items []tui.Item
 	}
 	if len(items) > 0 {
 		fmt.Fprintln(w)
-		_, _ = io.WriteString(w, tui.RenderMenu(SortItems(items), helpWidth, false)) // help output has no fallback channel
+		_, _ = io.WriteString(w, tui.RenderMenu(SortItems(items), helpWidth, false))
 	}
 	if len(notes) > 0 {
 		fmt.Fprintln(w)
@@ -228,7 +227,7 @@ func SortItems(items []tui.Item) []tui.Item {
 	}
 	group := func(it tui.Item) string {
 		if it.Group == FlagsGroup {
-			return "\xff" // after every heading
+			return "\xff"
 		}
 		return it.Group
 	}
@@ -252,10 +251,10 @@ func flagPage(fs *flag.FlagSet, usage func(io.Writer)) func(io.Writer) {
 		usage(&page)
 		items := FlagItems(FlagRows(fs))
 		if len(items) == 0 || strings.Contains(page.String(), "\n"+FlagsGroup+"\n") {
-			_, _ = io.WriteString(w, page.String()) // the page has no flags, or already lists them
+			_, _ = io.WriteString(w, page.String())
 			return
 		}
-		_, _ = io.WriteString(w, usageWithoutFlags(page.String())) // help output has no fallback channel
+		_, _ = io.WriteString(w, usageWithoutFlags(page.String()))
 		fmt.Fprintln(w)
 		_, _ = io.WriteString(w, tui.RenderMenu(SortItems(items), helpWidth, false))
 	}
@@ -263,7 +262,7 @@ func flagPage(fs *flag.FlagSet, usage func(io.Writer)) func(io.Writer) {
 
 // usageWithoutFlags rewrites a usage block for a page that lists FLAGS: inline optional flags become "[flags]".
 func usageWithoutFlags(block string) string {
-	var forms []string // one entry per command form; a continuation line joins the form above it
+	var forms []string
 	for line := range strings.SplitSeq(strings.TrimRight(block, "\n"), "\n") {
 		text := strings.TrimSpace(strings.TrimPrefix(line, "usage:"))
 		if strings.HasPrefix(text, "claude-code") || len(forms) == 0 {
@@ -279,11 +278,11 @@ func usageWithoutFlags(block string) string {
 			label = "       "
 		}
 		words := slices.DeleteFunc(strings.Fields(dropOptionalFlags(form)), func(w string) bool {
-			return w == "..." || w == "[flags]" // "..." is what a removed repeatable flag leaves behind
+			return w == "..." || w == "[flags]"
 		})
 		at := len(words)
 		if i := slices.Index(words, "--"); i >= 0 {
-			at = i // flags come before the "--" that starts a passthrough
+			at = i
 		}
 		form = strings.Join(slices.Insert(words, at, "[flags]"), " ")
 		lines := strings.Split(textx.Wrap(form, helpWidth-len(label)), "\n")
