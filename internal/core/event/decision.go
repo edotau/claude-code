@@ -18,17 +18,16 @@ func (a HookAction) IsValid() bool {
 	return a == ActionAllow || a == ActionRewrite || a == ActionContext || a == ActionNotify
 }
 
-// HookDecision is one module's output; agent-specific rendering belongs to the hook runtime.
+// HookDecision is one module's output; the hook runtime renders it per agent; Items names what context offers.
 type HookDecision struct {
 	Action            HookAction     `json:"action"`
 	AdditionalContext string         `json:"additional_context,omitempty"`
-	UpdatedInput      map[string]any `json:"updated_input,omitempty"` // partial tool-input rewrite
+	UpdatedInput      map[string]any `json:"updated_input,omitempty"`
 	SystemMessage     string         `json:"system_message,omitempty"`
-	MaskedOutput      any            `json:"masked_output,omitempty"` // replacement model-visible tool output
+	MaskedOutput      any            `json:"masked_output,omitempty"`
 	Module            string         `json:"module,omitempty"`
 	ElapsedMS         float64        `json:"elapsed_ms"`
-	// Items names what AdditionalContext offers (section ids, note names), never its text; telemetry counts repeats by it.
-	Items []string `json:"items,omitempty"`
+	Items             []string       `json:"items,omitempty"`
 }
 
 // HookHandler declares one module; callers isolate failures and continue without a safety gate.

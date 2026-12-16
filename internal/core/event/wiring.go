@@ -69,15 +69,15 @@ func (s *SettingsHooks) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// WiringKind names one way a settings.json entry and the hook binary can disagree.
+// WiringKind is how settings.json and the hook binary disagree: missing, mismatch, undeclared, matcher, timeout.
 type WiringKind string
 
 const (
-	WiringMissing    WiringKind = "missing"    // a declared event has no entry, so its modules never run
-	WiringMismatch   WiringKind = "mismatch"   // an entry passes another event's name than the key it sits under
-	WiringUndeclared WiringKind = "undeclared" // an entry names an event no module declares
-	WiringMatcher    WiringKind = "matcher"    // the matcher is not a valid pattern
-	WiringTimeout    WiringKind = "timeout"    // the entry's timeout ends before the modules' deadlines do
+	WiringMissing    WiringKind = "missing"
+	WiringMismatch   WiringKind = "mismatch"
+	WiringUndeclared WiringKind = "undeclared"
+	WiringMatcher    WiringKind = "matcher"
+	WiringTimeout    WiringKind = "timeout"
 )
 
 // WiringIssue is one report line about how settings.json wires the hook binary; it never blocks anything.
@@ -100,7 +100,7 @@ func (cat HookCatalog) Wiring(hooks SettingsHooks, binary string) []WiringIssue 
 		if !ok {
 			continue
 		}
-		wired[arg] = wired[arg] || arg == h.Event // an entry under another event's key never fires for arg
+		wired[arg] = wired[arg] || arg == h.Event
 		issues = append(issues, h.issues(arg, declared)...)
 	}
 	for _, ev := range cat.Events {
