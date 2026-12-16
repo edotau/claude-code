@@ -32,6 +32,7 @@ type turn struct {
 	Name      string          `json:"name,omitempty"`
 }
 
+// decodePart reads one typed content part; reasoning parts carry their text in summary entries.
 func decodePart(raw json.RawMessage) (msg.ContentPart, error) {
 	var b struct {
 		Type  string `json:"type"`
@@ -55,7 +56,6 @@ func decodePart(raw json.RawMessage) (msg.ContentPart, error) {
 		p.Kind = msg.PartImage
 		shared.ReadImageURL(&p, b.Image.URL)
 	case "reasoning":
-		// Some chat endpoints answer with typed parts: reasoning carries its text in summary entries.
 		p.Kind = msg.PartThinking
 		p.Thinking = b.Text
 		for _, s := range b.Summary {
