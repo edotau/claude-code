@@ -50,10 +50,10 @@ func SaveCredits(store OverlayStore, book meter.CreditBook) error {
 	return store.SetOverlay(CreditOverlay, raw)
 }
 
-// ParseUSD reads a dollar amount such as 150 or 149.50 into micro-USD; it must be positive.
+// ParseUSD reads a dollar amount such as 150 or 149.50 into micro-USD; it must be positive and not NaN.
 func ParseUSD(s string) (meter.MicroUSD, error) {
 	usd, err := strconv.ParseFloat(strings.TrimPrefix(strings.TrimSpace(s), "$"), 64)
-	if err != nil || !(usd > 0 && usd <= 1e9) { // the negated form also refuses NaN
+	if err != nil || !(usd > 0 && usd <= 1e9) {
 		return 0, fmt.Errorf("invalid dollar amount %q", s)
 	}
 	micro := meter.MicroUSD(math.Round(usd * float64(meter.MicrosPerUSD)))

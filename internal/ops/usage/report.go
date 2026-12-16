@@ -27,7 +27,7 @@ const (
 	GroupByModel    GroupDimension = "model"
 )
 
-// GroupRow holds aggregated token usage and billed vs shadow spend for one group key.
+// GroupRow is one group's usage and spend; Limit is trace-only and Tries is dispatch-only with 2+ tries.
 type GroupRow struct {
 	Dimension    GroupDimension   `json:"dimension"`
 	Key          string           `json:"key"`
@@ -37,8 +37,8 @@ type GroupRow struct {
 	ShadowMicros meter.MicroUSD   `json:"shadow_micros"`
 	BilledUSD    string           `json:"billed_usd"`
 	ShadowUSD    string           `json:"shadow_usd"`
-	Limit        *meter.LimitEval `json:"limit,omitempty"` // trace groups only: reading against a limit, report only
-	Tries        []TryRow         `json:"tries,omitempty"` // dispatch groups only: set when two or more tries made calls
+	Limit        *meter.LimitEval `json:"limit,omitempty"`
+	Tries        []TryRow         `json:"tries,omitempty"`
 }
 
 // TryRow is one try's share of a dispatch group, from the proxy rows that name their try.
@@ -63,13 +63,13 @@ type QuotaRow struct {
 	Note        string  `json:"note,omitempty"`
 }
 
-// CostReport is the structured result of a usage and cost query (schema: 1).
+// CostReport is the result of a usage and cost query (schema 1); Zone sets the calendar days of ByDay and Rollups.
 type CostReport struct {
 	Schema       int            `json:"schema"`
 	GeneratedAt  time.Time      `json:"generated_at"`
 	Since        time.Time      `json:"since,omitzero"`
 	Until        time.Time      `json:"until,omitzero"`
-	Zone         string         `json:"zone,omitempty"` // the zone whose calendar days ByDay and Rollups use
+	Zone         string         `json:"zone,omitempty"`
 	Refresh      *Refresh       `json:"refresh,omitempty"`
 	Usage        meter.Usage    `json:"usage"`
 	Spend        meter.Spend    `json:"spend"`

@@ -30,8 +30,7 @@ func ScopeOf(dim GroupDimension) meter.LimitScope {
 	return meter.LimitScope(dim)
 }
 
-// RollupByTrace sums rows per run, order, stage or dispatch. A non-nil limit is read against every group (report only:
-// the reading is attached as GroupRow.Limit and nothing is stopped).
+// RollupByTrace sums rows per run, order, stage or dispatch; a non-nil limit is read per group into GroupRow.Limit.
 func RollupByTrace(rows []meter.UsageRow, dim GroupDimension, lookup TraceLookup, limit *meter.Limit) []GroupRow {
 	index := make(map[string]int)
 	out := make([]GroupRow, 0)
@@ -54,7 +53,7 @@ func RollupByTrace(rows []meter.UsageRow, dim GroupDimension, lookup TraceLookup
 		}
 	}
 	for i := range out {
-		if len(out[i].Tries) < 2 { // one try is the group itself
+		if len(out[i].Tries) < 2 {
 			out[i].Tries = nil
 		}
 		out[i].BilledUSD, out[i].ShadowUSD = out[i].BilledMicros.FormatUSD(), out[i].ShadowMicros.FormatUSD()

@@ -71,7 +71,7 @@ func Sync(
 		RowsPriced:    rowsPriced,
 		Skipped:       stats.Skipped,
 	}
-	if err == nil { // a run that finished is what RefreshIfStale measures age from
+	if err == nil {
 		err = ledgerStore.SetCursor(ctx, ledger.Cursor{Source: SyncCursorSource, UpdatedAt: time.Now().UTC()})
 	}
 	return summary, err
