@@ -74,7 +74,9 @@ func (h *handle) send(ctx context.Context, spec subagents.LaunchSpec) error {
 		return nil
 	}
 	opts := sdk.MessageOptions{Prompt: spec.Prompt}
-	if len(spec.OutputSchema) > 0 {
+	if len(spec.OutputSchema) > 0 && spec.Route.Wire == route.WireOpenAI {
+		opts.Prompt += "\n\nWhen the work is done, end with one JSON object of this shape:\n" + textx.SchemaShape(spec.OutputSchema)
+	} else if len(spec.OutputSchema) > 0 {
 		schema, err := responseSchema(spec)
 		if err == nil {
 			err = json.Unmarshal(schema, &opts.ResponseSchema)
