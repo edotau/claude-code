@@ -57,6 +57,7 @@ It checks the repository out into the config directory (a file the repository al
 | Surface | Hooks | Mods | Setup |
 | --- | --- | --- | --- |
 | CLI and VS Code through `bin/claude` | `settings.json` | launcher sets `CLAUDE_CODE_PLUGIN_DIRS` | `make bootstrap` |
+| A host that takes one binary path (T3 Code) | `settings.json` | launcher sets `CLAUDE_CODE_PLUGIN_DIRS` | `bin/claude`, or `bin/claude-anthropic` / `bin/claude-databricks` (the launcher with `--provider` set before the host's arguments), written by `make install` |
 | Desktop app, local session | `settings.json` | `env.CLAUDE_CODE_PLUGIN_DIRS` in `settings.json` | none beyond `make install` |
 | Desktop app, ssh session | the remote host's `settings.json` | the same key there | `bootstrap.sh` on the remote host |
 | Cloud session (claude.ai/code) | `settings.json` the setup script seeds | the same key, or the variable set on the cloud environment | `bootstrap.sh` as the environment's setup script |
