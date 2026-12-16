@@ -59,7 +59,7 @@ var (
 func SplitSegments(cmd string) ([]Segment, error) {
 	segments := make([]Segment, 0, 4)
 	var cur Segment
-	target := false // the next word names a redirect file or heredoc delimiter, so it is a token but not a word
+	target := false
 	for i := 0; i < len(cmd); {
 		i = skipHorizontalSpace(cmd, i)
 		if i >= len(cmd) {
