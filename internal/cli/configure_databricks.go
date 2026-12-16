@@ -83,7 +83,7 @@ func runConfigureDatabricksOnly(ctx context.Context, a configureArgs, streams ve
 		return verb.FailRuntime(streams, "configure "+a.name, err)
 	}
 	rep, err := applyDatabricksOnlyVault(store, a.dryRun)
-	closeErr := store.Close() // release bbolt exclusive lock before vendor sync opens read-only snapshots
+	closeErr := store.Close()
 	if err != nil {
 		return verb.FailRuntime(streams, "configure "+a.name, err)
 	}
@@ -215,7 +215,7 @@ func saveDatabricksOnlySnapshot(store *vault.Store) error {
 	if _, exists, err := store.GetCache(databricksOnlyRevertKey); err != nil {
 		return err
 	} else if exists {
-		return nil // keep the original pre-databricks-only state across repeated runs
+		return nil
 	}
 	snap := dbxOnlySnapshot{SavedAt: time.Now().UTC(), Files: map[string]dbxFileSnapshot{}}
 	var err error

@@ -131,7 +131,6 @@ func storeProviderRow(store *vault.Store, name string, pairs map[string]string) 
 	id := route.ProviderID(cmp.Or(pairs["provider"], name))
 	row, stored := rows[id]
 	if merged, ok := reg.Provider(id); ok && !stored {
-		// An overlay row replaces the default row but keeps its profiles, so only provider fields are seeded.
 		row, row.Profiles = merged, nil
 	}
 	row.ID = id
@@ -428,7 +427,6 @@ func openDbxEnv(ctx context.Context) (dbx.Env, error) { return dbx.OpenEnv(ctx, 
 
 // buildDatabricksReport lists profiles (disabled ones only with --all) and probes sign-in; a failed probe is a note.
 func buildDatabricksReport(ctx context.Context, reg *registry.Registry, all bool) (configure.DatabricksReport, error) {
-	// No vault handle: a probe may refresh an OAuth token under the write lock a caller's read handle blocks.
 	report := configure.DatabricksReport{Profiles: []provdbx.ProfileInfo{}, Checks: []provdbx.ProfileCheck{}}
 	infos, err := provdbx.ProfilesWith("", reg)
 	if err != nil {

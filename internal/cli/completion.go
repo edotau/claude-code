@@ -160,7 +160,6 @@ func (a *App) helpCandidates(ctx context.Context, prev []string, flags bool) []s
 		}
 		path = append(path, w)
 		next := a.helpText(ctx, path)
-		// A subcommand that prints its parent's usage owns only the two-word rows that start with its name.
 		under := w
 		if next != text {
 			under = ""

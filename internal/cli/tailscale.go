@@ -49,7 +49,6 @@ func runTailscale(ctx context.Context, args []string, streams verb.IO) int {
 	if code != -1 {
 		return code
 	}
-	// A bool flag counts only when true: `--connect=false` must not pick the connect action.
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = !verb.IsBoolFlag(f) || f.Value.String() == "true" })
 	if msg := remote.TailscaleConflict(set, len(pos)); msg != "" {

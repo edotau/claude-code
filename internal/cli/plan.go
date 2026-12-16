@@ -260,12 +260,11 @@ func runPlanNew(ctx context.Context, args []string, streams verb.IO) int {
 	return verb.ExitOK
 }
 
-// withPreflight resolves every open task's route while planning (owner, 2026-12-13): a task with no route is a
-// finding that holds the draft below stage ready, so a plan is not filed until its routes resolve.
+// withPreflight resolves every open task's route; a task with no route holds the draft below stage ready.
 func withPreflight(ctx context.Context, rep plan.Report) plan.Report {
 	doc, err := plan.Read(rep.Path)
 	if err != nil {
-		return rep // the template check already reports why the plan does not parse
+		return rep
 	}
 	orders, states, err := planOrders(doc)
 	if err != nil {

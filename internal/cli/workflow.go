@@ -316,7 +316,7 @@ type lifecycleReport struct {
 	Schema   int                `json:"schema"`
 	Path     string             `json:"path"`
 	Phases   []skilldoc.Phase   `json:"phases"`
-	Findings []skilldoc.Finding `json:"findings"` // informational; inspect still exits 0
+	Findings []skilldoc.Finding `json:"findings"`
 }
 
 // runLifecycleInspect prints a lifecycle file as a phase table with its findings; findings keep exit 0.

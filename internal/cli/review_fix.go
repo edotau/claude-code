@@ -47,11 +47,11 @@ type reviewFixArgs struct {
 	syncRun      bool
 	dryRun       bool
 	loopWorker   bool
-	releaseHeld  bool // worker only: the task the held findings waited for has landed, so they join the loop
+	releaseHeld  bool
 	checkOverlap bool
 	nextFilesCSV string
 	format       string
-	workdir      string // fix in place in this existing lane worktree: one sync fixer, no lane create, no land
+	workdir      string
 }
 
 type reviewFixReport struct {
@@ -363,7 +363,6 @@ func runLockedLoopWorker(ctx context.Context, a reviewFixArgs, bar status.Severi
 		return reviewFixReport{PatchID: patchID, LoopCompleted: true, Note: "no held findings left to release"}, nil
 	}
 	if !ok || a.releaseHeld {
-		// The ledger, not the old state, says what is still open: an earlier loop settled what it fixed.
 		if st, err = loopStateFromLedger(ctx, a, bar, patchID); err != nil {
 			return reviewFixReport{}, err
 		}
@@ -400,7 +399,6 @@ func executeLoopOrchestrator(
 	orch := review.NewLoopOrchestrator("review-fixer", a.maxIter, paths.StateDir(), makeLoopStepHandler(a.pool, bar, a.maxFindings))
 	finalState, err := orch.Dispatch(ctx, initial)
 	if err == nil && finalState.Status == "max_iterations" && finalState.ReviewPatchID != "" && len(finalState.FixOpen) == 0 {
-		// The round cap filed what was left on the fixes as techdebt (owner, 2026-12-09), so they land without it.
 		err = landFixLane(ctx, finalState)
 	}
 	if len(finalState.Deferred) > 0 {
@@ -442,8 +440,7 @@ func makeLoopStepHandler(pool string, bar status.Severity, maxFindings int) revi
 	}
 }
 
-// reviewAndLandFixes commits the fixer's edits and reviews the lane's whole diff; only a SHIP lands it, and
-// findings on the fixes themselves become the next round's work instead of reaching the target unreviewed.
+// reviewAndLandFixes commits the fixer's edits and reviews the lane's diff; only a SHIP lands it.
 func reviewAndLandFixes(
 	ctx context.Context, st review.LoopState, ln subagents.Lane, bar status.Severity, maxFindings int,
 ) (review.LoopState, error) {
@@ -460,7 +457,6 @@ func reviewAndLandFixes(
 		return st, err
 	}
 	st.Head, st.LastCommit = head, head
-	// Set only once the review, and on SHIP the landing, went through: an error leaves the pending work in the state.
 	patchID, fixOpen := "", []subagents.Finding(nil)
 	if head != base {
 		if patchID, fixOpen, err = reviewFixLane(ctx, st, ln, base, head, bar, maxFindings); err != nil {
@@ -468,7 +464,6 @@ func reviewAndLandFixes(
 		}
 	}
 	st.ReviewPatchID, st.FixOpen = patchID, fixOpen
-	// The patch's own findings stay in Open beside the fix review's, so the round cap decides on both.
 	st.Open = openLoopFindings(st, bar, maxFindings)
 	st.LoopCompleted = len(st.Open)+len(st.FixOpen) == 0
 	return st, nil
@@ -499,8 +494,7 @@ func commitReviewerEdits(ctx context.Context, dir, subject, trailer string) (boo
 	return err == nil, err
 }
 
-// reviewFixLane reviews the lane's unlanded diff from the lane's own tree (the static pre-pass reads files on
-// disk, and the main checkout's are stale). SHIP lands it; FIX REQUIRED returns that review's patch id and findings.
+// reviewFixLane reviews the lane's unlanded diff in its tree; SHIP lands it, FIX REQUIRED returns its findings.
 func reviewFixLane(
 	ctx context.Context, st review.LoopState, ln subagents.Lane, base, head string, bar status.Severity, maxFindings int,
 ) (string, []subagents.Finding, error) {
@@ -515,7 +509,6 @@ func reviewFixLane(
 	case status.ReviewShip:
 		return "", nil, landFixLane(ctx, st)
 	case status.ReviewFixRequired:
-		// Taken from the review itself: a ledger that cannot be read must not look like a clean review.
 		open := review.FilterFindingsForLevel(last.Findings, bar, maxFindings)
 		if len(open) == 0 {
 			return "", nil, fmt.Errorf("review of the fixes asked for changes but listed none; they stay unlanded in %s", ln.Path)
@@ -526,14 +519,12 @@ func reviewFixLane(
 	}
 }
 
-// openLoopFindings reads what the loop's patch still has open, less the findings held for a task that has not
-// landed; a ledger that cannot be read leaves Open as it was.
+// openLoopFindings returns the patch's open findings less those held for an unlanded task; a bad ledger keeps Open.
 func openLoopFindings(st review.LoopState, bar status.Severity, maxFindings int) []subagents.Finding {
 	ledger, ok, err := review.ReadLedger(paths.StateDir(), st.PatchID)
 	if err != nil || !ok {
 		return st.Open
 	}
-	// Round 0 keeps every finding actionable; the loop's own cap files the non-blocking rest as techdebt.
 	open, _ := partitionFixFindings(ledger, bar, maxFindings, 0, st.MaxIterations)
 	return withoutFindings(open, st.Held)
 }
@@ -551,8 +542,7 @@ func landFixLane(ctx context.Context, st review.LoopState) error {
 	return nil
 }
 
-// releaseHeldFixes starts the fix loop for findings that waited on a task whose files a land just delivered
-// (before..after on the target); it reports and never fails the land (R40).
+// releaseHeldFixes starts the fix loop for findings held on a task a land delivered; it never fails the land.
 func releaseHeldFixes(ctx context.Context, repo, before, after string, w io.Writer) {
 	if after == "" || after == before {
 		return
@@ -568,7 +558,6 @@ func releaseHeldFixes(ctx context.Context, repo, before, after string, w io.Writ
 		return
 	}
 	for _, st := range held {
-		// Only a land on the branch the fixes go to ends the hold; the same files reaching another branch do not.
 		tip, err := gitx.RevParse(ctx, repo, "refs/heads/"+st.Target+"^{commit}")
 		if err != nil || tip != after || !review.TouchesAny(st.HeldFor, landed) {
 			continue
@@ -659,7 +648,7 @@ func partitionFixFindings(
 	ledger review.Ledger, bar status.Severity, maxFindings, round, maxIter int,
 ) (actionable, deferred []subagents.Finding) {
 	if len(ledger.Rounds) == 0 || ledger.SupersededBy != "" {
-		return nil, nil // a superseded ledger's open findings were handed to the review of the newer head
+		return nil, nil
 	}
 	settled := map[string]bool{}
 	for _, f := range ledger.Settled {

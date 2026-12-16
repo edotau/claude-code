@@ -442,8 +442,7 @@ func runMemoryIndex(ctx context.Context, args []string, streams verb.IO) int {
 	return execMemoryIndex(ctx, store, writeFlag, maxRows, format, streams)
 }
 
-// scopeReport is what `memory index --scopes` found: proposed repo rows, how many it wrote, notes left Global, and
-// repo names in doc_scopes that have no plans folder.
+// scopeReport is what `memory index --scopes` found: proposed repo rows, rows written, Global notes, plan-less scopes.
 type scopeReport struct {
 	Repo      string               `json:"repo"`
 	Proposals []bank.ScopeProposal `json:"proposals"`
@@ -671,7 +670,6 @@ func buildRememberNote(rf rememberFlags, cat memo.FeedbackCategory, text string)
 		},
 		Body: text + "\n",
 	}
-	// An untyped ref renders verbatim; the bank's parser reads kind:target or takes a bare ref as a package.
 	for _, ref := range rf.about {
 		note.CodeLinks = append(note.CodeLinks, memo.LinkRef{Target: ref})
 	}

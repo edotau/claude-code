@@ -169,7 +169,6 @@ func defaultWorkflowBuiltins(gb GraphBackend) *workflow.Registry {
 	workflow.RegisterTyped(reg, "review.async_loop",
 		"spawn detached single-agent review-fix loop in one reused worktree without blocking sequential tasks",
 		runReviewAsyncLoopBuiltin)
-	// Bind bench and verify directly on Builtins so workflow stage timeouts apply instead of SharedToolTimeout (30s).
 	registerFunctionToolBuiltin(reg, analyze.NewBenchTool(benchHostProbe))
 	registerFunctionToolBuiltin(reg, analyze.NewVerifyTool())
 	registerFunctionToolBuiltin(reg, analyze.NewScanCommentsTool())

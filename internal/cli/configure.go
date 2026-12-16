@@ -310,7 +310,7 @@ func runConfigureHistory(ctx context.Context, args []string, streams verb.IO) in
 	}
 	action := "log"
 	switch {
-	case len(pos) == 1: // the pre-flag spelling: history snapshot|log|diff
+	case len(pos) == 1:
 		action = pos[0]
 	case a.snapshot:
 		action = "snapshot"

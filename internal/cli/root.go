@@ -40,7 +40,6 @@ func DefaultApp(gb GraphBackend) *App {
 	if gb == nil {
 		gb = defaultGraphBackend()
 	}
-	// tools are the verbs agents, dispatch and hooks call: `agents <verb>` runs them and the owner's menu leaves them out.
 	cleanVerb := NewCleanVerbWithGraph(gb)
 	tools := []verb.Verb{
 		NewCtxVerb(),
@@ -137,7 +136,6 @@ func (a *App) menuItems() []tui.Item {
 			seen[v.Name] = true
 		}
 	}
-	// A visible verb missing from the catalog still lists, under the default group, so none drops out by accident.
 	for _, v := range a.verbs {
 		if !seen[v.Name] {
 			items = append(items, tui.Item{Command: v.Name, Summary: v.Summary})

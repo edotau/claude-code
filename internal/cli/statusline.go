@@ -36,7 +36,6 @@ func runStatusline(ctx context.Context, args []string, streams verb.IO) int {
 	if code := verb.CheckTextJSON(streams, "statusline", pos, *format); code != -1 {
 		return code
 	}
-	// A malformed payload still renders a line; the statusline must never fail the host UI.
 	in, err := statusline.DecodeInput(streams.In)
 	if err != nil {
 		in = statusline.Input{}
