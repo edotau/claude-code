@@ -38,7 +38,7 @@ type PrepareFunc func(ctx context.Context, spec subagents.LaunchSpec) (subagents
 // HolderFunc optionally takes ownership of an idle SessionHandle after a successful hop; held=true skips Close.
 type HolderFunc func(trace subagents.Trace, h subagents.SessionHandle) (held bool, err error)
 
-// Supervisor runs dispatches whose records and event logs live in one directory.
+// Supervisor runs dispatches with records and logs in one dir; pause is the jittered retry wait, scrub nil adds none.
 type Supervisor struct {
 	dir     string
 	drivers Drivers
@@ -46,12 +46,9 @@ type Supervisor struct {
 	prepare PrepareFunc
 	holder  HolderFunc
 	grace   time.Duration
-	// pause is the first wait before a login is tried again; it doubles per try and is jittered.
-	pause time.Duration
-	// retries is how many extra tries a one-hop standalone dispatch gets on its hop after a failure (WithRetries).
+	pause   time.Duration
 	retries int
-	// scrub masks caller-supplied secrets beyond the launch environment; nil adds none.
-	scrub *redact.Scrubber
+	scrub   *redact.Scrubber
 }
 
 // New returns a supervisor writing records under dir; sink may be nil.
@@ -101,27 +98,24 @@ type HopTry struct {
 	Usage     meter.Usage           `json:"usage,omitzero"`
 }
 
-// Result is the terminal record, the completion handed to the owner, and which hop produced them.
+// Result is the terminal record and completion; Hop is the 1-based try that produced them, Unusual is Takeover-only.
 type Result struct {
 	Record     subagents.Dispatch   `json:"record"`
 	Completion subagents.Completion `json:"completion"`
-	// Hop is the 1-based try whose outcome is the record's.
-	Hop   int      `json:"hop"`
-	Tries []HopTry `json:"tries"`
-	// Unusual is set by Takeover only.
-	Unusual TakeoverNote `json:"unusual,omitempty"`
+	Hop        int                  `json:"hop"`
+	Tries      []HopTry             `json:"tries"`
+	Unusual    TakeoverNote         `json:"unusual,omitempty"`
 }
 
-// dispatchRun holds the state of one Run call.
+// dispatchRun holds the state of one Run call; scrub is nil when nothing needs masking.
 type dispatchRun struct {
-	indexed   bool
-	sup       *Supervisor
-	spec      subagents.LaunchSpec
-	rec       subagents.Dispatch
-	log       *os.File
-	logBuf    *bufio.Writer
-	lastFlush time.Time
-	// scrub is nil when the dispatch has nothing to mask.
+	indexed          bool
+	sup              *Supervisor
+	spec             subagents.LaunchSpec
+	rec              subagents.Dispatch
+	log              *os.File
+	logBuf           *bufio.Writer
+	lastFlush        time.Time
 	scrub            *redact.Scrubber
 	deadline         time.Time
 	wrappingUp       bool

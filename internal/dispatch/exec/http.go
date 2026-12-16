@@ -20,11 +20,10 @@ import (
 	"github.com/edotau/claude-code/internal/proxy/msg"
 )
 
+// Wire limits: defaultMaxTokens fills the required max_tokens; errorBodyBytes bounds a kept refusal body.
 const (
-	// defaultMaxTokens fills max_tokens, which the Anthropic wire requires.
 	defaultMaxTokens = 16000
-	// errorBodyBytes bounds the refusal body kept, a proxy message and not model output.
-	errorBodyBytes = 512
+	errorBodyBytes   = 512
 )
 
 // wirePath is the proxy path per client wire, below /p/<profile>/d/<dispatch>; Gemini carries the model in it.
