@@ -100,13 +100,14 @@ func Plan(env Env, opts Options) (PlanResult, error) {
 	return PlanResult{From: opts.From, To: opts.To, Ops: allOps, Loss: rep, Warnings: warnings}, nil
 }
 
+// rollbackEntry records one target; an empty Backup means it was created, Dirs are new parents deepest first.
 type rollbackEntry struct {
 	Target  string      `json:"target"`
-	Backup  string      `json:"backup,omitempty"` // empty means Target was newly created and should be removed
+	Backup  string      `json:"backup,omitempty"`
 	Created bool        `json:"created"`
-	Mode    os.FileMode `json:"mode,omitempty"` // the replaced file's permission bits, restored with it
-	Link    string      `json:"link,omitempty"` // where a replaced symlink pointed
-	Dirs    []string    `json:"dirs,omitempty"` // parent directories this run created, deepest first
+	Mode    os.FileMode `json:"mode,omitempty"`
+	Link    string      `json:"link,omitempty"`
+	Dirs    []string    `json:"dirs,omitempty"`
 }
 
 type rollbackManifest struct {
@@ -166,7 +167,6 @@ func backupTarget(target, backupDir string, idx int) (rollbackEntry, error) {
 		return rollbackEntry{}, err
 	}
 	dst := filepath.Join(backupDir, fmt.Sprintf("%03d_%s", idx, filepath.Base(target)))
-	// A vendor config may hold literal tokens, so its backup is owner-only whatever the source's mode.
 	if err := fsx.WriteAtomic(dst, raw, 0o600); err != nil {
 		return rollbackEntry{}, err
 	}
@@ -257,7 +257,7 @@ func rollbackOne(e rollbackEntry) error {
 			_ = os.RemoveAll(e.Target)
 		}
 		for _, dir := range e.Dirs {
-			_ = os.Remove(dir) // fails on a directory that gained other content, which is then kept
+			_ = os.Remove(dir)
 		}
 		return nil
 	case e.Link != "":

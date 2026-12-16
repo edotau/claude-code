@@ -242,7 +242,7 @@ func (e Env) scopedRulesDir(v Vendor, scope Scope, pluginName string) string {
 		}
 		return filepath.Join(dir, "rules")
 	case VendorCopilot:
-		return filepath.Join(dir, "instructions") // personal *.instructions.md, read from every directory
+		return filepath.Join(dir, "instructions")
 	}
 	return ""
 }
