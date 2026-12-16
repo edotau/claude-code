@@ -9,13 +9,12 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
-// line is the union of the stream-json fields this driver reads.
+// line is the union of the stream-json fields this driver reads; Structured wins as the answer.
 type line struct {
-	Type      string `json:"type"`
-	Subtype   string `json:"subtype"`
-	SessionID string `json:"session_id"`
-	Result    string `json:"result"`
-	// Structured is the report the CLI validated against --json-schema; it is the answer when present.
+	Type       string          `json:"type"`
+	Subtype    string          `json:"subtype"`
+	SessionID  string          `json:"session_id"`
+	Result     string          `json:"result"`
 	Structured json.RawMessage `json:"structured_output"`
 	IsError    bool            `json:"is_error"`
 	APIStatus  int             `json:"api_error_status"`
@@ -59,8 +58,7 @@ func (u usage) meter() meter.Usage {
 	}
 }
 
-// normalize turns one stream-json line into zero or more messages, each carrying the raw line.
-// Text and thinking come from stream_event deltas; whole assistant messages only add tool_use.
+// normalize turns one stream-json line into messages with the raw line; text and thinking come from deltas only.
 func normalize(raw []byte, now time.Time) (msgs []subagents.StreamMsg, l line, err error) {
 	if err = json.Unmarshal(raw, &l); err != nil {
 		return nil, l, err

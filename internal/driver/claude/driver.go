@@ -80,7 +80,6 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 	}
 	cmd, stdin, out, stderr, err := d.startOnce(spec, args, env)
 	if errors.Is(err, fs.ErrNotExist) {
-		// The vendor updater swaps the symlink non-atomically; the new target appears within moments.
 		time.Sleep(startRetryDelay)
 		cmd, stdin, out, stderr, err = d.startOnce(spec, args, env)
 	}
@@ -163,7 +162,7 @@ func buildArgs(spec subagents.LaunchSpec) (args, env []string, err error) {
 	env = make([]string, 0, len(spec.Env)+2)
 	for _, kv := range spec.Env {
 		if strings.HasPrefix(kv, "CLAUDE_CODE_ENTRYPOINT=") {
-			continue // a nested CLI launch from Claude Desktop ignores ANTHROPIC_AUTH_TOKEN when this var stays set
+			continue
 		}
 		env = append(env, kv)
 	}
@@ -224,8 +223,7 @@ func applyClaudeAbilities(args, env []string, settingsEnv map[string]string, pla
 	return args, env
 }
 
-// leafSnapshot gives a dispatched leaf the same frozen settings as an interactive launch (vendorcfg.ClaudeSnapshot),
-// its own ability env merged on top; the user settings.json no longer carries the template's keys.
+// leafSnapshot returns the frozen interactive settings with the leaf's ability env merged on top.
 func leafSnapshot(settingsEnv map[string]string) (string, error) {
 	var over []byte
 	if len(settingsEnv) > 0 {
