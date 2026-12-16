@@ -49,13 +49,11 @@ func VSCodeGatewayVerifiedKey(profile route.ProfileID, model route.ModelID) stri
 	return string(profile) + "/system.ai." + string(model)
 }
 
-// VSCodeModels is the picker listing, one entry per workspace or Google account tab.
-// Each Databricks workspace tab combines verified databricks-* serving models and verified system.ai.* gateway models.
+// VSCodeModels lists one picker entry per workspace or Google tab, from verified databricks-* and system.ai.* models.
 func VSCodeModels(
 	checks []dbx.ProfileCheck, cat *models.Catalog, verified map[string]bool, loginStatePath, proxyAddr string,
 	now time.Time,
 ) VSCodeModelsResponse {
-	// A missing or unreadable state file hides nothing: the listing stays what the workspace serves.
 	logins, _ := inventory.NewStateStore(loginStatePath).Load()
 	tabs := VSCodeTabChecks(checks, cat)
 	out := VSCodeModelsResponse{Profiles: make([]VSCodeProfileModels, 0, len(tabs))}
@@ -107,7 +105,6 @@ func buildVSCodeModelsForTab(
 	isDBX := ch.Account.Provider == "" || ch.Account.Provider.IsDatabricksWorkspace()
 	endpointScopedGW := ch.Surface == "" && ch.Account.Provider == route.ProviderDatabricks &&
 		strings.Contains(strings.ToLower(ch.Host), "/ai-gateway")
-	// Virtual ultra-rotate-* rows are backed by verified HTTP pools, not reach.db rows named "ultra-rotate".
 	ultra := isUltraRotateCheck(ch)
 	var out []vscodeModelRecord
 	seen := map[string]bool{}
@@ -169,12 +166,11 @@ func buildVSCodeModelsForSurface(
 ) []vscodeModelRecord {
 	var rows []vscodeModelRecord
 	for _, m := range served {
-		if !m.Ready || !m.Chat() { // a non-chat endpoint cannot answer a picker request
+		if !m.Ready || !m.Chat() {
 			continue
 		}
 		clientWire := m.Wire
 		if clientWire == route.WireGemini {
-			// VS Code speaks anthropic/openai/responses to the loopback proxy, which translates onto gemini/v1beta.
 			clientWire = route.WireAnthropic
 		}
 		wirePath := vscodeWirePath(clientWire)
@@ -188,7 +184,7 @@ func buildVSCodeModelsForSurface(
 		}
 		family := inferModelFamily(m.Family, plain, cat)
 		if surface == route.SurfaceGateway && family != "gemini" {
-			continue // AI Gateway endpoints expose only Gemini models
+			continue
 		}
 		rec := vscodeModelRecord{
 			ModelID: id, Name: cmp.Or(string(m.Served), id), Wire: string(clientWire), Path: wirePath, ToolCalling: true,
@@ -352,7 +348,7 @@ func isOwnAuthHealthy(ch dbx.ProfileCheck) bool {
 		return false
 	}
 	if ch.Account.Auth.Kind == reach.AuthOAuth && ch.Account.Auth.Identity == "sp" {
-		return false // user OAuth failed and fell back to service-principal minting
+		return false
 	}
 	return true
 }

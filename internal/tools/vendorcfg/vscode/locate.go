@@ -19,11 +19,11 @@ const (
 	RemoteInsiders Edition = "remote-insiders"
 )
 
-// Locations accepts resolved roots so callers need not change process environment to select another user.
+// Locations holds resolved roots (Config is XDG_CONFIG_HOME or APPDATA, empty for home-relative) so callers keep env.
 type Locations struct {
 	OS     string
 	Home   string
-	Config string // Linux XDG_CONFIG_HOME or Windows APPDATA; empty uses the conventional home-relative root.
+	Config string
 }
 
 type Location struct {

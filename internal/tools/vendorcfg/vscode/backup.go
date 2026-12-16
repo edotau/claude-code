@@ -18,8 +18,9 @@ type Backup struct {
 	SHA256  string
 }
 
+// ApplyOptions sets where Apply keeps its backup; an empty BackupDirectory means next to settings.json.
 type ApplyOptions struct {
-	BackupDirectory string // Empty places the backup next to settings.json.
+	BackupDirectory string
 }
 
 type Applied struct {
