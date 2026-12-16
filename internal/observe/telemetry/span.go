@@ -168,13 +168,13 @@ func (b *SpanBridge) stageOrParentCtxLocked(ev StageEvent) context.Context {
 	return b.parentCtxLocked(ev)
 }
 
+// parentCtxLocked finds the iteration span, else the deepest open enclosing stage span, else the root.
 func (b *SpanBridge) parentCtxLocked(ev StageEvent) context.Context {
 	if ev.Iteration > 0 {
 		if cur, ok := b.open[iterSpanKey(ev)]; ok {
 			return cur.ctx
 		}
 	}
-	// If nested (Path has parent segments), look up the enclosing stage span from deepest prefix upward.
 	for i := len(ev.Path); i >= 1; i-- {
 		prefix := strings.Join(ev.Path[:i], "/")
 		for k, cur := range b.open {
