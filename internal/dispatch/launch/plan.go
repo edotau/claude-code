@@ -53,7 +53,8 @@ func (t Target) HostDriven() bool { return t.GUI != "" || t.HostServer }
 
 // hostServers is the protocol-server subcommand an external host starts, for each agent that has one.
 var hostServers = map[route.AgentID]string{
-	route.AgentCodex: "app-server", route.AgentGemini: "acp", route.AgentOpencode: "serve", route.AgentQwen: "--acp",
+	route.AgentCodex: "app-server", route.AgentCopilot: "--acp", route.AgentGemini: "acp",
+	route.AgentOpencode: "serve", route.AgentQwen: "--acp",
 }
 
 // HostServerArg names the agent's protocol-server subcommand; "" when it has none.

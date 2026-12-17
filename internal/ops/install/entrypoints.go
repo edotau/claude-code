@@ -40,6 +40,7 @@ func syncHostShims(o Options, home, binDir, bin string, dryRun bool) []Step {
 		}
 		steps = append(steps, syncRoutedHostShims(o, binDir, dir, bin, h.Provider, names, dryRun)...)
 	}
+	steps = append(steps, syncGitHubHostShims(o, binDir, dir, bin, dryRun)...)
 	return steps
 }
 
@@ -146,4 +147,48 @@ func renderRoutedHostShim(bin, name, native string, provider route.ProviderID) [
 		"fi\n"+
 		"exec \"$cc\" %s --launcher --provider %s -- \"$@\"\n",
 		name, provider, shDoubleQuote(bin), shDoubleQuote(native), name, provider, name, provider)
+}
+
+// syncGitHubHostShims writes host/copilot-<profile> for each enabled GitHub Copilot profile.
+func syncGitHubHostShims(o Options, binDir, hostDir, bin string, dryRun bool) []Step {
+	reg, err := shimRegistry(context.Background())
+	if err != nil {
+		return []Step{{Name: "github-host-shims", Path: hostDir, Status: Skipped,
+			Reason: "provider registry unreadable: " + err.Error()}}
+	}
+	if reg == nil {
+		return nil
+	}
+	spec, ok := reg.Provider(route.ProviderGitHub)
+	native := paths.NativeBinary("copilot", binDir, hostDir)
+	var steps []Step
+	for _, prof := range reg.Accounts(route.ProviderGitHub) {
+		label := "copilot-" + string(prof.ID)
+		path := filepath.Join(hostDir, label)
+		if !ok || spec.Disabled || prof.Disabled || native == "" || filepath.Base(native) != "copilot" {
+			if s := retireHostShim(label, path, dryRun); s != nil {
+				steps = append(steps, *s)
+			}
+			continue
+		}
+		step := Step{Name: label + "-host", Path: path,
+			Reason: "host entry point for " + native + " on github·" + string(prof.ID)}
+		steps = append(steps, syncHostShim(o, step, renderGitHubHostShim(bin, native, prof.ID), dryRun))
+	}
+	return steps
+}
+
+// renderGitHubHostShim renders bin/host/copilot-<profile> for direct GitHub Copilot ACP launches.
+func renderGitHubHostShim(bin, native string, profile route.ProfileID) []byte {
+	return fmt.Appendf(nil, shimHead+"copilot entry point for external hosts on github profile %s.\n"+
+		"cc=%s\nnative=%s\n"+
+		"if [ \"$#\" -eq 0 ] && [ ! -t 0 ] && [ ! -t 1 ]; then\n"+
+		"  set -- --acp --stdio\n"+
+		"fi\n"+
+		"if [ -f \"$native\" ] && [ -x \"$native\" ] && [ ! \"$native\" -ef \"$0\" ]; then\n"+
+		"  case \"${1:-}\" in --version|-v|version|--help|-h) exec \"$native\" \"$@\" ;; esac\n"+
+		"  exec \"$cc\" copilot --launcher \"$native\" --provider github --profile %s --direct -- \"$@\"\n"+
+		"fi\n"+
+		"exec \"$cc\" copilot --launcher --provider github --profile %s --direct -- \"$@\"\n",
+		profile, shDoubleQuote(bin), shDoubleQuote(native), profile, profile)
 }

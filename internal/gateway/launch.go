@@ -503,9 +503,10 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 
 // newLaunchTarget is the launch's target before routing: the flags' own fields with the overlays applied.
 func newLaunchTarget(ctx context.Context, agent route.AgentID, lf launchFlags) launch.Target {
+	hostServer := lf.hostServer || ((agent == route.AgentCopilot || agent == route.AgentQwen) && slices.Contains(lf.rest, "--acp"))
 	target := launch.Target{
 		Agent: agent, Model: lf.model, Effort: lf.effort, ScanGate: lf.scanGate, Args: lf.rest,
-		GUI: lf.guiKind(), HarnessEnv: loadHarnessEnv(ctx, lf.vaultPath), HostServer: lf.hostServer,
+		GUI: lf.guiKind(), HarnessEnv: loadHarnessEnv(ctx, lf.vaultPath), HostServer: hostServer,
 	}
 	applyLaunchOverlays(&target, lf.rest)
 	appendCodexOverlayFlags(&target)

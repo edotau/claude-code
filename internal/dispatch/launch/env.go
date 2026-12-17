@@ -63,7 +63,7 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 	case route.AgentCodex:
 		w = codexLaunch(codexWiring(r, a, t.GUI != ""), t)
 	case route.AgentCopilot:
-		w = copilotLaunch(copilotWiring(r, a), t, parent)
+		w = copilotLaunch(copilotWiring(r, a, t.HostDriven()), t, parent)
 	case route.AgentGemini:
 		w = geminiWiring(r, a, t.Models, t.HostDriven())
 	case route.AgentOpencode:
@@ -345,15 +345,18 @@ func codexWiring(r route.Resolved, a Access, gui bool) wiring {
 }
 
 // copilotWiring runs native GitHub sign-in directly when !ViaProxy && SignIn; otherwise sets BYOK/proxy env.
-func copilotWiring(r route.Resolved, a Access) wiring {
+func copilotWiring(r route.Resolved, a Access, hostDriven bool) wiring {
 	model := string(r.Model)
 	if !r.ViaProxy && a.SignIn {
-		w := wiring{unset: slices.Clone(routeEnv[route.AgentCopilot]), flags: []string{"--model", r.DisplayModel()}}
+		w := wiring{unset: slices.Clone(routeEnv[route.AgentCopilot])}
 		if a.Token != "" {
 			w.vars = []envVar{{"COPILOT_GITHUB_TOKEN", a.Token}}
 		}
-		if r.Effort != "" {
-			w.flags = append(w.flags, "--reasoning-effort", string(r.Effort))
+		if !hostDriven {
+			w.flags = []string{"--model", r.DisplayModel()}
+			if r.Effort != "" {
+				w.flags = append(w.flags, "--reasoning-effort", string(r.Effort))
+			}
 		}
 		return w
 	}
@@ -372,7 +375,7 @@ func copilotWiring(r route.Resolved, a Access) wiring {
 			w.unset = append(w.unset, name)
 		}
 	}
-	if r.Effort != "" {
+	if !hostDriven && r.Effort != "" {
 		w.flags = append(w.flags, "--reasoning-effort", string(r.Effort))
 	}
 	return w
