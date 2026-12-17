@@ -247,7 +247,7 @@ func joinGuideBlocks(parts ...string) string {
 }
 
 func withExtraGuidance(dec event.HookDecision, extra string, maxBytes int) event.HookDecision {
-	if extra == "" {
+	if extra == "" || (maxBytes > 0 && len(extra) > maxBytes) {
 		return dec
 	}
 	if dec.AdditionalContext == "" {
@@ -274,11 +274,19 @@ func (h *handler) renderDecision(
 	allow := event.HookDecision{Action: event.ActionAllow, Module: ModuleName}
 	more := moreLines(res.Capped)
 	block, injected := formatBlockWithScores(res.Hits, res.Budget.Bytes-len(more), pointerRule(in, promoted))
+	if more != "" && block == "" {
+		more = ""
+		block, injected = formatBlockWithScores(res.Hits, res.Budget.Bytes, pointerRule(in, promoted))
+	}
 	if block == "" || len(injected) == 0 {
 		return allow
 	}
-	h.record(window, append(slices.Clone(injected), res.Capped...), unseenPaths)
-	block = strings.TrimSuffix(block, blockClose) + more + blockClose
+	shown := injected
+	if more != "" {
+		shown = append(slices.Clone(injected), res.Capped...)
+		block = strings.TrimSuffix(block, blockClose) + more + blockClose
+	}
+	h.record(window, shown, unseenPaths)
 	items := make([]string, len(injected))
 	for i, id := range injected {
 		items[i] = string(id)
@@ -539,8 +547,7 @@ func formatBlockWithScores(hits []instruction.Hit, maxBytes int, pointer func(in
 		room := remaining - sepBytes - headerLen
 		body := hit.Section.Body
 		if pointer(hit) {
-			body = textx.Truncate(collapseSpaceHead(body, pointerChars+1), pointerChars) +
-				"\nPointer only: open " + string(hit.Section.Source) + " when the task needs this section."
+			body = "Preview: " + textx.Truncate(collapseSpaceHead(body, pointerChars+1), pointerChars)
 			hit.Cut = false
 		}
 		if len(ids) > 0 && (hit.Cut || len(body) > room) {
@@ -592,7 +599,7 @@ func moreLines(capped []instruction.SectionID) string {
 	}
 	var b strings.Builder
 	for _, source := range order {
-		fmt.Fprintf(&b, "\n[%s] %d more sections not shown; open the file when the task needs them.", source, count[source])
+		fmt.Fprintf(&b, "\n[%s] +%d sections", source, count[source])
 	}
 	return b.String()
 }

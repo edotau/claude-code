@@ -204,7 +204,9 @@ loaded itself (`InstructionsLoaded`, resolving linked-worktree paths and recordi
 `session_start` and `compact` without duplicating host-loaded rules at `SessionStart`). Every prompt keeps path and
 trigger matches in full. Word-only matches are pre-filtered at score 7 or more; when `guide` is opted into Jev
 (`claude-code gateway jev`), multi-hit lexical rows pass two-stage progressive disclosure (400 ms budget, failing open
-to 160-character pointers). `claude-code index replay` compares these policies on recorded prompts. A worker subagent
+to 160-character pointers). Previews name their source once in the header. If the omitted-section list would
+displace every hit, the hits take precedence and the omitted IDs stay eligible for later recall.
+`claude-code index replay` compares these policies on recorded prompts. A worker subagent
 gets one recall on its brief at `SubagentStart`, with section bodies; the vendor wrappers and `Explore` get none.
 
 On `UserPromptSubmit` (including Antigravity's `PreInvocation`), `guide` expands up to four `@slice:<target>` and
