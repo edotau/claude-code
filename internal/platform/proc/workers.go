@@ -8,6 +8,21 @@ import (
 
 const workerScopeEnv = "CLAUDE_CODE_WORKER_SCOPE"
 
+type workerScopeKey struct{}
+
+// WithWorkerScope carries RPC admission metadata; acquisition validates the active slot and state directory.
+func WithWorkerScope(ctx context.Context, scope string) context.Context {
+	return context.WithValue(ctx, workerScopeKey{}, scope)
+}
+
+// WorkerScope returns request-scoped admission metadata or the inherited process scope.
+func WorkerScope(ctx context.Context) string {
+	if scope, ok := ctx.Value(workerScopeKey{}).(string); ok {
+		return scope
+	}
+	return os.Getenv(workerScopeEnv)
+}
+
 // WorkerLimit is the shared active-leaf ceiling, independent of idle sessions and per-process GOMAXPROCS.
 func WorkerLimit() int {
 	return min(16, max(4, runtime.NumCPU()))

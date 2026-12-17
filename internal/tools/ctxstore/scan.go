@@ -122,6 +122,9 @@ func (s *Store) ensureOneTarget(
 		if !errors.Is(err, os.ErrNotExist) {
 			return resolvedTarget{}, nil, 0, 0, err
 		}
+		if strings.HasSuffix(target, "/") && relPath != "" {
+			relPath = strings.TrimSuffix(relPath, "/") + "/"
+		}
 		err = s.removeMissingFiles(ctx, srcWT, relPath)
 		return resolvedTarget{worktree: srcWT, path: relPath, isDir: strings.HasSuffix(target, "/")}, nil, 0, 0, err
 	}

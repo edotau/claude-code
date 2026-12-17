@@ -24,7 +24,10 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/platform/parallel"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
+
+const workerScopeHeader = "X-Claude-Code-Worker-Scope"
 
 // bridgeEnv lazily starts the loopback HTTP bridge and returns env vars for run_script children.
 func (h *Hub) bridgeEnv() ([]string, error) {
@@ -136,7 +139,8 @@ func (h *Hub) rpcHandler(token string) http.Handler {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		mux.ServeHTTP(w, r)
+		ctx := proc.WithWorkerScope(r.Context(), r.Header.Get(workerScopeHeader))
+		mux.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -258,6 +262,7 @@ func InvokeBridgeRPC(ctx context.Context, method, path string, payload any) ([]b
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set(workerScopeHeader, proc.WorkerScope(ctx))
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -293,6 +298,7 @@ def _conn():
 
 def _req(method, path, body=None):
     headers = {"Authorization": _auth, "Connection": "keep-alive"}
+    headers["X-Claude-Code-Worker-Scope"] = os.environ.get("CLAUDE_CODE_WORKER_SCOPE", "")
     data = None
     if body is not None:
         headers["Content-Type"] = "application/json"
@@ -364,12 +370,13 @@ def slice(targets=None, callers=5, max_lines=160, no_callers=False, tests=False,
         body["fixed_strings"] = bool(fixed_strings)
     return _req("POST", "/slice", body)
 
-def ctx_search(queries, paths=None, depth=None, scope="", limit=5, offset=0, reverse=False):
+def ctx_search(queries, paths=None, depth=None, scope="", limit=5, offset=0, reverse=False, delta=False):
     if isinstance(queries, str):
         queries = [queries]
     if isinstance(paths, str):
         paths = [paths]
     body = {"queries": list(queries or []), "paths": list(paths or []), "limit": limit, "offset": offset, "reverse": bool(reverse)}
+    body["delta"] = bool(delta)
     if depth is not None:
         body["depth"] = int(depth)
     if scope:
@@ -391,6 +398,7 @@ const agent = new http.Agent({ keepAlive: true, maxSockets: 8 });
 const req = (method, path, body) => new Promise((resolve, reject) => {
   const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
   const headers = { Authorization: auth };
+  headers["X-Claude-Code-Worker-Scope"] = process.env.CLAUDE_CODE_WORKER_SCOPE || "";
   if (payload) {
     headers["Content-Type"] = "application/json";
     headers["Content-Length"] = payload.length;

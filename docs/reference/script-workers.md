@@ -17,6 +17,8 @@ the same state directory. This avoids a saturated group of scripts deadlocking w
 nested harness commands. Released or reassigned generations are ignored. The marker is coordination
 metadata, not a credential. The ceiling counts independently admitted jobs; subprocesses within one
 job share its slot and can run concurrently, just as a script can launch its own parallel children.
+The Python, JavaScript and CLI bridge clients forward the scope in authenticated RPC requests. The
+server keeps it in the request context, validates it on acquisition, and never changes its process environment.
 
 Admission happens after hub path leases and process path locks. A task waiting for a path holds no
 machine slot. A mapped task acquires slots for its individual items, and its parent holds none.

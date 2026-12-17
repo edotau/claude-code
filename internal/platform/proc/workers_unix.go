@@ -26,7 +26,7 @@ func acquireWorker(ctx context.Context, stateDir string) (func(), string, error)
 		return nil, "", errors.New("proc: empty worker state directory")
 	}
 	dir := filepath.Join(stateDir, "codemode", "workers")
-	if scope := inheritedWorker(dir); scope != "" {
+	if scope := inheritedWorker(ctx, dir); scope != "" {
 		return func() {}, scope, nil
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -81,8 +81,8 @@ type workerScope struct {
 	Token string
 }
 
-func inheritedWorker(dir string) string {
-	raw := os.Getenv(workerScopeEnv)
+func inheritedWorker(ctx context.Context, dir string) string {
+	raw := WorkerScope(ctx)
 	var scope workerScope
 	if len(raw) > 4096 || json.Unmarshal([]byte(raw), &scope) != nil || len(scope.Token) < 16 || len(scope.Token) > 128 {
 		return ""
