@@ -85,8 +85,8 @@ on its process lock. A live `agents codemode --goroutines` map ran four scripts 
 `concurrency: 2` and `pool_limits: {proc: 1}`.
 
 Before adding inherited admission, uncontended acquire/release measured 14.7–15.4 microseconds,
-1,048 bytes and 12 allocations per operation across three runs. Generation recording adds a small
-write; use the benchmark command above to measure the current build. Linux and Windows results are compile
+1,048 bytes and 12 allocations per operation across three runs. With generation recording, three runs measured
+24.3–27.8 microseconds, 1,659–1,660 bytes and 23 allocations per operation. Linux and Windows results are compile
 checks, not execution or cross-process fairness measurements.
 
 Consumer checks passed all 20 VS Code agent-view tests and parsed dashboard JSON. The isolated
