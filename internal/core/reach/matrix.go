@@ -226,7 +226,7 @@ func (c Check) Complete() error {
 	case CheckOK:
 		statusOK = okCall && c.ErrorKind == ""
 	case CheckFail:
-		statusOK = !okCall && c.ErrorKind != ""
+		statusOK = c.ErrorKind != ""
 	case CheckUntested:
 		statusOK = c.HTTPStatus == 0 && c.ErrorKind != ""
 	}

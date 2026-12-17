@@ -7,8 +7,37 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 )
+
+func TestGatewayBudgetHoldKeepsServingAndOtherPrincipalLive(t *testing.T) {
+	tr, err := NewTracker("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	login := route.ProviderDatabricks.Login("dev")
+	if err := tr.RecordSurfaceQuotaExhausted(login, reach.AuthM2M, route.SurfaceGateway, "", time.Time{}, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, cell := range []struct {
+		auth    reach.AuthKind
+		surface route.Surface
+		want    bool
+	}{{reach.AuthM2M, route.SurfaceGateway, false}, {reach.AuthM2M, route.SurfaceServing, true},
+		{reach.AuthOAuth, route.SurfaceGateway, true}, {reach.AuthOAuth, route.SurfaceServing, true}} {
+		if got, _ := tr.AvailableSurface(login, cell.auth, cell.surface, "claude-haiku-5-5", now); got != cell.want {
+			t.Fatalf("%s/%s availability = %v, want %v", cell.auth, cell.surface, got, cell.want)
+		}
+	}
+	if err := tr.RecordSurfaceSuccess(login, reach.AuthM2M, route.SurfaceServing, "claude-haiku-5-5", now); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := tr.AvailableSurface(login, reach.AuthM2M, route.SurfaceGateway, "claude-haiku-5-5", now); got {
+		t.Fatal("serving success cleared the gateway spend limit")
+	}
+}
 
 func TestRecordAndExpiration(t *testing.T) {
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)

@@ -66,6 +66,7 @@ type discoverCaller struct {
 	wires     map[route.ModelID]route.Wire
 	gw        *gatewayGroup
 	vaultPath string
+	timeout   time.Duration
 }
 
 func discoverMode(full bool) string {
@@ -77,6 +78,8 @@ func discoverMode(full bool) string {
 
 type discoverArgs struct {
 	provider, profile, group, format string
+	model, auth                      string
+	timeout                          time.Duration
 	full, every, stream              bool
 }
 
@@ -85,7 +88,11 @@ func execGatewayDiscover(ctx context.Context, a discoverArgs, streams verb.IO) i
 		fmt.Fprintf(streams.Err, "claude-code gateway discover: %v\n", err)
 		return verb.ExitUsage
 	}
-	opt := discoverOpts{mode: discoverMode(a.full), all: a.every}
+	if err := validateDiscoverScope(a); err != nil {
+		return verb.FailRuntime(streams, "gateway discover", err)
+	}
+	opt := discoverOpts{mode: discoverMode(a.full), all: a.every, model: route.ModelID(a.model),
+		auth: reach.AuthKind(a.auth), timeout: a.timeout}
 	if verb.StreamEnabled(a.stream) {
 		opt.progress = streams.Err
 	}
@@ -173,6 +180,9 @@ func mergeCallCounts(dst, src map[string]*callCounts) {
 // discoverOpts controls mode, freshness bypass, optional vault/principal scoping, and live progress output.
 type discoverOpts struct {
 	mode              string
+	model             route.ModelID
+	auth              reach.AuthKind
+	timeout           time.Duration
 	all               bool
 	vaultPath         string
 	allowedPrincipals map[route.ProfileID]map[reach.AuthKind]bool
@@ -219,15 +229,12 @@ func prepareDiscover(
 	if err != nil {
 		return nil, err
 	}
+	if err := scopeDiscoverAuth(&in, opt.auth); err != nil {
+		return nil, err
+	}
 	effGroup := group
 	if provider == route.ProviderAIGateway {
 		effGroup = discoverGateway
-	}
-	listed := slices.Clone(in.Models)
-	if opt.mode == discoverSubset && effGroup != discoverGateway {
-		if in.Models = catalogSubset(in.Models, cat); len(in.Models) == 0 {
-			return nil, errors.New("no catalog model is named by any profile listing")
-		}
 	}
 	acq := opt.acq
 	if acq == nil {
@@ -238,13 +245,9 @@ func prepareDiscover(
 	if err != nil {
 		return nil, err
 	}
-	if effGroup == discoverGateway {
-		listed = slices.Clone(in.Models)
-	}
-	if opt.mode == discoverSubset && effGroup == discoverGateway && cat != nil {
-		if in.Models = gatewayCatalogSubset(in.Models, cat); len(in.Models) == 0 {
-			return nil, errors.New("no catalog model is named by the gateway listing")
-		}
+	listed := slices.Clone(in.Models)
+	if err := scopeDiscoverInput(&in, effGroup, cat, opt); err != nil {
+		return nil, err
 	}
 	up, err := upstream.NewCaller(upstream.Options{
 		Creds: lazy, Forget: lazy.Forget, ForgetAuth: lazy.ForgetAuth, Profiles: reg,
@@ -254,7 +257,7 @@ func prepareDiscover(
 	}
 	caller := &discoverCaller{
 		reg: reg, lazy: lazy, up: up, lists: lists,
-		wires: listedWires(reg, in, lists), gw: gw, vaultPath: opt.vaultPath,
+		wires: listedWires(reg, in, lists), gw: gw, vaultPath: opt.vaultPath, timeout: opt.timeout,
 	}
 	return &discoverRun{in: in, listed: listed, group: effGroup, caller: caller}, nil
 }
@@ -343,7 +346,7 @@ func discoverCallbacks(
 ) (inventory.Options, func(reach.Check) error) {
 	total, done := 0, 0
 	iopt := inventory.Options{
-		AllVersions: opt.mode == discoverSubset,
+		AllVersions: true,
 		Skip:        skipFresh(opt, stored, counts, time.Now()),
 		OnStart: func(n int) {
 			total = n
@@ -468,7 +471,10 @@ func listedWires(
 
 func filterDiscoverRows(rows []reach.Check, in reach.MatrixInput, group string) []reach.Check {
 	return slices.DeleteFunc(rows, func(c reach.Check) bool {
-		return !coversProfile(in, c.Cell) || !coversGroup(group, c.Cell)
+		return !coversProfile(in, c.Cell) || !coversGroup(group, c.Cell) || !slices.ContainsFunc(in.Models,
+			func(id route.ModelID) bool {
+				return strings.TrimPrefix(string(id), gatewayServedPrefix) == string(c.Cell.Model)
+			})
 	})
 }
 
@@ -675,8 +681,10 @@ func (d *discoverCaller) target(
 	return StampResolved(d.reg, r), nil
 }
 
-// send posts one minimal request; the status is the upstream's, or 0 with kind "transport".
+// send bounds one inference request and preserves its HTTP status even when the response cannot verify a model.
 func (d *discoverCaller) send(ctx context.Context, target route.Resolved, served route.ModelID) (int, string) {
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(d.timeout, 30*time.Second))
+	defer cancel()
 	target.Model = served
 	resp, err := d.up.Do(ctx, upstream.Request{Target: target, Body: minimalBody(target.Wire, served)})
 	if err != nil {
@@ -684,10 +692,13 @@ func (d *discoverCaller) send(ctx context.Context, target route.Resolved, served
 		if errors.As(err, &ce) && ce.StatusCode != 0 {
 			return ce.StatusCode, cmp.Or(ce.Reason, string(ce.Kind))
 		}
-		return 0, "transport"
+		return 0, string(inventory.ClassifyTransport(err))
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, probeBodyLimit+1))
 	_ = resp.Body.Close()
+	if ok, _ := decodesOnWire(target.Wire, body, readErr); !ok {
+		return resp.StatusCode, "invalid_response"
+	}
 	return resp.StatusCode, ""
 }
 

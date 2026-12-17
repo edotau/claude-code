@@ -138,7 +138,7 @@ func buildCheck(cell reach.Cell, res CallResult) reach.Check {
 	switch {
 	case res.Untested:
 		chk.Status, chk.HTTPStatus = reach.CheckUntested, 0
-	case res.HTTPStatus >= 200 && res.HTTPStatus < 300:
+	case res.HTTPStatus >= 200 && res.HTTPStatus < 300 && res.ErrorKind == "":
 		chk.Status, chk.ErrorKind = reach.CheckOK, ""
 	default:
 		chk.Status = reach.CheckFail

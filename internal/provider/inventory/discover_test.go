@@ -15,6 +15,18 @@ import (
 
 type stubCaller func(context.Context, reach.Cell) (CallResult, error)
 
+func TestInvalidResponseRetainsHTTPWithoutVerification(t *testing.T) {
+	cell := testMatrixInput().Cells()[0]
+	row := buildCheck(cell, CallResult{Served: "databricks-" + cell.Model, Wire: route.WireAnthropic,
+		Endpoint: cell.Host + "/serving-endpoints", HTTPStatus: 200, ErrorKind: "invalid_response"})
+	if row.Status != reach.CheckFail || row.HTTPStatus != 200 || row.ErrorKind != "invalid_response" {
+		t.Fatalf("invalid response became verified: %+v", row)
+	}
+	if err := row.Complete(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (f stubCaller) Call(ctx context.Context, cell reach.Cell) (CallResult, error) {
 	return f(ctx, cell)
 }

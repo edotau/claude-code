@@ -20,6 +20,7 @@ import (
 	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/proxy/dialect"
+	"github.com/edotau/claude-code/internal/proxy/msg"
 	"github.com/edotau/claude-code/internal/proxy/upstream"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -34,6 +35,7 @@ type prober struct {
 	reg  *registry.Registry
 	up   *upstream.Caller
 	wire route.Wire
+	auth reach.AuthKind
 }
 
 func runGatewayProbe(ctx context.Context, args []string, streams verb.IO) int {
@@ -43,6 +45,7 @@ func runGatewayProbe(ctx context.Context, args []string, streams verb.IO) int {
 	profile := fs.String("profile", "", "workspace profile (dev/qa/prod; default: first enabled Databricks workspace)")
 	model := fs.String("model", "", "plain model id to call once on each side")
 	wire := fs.String("wire", "", "force one wire on both sides (openai|anthropic|responses|gemini); default: each listing's")
+	authKind := fs.String("auth", "", "exact principal for both surfaces (m2m|oauth|pat)")
 	timeout := fs.Duration("timeout", 30*time.Second, "time limit of each request")
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(gatewayProbeLine))
@@ -52,21 +55,15 @@ func runGatewayProbe(ctx context.Context, args []string, streams verb.IO) int {
 	if code := verb.CheckTextJSON(streams, "gateway probe", pos, *format); code != -1 {
 		return code
 	}
-	switch {
-	case route.ProviderID(*provider) != route.ProviderAIGateway:
-		fmt.Fprintf(streams.Err, "claude-code gateway probe: --provider must be %s, not %q\n", route.ProviderAIGateway, *provider)
-		return verb.ExitUsage
-	case strings.TrimSpace(*model) == "":
-		fmt.Fprintln(streams.Err, "claude-code gateway probe: --model is required")
-		return verb.ExitUsage
-	case *wire != "" && !route.Wire(*wire).Valid():
-		fmt.Fprintf(streams.Err, "claude-code gateway probe: --wire %q is not a wire\n", *wire)
+	if err := validateProbeArgs(*provider, *model, *wire, *authKind, *timeout); err != nil {
+		fmt.Fprintf(streams.Err, "claude-code gateway probe: %v\n", err)
 		return verb.ExitUsage
 	}
 	p, err := newProber(ctx, route.Wire(*wire))
 	if err != nil {
 		return verb.FailRuntime(streams, "gateway probe", err)
 	}
+	p.auth = reach.AuthKind(*authKind)
 	report, err := p.run(ctx, route.ProfileID(*profile), route.ModelID(strings.TrimSpace(*model)), *timeout)
 	if err != nil {
 		return verb.FailRuntime(streams, "gateway probe", err)
@@ -135,11 +132,7 @@ func (p *prober) gatewaySide(
 	ctx context.Context, gwProv route.ProviderID, gwProfile route.ProfileID, model route.ModelID,
 ) (reach.ProbeSide, *route.Resolved) {
 	spec, prof, _ := p.reg.Profile(gwProv, gwProfile)
-	principals := prof.Principals(spec)
-	effProf := prof
-	if len(principals) > 0 {
-		effProf = principals[0]
-	}
+	effProf := p.principal(spec, prof)
 	host := cmp.Or(effProf.WorkspaceHost, effProf.Endpoint.Host)
 	au := spec.EffectiveAuth(effProf)
 	authKind := reach.AuthKind(cmp.Or(string(effProf.Auth), au.Kind))
@@ -203,6 +196,7 @@ func (p *prober) servingSide(src route.ProfileID, model route.ModelID, gwWire ro
 		return side, nil
 	}
 	login := route.ProviderDatabricks.Login(src)
+	prof = p.principal(spec, prof)
 	entry, _ := dbxServedCache().Entry(string(login))
 	side.Cell.Host = cmp.Or(prof.WorkspaceHost, entry.Host)
 	side.Cell.Auth = reach.AuthKind(spec.EffectiveAuth(prof).Kind)
@@ -219,6 +213,7 @@ func (p *prober) servingSide(src route.ProfileID, model route.ModelID, gwWire ro
 	}
 	target := StampResolved(p.reg, route.Resolved{
 		Provider: route.ProviderDatabricks, Profile: src, Login: login,
+		Auth:  string(side.Cell.Auth),
 		Model: side.Served, Served: side.Served, Wire: side.Wire,
 	})
 	side.Endpoint, _ = registry.Endpoint(target, spec, prof)
@@ -284,7 +279,7 @@ func (p *prober) send(ctx context.Context, target route.Resolved, side *reach.Pr
 		}
 		return
 	}
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, probeBodyLimit))
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, probeBodyLimit+1))
 	_ = resp.Body.Close()
 	clock.fill(side, time.Now())
 	side.HTTPStatus, side.Reachable, side.ErrorKind = resp.StatusCode, true, ""
@@ -294,14 +289,21 @@ func (p *prober) send(ctx context.Context, target route.Resolved, side *reach.Pr
 // decodesOnWire reports whether a 2xx body parses with the wire's own codec, the one the proxy would use.
 func decodesOnWire(wire route.Wire, body []byte, readErr error) (bool, string) {
 	if readErr != nil {
-		return false, "read body: " + readErr.Error()
+		return false, "response body read failed"
+	}
+	if len(body) > probeBodyLimit {
+		return false, "response body exceeds probe limit"
 	}
 	codec, err := dialect.DefaultRegistry().For(wire)
 	if err != nil {
 		return false, err.Error()
 	}
-	if _, _, err := codec.DecodeResponse(body); err != nil {
-		return false, err.Error()
+	resp, _, err := codec.DecodeResponse(body)
+	if err != nil {
+		return false, "response does not decode on requested wire"
+	}
+	if resp.StopReason == msg.StopError || len(resp.Parts) == 0 {
+		return false, "response has no successful inference output"
 	}
 	return true, ""
 }

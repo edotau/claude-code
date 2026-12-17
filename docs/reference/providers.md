@@ -208,6 +208,20 @@ host (`databricks:gateway:<host>`). `--provider ai-gateway` is accepted as a sel
 gateway`, and `internal/gateway/verified.go` normalizes legacy `ai-gateway·gw-<profile>` and SP section rows onto their
 workspace profile automatically.
 
+`gateway models --discover --full` checks every listed version, including older models outside the catalog.
+For a bounded repair, use `--model <exact-plain-id> --profile <workspace> --auth m2m|oauth|pat --timeout 25s`.
+The model must appear in that surface's listing; aliases and replacement models are not substituted. `--all`
+rechecks fresh rows. Each inference request defaults to a 30-second deadline. A successful check requires a bounded,
+decodable response with inference output; empty, malformed, failed, oversized, or interrupted 2xx responses are
+stored as `fail/invalid_response` with their observed HTTP status. Listings alone never create verified rows.
+
+On 2026-12-17, the six older listed models (`claude-opus-4-1`, `claude-opus-4-5`, `claude-opus-4-6`,
+`claude-sonnet-4-5`, `gpt-5-1`, `gpt-5-2`) completed serving inference on dev/qa/prod with both M2M and OAuth.
+All six also completed small Pi and OpenCode requests through the canonical launchers and loopback proxy.
+Gateway returned `403/budget_exceeded` on all six workspace/principal cells while paired serving requests succeeded;
+the existing $100 monthly limits remain unchanged. This is external quota unavailability, not a missing grant or
+a verified Gateway route. See [sanitized route evidence](../evidence/2026-12-17-databricks-routes.json).
+
 ## Resolving a request (`internal/provider/routing/pick`)
 
 `pick.Plan` is the one planner for both `gateway resolve` previews and dispatch; it does no I/O and reads no clock.
@@ -413,7 +427,7 @@ claude-code gateway models [--provider P] [--profile P] [--group tier] [--format
 claude-code gateway resolve <agent> [--provider P] [--profile P] [--model M] [--runner R] [--tier T]
   [--account A] [--auth KIND] [--surface S] [--oauth] [--apikey] [--verbose]
   [--effort E] [--pool P] [--fallback none|pin|pool|agents|all] [--direct] [--task "..."] [--format text|json]
-claude-code gateway probe --provider ai-gateway --model M [--profile P] [--wire W] [--timeout 30s]
+claude-code gateway probe --provider ai-gateway --model M [--profile P] [--auth m2m|oauth|pat] [--wire W] [--timeout 30s]
   [--format text|json]
 claude-code gateway ultra-rotate [--tier standard|deep|frontier] [--no-databricks]
   [--no-offset-gemini] [--gemini-api] [--dry-run] [--format text|json]
@@ -431,4 +445,6 @@ HTTP status, connection setup (`connect_ms`), time to first byte and total laten
 whether the body decodes with the wire's codec (`reach.ProbeReport`, schema 1). It stores nothing itself: no
 `reach.db`, quota or ledger row, and it reads listings from cache only. It acquires the credential through the usual
 path (`internal/provider/auth`), which may cache a minted token in the vault. Findings exit 0; `--wire` forces one
-wire on both sides, and without it a model no listing names is shown as `not listed` and is not called.
+wire on both sides, and without it a model no listing names is shown as `not listed` and is not called. `--auth`
+selects the same exact principal on both surfaces; the default is the workspace's first principal (normally M2M).
+`decodes` also requires inference output and rejects response-level failures, so a 2xx status alone is insufficient.

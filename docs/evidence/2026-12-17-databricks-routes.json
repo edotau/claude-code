@@ -1,0 +1,898 @@
+{
+  "schema": 1,
+  "observed_date_utc": "2026-12-17",
+  "scope": "Bounded route inference, not coding accuracy or full tools/hooks portability",
+  "limits": {
+    "raw_inference_timeout_seconds": 25,
+    "runner_process_timeout_seconds": 50,
+    "inference_tokens_per_raw_request": 16,
+    "retries": 0
+  },
+  "canonical_setup": {
+    "auth": "existing vault-backed Databricks profiles; no exported secret files",
+    "discovery": "existing gateway upstream caller and reach.db",
+    "pi": "claude-code pi via existing proxy; tools/extensions disabled for inference only",
+    "opencode": "claude-code opencode --provider databricks --profile dev --auth m2m via existing proxy",
+    "installation_changed": false,
+    "budget_changed": false
+  },
+  "serving_discovery": [
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-opus-4-1",
+      "checked_at": "2026-12-17T04:22:43.117258Z",
+      "provider": "databricks",
+      "profile": "dev",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "claude-opus-4-1"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-opus-4-1",
+      "checked_at": "2026-12-17T04:22:45.415631Z",
+      "provider": "databricks",
+      "profile": "dev",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "claude-opus-4-1"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-opus-4-5",
+      "checked_at": "2026-12-17T04:22:46.613881Z",
+      "provider": "databricks",
+      "profile": "dev",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "claude-opus-4-5"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-opus-4-5",
+      "checked_at": "2026-12-17T04:22:46.662505Z",
+      "provider": "databricks",
+      "profile": "dev",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "claude-opus-4-5"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-opus-4-6",
+      "checked_at": "2026-12-17T04:22:48.283388Z",
+      "provider": "databricks",
+      "profile": "dev",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "claude-opus-4-6"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-opus-4-6",
+      "checked_at": "2026-12-17T04:22:48.021234Z",
+      "provider": "databricks",
+      "profile": "dev",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "claude-opus-4-6"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-sonnet-4-5",
+      "checked_at": "2026-12-17T04:22:49.306869Z",
+      "provider": "databricks",
+      "profile": "dev",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "claude-sonnet-4-5"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-sonnet-4-5",
+      "checked_at": "2026-12-17T04:22:49.357637Z",
+      "provider": "databricks",
+      "profile": "dev",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "claude-sonnet-4-5"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "openai",
+      "served": "databricks-gpt-5-1",
+      "checked_at": "2026-12-17T04:22:50.3961Z",
+      "provider": "databricks",
+      "profile": "dev",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "gpt-5-1"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "openai",
+      "served": "databricks-gpt-5-1",
+      "checked_at": "2026-12-17T04:22:50.433717Z",
+      "provider": "databricks",
+      "profile": "dev",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "gpt-5-1"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "openai",
+      "served": "databricks-gpt-5-2",
+      "checked_at": "2026-12-17T04:22:51.36387Z",
+      "provider": "databricks",
+      "profile": "dev",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "gpt-5-2"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "openai",
+      "served": "databricks-gpt-5-2",
+      "checked_at": "2026-12-17T04:22:51.36387Z",
+      "provider": "databricks",
+      "profile": "dev",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "gpt-5-2"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-opus-4-1",
+      "checked_at": "2026-12-17T04:22:53.760458Z",
+      "provider": "databricks",
+      "profile": "qa",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "claude-opus-4-1"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-opus-4-1",
+      "checked_at": "2026-12-17T04:22:56.857038Z",
+      "provider": "databricks",
+      "profile": "qa",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "claude-opus-4-1"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-opus-4-5",
+      "checked_at": "2026-12-17T04:22:57.925301Z",
+      "provider": "databricks",
+      "profile": "qa",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "claude-opus-4-5"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-opus-4-5",
+      "checked_at": "2026-12-17T04:22:57.984132Z",
+      "provider": "databricks",
+      "profile": "qa",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "claude-opus-4-5"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-opus-4-6",
+      "checked_at": "2026-12-17T04:22:59.278021Z",
+      "provider": "databricks",
+      "profile": "qa",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "claude-opus-4-6"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-opus-4-6",
+      "checked_at": "2026-12-17T04:22:59.79071Z",
+      "provider": "databricks",
+      "profile": "qa",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "claude-opus-4-6"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-sonnet-4-5",
+      "checked_at": "2026-12-17T04:23:00.799881Z",
+      "provider": "databricks",
+      "profile": "qa",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "claude-sonnet-4-5"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-sonnet-4-5",
+      "checked_at": "2026-12-17T04:23:01.051911Z",
+      "provider": "databricks",
+      "profile": "qa",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "claude-sonnet-4-5"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "openai",
+      "served": "databricks-gpt-5-1",
+      "checked_at": "2026-12-17T04:23:01.863067Z",
+      "provider": "databricks",
+      "profile": "qa",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "gpt-5-1"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "openai",
+      "served": "databricks-gpt-5-1",
+      "checked_at": "2026-12-17T04:23:01.832164Z",
+      "provider": "databricks",
+      "profile": "qa",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "gpt-5-1"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "openai",
+      "served": "databricks-gpt-5-2",
+      "checked_at": "2026-12-17T04:23:04.757991Z",
+      "provider": "databricks",
+      "profile": "qa",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "gpt-5-2"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "openai",
+      "served": "databricks-gpt-5-2",
+      "checked_at": "2026-12-17T04:23:02.832977Z",
+      "provider": "databricks",
+      "profile": "qa",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "gpt-5-2"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-opus-4-1",
+      "checked_at": "2026-12-17T04:23:10.513782Z",
+      "provider": "databricks",
+      "profile": "prod",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "claude-opus-4-1"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-opus-4-1",
+      "checked_at": "2026-12-17T04:23:11.40651Z",
+      "provider": "databricks",
+      "profile": "prod",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "claude-opus-4-1"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-opus-4-5",
+      "checked_at": "2026-12-17T04:23:12.712286Z",
+      "provider": "databricks",
+      "profile": "prod",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "claude-opus-4-5"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-opus-4-5",
+      "checked_at": "2026-12-17T04:23:12.546119Z",
+      "provider": "databricks",
+      "profile": "prod",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "claude-opus-4-5"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-opus-4-6",
+      "checked_at": "2026-12-17T04:23:14.076206Z",
+      "provider": "databricks",
+      "profile": "prod",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "claude-opus-4-6"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-opus-4-6",
+      "checked_at": "2026-12-17T04:23:14.072092Z",
+      "provider": "databricks",
+      "profile": "prod",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "claude-opus-4-6"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-sonnet-4-5",
+      "checked_at": "2026-12-17T04:23:15.146479Z",
+      "provider": "databricks",
+      "profile": "prod",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "claude-sonnet-4-5"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-sonnet-4-5",
+      "checked_at": "2026-12-17T04:23:15.196967Z",
+      "provider": "databricks",
+      "profile": "prod",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "claude-sonnet-4-5"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "openai",
+      "served": "databricks-gpt-5-1",
+      "checked_at": "2026-12-17T04:23:16.139927Z",
+      "provider": "databricks",
+      "profile": "prod",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "gpt-5-1"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "openai",
+      "served": "databricks-gpt-5-1",
+      "checked_at": "2026-12-17T04:23:16.139902Z",
+      "provider": "databricks",
+      "profile": "prod",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "gpt-5-1"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "openai",
+      "served": "databricks-gpt-5-2",
+      "checked_at": "2026-12-17T04:23:17.184432Z",
+      "provider": "databricks",
+      "profile": "prod",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "gpt-5-2"
+    },
+    {
+      "status": "ok",
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "openai",
+      "served": "databricks-gpt-5-2",
+      "checked_at": "2026-12-17T04:23:17.722987Z",
+      "provider": "databricks",
+      "profile": "prod",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "gpt-5-2"
+    }
+  ],
+  "runners": [
+    {
+      "runner": "pi",
+      "model": "claude-opus-4-1",
+      "exit_code": 0,
+      "status": "ok",
+      "answer": "OK",
+      "reported_models": [
+        "claude-opus-4-1"
+      ],
+      "seconds": 5.8
+    },
+    {
+      "runner": "opencode",
+      "model": "claude-opus-4-1",
+      "exit_code": 0,
+      "status": "ok",
+      "answer": "OK",
+      "reported_models": [],
+      "seconds": 18.95
+    },
+    {
+      "runner": "pi",
+      "model": "claude-opus-4-5",
+      "exit_code": 0,
+      "status": "ok",
+      "answer": "OK",
+      "reported_models": [
+        "claude-opus-4-5"
+      ],
+      "seconds": 1.21
+    },
+    {
+      "runner": "opencode",
+      "model": "claude-opus-4-5",
+      "exit_code": 0,
+      "status": "ok",
+      "answer": "OK",
+      "reported_models": [],
+      "seconds": 2.26
+    },
+    {
+      "runner": "pi",
+      "model": "claude-opus-4-6",
+      "exit_code": 0,
+      "status": "ok",
+      "answer": "OK",
+      "reported_models": [
+        "claude-opus-4-6"
+      ],
+      "seconds": 1.37
+    },
+    {
+      "runner": "opencode",
+      "model": "claude-opus-4-6",
+      "exit_code": 0,
+      "status": "ok",
+      "answer": "OK",
+      "reported_models": [],
+      "seconds": 2.43
+    },
+    {
+      "runner": "pi",
+      "model": "claude-sonnet-4-5",
+      "exit_code": 0,
+      "status": "ok",
+      "answer": "OK",
+      "reported_models": [
+        "claude-sonnet-4-5"
+      ],
+      "seconds": 1.22
+    },
+    {
+      "runner": "opencode",
+      "model": "claude-sonnet-4-5",
+      "exit_code": 0,
+      "status": "ok",
+      "answer": "OK",
+      "reported_models": [],
+      "seconds": 3.0
+    },
+    {
+      "runner": "pi",
+      "model": "gpt-5-1",
+      "exit_code": 0,
+      "status": "ok",
+      "answer": "OK",
+      "reported_models": [
+        "gpt-5-1"
+      ],
+      "seconds": 0.84
+    },
+    {
+      "runner": "opencode",
+      "model": "gpt-5-1",
+      "exit_code": 0,
+      "status": "ok",
+      "answer": "OK",
+      "reported_models": [],
+      "seconds": 2.14
+    },
+    {
+      "runner": "pi",
+      "model": "gpt-5-2",
+      "exit_code": 0,
+      "status": "ok",
+      "answer": "OK",
+      "reported_models": [
+        "gpt-5-2"
+      ],
+      "seconds": 0.73
+    },
+    {
+      "runner": "opencode",
+      "model": "gpt-5-2",
+      "exit_code": 0,
+      "status": "ok",
+      "answer": "OK",
+      "reported_models": [],
+      "seconds": 1.66
+    }
+  ],
+  "runner_controls": [
+    {
+      "runner": "pi",
+      "model": "claude-haiku-5-5",
+      "exit_code": 0,
+      "status": "ok",
+      "answer": "OK",
+      "reported_models": [
+        "claude-haiku-5-5"
+      ],
+      "seconds": 1.32
+    },
+    {
+      "runner": "opencode",
+      "model": "claude-haiku-5-5",
+      "exit_code": 0,
+      "status": "ok",
+      "answer": "OK",
+      "reported_models": [],
+      "seconds": 2.52
+    },
+    {
+      "runner": "pi",
+      "model": "route-negative-control-does-not-exist",
+      "exit_code": 0,
+      "status": "failed",
+      "answer": "",
+      "reported_models": [
+        "route-negative-control-does-not-exist"
+      ],
+      "seconds": 0.29,
+      "event_types": [
+        "session",
+        "agent_start",
+        "turn_start",
+        "message_start",
+        "message_end",
+        "message_start",
+        "message_end",
+        "message_start",
+        "message_end",
+        "turn_end",
+        "agent_end",
+        "agent_settled"
+      ],
+      "error": "Warning: Model \"route-negative-control-does-not-exist\" not found for provider \"anthropic-databricks\". Using custom model id.\n",
+      "expected_status": "failed",
+      "control_passed": true
+    },
+    {
+      "runner": "opencode",
+      "model": "route-negative-control-does-not-exist",
+      "exit_code": 1,
+      "status": "failed",
+      "answer": "",
+      "reported_models": [],
+      "seconds": 0.02,
+      "event_types": [],
+      "error": "claude-code opencode: no route for opencode on databricks\u00b7dev: requested model is not served: \"route-negative-control-does-not-exist\"; nearest served IDs: qwen3-next-80b-a3b-instruct, claude-sonnet-4-5, claude-sonnet-4-6\n",
+      "expected_status": "failed",
+      "control_passed": true
+    }
+  ],
+  "gateway_paired_probes": [
+    {
+      "http_status": 403,
+      "error_kind": "budget_exceeded",
+      "wire": "anthropic",
+      "served": "system.ai.claude-haiku-5-5",
+      "reachable": false,
+      "decodes": false,
+      "provider": "databricks",
+      "profile": "dev",
+      "auth": "m2m",
+      "group": "gateway",
+      "model": "claude-haiku-5-5",
+      "checked_at": "2026-12-17T04:24:36.540639Z"
+    },
+    {
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-haiku-5-5",
+      "reachable": true,
+      "decodes": true,
+      "provider": "databricks",
+      "profile": "dev",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "claude-haiku-5-5",
+      "checked_at": "2026-12-17T04:24:36.540639Z"
+    },
+    {
+      "http_status": 403,
+      "error_kind": "budget_exceeded",
+      "wire": "anthropic",
+      "served": "system.ai.claude-haiku-5-5",
+      "reachable": false,
+      "decodes": false,
+      "provider": "databricks",
+      "profile": "dev",
+      "auth": "oauth",
+      "group": "gateway",
+      "model": "claude-haiku-5-5",
+      "checked_at": "2026-12-17T04:24:38.081607Z"
+    },
+    {
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-haiku-5-5",
+      "reachable": true,
+      "decodes": true,
+      "provider": "databricks",
+      "profile": "dev",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "claude-haiku-5-5",
+      "checked_at": "2026-12-17T04:24:38.081607Z"
+    },
+    {
+      "http_status": 403,
+      "error_kind": "budget_exceeded",
+      "wire": "anthropic",
+      "served": "system.ai.claude-haiku-5-5",
+      "reachable": false,
+      "decodes": false,
+      "provider": "databricks",
+      "profile": "qa",
+      "auth": "m2m",
+      "group": "gateway",
+      "model": "claude-haiku-5-5",
+      "checked_at": "2026-12-17T04:24:39.85975Z"
+    },
+    {
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-haiku-5-5",
+      "reachable": true,
+      "decodes": true,
+      "provider": "databricks",
+      "profile": "qa",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "claude-haiku-5-5",
+      "checked_at": "2026-12-17T04:24:39.85975Z"
+    },
+    {
+      "http_status": 403,
+      "error_kind": "budget_exceeded",
+      "wire": "anthropic",
+      "served": "system.ai.claude-haiku-5-5",
+      "reachable": false,
+      "decodes": false,
+      "provider": "databricks",
+      "profile": "qa",
+      "auth": "oauth",
+      "group": "gateway",
+      "model": "claude-haiku-5-5",
+      "checked_at": "2026-12-17T04:24:44.495945Z"
+    },
+    {
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-haiku-5-5",
+      "reachable": true,
+      "decodes": true,
+      "provider": "databricks",
+      "profile": "qa",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "claude-haiku-5-5",
+      "checked_at": "2026-12-17T04:24:44.495945Z"
+    },
+    {
+      "http_status": 403,
+      "error_kind": "budget_exceeded",
+      "wire": "anthropic",
+      "served": "system.ai.claude-haiku-5-5",
+      "reachable": false,
+      "decodes": false,
+      "provider": "databricks",
+      "profile": "prod",
+      "auth": "m2m",
+      "group": "gateway",
+      "model": "claude-haiku-5-5",
+      "checked_at": "2026-12-17T04:24:47.051102Z"
+    },
+    {
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-haiku-5-5",
+      "reachable": true,
+      "decodes": true,
+      "provider": "databricks",
+      "profile": "prod",
+      "auth": "m2m",
+      "group": "serving",
+      "model": "claude-haiku-5-5",
+      "checked_at": "2026-12-17T04:24:47.051102Z"
+    },
+    {
+      "http_status": 403,
+      "error_kind": "budget_exceeded",
+      "wire": "anthropic",
+      "served": "system.ai.claude-haiku-5-5",
+      "reachable": false,
+      "decodes": false,
+      "provider": "databricks",
+      "profile": "prod",
+      "auth": "oauth",
+      "group": "gateway",
+      "model": "claude-haiku-5-5",
+      "checked_at": "2026-12-17T04:24:48.475338Z"
+    },
+    {
+      "http_status": 200,
+      "error_kind": "",
+      "wire": "anthropic",
+      "served": "databricks-claude-haiku-5-5",
+      "reachable": true,
+      "decodes": true,
+      "provider": "databricks",
+      "profile": "prod",
+      "auth": "oauth",
+      "group": "serving",
+      "model": "claude-haiku-5-5",
+      "checked_at": "2026-12-17T04:24:48.475338Z"
+    }
+  ],
+  "budget_status": {
+    "http_status": 200,
+    "threshold_usd": "100",
+    "period": "MONTH",
+    "scope": "PER_USER",
+    "spend_usd": {
+      "dev_m2m": "101.97574",
+      "qa_m2m": "100.0195",
+      "prod_m2m": "100.14225",
+      "oauth_same_user_all_profiles": "101.37265"
+    },
+    "result": "external quota unavailable; owner requires existing limit unchanged"
+  },
+  "raw_direct_controls": {
+    "six_models_profiles": [
+      "dev",
+      "qa",
+      "prod"
+    ],
+    "auth": [
+      "m2m",
+      "oauth"
+    ],
+    "target_model_successes": 36,
+    "claude_wire": "anthropic",
+    "gpt_wire": "responses",
+    "positive_control": "claude-haiku-5-5",
+    "positive_successes": 6,
+    "negative_control": "route-negative-control-does-not-exist",
+    "negative_http_status": 400,
+    "negative_rejections": 6
+  },
+  "persisted_gateway_failures": {
+    "model": "claude-haiku-5-5",
+    "profiles": [
+      "dev",
+      "qa",
+      "prod"
+    ],
+    "auth": [
+      "m2m",
+      "oauth"
+    ],
+    "count": 6,
+    "http_status": 403,
+    "error_kind": "budget_exceeded",
+    "status": "fail"
+  },
+  "validation": [
+    "go build ./...",
+    "go vet ./...",
+    "claude-code graph check: clean, 0 violations, 0 waived",
+    "go test -race ./internal/gateway ./internal/provider/... ./internal/core/reach ./internal/proxy/upstream ./internal/proxy/ladder"
+  ]
+}

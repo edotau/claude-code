@@ -40,3 +40,11 @@ func TestWirePathAndClassify(t *testing.T) {
 		t.Fatal("AsCallError did not classify generic transport error")
 	}
 }
+
+func TestGatewaySpendLimitIsQuotaRatherThanAuth(t *testing.T) {
+	body := []byte(`{"error_code":"PERMISSION_DENIED","message":"Budget \"monthly\" has reached its limit of $100."}`)
+	got := Classify(http.StatusForbidden, body, nil, time.Now())
+	if got.Kind != ErrQuota || got.Reason != ReasonBudgetExceeded || !got.Holds() {
+		t.Fatalf("spend limit classification = %+v", got)
+	}
+}

@@ -90,6 +90,9 @@ func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 	full := fs.Bool("full", false, "with --discover: verify all workspace endpoints, not only catalog models")
 	every := fs.Bool("all", false, "with --discover: re-probe every cell even when reach.db is fresh")
 	stream := fs.Bool("stream", false, "with --discover: stream per-cell progress to stderr (or set CLAUDE_CODE_STREAM=1)")
+	model := fs.String("model", "", "with --discover: verify this exact listed model, including older versions")
+	auth := fs.String("auth", "", "with --discover: principal kind (m2m|oauth|pat)")
+	timeout := fs.Duration("timeout", 30*time.Second, "with --discover: time limit of each inference request")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(gatewayModelsLine))
 	if code != -1 {
 		return code
@@ -105,6 +108,7 @@ func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 		return execGatewayDiscover(ctx, discoverArgs{
 			provider: *provider, profile: *profile, group: *group, format: *format,
 			full: *full, every: *every, stream: *stream,
+			model: *model, auth: *auth, timeout: *timeout,
 		}, streams)
 	}
 	return listGatewayModels(ctx, *provider, *profile, *group, *format, streams)

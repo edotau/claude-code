@@ -31,7 +31,7 @@ func TestCheckComplete(t *testing.T) {
 		{name: "ok with 429", mutate: func(c *Check) { c.HTTPStatus = 429 }, wantErr: "status"},
 		{name: "ok with error kind", mutate: func(c *Check) { c.ErrorKind = "err" }, wantErr: "status"},
 		{name: "fail without error kind", mutate: func(c *Check) { c.Status, c.HTTPStatus = CheckFail, 500 }, wantErr: "status"},
-		{name: "fail with 200", mutate: func(c *Check) { c.Status, c.HTTPStatus, c.ErrorKind = CheckFail, 200, "bad" }, wantErr: "status"},
+		{name: "invalid response with 200", mutate: func(c *Check) { c.Status, c.HTTPStatus, c.ErrorKind = CheckFail, 200, "invalid_response" }},
 		{name: "untested with call", mutate: func(c *Check) { c.Status, c.HTTPStatus, c.ErrorKind = CheckUntested, 200, "non_chat" }, wantErr: "status"},
 		{name: "valid fail", mutate: func(c *Check) { c.Status, c.HTTPStatus, c.ErrorKind = CheckFail, 429, "http_429" }},
 		{name: "valid untested", mutate: func(c *Check) { c.Status, c.HTTPStatus, c.ErrorKind = CheckUntested, 0, "non_chat" }},
