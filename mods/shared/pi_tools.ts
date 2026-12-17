@@ -3,7 +3,7 @@
 import { disposeAll, type Disposable, type Host } from './host'
 import { isPiExtensionAPI, type ExtensionAPI, type PiToolDefinition, type PiToolResult } from './pi'
 import { PI_GOROUTINES_GUIDELINES } from './pi_dag'
-import { asError, recordOf, type HarnessIPCClient, type PiIPCToolResult } from './pi_ipc'
+import { asError, harnessEnv, recordOf, type HarnessIPCClient, type PiIPCToolResult } from './pi_ipc'
 
 type Input = Readonly<Record<string, unknown>>
 
@@ -176,6 +176,7 @@ const SEARCH_SPECS: readonly PiToolSpec[] = [
       limit: int('Maximum snippets returned (default 5)'),
       offset: int('Result offset'),
       reverse: bool('Tail-first ordering for logs and traces'),
+      delta: bool('Replace unchanged snippets with references in this session; false returns full text'),
     }),
     timeoutMs: 40_000,
     check: input =>
@@ -285,7 +286,7 @@ export const runPiTool = async (
   const refusal = spec.check?.(params)
   if (refusal !== undefined) return { text: refusal, isError: true }
   try {
-    return await client.tool(spec.name, params, spec.timeoutMs, cwd)
+    return await client.tool(spec.name, params, spec.timeoutMs, cwd, harnessEnv()['CLAUDE_CODE_DISPATCH_ID']?.trim())
   } catch (error) {
     return { text: `${spec.name}: ${asError(error).message}`, isError: true }
   }

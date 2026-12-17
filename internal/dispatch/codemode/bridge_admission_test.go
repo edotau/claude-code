@@ -33,7 +33,7 @@ func TestBridgeNestedAdmissionAtCapacity(t *testing.T) {
 	checkNestedBridgeScripts(t, ctx, env)
 	res, err := proc.RunScript(ctx, paths.StateDir(), proc.ScriptSpec{
 		Interpreter: os.Args[0], Args: []string{"-test.run=^TestBridgeCLIChild$"},
-		Env: proc.MergeEnv(os.Environ(), append(env, "BRIDGE_ADMISSION_PROBE=1")),
+		Env: proc.MergeEnv(append(env, "BRIDGE_ADMISSION_PROBE=1"), os.Environ()),
 	})
 	if err != nil || !strings.Contains(string(res.Stdout), "nested-ok") {
 		t.Fatalf("nested CLI bridge: %v stdout=%s stderr=%s", err, res.Stdout, res.Stderr)

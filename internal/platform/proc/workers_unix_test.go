@@ -55,6 +55,7 @@ func TestNestedWorkerProcess(t *testing.T) {
 }
 
 func TestNestedScriptInheritsActiveAdmission(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_WORKER_SCOPE", "stale-parent-scope")
 	dir := t.TempDir()
 	holdWorkers(t, dir, proc.WorkerLimit()-1)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

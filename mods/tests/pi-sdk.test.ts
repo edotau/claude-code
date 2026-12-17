@@ -218,7 +218,26 @@ describe('installPiTools dual runtime', () => {
     const out = await glob?.execute('id-1', { pattern: '**/*.go' })
     expect(out).toEqual({ content: [{ type: 'text', text: 'ran glob' }] })
     expect(transport.frames().map(frame => frame.op)).toEqual(['tool'])
-    expect(transport.frames()[0]?.args).toEqual({ name: 'glob', input: { pattern: '**/*.go' } })
+    const sid = harnessEnv()['CLAUDE_CODE_DISPATCH_ID']?.trim()
+    const session = sid ? { session_id: sid } : {}
+    expect(transport.frames()[0]?.args).toEqual({ name: 'glob', input: { pattern: '**/*.go' }, ...session })
+    const search = pi.tools.find(tool => tool.name === 'ctx_search')
+    const parameters = search?.parameters as { properties: Record<string, { type: string }> }
+    expect(parameters.properties['delta']?.type).toBe('boolean')
+    await search?.execute('id-delta', { query: 'needle', delta: true })
+    expect(transport.frames()[1]?.args).toEqual({ name: 'ctx_search', input: { query: 'needle', delta: true }, ...session })
+  })
+
+  test('keeps tool request session identities separate on one IPC client', async () => {
+    const transport = toolServer()
+    const client = clientOf(transport)
+    await client.tool('ctx_search', { query: 'needle', delta: true }, undefined, '/one', 'session-one')
+    await client.tool('ctx_search', { query: 'needle', delta: true }, undefined, '/two', 'session-two')
+    expect(transport.frames().map(frame => frame.args)).toEqual([
+      { name: 'ctx_search', input: { query: 'needle', delta: true }, cwd: '/one', session_id: 'session-one' },
+      { name: 'ctx_search', input: { query: 'needle', delta: true }, cwd: '/two', session_id: 'session-two' },
+    ])
+    client.close()
   })
 
   test('refuses invalid input without a frame and reports server failures as error results', async () => {

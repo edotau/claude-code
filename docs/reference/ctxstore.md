@@ -44,7 +44,7 @@ reopening the database. Changed output gets another address, leaving the previou
 retention removes it. Repeated previews still contain text. `Store.Index` preserves the caller's path and its
 existing replacement behavior; references are an explicit API choice.
 
-The MCP `ctx_search` tool and script bridge accept `delta: true`:
+The MCP and Pi-native `ctx_search` tools and script bridge accept `delta: true`; CLI callers use `ctx search --delta`:
 
 ```json
 {"queries":["needle"],"paths":["exec:<content address>"],"delta":true}
@@ -57,6 +57,8 @@ snippets with unchanged ranking and pagination. Deltas compare the full chunk, s
 bounds, and title; a changed portion outside the current snippet also invalidates its reference. Baselines include
 the query, root, scope, agent, pagination, direction, depth, and snippet cap. A new session starts with full text.
 Without an explicit session ID or recognized session environment variable, delta requests return full text.
+Pi IPC carries the active dispatch identity per tool request and applies it only to the fallback child environment;
+an unidentified Pi turn uses full snippets rather than borrowing a daemon's session for delta references.
 
 Schema 2 adds `delta_pages` to the existing SQLite database without rebuilding sources or FTS indexes. It holds
 at most 128 baselines of at most 16 KiB each, expires with output retention, and is cleared by the corresponding

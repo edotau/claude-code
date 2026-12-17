@@ -55,7 +55,7 @@ func RunScript(ctx context.Context, stateDir string, script ScriptSpec) (Result,
 		if script.Env == nil {
 			script.Env = os.Environ()
 		}
-		script.Env = MergeEnv(script.Env, []string{workerScopeEnv + "=" + scope})
+		script.Env = append(ScrubEnv(script.Env, EnvRules{DropNames: []string{workerScopeEnv}}), workerScopeEnv+"="+scope)
 	}
 	if script.Interpreter == "go" {
 		return RunGoSource(ctx, script.Dir, script.Code, script.File, script.Args, script.Env)

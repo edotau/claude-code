@@ -74,6 +74,7 @@ type ctxSearchFlags struct {
 	limit   int
 	offset  int
 	reverse bool
+	delta   bool
 }
 
 func runCtxSearch(ctx context.Context, args []string, streams verb.IO) int {
@@ -90,6 +91,7 @@ func runCtxSearch(ctx context.Context, args []string, streams verb.IO) int {
 	fs.IntVar(&sf.limit, "limit", 5, "maximum snippets returned")
 	fs.IntVar(&sf.offset, "offset", 0, "result pagination offset")
 	fs.BoolVar(&sf.reverse, "reverse", false, "tail-first ordering for logs and traces")
+	fs.BoolVar(&sf.delta, "delta", false, "replace unchanged snippets with references in this session")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "\"<query>\"..."))
 	if code != -1 {
 		return code
@@ -112,7 +114,11 @@ func execCLICtxSearch(ctx context.Context, sf ctxSearchFlags, queries []string, 
 		d := sf.depth
 		depthPtr = &d
 	}
-	res, err := st.Search(ctx, memo.CtxSearchRequest{
+	search := st.Search
+	if sf.delta {
+		search = st.SearchDelta
+	}
+	res, err := search(ctx, memo.CtxSearchRequest{
 		Schema: memo.CtxSchema, Queries: queries, Paths: sf.paths, Depth: depthPtr,
 		Scope: memo.CtxScope(strings.TrimSpace(sf.scope)), SessionID: sf.session,
 		Worktree: wd, Limit: sf.limit, Offset: sf.offset, Reverse: sf.reverse,

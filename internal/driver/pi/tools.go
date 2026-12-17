@@ -39,6 +39,7 @@ type toolInput struct {
 	NoCallers     bool     `json:"no_callers"`
 	Tests         bool     `json:"tests"`
 	Reverse       bool     `json:"reverse"`
+	Delta         bool     `json:"delta"`
 	Serial        bool     `json:"serial"`
 	All           bool     `json:"all"`
 	Test          bool     `json:"test"`
@@ -80,6 +81,9 @@ func execTool(ccBin string) func(context.Context, IPCToolArgs) (IPCToolResult, e
 		cctx, cancel := context.WithTimeout(ctx, run.timeout)
 		defer cancel()
 		spec := proc.Spec{Name: run.bin, Args: run.argv, Env: os.Environ(), Dir: args.Cwd}
+		if sid := strings.TrimSpace(args.SessionID); sid != "" {
+			spec.Env = proc.MergeEnv([]string{subagents.DispatchIDEnv + "=" + sid}, spec.Env)
+		}
 		if spec.Dir == "" {
 			spec.Dir, _ = os.Getwd()
 		}
@@ -104,6 +108,7 @@ func planTool(cc string, args IPCToolArgs, in toolInput) (toolRun, string) {
 	case "graph_slice":
 		return graphSliceRun(cc, in)
 	case "ctx_search":
+		in.Delta = in.Delta && strings.TrimSpace(args.SessionID) != ""
 		return ctxSearchRun(cc, in)
 	case "run_goroutines":
 		return goroutinesRun(cc, args.Input, in), ""
@@ -250,6 +255,9 @@ func ctxSearchRun(cc string, in toolInput) (toolRun, string) {
 	}
 	if in.Reverse {
 		argv = append(argv, "--reverse")
+	}
+	if in.Delta {
+		argv = append(argv, "--delta")
 	}
 	argv = append(append(argv, "--"), queries...)
 	return plainRun(cc, argv, 30*time.Second), ""

@@ -11,6 +11,9 @@ import (
 )
 
 func TestHandleMasksSecretsAndTrimsHelpOutput(t *testing.T) {
+	t.Setenv("CODEMODE", "off")
+	t.Setenv("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE", "off")
+	t.Setenv("OPENCODE_FLAGS", "")
 	const secret = "opaque-hook-fixture-445566"
 	var b strings.Builder
 	for i := 1; i <= 60; i++ {
