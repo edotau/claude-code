@@ -129,7 +129,8 @@ func newUmbrellaStubServer(t *testing.T, dir string, probeCalls *atomic.Int32) *
 			})
 		case "/serving-endpoints/anthropic/v1/messages", "/ai-gateway/anthropic/v1/messages":
 			probeCalls.Add(1)
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "msg_1", "type": "message"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "msg_1", "type": "message", "role": "assistant",
+				"content": []map[string]string{{"type": "text", "text": "ok"}}, "stop_reason": "end_turn"})
 		default:
 			http.NotFound(w, r)
 		}
