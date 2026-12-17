@@ -355,7 +355,7 @@ func (s smokeRun) middle(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	rec, err := s.dispatch(ctx, dir, nil, "--agent", "opencode", "--runner", "pi", "--model", string(s.pick.fast), "--timeout", "8m", "--",
+	rec, err := s.dispatch(ctx, dir, nil, "--agent", "opencode", "--runner", "pi", "--mode", "fan-out", "--model", string(s.pick.fast), "--timeout", "8m", "--",
 		"The program in "+p.Name+"/main.go breaks what the comment of one of its functions promises. Correct the wrong line in place.")
 	if err != nil {
 		return err

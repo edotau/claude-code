@@ -290,7 +290,7 @@ func runScheduledOrder(
 func planOrderRoute(ctx context.Context, ord subagents.Order, task, workdir string) (route.RoutePlan, agents.Subtree, error) {
 	ask := ord.Route
 	ask.Runner = cmp.Or(ask.Runner, route.RunnerPi)
-	sub, inSubtree, err := agents.ChooseSubtree(ctx, agents.SubtreeAsk{Route: ask, Tools: true})
+	sub, inSubtree, err := agents.ChooseSubtree(ctx, agents.SubtreeAsk{Route: ask, Tools: true, Splits: true})
 	if err != nil {
 		return route.RoutePlan{}, agents.Subtree{}, err
 	}

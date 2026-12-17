@@ -342,17 +342,18 @@ flowchart TD
     `(trace.parent, trace.task_key)` so a restarted middle coordinator reuses finished leaves (`reused = N`) with zero
     duplicate spawns.
 - **Tier choice (`--runner pi`):** `ChooseSubtree` and `subtreeRole` ([subtree.go](../../internal/agents/subtree.go))
-  pick the tier from the trace. At a sub-tree root a tools-on, single-brief dispatch runs as the opencode middle
-  (level 1). Under a middle it runs as a pi worker (level 2, `worker: true`). Both levels keep the requested
-  roster label in `agent_type` while `route.agent` and `route.runner` describe the executing hop. For example,
-  `--agent gemini` shows `gemini` on both paths and `--agent opencode` shows `opencode` on both.
-  OpenCode and Copilot each support multiple model families. OpenCode also coordinates the RPC worker pool.
-  The coordinator uses its own roster contract even when the visible label belongs to another agent.
-  A worker's own `--runner pi` opens a new sub-tree. Multi-brief fan-out takes the leaf tier's caps. `plan run` orders
-  default to `runner: pi` and use the same choice (`planOrderRoute` in `internal/cli/order_run.go`), each with a 30m
-  default deadline (`runScheduledOrder`). The middle's prompt (`coordinatorPrompt`) names the caller's `--agent`, route
-  flags and `--parent <middle id>`, gives each worker half the middle's remaining time (`workerTimeout`), restarts a
-  timed-out worker once, then splits or reports it unfixed.
+  pick the tier from the trace. At a sub-tree root a single brief with `--model` runs as a Pi leaf on that model; with
+  no model, or with `--mode fan-out`, a tools-on, single-brief dispatch runs as the opencode middle (level 1). Under a
+  middle it runs as a pi worker (level 2, `worker: true`). Both levels keep the requested roster label in `agent_type`
+  while `route.agent` and `route.runner` describe the executing hop. For example, `--agent gemini` shows `gemini` on
+  both paths and `--agent opencode` shows `opencode` on both. OpenCode and Copilot each support multiple model
+  families. OpenCode also coordinates the RPC worker pool. The coordinator uses its own roster contract even when the
+  visible label belongs to another agent. A worker's own `--runner pi` opens a new sub-tree. Multi-brief fan-out takes
+  the leaf tier's caps. `plan run` orders default to `runner: pi` and always take the middle at a root
+  (`planOrderRoute` in `internal/cli/order_run.go`), each with a 30m default deadline (`runScheduledOrder`). The
+  middle's prompt (`coordinatorPrompt`) names the caller's `--agent`, route flags and `--parent <middle id>`, gives
+  each worker half the middle's remaining time (`workerTimeout`), restarts a timed-out worker once, then splits or
+  reports it unfixed.
 - **Nesting bounds (trace, not environment):** a child process gets only `CLAUDE_CODE_DISPATCH_ID`
   (`ChildEnv`); `Nest` reads the parent's record and derives the child with `subagents.Trace.Child` (depth + 1,
   level + 1, same `root`). `PoolTopology.EffectiveMaxDepth()` (`max_depth`, default `6`) caps trace depth and

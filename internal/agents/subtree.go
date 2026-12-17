@@ -21,13 +21,14 @@ type Subtree struct {
 	Worker route.Overlay
 }
 
-// SubtreeAsk is what picks a --runner pi dispatch's tier: its route, parent, tools and shape.
+// SubtreeAsk is what picks a --runner pi dispatch's tier: its route, parent, tools and shape; Splits asks for a middle.
 type SubtreeAsk struct {
 	Route  route.Overlay
 	Parent ids.DispatchID
 	Vault  string
 	Tools  bool
 	Multi  bool
+	Splits bool
 	Resume bool
 }
 
@@ -49,10 +50,11 @@ func ChooseSubtree(ctx context.Context, ask SubtreeAsk) (Subtree, bool, error) {
 	return Subtree{Role: role, Tier: topo.Tier(role), Worker: worker}, true, nil
 }
 
-// subtreeRole runs a worker of a middle as a leaf; any other --runner pi dispatch opens a new sub-tree (D1).
+// subtreeRole runs a middle's worker, and one task on a named model, as a leaf; any other call opens a sub-tree (D1).
 func subtreeRole(ask SubtreeAsk, topo route.PoolTopology) route.PoolRole {
 	t := Nest(subagents.Trace{Parent: ask.Parent})
-	if !ask.Tools || ask.Multi || t.Depth >= topo.EffectiveMaxDepth() {
+	oneTask := ask.Route.Model != "" && !ask.Splits
+	if !ask.Tools || ask.Multi || oneTask || t.Depth >= topo.EffectiveMaxDepth() {
 		return route.PoolRoleLeaf
 	}
 	if t.Parent == "" {
