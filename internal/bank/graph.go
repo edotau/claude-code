@@ -3,6 +3,7 @@ package bank
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"path"
 	"slices"
@@ -251,19 +252,25 @@ func (s *Store) queryIncomingNotes(ctx context.Context, targets []string, nameBy
 	return out, rows.Err()
 }
 
+// queryCoCitedCode passes the code targets as one JSON array, so no OR chain outgrows SQLite's expression depth.
 func (s *Store) queryCoCitedCode(ctx context.Context, code []codeTarget, seedSet map[string]bool) ([]neighborEdge, error) {
-	clauses := make([]string, len(code))
-	args := make([]any, 0, len(code)*2+len(seedSet))
+	pairs := make([][2]string, len(code))
 	for i, ct := range code {
-		clauses[i] = "(l.kind = ? AND l.target = ?)"
-		args = append(args, ct.kind, ct.target)
+		pairs[i] = [2]string{ct.kind, ct.target}
 	}
+	raw, err := json.Marshal(pairs)
+	if err != nil {
+		return nil, fmt.Errorf("bank: co-cited targets: %w", err)
+	}
+	args := make([]any, 0, 1+len(seedSet))
+	args = append(args, string(raw))
 	for p := range seedSet {
 		args = append(args, p)
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT l.doc, l.kind, l.target FROM links l
 		JOIN docs ld ON ld.path = l.doc AND ld.kind = 'note' AND ld.path NOT LIKE 'archive/%'
-		WHERE (`+strings.Join(clauses, " OR ")+`) AND l.doc NOT IN (`+marks(len(seedSet))+`)
+		WHERE (l.kind, l.target) IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?))
+		  AND l.doc NOT IN (`+marks(len(seedSet))+`)
 		ORDER BY l.doc LIMIT 32`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("bank: co-cited neighbors: %w", err)
