@@ -53,6 +53,7 @@ func Default(o Options) []Check {
 		Config(o.ConfigDir),
 		CABundle(o.StateDir, o.VaultEnv),
 		VSCode(o.ConfigDir, o.StateDir, ""),
+		T3Terminal(),
 		Vault(o.VaultPath),
 		Credentials(o.LoginStatePath, reachDB, o.Now),
 		Matrix(reachDB, o.Now),

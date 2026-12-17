@@ -249,6 +249,9 @@ claude-code gateway resolve opencode --pool databricks
   - Run `claude-code configure vscode` or `claude-code doctor vscode` to inspect linked extensions for broken symlinks,
     `.obsolete` flags, or missing `extensions.json` entries across VS Code editions; run
     `claude-code configure vscode --apply` to repair them atomically.
+- **T3 Code terminal (macOS, optional):** T3 has no setting for copy on select or right-click paste. Try installing
+  Hammerspoon (`brew install --cask hammerspoon`) with a script that sends Cmd+C after a selection and Cmd+V on a
+  right-click; it needs the macOS Accessibility permission. Nothing in the harness depends on it.
 - **Paired remote devices:** `claude-code remote devices --serve|--list|--revoke|--approve|--connect|--peers` exposes
   live dispatch status and remote `agents dashboard --tree|status|wait|chatroom|dispatch --peer <name>` over Tailscale.
 - **Workspace settings:** `.vscode/settings.json` is local to each machine (gitignored); on the owner's it pins Python
