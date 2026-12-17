@@ -42,9 +42,9 @@ type SyncReport struct {
 }
 
 type stamp struct {
-	id          int64
-	size, mtime int64
-	hash        string
+	id                 int64
+	size, mtime, ctime int64
+	hash               string
 }
 
 type syncPlan struct {
@@ -60,14 +60,14 @@ type syncPlan struct {
 
 // fileScan is one listed file whose stamp differed; touch means the content hash still matches.
 type fileScan struct {
-	rel         string
-	size, mtime int64
-	hash        string
-	touch       bool
-	gone        bool
-	excluded    bool
-	facts       extract.FileFacts
-	err         error
+	rel                string
+	size, mtime, ctime int64
+	hash               string
+	touch              bool
+	gone               bool
+	excluded           bool
+	facts              extract.FileFacts
+	err                error
 }
 
 // Sync brings the index up to date with the working tree (section 5, steps 1-8).
@@ -149,11 +149,11 @@ func (idx *Index) listFiles(ctx context.Context, plan *syncPlan) error {
 }
 
 func (idx *Index) loadStamps(ctx context.Context, stamps map[string]stamp) error {
-	return queryRows(ctx, idx.db, "SELECT n.path, n.id, f.size, f.mtime_ns, f.hash FROM files f JOIN nodes n ON n.id = f.node",
+	return queryRows(ctx, idx.db, "SELECT n.path, n.id, f.size, f.mtime_ns, f.ctime_ns, f.hash FROM files f JOIN nodes n ON n.id = f.node",
 		nil, func(rows *sql.Rows) error {
 			var rel string
 			var s stamp
-			if err := rows.Scan(&rel, &s.id, &s.size, &s.mtime, &s.hash); err != nil {
+			if err := rows.Scan(&rel, &s.id, &s.size, &s.mtime, &s.ctime, &s.hash); err != nil {
 				return err
 			}
 			stamps[rel] = s
@@ -188,20 +188,24 @@ func (p *syncPlan) goExcluded(rel string, src []byte) bool {
 	return false
 }
 
-// staleFiles is step 2's cheap half: every listed file whose (size, mtime) stamp differs or that vanished.
+// staleFiles checks inode changes as well as size and mtime, so restored mtimes cannot conceal ordinary edits.
 func (idx *Index) staleFiles(plan syncPlan) []fileScan {
 	var scans []fileScan
 	for _, rel := range plan.listed {
 		info, err := os.Stat(filepath.Join(idx.root, filepath.FromSlash(rel)))
 		if err != nil {
-			scans = append(scans, fileScan{rel: rel, gone: true})
+			if errors.Is(err, os.ErrNotExist) {
+				scans = append(scans, fileScan{rel: rel, gone: true})
+			} else {
+				scans = append(scans, fileScan{rel: rel, err: err})
+			}
 			continue
 		}
-		size, mtime := info.Size(), info.ModTime().UnixNano()
-		if old, ok := plan.stamps[rel]; ok && old.size == size && old.mtime == mtime {
+		size, mtime, ctime := info.Size(), info.ModTime().UnixNano(), fsx.ChangeTime(info)
+		if old, ok := plan.stamps[rel]; ok && ctime != 0 && old.size == size && old.mtime == mtime && old.ctime == ctime {
 			continue
 		}
-		scans = append(scans, fileScan{rel: rel, size: size, mtime: mtime})
+		scans = append(scans, fileScan{rel: rel, size: size, mtime: mtime, ctime: ctime})
 	}
 	return scans
 }
@@ -214,7 +218,7 @@ func (idx *Index) scanFiles(ctx context.Context, plan syncPlan) ([]fileScan, err
 		indices[i] = i
 	}
 	err := parallel.ForEach(ctx, max(1, runtime.GOMAXPROCS(0)), indices, func(pctx context.Context, i int) error {
-		if !scans[i].gone && pctx.Err() == nil {
+		if !scans[i].gone && scans[i].err == nil && pctx.Err() == nil {
 			idx.scanOne(pctx, plan, &scans[i])
 		}
 		return scans[i].err
@@ -228,7 +232,11 @@ func (idx *Index) scanFiles(ctx context.Context, plan syncPlan) ([]fileScan, err
 func (idx *Index) scanOne(ctx context.Context, plan syncPlan, scan *fileScan) {
 	src, err := os.ReadFile(filepath.Join(idx.root, filepath.FromSlash(scan.rel)))
 	if err != nil {
-		scan.gone = true
+		if errors.Is(err, os.ErrNotExist) {
+			scan.gone = true
+		} else {
+			scan.err = err
+		}
 		return
 	}
 	scan.hash = fsx.SHA256Bytes(src)
@@ -316,8 +324,8 @@ func touchScans(ctx context.Context, tx *sql.Tx, scans []fileScan) ([]*fileScan,
 			changed = append(changed, scan)
 			continue
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE files SET size = ?, mtime_ns = ?
-			WHERE node = (SELECT id FROM nodes WHERE key = ?) AND hash = ?`, scan.size, scan.mtime, "file:"+scan.rel, scan.hash)
+		_, err := tx.ExecContext(ctx, `UPDATE files SET size = ?, mtime_ns = ?, ctime_ns = ?
+			WHERE node = (SELECT id FROM nodes WHERE key = ?) AND hash = ?`, scan.size, scan.mtime, scan.ctime, "file:"+scan.rel, scan.hash)
 		if err != nil {
 			return nil, err
 		}
@@ -683,8 +691,8 @@ func (w *writer) writeFileNodes(scan *fileScan) (int64, error) {
 	for key := range stale {
 		w.stale = append(w.stale, staleSymbol{key: key, file: fileID})
 	}
-	_, err = w.tx.ExecContext(w.ctx, `INSERT OR REPLACE INTO files(node, size, mtime_ns, hash, lines, generated, state, dropped)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, fileID, scan.size, scan.mtime, scan.hash, facts.File.Lines,
+	_, err = w.tx.ExecContext(w.ctx, `INSERT OR REPLACE INTO files(node, size, mtime_ns, ctime_ns, hash, lines, generated, state, dropped)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`, fileID, scan.size, scan.mtime, scan.ctime, scan.hash, facts.File.Lines,
 		boolInt(facts.File.Generated), fileState(scan), facts.DroppedCalls)
 	return fileID, err
 }

@@ -1,9 +1,12 @@
 package codegraph_test
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/edotau/claude-code/internal/core/graph"
 )
 
 func TestSyncFullAndIncremental(t *testing.T) {
@@ -31,5 +34,32 @@ func TestSyncFullAndIncremental(t *testing.T) {
 	setMtime(t, file, time.Unix(946684802, 0))
 	if report := syncGraph(t, idx, false); report.ParsedFiles != 1 || report.DeletedFiles != 0 {
 		t.Fatalf("changed content must be parsed: %+v", report)
+	}
+}
+
+func TestSyncDetectsSameSizeWithRestoredMtime(t *testing.T) {
+	root := miniModule(t)
+	idx := openGraph(t, root)
+	syncGraph(t, idx, true)
+	file := filepath.Join(root, "base", "value.go")
+	before, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, root, "base/value.go", "package base\nfunc Fresh() int { return 1 }\n")
+	setMtime(t, file, before.ModTime())
+	after, err := os.Stat(file)
+	if err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		t.Fatalf("fixture stamp changed: %v", err)
+	}
+	if report := syncGraph(t, idx, false); report.ParsedFiles != 1 {
+		t.Fatalf("same-size edit was not parsed: %+v", report)
+	}
+	res := queryGraph(t, idx, graph.Query{Op: graph.OpSlice, Targets: []string{"Fresh"}})
+	if len(res.Slices) != 1 {
+		t.Fatalf("new symbol not indexed: %+v", res)
+	}
+	if report := syncGraph(t, idx, false); report.ParsedFiles != 0 {
+		t.Fatalf("unchanged source was parsed again: %+v", report)
 	}
 }

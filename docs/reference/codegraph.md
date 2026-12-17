@@ -12,6 +12,11 @@ outside git), enforces downward layering via [internal/assets/layers.toml](../..
 regenerates the structure map in `docs/reference/layers.md`, syncs per-repo architecture notes into
 `memory/codegraph/<repo>.md` (`internal/tools/codegraph`), and serves 12 read-only MCP tools.
 
+Incremental sync compares file size, modification time and inode change time on macOS and Linux. Restoring a
+file's modification time after a same-size edit still triggers content hashing and reindexing. Platforms without
+change timestamps verify content on each sync. Existing databases gain the change-time column through schema
+reconciliation; their first sync verifies old stamps. Read errors leave existing indexed facts intact.
+
 ## Commands
 
 | Verb | Purpose |

@@ -66,6 +66,7 @@ CREATE TABLE files(
   node      INTEGER PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
   size      INTEGER NOT NULL,
   mtime_ns  INTEGER NOT NULL,
+  ctime_ns  INTEGER NOT NULL DEFAULT 0,
   hash      TEXT NOT NULL,
   lines     INTEGER NOT NULL,
   generated INTEGER NOT NULL DEFAULT 0,
