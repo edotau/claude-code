@@ -10,9 +10,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
-	"time"
 
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/workflow"
 )
@@ -245,8 +244,8 @@ func absoluteLeaseKey(cwd, item string) string {
 }
 
 type fileLockSpec struct {
-	file string
-	mode int
+	file      string
+	exclusive bool
 }
 
 var repoRootCache sync.Map
@@ -270,7 +269,7 @@ func acquireProcessLocks(ctx context.Context, cwd string, writes []string) (func
 	}
 	held := make([]*os.File, 0, len(specs))
 	for _, sp := range specs {
-		f, err := flockCtx(ctx, sp.file, sp.mode)
+		f, err := flockCtx(ctx, sp.file, sp.exclusive)
 		if err != nil {
 			closeLockedFiles(held)
 			return nil, err
@@ -310,15 +309,15 @@ func buildProcessLockSpecs(cwd string, writes []string) []fileLockSpec {
 	namedKeys = slices.Compact(namedKeys)
 	var specs []fileLockSpec
 	if repoExclusive {
-		specs = append(specs, fileLockSpec{file: lockFilePath(lockDir, "repo", repoRoot), mode: syscall.LOCK_EX})
+		specs = append(specs, fileLockSpec{file: lockFilePath(lockDir, "repo", repoRoot), exclusive: true})
 	} else if len(pathKeys) > 0 {
-		specs = append(specs, fileLockSpec{file: lockFilePath(lockDir, "repo", repoRoot), mode: syscall.LOCK_SH})
+		specs = append(specs, fileLockSpec{file: lockFilePath(lockDir, "repo", repoRoot)})
 	}
 	for _, p := range pathKeys {
-		specs = append(specs, fileLockSpec{file: lockFilePath(lockDir, "path", p), mode: syscall.LOCK_EX})
+		specs = append(specs, fileLockSpec{file: lockFilePath(lockDir, "path", p), exclusive: true})
 	}
 	for _, k := range namedKeys {
-		specs = append(specs, fileLockSpec{file: lockFilePath(lockDir, "lock", k), mode: syscall.LOCK_EX})
+		specs = append(specs, fileLockSpec{file: lockFilePath(lockDir, "lock", k), exclusive: true})
 	}
 	return specs
 }
@@ -328,7 +327,7 @@ func lockFilePath(dir, prefix, key string) string {
 	return filepath.Join(dir, prefix+"-"+hex.EncodeToString(sum[:8])+".lock")
 }
 
-func flockCtx(ctx context.Context, path string, mode int) (*os.File, error) {
+func flockCtx(ctx context.Context, path string, exclusive bool) (*os.File, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -342,36 +341,15 @@ func flockCtx(ctx context.Context, path string, mode int) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	for {
-		if err := ctx.Err(); err != nil {
-			_ = f.Close()
-			return nil, err
-		}
-		err = syscall.Flock(int(f.Fd()), mode|syscall.LOCK_NB)
-		if err == nil {
-			return f, nil
-		}
-		if errors.Is(err, syscall.EINTR) {
-			continue
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
-			_ = f.Close()
-			return nil, err
-		}
-		timer := time.NewTimer(10 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			_ = f.Close()
-			return nil, ctx.Err()
-		case <-timer.C:
-		}
+	if err := fsx.LockFile(ctx, f, exclusive); err != nil {
+		_ = f.Close()
+		return nil, err
 	}
+	return f, nil
 }
 
 func closeLockedFiles(files []*os.File) {
 	for i := len(files) - 1; i >= 0; i-- {
-		_ = syscall.Flock(int(files[i].Fd()), syscall.LOCK_UN)
 		_ = files[i].Close()
 	}
 }

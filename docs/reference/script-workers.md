@@ -34,6 +34,24 @@ reclamation is not a general orphan-process supervisor. Cancellation retains `pr
 group termination and forced-kill fallback. A canceled context batch now returns its cancellation
 error rather than a successful empty result.
 
+## Code-mode process locks
+
+Code-mode write coordination uses separate sidecar files under `<state>/codemode/locks/`.
+Within one Hub, FIFO path leases coordinate reads and writes. Across processes, individual path
+writes take a shared repository lock and an exclusive path lock; repository-wide writes take the
+exclusive repository lock. Named mutexes take exclusive locks shared by callers of the same state
+directory. This preserves the existing scope: read-only path leases belong to the Hub, and worker
+admission remains a separate mechanism.
+
+`fsx.LockFile` uses nonblocking `flock` on the supported Unix systems and `LockFileEx` on Windows.
+Windows locks byte zero of the sidecar, including an empty file; lock files contain no protected
+application data. Shared holders coexist, exclusive holders conflict, and every wait polls at 10 ms
+with context cancellation. Closing the handle or exiting the owner releases the lock. A failed
+multi-lock acquisition closes all handles acquired so far. Repeated release is safe. Disjoint nested
+acquisitions can proceed; reacquiring the same exclusive lock waits until cancellation or release.
+Unsupported platforms return an error instead of granting an unlocked lease. Windows worker slots
+still use the separately documented process-local semaphore.
+
 ## Python execution decision
 
 Python continues to use a fresh interpreter for every request. Project pins and explicit interpreter
@@ -69,9 +87,10 @@ script without sharing interpreter state across requests.
 go build ./...
 go vet ./...
 claude-code graph check --tests
-go test -race ./internal/platform/proc ./internal/dispatch/codemode ./internal/tools/ctxstore
-GOOS=windows GOARCH=amd64 go build ./internal/platform/proc
-GOOS=linux GOARCH=amd64 go build ./internal/platform/proc
+go test -race ./internal/platform/fsx ./internal/platform/proc ./internal/dispatch/codemode ./internal/tools/ctxstore
+GOOS=windows GOARCH=amd64 go build ./...
+GOOS=windows GOARCH=arm64 go build ./...
+GOOS=linux GOARCH=amd64 go build ./...
 go test ./internal/platform/proc -run '^$' -bench BenchmarkWorkerAcquireRelease -benchmem -count=3
 go build -o /tmp/claude-code-worker-check ./cmd/claude-code
 python3 internal/platform/proc/testdata/admissionprobe.py /tmp/claude-code-worker-check
@@ -89,7 +108,30 @@ on its process lock. A live `agents codemode --goroutines` map ran four scripts 
 Before adding inherited admission, uncontended acquire/release measured 14.7–15.4 microseconds,
 1,048 bytes and 12 allocations per operation across three runs. With generation recording, three runs measured
 24.3–27.8 microseconds, 1,659–1,660 bytes and 23 allocations per operation. Linux and Windows results are compile
-checks, not execution or cross-process fairness measurements.
+checks, not execution or cross-process fairness measurements of worker admission.
+
+The portable file-lock regressions passed on macOS arm64 with the race detector and on Linux amd64
+through the configured WSL host. They exercise cross-process shared/exclusive contention, disjoint
+paths, repository-wide and named locks, cancellation rollback, nested acquisition, normal release,
+and owner termination. Full Windows amd64 and arm64 builds and code-mode test binaries compile.
+The rebuilt macOS CLI serialized two writing `agents codemode --exec` requests sharing one working
+directory: both exited 0. Marking those same requests read-only let them overlap; an exclusive
+file-create sentinel detected the collision and returned exit 17 as the negative control.
+Native Windows x64 execution was attempted through the existing WSL interop connection on Windows
+`10.0.26100.10191`. `cmd.exe` rejected the test binary with
+`This program is blocked by group policy. For more information, contact your system administrator.`
+Windows runtime verification remains blocked by that host policy; no machine settings were changed.
+
+On a Windows host permitted to execute the test binaries, run these shell-independent regressions:
+
+```powershell
+go test ./internal/platform/fsx -run '^TestLockFile' -count=1
+go test ./internal/dispatch/codemode -run '^Test(FileLocks|ProcessLocks|ProcessLockOrder|PathWaiters)' -count=1
+```
+
+Alternatively cross-compile `go test -c` for each package with `GOOS=windows` and the target
+`GOARCH`, then run each resulting `.exe` with the equivalent `-test.run` expression and
+`-test.timeout=90s`. Compilation alone does not verify the Windows locking behavior.
 
 Consumer checks passed all 20 VS Code agent-view tests and parsed dashboard JSON. The isolated
 worktree lacked generated `claude-code` type definitions; `tsc -p mods` passed in the main checkout.
