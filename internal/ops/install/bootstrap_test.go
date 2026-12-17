@@ -219,3 +219,41 @@ func TestBootstrapGeminiSymlinkKeepsHomeBase(t *testing.T) {
 		t.Fatal("resolved symlink changed Gemini's home base")
 	}
 }
+
+func TestBootstrapIncludesSharedSkillProjectionDrift(t *testing.T) {
+	home, root, bin, _ := setupFixture(t)
+	link := filepath.Join(home, ".agents", "skills", "fixture")
+	foreign := t.TempDir()
+	mustWrite(t, filepath.Join(foreign, "SKILL.md"), "# Foreign skill\n")
+	for _, tc := range []struct {
+		target string
+		want   Status
+	}{{"", Install}, {filepath.Join(root, "skills", "fixture"), Unchanged},
+		{filepath.Join(home, "absent"), Keep}, {foreign, Keep}} {
+		if err := os.Remove(link); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if tc.target != "" {
+			if err := os.Symlink(tc.target, link); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := bootstrapTree(t, home)
+		plan, err := PlanBootstrap(BootstrapOptions{Root: root, ConfigDir: root, BinDir: bin})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, step := range plan.Projections {
+			if step.Name == "skill fixture" {
+				found = true
+				if step.Path != link || step.Status != tc.want {
+					t.Fatalf("shared skill target %q: %+v", tc.target, step)
+				}
+			}
+		}
+		if !found || !reflect.DeepEqual(before, bootstrapTree(t, home)) {
+			t.Fatal("shared skill projection was omitted or changed during inspection")
+		}
+	}
+}

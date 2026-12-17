@@ -12,9 +12,20 @@ func setupFixture(t *testing.T) (string, string, string, string) {
 	home, root, binDir, backupDir := seedSyncTestHome(t)
 	t.Setenv("CLAUDE_CONFIG_DIR", root)
 	vendor := filepath.Join(home, "vendor")
-	for _, dir := range []string{vendor, filepath.Join(home, ".qwen"), filepath.Join(root, "mods", "shared")} {
+	for _, dir := range []string{vendor, filepath.Join(home, ".qwen"), filepath.Join(root, "mods", "shared"),
+		filepath.Join(root, "skills", "fixture")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
+		}
+	}
+	mustWrite(t, filepath.Join(root, "skills", "fixture", "SKILL.md"), "# Fixture\n")
+	links, err := SkillLinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range ApplyLinks(t.Context(), root, links, false) {
+		if step.Status == Failed {
+			t.Fatalf("skill link: %+v", step)
 		}
 	}
 	for _, name := range []string{"pi.ts", "pi_dag.ts"} {

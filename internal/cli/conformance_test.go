@@ -1,12 +1,54 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/ops/doctor"
 	"github.com/edotau/claude-code/internal/ops/install"
 )
+
+func TestAgentSetupReportsMissingAndBrokenSharedSkills(t *testing.T) {
+	home := bootstrapCLIHome(t)
+	root := filepath.Join(home, ".claude")
+	skill := filepath.Join(root, "skills", "fixture")
+	if err := os.MkdirAll(skill, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("# Fixture\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	links, err := install.SkillLinks(root)
+	if err != nil || len(links) != 1 {
+		t.Fatalf("skill discovery: %v %v", links, err)
+	}
+	for _, state := range []string{"missing", "healthy", "broken"} {
+		if state == "healthy" {
+			install.ApplyLinks(t.Context(), root, links, false)
+		} else if state == "broken" {
+			if err := os.Remove(links[0].Path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(home, "absent"), links[0].Path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		found := false
+		for _, f := range checkAgentSetup(t.Context()) {
+			if f.Summary == "skill fixture" {
+				found = true
+				if (f.Status == doctor.StatusOK) != (state == "healthy") {
+					t.Fatalf("%s skill status: %+v", state, f)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("%s shared skill projection was not inspected", state)
+		}
+	}
+}
 
 func TestSetupProjectionPreservedForeignFilesWarn(t *testing.T) {
 	for _, state := range []install.Status{install.Keep, install.Kept, install.Skipped, install.Failed, install.Install, install.Replace} {

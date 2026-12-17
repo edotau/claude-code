@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,6 +15,35 @@ import (
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 )
+
+func TestCollectionResumeIsolatesPublishedAttempts(t *testing.T) {
+	c := fixtureCollector(t, func(context.Context, CodingRequest) CodingResponse {
+		t.Error("resumed call repeated inference")
+		return CodingResponse{}
+	})
+	c.opts.Resume, c.opts.Repair = true, false
+	indices := make([]int, len(c.report.Cells))
+	for i, expected := range c.report.Cells {
+		indices[i] = i
+		saved := expected
+		saved.Attempts = []collectedAttempt{{Phase: "first", State: "received", Text: "partial", PromptHash: digest("source only")}}
+		if err := writeCheckpoint(filepath.Join(c.opts.Out, saved.ID+".json"), saved); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.restoreCell(i, expected); err != nil {
+			t.Fatal(err)
+		}
+	}
+	published := slices.Clone(c.report.Cells)
+	if err := parallel.ForEach(t.Context(), 2, indices, c.collectCell); err != nil {
+		t.Fatal(err)
+	}
+	for i, before := range published {
+		if before.Attempts[0].State != "received" || c.report.Cells[i].Attempts[0].State != "invalid_patch" {
+			t.Fatal("resumed grading mutated a published attempt instead of replacing its snapshot")
+		}
+	}
+}
 
 func fixtureCollector(t *testing.T, run CodingDispatch) *codingCollector {
 	t.Helper()

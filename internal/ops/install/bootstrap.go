@@ -154,5 +154,5 @@ func bootstrapProjections(m BootstrapMachine) []Step {
 		return []Step{{Name: "local projections", Status: Skipped,
 			Reason: "re-run with CLAUDE_CONFIG_DIR matching --config-dir to inspect the shared sync plan"}}
 	}
-	return SyncAgentHarnessWith(m.Root, m.BinDir, "", "all", true)
+	return append(inspectSkillLinks(m.Root), SyncAgentHarnessWith(m.Root, m.BinDir, "", "all", true)...)
 }

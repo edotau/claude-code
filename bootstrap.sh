@@ -21,7 +21,11 @@ while [ "$#" -gt 0 ]; do
 			bootstrap_host="$2"
 			shift 2
 			;;
-		--host=*) bootstrap_host="${1#--host=}"; shift ;;
+		--host=*)
+			bootstrap_host="${1#--host=}"
+			[ -n "${bootstrap_host}" ] || die "--host needs a host adapter name"
+			shift
+			;;
 		-h|--help)
 			say "usage: bootstrap.sh [--host t3|mcp]"
 			say "installs the core harness, then prints the selected host's connection plan"
@@ -31,7 +35,10 @@ while [ "$#" -gt 0 ]; do
 		*) die "unknown option: $1" ;;
 	esac
 done
-case "${bootstrap_host}" in -*|*[!a-z0-9-]*) die "host adapter names use lowercase letters, digits and hyphens" ;; esac
+case "${bootstrap_host}" in
+	""|t3|mcp) ;;
+	*) die "unknown host adapter: ${bootstrap_host} (want t3 or mcp)" ;;
+esac
 
 for tool in git make curl; do
 	command -v "${tool}" >/dev/null 2>&1 || die "${tool} not found; install it and re-run"

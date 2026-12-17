@@ -29,7 +29,7 @@ func RenderProviderShim(bin string) []byte {
 		"[ \"$p\" != provider ] || { echo \"run it as claude-<provider>, a link to %[2]s\" >&2; exit 64; }\n"+
 		"[ -x \"$cc\" ] || { echo \"claude-$p: $cc is missing\" >&2; exit 127; }\n"+
 		"case \"${1:-}\" in /*) n=$1; shift; exec \"$cc\" claude --launcher \"$n\" --provider \"$p\" \"$@\" ;; esac\n"+
-		"exec \"$cc\" claude --launcher --provider \"$p\" \"$@\"\n", bin, providerShimFile)
+		"exec \"$cc\" claude --launcher --provider \"$p\" \"$@\"\n", shDoubleQuote(bin), providerShimFile)
 }
 
 // shimProviders lists the registry providers with an enabled profile of their own; a machine with no vault lists none.

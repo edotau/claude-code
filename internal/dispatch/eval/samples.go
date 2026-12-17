@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 func (c *codingCollector) collectCell(ctx context.Context, i int) error {
 	c.mu.Lock()
 	cell := c.report.Cells[i]
+	cell.Attempts = slices.Clone(cell.Attempts)
 	c.mu.Unlock()
 	var s codingSpecimen
 	for _, v := range c.manifest.Specimens {

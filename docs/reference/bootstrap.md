@@ -93,8 +93,9 @@ they launched with, and file checks cannot establish fresh tool connectivity or 
 
 Add one declarative entry to `install.HostAdapters()` in
 [`internal/ops/install/hostplan.go`](../../internal/ops/install/hostplan.go). Declare the documented registration
-method and whether provider-path recommendations apply. The generic machinery supplies machine discovery, the
-canonical MCP model, local sync observations and verification steps. Add adapter tests; do not introduce runtime
+method and whether provider-path recommendations apply. Add the ID to `bootstrap.sh`'s supported host list so the
+shell installer can reject unknown adapters before changing the machine. The generic machinery supplies machine
+discovery, the canonical MCP model, local sync observations and verification steps. Add adapter tests; do not introduce runtime
 plugin loading, a second installer, a new credential store or a guessed vendor configuration schema.
 
 See [setup](setup.md) for the full install chain and vendor-specific capabilities.

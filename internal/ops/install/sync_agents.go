@@ -1012,7 +1012,7 @@ func syncLauncherShim(o Options, name, verb, home, binDir, bin string, dryRun bo
 		"[ -x \"$cc\" ] && exec \"$cc\" %[4]s --launcher \"$@\"\n"+
 		"echo \"%[1]s: $cc is missing; running native %[1]s without the harness overlay\" >&2\n"+
 		"case \"$1\" in /*/%[1]s) n=$1; shift; exec \"$n\" \"$@\" ;; esac\n"+
-		"exec %[2]q \"$@\"\n", name, native, bin, verb)
+		"exec %[5]s \"$@\"\n", name, native, shDoubleQuote(bin), verb, shDoubleQuote(native))
 	prev, foreign, err := readShim(step.Path)
 	switch {
 	case err == nil && !foreign && executableContent(step.Path, prev, []byte(want)):

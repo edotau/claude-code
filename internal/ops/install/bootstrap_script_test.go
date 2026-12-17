@@ -88,7 +88,8 @@ func TestBootstrapPreservesDirtyAndDifferentBranches(t *testing.T) {
 }
 
 func TestBootstrapHelpAndInvalidFlagsDoNotInstall(t *testing.T) {
-	for _, args := range [][]string{{"--help"}, {"--unknown"}, {"--host"}, {"--host", "bad/name"}, {"--host", "--help"}, {"--host", ""}} {
+	for _, args := range [][]string{{"--help"}, {"--unknown"}, {"--host"}, {"--host", "bad/name"},
+		{"--host", "--help"}, {"--host", ""}, {"--host="}, {"--host", "unknown"}, {"--host=unknown"}} {
 		script, root, log := bootstrapScriptFixture(t)
 		_, err := runBootstrapFixture(t, script, root, log, nil, args)
 		if (args[0] == "--help") != (err == nil) {

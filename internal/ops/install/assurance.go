@@ -40,10 +40,28 @@ func InspectAgentSetup(root, binDir string) []Step {
 		inspectSetupPATH("claude-code", cc),
 		inspectSetupFile("hook-binary", filepath.Join(binDir, ".hookd"), true),
 		inspectSetupFile("claude-settings", filepath.Join(root, "settings.json"), false)}
+	out = append(out, inspectSkillLinks(root)...)
 	for _, target := range setupTargets(root, home) {
 		out = append(out, inspectSetupTarget(target, home, binDir, cc)...)
 	}
 	return append(out, inspectHostDirectory(filepath.Join(binDir, "host"), cc)...)
+}
+
+func inspectSkillLinks(root string) []Step {
+	links, err := SkillLinks(root)
+	if err != nil {
+		return []Step{{Name: "shared skills", Path: filepath.Join(root, "skills"), Status: Failed, Reason: err.Error()}}
+	}
+	steps := PlanLinks(root, links, false)
+	for i := range steps {
+		step := &steps[i]
+		step.Name = "skill " + filepath.Base(step.Target)
+		if sameSetupFile(step.Path, step.Target) {
+			check := inspectSetupFile(step.Name, filepath.Join(step.Path, "SKILL.md"), false)
+			step.Status, step.Reason = check.Status, check.Reason
+		}
+	}
+	return steps
 }
 
 func inspectSetupTarget(t setupTarget, home, binDir, cc string) []Step {
