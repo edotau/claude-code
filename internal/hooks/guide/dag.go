@@ -1,6 +1,7 @@
 package guide
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -256,10 +257,51 @@ func (h *handler) preToolDagGuidance(in event.HookInput) string {
 			return nil
 		}
 		_ = os.Remove(path)
-		hint = dagInTurnHint
+		if !sentInBatch(in) {
+			hint = dagInTurnHint
+		}
 		return nil
 	})
 	return hint
+}
+
+// batchTail is how much of the transcript's end is searched for the message that sent a call.
+const batchTail = 256 << 10
+
+// sentInBatch reports that the message holding this call sent others with it, so the agent already works in parallel.
+func sentInBatch(in event.HookInput) bool {
+	path := cmp.Or(in.AgentTranscriptPath, in.TranscriptPath)
+	if path == "" || in.ToolUseID == "" {
+		return false
+	}
+	calls, sender := map[string]int{}, ""
+	for line := range strings.SplitSeq(fsx.Tail(path, batchTail), "\n") {
+		if !strings.Contains(line, `"tool_use"`) {
+			continue
+		}
+		var row struct {
+			Message struct {
+				ID      string `json:"id"`
+				Content []struct {
+					Type string `json:"type"`
+					ID   string `json:"id"`
+				} `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal([]byte(line), &row) != nil {
+			continue
+		}
+		for _, block := range row.Message.Content {
+			if block.Type != "tool_use" {
+				continue
+			}
+			calls[row.Message.ID]++
+			if block.ID == in.ToolUseID {
+				sender = row.Message.ID
+			}
+		}
+	}
+	return sender != "" && calls[sender] > 1
 }
 
 func withDagTurnLock(path string, fn func() error) error {

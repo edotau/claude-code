@@ -10,6 +10,7 @@ type HookInput struct {
 	TranscriptPath       string         `json:"transcript_path,omitempty"`
 	Prompt               string         `json:"prompt,omitempty"`
 	ToolName             string         `json:"tool_name,omitempty"`
+	ToolUseID            string         `json:"tool_use_id,omitempty"`
 	ToolInput            map[string]any `json:"tool_input,omitempty"`
 	ToolResponse         any            `json:"tool_response,omitempty"`
 	Error                string         `json:"error,omitempty"`
@@ -54,6 +55,7 @@ func (in *HookInput) UnmarshalJSON(data []byte) error {
 		TranscriptPath:       fields.text("transcript_path", "transcriptPath"),
 		Prompt:               fields.text("prompt", "lastUserInput"),
 		ToolName:             fields.text("tool_name", "toolName"),
+		ToolUseID:            fields.text("tool_use_id", "toolUseId", "toolCallId"),
 		ToolInput:            fields.object("tool_input", "toolInput", "toolArgs"),
 		ToolResponse:         fields.value("tool_response", "toolResponse", "toolResult", "tool_output", "toolOutput"),
 		AgentID:              fields.text("agent_id", "agentId"),
