@@ -16,6 +16,10 @@ The shared contract is the configuration data and lifecycle; vendor-specific tra
 remain distinct. Read [setup](../../docs/reference/setup.md) and [host bootstrap](../../docs/reference/bootstrap.md)
 for the selected surface. A copyable request is in [the installation prompt](../../docs/templates/harness-install.md).
 
+Once the harness tools are available, batch independent reads and checks through `run_goroutines` or `ctx_batch`.
+Keep dependent installation steps sequential. Use direct commands for simple actions; use Python only when its
+structured processing is useful, not as a faster shell or a replacement for the Go scheduler.
+
 1. Establish the machine, OS/architecture, shell, checkout/config/bin roots, installed agents and requested host.
    Read the repository instructions and relevant setup memory. Inspect existing configuration before writing it;
    use canonical path resolvers instead of copying another machine's absolute paths or credentials.

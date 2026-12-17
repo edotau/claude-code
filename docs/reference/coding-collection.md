@@ -8,8 +8,11 @@ Protocol: `coding-live-v1`. The collector extends the historical `script`, `curs
 with resumable, bounded Databricks patch collection through Pi and OpenCode Serve. See the
 [protocol and CLI](benchmark.md#coding-accuracy-live-collection).
 
-No model observations were collected during this implementation. Live inference was held while the standard
-external-agent setup and portability were being audited. There is no comparative coding-accuracy result to report.
+An initial live smoke collected one script case on `gpt-5-4-mini` through Pi and OpenCode Serve, with one repair
+allowed on each runner. All four responses completed through canonical dispatch with reported usage. All four
+patches were malformed or did not match the supplied source, so no candidate reached behavioral grading.
+The sample verifies collection and failure accounting; it does not establish general model coding accuracy.
+The full frozen matrix follows the setup review and is reported separately.
 
 ## Observed controls
 
@@ -39,6 +42,7 @@ compatibility, and resuming received/interrupted attempts without duplicate infe
 
 ## Remaining live evidence
 
-Run a small two-runner collection after the setup hold is lifted, then collect the full frozen model matrix using
-that same binary. A real sample is necessary to validate returned patch quality, actual driver usage availability,
-and route/runner behavior. Neither deterministic fixtures nor historical fixes establish those measurements.
+Collect the full frozen model matrix with the reviewed binary. The initial smoke established actual dispatch,
+usage reporting, one-repair behavior and invalid-patch accounting. A successful candidate is still needed to
+exercise live generation through behavioral grading. Neither deterministic fixtures nor historical fixes establish
+model-quality measurements.
