@@ -287,7 +287,7 @@ func applyJevAgentSelect(df *dispatchFlags, explicitAuto bool, errw io.Writer) {
 			ep = opt.Endpoint
 		}
 	}
-	req.Table = nil // semantic gate already ran above
+	req.Table = nil
 	v, err := classify.ClassifyAgent(context.Background(), ep, classify.DefaultAgentTimeout, req)
 	if err != nil || !v.Accepted {
 		return
@@ -800,8 +800,7 @@ func consolidationStatus(outs []subagents.LeafOutcome) status.ResultStatus {
 	}
 }
 
-// consolidatedTip is the next wave's or round's base: the commit the last consolidation ended on, when one ran.
-// The collector is a worktree of its own, so the checkout's HEAD never holds what the leaves before wrote.
+// consolidatedTip returns the previous consolidation's tip, or empty before one exists.
 func consolidatedTip(_ context.Context, _ int, prev workflow.Result[subagents.Handback]) (string, error) {
 	if c := prev.Consolidation; c != nil {
 		return c.Tip, nil
@@ -824,7 +823,6 @@ func dispatchLoopOptions(df dispatchFlags) workflow.LoopOptions[subagents.Handba
 	opts := workflow.LoopOptions[subagents.Handback]{Bound: df.maxIter, Timeout: df.loopTimeout, NextBase: consolidatedTip}
 	until, err := skilldoc.ParseWhen(df.until)
 	hasUntil := err == nil && strings.TrimSpace(df.until) != ""
-	// The typed hand-back's done ends the loop: Result.Done is lost when a leaf writes a status word of its own.
 	opts.Until = func(round int, res workflow.Result[subagents.Handback]) (bool, error) {
 		if res.Output.Done || !hasUntil {
 			return res.Output.Done, nil
@@ -850,7 +848,7 @@ func stepTail(input json.RawMessage, looped bool) string {
 	}
 	var prev subagents.Handback
 	if json.Unmarshal(input, &prev) != nil || (prev.Status == "" && prev.Summary == "") {
-		return tail // the first round or wave has nothing before it
+		return tail
 	}
 	return tail + "\n" + subagents.PreviousHandback + "; continue from it:\n" + string(input) + "\n"
 }
@@ -929,7 +927,7 @@ func resolveBriefRoute(ctx context.Context, b subagents.Brief, df dispatchFlags)
 	rf.Fallback = cmp.Or(string(b.Route.Fallback), rf.Fallback)
 	rf.Surface = cmp.Or(b.Route.Surface, rf.Surface)
 	rf.Task = b.Goal
-	rf.Batch = true // a dispatch never widens onto a subscription-billed profile
+	rf.Batch = true
 	rf = gateway.LeafBilling(ctx, route.AgentID(agent), rf, time.Now())
 	plan, err := gateway.PlanOrWiden(ctx, route.AgentID(agent), gateway.WithProfileProvider(ctx, rf))
 	if !callerNamed && strings.EqualFold(strings.TrimSpace(rf.Runner), string(route.RunnerPi)) && (err != nil || len(plan.Hops) == 0) {

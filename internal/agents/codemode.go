@@ -95,7 +95,7 @@ func runAgentsCodemode(ctx context.Context, args []string, streams verb.IO) int 
 		}
 		return verb.ExitOK
 	}
-	if *exec || (len(pos) == 1 && pos[0] == "exec") { // the word is the pre-flag spelling
+	if *exec || (len(pos) == 1 && pos[0] == "exec") {
 		return runCodemodeExec(ctx, streams)
 	}
 	return runCodemodePin(ctx, pos, *format, streams)
