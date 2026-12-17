@@ -64,6 +64,7 @@ func DefaultApp(gb GraphBackend) *App {
 		agents.NewChatroomVerb(),
 		NewDoctorVerb(),
 		NewInstallVerb(),
+		NewBootstrapVerb(),
 		NewConfigureVerb(),
 		NewStorageVerb(),
 		NewRemoteVerb(),

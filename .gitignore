@@ -107,6 +107,7 @@ __pycache__/
 !/skills/doc-sweep
 !/skills/evaluate-code
 !/skills/golang
+!/skills/harness-setup
 !/skills/magnitude
 !/skills/mods
 !/skills/network-browser

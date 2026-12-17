@@ -5,12 +5,33 @@ set -euo pipefail
 repo="${CLAUDE_CODE_REPO:-https://github.com/edotau/claude-code}"
 ref="${CLAUDE_CODE_REF:-main}"
 dir="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}"
+bootstrap_host="${CLAUDE_CODE_BOOTSTRAP_HOST:-}"
 
 say() { printf 'bootstrap: %s\n' "$*"; }
 die() {
 	printf 'bootstrap: %s\n' "$*" >&2
 	exit 1
 }
+
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--host)
+			[ "$#" -ge 2 ] || die "--host needs a host adapter name"
+			[ -n "$2" ] || die "--host needs a host adapter name"
+			bootstrap_host="$2"
+			shift 2
+			;;
+		--host=*) bootstrap_host="${1#--host=}"; shift ;;
+		-h|--help)
+			say "usage: bootstrap.sh [--host t3|mcp]"
+			say "installs the core harness, then prints the selected host's connection plan"
+			say "environment: CLAUDE_CODE_REPO, CLAUDE_CODE_REF, CLAUDE_CONFIG_DIR, CLAUDE_CODE_BOOTSTRAP_HOST"
+			exit 0
+			;;
+		*) die "unknown option: $1" ;;
+	esac
+done
+case "${bootstrap_host}" in -*|*[!a-z0-9-]*) die "host adapter names use lowercase letters, digits and hyphens" ;; esac
 
 for tool in git make curl; do
 	command -v "${tool}" >/dev/null 2>&1 || die "${tool} not found; install it and re-run"
@@ -34,9 +55,12 @@ checkout_in_place() {
 	git -C "${dir}" checkout -q -B "${ref}" "origin/${ref}"
 }
 
-if [ -d "${dir}/.git" ]; then
+if [ -e "${dir}/.git" ] || [ -L "${dir}/.git" ]; then
+	git -C "${dir}" rev-parse --git-dir >/dev/null || die "existing .git entry is not a usable checkout"
 	if [ -n "$(git -C "${dir}" status --porcelain --untracked-files=no)" ]; then
 		say "checkout has uncommitted changes; not pulled"
+	elif [ "$(git -C "${dir}" branch --show-current)" != "${ref}" ]; then
+		say "checkout is not on ${ref}; installing its committed HEAD without changing branches"
 	else
 		git -C "${dir}" pull -q --ff-only origin "${ref}" || say "pull failed; installing the checkout as it is"
 	fi
@@ -53,4 +77,8 @@ make setup-env
 make install REPLACE=1 DEV_TOOLS=0
 bin/claude-code doctor hooks || true
 bin/claude-code doctor mods || true
+bin/claude-code doctor agent-setup ctxstore || true
+if [ -n "${bootstrap_host}" ]; then
+	bin/claude-code bootstrap --host "${bootstrap_host}" --root "${dir}" --config-dir "${dir}" --bin-dir "${dir}/bin"
+fi
 say "done: $(bin/claude-code --version 2>/dev/null | head -n 1) in ${dir}"
