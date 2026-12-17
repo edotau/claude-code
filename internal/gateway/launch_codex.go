@@ -23,6 +23,7 @@ import (
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -95,14 +96,21 @@ func codexGUIFlagRows() []verb.HelpRow {
 	}
 }
 
+// knownProviderProfile matches a registered profile of one provider, or of any when the provider is empty.
 func knownProviderProfile(ctx context.Context) profileMatcher {
 	reg, err := launchRegistry(ctx, "")
 	if err != nil || reg == nil {
 		return nil
 	}
 	return func(prov route.ProviderID, prof route.ProfileID) bool {
-		_, _, ok := reg.Profile(prov, prof)
-		return ok
+		if prov != "" {
+			_, _, ok := reg.Profile(prov, prof)
+			return ok
+		}
+		return slices.ContainsFunc(reg.AllProviders(), func(spec registry.ProviderSpec) bool {
+			_, _, ok := reg.Profile(spec.ID, prof)
+			return ok
+		})
 	}
 }
 

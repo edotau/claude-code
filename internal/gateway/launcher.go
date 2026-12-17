@@ -88,7 +88,7 @@ func runVendorLauncher(ctx context.Context, name string, v vendorLauncher, args 
 	}
 	lf := launchFlags{rest: args}
 	if v.parse {
-		parsed, help, err := parseLaunchArgs(args)
+		parsed, help, err := parseShimArgs(args, knownProviderProfile(ctx))
 		if help {
 			return execNative(v.bin, native, args, streams)
 		}

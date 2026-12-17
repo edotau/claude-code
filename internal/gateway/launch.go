@@ -143,7 +143,7 @@ func runClaudeLauncher(ctx context.Context, args []string, streams verb.IO) int 
 	if isNativeClaudeSubcommand(args) {
 		return execNativeClaude(native, args, streams)
 	}
-	lf, help, err := parseLaunchArgsWith(args, knownProviderProfile(ctx))
+	lf, help, err := parseShimArgs(args, knownProviderProfile(ctx))
 	if help {
 		return execNativeClaude(native, args, streams)
 	}
@@ -307,6 +307,7 @@ type launchFlags struct {
 	modelDefault  bool
 	heldMoved     bool
 	hostServer    bool
+	shim          bool
 	rest          []string
 }
 
@@ -316,6 +317,26 @@ func parseLaunchArgs(args []string) (lf launchFlags, help bool, err error) {
 }
 
 func parseLaunchArgsWith(args []string, isProfile profileMatcher) (lf launchFlags, help bool, err error) {
+	return launchFlags{}.parse(args, isProfile)
+}
+
+// parseShimArgs reads a bin shim's arguments, where -p with no known profile after it is the vendor's print flag.
+func parseShimArgs(args []string, isProfile profileMatcher) (lf launchFlags, help bool, err error) {
+	return launchFlags{shim: true}.parse(args, isProfile)
+}
+
+// isPrintFlag reports that the arguments after a shim's -p do not start with a profile, so -p is the vendor's own.
+func (lf launchFlags) isPrintFlag(after []string, isProfile profileMatcher) bool {
+	if !lf.shim {
+		return false
+	}
+	if len(after) == 0 || strings.HasPrefix(after[0], "-") || strings.ContainsAny(after[0], " \t\n") {
+		return true
+	}
+	return isProfile != nil && !isProfile(lf.provider, route.ProfileID(after[0]))
+}
+
+func (lf launchFlags) parse(args []string, isProfile profileMatcher) (_ launchFlags, help bool, err error) {
 	for i := 0; i < len(args); i++ {
 		name, value, hasValue := strings.Cut(args[i], "=")
 		switch name {
@@ -338,6 +359,10 @@ func parseLaunchArgsWith(args []string, isProfile profileMatcher) (lf launchFlag
 			lf.setBool(name, on)
 		case "--provider", "--profile", "-p", "--account", "--auth", "--model", "--effort", "--scan-gate", "--vault":
 			if !hasValue {
+				if name == "-p" && lf.isPrintFlag(args[i+1:], isProfile) {
+					lf.rest = args[i:]
+					return lf, false, lf.validate()
+				}
 				if i+1 >= len(args) {
 					return lf, false, fmt.Errorf("%s needs a value", name)
 				}
