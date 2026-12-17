@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/workflow"
 )
 
@@ -156,22 +159,52 @@ func (h *Hub) ExecGoroutines(ctx context.Context, req GoroutinesRequest) (Gorout
 }
 
 func resolveGoroutinesBounds(req GoroutinesRequest) (minC, initC, maxC int, cooldown time.Duration) {
-	initC = req.Concurrency
-	maxC = req.MaxConcurrency
+	procs, sessions := max(2, runtime.GOMAXPROCS(0)), max(1, proc.LiveSessionCount(paths.StateDir()))
+	fairProcs := max(2, procs/sessions)
+	initC, maxC = req.Concurrency, req.MaxConcurrency
 	if initC <= 0 {
-		initC = min(defaultGoroutinesConcurrency, len(req.Tasks))
+		baseInit := min(max(4, fairProcs), defaultGoroutinesConcurrency)
+		initC = min(baseInit, len(req.Tasks))
 		if maxC > 0 {
 			initC = min(initC, maxC)
 		}
 		if maxC <= 0 && len(req.Tasks) > 4 {
-			maxC = min(16, len(req.Tasks))
+			maxCap := min(16, max(defaultGoroutinesConcurrency, fairProcs*2))
+			maxC = min(maxCap, len(req.Tasks))
 		}
 	}
 	if maxC > initC {
 		minC = min(initC, 2)
-		cooldown = 250 * time.Millisecond
+		cooldown = 25 * time.Millisecond
 	}
 	return minC, initC, maxC, cooldown
+}
+
+func resolveGoroutinesPoolLimits(explicit map[string]int, tasks []goroutineBoundTask) map[string]int {
+	hasSubproc := false
+	for _, bt := range tasks {
+		if strings.TrimSpace(bt.spec.Script) != "" || bt.spec.Pool == "proc" || bt.spec.Pool == "cpu" {
+			hasSubproc = true
+			break
+		}
+	}
+	if !hasSubproc {
+		return explicit
+	}
+	procs, sessions := max(2, runtime.GOMAXPROCS(0)), max(1, proc.LiveSessionCount(paths.StateDir()))
+	procCap := min(8, max(4, procs/2))
+	if sessions > 1 {
+		procCap = min(8, max(2, (procs/sessions)/2))
+	}
+	out := make(map[string]int, len(explicit)+2)
+	maps.Copy(out, explicit)
+	if out["proc"] <= 0 {
+		out["proc"] = procCap
+	}
+	if out["cpu"] <= 0 {
+		out["cpu"] = procCap
+	}
+	return out
 }
 
 func (h *Hub) runConcurrentAgent(
@@ -252,6 +285,7 @@ func (h *Hub) newGoroutinesAgent(
 	req GoroutinesRequest, policy workflow.ParallelPolicy, tasks []goroutineBoundTask, baseEnv []string,
 ) *workflow.ConcurrentAgent {
 	minC, conc, maxC, cooldown := resolveGoroutinesBounds(req)
+	poolLimits := resolveGoroutinesPoolLimits(req.PoolLimits, tasks)
 	var timeout time.Duration
 	if req.TimeoutMS > 0 {
 		timeout = min(time.Duration(req.TimeoutMS)*time.Millisecond, scriptMaxTimeout)
@@ -262,7 +296,7 @@ func (h *Hub) newGoroutinesAgent(
 	}
 	return workflow.NewConcurrentAgent("codemode-goroutines", workflow.ConcurrentAgentConfig{
 		Policy: policy, MinConcurrency: minC, Concurrency: conc, MaxConcurrency: maxC,
-		PoolLimits: req.PoolLimits, Cooldown: cooldown, Timeout: timeout,
+		PoolLimits: poolLimits, Cooldown: cooldown, Timeout: timeout,
 		Capabilities: workflow.HandlerCapabilities{LLM: h.opts.Prompt},
 	}, wfTasks...)
 }

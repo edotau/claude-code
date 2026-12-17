@@ -31,3 +31,26 @@ func TestScrubEnv(t *testing.T) {
 		t.Fatalf("ScrubEnv = %v, want %v", got, want)
 	}
 }
+
+func TestMergeEnvAndScriptEnv(t *testing.T) {
+	merged := proc.MergeEnv(
+		[]string{"A=1", "DROP=x", "B=2"},
+		[]string{"B=override", "C=3", "DROP=y"},
+		"DROP",
+	)
+	want := []string{"A=1", "B=2", "C=3"}
+	if !slices.Equal(merged, want) {
+		t.Fatalf("MergeEnv = %v, want %v", merged, want)
+	}
+	t.Setenv("BASH_ENV", "/tmp/slow-profile.sh")
+	scriptEnv := proc.ScriptEnv("EXTRA_VAR=ok")
+	if !slices.Contains(scriptEnv, "CODEMODE=on") || !slices.Contains(scriptEnv, proc.BashEnvLoaded) ||
+		!slices.Contains(scriptEnv, "EXTRA_VAR=ok") {
+		t.Fatalf("ScriptEnv missing expected entries: %v", scriptEnv)
+	}
+	for _, kv := range scriptEnv {
+		if len(kv) >= 9 && kv[:9] == "BASH_ENV=" {
+			t.Fatalf("ScriptEnv retained BASH_ENV: %q", kv)
+		}
+	}
+}

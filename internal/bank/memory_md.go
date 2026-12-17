@@ -158,16 +158,35 @@ func RenderHostIndex(idx memo.NoteIndex, maxRows int) string {
 
 // fitIndex renders with the widest description cap that fits maxIndexBytes; fold makes non-Global sections one line.
 func fitIndex(idx memo.NoteIndex, maxRows, sizeHint int, fold bool) string {
+	return fitIndexLimit(idx, maxRows, sizeHint, fold, 0)
+}
+
+func fitIndexLimit(idx memo.NoteIndex, maxRows, sizeHint int, fold bool, budget int) string {
 	limit := maxIndexBytes
 	if fold {
 		limit = hostIndexBytes
+	}
+	if budget > 0 && budget < limit {
+		limit = budget
 	}
 	var b strings.Builder
 	growHint := max(sizeHint, 4096)
 	for _, descCap := range indexDescCaps {
 		b.Reset()
 		b.Grow(growHint)
-		renderIndex(&b, idx, maxRows, descCap, fold)
+		renderIndex(&b, idx, maxRows, 0, descCap, fold)
+		if b.Len() <= limit {
+			return b.String()
+		}
+	}
+	if !fold {
+		return b.String()
+	}
+	minDesc := indexDescCaps[len(indexDescCaps)-1]
+	for keep := globalKeepStart(idx, limit, b.Len()); keep >= 1; keep-- {
+		b.Reset()
+		b.Grow(growHint)
+		renderIndex(&b, idx, maxRows, keep, minDesc, fold)
 		if b.Len() <= limit {
 			break
 		}
@@ -175,8 +194,18 @@ func fitIndex(idx memo.NoteIndex, maxRows, sizeHint int, fold bool) string {
 	return b.String()
 }
 
+func globalKeepStart(idx memo.NoteIndex, limit, curLen int) int {
+	for _, sec := range idx.Sections {
+		if sec.Title == globalTitle && len(sec.Rows) > 1 && curLen > 0 {
+			est := len(sec.Rows)*limit/curLen + 2
+			return min(len(sec.Rows)-1, max(1, est))
+		}
+	}
+	return 0
+}
+
 // renderIndex accepts a sized builder so repeated writes can reuse the previous output size estimate.
-func renderIndex(b *strings.Builder, idx memo.NoteIndex, maxRows, descCap int, fold bool) {
+func renderIndex(b *strings.Builder, idx memo.NoteIndex, maxRows, globalCap, descCap int, fold bool) {
 	total, nonGlobal := 0, 0
 	for _, sec := range idx.Sections {
 		if !fold || sec.Title == globalTitle {
@@ -202,6 +231,9 @@ func renderIndex(b *strings.Builder, idx memo.NoteIndex, maxRows, descCap int, f
 		if fold && sec.Title == globalTitle {
 			if capRows := max(1, HostIndexLineCap-5-4*nonGlobal); keep > capRows {
 				keep = capRows
+			}
+			if globalCap > 0 && keep > globalCap {
+				keep = globalCap
 			}
 		}
 		renderSectionRows(b, sec.Rows, keep, descCap, !fold)
@@ -318,7 +350,13 @@ func (s *Store) writeIndexHeld(ctx context.Context, maxRows int) (bool, error) {
 	}
 	target := filepath.Join(s.dir, IndexFile)
 	have, readErr := os.ReadFile(target)
-	want := fitIndex(idx, maxRows, len(have), true)
+	budget := hostIndexBytes
+	if readErr == nil {
+		if idx := strings.Index(string(have), manualTailMarker); idx >= 0 {
+			budget = max(4096, hostIndexBytes-len(have[idx:])-4)
+		}
+	}
+	want := fitIndexLimit(idx, maxRows, len(have), true, budget)
 	if readErr == nil {
 		want = preserveManualTail(want, string(have))
 		if string(have) == want {

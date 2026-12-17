@@ -28,14 +28,21 @@ type Options struct {
 }
 
 type handler struct {
-	store      *coord.Store
-	stateDir   string
-	root       string
-	ownerPID   int
-	agent      string
-	ownerOnce  sync.Once
-	ownerStart string
-	ownerErr   error
+	store         *coord.Store
+	stateDir      string
+	root          string
+	ownerPID      int
+	agent         string
+	ownerOnce     sync.Once
+	ownerStart    string
+	ownerErr      error
+	mu            sync.Mutex
+	repoCWD       string
+	repoRoot      string
+	sessionModNS  map[string]int64
+	dispatchModNS map[string]int64
+	ownerIdxKey   string
+	ownerIdxIDs   []string
 }
 
 // New defaults the owner to the invoking parent process; hosted runtimes should supply OwnerPID explicitly.

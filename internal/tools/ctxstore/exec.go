@@ -5,15 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"go/parser"
-	"go/token"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/memo"
-	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
@@ -97,12 +93,9 @@ func (s *Store) runLanguage(
 ) (proc.Result, error, bool, error) {
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	env := append(os.Environ(), "CODEMODE=on", proc.BashEnvLoaded)
-	if len(s.extraEnv) > 0 {
-		env = append(env, s.extraEnv...)
-	}
+	env := proc.ScriptEnv(s.extraEnv...)
 	if lang == "go" || lang == "golang" {
-		res, err := runGoSnippet(runCtx, code, file, args, dir, env)
+		res, err := proc.RunGoSource(runCtx, dir, code, file, args, env)
 		return res, err, errors.Is(runCtx.Err(), context.DeadlineExceeded), nil
 	}
 	interp, ok := execInterpreters[lang]
@@ -113,7 +106,7 @@ func (s *Store) runLanguage(
 	if err != nil {
 		return proc.Result{}, nil, false, err
 	}
-	name := proc.Interpreter(runCtx, interp[0], dir, env)
+	name := proc.ShellInterpreter(runCtx, interp[0], code, dir, env)
 	res, runErr := proc.Run(runCtx, proc.Spec{Name: name, Args: argv, Dir: dir, Env: env})
 	return res, runErr, errors.Is(runCtx.Err(), context.DeadlineExceeded), nil
 }
@@ -133,36 +126,6 @@ func buildInterpreterArgs(interp [2]string, code, file string, args []string, di
 		return append([]string{interp[1], code, interp[0]}, args...), nil
 	}
 	return append([]string{interp[1], code}, args...), nil
-}
-
-func runGoSnippet(ctx context.Context, code, file string, args []string, dir string, env []string) (proc.Result, error) {
-	if strings.TrimSpace(file) != "" && strings.TrimSpace(code) == "" {
-		p := file
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(dir, p)
-		}
-		return proc.Run(ctx, proc.Spec{Name: "go", Args: append([]string{"run", p}, args...), Dir: dir, Env: env})
-	}
-	tmpDir, err := os.MkdirTemp("", "ctxstore-go-*")
-	if err != nil {
-		return proc.Result{}, err
-	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
-	mainFile := filepath.Join(tmpDir, "main.go")
-	if err := fsx.WriteAtomic(mainFile, []byte(wrapGoSnippet(code)), 0o600); err != nil {
-		return proc.Result{}, err
-	}
-	return proc.Run(ctx, proc.Spec{Name: "go", Args: append([]string{"run", mainFile}, args...), Dir: dir, Env: env})
-}
-
-func wrapGoSnippet(src string) string {
-	if _, err := parser.ParseFile(token.NewFileSet(), "", src, parser.PackageClauseOnly); err == nil {
-		return src
-	}
-	if strings.Contains(src, "func main(") {
-		return "package main\n\n" + src + "\n"
-	}
-	return "package main\n\nimport \"fmt\"\n\nvar _ = fmt.Sprint\n\nfunc main() {\n" + src + "\n}\n"
 }
 
 func resolveExecTimeout(timeoutMS int) time.Duration {

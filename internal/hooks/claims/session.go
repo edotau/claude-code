@@ -23,15 +23,27 @@ func (h *handler) sessionTwin(in event.HookInput) string {
 	if err != nil {
 		return ""
 	}
-	dir := filepath.Join(h.stateDir, "claims")
 	self := fmt.Sprintf("%d:%s", h.ownerPID, session)
+	claimsPath := h.store.ClaimsPath()
+	if h.sessionUnchanged(self, claimsPath) {
+		return ""
+	}
+	dir := filepath.Join(h.stateDir, "claims")
 	mark := filepath.Join(dir, "session-"+holderKey(self, start))
 	var active []subagents.Claim
 	if last, statErr := os.Stat(mark); statErr == nil {
-		if claims, err := os.Stat(h.store.ClaimsPath()); err != nil || claims.ModTime().Before(last.ModTime()) {
+		claimsInfo, cerr := os.Stat(claimsPath)
+		if cerr != nil || !claimsInfo.ModTime().After(last.ModTime()) {
+			if cerr == nil {
+				h.recordSessionMod(self, claimsInfo.ModTime().UnixNano())
+			}
 			return ""
 		}
 		active, err = h.store.Active()
+		if err == nil {
+			now := maxTime(time.Now(), claimsInfo.ModTime())
+			_ = os.Chtimes(mark, now, now)
+		}
 	} else {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return ""
@@ -46,8 +58,40 @@ func (h *handler) sessionTwin(in event.HookInput) string {
 	if err != nil {
 		return ""
 	}
-	now := time.Now()
-	_ = os.Chtimes(mark, now, now)
+	if claimsInfo, cerr := os.Stat(claimsPath); cerr == nil {
+		h.recordSessionMod(self, claimsInfo.ModTime().UnixNano())
+	}
+	return collectTwinNotes(dir, session, self, start, active)
+}
+
+func (h *handler) sessionUnchanged(self, claimsPath string) bool {
+	h.mu.Lock()
+	want, ok := h.sessionModNS[self]
+	h.mu.Unlock()
+	if !ok || want == 0 {
+		return false
+	}
+	info, err := os.Stat(claimsPath)
+	return err == nil && info.ModTime().UnixNano() == want
+}
+
+func (h *handler) recordSessionMod(self string, modNS int64) {
+	h.mu.Lock()
+	if h.sessionModNS == nil {
+		h.sessionModNS = make(map[string]int64, 2)
+	}
+	h.sessionModNS[self] = modNS
+	h.mu.Unlock()
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+func collectTwinNotes(dir, session, self, start string, active []subagents.Claim) string {
 	var notes []string
 	for _, c := range active {
 		if c.Kind != subagents.ClaimSession || c.Subject != session || c.Holder == self {

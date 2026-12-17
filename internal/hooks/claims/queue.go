@@ -17,7 +17,7 @@ func (h *handler) queue(ctx context.Context, in event.HookInput) string {
 	if cwd == "" {
 		cwd = h.root
 	}
-	root, err := paths.RepoRoot(cwd)
+	root, err := h.resolveRepoRoot(cwd)
 	if err != nil {
 		return fmt.Sprintf("Lane queue advisory: repository lookup unavailable: %v; work may continue.", err)
 	}
@@ -30,4 +30,23 @@ func (h *handler) queue(ctx context.Context, in event.HookInput) string {
 		return ""
 	}
 	return fmt.Sprintf("Lane queue advisory: %d queued lane(s); work may continue.", count)
+}
+
+func (h *handler) resolveRepoRoot(cwd string) (string, error) {
+	if cwd != "" {
+		h.mu.Lock()
+		if h.repoCWD == cwd && h.repoRoot != "" {
+			root := h.repoRoot
+			h.mu.Unlock()
+			return root, nil
+		}
+		h.mu.Unlock()
+	}
+	root, err := paths.RepoRoot(cwd)
+	if err == nil && cwd != "" {
+		h.mu.Lock()
+		h.repoCWD, h.repoRoot = cwd, root
+		h.mu.Unlock()
+	}
+	return root, err
 }

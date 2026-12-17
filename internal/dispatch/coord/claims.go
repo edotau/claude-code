@@ -23,7 +23,7 @@ func (s *Store) Claim(c subagents.Claim) (conflicts []subagents.Claim, err error
 		return nil, err
 	}
 	err = s.withLock(func() error {
-		active, err := s.reapAndLoadClaims()
+		active, _, err := s.loadActiveClaims()
 		if err != nil {
 			return err
 		}
@@ -52,7 +52,7 @@ func (s *Store) Release(id string) error {
 		return errors.New("coord: empty claim release id")
 	}
 	return s.withLock(func() error {
-		active, err := s.reapAndLoadClaims()
+		active, dirty, err := s.loadActiveClaims()
 		if err != nil {
 			return err
 		}
@@ -63,12 +63,21 @@ func (s *Store) Release(id string) error {
 			}
 			kept = append(kept, c)
 		}
+		if !dirty && len(kept) == len(active) {
+			return nil
+		}
 		return s.writeClaims(kept)
 	})
 }
 
 // Active returns all live unreleased claims after reaping dead holder PIDs via proc.Alive.
 func (s *Store) Active() ([]subagents.Claim, error) {
+	if err := s.checkReady(); err != nil {
+		return nil, err
+	}
+	if active, dirty, err := s.loadActiveClaims(); err == nil && !dirty {
+		return active, nil
+	}
 	var active []subagents.Claim
 	err := s.withLock(func() error {
 		var err error
@@ -199,14 +208,28 @@ func claimHolderAlive(c subagents.Claim) bool {
 
 // reapAndLoadClaims drops dead holders; a file a crash left undecodable reads as empty, as its holders died too.
 func (s *Store) reapAndLoadClaims() ([]subagents.Claim, error) {
-	rows, err := scanRows[subagents.Claim](s.path(claimsFile), "scan claims")
-	if _, ok := errors.AsType[*json.SyntaxError](err); ok {
-		rows, err = nil, s.writeClaims(nil)
-	}
+	active, dirty, err := s.loadActiveClaims()
 	if err != nil {
 		return nil, err
 	}
+	if dirty {
+		if err := s.writeClaims(active); err != nil {
+			return nil, err
+		}
+	}
+	return active, nil
+}
+
+func (s *Store) loadActiveClaims() ([]subagents.Claim, bool, error) {
+	rows, err := scanRows[subagents.Claim](s.path(claimsFile), "scan claims")
+	if _, ok := errors.AsType[*json.SyntaxError](err); ok {
+		return nil, true, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
 	var active []subagents.Claim
+	aliveByHolder := make(map[string]bool, 4)
 	reaped := false
 	for _, row := range rows {
 		if row.Released {
@@ -214,18 +237,19 @@ func (s *Store) reapAndLoadClaims() ([]subagents.Claim, error) {
 			reaped = true
 			continue
 		}
-		if !claimHolderAlive(row) {
+		hKey := row.Holder + "\x00" + row.HolderStart + "\x00" + row.AgentID
+		alive, seen := aliveByHolder[hKey]
+		if !seen {
+			alive = claimHolderAlive(row)
+			aliveByHolder[hKey] = alive
+		}
+		if !alive {
 			reaped = true
 			continue
 		}
 		active = upsertClaim(active, row)
 	}
-	if reaped || len(active) != len(rows) {
-		if err := s.writeClaims(active); err != nil {
-			return nil, err
-		}
-	}
-	return active, nil
+	return active, reaped || len(active) != len(rows), nil
 }
 
 // writeClaims skips fsync: claims are PID-liveness state, so a crash that loses the write also ends every holder.

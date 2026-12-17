@@ -29,7 +29,7 @@ func (h *handler) stranded(in event.HookInput) string {
 	}
 	dir := filepath.Join(h.stateDir, "dispatch")
 	var notes []string
-	for _, d := range changedRecords(dir, in.SessionID, filepath.Join(h.stateDir, "claims", "stranded-"+in.SessionID)) {
+	for _, d := range h.changedRecords(dir, in.SessionID, filepath.Join(h.stateDir, "claims", "stranded-"+in.SessionID)) {
 		if d.Owner != in.SessionID || !isStranded(dir, d) || !markOnce(filepath.Join(dir, string(d.ID)+".main")) {
 			continue
 		}
@@ -51,37 +51,92 @@ func isStranded(dir string, d subagents.Dispatch) bool {
 }
 
 // changedRecords reads the owner's indexed records written since the scan mark; a folder untouched since then has none.
-func changedRecords(dir, owner, mark string) []subagents.Dispatch {
+func (h *handler) changedRecords(dir, owner, mark string) []subagents.Dispatch {
+	ownerIndex := filepath.Join(dir, subagents.OwnerIndexDir, owner+".ids")
+	ownerInfo, err := os.Stat(ownerIndex)
+	if err != nil {
+		return nil
+	}
 	now := time.Now()
 	since := now.Add(-strandedWindow)
-	if last, err := os.Stat(mark); err == nil && !last.ModTime().After(now) {
+	last, markErr := os.Stat(mark)
+	if markErr == nil && !last.ModTime().After(now) {
 		since = last.ModTime().Add(-strandedGrace)
-		if folder, err := os.Stat(dir); err != nil || folder.ModTime().Before(last.ModTime()) {
+		folder, ferr := os.Stat(dir)
+		if (ferr != nil || !folder.ModTime().After(last.ModTime())) && !ownerInfo.ModTime().After(last.ModTime()) {
 			return nil
 		}
 	}
+	out := h.scanOwnerDispatches(dir, ownerIndex, ownerInfo, since)
+	touchStrandedMark(mark, now, markErr == nil)
+	return out
+}
+
+func (h *handler) scanOwnerDispatches(dir, ownerIndex string, ownerInfo os.FileInfo, since time.Time) []subagents.Dispatch {
 	var out []subagents.Dispatch
-	ids, _ := os.ReadFile(filepath.Join(dir, subagents.OwnerIndexDir, owner+".ids"))
-	seen := map[string]bool{}
-	for id := range strings.SplitSeq(string(ids), "\n") {
-		if id = strings.TrimSpace(id); id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
+	for _, id := range h.loadOwnerIDs(ownerIndex, ownerInfo) {
 		path := filepath.Join(dir, id+".json")
-		if info, err := os.Stat(path); err != nil || info.ModTime().Before(since) {
+		info, err := os.Stat(path)
+		if err != nil || info.ModTime().Before(since) || h.dispatchUnchanged(path, info.ModTime().UnixNano()) {
 			continue
 		}
 		var d subagents.Dispatch
 		if raw, err := os.ReadFile(path); err == nil && json.Unmarshal(raw, &d) == nil {
+			h.recordDispatchMod(path, info.ModTime().UnixNano())
 			out = append(out, d)
 		}
+	}
+	return out
+}
+
+func (h *handler) loadOwnerIDs(ownerIndex string, info os.FileInfo) []string {
+	key := fmt.Sprintf("%s:%d:%d", ownerIndex, info.Size(), info.ModTime().UnixNano())
+	h.mu.Lock()
+	if h.ownerIdxKey == key {
+		ids := h.ownerIdxIDs
+		h.mu.Unlock()
+		return ids
+	}
+	h.mu.Unlock()
+	raw, _ := os.ReadFile(ownerIndex)
+	seen := map[string]bool{}
+	var ids []string
+	for id := range strings.SplitSeq(string(raw), "\n") {
+		if id = strings.TrimSpace(id); id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	h.mu.Lock()
+	h.ownerIdxKey, h.ownerIdxIDs = key, ids
+	h.mu.Unlock()
+	return ids
+}
+
+func (h *handler) dispatchUnchanged(path string, modNS int64) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	prev, ok := h.dispatchModNS[path]
+	return ok && prev == modNS
+}
+
+func (h *handler) recordDispatchMod(path string, modNS int64) {
+	h.mu.Lock()
+	if h.dispatchModNS == nil {
+		h.dispatchModNS = make(map[string]int64, 8)
+	}
+	h.dispatchModNS[path] = modNS
+	h.mu.Unlock()
+}
+
+func touchStrandedMark(mark string, now time.Time, exists bool) {
+	if exists && os.Chtimes(mark, now, now) == nil {
+		return
 	}
 	if os.MkdirAll(filepath.Dir(mark), 0o700) == nil {
 		_ = os.WriteFile(mark, nil, 0o600)
 		_ = os.Chtimes(mark, now, now)
 	}
-	return out
 }
 
 // markOnce creates path once; the notice for a record is sent by whichever event creates it.

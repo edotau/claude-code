@@ -74,17 +74,11 @@ func (s *Store) Unread(agent string) ([]subagents.Message, error) {
 	return s.UnreadFor(agent, "")
 }
 
-// cursorMatchesMsg reports the cursor's caught-up stamp still equals messages.jsonl size+mtime, so no re-read is due.
-func (s *Store) cursorMatchesMsg(cursorKey string, info os.FileInfo) bool {
-	if info == nil {
-		return false
-	}
-	cur, err := s.loadCursor(cursorKey)
-	return err == nil && cur.Seq > 0 && cur.MsgSize == info.Size() && cur.MsgModNS == info.ModTime().UnixNano()
-}
-
 // UnreadFor returns unread messages for recipient using a per-session cursor when sessionID is non-empty.
 func (s *Store) UnreadFor(recipient, sessionID string) ([]subagents.Message, error) {
+	if err := s.checkReady(); err != nil {
+		return nil, err
+	}
 	handle, isRoom, err := parseTarget(recipient)
 	if err != nil {
 		return nil, err
@@ -94,41 +88,105 @@ func (s *Store) UnreadFor(recipient, sessionID string) ([]subagents.Message, err
 	if errors.Is(statErr, os.ErrNotExist) {
 		return nil, nil
 	}
-	cursorKey, sid := handle, sanitizeToken(sessionID)
-	if sid != "" {
-		cursorKey = sanitizeToken(handle + "-" + sid)
-	}
-	if statErr == nil && s.cursorMatchesMsg(cursorKey, info) {
+	cursorKey, sid := cursorKeyFor(handle, sessionID)
+	s.cursorMu.Lock()
+	defer s.cursorMu.Unlock()
+	sz, modNS := fileStamp(info, statErr)
+	if cur, ok := s.cursors[cursorKey]; ok && cur.Seq > 0 && statErr == nil && cur.MsgSize == sz && cur.MsgModNS == modNS {
 		return nil, nil
 	}
-	var unread []subagents.Message
-	err = s.withLock(func() error {
-		cur, err := s.loadCursor(cursorKey)
-		if err != nil {
+	cur, err := s.loadCursor(cursorKey)
+	if err != nil || (statErr == nil && cur.Seq > 0 && cur.MsgSize == sz && cur.MsgModNS == modNS) {
+		if err == nil {
+			s.cacheCursor(cursorKey, cur)
+		}
+		return nil, err
+	}
+	records, err := s.readMessagesForCursor(msgPath, sz, cur, sid != "")
+	if err != nil {
+		return nil, err
+	}
+	unread, cur := collectUnread(records, cur, handle, isRoom, sid != "")
+	if err := s.syncCursor(cursorKey, cur, sz, modNS); err != nil {
+		return nil, err
+	}
+	return unread, nil
+}
+
+func cursorKeyFor(handle, sessionID string) (string, string) {
+	sid := sanitizeToken(sessionID)
+	if sid != "" {
+		return sanitizeToken(handle + "-" + sid), sid
+	}
+	return handle, ""
+}
+
+func fileStamp(info os.FileInfo, err error) (int64, int64) {
+	if err != nil || info == nil {
+		return 0, 0
+	}
+	return info.Size(), info.ModTime().UnixNano()
+}
+
+func (s *Store) syncCursor(key string, cur readCursor, sz, modNS int64) error {
+	if cur.Seq > 0 && (!cur.UpdatedAt.IsZero() || cur.MsgSize != sz || cur.MsgModNS != modNS) {
+		cur.MsgSize, cur.MsgModNS = sz, modNS
+		if cur.UpdatedAt.IsZero() {
+			cur.UpdatedAt = time.Now().UTC()
+		}
+		if err := s.saveCursor(key, cur); err != nil {
 			return err
 		}
-		var sz, modNS int64
-		if fi, ferr := os.Stat(msgPath); ferr == nil {
-			sz, modNS = fi.Size(), fi.ModTime().UnixNano()
-			if cur.Seq > 0 && cur.MsgSize == sz && cur.MsgModNS == modNS {
-				return nil
-			}
+	}
+	s.cacheCursor(key, cur)
+	return nil
+}
+
+func (s *Store) cacheCursor(key string, cur readCursor) {
+	if s.cursors == nil {
+		s.cursors = make(map[string]readCursor)
+	}
+	s.cursors[key] = cur
+}
+
+func (s *Store) readMessagesForCursor(msgPath string, size int64, cur readCursor, perSession bool) ([]subagents.Message, error) {
+	const tailWindow = 8192
+	if perSession && cur.Seq == 0 && cur.UpdatedAt.IsZero() && size > tailWindow {
+		cutoff := time.Now().UTC().Add(-newSessionReplayWindow)
+		if tail, ok := readMessagesTail(msgPath, tailWindow, cutoff); ok {
+			return tail, nil
 		}
-		records, err := s.readMessages()
-		if err != nil {
-			return err
+	}
+	return s.readMessages()
+}
+
+func readMessagesTail(msgPath string, window int64, cutoff time.Time) ([]subagents.Message, bool) {
+	raw := fsx.Tail(msgPath, window)
+	if raw == "" {
+		return nil, false
+	}
+	var out []subagents.Message
+	for line := range strings.SplitSeq(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
 		}
-		unread, cur = collectUnread(records, cur, handle, isRoom, sid != "")
-		if cur.Seq > 0 && (!cur.UpdatedAt.IsZero() || cur.MsgSize != sz || cur.MsgModNS != modNS) {
-			cur.MsgSize, cur.MsgModNS = sz, modNS
-			if cur.UpdatedAt.IsZero() {
-				cur.UpdatedAt = time.Now().UTC()
-			}
-			return s.saveCursor(cursorKey, cur)
+		var msg subagents.Message
+		if err := json.Unmarshal([]byte(line), &msg); err != nil {
+			return nil, false
 		}
-		return nil
-	})
-	return unread, err
+		if msg.Seq <= 0 && msg.ID != "" {
+			msg.Seq = int64(msg.ID.Seq())
+		}
+		if msg.Seq <= 0 {
+			return nil, false
+		}
+		out = append(out, msg)
+	}
+	if len(out) == 0 || out[0].At.IsZero() || out[0].At.After(cutoff) {
+		return nil, false
+	}
+	return out, true
 }
 
 // collectUnread clears UpdatedAt when no new sequence was seen to signal that the cursor need not be written.

@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"syscall"
 	"time"
 
@@ -18,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/driver/pi"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/store/vault"
 	"github.com/edotau/claude-code/internal/verb"
@@ -169,22 +169,7 @@ func piSpecsFromCells(
 
 // piEnv is the caller's env, then each harness entry it leaves unset, with the launch token replacing any earlier one.
 func piEnv(caller, harness []string, tok string) []string {
-	set := make(map[string]bool, len(caller))
-	out := make([]string, 0, len(caller)+len(harness)+1)
-	for _, kv := range caller {
-		k, _, _ := strings.Cut(kv, "=")
-		if k == launch.DispatchTokenEnv {
-			continue
-		}
-		set[k] = true
-		out = append(out, kv)
-	}
-	for _, kv := range harness {
-		if k, _, _ := strings.Cut(kv, "="); !set[k] {
-			out = append(out, kv)
-		}
-	}
-	return append(out, launch.DispatchTokenEnv+"="+tok)
+	return append(proc.MergeEnv(caller, harness, launch.DispatchTokenEnv), launch.DispatchTokenEnv+"="+tok)
 }
 
 // mergePiModels replaces the harness's providers in Pi's models.json with routes and keeps every other entry.

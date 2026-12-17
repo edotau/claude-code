@@ -249,6 +249,17 @@ type fileLockSpec struct {
 	mode int
 }
 
+var repoRootCache sync.Map
+
+func cachedRepoRootOrDir(base string) string {
+	if hit, ok := repoRootCache.Load(base); ok {
+		return hit.(string)
+	}
+	root := filepath.ToSlash(filepath.Clean(paths.RepoRootOrDir(base)))
+	repoRootCache.Store(base, root)
+	return root
+}
+
 func acquireProcessLocks(ctx context.Context, cwd string, writes []string) (func(), error) {
 	if len(writes) == 0 {
 		return func() {}, nil
@@ -256,9 +267,6 @@ func acquireProcessLocks(ctx context.Context, cwd string, writes []string) (func
 	specs := buildProcessLockSpecs(cwd, writes)
 	if len(specs) == 0 {
 		return func() {}, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(specs[0].file), 0o700); err != nil {
-		return nil, err
 	}
 	held := make([]*os.File, 0, len(specs))
 	for _, sp := range specs {
@@ -277,7 +285,7 @@ func acquireProcessLocks(ctx context.Context, cwd string, writes []string) (func
 
 func buildProcessLockSpecs(cwd string, writes []string) []fileLockSpec {
 	base := effectiveCwd(cwd)
-	repoRoot := filepath.ToSlash(filepath.Clean(paths.RepoRootOrDir(base)))
+	repoRoot := cachedRepoRootOrDir(base)
 	lockDir := filepath.Join(paths.StateDir(), "codemode", "locks")
 	var (
 		repoExclusive bool
@@ -322,6 +330,12 @@ func lockFilePath(dir, prefix, key string) string {
 
 func flockCtx(ctx context.Context, path string, mode int) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if errors.Is(err, os.ErrNotExist) {
+		if mkErr := os.MkdirAll(filepath.Dir(path), 0o700); mkErr != nil {
+			return nil, mkErr
+		}
+		f, err = os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	}
 	if err != nil {
 		return nil, err
 	}

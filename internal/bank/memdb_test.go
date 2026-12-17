@@ -298,3 +298,22 @@ func TestWriteIndexRepoSectionsAndNoRewrite(t *testing.T) {
 	}
 	reindexBank(t, s, 3, 0, 0, 0)
 }
+
+func TestRenderHostIndexFitsByteCap(t *testing.T) {
+	var rows []memo.IndexRow
+	for range 160 {
+		rows = append(rows, memo.IndexRow{
+			Path:        filepath.Join("principles", "note-"+strings.Repeat("x", 20)+".md"),
+			Name:        "Note " + strings.Repeat("A", 20),
+			Description: strings.Repeat("detailed global memory description ", 4),
+		})
+	}
+	idx := memo.NoteIndex{Sections: []memo.IndexSection{{Title: globalTitle, ScopeKind: memo.ScopeGlobal, Rows: rows}}}
+	rendered := RenderHostIndex(idx, DefaultIndexRows)
+	if len(rendered) > hostIndexBytes {
+		t.Fatalf("RenderHostIndex len = %d, want <= %d", len(rendered), hostIndexBytes)
+	}
+	if !strings.Contains(rendered, "more: `claude-code memory recall <terms>`") {
+		t.Fatalf("expected overflow footer in RenderHostIndex")
+	}
+}

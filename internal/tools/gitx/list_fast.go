@@ -1,6 +1,7 @@
 package gitx
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -66,6 +67,9 @@ func readPackedRefs(path string, prefixes []string, dst map[string]string) error
 	if err != nil {
 		return err
 	}
+	if !containsAnyPrefix(raw, prefixes) {
+		return nil
+	}
 	for line := range strings.SplitSeq(string(raw), "\n") {
 		if line == "" || line[0] == '#' || line[0] == '^' {
 			continue
@@ -76,6 +80,15 @@ func readPackedRefs(path string, prefixes []string, dst map[string]string) error
 		}
 	}
 	return nil
+}
+
+func containsAnyPrefix(raw []byte, prefixes []string) bool {
+	for _, p := range prefixes {
+		if bytes.Contains(raw, []byte(p)) {
+			return true
+		}
+	}
+	return false
 }
 
 // looseRoots narrows loose-ref traversal to each prefix's deepest directory under commonDir/refs.

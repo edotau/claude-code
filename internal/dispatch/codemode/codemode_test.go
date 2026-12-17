@@ -180,3 +180,20 @@ func assertCallContains(t *testing.T, ctx context.Context, cs *mcp.ClientSession
 		t.Fatalf("CallTool(%s) text = %q, want substring %q", name, tc.Text, want)
 	}
 }
+
+func TestGoroutinesPoolLimitsAndBounds(t *testing.T) {
+	tasks := make([]GoroutinesTaskSpec, 12)
+	bound := make([]goroutineBoundTask, 12)
+	for i := range tasks {
+		tasks[i] = GoroutinesTaskSpec{Key: "t", Script: "echo ok"}
+		bound[i] = goroutineBoundTask{spec: tasks[i]}
+	}
+	_, initC, maxC, cooldown := resolveGoroutinesBounds(GoroutinesRequest{Tasks: tasks})
+	if initC < 4 || maxC < initC || cooldown <= 0 {
+		t.Fatalf("resolveGoroutinesBounds = (init=%d, max=%d, cooldown=%v)", initC, maxC, cooldown)
+	}
+	limits := resolveGoroutinesPoolLimits(nil, bound)
+	if limits["proc"] < 2 || limits["proc"] > 8 {
+		t.Fatalf("resolveGoroutinesPoolLimits proc = %d, want 2..8", limits["proc"])
+	}
+}

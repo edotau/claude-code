@@ -31,8 +31,10 @@ const (
 
 // Store manages coordination logs and per-recipient cursors under <stateDir>/coord/.
 type Store struct {
-	dir string
-	mu  sync.Mutex
+	dir      string
+	mu       sync.Mutex
+	cursorMu sync.Mutex
+	cursors  map[string]readCursor
 }
 
 // NewStore returns a coordination store rooted at <stateDir>/coord/.
@@ -78,10 +80,6 @@ func (s *Store) withLock(fn func() error) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	if err := os.MkdirAll(s.dir, dirPerm); err != nil {
-		return fmt.Errorf("coord: create dir %q: %w", s.dir, err)
-	}
 	return fsx.WithFileLock(s.path(lockFile), fn)
 }
 

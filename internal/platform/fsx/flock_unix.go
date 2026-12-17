@@ -5,6 +5,7 @@ package fsx
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"syscall"
 )
 
@@ -58,6 +59,12 @@ func TryLock(path string) (unlock func(), ok bool) {
 // WithFileLock creates or opens path, holds an exclusive blocking advisory lock across fn, and unlocks on return.
 func WithFileLock(path string, fn func() error) error {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if errors.Is(err, os.ErrNotExist) {
+		if mkErr := os.MkdirAll(filepath.Dir(path), 0o755); mkErr != nil {
+			return mkErr
+		}
+		file, err = os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	}
 	if err != nil {
 		return err
 	}

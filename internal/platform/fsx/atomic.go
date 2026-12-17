@@ -66,7 +66,7 @@ func writeAtomic(path string, data []byte, perm os.FileMode, sync, wantStat bool
 
 func writeFile(file *os.File, data []byte, perm os.FileMode, sync, wantStat bool) (os.FileInfo, error) {
 	_, err := file.Write(data)
-	if err == nil {
+	if err == nil && perm != 0o600 {
 		err = file.Chmod(perm)
 	}
 	if err == nil && sync {

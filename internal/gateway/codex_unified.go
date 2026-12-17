@@ -187,20 +187,7 @@ func selfClaudeCodeBin() string {
 }
 
 func unifiedCodexEnv(ctx context.Context) []string {
-	parent := proc.ScrubEnv(os.Environ(), proc.EnvRules{DropNames: []string{"OPENAI_API_KEY"}})
-	present := make(map[string]bool, len(parent))
-	for _, kv := range parent {
-		k, _, _ := strings.Cut(kv, "=")
-		present[k] = true
-	}
-	for _, kv := range loadHarnessEnv(ctx, "") {
-		k, _, ok := strings.Cut(kv, "=")
-		if ok && k != "" && k != "OPENAI_API_KEY" && !present[k] {
-			present[k] = true
-			parent = append(parent, kv)
-		}
-	}
-	return parent
+	return proc.MergeEnv(os.Environ(), loadHarnessEnv(ctx, ""), "OPENAI_API_KEY")
 }
 
 func runUnifiedCodexBridge(bin string, argv, env []string, streams verb.IO) int {

@@ -16,7 +16,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/store/vault"
 	"github.com/edotau/claude-code/internal/tools/analyze"
@@ -119,18 +118,15 @@ func execScriptRaw(ctx context.Context, req ScriptRequest, extraEnv []string, po
 		defer release()
 	}
 	started := time.Now()
-	env := append(os.Environ(), Env+"=on", proc.BashEnvLoaded)
-	if len(extraEnv) > 0 {
-		env = append(env, extraEnv...)
-	}
+	env := proc.ScriptEnv(extraEnv...)
 	var (
 		res proc.Result
 		err error
 	)
 	if lang == "go" {
-		res, err = runGoScript(runCtx, cwd, req.Script, env)
+		res, err = proc.RunGoSource(runCtx, cwd, req.Script, "", nil, env)
 	} else {
-		name := proc.Interpreter(runCtx, interp[0], cwd, env)
+		name := proc.ShellInterpreter(runCtx, interp[0], req.Script, cwd, env)
 		res, err = proc.Run(runCtx, proc.Spec{Dir: cwd, Name: name, Args: []string{interp[1], req.Script}, Env: env})
 	}
 	out := buildScriptResult(runCtx, res, err, timeout, time.Since(started))
@@ -213,43 +209,6 @@ func buildScriptResult(runCtx context.Context, res proc.Result, err error, timeo
 		out.Stderr = strings.TrimSpace(out.Stderr + "\n" + err.Error())
 	}
 	return out
-}
-
-// runGoScript compiles and executes a Go source file or snippet in a private temp directory.
-func runGoScript(ctx context.Context, cwd, src string, env []string) (proc.Result, error) {
-	dir, err := os.MkdirTemp("", "codemode-go-*")
-	if err != nil {
-		return proc.Result{}, fmt.Errorf("create go script dir: %w", err)
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	file := filepath.Join(dir, "main.go")
-	if err := fsx.WriteAtomic(file, []byte(prepareGoSource(src)), 0o600); err != nil {
-		return proc.Result{}, fmt.Errorf("write go script: %w", err)
-	}
-	return proc.Run(ctx, proc.Spec{Dir: cwd, Name: "go", Args: []string{"run", file}, Env: env})
-}
-
-// prepareGoSource accepts a full Go file, a main-body snippet with imports, or bare statements using fmt.
-func prepareGoSource(src string) string {
-	if hasPackageClause(src) {
-		return src
-	}
-	if strings.Contains(src, "func main(") {
-		return "package main\n\n" + src + "\n"
-	}
-	return "package main\n\nimport \"fmt\"\n\nvar _ = fmt.Sprint\n\nfunc main() {\n" + src + "\n}\n"
-}
-
-// hasPackageClause reports whether the first non-blank, non-line-comment line starts with `package `.
-func hasPackageClause(src string) bool {
-	for line := range strings.SplitSeq(src, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
-			continue
-		}
-		return strings.HasPrefix(trimmed, "package ")
-	}
-	return false
 }
 
 // capOutput keeps the first scriptOutputCap bytes of a stream as valid UTF-8 and reports whether it cut any.
