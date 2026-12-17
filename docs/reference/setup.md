@@ -177,6 +177,9 @@ the canonical harness and hook executables, vendor binaries, configuration direc
 entry-point targets and the Pi extension. It reports preserved foreign entry points as warnings. A missing config
 directory also warns: a projection skipped because its destination does not exist is not evidence of conformance.
 Codex's explicit `mcp_servers.harness.enabled = false` is reported without changing the owner's setting.
+The check also runs in bare `doctor`, and `make install` reports it after applying the shared projections and
+opening the context store for a non-destructive schema upgrade. Findings report drift without adding a launch gate.
+MCP initialization includes the running build in `serverInfo.version` so fresh connections can identify their code.
 The shared sync plan also reconciles `bin/claude`, so its terminal launcher is recreated or repaired alongside the
 other vendor launchers instead of depending on a previously installed copy.
 

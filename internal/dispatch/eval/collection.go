@@ -166,7 +166,7 @@ func validateCollection(o CodingOptions) error {
 
 func safeIdentifier(v string) bool {
 	return v != "" && len(v) < 160 && strings.IndexFunc(v, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.')
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' && r != '_' && r != '.'
 	}) == -1
 }
 

@@ -49,21 +49,20 @@ func lockCollection(out string) (func(), error) {
 		return nil, err
 	}
 	path := filepath.Join(out, "collection.lock")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
 	}
-	if err := f.Close(); err != nil {
-		return nil, err
-	}
-	locked, ok, err := fsx.OpenLocked(path)
+	ok, err := fsx.TryFileLock(f, true)
 	if err != nil {
+		_ = f.Close()
 		return nil, err
 	}
 	if !ok {
+		_ = f.Close()
 		return nil, errors.New("collection is already running")
 	}
-	return func() { _ = locked.Close() }, nil
+	return func() { _ = f.Close() }, nil
 }
 
 func openCollection(ctx context.Context, o CodingOptions) (*codingCollector, error) {

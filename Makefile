@@ -148,6 +148,8 @@ install:  ## Install HEAD, seed settings; FORCE=1 reinstalls (backup)
 			echo -e "$(C_NOTE)install builds committed HEAD $${head:0:12}; uncommitted changes are left out"; fi; \
 	$(MAKE) --no-print-directory $(if $(FORCE_ON),clean) compile rtk SRC="$$src"
 	@$(RUN) install --skip-build $(if $(FORCE_ON),--force) $(REPLACE_ON) --root "$(CURDIR)" --bin-dir "$(INSTALL_DIR)" --config-dir "$(CONFIG_DIR)"
+	@$(RUN) ctx stats --format json >/dev/null || echo -e "$(C_NOTE)context schema check needs attention; existing data kept"
+	@$(RUN) doctor agent-setup ctxstore || echo -e "$(C_NOTE)agent setup findings are report-only; see doctor agent-setup --all"
 	@$(if $(DEV_TOOLS_ON),install_dev_tool() { \
 		local tool="$$1" pkg="$$2" version="$$3" installed; \
 		if [ -z "$(FORCE_ON)" ] && installed="$$(command -v "$$tool")" && $(GO) version -m "$$installed" 2>/dev/null | \

@@ -20,7 +20,8 @@ import (
 
 func dispatchCoding(ctx context.Context, drivers *driverregistry.Registry, req eval.CodingRequest) eval.CodingResponse {
 	rt, err := gateway.ResolveOverlay(ctx, route.Overlay{Agent: route.AgentOpencode, Provider: route.ProviderDatabricks,
-		Pool: route.PoolDatabricks, Model: route.ModelID(req.Model), Runner: route.Runner(req.Runner), Fallback: route.FallbackNone})
+		Pool: route.PoolDatabricks, Model: route.ModelID(req.Model), Runner: route.Runner(req.Runner),
+		Surface: route.SurfaceServing, Fallback: route.FallbackNone})
 	if err != nil {
 		return eval.CodingResponse{Outcome: "not_run", Reason: "route_unavailable"}
 	}
@@ -38,7 +39,8 @@ func dispatchCoding(ctx context.Context, drivers *driverregistry.Registry, req e
 }
 
 func exactCodingRoute(req eval.CodingRequest, r route.Resolved) bool {
-	return r.Provider == route.ProviderDatabricks && string(r.Model) == req.Model && string(r.Runner) == req.Runner
+	return r.Provider == route.ProviderDatabricks && r.Surface == route.SurfaceServing &&
+		string(r.Model) == req.Model && string(r.Runner) == req.Runner
 }
 
 func codingProvenance(spec subagents.LaunchSpec) eval.CodingProvenance {

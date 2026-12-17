@@ -201,6 +201,7 @@ func doctorChecks(opts doctor.Options) []doctor.Check {
 			return doctor.CheckManifest(filepath.Join(opts.ConfigDir, "rules", "manifest.json"))
 		}),
 		doctor.NewCheck("agent-sync", "config", checkAgentSync),
+		doctor.NewCheck("agent-setup", "config", checkAgentSetup),
 		doctor.NewCheck("model-windows", "config", checkModelWindows),
 		doctor.NewCheck("ctxstore", "config", func(ctx context.Context) []doctor.Finding {
 			return checkCtxStore(ctx, opts.StateDir)

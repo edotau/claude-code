@@ -56,7 +56,8 @@ go build -o /tmp/coding-collector ./cmd/claude-code
   --concurrency 2 --timeout 60s --repair=true --resume --format json
 ```
 
-`--models` also accepts comma-separated exact, plain Databricks model IDs. `all-verified` selects the currently
+Every collection pins the Serving surface. `--models` also accepts comma-separated exact, plain Databricks model IDs.
+`all-verified` selects the currently
 verified Databricks inventory, excludes non-chat wires and listings, deduplicates IDs across profiles, and sorts the
 result. Invocation endpoints, embedding models, and unverified rows are excluded. Explicit selections are recorded
 even when routing is unavailable. `--runners` accepts `pi`, `serve`, or both; `--cases` selects any of the three cases.

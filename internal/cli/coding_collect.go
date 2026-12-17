@@ -114,7 +114,8 @@ func codingModels(ctx context.Context, selection, out string, resume bool) ([]st
 func codingChatModels(inv reach.Inventory) []string {
 	var models []string
 	for _, e := range inv.Entries {
-		if e.Provider != route.ProviderDatabricks || !e.Verified || !gateway.ChatWireEligible(e.Provider, e.Wire) {
+		if e.Provider != route.ProviderDatabricks || e.Surface != route.SurfaceServing ||
+			!e.Verified || !gateway.ChatWireEligible(e.Provider, e.Wire) {
 			continue
 		}
 		listed := inv.Served[e.Provider.Login(e.Profile)]
