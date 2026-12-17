@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
+	"github.com/edotau/claude-code/internal/dispatch/lane"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/workflow"
 )
@@ -314,7 +315,7 @@ func runValidateGate(_ context.Context, in validateGateIn) (validateGateOut, err
 		}
 	}
 	if in.RunDir != "" {
-		_ = os.RemoveAll(in.RunDir)
+		removeRun(in.RunDir)
 	}
 	out := validateGateOut{
 		Passed:     len(errs) == 0,
@@ -327,6 +328,23 @@ func runValidateGate(_ context.Context, in validateGateIn) (validateGateOut, err
 		return out, fmt.Errorf("validate failed: %d error(s): %s", len(errs), strings.Join(errs, "; "))
 	}
 	return out, nil
+}
+
+// removeRun deletes the run folder, its scratch repositories' linked worktrees, and their pool folders once empty.
+func removeRun(runDir string) {
+	links, _ := filepath.Glob(filepath.Join(runDir, "*", ".git", "worktrees", "*", "gitdir"))
+	for _, link := range links {
+		if raw, err := os.ReadFile(link); err == nil && filepath.IsAbs(strings.TrimSpace(string(raw))) {
+			_ = os.RemoveAll(filepath.Dir(strings.TrimSpace(string(raw))))
+		}
+	}
+	repos, _ := filepath.Glob(filepath.Join(runDir, "*", ".git"))
+	for _, repo := range repos {
+		if pool, err := lane.DefaultRoot(filepath.Dir(repo)); err == nil {
+			_ = os.Remove(pool)
+		}
+	}
+	_ = os.RemoveAll(runDir)
 }
 
 func validateBin() string {
