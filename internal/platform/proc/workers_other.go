@@ -9,16 +9,16 @@ import (
 
 var localWorkers = make(chan struct{}, WorkerLimit())
 
-// AcquireWorker falls back to process-local admission on systems without the supported file-lock implementation.
-func AcquireWorker(ctx context.Context, _ string) (func(), error) {
+// acquireWorker falls back to process-local admission on systems without the supported file-lock implementation.
+func acquireWorker(ctx context.Context, _ string) (func(), string, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, "", ctx.Err()
 	case localWorkers <- struct{}{}:
 		var once sync.Once
-		return func() { once.Do(func() { <-localWorkers }) }, nil
+		return func() { once.Do(func() { <-localWorkers }) }, "", nil
 	}
 }

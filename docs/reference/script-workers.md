@@ -1,15 +1,22 @@
 # Shared script workers
 
 `run_script`, script tasks in `run_goroutines`, `ctx_execute`, and each `ctx_batch` command share an
-active-worker ceiling. Built-in read, grep, glob, slice and select tasks also acquire one slot while
+active-job ceiling. Built-in read, grep, glob, slice and select tasks also acquire one slot while
 running. The ceiling is `min(16, max(4, runtime.NumCPU()))` for all processes using the same local
 state directory. Idle terminals and session claims consume no slots.
 
-Each slot is an empty file under `<state>/codemode/workers/`. On macOS, Linux, FreeBSD, NetBSD,
+Each slot is a file under `<state>/codemode/workers/`. On macOS, Linux, FreeBSD, NetBSD,
 OpenBSD and DragonFly, a nonblocking exclusive file lock owns the slot. Closing the descriptor or
-exiting the owner process releases it. Empty slot files remain in place; removing a locked file
+exiting the owner process releases it. Slot files remain in place; removing a locked file
 would allow a replacement inode to grant duplicate capacity. Acquisition polls every 10 ms and
 honors cancellation. Other operating systems use a process-local bounded semaphore.
+
+A script passes its admission generation in `CLAUDE_CODE_WORKER_SCOPE` to child processes. A nested
+harness command shares that admission only while the matching generation's slot remains locked in
+the same state directory. This avoids a saturated group of scripts deadlocking when all invoke
+nested harness commands. Released or reassigned generations are ignored. The marker is coordination
+metadata, not a credential. The ceiling counts independently admitted jobs; subprocesses within one
+job share its slot and can run concurrently, just as a script can launch its own parallel children.
 
 Admission happens after hub path leases and process path locks. A task waiting for a path holds no
 machine slot. A mapped task acquires slots for its individual items, and its parent holds none.
@@ -77,13 +84,14 @@ all permits after live cancellation. Path-wait tests acquired every worker slot 
 on its process lock. A live `agents codemode --goroutines` map ran four scripts at peak 1 with
 `concurrency: 2` and `pool_limits: {proc: 1}`.
 
-Uncontended acquire/release measured 14.7–15.4 microseconds, 1,048 bytes and 12 allocations per
-operation across three benchmark runs on that host. Linux and Windows results above are compile
+Before adding inherited admission, uncontended acquire/release measured 14.7–15.4 microseconds,
+1,048 bytes and 12 allocations per operation across three runs. Generation recording adds a small
+write; use the benchmark command above to measure the current build. Linux and Windows results are compile
 checks, not execution or cross-process fairness measurements.
 
-Consumer checks passed all 20 VS Code agent-view tests and parsed dashboard JSON. The local
-`tsc -p mods` check could not resolve the `claude-code` type definitions (TS2688). Plugin validation
-exited successfully with existing type, manifest and catalog warnings. No consumer schema changed.
+Consumer checks passed all 20 VS Code agent-view tests and parsed dashboard JSON. The isolated
+worktree lacked generated `claude-code` type definitions; `tsc -p mods` passed in the main checkout.
+Plugin validation exited successfully with existing manifest and catalog warnings. No consumer schema changed.
 
 To repeat the rejected fork experiment against the preserved candidate file:
 

@@ -40,6 +40,46 @@ func TestWorkerProcess(t *testing.T) {
 	_, _ = io.Copy(io.Discard, os.Stdin)
 }
 
+func TestNestedWorkerProcess(t *testing.T) {
+	dir := os.Getenv("PROC_NESTED_HELPER")
+	if dir == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	res, err := proc.RunScript(ctx, dir, proc.ScriptSpec{Interpreter: "/bin/sh", Args: []string{"-c", "echo nested-ok"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Print(string(res.Stdout))
+}
+
+func TestNestedScriptInheritsActiveAdmission(t *testing.T) {
+	dir := t.TempDir()
+	holdWorkers(t, dir, proc.WorkerLimit()-1)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	spec := proc.ScriptSpec{Interpreter: os.Args[0], Args: []string{"-test.run=^TestNestedWorkerProcess$"},
+		Env: append(os.Environ(), "PROC_NESTED_HELPER="+dir)}
+	res, err := proc.RunScript(ctx, dir, spec)
+	if err != nil || !strings.Contains(string(res.Stdout), "nested-ok") {
+		t.Fatalf("nested script blocked behind its parent: %v stdout=%s stderr=%s", err, res.Stdout, res.Stderr)
+	}
+}
+
+func TestExpiredWorkerScopeCannotBorrowReusedSlot(t *testing.T) {
+	dir := t.TempDir()
+	res, err := proc.RunScript(t.Context(), dir, proc.ScriptSpec{
+		Interpreter: "/bin/sh", Args: []string{"-c", `printf '%s' "$CLAUDE_CODE_WORKER_SCOPE"`},
+	})
+	if err != nil || len(res.Stdout) == 0 {
+		t.Fatalf("read admission scope: %v %s", err, res.Stderr)
+	}
+	holdWorkers(t, dir, proc.WorkerLimit())
+	t.Setenv("CLAUDE_CODE_WORKER_SCOPE", string(res.Stdout))
+	assertWorkerBlocked(t, dir)
+}
+
 func startWorkerProcess(t *testing.T, dir string, count int) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestWorkerProcess$")
