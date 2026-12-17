@@ -29,6 +29,21 @@ func bootstrapFixture(t *testing.T) (string, BootstrapOptions) {
 	return home, BootstrapOptions{Root: root, ConfigDir: root, BinDir: bin}
 }
 
+func TestBootstrapMCPPathPrefersCanonicalLaunchers(t *testing.T) {
+	home, options := bootstrapFixture(t)
+	native := filepath.Join(home, "native", "bin")
+	original := strings.Join([]string{native, options.BinDir, "/usr/bin", options.BinDir}, string(os.PathListSeparator))
+	t.Setenv("PATH", original)
+	plan, err := PlanBootstrap(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{options.BinDir, native, "/usr/bin"}, string(os.PathListSeparator))
+	if got := plan.MCP.Env["PATH"]; got != want || os.Getenv("PATH") != original {
+		t.Fatalf("child PATH=%q want %q; parent=%q", got, want, os.Getenv("PATH"))
+	}
+}
+
 func TestBootstrapReadOnlyIdempotentAndSecretFree(t *testing.T) {
 	home, options := bootstrapFixture(t)
 	foreign := filepath.Join(home, ".t3")
@@ -108,12 +123,15 @@ func TestBootstrapPortableOverrides(t *testing.T) {
 		t.Fatalf("overrides lost: %+v", plan.Machine)
 	}
 	for key, value := range plan.MCP.Env {
-		if key == "HOME" || key == "CLAUDE_CONFIG_DIR" {
+		if key == "HOME" || key == "CLAUDE_CONFIG_DIR" || key == "PATH" {
 			continue
 		}
 		if value != os.Getenv(key) {
 			t.Errorf("%s = %s, want %s", key, value, os.Getenv(key))
 		}
+	}
+	if got, want := plan.MCP.Env["PATH"], options.BinDir+string(os.PathListSeparator)+os.Getenv("PATH"); got != want {
+		t.Fatalf("custom launcher PATH=%q want %q", got, want)
 	}
 	if plan.Projections[0].Status != Skipped || plan.Prereqs[1].Status != Failed {
 		t.Fatal("missing targets or mismatched process config reported healthy")

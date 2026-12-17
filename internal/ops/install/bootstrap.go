@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
@@ -127,7 +128,14 @@ func bootstrapBinDir(m BootstrapMachine) string {
 }
 
 func bootstrapEnvironment(m BootstrapMachine) map[string]string {
+	search := []string{m.BinDir}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if filepath.Clean(dir) != m.BinDir {
+			search = append(search, dir)
+		}
+	}
 	return map[string]string{"HOME": m.Home, "CLAUDE_CONFIG_DIR": m.ConfigDir,
+		"PATH":       strings.Join(search, string(os.PathListSeparator)),
 		"CODEX_HOME": m.AgentDirs["codex"], "COPILOT_HOME": m.AgentDirs["copilot"],
 		"GEMINI_CLI_HOME":     filepath.Dir(filepath.Dir(m.AgentDirs["gemini"])),
 		"OPENCODE_CONFIG_DIR": m.AgentDirs["opencode"], "PI_CODING_AGENT_DIR": m.AgentDirs["pi"]}

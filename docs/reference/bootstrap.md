@@ -31,8 +31,9 @@ arm64 are supported. Windows setup runs inside WSL; a Windows host's transport i
 
 All path overrides must be absolute. Overrides retain their configured locations, including symlinks; the shared
 config resolver may resolve the default config path. Missing paths are reported without creating them. The canonical
-MCP environment contains only these machine paths; it does not copy arbitrary environment
-variables, credentials or vault contents. The host still needs a PATH that reaches native CLIs.
+MCP environment contains these machine paths and a PATH with the canonical binary directory first, preserving
+the remaining search directories. It does not copy other environment variables, credentials or vault contents.
+This changes the MCP child's environment only; the host's provider processes still need the correct CLI PATH.
 
 ```bash
 CLAUDE_CONFIG_DIR="$HOME/harness" claude-code bootstrap --host t3 \

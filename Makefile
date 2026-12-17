@@ -19,7 +19,6 @@ endif
 GO_LOCAL_ROOT   ?= $(HOME)/.local/go
 GO              ?= $(shell command -v go 2>/dev/null || echo $(GO_LOCAL_ROOT)/bin/go)
 GO_VERSION      := $(shell awk '/^go /{print $$2; exit}' go.mod)
-export PATH     := $(HOME)/.local/bin:$(PATH):$(GO_LOCAL_ROOT)/bin:$(HOME)/go/bin
 
 BINARY          := claude-code
 BIN             := bin/$(BINARY)
@@ -34,6 +33,7 @@ PKGS            := ./...
 # Before cutover the build installs into its own checkout and reads its own state, never the live harness.
 INSTALL_DIR     ?= $(CURDIR)/bin
 CONFIG_DIR      ?= $(CURDIR)
+export PATH     := $(abspath $(CONFIG_DIR)/bin):$(HOME)/.local/bin:$(PATH):$(GO_LOCAL_ROOT)/bin:$(HOME)/go/bin
 RUN              = CLAUDE_CONFIG_DIR="$(CONFIG_DIR)" $(BIN)
 
 # Pinned tool versions: `@latest` could change between runs. DEV_TOOLS=0 makes install skip the Go dev tools.
