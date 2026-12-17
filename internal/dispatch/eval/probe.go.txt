@@ -1,0 +1,150 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/bank"
+	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dispatch/codemode"
+	"github.com/edotau/claude-code/internal/dispatch/coord"
+)
+
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+func main() {
+	root, err := os.Getwd()
+	must(err)
+	switch os.Args[1] {
+	case "script":
+		script(root)
+	case "cursor":
+		cursor(root)
+	case "index":
+		index(root)
+	default:
+		panic("unknown case")
+	}
+	fmt.Println("complete")
+}
+
+func index(root string) {
+	var idx memo.NoteIndex
+	for i := range 300 {
+		idx.Sections = append(idx.Sections, memo.IndexSection{
+			Title: fmt.Sprintf("repo-%03d-%s", i, strings.Repeat("界", 40)),
+			Rows: []memo.IndexRow{{Name: "note", Path: "note.md"}},
+		})
+	}
+	text := bank.RenderHostIndex(idx, 0)
+	if len(text) > 12000 || strings.Count(text, "\n") > 200 {
+		fmt.Println("index budget: folded sections exceed byte or line limit")
+	}
+	store, err := bank.Open(context.Background(), root, filepath.Join(root, "bank.db"))
+	must(err)
+	defer func() { must(store.Close()) }()
+	file := filepath.Join(root, "MEMORY.md")
+	tail := "<!-- end of generated text -->\n" + strings.Repeat("manual\n", 201)
+	original := "# Memory\n" + tail
+	must(os.WriteFile(file, []byte(original), 0600))
+	_, err = store.WriteIndex(context.Background(), 0)
+	if err == nil {
+		fmt.Println("index budget: impossible manual tail was accepted")
+	}
+	have, err := os.ReadFile(file)
+	must(err)
+	if string(have) != original {
+		fmt.Println("index budget: manual content changed on failure")
+	}
+}
+
+func script(root string) {
+	py := filepath.Join(root, "pyenv")
+	for name, label := range map[string]string{
+		"shims": "shim", "versions/a/bin": "a", "versions/b/bin": "b",
+	} {
+		dir := filepath.Join(py, name)
+		must(os.MkdirAll(dir, 0700))
+		must(os.WriteFile(filepath.Join(dir, "python3"), []byte("#!/bin/sh\necho "+label+"\n"), 0700))
+	}
+	must(os.Setenv("PATH", filepath.Join(py, "shims")))
+	must(os.Setenv("PYENV_ROOT", py))
+	for _, name := range []string{"PYENV_VERSION", "VIRTUAL_ENV", "PYENV_DIR"} {
+		must(os.Unsetenv(name))
+	}
+	for _, pin := range []string{"a", "b"} {
+		must(os.WriteFile(filepath.Join(root, ".python-version"), []byte(pin+"\n"), 0600))
+		run(root, pin)
+	}
+	must(os.Setenv("PYENV_VERSION", "a"))
+	run(root, "a")
+	must(os.Unsetenv("PYENV_VERSION"))
+	must(os.Setenv("PYENV_DIR", py))
+	run(root, "shim")
+}
+
+func run(root, want string) {
+	got, err := codemode.ExecScript(context.Background(), codemode.ScriptRequest{
+		Schema: codemode.ScriptSchema, Cwd: root, Language: "python", Script: "pass", ReadOnly: true,
+	})
+	must(err)
+	if got.ExitCode != 0 || strings.TrimSpace(got.Stdout) != want {
+		fmt.Printf("interpreter: want %s, got %q (exit %d)\n", want, got.Stdout, got.ExitCode)
+	}
+}
+
+func cursor(root string) {
+	store := coord.NewStore(root)
+	send := func(text string, at time.Time) {
+		must(store.Send(subagents.Message{From: "writer", To: "@reader", Text: text, At: at}))
+	}
+	now := time.Now()
+	send("recent", now)
+	old := now.Add(-48 * time.Hour)
+	send(strings.Repeat("x", 10000), old)
+	send("expired", old)
+	send("latest", now)
+	read := func(session string) string {
+		rows, err := coord.NewStore(root).UnreadFor("@reader", session)
+		must(err)
+		var texts []string
+		for _, row := range rows {
+			texts = append(texts, row.Text)
+		}
+		return strings.Join(texts, ",")
+	}
+	for _, session := range []string{"one", "two"} {
+		if read(session) != "recent,latest" {
+			fmt.Println("unordered replay:", session)
+		}
+		if read(session) != "" {
+			fmt.Println("duplicate after reopen:", session)
+		}
+	}
+	send("next", now)
+	start := make(chan struct{})
+	results := make(chan string, 8)
+	for range cap(results) {
+		go func() {
+			<-start
+			results <- read("one")
+		}()
+	}
+	close(start)
+	var delivered string
+	for range cap(results) {
+		delivered += <-results
+	}
+	if delivered != "next" || read("one") != "" {
+		fmt.Println("shared cursor: expected exactly one delivery")
+	}
+}

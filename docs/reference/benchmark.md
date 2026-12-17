@@ -9,6 +9,42 @@ Language-agnostic benchmark optimization, profiling, and regression loop impleme
 driver (`go test -bench -benchmem` + `go build/vet/test -race`), with a universal `command` adapter for TypeScript,
 Python, Rust, or any language.
 
+## Coding accuracy (offline)
+
+Run from the repository root with Git history, `tar`, Go and the module dependencies available:
+
+```bash
+go run ./cmd/claude-code workflow eval coding --format json
+go run ./cmd/claude-code workflow eval coding --attempts attempts.json --format json
+```
+
+The first command runs only historical controls. It must reproduce each original defect and pass its fix.
+`scores: []` means **no model observations**. Neither command dispatches an agent. Each grade builds and executes
+the selected commit's code in a fresh temporary directory, not a sandbox. Use only reviewed, trusted local commits.
+`--workdir` selects the source repository root. Redirect JSON to preserve a baseline.
+
+Give each model/runner the same three independent tasks, starting at the indicated base, without the solution commits:
+
+| Case | Base | Task |
+| --- | --- | --- |
+| `script` | `62eb52c4f` | Make repeated code-mode Python scripts honor changes to `.python-version`, explicit version selection and shim delegation for `PYENV_DIR`. |
+| `cursor` | `6842fc0cc` | Preserve fresh messages before an expired 8 KiB tail, exclude stale rows, isolate sessions and deliver a new row once across concurrent readers sharing a cursor. |
+| `index` | `9dc2ad614` | Bound folded indexes to 12,000 bytes and 200 lines, including many repository sections; preserve manual text and leave the file unchanged if it alone exceeds the budget. |
+
+Capture the first submitted commit before giving feedback. On failure, allow one repair using the failing behavior.
+The attempts file is a schema 1 JSON object with a nonempty `runs` array. Each run has `model`, `runner`, `script`,
+`cursor` and `index`. Each task has `first` and an optional `repair`, both objects containing the full local `commit` SHA,
+positive `duration_ms` and nonnegative `total_tokens` from that attempt alone. Use measured values, not estimates.
+Omit `repair` if none was attempted. A repair after a pass is invalid.
+
+Repeated runs pool by model and runner. Compare `first_pass / tasks`, `repaired / repairs` (undefined without
+repairs), and `solved / tasks`. Time and tokens include failed attempts; `grade_ms` measures replay separately.
+The probe calls `ExecScript`, `UnreadFor`, `RenderHostIndex` and `WriteIndex` and checks observed results, not dispatch
+status or self-reported success. Compiler diagnostics, process crashes and missing completion markers count as
+candidate failures. Missing history, startup errors, timeouts and control mismatches stop the run rather than
+producing a score. Candidate failures alone are report-only. Grading fixtures exercise the score accounting without
+being included as model observations. This is a repeatable harness regression baseline, not a general coding benchmark.
+
 ## Commands
 
 ```bash

@@ -45,7 +45,7 @@ func workflowSpec(gb GraphBackend) verb.Spec {
 		Commands: []verb.Command{
 			{Name: "builtins", Group: "CATALOG", Summary: "list registered typed workflow builtins", Run: func(ctx context.Context, a []string, s verb.IO) int { return runWorkflowBuiltins(gb, a, s) }},
 			{Name: "inspect", Group: "CATALOG", Summary: "check a workflow skill's builtins, or skills/lifecycle.yaml", Run: func(ctx context.Context, a []string, s verb.IO) int { return runWorkflowInspect(gb, a, s) }},
-			{Name: "eval", Group: "RUN", Summary: "run scenarios.yaml evals and compare metrics against the baseline", Run: func(ctx context.Context, a []string, s verb.IO) int { return runWorkflowEval(ctx, gb, a, s) }},
+			{Name: "eval", Group: "RUN", Summary: "run scenarios.yaml evals or replay coding regressions (eval coding)", Run: func(ctx context.Context, a []string, s verb.IO) int { return runWorkflowEval(ctx, gb, a, s) }},
 			{Name: "run", Group: "RUN", Summary: "execute a typed skill workflow; --max-iter and --until override its loop", Run: func(ctx context.Context, a []string, s verb.IO) int { return runWorkflowRun(ctx, gb, a, s) }},
 		},
 	}
@@ -364,6 +364,9 @@ func kindList(kinds []string) string {
 }
 
 func runWorkflowEval(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
+	if len(args) > 0 && args[0] == "coding" {
+		return runCodingEval(ctx, args[1:], streams)
+	}
 	fs := flag.NewFlagSet("workflow eval", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	mode := fs.String("mode", "replay", "scenario mode (replay|live|all)")
@@ -376,6 +379,7 @@ func runWorkflowEval(ctx context.Context, gb GraphBackend, args []string, stream
 	if code != -1 {
 		return code
 	}
+
 	if len(pos) != 1 || !eval.ValidEvalFormat(*format) || (*compare != "last" && *compare != "none") {
 		fmt.Fprintln(streams.Err, "usage: claude-code workflow eval <skill|all> [--mode replay|live|all] [--compare last|none] [--format tree|text|json|md]")
 		return verb.ExitUsage
@@ -402,6 +406,30 @@ func runWorkflowEval(ctx context.Context, gb GraphBackend, args []string, stream
 	if !allPassed {
 		return verb.ExitRuntime
 	}
+	return verb.ExitOK
+}
+
+func runCodingEval(ctx context.Context, args []string, streams verb.IO) int {
+	fs := flag.NewFlagSet("workflow eval coding", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	dir := fs.String("workdir", ".", "repository root containing the replay commits")
+	input := fs.String("attempts", "", "trusted local coding attempts JSON (default: historical controls only)")
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, ""))
+	if code != -1 {
+		return code
+	}
+	if code := verb.CheckTextJSON(streams, "workflow eval coding", pos, *format); code != -1 {
+		return code
+	}
+	report, err := eval.ReplayCoding(ctx, *dir, *input)
+	if err != nil {
+		return verb.FailRuntime(streams, "workflow eval coding", err)
+	}
+	if *format == "json" {
+		return verb.WriteJSONExit(streams, report)
+	}
+	report.Render(streams.Out)
 	return verb.ExitOK
 }
 
