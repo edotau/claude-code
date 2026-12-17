@@ -41,6 +41,9 @@ func syncHostShims(o Options, home, binDir, bin string, dryRun bool) []Step {
 		steps = append(steps, syncRoutedHostShims(o, binDir, dir, bin, h.Provider, names, dryRun)...)
 	}
 	steps = append(steps, syncGitHubHostShims(o, binDir, dir, bin, dryRun)...)
+	if s := syncUnifiedCodexHostShim(o, binDir, dir, bin, dryRun); s != nil {
+		steps = append(steps, *s)
+	}
 	return steps
 }
 
@@ -191,4 +194,34 @@ func renderGitHubHostShim(bin, native string, profile route.ProfileID) []byte {
 		"fi\n"+
 		"exec \"$cc\" copilot --launcher --provider github --profile %s --direct -- \"$@\"\n",
 		profile, shDoubleQuote(bin), shDoubleQuote(native), profile, profile)
+}
+
+// syncUnifiedCodexHostShim writes host/codex-unified when Databricks is enabled and native codex is installed.
+func syncUnifiedCodexHostShim(o Options, binDir, hostDir, bin string, dryRun bool) *Step {
+	path := filepath.Join(hostDir, "codex-unified")
+	enabled, err := routeProviderEnabled(context.Background(), route.ProviderDatabricks)
+	if err != nil {
+		return &Step{Name: "codex-unified-host", Path: path, Status: Skipped,
+			Reason: "provider registry unreadable: " + err.Error()}
+	}
+	native := paths.NativeBinary("codex", binDir, hostDir)
+	if !enabled || native == "" || filepath.Base(native) != "codex" {
+		return retireHostShim("codex-unified", path, dryRun)
+	}
+	step := Step{Name: "codex-unified-host", Path: path,
+		Reason: "unified ChatGPT + Databricks host entry point for " + native}
+	res := syncHostShim(o, step, renderUnifiedCodexHostShim(bin, native), dryRun)
+	return &res
+}
+
+// renderUnifiedCodexHostShim renders bin/host/codex-unified for single-tab native ChatGPT + Databricks app-server.
+func renderUnifiedCodexHostShim(bin, native string) []byte {
+	return fmt.Appendf(nil, shimHead+"codex unified entry point for external hosts (native ChatGPT + Databricks).\n"+
+		"cc=%s\nnative=%s\n"+
+		"if [ -f \"$native\" ] && [ -x \"$native\" ] && [ ! \"$native\" -ef \"$0\" ]; then\n"+
+		"  case \"${1:-}\" in --version|-v|-V|--help|-h) exec \"$native\" \"$@\" ;; esac\n"+
+		"  exec \"$cc\" codex --launcher \"$native\" --unified-host -- \"$@\"\n"+
+		"fi\n"+
+		"exec \"$cc\" codex --launcher --unified-host -- \"$@\"\n",
+		shDoubleQuote(bin), shDoubleQuote(native))
 }

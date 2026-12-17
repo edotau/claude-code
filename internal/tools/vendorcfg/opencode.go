@@ -232,6 +232,59 @@ func OpencodeMultiWireConfig(
 	return doc
 }
 
+// OpencodeNativeWireConfig assigns each model only to its single native loopback wire provider.
+func OpencodeNativeWireConfig(proxyBase, keyEnv string, models []string) map[string]any {
+	root := stripOpencodeWireSuffix(proxyBase)
+	byProv := map[string]map[string]any{}
+	for _, id := range models {
+		if id == "" {
+			continue
+		}
+		prov := opencodeProviderForModel(id)
+		if byProv[prov] == nil {
+			byProv[prov] = map[string]any{}
+		}
+		byProv[prov][id] = OpencodeModel(id)
+	}
+	specs := []struct{ id, pkg, suffix string }{
+		{OpencodeProviderAnthropic, "@opencode/ai/providers/anthropic-compatible", "/v1"},
+		{OpencodeProviderOpenAI, "@opencode/ai/providers/openai-compatible", "/v1"},
+		{OpencodeProviderResponses, "@opencode/ai/providers/openai-compatible-responses", "/codex/v1"},
+		{OpencodeProviderGemini, "@opencode/ai/providers/google", "/v1beta"},
+	}
+	providers := map[string]any{}
+	for _, s := range specs {
+		if len(byProv[s.id]) == 0 {
+			continue
+		}
+		providers[s.id] = map[string]any{
+			"name":     s.id,
+			"package":  s.pkg,
+			"env":      []string{keyEnv},
+			"settings": map[string]any{"baseURL": root + s.suffix},
+			"models":   byProv[s.id],
+		}
+	}
+	return map[string]any{
+		"$schema":   "https://opencode.ai/config.json",
+		"formatter": OpencodeDefaultFormatter(),
+		"providers": providers,
+	}
+}
+
+func opencodeProviderForModel(id string) string {
+	switch {
+	case strings.HasPrefix(id, "claude-"):
+		return OpencodeProviderAnthropic
+	case strings.HasPrefix(id, "gemini-"):
+		return OpencodeProviderGemini
+	case strings.HasPrefix(id, "gpt-"), strings.HasPrefix(id, "grok-"):
+		return OpencodeProviderResponses
+	default:
+		return OpencodeProviderOpenAI
+	}
+}
+
 func stripOpencodeWireSuffix(base string) string {
 	root := strings.TrimRight(strings.TrimSpace(base), "/")
 	for _, suffix := range []string{"/codex/v1", "/v1beta", "/v1"} {

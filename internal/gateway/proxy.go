@@ -527,6 +527,11 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	rf := ResolveFlags{Model: string(in.Model), Profile: string(in.Profile), Surface: in.Surface,
 		Session: cmp.Or(string(in.Dispatch), in.Claims.Dispatch, in.Claims.Nonce),
 		Batch:   in.Dispatch != "" || in.Claims.Dispatch != ""}
+	if in.Profile == route.ProfileID(route.ProviderDatabricks) {
+		if _, ok := findProfileProvider(ctx, in.Profile); !ok {
+			rf.Provider, rf.Profile = string(route.ProviderDatabricks), ""
+		}
+	}
 	gwEnv := in.TargetProfile
 	multiProfile := rf.Profile == "" && len(in.Claims.Profiles) > 1
 	if rf.Profile == "" && len(in.Claims.Profiles) == 1 {
@@ -562,6 +567,9 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 func resolveProxyProvider(
 	ctx context.Context, rf ResolveFlags, claimProfiles []route.ProfileID, multiProfile bool,
 ) ResolveFlags {
+	if rf.Provider != "" && rf.Profile == "" {
+		return rf
+	}
 	if rf.Profile != "" {
 		if prov, ok := findProfileProvider(ctx, route.ProfileID(rf.Profile)); ok {
 			rf.Provider = string(prov)

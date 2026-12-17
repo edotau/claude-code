@@ -96,10 +96,11 @@ off your shell PATH. Selecting the executable is optional and does not change th
 | --- | --- |
 | `host/claude` | Passes host arguments after the harness option separator. Claude keeps `-p` for print mode and the launcher still applies its route and mods. |
 | `host/codex` | Executes a leading `app-server` directly with the host's arguments and environment. |
+| `host/codex-unified` | Runs Codex's `app-server` on native ChatGPT sign-in plus verified Databricks `responses` models (`databricks-gpt-*`) in one model list, routing `databricks-*` threads to the proxy and unprefixed models to ChatGPT. Written while Databricks has an enabled profile. |
 | `host/opencode` | Executes a leading `serve` directly, preserving the host's address, port and credentials. |
 | `host/pi` | Keeps RPC launches on the harness path for proxy routes and a fresh process token. |
 | `host/databricks/codex` | Runs the host's `app-server` on the Databricks route: proxy model provider, model list from verified `reach.db` rows shown under their served names (`databricks-gpt-6-luna`), PID-bound proxy token. |
-| `host/databricks/opencode` | Runs the host's `serve` on the Databricks route: the four proxy providers, models named by served id, are merged into the host's `OPENCODE_CONFIG_CONTENT` (its own keys win); no `--standalone` or `--auto`. Needs OpenCode 2.5.1 or later. |
+| `host/databricks/opencode` | Runs the host's `serve` on the Databricks route: each verified Databricks model is registered once on its native wire provider (named by served id) and merged into the host's `OPENCODE_CONFIG_CONTENT` alongside OpenCode's native providers; no `--standalone` or `--auto`. Needs OpenCode 2.5.1 or later. |
 | `host/databricks/agy` | Runs the host's `acp` server on the Databricks route through `AGY_LLM_GATEWAY_*`, with the verified gateway model list and no per-session model flag. |
 | `host/magnitude/qwen` | Runs Qwen Code's `--acp` server on the local Magnitude route through the proxy: `OPENAI_BASE_URL` is `/p/magnitude/v1`, the PID-bound token is `OPENAI_API_KEY`, `OPENAI_MODEL` is the route's model, and `QWEN_OAUTH` is unset. Written only while the magnitude provider has an enabled profile. |
 | `host/copilot-<profile>` | Runs Copilot's `--acp` server directly on that GitHub profile (`COPILOT_GITHUB_TOKEN` from the profile's account, BYOK env unset, full served Copilot model list, no fixed `--model` flag). Written for each enabled `github` profile. |
@@ -112,9 +113,12 @@ Sync writes `bin/pi` before `host/pi`, so a Pi upgrade reaches both scripts in o
 found, sync removes the `host/` script it wrote and leaves files from other installations alone.
 These entry points do not start a shared server or change the host's settings.
 
-To use Databricks models in T3 Code, add a second instance next to the default one under Settings > Providers and set
-its **Binary path** to the routed entry point: `~/.claude/bin/host/databricks/codex` for Codex and
-`~/.claude/bin/host/databricks/opencode` for OpenCode. Antigravity is different: T3 fully checks only an `agy` it
+To use Databricks models in T3 Code without duplicate provider tabs, set the built-in **Codex** instance's **Binary
+path** to `~/.claude/bin/host/codex-unified` (native ChatGPT plus `databricks-gpt-*` in one picker) and the built-in
+**OpenCode** instance's **Binary path** to `~/.claude/bin/host/databricks/opencode` (native OpenCode providers plus each
+verified Databricks model once on its native wire). If you prefer separate Databricks-only tabs, add a second instance
+under Settings > Providers and set its **Binary path** to `~/.claude/bin/host/databricks/codex` or
+`~/.claude/bin/host/databricks/opencode`. Antigravity is different: T3 fully checks only an `agy` it
 finds on PATH and reports a custom binary as not installed, so leave its **Binary path** empty and add the
 environment variable `CLAUDE_CODE_HOST_PROVIDER=databricks`. The launcher turns it into the `--provider databricks
 --` prefix for `acp`, runs T3's `--version`, `acp --help` and `usage --json` checks natively, and drops the variable

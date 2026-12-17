@@ -102,7 +102,7 @@ type piCell struct {
 	wire    route.Wire
 }
 
-// piLaunchSpecs groups the closed inventory's Pi-runner entries into one Pi provider per profile, surface and wire.
+// piLaunchSpecs groups verified Pi-runner entries per wire, pooling Databricks workspaces under one logical provider.
 func piLaunchSpecs(ctx context.Context, addr string, store *vault.Store) ([]pi.PoolProviderSpec, error) {
 	reg, err := LoadProviderRegistry(store)
 	if err != nil {
@@ -118,14 +118,26 @@ func piLaunchSpecs(ctx context.Context, addr string, store *vault.Store) ([]pi.P
 	if err != nil {
 		return nil, err
 	}
+	serving := map[route.ModelID]bool{}
+	for _, e := range inv.Entries {
+		if e.Runner == route.RunnerPi && e.Verified && e.Provider == route.ProviderDatabricks &&
+			e.Surface == route.SurfaceServing {
+			serving[e.Model] = true
+		}
+	}
 	prices := UsagePriceTable()
 	cells, names := map[piCell][]string{}, map[piCell]map[string]string{}
 	facts := map[string]pi.PoolModelFacts{}
 	for _, e := range inv.Entries {
-		if e.Runner != route.RunnerPi || !e.Verified {
+		if e.Runner != route.RunnerPi || !e.Verified ||
+			(e.Provider == route.ProviderDatabricks && e.Surface == route.SurfaceGateway && serving[e.Model]) {
 			continue
 		}
-		c := piCell{profile: e.Profile, surface: e.Surface, wire: e.Wire}
+		prof := e.Profile
+		if e.Provider == route.ProviderDatabricks {
+			prof = route.ProfileID(route.ProviderDatabricks)
+		}
+		c := piCell{profile: prof, surface: e.Surface, wire: e.Wire}
 		if id := string(e.Model); !slices.Contains(cells[c], id) {
 			cells[c] = append(cells[c], id)
 			meta, ok := cat.Lookup(e.Model)
@@ -136,6 +148,12 @@ func piLaunchSpecs(ctx context.Context, addr string, store *vault.Store) ([]pi.P
 			names[c][id] = servedLabel(reg, e.Provider, e.Profile, e.Surface, e.Model)
 		}
 	}
+	return piSpecsFromCells(addr, cells, names, facts)
+}
+
+func piSpecsFromCells(
+	addr string, cells map[piCell][]string, names map[piCell]map[string]string, facts map[string]pi.PoolModelFacts,
+) ([]pi.PoolProviderSpec, error) {
 	out := make([]pi.PoolProviderSpec, 0, len(cells))
 	for c, ids := range cells {
 		base := launch.ProxyBaseForSurface(addr, c.profile, c.surface)

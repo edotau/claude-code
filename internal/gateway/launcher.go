@@ -73,6 +73,9 @@ var vendorLaunchers = map[string]vendorLauncher{
 // runVendorLauncher handles a bin shim: native subcommands pass through, anything else launches with the overlays.
 func runVendorLauncher(ctx context.Context, name string, v vendorLauncher, args []string, streams verb.IO) int {
 	native, args := takeNative(v.bin, args)
+	if v.agent == route.AgentCodex && len(args) >= 2 && args[0] == "--unified-host" && args[1] == "--" {
+		return runUnifiedCodexHost(ctx, native, args[2:], streams)
+	}
 	args = hostProviderArgs(v, args)
 	if lf, rest, ok, err := takeHostRoute(args); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code %s: %v\n", name, err)

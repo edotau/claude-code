@@ -784,7 +784,7 @@ func hostOpencodeConfig(parent, base string, models []string, names map[string]s
 	if doc == nil {
 		doc = map[string]any{}
 	}
-	harness := vendorcfg.OpencodeMultiWireConfig(base, DispatchTokenEnv, "", "", "", models)
+	harness := vendorcfg.OpencodeNativeWireConfig(base, DispatchTokenEnv, models)
 	vendorcfg.NameOpencodeModels(harness, names)
 	for key, val := range harness {
 		if _, set := doc[key]; !set {
