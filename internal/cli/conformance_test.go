@@ -25,9 +25,10 @@ func TestAgentSetupReportsMissingAndBrokenSharedSkills(t *testing.T) {
 		t.Fatalf("skill discovery: %v %v", links, err)
 	}
 	for _, state := range []string{"missing", "healthy", "broken"} {
-		if state == "healthy" {
+		switch state {
+		case "healthy":
 			install.ApplyLinks(t.Context(), root, links, false)
-		} else if state == "broken" {
+		case "broken":
 			if err := os.Remove(links[0].Path); err != nil {
 				t.Fatal(err)
 			}
