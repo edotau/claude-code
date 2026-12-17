@@ -66,6 +66,15 @@ func (s *Store) Index(ctx context.Context, req memo.CtxIndexRequest) (memo.CtxIn
 
 // Search performs optional Just-In-Time target indexing followed by Porter BM25 + Trigram Reciprocal Rank Fusion.
 func (s *Store) Search(ctx context.Context, req memo.CtxSearchRequest) (memo.CtxSearchResult, error) {
+	return s.search(ctx, req, false)
+}
+
+// SearchDelta replaces unchanged snippets from the previous identical session search with compact references.
+func (s *Store) SearchDelta(ctx context.Context, req memo.CtxSearchRequest) (memo.CtxSearchResult, error) {
+	return s.search(ctx, req, true)
+}
+
+func (s *Store) search(ctx context.Context, req memo.CtxSearchRequest, delta bool) (memo.CtxSearchResult, error) {
 	wt := NormalizeWorktree(cmp.Or(req.Worktree, s.workdir))
 	cfg := s.config(wt)
 	sid := cmp.Or(strings.TrimSpace(req.SessionID), FallbackSessionID(wt))
@@ -98,13 +107,23 @@ func (s *Store) Search(ctx context.Context, req memo.CtxSearchRequest) (memo.Ctx
 		Reverse: req.Reverse, TotalMatches: len(ranked), Returned: len(hits), Offset: offset, Limit: limit,
 		Hits: hits, SkippedDirs: skipped, IndexedFiles: idxFiles, IndexedBytes: idxBytes,
 	}
+	req.Scope, req.Limit, req.Offset, req.MaxSnippetBytes = scope, limit, offset, snippetCap
+	return s.finishSearch(ctx, req, res, sid, wt, page, delta)
+}
+
+func (s *Store) finishSearch(ctx context.Context, req memo.CtxSearchRequest, res memo.CtxSearchResult,
+	sid, wt string, page []scoredChunk, delta bool,
+) (memo.CtxSearchResult, error) {
+	rawBytes := estimateHitsBytes(res.Hits)
+	if delta && !s.readOnly && (req.SessionID != "" || ResolveEnvSessionID() != "") {
+		if err := s.applyDelta(ctx, req, sid, wt, page, res.Hits); err != nil {
+			return memo.CtxSearchResult{}, err
+		}
+	}
 	if !s.readOnly {
-		_ = s.RecordEvent(ctx, memo.CtxEvent{
-			SessionID: sid, Worktree: wt, Agent: cmp.Or(req.Agent, "harness"),
-			Kind: "search", Tool: "ctx_search", Path: strings.Join(res.Paths, ", "),
-			OK: true, ReturnedBytes: estimateHitsBytes(hits),
-			Body: fmt.Sprintf("ctx_search: %d hits", len(hits)),
-		})
+		_ = s.RecordEvent(ctx, memo.CtxEvent{SessionID: sid, Worktree: wt, Agent: cmp.Or(req.Agent, "harness"),
+			Kind: "search", Tool: "ctx_search", Path: strings.Join(res.Paths, ", "), OK: true,
+			RawBytes: rawBytes, ReturnedBytes: estimateHitsBytes(res.Hits), Body: fmt.Sprintf("ctx_search: %d hits", len(res.Hits))})
 	}
 	return res, nil
 }
@@ -538,6 +557,9 @@ func (s *Store) Purge(ctx context.Context, scope memo.CtxScope, sessionID, workt
 }
 
 func purgeTx(ctx context.Context, tx *sql.Tx, scope memo.CtxScope, sid, wt string) (srcs, evs int64, err error) {
+	if err := purgeDeltaPages(ctx, tx, scope, sid, wt); err != nil {
+		return 0, 0, err
+	}
 	switch scope {
 	case memo.CtxScopeAll:
 		if _, err = tx.ExecContext(ctx, `DELETE FROM chunks_doc`); err != nil {

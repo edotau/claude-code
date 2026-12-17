@@ -3,6 +3,7 @@ package ctxstore
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -47,15 +48,16 @@ type fileCandidate struct {
 }
 
 type preparedSource struct {
-	worktree  string
-	path      string
-	label     string
-	kind      string
-	content   string
-	sha256    string
-	mtimeNS   int64
-	chunks    []memo.CtxChunk
-	touchOnly bool
+	worktree   string
+	path       string
+	label      string
+	kind       string
+	content    string
+	sha256     string
+	mtimeNS    int64
+	chunks     []memo.CtxChunk
+	touchOnly  bool
+	removeOnly bool
 }
 
 func isHTTPURL(s string) bool {
@@ -117,7 +119,11 @@ func (s *Store) ensureOneTarget(
 	}
 	info, err := os.Stat(absPath)
 	if err != nil {
-		return resolvedTarget{worktree: srcWT, path: relPath, isDir: strings.HasSuffix(target, "/")}, nil, 0, 0, nil
+		if !errors.Is(err, os.ErrNotExist) {
+			return resolvedTarget{}, nil, 0, 0, err
+		}
+		err = s.removeMissingFiles(ctx, srcWT, relPath)
+		return resolvedTarget{worktree: srcWT, path: relPath, isDir: strings.HasSuffix(target, "/")}, nil, 0, 0, err
 	}
 	if !info.IsDir() {
 		nFiles, nBytes, err := s.ensureFileIndexed(ctx, absPath, relPath, srcWT, sessionID, agent, info)
@@ -184,23 +190,26 @@ func (s *Store) ensureURLIndexed(
 func (s *Store) ensureFileIndexed(
 	ctx context.Context, absPath, relPath, srcWT, sessionID, agent string, info fs.FileInfo,
 ) (int, int64, error) {
-	if s.readOnly || !info.Mode().IsRegular() || IsBinaryFile(absPath) {
+	if s.readOnly {
 		return 0, 0, nil
+	}
+	if !info.Mode().IsRegular() || IsBinaryFile(absPath) {
+		return 0, 0, s.deleteFileSource(ctx, srcWT, relPath)
 	}
 	mtimeNS := info.ModTime().UnixNano()
-	var curMtime int64
 	var curHash string
 	err := s.db.QueryRowContext(ctx,
-		`SELECT mtime_ns, sha256 FROM sources WHERE worktree = ? AND path = ?`, srcWT, relPath,
-	).Scan(&curMtime, &curHash)
-	if err == nil && curMtime == mtimeNS {
-		_, _ = s.db.ExecContext(ctx, `UPDATE sources SET accessed_ts = ? WHERE worktree = ? AND path = ?`,
-			time.Now().UnixMilli(), srcWT, relPath)
-		return 0, 0, nil
+		`SELECT sha256 FROM sources WHERE worktree = ? AND path = ?`, srcWT, relPath,
+	).Scan(&curHash)
+	if err != nil && err != sql.ErrNoRows {
+		return 0, 0, err
 	}
 	raw, err := os.ReadFile(absPath)
-	if err != nil || isBinarySample(raw[:min(len(raw), 512)]) {
-		return 0, 0, nil
+	if err != nil {
+		return 0, 0, err
+	}
+	if isBinarySample(raw[:min(len(raw), 512)]) {
+		return 0, 0, s.deleteFileSource(ctx, srcWT, relPath)
 	}
 	scrubbed := s.scrub(string(raw))
 	hash := fsx.SHA256Bytes([]byte(scrubbed))
@@ -226,26 +235,26 @@ func (s *Store) ensureDirIndexed(
 	if s.readOnly {
 		return nil, 0, 0, nil
 	}
+	relDir, _ := ResolveSourcePath(absDir, normWT)
+	if err := s.removeMissingFiles(ctx, srcWT, strings.TrimSuffix(relDir, "/")+"/"); err != nil {
+		return nil, 0, 0, err
+	}
 	cands, skipped := scanDirCandidates(absDir, normWT, maxDepth, cfg)
 	if len(cands) == 0 {
 		return skipped, 0, 0, nil
 	}
-	stamps, err := s.loadWorktreeStamps(ctx, srcWT)
+	var scanBytes int64
+	for _, candidate := range cands {
+		scanBytes += candidate.size
+	}
+	if cfg.MaxScanBytes > 0 && scanBytes > cfg.MaxScanBytes {
+		return skipped, 0, 0, fmt.Errorf("ctxstore: files under %s total %s, exceeding max_scan_bytes (%s); pass narrower paths",
+			absDir, FormatBytes(scanBytes), FormatBytes(cfg.MaxScanBytes))
+	}
+	prepared, indexedFiles, indexedBytes, err := s.prepareCandidatesParallel(ctx, cands, srcWT)
 	if err != nil {
 		return skipped, 0, 0, err
 	}
-	pending, freshPaths, pendingBytes := diffCandidates(cands, stamps)
-	if cfg.MaxScanBytes > 0 && pendingBytes > cfg.MaxScanBytes {
-		return skipped, 0, 0, fmt.Errorf(
-			"ctxstore: %d unindexed files under %s total %s, exceeding max_scan_bytes (%s); pass narrower paths",
-			len(pending), absDir, FormatBytes(pendingBytes), FormatBytes(cfg.MaxScanBytes),
-		)
-	}
-	s.touchFreshSources(ctx, srcWT, freshPaths)
-	if len(pending) == 0 {
-		return skipped, 0, 0, nil
-	}
-	prepared, indexedFiles, indexedBytes := s.prepareCandidatesParallel(ctx, pending, srcWT)
 	if err := s.commitPreparedSources(ctx, prepared, sessionID, agent, normWT); err != nil {
 		return skipped, 0, 0, err
 	}
@@ -270,48 +279,21 @@ func (s *Store) loadWorktreeStamps(ctx context.Context, srcWT string) (map[strin
 	return out, rows.Err()
 }
 
-func diffCandidates(cands []fileCandidate, stamps map[string]sourceStamp) ([]fileCandidate, []string, int64) {
-	var pending []fileCandidate
-	var fresh []string
-	var pendingBytes int64
-	for _, c := range cands {
-		if st, ok := stamps[c.relPath]; ok && st.mtimeNS == c.mtimeNS {
-			fresh = append(fresh, c.relPath)
-			continue
-		}
-		pending = append(pending, c)
-		pendingBytes += c.size
-	}
-	return pending, fresh, pendingBytes
-}
-
-func (s *Store) touchFreshSources(ctx context.Context, srcWT string, paths []string) {
-	if len(paths) == 0 {
-		return
-	}
-	nowMS := time.Now().UnixMilli()
-	_ = sqlite.WithTx(ctx, s.db, func(tx *sql.Tx) error {
-		stmt, err := tx.PrepareContext(ctx, `UPDATE sources SET accessed_ts = ? WHERE worktree = ? AND path = ?`)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = stmt.Close() }()
-		for _, p := range paths {
-			_, _ = stmt.ExecContext(ctx, nowMS, srcWT, p)
-		}
-		return nil
-	})
-}
-
 func (s *Store) prepareCandidatesParallel(
 	ctx context.Context, pending []fileCandidate, srcWT string,
-) ([]preparedSource, int, int64) {
-	stamps, _ := s.loadWorktreeStamps(ctx, srcWT)
+) ([]preparedSource, int, int64, error) {
+	stamps, err := s.loadWorktreeStamps(ctx, srcWT)
+	if err != nil {
+		return nil, 0, 0, err
+	}
 	workers := min(len(pending), 8)
-	items, _ := parallel.Map(ctx, workers, pending, func(_ context.Context, c fileCandidate) (preparedSource, error) {
+	items, err := parallel.Map(ctx, workers, pending, func(_ context.Context, c fileCandidate) (preparedSource, error) {
 		raw, err := os.ReadFile(c.absPath)
-		if err != nil || isBinarySample(raw[:min(len(raw), 512)]) {
-			return preparedSource{}, nil
+		if err != nil {
+			return preparedSource{}, err
+		}
+		if isBinarySample(raw[:min(len(raw), 512)]) {
+			return preparedSource{worktree: srcWT, path: c.relPath, removeOnly: true}, nil
 		}
 		scrubbed := s.scrub(string(raw))
 		hash := fsx.SHA256Bytes([]byte(scrubbed))
@@ -324,6 +306,9 @@ func (s *Store) prepareCandidatesParallel(
 			chunks: ChunkContent(scrubbed, c.relPath, "file"),
 		}, nil
 	})
+	if err != nil {
+		return nil, 0, 0, err
+	}
 	var out []preparedSource
 	files, bytesTotal := 0, int64(0)
 	for _, it := range items {
@@ -331,12 +316,12 @@ func (s *Store) prepareCandidatesParallel(
 			continue
 		}
 		out = append(out, it)
-		if !it.touchOnly {
+		if !it.touchOnly && !it.removeOnly {
 			files++
 			bytesTotal += int64(len(it.content))
 		}
 	}
-	return out, files, bytesTotal
+	return out, files, bytesTotal, nil
 }
 
 func (s *Store) commitPreparedSources(
@@ -369,6 +354,9 @@ func (s *Store) commitPreparedSources(
 func upsertPreparedSource(
 	ctx context.Context, tx *sql.Tx, it preparedSource, sid, ag string, nowMS int64, iso string,
 ) error {
+	if it.removeOnly {
+		return deleteSourcesWhere(ctx, tx, `worktree = ? AND path = ? AND kind = 'file'`, it.worktree, it.path)
+	}
 	if it.touchOnly {
 		_, err := tx.ExecContext(ctx, `UPDATE sources SET mtime_ns = ?, accessed_ts = ? WHERE worktree = ? AND path = ?`,
 			it.mtimeNS, nowMS, it.worktree, it.path)

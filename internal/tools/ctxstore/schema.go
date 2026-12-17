@@ -14,7 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/store/sqlite"
 )
 
-const currentSchemaVersion = 1
+const currentSchemaVersion = 2
 
 const storeDDL = `
 PRAGMA auto_vacuum = INCREMENTAL;
@@ -89,6 +89,16 @@ CREATE TRIGGER IF NOT EXISTS chunks_doc_au AFTER UPDATE ON chunks_doc BEGIN
 	INSERT INTO chunks_porter(rowid, title, body) VALUES (new.id, new.title, new.body);
 	INSERT INTO chunks_tri(rowid, body) VALUES (new.id, new.body);
 END;
+
+CREATE TABLE IF NOT EXISTS delta_pages (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	key TEXT NOT NULL UNIQUE,
+	session_id TEXT NOT NULL,
+	worktree TEXT NOT NULL,
+	agent TEXT NOT NULL,
+	body TEXT NOT NULL,
+	created_ts INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS events (
 	seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -300,6 +310,9 @@ func (s *Store) Prune(ctx context.Context, workdir string) error {
 			return err
 		}
 		if err := deleteSourcesWhere(ctx, tx, `kind != 'file' AND accessed_ts < ?`, outCut); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM delta_pages WHERE created_ts < ?`, outCut); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM events WHERE created_ts < ?`, outCut)

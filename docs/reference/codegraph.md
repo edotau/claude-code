@@ -40,6 +40,36 @@ reconciliation; their first sync verifies old stamps. Read errors leave existing
 | `graph query` | Typed JSON `Query` on stdin -> `Result` on stdout |
 | `graph serve --mcp` | Stdio MCP server exposing 12 read-only tools |
 
+## Persistent MCP slice reuse
+
+The harness `graph_slice` tool reuses direct file/range/file-symbol results across processes when `no_callers: true`
+is explicit. For example:
+
+```json
+{"target":"internal/tools/ctxstore/search.go#Search","no_callers":true}
+```
+
+Default caller-aware requests, symbol-name discovery, and grep discovery always call the graph service. An added
+file can change those results even when every previously returned file is unchanged. The cache does not suppress
+text or change the result schema.
+
+Cache identity includes the canonical checkout root, state directory, build stamp, every slice option, hashes of
+requested source files and layer rules, and the graph database/WAL size and mtime generation. Source hashing catches
+same-size edits with restored mtimes. A second fingerprint after extraction prevents saving results across a
+concurrent dependency change. Requests with absolute or symlinked file targets, more than 32 files, files over
+2 MiB, unresolved targets, or results larger than 256 KiB use the ordinary service without persistent reuse.
+
+Cache files use the existing `<state dir>/graph/slices/` path: 256 replaceable slots of at most 256 KiB each and a
+24-hour validity window. Hash collisions evict a slot; the full key must match before reuse. Memory holds at most
+128 entries with a 30-second validity window. Writes are atomic and optional; corrupt, expired, missing, or
+unwritable cache files fall back to extraction. Results matching the scrubber are not written to disk. Returned
+slices and snapshot language maps are copied before callers can mutate them.
+
+The cache accelerates repeated extraction, not initial discovery: cold writes add hashing, serialization, and
+persistence work. TTLs are checked on access; expired disk slots may remain until replaced but cannot exceed the
+fixed slot budget. The generation stamp assumes normal SQLite writes; manually rewriting a graph DB/WAL while
+restoring its size and mtime requires clearing the slice cache.
+
 ## Tiers and rules
 
 - Tiers (strongest to weakest): `exact` (`go/types`) > `extracted` (syntax/imports) > `inferred` (interface fan-out,

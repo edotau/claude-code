@@ -2,17 +2,26 @@ package codemode
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/edotau/claude-code/internal/core/graph"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/redact"
 	"github.com/edotau/claude-code/internal/tools/codegraph"
 	graphserve "github.com/edotau/claude-code/internal/tools/codegraph/serve"
 )
@@ -21,18 +30,13 @@ const (
 	sliceCacheTTL          = 30 * time.Second
 	sliceCacheCap          = 128
 	sliceCacheMaxStampFile = 32
+	sliceCacheMaxBytes     = 256 << 10
 )
 
-type sliceFileStamp struct {
-	path  string
-	modNS int64
-	size  int64
-}
-
 type sliceCacheEntry struct {
-	expires time.Time
-	stamps  []sliceFileStamp
-	res     graph.Result
+	Key     string
+	Expires time.Time
+	Result  graph.Result
 }
 
 type sliceCache struct {
@@ -48,70 +52,160 @@ var defaultSliceCache = &sliceCache{
 	entries: make(map[string]sliceCacheEntry, 32),
 }
 
-func (c *sliceCache) get(key []byte, now time.Time) (graph.Result, bool) {
-	c.mu.Lock()
-	entry, ok := c.entries[string(key)]
-	c.mu.Unlock()
-	if !ok || now.After(entry.expires) {
-		return graph.Result{}, false
+func cloneSliceResult(res graph.Result) graph.Result {
+	res.Snapshot.Langs = maps.Clone(res.Snapshot.Langs)
+	if res.Snapshot.Langs == nil {
+		res.Snapshot.Langs = make(map[graph.Lang]int)
 	}
-	for _, st := range entry.stamps {
-		info, err := os.Stat(st.path)
-		if err != nil || info.ModTime().UnixNano() != st.modNS || info.Size() != st.size {
-			return graph.Result{}, false
-		}
-	}
-	res := entry.res
-	res.Slices = slices.Clone(entry.res.Slices)
-	return res, true
+	res.Notes = slices.Clone(res.Notes)
+	res.Slices = slices.Clone(res.Slices)
+	return res
 }
 
-func (c *sliceCache) put(key string, now time.Time, stamps []sliceFileStamp, res graph.Result) {
-	if len(stamps) == 0 {
-		return
+func (c *sliceCache) get(key, path string, now time.Time) (graph.Result, bool) {
+	c.mu.Lock()
+	entry, ok := c.entries[key]
+	if ok && !now.Before(entry.Expires) {
+		delete(c.entries, key)
 	}
-	stored := res
-	stored.Slices = slices.Clone(res.Slices)
+	c.mu.Unlock()
+	if ok && now.Before(entry.Expires) {
+		return cloneSliceResult(entry.Result), true
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > sliceCacheMaxBytes {
+		return graph.Result{}, false
+	}
+	data, err := readSliceBytes(path, sliceCacheMaxBytes)
+	var disk sliceCacheEntry
+	if err != nil || len(data) > sliceCacheMaxBytes || json.Unmarshal(data, &disk) != nil ||
+		disk.Key != key || !now.Before(disk.Expires) || len(disk.Result.Slices) == 0 {
+		return graph.Result{}, false
+	}
+	if until := now.Add(c.ttl); until.Before(disk.Expires) {
+		disk.Expires = until
+	}
+	c.put(disk)
+	return cloneSliceResult(disk.Result), true
+}
+
+func (c *sliceCache) put(entry sliceCacheEntry) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.cap <= 0 {
+		return
+	}
 	if len(c.entries) >= c.cap {
 		clear(c.entries)
 	}
-	c.entries[key] = sliceCacheEntry{expires: now.Add(c.ttl), stamps: stamps, res: stored}
+	c.entries[entry.Key] = entry
 }
 
-func buildSliceStamps(stateDir, root string, res graph.Result) []sliceFileStamp {
-	seen := make(map[string]bool, len(res.Slices)+2)
-	var stamps []sliceFileStamp
-	add := func(p string) bool {
-		if p == "" || seen[p] {
-			return true
-		}
-		info, err := os.Stat(p)
-		if err != nil {
+func (c *sliceCache) save(key, path string, now time.Time, res graph.Result) {
+	entry := sliceCacheEntry{Key: key, Expires: now.Add(24 * time.Hour), Result: cloneSliceResult(res)}
+	data, err := json.Marshal(entry)
+	if err != nil || len(data) > sliceCacheMaxBytes {
+		return
+	}
+	entry.Expires = now.Add(c.ttl)
+	c.put(entry)
+	if !persistableSlice(res, data) {
+		return
+	}
+	if err := fsx.WriteAtomicNoSync(path, data, 0600); err != nil {
+		slog.Debug("graph slice cache write", "error", err)
+	}
+}
+
+func persistableSlice(res graph.Result, data []byte) bool {
+	scrubber := redact.NewScrubber()
+	if _, matches := scrubber.Scrub(string(data)); matches != 0 {
+		return false
+	}
+	for _, slice := range res.Slices {
+		if _, matches := scrubber.Scrub(slice.Body); matches != 0 {
 			return false
 		}
-		seen[p] = true
-		stamps = append(stamps, sliceFileStamp{path: p, modNS: info.ModTime().UnixNano(), size: info.Size()})
-		return true
 	}
-	if !add(filepath.Join(stateDir, "graph")) {
-		return nil
+	return true
+}
+
+// sliceFingerprint covers direct files and the checkout's graph generation; discovery queries have open dependencies.
+func sliceFingerprint(stateDir string, q graph.Query) string {
+	if !q.NoCallers || q.Grep != "" || len(q.Targets) > sliceCacheMaxStampFile || !codegraph.IsFileSliceTargets(q.Root, q.Targets) {
+		return ""
 	}
-	_ = add(filepath.Join(root, ".git", "HEAD"))
-	for _, sl := range res.Slices {
-		if sl.Path == "" {
-			continue
-		}
-		p := sl.Path
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(root, p)
-		}
-		if !add(p) || len(stamps) > sliceCacheMaxStampFile {
-			return nil
+	db, _, _, err := paths.GraphDBPath(stateDir, q.Root)
+	if err != nil || stateDir == "" {
+		return ""
+	}
+	b := appendSliceCacheKey([]byte("slice-v1:"+paths.BuildStamp+"\x00"), stateDir, q)
+	for _, path := range []string{db, db + "-wal"} {
+		info, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			b = append(b, 0)
+		} else if err != nil {
+			return ""
+		} else {
+			b = fmt.Appendf(b, "|%s:%d:%d", path, info.ModTime().UnixNano(), info.Size())
 		}
 	}
-	return stamps
+	for _, rel := range []string{"layers.toml", "internal/assets/layers.toml"} {
+		data, err := readSliceBytes(filepath.Join(q.Root, rel), 2<<20)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return ""
+		}
+		b = append(b, fsx.SHA256Bytes(data)...)
+	}
+	for _, target := range q.Targets {
+		hash := sliceTargetHash(q.Root, target)
+		if hash == "" {
+			return ""
+		}
+		b = append(b, hash...)
+	}
+
+	return fsx.SHA256Bytes(b)
+}
+
+func sliceTargetHash(root, target string) string {
+	file, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(target), "file:"), "#")
+	if base, _, ok := strings.Cut(file, ":"); ok {
+		if _, err := os.Stat(filepath.Join(root, file)); !errors.Is(err, os.ErrNotExist) {
+			return ""
+		}
+		file = base
+	}
+	if !filepath.IsLocal(file) {
+		return ""
+	}
+	path := filepath.Join(root, file)
+	canonical, err := fsx.Canonical(path)
+	if err != nil || canonical != path {
+		return ""
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 2<<20 {
+		return ""
+	}
+	data, err := readSliceBytes(path, 2<<20)
+	if err != nil || len(data) > 2<<20 {
+		return ""
+	}
+	return fsx.SHA256Bytes(data)
+}
+
+func readSliceBytes(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err == nil && int64(len(data)) > limit {
+		err = fmt.Errorf("slice cache input exceeds %d bytes", limit)
+	}
+	return data, err
 }
 
 type mcpGraphSliceArgs struct {
@@ -152,6 +246,9 @@ func execSlice(ctx context.Context, in mcpGraphSliceArgs) (graph.Result, error) 
 		targets = []string{in.Target}
 	}
 	root := paths.RepoRootOrDir(in.Root)
+	if canonical, err := fsx.Canonical(root); err == nil {
+		root = canonical
+	}
 	stateDir := paths.StateDir()
 	q := graph.Query{
 		Op:           graph.OpSlice,
@@ -167,20 +264,26 @@ func execSlice(ctx context.Context, in mcpGraphSliceArgs) (graph.Result, error) 
 		Limit:        in.Limit,
 		ReadOnlySync: true,
 	}
-	var keyStack [256]byte
-	key := appendSliceCacheKey(keyStack[:0], stateDir, q)
+	key := sliceFingerprint(stateDir, q)
+	if ctx.Err() != nil {
+		return graph.Result{}, ctx.Err()
+	}
+	if key == "" {
+		return codegraph.NewService(stateDir).Query(ctx, q)
+	}
+	path := filepath.Join(stateDir, "graph", "slices", key[:2]+".json")
 	now := time.Now()
-	if cached, ok := defaultSliceCache.get(key, now); ok {
+	if cached, ok := defaultSliceCache.get(key, path, now); ok {
 		return cached, nil
 	}
 	res, err := codegraph.NewService(stateDir).Query(ctx, q)
 	if err != nil {
 		return res, err
 	}
-	if len(res.Slices) > 0 {
-		if stamps := buildSliceStamps(stateDir, root, res); len(stamps) > 0 {
-			defaultSliceCache.put(string(key), now, stamps, res)
-		}
+	if len(res.Slices) > 0 && len(res.Unresolved) == 0 && !slices.ContainsFunc(res.Slices, func(s graph.CodeSlice) bool {
+		return len(s.Callers) > 0
+	}) && key == sliceFingerprint(stateDir, q) {
+		defaultSliceCache.save(key, path, now, res)
 	}
 	return res, nil
 }

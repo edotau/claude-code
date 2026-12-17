@@ -3,7 +3,6 @@ package codemode
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -32,11 +31,10 @@ func (h *Hub) PreviewGoroutines(ctx context.Context, req GoroutinesRequest) (Gor
 	return previewTasks(ctx, res, cmp.Or(req.MaxOutputBytes, defaultGoroutinesBytes)), nil
 }
 
-// previewer cuts text to share bytes and indexes the whole of it under one run's spill prefix.
+// previewer cuts text to share bytes and indexes the whole of it under a persistent content reference.
 type previewer struct {
 	store   *ctxstore.Store
 	openErr error
-	run     string
 	share   int
 }
 
@@ -51,7 +49,7 @@ func previewTasks(ctx context.Context, res GoroutinesResult, total int) Goroutin
 		}
 		sizes = append(sizes, outputBytes(t.Output), len(t.Error))
 	}
-	p := previewer{run: "exec:goroutines-" + strings.ToLower(rand.Text()[:10]), share: fairShare(sizes, total)}
+	p := previewer{share: fairShare(sizes, total)}
 	if !slices.ContainsFunc(sizes, func(n int) bool { return n > p.share }) {
 		return res
 	}
@@ -89,8 +87,8 @@ func (p previewer) text(ctx context.Context, key, s, spill string) (string, stri
 	}
 	spillErr := p.openErr
 	if spill == "" && p.store != nil {
-		idx, err := p.store.Index(ctx, memo.CtxIndexRequest{
-			Schema: memo.CtxSchema, Kind: "execution", Label: "run_goroutines " + key, Path: p.run + "-" + key, Content: s,
+		idx, err := p.store.IndexReference(ctx, memo.CtxIndexRequest{
+			Schema: memo.CtxSchema, Kind: "execution", Label: "run_goroutines " + key, Path: "exec:goroutines", Content: s,
 		})
 		spill, spillErr = idx.Path, err
 	}
@@ -104,7 +102,8 @@ func (p previewer) text(ctx context.Context, key, s, spill string) (string, stri
 	}
 	footerBytes := max(clipFooterBytes, len(fmt.Sprintf("\n[%d bytes cut; %s]", len(s), where)))
 	head := strings.ToValidUTF8(s[:max(0, p.share-footerBytes)], "")
-	return fmt.Sprintf("%s\n[%d bytes cut; %s]", head, len(s)-len(head), where), spill
+	text := fmt.Sprintf("%s\n[%d bytes cut; %s]", head, len(s)-len(head), where)
+	return strings.ToValidUTF8(text[:min(len(text), p.share)], ""), spill
 }
 
 // outputBytes is the larger of an output's rendered and serialized sizes, since callers receive either.

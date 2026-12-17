@@ -3,8 +3,6 @@ package codemode
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
-	"fmt"
 	"os"
 	"strings"
 
@@ -17,6 +15,7 @@ import (
 )
 
 type mcpCtxSearchArgs struct {
+	Delta   bool     `json:"delta,omitempty" jsonschema:"Replace unchanged snippets from the previous identical delta search in this session with references; omit for full text"`
 	Queries []string `json:"queries,omitempty" jsonschema:"Search queries or identifiers matched via Porter BM25 + Trigram RRF"`
 	Query   string   `json:"query,omitempty" jsonschema:"Single search query shorthand when queries is omitted"`
 	Paths   []string `json:"paths,omitempty" jsonschema:"Files, directories, or HTTP/HTTPS URLs to Just-In-Time index and search"`
@@ -81,11 +80,11 @@ func spillTruncatedScript(ctx context.Context, lang string, stdout, stderr []byt
 		return ""
 	}
 	defer func() { _ = st.Close() }()
-	res, err := st.Index(ctx, memo.CtxIndexRequest{
+	res, err := st.IndexReference(ctx, memo.CtxIndexRequest{
 		Schema:  memo.CtxSchema,
 		Kind:    "execution",
 		Label:   "run_script (" + lang + ")",
-		Path:    fmt.Sprintf("exec:run_script-%s-%s", lang, strings.ToLower(rand.Text()[:10])),
+		Path:    "exec:run_script",
 		Content: full,
 	})
 	if err != nil {
@@ -171,7 +170,11 @@ func execCtxSearch(ctx context.Context, in mcpCtxSearchArgs) (memo.CtxSearchResu
 	defer func() { _ = st.Close() }()
 	queries := mergeListAndSingle(in.Queries, in.Query)
 	targets := mergeListAndSingle(in.Paths, in.Path)
-	return st.Search(ctx, memo.CtxSearchRequest{
+	search := st.Search
+	if in.Delta {
+		search = st.SearchDelta
+	}
+	return search(ctx, memo.CtxSearchRequest{
 		Schema:  memo.CtxSchema,
 		Queries: queries,
 		Paths:   targets,

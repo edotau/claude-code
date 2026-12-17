@@ -123,24 +123,35 @@ func CompactPreview(full string, maxBytes int, indexedPath string) (preview stri
 	if len(full) <= maxBytes {
 		return full, false
 	}
-	lines := strings.Split(full, "\n")
-	if len(lines) <= 4 {
-		cut := cutUTF8(full, max(256, maxBytes-180))
-		return cut + formatSpillFooter(len(full), len(cut), indexedPath), true
+	footer := formatSpillFooter(len(full), 0, indexedPath)
+	if len(footer) >= maxBytes {
+		if indexedPath != "" {
+			footer = indexedPath + " (ctx_search)"
+		}
+		return cutUTF8(footer, maxBytes), true
 	}
-	bodyBudget := max(512, maxBytes-220)
+	bodyBudget := maxBytes - len(footer)
+	lines := strings.Split(full, "\n")
+	if len(lines) <= 4 || bodyBudget < 128 {
+		footer = formatSpillFooter(len(full), bodyBudget, indexedPath)
+		return cutUTF8(full, min(bodyBudget, maxBytes-len(footer))) + footer, true
+	}
 	headBudget := bodyBudget * 35 / 100
 	diagBudget := bodyBudget * 25 / 100
 	tailBudget := bodyBudget - headBudget - diagBudget
 	head, headEnd := takeHeadLines(lines, headBudget)
 	tail, tailStart := takeTailLines(lines, headEnd, tailBudget)
 	diags := takeDiagLines(lines[headEnd:tailStart], diagBudget)
+	if len(diags) == 0 {
+		tail, tailStart = takeTailLines(lines, headEnd, tailBudget+diagBudget)
+	}
 	omitted := max(0, (tailStart-headEnd)-len(diags))
 	assembled := assemblePreview(head, diags, tail, omitted)
 	if len(assembled) > bodyBudget {
 		assembled = cutUTF8(assembled, bodyBudget)
 	}
-	return assembled + formatSpillFooter(len(full), len(assembled), indexedPath), true
+	footer = formatSpillFooter(len(full), len(assembled), indexedPath)
+	return cutUTF8(assembled, maxBytes-len(footer)) + footer, true
 }
 
 func takeHeadLines(lines []string, budget int) ([]string, int) {
