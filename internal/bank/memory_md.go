@@ -175,7 +175,7 @@ func fitIndexLimit(idx memo.NoteIndex, maxRows, sizeHint int, fold bool, budget 
 		b.Reset()
 		b.Grow(growHint)
 		renderIndex(&b, idx, maxRows, 0, descCap, fold)
-		if b.Len() <= limit {
+		if b.Len() <= limit && (!fold || strings.Count(b.String(), "\n") <= HostIndexLineCap) {
 			return b.String()
 		}
 	}
@@ -191,7 +191,27 @@ func fitIndexLimit(idx memo.NoteIndex, maxRows, sizeHint int, fold bool, budget 
 			break
 		}
 	}
-	return b.String()
+	return boundHostIndex(b.String(), limit, HostIndexLineCap)
+}
+
+// boundHostIndex drops complete trailing lines when shrinking Global alone cannot fit the host budget.
+func boundHostIndex(text string, budget, lines int) string {
+	if len(text) <= budget && strings.Count(text, "\n") <= lines {
+		return text
+	}
+	const footer = "- More: `claude-code memory recall <terms>`\n"
+	if lines < 2 || budget < len("# Memory\n")+len(footer) {
+		return "# Memory\n"
+	}
+	end := 0
+	for line := range strings.SplitAfterSeq(text, "\n") {
+		if lines <= 1 || end+len(line)+len(footer) > budget {
+			break
+		}
+		end += len(line)
+		lines--
+	}
+	return text[:end] + footer
 }
 
 func globalKeepStart(idx memo.NoteIndex, limit, curLen int) int {
@@ -272,10 +292,10 @@ func RepoIndex(idx memo.NoteIndex, title string, budget int) string {
 		}
 		for keep := range slices.Backward(sec.Rows) {
 			if render(keep, indexDescCaps[len(indexDescCaps)-1]) {
-				break
+				return b.String()
 			}
 		}
-		return b.String()
+		return ""
 	}
 	return ""
 }
@@ -317,15 +337,6 @@ func oneLine(s string) string {
 // manualTailMarker separates the generated pointer index from owner-maintained text below it.
 const manualTailMarker = "<!-- end of generated text -->"
 
-// preserveManualTail keeps owner-maintained text from manualTailMarker onward when rewriting MEMORY.md.
-func preserveManualTail(want, existing string) string {
-	idx := strings.Index(existing, manualTailMarker)
-	if idx < 0 {
-		return want
-	}
-	return strings.TrimRight(want, "\n") + "\n\n" + existing[idx:]
-}
-
 // DefaultIndexRows keeps MEMORY.md under the host's 200-line cap for a memory index file.
 const DefaultIndexRows = 180
 
@@ -350,18 +361,26 @@ func (s *Store) writeIndexHeld(ctx context.Context, maxRows int) (bool, error) {
 	}
 	target := filepath.Join(s.dir, IndexFile)
 	have, readErr := os.ReadFile(target)
-	budget := hostIndexBytes
-	if readErr == nil {
-		if idx := strings.Index(string(have), manualTailMarker); idx >= 0 {
-			budget = max(4096, hostIndexBytes-len(have[idx:])-4)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return false, fmt.Errorf("bank: read %s: %w", target, readErr)
+	}
+	budget, lines := hostIndexBytes, HostIndexLineCap
+	tail := ""
+	if pos := strings.Index(string(have), manualTailMarker); pos >= 0 {
+		tail = "\n" + string(have[pos:])
+		budget -= len(tail)
+		lines -= strings.Count(tail, "\n")
+		if !strings.HasSuffix(tail, "\n") {
+			lines--
+		}
+		if budget < len("# Memory\n") || lines < 1 {
+			return false, fmt.Errorf("bank: manual text leaves no room for the header in %s; shorten it before reindexing", target)
 		}
 	}
-	want := fitIndexLimit(idx, maxRows, len(have), true, budget)
-	if readErr == nil {
-		want = preserveManualTail(want, string(have))
-		if string(have) == want {
-			return false, nil
-		}
+	body := fitIndexLimit(idx, maxRows, min(len(have), budget), true, budget)
+	want := boundHostIndex(body, budget, lines) + tail
+	if string(have) == want {
+		return false, nil
 	}
 	if err := fsx.WriteAtomicNoSync(target, []byte(want), 0o644); err != nil {
 		return false, fmt.Errorf("bank: write %s: %w", target, err)

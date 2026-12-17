@@ -91,7 +91,8 @@ metadata:
 
 `doc_scopes` and `links` drive both the repo-sectioned index (`## Global`, `## <repo>`, ordered
 `pinned` → `codegraph/<repo>.md` → `feedback/` + `principles/` → `notes/`/`techdebt/` → curated `reports/` capped at 5,
-with 1-hop `→` links and a hard 200-line folded host cap) and Reciprocal Rank Fusion (`internal/bank/recall_rrf.go`,
+with 1-hop `→` links and a folded host cap of 12,000 bytes and 200 lines including manual text) and
+Reciprocal Rank Fusion (`internal/bank/recall_rrf.go`,
 `graph.go`) combining lexical BM25, in-process `semroute` static embeddings (`state/semroute/potion-base-8M.semt`),
 active `file:`/`pkg:`/`sym:` code links, 1-hop graph neighbors, repo/project/category scope boosts, and
 `feedback`/`principle` priority weighting (`1.15`). When writing new feedback via `memory remember --type feedback`,
