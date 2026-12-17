@@ -122,7 +122,7 @@ replies are unchanged.
   count; it only reports.
 - **At SessionStart** `.hookd` itself adds a `systemMessage` naming the wiring findings and the module errors of the
   last 24 h since its build, so a missing entry or a failing module shows in the next session, not days later.
-- **Telemetry:** one row per module run (elapsed ms, context bytes added, overrun, health word) in
+- **Telemetry:** one row per module run (agent, elapsed ms, context bytes added, overrun, health word) in
   `state/telemetry/telemetry-YYYYMMDD.jsonl`. A failed run also keeps a `detail`: its error message with secrets
   scrubbed, on one line, at most 200 characters; `claude-code doctor hooks` prints the latest one per module.
 
@@ -214,10 +214,11 @@ On `UserPromptSubmit` (including Antigravity's `PreInvocation`), `guide` expands
 (`internal/hooks/guide/tokens.go`), in every agent. When an interactive prompt describes a multi-step command list or
 parallelizable actions, `guide` also emits a short `<dag-execution>` advisory (`harness/dag#barrier-free`,
 `internal/hooks/guide/dag.go`) pointing single agent work to `run_goroutines` and subagent work to `agents dispatch
---mode goroutines`. At `PreToolUse` it adds an `in-turn` hint after every three read-only lookups in a row (`Read`,
+--mode goroutines`. At `PreToolUse` it adds an `in-turn` hint after every two read-only lookups in a row (`Read`,
 `Grep`, `Glob`, and Bash reads such as `rg`, `sed -n`, `cat`, `git status` or `claude-code graph`, after any leading
 `cd <dir> &&`); a goroutine call (`run_goroutines`, `ctx_batch`, `run_script`, `agents dispatch`) resets the count,
-and the hint only advises. In interactive Claude Code sessions, the always-on `mods/dag-flow` mod watches
+and the hint only advises. A lookup whose message sent other calls with it (read from the transcript by `tool_use_id`)
+brings no hint. In interactive Claude Code sessions, the always-on `mods/dag-flow` mod watches
 `run_goroutines` and `ctx_batch` to draw the goroutines in flight above the prompt and registers `/dag` and
 `/ultra-rotate`.
 
@@ -337,7 +338,10 @@ secret scrubbing on PostToolUse, it trims oversized Bash help invocations (`-h` 
 (`<cmd> | rg <flag>`). When the `output_compact` reducer is enabled, oversized Bash outputs are compacted to
 head+diagnostics+tail and the full scrubbed text is spilled into `tools/ctxstore` (`<StateDir>/ctxstore/context.db`)
 with a `ctx_search` pointer. The shell rule table sets how much is cut (nothing for a command it keeps raw, passing
-lines only for `go test`), and an output whose spill fails is left whole ([ctxstore.md](ctxstore.md) → Hook spill).
+lines only for `go test`). A line whose every step prints file or diff text (`cat`, `sed`, `head`, `tail`, `nl`, `awk`,
+`git show`, `git diff`) stays whole: in eight days of transcripts 67% of cut file reads were read again within six calls,
+against 28% of uncut ones, and each extra turn re-sends the whole context. The middle is cut only above 16 KiB
+(`minCutBytes`) for the same reason, and an output whose spill fails is left whole ([ctxstore.md](ctxstore.md) → Hook spill).
 
 ## How results combine (`internal/hooks/engine`)
 

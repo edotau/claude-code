@@ -18,6 +18,7 @@ import (
 const (
 	defaultCompactMaxLines = 80
 	defaultCompactMaxBytes = 6144
+	minCutBytes            = 16384
 	compactHeadLines       = 30
 	compactTailLines       = 25
 	compactMaxDiagLines    = 25
@@ -32,10 +33,14 @@ const (
 	cutNone
 )
 
-// cutModeFor reads the rule table: a line it keeps raw is not summarized here either (rtk-wrapped lines are not kept).
+// cutModeFor keeps whole what the rule table keeps raw and what only prints files, which agents re-read when cut.
 func cutModeFor(line string) cutMode {
 	mode := cutFull
-	for _, s := range shellwrap.Decide(shellwrap.Call{Line: line}).Steps {
+	steps := shellwrap.Decide(shellwrap.Call{Line: line}).Steps
+	if printsFiles(steps) {
+		return cutNone
+	}
+	for _, s := range steps {
 		if s.Verdict != shellwrap.VerdictRaw || s.Reason != shellwrap.ReasonRule {
 			continue
 		}
@@ -47,6 +52,26 @@ func cutModeFor(line string) cutMode {
 		}
 	}
 	return mode
+}
+
+// printsFiles reports a line whose every step shows file or diff text, apart from moving around and labels.
+func printsFiles(steps []shellwrap.Step) bool {
+	shown := false
+	for _, s := range steps {
+		switch s.Tool {
+		case "cd", "echo", "printf":
+		case "cat", "sed", "head", "tail", "nl", "awk":
+			shown = true
+		case "git":
+			if len(s.Args) == 0 || (s.Args[0] != "show" && s.Args[0] != "diff") {
+				return false
+			}
+			shown = true
+		default:
+			return false
+		}
+	}
+	return shown
 }
 
 // compactVerboseOutput trims oversized repetitive Bash output without disk spill, for in-memory benchmarks.
@@ -63,7 +88,8 @@ func compactVerboseOutputWithSpill(
 	}
 	cmd, _ := in.ToolCommand()
 	c := compactor{mode: cutModeFor(cmd), maxLines: cmp.Or(max(maxLines, 0), defaultCompactMaxLines),
-		maxBytes: cmp.Or(max(maxBytes, 0), defaultCompactMaxBytes)}
+		maxBytes: cmp.Or(max(maxBytes, 0), defaultCompactMaxBytes),
+		cutBytes: cmp.Or(max(maxBytes, 0), minCutBytes)}
 	if c.mode == cutNone {
 		return out, false
 	}
@@ -93,6 +119,7 @@ type compactor struct {
 	mode     cutMode
 	maxLines int
 	maxBytes int
+	cutBytes int
 	spill    func(raw string, keptBytes int) string
 }
 
@@ -169,7 +196,7 @@ func (c compactor) plan(text string) (head []string, note string, tail []string,
 		return nil, "", nil, false
 	}
 	filtered, droppedPass := dropPassingNoise(text)
-	if c.mode == cutPassOnly || (len(filtered) <= c.maxLines && joinedLen(filtered) <= c.maxBytes) {
+	if c.mode == cutPassOnly || joinedLen(filtered) <= c.cutBytes {
 		note = fmt.Sprintf("[reducers: compacted %d passing test/progress lines (%d -> %d bytes)",
 			droppedPass, len(text), joinedLen(filtered))
 		return filtered, note, nil, droppedPass > 0
