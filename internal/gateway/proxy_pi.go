@@ -343,8 +343,10 @@ func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 		if _, done := facts[id]; done {
 			continue
 		}
-		if meta, ok := cat.Lookup(route.ModelID(id)); ok {
-			facts[id] = piFactsFromMeta(prices, route.ModelID(id), meta, true)
+		if meta, ok := cat.LookupServed(id); ok {
+			row := piFactsFromMeta(prices, meta.ID, meta, true)
+			row.Name = id
+			facts[id] = row
 		}
 	}
 	warnUnsizedPiModels(everyModel, facts)

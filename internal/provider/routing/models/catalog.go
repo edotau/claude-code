@@ -247,6 +247,22 @@ func (c *Catalog) Canonical(name string) (route.ModelID, bool) {
 	return id, ok
 }
 
+// LookupServed finds the row behind a served spelling: Databricks prefix, dotted version or effort suffix.
+func (c *Catalog) LookupServed(name string) (ModelMeta, bool) {
+	plain := strings.TrimPrefix(strings.TrimPrefix(name, "databricks-"), "system.ai.")
+	dashed := strings.ReplaceAll(plain, ".", "-")
+	base := dashed
+	for _, effort := range []string{"-low", "-medium", "-high"} {
+		base = strings.TrimSuffix(base, effort)
+	}
+	for _, spelling := range []string{name, plain, dashed, base} {
+		if id, ok := c.Canonical(spelling); ok {
+			return c.Lookup(id)
+		}
+	}
+	return ModelMeta{}, false
+}
+
 var defaultCatalog = sync.OnceValues(func() (*Catalog, error) {
 	return LoadJSON(assets.ModelDefaults())
 })
@@ -280,17 +296,10 @@ func defaultFact(raw string, fact func(ModelMeta) int) int {
 		s = strings.TrimSpace(head)
 	}
 	s = strings.TrimSpace(strings.ReplaceAll(strings.TrimSuffix(s, "[1m]"), "(1M context)", ""))
-	s = strings.TrimPrefix(strings.TrimPrefix(s, "databricks-"), "system.ai.")
 	cat, err := DefaultCatalog()
-	if s == "" || err != nil || cat == nil {
+	if err != nil {
 		return 0
 	}
-	for _, candidate := range []string{s, strings.TrimSuffix(s, "-high")} {
-		if id, ok := cat.Canonical(candidate); ok {
-			if meta, ok := cat.Lookup(id); ok && fact(meta) > 0 {
-				return fact(meta)
-			}
-		}
-	}
-	return 0
+	meta, _ := cat.LookupServed(s)
+	return fact(meta)
 }

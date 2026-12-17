@@ -101,7 +101,7 @@ func TestPiModelFactsStrictMetaAndPriceRegression(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildPoolModelsJSON: %v", err)
 	}
-	for _, want := range []string{`"reasoning": false`, `"cost": {`, `"input": 0`, `"cacheWrite": 0`} {
+	for _, want := range []string{`"reasoning":false`, `"cost":{`, `"input":0`, `"cacheWrite":0`} {
 		if !strings.Contains(string(raw), want) {
 			t.Fatalf("models.json lacks %s:\n%s", want, raw)
 		}
@@ -135,7 +135,7 @@ func TestPiModelsWatchOverlayDigestUpdatesPoolRegression(t *testing.T) {
 	}
 
 	doc := strings.Replace(string(assets.ModelDefaults()), `"models": [`, `"models": [
-    {"id": "pi31-new-model", "family": "pi31", "wire": "openai", "reasoning": false},`, 1)
+    {"id": "pi31-new-model", "family": "pi31", "wire": "openai", "reasoning":false},`, 1)
 	withPiRegressionStore(t, vaultPath, func(store *vault.Store) {
 		if err := store.SetOverlay("models", []byte(doc)); err != nil {
 			t.Fatalf("SetOverlay(models): %v", err)
