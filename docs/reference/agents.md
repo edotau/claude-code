@@ -559,6 +559,13 @@ dispatch tree alone (`--status` or `--owner` imply it), and a row matching both 
 bounded worker slots ordered by critical-path depth, holding briefs whose `owns` overlap an in-flight writer and
 landing each completed writable patch incrementally so downstream briefs start from the advanced collector tip.
 
+A multi-brief dispatch without `--collector` puts the combined edits in the caller's folder, uncommitted, and leaves the
+index alone (`deliverFanOut`, `internal/agents/folder.go`). When the run did not end `ok`, or a file it changed already has
+uncommitted changes there, it touches nothing and keeps the edits under `refs/lanes-kept/fan-out-<tip>`; the report's
+`delivery` (`applied`, `files`, `ref`, `reason`) and the text output say which, with the command that takes them. With
+`--collector` the edits are commits in that worktree, as before. When the caller can already name the parts, briefs
+are the faster fan-out: no coordinator plans or re-checks the work.
+
 `agents dispatch --mode loop --brief <file>...` sends the briefs again on their own hand-back until it carries
 `done: true`, `--until <When>` holds (`round`, `status`, `done`, `summary`, `unfixed_count`, `files_count`), or
 `--max-iter` rounds ran (default 3); `--loop-timeout D` bounds all rounds. The report's `loop` gives the exit

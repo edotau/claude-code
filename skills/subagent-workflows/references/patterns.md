@@ -72,7 +72,9 @@ main -> explore -> plan -> parallel leaves -> review -> land
   and live `owns` file locks inside one agent without subagent cold-start or worktree overhead.
 - Multi-brief goroutines (`claude-code agents dispatch --mode goroutines --brief <file>...`): schedule briefs
   barrier-free across bounded slots by critical-path depth as `after` dependencies and live `owns` locks clear, landing
-  completed writable patches incrementally so downstream briefs start from the updated collector tip.
+  completed writable patches incrementally so downstream briefs start from the updated collector tip. The combined edits
+  end up uncommitted in your folder (or under a named ref when a file there has your own changes). Prefer this over one
+  `--runner pi --mode fan-out` prompt when you can name the parts yourself: it skips the coordinator.
 - Ordered plan: `claude-code plan run <plan>` ([SKILL.md](../SKILL.md) → Phase 2).
 - Tournament: measure a baseline, send the same brief to each candidate route in its own lane, then measure the
   results. A tie is not a win. Keep the losing lanes for the owner's decision; land the winner's lane.

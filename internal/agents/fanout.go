@@ -69,6 +69,7 @@ type fanOutReport struct {
 	Consolidation *subagents.Consolidation `json:"consolidation,omitempty"`
 	Loop          *subagents.LoopOutcome   `json:"loop,omitempty"`
 	CheckoutDrift []string                 `json:"checkout_drift,omitempty"`
+	Delivery      *fanOutDelivery          `json:"delivery,omitempty"`
 	Error         *subagents.DispatchError `json:"error,omitempty"`
 }
 
@@ -541,6 +542,11 @@ func execMultiBrief(
 		Leaves: res.Leaves, Consolidation: res.Consolidation, Loop: res.Loop, Error: res.Err,
 		CheckoutDrift: checkoutDrift(ctx, repoRoot, beforeDirty),
 	}
+	if df.collector == "" {
+		if report.Delivery, err = deliverFanOut(context.WithoutCancel(ctx), mgr, repoRoot, base, res.Status, res.Consolidation); err != nil {
+			fmt.Fprintf(streams.Err, "claude-code agents dispatch: put the edits in the folder: %v\n", err)
+		}
+	}
 	cleanupFanOutPool(context.WithoutCancel(ctx), mgr, streams.Err)
 	return writeFanOutReport(streams, df.rf.Format, report, runErr)
 }
@@ -717,6 +723,7 @@ func (c *incrementalConsolidator) ensureDir(ctx context.Context, startBase strin
 	if err != nil {
 		return fmt.Errorf("lease collector: %w", err)
 	}
+	c.mgr.Label(dir, collectorLabel)
 	c.dir, c.release = dir, release
 	return nil
 }
@@ -948,6 +955,7 @@ func fanOutConsolidator(mgr *lane.Pool, collectorDir, base string) func(context.
 			if dir, release, err = mgr.Lease(ctx, collectorBase(parts, base)); err != nil {
 				return subagents.Consolidation{}, fmt.Errorf("lease collector: %w", err)
 			}
+			mgr.Label(dir, collectorLabel)
 		}
 		defer release()
 		leaves := partsToCollectLeaves(parts)
@@ -1040,6 +1048,7 @@ func writeFanOutReport(streams verb.IO, format string, report fanOutReport, runE
 			fmt.Fprintf(streams.Out, "  [%d] %s  status=%s  apply=%s\n", l.Index, l.ID, l.Status, l.Apply)
 		}
 	}
+	writeDelivery(streams.Out, report.Base, report.Delivery)
 	if len(report.CheckoutDrift) > 0 {
 		fmt.Fprintf(streams.Err, "notice: checkout changed outside leased worktrees (%d entries)\n", len(report.CheckoutDrift))
 	}

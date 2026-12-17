@@ -41,6 +41,11 @@ func Apply3Way(ctx context.Context, worktree, patch string) (ApplyResult, error)
 	return apply(ctx, worktree, patch, false, "--3way", "--index")
 }
 
+// ApplyWorktree applies patch to the checkout's files alone, all or nothing, leaving the index as it was.
+func ApplyWorktree(ctx context.Context, worktree, patch string) (ApplyResult, error) {
+	return apply(ctx, worktree, patch, false)
+}
+
 func apply(ctx context.Context, worktree, patch string, readOnly bool, flags ...string) (ApplyResult, error) {
 	args := append(append([]string{"apply"}, flags...), "-")
 	result, err := runInput(ctx, worktree, readOnly, strings.NewReader(patch), args...)
