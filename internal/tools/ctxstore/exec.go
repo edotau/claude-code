@@ -11,6 +11,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/platform/parallel"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -93,21 +94,19 @@ func (s *Store) runLanguage(
 ) (proc.Result, error, bool, error) {
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	env := proc.ScriptEnv(s.extraEnv...)
-	if lang == "go" || lang == "golang" {
-		res, err := proc.RunGoSource(runCtx, dir, code, file, args, env)
-		return res, err, errors.Is(runCtx.Err(), context.DeadlineExceeded), nil
+	script := proc.ScriptSpec{Interpreter: "go", Dir: dir, Code: code, File: file, Args: args, Env: proc.ScriptEnv(s.extraEnv...)}
+	if lang != "go" && lang != "golang" {
+		interp, ok := execInterpreters[lang]
+		if !ok {
+			return proc.Result{}, nil, false, fmt.Errorf("ctxstore: unsupported language %q (want bash|sh|python|javascript|go)", lang)
+		}
+		argv, err := buildInterpreterArgs(interp, code, file, args, dir)
+		if err != nil {
+			return proc.Result{}, nil, false, err
+		}
+		script.Interpreter, script.Args = interp[0], argv
 	}
-	interp, ok := execInterpreters[lang]
-	if !ok {
-		return proc.Result{}, nil, false, fmt.Errorf("ctxstore: unsupported language %q (want bash|sh|python|javascript|go)", lang)
-	}
-	argv, err := buildInterpreterArgs(interp, code, file, args, dir)
-	if err != nil {
-		return proc.Result{}, nil, false, err
-	}
-	name := proc.Interpreter(interp[0], dir, env)
-	res, runErr := proc.Run(runCtx, proc.Spec{Name: name, Args: argv, Dir: dir, Env: env})
+	res, runErr := proc.RunScript(runCtx, paths.StateDir(), script)
 	return res, runErr, errors.Is(runCtx.Err(), context.DeadlineExceeded), nil
 }
 
@@ -177,8 +176,7 @@ func (s *Store) Batch(ctx context.Context, req memo.CtxBatchRequest) (memo.CtxBa
 	}
 	wt := NormalizeWorktree(cmp.Or(req.Worktree, s.workdir))
 	sid := cmp.Or(strings.TrimSpace(req.SessionID), FallbackSessionID(wt))
-	cfg := s.config(wt)
-	previewCap := cmp.Or(req.MaxOutputBytes, cfg.MaxPreviewBytes)
+	previewCap := cmp.Or(req.MaxOutputBytes, s.config(wt).MaxPreviewBytes)
 	timeout := resolveExecTimeout(req.TimeoutMS)
 	_ = s.Prune(ctx, wt)
 	started := time.Now()
@@ -187,13 +185,16 @@ func (s *Store) Batch(ctx context.Context, req memo.CtxBatchRequest) (memo.CtxBa
 		workers = 1
 	}
 	dir := filepath.FromSlash(wt)
-	outs, _ := parallel.Map(ctx, workers, cmds, func(cctx context.Context, cmd string) (batchCmdOutput, error) {
+	outs, err := parallel.Map(ctx, workers, cmds, func(cctx context.Context, cmd string) (batchCmdOutput, error) {
 		res, runErr, timedOut, _ := s.runLanguage(cctx, "bash", cmd, "", nil, dir, timeout)
 		code := normalizeExitCode(res.ExitCode, runErr, timedOut)
 		body := s.scrub(joinStreams(res.Stdout, res.Stderr, runErr, timedOut, timeout))
 		block := fmt.Sprintf("=== Command: %s (exit %d) ===\n%s\n", s.scrub(cmd), code, body)
 		return batchCmdOutput{text: block, failed: code != 0}, nil
 	})
+	if err != nil {
+		return memo.CtxBatchResult{}, err
+	}
 	elapsed := time.Since(started).Milliseconds()
 	combined, failed := joinBatchOutputs(outs)
 	batchPath := fmt.Sprintf("batch:%d", started.UnixMilli())

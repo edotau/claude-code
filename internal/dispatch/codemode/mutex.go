@@ -329,6 +329,9 @@ func lockFilePath(dir, prefix, key string) string {
 }
 
 func flockCtx(ctx context.Context, path string, mode int) (*os.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if errors.Is(err, os.ErrNotExist) {
 		if mkErr := os.MkdirAll(filepath.Dir(path), 0o700); mkErr != nil {
@@ -340,6 +343,10 @@ func flockCtx(ctx context.Context, path string, mode int) (*os.File, error) {
 		return nil, err
 	}
 	for {
+		if err := ctx.Err(); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
 		err = syscall.Flock(int(f.Fd()), mode|syscall.LOCK_NB)
 		if err == nil {
 			return f, nil
@@ -350,10 +357,6 @@ func flockCtx(ctx context.Context, path string, mode int) (*os.File, error) {
 		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
 			_ = f.Close()
 			return nil, err
-		}
-		if ctx.Err() != nil {
-			_ = f.Close()
-			return nil, ctx.Err()
 		}
 		timer := time.NewTimer(10 * time.Millisecond)
 		select {

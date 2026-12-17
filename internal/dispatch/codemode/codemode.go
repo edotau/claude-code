@@ -16,6 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/store/vault"
 	"github.com/edotau/claude-code/internal/tools/analyze"
@@ -118,17 +119,11 @@ func execScriptRaw(ctx context.Context, req ScriptRequest, extraEnv []string, po
 		defer release()
 	}
 	started := time.Now()
-	env := proc.ScriptEnv(extraEnv...)
-	var (
-		res proc.Result
-		err error
-	)
-	if lang == "go" {
-		res, err = proc.RunGoSource(runCtx, cwd, req.Script, "", nil, env)
-	} else {
-		name := proc.Interpreter(interp[0], cwd, env)
-		res, err = proc.Run(runCtx, proc.Spec{Dir: cwd, Name: name, Args: []string{interp[1], req.Script}, Env: env})
+	script := proc.ScriptSpec{Interpreter: lang, Dir: cwd, Env: proc.ScriptEnv(extraEnv...), Code: req.Script}
+	if hasInterp {
+		script.Interpreter, script.Args = interp[0], []string{interp[1], req.Script}
 	}
+	res, err := proc.RunScript(runCtx, paths.StateDir(), script)
 	out := buildScriptResult(runCtx, res, err, timeout, time.Since(started))
 	if out.Truncated {
 		out.SpillPath = spillTruncatedScript(ctx, lang, res.Stdout, res.Stderr)

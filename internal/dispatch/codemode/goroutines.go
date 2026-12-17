@@ -159,17 +159,16 @@ func (h *Hub) ExecGoroutines(ctx context.Context, req GoroutinesRequest) (Gorout
 }
 
 func resolveGoroutinesBounds(req GoroutinesRequest) (minC, initC, maxC int, cooldown time.Duration) {
-	procs, sessions := max(2, runtime.GOMAXPROCS(0)), max(1, proc.LiveSessionCount(paths.StateDir()))
-	fairProcs := max(2, procs/sessions)
+	procs := runtime.GOMAXPROCS(0)
 	initC, maxC = req.Concurrency, req.MaxConcurrency
 	if initC <= 0 {
-		baseInit := min(max(4, fairProcs), defaultGoroutinesConcurrency)
+		baseInit := min(max(4, procs), defaultGoroutinesConcurrency)
 		initC = min(baseInit, len(req.Tasks))
 		if maxC > 0 {
 			initC = min(initC, maxC)
 		}
 		if maxC <= 0 && len(req.Tasks) > 4 {
-			maxCap := min(16, max(defaultGoroutinesConcurrency, fairProcs*2))
+			maxCap := min(16, max(defaultGoroutinesConcurrency, procs*2))
 			maxC = min(maxCap, len(req.Tasks))
 		}
 	}
@@ -191,11 +190,7 @@ func resolveGoroutinesPoolLimits(explicit map[string]int, tasks []goroutineBound
 	if !hasSubproc {
 		return explicit
 	}
-	procs, sessions := max(2, runtime.GOMAXPROCS(0)), max(1, proc.LiveSessionCount(paths.StateDir()))
-	procCap := min(8, max(4, procs/2))
-	if sessions > 1 {
-		procCap = min(8, max(2, (procs/sessions)/2))
-	}
+	procCap := min(8, max(4, runtime.GOMAXPROCS(0)/2))
 	out := make(map[string]int, len(explicit)+2)
 	maps.Copy(out, explicit)
 	if out["proc"] <= 0 {
@@ -291,7 +286,9 @@ func (h *Hub) newGoroutinesAgent(
 		timeout = min(time.Duration(req.TimeoutMS)*time.Millisecond, scriptMaxTimeout)
 	}
 	wfTasks := make([]workflow.ConcurrentTask, len(tasks))
+	limits := newGoroutineLimits(req, poolLimits, conc, maxC)
 	for i, bt := range tasks {
+		bt.limits = limits
 		wfTasks[i] = bt.toWorkflowTask(baseEnv)
 	}
 	return workflow.NewConcurrentAgent("codemode-goroutines", workflow.ConcurrentAgentConfig{
@@ -302,9 +299,63 @@ func (h *Hub) newGoroutinesAgent(
 }
 
 type goroutineBoundTask struct {
-	spec GoroutinesTaskSpec
-	hub  *Hub
-	cwd  string
+	spec   GoroutinesTaskSpec
+	hub    *Hub
+	cwd    string
+	limits *goroutineLimits
+}
+
+type goroutineLimits struct {
+	total chan struct{}
+	pools map[string]chan struct{}
+}
+
+func newGoroutineLimits(req GoroutinesRequest, pools map[string]int, initial, upper int) *goroutineLimits {
+	limit := max(initial, upper, 1)
+	if req.Concurrency <= 0 {
+		limit = max(limit, defaultGoroutinesConcurrency)
+		if req.MaxConcurrency > 0 {
+			limit = min(limit, req.MaxConcurrency)
+		}
+	}
+	out := &goroutineLimits{total: make(chan struct{}, limit), pools: make(map[string]chan struct{}, len(pools))}
+	for key, n := range pools {
+		if n > 0 {
+			out.pools[key] = make(chan struct{}, n)
+		}
+	}
+	return out
+}
+
+func (l *goroutineLimits) acquire(ctx context.Context, pool string) (func(), error) {
+	if l == nil {
+		return func() {}, ctx.Err()
+	}
+	relPool, err := acquireGoroutineSlot(ctx, l.pools[pool])
+	if err != nil {
+		return nil, err
+	}
+	relTotal, err := acquireGoroutineSlot(ctx, l.total)
+	if err != nil {
+		relPool()
+		return nil, err
+	}
+	return func() { relTotal(); relPool() }, nil
+}
+
+func acquireGoroutineSlot(ctx context.Context, sem chan struct{}) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if sem == nil {
+		return func() {}, nil
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case sem <- struct{}{}:
+		return func() { <-sem }, nil
+	}
 }
 
 func (h *Hub) buildGoroutineTasks(cwd string, specs []GoroutinesTaskSpec) ([]goroutineBoundTask, bool, bool, error) {
@@ -479,7 +530,11 @@ func (bt goroutineBoundTask) exec(
 		defer relProc()
 	}
 	if strings.TrimSpace(sp.Over) != "" {
-		return execOverItems(ctx, sp.Over, in.Deps, defaultGoroutinesConcurrency, func(c context.Context, idx int, item any) (any, error) {
+		workers := defaultGoroutinesConcurrency
+		if bt.limits != nil {
+			workers = cap(bt.limits.total)
+		}
+		return execOverItems(ctx, sp.Over, in.Deps, workers, func(c context.Context, idx int, item any) (any, error) {
 			return bt.execSingle(c, in, baseEnv, item, idx)
 		})
 	}
@@ -487,6 +542,18 @@ func (bt goroutineBoundTask) exec(
 }
 
 func (bt goroutineBoundTask) execSingle(
+	ctx context.Context, in workflow.ConcurrentTaskInput, baseEnv []string, item any, idx int,
+) (any, error) {
+	_, pool := defaultWeightAndPool(bt.spec)
+	release, err := bt.limits.acquire(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return bt.execAction(ctx, in, baseEnv, item, idx)
+}
+
+func (bt goroutineBoundTask) execAction(
 	ctx context.Context, in workflow.ConcurrentTaskInput, baseEnv []string, item any, idx int,
 ) (any, error) {
 	sp := bt.spec
@@ -500,6 +567,20 @@ func (bt goroutineBoundTask) execSingle(
 		return execGoroutineScript(ctx, bt.cwd, sp, in.Deps, env)
 	case strings.TrimSpace(sp.Call) != "":
 		return bt.execCall(ctx, in, item, idx)
+	case strings.TrimSpace(sp.Prompt) != "":
+		return execPromptAction(ctx, sp, in, item, idx)
+	}
+	return bt.execBuiltin(ctx, in, item)
+}
+
+func (bt goroutineBoundTask) execBuiltin(ctx context.Context, in workflow.ConcurrentTaskInput, item any) (any, error) {
+	release, err := proc.AcquireWorker(ctx, paths.StateDir())
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	sp := bt.spec
+	switch {
 	case sp.Slice != nil:
 		sl := *sp.Slice
 		if strings.TrimSpace(sl.Root) == "" {
@@ -515,7 +596,7 @@ func (bt goroutineBoundTask) execSingle(
 	case sp.Select != nil:
 		return execGoroutineSelect(*sp.Select, in.Deps)
 	default:
-		return execPromptAction(ctx, sp, in, item, idx)
+		return nil, errors.New("missing goroutine action")
 	}
 }
 

@@ -1,0 +1,92 @@
+# Shared script workers
+
+`run_script`, script tasks in `run_goroutines`, `ctx_execute`, and each `ctx_batch` command share an
+active-worker ceiling. Built-in read, grep, glob, slice and select tasks also acquire one slot while
+running. The ceiling is `min(16, max(4, runtime.NumCPU()))` for all processes using the same local
+state directory. Idle terminals and session claims consume no slots.
+
+Each slot is an empty file under `<state>/codemode/workers/`. On macOS, Linux, FreeBSD, NetBSD,
+OpenBSD and DragonFly, a nonblocking exclusive file lock owns the slot. Closing the descriptor or
+exiting the owner process releases it. Empty slot files remain in place; removing a locked file
+would allow a replacement inode to grant duplicate capacity. Acquisition polls every 10 ms and
+honors cancellation. Other operating systems use a process-local bounded semaphore.
+
+Admission happens after hub path leases and process path locks. A task waiting for a path holds no
+machine slot. A mapped task acquires slots for its individual items, and its parent holds none.
+Mapped and ordinary leaves also share request-level concurrency and pool ceilings. Explicit
+`concurrency`, `max_concurrency` and positive `pool_limits` retain their meaning as request ceilings;
+the shared machine ceiling still applies. External MCP calls and model prompts keep their existing
+resource-pool limits without taking a machine slot around potentially nested tool work.
+
+The budget covers cooperating code-mode/context execution, not every process on the computer.
+Separate state directories define separate budgets. Polling is not a FIFO fairness guarantee.
+An intentionally detached descendant can escape the existing process-group cleanup; slot-owner
+reclamation is not a general orphan-process supervisor. Cancellation retains `proc.Run`'s process
+group termination and forced-kill fallback. A canceled context batch now returns its cancellation
+error rather than a successful empty result.
+
+## Python execution decision
+
+Python continues to use a fresh interpreter for every request. Project pins and explicit interpreter
+environment selections are resolved on every execution. No Python source, request environment or
+credentials are retained in a persistent Python process. The previous partial
+`CLAUDE_CODE_WARM_PYTHON` experiment is not enabled by this implementation.
+
+The interrupted fork server was evaluated on macOS 27.3 arm64, Apple M5 Max, Python 3.13.18. Its
+SHA-256 was `01847a60b6c59d3b2412737accaad29f458d9b00792cb9f5358053de288188b1`.
+Thirty alternating `print(2+2)` samples measured 11.32 ms median fresh and 5.27 ms median forked,
+including the probe's output collection. This is a microbenchmark of a rejected implementation,
+not a production speedup or a general workload claim.
+
+Fresh-process parity failed on normal Python behavior:
+
+| Probe | Fresh | Forked |
+| --- | --- | --- |
+| `isolated`, `no_site`, `ignore_environment` flags | `0 0 0` | `1 1 1` |
+| `socket`, `array` already in `sys.modules` | `False False` | `True True` |
+| `PYTHONHASHSEED=0`, hash of `worker-probe` | `6159708988067101714` | Parent's random seed |
+| `PYTHONWARNINGS=error`, `warnings.warn('probe')` | Exit 1 | Exit 0 |
+
+Working directory, argument vector, explicitly passed environment values, and child-only mutations
+passed the small probe. These passes do not resolve the startup failures. The partial collector also
+used unbounded `io.ReadAll`; cancellation and large-output behavior were not accepted as verified.
+A persistent fork-then-exec broker was not shipped because it retains interpreter startup and adds a
+second execution path. Existing `codemode.call_batch` can amortize startup for an explicitly batched
+script without sharing interpreter state across requests.
+
+## Verification
+
+```sh
+go build ./...
+go vet ./...
+claude-code graph check --tests
+go test -race ./internal/platform/proc ./internal/dispatch/codemode ./internal/tools/ctxstore
+GOOS=windows GOARCH=amd64 go build ./internal/platform/proc
+GOOS=linux GOARCH=amd64 go build ./internal/platform/proc
+go test ./internal/platform/proc -run '^$' -bench BenchmarkWorkerAcquireRelease -benchmem -count=3
+go build -o /tmp/claude-code-worker-check ./cmd/claude-code
+python3 internal/platform/proc/testdata/admissionprobe.py /tmp/claude-code-worker-check
+```
+
+The live CLI probe launched eight code-mode, eight context-exec and eight context-batch processes
+against one state directory. It observed a peak of 16 simultaneous scripts, 24 starts, 24 completions
+and zero remaining scripts. Process tests also saturated the ceiling across two owners with two
+idle helpers present, canceled a waiter, killed owners, and reacquired all slots. Script cancellation
+terminated a shell and its child. Map tests observed the requested peaks of 1, 2 and 3 and released
+all permits after live cancellation. Path-wait tests acquired every worker slot while a task waited
+on its process lock. A live `agents codemode --goroutines` map ran four scripts at peak 1 with
+`concurrency: 2` and `pool_limits: {proc: 1}`.
+
+Uncontended acquire/release measured 14.7–15.4 microseconds, 1,048 bytes and 12 allocations per
+operation across three benchmark runs on that host. Linux and Windows results above are compile
+checks, not execution or cross-process fairness measurements.
+
+Consumer checks passed all 20 VS Code agent-view tests and parsed dashboard JSON. The local
+`tsc -p mods` check could not resolve the `claude-code` type definitions (TS2688). Plugin validation
+exited successfully with existing type, manifest and catalog warnings. No consumer schema changed.
+
+To repeat the rejected fork experiment against the preserved candidate file:
+
+```sh
+python3 internal/platform/proc/testdata/forkprobe.py /path/to/candidate/fork.py --rounds 30
+```

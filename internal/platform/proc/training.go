@@ -7,9 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -159,107 +157,6 @@ func writeAtomicHold(path string, data []byte) error {
 		return fmt.Errorf("proc: rename training hold: %w", err)
 	}
 	return nil
-}
-
-type sessionCountEntry struct {
-	modNS   int64
-	checked time.Time
-	count   int
-}
-
-var sessionCountCache sync.Map
-
-// LiveSessionCount returns the number of live sessions (plus active training holds) under stateDir, minimum 1.
-func LiveSessionCount(stateDir string) int {
-	clean := strings.TrimSpace(stateDir)
-	if clean == "" {
-		return 1
-	}
-	claimsPath := filepath.Join(filepath.Clean(clean), "coord", "claims.jsonl")
-	var modNS int64
-	if info, err := os.Stat(claimsPath); err == nil {
-		modNS = info.ModTime().UnixNano()
-	}
-	now := time.Now()
-	if raw, ok := sessionCountCache.Load(clean); ok {
-		ent := raw.(sessionCountEntry)
-		if ent.modNS == modNS && now.Sub(ent.checked) < 2*time.Second {
-			return ent.count
-		}
-	}
-	count := max(1, countLiveSessionClaims(claimsPath))
-	if _, held := ActiveTrainingHold(TrainingHoldPath(clean)); held {
-		count++
-	}
-	sessionCountCache.Store(clean, sessionCountEntry{modNS: modNS, checked: now, count: count})
-	return count
-}
-
-func countLiveSessionClaims(claimsPath string) int {
-	raw, err := os.ReadFile(claimsPath)
-	if err != nil {
-		return 0
-	}
-	sessions := map[string]bool{}
-	aliveByHolder := map[string]bool{}
-	for line := range strings.SplitSeq(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		var row struct {
-			Kind        string `json:"kind"`
-			Subject     string `json:"subject"`
-			Holder      string `json:"holder"`
-			HolderStart string `json:"holder_start"`
-			Released    bool   `json:"released"`
-		}
-		if json.Unmarshal([]byte(line), &row) != nil || row.Released {
-			continue
-		}
-		key, pid, start := parseClaimHolder(row.Holder, row.HolderStart)
-		if pid <= 0 {
-			continue
-		}
-		alive, seen := aliveByHolder[key]
-		if !seen {
-			alive = Alive(pid, start)
-			aliveByHolder[key] = alive
-		}
-		if !alive {
-			continue
-		}
-		if row.Kind == "session" && row.Subject != "" {
-			sessions[row.Subject] = true
-		} else {
-			sessions[strconv.Itoa(pid)] = true
-		}
-	}
-	return len(sessions)
-}
-
-func parseClaimHolder(holder, holderStart string) (string, int, string) {
-	if prefix, rest, ok := strings.Cut(strings.TrimSpace(holderStart), "@"); ok && rest != "" {
-		if pid, err := strconv.Atoi(prefix); err == nil && pid > 0 {
-			return holder + "\x00" + holderStart, pid, rest
-		}
-	}
-	trimmed := strings.TrimSpace(holder)
-	for _, sep := range []string{":", "-", "/"} {
-		if prefix, _, ok := strings.Cut(trimmed, sep); ok {
-			trimmed = prefix
-			break
-		}
-	}
-	pid, err := strconv.Atoi(trimmed)
-	if err != nil || pid <= 0 {
-		return "", 0, ""
-	}
-	start := strings.TrimSpace(holderStart)
-	if start == "" {
-		start, _ = StartTime(pid)
-	}
-	return holder + "\x00" + start, pid, start
 }
 
 // JevOptIn records machine-local opt-in for System One callers under state/providers/jev.json.
