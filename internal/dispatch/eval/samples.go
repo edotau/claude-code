@@ -85,6 +85,9 @@ func (c *codingCollector) dispatchAttempt(ctx context.Context, cell codingCell, 
 	if callCtx.Err() != nil {
 		a.State, a.Outcome, a.Reason = "transport_error", "transport_error", "timeout_or_cancelled"
 	}
+	if ctx.Err() != nil {
+		a.State, a.Outcome, a.Reason = "not_run", "not_run", "interrupted_call_unknown"
+	}
 	if a.Provenance.ToolsObserved {
 		a.State, a.Outcome, a.Reason = "transport_error", "transport_error", "tools_observed_protocol_violation"
 	}

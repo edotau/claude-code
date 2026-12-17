@@ -130,7 +130,7 @@ func bootstrapBinDir(m BootstrapMachine) string {
 func bootstrapEnvironment(m BootstrapMachine) map[string]string {
 	search := []string{m.BinDir}
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		if filepath.Clean(dir) != m.BinDir {
+		if durableSearchDir(m, dir) {
 			search = append(search, dir)
 		}
 	}
@@ -139,6 +139,19 @@ func bootstrapEnvironment(m BootstrapMachine) map[string]string {
 		"CODEX_HOME": m.AgentDirs["codex"], "COPILOT_HOME": m.AgentDirs["copilot"],
 		"GEMINI_CLI_HOME":     filepath.Dir(filepath.Dir(m.AgentDirs["gemini"])),
 		"OPENCODE_CONFIG_DIR": m.AgentDirs["opencode"], "PI_CODING_AGENT_DIR": m.AgentDirs["pi"]}
+}
+
+// durableSearchDir drops relative entries and Claude Code's per-session rm-guard tool-shell dirs from a saved PATH.
+func durableSearchDir(m BootstrapMachine, dir string) bool {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) == m.BinDir {
+		return false
+	}
+	for _, claude := range []string{m.ConfigDir, paths.ClaudeDir()} {
+		if rel, err := filepath.Rel(filepath.Join(claude, "rm-guard"), dir); err == nil && filepath.IsLocal(rel) {
+			return false
+		}
+	}
+	return true
 }
 
 func bootstrapPrerequisites(m BootstrapMachine) []Step {

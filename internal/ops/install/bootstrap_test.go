@@ -32,7 +32,9 @@ func bootstrapFixture(t *testing.T) (string, BootstrapOptions) {
 func TestBootstrapMCPPathPrefersCanonicalLaunchers(t *testing.T) {
 	home, options := bootstrapFixture(t)
 	native := filepath.Join(home, "native", "bin")
-	original := strings.Join([]string{native, options.BinDir, "/usr/bin", options.BinDir}, string(os.PathListSeparator))
+	guard := filepath.Join(options.ConfigDir, "rm-guard", "0123456789abcdef")
+	original := strings.Join([]string{guard, native, options.BinDir, "", "relative/bin", "/usr/bin", options.BinDir},
+		string(os.PathListSeparator))
 	t.Setenv("PATH", original)
 	plan, err := PlanBootstrap(options)
 	if err != nil {

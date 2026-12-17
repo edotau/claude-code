@@ -66,11 +66,11 @@ func codingDispatchResult(req eval.CodingRequest, result dispatchexec.Result, er
 	if err != nil || comp.Status != status.DispatchOK {
 		out.Outcome, out.Reason = "transport_error", "dispatch_failed"
 	}
-	if len(result.Tries) == 1 && !result.Tries[0].Started {
-		out.Outcome, out.Reason = "not_run", "driver_not_started"
-	}
 	if !exactCodingRoute(req, comp.Route) || len(result.Tries) != 1 {
 		out.Outcome, out.Reason = "transport_error", "dispatch_protocol_mismatch"
+	}
+	if len(result.Tries) == 0 || len(result.Tries) == 1 && !result.Tries[0].Started {
+		out.Outcome, out.Reason = "not_run", "driver_not_started"
 	}
 	if len(comp.Answer) > 256<<10 {
 		out.Outcome, out.Reason = "transport_error", "response_size_limit"

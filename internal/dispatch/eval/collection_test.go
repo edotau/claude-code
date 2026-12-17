@@ -119,6 +119,18 @@ func TestCollectionTimeoutAndConcurrency(t *testing.T) {
 			t.Fatalf("timeout not preserved: %+v", cell)
 		}
 	}
+	parent, cancel := context.WithCancel(t.Context())
+	c = fixtureCollector(t, func(ctx context.Context, _ CodingRequest) CodingResponse {
+		cancel()
+		<-ctx.Done()
+		return CodingResponse{}
+	})
+	if err := c.collectCell(parent, 0); err != nil {
+		t.Fatal(err)
+	}
+	if a := c.report.Cells[0].Attempts[0]; a.State != "not_run" || a.Reason != "interrupted_call_unknown" {
+		t.Fatalf("operator interrupt measured as model timeout: %+v", a)
+	}
 }
 
 func TestCollectionResumeReceivedAndInterrupted(t *testing.T) {
