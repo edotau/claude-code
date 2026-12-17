@@ -14,7 +14,7 @@ const (
 	ScanGateAltEnv = "CLAUDE_CODE_SCAN_GATE"
 )
 
-// ReadOnlyEnv set to 1 in a dispatch's environment makes the scan gate refuse every write the call would make.
+// ReadOnlyEnv set to 1 marks a read-only dispatch, so a dispatch it starts is read-only too.
 const ReadOnlyEnv = "CLAUDE_CODE_READ_ONLY"
 
 // ScanGateMode selects the PreToolUse scan gate policy; empty normalizes to ScanGateAuto.

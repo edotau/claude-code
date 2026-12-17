@@ -20,7 +20,7 @@ func readOnlyInherited() bool {
 	return os.Getenv(event.ReadOnlyEnv) == "1"
 }
 
-// withReadOnlyEnv marks a read-only dispatch's environment so the scan gate in its hook calls refuses writes.
+// withReadOnlyEnv marks a read-only dispatch's environment, so the dispatches it starts stay read-only.
 func withReadOnlyEnv(env []string, readOnly bool) []string {
 	env = proc.ScrubEnv(env, proc.EnvRules{DropNames: []string{event.ReadOnlyEnv}})
 	if !readOnly {

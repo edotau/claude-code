@@ -446,7 +446,7 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs.IntVar(&df.maxTurns, "max-turns", 0, "tool-turn cap for runners that pace turns (0 = roster default)")
 	fs.IntVar(&df.retries, "retries", 1, "extra tries of a failed one-hop dispatch, 0-3 (0 with --fallback none)")
 	fs.BoolVar(&df.tools, "tools", true, "allow the agent to call tools")
-	fs.BoolVar(&df.readOnly, "read-only", false, "keep tools but refuse edits and check the workdir is left unchanged")
+	fs.BoolVar(&df.readOnly, "read-only", false, "keep tools, drop edit tools where the agent allows it, and fail the run if the workdir changed")
 	fs.StringVar(&df.scanGate, "scan-gate", "", "PreToolUse scan gate mode (auto|on|strict|off)")
 	fs.BoolVar(&df.background, "background", false, "start detached and return the dispatch ID")
 	fs.BoolVar(&df.live, "live", false, "hold the dispatch handle open on a local Unix socket for steering")

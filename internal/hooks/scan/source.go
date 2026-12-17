@@ -44,7 +44,6 @@ var checks = map[string]check{
 	"ai-attribution-comment": (*source).attributionCheck,
 	"stray-comment":          (*source).commentCheck,
 	"restriction-guard":      (*source).guardCheck,
-	"read-only":              (*source).readOnlyCheck,
 	"new-tests":              (*source).newTestsCheck,
 	"git-branch":             (*source).branchCheck,
 	"tmp":                    (*source).tmpCheck,
