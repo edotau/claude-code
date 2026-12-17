@@ -1,0 +1,179 @@
+{
+  "schema": 1,
+  "date": "2026-12-17",
+  "tested_revision": "93ac673c5ca8c2ad38d298f2b8300b97bb4eaee5",
+  "scope": "Local Mac canonical dispatch, generated setup, hooks, and fresh MCP; not every pre-existing host session.",
+  "checks": {
+    "go_build": "passed",
+    "go_vet": "passed",
+    "go_test_all": "passed",
+    "targeted_race": "passed",
+    "make_lint": "passed; one low plan finding",
+    "graph": "zero violations, zero waivers; source scan includes tests",
+    "windows_amd64_build": "passed",
+    "typescript": "passed",
+    "mods_node": {
+      "passed": 31,
+      "failed": 0,
+      "skipped_engine_only": 18
+    },
+    "mods_engine": {
+      "passed": 49,
+      "failed": 0
+    }
+  },
+  "setup": {
+    "doctor": {
+      "fail": 0,
+      "ok": 72,
+      "skip": 2,
+      "warn": 0
+    },
+    "sync_unchanged": 139,
+    "skill_links_kept": 13,
+    "t3_mcp": "canonical stdio command and durable environment confirmed through supported API"
+  },
+  "mcp": {
+    "server": {
+      "name": "claude-code-codemode",
+      "version": "1.0.0+93ac673c5ca8"
+    },
+    "tools": 15,
+    "delta_available": true,
+    "harmless_call_passed": true
+  },
+  "native_probes": [
+    {
+      "agent": "claude",
+      "requested_runner": "cli",
+      "requested_model": "claude-haiku-5-5",
+      "exit": 0,
+      "dispatch": "20261217T072554.473-claude",
+      "status": "ok",
+      "provider": "databricks",
+      "surface": "serving",
+      "runner": "cli",
+      "model": "claude-haiku-5-5",
+      "tools_observed": true,
+      "error_kind": null,
+      "marker_matched": true,
+      "passed": true
+    },
+    {
+      "agent": "codex",
+      "requested_runner": "cli",
+      "requested_model": "gpt-5-4-mini",
+      "exit": 0,
+      "dispatch": "20261217T072554.474-codex",
+      "status": "ok",
+      "provider": "databricks",
+      "surface": "serving",
+      "runner": "cli",
+      "model": "gpt-5-4-mini",
+      "tools_observed": true,
+      "error_kind": null,
+      "marker_matched": true,
+      "passed": true
+    },
+    {
+      "agent": "copilot",
+      "requested_runner": "sdk",
+      "requested_model": "claude-haiku-5-5",
+      "exit": 0,
+      "dispatch": "20261217T072559.100-copilot",
+      "status": "ok",
+      "provider": "databricks",
+      "surface": "serving",
+      "runner": "sdk",
+      "model": "claude-haiku-5-5",
+      "tools_observed": true,
+      "error_kind": null,
+      "marker_matched": true,
+      "passed": true
+    },
+    {
+      "agent": "gemini",
+      "requested_runner": "cli",
+      "requested_model": "gemini-3-5-flash",
+      "exit": 0,
+      "dispatch": "20261217T072603.814-gemini",
+      "status": "ok",
+      "provider": "databricks",
+      "surface": "serving",
+      "runner": "cli",
+      "model": "gemini-3-5-flash",
+      "tools_observed": true,
+      "error_kind": null,
+      "marker_matched": true,
+      "passed": true
+    },
+    {
+      "agent": "opencode",
+      "requested_runner": "serve",
+      "requested_model": "claude-haiku-5-5",
+      "exit": 0,
+      "dispatch": "20261217T072611.433-opencode",
+      "status": "ok",
+      "provider": "databricks",
+      "surface": "serving",
+      "runner": "serve",
+      "model": "claude-haiku-5-5",
+      "tools_observed": true,
+      "error_kind": null,
+      "marker_matched": true,
+      "passed": true
+    },
+    {
+      "dispatch": "20261217T072621.505-opencode",
+      "parent": "20261217T072615.488-opencode",
+      "status": "ok",
+      "provider": "databricks",
+      "surface": "serving",
+      "runner": "pi",
+      "model": "claude-haiku-5-5",
+      "worker": true,
+      "tools_observed": true,
+      "marker_matched": true,
+      "passed": true
+    }
+  ],
+  "pi_delta": {
+    "dispatch": "20261217T072807.475-opencode",
+    "route": {
+      "provider": "databricks",
+      "surface": "serving",
+      "runner": "pi",
+      "model": "claude-haiku-5-5"
+    },
+    "tools_observed": true,
+    "marker_matched": true,
+    "calls": [
+      {
+        "name": "ctx_search",
+        "delta": true
+      },
+      {
+        "name": "ctx_search",
+        "delta": true
+      },
+      {
+        "name": "ctx_search",
+        "delta": false
+      }
+    ],
+    "tool_results": [
+      "ok",
+      "ok",
+      "ok"
+    ],
+    "reported_round_trip": "full marker, unchanged reference, full marker restored"
+  },
+  "pi_coordinator_note": "The tools-enabled root request intentionally ran an OpenCode Serve coordinator on Sonnet. Its child was the exact pinned Haiku Pi worker; verifying only the root route is incorrect for this documented subtree mode.",
+  "limits": [
+    "Gateway inference unavailable under the unchanged budget cap; Serving probes succeeded.",
+    "Native Windows binaries compile, but host group policy blocks runtime tests; no policy bypass.",
+    "Qwen is Magnitude launch-only and was not probed under Databricks-only scope.",
+    "Existing host sessions can retain an old MCP process until reconnected.",
+    "Route provenance does not independently establish backend model identity."
+  ]
+}
