@@ -76,13 +76,23 @@ func (h *handler) scanOwnerDispatches(dir, ownerIndex string, ownerInfo os.FileI
 	var out []subagents.Dispatch
 	for _, id := range h.loadOwnerIDs(ownerIndex, ownerInfo) {
 		path := filepath.Join(dir, id+".json")
+		h.mu.Lock()
+		prev, known := h.dispatchModNS[path]
+		h.mu.Unlock()
+		if known && prev == 0 {
+			continue
+		}
 		info, err := os.Stat(path)
-		if err != nil || info.ModTime().Before(since) || h.dispatchUnchanged(path, info.ModTime().UnixNano()) {
+		if err != nil || info.ModTime().Before(since) || (known && prev == info.ModTime().UnixNano()) {
 			continue
 		}
 		var d subagents.Dispatch
 		if raw, err := os.ReadFile(path); err == nil && json.Unmarshal(raw, &d) == nil {
-			h.recordDispatchMod(path, info.ModTime().UnixNano())
+			stamp := info.ModTime().UnixNano()
+			if d.Status.Terminal() && d.Status != status.DispatchLost {
+				stamp = 0
+			}
+			h.recordDispatchMod(path, stamp)
 			out = append(out, d)
 		}
 	}
@@ -98,7 +108,10 @@ func (h *handler) loadOwnerIDs(ownerIndex string, info os.FileInfo) []string {
 		return ids
 	}
 	h.mu.Unlock()
-	raw, _ := os.ReadFile(ownerIndex)
+	raw, err := os.ReadFile(ownerIndex)
+	if err != nil {
+		return nil
+	}
 	seen := map[string]bool{}
 	var ids []string
 	for id := range strings.SplitSeq(string(raw), "\n") {
@@ -113,16 +126,10 @@ func (h *handler) loadOwnerIDs(ownerIndex string, info os.FileInfo) []string {
 	return ids
 }
 
-func (h *handler) dispatchUnchanged(path string, modNS int64) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	prev, ok := h.dispatchModNS[path]
-	return ok && prev == modNS
-}
-
+// A zero stamp retires immutable terminal records; lost records can still receive a takeover failure marker.
 func (h *handler) recordDispatchMod(path string, modNS int64) {
 	h.mu.Lock()
-	if h.dispatchModNS == nil {
+	if h.dispatchModNS == nil || len(h.dispatchModNS) >= 4096 {
 		h.dispatchModNS = make(map[string]int64, 8)
 	}
 	h.dispatchModNS[path] = modNS

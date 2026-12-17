@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
@@ -78,12 +79,22 @@ func AppendJSONLBatch[T any](path string, values []T, perm os.FileMode) error {
 }
 
 // ScanJSONL streams path one record at a time, skipping blank lines; an error from fn stops the scan unwrapped.
-func ScanJSONL[T any](path string, fn func(T) error) (err error) {
+func ScanJSONL[T any](path string, fn func(T) error) error {
+	return ScanJSONLFrom(path, 0, fn)
+}
+
+// ScanJSONLFrom resumes an append-only log at the byte immediately following a complete record.
+func ScanJSONLFrom[T any](path string, offset int64, fn func(T) error) (err error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("scan %q: %w", path, err)
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
+	if offset != 0 {
+		if _, err := file.Seek(offset, io.SeekStart); err != nil {
+			return fmt.Errorf("scan %q at byte %d: %w", path, offset, err)
+		}
+	}
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 0, 64<<10), maxLineBytes+len("\r\n"))
 	for lineNo := 1; scanner.Scan(); lineNo++ {

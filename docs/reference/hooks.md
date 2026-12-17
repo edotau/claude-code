@@ -305,7 +305,9 @@ the path (`{"schema":1,"path":...}`, written whole, so a later edit replaces it)
 ## `claims` module (`internal/hooks/claims`)
 
 On PreToolUse, PostToolUse and UserPromptSubmit it reports file ownership overlaps and queued lanes as context
-(`docs/reference/workflow.md` → Shared Checkout and Coordination), and unread peer messages for the agent. A room's
+(`docs/reference/workflow.md` → Shared Checkout and Coordination), and unread peer messages for the agent.
+Readers resume the append-only inbox at the last consumed byte under the writer lock. New sessions and legacy
+rows use the full history so out-of-order timestamps and positional sequence numbers remain valid. A room's
 `note` and `done` messages stay in the chatroom (owner, 2026-12-13); questions, answers and messages addressed to
 the agent are sent. On PostToolUse and UserPromptSubmit of the main session (no `agent_id`) it tells the owner
 session, once per record, to finish a run that could not be taken over: a takeover that ended `lost` or `failed`, or

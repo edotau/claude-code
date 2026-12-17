@@ -129,12 +129,30 @@ func (s *Store) advanceCursor(key, handle string, isRoom, perSession bool) ([]su
 		s.cacheCursor(key, cur)
 		return nil, nil
 	}
-	records, err := s.readMessages()
+	records, err := s.messagesSince(cur, size)
 	if err != nil {
 		return nil, err
 	}
 	unread, cur := collectUnread(records, cur, handle, isRoom, perSession)
 	return unread, s.syncCursor(key, cur, size, stamp)
+}
+
+// messagesSince resumes the append-only inbox; legacy rows need the full log for positional sequence numbers.
+func (s *Store) messagesSince(cur readCursor, size int64) ([]subagents.Message, error) {
+	if cur.Seq <= 0 || cur.MsgSize <= 0 || cur.MsgSize >= size {
+		return s.readMessages()
+	}
+	var rows []subagents.Message
+	legacy := false
+	err := statefile.ScanJSONLFrom(s.path(messagesFile), cur.MsgSize, func(msg subagents.Message) error {
+		legacy = legacy || msg.Seq <= 0
+		rows = append(rows, msg)
+		return nil
+	})
+	if err != nil || legacy {
+		return s.readMessages()
+	}
+	return rows, nil
 }
 
 func cursorKeyFor(handle, sessionID string) (string, string) {
