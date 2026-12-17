@@ -101,6 +101,10 @@ func (c *sliceCache) put(entry sliceCacheEntry) {
 	c.entries[entry.Key] = entry
 }
 
+// sliceWrites tracks disk cache writes still in flight; Hub.Close waits for them so a short-lived process keeps them.
+var sliceWrites sync.WaitGroup
+
+// save keeps res in memory now and writes the disk copy in the background, off the caller's response path.
 func (c *sliceCache) save(key, path string, now time.Time, res graph.Result) {
 	entry := sliceCacheEntry{Key: key, Expires: now.Add(24 * time.Hour), Result: cloneSliceResult(res)}
 	data, err := json.Marshal(entry)
@@ -109,12 +113,15 @@ func (c *sliceCache) save(key, path string, now time.Time, res graph.Result) {
 	}
 	entry.Expires = now.Add(c.ttl)
 	c.put(entry)
-	if !persistableSlice(res, data) {
-		return
-	}
-	if err := fsx.WriteAtomicNoSync(path, data, 0600); err != nil {
-		slog.Debug("graph slice cache write", "error", err)
-	}
+	stored := entry.Result
+	sliceWrites.Go(func() {
+		if !persistableSlice(stored, data) {
+			return
+		}
+		if err := fsx.WriteAtomicNoSync(path, data, 0600); err != nil {
+			slog.Debug("graph slice cache write", "error", err)
+		}
+	})
 }
 
 func persistableSlice(res graph.Result, data []byte) bool {
@@ -132,20 +139,43 @@ func persistableSlice(res graph.Result, data []byte) bool {
 
 // sliceFingerprint covers direct files and the checkout's graph generation; discovery queries have open dependencies.
 func sliceFingerprint(stateDir string, q graph.Query) string {
+	key, _, _ := sliceKey(stateDir, q)
+	return key
+}
+
+// graphDBs memoizes each state dir and canonical checkout's graph database path, which is fixed for a process.
+var graphDBs sync.Map
+
+func graphDB(stateDir, root string) (string, error) {
+	k := stateDir + "\x00" + root
+	if db, ok := graphDBs.Load(k); ok {
+		return db.(string), nil
+	}
+	db, _, _, err := paths.GraphDBPath(stateDir, root)
+	if err == nil {
+		graphDBs.Store(k, db)
+	}
+	return db, err
+}
+
+// sliceKey is the fingerprint, the files it reads and their stat stamps, taken before reading them.
+func sliceKey(stateDir string, q graph.Query) (key string, inputs []string, stamps string) {
 	if !q.NoCallers || q.Grep != "" || len(q.Targets) > sliceCacheMaxStampFile || !codegraph.IsFileSliceTargets(q.Root, q.Targets) {
-		return ""
+		return "", nil, ""
 	}
-	db, _, _, err := paths.GraphDBPath(stateDir, q.Root)
+	db, err := graphDB(stateDir, q.Root)
 	if err != nil || stateDir == "" {
-		return ""
+		return "", nil, ""
 	}
+	inputs = sliceInputs(db, q)
+	stamps = fileStamps(inputs)
 	b := appendSliceCacheKey([]byte("slice-v1:"+paths.BuildStamp+"\x00"), stateDir, q)
 	for _, path := range []string{db, db + "-wal"} {
 		info, err := os.Stat(path)
 		if errors.Is(err, os.ErrNotExist) {
 			b = append(b, 0)
 		} else if err != nil {
-			return ""
+			return "", nil, ""
 		} else {
 			b = fmt.Appendf(b, "|%s:%d:%d", path, info.ModTime().UnixNano(), info.Size())
 		}
@@ -153,19 +183,48 @@ func sliceFingerprint(stateDir string, q graph.Query) string {
 	for _, rel := range []string{"layers.toml", "internal/assets/layers.toml"} {
 		data, err := readSliceBytes(filepath.Join(q.Root, rel), 2<<20)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return ""
+			return "", nil, ""
 		}
 		b = append(b, fsx.SHA256Bytes(data)...)
 	}
 	for _, target := range q.Targets {
 		hash := sliceTargetHash(q.Root, target)
 		if hash == "" {
-			return ""
+			return "", nil, ""
 		}
 		b = append(b, hash...)
 	}
+	return fsx.SHA256Bytes(b), inputs, stamps
+}
 
-	return fsx.SHA256Bytes(b)
+// sliceInputs are the files a slice fingerprint reads: the graph database, its WAL, layer rules and the targets.
+func sliceInputs(db string, q graph.Query) []string {
+	files := []string{db, db + "-wal", filepath.Join(q.Root, "layers.toml"), filepath.Join(q.Root, "internal/assets/layers.toml")}
+	for _, target := range q.Targets {
+		file, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(target), "file:"), "#")
+		if base, _, ok := strings.Cut(file, ":"); ok {
+			file = base
+		}
+		files = append(files, filepath.Join(q.Root, file))
+	}
+	return files
+}
+
+// fileStamps is each file's modification time and size, or "-" when it cannot be read, so an edit changes it.
+func fileStamps(files []string) string {
+	b := make([]byte, 0, 24*len(files))
+	for _, f := range files {
+		info, err := os.Stat(f)
+		if err != nil {
+			b = append(b, '-', 0)
+			continue
+		}
+		b = strconv.AppendInt(b, info.ModTime().UnixNano(), 10)
+		b = append(b, ':')
+		b = strconv.AppendInt(b, info.Size(), 10)
+		b = append(b, 0)
+	}
+	return string(b)
 }
 
 func sliceTargetHash(root, target string) string {
@@ -264,7 +323,7 @@ func execSlice(ctx context.Context, in mcpGraphSliceArgs) (graph.Result, error) 
 		Limit:        in.Limit,
 		ReadOnlySync: true,
 	}
-	key := sliceFingerprint(stateDir, q)
+	key, inputs, stamps := sliceKey(stateDir, q)
 	if ctx.Err() != nil {
 		return graph.Result{}, ctx.Err()
 	}
@@ -282,7 +341,7 @@ func execSlice(ctx context.Context, in mcpGraphSliceArgs) (graph.Result, error) 
 	}
 	if len(res.Slices) > 0 && len(res.Unresolved) == 0 && !slices.ContainsFunc(res.Slices, func(s graph.CodeSlice) bool {
 		return len(s.Callers) > 0
-	}) && key == sliceFingerprint(stateDir, q) {
+	}) && stamps == fileStamps(inputs) {
 		defaultSliceCache.save(key, path, now, res)
 	}
 	return res, nil

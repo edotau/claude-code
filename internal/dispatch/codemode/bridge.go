@@ -173,6 +173,7 @@ func (h *Hub) Close() error {
 		h.bgCancel()
 	}
 	h.waitDetached(2 * time.Second)
+	sliceWrites.Wait()
 	h.mu.Lock()
 	srv, helperDir := h.rpcSrv, h.helperDir
 	h.rpcSrv, h.helperDir, h.conns = nil, "", map[string]*upstreamConn{}

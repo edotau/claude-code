@@ -62,6 +62,7 @@ func TestSlicePersistentReuseAndInvalidation(t *testing.T) {
 	}
 	key := sliceFingerprint(state, fixtureQuery(root))
 	path := filepath.Join(state, "graph", "slices", key[:2]+".json")
+	sliceWrites.Wait()
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal(err)
 	}

@@ -50,6 +50,7 @@ func prepareSliceIteration(b *testing.B, mode, path string) {
 		return
 	}
 	b.StopTimer()
+	sliceWrites.Wait()
 	clearSliceMemory()
 	if mode == "Cold" {
 		if err := os.Remove(path); err != nil {

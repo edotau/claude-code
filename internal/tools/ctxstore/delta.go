@@ -6,13 +6,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/platform/fsx"
-	"github.com/edotau/claude-code/internal/store/sqlite"
 )
 
 const (
@@ -20,7 +18,10 @@ const (
 	deltaPageMaxBytes = 16 << 10
 )
 
-func (s *Store) applyDelta(ctx context.Context, req memo.CtxSearchRequest, sid, wt string, page []scoredChunk, hits []memo.CtxHit) error {
+// applyDelta marks hits unchanged since the previous identical search and stores this page only when it differs.
+func (s *Store) applyDelta(
+	ctx context.Context, tx *sql.Tx, req memo.CtxSearchRequest, sid, wt string, page []scoredChunk, hits []memo.CtxHit,
+) error {
 	req.SessionID, req.Worktree, req.Agent = sid, wt, cmp.Or(req.Agent, "harness")
 	query, err := json.Marshal(req)
 	if err != nil {
@@ -43,20 +44,19 @@ func (s *Store) applyDelta(ctx context.Context, req memo.CtxSearchRequest, sid, 
 	if len(body)+len(sid)+len(wt)+len(req.Agent)+len(key) > deltaPageMaxBytes {
 		return nil
 	}
+	var old string
+	err = tx.QueryRowContext(ctx, `SELECT body FROM delta_pages WHERE key = ?`, key).Scan(&old)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	var previous []string
-	err = sqlite.WithTx(ctx, s.db, func(tx *sql.Tx) error {
-		var old string
-		err := tx.QueryRowContext(ctx, `SELECT body FROM delta_pages WHERE key = ?`, key).Scan(&old)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err == nil && json.Unmarshal([]byte(old), &previous) != nil {
+		previous = nil
+	}
+	if old != string(body) {
+		if err := replaceDeltaPage(ctx, tx, req, key, string(body)); err != nil {
 			return err
 		}
-		if err == nil && json.Unmarshal([]byte(old), &previous) != nil {
-			previous = nil
-		}
-		return replaceDeltaPage(ctx, tx, req, key, string(body))
-	})
-	if err != nil {
-		return fmt.Errorf("ctxstore: delta page: %w", err)
 	}
 	for i, ref := range refs {
 		note := "[unchanged " + ref[:16] + "; delta=false for text]"
@@ -76,8 +76,8 @@ func replaceDeltaPage(ctx context.Context, tx *sql.Tx, req memo.CtxSearchRequest
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM delta_pages WHERE seq NOT IN
-		(SELECT seq FROM delta_pages ORDER BY seq DESC LIMIT ?)`, deltaPageCap)
+	_, err = tx.ExecContext(ctx, `DELETE FROM delta_pages WHERE seq <=
+		(SELECT seq FROM delta_pages ORDER BY seq DESC LIMIT 1 OFFSET ?)`, deltaPageCap)
 	return err
 }
 

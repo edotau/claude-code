@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/memo"
@@ -149,7 +152,19 @@ type Store struct {
 	scrubber *redact.Scrubber
 	fetchURL URLFetcher
 	extraEnv []string
+	pruned   atomic.Int64
+	cfgMu    sync.Mutex
+	cfgs     map[string]cachedConfig
 }
+
+// cachedConfig is one workdir's loaded config and when it must be read again.
+type cachedConfig struct {
+	cfg   memo.CtxConfig
+	until time.Time
+}
+
+// configTTL bounds how long an edited context-mode config file waits to take effect in a long-lived store.
+const configTTL = 2 * time.Second
 
 var _ memo.ContextStore = (*Store)(nil)
 
@@ -224,7 +239,23 @@ func (s *Store) config(workdir string) memo.CtxConfig {
 	if strings.TrimSpace(workdir) == "" {
 		workdir = s.workdir
 	}
-	return LoadConfig(s.stateDir, workdir)
+	now := time.Now()
+	s.cfgMu.Lock()
+	c, ok := s.cfgs[workdir]
+	s.cfgMu.Unlock()
+	if ok && now.Before(c.until) {
+		c.cfg.IgnoredDirs = slices.Clone(c.cfg.IgnoredDirs)
+		return c.cfg
+	}
+	cfg := LoadConfig(s.stateDir, workdir)
+	s.cfgMu.Lock()
+	if s.cfgs == nil || len(s.cfgs) >= 64 {
+		s.cfgs = make(map[string]cachedConfig, 4)
+	}
+	s.cfgs[workdir] = cachedConfig{cfg: cfg, until: now.Add(configTTL)}
+	s.cfgMu.Unlock()
+	cfg.IgnoredDirs = slices.Clone(cfg.IgnoredDirs)
+	return cfg
 }
 
 func (s *Store) scrub(text string) string {
@@ -320,7 +351,23 @@ func (s *Store) Prune(ctx context.Context, workdir string) error {
 	if s.readOnly {
 		return nil
 	}
-	cfg := s.config(workdir)
+	return s.prune(ctx, s.config(workdir))
+}
+
+// pruneInterval spaces the sweep searches run; TTLs are days and the size ceiling is coarse, so a minute's lag is safe.
+const pruneInterval = time.Minute
+
+// pruneDue runs prune when this store has not swept within pruneInterval; one concurrent caller wins each sweep.
+func (s *Store) pruneDue(ctx context.Context, cfg memo.CtxConfig) {
+	now, last := time.Now().UnixMilli(), s.pruned.Load()
+	if s.readOnly || now-last < pruneInterval.Milliseconds() || !s.pruned.CompareAndSwap(last, now) {
+		return
+	}
+	_ = s.prune(ctx, cfg)
+}
+
+// prune evicts expired rows and enforces the size ceiling for cfg.
+func (s *Store) prune(ctx context.Context, cfg memo.CtxConfig) error {
 	nowMS := time.Now().UnixMilli()
 	fileCut := nowMS - int64(cfg.FileTTLDays)*24*3600*1000
 	outCut := nowMS - int64(cfg.OutputTTLDays)*24*3600*1000

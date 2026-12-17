@@ -240,7 +240,7 @@ func (s *Store) renderBatchContent(
 		return CompactPreview(combined, previewCap, batchPath)
 	}
 	whereSQL, whereArgs := buildFilterSQL([]resolvedTarget{{worktree: wt, path: batchPath}}, memo.CtxScopeWorktree, sid, wt)
-	ranked, err := s.runFusedQueries(ctx, qs, whereSQL, whereArgs, false)
+	ranked, err := runFusedQueries(ctx, s.db, qs, whereSQL, whereArgs, false)
 	if err != nil || len(ranked) == 0 {
 		return CompactPreview(combined, previewCap, batchPath)
 	}

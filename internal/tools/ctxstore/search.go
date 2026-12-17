@@ -85,18 +85,21 @@ func (s *Store) search(ctx context.Context, req memo.CtxSearchRequest, delta boo
 	limit := min(max(1, cmp.Or(req.Limit, 5)), maxSearchLimit)
 	offset := max(0, req.Offset)
 	snippetCap := cmp.Or(req.MaxSnippetBytes, cfg.MaxSnippetBytes)
-	_ = s.Prune(ctx, wt)
+	s.pruneDue(ctx, cfg)
 	targets, skipped, idxFiles, idxBytes, err := s.ensureTargetsIndexed(ctx, req.Paths, wt, sid, req.Agent, req.Depth)
 	if err != nil {
 		return memo.CtxSearchResult{}, err
 	}
 	whereSQL, whereArgs := buildFilterSQL(targets, scope, sid, wt)
-	ranked, err := s.runFusedQueries(ctx, req.Queries, whereSQL, whereArgs, req.Reverse)
+	var ranked []scoredChunk
+	err = withReadTx(ctx, s.db, func(tx *sql.Tx) error {
+		ranked, err = runFusedQueries(ctx, tx, req.Queries, whereSQL, whereArgs, req.Reverse)
+		return err
+	})
 	if err != nil {
 		return memo.CtxSearchResult{}, err
 	}
 	page := paginateChunks(ranked, offset, limit)
-	s.touchHitSources(ctx, page)
 	hits := formatChunkHits(page, req.Queries, snippetCap)
 	effScope := scope
 	if len(targets) > 0 {
@@ -114,22 +117,51 @@ func (s *Store) search(ctx context.Context, req memo.CtxSearchRequest, delta boo
 func (s *Store) finishSearch(ctx context.Context, req memo.CtxSearchRequest, res memo.CtxSearchResult,
 	sid, wt string, page []scoredChunk, delta bool,
 ) (memo.CtxSearchResult, error) {
-	rawBytes := estimateHitsBytes(res.Hits)
-	if delta && !s.readOnly && (req.SessionID != "" || ResolveEnvSessionID() != "") {
-		if err := s.applyDelta(ctx, req, sid, wt, page, res.Hits); err != nil {
-			return memo.CtxSearchResult{}, err
-		}
+	if s.readOnly {
+		return res, nil
 	}
-	if !s.readOnly {
-		_ = s.RecordEvent(ctx, memo.CtxEvent{SessionID: sid, Worktree: wt, Agent: cmp.Or(req.Agent, "harness"),
+	rawBytes := estimateHitsBytes(res.Hits)
+	useDelta := delta && (req.SessionID != "" || ResolveEnvSessionID() != "")
+	err := sqlite.WithTx(ctx, s.db, func(tx *sql.Tx) error {
+		touchHitSources(ctx, tx, page)
+		if useDelta {
+			if err := s.applyDelta(ctx, tx, req, sid, wt, page, res.Hits); err != nil {
+				return fmt.Errorf("ctxstore: delta page: %w", err)
+			}
+		}
+		_ = s.insertEvent(ctx, tx, memo.CtxEvent{SessionID: sid, Worktree: wt, Agent: cmp.Or(req.Agent, "harness"),
 			Kind: "search", Tool: "ctx_search", Path: strings.Join(res.Paths, ", "), OK: true,
 			RawBytes: rawBytes, ReturnedBytes: estimateHitsBytes(res.Hits), Body: fmt.Sprintf("ctx_search: %d hits", len(res.Hits))})
+		return nil
+	})
+	if err != nil {
+		return memo.CtxSearchResult{}, err
 	}
 	return res, nil
 }
 
-func (s *Store) runFusedQueries(
-	ctx context.Context, queries []string, whereSQL string, whereArgs []any, reverse bool,
+// querier is a *sql.DB or *sql.Tx, so ranked reads share one read transaction.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// execer is a *sql.DB or *sql.Tx, so a search's writes share one write transaction.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// withReadTx runs fn in one deferred read transaction, so its statements take the WAL read lock once.
+func withReadTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return fmt.Errorf("ctxstore: begin read: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	return fn(tx)
+}
+
+func runFusedQueries(
+	ctx context.Context, db querier, queries []string, whereSQL string, whereArgs []any, reverse bool,
 ) ([]scoredChunk, error) {
 	byID := make(map[int64]*scoredChunk, 32)
 	porter := ftsQuery{"chunks_porter", "bm25(chunks_porter, 2.0, 1.0)", whereSQL, whereArgs, reverse}
@@ -140,12 +172,12 @@ func (s *Store) runFusedQueries(
 			continue
 		}
 		if and, or := sanitizePorterExprs(q); and != "" {
-			if err := s.collectRanks(ctx, porter, and, or, byID); err != nil {
+			if err := collectRanks(ctx, db, porter, and, or, byID); err != nil {
 				return nil, err
 			}
 		}
 		if and, or := sanitizeTrigramExprs(q); and != "" {
-			if err := s.collectRanks(ctx, tri, and, or, byID); err != nil {
+			if err := collectRanks(ctx, db, tri, and, or, byID); err != nil {
 				return nil, err
 			}
 		}
@@ -190,25 +222,25 @@ func (q ftsQuery) sql() string {
 }
 
 // collectRanks runs the AND expression and falls back to the OR expression when it matches nothing.
-func (s *Store) collectRanks(
-	ctx context.Context, q ftsQuery, exprAND, exprOR string, byID map[int64]*scoredChunk,
+func collectRanks(
+	ctx context.Context, db querier, q ftsQuery, exprAND, exprOR string, byID map[int64]*scoredChunk,
 ) error {
-	found, err := s.queryRankedChunks(ctx, q, exprAND, byID)
+	found, err := queryRankedChunks(ctx, db, q, exprAND, byID)
 	if err != nil || found > 0 || exprOR == "" || exprOR == exprAND {
 		return err
 	}
-	_, err = s.queryRankedChunks(ctx, q, exprOR, byID)
+	_, err = queryRankedChunks(ctx, db, q, exprOR, byID)
 	return err
 }
 
-func (s *Store) queryRankedChunks(
-	ctx context.Context, q ftsQuery, matchExpr string, byID map[int64]*scoredChunk,
+func queryRankedChunks(
+	ctx context.Context, db querier, q ftsQuery, matchExpr string, byID map[int64]*scoredChunk,
 ) (int, error) {
 	args := make([]any, 0, len(q.whereArgs)+2)
 	args = append(args, matchExpr)
 	args = append(args, q.whereArgs...)
 	args = append(args, perQueryLimit)
-	rows, err := s.db.QueryContext(ctx, q.sql(), args...)
+	rows, err := db.QueryContext(ctx, q.sql(), args...)
 	if err != nil {
 		return 0, fmt.Errorf("ctxstore: search %s: %w", q.table, err)
 	}
@@ -345,8 +377,8 @@ func paginateChunks(ranked []scoredChunk, offset, limit int) []scoredChunk {
 	return ranked[offset:end]
 }
 
-func (s *Store) touchHitSources(ctx context.Context, page []scoredChunk) {
-	if s.readOnly || len(page) == 0 {
+func touchHitSources(ctx context.Context, tx execer, page []scoredChunk) {
+	if len(page) == 0 {
 		return
 	}
 	nowMS := time.Now().UnixMilli()
@@ -355,7 +387,7 @@ func (s *Store) touchHitSources(ctx context.Context, page []scoredChunk) {
 		key := h.worktree + "\x00" + h.path
 		if !seen[key] {
 			seen[key] = true
-			_, _ = s.db.ExecContext(ctx, `UPDATE sources SET accessed_ts = ? WHERE worktree = ? AND path = ?`,
+			_, _ = tx.ExecContext(ctx, `UPDATE sources SET accessed_ts = ? WHERE worktree = ? AND path = ?`,
 				nowMS, h.worktree, h.path)
 		}
 	}
@@ -402,6 +434,11 @@ func (s *Store) RecordEvent(ctx context.Context, ev memo.CtxEvent) error {
 	if s.readOnly {
 		return nil
 	}
+	return s.insertEvent(ctx, s.db, ev)
+}
+
+// insertEvent writes one journal row through db, which may be the caller's open transaction.
+func (s *Store) insertEvent(ctx context.Context, db execer, ev memo.CtxEvent) error {
 	wt := NormalizeWorktree(cmp.Or(ev.Worktree, s.workdir))
 	sid := cmp.Or(strings.TrimSpace(ev.SessionID), FallbackSessionID(wt))
 	now := time.Now().UTC()
@@ -409,7 +446,7 @@ func (s *Store) RecordEvent(ctx context.Context, ev memo.CtxEvent) error {
 	if ev.OK {
 		okInt = 1
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err := db.ExecContext(ctx, `
 		INSERT INTO events (
 			session_id, worktree, agent, kind, tool, key, path, ok, exit_code, raw_bytes, returned_bytes, body, created_ts, created_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
