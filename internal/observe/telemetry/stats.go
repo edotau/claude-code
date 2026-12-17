@@ -1,7 +1,13 @@
 package telemetry
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
 	"slices"
 	"time"
 
@@ -57,15 +63,36 @@ func (r *Recorder) Summarize(since time.Time) ([]Summary, error) {
 	return out, nil
 }
 
+// errorField is the key only a failed row carries, so a fault scan decodes those lines and no others.
+var errorField = []byte(`"error":`)
+
 // HookFaults lists the hook rows that failed at or after since, oldest first; a missing log yields none.
 func (r *Recorder) HookFaults(since time.Time) ([]Event, error) {
+	info, err := os.Stat(r.path)
+	if errors.Is(err, fs.ErrNotExist) || (err == nil && info.ModTime().Before(since)) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("stat telemetry: %w", err)
+	}
+	raw, err := os.ReadFile(r.path)
+	if err != nil {
+		return nil, fmt.Errorf("read telemetry: %w", err)
+	}
 	var out []Event
-	err := r.walk(since, func(e Event) {
-		if e.Kind == "hook" && e.Error != "" {
+	for {
+		at := bytes.Index(raw, errorField)
+		if at < 0 {
+			return out, nil
+		}
+		start := bytes.LastIndexByte(raw[:at], '\n') + 1
+		line, rest, complete := bytes.Cut(raw[start:], []byte{'\n'})
+		raw = rest
+		var e Event
+		if complete && json.Unmarshal(line, &e) == nil && e.Kind == "hook" && e.Error != "" && !e.Timestamp.Before(since) {
 			out = append(out, e)
 		}
-	})
-	return out, err
+	}
 }
 
 // Hook bytes are per-module contributions; record one aggregate event to measure whole-prompt byte totals.
