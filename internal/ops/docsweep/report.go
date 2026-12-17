@@ -283,7 +283,7 @@ func writeTaggedReport(root, memDir, slug, customTag string, items []DocCandidat
 	date := time.Now().UTC().Format("2006-01-02")
 	cleanSlug := sanitizeSliceKey(cmp.Or(slug, "sweep"))
 	name := fmt.Sprintf("doc-sweep-%s-%s", cleanSlug, date)
-	repoName := filepath.Base(root)
+	repoName := paths.RepoName(root)
 	keywords := make([]string, 0, len(tags)+1)
 	keywords = append(keywords, "doc-sweep")
 	for _, t := range tags {

@@ -26,7 +26,7 @@ const (
 // indexDescCaps are the description widths tried widest first until the rendered index fits maxIndexBytes.
 var indexDescCaps = []int{160, 120, 100, 90, 80, 70, 60, 50, 40}
 
-// Index builds the pointer index: one section for notes with no repo or project, then one per repo or project.
+// Index builds the pointer index of live notes: Global for no repo or project, then one per repo or project.
 func (s *Store) Index(ctx context.Context) (memo.NoteIndex, error) {
 	noteGraph, err := s.loadNoteGraph(ctx)
 	if err != nil {
@@ -37,7 +37,7 @@ func (s *Store) Index(ctx context.Context) (memo.NoteIndex, error) {
 		return memo.NoteIndex{}, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT d.path, d.name, d.description, d.type
-		FROM docs d WHERE d.kind <> 'record' AND d.path NOT LIKE 'archive/%'
+		FROM docs d WHERE d.kind <> 'record' AND d.path NOT LIKE 'archive/%' AND d.description NOT LIKE 'SUPERSEDED%'
 		ORDER BY d.pinned DESC,
 		  (d.path LIKE 'codegraph/%') DESC,
 		  (d.type IN ('feedback','principle') OR d.path LIKE 'feedback/%' OR d.path LIKE 'principles/%') DESC,
@@ -204,14 +204,14 @@ func renderIndex(b *strings.Builder, idx memo.NoteIndex, maxRows, descCap int, f
 				keep = capRows
 			}
 		}
-		renderSectionRows(b, sec.Rows, keep, descCap)
+		renderSectionRows(b, sec.Rows, keep, descCap, !fold)
 	}
 }
 
-// renderSectionRows writes the first keep rows and a count line for the rest.
-func renderSectionRows(b *strings.Builder, rows []memo.IndexRow, keep, descCap int) {
+// renderSectionRows writes the first keep rows and a count line for the rest; links adds each row's linked notes.
+func renderSectionRows(b *strings.Builder, rows []memo.IndexRow, keep, descCap int, links bool) {
 	for _, row := range rows[:keep] {
-		renderIndexRow(b, row, descCap)
+		renderIndexRow(b, row, descCap, links)
 	}
 	if left := len(rows) - keep; left > 0 {
 		fmt.Fprintf(b, "- %d more: `claude-code memory recall <terms>`\n", left)
@@ -230,7 +230,7 @@ func RepoIndex(idx memo.NoteIndex, title string, budget int) string {
 			b.WriteString("## ")
 			b.WriteString(title)
 			b.WriteString("\n\n")
-			renderSectionRows(&b, sec.Rows, keep, descCap)
+			renderSectionRows(&b, sec.Rows, keep, descCap, true)
 			return b.Len() <= budget
 		}
 		for _, descCap := range indexDescCaps {
@@ -249,7 +249,7 @@ func RepoIndex(idx memo.NoteIndex, title string, budget int) string {
 }
 
 // renderIndexRow avoids format argument allocations for the common pointer rows.
-func renderIndexRow(b *strings.Builder, row memo.IndexRow, descCap int) {
+func renderIndexRow(b *strings.Builder, row memo.IndexRow, descCap int, links bool) {
 	b.WriteString("- [")
 	b.WriteString(row.Name)
 	b.WriteString("](")
@@ -259,7 +259,7 @@ func renderIndexRow(b *strings.Builder, row memo.IndexRow, descCap int) {
 		b.WriteString(" — ")
 		b.WriteString(textx.Truncate(oneLine(row.Description), descCap))
 	}
-	if len(row.Links) > 0 {
+	if links && len(row.Links) > 0 {
 		b.WriteString(" → ")
 		for i, link := range row.Links {
 			if i > 0 {
