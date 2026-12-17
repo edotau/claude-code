@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -195,8 +197,12 @@ func claimHolderAlive(c subagents.Claim) bool {
 	return proc.Alive(pid, start)
 }
 
+// reapAndLoadClaims drops dead holders; a file a crash left undecodable reads as empty, as its holders died too.
 func (s *Store) reapAndLoadClaims() ([]subagents.Claim, error) {
 	rows, err := scanRows[subagents.Claim](s.path(claimsFile), "scan claims")
+	if _, ok := errors.AsType[*json.SyntaxError](err); ok {
+		rows, err = nil, s.writeClaims(nil)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -222,12 +228,17 @@ func (s *Store) reapAndLoadClaims() ([]subagents.Claim, error) {
 	return active, nil
 }
 
+// writeClaims skips fsync: claims are PID-liveness state, so a crash that loses the write also ends every holder.
 func (s *Store) writeClaims(claims []subagents.Claim) error {
-	return writeRows(s.path(claimsFile), "claim", claims, func(c *subagents.Claim) {
+	data, err := encodeRows("claim", claims, func(c *subagents.Claim) {
 		if c.Schema <= 0 {
 			c.Schema = coordSchema
 		}
 	})
+	if err != nil {
+		return err
+	}
+	return fsx.WriteAtomicNoSync(s.path(claimsFile), data, filePerm)
 }
 
 func upsertClaim(list []subagents.Claim, c subagents.Claim) []subagents.Claim {

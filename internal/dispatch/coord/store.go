@@ -110,15 +110,24 @@ func scanRows[T any](path, label string) ([]T, error) {
 
 // writeRows encodes rows as JSONL with each schema defaulted, then atomically replaces path.
 func writeRows[T any](path, label string, rows []T, schema func(*T)) error {
+	data, err := encodeRows(label, rows, schema)
+	if err != nil {
+		return err
+	}
+	return writeJSONAtomic(path, data)
+}
+
+// encodeRows renders rows as JSONL with each schema defaulted.
+func encodeRows[T any](label string, rows []T, schema func(*T)) ([]byte, error) {
 	var buf bytes.Buffer
 	for _, r := range rows {
 		schema(&r)
 		line, err := json.Marshal(r)
 		if err != nil {
-			return fmt.Errorf("coord: encode %s: %w", label, err)
+			return nil, fmt.Errorf("coord: encode %s: %w", label, err)
 		}
 		buf.Write(line)
 		buf.WriteByte('\n')
 	}
-	return writeJSONAtomic(path, buf.Bytes())
+	return buf.Bytes(), nil
 }

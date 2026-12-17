@@ -14,6 +14,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/store/statefile"
 )
 
@@ -413,6 +414,7 @@ func (s *Store) loadCursor(handle string) (readCursor, error) {
 	return cur, nil
 }
 
+// saveCursor skips fsync: a lost cursor only rescans the messages, and loadCursor reports a torn one.
 func (s *Store) saveCursor(handle string, cur readCursor) error {
 	cur.Schema = 1
 	cur.Recipient = handle
@@ -420,5 +422,5 @@ func (s *Store) saveCursor(handle string, cur readCursor) error {
 	if err != nil {
 		return fmt.Errorf("coord: encode cursor %q: %w", handle, err)
 	}
-	return writeJSONAtomic(s.cursorPath(handle), data)
+	return fsx.WriteAtomicNoSync(s.cursorPath(handle), append(data, '\n'), filePerm)
 }
