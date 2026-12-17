@@ -9,11 +9,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -71,39 +69,12 @@ type PinReport struct {
 	Note   string `json:"note,omitempty"`
 }
 
-// bashEnvLoaded skips the launch's BASH_ENV profile loader (~25 ms a bash), as this server's env already holds it.
-const bashEnvLoaded = "AGY_BASH_ENV_LOADED=1"
-
 // scriptInterpreters maps inline-flag languages to their binary and source flag; "go" runs via a temp main.go.
 var scriptInterpreters = map[string][2]string{
 	"bash":       {"bash", "-c"},
 	"sh":         {"sh", "-c"},
 	"python":     {"python3", "-c"},
 	"javascript": {"node", "-e"},
-}
-
-// shimPython holds each cwd's real python3 behind a version-manager shim, which costs ~150 ms a start.
-var shimPython sync.Map
-
-// interpreter is name's binary for cwd; a python3 in a shims directory resolves once to the executable it runs.
-func interpreter(ctx context.Context, name, cwd string, env []string) string {
-	if name != "python3" {
-		return name
-	}
-	if real, ok := shimPython.Load(cwd); ok {
-		return real.(string)
-	}
-	path, err := exec.LookPath(name)
-	if err != nil || filepath.Base(filepath.Dir(path)) != "shims" {
-		return name
-	}
-	res, err := proc.Run(ctx, proc.Spec{Dir: cwd, Name: path, Args: []string{"-c", "import sys; print(sys.executable)"}, Env: env})
-	real := strings.TrimSpace(string(res.Stdout))
-	if err != nil || res.ExitCode != 0 || !filepath.IsAbs(real) {
-		return name
-	}
-	shimPython.Store(cwd, real)
-	return real
 }
 
 // ExecScript validates and runs one multi-language script with CODEMODE=on so the PATH shim passes raw output through.
@@ -148,7 +119,7 @@ func execScriptRaw(ctx context.Context, req ScriptRequest, extraEnv []string, po
 		defer release()
 	}
 	started := time.Now()
-	env := append(os.Environ(), Env+"=on", bashEnvLoaded)
+	env := append(os.Environ(), Env+"=on", proc.BashEnvLoaded)
 	if len(extraEnv) > 0 {
 		env = append(env, extraEnv...)
 	}
@@ -159,7 +130,7 @@ func execScriptRaw(ctx context.Context, req ScriptRequest, extraEnv []string, po
 	if lang == "go" {
 		res, err = runGoScript(runCtx, cwd, req.Script, env)
 	} else {
-		name := interpreter(runCtx, interp[0], cwd, env)
+		name := proc.Interpreter(runCtx, interp[0], cwd, env)
 		res, err = proc.Run(runCtx, proc.Spec{Dir: cwd, Name: name, Args: []string{interp[1], req.Script}, Env: env})
 	}
 	out := buildScriptResult(runCtx, res, err, timeout, time.Since(started))

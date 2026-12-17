@@ -97,7 +97,7 @@ func (s *Store) runLanguage(
 ) (proc.Result, error, bool, error) {
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	env := append(os.Environ(), "CODEMODE=on")
+	env := append(os.Environ(), "CODEMODE=on", proc.BashEnvLoaded)
 	if len(s.extraEnv) > 0 {
 		env = append(env, s.extraEnv...)
 	}
@@ -113,7 +113,8 @@ func (s *Store) runLanguage(
 	if err != nil {
 		return proc.Result{}, nil, false, err
 	}
-	res, runErr := proc.Run(runCtx, proc.Spec{Name: interp[0], Args: argv, Dir: dir, Env: env})
+	name := proc.Interpreter(runCtx, interp[0], dir, env)
+	res, runErr := proc.Run(runCtx, proc.Spec{Name: name, Args: argv, Dir: dir, Env: env})
 	return res, runErr, errors.Is(runCtx.Err(), context.DeadlineExceeded), nil
 }
 
