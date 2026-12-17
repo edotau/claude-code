@@ -887,7 +887,9 @@ func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string)
 			return completionFromDispatch(d), nil
 		}
 		plan, release, err := spreader.plan(func() (route.RoutePlan, error) {
-			return resolveBriefRoute(ctx, b, df)
+			scoped := df
+			scoped.workdir = dir
+			return resolveBriefRoute(ctx, b, scoped)
 		})
 		defer release()
 		if err != nil || len(plan.Hops) == 0 {
@@ -911,6 +913,10 @@ func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string)
 
 func resolveBriefRoute(ctx context.Context, b subagents.Brief, df dispatchFlags) (route.RoutePlan, error) {
 	rf := df.rf
+	rf.Affinity = nil
+	if df.workdir != "" {
+		rf.Affinity = &gateway.RunnerAffinity{Workdir: df.workdir, Tools: df.tools}
+	}
 	callerNamed := b.Route.Agent != "" || strings.TrimSpace(b.AgentType) != "" || hasCallerAgent(df)
 	agent := cmp.Or(string(b.Route.Agent), df.agent, string(route.AgentClaude))
 	rf.Provider = cmp.Or(string(b.Route.Provider), rf.Provider)

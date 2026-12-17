@@ -264,7 +264,7 @@ func runScheduledOrder(
 	ctx, cancel := context.WithTimeout(ctx, orderDeadline(ord))
 	defer cancel()
 	task := orderPrompt(ord)
-	rp, sub, err := planOrderRoute(ctx, ord, task)
+	rp, sub, err := planOrderRoute(ctx, ord, task, workdir)
 	if err != nil {
 		return subagents.Completion{Status: status.DispatchFailed, Error: err.Error()}, err
 	}
@@ -287,7 +287,7 @@ func runScheduledOrder(
 }
 
 // planOrderRoute plans an order's route the same way for every role; on runner pi it takes the sub-tree's middle tier.
-func planOrderRoute(ctx context.Context, ord subagents.Order, task string) (route.RoutePlan, agents.Subtree, error) {
+func planOrderRoute(ctx context.Context, ord subagents.Order, task, workdir string) (route.RoutePlan, agents.Subtree, error) {
 	ask := ord.Route
 	ask.Runner = cmp.Or(ask.Runner, route.RunnerPi)
 	sub, inSubtree, err := agents.ChooseSubtree(ctx, agents.SubtreeAsk{Route: ask, Tools: true})
@@ -302,6 +302,9 @@ func planOrderRoute(ctx context.Context, ord subagents.Order, task string) (rout
 		Tier: string(ask.Tier), Effort: string(ask.Effort), Pool: string(ask.Pool), Fallback: string(ask.Fallback),
 		Surface: ask.Surface, Direct: ask.Direct, Batch: true, Task: task,
 	}
+	if workdir != "" {
+		flags.Affinity = &gateway.RunnerAffinity{Workdir: workdir, Tools: true}
+	}
 	resolved, err := gateway.PlanOrWiden(ctx, ask.Agent, gateway.WithProfileProvider(ctx, flags))
 	return resolved, sub, err
 }
@@ -314,7 +317,7 @@ func preflightOrders(ctx context.Context, orders []subagents.Order, states map[i
 			continue
 		}
 		row := preflightRow{Order: ord.Key, Agent: ord.Route.Agent}
-		rp, _, err := planOrderRoute(ctx, ord, orderPrompt(ord))
+		rp, _, err := planOrderRoute(ctx, ord, orderPrompt(ord), "")
 		hop, ok := rp.Primary()
 		switch {
 		case err != nil:

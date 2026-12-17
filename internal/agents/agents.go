@@ -569,6 +569,11 @@ func hasCallerAgent(df dispatchFlags) bool {
 }
 
 func planAgentsDispatch(ctx context.Context, df *dispatchFlags, callerNamedAgent bool) (route.RoutePlan, error) {
+	dir, err := resolveDispatchWorkdir(df.workdir)
+	if err != nil {
+		return route.RoutePlan{}, err
+	}
+	df.rf.Affinity = &gateway.RunnerAffinity{Workdir: dir, Tools: df.tools}
 	df.rf.Session, df.rf.Batch = df.session, true
 	df.rf = gateway.LeafBilling(ctx, route.AgentID(df.agent), df.rf, time.Now())
 	plan, planErr := gateway.PlanOrWiden(ctx, route.AgentID(df.agent), gateway.WithProfileProvider(ctx, df.rf))

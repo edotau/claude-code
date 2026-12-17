@@ -316,15 +316,20 @@ func runCodemodeGoroutinesWorker(ctx context.Context, id string, streams verb.IO
 type codemodePromptCaller struct{}
 
 func (codemodePromptCaller) Prompt(ctx context.Context, systemPrompt, input string) (string, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
 	prompt := input
 	if strings.TrimSpace(systemPrompt) != "" {
 		prompt = strings.TrimSpace(systemPrompt) + "\n\n" + input
 	}
 	rf := gateway.ResolveFlags{
-		Runner: string(route.RunnerPi),
-		Tier:   string(route.TierFast),
-		Batch:  true,
-		Task:   prompt,
+		Runner:   string(route.RunnerPi),
+		Tier:     string(route.TierFast),
+		Batch:    true,
+		Task:     prompt,
+		Affinity: &gateway.RunnerAffinity{Workdir: cwd, Tools: false},
 	}
 	plan, err := gateway.PlanOrWiden(ctx, route.AgentClaude, gateway.WithProfileProvider(ctx, rf))
 	if err != nil || len(plan.Hops) == 0 {
@@ -335,7 +340,6 @@ func (codemodePromptCaller) Prompt(ctx context.Context, systemPrompt, input stri
 		return "", err
 	}
 	defer closeReg()
-	cwd, _ := os.Getwd()
 	res, runErr := RunDispatch(ctx, reg, DispatchRun{Plan: plan, Workdir: cwd, Prompt: prompt, Tools: false})
 	if runErr != nil {
 		return "", runErr
