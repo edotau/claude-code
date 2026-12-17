@@ -11,6 +11,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/core/status"
 	graphserve "github.com/edotau/claude-code/internal/tools/codegraph/serve"
 	"github.com/edotau/claude-code/internal/tools/ctxstore"
 )
@@ -25,7 +26,7 @@ const (
 func (h *Hub) PreviewGoroutines(ctx context.Context, req GoroutinesRequest) (GoroutinesResult, error) {
 	res, err := h.ExecGoroutines(ctx, req)
 	res.Outputs = nil
-	if err != nil || req.MaxOutputBytes < 0 {
+	if err != nil || req.MaxOutputBytes < 0 || res.Status == status.WorkRunning || strings.TrimSpace(req.AwaitID) != "" {
 		return res, err
 	}
 	return previewTasks(ctx, res, cmp.Or(req.MaxOutputBytes, defaultGoroutinesBytes)), nil

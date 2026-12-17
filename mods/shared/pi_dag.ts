@@ -12,7 +12,7 @@ export const DAG_SESSION_PLAYBOOK =
   '- 1-turn Map-Reduce: scout items with glob/grep -> fan out via over: "<scout>" ($item / CODEMODE_ITEM) -> reduce via select (flatten, unique, keys).\n' +
   '- Hedge & eager fallback: set hedge_after_ms on slow/network/prompt leaves and trigger_rule: "one_failed_eager" for instant local fallback.\n' +
   '- Quorum consensus: set trigger_rule: "quorum" + quorum: K to unblock downstream once K independent checks pass.\n' +
-  '- RW path leases & dedupe: declare reads (shared) vs owns (exclusive) for safe reader/writer concurrency and dedupe_key: "auto" for singleflight.\n' +
+  '- RW path leases, mutexes & dedupe: declare reads (shared) vs owns (exclusive), named locks for mutual exclusion, and dedupe_key: "auto" for singleflight.\n' +
   '- Pool limits & detach: isolate cpu/io/proc/llm via pool + pool_limits; use detach: true -> await_id to overlap slow builds/tests across turns.\n' +
   '- Subagent, for multi-package edits only: partition with claude-code graph split into disjoint worktree lanes (/lane), workflow run, or agents dispatch --mode goroutines.'
 
@@ -31,9 +31,9 @@ export const renderPatternCatalog = (): string =>
     '  3. 1-turn Map-Reduce        scout (glob/grep) -> over: "<scout>" -> select (flatten, unique)',
     '  4. Hedge/fallback           hedge_after_ms + trigger_rule: "one_failed_eager"',
     '  5. K-of-N quorum            trigger_rule: "quorum" + quorum: K',
-    '  6. RW leases & dedupe       reads (shared) vs owns (exclusive) + dedupe_key: "auto"',
+    '  6. RW leases & mutexes      reads (shared), owns (exclusive), named locks + dedupe_key: "auto"',
     '  7. Pool limits              pool: cpu|io|proc|llm + pool_limits',
-    '  8. Detached runs            detach: true -> await_id (harness MCP and Pi)',
+    '  8. Detached runs            detach: true -> await_id (MCP, mods, CLI, and Pi)',
     '  9. Subagent dag flow        claude-code graph split + /lane / workflow run / agents dispatch --mode goroutines',
   ].join('\n')
 

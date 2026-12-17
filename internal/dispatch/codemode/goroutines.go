@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,6 +29,7 @@ type GoroutinesTaskSpec struct {
 	After        []string             `json:"after,omitempty" jsonschema:"Upstream task keys that must pass before this task starts"`
 	Owns         []string             `json:"owns,omitempty" jsonschema:"File or directory paths this task writes; conflicting writers serialize"`
 	Reads        []string             `json:"reads,omitempty" jsonschema:"File or directory paths read; shares with readers and serializes around writers"`
+	Locks        []string             `json:"locks,omitempty" jsonschema:"Named exclusive mutex keys (e.g. git-index, go-build); tasks sharing a lock serialize"`
 	ReadOnly     bool                 `json:"read_only,omitempty" jsonschema:"True when the task makes no file edits"`
 	Speculate    bool                 `json:"speculate,omitempty" jsonschema:"Read-only speculative branch runnable alongside gating checks"`
 	Language     string               `json:"language,omitempty" jsonschema:"Script language: bash (default), sh, python, javascript, or go"`
@@ -92,6 +93,7 @@ func (s *GoroutinesTaskSpec) UnmarshalJSON(data []byte) error {
 // GoroutinesRequest runs a barrier-free task DAG concurrently in Go goroutines for a single agent without subagents.
 type GoroutinesRequest struct {
 	Description    string               `json:"description,omitempty" jsonschema:"Short label for the run (3-5 words), shown in the run's status line"`
+	Cwd            string               `json:"cwd,omitempty" jsonschema:"Optional working directory for relative paths and scripts (defaults to session cwd)"`
 	Concurrency    int                  `json:"concurrency,omitempty" jsonschema:"Initial or fixed concurrent goroutines (default 8)"`
 	MaxConcurrency int                  `json:"max_concurrency,omitempty" jsonschema:"Optional adaptive upper bound; defaults to min(16, tasks) when concurrency is unset"`
 	PoolLimits     map[string]int       `json:"pool_limits,omitempty" jsonschema:"Optional per-pool concurrency caps (e.g. cpu, io, proc, llm)"`
@@ -139,7 +141,8 @@ func (h *Hub) ExecGoroutines(ctx context.Context, req GoroutinesRequest) (Gorout
 	if len(req.Tasks) == 0 {
 		return GoroutinesResult{}, errors.New("goroutines request requires at least one task")
 	}
-	tasks, needBridge, mayWrite, err := h.buildGoroutineTasks(req.Tasks)
+	cwd := effectiveCwd(req.Cwd)
+	tasks, needBridge, mayWrite, err := h.buildGoroutineTasks(cwd, req.Tasks)
 	if err != nil {
 		return GoroutinesResult{}, err
 	}
@@ -149,7 +152,7 @@ func (h *Hub) ExecGoroutines(ctx context.Context, req GoroutinesRequest) (Gorout
 			return GoroutinesResult{}, err
 		}
 	}
-	return h.runConcurrentAgent(ctx, req, policy, tasks, baseEnv, mayWrite)
+	return h.runConcurrentAgent(ctx, req, cwd, policy, tasks, baseEnv, mayWrite)
 }
 
 func resolveGoroutinesBounds(req GoroutinesRequest) (minC, initC, maxC int, cooldown time.Duration) {
@@ -172,15 +175,11 @@ func resolveGoroutinesBounds(req GoroutinesRequest) (minC, initC, maxC int, cool
 }
 
 func (h *Hub) runConcurrentAgent(
-	ctx context.Context, req GoroutinesRequest, policy workflow.ParallelPolicy,
+	ctx context.Context, req GoroutinesRequest, cwd string, policy workflow.ParallelPolicy,
 	tasks []goroutineBoundTask, baseEnv []string, mayWrite bool,
 ) (GoroutinesResult, error) {
 	agent := h.newGoroutinesAgent(req, policy, tasks, baseEnv)
 	started := time.Now()
-	var cwd string
-	if mayWrite {
-		cwd, _ = os.Getwd()
-	}
 	st, runErr := agent.Execute(ctx, nil)
 	if runErr != nil && len(st.Records) == 0 && ctx.Err() == nil {
 		return GoroutinesResult{}, runErr
@@ -197,9 +196,56 @@ func (h *Hub) runConcurrentAgent(
 		res.Error = runErr.Error()
 	}
 	if mayWrite && cwd != "" && anyPassedRecord(st.Records) {
-		res.Formatted, res.Lint = polishTouched(ctx, cwd, started)
+		res.Formatted, res.Lint = h.polishGoroutinesRun(ctx, cwd, started, tasks)
 	}
 	return res, nil
+}
+
+func (h *Hub) polishGoroutinesRun(
+	ctx context.Context, cwd string, started time.Time, tasks []goroutineBoundTask,
+) ([]string, []string) {
+	owned := collectExplicitWriteScopes(tasks)
+	lockTargets := owned
+	if len(lockTargets) == 0 {
+		lockTargets = []string{"."}
+	}
+	relHub, err := h.leases.acquire(ctx, hubLeaseKeys(cwd, lockTargets, nil, false))
+	if err != nil {
+		return nil, nil
+	}
+	defer relHub()
+	relProc, err := acquireProcessLocks(ctx, cwd, lockTargets)
+	if err != nil {
+		return nil, nil
+	}
+	defer relProc()
+	return polishTouchedScoped(ctx, cwd, started, owned)
+}
+
+func collectExplicitWriteScopes(tasks []goroutineBoundTask) []string {
+	var out []string
+	for _, bt := range tasks {
+		if bt.spec.ReadOnly {
+			continue
+		}
+		found := false
+		for _, own := range bt.spec.Owns {
+			if strings.HasPrefix(own, workflow.ExclusiveLockPrefix) {
+				continue
+			}
+			if own == "." || own == "" {
+				return nil
+			}
+			found = true
+			if !slices.Contains(out, own) {
+				out = append(out, own)
+			}
+		}
+		if !found {
+			return nil
+		}
+	}
+	return out
 }
 
 func (h *Hub) newGoroutinesAgent(
@@ -224,9 +270,10 @@ func (h *Hub) newGoroutinesAgent(
 type goroutineBoundTask struct {
 	spec GoroutinesTaskSpec
 	hub  *Hub
+	cwd  string
 }
 
-func (h *Hub) buildGoroutineTasks(specs []GoroutinesTaskSpec) ([]goroutineBoundTask, bool, bool, error) {
+func (h *Hub) buildGoroutineTasks(cwd string, specs []GoroutinesTaskSpec) ([]goroutineBoundTask, bool, bool, error) {
 	out := make([]goroutineBoundTask, len(specs))
 	needBridge, mayWrite := false, false
 	for i, sp := range specs {
@@ -242,19 +289,45 @@ func (h *Hub) buildGoroutineTasks(specs []GoroutinesTaskSpec) ([]goroutineBoundT
 			return nil, false, false, fmt.Errorf("task %q: retries must be >= 0", sp.Key)
 		}
 		sp.TriggerRule = string(rule)
+		autoDeriveReads(&sp)
 		writes := classifyTaskAccess(&sp, h, &needBridge)
 		if sp.Speculate && writes {
 			return nil, false, false, fmt.Errorf("speculative task %q must be read-only", sp.Key)
 		}
+		sp.Owns, sp.Reads = normalizeTaskLeases(cwd, sp.Owns, sp.Reads, sp.Locks, writes)
 		if writes {
 			mayWrite = true
 		}
 		if strings.EqualFold(strings.TrimSpace(sp.DedupeKey), "auto") && sp.ReadOnly {
 			sp.DedupeKey = autoDedupeKey(sp)
 		}
-		out[i] = goroutineBoundTask{spec: sp, hub: h}
+		out[i] = goroutineBoundTask{spec: sp, hub: h, cwd: cwd}
 	}
 	return out, needBridge, mayWrite, nil
+}
+
+func autoDeriveReads(sp *GoroutinesTaskSpec) {
+	if len(sp.Reads) > 0 {
+		return
+	}
+	switch {
+	case sp.Read != nil:
+		if p := strings.TrimSpace(sp.Read.Path); p != "" && p != "$item" {
+			sp.Reads = []string{p}
+		} else if strings.TrimSpace(sp.Over) != "" {
+			sp.Reads = []string{"."}
+		}
+	case sp.Grep != nil:
+		if len(sp.Grep.Paths) > 0 {
+			sp.Reads = slices.Clone(sp.Grep.Paths)
+		} else {
+			sp.Reads = []string{"."}
+		}
+	case sp.Glob != nil:
+		sp.Reads = []string{cmp.Or(strings.TrimSpace(sp.Glob.Path), ".")}
+	case sp.Slice != nil:
+		sp.Reads = []string{cmp.Or(strings.TrimSpace(sp.Slice.Root), ".")}
+	}
 }
 
 func classifyTaskAccess(sp *GoroutinesTaskSpec, h *Hub, needBridge *bool) bool {
@@ -327,6 +400,10 @@ func defaultWeightAndPool(sp GoroutinesTaskSpec) (int, string) {
 func (bt goroutineBoundTask) toWorkflowTask(baseEnv []string) workflow.ConcurrentTask {
 	sp := bt.spec
 	weight, pool := defaultWeightAndPool(sp)
+	var taskTimeout time.Duration
+	if sp.TimeoutMS > 0 {
+		taskTimeout = min(time.Duration(sp.TimeoutMS)*time.Millisecond, scriptMaxTimeout)
+	}
 	return workflow.ConcurrentTask{
 		Key:        sp.Key,
 		After:      sp.After,
@@ -343,6 +420,7 @@ func (bt goroutineBoundTask) toWorkflowTask(baseEnv []string) workflow.Concurren
 		DedupeKey:  sp.DedupeKey,
 		Retries:    sp.Retries,
 		RetryDelay: time.Duration(sp.RetryDelayMS) * time.Millisecond,
+		Timeout:    taskTimeout,
 		Run: func(ctx context.Context, in workflow.ConcurrentTaskInput) (any, error) {
 			return bt.exec(ctx, in, baseEnv)
 		},
@@ -353,10 +431,18 @@ func (bt goroutineBoundTask) exec(
 	ctx context.Context, in workflow.ConcurrentTaskInput, baseEnv []string,
 ) (any, error) {
 	sp := bt.spec
-	if sp.TimeoutMS > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, min(time.Duration(sp.TimeoutMS)*time.Millisecond, scriptMaxTimeout))
-		defer cancel()
+	lreq := hubLeaseKeys(bt.cwd, sp.Owns, sp.Reads, sp.ReadOnly)
+	relHub, err := bt.hub.leases.acquire(ctx, lreq)
+	if err != nil {
+		return nil, err
+	}
+	defer relHub()
+	if len(lreq.writes) > 0 {
+		relProc, err := acquireProcessLocks(ctx, bt.cwd, lreq.writes)
+		if err != nil {
+			return nil, err
+		}
+		defer relProc()
 	}
 	if strings.TrimSpace(sp.Over) != "" {
 		return execOverItems(ctx, sp.Over, in.Deps, defaultGoroutinesConcurrency, func(c context.Context, idx int, item any) (any, error) {
@@ -377,17 +463,21 @@ func (bt goroutineBoundTask) execSingle(
 			raw, _ := json.Marshal(item)
 			env = append(append([]string(nil), baseEnv...), "CODEMODE_ITEM="+string(raw))
 		}
-		return execGoroutineScript(ctx, sp, in.Deps, env)
+		return execGoroutineScript(ctx, bt.cwd, sp, in.Deps, env)
 	case strings.TrimSpace(sp.Call) != "":
 		return bt.execCall(ctx, in, item, idx)
 	case sp.Slice != nil:
-		return execSlice(ctx, *sp.Slice)
+		sl := *sp.Slice
+		if strings.TrimSpace(sl.Root) == "" {
+			sl.Root = bt.cwd
+		}
+		return execSlice(ctx, sl)
 	case sp.Read != nil:
-		return execGoroutineRead(*sp.Read, item)
+		return execGoroutineRead(bt.cwd, *sp.Read, item)
 	case sp.Grep != nil:
-		return execGoroutineGrep(ctx, *sp.Grep, item)
+		return execGoroutineGrep(ctx, bt.cwd, *sp.Grep, item)
 	case sp.Glob != nil:
-		return execGoroutineGlob(ctx, *sp.Glob)
+		return execGoroutineGlob(ctx, bt.cwd, *sp.Glob)
 	case sp.Select != nil:
 		return execGoroutineSelect(*sp.Select, in.Deps)
 	default:
@@ -432,7 +522,7 @@ func execPromptAction(
 }
 
 func execGoroutineScript(
-	ctx context.Context, sp GoroutinesTaskSpec, deps map[string]any, baseEnv []string,
+	ctx context.Context, cwd string, sp GoroutinesTaskSpec, deps map[string]any, baseEnv []string,
 ) (any, error) {
 	env, cleanup, err := prepareScriptDeps(deps, baseEnv)
 	if err != nil {
@@ -440,7 +530,7 @@ func execGoroutineScript(
 	}
 	defer cleanup()
 	res, err := execScriptRaw(ctx, ScriptRequest{
-		Schema: ScriptSchema, Language: sp.Language, Script: sp.Script, TimeoutMS: sp.TimeoutMS,
+		Schema: ScriptSchema, Language: sp.Language, Script: sp.Script, Cwd: cwd, TimeoutMS: sp.TimeoutMS,
 	}, env, false)
 	if err != nil {
 		return res, err
@@ -515,10 +605,10 @@ func registerGoroutinesTool(s *mcp.Server, hub *Hub) {
 	tool := &mcp.Tool{
 		Name: "run_goroutines",
 		Description: "Run 2+ independent reads, searches, slices, checks or disjoint-file steps together as goroutines in this " +
-			"single agent, with no subagent. Each task has a key, optional after/owns, and one of read, grep, glob, select, " +
-			"slice, script, call or prompt. Patterns: race_group+first_k, over+select for map-reduce, hedge_after_ms or " +
-			"trigger_rule one_failed_eager for slow tasks, trigger_rule quorum, reads/owns path leases, dedupe_key, " +
-			"pool_limits, and detach/await_id for slow checks.",
+			"single agent, with no subagent. Each task has a key, optional after/owns/reads/locks, and one of read, grep, glob, " +
+			"select, slice, script, call or prompt. Patterns: race_group+first_k, over+select for map-reduce, hedge_after_ms or " +
+			"trigger_rule one_failed_eager for slow tasks, trigger_rule quorum, reads/owns RW path leases, named locks mutexes, " +
+			"dedupe_key, pool_limits, and detach/await_id for slow checks.",
 	}
 	mcp.AddTool(s, tool, func(
 		ctx context.Context, _ *mcp.CallToolRequest, in GoroutinesRequest,

@@ -193,7 +193,7 @@ func formatInstallText(w io.Writer, steps []install.Step, a installArgs) {
 	}
 }
 
-const agentsSyncLine = "claude-code agents sync [--agent all|codex|copilot|gemini|opencode] [--dry-run] [--replace]" +
+const agentsSyncLine = "claude-code agents sync [--agent all|codex|copilot|gemini|opencode|pi|qwen] [--dry-run] [--replace]" +
 	" [--format text|json]"
 
 // agentHookFiles lists the hook file each agent other than claude reads, A to Z; claude's is settings.json.
@@ -242,9 +242,12 @@ func regularFile(path string) bool {
 func agentHookSteps(ctx context.Context, root, binDir, agent string, dryRun bool) ([]install.Step, error) {
 	files := agentHookFiles()
 	if agent != "all" {
+		if agent == "pi" || agent == "qwen" {
+			return nil, nil
+		}
 		files = slices.DeleteFunc(files, func(h install.AgentHooks) bool { return string(h.Agent) != agent })
 		if len(files) == 0 {
-			return nil, fmt.Errorf("invalid --agent %q (want all|codex|copilot|gemini|opencode)", agent)
+			return nil, fmt.Errorf("invalid --agent %q (want all|codex|copilot|gemini|opencode|pi|qwen)", agent)
 		}
 	}
 	opts := install.Options{
@@ -267,7 +270,7 @@ func runAgentsSync(ctx context.Context, args []string, streams verb.IO) int {
 	replace := fs.Bool("replace", false, "replace links that belong to another install")
 	verbose := fs.Bool("verbose", false, "list unchanged and kept skill symlinks")
 	format := fs.String("format", "text", "output format (text|json)")
-	agent := fs.String("agent", "all", "agent whose hook file to sync (all|codex|copilot|gemini|opencode)")
+	agent := fs.String("agent", "all", "agent whose hook file to sync (all|codex|copilot|gemini|opencode|pi|qwen)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(agentsSyncLine))
 	if code != -1 {
 		return code

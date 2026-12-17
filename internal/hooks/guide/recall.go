@@ -200,16 +200,16 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	preDag := h.preToolDagGuidance(in)
 	req, ok := h.buildRequest(in)
 	if !ok {
-		return withExtraGuidance(allow, preDag), nil
+		return withExtraGuidance(allow, preDag, h.maxBytes), nil
 	}
 	window, unseenPaths, ok := h.resolveWindow(in, &req)
 	if !ok {
-		return withExtraGuidance(allow, preDag), nil
+		return withExtraGuidance(allow, preDag, h.maxBytes), nil
 	}
 	extra := joinGuideBlocks(h.expandGraphTokens(ctx, in), h.dagGuidance(in, window, req.Exclude), preDag)
 	idx, err := h.openIndex(ctx, in.CWD)
 	if idx == nil {
-		return withExtraGuidance(allow, extra), err
+		return withExtraGuidance(allow, extra, h.maxBytes), err
 	}
 	defer func() { _ = idx.Close() }()
 
@@ -224,16 +224,16 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 		if err == nil && len(unseenPaths) > 0 {
 			_ = instruction.RecordSeenScope(h.stateDir, window, nil, unseenPaths)
 		}
-		return withExtraGuidance(allow, extra), err
+		return withExtraGuidance(allow, extra, h.maxBytes), err
 	}
 	promoted := false
 	if in.Event == event.UserPromptSubmit && h.jev != nil {
 		res.Hits, promoted = filterPromptLexicalHits(ctx, h.jev, semanticTable(h.stateDir), req.Text, res.Hits)
 		if len(res.Hits) == 0 {
-			return withExtraGuidance(allow, extra), nil
+			return withExtraGuidance(allow, extra, h.maxBytes), nil
 		}
 	}
-	return withExtraGuidance(h.renderDecision(in, window, unseenPaths, res, promoted), extra), nil
+	return withExtraGuidance(h.renderDecision(in, window, unseenPaths, res, promoted), extra, h.maxBytes), nil
 }
 
 func joinGuideBlocks(parts ...string) string {
@@ -246,12 +246,15 @@ func joinGuideBlocks(parts ...string) string {
 	return strings.Join(nonEmpty, "\n\n")
 }
 
-func withExtraGuidance(dec event.HookDecision, extra string) event.HookDecision {
+func withExtraGuidance(dec event.HookDecision, extra string, maxBytes int) event.HookDecision {
 	if extra == "" {
 		return dec
 	}
 	if dec.AdditionalContext == "" {
 		return event.HookDecision{Action: event.ActionContext, Module: ModuleName, AdditionalContext: extra}
+	}
+	if maxBytes > 0 && len(dec.AdditionalContext)+2+len(extra) > maxBytes {
+		return dec
 	}
 	dec.AdditionalContext += "\n\n" + extra
 	return dec

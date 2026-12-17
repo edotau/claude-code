@@ -13,6 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/servers"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/instruction"
 )
@@ -27,7 +28,7 @@ const dagInTurnHint = `<dag-execution tier="in-turn">` + "\n" +
 	"</dag-execution>"
 
 // dagTurnLookups is how many single lookups in a row, with no goroutine call between, bring the in-turn hint.
-const dagTurnLookups = 3
+const dagTurnLookups = 2
 
 // dagColdPools keeps the first turn off agents that would each start cold.
 const dagColdPools = "The worker pools are still warming up: do this turn's steps in this session through run_goroutines, " +
@@ -55,7 +56,7 @@ var (
 	dagClauseConnectors = []string{" and ", " also ", " then ", " plus ", "; "}
 )
 
-// dagGuidance returns a tier-tagged <dag-execution> block on every medium/high-complexity UserPromptSubmit prompt.
+// dagGuidance returns a tier-tagged <dag-execution> block on every actionable UserPromptSubmit prompt.
 func (h *handler) dagGuidance(in event.HookInput, _ string, _ []instruction.SectionID) string {
 	if in.Event != event.UserPromptSubmit {
 		return ""
@@ -92,7 +93,7 @@ func (h *handler) poolsCold() bool {
 	return true
 }
 
-// dagComplexityTier scores a prompt as medium or high, or empty for low (no guidance).
+// dagComplexityTier scores an actionable prompt as low, medium, or high, or empty for non-actionable prompts.
 func dagComplexityTier(prompt string) string {
 	s := strings.Trim(stripCodeSpans(prompt), dagWhitespace)
 	if strings.HasPrefix(s, "/") {
@@ -101,11 +102,11 @@ func dagComplexityTier(prompt string) string {
 	units := 0
 	for _, r := range s {
 		units += utf16.RuneLen(r)
-		if units >= 32 {
+		if units >= 24 {
 			break
 		}
 	}
-	if units < 32 {
+	if units < 24 {
 		return ""
 	}
 	lower := strings.ToLower(strings.ReplaceAll(s, "İ", "i\u0307"))
@@ -115,6 +116,9 @@ func dagComplexityTier(prompt string) string {
 	}
 	if score >= 3 {
 		return "medium"
+	}
+	if score >= 1 {
+		return "low"
 	}
 	return ""
 }
@@ -182,9 +186,6 @@ func scoreActionClauses(lower string) int {
 			connHits++
 		}
 	}
-	if connHits == 0 {
-		return 0
-	}
 	verbs := map[string]bool{}
 	for _, v := range dagActionRE.FindAllString(lower, -1) {
 		verbs[v] = true
@@ -198,22 +199,30 @@ func scoreActionClauses(lower string) int {
 	if connHits >= 1 && len(verbs) >= 2 {
 		return 2
 	}
+	if (connHits >= 1 && len(verbs) >= 1) || len(verbs) >= 2 {
+		return 1
+	}
 	return 0
 }
 
 func (h *handler) dagTurnPath(in event.HookInput) string {
-	sid := strings.TrimSpace(in.SessionID)
-	if sid == "" || in.AgentID != "" || os.Getenv("CLAUDE_CODE_DISPATCH_ID") != "" {
+	dispatchID := strings.TrimSpace(os.Getenv("CLAUDE_CODE_DISPATCH_ID"))
+	if strings.TrimSpace(in.SessionID) == "" && dispatchID == "" {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(sid))
+	sum := sha256.Sum256([]byte(windowKey(in) + "|" + dispatchID))
 	return filepath.Join(h.stateDir, "instruction", "dag-turn-"+hex.EncodeToString(sum[:8]))
 }
 
 func (h *handler) resetDagTurn(in event.HookInput) {
-	if path := h.dagTurnPath(in); path != "" {
-		_ = os.Remove(path)
+	path := h.dagTurnPath(in)
+	if path == "" {
+		return
 	}
+	_ = withDagTurnLock(path, func() error {
+		_ = os.Remove(path)
+		return nil
+	})
 }
 
 // preToolDagGuidance hints after each streak of dagTurnLookups single lookups; a goroutine call ends the streak.
@@ -232,20 +241,32 @@ func (h *handler) preToolDagGuidance(in event.HookInput) string {
 	if path == "" {
 		return ""
 	}
-	if dag {
+	var hint string
+	_ = withDagTurnLock(path, func() error {
+		if dag {
+			_ = os.Remove(path)
+			return nil
+		}
+		seen := int64(0)
+		if fi, err := os.Stat(path); err == nil {
+			seen = fi.Size()
+		}
+		if seen+1 < dagTurnLookups {
+			appendDagTurn(path, ".")
+			return nil
+		}
 		_ = os.Remove(path)
-		return ""
+		hint = dagInTurnHint
+		return nil
+	})
+	return hint
+}
+
+func withDagTurnLock(path string, fn func() error) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
 	}
-	seen := int64(0)
-	if fi, err := os.Stat(path); err == nil {
-		seen = fi.Size()
-	}
-	if seen+1 < dagTurnLookups {
-		appendDagTurn(path, ".")
-		return ""
-	}
-	_ = os.Remove(path)
-	return dagInTurnHint
+	return fsx.WithFileLock(path+".lock", fn)
 }
 
 func appendDagTurn(path, mark string) {
@@ -279,7 +300,16 @@ func hookToolBase(name string) string {
 }
 
 func isHookDagCall(in event.HookInput) bool {
-	switch hookToolBase(in.ToolName) {
+	base := hookToolBase(in.ToolName)
+	if base == "call_mcp_tool" {
+		for _, k := range []string{"ToolName", "tool_name"} {
+			if name, ok := in.ToolInput[k].(string); ok && strings.TrimSpace(name) != "" {
+				base = hookToolBase(name)
+				break
+			}
+		}
+	}
+	switch base {
 	case "run_goroutines", "ctx_batch", "run_script", "verify_changes", "worktree_lane", "fleet_sync":
 		return true
 	}

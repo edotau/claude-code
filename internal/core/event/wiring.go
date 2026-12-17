@@ -125,14 +125,28 @@ func (h SettingsHook) issues(arg string, declared map[string]CatalogEvent) []Wir
 		add(WiringUndeclared, "no module declares "+arg+"; the entry does nothing")
 	}
 	if h.Matcher != "" && h.Matcher != "*" {
-		if _, err := regexp.Compile(h.Matcher); err != nil {
+		re, err := regexp.Compile(h.Matcher)
+		if err != nil {
 			add(WiringMatcher, "matcher "+h.Matcher+" is not a valid pattern: "+err.Error())
+		} else if ok && h.narrowMatcher(arg, ev.Modules, re) {
+			add(WiringMatcher, "matcher "+h.Matcher+" omits lookup or MCP tools needed by "+arg+" modules")
 		}
 	}
 	if ok && h.Timeout > 0 && h.Timeout*1000 < float64(ev.BudgetMS) {
 		add(WiringTimeout, fmt.Sprintf("timeout %g s is below the modules' deadlines, %.1f s", h.Timeout, float64(ev.BudgetMS)/1000))
 	}
 	return issues
+}
+
+func (h SettingsHook) narrowMatcher(arg string, modules []string, re *regexp.Regexp) bool {
+	if arg == string(PreToolUse) && slices.Contains(modules, "guide") {
+		return !re.MatchString("Read") || !re.MatchString("Grep") || !re.MatchString("Glob") ||
+			!re.MatchString("mcp__harness-mods__run_goroutines")
+	}
+	if arg == string(PostToolUse) && slices.Contains(modules, "mask") {
+		return !re.MatchString("Read") || !re.MatchString("mcp__harness-mods__run_goroutines")
+	}
+	return false
 }
 
 // EventArg returns the event the command passes to binary; ok is false when the command does not run it.

@@ -46,6 +46,7 @@ export type ScriptRequest = {
   readonly session: string
   readonly language: Language
   readonly script: string
+  readonly cwd?: string
   readonly read_only?: boolean
   readonly timeout_ms: number
 }
@@ -67,6 +68,7 @@ export const TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
   properties: {
     language: { type: 'string', enum: LANGUAGES, default: 'bash', description: 'Interpreter for the script' },
     script: { type: 'string', description: 'Script source; call tools as ordinary commands and print what you need' },
+    cwd: { type: 'string', description: 'Optional working directory for relative paths and scripts' },
     read_only: { type: 'boolean', description: 'True when the script makes no file edits (skips post-run format/lint scan)' },
     timeout_ms: { type: 'integer', minimum: 1, maximum: MAX_SCRIPT_TIMEOUT_MS, description: 'Wall-clock limit' },
   },
@@ -84,6 +86,7 @@ export const requestOf = (input: unknown, session: string): Result<ScriptRequest
   const asked = num(input['timeout_ms'], DEFAULT_SCRIPT_TIMEOUT_MS)
   const timeout = Math.min(Math.max(1, Math.floor(asked)), MAX_SCRIPT_TIMEOUT_MS)
   const readOnly = bool(input['read_only'])
+  const cwd = str(input['cwd']).trim()
   return {
     ok: true,
     value: {
@@ -91,6 +94,7 @@ export const requestOf = (input: unknown, session: string): Result<ScriptRequest
       session,
       language: language as Language,
       script,
+      ...(cwd !== '' ? { cwd } : {}),
       ...(readOnly ? { read_only: true } : {}),
       timeout_ms: timeout,
     },
@@ -123,9 +127,22 @@ export const formatResult = (r: ScriptResult): string => {
   return parts.join('\n')
 }
 
+const sessionCwd = async (host: Host): Promise<string | undefined> => {
+  if (typeof host.session?.snapshot !== 'function') return undefined
+  try {
+    const cwd = str((await host.session.snapshot()).cwd).trim()
+    return cwd !== '' ? cwd : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export const execute = async (host: Host, request: ScriptRequest): Promise<Result<ScriptResult>> => {
+  const cwd = request.cwd ?? (await sessionCwd(host))
+  const payload = cwd !== undefined && request.cwd === undefined ? { ...request, cwd } : request
   const doc = await runDocument(host, ['agents', 'codemode', '--exec', '--format', 'json'], RESULT_SCHEMAS, {
-    stdin: JSON.stringify(request),
+    stdin: JSON.stringify(payload),
+    ...(cwd !== undefined ? { cwd } : {}),
     timeoutMs: request.timeout_ms + 10_000,
   })
   return doc.ok ? { ok: true, value: resultOf(doc.value) } : doc
@@ -134,9 +151,9 @@ export const execute = async (host: Host, request: ScriptRequest): Promise<Resul
 export const GOROUTINES_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
   type: 'object',
   additionalProperties: false,
-  required: ['tasks'],
   properties: {
     description: { type: 'string', description: "Short label for the run (3-5 words), shown in the run's status line" },
+    cwd: { type: 'string', description: 'Optional working directory for relative paths and scripts' },
     concurrency: { type: 'integer', minimum: 1, maximum: 64, description: 'Max concurrent goroutines (default 8)' },
     max_concurrency: { type: 'integer', minimum: 1, maximum: 64, description: 'Optional adaptive concurrency ceiling' },
     policy: {
@@ -147,6 +164,8 @@ export const GOROUTINES_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
     timeout_ms: { type: 'integer', minimum: 1, maximum: MAX_SCRIPT_TIMEOUT_MS, description: 'Wall-clock limit' },
     max_output_bytes: { type: 'integer', minimum: -1, description: GOROUTINES_OUTPUT_BYTES },
     pool_limits: { type: 'object', description: 'Optional per-pool concurrency caps (cpu, io, proc, llm)' },
+    detach: { type: 'boolean', description: 'Run asynchronously in background and return future_id immediately' },
+    await_id: { type: 'string', description: 'Await a previously detached future_id and return its result' },
     tasks: {
       type: 'array',
       description: 'Tasks run as goroutines, each with one of script, call, slice, read, grep, glob, select or prompt',
@@ -158,10 +177,33 @@ export const GOROUTINES_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
 export const goroutinesRequestOf = (input: unknown): Result<{ readonly body: JsonObject; readonly timeoutMs: number }> => {
   if (!isObject(input)) return { ok: false, error: `${GOROUTINES_TOOL_NAME}: input must be an object` }
   const tasks = arr(input['tasks']).filter(isObject)
-  if (tasks.length === 0) return { ok: false, error: `${GOROUTINES_TOOL_NAME}: tasks must be a non-empty array` }
+  const awaitId = str(input['await_id']).trim()
+  if (tasks.length === 0 && awaitId === '') return { ok: false, error: `${GOROUTINES_TOOL_NAME}: provide tasks or await_id` }
   const asked = num(input['timeout_ms'], DEFAULT_SCRIPT_TIMEOUT_MS)
   const timeoutMs = Math.min(Math.max(1, Math.floor(asked)), MAX_SCRIPT_TIMEOUT_MS)
   return { ok: true, value: { body: input, timeoutMs } }
+}
+
+const formatTaskOutput = (out: unknown): string => {
+  if (out === undefined || out === null) return ''
+  if (isObject(out) && typeof out['stdout'] === 'string') {
+    const stdout = str(out['stdout']).trimEnd()
+    const stderr = str(out['stderr']).trimEnd()
+    return [stdout, stderr !== '' ? `[stderr] ${stderr}` : ''].filter(Boolean).join('\n')
+  }
+  if (isObject(out) && typeof out['content'] === 'string') {
+    return `${str(out['path'])} (${num(out['lines'])} lines, truncated=${bool(out['truncated'])})\n${str(out['content'])}`
+  }
+  if (isObject(out)) {
+    for (const field of ['matches', 'files'] as const) {
+      if (Array.isArray(out[field])) {
+        const list = strList(out[field])
+        const head = `count=${num(out['count'])}${out['truncated'] !== undefined ? ` truncated=${bool(out['truncated'])}` : ''}`
+        return list.length > 0 ? `${head}\n${list.join('\n')}` : head
+      }
+    }
+  }
+  return JSON.stringify(out)
 }
 
 export const formatGoroutinesDoc = (doc: JsonObject): string => {
@@ -169,6 +211,15 @@ export const formatGoroutinesDoc = (doc: JsonObject): string => {
   const formatted = strList(doc['formatted'])
   const lint = strList(doc['lint'])
   const head = [`goroutines: status=${str(doc['status'], 'unknown')} tasks=${tasks.length} duration_ms=${num(doc['duration_ms'])}`]
+  const desc = str(doc['description'])
+  if (desc !== '') head.push(`description=${JSON.stringify(desc)}`)
+  if (num(doc['scaled']) > 0 && num(doc['limit_max']) > 0) head.push(`limit=${num(doc['limit_final'])}/${num(doc['limit_max'])}`)
+  const futureId = str(doc['future_id'])
+  if (futureId !== '') head.push(`future_id=${futureId}`)
+  const metrics = isObject(doc['metrics']) ? doc['metrics'] : undefined
+  if (metrics !== undefined && tasks.length > 1) {
+    head.push(`parallelism=${num(metrics['parallelism']).toFixed(2)}x crit_ms=${num(metrics['critical_path_ms'])}`)
+  }
   if (formatted.length > 0) head.push(`formatted=${formatted.join(',')}`)
   const lines: string[] = [head.join(' ')]
   for (const t of tasks) {
@@ -177,15 +228,8 @@ export const formatGoroutinesDoc = (doc: JsonObject): string => {
     lines.push(`--- [${str(t['key'])}] status=${str(t['status'])}${attemptTag} (${num(t['duration_ms'])}ms) ---`)
     const err = str(t['error'])
     if (err !== '') lines.push(`error: ${err}`)
-    const out = t['output']
-    if (isObject(out) && typeof out['stdout'] === 'string') {
-      const stdout = str(out['stdout']).trimEnd()
-      const stderr = str(out['stderr']).trimEnd()
-      if (stdout !== '') lines.push(stdout)
-      if (stderr !== '') lines.push(`[stderr] ${stderr}`)
-    } else if (out !== undefined && out !== null) {
-      lines.push(JSON.stringify(out))
-    }
+    const rendered = formatTaskOutput(t['output'])
+    if (rendered !== '') lines.push(rendered)
   }
   if (lint.length > 0) lines.push(`[lint]\n${lint.join('\n')}`)
   return lines.join('\n')
@@ -196,8 +240,12 @@ export const executeGoroutines = async (
   body: JsonObject,
   timeoutMs: number,
 ): Promise<Result<string>> => {
+  const explicitCwd = str(body['cwd']).trim()
+  const cwd = explicitCwd !== '' ? explicitCwd : await sessionCwd(host)
+  const payload = cwd !== undefined && explicitCwd === '' ? { ...body, cwd } : body
   const doc = await runDocument(host, ['agents', 'codemode', '--goroutines', '-'], RESULT_SCHEMAS, {
-    stdin: JSON.stringify(body),
+    stdin: JSON.stringify(payload),
+    ...(cwd !== undefined ? { cwd } : {}),
     timeoutMs: timeoutMs + 10_000,
     allowNonZeroExit: true,
   })

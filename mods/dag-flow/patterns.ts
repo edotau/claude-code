@@ -29,5 +29,7 @@ export const formatPatternTag = (task: Record<string, unknown>): string => {
   const over = str(task['over'])
   if (over !== '') tags.push(`over:${over}`)
   if (typeof task['hedge_after_ms'] === 'number' && task['hedge_after_ms'] > 0) tags.push(`hedge:${task['hedge_after_ms']}ms`)
+  const locks = arr(task['locks']).map(v => str(v).trim()).filter(Boolean)
+  if (locks.length > 0) tags.push(`lock:${locks.join(',')}`)
   return tags.length > 0 ? ` [${tags.join(' ')}]` : ''
 }

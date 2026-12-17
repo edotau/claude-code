@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -77,6 +78,7 @@ type ConcurrentTask struct {
 	DedupeKey  string
 	Retries    int
 	RetryDelay time.Duration
+	Timeout    time.Duration
 	When       func(ConcurrentState) bool
 	Run        ConcurrentTaskFunc
 }
@@ -233,7 +235,7 @@ func initConcurrentBase(
 		Vars:    vars,
 		Outputs: outputs,
 		caps:    resolveConcurrentCaps(ctx, caps),
-		rt:      &concurrentRuntime{},
+		rt:      &concurrentRuntime{rootCtx: ctx},
 		dedupe:  &singleflight.Group{},
 	}
 }
@@ -329,7 +331,7 @@ func adaptConcurrentTask(key string, t ConcurrentTask, autoMem bool) GoroutineTa
 	}
 	remember := autoMem || t.Remember
 	fn, hedgeFn := t.Run, t.HedgeRun
-	hedgeAfter, dedupeKey := t.HedgeAfter, strings.TrimSpace(t.DedupeKey)
+	hedgeAfter, dedupeKey, taskTimeout := t.HedgeAfter, strings.TrimSpace(t.DedupeKey), t.Timeout
 	return GoroutineTask[ConcurrentState]{
 		Key:        key,
 		After:      after,
@@ -346,6 +348,11 @@ func adaptConcurrentTask(key string, t ConcurrentTask, autoMem bool) GoroutineTa
 		RetryDelay: t.RetryDelay,
 		When:       t.When,
 		Workflow: FuncWorkflow(key, func(ctx context.Context, st ConcurrentState) (ConcurrentState, error) {
+			if taskTimeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, taskTimeout)
+				defer cancel()
+			}
 			deps := snapshotConcurrentDeps(st, after)
 			in := ConcurrentTaskInput{Key: key, Vars: st.Vars, Deps: deps, Caps: st.caps}
 			out, hedged, deduped, err := execConcurrentLeaf(ctx, st, dedupeKey, hedgeAfter, fn, hedgeFn, in)
@@ -373,10 +380,36 @@ func snapshotConcurrentDeps(st ConcurrentState, after []string) map[string]any {
 	}
 	for _, dep := range after {
 		if val, ok := st.Outputs[dep]; ok {
-			deps[dep] = val
+			deps[dep] = cloneConcurrentValue(val)
 		}
 	}
 	return deps
+}
+
+type dedupeOutcome struct {
+	val    any
+	hedged bool
+}
+
+func cloneConcurrentValue(v any) any {
+	switch cur := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(cur))
+		for k, val := range cur {
+			out[k] = cloneConcurrentValue(val)
+		}
+		return out
+	case []any:
+		out := make([]any, len(cur))
+		for i, val := range cur {
+			out[i] = cloneConcurrentValue(val)
+		}
+		return out
+	case []string:
+		return slices.Clone(cur)
+	default:
+		return v
+	}
 }
 
 func execConcurrentLeaf(
@@ -384,27 +417,55 @@ func execConcurrentLeaf(
 	fn, hedgeFn ConcurrentTaskFunc, in ConcurrentTaskInput,
 ) (out any, hedged, deduped bool, err error) {
 	if dedupeKey != "" && st.dedupe != nil {
-		ran := false
-		val, serr, shared := st.dedupe.Do(dedupeKey, func() (any, error) {
-			ran = true
-			v, h, e := runHedgedFunc(ctx, hedgeAfter, fn, hedgeFn, in)
-			if h && st.rt != nil {
-				st.rt.hedgedWins.Add(1)
-			}
-			hedged = h
-			return v, e
-		})
-		if shared && !ran && st.rt != nil {
-			st.rt.dedupeHits.Add(1)
-			deduped = true
-		}
-		return val, hedged, deduped, serr
+		return execDedupedLeaf(ctx, st, dedupeKey, hedgeAfter, fn, hedgeFn, in)
 	}
 	val, h, err := runHedgedFunc(ctx, hedgeAfter, fn, hedgeFn, in)
 	if h && st.rt != nil {
 		st.rt.hedgedWins.Add(1)
 	}
 	return val, h, false, err
+}
+
+func execDedupedLeaf(
+	ctx context.Context, st ConcurrentState, dedupeKey string, hedgeAfter time.Duration,
+	fn, hedgeFn ConcurrentTaskFunc, in ConcurrentTaskInput,
+) (out any, hedged, deduped bool, err error) {
+	var flight *dedupeFlight
+	flightCtx := context.WithoutCancel(ctx)
+	if st.rt != nil {
+		flight, flightCtx = st.rt.acquireFlight(dedupeKey, ctx)
+	}
+	var leader atomic.Bool
+	ch := st.dedupe.DoChan(dedupeKey, func() (any, error) {
+		leader.Store(true)
+		if st.rt != nil {
+			defer st.rt.releaseFlight(dedupeKey, flight, true)
+		}
+		v, h, e := runHedgedFunc(flightCtx, hedgeAfter, fn, hedgeFn, in)
+		if h && st.rt != nil {
+			st.rt.hedgedWins.Add(1)
+		}
+		return dedupeOutcome{val: v, hedged: h}, e
+	})
+	select {
+	case <-ctx.Done():
+		if st.rt != nil {
+			st.rt.releaseFlight(dedupeKey, flight, false)
+		}
+		return nil, false, false, ctx.Err()
+	case res := <-ch:
+		if !leader.Load() && st.rt != nil {
+			st.rt.releaseFlight(dedupeKey, flight, false)
+		}
+		if res.Shared && !leader.Load() {
+			deduped = true
+			if st.rt != nil {
+				st.rt.dedupeHits.Add(1)
+			}
+		}
+		got, _ := res.Val.(dedupeOutcome)
+		return cloneConcurrentValue(got.val), got.hedged, deduped, res.Err
+	}
 }
 
 func rememberConcurrentOutput(ctx context.Context, caps *HandlerCapabilities, key string, out any) {

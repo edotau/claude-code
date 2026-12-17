@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/dispatch/codemode"
 	"github.com/edotau/claude-code/internal/gateway"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	toolmcp "github.com/edotau/claude-code/internal/tools/mcp"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -65,11 +67,15 @@ func runAgentsCodemode(ctx context.Context, args []string, streams verb.IO) int 
 	storeKey := fs.String("store", "", "store a JSON value in the active codemode session KV")
 	loadKey := fs.String("load", "", "load a JSON value from the active codemode session KV")
 	goroutinesSpec := fs.String("goroutines", "", "run a single-agent concurrent goroutines DAG from JSON, @path, or -")
+	goroutinesWorker := fs.String("goroutines-worker", "", "internal detached goroutines worker id")
 	swarmSpec := fs.String("swarm", "", "run a batch Pi swarm from JSON, @path, or - (stdin)")
 	swarmStatus := fs.Bool("swarm-status", false, "list persisted child leaves for the current or named parent dispatch")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(agentsCodemodeLn))
 	if code != -1 {
 		return code
+	}
+	if *goroutinesWorker != "" {
+		return runCodemodeGoroutinesWorker(ctx, *goroutinesWorker, streams)
 	}
 	if *goroutinesSpec != "" {
 		return runCodemodeGoroutines(ctx, *goroutinesSpec, streams)
@@ -252,9 +258,15 @@ func runCodemodeGoroutines(ctx context.Context, spec string, streams verb.IO) in
 		return verb.ExitOK
 	}
 	cwd, _ := os.Getwd()
+	if strings.TrimSpace(req.Cwd) == "" {
+		req.Cwd = cwd
+	}
 	opts := codemodeOptions()
-	hub := codemode.NewHub(codemode.LoadServers(ctx, cwd, nil, opts), nil, toolmcp.ManagerConfig{}, opts)
+	hub := codemode.NewHub(codemode.LoadServers(ctx, req.Cwd, nil, opts), nil, toolmcp.ManagerConfig{}, opts)
 	defer func() { _ = hub.Close() }()
+	if req.Detach && strings.TrimSpace(req.AwaitID) == "" {
+		return startDetachedCLIGoroutines(req, hub, streams)
+	}
 	rep, err := hub.PreviewGoroutines(ctx, req)
 	if err != nil {
 		return verb.FailRuntime(streams, name, err)
@@ -264,6 +276,39 @@ func runCodemodeGoroutines(ctx context.Context, spec string, streams verb.IO) in
 	}
 	if rep.Status == status.WorkFailed {
 		return verb.ExitRuntime
+	}
+	return verb.ExitOK
+}
+
+func startDetachedCLIGoroutines(req codemode.GoroutinesRequest, hub *codemode.Hub, streams verb.IO) int {
+	const name = "agents codemode --goroutines"
+	id, _, initRes, err := codemode.PrepareDetachedCLI(req, hub)
+	if err != nil {
+		return verb.FailRuntime(streams, name, err)
+	}
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		return verb.FailRuntime(streams, name, fmt.Errorf("locate executable: %w", err))
+	}
+	cmd := exec.Command(exe, "agents", "codemode", "--goroutines-worker", id)
+	cmd.Dir = req.Cwd
+	cmd.Env = os.Environ()
+	proc.PrepareDetached(cmd)
+	if err := cmd.Start(); err != nil {
+		return verb.FailRuntime(streams, name, fmt.Errorf("start detached worker: %w", err))
+	}
+	codemode.RecordDetachedWorkerPID(id, cmd.Process.Pid)
+	_ = cmd.Process.Release()
+	return verb.WriteJSONExit(streams, initRes)
+}
+
+func runCodemodeGoroutinesWorker(ctx context.Context, id string, streams verb.IO) int {
+	cwd, _ := os.Getwd()
+	opts := codemodeOptions()
+	hub := codemode.NewHub(codemode.LoadServers(ctx, cwd, nil, opts), nil, toolmcp.ManagerConfig{}, opts)
+	defer func() { _ = hub.Close() }()
+	if err := codemode.RunDetachedWorker(ctx, id, hub); err != nil {
+		return verb.FailRuntime(streams, "agents codemode --goroutines-worker", err)
 	}
 	return verb.ExitOK
 }

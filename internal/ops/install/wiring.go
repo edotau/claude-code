@@ -16,13 +16,16 @@ import (
 	"github.com/edotau/claude-code/internal/platform/shell"
 )
 
-// hookWiring is what settings.json and the hook binary disagree on: declared events missing, unused event keys.
+// hookWiring tracks settings.json vs hook binary disagreements: missing, unused, or narrow matchers.
 type hookWiring struct {
 	missing []string
 	unused  []string
+	narrow  []string
 }
 
-func (w hookWiring) clean() bool { return len(w.missing) == 0 && len(w.unused) == 0 }
+func (w hookWiring) clean() bool {
+	return len(w.missing) == 0 && len(w.unused) == 0 && len(w.narrow) == 0
+}
 
 // findings words what is open, one string per kind; none when the wiring is clean.
 func (w hookWiring) findings() []string {
@@ -33,16 +36,26 @@ func (w hookWiring) findings() []string {
 	if len(w.unused) > 0 {
 		parts = append(parts, "unused hook entry under: "+strings.Join(w.unused, ", "))
 	}
+	if len(w.narrow) > 0 {
+		parts = append(parts, "narrow hook matcher under: "+strings.Join(w.narrow, ", "))
+	}
 	return parts
 }
 
 func (w hookWiring) report() string { return strings.Join(w.findings(), "; ") }
 
-// hookCatalog asks the installed hook binary which events its modules declare; ok is false without the binary.
+// hookCatalog asks the installed hook binary for its full catalog (--describe), falling back to --events.
 func hookCatalog(ctx context.Context, o Options) (event.HookCatalog, bool) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, o.installedPath("hookd"), "--events").Output()
+	bin := o.installedPath("hookd")
+	if out, err := exec.CommandContext(ctx, bin, "--describe").Output(); err == nil {
+		var cat event.HookCatalog
+		if json.Unmarshal(out, &cat) == nil && len(cat.Events) > 0 {
+			return cat, true
+		}
+	}
+	out, err := exec.CommandContext(ctx, bin, "--events").Output()
 	cat := event.HookCatalog{Schema: event.HookCatalogSchema}
 	for name := range strings.FieldsSeq(string(out)) {
 		cat.Events = append(cat.Events, event.CatalogEvent{Event: event.HookEvent(name)})
@@ -63,6 +76,9 @@ func wiringOf(cat event.HookCatalog, raw []byte, binary string) hookWiring {
 			w.missing = append(w.missing, issue.Event)
 		case issue.Kind == event.WiringUndeclared && !slices.Contains(w.unused, issue.Event):
 			w.unused = append(w.unused, issue.Event)
+		case issue.Kind == event.WiringMatcher && (issue.Event == string(event.PreToolUse) || issue.Event == string(event.PostToolUse)) &&
+			!slices.Contains(w.narrow, issue.Event):
+			w.narrow = append(w.narrow, issue.Event)
 		}
 	}
 	return w
@@ -121,6 +137,9 @@ func writeHooks(o Options, s *Step, target string, edited []byte, before, after 
 	if removed := without(before.unused, after.unused); len(removed) > 0 {
 		parts = append(parts, "unused hook entries removed: "+strings.Join(removed, ", "))
 	}
+	if widened := without(before.narrow, after.narrow); len(widened) > 0 {
+		parts = append(parts, "hook matchers widened: "+strings.Join(widened, ", "))
+	}
 	parts = append(parts, after.findings()...)
 	s.Status, s.Bytes, s.Open = Replaced, int64(len(edited)), after.findings()
 	s.Reason = strings.Join(append(parts, "backup: "+backup), "; ")
@@ -146,6 +165,15 @@ func editHooks(raw []byte, cat event.HookCatalog, w hookWiring, hook string) ([]
 	}
 	for _, key := range w.unused {
 		if doc, err = doc.drop(key, stale); err != nil {
+			return raw, err
+		}
+	}
+	for _, key := range w.narrow {
+		runsEvent := func(command string) bool {
+			arg, runs := event.SettingsHook{Command: command}.EventArg(filepath.Base(hook))
+			return runs && arg == key
+		}
+		if doc, err = doc.widen(key, runsEvent); err != nil {
 			return raw, err
 		}
 	}

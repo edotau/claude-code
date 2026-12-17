@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	graphserve "github.com/edotau/claude-code/internal/tools/codegraph/serve"
 	toolmcp "github.com/edotau/claude-code/internal/tools/mcp"
 	"github.com/edotau/claude-code/internal/tools/shellwrap"
+	"github.com/edotau/claude-code/internal/workflow"
 )
 
 const (
@@ -40,6 +42,7 @@ type ScriptRequest struct {
 	Schema    int    `json:"schema"`
 	Language  string `json:"language"`
 	Script    string `json:"script"`
+	Cwd       string `json:"cwd,omitempty"`
 	ReadOnly  bool   `json:"read_only,omitempty"`
 	TimeoutMS int    `json:"timeout_ms"`
 }
@@ -84,6 +87,14 @@ func execScriptWithEnv(ctx context.Context, req ScriptRequest, extraEnv []string
 	return execScriptRaw(ctx, req, extraEnv, !req.ReadOnly)
 }
 
+func effectiveCwd(raw string) string {
+	if s := strings.TrimSpace(raw); s != "" {
+		return filepath.Clean(s)
+	}
+	cwd, _ := os.Getwd()
+	return cwd
+}
+
 func execScriptRaw(ctx context.Context, req ScriptRequest, extraEnv []string, polish bool) (ScriptResult, error) {
 	if req.Schema != 0 && req.Schema != ScriptSchema {
 		return ScriptResult{}, fmt.Errorf("want script schema %d, got %d", ScriptSchema, req.Schema)
@@ -99,8 +110,15 @@ func execScriptRaw(ctx context.Context, req ScriptRequest, extraEnv []string, po
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	cwd := effectiveCwd(req.Cwd)
+	if polish && cwd != "" {
+		release, err := acquireProcessLocks(runCtx, cwd, []string{"."})
+		if err != nil {
+			return ScriptResult{}, err
+		}
+		defer release()
+	}
 	started := time.Now()
-	cwd, _ := os.Getwd()
 	env := append(os.Environ(), Env+"=on")
 	if len(extraEnv) > 0 {
 		env = append(env, extraEnv...)
@@ -110,23 +128,30 @@ func execScriptRaw(ctx context.Context, req ScriptRequest, extraEnv []string, po
 		err error
 	)
 	if lang == "go" {
-		res, err = runGoScript(runCtx, req.Script, env)
+		res, err = runGoScript(runCtx, cwd, req.Script, env)
 	} else {
-		res, err = proc.Run(runCtx, proc.Spec{Name: interp[0], Args: []string{interp[1], req.Script}, Env: env})
+		res, err = proc.Run(runCtx, proc.Spec{Dir: cwd, Name: interp[0], Args: []string{interp[1], req.Script}, Env: env})
 	}
 	out := buildScriptResult(runCtx, res, err, timeout, time.Since(started))
 	if out.Truncated {
 		out.SpillPath = spillTruncatedScript(ctx, lang, res.Stdout, res.Stderr)
 	}
 	if polish && out.ExitCode == 0 && cwd != "" {
-		out.Formatted, out.Lint = polishTouched(ctx, cwd, started)
+		out.Formatted, out.Lint = polishTouchedScoped(ctx, cwd, started, nil)
 	}
 	return out, nil
 }
 
 // polishTouched formats and lints any repo files created or modified since started.
 func polishTouched(ctx context.Context, cwd string, since time.Time) ([]string, []string) {
+	return polishTouchedScoped(ctx, cwd, since, nil)
+}
+
+func polishTouchedScoped(ctx context.Context, cwd string, since time.Time, owned []string) ([]string, []string) {
 	root, touched := analyze.TouchedSince(ctx, cwd, since)
+	if len(owned) > 0 && !slices.Contains(owned, ".") {
+		touched = filterOwnedFiles(root, cwd, touched, owned)
+	}
 	if len(touched) == 0 {
 		return nil, nil
 	}
@@ -145,6 +170,26 @@ func polishTouched(ctx context.Context, cwd string, since time.Time) ([]string, 
 		}
 	}
 	return formatted, lint
+}
+
+func filterOwnedFiles(root, cwd string, touched, owned []string) []string {
+	var out []string
+	for _, abs := range touched {
+		relRoot := filepath.ToSlash(analyze.RelPath(root, abs))
+		relCwd := relRoot
+		if cwd != "" {
+			if r, err := filepath.Rel(cwd, abs); err == nil && !strings.HasPrefix(r, "..") {
+				relCwd = filepath.ToSlash(r)
+			}
+		}
+		for _, own := range owned {
+			if workflow.PathsOverlap(relRoot, own) || workflow.PathsOverlap(relCwd, own) {
+				out = append(out, abs)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // buildScriptResult caps streams and marks timeouts or failed interpreter starts (exit code <= 0) as errors.
@@ -170,7 +215,7 @@ func buildScriptResult(runCtx context.Context, res proc.Result, err error, timeo
 }
 
 // runGoScript compiles and executes a Go source file or snippet in a private temp directory.
-func runGoScript(ctx context.Context, src string, env []string) (proc.Result, error) {
+func runGoScript(ctx context.Context, cwd, src string, env []string) (proc.Result, error) {
 	dir, err := os.MkdirTemp("", "codemode-go-*")
 	if err != nil {
 		return proc.Result{}, fmt.Errorf("create go script dir: %w", err)
@@ -180,7 +225,7 @@ func runGoScript(ctx context.Context, src string, env []string) (proc.Result, er
 	if err := fsx.WriteAtomic(file, []byte(prepareGoSource(src)), 0o600); err != nil {
 		return proc.Result{}, fmt.Errorf("write go script: %w", err)
 	}
-	return proc.Run(ctx, proc.Spec{Name: "go", Args: []string{"run", file}, Env: env})
+	return proc.Run(ctx, proc.Spec{Dir: cwd, Name: "go", Args: []string{"run", file}, Env: env})
 }
 
 // prepareGoSource accepts a full Go file, a main-body snippet with imports, or bare statements using fmt.
@@ -247,6 +292,7 @@ func formatScriptResult(r ScriptResult) string {
 type mcpRunScriptArgs struct {
 	Language  string `json:"language,omitempty" jsonschema:"Interpreter: bash (default), sh, python, javascript, or go"`
 	Script    string `json:"script" jsonschema:"Script source to execute; print only the output you need"`
+	Cwd       string `json:"cwd,omitempty" jsonschema:"Optional working directory (defaults to session cwd)"`
 	ReadOnly  bool   `json:"read_only,omitempty" jsonschema:"True when the script makes no file edits (skips post-run repo mtime walk and lint)"`
 	TimeoutMS int    `json:"timeout_ms,omitempty" jsonschema:"Wall-clock limit in milliseconds (default 120000, max 600000)"`
 }
@@ -310,7 +356,7 @@ func registerRunTool(s *mcp.Server, hub *Hub) {
 			return nil, ScriptResult{}, err
 		}
 		res, err := execScriptWithEnv(ctx, ScriptRequest{
-			Schema: ScriptSchema, Language: in.Language, Script: in.Script, ReadOnly: in.ReadOnly, TimeoutMS: in.TimeoutMS,
+			Schema: ScriptSchema, Language: in.Language, Script: in.Script, Cwd: in.Cwd, ReadOnly: in.ReadOnly, TimeoutMS: in.TimeoutMS,
 		}, extraEnv)
 		if err != nil {
 			return nil, ScriptResult{}, err

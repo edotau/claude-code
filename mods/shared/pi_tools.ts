@@ -73,6 +73,7 @@ export const GOROUTINES_TASK_SCHEMA = schema(
     after: strs('Upstream task keys to wait for'),
     owns: strs('Write paths; conflicting tasks serialize'),
     reads: strs('Read paths; shared with readers, serialized around writers'),
+    locks: strs('Named exclusive mutex keys; tasks sharing a lock serialize'),
     read_only: bool('True when the task makes no file edits'),
     speculate: { type: 'boolean' },
     language: { type: 'string', ...LANGUAGES },
@@ -185,10 +186,10 @@ const SEARCH_SPECS: readonly PiToolSpec[] = [
 /** What run_goroutines does and when to use it, shared by the mod's tool and the Pi tool. */
 export const GOROUTINES_DESCRIPTION =
   'Run 2+ independent reads, searches, slices, checks or disjoint-file steps together as goroutines in this single ' +
-  'agent, with no subagent. Each task has a key, optional after/owns, and one of read, grep, glob, select, slice, ' +
-  'script (upstream outputs in CODEMODE_DEPS), call or prompt. Patterns: race_group+first_k for the first answer, ' +
+  'agent, with no subagent. Each task has a key, optional after/owns/reads/locks, and one of read, grep, glob, select, ' +
+  'slice, script (upstream outputs in CODEMODE_DEPS), call or prompt. Patterns: race_group+first_k for the first answer, ' +
   'over+select for map-reduce, hedge_after_ms or trigger_rule one_failed_eager for slow tasks, trigger_rule quorum ' +
-  'for K-of-N checks, reads/owns path leases, dedupe_key and pool_limits.'
+  'for K-of-N checks, reads/owns RW path leases, named locks mutexes, dedupe_key and pool_limits.'
 
 const EXEC_SPECS: readonly PiToolSpec[] = [
   {

@@ -15,10 +15,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
-	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 )
 
@@ -26,8 +24,6 @@ const (
 	defaultReadMaxBytes = 32 << 10
 	defaultGrepLimit    = 50
 	defaultGlobLimit    = 200
-	maxDetachedFutures  = 16
-	futureTTL           = 10 * time.Minute
 )
 
 // GoroutineReadSpec performs a zero-fork bounded file or line-range read inside run_goroutines.
@@ -62,7 +58,23 @@ type GoroutineSelectSpec struct {
 	NonEmpty bool     `json:"non_empty,omitempty" jsonschema:"Drop empty strings, nil values, and empty slices"`
 }
 
-func execGoroutineRead(sp GoroutineReadSpec, item any) (any, error) {
+func resolveInCwd(cwd, p string) string {
+	if p == "" || filepath.IsAbs(p) || cwd == "" {
+		return p
+	}
+	return filepath.Join(cwd, p)
+}
+
+func displayInCwd(cwd, p string, keepRel bool) string {
+	if keepRel && cwd != "" {
+		if rel, err := filepath.Rel(cwd, p); err == nil && !strings.HasPrefix(rel, "..") {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return filepath.ToSlash(p)
+}
+
+func execGoroutineRead(cwd string, sp GoroutineReadSpec, item any) (any, error) {
 	path := strings.TrimSpace(sp.Path)
 	if path == "" || path == "$item" {
 		path = scalarItemString(item)
@@ -70,7 +82,7 @@ func execGoroutineRead(sp GoroutineReadSpec, item any) (any, error) {
 	if path == "" {
 		return nil, errors.New("read task requires a non-empty path")
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(resolveInCwd(cwd, path))
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +119,7 @@ func sliceReadLines(body string, startLine, endLine int) (string, int) {
 	return strings.Join(lines[lo:hi], "\n"), len(lines)
 }
 
-func execGoroutineGrep(ctx context.Context, sp GoroutineGrepSpec, item any) (any, error) {
+func execGoroutineGrep(ctx context.Context, cwd string, sp GoroutineGrepSpec, item any) (any, error) {
 	pat := strings.TrimSpace(sp.Pattern)
 	if pat == "" {
 		return nil, errors.New("grep task requires a non-empty pattern")
@@ -135,7 +147,7 @@ func execGoroutineGrep(ctx context.Context, sp GoroutineGrepSpec, item any) (any
 	if scanLimit < int(^uint(0)>>1) {
 		scanLimit++
 	}
-	matches, err := collectGrepMatches(ctx, roots, pat, re, scanLimit)
+	matches, err := collectGrepMatches(ctx, cwd, roots, pat, re, scanLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -148,10 +160,12 @@ func execGoroutineGrep(ctx context.Context, sp GoroutineGrepSpec, item any) (any
 	return result, nil
 }
 
-func collectGrepMatches(ctx context.Context, roots []string, pat string, re *regexp.Regexp, limit int) ([]string, error) {
+func collectGrepMatches(ctx context.Context, cwd string, roots []string, pat string, re *regexp.Regexp, limit int) ([]string, error) {
 	var out []string
 	buf := make([]byte, 0, 16<<10)
-	for _, root := range roots {
+	for _, rawRoot := range roots {
+		keepRel := !filepath.IsAbs(rawRoot)
+		root := resolveInCwd(cwd, rawRoot)
 		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, werr error) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -168,7 +182,7 @@ func collectGrepMatches(ctx context.Context, roots []string, pat string, re *reg
 			if len(out) >= limit {
 				return fs.SkipAll
 			}
-			out = scanFileMatches(p, pat, re, limit, out, buf)
+			out = scanFileMatches(p, displayInCwd(cwd, p, keepRel), pat, re, limit, out, buf)
 			return nil
 		})
 		if err != nil && !errors.Is(err, fs.SkipAll) {
@@ -181,7 +195,7 @@ func collectGrepMatches(ctx context.Context, roots []string, pat string, re *reg
 	return out, nil
 }
 
-func scanFileMatches(path, pat string, re *regexp.Regexp, limit int, out []string, buf []byte) []string {
+func scanFileMatches(path, label, pat string, re *regexp.Regexp, limit int, out []string, buf []byte) []string {
 	f, err := os.Open(path)
 	if err != nil {
 		return out
@@ -195,18 +209,20 @@ func scanFileMatches(path, pat string, re *regexp.Regexp, limit int, out []strin
 		line := sc.Text()
 		matched := (re != nil && re.MatchString(line)) || (re == nil && strings.Contains(line, pat))
 		if matched {
-			out = append(out, fmt.Sprintf("%s:%d:%s", filepath.ToSlash(path), lineNo, strings.TrimSpace(line)))
+			out = append(out, fmt.Sprintf("%s:%d:%s", label, lineNo, strings.TrimSpace(line)))
 		}
 	}
 	return out
 }
 
-func execGoroutineGlob(ctx context.Context, sp GoroutineGlobSpec) (any, error) {
+func execGoroutineGlob(ctx context.Context, cwd string, sp GoroutineGlobSpec) (any, error) {
 	pat := strings.TrimSpace(sp.Pattern)
 	if pat == "" {
 		return nil, errors.New("glob task requires a non-empty pattern")
 	}
-	root := cmp.Or(strings.TrimSpace(sp.Path), ".")
+	rawRoot := cmp.Or(strings.TrimSpace(sp.Path), ".")
+	keepRel := !filepath.IsAbs(rawRoot)
+	root := resolveInCwd(cwd, rawRoot)
 	limit := sp.Limit
 	if limit <= 0 {
 		limit = defaultGlobLimit
@@ -229,9 +245,8 @@ func execGoroutineGlob(ctx context.Context, sp GoroutineGlobSpec) (any, error) {
 		if rerr != nil {
 			rel = p
 		}
-		relSlash := filepath.ToSlash(rel)
-		if matchGlobPath(pat, relSlash) {
-			files = append(files, filepath.ToSlash(p))
+		if matchGlobPath(pat, filepath.ToSlash(rel)) {
+			files = append(files, displayInCwd(cwd, p, keepRel))
 			if len(files) >= limit {
 				return fs.SkipAll
 			}
@@ -492,93 +507,4 @@ func autoDedupeKey(sp GoroutinesTaskSpec) string {
 	}
 	sum := sha256.Sum256(raw)
 	return "auto:" + hex.EncodeToString(sum[:8])
-}
-
-type goroutineFuture struct {
-	id        string
-	done      chan struct{}
-	res       GoroutinesResult
-	err       error
-	createdAt time.Time
-}
-
-func (h *Hub) startDetachedGoroutines(ctx context.Context, req GoroutinesRequest) (GoroutinesResult, error) {
-	req.Detach = false
-	bgCtx := context.WithoutCancel(ctx)
-	timeout := scriptMaxTimeout
-	if req.TimeoutMS > 0 {
-		timeout = min(time.Duration(req.TimeoutMS)*time.Millisecond, scriptMaxTimeout)
-	}
-	h.mu.Lock()
-	if h.futures == nil {
-		h.futures = make(map[string]*goroutineFuture)
-	}
-	h.pruneExpiredFuturesLocked(time.Now())
-	h.futureSeq++
-	id := fmt.Sprintf("fut-%d-%d", time.Now().UnixMilli(), h.futureSeq)
-	fut := &goroutineFuture{id: id, done: make(chan struct{}), createdAt: time.Now()}
-	h.futures[id] = fut
-	h.mu.Unlock()
-	go func() {
-		runCtx, cancel := context.WithTimeout(bgCtx, timeout)
-		defer cancel()
-		fut.res, fut.err = h.ExecGoroutines(runCtx, req)
-		close(fut.done)
-	}()
-	return GoroutinesResult{
-		Schema: ScriptSchema, Status: status.WorkRunning, FutureID: id, Description: strings.TrimSpace(req.Description),
-	}, nil
-}
-
-func (h *Hub) awaitDetachedGoroutines(ctx context.Context, id string, timeoutMS int) (GoroutinesResult, error) {
-	h.mu.Lock()
-	fut := h.futures[strings.TrimSpace(id)]
-	h.mu.Unlock()
-	if fut == nil {
-		return GoroutinesResult{}, fmt.Errorf("unknown or expired future_id %q", id)
-	}
-	waitCtx := ctx
-	if timeoutMS > 0 {
-		var cancel context.CancelFunc
-		waitCtx, cancel = context.WithTimeout(ctx, min(time.Duration(timeoutMS)*time.Millisecond, scriptMaxTimeout))
-		defer cancel()
-	}
-	select {
-	case <-fut.done:
-		res := fut.res
-		res.FutureID = fut.id
-		return res, fut.err
-	case <-waitCtx.Done():
-		return GoroutinesResult{}, waitCtx.Err()
-	}
-}
-
-// pruneExpiredFuturesLocked drops finished results, the oldest first past the cap; a running one is never dropped.
-func (h *Hub) pruneExpiredFuturesLocked(now time.Time) {
-	for id, fut := range h.futures {
-		select {
-		case <-fut.done:
-			if now.Sub(fut.createdAt) > futureTTL {
-				delete(h.futures, id)
-			}
-		default:
-		}
-	}
-	for len(h.futures) >= maxDetachedFutures {
-		var oldestDoneID string
-		var oldestDoneAt time.Time
-		for id, fut := range h.futures {
-			select {
-			case <-fut.done:
-				if oldestDoneID == "" || fut.createdAt.Before(oldestDoneAt) {
-					oldestDoneID, oldestDoneAt = id, fut.createdAt
-				}
-			default:
-			}
-		}
-		if oldestDoneID == "" {
-			return
-		}
-		delete(h.futures, oldestDoneID)
-	}
 }

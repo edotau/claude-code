@@ -16,6 +16,7 @@ import (
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/ids"
@@ -80,8 +81,13 @@ type upstreamConn struct {
 
 // Hub lazily connects upstream MCP servers, serves a loopback RPC bridge, and keeps session KV state.
 type Hub struct {
-	mgr  *mcp.Manager
-	opts Options
+	mgr      *mcp.Manager
+	opts     Options
+	leases   *leaseTable
+	sf       singleflight.Group
+	bgCtx    context.Context
+	bgCancel context.CancelFunc
+	bgWG     sync.WaitGroup
 
 	mu        sync.Mutex
 	conns     map[string]*upstreamConn
@@ -92,7 +98,6 @@ type Hub struct {
 	rpcSrv    *http.Server
 	helperDir string
 	futures   map[string]*goroutineFuture
-	futureSeq int64
 }
 
 // NewHub builds a Meta-MCP bridge hub from upstream server configs, filtering out recursive self-mounts.
@@ -112,7 +117,11 @@ func NewHub(cfgs map[string]mcp.ServerConfig, connect mcp.ConnectFunc, cfg mcp.M
 		clean[short] = cfg
 	}
 	mgr := mcp.NewManager(clean, connect, cfg)
-	return &Hub{mgr: mgr, opts: opts, conns: map[string]*upstreamConn{}, kv: map[string]json.RawMessage{}}
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	return &Hub{
+		mgr: mgr, opts: opts, leases: newLeaseTable(), bgCtx: bgCtx, bgCancel: bgCancel,
+		conns: map[string]*upstreamConn{}, kv: map[string]json.RawMessage{},
+	}
 }
 
 // LoadServers collects configured MCP servers from capabilities and .mcp.json files, skipping codemode itself.
@@ -158,8 +167,12 @@ func isSelfServer(name string, cfg mcp.ServerConfig) bool {
 	return slices.Contains(cfg.Args, "codemode") && (slices.Contains(cfg.Args, "--mcp") || slices.Contains(cfg.Args, "mcp"))
 }
 
-// Close tears down the loopback RPC server, helper files, and every connected upstream MCP session.
+// Close tears down detached futures, the loopback RPC server, helper files, and every connected upstream MCP session.
 func (h *Hub) Close() error {
+	if h.bgCancel != nil {
+		h.bgCancel()
+	}
+	h.waitDetached(2 * time.Second)
 	h.mu.Lock()
 	srv, helperDir := h.rpcSrv, h.helperDir
 	h.rpcSrv, h.helperDir, h.conns = nil, "", map[string]*upstreamConn{}
@@ -178,6 +191,20 @@ func (h *Hub) Close() error {
 	return errors.Join(errs...)
 }
 
+func (h *Hub) waitDetached(grace time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		h.bgWG.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
+}
+
 // ServerNames returns configured upstream server names, optionally filtered to one name.
 func (h *Hub) ServerNames(filter string) []string {
 	if f := strings.TrimPrefix(strings.TrimSpace(filter), "mcp:"); f != "" {
@@ -189,7 +216,7 @@ func (h *Hub) ServerNames(filter string) []string {
 	return h.mgr.Names()
 }
 
-// ensureServer returns one upstream server's tool index, built when the manager first connects it.
+// ensureServer returns one upstream server's tool index, coalescing concurrent cold connects via singleflight.
 func (h *Hub) ensureServer(ctx context.Context, name string) (*upstreamConn, error) {
 	name = strings.TrimPrefix(strings.TrimSpace(name), "mcp:")
 	h.mu.Lock()
@@ -198,18 +225,40 @@ func (h *Hub) ensureServer(ctx context.Context, name string) (*upstreamConn, err
 	if ok {
 		return c, nil
 	}
-	srv, err := h.mgr.Server(ctx, name)
-	if err != nil {
-		return nil, err
+	ch := h.sf.DoChan(name, func() (any, error) {
+		h.mu.Lock()
+		existing, ok := h.conns[name]
+		h.mu.Unlock()
+		if ok {
+			return existing, nil
+		}
+		base := h.bgCtx
+		if base == nil {
+			base = context.WithoutCancel(ctx)
+		}
+		srv, err := h.mgr.Server(base, name)
+		if err != nil {
+			return nil, err
+		}
+		built := buildUpstreamConn(name, srv.Tools, h.mgr.Config())
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if cur, ok := h.conns[name]; ok {
+			return cur, nil
+		}
+		h.conns[name] = built
+		return built, nil
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		conn, _ := res.Val.(*upstreamConn)
+		return conn, nil
 	}
-	c = buildUpstreamConn(name, srv.Tools, h.mgr.Config())
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if existing, ok := h.conns[name]; ok {
-		return existing, nil
-	}
-	h.conns[name] = c
-	return c, nil
 }
 
 func buildUpstreamConn(server string, tools []capability.FunctionTool, cfg mcp.ManagerConfig) *upstreamConn {

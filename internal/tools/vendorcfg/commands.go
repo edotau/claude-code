@@ -131,10 +131,10 @@ var harnessCommands = []HarnessCommand{
 		Description:  "Show goroutines patterns (single agent) or preview a codegraph split, workflow or plan (subagent)",
 		ArgumentHint: "[patterns | split <path>... | workflow [<skill>] | plan <file>]",
 		Body: "Run the requested goroutines dag flow, single agent or subagent, for `$ARGUMENTS`:\n\n" +
-			"- `patterns` (or empty): summarize the single agent `harness` MCP `run_goroutines` patterns (zero-fork `read`/`grep`/`glob`/`slice`/`select`, `race_group`+`first_k`, `over`+`select` map-reduce, `hedge_after_ms`+`one_failed_eager`, `trigger_rule: \"quorum\"`, `reads`/`owns` RW path leases, `dedupe_key: \"auto\"`, `pool_limits`, and `detach`/`await_id`).\n" +
+			"- `patterns` (or empty): summarize the single agent `harness` MCP `run_goroutines` patterns (zero-fork `read`/`grep`/`glob`/`slice`/`select`, `race_group`+`first_k`, `over`+`select` map-reduce, `hedge_after_ms`+`one_failed_eager`, `trigger_rule: \"quorum\"`, `reads`/`owns` RW path leases, named `locks` mutexes, `dedupe_key: \"auto\"`, `pool_limits`, and `detach`/`await_id`).\n" +
 			"- `split <path>...`: run `{{BIN}} graph split <path>...` to partition disjoint multi-package lanes.\n" +
-			"- `workflow [<skill>]`: run `{{BIN}} workflow list` (no skill) or `{{BIN}} workflow run --dry-run <skill>`.\n" +
-			"- `plan <file>`: run `{{BIN}} plan validate --dag <file>`.\n\n" +
+			"- `workflow [<skill>]`: run `{{BIN}} workflow inspect` (no skill) or `{{BIN}} workflow run --dry-run <skill>`.\n" +
+			"- `plan <file>`: run `{{BIN}} plan run --dry-run <file>`.\n\n" +
 			"Prefer single agent `harness` MCP `run_goroutines` whenever 2+ independent reads, searches, slices, or checks overlap.",
 	},
 }

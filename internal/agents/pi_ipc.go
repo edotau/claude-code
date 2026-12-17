@@ -73,12 +73,18 @@ func runPiTool(
 		if err := json.Unmarshal(args.Input, &req); err != nil {
 			return pi.IPCToolResult{Text: err.Error(), IsError: true}, nil
 		}
+		if req.Cwd == "" {
+			req.Cwd = args.Cwd
+		}
 		res, err := codemode.ExecScript(ctx, req)
 		return marshalPiToolJSON(res, err, res.ExitCode != 0)
 	case "run_goroutines":
 		var req codemode.GoroutinesRequest
 		if err := json.Unmarshal(args.Input, &req); err != nil {
 			return pi.IPCToolResult{Text: err.Error(), IsError: true}, nil
+		}
+		if req.Cwd == "" {
+			req.Cwd = args.Cwd
 		}
 		res, err := hub.PreviewGoroutines(ctx, req)
 		if err != nil {

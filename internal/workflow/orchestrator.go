@@ -564,9 +564,21 @@ func (e *dagExec[S]) currentLimit() int {
 	return e.limit
 }
 
+// ExclusiveLockPrefix marks named mutex keys in Owns so even read-only tasks serialize on shared locks.
+const ExclusiveLockPrefix = "lock:"
+
+func hasExclusiveLock(paths []string) bool {
+	for _, p := range paths {
+		if strings.HasPrefix(p, ExclusiveLockPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *dagExec[S]) ownsLocked(idx int, staged []int) bool {
 	cand := e.tasks[idx]
-	writes := !cand.ReadOnly && len(cand.Owns) > 0
+	writes := (!cand.ReadOnly && len(cand.Owns) > 0) || hasExclusiveLock(cand.Owns)
 	if !writes && len(cand.Reads) == 0 {
 		return false
 	}
@@ -586,8 +598,8 @@ func hasActiveConflict(states []uint8, staged []int, conflict func(int) bool) bo
 
 func (e *dagExec[S]) conflicts(otherIdx int, cand GoroutineTask[S]) bool {
 	other := e.tasks[otherIdx]
-	candWrites := !cand.ReadOnly && len(cand.Owns) > 0
-	otherWrites := !other.ReadOnly && len(other.Owns) > 0
+	candWrites := (!cand.ReadOnly && len(cand.Owns) > 0) || hasExclusiveLock(cand.Owns)
+	otherWrites := (!other.ReadOnly && len(other.Owns) > 0) || hasExclusiveLock(other.Owns)
 	if candWrites && otherWrites && ownsOverlap(other.Owns, cand.Owns) {
 		return true
 	}

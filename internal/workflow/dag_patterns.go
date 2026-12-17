@@ -28,10 +28,11 @@ type DAGMetrics struct {
 }
 
 type raceGroupState struct {
-	ctx    context.Context
-	cancel context.CancelCauseFunc
-	target int32
-	wins   atomic.Int32
+	ctx      context.Context
+	cancel   context.CancelCauseFunc
+	target   int32
+	explicit bool
+	wins     atomic.Int32
 }
 
 type raceCoordinator struct {
@@ -50,13 +51,14 @@ func newRaceCoordinator[S any](parent context.Context, tasks []GoroutineTask[S])
 		}
 		need := int32(max(1, t.FirstK))
 		if existing, ok := groups[name]; ok {
-			if t.FirstK > 0 && need < existing.target {
+			if t.FirstK > 0 && (!existing.explicit || need < existing.target) {
 				existing.target = need
+				existing.explicit = true
 			}
 			continue
 		}
 		gCtx, cancel := context.WithCancelCause(parent)
-		groups[name] = &raceGroupState{ctx: gCtx, cancel: cancel, target: need}
+		groups[name] = &raceGroupState{ctx: gCtx, cancel: cancel, target: need, explicit: t.FirstK > 0}
 	}
 	if len(groups) == 0 {
 		return nil
@@ -311,8 +313,68 @@ func roundMetric2(v float64) float64 {
 	return math.Round(v*100) / 100
 }
 
+type dedupeFlight struct {
+	ctx     context.Context
+	cancel  context.CancelFunc
+	waiters int
+	done    bool
+}
+
 type concurrentRuntime struct {
 	outMu      sync.RWMutex
+	rootCtx    context.Context
+	flightMu   sync.Mutex
+	flights    map[string]*dedupeFlight
 	dedupeHits atomic.Int32
 	hedgedWins atomic.Int32
+}
+
+func (rt *concurrentRuntime) acquireFlight(key string, fallback context.Context) (*dedupeFlight, context.Context) {
+	rt.flightMu.Lock()
+	defer rt.flightMu.Unlock()
+	if rt.flights == nil {
+		rt.flights = make(map[string]*dedupeFlight)
+	}
+	f := rt.flights[key]
+	if f == nil || f.done {
+		base := rt.rootCtx
+		if base == nil {
+			base = context.WithoutCancel(fallback)
+		}
+		ctx, cancel := context.WithCancel(base)
+		f = &dedupeFlight{ctx: ctx, cancel: cancel}
+		rt.flights[key] = f
+	}
+	f.waiters++
+	return f, f.ctx
+}
+
+func (rt *concurrentRuntime) releaseFlight(key string, f *dedupeFlight, finished bool) {
+	if f == nil {
+		return
+	}
+	rt.flightMu.Lock()
+	var cancel context.CancelFunc
+	if finished {
+		if !f.done {
+			f.done = true
+			cancel = f.cancel
+		}
+		if rt.flights[key] == f {
+			delete(rt.flights, key)
+		}
+	} else {
+		f.waiters--
+		if f.waiters <= 0 && !f.done {
+			f.done = true
+			cancel = f.cancel
+			if rt.flights[key] == f {
+				delete(rt.flights, key)
+			}
+		}
+	}
+	rt.flightMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }

@@ -63,6 +63,9 @@ func SyncAgentHarnessWith(root, binDir, backupDir, agentFilter string, dryRun bo
 	if matchAgent(filter, "opencode") {
 		steps = append(steps, syncOpencodePlanes(o, root, home, binDir, bin, dryRun)...)
 	}
+	if matchAgent(filter, "pi") {
+		steps = append(steps, syncPiExtension(o, root, dryRun)...)
+	}
 	steps = append(steps, retireCoworkerFiles(o, home, dryRun)...)
 	if filter == "all" {
 		steps = append(steps, syncGlobalShims(o, home, binDir, bin, dryRun)...)
@@ -108,6 +111,8 @@ func syncInstructions(o Options, root, home, filter string, dryRun bool) []Step 
 			func() []byte { return vendorcfg.ProjectInstruction("copilot", src) }},
 		{"pi", paths.PiDir(), filepath.Join(paths.PiDir(), "AGENTS.md"),
 			func() []byte { return vendorcfg.ProjectInstruction("pi", src) }},
+		{"qwen", filepath.Join(home, ".qwen"), filepath.Join(home, ".qwen", "QWEN.md"),
+			func() []byte { return vendorcfg.ProjectInstruction("qwen", src) }},
 	}
 	var steps []Step
 	for _, t := range targets {
@@ -358,6 +363,9 @@ func syncHarnessMCPs(o Options, home, bin, filter string, dryRun bool) []Step {
 		if s := syncAntigravityMCP(o, home, bin, dryRun); s != nil {
 			steps = append(steps, *s)
 		}
+		if s := syncGeminiCLIMCP(o, home, bin, dryRun); s != nil {
+			steps = append(steps, *s)
+		}
 	}
 	if matchAgent(filter, "codex") {
 		if s := syncCodexMCP(o, home, bin, dryRun); s != nil {
@@ -374,7 +382,92 @@ func syncHarnessMCPs(o Options, home, bin, filter string, dryRun bool) []Step {
 			steps = append(steps, *s)
 		}
 	}
+	if matchAgent(filter, "pi") {
+		if s := syncPiMCP(o, bin, dryRun); s != nil {
+			steps = append(steps, *s)
+		}
+	}
+	if matchAgent(filter, "qwen") {
+		if s := syncQwenMCP(o, home, bin, dryRun); s != nil {
+			steps = append(steps, *s)
+		}
+	}
 	return steps
+}
+
+func syncJSONHarnessMCP(o Options, name, path string, srv map[string]any, mode os.FileMode, createMissing, dryRun bool) *Step {
+	have, readErr := os.ReadFile(path)
+	if os.IsNotExist(readErr) && !createMissing {
+		return nil
+	}
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return &Step{Name: name, Path: path, Status: Failed, Reason: readErr.Error()}
+	}
+	if os.IsNotExist(readErr) || len(bytes.TrimSpace(have)) == 0 {
+		have = []byte("{}\n")
+	}
+	want, err := vendorcfg.SpliceJSON(have, []string{"mcpServers", "harness"}, srv)
+	if err != nil {
+		return &Step{Name: name, Path: path, Status: Failed, Reason: err.Error()}
+	}
+	return applyHarnessConfigStep(o, name, path, have, want, os.IsNotExist(readErr), mode, dryRun)
+}
+
+func syncGeminiCLIMCP(o Options, home, bin string, dryRun bool) *Step {
+	srv := map[string]any{"command": bin, "args": []string{"agents", "codemode", "--mcp"}}
+	return syncJSONHarnessMCP(o, "gemini-cli-mcp", filepath.Join(home, ".gemini", "settings.json"), srv, 0o600, false, dryRun)
+}
+
+func syncQwenMCP(o Options, home, bin string, dryRun bool) *Step {
+	dir := filepath.Join(home, ".qwen")
+	if !dirExists(dir) {
+		return nil
+	}
+	srv := map[string]any{"command": bin, "args": []string{"agents", "codemode", "--mcp"}}
+	return syncJSONHarnessMCP(o, "qwen-mcp", filepath.Join(dir, "settings.json"), srv, 0o600, true, dryRun)
+}
+
+func syncPiMCP(o Options, bin string, dryRun bool) *Step {
+	dir := paths.PiDir()
+	if !dirExists(dir) {
+		return nil
+	}
+	srv := map[string]any{
+		"command":      bin,
+		"args":         []string{"agents", "codemode", "--mcp"},
+		"description":  "Harness goroutines concurrency (run_goroutines, graph_slice, ctx_search, ctx_batch, verify_changes, run_script)",
+		"exposure":     "deferred",
+		"toolExposure": map[string]any{"run_goroutines": "direct", "graph_slice": "direct"},
+	}
+	return syncJSONHarnessMCP(o, "pi-mcp", filepath.Join(dir, "mcp.json"), srv, 0o600, true, dryRun)
+}
+
+const piStandaloneExtEntry = "import type { ExtensionAPI } from './pi'\n" +
+	"import { installPiDagFlow } from './pi_dag'\n\n" +
+	"export default function harness(pi: ExtensionAPI): void {\n" +
+	"  installPiDagFlow(pi)\n" +
+	"}\n"
+
+func syncPiExtension(o Options, root string, dryRun bool) []Step {
+	piDir := paths.PiDir()
+	srcDir := filepath.Join(root, "mods", "shared")
+	if !dirExists(piDir) || !dirExists(srcDir) {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(srcDir, "pi_dag.ts")); err != nil {
+		return nil
+	}
+	dstDir := filepath.Join(piDir, "extensions", "claude-code-harness")
+	var steps []Step
+	for _, name := range []string{"pi.ts", "pi_dag.ts"} {
+		raw, err := os.ReadFile(filepath.Join(srcDir, name))
+		if err != nil {
+			steps = append(steps, Step{Name: "pi-extension", Path: filepath.Join(dstDir, name), Status: Failed, Reason: err.Error()})
+			continue
+		}
+		steps = append(steps, writeProjectedFile(o, "pi-extension", filepath.Join(dstDir, name), raw, dryRun))
+	}
+	return append(steps, writeProjectedFile(o, "pi-extension", filepath.Join(dstDir, "index.ts"), []byte(piStandaloneExtEntry), dryRun))
 }
 
 func syncClaudeMCP(o Options, home, bin string, dryRun bool) *Step {

@@ -230,3 +230,61 @@ func dropCommands(group json.RawMessage, unit string, stale func(command string)
 	}
 	return writeObject(ms, unit, 3), nil
 }
+
+// widen drops the matcher field on any group under event whose commands match predicate.
+func (d hookDoc) widen(event string, match func(command string) bool) (hookDoc, error) {
+	hooks := append([]member(nil), d.hooks...)
+	for i, m := range hooks {
+		if m.key != event {
+			continue
+		}
+		groups, err := elements(m.val)
+		if err != nil || !bytes.Equal(writeArray(groups, d.unit, 2), m.val) {
+			return d, errLayout
+		}
+		for j, g := range groups {
+			updated, err := widenGroup(g, d.unit, match)
+			if err != nil {
+				return d, err
+			}
+			groups[j] = updated
+		}
+		hooks[i].val = writeArray(groups, d.unit, 2)
+	}
+	d.hooks = hooks
+	return d, nil
+}
+
+func widenGroup(group json.RawMessage, unit string, match func(command string) bool) (json.RawMessage, error) {
+	ms, err := members(group)
+	if err != nil || !bytes.Equal(writeObject(ms, unit, 3), group) {
+		return nil, errLayout
+	}
+	matched := false
+	for _, m := range ms {
+		if m.key != "hooks" {
+			continue
+		}
+		cmds, err := elements(m.val)
+		if err != nil {
+			return nil, errLayout
+		}
+		for _, c := range cmds {
+			var cmd hookCommand
+			if json.Unmarshal(c, &cmd) == nil && match(cmd.Command) {
+				matched = true
+				break
+			}
+		}
+	}
+	if !matched {
+		return group, nil
+	}
+	var kept []member
+	for _, m := range ms {
+		if m.key != "matcher" {
+			kept = append(kept, m)
+		}
+	}
+	return writeObject(kept, unit, 3), nil
+}

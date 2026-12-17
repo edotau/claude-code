@@ -170,7 +170,7 @@ export const analyzeDagTasks = (tasks: readonly unknown[]): DagTopology => {
       depsList.push([])
     }
     depsList[idx] = collectTaskDeps(t)
-    if (!bool(t['read_only']) && hasNonEmptyString(t['owns'])) writers++
+    if ((!bool(t['read_only']) && hasNonEmptyString(t['owns'])) || hasNonEmptyString(t['locks'])) writers++
     if (str(t['trigger_rule']) !== '' || num(t['retries']) > 0) rules++
   }
   const n = keys.length
@@ -247,16 +247,27 @@ export const describeCall = (name: string, input: unknown): DagCall | null => {
   if (tool === null) return null
   if (tool === 'ctx_batch') return { tool, verb: 'batch', count: arr(body['commands']).length, detail: '' }
   const tasks = arr(body['tasks'])
+  const awaitId = str(body['await_id']).trim()
+  const description = str(body['description']).trim()
+  if (tasks.length === 0 && awaitId !== '') {
+    return {
+      tool,
+      verb: 'concurrent',
+      count: 1,
+      detail: `await ${awaitId}`,
+      ...(description !== '' ? { description } : { description: `await ${awaitId}` }),
+    }
+  }
   const policy = str(body['policy'], 'all') || 'all'
   const topology = analyzeDagTasks(tasks)
   const meta = [policy]
+  if (bool(body['detach'])) meta.push('detach')
   if (topology.depth > 0) meta.push(`d=${topology.depth}`)
   if (topology.writers > 0) meta.push(`${topology.writers}w`)
   if (topology.rules > 0) meta.push(`${topology.rules}r`)
   if (topology.cycleKeys.length > 0) meta.push('cycle!')
   if (topology.missingDeps.length > 0) meta.push('missing-dep!')
   const preview = topology.flow || keysOf(tasks)
-  const description = str(body['description']).trim()
   return {
     tool,
     verb: topology.depth > 1 ? 'concurrent' : 'parallel',
@@ -325,15 +336,24 @@ export const compactCall = (call: ToolRowCall): ToolTree | undefined => {
   }
   const outcome = text !== '' ? parseRunOutcome(text, false, 0) : undefined
   const byKey = new Map((outcome?.tasks ?? []).map(t => [t.key, t.status]))
-  const steps = arr(body['tasks']).map(task => ({
-    state: stepState(isObject(task) ? byKey.get(str(task['key'])) : undefined, call),
-    text: taskText(task),
-  }))
+  const awaitId = str(body['await_id']).trim()
+  const rawTasks = arr(body['tasks'])
+  const steps =
+    rawTasks.length === 0 && awaitId !== ''
+      ? (outcome?.tasks ?? []).map(t => ({ state: stepState(t.status, call), text: t.key }))
+      : rawTasks.map(task => ({
+          state: stepState(isObject(task) ? byKey.get(str(task['key'])) : undefined, call),
+          text: taskText(task),
+        }))
   const head = dag.description !== undefined ? `${clipText(dag.description)} · ` : ''
+  const label =
+    rawTasks.length === 0 && awaitId !== ''
+      ? `await ${awaitId}`
+      : `${head}${plural(dag.count, 'task')}${bool(body['detach']) ? ' [detach]' : ''}`
   return {
     state,
     name: 'goroutines',
-    text: `${head}${plural(dag.count, 'task')}`,
+    text: label,
     right: outcome !== undefined && outcome.durationMs > 0 ? formatMs(outcome.durationMs) : '',
     steps: capSteps(steps, state),
   }
@@ -343,12 +363,17 @@ export const parseRunOutcome = (text: string, background: boolean, fallbackMs: n
   let status = background ? 'background' : 'done'
   let durationMs = fallbackMs
   let limit: string | undefined
-  const head = /^goroutines:\s+status=(\S+)\s+tasks=\d+\s+duration_ms=(\d+)(?:\s+limit=(\S+))?/m.exec(text)
-  if (head !== null) {
-    status = head[1] ?? status
-    const parsedMs = Number(head[2])
-    if (Number.isFinite(parsedMs)) durationMs = parsedMs
-    if (head[3] !== undefined && head[3] !== '') limit = head[3]
+  const headLine = /^goroutines:\s+([^\n]+)$/m.exec(text)?.[1]
+  if (headLine !== undefined) {
+    const stMatch = /\bstatus=(\S+)/.exec(headLine)
+    if (stMatch?.[1] !== undefined) status = stMatch[1]
+    const msMatch = /\bduration_ms=(\d+)/.exec(headLine)
+    if (msMatch?.[1] !== undefined) {
+      const parsedMs = Number(msMatch[1])
+      if (Number.isFinite(parsedMs)) durationMs = parsedMs
+    }
+    const limMatch = /\blimit=(\S+)/.exec(headLine)
+    if (limMatch?.[1] !== undefined && limMatch[1] !== '') limit = limMatch[1]
   }
   const tasks: DagTaskOutcome[] = []
   const re = /^--- \[([^\]]+)\] status=(\S+)(?: attempts=(\d+))? \((\d+)ms\) ---$/gm
