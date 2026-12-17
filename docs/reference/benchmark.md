@@ -45,6 +45,87 @@ candidate failures. Missing history, startup errors, timeouts and control mismat
 producing a score. Candidate failures alone are report-only. Grading fixtures exercise the score accounting without
 being included as model observations. This is a repeatable harness regression baseline, not a general coding benchmark.
 
+## Coding accuracy (live collection)
+
+Build one collector binary and keep that exact binary for the whole run, including resumes:
+
+```bash
+go build -o /tmp/coding-collector ./cmd/claude-code
+/tmp/coding-collector workflow eval coding collect --workdir . --out /tmp/coding-matrix \
+  --models all-verified --runners pi,serve --cases script,cursor,index \
+  --concurrency 2 --timeout 60s --repair=true --resume --format json
+```
+
+`--models` also accepts comma-separated exact, plain Databricks model IDs. `all-verified` selects the currently
+verified Databricks inventory, excludes non-chat wires and listings, deduplicates IDs across profiles, and sorts the
+result. Invocation endpoints, embedding models, and unverified rows are excluded. Explicit selections are recorded
+even when routing is unavailable. `--runners` accepts `pi`, `serve`, or both; `--cases` selects any of the three cases.
+Concurrency is bounded to one or two calls. The timeout covers route preparation and inference; driver cancellation
+and cleanup can add time beyond the deadline. Elapsed time is measured, not inferred from token counts.
+
+Each cell receives the same original source files and task text for its case. The prompt contains no commit IDs,
+Git history, solution patch, or probe source. The dispatch runs in an empty temporary directory with `tools=false`;
+a separate temporary repository contains the historical source used to apply and grade the patch. Allowed paths
+are frozen per case. Only textual modifications of those existing files are accepted: no creates, deletes, renames,
+mode changes, symlinks, binary patches, or changes to the grading probe. A first-pass failure permits one corrected
+complete patch against the original source after behavioral or apply feedback. Passing attempts, transport errors,
+unavailable routes, and grading infrastructure failures receive no repair. `--repair=false` collects first pass only.
+
+The collector uses `agents.NewDriverRegistry` and `agents.RunDispatch`, the same trace, roster, login-slot, proxy,
+credential preparation, driver adapters, supervision, and runtime records as ordinary dispatch. It supplies one
+exact route hop with fallback disabled, zero dispatch retries, no output schema, and an outer context deadline.
+The existing answer-only path does not run schema/empty-answer repairs. Extra dispatch tries, a changed model/runner,
+or observed tools mark a protocol error. Runner defaults and already-installed adapter state remain in effect;
+this experiment measures answer-only patch generation, not tools, MCP, hooks, external-agent setup portability, or
+full autonomous repository editing. Pi's canonical answer-only mode intentionally omits instruction and hook tools.
+No credential or budget settings are changed by collection.
+
+At startup, `manifest.json` freezes the selected models and runners, task text, original source/prompt SHA-256,
+full historical bases, allowed files, probe SHA-256, collector binary SHA-256, Go version/platform, timeout,
+concurrency, and repair policy. Six historical controls must reproduce each bug and pass its fix before inference.
+The index probe also requires ordinary Global links/descriptions, UTF-8/header/retrieval content, successful feasible
+manual-tail writes, and stable repeat writes. Cursor exactly-once checks run twelve concurrent-reader rounds.
+
+`--resume` creates a new run if no manifest exists; otherwise it requires the same manifest settings and collector.
+For `all-verified`, resume uses the frozen model list without rediscovery. Every expected cell has a checkpoint from
+the outset. Responses are saved before grading; a crash after receiving a response resumes grading without another
+model call. A call interrupted before its response checkpoint becomes `not_run` with
+`interrupted_call_unknown`: it may have consumed tokens, so it is never silently repeated. Finished errors are retained;
+use a new output directory for another observation. Only one collector may hold an output directory at a time.
+
+Artifacts are `manifest.json`, `report.json`, and one `<cell-id>.json` per expected model/runner/case. Each attempt keeps
+the sanitized response and partial output, complete accepted patch, full candidate SHA, behavioral grade, measured
+elapsed milliseconds, nullable reported usage, and an allowlist of dispatch provenance fields. Candidate commits use
+a synthetic history containing only the original source snapshot and its candidate, with fixed evaluation author and
+dates; patches and frozen bases reproduce those commits after the temporary repositories are removed. Runtime dispatch
+IDs link to the ordinary local records. The artifact records the resolved dispatch route and any reported model; it
+does not claim to observe a different final upstream workspace behind a proxy. Endpoints, credentials, environment,
+raw transport errors and workspace hostnames are excluded from artifacts. Candidate code executes locally in a
+temporary repository, **not an operating-system sandbox**.
+
+| Attempt state | Interpretation |
+| --- | --- |
+| `passed` | Compiled candidate passed the behavioral probe |
+| `wrong_code` | Candidate failed compilation or a behavioral probe |
+| `invalid_patch` | Model response failed patch syntax, scope, or apply validation |
+| `transport_error` | Failed/timed-out dispatch, changed pin, unexpected tools, or extra dispatch tries |
+| `not_run` | Route/driver unavailable, or interrupted call with unknown completion |
+| `grade_error` | Local source preparation, compiler infrastructure, or probe timeout prevented grading |
+| `running` / `received` | Checkpoint is in progress; received output can be graded without inference |
+
+`first_pass / first_graded` counts only accepted first-pass model responses (invalid patches count as failures).
+`repaired / repair_graded` excludes ungraded repairs; `repairs` also counts attempted repair dispatches.
+`solved / gradable` counts cells whose final attempt was graded; a failed repair transport remains ungraded even if
+the first attempt was wrong. Always show `expected`, `ungraded`, transport errors, and invalid patches beside these
+denominators. Pending cells have empty attempts. Usage totals include all reported attempts, including failed ones;
+`total_tokens: null` means some attempted usage is unknown, while `reported_tokens` is the known subtotal and
+`unknown_usage_attempts` counts missing observations. Missing or all-zero driver usage is conservatively unknown.
+This schema is separate from the trusted-commit offline `--attempts` import.
+
+Three historical regressions are a small, selected sample. A collected matrix describes these cases under these
+runner settings; it is not a population coding-accuracy estimate. Controls and fixture tests are never model scores.
+The [collector validation record](coding-collection.md) lists the local evidence and live-call hold.
+
 ## Commands
 
 ```bash

@@ -35,7 +35,7 @@ func NewWorkflowVerb(gb GraphBackend) verb.Verb {
 var workflowValueFlags = []string{
 	"format", "var", "workdir", "agents-dir", "agent-type", "pool-profile", "concurrency", "max-depth", "mode",
 	"compare", "max-iter", "until", "timeout", "buffer-size", "flush-interval", "session", "parallel-policy",
-	"lifecycle",
+	"lifecycle", "out", "models", "runners", "cases", "attempts",
 }
 
 func workflowSpec(gb GraphBackend) verb.Spec {
@@ -410,6 +410,9 @@ func runWorkflowEval(ctx context.Context, gb GraphBackend, args []string, stream
 }
 
 func runCodingEval(ctx context.Context, args []string, streams verb.IO) int {
+	if len(args) > 0 && args[0] == "collect" {
+		return runCodingCollect(ctx, args[1:], streams)
+	}
 	fs := flag.NewFlagSet("workflow eval coding", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	dir := fs.String("workdir", ".", "repository root containing the replay commits")

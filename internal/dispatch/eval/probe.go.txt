@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/memo"
@@ -38,20 +39,25 @@ func main() {
 }
 
 func index(root string) {
+	indexSmall()
 	var idx memo.NoteIndex
 	for i := range 300 {
 		idx.Sections = append(idx.Sections, memo.IndexSection{
 			Title: fmt.Sprintf("repo-%03d-%s", i, strings.Repeat("界", 40)),
-			Rows: []memo.IndexRow{{Name: "note", Path: "note.md"}},
+			Rows:  []memo.IndexRow{{Name: "note", Path: "note.md"}},
 		})
 	}
 	text := bank.RenderHostIndex(idx, 0)
+	if !utf8.ValidString(text) || !strings.HasPrefix(text, "# Memory\n") || !strings.HasSuffix(text, "\n") || !strings.Contains(text, "claude-code memory recall <terms>") {
+		fmt.Println("index content: incomplete header, UTF-8, or retrieval footer")
+	}
 	if len(text) > 12000 || strings.Count(text, "\n") > 200 {
 		fmt.Println("index budget: folded sections exceed byte or line limit")
 	}
 	store, err := bank.Open(context.Background(), root, filepath.Join(root, "bank.db"))
 	must(err)
 	defer func() { must(store.Close()) }()
+	indexFeasible(root, store)
 	file := filepath.Join(root, "MEMORY.md")
 	tail := "<!-- end of generated text -->\n" + strings.Repeat("manual\n", 201)
 	original := "# Memory\n" + tail
@@ -64,6 +70,42 @@ func index(root string) {
 	must(err)
 	if string(have) != original {
 		fmt.Println("index budget: manual content changed on failure")
+	}
+}
+
+func indexSmall() {
+	idx := memo.NoteIndex{Sections: []memo.IndexSection{{Title: "Global", Rows: []memo.IndexRow{
+		{Name: "ordinary", Path: "ordinary.md", Description: "Keep the ordinary description 界"},
+		{Name: "second", Path: "second.md", Description: "Keep the second description"},
+	}}}}
+	text := bank.RenderHostIndex(idx, 0)
+	for _, want := range []string{"# Memory\n", "## Global\n", "[ordinary](ordinary.md)",
+		"Keep the ordinary description 界", "[second](second.md)", "Keep the second description"} {
+		if !strings.Contains(text, want) {
+			fmt.Println("index content: missing ordinary row, header, or description")
+		}
+	}
+}
+
+func indexFeasible(root string, store *bank.Store) {
+	file := filepath.Join(root, "MEMORY.md")
+	tail := "<!-- end of generated text -->\nmanual 界 text\n"
+	must(os.WriteFile(file, []byte("old generated text\n"+tail), 0600))
+	changed, err := store.WriteIndex(context.Background(), 0)
+	if err != nil || !changed {
+		fmt.Println("index content: feasible manual tail write did not succeed")
+		return
+	}
+	first, err := os.ReadFile(file)
+	must(err)
+	if !strings.HasSuffix(string(first), tail) || !strings.HasPrefix(string(first), "# Memory\n") {
+		fmt.Println("index content: feasible manual tail or header changed")
+	}
+	changed, err = store.WriteIndex(context.Background(), 0)
+	second, readErr := os.ReadFile(file)
+	must(readErr)
+	if err != nil || changed || string(first) != string(second) {
+		fmt.Println("index content: second write is not stable")
 	}
 }
 
@@ -130,7 +172,14 @@ func cursor(root string) {
 			fmt.Println("duplicate after reopen:", session)
 		}
 	}
-	send("next", now)
+	for round := range 12 {
+		want := fmt.Sprintf("next-%d", round)
+		send(want, now)
+		cursorConcurrent(read, want)
+	}
+}
+
+func cursorConcurrent(read func(string) string, want string) {
 	start := make(chan struct{})
 	results := make(chan string, 8)
 	for range cap(results) {
@@ -144,7 +193,7 @@ func cursor(root string) {
 	for range cap(results) {
 		delivered += <-results
 	}
-	if delivered != "next" || read("one") != "" {
+	if delivered != want || read("one") != "" {
 		fmt.Println("shared cursor: expected exactly one delivery")
 	}
 }
