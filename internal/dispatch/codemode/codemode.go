@@ -126,7 +126,7 @@ func execScriptRaw(ctx context.Context, req ScriptRequest, extraEnv []string, po
 	if lang == "go" {
 		res, err = proc.RunGoSource(runCtx, cwd, req.Script, "", nil, env)
 	} else {
-		name := proc.ShellInterpreter(runCtx, interp[0], req.Script, cwd, env)
+		name := proc.Interpreter(interp[0], cwd, env)
 		res, err = proc.Run(runCtx, proc.Spec{Dir: cwd, Name: name, Args: []string{interp[1], req.Script}, Env: env})
 	}
 	out := buildScriptResult(runCtx, res, err, timeout, time.Since(started))
@@ -137,11 +137,6 @@ func execScriptRaw(ctx context.Context, req ScriptRequest, extraEnv []string, po
 		out.Formatted, out.Lint = polishTouchedScoped(ctx, cwd, started, nil)
 	}
 	return out, nil
-}
-
-// polishTouched formats and lints any repo files created or modified since started.
-func polishTouched(ctx context.Context, cwd string, since time.Time) ([]string, []string) {
-	return polishTouchedScoped(ctx, cwd, since, nil)
 }
 
 func polishTouchedScoped(ctx context.Context, cwd string, since time.Time, owned []string) ([]string, []string) {

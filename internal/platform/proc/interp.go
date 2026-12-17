@@ -9,93 +9,19 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 )
 
-var (
-	shimCache sync.Map
-	shimMu    sync.Mutex
-)
-
-// bashModernTokens lists Bash 4+ constructs that macOS /bin/bash (3.2) does not implement.
-var bashModernTokens = []string{
-	"declare -A", "declare -n", "declare -l", "declare -u",
-	"local -A", "local -n", "typeset -A", "typeset -n",
-	"mapfile", "readarray", "coproc", "globstar", "shopt",
-	"**", "|&", "&>>", ";;&", ";&",
-	"BASH_VERSINFO", "EPOCHSECONDS", "EPOCHREALTIME",
-}
-
-// Interpreter resolves name for dir and env, bypassing version-manager shims via static lookup or cached probe.
-func Interpreter(ctx context.Context, name, dir string, env []string) string {
-	if name != "python3" && name != "node" {
-		return name
-	}
-	key := interpCacheKey(name, dir, env)
-	if real, ok := shimCache.Load(key); ok {
-		return real.(string)
-	}
+// Interpreter leaves ambiguous version selections to the shim and rechecks project pins on every script.
+func Interpreter(name, dir string, env []string) string {
 	pathEnv := pathFromEnv(env)
 	first := lookPathInEnv(name, pathEnv)
 	if first == "" {
 		return name
 	}
-	if !isShimBinary(first) {
-		shimCache.Store(key, first)
+	if name != "python3" || !isShimBinary(first) || !strings.Contains(first, "pyenv") || envVal(env, "PYENV_DIR") != "" {
 		return first
 	}
-	if static := resolveStaticShim(name, first, dir, pathEnv, env); static != "" {
-		shimCache.Store(key, static)
-		return static
-	}
-	return probeShimCached(ctx, key, name, first, dir, env)
-}
-
-// ShellInterpreter selects /bin/bash for standard bash scripts and delegates other interpreters to Interpreter.
-func ShellInterpreter(ctx context.Context, name, script, dir string, env []string) string {
-	if name == "sh" && isExecFile("/bin/sh") {
-		if first := lookPathInEnv("sh", pathFromEnv(env)); first == "" || first == "/bin/sh" {
-			return "/bin/sh"
-		}
-	}
-	if name == "bash" && !needsModernBash(script) {
-		first := lookPathInEnv("bash", pathFromEnv(env))
-		if isStandardBashPath(first) && isExecFile("/bin/bash") {
-			return "/bin/bash"
-		}
-		if first != "" {
-			return first
-		}
-	}
-	return Interpreter(ctx, name, dir, env)
-}
-
-func isStandardBashPath(p string) bool {
-	return p == "" || p == "/bin/bash" || p == "/opt/homebrew/bin/bash" || p == "/usr/local/bin/bash"
-}
-
-func needsModernBash(script string) bool {
-	for _, tok := range bashModernTokens {
-		if strings.Contains(script, tok) {
-			return true
-		}
-	}
-	if strings.Contains(script, "${") {
-		if strings.Contains(script, ",,") || strings.Contains(script, "^^") || strings.Contains(script, "@") {
-			return true
-		}
-	}
-	return false
-}
-
-func interpCacheKey(name, dir string, env []string) string {
-	return strings.Join([]string{
-		name, dir,
-		envVal(env, "PATH"),
-		envVal(env, "VIRTUAL_ENV"),
-		envVal(env, "PYENV_VERSION"),
-		envVal(env, "PYENV_ROOT"),
-	}, "\x00")
+	return cmp.Or(resolvePyenvPython(first, dir, pathEnv, env), first)
 }
 
 func isShimBinary(path string) bool {
@@ -103,42 +29,18 @@ func isShimBinary(path string) bool {
 	return parent == "shims" || strings.Contains(path, "/shims/")
 }
 
-func resolveStaticShim(name, shimPath, dir, pathEnv string, env []string) string {
-	if name == "python3" {
-		if venv := envVal(env, "VIRTUAL_ENV"); venv != "" {
-			if p := filepath.Join(venv, "bin", "python3"); isExecFile(p) {
-				return p
-			}
-		}
-		if strings.Contains(shimPath, "pyenv") {
-			if p := resolvePyenvPython(shimPath, dir, pathEnv, env); p != "" {
-				return p
-			}
-		}
-	}
-	return nextNonShimInPath(name, pathEnv)
-}
-
 func resolvePyenvPython(shimPath, dir, pathEnv string, env []string) string {
 	root := cmp.Or(envVal(env, "PYENV_ROOT"), filepath.Dir(filepath.Dir(shimPath)))
-	ver := pyenvVersion(root, dir, env)
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return ""
+	}
+	ver := pyenvVersion(root, abs, env)
 	if ver == "" || ver == "system" {
 		return nextNonShimInPath("python3", pathEnv)
 	}
 	if p := filepath.Join(root, "versions", ver, "bin", "python3"); isExecFile(p) {
 		return p
-	}
-	entries, err := os.ReadDir(filepath.Join(root, "versions"))
-	if err != nil {
-		return ""
-	}
-	prefix := ver + "."
-	for i := len(entries) - 1; i >= 0; i-- {
-		if strings.HasPrefix(entries[i].Name(), prefix) {
-			if p := filepath.Join(root, "versions", entries[i].Name(), "bin", "python3"); isExecFile(p) {
-				return p
-			}
-		}
 	}
 	return ""
 }
@@ -182,25 +84,6 @@ func firstPyenvToken(raw string) string {
 		return ""
 	}
 	return fields[0]
-}
-
-func probeShimCached(ctx context.Context, key, name, shimPath, dir string, env []string) string {
-	shimMu.Lock()
-	defer shimMu.Unlock()
-	if real, ok := shimCache.Load(key); ok {
-		return real.(string)
-	}
-	args := []string{"-c", "import sys; print(sys.executable)"}
-	if name == "node" {
-		args = []string{"-p", "process.execPath"}
-	}
-	res, err := Run(ctx, Spec{Dir: dir, Name: shimPath, Args: args, Env: env})
-	real := strings.TrimSpace(string(res.Stdout))
-	if err != nil || res.ExitCode != 0 || !filepath.IsAbs(real) {
-		return name
-	}
-	shimCache.Store(key, real)
-	return real
 }
 
 func pathFromEnv(env []string) string {

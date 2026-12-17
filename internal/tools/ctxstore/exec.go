@@ -106,7 +106,7 @@ func (s *Store) runLanguage(
 	if err != nil {
 		return proc.Result{}, nil, false, err
 	}
-	name := proc.ShellInterpreter(runCtx, interp[0], code, dir, env)
+	name := proc.Interpreter(interp[0], dir, env)
 	res, runErr := proc.Run(runCtx, proc.Spec{Name: name, Args: argv, Dir: dir, Env: env})
 	return res, runErr, errors.Is(runCtx.Err(), context.DeadlineExceeded), nil
 }
