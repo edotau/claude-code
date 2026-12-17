@@ -280,7 +280,7 @@ func NewMCPServer(hub *Hub) *mcp.Server {
 	if hub == nil {
 		hub = NewHub(nil, nil, toolmcp.ManagerConfig{}, Options{})
 	}
-	s := toolmcp.NewServer(MCPName, MCPVersion)
+	s := toolmcp.NewServer(MCPName, MCPVersion+"+"+cmp.Or(paths.BuildStamp, "dev"))
 	registerRunTool(s, hub)
 	registerGoroutinesTool(s, hub)
 	registerDiscoveryTools(s, hub)
