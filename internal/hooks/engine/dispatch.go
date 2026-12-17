@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -37,6 +38,7 @@ const (
 // Options configures a Runner; zero values select the defaults and a nil Telemetry records nothing.
 type Options struct {
 	Telemetry         *telemetry.Recorder
+	Agent             string
 	Timeout           time.Duration
 	PromptBudgetBytes int
 	Scanner           event.HookScanner
@@ -49,6 +51,7 @@ type Runner struct {
 	scanner           event.HookScanner
 	holder            event.StopHolder
 	telemetry         *telemetry.Recorder
+	agent             string
 	timeout           time.Duration
 	promptBudgetBytes int
 }
@@ -85,6 +88,7 @@ func NewRunner(opts Options, handlers ...event.HookHandler) *Runner {
 		scanner:           opts.Scanner,
 		holder:            opts.Holder,
 		telemetry:         opts.Telemetry,
+		agent:             cmp.Or(opts.Agent, "claude"),
 		timeout:           opts.Timeout,
 		promptBudgetBytes: opts.PromptBudgetBytes,
 	}
@@ -285,6 +289,7 @@ func (r *Runner) fold(
 			Error:      sr.out.health,
 			Detail:     errorDetail(sr.run.Error),
 			Session:    windowTelemetrySession(in),
+			Agent:      r.agent,
 		})
 	}
 	return res, timings

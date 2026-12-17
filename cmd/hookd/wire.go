@@ -30,6 +30,7 @@ import (
 func wireRunnerForEvent(stateDir, configDir, agent string, ev event.HookEvent) *engine.Runner {
 	opts := engine.Options{
 		Telemetry: telemetry.NewRecorder(telemetryPath(stateDir, time.Now())),
+		Agent:     agent,
 	}
 	if ev == "" || ev == event.PreToolUse {
 		opts.Scanner = scan.New(scan.Options{ConfigDir: configDir, Agent: agent})

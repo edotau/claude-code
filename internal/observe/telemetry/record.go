@@ -45,6 +45,7 @@ type HookTiming struct {
 	Detail     string
 	Session    string
 	Repo       string
+	Agent      string
 }
 
 // DispatchTiming is one dispatch's observed wall time and outcome; Status uses the shared status vocabulary.
@@ -77,7 +78,7 @@ func (r *Recorder) RecordHooks(hooks []HookTiming) error {
 func hookEvent(h HookTiming) Event {
 	return Event{
 		Kind: "hook", Name: h.Module, SubKind: h.Event, ElapsedMS: h.ElapsedMS,
-		Bytes: h.BytesAdded, Items: h.Items, Overrun: h.Overrun, Error: h.Error, Detail: h.Detail, Session: h.Session, Repo: h.Repo,
+		Bytes: h.BytesAdded, Items: h.Items, Overrun: h.Overrun, Error: h.Error, Detail: h.Detail, Session: h.Session, Repo: h.Repo, Agent: h.Agent,
 	}
 }
 
