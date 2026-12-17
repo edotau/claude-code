@@ -43,6 +43,12 @@
     }
   ],
   "overrides": {
+    "rules/worker.md": {
+      "tier": "path-only",
+      "scope": "global",
+      "priority": 100,
+      "skip": true
+    },
     "rules/principles.md": {
       "tier": "core",
       "scope": "global",

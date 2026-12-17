@@ -239,9 +239,13 @@ func PiHookBin() string {
 	return path
 }
 
-// PiInstructionFiles are the standing instructions a Pi leaf gets by name: CLAUDE.md, then the core rule files.
+// PiInstructionFiles are what a Pi leaf gets by name: rules/worker.md, or CLAUDE.md and the core rules without it.
 func PiInstructionFiles() []string {
 	root := paths.ConfigDir()
+	worker := filepath.Join(root, "rules", "worker.md")
+	if _, err := os.Stat(worker); err == nil {
+		return []string{worker}
+	}
 	files := []string{filepath.Join(root, "CLAUDE.md")}
 	if manifest, err := os.ReadFile(filepath.Join(root, "rules", "manifest.json")); err == nil {
 		files = append(files, vendorcfg.CoreRuleFiles(manifest, root)...)

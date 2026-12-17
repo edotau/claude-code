@@ -332,8 +332,10 @@ its first step, and SubagentStop when its turn ends. `bin/opencode` is a shim fo
 every subcommand runs the native binary unchanged, and a bare `opencode` opens on its own login and the shared
 service with the settings overlay (`OPENCODE_CLI_CONFIG_CONTENT`, only the keys `cli.json` leaves unset).
 
-Pi is a runner: a tools-on Pi leaf gets `CLAUDE.md` and the core rule files by name
-(`--append-system-prompt <file>`, `gateway.PiInstructionFiles`), cold and warm, and keeps `--no-context-files`.
+Pi is a runner: a tools-on Pi leaf gets `rules/worker.md` by name (`--append-system-prompt <file>`,
+`gateway.PiInstructionFiles`), cold and warm, and keeps `--no-context-files`. That file is the short worker rule set
+(owner, 2026-12-17): about 1.7 KB in place of the 35 KB of `CLAUDE.md` and the core rule files, which a leaf gets only
+when `rules/worker.md` is missing. The manifest marks it `skip`, so no other agent is given it.
 Because Pi runs with `--no-mcp`, the driver extension (`internal/driver/pi/tools.go`) registers native `glob`,
 `websearch`, `graph_slice`, `ctx_search`, `run_goroutines`, `ctx_batch`, `verify_changes`, and `run_script` tools.
 Its tool calls pass through `.hookd` from the driver's extension (`docs/reference/hooks.md` → Other agents' hook
