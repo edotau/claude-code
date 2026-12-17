@@ -224,6 +224,7 @@ export default {
             }
             continue
           }
+          if (!started.has(id)) continue
           const child = children.get(id)
           const extraEnv = dispatchEnvFor(id)
           if (child) detach("SubagentStop", { ...base(child.parent), ...child.agent }, extraEnv)
