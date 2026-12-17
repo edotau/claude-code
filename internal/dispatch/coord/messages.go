@@ -102,15 +102,39 @@ func (s *Store) UnreadFor(recipient, sessionID string) ([]subagents.Message, err
 		}
 		return nil, err
 	}
-	records, err := s.readMessagesForCursor(msgPath, sz, cur, sid != "")
+	var unread []subagents.Message
+	err = s.withLock(func() error {
+		var readErr error
+		unread, readErr = s.advanceCursor(cursorKey, handle, isRoom, sid != "")
+		return readErr
+	})
 	if err != nil {
 		return nil, err
 	}
-	unread, cur := collectUnread(records, cur, handle, isRoom, sid != "")
-	if err := s.syncCursor(cursorKey, cur, sz, modNS); err != nil {
+	return unread, nil
+}
+
+// advanceCursor rechecks both files under the writer lock because another process may have consumed the messages.
+func (s *Store) advanceCursor(key, handle string, isRoom, perSession bool) ([]subagents.Message, error) {
+	cur, err := s.loadCursor(key)
+	if err != nil {
 		return nil, err
 	}
-	return unread, nil
+	info, err := os.Stat(s.path(messagesFile))
+	if err != nil {
+		return nil, err
+	}
+	size, stamp := fileStamp(info, nil)
+	if cur.Seq > 0 && cur.MsgSize == size && cur.MsgModNS == stamp {
+		s.cacheCursor(key, cur)
+		return nil, nil
+	}
+	records, err := s.readMessages()
+	if err != nil {
+		return nil, err
+	}
+	unread, cur := collectUnread(records, cur, handle, isRoom, perSession)
+	return unread, s.syncCursor(key, cur, size, stamp)
 }
 
 func cursorKeyFor(handle, sessionID string) (string, string) {
@@ -147,46 +171,6 @@ func (s *Store) cacheCursor(key string, cur readCursor) {
 		s.cursors = make(map[string]readCursor)
 	}
 	s.cursors[key] = cur
-}
-
-func (s *Store) readMessagesForCursor(msgPath string, size int64, cur readCursor, perSession bool) ([]subagents.Message, error) {
-	const tailWindow = 8192
-	if perSession && cur.Seq == 0 && cur.UpdatedAt.IsZero() && size > tailWindow {
-		cutoff := time.Now().UTC().Add(-newSessionReplayWindow)
-		if tail, ok := readMessagesTail(msgPath, tailWindow, cutoff); ok {
-			return tail, nil
-		}
-	}
-	return s.readMessages()
-}
-
-func readMessagesTail(msgPath string, window int64, cutoff time.Time) ([]subagents.Message, bool) {
-	raw := fsx.Tail(msgPath, window)
-	if raw == "" {
-		return nil, false
-	}
-	var out []subagents.Message
-	for line := range strings.SplitSeq(raw, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		var msg subagents.Message
-		if err := json.Unmarshal([]byte(line), &msg); err != nil {
-			return nil, false
-		}
-		if msg.Seq <= 0 && msg.ID != "" {
-			msg.Seq = int64(msg.ID.Seq())
-		}
-		if msg.Seq <= 0 {
-			return nil, false
-		}
-		out = append(out, msg)
-	}
-	if len(out) == 0 || out[0].At.IsZero() || out[0].At.After(cutoff) {
-		return nil, false
-	}
-	return out, true
 }
 
 // collectUnread clears UpdatedAt when no new sequence was seen to signal that the cursor need not be written.
