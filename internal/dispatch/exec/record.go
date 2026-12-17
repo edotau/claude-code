@@ -385,7 +385,7 @@ func failKind(s status.DispatchStatus, k status.ErrorKind) status.FailKind {
 	return ""
 }
 
-// hopPlan records every hop tried, in order, with how it ended; untried hops are not listed.
+// hopPlan records each tried hop by route id and auth, in order, with how it ended; untried hops are not listed.
 func hopPlan(tries []HopTry, at time.Time) *route.RoutePlan {
 	hops := make([]route.Hop, len(tries))
 	for i, t := range tries {
@@ -399,7 +399,7 @@ func hopPlan(tries []HopTry, at time.Time) *route.RoutePlan {
 		if snippet := errorSnippet(t.Error, 160); snippet != "" {
 			reason += " — " + snippet
 		}
-		hops[i] = route.Hop{N: t.N, Route: t.Route, Reason: reason}
+		hops[i] = route.Hop{N: t.N, ID: t.Route.ID(), Auth: t.Route.PrincipalAuth(), Reason: reason}
 	}
 	return &route.RoutePlan{Schema: 1, Hops: hops, DecidedAt: at}
 }

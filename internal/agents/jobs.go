@@ -340,7 +340,7 @@ func renderDispatchResult(streams verb.IO, res dispatchResult, format string) in
 	}
 	if d.Plan != nil && len(d.Plan.Hops) > 1 { // a relay's hand-back is this text, so the tries must be in it
 		for _, h := range d.Plan.Hops {
-			fmt.Fprintf(streams.Out, "  try %d: %s·%s %s: %s\n", h.N, h.Route.Provider, h.Route.Profile, h.Route.DisplayModel(), h.Reason)
+			fmt.Fprintf(streams.Out, "  try %d: %s: %s\n", h.N, h.Label(), h.Reason)
 		}
 	}
 	verb.WriteLine(streams.Out, res.Output)

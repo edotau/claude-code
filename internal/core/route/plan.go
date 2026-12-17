@@ -1,6 +1,7 @@
 package route
 
 import (
+	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/status"
@@ -18,11 +19,22 @@ type RouteRequest struct {
 // Hop is one admitted target; N is its 1-based dispatch position and an empty After has no error-class condition.
 type Hop struct {
 	N      int                `json:"n"`
-	Route  Resolved           `json:"route"`
+	Route  Resolved           `json:"route,omitzero"`
+	ID     RouteID            `json:"id,omitempty"`
+	Auth   string             `json:"auth,omitempty"`
 	Role   HopRole            `json:"role"`
 	After  []status.ErrorKind `json:"after,omitempty"`
 	Reason string             `json:"reason,omitempty"`
 	Trace  []DecisionTrace    `json:"trace,omitempty"`
+}
+
+// Label is "<provider>·<profile> <model>" and any auth, from the stored ID or else the full Route.
+func (h Hop) Label() string {
+	if h.ID != "" {
+		return strings.TrimSpace(string(h.ID.Login()) + " " + string(h.ID.Model()) + " " + h.Auth)
+	}
+	r := h.Route
+	return strings.TrimSpace(string(r.Provider) + "·" + string(r.Profile) + " " + r.DisplayModel() + " " + r.Auth)
 }
 
 // SkipReason explains a rejected candidate, including candidates dropped before a full route could be resolved.
