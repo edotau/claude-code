@@ -2,6 +2,7 @@ package claims
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/edotau/claude-code/internal/core/event"
@@ -18,6 +19,9 @@ func (h *handler) queue(ctx context.Context, in event.HookInput) string {
 		cwd = h.root
 	}
 	root, err := h.resolveRepoRoot(cwd)
+	if errors.Is(err, paths.ErrNoRepo) {
+		return ""
+	}
 	if err != nil {
 		return fmt.Sprintf("Lane queue advisory: repository lookup unavailable: %v; work may continue.", err)
 	}

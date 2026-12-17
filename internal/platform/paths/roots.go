@@ -74,6 +74,10 @@ func CABundle() string {
 	return filepath.Join(StateDir(), "certs", "corp-ca-bundle.pem")
 }
 
+// ErrNoRepo says a directory lies outside every git repository.
+var ErrNoRepo = errors.New("no git repository")
+
+// RepoRoot is the nearest directory at or above cwd that holds a git marker.
 func RepoRoot(cwd string) (string, error) {
 	if cwd == "" {
 		var err error
@@ -96,7 +100,7 @@ func RepoRoot(cwd string) (string, error) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", fmt.Errorf("no git repository above %q", cwd)
+			return "", fmt.Errorf("%w above %q", ErrNoRepo, cwd)
 		}
 		dir = parent
 	}
