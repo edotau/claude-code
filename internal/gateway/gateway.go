@@ -86,6 +86,7 @@ func gatewaySpec(proxy ProxyController) verb.Spec {
 }
 
 type ResolveFlags struct {
+	Affinity             *RunnerAffinity
 	Provider             string
 	Profile              string
 	Account              string
@@ -300,6 +301,7 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 		Quota:          qt,
 		Slots:          sm,
 		Training:       training,
+		Evidence:       routingEvidence(ctx, agent, rf, now),
 		Now:            now,
 	}, nil
 }
@@ -584,7 +586,7 @@ func buildGatewayInventory(
 	maybeApplyAgyGeminiQuota(ctx, reg, cat, logins, now, filter)
 	cache := inventory.NewServedCache(filepath.Join(provStateDir, "served-cache.json"), 0)
 	served := make(map[route.LoginID][]reach.ServedModel)
-	rows, _ := verifiedRows(ctx)
+	rows, _ := verifiedRowsAt(ctx, now)
 	verified := map[reach.CellID]bool{}
 	if rows != nil {
 		verified = verifiedForRegistry(reg, rows.cells)

@@ -233,25 +233,48 @@ For one Databricks entry point across workspaces, use `--pool databricks --tier 
 configure `claude-code configure routing pool=databricks fallback=pool`. Where both M2M and U2M are configured,
 M2M is preferred. Credentials, grants and quota remain isolated by principal and workspace.
 `databricks login` completes without user reauthentication when M2M succeeds; use `--user` to request U2M explicitly.
-`claude-code gateway models --provider databricks --group tier` shows the union of listed ready chat models by
-catalog tier and surface, with the profiles listing each model. Listings are not proof of successful inference.
-The Databricks pool includes both verified serving and AI Gateway cells as endpoint options. Serving wins when
-otherwise equally ranked; an unavailable or held cell can fall through to the other surface. Each keeps its
-existing API path and principal/surface quota tracking. Use `--surface serving` or `--surface gateway` to select
-one endpoint explicitly; `--pool ai-gateway` remains a gateway-only selector. AI Gateway has no implicit standalone
-account: it uses the workspace profiles' credentials.
+`claude-code gateway models --provider databricks --group tier` shows ready chat models by catalog tier and
+surface. Serving chat rows need both listing readiness and an `ok` reach check less than seven days old on that
+profile and surface. The full listing keeps unverified rows with `ready: false` and a `not verified` state. Gateway
+rows require their own current `ok` checks; serving checks never qualify them. Login, quota and runner checks still
+apply at resolution. The Databricks pool includes both verified serving and AI Gateway cells as endpoint options.
+Serving wins when otherwise equally ranked; an unavailable or held cell can fall through to the other surface. Each
+keeps its existing API path and principal/surface quota tracking. Use `--surface serving` or `--surface gateway` to
+select one endpoint explicitly; `--pool ai-gateway` remains a gateway-only selector. AI Gateway has no implicit
+standalone account: it uses the workspace profiles' credentials.
 
-[Databricks unified authentication](https://docs.databricks.com/aws/en/dev-tools/auth/unified-auth) shares credential
-configuration across tools; the [Go SDK](https://github.com/databricks/databricks-sdk-go) selects a working auth
-strategy for a workspace. The harness pool adds routing across workspaces and endpoint surfaces while retaining
-their separate identities and permissions.
+[Databricks unified authentication](https://docs.databricks.com/aws/en/dev-tools/auth/unified-auth) shares
+credential configuration across tools; the [Go SDK](https://github.com/databricks/databricks-sdk-go) selects a
+working auth strategy for a workspace. The harness pool adds routing across workspaces and endpoint surfaces while
+retaining their separate identities and permissions.
 
 Equally good logins of one hop are picked by least load. When the request names a model and the caller has a
 session (`pick.Input.Session`: the proxy client's token, or a continued dispatch's `--session`), the pick is a
-rendezvous hash of session and login instead, so one conversation stays on one login and its prompt cache stays warm.
+rendezvous hash of session and login instead, so one conversation stays on one login and its prompt cache stays
+warm.
+
+**Adaptive selection.** For `--pool`, `--tier` or `--runner auto`, the planner ranks eligible, unpinned leads
+before applying table order; `--runner auto` also compares runners within an agent model pin. It prefers cells
+outside the first minute after a hold, fewer transient failures and timeouts, reasoning support for high or xhigh
+effort, lower median first-token time (at least two samples), higher median input-cache share from observed usage
+(at least two samples), then a compatible idle coworker. An active hold still excludes the cell. The hop reason
+reports the selected route's signals. Explicit model, profile, surface and runner choices remain filters; fallback
+policy and agent pins still apply.
+
+The snapshot reads at most 24 distinct dispatches for the agent from the last 32 KiB of `dispatch/sessions.jsonl`,
+at most 128 KiB each. It groups the last day's observations by agent, provider, profile, principal, surface, model,
+wire, runner, tier and effort. Missing or unusable history adds no preference. Successful observations need a
+confirmed terminal event and must not be silent no-ops; only transient errors and timeouts contribute failure
+observations. Transport timing, cache use and dispatch completion do not measure answer accuracy. These bounded
+samples describe past workloads; they do not establish which route will be fastest for a new task.
+
+Warm affinity requires `ResolveFlags.Affinity` from the actual launch scope. Pi matches canonical workdir and tool
+mode; OpenCode matches its existing binary/environment pool key. Records need both live process identities,
+matching keys and no lease or occupied seat. Old records, missing scope and resumed sessions get no preference. The
+lease acquisition still decides whether a worker can be reused; affinity does not reserve capacity.
 
 **Runner defaults.** The routing table may carry `runner_defaults` rows (`table.RunnerDefault`: `agent`, `provider`,
-`family`, `runner`, `evidence`, `verified`). When a request names no runner, a cell with a row leads on that runner:
+`family`, `runner`, `evidence`, `verified`). When a request names no runner, a row gives the default runner:
 it stands in for the pin's runner and takes the tier row's place. A cell without a row, and any request with
 `--runner`, is planned as before. A row is added only for a cell `doctor live --cell` verified (`docs/reference/agents.md`).
 The shipped table selects Pi on Databricks for all five agents across the `claude`, `gpt`, `gemini`, `qwen`,

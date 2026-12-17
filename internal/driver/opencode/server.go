@@ -40,6 +40,7 @@ var loopback = httpx.NewLoopbackClient(0)
 
 // server is one running `opencode serve` owned by this process.
 type server struct {
+	affinity string
 	base     string
 	password string
 	pid      int

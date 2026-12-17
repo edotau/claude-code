@@ -63,6 +63,14 @@ func matchingScopes(buf *[3]string, login route.LoginID, auth reach.AuthKind, su
 func (s Snapshot) AvailableSurface(
 	login route.LoginID, auth reach.AuthKind, surface route.Surface, model route.ModelID, now time.Time,
 ) (bool, time.Time) {
+	until := s.surfaceUntil(login, auth, surface, model)
+	if !until.After(now) {
+		return true, time.Time{}
+	}
+	return false, until
+}
+
+func (s Snapshot) surfaceUntil(login route.LoginID, auth reach.AuthKind, surface route.Surface, model route.ModelID) time.Time {
 	until := bucketUntil(s.Holds[login], model)
 	if len(s.SurfaceHolds) > 0 {
 		var buf [3]string
@@ -72,10 +80,15 @@ func (s Snapshot) AvailableSurface(
 			}
 		}
 	}
-	if !until.After(now) {
-		return true, time.Time{}
-	}
-	return false, until
+	return until
+}
+
+// RecentlyHeld distinguishes a recovering cell from one without recent pressure; it never extends a hold.
+func (s Snapshot) RecentlyHeld(
+	login route.LoginID, auth reach.AuthKind, surface route.Surface, model route.ModelID, now time.Time,
+) bool {
+	until := s.surfaceUntil(login, auth, surface, model)
+	return !until.IsZero() && !until.After(now) && now.Sub(until) < time.Minute
 }
 
 // AvailableSurface reads only the captured state across unscoped and matching principal/surface buckets.

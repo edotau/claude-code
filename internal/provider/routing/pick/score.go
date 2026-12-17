@@ -446,27 +446,27 @@ func (p *planner) endpointOrder(e reach.ReachEntry) int {
 	return 2
 }
 
-func (p *planner) resolve(c candidate, tier route.Tier) route.Resolved {
-	e := c.entry
-	surface := route.SurfaceDirect
+func (p *planner) resolvedSurface(e reach.ReachEntry) route.Surface {
 	switch {
 	case e.Surface == route.SurfaceGateway || e.Provider == route.ProviderAIGateway || p.isAIGatewayEndpoint(e):
-		surface = route.SurfaceGateway
+		return route.SurfaceGateway
 	case e.Surface == route.SurfaceServing:
-		surface = route.SurfaceServing
-	default:
-		if e.Provider == route.ProviderDatabricks {
-			surface = route.SurfaceServing
-		} else if e.Runner == route.RunnerCLI || e.Runner == route.RunnerServe {
-			surface = route.SurfaceCLI
-		}
-		if e.Exposure == reach.ExposureProxy {
-			surface = route.SurfaceProxy
-		}
+		return route.SurfaceServing
+	case e.Exposure == reach.ExposureProxy:
+		return route.SurfaceProxy
+	case e.Provider == route.ProviderDatabricks:
+		return route.SurfaceServing
+	case e.Runner == route.RunnerCLI || e.Runner == route.RunnerServe:
+		return route.SurfaceCLI
 	}
+	return route.SurfaceDirect
+}
+
+func (p *planner) resolve(c candidate, tier route.Tier) route.Resolved {
+	e := c.entry
 	r := route.Resolved{Agent: e.Agent, Provider: e.Provider, Profile: e.Profile,
 		Login: e.Provider.Login(e.Profile), Auth: string(p.entryAuth(e)), Model: e.Model,
-		Wire: e.Wire, Runner: e.Runner, Surface: surface, Tier: tier, Effort: c.effort,
+		Wire: e.Wire, Runner: e.Runner, Surface: p.resolvedSurface(e), Tier: tier, Effort: c.effort,
 		Exposure: string(e.Exposure), ViaProxy: e.Exposure == reach.ExposureProxy,
 		Direct: e.Exposure == reach.ExposureRealCredential,
 	}

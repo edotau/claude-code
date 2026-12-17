@@ -33,6 +33,7 @@ type Input struct {
 	Quota          *quota.Tracker
 	Slots          *slots.Manager
 	Training       string
+	Evidence       *Evidence
 	Now            time.Time
 }
 
@@ -57,6 +58,7 @@ type candidate struct {
 	readiness     int
 	endpointOrder int
 	offRunner     int
+	preference    preference
 	role          route.HopRole
 	source        string
 }
@@ -181,7 +183,7 @@ func (p *planner) primaryPin() (table.Pin, bool) {
 		pin.Runner = ""
 	}
 	pin = p.overlayPin(pin)
-	if d, ok := p.defaultRunner(pin.Agent, pin.Provider, pin.Model); ok {
+	if d, ok := p.defaultRunner(pin.Agent, pin.Provider, pin.Model); ok && (pinned || p.in.Evidence == nil) {
 		pin.Runner = d
 	}
 	return pin, pinned
@@ -639,6 +641,9 @@ func (p *planner) admit(c candidate) {
 		after = []status.ErrorKind{status.ErrQuota}
 	}
 	p.last = c.entry
+	if c.preference != (preference{}) {
+		c.source += c.preference.reason()
+	}
 	p.plan.Hops = append(p.plan.Hops, route.Hop{N: len(p.plan.Hops) + 1, Route: r, Role: role, After: after,
 		Reason: c.source, Trace: []route.DecisionTrace{
 			{Gate: "inventory", Pass: true, Reason: "exact cell in the closed inventory"},
@@ -724,6 +729,9 @@ func (p *planner) order(candidates []candidate) []candidate {
 	pending := slices.Clone(candidates)
 	for i := range pending {
 		e := pending[i].entry
+		if (!p.pinned || p.in.Overlay.Runner == route.RunnerAuto) && p.in.Evidence != nil && pending[i].role == route.HopLead {
+			pending[i].preference = p.preference(pending[i])
+		}
 		pending[i].readiness = p.readiness(e)
 		pending[i].endpointOrder = p.endpointOrder(e)
 		if d, ok := p.defaultRunner(e.Agent, e.Provider, e.Model); ok && d != e.Runner {
@@ -753,6 +761,9 @@ func compareCandidates(a, b candidate) int {
 	if a.readiness != b.readiness {
 		return a.readiness - b.readiness
 	}
+	if d := a.preference.compare(b.preference); d != 0 {
+		return d
+	}
 	if a.rank != b.rank {
 		return a.rank - b.rank
 	}
@@ -764,12 +775,7 @@ func compareCandidates(a, b candidate) int {
 
 func tieEnd(pending []candidate) int {
 	end := 1
-	for end < len(pending) &&
-		pending[end].group == pending[0].group &&
-		pending[end].readiness == pending[0].readiness &&
-		pending[end].rank == pending[0].rank &&
-		pending[end].endpointOrder == pending[0].endpointOrder &&
-		pending[end].offRunner == pending[0].offRunner {
+	for end < len(pending) && compareCandidates(pending[0], pending[end]) == 0 {
 		end++
 	}
 	return end

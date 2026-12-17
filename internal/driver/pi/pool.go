@@ -574,7 +574,7 @@ func (p *Pool) spawnWorker(ctx context.Context, cwd string, tools bool) (*worker
 		w.end()
 		return nil, fmt.Errorf("pi pool: start: %w", err)
 	}
-	w.rec = p.recordWorker(sid, cmd.Process.Pid)
+	w.rec = p.recordWorker(sid, cmd.Process.Pid, cwd, tools)
 	go w.readLoop(stdout)
 	go w.writeLoop()
 	if err := w.control(ctx, map[string]any{"id": "init", "type": "get_state"}); err != nil {

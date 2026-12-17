@@ -133,7 +133,7 @@ func (p *Pool) Warm(env []string, dir string) {
 			warmEnv = append(warmEnv, kv)
 		}
 	}
-	key := specKey(p.bin, env)
+	key := AffinityKey(p.bin, env)
 	p.mu.Lock()
 	p.warmed[key] = warmEnv
 	p.mu.Unlock()
@@ -190,7 +190,7 @@ func (p *Pool) enter() error {
 }
 
 func (p *Pool) leaseWarm(ctx context.Context, req servers.LeaseRequest, opts sessionOpts) (servers.LeaseGrant, error) {
-	key := specKey(p.bin, req.Env)
+	key := AffinityKey(p.bin, req.Env)
 	defer p.fill(key, req.Dir)
 	s := p.seat(key)
 	if s == nil {
@@ -374,8 +374,8 @@ func (p *Pool) Close() error {
 	return errors.Join(errs...)
 }
 
-// specKey isolates server identity because session-only settings do not prevent sharing a warm server.
-func specKey(bin string, env []string) string {
+// AffinityKey isolates server identity because session-only settings do not prevent sharing a warm server.
+func AffinityKey(bin string, env []string) string {
 	entries := slices.DeleteFunc(carried(env), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
 		return !slices.Contains(specNames, name) && !slices.ContainsFunc(carriedPrefixes, func(pre string) bool {

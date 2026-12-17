@@ -14,6 +14,7 @@ func (p *Pool) spawn(ctx context.Context, bin, dir string, env []string, tag str
 	if err != nil {
 		return nil, err
 	}
+	srv.affinity = AffinityKey(bin, env)
 	srv.onStop = func() { p.unrecord(srv) }
 	p.record(srv, nil)
 	return srv, nil
@@ -33,7 +34,7 @@ func (p *Pool) record(srv *server, lease *servers.Lease) {
 		return
 	}
 	rt := servers.ServerRuntime{Schema: 1, ID: srv.id, Kind: servers.ProcCoworker, PID: srv.pid, Start: srv.start,
-		Started: srv.started, Status: servers.ServerUp, Endpoints: []servers.Endpoint{srv.endpoint()},
+		Started: srv.started, SpecKey: srv.affinity, Status: servers.ServerUp, Endpoints: []servers.Endpoint{srv.endpoint()},
 		Holder: &holder, Agent: "opencode", Runner: "serve", Lease: lease}
 	if err := statefile.WriteCoworker(dir, rt); err != nil {
 		p.note(fmt.Errorf("opencode pool: write record %s: %w", srv.id, err))

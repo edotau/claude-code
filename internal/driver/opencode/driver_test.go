@@ -56,8 +56,8 @@ func TestAbilitiesCodeModeFlagAndServerIsolation(t *testing.T) {
 	if !slices.Contains(cm, "OPENCODE_FLAGS=full_codemode") {
 		t.Fatalf("withAbilityEnv missing OPENCODE_FLAGS: %v", cm)
 	}
-	if specKey("/bin/opencode", base) == specKey("/bin/opencode", cm) {
-		t.Fatal("specKey must differ when OPENCODE_FLAGS=full_codemode is set so codemode isolates its server")
+	if AffinityKey("/bin/opencode", base) == AffinityKey("/bin/opencode", cm) {
+		t.Fatal("AffinityKey must differ when OPENCODE_FLAGS=full_codemode is set so codemode isolates its server")
 	}
 }
 

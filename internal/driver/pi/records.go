@@ -2,6 +2,8 @@ package pi
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"sync"
@@ -52,7 +54,7 @@ func (p *Pool) newServerID() servers.ServerID {
 }
 
 // recordWorker writes the record for a started worker and returns its handle, or nil when records are off.
-func (p *Pool) recordWorker(id servers.ServerID, pid int) *workerRecord {
+func (p *Pool) recordWorker(id servers.ServerID, pid int, cwd string, tools bool) *workerRecord {
 	if id == "" {
 		return nil
 	}
@@ -61,7 +63,7 @@ func (p *Pool) recordWorker(id servers.ServerID, pid int) *workerRecord {
 	r := &workerRecord{dir: p.records, logger: p.logger, rt: servers.ServerRuntime{
 		Schema: 1, ID: id, Kind: servers.ProcCoworker, PID: pid, Start: start, Started: time.Now().UTC(),
 		Endpoints: []servers.Endpoint{{Link: servers.LinkStdio}}, Status: servers.ServerUp,
-		Holder: &holder, Agent: poolAgent, Runner: "pi",
+		SpecKey: AffinityKey(cwd, tools), Holder: &holder, Agent: poolAgent, Runner: "pi",
 	}}
 	r.write()
 	return r
@@ -113,4 +115,17 @@ func (w *worker) leaseFor(req PoolRequest, holder servers.Holder) *servers.Lease
 		Owner: req.Owner, Try: req.Try, AgentType: req.AgentType, Profile: req.TargetProfile, Holder: holder,
 		Status: servers.LeaseLeased, Path: servers.PathLeased,
 	}
+}
+
+// AffinityKey identifies the workdir and tool mode required to reuse a Pi worker.
+func AffinityKey(cwd string, tools bool) string {
+	key := "no-tools"
+	if tools {
+		if cwd == "" {
+			return ""
+		}
+		key = "tools\x00" + canonicalDir(cwd)
+	}
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:8])
 }

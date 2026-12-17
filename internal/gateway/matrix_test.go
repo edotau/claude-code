@@ -57,7 +57,7 @@ func testReachCheck(profile route.ProfileID, group reach.Group, model, served ro
 			Auth: reach.AuthM2M, Group: group, Model: model,
 		},
 		Served: served, Wire: route.WireAnthropic, Endpoint: ep,
-		Status: reach.CheckOK, HTTPStatus: 200, CheckedAt: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
+		Status: reach.CheckOK, HTTPStatus: 200, CheckedAt: time.Now().UTC(),
 	}
 }
 

@@ -34,6 +34,8 @@ var reachCache struct {
 	path  string
 	stamp [2]fileStamp
 	rows  *reachRows
+	at    time.Time
+	until time.Time
 }
 
 // walFileStamp ignores a zero-byte WAL file so read-only SQLite opens that create an empty -wal do not bust caches.
@@ -56,13 +58,18 @@ func resetReachCache() {
 	reachCache.mu.Unlock()
 }
 
-// verifiedRows reads the ok rows once per process and again only when the store's files change.
+// verifiedRows reuses current ok checks until the store changes or the earliest check expires.
 func verifiedRows(ctx context.Context) (*reachRows, error) {
+	return verifiedRowsAt(ctx, time.Now().UTC())
+}
+
+func verifiedRowsAt(ctx context.Context, now time.Time) (*reachRows, error) {
 	path := filepath.Join(paths.StateDir(), "providers", "reach.db")
 	stamp := [2]fileStamp{statFileStamp(path), walFileStamp(path + "-wal")}
 	reachCache.mu.Lock()
 	defer reachCache.mu.Unlock()
-	if reachCache.rows != nil && reachCache.path == path && reachCache.stamp == stamp {
+	if reachCache.rows != nil && reachCache.path == path && reachCache.stamp == stamp &&
+		!now.Before(reachCache.at) && now.Before(reachCache.until) {
 		return reachCache.rows, nil
 	}
 	db, err := reachdb.OpenReadOnly(ctx, path)
@@ -74,15 +81,32 @@ func verifiedRows(ctx context.Context) (*reachRows, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows := &reachRows{
-		checks: checks,
-		cells:  make(map[reach.CellID]bool, len(checks)*2),
-	}
-	for _, c := range checks {
-		indexVerifiedCheck(rows, c)
-	}
+	rows, until := freshReachRows(checks, now)
 	reachCache.path, reachCache.rows, reachCache.stamp = path, rows, stamp
+	reachCache.at, reachCache.until = now, until
 	return rows, nil
+}
+
+func freshReachRows(checks []reach.Check, now time.Time) (*reachRows, time.Time) {
+	rows := &reachRows{cells: make(map[reach.CellID]bool, len(checks)*2)}
+	until := now.Add(freshWindow)
+	for _, c := range checks {
+		if c.CheckedAt.After(now) {
+			if c.CheckedAt.Before(until) {
+				until = c.CheckedAt
+			}
+			continue
+		}
+		if c.Status != reach.CheckOK || now.Sub(c.CheckedAt) >= freshWindow {
+			continue
+		}
+		rows.checks = append(rows.checks, c)
+		indexVerifiedCheck(rows, c)
+		if expires := c.CheckedAt.Add(freshWindow); expires.Before(until) {
+			until = expires
+		}
+	}
+	return rows, until
 }
 
 // indexVerifiedCheck records cell IDs for active reach.db rows, ignoring retired provider='ai-gateway' rows.

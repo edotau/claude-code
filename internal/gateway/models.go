@@ -137,6 +137,10 @@ func listGatewayModels(ctx context.Context, provider, profile, group, format str
 // servedRows reads each login's cached listing; a login with no listing has no rows, since nothing proves its models.
 func servedRows(reg *registry.Registry, cat *models.Catalog, provider route.ProviderID, profile route.ProfileID) []modelRow {
 	cache, now := dbxServedCache(), time.Now().UTC()
+	var verified map[reach.CellID]bool
+	if provider == "" || provider == route.ProviderDatabricks {
+		verified = verifiedForRegistry(reg, loadVerifiedCells(context.Background()))
+	}
 	var gwRows *reachRows
 	var gwLatest map[route.ProfileID]time.Time
 	var gwEntry inventory.ServedEntry
@@ -162,7 +166,7 @@ func servedRows(reg *registry.Registry, cat *models.Catalog, provider route.Prov
 				rows = append(rows, manualProfileRows(spec, prof, cat)...)
 				continue
 			}
-			rows = appendServedEntryRows(rows, spec, prof, entry, cat, now)
+			rows = appendServedEntryRows(rows, spec, prof, entry, cat, now, verified)
 		}
 	}
 	if (provider == "" || provider.IsDatabricksWorkspace()) && len(reg.Accounts(route.ProviderAIGateway)) == 0 {
@@ -180,13 +184,17 @@ func servedRows(reg *registry.Registry, cat *models.Catalog, provider route.Prov
 
 func appendServedEntryRows(
 	rows []modelRow, spec registry.ProviderSpec, prof registry.ProfileSpec,
-	entry inventory.ServedEntry, cat *models.Catalog, now time.Time,
+	entry inventory.ServedEntry, cat *models.Catalog, now time.Time, verified map[reach.CellID]bool,
 ) []modelRow {
 	for _, m := range entry.Models {
 		catalog := registry.CatalogModelFor(spec, prof, m.ID)
 		wire := m.Wire
 		if spec.ID.IsDatabricksWorkspace() && wire != route.WireInvocations {
 			wire = modelWireFor(spec, prof, catalog, m.Wire, cat)
+		}
+		if spec.ID == route.ProviderDatabricks && m.Ready && m.Chat() && ChatWireEligible(spec.ID, wire) &&
+			!gatewayVerified(verified, prof.ID, reach.GroupServing, catalog) {
+			m.Ready, m.State = false, inventory.NotVerifiedReason
 		}
 		rows = append(rows, modelRow{
 			Provider: spec.ID, Profile: prof.ID, Host: entry.Host, ModelID: catalog,
