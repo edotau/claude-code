@@ -185,6 +185,9 @@ func loginsReadingSecret(reg *registry.Registry, secret string) []route.LoginID 
 // graphAndBankSync is the daemon's debounced background job, which also syncs the memory bank.
 func graphAndBankSync(stateDir string) daemon.GraphSyncFunc {
 	return func(ctx context.Context, root string) error {
+		if scratchRepo(root) {
+			return nil
+		}
 		memDir, dbPath := bank.DefaultPaths()
 		m, err := codegraph.RenderRepoMap(ctx, stateDir, memDir, root)
 		if err == nil && m.NotePath != "" {
@@ -200,6 +203,18 @@ func graphAndBankSync(stateDir string) daemon.GraphSyncFunc {
 		}
 		return errors.Join(err, settleErr, shadowRepos(ctx, dbPath, stateDir, []string{memDir, plansDir}))
 	}
+}
+
+// scratchRepo reports a checkout whose main repository is in a temp folder, so its map would outlive it in the bank.
+func scratchRepo(root string) bool {
+	common, err := paths.GitCommonDir(root)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc([]string{os.TempDir(), "/tmp"}, func(tmp string) bool {
+		inside, err := fsx.Within(tmp, common)
+		return err == nil && inside
+	})
 }
 
 // shadowRepos bundles the repos one way to the off-disk archive remotes when that archive is enabled.
