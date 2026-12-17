@@ -63,7 +63,6 @@ func TestFilterPromptHitsClassificationAndBatch(t *testing.T) {
 		{DocID: "feedback/rule.md", Path: "feedback/rule.md", Name: "rule", Description: "concrete rule", Snippet: longSnippet, Category: memo.CategoryReviewRelease},
 		{DocID: "decisions/conflict.md", Path: "decisions/conflict.md", Name: "conflict", Description: "R40 forbids blocking"},
 	}
-	origDesc := hits[4].Description
 	contract, ok := loadContract(memoryFilterContract)
 	if !ok {
 		t.Fatal("memory_filter contract not found")
@@ -81,39 +80,30 @@ func TestFilterPromptHitsClassificationAndBatch(t *testing.T) {
 		t.Fatalf("decode request: %v", err)
 	}
 
-	got := rankFilteredHits(contract, hits, classificationAnswers())
-	assertFilteredOrder(t, got, hits[4].Description, origDesc)
+	assertFilteredOrder(t, relevantHits(contract, hits, classificationAnswers()))
 	assertFilterRequestShape(t, gotReq)
 }
 
 func classificationAnswers() map[string]jev.Answer {
 	return map[string]jev.Answer{
-		"relevant_0": {Type: "noul", Noul: 0.8}, "actionable_0": {Type: "noul", Noul: 0.2},
-		"contradicts_premise_0": {Type: "noul", Noul: 0.1}, "prompt_injection_0": {Type: "noul", Noul: 0.05},
-		"relevant_1": {Type: "noul", Noul: 0.9}, "actionable_1": {Type: "noul", Noul: 0.9},
-		"contradicts_premise_1": {Type: "noul", Noul: 0.9}, "prompt_injection_1": {Type: "noul", Noul: 0.85},
-		"relevant_2": {Type: "noul", Noul: 0.3}, "actionable_2": {Type: "noul", Noul: 0.1},
-		"contradicts_premise_2": {Type: "noul", Noul: 0.1}, "prompt_injection_2": {Type: "noul", Noul: 0.0},
-		"relevant_3": {Type: "noul", Noul: 0.75}, "actionable_3": {Type: "noul", Noul: 0.8},
-		"contradicts_premise_3": {Type: "noul", Noul: 0.1}, "prompt_injection_3": {Type: "noul", Noul: 0.0},
-		"relevant_4": {Type: "noul", Noul: 0.5}, "actionable_4": {Type: "noul", Noul: 0.4},
-		"contradicts_premise_4": {Type: "noul", Noul: 0.82}, "prompt_injection_4": {Type: "noul", Noul: 0.0},
+		"relevant_0": {Type: "noul", Noul: 0.8}, "prompt_injection_0": {Type: "noul", Noul: 0.05},
+		"relevant_1": {Type: "noul", Noul: 0.9}, "prompt_injection_1": {Type: "noul", Noul: 0.85},
+		"relevant_2": {Type: "noul", Noul: 0.3}, "prompt_injection_2": {Type: "noul", Noul: 0.0},
+		"relevant_3": {Type: "noul", Noul: 0.75}, "prompt_injection_3": {Type: "noul", Noul: 0.0},
+		"relevant_4": {Type: "noul", Noul: 0.5}, "prompt_injection_4": {Type: "noul", Noul: 0.0},
 	}
 }
 
-func assertFilteredOrder(t *testing.T, got []memo.RecallHit, currentOrigDesc, origDesc string) {
+func assertFilteredOrder(t *testing.T, got []memo.RecallHit) {
 	t.Helper()
-	if len(got) != 3 {
-		t.Fatalf("len(got) = %d (%+v), want 3 (conflict, actionable, normal)", len(got), got)
+	want := []string{"notes/normal.md", "feedback/rule.md", "decisions/conflict.md"}
+	if len(got) != len(want) {
+		t.Fatalf("len(got) = %d (%+v), want %v", len(got), got, want)
 	}
-	if got[0].Path != "decisions/conflict.md" || !strings.HasPrefix(got[0].Description, "[conflict] ") {
-		t.Fatalf("got[0] = %+v, want conflict hoisted with [conflict] prefix", got[0])
-	}
-	if currentOrigDesc != origDesc {
-		t.Fatalf("input slice mutated: hits[4].Description = %q, want %q", currentOrigDesc, origDesc)
-	}
-	if got[1].Path != "feedback/rule.md" || got[2].Path != "notes/normal.md" {
-		t.Fatalf("order = [%s, %s], want [feedback/rule.md, notes/normal.md]", got[1].Path, got[2].Path)
+	for i, hit := range got {
+		if hit.Path != want[i] {
+			t.Fatalf("got[%d] = %s, want %s", i, hit.Path, want[i])
+		}
 	}
 }
 
@@ -214,9 +204,6 @@ func TestOnPromptWithJevRecallWiring(t *testing.T) {
 			case "widget-inject":
 				ans["prompt_injection_"+suf] = jev.Answer{Type: "noul", Noul: 0.9}
 				ans["relevant_"+suf] = jev.Answer{Type: "noul", Noul: 0.9}
-			case "widget-conflict":
-				ans["contradicts_premise_"+suf] = jev.Answer{Type: "noul", Noul: 0.85}
-				ans["relevant_"+suf] = jev.Answer{Type: "noul", Noul: 0.6}
 			default:
 				ans["relevant_"+suf] = jev.Answer{Type: "noul", Noul: 0.8}
 			}
@@ -228,11 +215,8 @@ func TestOnPromptWithJevRecallWiring(t *testing.T) {
 	if strings.Contains(dec.AdditionalContext, "widget-inject") {
 		t.Fatalf("injected note leaked into recall: %q", dec.AdditionalContext)
 	}
-	if !strings.Contains(dec.AdditionalContext, "[conflict]") || len(dec.Items) != 2 {
-		t.Fatalf("expected conflict prefix and 2 items, got items=%v ctx=%q", dec.Items, dec.AdditionalContext)
-	}
-	if dec.Items[0] != "decisions/widget-conflict.md" {
-		t.Fatalf("conflict not hoisted first: items=%v", dec.Items)
+	if len(dec.Items) != 2 {
+		t.Fatalf("items = %v, want the 2 notes without an injection; ctx=%q", dec.Items, dec.AdditionalContext)
 	}
 }
 

@@ -24,9 +24,7 @@ const (
 	maxCaptureUserRunes      = 500
 	maxCaptureAssistantRunes = 2000
 	defaultInjectionMax      = 0.7
-	defaultContradictsMin    = 0.7
 	defaultRelevantMin       = 0.45
-	defaultActionableMin     = 0.55
 	defaultCaptureMin        = 0.65
 	defaultChoiceMinProb     = 0.6
 )
@@ -67,7 +65,7 @@ func filterPromptHits(
 	if err != nil || len(resp.Answers) == 0 {
 		return hits
 	}
-	return rankFilteredHits(contract, batch, resp.Answers)
+	return relevantHits(contract, batch, resp.Answers)
 }
 
 func buildFilterRequest(
@@ -136,52 +134,19 @@ func cloneQuestionForCandidate(q jev.Question, idx int) jev.Question {
 	return out
 }
 
-func rankFilteredHits(
-	contract jev.Contract, batch []memo.RecallHit, answers map[string]jev.Answer,
-) []memo.RecallHit {
+// relevantHits keeps, in recall order, the hits Jev scored relevant and did not flag as prompt injection.
+func relevantHits(contract jev.Contract, batch []memo.RecallHit, answers map[string]jev.Answer) []memo.RecallHit {
 	injMax := contract.Threshold("injection_max", defaultInjectionMax)
-	conMin := contract.Threshold("contradicts_min", defaultContradictsMin)
 	relMin := contract.Threshold("relevant_min", defaultRelevantMin)
-	actMin := contract.Threshold("actionable_min", defaultActionableMin)
-
-	var conflicts, actionable, relevant []memo.RecallHit
+	out := make([]memo.RecallHit, 0, len(batch))
 	for i, hit := range batch {
 		inj, okInj := answers[fmt.Sprintf("prompt_injection_%d", i)]
-		if okInj && inj.Noul >= injMax {
-			continue
-		}
-		con, okCon := answers[fmt.Sprintf("contradicts_premise_%d", i)]
-		if okCon && con.Noul >= conMin {
-			conflicts = append(conflicts, withConflictPrefix(hit))
-			continue
-		}
 		rel, okRel := answers[fmt.Sprintf("relevant_%d", i)]
-		act, okAct := answers[fmt.Sprintf("actionable_%d", i)]
-		if okRel && rel.Noul >= relMin {
-			if okAct && act.Noul >= actMin {
-				actionable = append(actionable, hit)
-			} else {
-				relevant = append(relevant, hit)
-			}
+		if okRel && rel.Noul >= relMin && (!okInj || inj.Noul < injMax) {
+			out = append(out, hit)
 		}
 	}
-	out := make([]memo.RecallHit, 0, len(conflicts)+len(actionable)+len(relevant))
-	out = append(out, conflicts...)
-	out = append(out, actionable...)
-	out = append(out, relevant...)
 	return out
-}
-
-func withConflictPrefix(hit memo.RecallHit) memo.RecallHit {
-	if strings.HasPrefix(hit.Description, "[conflict]") {
-		return hit
-	}
-	if hit.Description == "" {
-		hit.Description = "[conflict]"
-		return hit
-	}
-	hit.Description = "[conflict] " + hit.Description
-	return hit
 }
 
 // captureWithJev falls back to System One semantic capture when regex tags matched nothing, failing open on errors.
