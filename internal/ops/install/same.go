@@ -7,6 +7,11 @@ import (
 	"os"
 )
 
+func executableContent(path string, have, want []byte) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 && bytes.Equal(have, want)
+}
+
 func copyFile(from, to string) (err error) {
 	src, err := os.Open(from)
 	if err != nil {

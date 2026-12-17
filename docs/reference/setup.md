@@ -160,7 +160,54 @@ model picker.
 | `gemini` | 1 | `~/.gemini/config/GEMINI.md`, `~/.gemini/config/hooks.json`, `~/.gemini/settings.json` | `AGY_LLM_GATEWAY_URL`, `AGY_LLM_GATEWAY_WIRE_PROTOCOL`, `AGY_LLM_GATEWAY_MODELS`, `AGY_LLM_GATEWAY_API_KEY` | Runs `agy`; rules synced by `agents sync`, hooks by `make install` |
 | `copilot` | 2 | `~/.copilot/settings.json`, `~/.copilot/hooks/claude-code-harness.json` | `COPILOT_PROVIDER_*`, `COPILOT_MODEL` | Open Databricks catalog; distinct workspace slot |
 | `opencode` | 2 | `~/.config/opencode/cli.json`, `~/.config/opencode/themes/gemini-plum.json`, `~/.config/opencode/plugins/claude-code-harness.js` | `OPENCODE_CONFIG_CONTENT`, `OPENCODE_API_KEY` | `OPENCODE_CLI_CONFIG_CONTENT` fallback seeds theme only if `cli.json` omits it, keeping `/theme` editable |
-| `pi` (runner) | 2 | `bin/pi` (standalone symlink) | RPC runner via `internal/driver/pi` | Reports the requested agent, never `pi` |
+| `pi` (runner) | 2 | `bin/pi` (canonical launcher) | RPC runner via `internal/driver/pi` | Reports the requested agent, never `pi` |
+
+## Inspect canonical local setup
+
+Run the deterministic checks before model-based smoke tests:
+
+```bash
+claude-code doctor agent-setup --all
+claude-code agents sync --dry-run
+claude-code doctor agent-hooks --all
+```
+
+`agent-setup` is read-only. It combines the existing instruction, MCP, hook and launcher renderers with checks for
+the canonical harness and hook executables, vendor binaries, configuration directories, PATH precedence, host
+entry-point targets and the Pi extension. It reports preserved foreign entry points as warnings. A missing config
+directory also warns: a projection skipped because its destination does not exist is not evidence of conformance.
+Codex's explicit `mcp_servers.harness.enabled = false` is reported without changing the owner's setting.
+
+The report includes the drivers' declared runners and native ability switches, retaining their verification and
+direct-only qualifiers. These are declarations, not new live capability measurements. Gemini's lack of a native
+ability switch, Pi's runner role, and Qwen's Magnitude launch-only support are expected differences. Qwen's bare
+vendor command is outside the harness PATH contract. Native management commands and host server passthroughs keep
+their existing semantics; a bare launch still uses the first-party login unless routing was explicitly requested.
+
+| Finding | Repair |
+| --- | --- |
+| Generated instructions, MCP configuration, hooks or launcher contents differ | Inspect `agents sync --dry-run`, then run `claude-code agents sync`. |
+| Managed launcher contents match but execute permission is missing | `agents sync` now repairs the mode as well as contents. |
+| PATH resolves a vendor binary before the canonical launcher | Put `~/.claude/bin` before vendor directories in that shell or host environment, then check again there. |
+| Config root is absent, relative or a broken symlink | Repair the chosen vendor config directory or its environment override, then run sync. |
+| A host entry point is foreign or disconnected | Review the host's configured executable and the reported target; sync preserves foreign host files. |
+| The harness or hook binary is missing | Restore the committed installation with `make install` when the running dispatches and proxy are idle. |
+
+`CODEX_HOME`, `COPILOT_HOME`, `OPENCODE_CONFIG_DIR`/`XDG_CONFIG_HOME`, `PI_CODING_AGENT_DIR`, and `GEMINI_CLI_HOME`
+use the shared path resolvers. `GEMINI_CLI_HOME` is a home base: configuration lives below its `.gemini/` directory.
+Gemini instructions, rules, subagents, MCP and CLI settings now use the same resolved root as its hooks. No second
+unsynchronized default copy is written when that override is active.
+
+The report covers the invoking process's PATH and generated files on this machine. It cannot certify GUI provider
+selections, per-instance environment overrides, project-specific configuration, host-managed MCP servers, runtime
+trust/enablement decisions, or already running sessions. Inspect a host's actual settings through its supported
+management interface and use the entry points documented above. After an upgrade, reconnect or restart the affected
+agent/MCP connection and inspect its fresh handshake and tool catalog: replacing a binary or adding a server does
+not reload existing processes or cached tool schemas. Model inference and authentication are separate checks.
+
+The Mac remains the setup source of truth and required local verification host. WSL has its own Linux executables,
+paths, environment and generated files; periodic synchronization and WSL-specific checks remain separate. A healthy
+Mac report makes no assertion about a remote or WSL session.
 
 ## Providers, Proxy & Vault
 

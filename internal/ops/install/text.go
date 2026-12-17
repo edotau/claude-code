@@ -201,7 +201,7 @@ func SyncAgentHarness(root, binDir, backupDir string, dryRun bool) []Step {
 }
 
 func syncAntigravityMCP(o Options, home, bin string, dryRun bool) *Step {
-	cfgDir := filepath.Join(home, ".gemini", "config")
+	cfgDir := paths.AntigravityConfigDir()
 	if info, err := os.Stat(cfgDir); err != nil || !info.IsDir() {
 		return nil
 	}
@@ -274,7 +274,7 @@ func retireCoworkerFiles(o Options, home string, dryRun bool) []Step {
 	targets := []string{
 		filepath.Join(paths.CodexHome(), "agents", "coworker.toml"),
 		filepath.Join(paths.CopilotHome(), "agents", "coworker.md"),
-		filepath.Join(home, ".gemini", "agents", "coworker.md"),
+		filepath.Join(paths.GeminiDir(), "agents", "coworker.md"),
 		filepath.Join(paths.OpencodeConfigDir(), "agents", "coworker.md"),
 	}
 	var steps []Step

@@ -1,7 +1,6 @@
 package install
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -109,7 +108,7 @@ func syncProviderShim(o Options, binDir, bin string, dryRun bool) *Step {
 		return &step
 	}
 	switch {
-	case err == nil && !foreign && bytes.Equal(prev, want):
+	case err == nil && !foreign && executableContent(step.Path, prev, want):
 		step.Status = Unchanged
 		return &step
 	case foreign:

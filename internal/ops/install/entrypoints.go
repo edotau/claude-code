@@ -1,7 +1,6 @@
 package install
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -91,7 +90,7 @@ func syncHostShim(o Options, step Step, want []byte, dryRun bool) Step {
 	case foreign:
 		step.Status, step.Reason = Skipped, "existing file belongs to another installation"
 		return step
-	case bytes.Equal(prev, want):
+	case executableContent(step.Path, prev, want):
 		step.Status = Unchanged
 		return step
 	default:

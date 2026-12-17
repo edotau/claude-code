@@ -13,6 +13,9 @@ func seedSyncTestHome(t *testing.T) (home, root, binDir, backupDir string) {
 	t.Setenv("HOME", home)
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("COPILOT_HOME", "")
+	for _, key := range []string{"GEMINI_CLI_HOME", "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "PI_CODING_AGENT_DIR"} {
+		t.Setenv(key, "")
+	}
 	root = filepath.Join(home, ".claude")
 	binDir = filepath.Join(root, "bin")
 	backupDir = filepath.Join(root, "state", "backups")

@@ -1,7 +1,6 @@
 package install
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -108,7 +107,7 @@ func SyncDesktopShim(o Options, binDir, bin string, dryRun bool) *Step {
 		return &step
 	}
 	switch {
-	case err == nil && !foreign && bytes.Equal(prev, want):
+	case err == nil && !foreign && executableContent(step.Path, prev, want):
 		step.Status = Unchanged
 		return &step
 	case foreign:
@@ -155,7 +154,7 @@ func syncDatabricksShim(o Options, home, binDir, bin string, dryRun bool) *Step 
 		return &step
 	}
 	switch {
-	case err == nil && !foreign && bytes.Equal(prev, want):
+	case err == nil && !foreign && executableContent(step.Path, prev, want):
 		step.Status = Unchanged
 		return &step
 	case foreign:

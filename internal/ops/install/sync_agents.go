@@ -101,7 +101,7 @@ func syncInstructions(o Options, root, home, filter string, dryRun bool) []Step 
 		path   string
 		render func() []byte
 	}{
-		{"gemini", filepath.Join(home, ".gemini", "config"), filepath.Join(home, ".gemini", "config", "GEMINI.md"),
+		{"gemini", paths.AntigravityConfigDir(), filepath.Join(paths.AntigravityConfigDir(), "GEMINI.md"),
 			func() []byte { return []byte(geminiRulesHeader + string(src)) }},
 		{"codex", paths.CodexHome(), filepath.Join(paths.CodexHome(), "AGENTS.md"),
 			func() []byte { return vendorcfg.ProjectInstruction("codex", src) }},
@@ -124,7 +124,7 @@ func syncInstructions(o Options, root, home, filter string, dryRun bool) []Step 
 	return steps
 }
 func syncAntigravitySkillsManifest(o Options, home string, dryRun bool) *Step {
-	cfgDir := filepath.Join(home, ".gemini", "config")
+	cfgDir := paths.AntigravityConfigDir()
 	if !dirExists(cfgDir) {
 		return nil
 	}
@@ -203,7 +203,7 @@ type ruleManifest struct {
 }
 
 func syncAntigravityRules(o Options, root, home string, dryRun bool) []Step {
-	cfgDir := filepath.Join(home, ".gemini", "config")
+	cfgDir := paths.AntigravityConfigDir()
 	if !dirExists(cfgDir) {
 		return nil
 	}
@@ -289,7 +289,7 @@ func syncSubagents(o Options, root, home, filter string, dryRun bool) []Step {
 		agentDir string
 		selfFile string
 	}{
-		{"gemini", filepath.Join(home, ".gemini", "config"), filepath.Join(home, ".gemini", "config", "agents"), "gemini.md"},
+		{"gemini", paths.AntigravityConfigDir(), filepath.Join(paths.AntigravityConfigDir(), "agents"), "gemini.md"},
 		{"codex", paths.CodexHome(), filepath.Join(paths.CodexHome(), "agents"), "codex.toml"},
 		{"copilot", paths.CopilotHome(), filepath.Join(paths.CopilotHome(), "agents"), "copilot.md"},
 		{"opencode", paths.OpencodeConfigDir(), filepath.Join(paths.OpencodeConfigDir(), "agents"), "opencode.md"},
@@ -335,7 +335,7 @@ func projectAgentFile(o Options, root, agent, agentDir, file string, dryRun bool
 }
 
 func retireDeadGeminiAgents(o Options, home string, dryRun bool) []Step {
-	deadDir := filepath.Join(home, ".gemini", "agents")
+	deadDir := filepath.Join(paths.GeminiDir(), "agents")
 	entries, err := os.ReadDir(deadDir)
 	if err != nil {
 		return nil
@@ -415,7 +415,7 @@ func syncJSONHarnessMCP(o Options, name, path string, srv map[string]any, mode o
 
 func syncGeminiCLIMCP(o Options, home, bin string, dryRun bool) *Step {
 	srv := map[string]any{"command": bin, "args": []string{"agents", "codemode", "--mcp"}}
-	return syncJSONHarnessMCP(o, "gemini-cli-mcp", filepath.Join(home, ".gemini", "settings.json"), srv, 0o600, false, dryRun)
+	return syncJSONHarnessMCP(o, "gemini-cli-mcp", filepath.Join(paths.GeminiDir(), "settings.json"), srv, 0o600, false, dryRun)
 }
 
 func syncQwenMCP(o Options, home, bin string, dryRun bool) *Step {
@@ -557,7 +557,7 @@ func syncOpencodeMCP(o Options, bin string, dryRun bool) *Step {
 }
 
 func syncAntigravityCLISettings(o Options, home, bin string, dryRun bool) *Step {
-	dir := filepath.Join(home, ".gemini", "antigravity-cli")
+	dir := filepath.Join(paths.GeminiDir(), "antigravity-cli")
 	if !dirExists(dir) {
 		return nil
 	}
@@ -569,7 +569,7 @@ func syncAntigravityCLISettings(o Options, home, bin string, dryRun bool) *Step 
 	if err != nil {
 		return &Step{Name: "antigravity-settings", Path: filepath.Join(dir, "settings.json"), Status: Failed, Reason: err.Error()}
 	}
-	if appRaw, err := os.ReadFile(filepath.Join(home, ".gemini", "config", "config.json")); err == nil {
+	if appRaw, err := os.ReadFile(filepath.Join(paths.AntigravityConfigDir(), "config.json")); err == nil {
 		if app, ok := vendorcfg.ReadAgyAppSettings(appRaw); ok {
 			vendorcfg.ApplyAgyAppPreset(mapped, app, false)
 		}
@@ -769,7 +769,7 @@ func retireCopilotSkillLinks(o Options, root, home string, dryRun bool) []Step {
 
 // retireRedundantAntigravitySkillLinks removes ~/.gemini/config/skills links into a dir skills.json already registers.
 func retireRedundantAntigravitySkillLinks(o Options, root, home string, dryRun bool) []Step {
-	dir := filepath.Join(home, ".gemini", "config", "skills")
+	dir := filepath.Join(paths.AntigravityConfigDir(), "skills")
 	have, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
@@ -1015,7 +1015,7 @@ func syncLauncherShim(o Options, name, verb, home, binDir, bin string, dryRun bo
 		"exec %[2]q \"$@\"\n", name, native, bin, verb)
 	prev, foreign, err := readShim(step.Path)
 	switch {
-	case err == nil && !foreign && string(prev) == want:
+	case err == nil && !foreign && executableContent(step.Path, prev, []byte(want)):
 		step.Status = Unchanged
 		return &step
 	case foreign && cleanBin != filepath.Join(home, ".claude", "bin"):
