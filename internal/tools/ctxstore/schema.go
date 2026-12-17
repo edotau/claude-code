@@ -3,6 +3,7 @@ package ctxstore
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -14,7 +15,8 @@ import (
 	"github.com/edotau/claude-code/internal/store/sqlite"
 )
 
-const currentSchemaVersion = 2
+// DatabaseSchemaVersion is the newest on-disk context schema this binary understands.
+const DatabaseSchemaVersion = 2
 
 const storeDDL = `
 PRAGMA auto_vacuum = INCREMENTAL;
@@ -235,14 +237,31 @@ func (s *Store) scrub(text string) string {
 func (s *Store) initSchema(ctx context.Context) error {
 	var verStr string
 	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&verStr)
-	if err == nil && verStr == strconv.Itoa(currentSchemaVersion) {
-		return nil
+	if err == nil {
+		version, parseErr := strconv.Atoi(verStr)
+		if parseErr != nil || version < 1 {
+			return fmt.Errorf("ctxstore: invalid database schema version %q", verStr)
+		}
+		if version > DatabaseSchemaVersion {
+			return fmt.Errorf("ctxstore: schema %d is newer than supported schema %d; use an updated harness", version, DatabaseSchemaVersion)
+		}
+		if version == DatabaseSchemaVersion {
+			return nil
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		var exists int
+		if checkErr := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'meta'`).Scan(&exists); checkErr != nil {
+			return checkErr
+		}
+		if exists != 0 {
+			return err
+		}
 	}
 	if _, err := s.db.ExecContext(ctx, storeDDL); err != nil {
 		return fmt.Errorf("ctxstore: init schema: %w", err)
 	}
 	_, err = s.db.ExecContext(ctx, `INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)`,
-		strconv.Itoa(currentSchemaVersion))
+		strconv.Itoa(DatabaseSchemaVersion))
 	return err
 }
 
@@ -279,7 +298,7 @@ func (s *Store) Health(ctx context.Context) memo.CtxHealth {
 	h.FTS5Trigram = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM chunks_tri WHERE chunks_tri MATCH '"healthprobe"'`).Scan(&dummy) == nil
 	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sources`).Scan(&h.SourcesCount)
 	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM chunks_doc`).Scan(&h.ChunksCount)
-	h.OK = h.SchemaVersion == currentSchemaVersion && h.FTS5Porter && h.FTS5Trigram
+	h.OK = h.SchemaVersion == DatabaseSchemaVersion && h.FTS5Porter && h.FTS5Trigram
 	return h
 }
 
@@ -328,7 +347,14 @@ func (s *Store) enforceSizeCeiling(ctx context.Context, maxBytes int64) error {
 	if maxBytes <= 0 || s.dbSizeBytes() <= maxBytes {
 		return nil
 	}
-	err := sqlite.WithTx(ctx, s.db, func(tx *sql.Tx) error {
+	used, err := s.liveDatabaseBytes(ctx)
+	if err != nil {
+		return err
+	}
+	if used <= maxBytes {
+		return nil
+	}
+	err = sqlite.WithTx(ctx, s.db, func(tx *sql.Tx) error {
 		return deleteSourcesWhere(ctx, tx, `id IN (SELECT id FROM sources ORDER BY accessed_ts ASC LIMIT 64)`)
 	})
 	if err != nil {
@@ -336,6 +362,17 @@ func (s *Store) enforceSizeCeiling(ctx context.Context, maxBytes int64) error {
 	}
 	_, _ = s.db.ExecContext(ctx, `PRAGMA incremental_vacuum(128)`)
 	return nil
+}
+
+// liveDatabaseBytes excludes reusable freelist pages; allocated file size alone must not evict fresh context.
+func (s *Store) liveDatabaseBytes(ctx context.Context) (int64, error) {
+	var pages, free, size int64
+	err := s.db.QueryRowContext(ctx, `SELECT p.page_count, f.freelist_count, s.page_size
+		FROM pragma_page_count p, pragma_freelist_count f, pragma_page_size s`).Scan(&pages, &free, &size)
+	if err != nil {
+		return 0, err
+	}
+	return max(0, pages-free) * size, nil
 }
 
 func deleteSourcesWhere(ctx context.Context, tx *sql.Tx, where string, args ...any) error {

@@ -512,17 +512,22 @@ func checkCtxStore(ctx context.Context, stateDir string) []doctor.Finding {
 			Status:     doctor.StatusWarn,
 			Summary:    "context.db could not be opened read-only",
 			Detail:     err.Error(),
-			FixCommand: "claude-code agents ctx --purge --scope all",
+			FixCommand: "claude-code ctx stats",
 		}}
 	}
 	defer func() { _ = st.Close() }()
 	h := st.Health(ctx)
+	if h.FTS5Porter && h.FTS5Trigram && h.SchemaVersion > 0 && h.SchemaVersion < ctxstore.DatabaseSchemaVersion {
+		return []doctor.Finding{{Status: doctor.StatusWarn,
+			Summary:    fmt.Sprintf("context.db schema %d needs upgrade to %d", h.SchemaVersion, ctxstore.DatabaseSchemaVersion),
+			Detail:     "Opening the current harness context store upgrades it without deleting sources; restart older MCP processes.",
+			FixCommand: "claude-code ctx stats"}}
+	}
 	if !h.OK {
 		return []doctor.Finding{{
-			Status:     doctor.StatusFail,
-			Summary:    fmt.Sprintf("context.db unhealthy (schema=%d porter=%t trigram=%t)", h.SchemaVersion, h.FTS5Porter, h.FTS5Trigram),
-			Detail:     h.Error,
-			FixCommand: "claude-code agents ctx --purge --scope all",
+			Status:  doctor.StatusFail,
+			Summary: fmt.Sprintf("context.db unhealthy (schema=%d porter=%t trigram=%t)", h.SchemaVersion, h.FTS5Porter, h.FTS5Trigram),
+			Detail:  h.Error,
 		}}
 	}
 	return []doctor.Finding{{

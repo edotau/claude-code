@@ -63,6 +63,10 @@ at most 128 baselines of at most 16 KiB each, expires with output retention, and
 session/worktree/all purge. Eviction or an absent baseline falls back to full snippets. Ordinary search events
 record the estimated bytes before and after delta reduction; baseline rows do not inflate call statistics.
 
+Writable opens upgrade older schemas without deleting sources. A binary refuses to rewrite a newer schema it
+does not understand. `doctor ctxstore` suggests `claude-code ctx stats` for an upgrade, not a purge. Restart older
+long-lived MCP processes after installing a schema change so every agent uses the current implementation.
+
 JIT file and directory scans hash the current scrubbed contents even when size and mtime match. Unchanged files
 keep their chunks; changed files replace them, and deleted or binary-converted files do not return old text.
 Directory `maxScanBytes` now covers all candidate bytes validated in each call, including an unchanged warm scan.
@@ -78,7 +82,11 @@ a path-filtered search can include previously indexed descendants outside the cu
 | --- | --- | --- |
 | `maxIndexedFileAgeDays` | 30 | file sources not read for this long are removed |
 | `maxCommandOutputAgeDays` | 14 | output sources and journal rows older than this are removed |
-| `maxDatabaseSizeMB` | 250 | over this size, the 64 least recently read sources are removed per call |
+| `maxDatabaseSizeMB` | 250 | over this live-page size, the 64 least recently read sources are removed per call |
+
+Reusable SQLite freelist pages do not count as live data. The physical database file can remain larger after
+deletions, especially for older databases without incremental vacuum; that alone must not evict fresh context.
+Reported database size still includes the physical database, WAL and shared-memory files.
 
 `claude-code ctx purge --scope session|worktree|all` removes sources by hand.
 
