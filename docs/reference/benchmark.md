@@ -57,10 +57,10 @@ go build -o /tmp/coding-collector ./cmd/claude-code
 ```
 
 Every collection pins the Serving surface. `--models` also accepts comma-separated exact, plain Databricks model IDs.
-`all-verified` selects the currently
-verified Databricks inventory, excludes non-chat wires and listings, deduplicates IDs across profiles, and sorts the
-result. Invocation endpoints, embedding models, and unverified rows are excluded. Explicit selections are recorded
-even when routing is unavailable. `--runners` accepts `pi`, `serve`, or both; `--cases` selects any of the three cases.
+`all-verified` selects the currently verified Databricks Serving inventory, excludes non-chat wires and listings,
+deduplicates IDs across profiles, and sorts the result. Invocation endpoints, embedding models, and unverified rows
+are excluded. Explicit selections are recorded even when routing is unavailable. `--runners` accepts `pi`, `serve`,
+or both; `--cases` selects any of the three cases.
 Concurrency is bounded to one or two calls. The timeout covers route preparation and inference; driver cancellation
 and cleanup can add time beyond the deadline. Elapsed time is measured, not inferred from token counts.
 

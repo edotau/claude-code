@@ -105,19 +105,28 @@ func specimenGit(ctx context.Context, dir string, args ...string) (string, error
 		}
 	}
 	env = append(env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
-		"GIT_AUTHOR_DATE=2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z")
+		"GIT_AUTHOR_DATE=2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z", "LC_ALL=C")
 	prefix := []string{"-c", "core.hooksPath=" + os.DevNull, "-c", "commit.gpgsign=false", "-c", "user.name=Evaluation",
 		"-c", "user.email=evaluation@example.invalid", "-c", "core.autocrlf=false"}
 	res, err := proc.Run(ctx, proc.Spec{Dir: dir, Name: "git", Args: append(prefix, args...), Env: env})
 	if err != nil {
-		return "", &specimenGitError{exit: res.ExitCode, cause: err}
+		malformed := len(args) > 0 && args[0] == "apply" && malformedPatchDiagnostic(string(res.Stderr))
+		return "", &specimenGitError{exit: res.ExitCode, cause: err, malformed: malformed}
 	}
 	return string(res.Stdout), nil
 }
 
 type specimenGitError struct {
-	exit  int
-	cause error
+	exit      int
+	cause     error
+	malformed bool
+}
+
+func malformedPatchDiagnostic(text string) bool {
+	return strings.Contains(text, "error: corrupt patch at ") ||
+		strings.Contains(text, "error: patch fragment without header at ") ||
+		strings.Contains(text, "error: patch with only garbage at ") ||
+		strings.Contains(text, "error: No valid patches in input")
 }
 
 func (e *specimenGitError) Error() string { return "isolated git operation failed" }

@@ -1,11 +1,25 @@
 package eval
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestCodingMalformedHunkIsRepairableModelOutput(t *testing.T) {
+	dir := patchRepository(t)
+	patch := strings.Replace(simplePatch, "@@ -1 +1 @@", "@@ -1,2 +1,2 @@", 1)
+	if _, err := responsePatch(patch, []string{"a.go"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := applyCandidate(t.Context(), dir, codingSpecimen{Allowed: []string{"a.go"}}, patch)
+	var rejected patchRejection
+	if !errors.As(err, &rejected) {
+		t.Fatalf("malformed model patch treated as infrastructure: %v", err)
+	}
+}
 
 const simplePatch = "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n"
 

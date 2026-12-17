@@ -101,6 +101,9 @@ func (e patchRejection) Error() string { return string(e) }
 
 func classifyApplyError(err error) error {
 	var gitErr *specimenGitError
+	if errors.As(err, &gitErr) && gitErr.exit == 128 && gitErr.malformed {
+		return patchRejection("patch has malformed unified hunks")
+	}
 	if errors.As(err, &gitErr) && gitErr.exit == 1 {
 		return patchRejection("patch does not apply to the original source")
 	}
