@@ -15,6 +15,8 @@ Use the existing installer and host adapters to make this machine's configured a
 The shared contract is the configuration data and lifecycle; vendor-specific transports and declared abilities
 remain distinct. Read [setup](../../docs/reference/setup.md) and [host bootstrap](../../docs/reference/bootstrap.md)
 for the selected surface. A copyable request is in [the installation prompt](../../docs/templates/harness-install.md).
+Resolve this skill's symlink before following repository-relative links; a projected `~/.agents/skills` path is not
+the checkout root. An installed `bootstrap --format json` plan also names the checkout in `machine.root`.
 
 Once the harness tools are available, batch independent reads and checks through `run_goroutines` or `ctx_batch`.
 Keep dependent installation steps sequential. Use direct commands for simple actions; use Python only when its
