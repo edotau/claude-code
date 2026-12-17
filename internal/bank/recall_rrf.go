@@ -14,6 +14,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/semroute"
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
@@ -25,6 +26,7 @@ const (
 	defaultLimit         = 5
 	maxTerms             = 24
 	recencyHalfLifeHours = 30 * 24
+	embedWorkers         = 6
 )
 
 // candidate is one note gathered by any ranking, before fusion.
@@ -641,13 +643,13 @@ func (s *Store) SemanticRank(ctx context.Context, query, repo string, limit int,
 	if err != nil {
 		return nil, err
 	}
-	var routes []semroute.Route
-	for _, r := range rows {
-		if vec := s.sem.Embed(r.text); vec != nil {
-			routes = append(routes, semroute.Route{Key: r.path, Vec: vec})
-		}
+	routes, err := parallel.Map(ctx, embedWorkers, rows, func(_ context.Context, r semDocRow) (semroute.Route, error) {
+		return semroute.Route{Key: r.path, Vec: s.sem.Embed(r.text)}, nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	ranked := semroute.Rank(q, routes)
+	ranked := semroute.Rank(q, slices.DeleteFunc(routes, func(r semroute.Route) bool { return r.Vec == nil }))
 	out := make([]string, 0, min(limit, len(ranked)))
 	for _, sc := range ranked {
 		if sc.Score < minCosine || len(out) >= limit {

@@ -49,24 +49,31 @@ func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookD
 }
 
 // recallPrompt recalls unseen active notes ranked by the prompt's keywords and repo, plus graph neighbors.
-func (h *handler) recallPrompt(ctx context.Context, in event.HookInput, repo string) (event.HookDecision, error) {
-	res, err := h.promptCandidates(ctx, in, repo)
+func (h *handler) recallPrompt(ctx context.Context, in event.HookInput, repo string) (dec event.HookDecision, err error) {
+	store, err := h.openRead()
+	if err != nil || store == nil {
+		return allow(), err
+	}
+	defer closeStore(store, &err)
+	res, err := h.promptCandidates(ctx, store, in, repo)
 	if err != nil || len(res.Hits) == 0 {
 		return allow(), err
 	}
 	win := windowID(in)
-	res.Hits = capHits(h.screenPrompt(ctx, in, h.unseen(win, res.Hits)), h.opts.Limit)
+	res.Hits = capHits(h.screenPrompt(ctx, store, in, h.unseen(win, res.Hits)), h.opts.Limit)
 	return h.offer(win, "memory-recall", res, h.opts.MaxBytes)
 }
 
 // promptCandidates is the prompt's keyword recall narrowed to direct matches and their relevant neighbors.
-func (h *handler) promptCandidates(ctx context.Context, in event.HookInput, repo string) (memo.RecallResult, error) {
+func (h *handler) promptCandidates(
+	ctx context.Context, store *bank.Store, in event.HookInput, repo string,
+) (memo.RecallResult, error) {
 	words := bank.Keywords(in.TypedPrompt())
 	if len(words) == 0 {
 		return memo.RecallResult{}, nil
 	}
 	req := memo.RecallRequest{Query: strings.Join(words, " "), Repo: repo, Limit: h.opts.Limit + 2}
-	res, err := h.recall(ctx, req)
+	res, err := h.recall(ctx, store, req)
 	if err != nil {
 		return memo.RecallResult{}, err
 	}
@@ -75,7 +82,7 @@ func (h *handler) promptCandidates(ctx context.Context, in event.HookInput, repo
 }
 
 // onTool injects notes linked to a repo file the tool reads or edits, each note once per session.
-func (h *handler) onTool(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
+func (h *handler) onTool(ctx context.Context, in event.HookInput) (dec event.HookDecision, err error) {
 	if !in.IsRead() && !in.IsWrite() {
 		return allow(), nil
 	}
@@ -84,11 +91,16 @@ func (h *handler) onTool(ctx context.Context, in event.HookInput) (event.HookDec
 	if !ok {
 		return allow(), nil
 	}
+	store, err := h.openRead()
+	if err != nil || store == nil {
+		return allow(), err
+	}
+	defer closeStore(store, &err)
 	req := memo.RecallRequest{
 		Repo: repo, ActivePaths: []string{rel}, Limit: h.opts.Limit * 2,
 		Weights: memo.RecallWeights{Scope: -1, Recency: -1},
 	}
-	res, err := h.recall(ctx, req)
+	res, err := h.recall(ctx, store, req)
 	if err != nil {
 		return allow(), err
 	}
@@ -101,7 +113,7 @@ func (h *handler) onTool(ctx context.Context, in event.HookInput) (event.HookDec
 }
 
 // onSubagent gives a starting subagent a short repo-scoped recall keyed by its prompt and agent name.
-func (h *handler) onSubagent(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
+func (h *handler) onSubagent(ctx context.Context, in event.HookInput) (dec event.HookDecision, err error) {
 	if len(subagents.BriefText(in.Prompt).Brief().Recall) > 0 {
 		return allow(), nil
 	}
@@ -110,11 +122,16 @@ func (h *handler) onSubagent(ctx context.Context, in event.HookInput) (event.Hoo
 	if repo == "" && len(words) == 0 {
 		return allow(), nil
 	}
+	store, err := h.openRead()
+	if err != nil || store == nil {
+		return allow(), err
+	}
+	defer closeStore(store, &err)
 	req := memo.RecallRequest{
 		Query: strings.Join(words, " "), Repo: repo, Limit: subagentLimit,
 		Weights: memo.RecallWeights{Semantic: -1},
 	}
-	res, err := h.recall(ctx, req)
+	res, err := h.recall(ctx, store, req)
 	if err != nil {
 		return allow(), err
 	}
@@ -123,7 +140,7 @@ func (h *handler) onSubagent(ctx context.Context, in event.HookInput) (event.Hoo
 		hits = selectPromptHits(hits, words)
 	}
 	if len(words) > 0 && len(hits) == 0 {
-		if semRes, semErr := h.recall(ctx, memo.RecallRequest{Query: req.Query, Repo: repo, Limit: subagentLimit}); semErr == nil {
+		if semRes, semErr := h.recall(ctx, store, memo.RecallRequest{Query: req.Query, Repo: repo, Limit: subagentLimit}); semErr == nil {
 			res, hits = semRes, selectPromptHits(semRes.Hits, words)
 		}
 	}
@@ -179,12 +196,7 @@ func (h *handler) offer(session, tag string, res memo.RecallResult, budget int) 
 }
 
 // recall runs one read-only query, enriching with in-process semroute hits when available.
-func (h *handler) recall(ctx context.Context, req memo.RecallRequest) (res memo.RecallResult, err error) {
-	store, err := h.openRead()
-	if err != nil || store == nil {
-		return res, err
-	}
-	defer closeStore(store, &err)
+func (h *handler) recall(ctx context.Context, store *bank.Store, req memo.RecallRequest) (memo.RecallResult, error) {
 	if strings.TrimSpace(req.Query) != "" && len(req.SemanticHits) == 0 && req.Weights.Effective().Semantic > 0 {
 		store.SetSemroute(h.semanticTable())
 		if semHits, _ := store.SemanticRank(ctx, req.Query, req.Repo, max(req.Limit+2, 6), 0.52); len(semHits) > 0 {

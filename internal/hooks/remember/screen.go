@@ -38,12 +38,14 @@ type screenVerdict struct {
 }
 
 // screenPrompt applies Jev's prompt screening: cached verdicts plus a detached refresh, else the inline filter.
-func (h *handler) screenPrompt(ctx context.Context, in event.HookInput, hits []memo.RecallHit) []memo.RecallHit {
+func (h *handler) screenPrompt(
+	ctx context.Context, store *bank.Store, in event.HookInput, hits []memo.RecallHit,
+) []memo.RecallHit {
 	if h.opts.Jev == nil || len(hits) == 0 {
 		return hits
 	}
 	if h.opts.DetachScreen != nil {
-		kept, pending, err := h.screened(ctx, hits)
+		kept, pending, err := h.screened(ctx, store, hits)
 		if err == nil && (!pending || h.screenResting() || h.opts.DetachScreen(in) == nil) {
 			return kept
 		}
@@ -61,8 +63,10 @@ func (h *handler) screenResting() bool {
 }
 
 // screened drops hits whose current text Jev flagged and reports whether an indexed hit's text is still unscreened.
-func (h *handler) screened(ctx context.Context, hits []memo.RecallHit) ([]memo.RecallHit, bool, error) {
-	texts, err := h.noteTexts(ctx, hits)
+func (h *handler) screened(
+	ctx context.Context, store *bank.Store, hits []memo.RecallHit,
+) ([]memo.RecallHit, bool, error) {
+	texts, err := noteTexts(ctx, store, hits)
 	if err != nil {
 		return hits, false, err
 	}
@@ -83,7 +87,7 @@ func (h *handler) screened(ctx context.Context, hits []memo.RecallHit) ([]memo.R
 }
 
 // ScreenDetached screens one prompt's unscreened recall candidates outside the hook and caches Jev's verdicts.
-func ScreenDetached(ctx context.Context, opts Options, in event.HookInput) (int, error) {
+func ScreenDetached(ctx context.Context, opts Options, in event.HookInput) (n int, err error) {
 	if dir := strings.TrimSpace(opts.StateDir); opts.Jev == nil && dir != "" {
 		opts.Jev = openRememberJev(dir, detachedJevTimeout)
 	}
@@ -93,15 +97,19 @@ func ScreenDetached(ctx context.Context, opts Options, in event.HookInput) (int,
 	}
 	ctx, cancel := context.WithTimeout(ctx, screenChildBudget)
 	defer cancel()
-	res, err := h.promptCandidates(ctx, in, repoName(in.CWD))
+	store, err := h.openRead()
+	if err != nil || store == nil {
+		return 0, err
+	}
+	defer closeStore(store, &err)
+	res, err := h.promptCandidates(ctx, store, in, repoName(in.CWD))
 	if err != nil || len(res.Hits) == 0 {
 		return 0, err
 	}
-	texts, err := h.noteTexts(ctx, res.Hits)
+	texts, err := noteTexts(ctx, store, res.Hits)
 	if err != nil {
 		return 0, err
 	}
-	n := 0
 	err = fsx.WithFileLock(h.memState(screenFile)+".lock", func() error {
 		var werr error
 		if n, werr = h.screenTexts(ctx, in, texts); n == 0 && werr == nil {
@@ -176,13 +184,8 @@ func (h *handler) injected(ctx context.Context, contract jev.Contract, in event.
 	return false, true
 }
 
-// noteTexts reads the indexed hash and text of each hit from the bank; a missing bank returns no texts.
-func (h *handler) noteTexts(ctx context.Context, hits []memo.RecallHit) (texts map[string]bank.NoteText, err error) {
-	store, err := h.openRead()
-	if err != nil || store == nil {
-		return nil, err
-	}
-	defer closeStore(store, &err)
+// noteTexts reads the indexed hash and text of each hit from the bank.
+func noteTexts(ctx context.Context, store *bank.Store, hits []memo.RecallHit) (map[string]bank.NoteText, error) {
 	paths := make([]string, len(hits))
 	for i, hit := range hits {
 		paths[i] = hit.Path

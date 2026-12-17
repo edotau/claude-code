@@ -80,7 +80,7 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 	case event.SessionStart:
 		return sessionStartHandlers(stateDir, agent)
 	case event.PreCompact:
-		return []event.HookHandler{remember.New(remember.Options{StateDir: stateDir, Agent: agent})}
+		return []event.HookHandler{remember.New(remember.Options{StateDir: stateDir, Agent: agent, DetachCapture: detachRemember})}
 	case event.InstructionsLoaded:
 		return []event.HookHandler{guide.New(guide.Options{StateDir: stateDir})}
 	case event.SubagentStart:
@@ -130,7 +130,7 @@ func defaultHandlers(stateDir string) []event.HookHandler {
 	}
 }
 
-// detachedFlag marks the child that finishes remember's Jev work after the hook replied: Stop capture, prompt screen.
+// detachedFlag marks the child that finishes remember's Jev work after the hook replied: turn capture, prompt screen.
 const detachedFlag = "--detached"
 
 // detachRemember re-runs this binary for the Jev step alone, its payload in an unlinked temp file on stdin.

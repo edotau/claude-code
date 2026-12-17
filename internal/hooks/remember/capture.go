@@ -78,15 +78,15 @@ func (h *handler) onCapture(ctx context.Context, in event.HookInput) (event.Hook
 	return notify(strings.Join(msgs, "; ")), err
 }
 
-// captureSemantic asks Jev whether the turn holds a lasting fact; on Stop it detaches the call when one is wired.
+// captureSemantic asks Jev whether the turn holds a lasting fact; it detaches the call when the event wires one.
 func (h *handler) captureSemantic(ctx context.Context, in event.HookInput) (int, error) {
-	if in.Event == event.Stop && h.opts.DetachCapture != nil && h.opts.DetachCapture(in) == nil {
+	if h.opts.DetachCapture != nil && h.opts.DetachCapture(in) == nil {
 		return 0, nil
 	}
 	return captureWithJev(ctx, h, in)
 }
 
-// CaptureDetached runs the semantic capture for one Stop payload outside the hook, with time for a busy model.
+// CaptureDetached runs one Stop or PreCompact payload's semantic capture outside the hook, with time for a busy model.
 func CaptureDetached(ctx context.Context, opts Options, in event.HookInput) (int, error) {
 	if dir := strings.TrimSpace(opts.StateDir); opts.Jev == nil && dir != "" {
 		opts.Jev = openRememberJev(dir, detachedJevTimeout)
