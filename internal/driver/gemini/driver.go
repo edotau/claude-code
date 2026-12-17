@@ -60,9 +60,14 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 	return startSession(ctx, cmd, spec)
 }
 
+// harnessAppDataDir keeps harness runs' conversations under ~/.gemini/claude-code, out of Antigravity's own list.
+const harnessAppDataDir = "claude-code"
+
 // Argv is agy's headless argv; the prompt rides stdin so argv never holds it and size never hits E2BIG.
 func Argv(spec subagents.LaunchSpec) []string {
-	argv := []string{"--input-format", "stream-json", "--output-format", "stream-json"}
+	argv := []string{
+		"--app_data_dir=" + harnessAppDataDir, "--input-format", "stream-json", "--output-format", "stream-json",
+	}
 	modelFlag := ""
 	if spec.Route.Model != "" {
 		modelFlag = agyModelFlag(spec)

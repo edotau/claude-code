@@ -152,6 +152,11 @@ process directory is, and a headless run joins a shared project whose folder is 
 `--project <id>` for the project of the work directory, else `--new-project`, and removes the project files of fan-out
 trees that are gone (`internal/driver/gemini/project.go`).
 
+**Harness agy runs keep their own conversation store.** The driver passes `--app_data_dir=claude-code`, so dispatched
+leaves, probes and Jev calls are saved under `~/.gemini/claude-code/` and stay out of the Antigravity desktop and IDE
+conversation list, which lists agy's default `antigravity-cli` store. Sign-in comes from the keyring and still applies;
+an interactive `agy` keeps the default store.
+
 **A claimed check needs a command behind it.** A hand-back whose `verify` says a command passed, from a run whose tool
 calls could not have executed one, has those lines marked `(not run: no command was executed)`, and reported edits that
 the work directory does not hold are added to `unfixed` (`exec.correctReport`).
