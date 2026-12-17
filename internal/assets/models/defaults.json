@@ -59,7 +59,7 @@
     {"id": "kimi-k3-1-pro-fast", "family": "kimi", "tier": "fast", "wire": "openai", "context_window": 1048576, "max_output": 131072, "reasoning": true},
     {"id": "claude-opus-4-6", "family": "claude", "wire": "anthropic", "context_window": 1000000, "max_output": 128000, "reasoning": true, "thinking": "adaptive"},
     {"id": "claude-opus-4-5", "family": "claude", "wire": "anthropic", "context_window": 200000, "max_output": 64000, "reasoning": true, "thinking": "budget"},
-    {"id": "claude-opus-4-1", "family": "claude", "wire": "anthropic", "context_window": 200000, "max_output": 32000, "reasoning": true, "thinking": "budget"},
+    {"id": "claude-opus-4-1", "family": "claude", "wire": "anthropic", "context_window": 200000, "max_output": 32000, "reasoning": false},
     {"id": "claude-sonnet-4-5", "family": "claude", "wire": "anthropic", "context_window": 200000, "max_output": 64000, "reasoning": true, "thinking": "budget"},
     {"id": "gpt-5-2", "family": "gpt", "wire": "responses", "context_window": 272000, "max_output": 128000, "reasoning": true, "min_effort": "low", "fixed_effort": true},
     {"id": "gpt-5-1", "family": "gpt", "wire": "responses", "context_window": 272000, "max_output": 128000, "reasoning": true, "min_effort": "low", "fixed_effort": true},
