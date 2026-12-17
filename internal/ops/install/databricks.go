@@ -65,8 +65,10 @@ func syncGlobalShims(o Options, home, binDir, bin string, dryRun bool) []Step {
 		steps = append(steps, *s)
 	}
 	steps = append(steps, syncProviderShims(o, home, binDir, bin, dryRun)...)
-	if s := syncLauncherShim(o, "pi", "pi", home, binDir, bin, dryRun); s != nil {
-		steps = append(steps, *s)
+	for _, name := range []string{"claude", "pi"} {
+		if s := syncLauncherShim(o, name, name, home, binDir, bin, dryRun); s != nil {
+			steps = append(steps, *s)
+		}
 	}
 	steps = append(steps, syncHostShims(o, home, binDir, bin, dryRun)...)
 	steps = append(steps, syncLocalHarnessLinks(home, binDir, dryRun)...)

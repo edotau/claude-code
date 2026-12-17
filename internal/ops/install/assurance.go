@@ -37,6 +37,7 @@ func InspectAgentSetup(root, binDir string) []Step {
 	}
 	cc := filepath.Join(binDir, "claude-code")
 	out := []Step{inspectSetupFile("harness-binary", cc, true),
+		inspectSetupPATH("claude-code", cc),
 		inspectSetupFile("hook-binary", filepath.Join(binDir, ".hookd"), true),
 		inspectSetupFile("claude-settings", filepath.Join(root, "settings.json"), false)}
 	for _, target := range setupTargets(root, home) {
@@ -175,7 +176,7 @@ func inspectHostDirectory(dir, cc string) []Step {
 		if entry.IsDir() {
 			return nil
 		}
-		rel, _ := filepath.Rel(dir, path)
+		rel := strings.TrimPrefix(path, dir+string(filepath.Separator))
 		out = append(out, inspectSetupShim("host/"+rel, path, cc))
 		return nil
 	})

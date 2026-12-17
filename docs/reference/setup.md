@@ -177,6 +177,8 @@ the canonical harness and hook executables, vendor binaries, configuration direc
 entry-point targets and the Pi extension. It reports preserved foreign entry points as warnings. A missing config
 directory also warns: a projection skipped because its destination does not exist is not evidence of conformance.
 Codex's explicit `mcp_servers.harness.enabled = false` is reported without changing the owner's setting.
+The shared sync plan also reconciles `bin/claude`, so its terminal launcher is recreated or repaired alongside the
+other vendor launchers instead of depending on a previously installed copy.
 
 The report includes the drivers' declared runners and native ability switches, retaining their verification and
 direct-only qualifiers. These are declarations, not new live capability measurements. Gemini's lack of a native

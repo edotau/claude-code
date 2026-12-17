@@ -32,7 +32,6 @@ func setupFixture(t *testing.T) (string, string, string, string) {
 			t.Fatalf("sync failed: %+v", s)
 		}
 	}
-	syncLauncherShim(Options{}, "claude", "claude", home, binDir, filepath.Join(binDir, "claude-code"), false)
 	return home, root, binDir, vendor
 }
 
@@ -65,10 +64,43 @@ func TestInspectAgentSetupPATHAndMissingConfig(t *testing.T) {
 	}
 	t.Setenv("PATH", vendor+string(os.PathListSeparator)+binDir)
 	setupHasProblem(t, InspectAgentSetup(root, binDir), "codex PATH", "bypasses")
+	setupExecutable(t, filepath.Join(vendor, "claude-code"), "#!/bin/sh\nexit 0\n")
+	setupHasProblem(t, InspectAgentSetup(root, binDir), "claude-code PATH", "bypasses")
 	t.Setenv("CODEX_HOME", filepath.Join(t.TempDir(), "not-created"))
 	setupHasProblem(t, InspectAgentSetup(root, binDir), "codex config", "missing")
+	disconnected := filepath.Join(t.TempDir(), "disconnected")
+	if err := os.Symlink(filepath.Join(t.TempDir(), "gone"), disconnected); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", disconnected)
+	setupHasProblem(t, InspectAgentSetup(root, binDir), "codex config", "disconnected")
 	t.Setenv("CODEX_HOME", "relative-config")
 	setupHasProblem(t, InspectAgentSetup(root, binDir), "codex config", "relative")
+}
+
+func TestSyncReconcilesClaudeTerminalShim(t *testing.T) {
+	_, root, binDir, _ := setupFixture(t)
+	path := filepath.Join(binDir, "claude")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	for _, pass := range []struct {
+		dry  bool
+		want Status
+	}{{true, Install}, {false, Installed}, {true, Unchanged}} {
+		found := false
+		for _, s := range SyncAgentHarnessWith(root, binDir, "", "all", pass.dry) {
+			if s.Name == "claude-shim" {
+				found = true
+				if s.Status != pass.want {
+					t.Fatalf("claude shim = %+v, want %s", s, pass.want)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("claude terminal shim is absent from the shared sync plan")
+		}
+	}
 }
 
 func TestInspectAgentSetupDisabledCodexMCP(t *testing.T) {
