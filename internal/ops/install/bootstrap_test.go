@@ -33,7 +33,8 @@ func TestBootstrapMCPPathPrefersCanonicalLaunchers(t *testing.T) {
 	home, options := bootstrapFixture(t)
 	native := filepath.Join(home, "native", "bin")
 	guard := filepath.Join(options.ConfigDir, "rm-guard", "0123456789abcdef")
-	original := strings.Join([]string{guard, native, options.BinDir, "", "relative/bin", "/usr/bin", options.BinDir},
+	codexHelper := filepath.Join(paths.CodexHome(), "tmp", "arg0-macos", "codex-arg0-fixture")
+	original := strings.Join([]string{guard, codexHelper, native, options.BinDir, "", "relative/bin", "/usr/bin", options.BinDir},
 		string(os.PathListSeparator))
 	t.Setenv("PATH", original)
 	plan, err := PlanBootstrap(options)

@@ -141,13 +141,15 @@ func bootstrapEnvironment(m BootstrapMachine) map[string]string {
 		"OPENCODE_CONFIG_DIR": m.AgentDirs["opencode"], "PI_CODING_AGENT_DIR": m.AgentDirs["pi"]}
 }
 
-// durableSearchDir drops relative entries and Claude Code's per-session rm-guard tool-shell dirs from a saved PATH.
+// durableSearchDir keeps session-only Claude and Codex helper directories out of a saved host PATH.
 func durableSearchDir(m BootstrapMachine, dir string) bool {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) == m.BinDir {
 		return false
 	}
-	for _, claude := range []string{m.ConfigDir, paths.ClaudeDir()} {
-		if rel, err := filepath.Rel(filepath.Join(claude, "rm-guard"), dir); err == nil && filepath.IsLocal(rel) {
+	transient := []string{filepath.Join(m.ConfigDir, "rm-guard"), filepath.Join(paths.ClaudeDir(), "rm-guard"),
+		filepath.Join(m.AgentDirs["codex"], "tmp"), filepath.Join(m.Home, ".codex", "tmp")}
+	for _, root := range transient {
+		if rel, err := filepath.Rel(root, dir); err == nil && filepath.IsLocal(rel) {
 			return false
 		}
 	}
