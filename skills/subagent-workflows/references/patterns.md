@@ -31,7 +31,8 @@ examples: `review.EvaluateProgram`, `workflow.BenchmarkProgram`, and `lane.Codeg
   fan-in reads every diff and the seams between leaves (`../SKILL.md` Phase 3).
 - Typed form: a workflow `kind: fan_out` step (or `workflow.Parallel` with `all`, `fail_fast`, or `best_effort` policy)
   over a list of slices, up to `max_parallel` (default 5) at once; each writing worker declares `owns`, overlapping
-  `owns` or workdirs fail before any worker starts, and each slice forks working memory COW (`SessionForker`). A worker
+  `owns` or workdirs fail before any worker starts (`shared_workdir: true` lets writers share one checkout, as
+  `doc-sweep` does, while `owns` must still be disjoint), and each slice forks working memory COW (`SessionForker`). A worker
   that ends on its `on_fail` placeholder is recorded `not_run`, never as clean. A failed step is retried up to
   `on_fail.retry` times (capped at 5) with a 2 s doubling, jittered pause (60 s cap) between tries.
 - Stage `limits:` lists report-only caps (`name`, `budget`, `scope` default `stage`, `ceiling`, `warn_at`,

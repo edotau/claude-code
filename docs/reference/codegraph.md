@@ -81,6 +81,7 @@ change that adds a consumer of this kind.
   -> sweep` natively in Go (`internal/dispatch/lane/wave_flow.go`).
 - **Graph-scoped comment cleanup (`workflow.DocSweepProgram`):** `claude-code clean --doc-sweep [--dry-run] [subtree...]
   [--diff <range>] [--depth 1] [--tag <TAG>] [--land]`
-  expands touched files via `codegraph`, cleans comments across disjoint lanes, filters stale claims against live
-  symbols, and indexes retained `[TAG]` reports in `memory/reports/`. Set `CLAUDE_CODE_DOC_SWEEP=1` (scan) or `auto`
-  (detached lane sweep at `Stop`) to enable automatic hook checks in `hooks/quality`.
+  expands touched files via `codegraph`, cleans comments with concurrent workers on disjoint files in one collector
+  lane (one commit per round), filters stale claims against live symbols, and indexes retained `[TAG]` reports in
+  `memory/reports/`. Set `CLAUDE_CODE_DOC_SWEEP=1` (scan) or `auto` (detached lane sweep at `Stop`) to enable
+  automatic hook checks in `hooks/quality`.

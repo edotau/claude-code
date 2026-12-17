@@ -14,8 +14,9 @@ const docSweepWorkerProse = "Inspect the slice's subtree, violations, and owns f
 	"above the block where it fits. Hand back each removed comment that explains why as a candidate: claim is what it " +
 	"said, disposition retain when it still holds in live code, drop_stale when the code no longer does that, " +
 	"drop_trivial when it only restated the code. Add one subtree_index entry per package touched: path, a one-line " +
-	"summary, and its invariants and side_effects as [file:symbol] claims. Run local build/vet and commit owned files " +
-	"without AI attribution."
+	"summary, and its invariants and side_effects as [file:symbol] claims. Other workers edit other files in the same " +
+	"worktree_dir at the same time: touch only your owns files, run build/vet scoped to your packages, and do not " +
+	"commit, stash, reset or check out anything; the sweep commits every worker's edits once."
 
 // DocSweepRounds is how many rounds a sweep gets: a later round sends workers after what the last one left.
 const DocSweepRounds = 2
@@ -33,7 +34,7 @@ func DocSweepProgram() *skilldoc.Doc {
 		Name: "doc-sweep",
 		Front: skilldoc.Frontmatter{
 			Name: "doc-sweep",
-			Description: "Graph-scoped docstring and comment cleanup workflow across concurrent worktree lanes with " +
+			Description: "Graph-scoped docstring and comment cleanup workflow: concurrent workers in one lane with " +
 				"stale filtering and [TAG] memory reports. Use when sweeping comments across codegraph-connected files.",
 			Schema: 1,
 			Inputs: docSweepInputs(),
@@ -74,7 +75,7 @@ func docSweepStages() []skilldoc.Stage {
 	return []skilldoc.Stage{
 		docSweepScopeStage(),
 		docSweepFanOutStage(),
-		docSweepMergeStage(),
+		docSweepCommitStage(),
 		docSweepReportStage(),
 		docSweepValidateStage(),
 		docSweepGateStage(),
@@ -91,7 +92,7 @@ func docSweepScopeStage() skilldoc.Stage {
 		},
 		Output: SchemaFields(map[string]string{
 			"root": "string", "slug": "string", "target_branch": "string", "collector_lane": "string",
-			"collector_dir": "string", "collector_branch": "string", "child_lanes": "[]string",
+			"collector_dir": "string", "collector_branch": "string",
 			"subtree_roots": "[]string", "touched_files": "[]string", "dirty_files": "[]string",
 			"clean_skipped": "int", "violation_count": "int", "lane_count": "int",
 			"early_done": "bool", "slices": "[]Slice",
@@ -103,25 +104,25 @@ func docSweepFanOutStage() skilldoc.Stage {
 	return skilldoc.Stage{
 		Key: "sweep", Kind: skilldoc.StageFanOut, Performer: skilldoc.PerformerWorker, Context: "fresh",
 		Needs: []string{"scope"}, When: "scope.early_done != true", Over: "scope.slices",
-		Owns: []string{"**"}, Check: []string{"schema", "owns"}, Prose: docSweepWorkerProse,
+		Owns: []string{"**"}, Shared: true, Check: []string{"schema", "owns"}, Prose: docSweepWorkerProse,
 		Output: SchemaFields(map[string]string{
-			"edited_files": "[]path", "commit_oid": "string",
+			"edited_files":  "[]path",
 			"candidates":    "[]" + docCandidateType,
 			"subtree_index": "[]" + subtreeEntryType,
 		}),
 	}
 }
 
-func docSweepMergeStage() skilldoc.Stage {
+func docSweepCommitStage() skilldoc.Stage {
 	return skilldoc.Stage{
-		Key: "merge", Kind: skilldoc.StageBuiltin, Use: "docsweep.merge_lanes",
-		Needs: []string{"scope", "sweep"}, When: "scope.early_done != true", Timeout: 5 * time.Minute,
+		Key: "commit", Kind: skilldoc.StageBuiltin, Use: "docsweep.commit",
+		Needs: []string{"scope", "sweep"}, When: "scope.early_done != true", Timeout: 2 * time.Minute,
 		InputFrom: map[string]string{
-			"root": "scope.root", "collector_branch": "scope.collector_branch",
-			"child_lanes": "scope.child_lanes", "early_done": "scope.early_done",
+			"collector_dir": "scope.collector_dir", "slug": "scope.slug", "dirty_files": "scope.dirty_files",
+			"worker_items": "sweep.items", "iteration": "inputs.iteration", "early_done": "scope.early_done",
 		},
 		Output: SchemaFields(map[string]string{
-			"merged": "int", "ejected": "int", "passed": "bool", "summary": "string",
+			"files": "int", "commit_oid": "string", "passed": "bool", "summary": "string",
 		}),
 	}
 }
@@ -129,7 +130,7 @@ func docSweepMergeStage() skilldoc.Stage {
 func docSweepReportStage() skilldoc.Stage {
 	return skilldoc.Stage{
 		Key: "report", Kind: skilldoc.StageBuiltin, Use: "docsweep.report",
-		Needs: []string{"scope", "sweep", "merge"}, When: "scope.early_done != true", Timeout: 3 * time.Minute,
+		Needs: []string{"scope", "sweep", "commit"}, When: "scope.early_done != true", Timeout: 3 * time.Minute,
 		InputFrom: map[string]string{
 			"root": "scope.root", "worktree_dir": "scope.collector_dir", "slug": "scope.slug",
 			"tag": "inputs.tag", "dry_run": "inputs.dry_run", "early_done": "scope.early_done",
@@ -146,7 +147,7 @@ func docSweepReportStage() skilldoc.Stage {
 func docSweepValidateStage() skilldoc.Stage {
 	return skilldoc.Stage{
 		Key: "validate", Kind: skilldoc.StageBuiltin, Use: "docsweep.finish",
-		Needs: []string{"scope", "merge", "report"}, Holds: []string{"gate"},
+		Needs: []string{"scope", "commit", "report"}, Holds: []string{"gate"},
 		When: "scope.early_done != true", Timeout: 5 * time.Minute,
 		InputFrom: map[string]string{
 			"root": "scope.root", "collector_lane": "scope.collector_lane",
@@ -226,7 +227,7 @@ func docSweepScenarioReportFilter() skilldoc.Scenario {
 				map[string]any{
 					"symbol": "sym:internal/ops/docsweep.BuildScope", "file": "internal/ops/docsweep/scope.go",
 					"line": 25, "tag": "[INVARIANT]", "disposition": "retain",
-					"claim": "Populates disjoint Slice.Workdir per part so fan_out never overlaps workdirs", "evidence": "Verified in scope.go provisionSweepLanes",
+					"claim": "Puts every part on the collector checkout with disjoint owns so workers share one lane", "evidence": "Verified in scope.go provisionSweepLanes",
 				},
 				map[string]any{
 					"symbol": "sym:internal/ops/docsweep.DeletedGhostFunc", "file": "internal/ops/docsweep/scope.go",
@@ -261,7 +262,7 @@ func docSweepScenarioSubtreeIndex() skilldoc.Scenario {
 				map[string]any{
 					"path": "internal/ops/docsweep", "summary": "Graph-scoped doc-sweep workflow ops",
 					"invariants": []any{
-						"[scope.go:BuildScope] Populates disjoint Slice.Workdir per part",
+						"[scope.go:BuildScope] Puts every part on the collector checkout with disjoint owns",
 						"[scope.go:DeletedGhostSymbol] Stale invariant referencing removed symbol",
 					},
 					"side_effects": []any{

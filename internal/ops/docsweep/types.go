@@ -30,7 +30,7 @@ type ScopeIn struct {
 	DryRun       bool                `json:"dry_run"`
 }
 
-// ScopeOut summarizes expanded files, dirty comment targets, provisioned lanes, and fan-out slices.
+// ScopeOut summarizes expanded files, dirty comment targets, the collector lane, and its fan-out slices.
 type ScopeOut struct {
 	Root            string           `json:"root"`
 	Slug            string           `json:"slug"`
@@ -38,7 +38,6 @@ type ScopeOut struct {
 	CollectorLane   string           `json:"collector_lane"`
 	CollectorDir    string           `json:"collector_dir"`
 	CollectorBranch string           `json:"collector_branch"`
-	ChildLanes      []string         `json:"child_lanes"`
 	SubtreeRoots    []string         `json:"subtree_roots"`
 	TouchedFiles    []string         `json:"touched_files"`
 	DirtyFiles      []string         `json:"dirty_files"`
@@ -49,20 +48,22 @@ type ScopeOut struct {
 	Slices          []workflow.Slice `json:"slices"`
 }
 
-// MergeLanesIn names the collector branch and child worker lanes to merge via the lane train.
-type MergeLanesIn struct {
-	Root            string   `json:"root"`
-	CollectorBranch string   `json:"collector_branch"`
-	ChildLanes      []string `json:"child_lanes"`
-	EarlyDone       bool     `json:"early_done"`
+// CommitIn names the collector checkout the workers edited and the files a round may commit.
+type CommitIn struct {
+	CollectorDir string   `json:"collector_dir"`
+	Slug         string   `json:"slug"`
+	DirtyFiles   []string `json:"dirty_files"`
+	WorkerItems  []any    `json:"worker_items"`
+	Iteration    int      `json:"iteration"`
+	EarlyDone    bool     `json:"early_done"`
 }
 
-// MergeLanesOut reports merged and ejected child lanes folded into the collector branch.
-type MergeLanesOut struct {
-	Merged  int    `json:"merged"`
-	Ejected int    `json:"ejected"`
-	Passed  bool   `json:"passed"`
-	Summary string `json:"summary"`
+// CommitOut reports the one commit a round makes of every worker's edits on the collector lane.
+type CommitOut struct {
+	Files     int    `json:"files"`
+	CommitOID string `json:"commit_oid"`
+	Passed    bool   `json:"passed"`
+	Summary   string `json:"summary"`
 }
 
 // ReportIn carries worker doc candidates and subtree_index entries for stale filtering and tagged report writing.

@@ -57,6 +57,7 @@ type Stage struct {
 	Order       string            `yaml:"order"`
 	InputFrom   map[string]string `yaml:"input_from"`
 	Owns        []string          `yaml:"owns"`
+	Shared      bool              `yaml:"shared_workdir"`
 	Steps       []Stage           `yaml:"steps"`
 	Include     string            `yaml:"include"`
 	OnFail      OnFail            `yaml:"on_fail"`

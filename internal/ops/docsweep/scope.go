@@ -25,7 +25,7 @@ const (
 	maxSweepLanes   = 8
 )
 
-// BuildScope expands subtree targets via codegraph, scans comments, and provisions disjoint worktree lanes when needed.
+// BuildScope expands subtree targets via codegraph, scans comments, and slices dirty files onto one collector lane.
 func BuildScope(ctx context.Context, q graph.Querier, in ScopeIn) (ScopeOut, error) {
 	root := paths.RepoRootOrDir(in.Root)
 	depth := defaultDepth
@@ -47,7 +47,6 @@ func BuildScope(ctx context.Context, q graph.Querier, in ScopeIn) (ScopeOut, err
 		Root:           root,
 		Slug:           slug,
 		TargetBranch:   targetBranch,
-		ChildLanes:     []string{},
 		SubtreeRoots:   workflow.NonNil(seeds),
 		TouchedFiles:   workflow.NonNil(collectTouchedFiles(scanRep, expanded)),
 		DirtyFiles:     workflow.NonNil(scanRep.DirtyFiles),
@@ -59,7 +58,7 @@ func BuildScope(ctx context.Context, q graph.Querier, in ScopeIn) (ScopeOut, err
 		out.EarlyDone = true
 		return out, nil
 	}
-	return provisionSweepLanes(ctx, q, out, scanRep.Violations, maxLanes)
+	return provisionSweepSlices(ctx, q, out, scanRep.Violations, maxLanes)
 }
 
 // collectorLaneName names the lane a sweep with slug collects its workers' edits on.
@@ -77,7 +76,8 @@ func collectorCheckout(ctx context.Context, root, slug string) string {
 	return ln.Path
 }
 
-func provisionSweepLanes(
+// provisionSweepSlices makes the one collector lane and gives every graph-split part a slice on its checkout.
+func provisionSweepSlices(
 	ctx context.Context, q graph.Querier, out ScopeOut, violations []analyze.CommentSpan, maxLanes int,
 ) (ScopeOut, error) {
 	parts := splitDirtyFiles(ctx, q, out.Root, out.DirtyFiles, maxLanes)
@@ -89,29 +89,14 @@ func provisionSweepLanes(
 	out.CollectorLane = string(collector.Name)
 	out.CollectorDir = collector.Path
 	out.CollectorBranch = collector.Branch
+	out.LaneCount = 1
 	byFile := groupViolationsByFile(violations)
-	if len(parts) == 1 {
-		key := sanitizeSliceKey(string(parts[0].ID))
-		sl := buildSlice(key, out.CollectorLane, collector.Path, parts[0].Owns, byFile)
-		out.LaneCount = 1
-		out.SubtreeRoots = []string{sl.Dir}
-		out.Slices = []workflow.Slice{sl}
-		return out, nil
-	}
 	out.SubtreeRoots = make([]string, 0, len(parts))
 	for _, part := range parts {
-		key := sanitizeSliceKey(string(part.ID))
-		childName := collectorName + "-" + key
-		child, _, err := lane.CreateOrReuse(ctx, out.Root, childName, collector.Branch, "", "", true, nil)
-		if err != nil {
-			return out, fmt.Errorf("create child lane %s: %w", childName, err)
-		}
-		sl := buildSlice(key, string(child.Name), child.Path, part.Owns, byFile)
-		out.ChildLanes = append(out.ChildLanes, string(child.Name))
+		sl := buildSlice(sanitizeSliceKey(string(part.ID)), out.CollectorLane, collector.Path, part.Owns, byFile)
 		out.SubtreeRoots = append(out.SubtreeRoots, sl.Dir)
 		out.Slices = append(out.Slices, sl)
 	}
-	out.LaneCount = len(out.Slices)
 	return out, nil
 }
 

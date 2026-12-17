@@ -37,7 +37,7 @@ func bindDocSweepFlags(fs *flag.FlagSet, f *docSweepFlags) {
 	fs.StringVar(&f.subtree, "subtree", f.subtree, "comma-separated subtree targets for --doc-sweep")
 	fs.StringVar(&f.diffRef, "diff", f.diffRef, "git diff range for --doc-sweep (e.g. main..HEAD)")
 	fs.IntVar(&f.depth, "depth", f.depth, "codegraph impact depth for --doc-sweep")
-	fs.IntVar(&f.maxLanes, "max-lanes", f.maxLanes, "max concurrent lanes for --doc-sweep")
+	fs.IntVar(&f.maxLanes, "max-lanes", f.maxLanes, "max graph-split parts per wave for --doc-sweep; each runs as a worker in the one lane")
 	fs.StringVar(&f.tag, "tag", f.tag, "custom [TAG] label for --doc-sweep memory reports")
 	fs.StringVar(&f.slug, "slug", f.slug, "optional collector slug for --doc-sweep")
 	fs.StringVar(&f.target, "target", f.target, "target branch for --doc-sweep")

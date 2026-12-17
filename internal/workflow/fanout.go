@@ -189,7 +189,7 @@ func (r *execution) prepareSlices(st skilldoc.Stage, items []Slice) ([]Slice, er
 		}
 		*item = prepared
 		if !st.ReadOnly {
-			if err := disjoint(*item, items[:i]); err != nil {
+			if err := disjoint(*item, items[:i], st.Shared); err != nil {
 				return nil, err
 			}
 		}
@@ -236,9 +236,10 @@ func (r *execution) prepareSlice(st skilldoc.Stage, item Slice, canon map[string
 	return item, child.validateOwns(item.Owns)
 }
 
-func disjoint(item Slice, before []Slice) error {
+// disjoint rejects writers whose owns overlap, and whose workdirs overlap unless the stage shares one workdir.
+func disjoint(item Slice, before []Slice, shared bool) error {
 	for _, other := range before {
-		if PathsOverlap(item.Workdir, other.Workdir) {
+		if !shared && PathsOverlap(item.Workdir, other.Workdir) {
 			return fmt.Errorf("workers %s and %s overlap workdirs", other.Key, item.Key)
 		}
 		if pairs := overlapEvidence(item.Owns, other.Owns); len(pairs) > 0 {

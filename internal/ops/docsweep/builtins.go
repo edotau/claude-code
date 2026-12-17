@@ -3,36 +3,39 @@ package docsweep
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/dispatch/lane"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/analyze"
 	"github.com/edotau/claude-code/internal/tools/gitx"
 	"github.com/edotau/claude-code/internal/workflow"
 )
 
 const (
-	BuiltinScope      = "docsweep.scope"
-	BuiltinMergeLanes = "docsweep.merge_lanes"
-	BuiltinReport     = "docsweep.report"
-	BuiltinFinish     = "docsweep.finish"
+	BuiltinScope  = "docsweep.scope"
+	BuiltinCommit = "docsweep.commit"
+	BuiltinReport = "docsweep.report"
+	BuiltinFinish = "docsweep.finish"
 )
 
 // RegisterBuiltins binds the typed doc-sweep workflow builtins onto reg.
 func RegisterBuiltins(reg *workflow.Registry, q graph.Querier) {
 	workflow.RegisterTyped(reg, BuiltinScope,
-		"expand doc-sweep targets via codegraph, scan comments, and provision disjoint worktree lanes",
+		"expand doc-sweep targets via codegraph, scan comments, and slice them onto one collector lane",
 		func(ctx context.Context, in ScopeIn) (ScopeOut, error) {
 			return BuildScope(ctx, q, in)
 		})
-	workflow.RegisterTyped(reg, BuiltinMergeLanes,
-		"gate and merge child doc-sweep worker lanes onto the collector lane via the merge train",
-		MergeChildLanes)
+	workflow.RegisterTyped(reg, BuiltinCommit,
+		"commit every doc-sweep worker's edits on the collector lane once per round",
+		CommitSweep)
 	workflow.RegisterTyped(reg, BuiltinReport,
 		"filter stale/trivial comments against live codegraph, write [TAG] memory report, and reindex",
 		func(ctx context.Context, in ReportIn) (ReportOut, error) {
@@ -43,26 +46,69 @@ func RegisterBuiltins(reg *workflow.Registry, q graph.Querier) {
 		FinishSweep)
 }
 
-// MergeChildLanes enqueues child worker lanes onto the collector branch and runs the merge train.
-func MergeChildLanes(ctx context.Context, in MergeLanesIn) (MergeLanesOut, error) {
-	if in.EarlyDone || len(in.ChildLanes) == 0 {
-		return MergeLanesOut{Passed: true, Summary: "single-lane or dry-run sweep; no child lanes to merge"}, nil
+// CommitSweep stages the round's changed dirty and worker-edited files by name and commits them in one commit.
+func CommitSweep(ctx context.Context, in CommitIn) (CommitOut, error) {
+	dir := strings.TrimSpace(in.CollectorDir)
+	if in.EarlyDone || dir == "" {
+		return CommitOut{Passed: true, Summary: "dry-run or zero dirty files; nothing to commit"}, nil
 	}
-	root := paths.RepoRootOrDir(in.Root)
-	target := strings.TrimPrefix(strings.TrimSpace(in.CollectorBranch), "refs/heads/")
-	for _, child := range in.ChildLanes {
-		if _, err := lane.EnqueueOn(ctx, root, child, target); err != nil {
-			return MergeLanesOut{}, fmt.Errorf("enqueue child lane %s: %w", child, err)
+	changed, err := changedSweepFiles(ctx, dir, append(slices.Clone(in.DirtyFiles), workerEditedFiles(in.WorkerItems)...))
+	if err != nil {
+		return CommitOut{}, err
+	}
+	if len(changed) == 0 {
+		return CommitOut{Passed: true, Summary: "workers changed no files"}, nil
+	}
+	if _, err := proc.Run(ctx, proc.Spec{Dir: dir, Name: "git", Args: append([]string{"add", "--"}, changed...)}); err != nil {
+		return CommitOut{}, fmt.Errorf("stage sweep edits: %w", err)
+	}
+	msg := fmt.Sprintf("docs: doc-sweep %s round %d", in.Slug, max(in.Iteration, 1))
+	oid, err := gitx.Commit(ctx, dir, msg)
+	if err != nil {
+		return CommitOut{}, fmt.Errorf("commit sweep edits: %w", err)
+	}
+	summary := fmt.Sprintf("committed %d files as %s", len(changed), oid)
+	return CommitOut{Files: len(changed), CommitOID: oid, Passed: true, Summary: summary}, nil
+}
+
+// changedSweepFiles keeps the candidates git status lists as changed in dir, sorted and unique.
+func changedSweepFiles(ctx context.Context, dir string, candidates []string) ([]string, error) {
+	records, err := gitx.StatusPorcelain(ctx, dir)
+	if err != nil {
+		return nil, fmt.Errorf("read sweep status: %w", err)
+	}
+	status := make(map[string]bool, len(records))
+	for _, rec := range records {
+		if len(rec) > 3 {
+			status[filepath.ToSlash(rec[3:])] = true
 		}
 	}
-	res, err := lane.RunTrain(ctx, lane.TrainOptions{Repo: root, Target: target})
-	if err != nil {
-		return MergeLanesOut{}, err
+	var out []string
+	for _, f := range candidates {
+		if f = filepath.ToSlash(strings.TrimPrefix(strings.TrimSpace(f), "./")); status[f] && !slices.Contains(out, f) {
+			out = append(out, f)
+		}
 	}
-	lane.CleanLanded(ctx, root, res.Landed, nil)
-	passed := len(res.Ejected) == 0
-	summary := fmt.Sprintf("merged %d child lanes (%d ejected) into %s", len(res.Landed), len(res.Ejected), target)
-	return MergeLanesOut{Merged: len(res.Landed), Ejected: len(res.Ejected), Passed: passed, Summary: summary}, nil
+	sort.Strings(out)
+	return out, nil
+}
+
+// workerEditedFiles reads each worker hand-back's edited_files.
+func workerEditedFiles(items []any) []string {
+	var out []string
+	for _, item := range items {
+		raw, err := json.Marshal(item)
+		if err != nil {
+			continue
+		}
+		var hb struct {
+			EditedFiles []string `json:"edited_files"`
+		}
+		if json.Unmarshal(raw, &hb) == nil {
+			out = append(out, hb.EditedFiles...)
+		}
+	}
+	return out
 }
 
 // FinishSweep verifies the collector lane, lands it if asked, and fails with the reason when either step did not pass.

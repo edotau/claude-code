@@ -121,6 +121,7 @@ func agentChecks(s Stage) []check {
 		{!oneOf(string(s.Performer), "root", "worker", "scout"), "needs performer root, worker or scout"},
 		{fan && s.Over == "", "fan_out needs over"},
 		{!fan && (s.Over != "" || s.MaxParallel != 0), "agent takes no over or max_parallel"},
+		{!fan && s.Shared, "only a fan_out shares a workdir"},
 		{len(s.Steps) > 0 && (!fan || s.Performer != PerformerWorker), "only a fan_out with performer worker holds steps"},
 		{!oneOf(s.Context, "", "session", "fresh"), "context must be session or fresh"},
 		{!oneOf(s.Order, "", "declared", "post_order"), "order must be declared or post_order"},
