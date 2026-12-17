@@ -320,6 +320,13 @@ every model step; `generate` never runs for the agent loop. On `execute.after` i
 compaction run natively. It sends `PreCompact` from the `compaction` hook. `event.HookInput` reads OpenCode's
 `subagent` and `patch` tools.
 
+OpenCode 2.5.1 loads file plugins lazily on the first prompt, not at server boot or session creation. Its
+`plugin list` command lists package plugins, so an empty list does not prove that `plugins/*.js` files are missing.
+Isolated checks on 2026-12-17 observed one setup per server and one hook call per session with the config directory
+unset, explicitly set to the default, or written as equivalent slash/symlink paths. A different
+`OPENCODE_CONFIG_DIR` replaces the global directory. The shipped hook's SessionStart memory context reached a local
+fake upstream exactly once. These checks used private native-server instances; shared-service reload was not tested.
+
 A child session (a subagent) gets SubagentStart from its awaited prompt hook, so the start context is in place for
 its first step, and SubagentStop when its turn ends. `bin/opencode` is a shim for `claude-code opencode --launcher`:
 every subcommand runs the native binary unchanged, and a bare `opencode` opens on its own login and the shared
