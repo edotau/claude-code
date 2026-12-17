@@ -279,6 +279,11 @@ func isRetryEligibleSpec(spec capability.ToolSpec) bool {
 
 // CallTool resolves name, applies configured timeout and middleware, and normalizes errors into *capability.ToolError.
 func (r *Registry) CallTool(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
+	if r.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, r.timeout)
+		defer cancel()
+	}
 	trimmed := strings.TrimSpace(name)
 	found := r.lookupTool(trimmed)
 	if len(r.middleware) == 0 {
@@ -303,6 +308,9 @@ func (r *Registry) CallTool(ctx context.Context, name string, args map[string]an
 func (r *Registry) invokeSpec(
 	ctx context.Context, name, trimmed string, found registryTool, args map[string]any,
 ) (map[string]any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, wrapToolError(name, err)
+	}
 	cacheable := r.cache != nil && found.spec.Idempotent && found.spec.Cacheable
 	var buf [256]byte
 	var cacheKey []byte
@@ -331,10 +339,8 @@ func (r *Registry) invokeSpec(
 			return nil, wrapToolError(name, ctx.Err())
 		}
 	}
-	if r.timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, r.timeout)
-		defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, wrapToolError(name, err)
 	}
 	out, err := tool.Call(ctx, args)
 	if err != nil {
@@ -368,6 +374,9 @@ func WithConcurrencyLimit(n int) Middleware {
 				defer func() { <-sem }()
 			case <-ctx.Done():
 				return nil, wrapToolError(name, ctx.Err())
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, wrapToolError(name, err)
 			}
 			return next(ctx, name, args)
 		}
@@ -567,6 +576,9 @@ func WithRetry(maxAttempts int, baseDelay time.Duration) Middleware {
 		return func(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
 			var lastErr error
 			for attempt := 0; attempt < maxAttempts; attempt++ {
+				if err := ctx.Err(); err != nil {
+					return nil, wrapToolError(name, err)
+				}
 				out, err := next(ctx, name, args)
 				if err == nil || !specRetryAllowed(ctx) || !IsRetryable(err) || attempt+1 >= maxAttempts {
 					return out, err
