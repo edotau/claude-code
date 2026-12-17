@@ -7,6 +7,12 @@ rules:
     action: keep
     reason: rtk drops the . and .. rows, so a count over the listing is wrong
 
+  - id: ls.many-paths
+    description: A listing of two or more paths.
+    match: {min_operands: 2}
+    action: keep
+    reason: rtk merges the listings without their path headers, so an entry's directory is lost
+
   - id: ls.compact
     description: Compact directory listings.
     match: {}

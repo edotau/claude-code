@@ -95,7 +95,7 @@ var rtkContract = []struct{ cmd, want string }{
 	{"docker ps", "rtk docker ps"},
 	{"kubectl get pods", "rtk kubectl get pods"},
 	{"kubectl get pods -o json", "rtk kubectl get pods -o json"},
-	{"curl https://x", "rtk curl https://x"},
+	{"curl https://x", ""},
 	{"wc -l f", "rtk wc -l f"},
 	{"ps aux", "rtk ps aux"},
 	{"du -sh .", "rtk du -sh ."},

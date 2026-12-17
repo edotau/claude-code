@@ -66,6 +66,9 @@ func matchFields(m shellwrap.Match) string {
 	if m.Unclassified {
 		parts = append(parts, "Unclassified: true")
 	}
+	if m.MinOperands > 0 {
+		parts = append(parts, fmt.Sprintf("MinOperands: %d", m.MinOperands))
+	}
 	return strings.Join(parts, ", ")
 }
 

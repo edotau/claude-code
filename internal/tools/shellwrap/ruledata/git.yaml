@@ -40,9 +40,15 @@ rules:
     action: keep
     reason: rtk drops the flag, so the file is never written
 
+  - id: git.status-short
+    description: Short status is already one line per path.
+    match: {subcommand: [status], any_flags: [-s, --short]}
+    action: keep
+    reason: rtk passes it through; 795 logged calls saved 138 tokens in total
+
   - id: git.read
-    description: Compact status, log, diff, show and the other subcommands rtk summarizes.
+    description: Compact status, log, diff, show and the other subcommands rtk saves tokens on.
     match:
-      subcommand: [status, log, diff, show, add, checkout, push, pull, branch, fetch, stash, worktree]
+      subcommand: [status, log, diff, show, pull, branch, stash, worktree]
     action: wrap
     pipe: producer

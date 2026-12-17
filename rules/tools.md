@@ -17,8 +17,9 @@ Model-facing shell commands run in their compact `rtk` form; the `rewrite` hook 
   socket (even without a shell pipeline) and the parent is an agent host or its tool shell (including Pi-shell
   commands); if `rtk` is missing or fails to start, it falls back to running the real binary outside the shim
   directory.
-- **Shimmed tools:** `git`, `gh`, `go`, `grep`, `rg`, `find`, `ls`, `tree`, `diff`, `make`, `docker`, `kubectl`, `curl`,
-  `wc`, `ps`, `du`, `df`, `stat`, `jq`, `ssh`, `golangci-lint` (`shellwrap.ShimTools`).
+- **Shimmed tools:** `git`, `gh`, `go`, `grep`, `rg`, `find`, `ls`, `tree`, `diff`, `make`, `docker`, `kubectl`, `wc`,
+  `ps`, `du`, `df`, `stat`, `jq`, `ssh`, `golangci-lint` (`shellwrap.ShimTools`). `curl` runs raw: rtk's history showed
+  a 9% hit rate and agents recalling 60% of what it cut.
 - **Rule table:** YAML rules (`internal/tools/shellwrap/ruledata/*.yaml`) compile through
   `internal/tools/shellwrap/rulegen` into `table_gen.go`, so the shim starts in `< 5 ms` with no YAML parsing on the
   hot path. `internal/hooks/rewrite` `TestCompactCommandPinsRtkContract` pins the form of each command class below, and
@@ -36,7 +37,10 @@ Model-facing shell commands run in their compact `rtk` form; the `rewrite` hook 
   - file-output flags (`--output`, `-o`), `git commit`, branch mutations (`git branch -d|-D|-m|-M`) and linked-worktree
     checks;
   - `go test` in every form (`go.test-raw`, owner 2026-12-10: rtk's summary once reported all passed while a package
-    failed past its 10 MiB input limit); `go build` stays compacted (`go.compact`).
+    failed past its 10 MiB input limit); `go build` stays compacted (`go.compact`);
+  - commands rtk only grows or garbles: `git add|push|checkout|fetch` (it appends an `ok` line), short status
+    (`git status -s`, `git.status-short`) and `ls` of two or more paths (`ls.many-paths`: rtk merges the listings
+    without their path headers).
 - **Decision log:** each shim call appends a `shellwrap.Decision` (`shell-decisions` v2) to
   `state/rtkwrap/decisions.jsonl` with `surface`, `tool`, `verdict`, `reason`, `rule`, `cwd`, `flags`, `argc` and
   `pid`, never flag values.

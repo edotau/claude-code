@@ -50,6 +50,7 @@ type Match struct {
 	AnyFlags     []string `yaml:"any_flags"`
 	ExcludeFlags []string `yaml:"exclude_flags"`
 	Unclassified bool     `yaml:"unclassified"`
+	MinOperands  int      `yaml:"min_operands"`
 }
 
 // toolTable is one tool's rules in evaluation order; longSingleDash tools take single-dash words as whole options.
@@ -86,6 +87,9 @@ func ruleMatches(r Rule, s segFacts, longDash bool) bool {
 	if len(m.AnyFlags) > 0 && !anyFlag(s.args, m.AnyFlags, longDash) {
 		return false
 	}
+	if m.MinOperands > 0 && operands(s.args) < m.MinOperands {
+		return false
+	}
 	return !anyFlag(s.args, m.ExcludeFlags, longDash)
 }
 
@@ -111,6 +115,20 @@ func hasFlag(args []string, flag string, longDash bool) bool {
 		}
 	}
 	return false
+}
+
+// operands counts the words that are not options; every word after "--" is one.
+func operands(args []string) int {
+	n, rest := 0, false
+	for _, a := range args {
+		switch {
+		case rest || a == "-" || !strings.HasPrefix(a, "-"):
+			n++
+		case a == "--":
+			rest = true
+		}
+	}
+	return n
 }
 
 func isShortCluster(w string) bool {

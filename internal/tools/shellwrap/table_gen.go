@@ -3,15 +3,6 @@
 package shellwrap
 
 var builtinTools = map[Tool]toolTable{
-	"curl": {
-		keep: []Rule{
-			{ID: "any.machine-flag", Action: "keep", Reason: "rtk would summarize output a program parses", Match: Match{AnyFlags: []string{"--porcelain", "--json", "-json", "--format", "--pretty", "--name-only", "--name-status", "--numstat", "--shortstat", "--raw", "-z", "--null", "--format-version", "--parseable", "--parse", "--show-current"}}},
-			{ID: "curl.file-output", Action: "keep", Reason: "rtk drops the flag, so the file is never written", Match: Match{AnyFlags: []string{"-o", "-O", "--output", "--remote-name", "--remote-name-all"}}},
-		},
-		wrap: []Rule{
-			{ID: "curl.compact", Action: "wrap", Pipe: "none", Match: Match{}},
-		},
-	},
 	"df": {
 		keep: []Rule{
 			{ID: "any.machine-flag", Action: "keep", Reason: "rtk would summarize output a program parses", Match: Match{AnyFlags: []string{"--porcelain", "--json", "-json", "--format", "--pretty", "--name-only", "--name-status", "--numstat", "--shortstat", "--raw", "-z", "--null", "--format-version", "--parseable", "--parse", "--show-current"}}},
@@ -71,9 +62,10 @@ var builtinTools = map[Tool]toolTable{
 			{ID: "git.unclassified", Action: "keep", Reason: "never wrap what cannot be classified", Match: Match{Unclassified: true}},
 			{ID: "git.branch-mutate", Action: "keep", Reason: "rtk prints only \"ok\"", Match: Match{Subcommand: []string{"branch"}, AnyFlags: []string{"-d", "-D", "-m", "-M", "-c", "-C", "--delete", "--move", "--copy"}}},
 			{ID: "git.file-output", Action: "keep", Reason: "rtk drops the flag, so the file is never written", Match: Match{AnyFlags: []string{"--output"}}},
+			{ID: "git.status-short", Action: "keep", Reason: "rtk passes it through; 795 logged calls saved 138 tokens in total", Match: Match{Subcommand: []string{"status"}, AnyFlags: []string{"-s", "--short"}}},
 		},
 		wrap: []Rule{
-			{ID: "git.read", Action: "wrap", Pipe: "producer", Match: Match{Subcommand: []string{"status", "log", "diff", "show", "add", "checkout", "push", "pull", "branch", "fetch", "stash", "worktree"}}},
+			{ID: "git.read", Action: "wrap", Pipe: "producer", Match: Match{Subcommand: []string{"status", "log", "diff", "show", "pull", "branch", "stash", "worktree"}}},
 		},
 	},
 	"go": {
@@ -123,6 +115,7 @@ var builtinTools = map[Tool]toolTable{
 		keep: []Rule{
 			{ID: "any.machine-flag", Action: "keep", Reason: "rtk would summarize output a program parses", Match: Match{AnyFlags: []string{"--porcelain", "--json", "-json", "--format", "--pretty", "--name-only", "--name-status", "--numstat", "--shortstat", "--raw", "-z", "--null", "--format-version", "--parseable", "--parse", "--show-current"}}},
 			{ID: "ls.all", Action: "keep", Reason: "rtk drops the . and .. rows, so a count over the listing is wrong", Match: Match{AnyFlags: []string{"-a", "-A", "--all", "--almost-all"}}},
+			{ID: "ls.many-paths", Action: "keep", Reason: "rtk merges the listings without their path headers, so an entry's directory is lost", Match: Match{MinOperands: 2}},
 		},
 		wrap: []Rule{
 			{ID: "ls.compact", Action: "wrap", Pipe: "producer", Match: Match{}},
@@ -194,4 +187,4 @@ var builtinTools = map[Tool]toolTable{
 	},
 }
 
-var shimTools = []Tool{"curl", "df", "diff", "docker", "du", "find", "gh", "git", "go", "golangci-lint", "grep", "jq", "kubectl", "ls", "make", "ps", "rg", "ssh", "stat", "tree", "wc"}
+var shimTools = []Tool{"df", "diff", "docker", "du", "find", "gh", "git", "go", "golangci-lint", "grep", "jq", "kubectl", "ls", "make", "ps", "rg", "ssh", "stat", "tree", "wc"}
