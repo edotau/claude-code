@@ -223,6 +223,9 @@ one-time launches: routed GUI sessions run on an isolated temporary `CODEX_HOME`
 default; `--foreground` stays attached), leaving `$CODEX_HOME/config.toml` and existing windows untouched and revoking
 the PID-bound proxy token on close. Persistent Databricks-only sync writes a `[model_providers.claude-code.auth]`
 command table calling `claude-code gateway proxy --client-token codex --agent codex --secret`.
+A routed `codex` launch and a `--runner cli` dispatch define their own provider, `claude-code-launch`
+(`launch.CodexLaunchProvider`), by `-c` flags with `env_key`. Codex refuses `env_key` beside an `auth` table in one
+provider, so sharing `claude-code` with that synced table made every launch fail to load `config.toml`.
 
 | Claude setting | Codex setting |
 | --- | --- |

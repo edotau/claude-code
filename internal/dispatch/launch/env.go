@@ -20,6 +20,9 @@ import (
 // ProxyProvider is the provider id the codex and opencode configs give the routed endpoint.
 const ProxyProvider = "claude-code"
 
+// CodexLaunchProvider is the id a codex launch's -c flags define, apart from the table config.toml may hold.
+const CodexLaunchProvider = "claude-code-launch"
+
 // DispatchTokenEnv carries a hop's proxy token to pi and opencode under a name neither vendor interprets.
 const DispatchTokenEnv = "CLAUDE_CODE_DISPATCH_TOKEN"
 
@@ -701,14 +704,14 @@ func ownLoginFlags(agent route.AgentID, model string, effort route.Effort) []str
 	return flags
 }
 
-// codexFlags define one model provider by -c overrides, so codex's config.toml is never written.
+// codexFlags define their own model provider by -c overrides, so config.toml is neither written nor merged into.
 func codexFlags(base, model string, effort route.Effort) []string {
 	base = stripOpenAILeaf(strings.TrimRight(base, "/"), "")
-	key := "model_providers." + ProxyProvider
+	key := "model_providers." + CodexLaunchProvider
 	flags := []string{
 		codexTrustHooks,
-		"-c", "model_provider=" + strconv.Quote(ProxyProvider),
-		"-c", key + ".name=" + strconv.Quote(ProxyProvider),
+		"-c", "model_provider=" + strconv.Quote(CodexLaunchProvider),
+		"-c", key + ".name=" + strconv.Quote(CodexLaunchProvider),
 		"-c", key + ".base_url=" + strconv.Quote(base),
 		"-c", key + ".wire_api=" + strconv.Quote("responses"),
 		"-c", key + ".env_key=" + strconv.Quote("OPENAI_API_KEY"),

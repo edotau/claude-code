@@ -139,8 +139,8 @@ func (d *Driver) arguments(spec subagents.LaunchSpec) ([]string, io.Reader) {
 // shellHiddenEnv are the route credential names a dispatch sets; they stay out of the commands codex runs.
 var shellHiddenEnv = []string{"OPENAI_API_KEY", "CLAUDE_CODE_DISPATCH_TOKEN"}
 
-// proxyProvider names the inline Codex provider table when a dispatch routes to an explicit endpoint.
-const proxyProvider = "claude-code"
+// proxyProvider names a dispatch's inline Codex provider table, apart from the one config.toml may hold.
+const proxyProvider = "claude-code-launch"
 
 // settings builds -c overrides; the shell policy inherits all env (core trims it) minus route credentials.
 func (d *Driver) settings(spec subagents.LaunchSpec) []string {

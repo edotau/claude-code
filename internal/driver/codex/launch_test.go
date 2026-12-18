@@ -70,9 +70,9 @@ func TestRoutedEndpointOverridesAndNormalization(t *testing.T) {
 		}
 		args, _ := d.arguments(spec)
 		for _, want := range []string{
-			`model_provider="claude-code"`, `model_providers.claude-code.name="claude-code"`,
-			`model_providers.claude-code.base_url="` + tc.wantBase + `"`,
-			`model_providers.claude-code.wire_api="responses"`, `model_providers.claude-code.env_key="OPENAI_API_KEY"`,
+			`model_provider="claude-code-launch"`, `model_providers.claude-code-launch.name="claude-code-launch"`,
+			`model_providers.claude-code-launch.base_url="` + tc.wantBase + `"`,
+			`model_providers.claude-code-launch.wire_api="responses"`, `model_providers.claude-code-launch.env_key="OPENAI_API_KEY"`,
 		} {
 			if !slices.Contains(args, want) {
 				t.Fatalf("endpoint %q missing %s: %v", tc.endpoint, want, args)

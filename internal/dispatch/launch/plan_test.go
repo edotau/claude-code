@@ -282,7 +282,7 @@ func checkPiDrivers(t *testing.T, access Access, post func(name, rawURL string, 
 }
 
 func codexBaseFromPlan(p Plan) string {
-	prefix := "model_providers." + ProxyProvider + ".base_url="
+	prefix := "model_providers." + CodexLaunchProvider + ".base_url="
 	for _, arg := range p.Argv {
 		if raw, ok := strings.CutPrefix(arg, prefix); ok {
 			if unq, err := strconv.Unquote(raw); err == nil {
