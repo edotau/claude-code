@@ -226,6 +226,9 @@ command table calling `claude-code gateway proxy --client-token codex --agent co
 A routed `codex` launch and a `--runner cli` dispatch define their own provider, `claude-code-launch`
 (`launch.CodexLaunchProvider`), by `-c` flags with `env_key`. Codex refuses `env_key` beside an `auth` table in one
 provider, so sharing `claude-code` with that synced table made every launch fail to load `config.toml`.
+The unified host (`host/codex-unified`) passes an `auth` command table by `-c` instead. It keeps the `claude-code` id,
+so threads already recorded under it resume, and switches to `claude-code-host` (`unifiedCodexProvider`) only when
+`config.toml` gives `claude-code` an `env_key`.
 
 | Claude setting | Codex setting |
 | --- | --- |

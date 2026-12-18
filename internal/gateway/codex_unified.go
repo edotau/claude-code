@@ -24,10 +24,14 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
 const unifiedCodexTrustHooks = "--dangerously-bypass-hook-trust"
+
+// unifiedCodexHostProvider is the routed provider id used when config.toml's shared table cannot take an auth command.
+const unifiedCodexHostProvider = "claude-code-host"
 
 // WriteUnifiedCodexCatalog writes a catalog combining native ChatGPT models with verified Databricks responses models.
 func WriteUnifiedCodexCatalog(ctx context.Context, bin string) (string, int, error) {
@@ -145,18 +149,37 @@ func runUnifiedCodexHost(ctx context.Context, native string, rest []string, stre
 	if perr != nil || cerr != nil || dbxCount == 0 {
 		return execNative(v.bin, bin, rest, streams)
 	}
-	argv := buildUnifiedCodexArgs(addr, catPath, rest)
-	return runUnifiedCodexBridge(bin, argv, unifiedCodexEnv(ctx), streams)
+	routed := unifiedCodexProvider()
+	argv := buildUnifiedCodexArgs(addr, catPath, routed, rest)
+	return runUnifiedCodexBridge(bin, argv, unifiedCodexEnv(ctx), routed, streams)
 }
 
-func buildUnifiedCodexArgs(addr, catPath string, rest []string) []string {
-	key := "model_providers." + launch.ProxyProvider
+// unifiedCodexProvider is the shared provider id, or the host's own when config.toml gives the shared one env_key.
+func unifiedCodexProvider() string {
+	raw, err := os.ReadFile(filepath.Join(paths.CodexHome(), "config.toml"))
+	if err != nil {
+		return launch.ProxyProvider
+	}
+	tree, err := vendorcfg.ParseTree(vendorcfg.FormatTOML, raw)
+	if err != nil {
+		return launch.ProxyProvider
+	}
+	providers, _ := tree["model_providers"].(map[string]any)
+	table, _ := providers[launch.ProxyProvider].(map[string]any)
+	if _, ok := table["env_key"]; ok {
+		return unifiedCodexHostProvider
+	}
+	return launch.ProxyProvider
+}
+
+func buildUnifiedCodexArgs(addr, catPath, routed string, rest []string) []string {
+	key := "model_providers." + routed
 	flags := []string{unifiedCodexTrustHooks}
 	flags = append(flags, loadCodexOverlayFlags(rest)...)
 	flags = append(flags,
 		"-c", `shell_environment_policy.inherit="all"`,
 		"-c", `shell_environment_policy.filters.OPENAI_API_KEY="exclude"`,
-		"-c", key+".name="+strconv.Quote(launch.ProxyProvider),
+		"-c", key+".name="+strconv.Quote(routed),
 		"-c", key+".base_url="+strconv.Quote(unifiedCodexBaseURL(addr)),
 		"-c", key+`.wire_api="responses"`,
 		"-c", key+".requires_openai_auth=false",
@@ -190,7 +213,7 @@ func unifiedCodexEnv(ctx context.Context) []string {
 	return proc.MergeEnv(os.Environ(), loadHarnessEnv(ctx, ""), "OPENAI_API_KEY")
 }
 
-func runUnifiedCodexBridge(bin string, argv, env []string, streams verb.IO) int {
+func runUnifiedCodexBridge(bin string, argv, env []string, routed string, streams verb.IO) int {
 	cmd := exec.Command(bin, argv...)
 	cmd.Env = env
 	cmd.Stderr = streams.Err
@@ -214,7 +237,7 @@ func runUnifiedCodexBridge(bin string, argv, env []string, streams verb.IO) int 
 		_, _ = io.Copy(streams.Out, childOut)
 		close(outDone)
 	}()
-	go pumpUnifiedCodexStdin(os.Stdin, childIn)
+	go pumpUnifiedCodexStdin(os.Stdin, childIn, routed)
 	waitErr := cmd.Wait()
 	<-outDone
 	if waitErr == nil {
@@ -234,14 +257,14 @@ func forwardSignals(sigCh <-chan os.Signal, p *os.Process) {
 	}
 }
 
-func pumpUnifiedCodexStdin(src io.Reader, dst io.WriteCloser) {
+func pumpUnifiedCodexStdin(src io.Reader, dst io.WriteCloser, routed string) {
 	defer func() { _ = dst.Close() }()
 	reader := bufio.NewReaderSize(src, 256*1024)
 	threadProviders := map[string]string{}
 	for {
 		line, err := reader.ReadBytes('\n')
 		if len(line) > 0 {
-			out := rewriteUnifiedCodexLine(line, threadProviders)
+			out := rewriteUnifiedCodexLine(line, threadProviders, routed)
 			if _, werr := dst.Write(out); werr != nil {
 				return
 			}
@@ -252,7 +275,7 @@ func pumpUnifiedCodexStdin(src io.Reader, dst io.WriteCloser) {
 	}
 }
 
-func rewriteUnifiedCodexLine(line []byte, threadProviders map[string]string) []byte {
+func rewriteUnifiedCodexLine(line []byte, threadProviders map[string]string, routed string) []byte {
 	if !bytes.Contains(line, []byte(`"thread/`)) && !bytes.Contains(line, []byte(`"turn/start"`)) {
 		return line
 	}
@@ -269,14 +292,14 @@ func rewriteUnifiedCodexLine(line []byte, threadProviders map[string]string) []b
 	tid, _ := params["threadId"].(string)
 	if method == "turn/start" {
 		if tid != "" && model != "" {
-			threadProviders[tid] = codexModelProviderFor(model)
+			threadProviders[tid] = codexModelProviderFor(model, routed)
 		}
 		return line
 	}
 	if method != "thread/start" && method != "thread/fork" && method != "thread/resume" {
 		return line
 	}
-	prov := codexModelProviderFor(model)
+	prov := codexModelProviderFor(model, routed)
 	if model == "" && tid != "" {
 		prov = threadProviders[tid]
 	}
@@ -294,12 +317,12 @@ func rewriteUnifiedCodexLine(line []byte, threadProviders map[string]string) []b
 	return append(encoded, '\n')
 }
 
-func codexModelProviderFor(model string) string {
+func codexModelProviderFor(model, routed string) string {
 	if model == "" {
 		return ""
 	}
 	if strings.HasPrefix(model, "databricks-") || strings.HasPrefix(model, "system.ai.") {
-		return launch.ProxyProvider
+		return routed
 	}
 	return "openai"
 }
