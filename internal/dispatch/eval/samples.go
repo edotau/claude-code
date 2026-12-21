@@ -29,7 +29,7 @@ func (c *codingCollector) collectCell(ctx context.Context, i int) error {
 		}
 		prompt := s.Prompt
 		if phase == 1 {
-			prompt = repairPrompt(s, cell.Attempts[0])
+			prompt = repairPrompt(s, cell.Attempts[0], c.opts.Tools)
 		}
 		if len(cell.Attempts) <= phase {
 			if ctx.Err() != nil {
@@ -40,7 +40,7 @@ func (c *codingCollector) collectCell(ctx context.Context, i int) error {
 			if err := c.saveCell(i, cell); err != nil {
 				return err
 			}
-			c.dispatchAttempt(ctx, cell, prompt, &cell.Attempts[phase])
+			c.dispatchAttempt(ctx, s, cell, prompt, &cell.Attempts[phase])
 			if err := c.saveCell(i, cell); err != nil {
 				return err
 			}
@@ -63,18 +63,31 @@ func repairable(state string) bool {
 	return state == "wrong_code" || state == "invalid_patch"
 }
 
-func (c *codingCollector) dispatchAttempt(ctx context.Context, cell codingCell, prompt string, a *collectedAttempt) {
+func (c *codingCollector) dispatchAttempt(ctx context.Context, s codingSpecimen, cell codingCell, prompt string, a *collectedAttempt) {
 	dir, err := os.MkdirTemp("", "coding-request-")
 	if err != nil {
 		a.State, a.Outcome, a.Reason = "not_run", "not_run", "temporary_directory_failed"
 		return
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
+	if c.opts.Tools {
+		if err := specimenRepo(ctx, c.opts.Dir, dir, s); err != nil {
+			a.State, a.Outcome, a.Reason = "not_run", "not_run", "source_preparation_failed"
+			return
+		}
+	}
 	callCtx, cancel := context.WithTimeout(ctx, c.opts.Timeout)
 	defer cancel()
 	start := time.Now()
-	a.CodingResponse = c.opts.Run(callCtx, CodingRequest{Model: cell.Model, Runner: cell.Runner, Prompt: prompt, Workdir: dir})
+	req := CodingRequest{Model: cell.Model, Runner: cell.Runner, Prompt: prompt, Workdir: dir, Tools: c.opts.Tools}
+	a.CodingResponse = c.opts.Run(callCtx, req)
 	a.ElapsedMS = max(1, time.Since(start).Milliseconds())
+	c.finalizeAttemptState(ctx, callCtx, dir, s, a)
+}
+
+func (c *codingCollector) finalizeAttemptState(
+	ctx, callCtx context.Context, dir string, s codingSpecimen, a *collectedAttempt,
+) {
 	a.State = "received"
 	if a.Outcome != "" {
 		a.State = a.Outcome
@@ -88,9 +101,39 @@ func (c *codingCollector) dispatchAttempt(ctx context.Context, cell codingCell, 
 	if ctx.Err() != nil {
 		a.State, a.Outcome, a.Reason = "not_run", "not_run", "interrupted_call_unknown"
 	}
-	if a.Provenance.ToolsObserved {
+	if !c.opts.Tools && a.Provenance.ToolsObserved {
 		a.State, a.Outcome, a.Reason = "transport_error", "transport_error", "tools_observed_protocol_violation"
 	}
+	if c.opts.Tools && a.State == "received" {
+		patch, err := extractWorkspacePatch(ctx, dir, s.Allowed)
+		if err != nil {
+			a.State, a.Detail = "invalid_patch", err.Error()
+			return
+		}
+		a.Text = patch
+	}
+}
+
+func extractWorkspacePatch(ctx context.Context, dir string, allowed []string) (string, error) {
+	st, err := specimenGit(ctx, dir, "status", "--porcelain")
+	if err != nil {
+		return "", errors.New("workspace status check failed")
+	}
+	trimmed := strings.TrimSpace(st)
+	if trimmed == "" {
+		return "", errors.New("workspace produced no edits")
+	}
+	for row := range strings.SplitSeq(trimmed, "\n") {
+		if len(row) < 4 || strings.TrimSpace(row[:2]) != "M" || !slices.Contains(allowed, strings.TrimSpace(row[3:])) {
+			return "", errors.New("workspace modified or created disallowed paths")
+		}
+	}
+	args := append([]string{"diff", "--no-ext-diff", "--no-color", "HEAD", "--"}, allowed...)
+	diff, err := specimenGit(ctx, dir, args...)
+	if err != nil || strings.TrimSpace(diff) == "" {
+		return "", errors.New("workspace diff is empty")
+	}
+	return diff, nil
 }
 
 func (c *codingCollector) gradeAttempt(ctx context.Context, s codingSpecimen, a *collectedAttempt) {

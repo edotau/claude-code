@@ -33,7 +33,7 @@ func dispatchCoding(ctx context.Context, drivers *driverregistry.Registry, req e
 		version, _ = driver.Version(ctx)
 	}
 	run := agents.DispatchRun{Plan: route.RoutePlan{Hops: []route.Hop{{Route: rt}}},
-		Prompt: req.Prompt, Workdir: req.Workdir, Tools: false}
+		Prompt: req.Prompt, Workdir: req.Workdir, Tools: req.Tools}
 	result, err := agents.RunDispatch(ctx, drivers, run)
 	return codingDispatchResult(req, result, err, version)
 }

@@ -37,7 +37,7 @@ func codingSpecimens() []codingSpecimen {
 	}
 }
 
-func freezeSpecimens(ctx context.Context, dir string, names []string) ([]codingSpecimen, error) {
+func freezeSpecimens(ctx context.Context, dir string, names []string, tools bool) ([]codingSpecimen, error) {
 	byName := map[string]codingSpecimen{}
 	for _, s := range codingSpecimens() {
 		byName[s.Name] = s
@@ -45,7 +45,7 @@ func freezeSpecimens(ctx context.Context, dir string, names []string) ([]codingS
 	out := make([]codingSpecimen, 0, len(names))
 	for _, name := range names {
 		s := byName[name]
-		prompt, err := specimenPrompt(ctx, dir, s)
+		prompt, err := specimenPrompt(ctx, dir, s, tools)
 		if err != nil {
 			return nil, fmt.Errorf("load historical source for %s: %w", name, err)
 		}
@@ -55,7 +55,10 @@ func freezeSpecimens(ctx context.Context, dir string, names []string) ([]codingS
 	return out, nil
 }
 
-func specimenPrompt(ctx context.Context, dir string, s codingSpecimen) (string, error) {
+func specimenPrompt(ctx context.Context, dir string, s codingSpecimen, tools bool) (string, error) {
+	if tools {
+		return specimenToolsPrompt(s), nil
+	}
 	var b strings.Builder
 	b.WriteString("Fix the Go regression described below using only the supplied source. Tools are disabled.\n")
 	b.WriteString("Return only one git unified diff (diff --git, --- a/path, +++ b/path, @@ hunks). No prose or fences.\n")
@@ -71,6 +74,19 @@ func specimenPrompt(ctx context.Context, dir string, s codingSpecimen) (string, 
 		fmt.Fprintf(&b, "\nFILE %s\n```go\n%s\n```\n", path, body)
 	}
 	return b.String(), nil
+}
+
+func specimenToolsPrompt(s codingSpecimen) string {
+	var b strings.Builder
+	b.WriteString("Fix the Go regression described below directly in the workspace repository using your file, edit, and shell tools.\n")
+	b.WriteString("Modify existing allowed files only; do not create, delete, or rename files, and do not leave untracked files.\n")
+	b.WriteString("Keep public signatures and unrelated behavior. Your workspace git diff will be graded by hidden behavioral probes.\n")
+	fmt.Fprintf(&b, "Allowed paths: %s\n", strings.Join(s.Allowed, ", "))
+	if len(s.Context) > 0 {
+		fmt.Fprintf(&b, "Context paths: %s\n", strings.Join(s.Context, ", "))
+	}
+	fmt.Fprintf(&b, "Task: %s\n", s.Task)
+	return b.String()
 }
 
 func digest(s string) string {

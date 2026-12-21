@@ -14,7 +14,10 @@ import (
 	"github.com/edotau/claude-code/internal/platform/parallel"
 )
 
-const codingProtocol = "coding-live-v1"
+const (
+	codingProtocol      = "coding-live-v1"
+	codingToolsProtocol = "coding-tools-v1"
+)
 
 // CodingOptions freezes one live collection; Run executes exactly one requested model/runner call.
 type CodingOptions struct {
@@ -22,13 +25,21 @@ type CodingOptions struct {
 	Models, Runners, Cases []string
 	Concurrency            int
 	Timeout                time.Duration
-	Repair, Resume         bool
+	Repair, Resume, Tools  bool
 	Run                    CodingDispatch
+}
+
+func (o CodingOptions) protocol() string {
+	if o.Tools {
+		return codingToolsProtocol
+	}
+	return codingProtocol
 }
 
 // CodingRequest carries identical source context without access to the source repository or its history.
 type CodingRequest struct {
 	Model, Runner, Prompt, Workdir string
+	Tools                          bool
 }
 
 // CodingDispatch performs one tools-disabled dispatch with no model substitution or automatic answer repairs.

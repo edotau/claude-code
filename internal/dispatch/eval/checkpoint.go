@@ -30,6 +30,7 @@ type codingManifest struct {
 	TimeoutMS   int64            `json:"timeout_ms"`
 	Concurrency int              `json:"concurrency"`
 	Repair      bool             `json:"repair"`
+	Tools       bool             `json:"tools,omitempty"`
 }
 
 // CodingFrozenModels returns the saved model selection without refreshing discovery on resume.
@@ -38,7 +39,7 @@ func CodingFrozenModels(out string) ([]string, error) {
 	if err := readCheckpoint(filepath.Join(out, "manifest.json"), &m); err != nil {
 		return nil, err
 	}
-	if m.Schema != 1 || m.Protocol != codingProtocol || len(m.Models) == 0 {
+	if m.Schema != 1 || (m.Protocol != codingProtocol && m.Protocol != codingToolsProtocol) || len(m.Models) == 0 {
 		return nil, errors.New("incompatible collection manifest")
 	}
 	return m.Models, nil
@@ -66,18 +67,19 @@ func lockCollection(out string) (func(), error) {
 }
 
 func openCollection(ctx context.Context, o CodingOptions) (*codingCollector, error) {
-	specimens, err := freezeSpecimens(ctx, o.Dir, o.Cases)
+	specimens, err := freezeSpecimens(ctx, o.Dir, o.Cases, o.Tools)
 	if err != nil {
 		return nil, err
 	}
-	m := codingManifest{Schema: 1, Protocol: codingProtocol, Collector: o.Collector,
+	proto := o.protocol()
+	m := codingManifest{Schema: 1, Protocol: proto, Collector: o.Collector,
 		ProbeHash: digest(string(codingProbe)), GoVersion: runtime.Version(), Platform: runtime.GOOS + "/" + runtime.GOARCH,
 		Models: o.Models, Runners: o.Runners, Specimens: specimens,
-		TimeoutMS: o.Timeout.Milliseconds(), Concurrency: o.Concurrency, Repair: o.Repair}
+		TimeoutMS: o.Timeout.Milliseconds(), Concurrency: o.Concurrency, Repair: o.Repair, Tools: o.Tools}
 	if err := freezeManifest(o.Out, o.Resume, &m); err != nil {
 		return nil, err
 	}
-	c := &codingCollector{opts: o, manifest: m, report: CodingCollection{Schema: 1, Protocol: codingProtocol}}
+	c := &codingCollector{opts: o, manifest: m, report: CodingCollection{Schema: 1, Protocol: proto}}
 	c.report.Cells = expectedCells(m)
 	for i, cell := range c.report.Cells {
 		if err := c.restoreCell(i, cell); err != nil {
@@ -160,7 +162,7 @@ func (c *codingCollector) validateSavedAttempt(name string, attempts []collected
 		}
 		prompt := s.Prompt
 		if i == 1 {
-			prompt = repairPrompt(s, attempts[0])
+			prompt = repairPrompt(s, attempts[0], c.opts.Tools)
 		}
 		if a.PromptHash != digest(prompt) {
 			return errors.New("checkpoint prompt hash mismatch")

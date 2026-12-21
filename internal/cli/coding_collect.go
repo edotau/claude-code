@@ -34,6 +34,7 @@ func runCodingCollect(ctx context.Context, args []string, streams verb.IO) int {
 	fs.DurationVar(&opts.Timeout, "timeout", 60*time.Second, "per-call timeout including route preparation")
 	fs.BoolVar(&opts.Repair, "repair", true, "allow one repair after behavioral/apply feedback")
 	fs.BoolVar(&opts.Resume, "resume", false, "resume compatible checkpoints without repeating finished calls")
+	fs.BoolVar(&opts.Tools, "tools", false, "enable real workspace file/edit/shell tools (coding-tools-v1)")
 	format := fs.String("format", "text", "text or json")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, ""))
 	if code != -1 {

@@ -90,7 +90,11 @@ func applyCandidate(ctx context.Context, dir string, s codingSpecimen, patch str
 	return strings.TrimSpace(sha), err
 }
 
-func repairPrompt(s codingSpecimen, a collectedAttempt) string {
+func repairPrompt(s codingSpecimen, a collectedAttempt, tools bool) string {
+	if tools {
+		return fmt.Sprintf("%s\nPrevious diff:\n%s\nBehavioral/apply feedback:\n%s\nEdit the allowed files directly in the workspace to resolve every issue above. This is the only repair.\n",
+			s.Prompt, a.Text, a.Detail)
+	}
 	return fmt.Sprintf("%s\nPrevious submission:\n%s\nBehavioral/apply feedback:\n%s\nReturn one corrected complete patch against the ORIGINAL source above, not an incremental patch. This is the only repair.\n",
 		s.Prompt, a.Text, a.Detail)
 }
