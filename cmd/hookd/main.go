@@ -29,11 +29,7 @@ func main() {
 
 // run writes stdout exactly once, at the end, so the recover path can never follow a partial document.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
-	agent := os.Getenv("CLAUDE_CODE_HOOK_AGENT")
-	eventName := ""
-	if len(args) > 0 {
-		eventName = args[0]
-	}
+	agent, eventName, args := parseRunArgs(args)
 	defer func() {
 		if p := recover(); p != nil {
 			warn(stderr, "panic: %v", p)
@@ -50,6 +46,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
 	raw, err := io.ReadAll(stdin)
 	if err != nil {
 		warn(stderr, "read stdin: %v", err)
+	}
+	if tryDaemonIPC(paths.StateDir(), agent, eventName, raw, stdout, stderr) {
+		return
 	}
 	in, err := engine.ParseInput(eventName, raw)
 	if err != nil {
@@ -71,6 +70,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
 		doc = emptyFor(agent, eventName)
 	}
 	emit(stdout, stderr, doc)
+}
+
+func parseRunArgs(args []string) (agent, eventName string, rest []string) {
+	agent = os.Getenv("CLAUDE_CODE_HOOK_AGENT")
+	if len(args) > 0 && strings.HasPrefix(args[0], "--agent=") {
+		agent = strings.TrimPrefix(args[0], "--agent=")
+		args = args[1:]
+	}
+	if len(args) > 0 {
+		eventName = args[0]
+	}
+	return agent, eventName, args
 }
 
 func reportHookWarnings(stderr io.Writer, res engine.Result) {

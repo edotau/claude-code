@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"maps"
 	"os"
 	"os/exec"
@@ -18,7 +17,6 @@ import (
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/driver/pi"
 	"github.com/edotau/claude-code/internal/observe/price"
-	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/logx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/auth"
@@ -202,32 +200,6 @@ func (w *piModelsWatch) start(every time.Duration, log *logx.Logger) func() {
 		}
 	}()
 	return func() { cancel(); <-done }
-}
-
-// errNoVerdict is returned when Jev answers without the classify question, so the IPC mux fails open.
-var errNoVerdict = errors.New("jev: no classify verdict")
-
-// piIPCHandlers routes a Pi extension's classify op to Jev; hook and tool fall back to the staged hook binary.
-func piIPCHandlers(jevEndpoint string) pi.IPCHandlers {
-	client, err := jev.NewClient(jevEndpoint, 0)
-	if err != nil {
-		if client, err = jev.NewClient("", 0); err != nil {
-			return pi.IPCHandlers{}
-		}
-	}
-	return pi.IPCHandlers{Classify: func(ctx context.Context, args pi.IPCClassifyArgs) (jev.Answer, error) {
-		resp, err := client.Ask(ctx, jev.Request{
-			State: args.Text, Questions: map[string]jev.Question{"classify": jev.Noul(args.System, nil)},
-		})
-		if err != nil {
-			return jev.Answer{}, err
-		}
-		ans, ok := resp.Answers["classify"]
-		if !ok {
-			return jev.Answer{}, errNoVerdict
-		}
-		return ans, nil
-	}}
 }
 
 // PiHookBin is the installed hook binary a Pi leaf sends its tool calls through; "" when it is not installed.

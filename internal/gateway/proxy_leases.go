@@ -72,7 +72,8 @@ func withProxyExtras(
 		cfg.Leases, rewarm = pool, pool.Rewarm
 		closers = append(closers, func() { _ = pool.Close() })
 	}
-	ipc := piIPCHandlers(cfg.JevUpstream)
+	ipc, _, closeIPC := StartDaemonIPC(cfg.StateDir, paths.ConfigDir(), PiHookBin(), cfg.JevUpstream)
+	closers = append(closers, closeIPC)
 	if workers, closeWorkers := startDaemonPiPool(cfg.Addr, store, signer, ipc, rewarm); workers != nil {
 		cfg.Workers = workers
 		closers = append(closers, closeWorkers)

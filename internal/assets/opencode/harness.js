@@ -1,16 +1,133 @@
-// Sends opencode's prompt, tool and turn-end events to the harness hook binary; failed hooks have no effect.
+// Sends opencode's prompt, tool and turn-end events to the harness IPC socket (or hook binary fallback).
 import { spawn } from "node:child_process"
+import net from "node:net"
+import path from "node:path"
 
 const HOOK = "__HOOK_BINARY__"
+const IPC_SOCK = path.join(path.dirname(path.dirname(HOOK)), "state", "ipc.sock")
 const DISPATCH_RE = /\b(20\d{6}T\d{6}\.\d{3}-[a-z0-9_-]+)\b/i
+
+let ipcSock = null
+let ipcConnecting = null
+let ipcBuf = ""
+let ipcNextID = 1
+const ipcPending = new Map()
+
+function dropIPC() {
+  const s = ipcSock
+  ipcSock = null
+  ipcConnecting = null
+  ipcBuf = ""
+  if (s) {
+    try { s.destroy() } catch {}
+  }
+  for (const [id, entry] of ipcPending) {
+    clearTimeout(entry.timer)
+    ipcPending.delete(id)
+    entry.reject(new Error("ipc closed"))
+  }
+}
+
+function connectIPC() {
+  if (ipcSock && !ipcSock.destroyed) return Promise.resolve(ipcSock)
+  if (ipcConnecting) return ipcConnecting
+  ipcConnecting = new Promise((resolve, reject) => {
+    const s = net.createConnection(IPC_SOCK)
+    let opened = false
+    s.setEncoding("utf8")
+    const onErr = (err) => {
+      if (!opened) {
+        ipcConnecting = null
+        reject(err)
+      } else {
+        dropIPC()
+      }
+    }
+    s.on("connect", () => {
+      opened = true
+      ipcSock = s
+      ipcConnecting = null
+      if (ipcPending.size === 0 && typeof s.unref === "function") s.unref()
+      resolve(s)
+    })
+    s.on("data", (chunk) => {
+      ipcBuf += chunk
+      const lines = ipcBuf.split("\n")
+      ipcBuf = lines.pop() ?? ""
+      for (const line of lines) {
+        if (!line.trim()) continue
+        let msg
+        try { msg = JSON.parse(line) } catch { continue }
+        const entry = ipcPending.get(msg.id)
+        if (!entry) continue
+        clearTimeout(entry.timer)
+        ipcPending.delete(msg.id)
+        if (ipcPending.size === 0 && ipcSock && typeof ipcSock.unref === "function") ipcSock.unref()
+        if (msg.ok) entry.resolve(msg.result && typeof msg.result === "object" ? msg.result : {})
+        else entry.reject(new Error(msg.error || "ipc failed"))
+      }
+    })
+    s.on("error", onErr)
+    s.on("close", () => {
+      if (opened) dropIPC()
+    })
+  })
+  return ipcConnecting
+}
+
+function canUseIPC(event, extraEnv) {
+  if (event === "SessionStart") return false
+  if (process.env.CLAUDE_CODE_HOOK_NO_IPC || process.env.CODEMODE || process.env.CLAUDE_CODE_SCAN_GATE) return false
+  if (extraEnv && Object.keys(extraEnv).length > 0 && event === "UserPromptSubmit") return false
+  return true
+}
+
+function callIPCHook(event, payload, timeoutMs) {
+  return connectIPC().then((s) => new Promise((resolve, reject) => {
+    const id = ipcNextID++
+    if (typeof s.ref === "function") s.ref()
+    const timer = setTimeout(() => {
+      ipcPending.delete(id)
+      if (ipcPending.size === 0 && typeof s.unref === "function") s.unref()
+      reject(new Error("ipc timeout"))
+    }, timeoutMs || 10_000)
+    ipcPending.set(id, { resolve, reject, timer })
+    const frame = JSON.stringify({
+      schema: 1,
+      id,
+      op: "hook",
+      args: {
+        agent: "opencode",
+        event,
+        payload: { hook_event_name: event, ...payload },
+        timeout_ms: timeoutMs || 10_000,
+        owner_pid: process.pid,
+      },
+    })
+    try {
+      s.write(frame + "\n")
+    } catch (err) {
+      clearTimeout(timer)
+      ipcPending.delete(id)
+      reject(err)
+    }
+  }))
+}
 
 function matchDispatchID(title) {
   const m = typeof title === "string" ? DISPATCH_RE.exec(title) : null
   return m ? m[1] : ""
 }
 
-// run sends one event to the hook binary with the payload as JSON on stdin and resolves with its reply document.
+// run sends one event over the warm daemon IPC socket, falling back to spawning the hook binary.
 function run(event, payload, timeoutMs, extraEnv) {
+  if (canUseIPC(event, extraEnv)) {
+    return callIPCHook(event, payload, timeoutMs).catch(() => runSpawn(event, payload, timeoutMs, extraEnv))
+  }
+  return runSpawn(event, payload, timeoutMs, extraEnv)
+}
+
+function runSpawn(event, payload, timeoutMs, extraEnv) {
   return new Promise((resolve) => {
     const done = (reply) => resolve(reply && typeof reply === "object" ? reply : {})
     try {
@@ -37,8 +154,16 @@ function run(event, payload, timeoutMs, extraEnv) {
   })
 }
 
-// detach starts the hook binary in its own process group so a turn-end Stop hook outlives `opencode run`.
+// detach sends turn-end Stop to the warm daemon socket when live, else spawns in its own process group.
 function detach(event, payload, extraEnv) {
+  if (canUseIPC(event, extraEnv) && ipcSock && !ipcSock.destroyed) {
+    callIPCHook(event, payload, 5_000).catch(() => detachSpawn(event, payload, extraEnv))
+    return
+  }
+  detachSpawn(event, payload, extraEnv)
+}
+
+function detachSpawn(event, payload, extraEnv) {
   try {
     const child = spawn(HOOK, [event], {
       env: { ...process.env, ...(extraEnv || {}), CLAUDE_CODE_HOOK_AGENT: "opencode" },

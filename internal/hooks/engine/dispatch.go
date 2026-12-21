@@ -319,14 +319,14 @@ func repoName(cwd string) string {
 // detailLimit bounds an error message kept in telemetry: enough to name the cause, too short to carry a payload.
 const detailLimit = 200
 
-var detailScrubber = redact.NewScrubber()
+var detailScrubber = sync.OnceValue(func() *redact.Scrubber { return redact.NewScrubber() })
 
 // errorDetail is a hook error made safe to store: secrets scrubbed, one line, at most detailLimit runes.
 func errorDetail(msg string) string {
 	if msg == "" {
 		return ""
 	}
-	return textx.Truncate(strings.Join(strings.Fields(detailScrubber.String(msg)), " "), detailLimit)
+	return textx.Truncate(strings.Join(strings.Fields(detailScrubber().String(msg)), " "), detailLimit)
 }
 
 // describe guards Name and Events because a panic in handler metadata must not stop the remaining handlers.

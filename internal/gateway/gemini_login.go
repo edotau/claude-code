@@ -5,15 +5,20 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
+	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	dbx "github.com/edotau/claude-code/internal/provider/databricks"
 	"github.com/edotau/claude-code/internal/provider/registry"
@@ -75,6 +80,81 @@ var agyQuotaCache struct {
 	snap agyQuotaSnapshot
 }
 
+var agyQuotaRefreshing atomic.Bool
+
+type agyQuotaDisk struct {
+	Schema    int       `json:"schema"`
+	ProbedAt  time.Time `json:"probed_at"`
+	SignedOut bool      `json:"signed_out,omitempty"`
+	Raw       []byte    `json:"raw,omitempty"`
+}
+
+func defaultAgyProbeActive() bool {
+	return reflect.ValueOf(probeAgyUsage).Pointer() == reflect.ValueOf(defaultProbeAgyUsage).Pointer()
+}
+
+func agyQuotaDiskPath() string {
+	return filepath.Join(paths.StateDir(), "providers", "agy-quota.json")
+}
+
+func loadAgyQuotaDisk(now time.Time) (agyQuotaSnapshot, time.Duration, bool) {
+	raw, err := os.ReadFile(agyQuotaDiskPath())
+	if err != nil {
+		return agyQuotaSnapshot{}, 0, false
+	}
+	var disk agyQuotaDisk
+	if json.Unmarshal(raw, &disk) != nil || disk.Schema != 1 || disk.ProbedAt.IsZero() {
+		return agyQuotaSnapshot{}, 0, false
+	}
+	age := now.Sub(disk.ProbedAt)
+	if age < 0 || age >= defaultAgyHoldWindow {
+		return agyQuotaSnapshot{}, age, false
+	}
+	snap := newAgyQuotaSnapshot(disk.ProbedAt)
+	if disk.SignedOut {
+		snap.signedOut = true
+	} else if len(disk.Raw) > 0 {
+		snap = parseAgyUsageQuota(disk.Raw, disk.ProbedAt, minAgyGeminiQuota())
+	}
+	return snap, age, true
+}
+
+func saveAgyQuotaDisk(now time.Time, raw []byte, signedOut bool) {
+	path := agyQuotaDiskPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return
+	}
+	doc, err := json.Marshal(agyQuotaDisk{Schema: 1, ProbedAt: now.UTC(), SignedOut: signedOut, Raw: raw})
+	if err != nil {
+		return
+	}
+	_ = fsx.WriteAtomic(path, doc, 0o600)
+}
+
+func refreshAgyQuotaAsync() {
+	if !agyQuotaRefreshing.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer agyQuotaRefreshing.Store(false)
+		now := time.Now()
+		raw, ran, err := defaultProbeAgyUsage(context.Background())
+		if !ran {
+			return
+		}
+		snap := newAgyQuotaSnapshot(now)
+		if err != nil {
+			snap.signedOut = true
+		} else if len(raw) > 0 {
+			snap = parseAgyUsageQuota(raw, now, minAgyGeminiQuota())
+		}
+		saveAgyQuotaDisk(now, raw, snap.signedOut)
+		agyQuotaCache.mu.Lock()
+		agyQuotaCache.snap = snap
+		agyQuotaCache.mu.Unlock()
+	}()
+}
+
 func defaultProbeAgyUsage(ctx context.Context) ([]byte, bool, error) {
 	bin, err := agyHubBinPath()
 	if err != nil || bin == "" {
@@ -98,12 +178,28 @@ func cachedAgyQuota(ctx context.Context, now time.Time) agyQuotaSnapshot {
 	}
 	agyQuotaCache.mu.Unlock()
 
+	diskAllowed := defaultAgyProbeActive()
+	if diskAllowed {
+		if snap, age, ok := loadAgyQuotaDisk(now); ok {
+			agyQuotaCache.mu.Lock()
+			agyQuotaCache.snap = snap
+			agyQuotaCache.mu.Unlock()
+			if age >= agyQuotaCacheTTL {
+				refreshAgyQuotaAsync()
+			}
+			return snap
+		}
+	}
+
 	raw, ran, err := probeAgyUsage(ctx)
 	snap := newAgyQuotaSnapshot(now)
 	if ran && err != nil {
 		snap.signedOut = true
 	} else if ran && len(raw) > 0 {
 		snap = parseAgyUsageQuota(raw, now, minAgyGeminiQuota())
+	}
+	if diskAllowed && ran {
+		saveAgyQuotaDisk(now, raw, snap.signedOut)
 	}
 
 	agyQuotaCache.mu.Lock()

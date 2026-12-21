@@ -45,11 +45,19 @@ type IPCReply struct {
 	Error  string `json:"error,omitempty"`
 }
 
-// IPCHookArgs are the arguments of op "hook".
+// IPCHookArgs are the arguments of op "hook" and op "hook_raw".
 type IPCHookArgs struct {
+	Agent     string          `json:"agent,omitempty"`
 	Event     string          `json:"event"`
 	Payload   json.RawMessage `json:"payload"`
 	TimeoutMS int64           `json:"timeout_ms"`
+	OwnerPID  int             `json:"owner_pid,omitempty"`
+}
+
+// IPCHookRawResult is the rendered hook stdout document and any non-fatal stderr warnings for op "hook_raw".
+type IPCHookRawResult struct {
+	Raw      string   `json:"raw,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // IPCToolArgs are the arguments of op "tool".
@@ -81,6 +89,7 @@ type IPCClassifyResult struct {
 // IPCHandlers are the injected callbacks behind each op; a nil callback fails open.
 type IPCHandlers struct {
 	Hook     func(ctx context.Context, args IPCHookArgs) (map[string]any, error)
+	HookRaw  func(ctx context.Context, args IPCHookArgs) (IPCHookRawResult, error)
 	Tool     func(ctx context.Context, args IPCToolArgs) (IPCToolResult, error)
 	Classify func(ctx context.Context, args IPCClassifyArgs) (jev.Answer, error)
 	UI       func(ctx context.Context, req json.RawMessage) (map[string]any, error)
@@ -313,7 +322,7 @@ func (m *IPCMux) hello() IPCHello {
 	for _, f := range []struct {
 		name string
 		set  bool
-	}{{"hook", m.h.Hook != nil}, {"tool", m.h.Tool != nil}, {"classify", m.h.Classify != nil}, {"ui", m.h.UI != nil}} {
+	}{{"hook", m.h.Hook != nil}, {"hook_raw", m.h.HookRaw != nil}, {"tool", m.h.Tool != nil}, {"classify", m.h.Classify != nil}, {"ui", m.h.UI != nil}} {
 		if f.set {
 			out.Features = append(out.Features, f.name)
 		}
@@ -345,6 +354,8 @@ func (m *IPCMux) dispatch(ctx context.Context, req IPCRequest) (any, error) {
 	switch req.Op {
 	case "hook":
 		return m.hook(ctx, req.Args)
+	case "hook_raw":
+		return m.hookRaw(ctx, req.Args)
 	case "tool":
 		return m.tool(ctx, req.Args)
 	case "classify", "jev":
@@ -373,6 +384,22 @@ func (m *IPCMux) hook(ctx context.Context, raw json.RawMessage) (map[string]any,
 		return map[string]any{}, nil
 	}
 	return out, nil
+}
+
+func (m *IPCMux) hookRaw(ctx context.Context, raw json.RawMessage) (IPCHookRawResult, error) {
+	var args IPCHookArgs
+	if err := json.Unmarshal(raw, &args); err != nil || args.Event == "" {
+		return IPCHookRawResult{}, fmt.Errorf("pi ipc: hook_raw needs an event: %v", err)
+	}
+	if m.h.HookRaw == nil {
+		return IPCHookRawResult{}, errors.New("pi ipc: hook_raw not wired")
+	}
+	if args.TimeoutMS > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(args.TimeoutMS)*time.Millisecond)
+		defer cancel()
+	}
+	return m.h.HookRaw(ctx, args)
 }
 
 func (m *IPCMux) tool(ctx context.Context, raw json.RawMessage) (IPCToolResult, error) {
