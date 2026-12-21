@@ -99,6 +99,7 @@ type IPCHandlers struct {
 type IPCMux struct {
 	path    string
 	ln      *net.UnixListener
+	bound   os.FileInfo
 	h       IPCHandlers
 	uid     int
 	workers int
@@ -130,23 +131,45 @@ func NewIPCMux(sockPath string, workers int, h IPCHandlers) (*IPCMux, error) {
 	if sockPath == "" || len(sockPath) > ipcSockMax {
 		return nil, fmt.Errorf("pi ipc: socket path %q is empty or longer than %d bytes", sockPath, ipcSockMax)
 	}
-	if info, err := os.Lstat(sockPath); err == nil && info.Mode()&os.ModeSocket != 0 {
-		_ = os.Remove(sockPath)
-	}
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
+	ln, bound, err := bindIPCSocket(sockPath)
 	if err != nil {
-		return nil, fmt.Errorf("pi ipc: listen: %w", err)
-	}
-	ln.SetUnlinkOnClose(true)
-	if err := os.Chmod(sockPath, 0o600); err != nil {
-		_ = ln.Close()
-		return nil, fmt.Errorf("pi ipc: chmod: %w", err)
+		return nil, err
 	}
 	if workers <= 0 {
 		workers = defaultIPCWorkers
 	}
-	return &IPCMux{path: sockPath, ln: ln, h: h, uid: os.Getuid(), workers: workers,
+	return &IPCMux{path: sockPath, ln: ln, bound: bound, h: h, uid: os.Getuid(), workers: workers,
 		jobs: make(chan ipcJob, workers), conns: map[*ipcConn]struct{}{}}, nil
+}
+
+func bindIPCSocket(sockPath string) (*net.UnixListener, os.FileInfo, error) {
+	bindPath := fmt.Sprintf("%s.tmp.%d", sockPath, os.Getpid())
+	atomic := len(bindPath) <= ipcSockMax
+	if !atomic {
+		bindPath = sockPath
+	}
+	if info, err := os.Lstat(bindPath); err == nil && info.Mode()&os.ModeSocket != 0 {
+		_ = os.Remove(bindPath)
+	}
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: bindPath, Net: "unix"})
+	if err != nil {
+		return nil, nil, fmt.Errorf("pi ipc: listen: %w", err)
+	}
+	ln.SetUnlinkOnClose(false)
+	if err := os.Chmod(bindPath, 0o600); err != nil {
+		_ = ln.Close()
+		_ = os.Remove(bindPath)
+		return nil, nil, fmt.Errorf("pi ipc: chmod: %w", err)
+	}
+	if atomic {
+		if err := os.Rename(bindPath, sockPath); err != nil {
+			_ = ln.Close()
+			_ = os.Remove(bindPath)
+			return nil, nil, fmt.Errorf("pi ipc: rename: %w", err)
+		}
+	}
+	bound, _ := os.Lstat(sockPath)
+	return ln, bound, nil
 }
 
 // Path is the socket path a worker receives in CLAUDE_CODE_PI_IPC_SOCK.
@@ -198,7 +221,9 @@ func (m *IPCMux) Close() error {
 		c.close()
 	}
 	m.wg.Wait()
-	_ = os.Remove(m.path)
+	if cur, statErr := os.Lstat(m.path); statErr == nil && (m.bound == nil || os.SameFile(m.bound, cur)) {
+		_ = os.Remove(m.path)
+	}
 	return err
 }
 
