@@ -442,34 +442,6 @@ func syncPiMCP(o Options, bin string, dryRun bool) *Step {
 	return syncJSONHarnessMCP(o, "pi-mcp", filepath.Join(dir, "mcp.json"), srv, 0o600, true, dryRun)
 }
 
-const piStandaloneExtEntry = "import type { ExtensionAPI } from './pi'\n" +
-	"import { installPiDagFlow } from './pi_dag'\n\n" +
-	"export default function harness(pi: ExtensionAPI): void {\n" +
-	"  installPiDagFlow(pi)\n" +
-	"}\n"
-
-func syncPiExtension(o Options, root string, dryRun bool) []Step {
-	piDir := paths.PiDir()
-	srcDir := filepath.Join(root, "mods", "shared")
-	if !dirExists(piDir) || !dirExists(srcDir) {
-		return nil
-	}
-	if _, err := os.Stat(filepath.Join(srcDir, "pi_dag.ts")); err != nil {
-		return nil
-	}
-	dstDir := filepath.Join(piDir, "extensions", "claude-code-harness")
-	var steps []Step
-	for _, name := range []string{"pi.ts", "pi_dag.ts"} {
-		raw, err := os.ReadFile(filepath.Join(srcDir, name))
-		if err != nil {
-			steps = append(steps, Step{Name: "pi-extension", Path: filepath.Join(dstDir, name), Status: Failed, Reason: err.Error()})
-			continue
-		}
-		steps = append(steps, writeProjectedFile(o, "pi-extension", filepath.Join(dstDir, name), raw, dryRun))
-	}
-	return append(steps, writeProjectedFile(o, "pi-extension", filepath.Join(dstDir, "index.ts"), []byte(piStandaloneExtEntry), dryRun))
-}
-
 func syncClaudeMCP(o Options, home, bin string, dryRun bool) *Step {
 	path := filepath.Join(home, ".claude.json")
 	have, err := os.ReadFile(path)

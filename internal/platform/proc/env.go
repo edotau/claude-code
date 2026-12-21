@@ -63,8 +63,8 @@ func MergeEnv(primary, fallback []string, dropNames ...string) []string {
 // ScriptEnv returns the child environment with CODEMODE=on and BashEnvLoaded, dropping BASH_ENV to skip profile loads.
 func ScriptEnv(extra ...string) []string {
 	base := ScrubEnv(os.Environ(), EnvRules{DropNames: []string{"BASH_ENV"}})
-	out := make([]string, 0, len(base)+2+len(extra))
+	out := make([]string, 0, len(base)+3+len(extra))
 	out = append(out, base...)
-	out = append(out, "CODEMODE=on", BashEnvLoaded)
+	out = append(out, "CODEMODE=on", "RTK_SUPPRESS_HOOK_WARNING=1", BashEnvLoaded)
 	return append(out, extra...)
 }

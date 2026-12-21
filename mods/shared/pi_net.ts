@@ -6,6 +6,7 @@ type NodeSocket = {
   destroy(): unknown
   setEncoding(encoding: string): unknown
   on(event: string, listener: (arg: unknown) => void): unknown
+  unref?: () => unknown
 }
 
 type NodeNetModule = {
@@ -41,7 +42,10 @@ export const nodeSocketTransport: PiSocketTransport = {
     return new Promise<PiSocket>((resolve, reject) => {
       const socket = net.createConnection(path)
       socket.setEncoding('utf8')
-      socket.on('connect', () => resolve(wrapNodeSocket(socket)))
+      socket.on('connect', () => {
+        socket.unref?.()
+        resolve(wrapNodeSocket(socket))
+      })
       socket.on('error', error => reject(asError(error)))
     })
   },

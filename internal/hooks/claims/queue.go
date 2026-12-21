@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -19,7 +20,10 @@ func (h *handler) queue(ctx context.Context, in event.HookInput) string {
 		cwd = h.root
 	}
 	root, err := h.resolveRepoRoot(cwd)
-	if errors.Is(err, paths.ErrNoRepo) {
+	if errors.Is(err, fs.ErrNotExist) && h.root != "" && h.root != cwd {
+		root, err = h.resolveRepoRoot(h.root)
+	}
+	if errors.Is(err, paths.ErrNoRepo) || errors.Is(err, fs.ErrNotExist) {
 		return ""
 	}
 	if err != nil {

@@ -301,7 +301,7 @@ func retireCoworkerFiles(o Options, home string, dryRun bool) []Step {
 	return steps
 }
 
-// syncLocalHarnessLinks deduplicates stale ~/.local/bin harness binary copies or broken links onto binDir.
+// syncLocalHarnessLinks deduplicates stale ~/.local/bin harness binary and shim copies or broken links onto binDir.
 func syncLocalHarnessLinks(home, binDir string, dryRun bool) []Step {
 	localBin := filepath.Join(home, ".local", "bin")
 	if filepath.Clean(binDir) == filepath.Clean(localBin) {
@@ -313,7 +313,54 @@ func syncLocalHarnessLinks(home, binDir string, dryRun bool) []Step {
 			steps = append(steps, *s)
 		}
 	}
+	for _, name := range []string{"codex", "opencode", "databricks", "pi", "desktop"} {
+		if s := syncOneLocalShimLink(localBin, filepath.Join(binDir, name), name, name == "pi", dryRun); s != nil {
+			steps = append(steps, *s)
+		}
+	}
 	return steps
+}
+
+func syncOneLocalShimLink(localBin, target, name string, createMissing, dryRun bool) *Step {
+	srcInfo, err := os.Stat(target)
+	if err != nil || srcInfo.IsDir() || !dirExists(localBin) {
+		return nil
+	}
+	linkPath := filepath.Join(localBin, name)
+	info, lerr := os.Lstat(linkPath)
+	if os.IsNotExist(lerr) {
+		if !createMissing {
+			return nil
+		}
+		if dryRun {
+			return &Step{Kind: KindLink, Name: "local-bin-link", Path: linkPath, Target: target, Status: Install, Reason: "symlink to " + target}
+		}
+		return replaceWithSymlink("local-bin-link", linkPath, target, target, "symlinked to "+target, true)
+	}
+	if lerr != nil {
+		return nil
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		dstInfo, serr := os.Stat(linkPath)
+		if serr == nil && os.SameFile(srcInfo, dstInfo) {
+			return &Step{Kind: KindLink, Name: "local-bin-link", Path: linkPath, Target: target, Status: Unchanged}
+		}
+		if serr == nil {
+			return nil
+		}
+		if dryRun {
+			return &Step{Kind: KindLink, Name: "local-bin-link", Path: linkPath, Target: target, Status: Replace, Reason: "repoint broken symlink"}
+		}
+		return replaceWithSymlink("local-bin-link", linkPath, target, target, "repointed broken symlink", false)
+	}
+	if _, foreign, rerr := readShim(linkPath); rerr != nil || foreign {
+		return nil
+	}
+	reason := "deduplicated stale harness shim to " + target
+	if dryRun {
+		return &Step{Kind: KindLink, Name: "local-bin-link", Path: linkPath, Target: target, Status: Replace, Reason: reason}
+	}
+	return replaceWithSymlink("local-bin-link", linkPath, target, target, reason, false)
 }
 
 func syncOneLocalHarnessLink(localBin, target, name string, dryRun bool) *Step {

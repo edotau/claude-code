@@ -1,6 +1,6 @@
 ---
 name: harness-setup
-description: Bootstrap or repair the claude-code harness on a machine and connect an external host such as T3 using shared setup plans and verification.
+description: Bootstrap or repair the claude-code harness on a machine and connect an external host such as T3. Use when setting up, repairing, or auditing agent CLI installations.
 metadata:
   scope: global
   paths:
