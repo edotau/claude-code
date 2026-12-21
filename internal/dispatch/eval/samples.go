@@ -115,23 +115,15 @@ func (c *codingCollector) finalizeAttemptState(
 }
 
 func extractWorkspacePatch(ctx context.Context, dir string, allowed []string) (string, error) {
-	st, err := specimenGit(ctx, dir, "status", "--porcelain")
-	if err != nil {
-		return "", errors.New("workspace status check failed")
-	}
-	trimmed := strings.TrimSpace(st)
-	if trimmed == "" {
-		return "", errors.New("workspace produced no edits")
-	}
-	for row := range strings.SplitSeq(trimmed, "\n") {
-		if len(row) < 4 || strings.TrimSpace(row[:2]) != "M" || !slices.Contains(allowed, strings.TrimSpace(row[3:])) {
-			return "", errors.New("workspace modified or created disallowed paths")
+	for _, p := range allowed {
+		if err := regularCandidatePath(dir, p); err != nil {
+			return "", errors.New("workspace removed or replaced an allowed path")
 		}
 	}
 	args := append([]string{"diff", "--no-ext-diff", "--no-color", "HEAD", "--"}, allowed...)
 	diff, err := specimenGit(ctx, dir, args...)
 	if err != nil || strings.TrimSpace(diff) == "" {
-		return "", errors.New("workspace diff is empty")
+		return "", errors.New("workspace produced no edits to allowed paths")
 	}
 	return diff, nil
 }

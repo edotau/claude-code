@@ -337,8 +337,8 @@ func writeReportFrontmatter(b *strings.Builder, name, repo string, count int, ke
 func uniqueCodeRefs(items []DocCandidate) []string {
 	seen := map[string]bool{}
 	for _, it := range items {
-		if it.Symbol != "" {
-			seen[it.Symbol] = true
+		if ref := qualifyDocSymbol(it.File, it.Symbol); ref != "" {
+			seen[ref] = true
 		}
 		if it.File != "" {
 			seen["file:"+filepath.ToSlash(it.File)] = true
@@ -350,6 +350,21 @@ func uniqueCodeRefs(items []DocCandidate) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func qualifyDocSymbol(file, sym string) string {
+	sym = strings.TrimSpace(sym)
+	if sym == "" {
+		return ""
+	}
+	if strings.HasPrefix(sym, "sym:") || strings.HasPrefix(sym, "pkg:") || strings.HasPrefix(sym, "file:") {
+		return sym
+	}
+	dir := filepath.ToSlash(filepath.Dir(strings.TrimSpace(file)))
+	if dir == "." || dir == "" || dir == "/" {
+		return ""
+	}
+	return "sym:" + dir + "." + sym
 }
 
 func reindexMemoryBank(ctx context.Context, memDir, dbPath string) bool {
