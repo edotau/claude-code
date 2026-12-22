@@ -50,6 +50,9 @@ runners, the dispatch record and flags: [docs/reference/agents.md](../docs/refer
 
 - Work for another provider than the host's goes through `agents dispatch`; a dispatch never inherits the host's.
 - Owner default (2026-12-07): fan-out leaves, and any dispatch asked for on Databricks, pass `--pool databricks`.
+- Owner default (2026-12-22): a session on its own Anthropic sign-in sends delegated coding, research and review
+  through `agents dispatch --pool databricks`. The in-context `Agent` tool bills the host's plan; keep it for work that
+  needs the session's own tools or context.
 - Owner default (2026-12-17): prefer Claude models on that pool for most delegated work; use Sonnet for standard
   coding/debugging/review and the existing fast/deep tiers for smaller or harder work. Preserve explicit model
   choices and native runner compatibility; Pi and OpenCode can carry cross-family roles.
