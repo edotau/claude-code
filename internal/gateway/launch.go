@@ -754,6 +754,11 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 	if widened && agent != route.AgentGemini && hop.Route.Provider == nativeProviderFor(agent) {
 		return route.Resolved{}, nil
 	}
+	if next, ok := slotModel(agent, lf, hop.Route); ok {
+		if r, err := resolveLaunchRoute(ctx, agent, next); err == nil {
+			return r, nil
+		}
+	}
 	return settleLaunchRoute(ctx, agent, lf, hop.Route)
 }
 
