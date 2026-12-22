@@ -391,16 +391,17 @@ func shellLaunchSetup(t *launch.Target, parentEnv []string, dryRun bool) {
 	}
 }
 
-// slotModel swaps a Claude family alias for the model the route's provider pins in its ANTHROPIC_DEFAULT_<ALIAS>_MODEL.
-func slotModel(agent route.AgentID, lf launchFlags, r route.Resolved) (launchFlags, bool) {
+// slotRoute reruns a Claude family alias on the model the route's provider pins in ANTHROPIC_DEFAULT_<ALIAS>_MODEL.
+func slotRoute(ctx context.Context, agent route.AgentID, lf launchFlags, r route.Resolved) (route.Resolved, bool) {
 	alias := strings.ToLower(strings.TrimSpace(lf.model))
 	if agent != route.AgentClaude || (alias != "opus" && alias != "sonnet" && alias != "haiku") {
-		return lf, false
+		return route.Resolved{}, false
 	}
 	pinned := strings.TrimSpace(r.AgentBinding().EnvSet["ANTHROPIC_DEFAULT_"+strings.ToUpper(alias)+"_MODEL"])
 	if pinned == "" || strings.ContainsAny(pinned, "{[") || route.ModelID(pinned) == r.Model {
-		return lf, false
+		return route.Resolved{}, false
 	}
 	lf.model = pinned
-	return lf, true
+	next, err := resolveLaunchRoute(ctx, agent, lf)
+	return next, err == nil
 }
