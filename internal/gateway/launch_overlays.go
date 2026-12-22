@@ -391,17 +391,30 @@ func shellLaunchSetup(t *launch.Target, parentEnv []string, dryRun bool) {
 	}
 }
 
-// slotRoute reruns a Claude family alias on the model the route's provider pins in ANTHROPIC_DEFAULT_<ALIAS>_MODEL.
+// slotRoute reruns a Claude family or CLI alias on the model the provider pins in ANTHROPIC_DEFAULT_<FAMILY>_MODEL.
 func slotRoute(ctx context.Context, agent route.AgentID, lf launchFlags, r route.Resolved) (route.Resolved, bool) {
-	alias := strings.ToLower(strings.TrimSpace(lf.model))
-	if agent != route.AgentClaude || (alias != "opus" && alias != "sonnet" && alias != "haiku") {
+	family := slotFamily(lf)
+	if agent != route.AgentClaude || family == "" {
 		return route.Resolved{}, false
 	}
-	pinned := strings.TrimSpace(r.AgentBinding().EnvSet["ANTHROPIC_DEFAULT_"+strings.ToUpper(alias)+"_MODEL"])
-	if pinned == "" || strings.ContainsAny(pinned, "{[") || route.ModelID(pinned) == r.Model {
+	pinned := strings.TrimSpace(r.AgentBinding().EnvSet["ANTHROPIC_DEFAULT_"+strings.ToUpper(family)+"_MODEL"])
+	if pinned == "" || pinned == lf.model || strings.ContainsAny(pinned, "{[") || route.ModelID(pinned) == r.Model {
 		return route.Resolved{}, false
 	}
 	lf.model = pinned
 	next, err := resolveLaunchRoute(ctx, agent, lf)
 	return next, err == nil
+}
+
+// slotFamily is the Claude family a launch asked for by alias (opus, or default's opus row); empty for a model id.
+func slotFamily(lf launchFlags) string {
+	name := strings.ToLower(strings.TrimSpace(lf.model))
+	if lf.alias.Name != "" {
+		name, _, _ = strings.Cut(strings.TrimPrefix(string(lf.alias.Model), "claude-"), "-")
+	}
+	switch name {
+	case "opus", "sonnet", "haiku":
+		return name
+	}
+	return ""
 }
