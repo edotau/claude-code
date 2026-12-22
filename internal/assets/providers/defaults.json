@@ -156,11 +156,12 @@
           "pools": ["auto", "native", "claude"],
           "runners": {"default": "cli", "allowed": ["cli", "pi"]},
           "via_proxy": true,
-          "env_set": {},
+          "env_set": {
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-6",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6"
+          },
           "env_unset": [
             "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-            "ANTHROPIC_DEFAULT_SONNET_MODEL",
-            "ANTHROPIC_DEFAULT_OPUS_MODEL",
             "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"
           ],
           "cli_flags": [],
@@ -212,11 +213,12 @@
               "pools": ["auto", "native", "claude"],
               "runners": {"default": "cli", "allowed": ["cli"]},
               "via_proxy": true,
-              "env_set": {},
+              "env_set": {
+                "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-6",
+                "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6"
+              },
               "env_unset": [
                 "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-                "ANTHROPIC_DEFAULT_SONNET_MODEL",
-                "ANTHROPIC_DEFAULT_OPUS_MODEL",
                 "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"
               ],
               "cli_flags": [],
