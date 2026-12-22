@@ -181,7 +181,11 @@ func updateCodexState(rec *codexLine, state *codexFileState) {
 	}
 }
 
+// extractCodexCounts ignores token_usage_record lines: newer Codex writes one beside every call's token_count event.
 func extractCodexCounts(rec *codexLine, state *codexFileState) (codexTokenCounts, string, bool) {
+	if rec.Type == "token_usage_record" {
+		return codexTokenCounts{}, "", false
+	}
 	info := rec.Info
 	if info == nil && rec.Payload != nil {
 		info = rec.Payload.Info
@@ -214,9 +218,13 @@ func extractCodexCounts(rec *codexLine, state *codexFileState) (codexTokenCounts
 	return codexTokenCounts{}, "", false
 }
 
+// extractFromTokenInfo skips a repeated event, whose running total equals the previous one.
 func extractFromTokenInfo(info *codexTokenInfo, id string, state *codexFileState) (codexTokenCounts, string, bool) {
 	if info.LastTokenUsage != nil && hasCodexTokenCounts(*info.LastTokenUsage) {
 		if info.TotalTokenUsage != nil {
+			if state.hasPrev && *info.TotalTokenUsage == state.prevTotal {
+				return codexTokenCounts{}, "", false
+			}
 			state.prevTotal = *info.TotalTokenUsage
 			state.hasPrev = true
 		}

@@ -48,7 +48,6 @@ func Sync(
 	if err != nil {
 		return SyncSummary{}, err
 	}
-	_, _ = ledgerStore.PruneProxiedTranscripts(ctx)
 	rowsPriced := 0
 	stats, err := usageimport.SyncAll(
 		ctx,
@@ -62,6 +61,9 @@ func Sync(
 			return saveErr
 		},
 	)
+	if _, pruneErr := ledgerStore.PruneDuplicateUsage(ctx); pruneErr != nil && err == nil {
+		err = pruneErr
+	}
 	summary := SyncSummary{
 		Schema:        SyncSchemaVersion,
 		LedgerIndexed: indexed,

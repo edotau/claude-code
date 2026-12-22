@@ -151,18 +151,26 @@ func followTx(ctx context.Context, tx *sql.Tx, logPath string, offset int64) (in
 	return nextOffset, indexed, err
 }
 
-// PruneProxiedTranscripts drops vendor transcript rows for proxied workspace models to avoid double-counting.
-func (s *Store) PruneProxiedTranscripts(ctx context.Context) (int, error) {
+// PruneDuplicateUsage deletes proxied-model transcript rows and transcript/wire rows shadowed by a proxy row.
+func (s *Store) PruneDuplicateUsage(ctx context.Context) (int, error) {
 	if s == nil || s.db == nil {
 		return 0, errors.New("ledger: nil store")
 	}
 	res, err := s.db.ExecContext(ctx,
-		`DELETE FROM usage_rows WHERE source = ? AND (LOWER(model) LIKE 'system.ai.%' OR LOWER(model) LIKE 'databricks-%')`,
-		string(meter.SourceTranscript))
+		`DELETE FROM usage_rows WHERE
+ (source = ?1 AND (LOWER(model) LIKE 'system.ai.%' OR LOWER(model) LIKE 'databricks-%'))
+ OR (source IN (?1, ?2) AND dispatch_id IS NOT NULL AND dispatch_id <> '' AND EXISTS (
+  SELECT 1 FROM usage_rows p WHERE p.dispatch_id = usage_rows.dispatch_id AND p.source = ?3
+  AND (COALESCE(p.requests, 0) > 0 OR COALESCE(p.input_tokens, 0) + COALESCE(p.output_tokens, 0)
+   + COALESCE(p.cache_read, 0) + COALESCE(p.cache_write, 0) + COALESCE(p.reasoning, 0) > 0)))`,
+		string(meter.SourceTranscript), string(meter.SourceWire), string(meter.SourceProxy))
 	if err != nil {
-		return 0, fmt.Errorf("ledger: prune proxied transcripts: %w", err)
+		return 0, fmt.Errorf("ledger: prune duplicate usage: %w", err)
 	}
-	n, _ := res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("ledger: prune duplicate usage: %w", err)
+	}
 	return int(n), nil
 }
 
