@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/route"
@@ -75,6 +77,18 @@ func defaultOwnLoginEffort(ctx context.Context, agent route.AgentID, lf launchFl
 	return route.EffortHigh
 }
 
+// unlistedSignIn reports a Claude launch on the CLI sign-in whose models were never listed; --proxy keeps the route.
+func unlistedSignIn(ctx context.Context, agent route.AgentID, lf launchFlags, r route.Resolved) bool {
+	if agent != route.AgentClaude || lf.proxy || r.Provider != route.ProviderAnthropic {
+		return false
+	}
+	if _, listed := anthropicListed(r.Login); listed {
+		return false
+	}
+	reg, err := launchRegistry(ctx, lf.vaultPath)
+	return err == nil && cliSignIn(reg, r)
+}
+
 // populateLaunchRoute fills route, cells, and model lists for routed launches, or default effort for own-login ones.
 func populateLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags, target *launch.Target) error {
 	if isUltraProfileName(string(lf.profile)) {
@@ -90,6 +104,11 @@ func populateLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlag
 	}
 	if target.Route, err = resolveLaunchRoute(ctx, agent, sel); err != nil {
 		return err
+	}
+	if unlistedSignIn(ctx, agent, sel, target.Route) {
+		fmt.Fprintf(os.Stderr, "note: no model listing for %s; starting claude on its own sign-in, which renews it\n", target.Route.Login)
+		target.Model, target.Effort, target.Route = target.Route.CLIArg(), target.Route.Effort, route.Resolved{}
+		return nil
 	}
 	if target.Cells, err = sessionCells(ctx, target.Route, sel); err != nil {
 		return err

@@ -16,6 +16,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/provider/registry"
 )
 
 const claudeKeychainTimeout = time.Second
@@ -44,11 +45,13 @@ func claudeUsesClaudeAILogin(ctx context.Context, r route.Resolved, vaultPath st
 	if err != nil {
 		return false
 	}
+	return cliSignIn(reg, r) && hasClaudeAILogin(ctx, paths.ConfigDir())
+}
+
+// cliSignIn reports a route on the sign-in the vendor CLI holds itself, not a named account.
+func cliSignIn(reg *registry.Registry, r route.Resolved) bool {
 	prov, prof, ok := reg.Profile(r.Provider, r.Profile)
-	if !ok || prov.EffectiveAuth(prof).Kind != string(reach.AuthCLI) || strings.TrimSpace(prof.Account) != "" {
-		return false
-	}
-	return hasClaudeAILogin(ctx, paths.ConfigDir())
+	return ok && prov.EffectiveAuth(prof).Kind == string(reach.AuthCLI) && strings.TrimSpace(prof.Account) == ""
 }
 
 // hasClaudeAILogin checks .credentials.json and (on macOS) the Keychain entry once per process.

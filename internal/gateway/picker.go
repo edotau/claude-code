@@ -134,11 +134,17 @@ func matchesAIGatewayProfile(cell reach.Cell, profiles []route.ProfileID) bool {
 	return ok && slices.Contains(profiles, prof)
 }
 
-// anthropicPicks lists the Claude models in the login's cached listing, two versions per line.
-func anthropicPicks(login route.LoginID) ([]pickModel, error) {
+// anthropicListed is the login's cached model listing; false when there is none or it names no model.
+func anthropicListed(login route.LoginID) (inventory.ServedEntry, bool) {
 	entry, ok := inventory.NewServedCache(filepath.Join(paths.StateDir(), "providers", "served-cache.json"), 0).
 		Entry(string(login))
-	if !ok || len(entry.Models) == 0 {
+	return entry, ok && len(entry.Models) > 0
+}
+
+// anthropicPicks lists the Claude models in the login's cached listing, two versions per line.
+func anthropicPicks(login route.LoginID) ([]pickModel, error) {
+	entry, ok := anthropicListed(login)
+	if !ok {
 		return nil, fmt.Errorf("no cached model listing for %s; run claude-code gateway models --provider anthropic", login)
 	}
 	var picks []pickModel
