@@ -440,7 +440,7 @@ claude-code doctor smoke [--timeout 45m]
 ```
 
 `gateway probe` calls one model once on its `ai-gateway` cell and once on the paired workspace's `databricks`
-serving cell (one request of at most 16 tokens per side) and prints them side by side: reachable (a 2xx answer),
+serving cell (one request of at most 1024 tokens per side) and prints them side by side: reachable (a 2xx answer),
 HTTP status, connection setup (`connect_ms`), time to first byte and total latency from the ready connection, and
 whether the body decodes with the wire's codec (`reach.ProbeReport`, schema 1). It stores nothing itself: no
 `reach.db`, quota or ledger row, and it reads listings from cache only. It acquires the credential through the usual

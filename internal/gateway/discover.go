@@ -54,8 +54,8 @@ func cellFresh(row reach.Check, now time.Time) bool {
 // callCounts is how many cells of one profile a run called and how many it left as fresh.
 type callCounts struct{ called, skipped int }
 
-// discoverMaxTokens keeps each probe cheap; 16 is the smallest limit every wire accepts.
-const discoverMaxTokens = 16
+// discoverMaxTokens leaves a reasoning model room to answer: at 16 Gemini Flash and Grok spend it all and reply empty.
+const discoverMaxTokens = 1024
 
 // discoverCaller makes one minimal call per cell through the proxy's own upstream caller.
 type discoverCaller struct {
