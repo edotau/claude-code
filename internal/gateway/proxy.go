@@ -403,6 +403,7 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 	}
 	prewarmCtx, stopPrewarm := context.WithCancel(context.Background())
 	go prewarmProxyTokens(prewarmCtx, live, lazy)
+	go renewReachChecks(prewarmCtx, lazy.acq)
 	closeDeps := func() { stopPrewarm(); _ = usageLedger.Close() }
 	walker, err := buildProxyWalker(live, caller, usageSettler(usageLedger), stateDir, provDir)
 	if err != nil {

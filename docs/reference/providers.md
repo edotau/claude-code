@@ -208,6 +208,10 @@ host (`databricks:gateway:<host>`). `--provider ai-gateway` is accepted as a sel
 gateway`, and `internal/gateway/verified.go` normalizes legacy `ai-gateway·gw-<profile>` and SP section rows onto their
 workspace profile automatically.
 
+The proxy daemon renews these rows (`renewReachChecks`, `internal/gateway/verified.go`): hourly, it re-probes only `ok`
+rows that expire within 48 hours. It stores passes only, so an offline or signed-out machine keeps its current rows until
+they expire, and it backs off to one try a day while a row stays due. Failed and untested rows still need `--discover`.
+
 `gateway models --discover --full` checks every listed version, including older models outside the catalog.
 For a bounded repair, use `--model <exact-plain-id> --profile <workspace> --auth m2m|oauth|pat --timeout 25s`.
 The model must appear in that surface's listing; aliases and replacement models are not substituted. `--all`

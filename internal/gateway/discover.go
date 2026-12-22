@@ -177,8 +177,9 @@ func mergeCallCounts(dst, src map[string]*callCounts) {
 	}
 }
 
-// discoverOpts controls mode, freshness bypass, optional vault/principal scoping, and live progress output.
+// discoverOpts controls mode, freshness bypass, scoping and progress; due limits a run to those cells, passes only.
 type discoverOpts struct {
+	due               map[reach.CellID]bool
 	mode              string
 	model             route.ModelID
 	auth              reach.AuthKind
@@ -293,7 +294,9 @@ func discoverRows(
 	if opt.progress != nil {
 		fmt.Fprintf(opt.progress, "[done] discover checked=%d\n", len(run))
 	}
-	run = append(run, delistedChecks(stored, r, time.Now().UTC())...)
+	if opt.due == nil {
+		run = append(run, delistedChecks(stored, r, time.Now().UTC())...)
+	}
 	if len(run) == 0 {
 		return filterDiscoverRows(slices.Clone(stored), r.in, r.group), counts, nil
 	}
@@ -357,7 +360,9 @@ func discoverCallbacks(
 		},
 	}
 	put := func(c reach.Check) error {
-		*run = append(*run, c)
+		if opt.due == nil || c.Status == reach.CheckOK {
+			*run = append(*run, c)
+		}
 		countsFor(counts, c.Cell).called++
 		done++
 		writeDiscoverProgress(opt.progress, done, total, c)
@@ -430,10 +435,13 @@ func countsFor(counts map[string]*callCounts, c reach.Cell) *callCounts {
 	return counts[key]
 }
 
-// skipFresh skips cells with a non-failed row younger than freshWindow unless --all forces re-probing.
+// skipFresh skips non-failed rows younger than freshWindow unless --all; a renewal skips all but its due cells.
 func skipFresh(opt discoverOpts, stored []reach.Check, counts map[string]*callCounts, now time.Time) func(reach.Cell) bool {
 	if opt.all {
 		return nil
+	}
+	if opt.due != nil {
+		return func(c reach.Cell) bool { return !opt.due[c.PrincipalID()] }
 	}
 	rows := make(map[reach.CellID]reach.Check, len(stored)*2)
 	for _, r := range stored {

@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/quota"
 	"github.com/edotau/claude-code/internal/proxy/upstream"
@@ -270,5 +273,75 @@ func markCellUnserved(stateDir string, reg *registry.Registry) func(route.Resolv
 		defer func() { _ = db.Close() }()
 		_ = db.Put(ctx, chk)
 		resetReachCache()
+	}
+}
+
+// Renewal timing: renewLead exceeds renewMaxWait, so a backed-off daemon still retries before an ok row expires.
+const (
+	renewLead    = 48 * time.Hour
+	renewStart   = 5 * time.Minute
+	renewEvery   = time.Hour
+	renewMaxWait = 24 * time.Hour
+)
+
+// renewDue is the principal cells of ok Databricks rows that expire within renewLead of now or already have.
+func renewDue(rows []reach.Check, now time.Time) map[reach.CellID]bool {
+	due := map[reach.CellID]bool{}
+	for _, c := range rows {
+		if c.Status == reach.CheckOK && c.Cell.Provider == route.ProviderDatabricks && now.Sub(c.CheckedAt) >= freshWindow-renewLead {
+			due[c.Cell.PrincipalID()] = true
+		}
+	}
+	return due
+}
+
+// renewChecks re-probes the ok rows due at now and returns how many it renewed and how many stay due.
+func renewChecks(ctx context.Context, acq *auth.Acquirer, now time.Time) (renewed, left int, err error) {
+	dbPath := filepath.Join(paths.StateDir(), "providers", "reach.db")
+	stored, err := readStoredChecks(ctx, dbPath)
+	due := renewDue(stored, now)
+	if err != nil || len(due) == 0 {
+		return 0, 0, err
+	}
+	began := time.Now()
+	var errs []error
+	for _, group := range []string{discoverServing, discoverGateway} {
+		if !slices.ContainsFunc(stored, func(c reach.Check) bool { return due[c.Cell.PrincipalID()] && coversGroup(group, c.Cell) }) {
+			continue
+		}
+		if _, _, err := discoverRows(ctx, route.ProviderDatabricks, "", group, discoverOpts{mode: discoverFull, due: due, acq: acq}); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", group, err))
+		}
+	}
+	after, err := readStoredChecks(ctx, dbPath)
+	for _, c := range after {
+		if due[c.Cell.PrincipalID()] && c.Status == reach.CheckOK && !c.CheckedAt.Before(began) {
+			renewed++
+		}
+	}
+	return renewed, len(due) - renewed, errors.Join(append(errs, err)...)
+}
+
+// nextRenewWait is hourly after a clean pass and doubles up to renewMaxWait while any row stays due.
+func nextRenewWait(wait time.Duration, clean bool) time.Duration {
+	if clean {
+		return renewEvery
+	}
+	return min(max(wait, renewEvery)*2, renewMaxWait)
+}
+
+// renewReachChecks is the daemon's loop that renews verified Databricks rows before they expire and drop their routes.
+func renewReachChecks(ctx context.Context, acq *auth.Acquirer) {
+	for wait := renewStart; ; {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		renewed, left, err := renewChecks(ctx, acq, time.Now().UTC())
+		wait = nextRenewWait(wait, left == 0 && err == nil)
+		if renewed+left > 0 || err != nil {
+			slog.Info("proxy: databricks checks renewed", "renewed", renewed, "still_due", left, "next", wait, "error", err)
+		}
 	}
 }
