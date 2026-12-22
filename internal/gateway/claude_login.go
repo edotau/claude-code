@@ -87,9 +87,16 @@ func hasClaudeCredentialsFile(configDir string, now time.Time) bool {
 	return strings.TrimSpace(rec.RefreshToken) != "" || rec.live(now)
 }
 
-// claudeAccessToken is the CLI's unexpired claude.ai access token from <configDir>/.credentials.json, else "".
-func claudeAccessToken(configDir string, now time.Time) string {
+// claudeAccessToken is the CLI's live claude.ai access token from .credentials.json or the macOS Keychain, else "".
+func claudeAccessToken(ctx context.Context, configDir string, now time.Time) string {
 	if rec, ok := readClaudeOAuth(configDir); ok && rec.live(now) {
+		return strings.TrimSpace(rec.AccessToken)
+	}
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	home, _ := os.UserHomeDir()
+	if rec, ok := readClaudeKeychain(ctx, claudeKeychainService(configDir, home)); ok && rec.live(now) {
 		return strings.TrimSpace(rec.AccessToken)
 	}
 	return ""
@@ -111,6 +118,22 @@ func readClaudeOAuth(configDir string) (claudeOAuth, bool) {
 	if err != nil {
 		return claudeOAuth{}, false
 	}
+	return parseClaudeOAuth(raw)
+}
+
+// readClaudeKeychain reads the claudeAiOauth record Claude Code keeps in the macOS Keychain under service.
+func readClaudeKeychain(ctx context.Context, service string) (claudeOAuth, bool) {
+	pctx, cancel := context.WithTimeout(ctx, claudeKeychainTimeout)
+	defer cancel()
+	raw, err := exec.CommandContext(pctx, "security", "find-generic-password", "-s", service, "-w").Output()
+	if err != nil {
+		return claudeOAuth{}, false
+	}
+	return parseClaudeOAuth(raw)
+}
+
+// parseClaudeOAuth decodes the claudeAiOauth record from a Claude Code credentials document.
+func parseClaudeOAuth(raw []byte) (claudeOAuth, bool) {
 	var doc struct {
 		ClaudeAiOauth claudeOAuth `json:"claudeAiOauth"`
 	}

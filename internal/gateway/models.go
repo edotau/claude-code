@@ -809,27 +809,29 @@ func refreshAnthropicServed(
 	}
 	for _, prof := range signIn {
 		base := spec.EffectiveEndpoint(prof).BaseURL
-		if listed, ok := byHost[base]; ok {
-			_ = cache.PutHost(string(prof.Login()), base, listed, now)
+		if signInListing(ctx, cache, spec, prof, base, now) {
 			continue
 		}
-		signInListing(ctx, cache, spec, prof, base, now)
+		if listed, ok := byHost[base]; ok {
+			_ = cache.PutHost(string(prof.Login()), base, listed, now)
+		}
 	}
 }
 
-// signInListing lists a sign-in login with the CLI's claude.ai token when no API-key login on its host could.
+// signInListing lists a sign-in login with its own claude.ai token; false asks the caller to borrow an API-key listing.
 func signInListing(
 	ctx context.Context, cache *inventory.ServedCache, spec registry.ProviderSpec, prof registry.ProfileSpec,
 	base string, now time.Time,
-) {
+) bool {
 	login := string(prof.Login())
 	entry, found := cache.Entry(login)
-	if found && entry.Fresh(now) && len(entry.Models) > 0 && spelled(entry.Models) || entry.CoolingDown(now) {
-		return
+	held := found && len(entry.Models) > 0
+	if held && entry.Fresh(now) && spelled(entry.Models) || entry.CoolingDown(now) {
+		return held
 	}
-	tok := claudeAccessToken(paths.ConfigDir(), now)
+	tok := claudeAccessToken(ctx, paths.ConfigDir(), now)
 	if tok == "" || ctx.Err() != nil {
-		return
+		return false
 	}
 	eff := spec.EffectiveAuth(prof)
 	listed, err := inventory.FetchAnthropicModels(ctx, nil, base, inventory.AnthropicAuth{
@@ -840,9 +842,10 @@ func signInListing(
 		failed, _ := cache.PutFailure(login, base, now)
 		slog.Info("gateway: anthropic sign-in model listing failed, cooling down", "login", login, "error", err,
 			"failures", failed.Failures, "retry_at", failed.RetryAt)
-		return
+		return held
 	}
 	_ = cache.PutHost(login, base, listed, now)
+	return true
 }
 
 // anthropicListing returns one API-key login's fresh listing from the cache, or lists it now; a failure cools it down.
