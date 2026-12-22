@@ -89,8 +89,8 @@ func TestJevClientBatchedRequestAndHighConfidence(t *testing.T) {
 func assertRoutingRequestShape(t *testing.T, req jev.Request, task string) {
 	t.Helper()
 	state, ok := req.State.(map[string]any)
-	if !ok || state["task"] != task || state["prompt"] != task {
-		t.Errorf("request state = %#v; want task and prompt set", req.State)
+	if !ok || state["prompt"] != task {
+		t.Errorf("request state = %#v; want prompt set", req.State)
 	}
 	for _, qid := range append([]string{"tier"}, routingFeatureNames...) {
 		if _, ok := req.Questions[qid]; !ok {

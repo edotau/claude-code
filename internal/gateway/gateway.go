@@ -106,6 +106,7 @@ type ResolveFlags struct {
 	VaultPath            string
 	Direct               bool
 	Batch                bool
+	LocalTier            bool
 	noSub                bool
 	widen                bool
 	keepProviderProfiles bool
@@ -271,10 +272,7 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 	rf.Provider = inferPickProvider(reg, rf)
 	rf.Model = resolveProviderModelAlias(reg, cat, rf)
 	training := activeTrainingSummary()
-	var classifiedTier route.Tier
-	if training == "" && rf.Tier == "" && rf.Model == "" && strings.TrimSpace(rf.Task) != "" {
-		classifiedTier = classifyTaskTier(ctx, tbl, "", rf.Task)
-	}
+	tierCh := startTierClassify(ctx, tbl, rf, training)
 	provStateDir := filepath.Join(paths.StateDir(), "providers")
 	qt, _ := quota.NewTracker(filepath.Join(provStateDir, "quota.json"))
 	sm, _ := slots.NewManager(provStateDir, slots.DefaultPerLoginCap)
@@ -292,7 +290,7 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 
 	return pick.Input{
 		Overlay:        overlayFromFlags(agent, rf),
-		ClassifiedTier: classifiedTier,
+		ClassifiedTier: <-tierCh,
 		Session:        rf.Session,
 		Task:           rf.Task,
 		Inventory:      inv,
@@ -306,13 +304,28 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 	}, nil
 }
 
-// jevClassifyTimeout matches jev.DefaultTimeout (1500ms) while keeping gateway.go within the 25-import cap.
-const jevClassifyTimeout = 1500 * time.Millisecond
+// startTierClassify classifies the task in a goroutine; the buffered channel always receives exactly one tier.
+func startTierClassify(ctx context.Context, tbl *table.Table, rf ResolveFlags, training string) <-chan route.Tier {
+	ch := make(chan route.Tier, 1)
+	task, local := rf.Task, rf.LocalTier
+	if training != "" || rf.Tier != "" || rf.Model != "" || strings.TrimSpace(task) == "" {
+		ch <- ""
+		return ch
+	}
+	go func() { ch <- classifyTaskTier(ctx, tbl, "", task, local) }()
+	return ch
+}
 
-// classifyTaskTier routes non-empty tasks through System One when "jev" is configured, failing open to semantic/fast.
-func classifyTaskTier(ctx context.Context, tbl *table.Table, endpoint, task string) route.Tier {
+// jevClassifyTimeout bounds one Jev call; single calls measure 0.42-0.61 s, so a slower one falls back.
+const jevClassifyTimeout = 800 * time.Millisecond
+
+// classifyTaskTier asks System One when "jev" is configured, failing open to semantic/fast; local skips the Jev call.
+func classifyTaskTier(ctx context.Context, tbl *table.Table, endpoint, task string, local bool) route.Tier {
 	if tbl == nil || !slices.Contains(tbl.Classifier(), "jev") || strings.TrimSpace(task) == "" {
 		return ""
+	}
+	if local {
+		return classify.NewClassifier(nil).WithSemantic(classify.OpenSemanticTable(paths.StateDir())).Classify(ctx, task).Tier
 	}
 	if strings.TrimSpace(endpoint) == "" {
 		var ok bool

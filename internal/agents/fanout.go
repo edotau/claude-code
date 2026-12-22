@@ -918,6 +918,7 @@ func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string)
 
 func resolveBriefRoute(ctx context.Context, b subagents.Brief, df dispatchFlags) (route.RoutePlan, error) {
 	rf := df.rf
+	rf.LocalTier = true
 	rf.Affinity = nil
 	if df.workdir != "" {
 		rf.Affinity = &gateway.RunnerAffinity{Workdir: df.workdir, Tools: df.tools}

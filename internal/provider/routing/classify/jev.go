@@ -98,7 +98,6 @@ func (j *JevClient) ClassifyDetailed(ctx context.Context, task string) (JevVerdi
 	}
 	req := jev.Request{
 		State: map[string]any{
-			"task":   task,
 			"prompt": task,
 		},
 		Questions: j.contract.Questions,

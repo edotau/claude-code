@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
@@ -16,8 +17,8 @@ import (
 )
 
 func TestClassifyTaskTierSkipsWhenJevOmitted(t *testing.T) {
-	if jevClassifyTimeout != jev.DefaultTimeout {
-		t.Fatalf("jevClassifyTimeout = %v, want %v", jevClassifyTimeout, jev.DefaultTimeout)
+	if jevClassifyTimeout != 800*time.Millisecond {
+		t.Fatalf("jevClassifyTimeout = %v, want %v", jevClassifyTimeout, 800*time.Millisecond)
 	}
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -30,7 +31,7 @@ func TestClassifyTaskTierSkipsWhenJevOmitted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("table.LoadJSON: %v", err)
 	}
-	got := classifyTaskTier(context.Background(), tbl, srv.URL+"/v1/systemone", "fix typo")
+	got := classifyTaskTier(context.Background(), tbl, srv.URL+"/v1/systemone", "fix typo", false)
 	if got != "" || calls.Load() != 0 {
 		t.Fatalf("classifyTaskTier(no jev) = (%q, calls=%d), want (\"\", 0)", got, calls.Load())
 	}
@@ -62,7 +63,7 @@ func TestClassifyTaskTierHighConfidenceDeep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("table.LoadJSON: %v", err)
 	}
-	got := classifyTaskTier(context.Background(), tbl, srv.URL+"/v1/systemone", "implement helper")
+	got := classifyTaskTier(context.Background(), tbl, srv.URL+"/v1/systemone", "implement helper", false)
 	if got != route.TierDeep || calls.Load() != 1 {
 		t.Fatalf("classifyTaskTier(high-conf deep) = (%q, calls=%d), want (%q, 1)", got, calls.Load(), route.TierDeep)
 	}
@@ -81,7 +82,7 @@ func TestClassifyTaskTierFailOpenOn503(t *testing.T) {
 		t.Fatalf("table.LoadJSON: %v", err)
 	}
 	const task = "fix typo"
-	got := classifyTaskTier(context.Background(), tbl, srv.URL+"/v1/systemone", task)
+	got := classifyTaskTier(context.Background(), tbl, srv.URL+"/v1/systemone", task, false)
 	want := classify.FastHeuristic(task)
 	if got != want || calls.Load() != 1 {
 		t.Fatalf("classifyTaskTier(503) = (%q, calls=%d), want (%q, 1)", got, calls.Load(), want)
@@ -94,7 +95,7 @@ func TestClassifyTaskTierRespectsRoutingOptIn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("table.LoadJSON: %v", err)
 	}
-	if got := classifyTaskTier(context.Background(), tbl, "", "implement helper"); got != "" {
+	if got := classifyTaskTier(context.Background(), tbl, "", "implement helper", false); got != "" {
 		t.Fatalf("classifyTaskTier(no opt-in) = %q, want empty", got)
 	}
 }
