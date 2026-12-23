@@ -73,10 +73,12 @@ func benchmarkInputs() map[string]skilldoc.InputSpec {
 func benchmarkStages() []skilldoc.Stage {
 	return []skilldoc.Stage{
 		benchBaselineStage(),
+		benchSnapshotStage(),
 		benchOptimizeStage(),
 		benchCompareStage(),
 		benchVerifyStage(),
 		benchGateStage(),
+		benchSettleStage(),
 		benchPersistStage(),
 	}
 }
@@ -101,10 +103,19 @@ func benchBaselineStage() skilldoc.Stage {
 	}
 }
 
+// benchSnapshotStage records the tree right before the worker edits it, earlier rounds' kept edits included.
+func benchSnapshotStage() skilldoc.Stage {
+	return skilldoc.Stage{
+		Key: "snapshot", Kind: skilldoc.StageBuiltin, Use: "analyze.snapshot",
+		Needs: []string{"baseline"}, When: "inputs.optimize == true", Timeout: time.Minute,
+		Output: SchemaFields(map[string]string{"tree": "string"}),
+	}
+}
+
 func benchOptimizeStage() skilldoc.Stage {
 	return skilldoc.Stage{
 		Key: "optimize", Kind: skilldoc.StageAgent, Performer: skilldoc.PerformerWorker,
-		Needs: []string{"baseline"}, Holds: []string{"compare"}, When: "inputs.optimize == true",
+		Needs: []string{"baseline", "snapshot"}, Holds: []string{"compare"}, When: "inputs.optimize == true",
 		Owns: []string{"**"}, Check: []string{"schema", "owns"}, Prose: benchOptimizeProse,
 		InputFrom: map[string]string{
 			"lang": "baseline.lang", "targets": "baseline.targets", "hotspots": "baseline.hotspots",
@@ -173,6 +184,21 @@ func benchGateStage() skilldoc.Stage {
 			"regression_count": "int", "regressions": "[]string", "eval_ok": "bool", "verify_ok": "bool",
 			"bench_regressed": "bool", "bench_converged": "bool", "bench_contended": "bool",
 			"round_ok": "bool", "should_stop": "bool", "verdict": "string",
+		}),
+	}
+}
+
+// benchSettleStage needs no passed gate: a compare that failed to build leaves no verdict, and that edit is undone too.
+func benchSettleStage() skilldoc.Stage {
+	return skilldoc.Stage{
+		Key: "settle", Kind: skilldoc.StageBuiltin, Use: "analyze.settle",
+		Needs: []string{"optimize"}, When: "inputs.optimize == true", Timeout: time.Minute,
+		InputFrom: map[string]string{
+			"tree": "snapshot.tree", "changed_files": "optimize.changed_files", "suite": "baseline.suite",
+			"verdict": "gate.verdict?",
+		},
+		Output: SchemaFields(map[string]string{
+			"kept": "bool", "reverted": "[]path", "left": "[]path", "patch": "string", "summary": "string",
 		}),
 	}
 }
@@ -277,7 +303,7 @@ func benchScenarioEvalGate() skilldoc.Scenario {
 func benchScenarioReadOnlyRound() skilldoc.Scenario {
 	return skilldoc.Scenario{
 		ID: "readonly-round-early-stop", EvalType: "replay",
-		Description: "Full 6-stage benchmark workflow skips optimize when optimize=false, compares, verifies, and stops on Round 1",
+		Description: "Full 8-stage benchmark workflow skips optimize when optimize=false, compares, verifies, and stops on Round 1",
 		Input: map[string]any{
 			"lang": "go", "targets": "./internal/core/ids", "filter": "BenchmarkStepIDIsValid",
 			"benchtime": "10ms", "count": 1, "short": true, "optimize": false, "save_baseline": false,

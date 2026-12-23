@@ -171,6 +171,9 @@ func defaultWorkflowBuiltins(gb GraphBackend) *workflow.Registry {
 		runReviewAsyncLoopBuiltin)
 	registerFunctionToolBuiltin(reg, analyze.NewBenchTool(benchHostProbe))
 	registerFunctionToolBuiltin(reg, analyze.NewVerifyTool())
+	workflow.RegisterTyped(reg, "analyze.snapshot", "record the working tree as a git tree before a benchmark edit", analyze.Snapshot)
+	workflow.RegisterTyped(reg, "analyze.settle",
+		"keep a benchmark edit the gate proved better, else save it as a patch and undo it", analyze.Settle)
 	registerFunctionToolBuiltin(reg, analyze.NewScanCommentsTool())
 	registerFunctionToolBuiltin(reg, analyze.NewCheckCommentsTool())
 	docsweep.RegisterBuiltins(reg, gb)

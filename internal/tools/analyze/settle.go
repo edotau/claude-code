@@ -1,0 +1,180 @@
+package analyze
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
+)
+
+// keptVerdict is the one gate verdict that leaves a round's edit in the working tree.
+const keptVerdict = "IMPROVED"
+
+// SnapshotIn names the checkout to record.
+type SnapshotIn struct {
+	Root string `json:"root"`
+}
+
+// SnapshotOut is the git tree holding the working tree's files, uncommitted and untracked ones included.
+type SnapshotOut struct {
+	Tree string `json:"tree"`
+}
+
+// SettleIn is one round's edit: the tree before it, the files the worker says it changed, and the gate's verdict.
+type SettleIn struct {
+	Root         string   `json:"root"`
+	StateDir     string   `json:"state_dir"`
+	Suite        string   `json:"suite"`
+	Tree         string   `json:"tree"`
+	ChangedFiles []string `json:"changed_files"`
+	Verdict      string   `json:"verdict"`
+}
+
+// SettleOut says what became of the edit; Left holds files that changed meanwhile and were not the worker's.
+type SettleOut struct {
+	Kept     bool     `json:"kept"`
+	Reverted []string `json:"reverted"`
+	Left     []string `json:"left"`
+	Patch    string   `json:"patch"`
+	Summary  string   `json:"summary"`
+}
+
+// Snapshot writes the working tree as a git tree through a private index, so the real index and files are untouched.
+func Snapshot(ctx context.Context, in SnapshotIn) (SnapshotOut, error) {
+	tree, err := snapshotTree(ctx, paths.RepoRootOrDir(in.Root))
+	return SnapshotOut{Tree: tree}, err
+}
+
+func snapshotTree(ctx context.Context, root string) (string, error) {
+	dir, err := os.MkdirTemp("", "bench-snapshot-")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	index := filepath.Join(dir, "index")
+	current, err := proc.Git(ctx, root, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if err != nil {
+		return "", err
+	}
+	if raw, err := os.ReadFile(current); err == nil {
+		if err := os.WriteFile(index, raw, 0o600); err != nil {
+			return "", err
+		}
+	}
+	env := append(os.Environ(), "GIT_INDEX_FILE="+index)
+	for _, args := range [][]string{{"add", "-A"}, {"write-tree"}} {
+		res, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "git", Args: args, Env: env})
+		if err != nil {
+			return "", fmt.Errorf("snapshot: git %s: %s", args[0], tailProcOutput(res, err))
+		}
+		if args[0] == "write-tree" {
+			return strings.TrimSpace(string(res.Stdout)), nil
+		}
+	}
+	return "", errors.New("snapshot: no tree written")
+}
+
+// Settle keeps an edit the gate proved better; any other verdict, or none, saves the edit as a patch and undoes it.
+func Settle(ctx context.Context, in SettleIn) (SettleOut, error) {
+	out := SettleOut{Reverted: []string{}, Left: []string{}}
+	root := paths.RepoRootOrDir(in.Root)
+	now, err := snapshotTree(ctx, root)
+	if err != nil {
+		return out, err
+	}
+	changed, err := treeDelta(ctx, root, in.Tree, now)
+	if err != nil {
+		return out, err
+	}
+	if in.Verdict == keptVerdict {
+		out.Kept, out.Summary = true, fmt.Sprintf("kept %d changed files", len(changed))
+		return out, nil
+	}
+	var undo []string
+	for _, file := range changed {
+		if slices.ContainsFunc(in.ChangedFiles, func(f string) bool { return repoRelative(root, f) == file }) {
+			undo = append(undo, file)
+		} else {
+			out.Left = append(out.Left, file)
+		}
+	}
+	verdict := in.Verdict
+	if verdict == "" {
+		verdict = "no verdict"
+	}
+	out.Summary = fmt.Sprintf("%s: undid %d files, left %d the worker did not report", verdict, len(undo), len(out.Left))
+	if len(undo) == 0 {
+		return out, nil
+	}
+	if out.Patch, err = saveRejected(ctx, root, in, now, undo); err != nil {
+		return out, err
+	}
+	if err := restoreFiles(ctx, root, in.Tree, undo); err != nil {
+		return out, fmt.Errorf("%w; the edit is saved in %s", err, out.Patch)
+	}
+	out.Reverted = undo
+	return out, nil
+}
+
+func treeDelta(ctx context.Context, root, before, after string) ([]string, error) {
+	if before == "" {
+		return nil, errors.New("settle: no snapshot to compare with")
+	}
+	return proc.GitNUL(ctx, root, "diff-tree", "-r", "-z", "--name-only", "--no-renames", before, after)
+}
+
+// repoRelative maps a worker's path, absolute or relative, to git's slash form under root.
+func repoRelative(root, file string) string {
+	if filepath.IsAbs(file) {
+		if rel, err := filepath.Rel(root, file); err == nil {
+			file = rel
+		}
+	}
+	return filepath.ToSlash(filepath.Clean(file))
+}
+
+func saveRejected(ctx context.Context, root string, in SettleIn, now string, files []string) (string, error) {
+	args := []string{"--literal-pathspecs", "diff", "--binary", "--no-renames", "--no-ext-diff", in.Tree, now, "--"}
+	res, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "git", Args: append(args, files...)})
+	if err != nil {
+		return "", fmt.Errorf("settle: git diff: %s", tailProcOutput(res, err))
+	}
+	stateDir := in.StateDir
+	if strings.TrimSpace(stateDir) == "" {
+		stateDir = paths.StateDir()
+	}
+	name := "rejected-" + time.Now().UTC().Format("20060102T150405.000") + ".patch"
+	path := filepath.Join(stateDir, "benchmarks", sanitizeSuiteName(in.Suite, nil), name)
+	return path, fsx.WriteAtomic(path, res.Stdout, 0o600)
+}
+
+// restoreFiles gives files their content in tree back and removes the ones tree does not hold.
+func restoreFiles(ctx context.Context, root, tree string, files []string) error {
+	args := append([]string{"--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", "--full-tree", tree, "--"}, files...)
+	held, err := proc.GitNUL(ctx, root, args...)
+	if err != nil {
+		return err
+	}
+	if len(held) > 0 {
+		args := append([]string{"--literal-pathspecs", "restore", "--source=" + tree, "--worktree", "--"}, held...)
+		if _, err := proc.Git(ctx, root, args...); err != nil {
+			return err
+		}
+	}
+	for _, file := range files {
+		if !slices.Contains(held, file) {
+			if err := os.Remove(filepath.Join(root, filepath.FromSlash(file))); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
+}

@@ -145,7 +145,7 @@ Go program directly.
 | Command / Flag | Meaning |
 | --- | --- |
 | `review audit --benchmark [targets...]` | Single-pass read-only `analyze.bench` baseline printing geomean `ns/op`, `B/op`, `allocs/op`, `tokens/op`, hotspots, and `profile_cards` |
-| `review run --benchmark [targets...]` | Multi-round `baseline -> optimize -> compare -> verify -> gate -> persist` loop |
+| `review run --benchmark [targets...]` | Multi-round `baseline -> snapshot -> optimize -> compare -> verify -> gate -> settle -> persist` loop |
 | `--mode default\|rounds\|converge` | `default` (up to 2 rounds), `rounds` (`--rounds N`), `converge` (loop until within `+/- delta-bps`, capped by `--max-converge-rounds` 8) |
 | `--delta-bps` / `--max-regress-bps` | Convergence band (`150` = +/-1.5%) and regression guard (`300` = +3.0%) |
 | `--track-tokens` / `--max-token-regress-bps` | Collect `b.ReportMetric(..., "tokens/op")` or JSON `usage`/`total_tokens` and gate token regressions |
@@ -183,6 +183,11 @@ fresh processes. It finds slow commands that no Go benchmark covers. The audit t
 - **Multi-axis Pareto & cherry-pick:** any edit improving **at least one** axis (`ns/op`, `B/op`, `allocs/op`, or
   `tokens/op`) by `>= delta-bps` without regressing another axis is a valid win. Isolate edits per hotspot and keep only
   winning hunks (`compare.cherry_pick`).
+- **Settling an edit:** `snapshot` records the working tree right before the worker edits it. After the gate, `settle`
+  keeps the edit only on `IMPROVED`. On any other verdict, or when `compare` or `verify` failed and gave none, it writes
+  the edit to `state/benchmarks/<suite>/rejected-<time>.patch` and restores the files the worker reported. Your own
+  uncommitted edits and those kept in earlier rounds stay; other files that changed meanwhile are listed under `left`.
+  An interrupted run does not settle.
 - **Persistence:** `persist` writes `state/benchmarks/<suite>/latest.json` only after `gate.round_ok`.
 
 ## Measuring dispatch and CLI launch

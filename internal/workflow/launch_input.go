@@ -262,6 +262,7 @@ func matchRoute(overlay route.Overlay, resolved route.Resolved) error {
 	return nil
 }
 
+// stageInput resolves each input_from reference; one ending in ? is left out when its stage gave no such output.
 func (r *execution) stageInput(st skilldoc.Stage) (Vars, error) {
 	var input Vars
 	if len(r.inputs) > 0 || len(st.InputFrom) > 0 {
@@ -292,7 +293,11 @@ func (r *execution) stageInput(st skilldoc.Stage) (Vars, error) {
 			input[name] = string(raw)
 			continue
 		}
+		ref, optional := strings.CutSuffix(ref, "?")
 		value, ok := r.scope.Lookup(strings.Split(ref, "."))
+		if !ok && optional {
+			continue
+		}
 		if !ok {
 			return nil, fmt.Errorf("stage %s: missing input %s", st.Key, ref)
 		}
