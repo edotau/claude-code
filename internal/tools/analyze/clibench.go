@@ -2,6 +2,7 @@ package analyze
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -43,10 +45,9 @@ var cliBenchCases = []cliBenchCase{
 	{"memory recall", []string{"memory", "recall", "proxy cooldown"}},
 	{"memory stale", []string{"memory", "stale"}},
 	{"agents result", []string{"agents", "result", dispatchArg}},
-	{"agents dashboard", []string{"agents", "dashboard", "--tree", "--status", "running"}},
 	{"agents contracts", []string{"agents", "contracts"}},
 	{"review simplify", []string{"review", "simplify"}},
-	{"usage", []string{"usage"}},
+	{"usage", []string{"usage", "--no-refresh", "--by", "day"}},
 }
 
 // cliBenchDriver times whole claude-code commands; BytesPerOp is the process's peak resident memory.
@@ -75,10 +76,12 @@ func (cliBenchDriver) RunBench(ctx context.Context, root string, opts BenchOptio
 		return run, err
 	}
 	base := ""
-	if len(opts.BaselineMetrics) > 0 {
-		if bin := filepath.Join(baseDir, "claude-code"); fileExists(bin) {
-			base, run.BaseBinDir, run.Interleaved = bin, baseDir, true
+	if len(opts.BaselineMetrics) == 0 {
+		if err := os.RemoveAll(baseDir); err != nil {
+			return BenchRun{}, err
 		}
+	} else if bin := filepath.Join(baseDir, "claude-code"); fileExists(bin) {
+		base, run.BaseBinDir, run.Interleaved = bin, baseDir, true
 	}
 	head, err := buildCLI(ctx, root, filepath.Join(dir, "head"))
 	if err != nil {
@@ -104,7 +107,7 @@ func selectCLICases(opts BenchOptions) ([]cliBenchCase, error) {
 	if err != nil {
 		return nil, fmt.Errorf("analyze.bench: filter: %w", err)
 	}
-	dispatch := middleDispatch(opts.StateDir)
+	dispatch := okDispatch(opts.StateDir)
 	var out []cliBenchCase
 	for _, c := range cliBenchCases {
 		if !filter.MatchString(c.name) {
@@ -122,13 +125,19 @@ func selectCLICases(opts BenchOptions) ([]cliBenchCase, error) {
 	return out, nil
 }
 
-// middleDispatch names one recorded dispatch from the middle of the history, or "none" when there is none.
-func middleDispatch(stateDir string) string {
+// okDispatch names a successful dispatch from the middle of the history on; agents result exits non-zero for others.
+func okDispatch(stateDir string) string {
 	names, _ := filepath.Glob(filepath.Join(stateDir, "dispatch", "[0-9]*.json"))
-	if len(names) == 0 {
-		return "none"
+	for _, name := range names[len(names)/2:] {
+		var record struct {
+			Status status.DispatchStatus `json:"status"`
+		}
+		raw, err := os.ReadFile(name)
+		if err == nil && json.Unmarshal(raw, &record) == nil && record.Status == status.DispatchOK {
+			return strings.TrimSuffix(filepath.Base(name), ".json")
+		}
 	}
-	return strings.TrimSuffix(filepath.Base(names[len(names)/2]), ".json")
+	return "none"
 }
 
 func fileExists(path string) bool {
@@ -154,13 +163,17 @@ func timeCLI(ctx context.Context, root string, opts BenchOptions, cases []cliBen
 	for _, c := range cases {
 		_, headErr := sampleCLI(ctx, root, opts, head, c)
 		var baseErr error
+		baseOK := slices.ContainsFunc(opts.BaselineMetrics, func(m BenchMetric) bool {
+			return m.Target == cliBenchTarget && m.Name == c.name
+		})
 		if base != "" {
 			_, baseErr = sampleCLI(ctx, root, opts, base, c)
+			baseOK = baseErr == nil
 		}
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
-		case headErr != nil && base != "" && baseErr == nil:
+		case headErr != nil && baseOK:
 			return fmt.Errorf("works on the base build only: %w", headErr)
 		case headErr != nil || baseErr != nil:
 			run.Skipped = append(run.Skipped, c.name)

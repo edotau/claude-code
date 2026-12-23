@@ -156,7 +156,7 @@ Go program directly.
 
 ## Whole-command timings (`--lang cli`)
 
-`cliBenchDriver` (`internal/tools/analyze/clibench.go`) builds `./cmd/claude-code` and times 19 read-only commands as
+`cliBenchDriver` (`internal/tools/analyze/clibench.go`) builds `./cmd/claude-code` and times 18 read-only commands as
 fresh processes. It finds slow commands that no Go benchmark covers. The audit takes about 15 s.
 
 - **Metrics:** `ns/op` is the wall time of one process. `B/op` is its peak resident memory, so a change that buys time
@@ -165,7 +165,8 @@ fresh processes. It finds slow commands that no Go benchmark covers. The audit t
 - **Failures:** a command that works on the base build and fails on the head build is an error. One that fails on both
   is listed under `skipped`.
 - **Scope:** `--filter` is a regular expression over the names the audit prints; package targets are refused. Commands
-  that use the network or start a model are left out (`doctor`, dispatches). To add one, extend `cliBenchCases`.
+  that use the network or can start a model are left out (`doctor`, dispatches, `agents dashboard`, which takes over
+  dead dispatches). To add one, extend `cliBenchCases`.
 - **State:** the commands read this machine's real state, so compare builds on one machine, not numbers between
   machines.
 
