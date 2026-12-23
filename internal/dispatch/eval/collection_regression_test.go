@@ -80,7 +80,7 @@ func TestCodingIndexProbeRejectsDegenerateCandidates(t *testing.T) {
 }
 
 func TestCodingFrozenPromptsExcludeSolutionHistory(t *testing.T) {
-	specimens, err := freezeSpecimens(t.Context(), historyRoot(t), []string{"script", "cursor", "index"})
+	specimens, err := freezeSpecimens(t.Context(), historyRoot(t), []string{"script", "cursor", "index"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
