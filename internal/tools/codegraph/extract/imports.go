@@ -52,6 +52,7 @@ func ScanImportsWith(ctx context.Context, root string, ignore []string, opts Imp
 	result.Files = make([]graph.Node, 0, len(scanned))
 	result.Packages = make([]graph.Node, 0, len(scanned))
 	var failures []error
+	growImportScan(&result, scanned)
 	for _, f := range scanned {
 		if f.err != nil {
 			result.Complete = false
@@ -76,6 +77,21 @@ type scannedFile struct {
 	facts    FileFacts
 	included bool
 	err      error
+}
+
+// growImportScan sizes the appended slices once; an empty total leaves a slice nil.
+func growImportScan(scan *ImportScan, scanned []scannedFile) {
+	var external, symbols, edges int
+	for _, f := range scanned {
+		if f.included {
+			external += len(f.facts.ExtPackages)
+			symbols += len(f.facts.Symbols)
+			edges += len(f.facts.Edges)
+		}
+	}
+	scan.ExtPackages = slices.Grow(scan.ExtPackages, external)
+	scan.Symbols = slices.Grow(scan.Symbols, symbols)
+	scan.Imports = slices.Grow(scan.Imports, edges)
 }
 
 func scanGoPath(rel string, includeTests bool) bool {
