@@ -192,10 +192,10 @@ func benchGateStage() skilldoc.Stage {
 func benchSettleStage() skilldoc.Stage {
 	return skilldoc.Stage{
 		Key: "settle", Kind: skilldoc.StageBuiltin, Use: "analyze.settle",
-		Needs: []string{"optimize"}, When: "inputs.optimize == true", Timeout: time.Minute,
+		Needs: []string{"baseline"}, Timeout: time.Minute,
 		InputFrom: map[string]string{
-			"tree": "snapshot.tree", "changed_files": "optimize.changed_files", "suite": "baseline.suite",
-			"verdict": "gate.verdict?",
+			"tree": "snapshot.tree?", "changed_files": "optimize.changed_files?", "suite": "baseline.suite",
+			"verdict": "gate.verdict?", "optimize": "inputs.optimize",
 		},
 		Output: SchemaFields(map[string]string{
 			"kept": "bool", "reverted": "[]path", "left": "[]path", "patch": "string", "summary": "string",
@@ -206,8 +206,8 @@ func benchSettleStage() skilldoc.Stage {
 func benchPersistStage() skilldoc.Stage {
 	return skilldoc.Stage{
 		Key: "persist", Kind: skilldoc.StageBuiltin, Use: "analyze.bench",
-		Needs: []string{"compare", "gate"}, Timeout: time.Minute,
-		When: "inputs.save_baseline == true && gate.round_ok == true",
+		Needs: []string{"compare", "gate", "settle"}, Timeout: time.Minute,
+		When: "inputs.save_baseline == true && gate.round_ok == true && settle.kept == true",
 		InputFrom: map[string]string{
 			"lang": "compare.lang", "suite": "compare.suite", "targets": "compare.targets",
 			"persist_metrics": "compare.metrics", "save": "inputs.save_baseline",

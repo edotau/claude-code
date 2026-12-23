@@ -36,6 +36,7 @@ type SettleIn struct {
 	Tree         string   `json:"tree"`
 	ChangedFiles []string `json:"changed_files"`
 	Verdict      string   `json:"verdict"`
+	Optimize     *bool    `json:"optimize,omitempty"`
 }
 
 // SettleOut says what became of the edit; Left holds files that changed meanwhile and were not the worker's.
@@ -70,6 +71,15 @@ func snapshotTree(ctx context.Context, root string) (string, error) {
 		}
 	}
 	env := append(os.Environ(), "GIT_INDEX_FILE="+index)
+	listed, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "git", Args: []string{"ls-files", "-z"}, Env: env})
+	if err != nil {
+		return "", fmt.Errorf("snapshot: git ls-files: %s", tailProcOutput(listed, err))
+	}
+	cleared, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "git", Env: env,
+		Args: []string{"update-index", "--no-assume-unchanged", "-z", "--stdin"}, Stdin: strings.NewReader(string(listed.Stdout))})
+	if err != nil {
+		return "", fmt.Errorf("snapshot: git update-index: %s", tailProcOutput(cleared, err))
+	}
 	for _, args := range [][]string{{"add", "-A"}, {"write-tree"}} {
 		res, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "git", Args: args, Env: env})
 		if err != nil {
@@ -85,6 +95,10 @@ func snapshotTree(ctx context.Context, root string) (string, error) {
 // Settle keeps an edit the gate proved better; any other verdict, or none, saves the edit as a patch and undoes it.
 func Settle(ctx context.Context, in SettleIn) (SettleOut, error) {
 	out := SettleOut{Reverted: []string{}, Left: []string{}}
+	if in.Optimize != nil && !*in.Optimize {
+		out.Kept, out.Summary = true, "no optimization requested"
+		return out, nil
+	}
 	root := paths.RepoRootOrDir(in.Root)
 	now, err := snapshotTree(ctx, root)
 	if err != nil {
@@ -142,7 +156,8 @@ func repoRelative(root, file string) string {
 }
 
 func saveRejected(ctx context.Context, root string, in SettleIn, now string, files []string) (string, error) {
-	args := []string{"--literal-pathspecs", "diff", "--binary", "--no-renames", "--no-ext-diff", in.Tree, now, "--"}
+	args := []string{"--literal-pathspecs", "diff", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv",
+		"--src-prefix=a/", "--dst-prefix=b/", in.Tree, now, "--"}
 	res, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "git", Args: append(args, files...)})
 	if err != nil {
 		return "", fmt.Errorf("settle: git diff: %s", tailProcOutput(res, err))

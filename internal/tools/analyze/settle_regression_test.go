@@ -12,94 +12,122 @@ import (
 	"testing"
 )
 
-func TestSettleUndoesOnlyTheWorkersEditRegression(t *testing.T) {
+// settleRepo is a throwaway checkout holding committed, staged, dirty and untracked owner files.
+type settleRepo struct {
+	*testing.T
+	root string
+}
+
+func (r settleRepo) git(args ...string) string {
+	r.Helper()
+	args = append([]string{"-C", r.root, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)
+	out, err := exec.CommandContext(r.Context(), "git", args...).CombinedOutput()
+	if err != nil {
+		r.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+func (r settleRepo) write(name, body string) {
+	r.Helper()
+	if err := os.WriteFile(filepath.Join(r.root, name), []byte(body), 0o644); err != nil {
+		r.Fatal(err)
+	}
+}
+
+func (r settleRepo) read(name string) string {
+	raw, err := os.ReadFile(filepath.Join(r.root, name))
+	if errors.Is(err, os.ErrNotExist) {
+		return "<absent>"
+	}
+	return string(raw)
+}
+
+func newSettleRepo(t *testing.T) settleRepo {
+	t.Helper()
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	for _, verdict := range []string{"CONVERGED", "", "IMPROVED"} {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := settleRepo{T: t, root: root}
+	r.git("init", "-q")
+	for _, name := range []string{"dirty.go", "gone [1].go", "peer.go", "staged.go"} {
+		r.write(name, "committed\n")
+	}
+	r.git("add", "-A")
+	r.git("commit", "-qm", "init")
+	r.write("dirty.go", "owner edit\n")
+	r.write("untracked.go", "owner file\n")
+	r.write("staged.go", "owner staged\n")
+	r.git("add", "staged.go")
+	return r
+}
+
+// workerEdits snapshots the checkout, then changes files as a worker and one as a peer.
+func (r settleRepo) workerEdits() string {
+	r.Helper()
+	before := r.git("status", "--porcelain")
+	snap, err := Snapshot(r.Context(), SnapshotIn{Root: r.root})
+	if err != nil {
+		r.Fatal(err)
+	}
+	if now := r.git("status", "--porcelain"); now != before {
+		r.Fatalf("snapshot changed the checkout:\n%s\nwas\n%s", now, before)
+	}
+	r.write("dirty.go", "owner edit\nworker edit\n")
+	r.write("untracked.go", "worker rewrote\n")
+	r.write("new.go", "worker file\n")
+	if err := os.Remove(filepath.Join(r.root, "gone [1].go")); err != nil {
+		r.Fatal(err)
+	}
+	r.write("peer.go", "peer edit\n")
+	return snap.Tree
+}
+
+func (r settleRepo) settle(tree, verdict string, want map[string]string) SettleOut {
+	r.Helper()
+	out, err := Settle(r.Context(), SettleIn{Root: r.root, StateDir: r.TempDir(), Suite: "s", Tree: tree, Verdict: verdict,
+		ChangedFiles: []string{"dirty.go", filepath.Join(r.root, "untracked.go"), "./new.go", "gone [1].go", "never-touched.go"}})
+	if err != nil {
+		r.Fatal(err)
+	}
+	for name, body := range want {
+		if got := r.read(name); got != body {
+			r.Errorf("%s = %q, want %q", name, got, body)
+		}
+	}
+	return out
+}
+
+func TestSettleUndoesOnlyTheWorkersEditRegression(t *testing.T) {
+	for _, verdict := range []string{"CONVERGED", ""} {
 		t.Run("verdict "+verdict, func(t *testing.T) {
-			root, err := filepath.EvalSymlinks(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
-			git := func(args ...string) string {
-				t.Helper()
-				cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
-				out, err := cmd.CombinedOutput()
-				if err != nil {
-					t.Fatalf("git %v: %v\n%s", args, err, out)
-				}
-				return string(out)
-			}
-			write := func(name, body string) {
-				t.Helper()
-				if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			read := func(name string) string {
-				raw, err := os.ReadFile(filepath.Join(root, name))
-				if errors.Is(err, os.ErrNotExist) {
-					return "<absent>"
-				}
-				return string(raw)
-			}
-			git("init", "-q")
-			for _, name := range []string{"dirty.go", "gone [1].go", "peer.go", "staged.go"} {
-				write(name, "committed\n")
-			}
-			git("add", "-A")
-			git("commit", "-qm", "init")
-			write("dirty.go", "owner edit\n")
-			write("untracked.go", "owner file\n")
-			write("staged.go", "owner staged\n")
-			git("add", "staged.go")
-			before := git("status", "--porcelain")
-
-			snap, err := Snapshot(t.Context(), SnapshotIn{Root: root})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if now := git("status", "--porcelain"); now != before {
-				t.Fatalf("snapshot changed the checkout:\n%s\nwas\n%s", now, before)
-			}
-			write("dirty.go", "owner edit\nworker edit\n")
-			write("untracked.go", "worker rewrote\n")
-			write("new.go", "worker file\n")
-			if err := os.Remove(filepath.Join(root, "gone [1].go")); err != nil {
-				t.Fatal(err)
-			}
-			write("peer.go", "peer edit\n")
-
-			out, err := Settle(t.Context(), SettleIn{Root: root, StateDir: t.TempDir(), Suite: "s", Tree: snap.Tree, Verdict: verdict,
-				ChangedFiles: []string{"dirty.go", filepath.Join(root, "untracked.go"), "./new.go", "gone [1].go", "never-touched.go"}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			want := map[string]string{"dirty.go": "owner edit\n", "untracked.go": "owner file\n", "new.go": "<absent>",
-				"gone [1].go": "committed\n", "peer.go": "peer edit\n", "staged.go": "owner staged\n"}
-			if verdict == "IMPROVED" {
-				want["dirty.go"], want["untracked.go"] = "owner edit\nworker edit\n", "worker rewrote\n"
-				want["new.go"], want["gone [1].go"] = "worker file\n", "<absent>"
-			}
-			for name, body := range want {
-				if got := read(name); got != body {
-					t.Errorf("%s = %q, want %q", name, got, body)
-				}
-			}
-			if out.Kept != (verdict == "IMPROVED") {
-				t.Errorf("kept = %v", out.Kept)
-			}
-			if out.Kept {
-				return
-			}
-			if len(out.Reverted) != 4 || !slices.Equal(out.Left, []string{"peer.go"}) {
-				t.Errorf("reverted %v, left %v", out.Reverted, out.Left)
+			r := newSettleRepo(t)
+			out := r.settle(r.workerEdits(), verdict, map[string]string{
+				"dirty.go": "owner edit\n", "untracked.go": "owner file\n", "new.go": "<absent>",
+				"gone [1].go": "committed\n", "peer.go": "peer edit\n", "staged.go": "owner staged\n",
+			})
+			if out.Kept || len(out.Reverted) != 4 || !slices.Equal(out.Left, []string{"peer.go"}) {
+				t.Errorf("settled %+v", out)
 			}
 			patch, err := os.ReadFile(out.Patch)
 			if err != nil || !strings.Contains(string(patch), "+worker edit") || strings.Contains(string(patch), "peer edit") {
 				t.Errorf("patch %q: %v\n%s", out.Patch, err, patch)
 			}
-			git("apply", "--check", out.Patch)
+			r.git("apply", "--check", out.Patch)
 		})
+	}
+}
+
+func TestSettleKeepsAnImprovedEditRegression(t *testing.T) {
+	r := newSettleRepo(t)
+	out := r.settle(r.workerEdits(), "IMPROVED", map[string]string{
+		"dirty.go": "owner edit\nworker edit\n", "untracked.go": "worker rewrote\n", "new.go": "worker file\n",
+		"gone [1].go": "<absent>", "peer.go": "peer edit\n",
+	})
+	if !out.Kept || out.Patch != "" || len(out.Reverted) != 0 {
+		t.Errorf("settled %+v", out)
 	}
 }

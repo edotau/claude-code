@@ -188,7 +188,8 @@ fresh processes. It finds slow commands that no Go benchmark covers. The audit t
   the edit to `state/benchmarks/<suite>/rejected-<time>.patch` and restores the files the worker reported. Your own
   uncommitted edits and those kept in earlier rounds stay; other files that changed meanwhile are listed under `left`.
   An interrupted run does not settle.
-- **Persistence:** `persist` writes `state/benchmarks/<suite>/latest.json` only after `gate.round_ok`.
+- **Persistence:** `persist` writes `state/benchmarks/<suite>/latest.json` only after `gate.round_ok` and a successful
+  `settle` that kept the edit (or when optimization is disabled); rejected edits' metrics are not saved.
 
 ## Measuring dispatch and CLI launch
 
