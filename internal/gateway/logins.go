@@ -204,11 +204,13 @@ func ResolveOverlay(ctx context.Context, overlay route.Overlay) (route.Resolved,
 		Direct:   overlay.Direct,
 		Task:     "workflow stage",
 	}
-	in, err := LoadPickInput(ctx, agent, WithProfileProvider(ctx, rf))
+	rf = WithProfileProvider(ctx, rf)
+	in, err := LoadPickInput(ctx, agent, rf)
 	if err != nil {
 		return route.Resolved{}, err
 	}
 	plan, err := pick.Plan(in)
+	plan, err = anthropicFallback(ctx, route.AgentID(agent), rf, plan, err)
 	if err != nil || len(plan.Hops) == 0 {
 		reason := plan.Reason
 		if reason == "" {

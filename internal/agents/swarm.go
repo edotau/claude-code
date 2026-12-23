@@ -341,10 +341,10 @@ func runSwarmLeaf(
 		Provider: string(ov.Provider), Profile: string(ov.Profile), Model: string(ov.Model),
 		Runner: string(ov.Runner), Tier: string(ov.Tier), Effort: string(ov.Effort),
 		Pool: string(ov.Pool), Fallback: string(ov.Fallback), Task: item.prompt,
-		Batch: true, LocalTier: true, Affinity: &gateway.RunnerAffinity{Workdir: item.workdir, Tools: item.tools},
+		Batch: true, LocalTier: true, TierProvider: ov.Provider != "", Affinity: &gateway.RunnerAffinity{Workdir: item.workdir, Tools: item.tools},
 	}
 	plan, release, err := spreader.plan(func() (route.RoutePlan, error) {
-		return gateway.PlanOrWiden(ctx, route.AgentID(agent), gateway.WithProfileProvider(ctx, rf))
+		return gateway.PlanDispatch(ctx, route.AgentID(agent), gateway.WithProfileProvider(ctx, rf))
 	})
 	defer release()
 	if err != nil || len(plan.Hops) == 0 {

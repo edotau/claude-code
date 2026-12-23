@@ -576,7 +576,7 @@ func planAgentsDispatch(ctx context.Context, df *dispatchFlags, callerNamedAgent
 	df.rf.Affinity = &gateway.RunnerAffinity{Workdir: dir, Tools: df.tools}
 	df.rf.Session, df.rf.Batch = df.session, true
 	df.rf = gateway.LeafBilling(ctx, route.AgentID(df.agent), df.rf, time.Now())
-	plan, planErr := gateway.PlanOrWiden(ctx, route.AgentID(df.agent), gateway.WithProfileProvider(ctx, df.rf))
+	plan, planErr := gateway.PlanDispatch(ctx, route.AgentID(df.agent), gateway.WithProfileProvider(ctx, df.rf))
 	return widenPiToOpencode(ctx, df, callerNamedAgent, plan, planErr)
 }
 
@@ -589,7 +589,7 @@ func widenPiToOpencode(
 		return plan, planErr
 	}
 	rf := gateway.LeafBilling(ctx, route.AgentOpencode, df.rf, time.Now())
-	ocPlan, ocErr := gateway.PlanOrWiden(ctx, route.AgentOpencode, gateway.WithProfileProvider(ctx, rf))
+	ocPlan, ocErr := gateway.PlanDispatch(ctx, route.AgentOpencode, gateway.WithProfileProvider(ctx, rf))
 	if len(ocPlan.Hops) > 0 {
 		df.agent = string(route.AgentOpencode)
 		return ocPlan, ocErr

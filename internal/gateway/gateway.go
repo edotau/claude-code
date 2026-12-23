@@ -107,6 +107,7 @@ type ResolveFlags struct {
 	Direct               bool
 	Batch                bool
 	LocalTier            bool
+	TierProvider         bool
 	noSub                bool
 	widen                bool
 	keepProviderProfiles bool

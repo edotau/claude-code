@@ -349,6 +349,12 @@ What the proxy learns from limits (rules 4-6) is recorded for the next launch. E
 - **Launch chain:** when the subscription is still held after the step-down, the launch tries the same provider's
   metered login from `fallbacks`, then the Databricks pool, and starts on the first that serves the model
   (`chainLaunchPlan`).
+- **Dispatch fallback to Anthropic (owner, 2026-12-22):** `PlanDispatch` (`internal/gateway/billing.go`) adds one hop on
+  the `claude` pin's subscription login to a Databricks-pool dispatch whose lead model is in the claude family, for any
+  agent. It keeps the model, runs on the Claude CLI, and sits right after each workspace had its first try. When every
+  Databricks route is held it leads the plan. It is left out while the login is held or at `leaf_below` (0.80), and for
+  a call that names a provider, profile, account, auth, surface or session, uses `--fallback none|pin`, or asks for a
+  model Databricks does not serve. GPT, Gemini and other families stay on Databricks. `anthropic·api` is never used.
 - **First-party API key off unless asked (owner, 2026-12-13):** `anthropic·api` ships with `pools: ["manual"]`, so
   no pool, tier, fallback or launch chain reaches it (`ProfileSpec.ManualOnly`, `failoverProfile`); `--profile api`
   routes to it.

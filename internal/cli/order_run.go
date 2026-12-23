@@ -294,18 +294,19 @@ func planOrderRoute(ctx context.Context, ord subagents.Order, task, workdir stri
 	if err != nil {
 		return route.RoutePlan{}, agents.Subtree{}, err
 	}
+	named := ask.Provider != ""
 	if inSubtree {
 		ask = sub.Overlay(ask)
 	}
 	flags := gateway.ResolveFlags{
 		Provider: string(ask.Provider), Profile: string(ask.Profile), Model: string(ask.Model), Runner: string(ask.Runner),
 		Tier: string(ask.Tier), Effort: string(ask.Effort), Pool: string(ask.Pool), Fallback: string(ask.Fallback),
-		Surface: ask.Surface, Direct: ask.Direct, Batch: true, Task: task,
+		Surface: ask.Surface, Direct: ask.Direct, Batch: true, Task: task, TierProvider: !named && ask.Provider != "",
 	}
 	if workdir != "" {
 		flags.Affinity = &gateway.RunnerAffinity{Workdir: workdir, Tools: true}
 	}
-	resolved, err := gateway.PlanOrWiden(ctx, ask.Agent, gateway.WithProfileProvider(ctx, flags))
+	resolved, err := gateway.PlanDispatch(ctx, ask.Agent, gateway.WithProfileProvider(ctx, flags))
 	return resolved, sub, err
 }
 

@@ -207,6 +207,7 @@ func applySubtree(ctx context.Context, df *dispatchFlags) error {
 	}
 	df.subtree = sub
 	ov := sub.Overlay(ask)
+	rf.TierProvider = ask.Provider == "" && ov.Provider != ""
 	df.agent, df.agentType = string(ov.Agent), sub.rosterLabel(df.agentType)
 	if sub.Role == route.PoolRoleLeaf {
 		df.leafTier = sub.Tier
@@ -925,6 +926,7 @@ func resolveBriefRoute(ctx context.Context, b subagents.Brief, df dispatchFlags)
 	}
 	callerNamed := b.Route.Agent != "" || strings.TrimSpace(b.AgentType) != "" || hasCallerAgent(df)
 	agent := cmp.Or(string(b.Route.Agent), df.agent, string(route.AgentClaude))
+	rf.TierProvider = rf.TierProvider && b.Route.Provider == ""
 	rf.Provider = cmp.Or(string(b.Route.Provider), rf.Provider)
 	rf.Profile = cmp.Or(string(b.Route.Profile), rf.Profile)
 	rf.Model = cmp.Or(string(b.Route.Model), rf.Model)
@@ -937,10 +939,10 @@ func resolveBriefRoute(ctx context.Context, b subagents.Brief, df dispatchFlags)
 	rf.Task = b.Goal
 	rf.Batch = true
 	rf = gateway.LeafBilling(ctx, route.AgentID(agent), rf, time.Now())
-	plan, err := gateway.PlanOrWiden(ctx, route.AgentID(agent), gateway.WithProfileProvider(ctx, rf))
+	plan, err := gateway.PlanDispatch(ctx, route.AgentID(agent), gateway.WithProfileProvider(ctx, rf))
 	if !callerNamed && strings.EqualFold(strings.TrimSpace(rf.Runner), string(route.RunnerPi)) && (err != nil || len(plan.Hops) == 0) {
 		ocRF := gateway.LeafBilling(ctx, route.AgentOpencode, rf, time.Now())
-		if ocPlan, ocErr := gateway.PlanOrWiden(ctx, route.AgentOpencode, gateway.WithProfileProvider(ctx, ocRF)); len(ocPlan.Hops) > 0 {
+		if ocPlan, ocErr := gateway.PlanDispatch(ctx, route.AgentOpencode, gateway.WithProfileProvider(ctx, ocRF)); len(ocPlan.Hops) > 0 {
 			return ocPlan, ocErr
 		}
 	}

@@ -331,7 +331,7 @@ func (codemodePromptCaller) Prompt(ctx context.Context, systemPrompt, input stri
 		Task:     prompt,
 		Affinity: &gateway.RunnerAffinity{Workdir: cwd, Tools: false},
 	}
-	plan, err := gateway.PlanOrWiden(ctx, route.AgentClaude, gateway.WithProfileProvider(ctx, rf))
+	plan, err := gateway.PlanDispatch(ctx, route.AgentClaude, gateway.WithProfileProvider(ctx, rf))
 	if err != nil || len(plan.Hops) == 0 {
 		return "", fmt.Errorf("no route for prompt task: %s", cmp.Or(plan.Reason, errString(err)))
 	}
