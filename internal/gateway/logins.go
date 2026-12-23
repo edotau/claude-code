@@ -202,6 +202,7 @@ func ResolveOverlay(ctx context.Context, overlay route.Overlay) (route.Resolved,
 		Pool:     string(overlay.Pool),
 		Fallback: string(overlay.Fallback),
 		Direct:   overlay.Direct,
+		Surface:  overlay.Surface,
 		Task:     "workflow stage",
 	}
 	rf = WithProfileProvider(ctx, rf)
