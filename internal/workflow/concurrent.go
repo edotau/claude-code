@@ -13,8 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/sync/singleflight"
-
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/platform/parallel"
@@ -26,10 +24,7 @@ type ConcurrentState struct {
 	Outputs      map[string]any         `json:"outputs,omitempty"`
 	Records      []ConcurrentTaskRecord `json:"records,omitempty"`
 	Metrics      *DAGMetrics            `json:"metrics,omitempty"`
-	caps         *HandlerCapabilities
 	rt           *concurrentRuntime
-	dedupe       *singleflight.Group
-	outKey       string
 	outVal       any
 	hasOut       bool
 	deduplicated bool
@@ -156,7 +151,7 @@ type ConcurrentAgent struct {
 	name       string
 	cfg        ConcurrentAgentConfig
 	taskCount  int
-	orch       *GoroutinesOrchestrator[ConcurrentState]
+	orch       *GoroutinesOrchestrator[*ConcurrentState]
 	compileErr error
 	mu         sync.RWMutex
 }
@@ -211,37 +206,35 @@ func (a *ConcurrentAgent) Dispatch(ctx context.Context, initial ConcurrentState)
 	}
 	base := initConcurrentBase(ctx, initial, taskCount, a.cfg.Capabilities)
 	started := time.Now()
-	out, settled, topo, raceCanceled, runErr := orch.dispatchResults(ctx, base, true)
+	live, settled, topo, raceCanceled, runErr := orch.dispatchResults(ctx, base, true)
 	metrics := computeDAGMetrics(
 		topo, settled, time.Since(started).Milliseconds(),
 		int(base.rt.dedupeHits.Load()), raceCanceled, int(base.rt.hedgedWins.Load()),
 	)
-	out.Metrics = &metrics
-	out.caps, out.rt, out.dedupe, out.outKey, out.outVal, out.hasOut = nil, nil, nil, "", nil, false
-	out.Records = appendConcurrentRecords(initial.Records, settled)
-	return out, runErr
+	return ConcurrentState{
+		Vars: live.Vars, Outputs: live.Outputs, Metrics: &metrics,
+		Records: appendConcurrentRecords(initial.Records, settled),
+	}, runErr
 }
 
 func initConcurrentBase(
 	ctx context.Context, initial ConcurrentState, taskCount int, caps HandlerCapabilities,
-) ConcurrentState {
+) *ConcurrentState {
 	outputs := make(map[string]any, len(initial.Outputs)+taskCount)
 	maps.Copy(outputs, initial.Outputs)
 	var vars Vars
 	if len(initial.Vars) > 0 {
 		vars = maps.Clone(initial.Vars)
 	}
-	return ConcurrentState{
-		Vars:    vars,
-		Outputs: outputs,
-		caps:    resolveConcurrentCaps(ctx, caps),
-		rt:      &concurrentRuntime{rootCtx: ctx},
-		dedupe:  &singleflight.Group{},
+	rt := &concurrentRuntime{
+		rootCtx: ctx, caps: resolveConcurrentCaps(ctx, caps), states: make([]ConcurrentState, 1, taskCount+1),
 	}
+	rt.states[0] = ConcurrentState{Vars: vars, Outputs: outputs, rt: rt}
+	return &rt.states[0]
 }
 
 func appendConcurrentRecords(
-	existing []ConcurrentTaskRecord, settled []GoroutineTaskResult[ConcurrentState],
+	existing []ConcurrentTaskRecord, settled []GoroutineTaskResult[*ConcurrentState],
 ) []ConcurrentTaskRecord {
 	records := make([]ConcurrentTaskRecord, len(existing), len(existing)+len(settled))
 	copy(records, existing)
@@ -254,7 +247,7 @@ func appendConcurrentRecords(
 			Deduplicated: res.State.deduplicated,
 			Hedged:       res.State.hedged,
 		}
-		if res.State.hasOut && res.State.outKey == res.Key {
+		if res.State.hasOut {
 			rec.Output = res.State.outVal
 		}
 		if res.Err != nil {
@@ -267,11 +260,11 @@ func appendConcurrentRecords(
 
 func compileConcurrentOrchestrator(
 	name string, cfg ConcurrentAgentConfig, tasks []ConcurrentTask,
-) (*GoroutinesOrchestrator[ConcurrentState], error) {
+) (*GoroutinesOrchestrator[*ConcurrentState], error) {
 	if len(tasks) == 0 {
 		return nil, fmt.Errorf("concurrent agent %q: no tasks defined", name)
 	}
-	dagTasks := make([]GoroutineTask[ConcurrentState], len(tasks))
+	dagTasks := make([]GoroutineTask[*ConcurrentState], len(tasks))
 	for i, t := range tasks {
 		if t.Run == nil {
 			return nil, fmt.Errorf("concurrent agent %q: nil handler for task %q", name, t.Key)
@@ -279,7 +272,7 @@ func compileConcurrentOrchestrator(
 		key := cmp.Or(strings.TrimSpace(t.Key), fmt.Sprintf("task-%d", i+1))
 		dagTasks[i] = adaptConcurrentTask(key, t, cfg.AutoMemory)
 	}
-	return NewGoroutinesOrchestrator(name, GoroutinesConfig[ConcurrentState]{
+	return NewGoroutinesOrchestrator(name, GoroutinesConfig[*ConcurrentState]{
 		Policy:            cfg.Policy,
 		MinConcurrency:    cfg.MinConcurrency,
 		Concurrency:       cfg.Concurrency,
@@ -290,15 +283,11 @@ func compileConcurrentOrchestrator(
 		UseContextLimiter: cfg.UseContextLimiter,
 		ClassifyErr:       cfg.ClassifyErr,
 		Clone:             cloneConcurrentState,
-		Fold: func(live ConcurrentState, done GoroutineTaskResult[ConcurrentState]) (ConcurrentState, error) {
+		Fold: func(live *ConcurrentState, done GoroutineTaskResult[*ConcurrentState]) (*ConcurrentState, error) {
 			if done.State.hasOut {
-				if live.rt != nil {
-					live.rt.outMu.Lock()
-					live.Outputs[done.Key] = done.State.outVal
-					live.rt.outMu.Unlock()
-				} else {
-					live.Outputs[done.Key] = done.State.outVal
-				}
+				live.rt.outMu.Lock()
+				live.Outputs[done.Key] = done.State.outVal
+				live.rt.outMu.Unlock()
 			}
 			return live, nil
 		},
@@ -322,7 +311,7 @@ func resolveConcurrentCaps(ctx context.Context, base HandlerCapabilities) *Handl
 	return &caps
 }
 
-func adaptConcurrentTask(key string, t ConcurrentTask, autoMem bool) GoroutineTask[ConcurrentState] {
+func adaptConcurrentTask(key string, t ConcurrentTask, autoMem bool) GoroutineTask[*ConcurrentState] {
 	var after []string
 	for _, raw := range t.After {
 		if k := strings.TrimSpace(raw); k != "" {
@@ -330,9 +319,12 @@ func adaptConcurrentTask(key string, t ConcurrentTask, autoMem bool) GoroutineTa
 		}
 	}
 	remember := autoMem || t.Remember
-	fn, hedgeFn := t.Run, t.HedgeRun
-	hedgeAfter, dedupeKey, taskTimeout := t.HedgeAfter, strings.TrimSpace(t.DedupeKey), t.Timeout
-	return GoroutineTask[ConcurrentState]{
+	var when func(*ConcurrentState) bool
+	if t.When != nil {
+		when = func(st *ConcurrentState) bool { return t.When(*st) }
+	}
+	t.DedupeKey = strings.TrimSpace(t.DedupeKey)
+	return GoroutineTask[*ConcurrentState]{
 		Key:        key,
 		After:      after,
 		Owns:       slices.Clone(t.Owns),
@@ -346,40 +338,38 @@ func adaptConcurrentTask(key string, t ConcurrentTask, autoMem bool) GoroutineTa
 		FirstK:     t.FirstK,
 		Retries:    t.Retries,
 		RetryDelay: t.RetryDelay,
-		When:       t.When,
-		Workflow: FuncWorkflow(key, func(ctx context.Context, st ConcurrentState) (ConcurrentState, error) {
-			if taskTimeout > 0 {
+		When:       when,
+		Workflow: FuncWorkflow(key, func(ctx context.Context, st *ConcurrentState) (*ConcurrentState, error) {
+			if t.Timeout > 0 {
 				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, taskTimeout)
+				ctx, cancel = context.WithTimeout(ctx, t.Timeout)
 				defer cancel()
 			}
-			deps := snapshotConcurrentDeps(st, after)
-			in := ConcurrentTaskInput{Key: key, Vars: st.Vars, Deps: deps, Caps: st.caps}
-			out, hedged, deduped, err := execConcurrentLeaf(ctx, st, dedupeKey, hedgeAfter, fn, hedgeFn, in)
+			deps := st.rt.snapshotDeps(st.Outputs, after)
+			in := ConcurrentTaskInput{Key: key, Vars: st.Vars, Deps: deps, Caps: st.rt.caps}
+			out, hedged, deduped, err := execConcurrentLeaf(ctx, st.rt, &t, in)
 			st.hedged, st.deduplicated = hedged, deduped
 			if err != nil && !errors.Is(err, ErrEarlyExit) {
 				return st, err
 			}
-			st.outKey, st.outVal, st.hasOut = key, out, true
+			st.outVal, st.hasOut = out, true
 			if remember {
-				rememberConcurrentOutput(ctx, st.caps, key, out)
+				rememberConcurrentOutput(ctx, st.rt.caps, key, out)
 			}
 			return st, err
 		}),
 	}
 }
 
-func snapshotConcurrentDeps(st ConcurrentState, after []string) map[string]any {
+func (rt *concurrentRuntime) snapshotDeps(outputs map[string]any, after []string) map[string]any {
 	if len(after) == 0 {
 		return nil
 	}
 	deps := make(map[string]any, len(after))
-	if st.rt != nil {
-		st.rt.outMu.RLock()
-		defer st.rt.outMu.RUnlock()
-	}
+	rt.outMu.RLock()
+	defer rt.outMu.RUnlock()
 	for _, dep := range after {
-		if val, ok := st.Outputs[dep]; ok {
+		if val, ok := outputs[dep]; ok {
 			deps[dep] = cloneConcurrentValue(val)
 		}
 	}
@@ -413,54 +403,42 @@ func cloneConcurrentValue(v any) any {
 }
 
 func execConcurrentLeaf(
-	ctx context.Context, st ConcurrentState, dedupeKey string, hedgeAfter time.Duration,
-	fn, hedgeFn ConcurrentTaskFunc, in ConcurrentTaskInput,
+	ctx context.Context, rt *concurrentRuntime, t *ConcurrentTask, in ConcurrentTaskInput,
 ) (out any, hedged, deduped bool, err error) {
-	if dedupeKey != "" && st.dedupe != nil {
-		return execDedupedLeaf(ctx, st, dedupeKey, hedgeAfter, fn, hedgeFn, in)
+	if t.DedupeKey != "" {
+		return execDedupedLeaf(ctx, rt, t, in)
 	}
-	val, h, err := runHedgedFunc(ctx, hedgeAfter, fn, hedgeFn, in)
-	if h && st.rt != nil {
-		st.rt.hedgedWins.Add(1)
+	out, hedged, err = runHedgedFunc(ctx, t.HedgeAfter, t.Run, t.HedgeRun, in)
+	if hedged {
+		rt.hedgedWins.Add(1)
 	}
-	return val, h, false, err
+	return out, hedged, false, err
 }
 
+// execDedupedLeaf shares one run among tasks with the same key; the run ends early once every waiter has left.
 func execDedupedLeaf(
-	ctx context.Context, st ConcurrentState, dedupeKey string, hedgeAfter time.Duration,
-	fn, hedgeFn ConcurrentTaskFunc, in ConcurrentTaskInput,
+	ctx context.Context, rt *concurrentRuntime, t *ConcurrentTask, in ConcurrentTaskInput,
 ) (out any, hedged, deduped bool, err error) {
-	var flight *dedupeFlight
-	flightCtx := context.WithoutCancel(ctx)
-	if st.rt != nil {
-		flight, flightCtx = st.rt.acquireFlight(dedupeKey, ctx)
-	}
+	flight := rt.acquireFlight(t.DedupeKey)
 	var leader atomic.Bool
-	ch := st.dedupe.DoChan(dedupeKey, func() (any, error) {
+	ch := rt.dedupe.DoChan(t.DedupeKey, func() (any, error) {
 		leader.Store(true)
-		if st.rt != nil {
-			defer st.rt.releaseFlight(dedupeKey, flight, true)
-		}
-		v, h, e := runHedgedFunc(flightCtx, hedgeAfter, fn, hedgeFn, in)
-		if h && st.rt != nil {
-			st.rt.hedgedWins.Add(1)
+		defer rt.releaseFlight(t.DedupeKey, flight, true)
+		v, h, e := runHedgedFunc(flight.ctx, t.HedgeAfter, t.Run, t.HedgeRun, in)
+		if h {
+			rt.hedgedWins.Add(1)
 		}
 		return dedupeOutcome{val: v, hedged: h}, e
 	})
 	select {
 	case <-ctx.Done():
-		if st.rt != nil {
-			st.rt.releaseFlight(dedupeKey, flight, false)
-		}
+		rt.releaseFlight(t.DedupeKey, flight, false)
 		return nil, false, false, ctx.Err()
 	case res := <-ch:
-		if !leader.Load() && st.rt != nil {
-			st.rt.releaseFlight(dedupeKey, flight, false)
-		}
-		if res.Shared && !leader.Load() {
-			deduped = true
-			if st.rt != nil {
-				st.rt.dedupeHits.Add(1)
+		if !leader.Load() {
+			rt.releaseFlight(t.DedupeKey, flight, false)
+			if deduped = res.Shared; deduped {
+				rt.dedupeHits.Add(1)
 			}
 		}
 		got, _ := res.Val.(dedupeOutcome)
@@ -486,27 +464,8 @@ func rememberConcurrentOutput(ctx context.Context, caps *HandlerCapabilities, ke
 	})
 }
 
-func cloneConcurrentState(st ConcurrentState) ConcurrentState {
-	if st.rt != nil {
-		return ConcurrentState{
-			Vars:    cloneVars(st.Vars),
-			Outputs: st.Outputs,
-			caps:    st.caps,
-			rt:      st.rt,
-			dedupe:  st.dedupe,
-		}
-	}
-	var vars Vars
-	if len(st.Vars) > 0 {
-		vars = maps.Clone(st.Vars)
-	}
-	var outputs map[string]any
-	if len(st.Outputs) > 0 {
-		outputs = maps.Clone(st.Outputs)
-	}
-	return ConcurrentState{
-		Vars:    vars,
-		Outputs: outputs,
-		caps:    st.caps,
-	}
+// cloneConcurrentState gives one task its own state; only the scheduler's goroutine calls it, so it needs no lock.
+func cloneConcurrentState(st *ConcurrentState) *ConcurrentState {
+	st.rt.states = append(st.rt.states, ConcurrentState{Vars: cloneVars(st.Vars), Outputs: st.Outputs, rt: st.rt})
+	return &st.rt.states[len(st.rt.states)-1]
 }

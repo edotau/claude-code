@@ -38,19 +38,15 @@ func RedirectPortFromAuthURL(authURL string) int {
 	if err != nil {
 		return 0
 	}
-	redirect := strings.TrimSpace(parsed.Query().Get("redirect_uri"))
-	if redirect == "" {
-		return 0
-	}
-	ru, err := url.Parse(redirect)
+	redirect, err := url.Parse(strings.TrimSpace(parsed.Query().Get("redirect_uri")))
 	if err != nil {
 		return 0
 	}
-	port, err := strconv.Atoi(ru.Port())
-	if err != nil || port <= 0 || port > 65535 {
+	port, err := strconv.ParseUint(redirect.Port(), 10, 16)
+	if err != nil {
 		return 0
 	}
-	return port
+	return int(port)
 }
 
 func hasCustomOAuthEndpoints(provider registry.ProviderSpec, profile registry.ProfileSpec) bool {

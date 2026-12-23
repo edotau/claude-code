@@ -261,9 +261,33 @@ func (s *httpSession) Wait(ctx context.Context) (subagents.Completion, error) {
 
 // pumpState is what one response streamed so far.
 type pumpState struct {
-	text, all strings.Builder
-	usage     meter.Usage
-	stop      msg.StopReason
+	text  strings.Builder
+	mixed *strings.Builder
+	usage meter.Usage
+	stop  msg.StopReason
+}
+
+// partial is everything streamed in arrival order; mixed exists only once reasoning interleaves with the text.
+func (st *pumpState) partial() string {
+	if st.mixed != nil {
+		return st.mixed.String()
+	}
+	return st.text.String()
+}
+
+func (st *pumpState) addText(s string) {
+	st.text.WriteString(s)
+	if st.mixed != nil {
+		st.mixed.WriteString(s)
+	}
+}
+
+func (st *pumpState) addThinking(s string) {
+	if st.mixed == nil {
+		st.mixed = &strings.Builder{}
+		st.mixed.WriteString(st.text.String())
+	}
+	st.mixed.WriteString(s)
 }
 
 // pump forwards events until the message stops, the upstream reports an error, or the read fails.
@@ -287,9 +311,11 @@ func (s *httpSession) pump(ctx context.Context, dec dialect.StreamDecoder) {
 	if err := dec.Close(); err != nil && c.Status == status.DispatchOK {
 		c.Status, c.ErrorKind, c.Error = status.DispatchFailed, status.ErrTransient, "http runner: close: "+err.Error()
 	}
-	c.Usage, c.Answer = st.usage, st.text.String()
-	if c.Status != status.DispatchOK {
-		c.Answer, c.PartialOutput = "", st.all.String()
+	c.Usage = st.usage
+	if c.Status == status.DispatchOK {
+		c.Answer = st.text.String()
+	} else {
+		c.PartialOutput = st.partial()
 	}
 }
 
@@ -314,11 +340,10 @@ func (s *httpSession) step(ctx context.Context, ev msg.StreamEvent, st *pumpStat
 		m.Kind, m.Text = subagents.StreamError, ev.Error
 	case ev.Text != "" && (ev.Kind == msg.EventTextDelta || ev.Kind == msg.EventContentStart):
 		m.Kind, m.Text = subagents.StreamText, ev.Text
-		st.text.WriteString(ev.Text)
-		st.all.WriteString(ev.Text)
+		st.addText(ev.Text)
 	case ev.Thinking != "" && (ev.Kind == msg.EventThinkingDelta || ev.Kind == msg.EventContentStart):
 		m.Kind, m.Text = subagents.StreamThinking, ev.Thinking
-		st.all.WriteString(ev.Thinking)
+		st.addThinking(ev.Thinking)
 	default:
 		return
 	}

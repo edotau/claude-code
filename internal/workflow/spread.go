@@ -585,7 +585,7 @@ func buildBriefTopology(briefs []subagents.Brief) (*dagTopology, []ids.OrderKey,
 	if err != nil {
 		return nil, nil, err
 	}
-	depths, err := computeIndexedDepths("pattern: goroutines", children)
+	depths, err := computeWeightedDepths("pattern: goroutines", children, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -821,24 +821,27 @@ func (p *poolRun[T]) schedule() (poolDone[T], bool, error) {
 			p.readyBuf = append(p.readyBuf, idx)
 		}
 	}
-	if p.running == 0 && len(p.readyBuf) == 1 {
-		idx := p.readyBuf[0]
-		nb, inVal, err := p.nodeBrief(idx)
-		if err != nil {
-			return poolDone[T]{}, false, err
-		}
-		p.recordLaunch(idx, nb.Base, inVal)
-		res, runErr := p.g.steps[idx].Run(p.fanCtx, nb)
-		return poolDone[T]{idx: idx, res: res, err: runErr}, true, nil
-	}
+	inline := p.running == 0 && len(p.readyBuf) == 1
 	for _, idx := range p.readyBuf {
 		nb, inVal, err := p.nodeBrief(idx)
 		if err != nil {
 			return poolDone[T]{}, false, err
 		}
-		p.launch(idx, nb, inVal)
+		p.recordLaunch(idx, nb.Base, inVal)
+		if inline {
+			return p.runNode(idx, nb), true, nil
+		}
+		go p.sendNode(idx, nb)
 	}
 	return poolDone[T]{}, false, nil
+}
+
+// sendNode takes nb by value: a closure over it would move every brief to the heap, inline runs included.
+func (p *poolRun[T]) sendNode(idx int, nb Brief[T]) { p.doneCh <- p.runNode(idx, nb) }
+
+func (p *poolRun[T]) runNode(idx int, nb Brief[T]) poolDone[T] {
+	res, err := p.g.steps[idx].Run(p.fanCtx, nb)
+	return poolDone[T]{idx: idx, res: res, err: err}
 }
 
 func (p *poolRun[T]) depsPassed(idx int) bool {
@@ -851,7 +854,7 @@ func (p *poolRun[T]) depsPassed(idx int) bool {
 }
 
 func (p *poolRun[T]) ownsLocked(idx int, staged []int) bool {
-	cand := p.g.specs[idx]
+	cand := &p.g.specs[idx]
 	if cand.ReadOnly {
 		return false
 	}
@@ -860,57 +863,58 @@ func (p *poolRun[T]) ownsLocked(idx int, staged []int) bool {
 	})
 }
 
-func (p *poolRun[T]) pairConflicts(otherIdx int, cand subagents.Brief) bool {
-	other := p.g.specs[otherIdx]
+func (p *poolRun[T]) pairConflicts(otherIdx int, cand *subagents.Brief) bool {
+	other := &p.g.specs[otherIdx]
 	if other.ReadOnly {
 		return false
 	}
 	if ownsOverlap(other.Owns, cand.Owns) {
 		return true
 	}
-	return p.g.r.cfg.CheckOwns([]subagents.Brief{other, cand}) != nil
+	return p.g.r.cfg.CheckOwns([]subagents.Brief{*other, *cand}) != nil
 }
 
-func (p *poolRun[T]) nodeBrief(idx int) (Brief[T], T, error) {
-	nodeRun := copyBrief(p.run)
+func (p *poolRun[T]) nodeBrief(idx int) (nb Brief[T], in T, err error) {
+	nb.Brief = copyBrief(p.run)
 	if p.collectorTip != "" {
-		nodeRun.Base = p.collectorTip
+		nb.Base = p.collectorTip
+	}
+	raw, parents := p.rawInput, p.g.topo.parents[idx]
+	if len(parents) > 0 {
+		if raw, err = p.foldParents(parents); err != nil {
+			return Brief[T]{}, in, err
+		}
+		p.appendParentContext(&nb.Brief, parents)
 	}
 	_, takesRaw := any(p.g.steps[idx]).(rawInputAcceptor)
-	parents := p.g.topo.parents[idx]
-	var inVal T
-	if len(parents) == 0 {
-		if (!takesRaw || p.needParts) && !bytes.Equal(p.rawInput, []byte("{}")) {
-			if err := json.Unmarshal(p.rawInput, &inVal); err != nil {
-				return Brief[T]{}, inVal, fmt.Errorf("pattern: copy input: %w", err)
-			}
+	empty := len(parents) == 0 && bytes.Equal(raw, []byte("{}"))
+	if (!takesRaw || p.needParts) && !empty {
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return Brief[T]{}, in, fmt.Errorf("pattern: copy input: %w", err)
 		}
-		if takesRaw {
-			return Brief[T]{Brief: nodeRun, rawInput: p.rawInput}, inVal, nil
-		}
-		return Brief[T]{Brief: nodeRun, Input: inVal}, inVal, nil
 	}
+	if takesRaw {
+		nb.rawInput = raw
+	} else {
+		nb.Input = in
+	}
+	return nb, in, nil
+}
+
+// foldParents merges the outputs of a node's dependencies, in After order, into its input.
+func (p *poolRun[T]) foldParents(parents []int) ([]byte, error) {
 	folded := p.results[parents[0]].Output
 	for _, dep := range parents[1:] {
 		var err error
 		if folded, err = p.g.opts.FanOut.Merge(folded, p.results[dep].Output); err != nil {
-			return Brief[T]{}, inVal, &MergeError{Index: dep, Err: err}
+			return nil, &MergeError{Index: dep, Err: err}
 		}
 	}
-	p.appendParentContext(&nodeRun, parents)
 	raw, err := json.Marshal(folded)
 	if err != nil {
-		return Brief[T]{}, inVal, fmt.Errorf("pattern: copy input: %w", err)
+		return nil, fmt.Errorf("pattern: copy input: %w", err)
 	}
-	if !takesRaw || p.needParts {
-		if err := json.Unmarshal(raw, &inVal); err != nil {
-			return Brief[T]{}, inVal, fmt.Errorf("pattern: copy input: %w", err)
-		}
-	}
-	if takesRaw {
-		return Brief[T]{Brief: nodeRun, rawInput: raw}, inVal, nil
-	}
-	return Brief[T]{Brief: nodeRun, Input: inVal}, inVal, nil
+	return raw, nil
 }
 
 func (p *poolRun[T]) appendParentContext(nodeRun *subagents.Brief, parents []int) {
@@ -942,15 +946,6 @@ func (p *poolRun[T]) recordLaunch(idx int, base string, inVal T) {
 		p.bases[idx] = base
 	}
 	p.running++
-}
-
-func (p *poolRun[T]) launch(idx int, nb Brief[T], inVal T) {
-	p.recordLaunch(idx, nb.Base, inVal)
-	step := p.g.steps[idx]
-	go func() {
-		res, err := step.Run(p.fanCtx, nb)
-		p.doneCh <- poolDone[T]{idx: idx, res: res, err: err}
-	}()
 }
 
 func (p *poolRun[T]) settle(done poolDone[T]) {

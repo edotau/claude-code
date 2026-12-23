@@ -49,31 +49,25 @@ func (w funcWorkflow[S]) Dispatch(ctx context.Context, state S) (S, error) {
 }
 
 func emitStageEvent(
-	ctx context.Context, wfName, stage, agentType, runner, model string,
-	kind EventKind, st status.WorkStatus, elapsedMS float64, err error,
+	ctx context.Context, wfName, stage string, kind EventKind, st status.WorkStatus, elapsed time.Duration, err error,
 ) {
 	emit := EventEmitterFromContext(ctx)
 	if emit == nil {
 		return
 	}
 	path, depth := NestingFromContext(ctx)
-	ev := StreamEvent{
-		Kind:      kind,
-		Workflow:  wfName,
-		Stage:     stage,
-		AgentType: agentType,
-		Runner:    runner,
-		Model:     model,
-		Path:      path,
-		Depth:     depth,
-		Status:    st,
-		ElapsedMS: elapsedMS,
-		At:        time.Now().UTC(),
+	emit(StreamEvent{
+		Kind: kind, Workflow: wfName, Stage: stage, Path: path, Depth: depth, Status: st,
+		ElapsedMS: float64(elapsed) / float64(time.Millisecond), Error: errString(err), At: time.Now().UTC(),
+	})
+}
+
+// stageSlot takes a slot from the workflow's shared limiter, if ctx carries one; release is never nil.
+func stageSlot(ctx context.Context) (release func(), err error) {
+	if acquire := LimiterFromContext(ctx); acquire != nil {
+		return acquire(ctx)
 	}
-	if err != nil {
-		ev.Error = err.Error()
-	}
-	emit(ev)
+	return func() {}, nil
 }
 
 // GoroutineTask is one keyed node in GoroutinesOrchestrator; After orders deps and Owns/Reads coordinate path locks.
@@ -166,11 +160,7 @@ func NewGoroutinesOrchestrator[S any](
 }
 
 // Name returns the orchestrator's identifier, implementing Workflow[S].
-func (o *GoroutinesOrchestrator[S]) Name() string {
-	o.mu.RLock()
-	defer o.mu.RUnlock()
-	return o.name
-}
+func (o *GoroutinesOrchestrator[S]) Name() string { return o.name }
 
 // RegisterTask appends one keyed task node to o.
 func (o *GoroutinesOrchestrator[S]) RegisterTask(t GoroutineTask[S]) error {
@@ -212,18 +202,18 @@ func (o *GoroutinesOrchestrator[S]) AdaptiveStats() (parallel.AdaptiveStats, boo
 func (o *GoroutinesOrchestrator[S]) dispatchResults(
 	ctx context.Context, initial S, keepResults bool,
 ) (S, []GoroutineTaskResult[S], *dagTopology, int, error) {
-	topo, name, cfg, tasks, err := o.snapshot()
+	topo, tasks, err := o.snapshot()
 	if err != nil {
 		return initial, nil, nil, 0, err
 	}
 	if err := ctx.Err(); err != nil {
 		return initial, nil, topo, 0, err
 	}
-	runCtx, cancel := parallelContext(ctx, cfg.Timeout)
+	runCtx, cancel := parallelContext(ctx, o.cfg.Timeout)
 	defer cancel()
 	fanCtx, cancelFail := context.WithCancelCause(runCtx)
 	defer cancelFail(nil)
-	ex := newDAGExec(name, cfg, topo, tasks, initial, keepResults, fanCtx, cancelFail)
+	ex := newDAGExec(o.name, o.cfg, topo, tasks, initial, keepResults, fanCtx, cancelFail)
 	defer ex.race.close()
 	for {
 		if done, inline := ex.schedule(); inline {
@@ -277,23 +267,23 @@ func newDAGExec[S any](
 	return ex
 }
 
-func (o *GoroutinesOrchestrator[S]) snapshot() (*dagTopology, string, GoroutinesConfig[S], []GoroutineTask[S], error) {
+func (o *GoroutinesOrchestrator[S]) snapshot() (*dagTopology, []GoroutineTask[S], error) {
 	o.mu.RLock()
-	name, cfg, tasks, topo := o.name, o.cfg, o.tasks, o.topo
+	tasks, topo := o.tasks, o.topo
 	o.mu.RUnlock()
 	if topo != nil {
-		return topo, name, cfg, tasks, nil
+		return topo, tasks, nil
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.topo == nil {
 		built, err := buildDAGTopology(o.name, o.tasks)
 		if err != nil {
-			return nil, o.name, o.cfg, nil, err
+			return nil, nil, err
 		}
 		o.topo = built
 	}
-	return o.topo, o.name, o.cfg, slices.Clone(o.tasks), nil
+	return o.topo, o.tasks, nil
 }
 
 type dagTopology struct {
@@ -390,11 +380,6 @@ func linkDAGIndices(
 	return parents, children, nil
 }
 
-// computeIndexedDepths validates acyclicity and returns longest downstream path length (1 for sinks) per node.
-func computeIndexedDepths(label string, children [][]int) ([]int, error) {
-	return computeWeightedDepths(label, children, nil)
-}
-
 // cycleError names a node on a dependency cycle by its index; a caller that has the keys names it.
 type cycleError struct {
 	label string
@@ -403,6 +388,7 @@ type cycleError struct {
 
 func (e *cycleError) Error() string { return e.label + ": dependency cycle detected" }
 
+// computeWeightedDepths rejects a cycle and returns each node's heaviest downstream path; a node weighs 1 by default.
 func computeWeightedDepths(label string, children [][]int, weights []int) ([]int, error) {
 	depths := make([]int, len(children))
 	color := make([]uint8, len(children))
@@ -534,7 +520,7 @@ func (e *dagExec[S]) stepPending(idx int) bool {
 		e.settleTerminal(idx, nodeCanceled, status.WorkCanceled)
 		return true
 	}
-	task := e.tasks[idx]
+	task := &e.tasks[idx]
 	if e.race != nil && e.race.isSettled(task.RaceGroup) {
 		e.raceCanceled++
 		e.skipTask(idx)
@@ -573,23 +559,24 @@ func (e *dagExec[S]) currentLimit() int {
 // ExclusiveLockPrefix marks named mutex keys in Owns so even read-only tasks serialize on shared locks.
 const ExclusiveLockPrefix = "lock:"
 
-func hasExclusiveLock(paths []string) bool {
-	for _, p := range paths {
-		if strings.HasPrefix(p, ExclusiveLockPrefix) {
-			return true
-		}
-	}
-	return false
+// writes reports whether the task holds its Owns against others; a named lock counts even on a read-only task.
+func (t *GoroutineTask[S]) writes() bool {
+	return (!t.ReadOnly && len(t.Owns) > 0) ||
+		slices.ContainsFunc(t.Owns, func(p string) bool { return strings.HasPrefix(p, ExclusiveLockPrefix) })
 }
 
 func (e *dagExec[S]) ownsLocked(idx int, staged []int) bool {
-	cand := e.tasks[idx]
-	writes := (!cand.ReadOnly && len(cand.Owns) > 0) || hasExclusiveLock(cand.Owns)
+	cand := &e.tasks[idx]
+	writes := cand.writes()
 	if !writes && len(cand.Reads) == 0 {
 		return false
 	}
-	return hasActiveConflict(e.states, staged, func(otherIdx int) bool {
-		return e.conflicts(otherIdx, cand)
+	return hasActiveConflict(e.states, staged, func(i int) bool {
+		other := &e.tasks[i]
+		if writes && ownsOverlap(other.Reads, cand.Owns) {
+			return true
+		}
+		return other.writes() && ((writes && ownsOverlap(other.Owns, cand.Owns)) || ownsOverlap(other.Owns, cand.Reads))
 	})
 }
 
@@ -600,19 +587,6 @@ func hasActiveConflict(states []uint8, staged []int, conflict func(int) bool) bo
 		}
 	}
 	return slices.ContainsFunc(staged, conflict)
-}
-
-func (e *dagExec[S]) conflicts(otherIdx int, cand GoroutineTask[S]) bool {
-	other := e.tasks[otherIdx]
-	candWrites := (!cand.ReadOnly && len(cand.Owns) > 0) || hasExclusiveLock(cand.Owns)
-	otherWrites := (!other.ReadOnly && len(other.Owns) > 0) || hasExclusiveLock(other.Owns)
-	if candWrites && otherWrites && ownsOverlap(other.Owns, cand.Owns) {
-		return true
-	}
-	if candWrites && len(other.Reads) > 0 && ownsOverlap(other.Reads, cand.Owns) {
-		return true
-	}
-	return otherWrites && len(cand.Reads) > 0 && ownsOverlap(other.Owns, cand.Reads)
 }
 
 func ownsOverlap(a, b []string) bool {
@@ -635,7 +609,7 @@ func (e *dagExec[S]) settleTerminal(idx int, nodeState uint8, workState status.W
 	e.pending--
 	e.states[idx] = nodeState
 	e.end = max(e.end, e.topo.childEnd[idx])
-	emitStageEvent(e.fanCtx, e.name, key, "", "", "", EventStageComplete, workState, 0, nil)
+	emitStageEvent(e.fanCtx, e.name, key, EventStageComplete, workState, 0, nil)
 	res := GoroutineTaskResult[S]{Index: idx, Key: key, Status: workState, State: e.live}
 	if e.settled != nil {
 		e.settled = append(e.settled, res)
@@ -675,17 +649,15 @@ func (e *dagExec[S]) executeTask(idx int, in S) dagTaskDone[S] {
 		return dagTaskDone[S]{res: res}
 	}
 	if e.cfg.UseContextLimiter {
-		if acquire := LimiterFromContext(ctx); acquire != nil {
-			release, err := acquire(ctx)
-			if err != nil {
-				res.Status, res.Err = status.WorkCanceled, err
-				return dagTaskDone[S]{res: res}
-			}
-			defer release()
+		release, err := stageSlot(ctx)
+		if err != nil {
+			res.Status, res.Err = status.WorkCanceled, err
+			return dagTaskDone[S]{res: res}
 		}
+		defer release()
 	}
 	started := time.Now()
-	emitStageEvent(ctx, e.name, key, "", "", "", EventStageStart, "", 0, nil)
+	emitStageEvent(ctx, e.name, key, EventStageStart, "", 0, nil)
 	out, attempts, err := runWithRetries(ctx, task.Retries, task.RetryDelay, func() (S, error) {
 		return task.Workflow.Dispatch(ctx, in)
 	})
@@ -699,7 +671,7 @@ func (e *dagExec[S]) executeTask(idx int, in S) dagTaskDone[S] {
 	if err != nil {
 		res.Status = status.WorkFailed
 	}
-	emitStageEvent(ctx, e.name, key, "", "", "", EventStageComplete, res.Status, float64(res.Duration)/float64(time.Millisecond), err)
+	emitStageEvent(ctx, e.name, key, EventStageComplete, res.Status, res.Duration, err)
 	return dagTaskDone[S]{res: res, early: early}
 }
 
@@ -883,11 +855,7 @@ func NewParallelOrchestrator[S any](
 }
 
 // Name returns the orchestrator's identifier, implementing Workflow[S].
-func (o *ParallelOrchestrator[S]) Name() string {
-	o.mu.RLock()
-	defer o.mu.RUnlock()
-	return o.name
-}
+func (o *ParallelOrchestrator[S]) Name() string { return o.name }
 
 // RegisterBranch adds one concurrent branch to o.
 func (o *ParallelOrchestrator[S]) RegisterBranch(b ParallelBranch[S]) error {
@@ -910,8 +878,9 @@ func (o *ParallelOrchestrator[S]) Stop() {
 // Dispatch runs all branches concurrently up to Concurrency and merges results deterministically in declaration order.
 func (o *ParallelOrchestrator[S]) Dispatch(ctx context.Context, base S) (S, error) {
 	o.mu.RLock()
-	name, cfg, branches := o.name, o.cfg, slices.Clone(o.branches)
+	branches := o.branches
 	o.mu.RUnlock()
+	name, cfg := o.name, o.cfg
 	if len(branches) == 0 {
 		return base, fmt.Errorf("parallel orchestrator %q: no branches defined", name)
 	}
@@ -923,16 +892,12 @@ func (o *ParallelOrchestrator[S]) Dispatch(ctx context.Context, base S) (S, erro
 	if limit <= 0 {
 		limit = len(branches)
 	}
-	type indexed struct {
-		idx int
-		b   ParallelBranch[S]
+	order := make([]int, len(branches))
+	for i := range order {
+		order[i] = i
 	}
-	items := make([]indexed, len(branches))
-	for i, b := range branches {
-		items[i] = indexed{idx: i, b: b}
-	}
-	results, _ := parallel.Map(context.WithoutCancel(fanCtx), limit, items, func(_ context.Context, it indexed) (ParallelBranchResult[S], error) {
-		res := runParallelBranch(fanCtx, name, cfg, it.idx, it.b, base)
+	results, _ := parallel.Map(context.WithoutCancel(fanCtx), limit, order, func(_ context.Context, i int) (ParallelBranchResult[S], error) {
+		res := runParallelBranch(fanCtx, name, &cfg, i, &branches[i], base)
 		if res.Err != nil && cfg.Policy == ParallelFailFast {
 			cancelFail(res.Err)
 		}
@@ -949,7 +914,7 @@ func parallelContext(ctx context.Context, timeout time.Duration) (context.Contex
 }
 
 func runParallelBranch[S any](
-	ctx context.Context, wfName string, cfg ParallelConfig[S], idx int, b ParallelBranch[S], base S,
+	ctx context.Context, wfName string, cfg *ParallelConfig[S], idx int, b *ParallelBranch[S], base S,
 ) ParallelBranchResult[S] {
 	bName := cmp.Or(strings.TrimSpace(b.Name), fmt.Sprintf("branch-%d", idx+1))
 	res := ParallelBranchResult[S]{Index: idx, Name: bName}
@@ -962,28 +927,26 @@ func runParallelBranch[S any](
 		return res
 	}
 	if cfg.UseContextLimiter {
-		if acquire := LimiterFromContext(ctx); acquire != nil {
-			release, err := acquire(ctx)
-			if err != nil {
-				res.Err = err
-				return res
-			}
-			defer release()
+		release, err := stageSlot(ctx)
+		if err != nil {
+			res.Err = err
+			return res
 		}
+		defer release()
 	}
 	in := base
 	if cfg.Clone != nil {
 		in = cfg.Clone(base)
 	}
 	started := time.Now()
-	emitStageEvent(ctx, wfName, bName, "", "", "", EventStageStart, "", 0, nil)
+	emitStageEvent(ctx, wfName, bName, EventStageStart, "", 0, nil)
 	out, err := b.Workflow.Dispatch(ctx, in)
 	res.State, res.Duration, res.Err = out, time.Since(started), err
 	st := status.WorkPassed
 	if err != nil {
 		st = status.WorkFailed
 	}
-	emitStageEvent(ctx, wfName, bName, "", "", "", EventStageComplete, st, float64(res.Duration)/float64(time.Millisecond), err)
+	emitStageEvent(ctx, wfName, bName, EventStageComplete, st, res.Duration, err)
 	return res
 }
 

@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 var errRaceLost = errors.New("workflow: race group already settled")
@@ -331,15 +333,18 @@ type dedupeFlight struct {
 }
 
 type concurrentRuntime struct {
+	dedupe     singleflight.Group
 	outMu      sync.RWMutex
 	rootCtx    context.Context
+	caps       *HandlerCapabilities
+	states     []ConcurrentState
 	flightMu   sync.Mutex
 	flights    map[string]*dedupeFlight
 	dedupeHits atomic.Int32
 	hedgedWins atomic.Int32
 }
 
-func (rt *concurrentRuntime) acquireFlight(key string, fallback context.Context) (*dedupeFlight, context.Context) {
+func (rt *concurrentRuntime) acquireFlight(key string) *dedupeFlight {
 	rt.flightMu.Lock()
 	defer rt.flightMu.Unlock()
 	if rt.flights == nil {
@@ -347,44 +352,27 @@ func (rt *concurrentRuntime) acquireFlight(key string, fallback context.Context)
 	}
 	f := rt.flights[key]
 	if f == nil || f.done {
-		base := rt.rootCtx
-		if base == nil {
-			base = context.WithoutCancel(fallback)
-		}
-		ctx, cancel := context.WithCancel(base)
+		ctx, cancel := context.WithCancel(rt.rootCtx)
 		f = &dedupeFlight{ctx: ctx, cancel: cancel}
 		rt.flights[key] = f
 	}
 	f.waiters++
-	return f, f.ctx
+	return f
 }
 
+// releaseFlight ends a flight once it finished or its last waiter left.
 func (rt *concurrentRuntime) releaseFlight(key string, f *dedupeFlight, finished bool) {
-	if f == nil {
+	rt.flightMu.Lock()
+	defer rt.flightMu.Unlock()
+	if !finished {
+		f.waiters--
+	}
+	if f.done || (!finished && f.waiters > 0) {
 		return
 	}
-	rt.flightMu.Lock()
-	var cancel context.CancelFunc
-	if finished {
-		if !f.done {
-			f.done = true
-			cancel = f.cancel
-		}
-		if rt.flights[key] == f {
-			delete(rt.flights, key)
-		}
-	} else {
-		f.waiters--
-		if f.waiters <= 0 && !f.done {
-			f.done = true
-			cancel = f.cancel
-			if rt.flights[key] == f {
-				delete(rt.flights, key)
-			}
-		}
+	f.done = true
+	if rt.flights[key] == f {
+		delete(rt.flights, key)
 	}
-	rt.flightMu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
+	f.cancel()
 }

@@ -59,7 +59,7 @@ func (s *subWorkflowStep[In, Out]) Run(ctx context.Context, b Brief[In]) (Result
 	stepName := s.stepName()
 	parentPath, parentDepth := NestingFromContext(ctx)
 	nextDepth := parentDepth + 1
-	nextPath := append(slices.Clone(parentPath), stepName)
+	nextPath := append(parentPath, stepName)
 	if limit := s.maxDepth(); nextDepth > limit {
 		subErr := &SubWorkflowError{
 			Path:  nextPath,
@@ -272,7 +272,7 @@ type SubWorkflow[S any] struct {
 
 	mu            sync.RWMutex
 	lastDepth     int
-	lastPath      string
+	lastPath      []string
 	execCount     int64
 	totalDuration time.Duration
 }
@@ -325,7 +325,7 @@ func (sw *SubWorkflow[S]) Stats() SubWorkflowStats {
 	if sw.execCount > 0 {
 		avg = sw.totalDuration / time.Duration(sw.execCount)
 	}
-	path := sw.lastPath
+	path := strings.Join(sw.lastPath, "/")
 	if path == "" {
 		path = sw.defaultPath()
 	}
@@ -361,7 +361,7 @@ func (sw *SubWorkflow[S]) Dispatch(ctx context.Context, state S) (S, error) {
 			Err:   fmt.Errorf("max workflow depth %d exceeded", sw.maxDepth),
 		}
 	}
-	runCtx := WithNesting(ctx, nextPath, nextDepth)
+	runCtx := withOwnedNesting(ctx, nextPath, nextDepth)
 	if merged := chainEventEmitters(nextPath, nextDepth, sw.onEvent, EventEmitterFromContext(ctx)); merged != nil {
 		runCtx = WithEventEmitter(runCtx, merged)
 	}
@@ -372,7 +372,7 @@ func (sw *SubWorkflow[S]) Dispatch(ctx context.Context, state S) (S, error) {
 	}
 	started := time.Now()
 	out, err := sw.inner.Dispatch(runCtx, state)
-	sw.recordStats(strings.Join(nextPath, "/"), nextDepth, time.Since(started))
+	sw.recordStats(nextPath, nextDepth, time.Since(started))
 	return out, err
 }
 
@@ -382,10 +382,10 @@ func (sw *SubWorkflow[S]) nextNesting(ctx context.Context) ([]string, int) {
 		parentPath = strings.Split(sw.parentPath, "/")
 		parentDepth = len(parentPath)
 	}
-	return append(slices.Clone(parentPath), sw.name), parentDepth + 1
+	return append(parentPath, sw.name), parentDepth + 1
 }
 
-func (sw *SubWorkflow[S]) recordStats(path string, depth int, dur time.Duration) {
+func (sw *SubWorkflow[S]) recordStats(path []string, depth int, dur time.Duration) {
 	sw.mu.Lock()
 	sw.execCount++
 	sw.totalDuration += dur

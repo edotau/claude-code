@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -239,35 +240,26 @@ func (c *CachedSearcher) Search(ctx context.Context, req SearchRequest) (SearchR
 	if c == nil || c.base == nil {
 		return SearchResponse{}, errors.New("cached searcher has no base provider")
 	}
-	if c.ttl <= 0 {
+	raw, err := json.Marshal(req)
+	if err != nil || c.ttl <= 0 {
 		return c.base.Search(ctx, req)
 	}
-	keyBytes, err := json.Marshal(req)
-	if err != nil {
-		return c.base.Search(ctx, req)
-	}
-	key := string(keyBytes)
-	now := time.Now()
+	key := string(raw)
 	c.mu.Lock()
-	if hit, ok := c.entries[key]; ok && now.Before(hit.expires) {
-		cp := cloneSearchResponse(hit.resp)
-		c.mu.Unlock()
-		return cp, nil
-	}
+	hit, ok := c.entries[key]
 	c.mu.Unlock()
+	if ok && time.Now().Before(hit.expires) {
+		return cloneSearchResponse(hit.resp), nil
+	}
 	resp, err := c.base.Search(ctx, req)
 	if err != nil {
 		return resp, err
 	}
-	storedAt := time.Now()
+	now := time.Now()
 	c.mu.Lock()
-	for k, e := range c.entries {
-		if !storedAt.Before(e.expires) {
-			delete(c.entries, k)
-		}
-	}
-	c.entries[key] = cacheEntry{resp: cloneSearchResponse(resp), expires: storedAt.Add(c.ttl)}
-	c.mu.Unlock()
+	defer c.mu.Unlock()
+	maps.DeleteFunc(c.entries, func(_ string, e cacheEntry) bool { return !now.Before(e.expires) })
+	c.entries[key] = cacheEntry{resp: cloneSearchResponse(resp), expires: now.Add(c.ttl)}
 	return resp, nil
 }
 

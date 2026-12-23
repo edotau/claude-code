@@ -855,7 +855,7 @@ func indexStageDAG(stages []skilldoc.Stage) ([][]int, []int, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	depths, err := computeIndexedDepths("workflow", children)
+	depths, err := computeWeightedDepths("workflow", children, nil)
 	if cycle, ok := errors.AsType[*cycleError](err); ok {
 		return nil, nil, fmt.Errorf("%w through stage %q", err, stages[cycle.node].Key)
 	}

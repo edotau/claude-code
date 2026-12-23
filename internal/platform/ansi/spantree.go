@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -21,25 +22,22 @@ type SpanNode struct {
 
 // BuildSpanTree links flat spans into root trees by ParentID while preserving input order.
 func BuildSpanTree(flat []SpanNode) []*SpanNode {
-	nodes := make([]*SpanNode, len(flat))
-	byID := make(map[string]*SpanNode, len(flat))
-	for i := range flat {
-		cp := flat[i]
-		cp.Children = nil
-		nodes[i] = &cp
-		if cp.ID != "" {
-			byID[cp.ID] = nodes[i]
+	nodes := slices.Clone(flat)
+	byID := make(map[string]*SpanNode, len(nodes))
+	for i := range nodes {
+		nodes[i].Children = nil
+		if nodes[i].ID != "" {
+			byID[nodes[i].ID] = &nodes[i]
 		}
 	}
 	var roots []*SpanNode
-	for _, n := range nodes {
-		if n.ParentID != "" && n.ParentID != n.ID {
-			if p, ok := byID[n.ParentID]; ok {
-				p.Children = append(p.Children, n)
-				continue
-			}
+	for i := range nodes {
+		n := &nodes[i]
+		if p := byID[n.ParentID]; p != nil && n.ParentID != n.ID {
+			p.Children = append(p.Children, n)
+		} else {
+			roots = append(roots, n)
 		}
-		roots = append(roots, n)
 	}
 	return roots
 }

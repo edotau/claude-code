@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,30 +95,17 @@ var builtinShellContexts = map[string]ShellContextPack{
 
 // ListShellContexts returns sorted pack names available from built-ins and dir/*.yaml.
 func ListShellContexts(dir string) []string {
-	seen := make(map[string]bool, len(builtinShellContexts))
-	for name := range builtinShellContexts {
-		seen[name] = true
-	}
-	if entries, err := os.ReadDir(dir); err == nil {
-		for _, e := range entries {
-			if e.IsDir() {
-				continue
-			}
-			ext := filepath.Ext(e.Name())
-			if ext == ".yaml" || ext == ".yml" {
-				name := strings.TrimSuffix(e.Name(), ext)
-				if safePackName.MatchString(name) {
-					seen[name] = true
-				}
-			}
+	names := slices.Collect(maps.Keys(builtinShellContexts))
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		ext := filepath.Ext(e.Name())
+		name := strings.TrimSuffix(e.Name(), ext)
+		if !e.IsDir() && (ext == ".yaml" || ext == ".yml") && safePackName.MatchString(name) {
+			names = append(names, name)
 		}
 	}
-	out := make([]string, 0, len(seen))
-	for name := range seen {
-		out = append(out, name)
-	}
-	slices.Sort(out)
-	return out
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // LoadShellContext reads <dir>/<name>.yaml (or .yml), falling back to built-in packs; rejects unknown YAML fields.
