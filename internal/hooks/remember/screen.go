@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -128,7 +130,8 @@ func (h *handler) screenTexts(ctx context.Context, in event.HookInput, texts map
 	}
 	cache := h.loadScreen()
 	budget, n := screenMaxChunks, 0
-	for path, text := range texts {
+	for _, path := range slices.Sorted(maps.Keys(texts)) {
+		text := texts[path]
 		if v, seen := cache.Notes[path]; seen && v.Hash == text.Hash {
 			continue
 		}
