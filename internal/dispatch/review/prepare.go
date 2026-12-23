@@ -102,13 +102,18 @@ func ChangedSinceBase(ctx context.Context, repo, base string) ([]string, error) 
 }
 
 func changedSinceRef(ctx context.Context, repo, ref string) ([]string, error) {
-	tracked, err := proc.GitNUL(ctx, repo, "--no-optional-locks", "diff", "--name-only", "-z",
-		"--no-ext-diff", "--no-textconv", ref, "--")
-	if err != nil {
-		return nil, err
-	}
-	untracked, err := proc.GitNUL(ctx, repo, "--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z")
-	if err != nil {
+	var group sync.WaitGroup
+	var tracked, untracked []string
+	var trackedErr, untrackedErr error
+	group.Go(func() {
+		tracked, trackedErr = proc.GitNUL(ctx, repo, "--no-optional-locks", "diff", "--name-only", "-z",
+			"--no-ext-diff", "--no-textconv", ref, "--")
+	})
+	group.Go(func() {
+		untracked, untrackedErr = proc.GitNUL(ctx, repo, "--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z")
+	})
+	group.Wait()
+	if err := cmp.Or(trackedErr, untrackedErr); err != nil {
 		return nil, err
 	}
 	all := append(tracked, untracked...)

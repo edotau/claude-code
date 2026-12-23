@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
@@ -33,13 +34,18 @@ func RevParse(ctx context.Context, repo, revision string) (string, error) {
 	return strings.TrimSpace(string(result.Stdout)), err
 }
 
+// commits resolves both revisions at once; the left one's error wins, as if they ran in order.
 func commits(ctx context.Context, repo, left, right string) (string, string, error) {
+	var group sync.WaitGroup
+	var b string
+	var rightErr error
+	group.Go(func() { b, rightErr = commit(ctx, repo, right) })
 	a, err := commit(ctx, repo, left)
+	group.Wait()
 	if err != nil {
 		return "", "", err
 	}
-	b, err := commit(ctx, repo, right)
-	return a, b, err
+	return a, b, rightErr
 }
 
 // commit passes a full object ID through unresolved: it cannot be an option, and git peels and checks it itself.
@@ -55,6 +61,9 @@ func MergeBase(ctx context.Context, repo, left, right string) (string, error) {
 	a, b, err := commits(ctx, repo, left, right)
 	if err != nil {
 		return "", err
+	}
+	if a == b && !validOID(right) {
+		return a, nil
 	}
 	result, err := run(ctx, repo, true, "merge-base", a, b)
 	return strings.TrimSpace(string(result.Stdout)), err
