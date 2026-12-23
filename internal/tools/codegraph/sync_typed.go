@@ -36,7 +36,7 @@ type typedLoad struct {
 }
 
 // typedPass is steps 4-6: re-type packages whose sources changed, then importers of any package whose API changed.
-func (idx *Index) typedPass(ctx context.Context, opts SyncOptions, report *SyncReport) error {
+func (idx *Index) typedPass(ctx context.Context, opts SyncOptions, writer *syncLock, report *SyncReport) error {
 	current, stored, err := idx.packageState(ctx)
 	if err != nil {
 		return err
@@ -48,6 +48,11 @@ func (idx *Index) typedPass(ctx context.Context, opts SyncOptions, report *SyncR
 	if reason := idx.typedSkip(opts); reason != "" {
 		report.Notes = append(report.Notes, fmt.Sprintf("typed pass skipped (%s): %d packages stale", reason, len(dirty)))
 		return nil
+	}
+	if took, err := writer.acquire(ctx, idx.dbPath); err != nil {
+		return err
+	} else if took {
+		return idx.typedPass(ctx, opts, writer, report)
 	}
 	load, err := idx.loadDirty(ctx, current, stored, dirty)
 	if err != nil {

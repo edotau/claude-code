@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -22,34 +23,46 @@ const (
 )
 
 // syncHistory is step 7; a repository without commits or without git records an empty head and no error.
-func (idx *Index) syncHistory(ctx context.Context, opts SyncOptions, report *SyncReport) {
-	dirty, statusDone := false, make(chan struct{})
-	go func() {
-		defer close(statusDone)
-		if status, err := proc.Git(ctx, idx.root, "--no-optional-locks", "status", "--porcelain"); err == nil {
-			dirty = status != ""
-		}
-	}()
-	head, err := proc.Git(ctx, idx.root, "rev-parse", "--verify", "HEAD")
-	if err != nil {
-		head = ""
-	}
-	<-statusDone
+func (idx *Index) syncHistory(ctx context.Context, opts SyncOptions, report *SyncReport, checkout func() (string, bool)) {
+	head, dirty := checkout()
 	values := map[string]string{metaHead: head, metaDirty: strconv.Itoa(boolInt(dirty))}
-	if err := writeMeta(ctx, idx.db, values); err != nil {
+	stored, err := readMeta(ctx, idx.db)
+	if err == nil {
+		err = writeChangedMeta(ctx, idx.db, stored, values)
+	}
+	if err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("history: %v", err))
 		return
 	}
 	if opts.NoHistory || opts.ReadOnlySync || head == "" {
 		return
 	}
-	var stored string
-	_ = idx.db.QueryRowContext(ctx, "SELECT value FROM meta WHERE key = ?", metaCochangeHead).Scan(&stored)
-	if stored == head {
+	if stored[metaCochangeHead] == head {
 		return
 	}
 	if err := idx.rebuildCochange(ctx, head); err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("co-change skipped: %v", err))
+	}
+}
+
+// readCheckout starts reading HEAD and the dirty state beside the sync; the returned func waits for both.
+func readCheckout(ctx context.Context, root string) func() (head string, dirty bool) {
+	var group sync.WaitGroup
+	var head string
+	var dirty bool
+	group.Go(func() {
+		if out, err := proc.Git(ctx, root, "rev-parse", "--verify", "HEAD"); err == nil {
+			head = out
+		}
+	})
+	group.Go(func() {
+		if out, err := proc.Git(ctx, root, "--no-optional-locks", "status", "--porcelain"); err == nil {
+			dirty = out != ""
+		}
+	})
+	return func() (string, bool) {
+		group.Wait()
+		return head, dirty
 	}
 }
 

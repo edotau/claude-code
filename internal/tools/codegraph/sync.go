@@ -49,6 +49,7 @@ type stamp struct {
 
 type syncPlan struct {
 	full       bool
+	meta       map[string]string
 	module     string
 	gomodHash  string
 	listed     []string
@@ -76,25 +77,17 @@ func (idx *Index) Sync(ctx context.Context, opts SyncOptions) (SyncReport, error
 	if err := idx.requireWritable(); err != nil {
 		return report, err
 	}
-	plan, err := idx.planSync(ctx, opts)
-	if err != nil {
+	checkout := readCheckout(ctx, idx.root)
+	defer checkout()
+	var writer syncLock
+	defer writer.release()
+	if err := idx.syncSyntax(ctx, opts, &writer, &report); err != nil {
 		return report, err
 	}
-	scans, err := idx.scanFiles(ctx, plan)
-	if err != nil {
+	if err := idx.typedPass(ctx, opts, &writer, &report); err != nil {
 		return report, err
 	}
-	err = sqlite.WithTx(ctx, idx.db, func(tx *sql.Tx) error {
-		return idx.applySyntax(ctx, tx, plan, scans, &report)
-	})
-	if err != nil {
-		return report, fmt.Errorf("codegraph sync: %w", err)
-	}
-	idx.module = plan.module
-	if err := idx.typedPass(ctx, opts, &report); err != nil {
-		return report, err
-	}
-	idx.syncHistory(ctx, opts, &report)
+	idx.syncHistory(ctx, opts, &report, checkout)
 	if err := idx.finishSync(ctx, &report); err != nil {
 		return report, err
 	}
@@ -102,6 +95,65 @@ func (idx *Index) Sync(ctx context.Context, opts SyncOptions) (SyncReport, error
 		report.PrunedDBs = PruneStaleDBs(idx.repoDir, idx.dbPath)
 	}
 	return report, nil
+}
+
+// syncLock lets one process at a time rebuild an index; the others wait and then find the work done.
+type syncLock struct{ file *os.File }
+
+// acquire reports whether this call took the lock, after which anything read before it may be out of date.
+func (l *syncLock) acquire(ctx context.Context, dbPath string) (bool, error) {
+	if l.file != nil || dbPath == "" {
+		return false, nil
+	}
+	file, err := os.OpenFile(dbPath+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return false, fmt.Errorf("codegraph sync lock: %w", err)
+	}
+	if err := fsx.LockFile(ctx, file, true); err != nil {
+		_ = file.Close()
+		return false, fmt.Errorf("codegraph sync lock: %w", err)
+	}
+	l.file = file
+	return true, nil
+}
+
+func (l *syncLock) release() {
+	if l.file != nil {
+		_ = l.file.Close()
+	}
+}
+
+// syncSyntax is steps 1-3; changes are planned again under the lock, as another process may have stored them already.
+func (idx *Index) syncSyntax(ctx context.Context, opts SyncOptions, writer *syncLock, report *SyncReport) error {
+	for {
+		plan, err := idx.planSync(ctx, opts)
+		if err != nil {
+			return err
+		}
+		scans, err := idx.scanFiles(ctx, plan)
+		if err != nil {
+			return err
+		}
+		idx.module = plan.module
+		if !plan.full && len(scans) == 0 && !plan.vanished() {
+			if err := writeChangedMeta(ctx, idx.db, plan.meta, syncMeta(idx.root, plan)); err != nil {
+				return fmt.Errorf("codegraph sync: %w", err)
+			}
+			return nil
+		}
+		took, err := writer.acquire(ctx, idx.dbPath)
+		if err != nil {
+			return err
+		}
+		if took {
+			continue
+		}
+		err = sqlite.WithTx(ctx, idx.db, func(tx *sql.Tx) error { return idx.applySyntax(ctx, tx, plan, scans, report) })
+		if err != nil {
+			return fmt.Errorf("codegraph sync: %w", err)
+		}
+		return nil
+	}
 }
 
 func (idx *Index) planSync(ctx context.Context, opts SyncOptions) (syncPlan, error) {
@@ -113,6 +165,7 @@ func (idx *Index) planSync(ctx context.Context, opts SyncOptions) (syncPlan, err
 	if plan.module, err = extract.ReadModule(idx.root); err != nil {
 		return plan, err
 	}
+	plan.meta = meta
 	changed := meta[metaExtractor] != extractorVersion || meta[metaToolchain] != runtime.Version() ||
 		meta[metaGoModHash] != plan.gomodHash || meta[metaModule] != plan.module
 	plan.full = opts.Full || meta[metaExtractor] == "" || (changed && !opts.ReadOnlySync)
@@ -269,9 +322,6 @@ func (idx *Index) applySyntax(ctx context.Context, tx *sql.Tx, plan syncPlan, sc
 			return err
 		}
 	}
-	if !plan.full && len(scans) == 0 && !plan.vanished() {
-		return writeSyncMeta(ctx, tx, idx.root, plan)
-	}
 	w, err := newWriter(ctx, tx)
 	if err != nil {
 		return err
@@ -295,7 +345,7 @@ func (idx *Index) applySyntax(ctx context.Context, tx *sql.Tx, plan syncPlan, sc
 	if err := tidyNodes(ctx, tx, plan.module); err != nil {
 		return err
 	}
-	return writeSyncMeta(ctx, tx, idx.root, plan)
+	return writeMeta(ctx, tx, syncMeta(idx.root, plan))
 }
 
 // vanished reports a stamped file the listing no longer has: its rows are still to be deleted.
@@ -422,7 +472,7 @@ func tidyNodes(ctx context.Context, tx *sql.Tx, module string) error {
 	return err
 }
 
-func writeSyncMeta(ctx context.Context, tx *sql.Tx, root string, plan syncPlan) error {
+func syncMeta(root string, plan syncPlan) map[string]string {
 	values := map[string]string{metaRoot: root, metaTruncated: strconv.Itoa(boolInt(plan.truncated))}
 	if plan.full {
 		values[metaExtractor] = extractorVersion
@@ -430,22 +480,31 @@ func writeSyncMeta(ctx context.Context, tx *sql.Tx, root string, plan syncPlan) 
 		values[metaGoModHash] = plan.gomodHash
 		values[metaModule] = plan.module
 	}
-	return writeMeta(ctx, tx, values)
+	return values
 }
+
+// syncedAtStep is how old a stored synced_at may grow before an unchanged sync writes it again.
+const syncedAtStep = time.Minute
 
 func (idx *Index) finishSync(ctx context.Context, report *SyncReport) error {
 	dropped, err := idx.droppedCalls(ctx)
 	if err != nil {
 		return err
 	}
-	err = writeMeta(ctx, idx.db, map[string]string{
-		metaSyncedAt:     time.Now().UTC().Format(time.RFC3339Nano),
-		metaDroppedCalls: strconv.Itoa(dropped),
-	})
+	stored, err := readMeta(ctx, idx.db)
 	if err != nil {
 		return err
 	}
+	now := time.Now().UTC()
+	values := map[string]string{metaDroppedCalls: strconv.Itoa(dropped)}
+	if last, err := time.Parse(time.RFC3339Nano, stored[metaSyncedAt]); err != nil || now.Sub(last).Abs() >= syncedAtStep {
+		values[metaSyncedAt] = now.Format(time.RFC3339Nano)
+	}
+	if err := writeChangedMeta(ctx, idx.db, stored, values); err != nil {
+		return err
+	}
 	report.Snapshot, err = idx.snapshot(ctx)
+	report.Snapshot.SyncedAt = now
 	return err
 }
 

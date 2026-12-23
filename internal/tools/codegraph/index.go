@@ -254,7 +254,7 @@ func PruneStaleDBs(repoDir, keepDBPath string) int {
 		if err := os.Remove(candidate); err != nil {
 			continue
 		}
-		for _, suffix := range []string{"-wal", "-shm"} {
+		for _, suffix := range []string{"-wal", "-shm", ".lock"} {
 			_ = os.Remove(candidate + suffix)
 		}
 		removed++

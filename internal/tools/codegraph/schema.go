@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 )
 
 // extractorVersion changes whenever stored facts would differ for unchanged sources; a change forces a full rebuild.
@@ -133,6 +134,16 @@ func writeMeta(ctx context.Context, db dbtx, values map[string]string) error {
 		}
 	}
 	return nil
+}
+
+// writeChangedMeta writes only the values that differ from stored, so an unchanged sync takes no write lock.
+func writeChangedMeta(ctx context.Context, db dbtx, stored, values map[string]string) error {
+	changed := maps.Clone(values)
+	maps.DeleteFunc(changed, func(key, value string) bool {
+		old, ok := stored[key]
+		return ok && old == value
+	})
+	return writeMeta(ctx, db, changed)
 }
 
 // queryRows runs fn per row so callers never leak a cursor on the single connection.
