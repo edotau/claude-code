@@ -115,7 +115,7 @@ func evaluatePairAxes(
 ) (allocsBPS int, improved, dragged []string, regressed bool) {
 	allocsBPS = intDeltaBPS(prev.AllocsPerOp, curr.AllocsPerOp)
 	bytesP := mannWhitneyP(prev.SamplesBytes, curr.SamplesBytes)
-	bytesSignificant := bytesP < 0 || bytesP < significanceAlpha
+	bytesSignificant := bytesP < 0 || bytesP < opts.alpha
 	tokActive := opts.tracksTokens() && (prev.TokensPerOp > 0 || curr.TokensPerOp > 0)
 	tokRegressed := tokActive && c.TokensDeltaBPS > opts.tokenRegressCap()
 	regressed = (c.NsDeltaBPS > opts.MaxRegressBPS && significant) ||

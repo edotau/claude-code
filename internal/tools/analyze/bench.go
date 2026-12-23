@@ -163,6 +163,7 @@ type BenchOptions struct {
 	QuiesceWait        time.Duration
 	PersistMetrics     []BenchMetric
 	Probe              HostProbe
+	alpha              float64
 }
 
 // BenchReport summarizes measured throughput, allocations, hotspots, deltas, and convergence.
@@ -385,6 +386,9 @@ func normalizeBenchOptions(opts BenchOptions) BenchOptions {
 	} else if opts.Count > maxBenchCount {
 		opts.Count = maxBenchCount
 	}
+	if opts.Lang == LangCLI {
+		opts.Count = max(opts.Count, defaultBenchCount)
+	}
 	if opts.DeltaBPS <= 0 {
 		opts.DeltaBPS = defaultDeltaBPS
 	}
@@ -532,6 +536,10 @@ func applyBenchComparison(rep *BenchReport, run BenchRun, opts BenchOptions, tou
 		baseByKey[benchKey(m.Target, m.Name)] = m
 	}
 	var pairs []benchPair
+	opts.alpha = significanceAlpha
+	if rep.Lang == string(LangCLI) {
+		opts.alpha /= float64(len(rep.Metrics))
+	}
 	for _, curr := range rep.Metrics {
 		prev, ok := baseByKey[benchKey(curr.Target, curr.Name)]
 		if !ok {
@@ -567,7 +575,7 @@ func classifyBenchPair(rep *BenchReport, prev, curr BenchMetric, touched bool, o
 		PValue:         round4(mannWhitneyP(prev.SamplesNs, curr.SamplesNs)),
 	}
 	c.NsDeltaBPS = floatDeltaBPS(c.BaseNsOp, c.HeadNsOp)
-	significant := c.PValue < 0 || c.PValue < significanceAlpha
+	significant := c.PValue < 0 || c.PValue < opts.alpha
 	allocsBPS, improvedAxes, draggedAxes, regressed := evaluatePairAxes(prev, curr, c, significant, opts)
 	c.AllocsDeltaBPS, c.ImprovedAxes, c.DraggedAxes = allocsBPS, improvedAxes, draggedAxes
 	tokRegressed := opts.tracksTokens() && (prev.TokensPerOp > 0 || curr.TokensPerOp > 0) && c.TokensDeltaBPS > opts.tokenRegressCap()

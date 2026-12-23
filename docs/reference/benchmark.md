@@ -162,6 +162,8 @@ fresh processes. It finds slow commands that no Go benchmark covers. The audit t
 - **Metrics:** `ns/op` is the wall time of one process. `B/op` is its peak resident memory, so a change that buys time
   with memory fails the same `--max-regress-bps` guard.
 - **Comparison:** in the loop, base and head binaries alternate in ABBA order under the rules below.
+- **Significance:** many commands are compared at once, so `p` must be below `0.05 / commands`, and at least six samples
+  are taken per side. Without that, some command looks faster by chance in many runs of identical code.
 - **Failures:** a command that works on the base build and fails on the head build is an error. One that fails on both
   is listed under `skipped`.
 - **Scope:** `--filter` is a regular expression over the names the audit prints; package targets are refused. Commands
