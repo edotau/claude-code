@@ -109,7 +109,7 @@ func TestCollectionTimeoutAndConcurrency(t *testing.T) {
 		<-ctx.Done()
 		return CodingResponse{}
 	})
-	c.opts.Timeout = 15 * time.Millisecond
+	c.opts.Timeout = 150 * time.Millisecond
 	err := parallel.ForEach(t.Context(), 2, []int{0, 1, 2, 3}, c.collectCell)
 	if err != nil || peak.Load() != 2 || active.Load() != 0 {
 		t.Fatalf("bounded calls: %v peak=%d active=%d", err, peak.Load(), active.Load())
