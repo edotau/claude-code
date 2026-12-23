@@ -567,15 +567,16 @@ func centralNs(m BenchMetric) float64 {
 }
 
 func classifyBenchPair(rep *BenchReport, prev, curr BenchMetric, touched bool, opts BenchOptions) BenchComparison {
+	p := mannWhitneyP(prev.SamplesNs, curr.SamplesNs)
 	c := BenchComparison{
 		Target: curr.Target, Name: curr.Name, BaseNsOp: centralNs(prev), HeadNsOp: centralNs(curr),
 		BytesDeltaBPS: intDeltaBPS(prev.BytesPerOp, curr.BytesPerOp), Touched: touched,
 		BaseTokensOp: prev.TokensPerOp, HeadTokensOp: curr.TokensPerOp,
 		TokensDeltaBPS: tokenDeltaBPS(prev.TokensPerOp, curr.TokensPerOp),
-		PValue:         round4(mannWhitneyP(prev.SamplesNs, curr.SamplesNs)),
+		PValue:         round4(p),
 	}
 	c.NsDeltaBPS = floatDeltaBPS(c.BaseNsOp, c.HeadNsOp)
-	significant := c.PValue < 0 || c.PValue < opts.alpha
+	significant := p < 0 || p < opts.alpha
 	allocsBPS, improvedAxes, draggedAxes, regressed := evaluatePairAxes(prev, curr, c, significant, opts)
 	c.AllocsDeltaBPS, c.ImprovedAxes, c.DraggedAxes = allocsBPS, improvedAxes, draggedAxes
 	tokRegressed := opts.tracksTokens() && (prev.TokensPerOp > 0 || curr.TokensPerOp > 0) && c.TokensDeltaBPS > opts.tokenRegressCap()
