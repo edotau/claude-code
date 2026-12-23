@@ -25,6 +25,7 @@ type ImportOptions struct {
 	Tests       bool
 	SkipQuality bool
 	NeedSymbols func(dir string) bool
+	Cache       ImportCache
 }
 
 func ScanImportsWith(ctx context.Context, root string, ignore []string, opts ImportOptions) (ImportScan, error) {
@@ -38,17 +39,22 @@ func ScanImportsWith(ctx context.Context, root string, ignore []string, opts Imp
 		return result, err
 	}
 	nested := nestedModules(files)
+	memo := loadMemo(opts.Cache, module)
+	var listed []string
+	if memo != nil {
+		listed = slices.Sorted(slices.Values(files))
+	}
 	scannable := slices.DeleteFunc(files, func(rel string) bool {
 		return !scanGoPath(rel, opts.Tests) || inNestedModule(rel, nested)
 	})
 	scanned, err := parallel.Map(ctx, scanWorkers, scannable, func(_ context.Context, rel string) (scannedFile, error) {
-		facts, included, err := scanImportFile(root, rel, module, opts)
-		return scannedFile{facts, included, err}, nil
+		return memo.scan(ctx, root, rel, module, opts), nil
 	})
 	if err != nil {
 		result.Complete = false
 		return result, err
 	}
+	memo.save(listed, scanned)
 	result.Files = make([]graph.Node, 0, len(scanned))
 	result.Packages = make([]graph.Node, 0, len(scanned))
 	var failures []error
@@ -77,6 +83,8 @@ type scannedFile struct {
 	facts    FileFacts
 	included bool
 	err      error
+	key      string
+	entry    *memoEntry
 }
 
 // growImportScan sizes the appended slices once; an empty total leaves a slice nil.

@@ -12,6 +12,10 @@ outside git), enforces downward layering via [internal/assets/layers.toml](../..
 regenerates the structure map in `docs/reference/layers.md`, syncs per-repo architecture notes into
 `memory/codegraph/<repo>.md` (`internal/tools/codegraph`), and serves 12 read-only MCP tools.
 
+`graph check`, `stats` and `view` keep each Go file's scan facts in `<checkout-hash>.db.imports`. An entry is reused only
+while the file's size, mtime and ctime are unchanged, and is not stored for a file changed within 2 s of the scan. A new
+binary, Go version, module path or build context discards the file, and deleting it costs one full scan.
+
 Incremental sync compares file size, modification time and inode change time on macOS and Linux. Restoring a
 file's modification time after a same-size edit still triggers content hashing and reindexing. Platforms without
 change timestamps verify content on each sync. Existing databases gain the change-time column through schema

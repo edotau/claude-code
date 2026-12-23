@@ -16,6 +16,9 @@ import (
 
 const defaultRulesFile = "internal/assets/layers.toml"
 
+// importCacheSuffix names the import-scan cache after its database.
+const importCacheSuffix = ".imports"
+
 var defaultRulesCandidates = []string{"layers.toml", "internal/assets/layers.toml"}
 
 // loadRules resolves the rule file: supplied bytes for "-", an explicit path, else default candidates when present.
@@ -63,8 +66,18 @@ type importScan struct {
 	notes []string
 }
 
-func scanImports(ctx context.Context, root string, rules graph.Rules, tests bool, op graph.Op) (importScan, error) {
-	opts := extract.ImportOptions{Tests: tests, SkipQuality: op != graph.OpCheck, NeedSymbols: shapeFilter(rules, op)}
+// importCache is the scan cache beside the checkout's database; an index without one has no cache.
+func (idx *Index) importCache() extract.ImportCache {
+	if idx.dbPath == "" {
+		return extract.ImportCache{}
+	}
+	return extract.ImportCache{Path: idx.dbPath + importCacheSuffix, Version: extractorVersion}
+}
+
+func scanImports(ctx context.Context, root string, rules graph.Rules, tests bool, op graph.Op,
+	cache extract.ImportCache) (importScan, error) {
+	opts := extract.ImportOptions{Tests: tests, SkipQuality: op != graph.OpCheck, NeedSymbols: shapeFilter(rules, op),
+		Cache: cache}
 	scan, err := extract.ScanImportsWith(ctx, root, rules.Ignore, opts)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return importScan{}, ctxErr
@@ -121,7 +134,7 @@ func (idx *Index) opCheck(ctx context.Context, q graph.Query, res *graph.Result)
 	if !ok {
 		return &graph.NoRulesError{Root: idx.root, File: defaultRulesFile}
 	}
-	scanned, err := scanImports(ctx, idx.root, rules, rules.Tests != graph.TestsExempt || q.Tests, q.Op)
+	scanned, err := scanImports(ctx, idx.root, rules, rules.Tests != graph.TestsExempt || q.Tests, q.Op, idx.importCache())
 	if err != nil {
 		return err
 	}
@@ -142,7 +155,7 @@ func (idx *Index) opView(ctx context.Context, q graph.Query, res *graph.Result) 
 	if level == "" && !ok {
 		level = graph.ViewPackage
 	}
-	scanned, err := scanImports(ctx, idx.root, rules, q.Tests, q.Op)
+	scanned, err := scanImports(ctx, idx.root, rules, q.Tests, q.Op, idx.importCache())
 	if err != nil {
 		return err
 	}
@@ -167,7 +180,7 @@ func (idx *Index) opStats(ctx context.Context, q graph.Query, res *graph.Result)
 	if err != nil || !ok {
 		return err
 	}
-	scanned, err := scanImports(ctx, idx.root, rules, true, graph.OpStats)
+	scanned, err := scanImports(ctx, idx.root, rules, true, graph.OpStats, idx.importCache())
 	if err != nil {
 		return err
 	}

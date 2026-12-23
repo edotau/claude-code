@@ -12,6 +12,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/tools/codegraph/extract"
 	"github.com/edotau/claude-code/internal/tools/codegraph/layers"
 )
 
@@ -121,7 +122,7 @@ func (s *Service) Readme(ctx context.Context, root, readmeFile, rulesPath string
 	if !ok {
 		return layers.ReadmeDiff{}, "", false, fmt.Errorf("no rule file: add %s at %s", defaultRulesFile, root)
 	}
-	scanned, err := scanImports(ctx, root, rules, false, graph.OpView)
+	scanned, err := scanImports(ctx, root, rules, false, graph.OpView, extract.ImportCache{})
 	if err != nil {
 		return layers.ReadmeDiff{}, "", false, err
 	}
