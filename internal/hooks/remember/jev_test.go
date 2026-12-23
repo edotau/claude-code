@@ -335,7 +335,7 @@ func TestCaptureWithJevFailOpenAndRegexPrecedence(t *testing.T) {
 			})
 		})
 		stateDir := t.TempDir()
-		h := New(Options{MemoryDir: filepath.Join(t.TempDir(), "mem"), StateDir: stateDir, Jev: client})
+		h := New(Options{MemoryDir: filepath.Join(t.TempDir(), "mem"), StateDir: stateDir, PlansDir: t.TempDir(), Jev: client})
 		dec, err := h.Handle(context.Background(), event.HookInput{
 			Event:                event.PreCompact,
 			SessionID:            "s-regex",
@@ -372,7 +372,7 @@ func TestRememberOptInFromStateDirPausesDuringTraining(t *testing.T) {
 	if _, err := proc.AcquireTrainingHold(holdPath, os.Getpid(), "v11"); err != nil {
 		t.Fatalf("AcquireTrainingHold: %v", err)
 	}
-	h := New(Options{MemoryDir: filepath.Join(t.TempDir(), "mem"), StateDir: stateDir})
+	h := New(Options{MemoryDir: filepath.Join(t.TempDir(), "mem"), StateDir: stateDir, PlansDir: t.TempDir()})
 	_, err := h.Handle(context.Background(), event.HookInput{
 		Event:                event.PreCompact,
 		SessionID:            "s-opt-held",

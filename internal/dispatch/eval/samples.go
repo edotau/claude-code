@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/redact"
 )
 
@@ -69,7 +70,7 @@ func (c *codingCollector) dispatchAttempt(ctx context.Context, s codingSpecimen,
 		a.State, a.Outcome, a.Reason = "not_run", "not_run", "temporary_directory_failed"
 		return
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	defer removeAttempt(dir)
 	if c.opts.Tools {
 		if err := specimenRepo(ctx, c.opts.Dir, dir, s); err != nil {
 			a.State, a.Outcome, a.Reason = "not_run", "not_run", "source_preparation_failed"
@@ -83,6 +84,12 @@ func (c *codingCollector) dispatchAttempt(ctx context.Context, s codingSpecimen,
 	a.CodingResponse = c.opts.Run(callCtx, req)
 	a.ElapsedMS = max(1, time.Since(start).Milliseconds())
 	c.finalizeAttemptState(ctx, callCtx, dir, s, a)
+}
+
+// removeAttempt deletes an attempt's checkout and the plans folder hooks filed under that checkout's unique name.
+func removeAttempt(dir string) {
+	_ = os.RemoveAll(dir)
+	_ = os.RemoveAll(filepath.Join(paths.ConfigDir(), "plans", filepath.Base(dir)))
 }
 
 func (c *codingCollector) finalizeAttemptState(
