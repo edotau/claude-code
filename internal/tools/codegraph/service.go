@@ -93,6 +93,20 @@ func (s *Service) Resolve(ctx context.Context, root, ref string) (graph.Node, bo
 	return idx.Resolve(ctx, root, ref)
 }
 
+// ResolveEach implements graph.BatchResolver on one read-only index, without syncing it.
+func (s *Service) ResolveEach(ctx context.Context, root string, refs []string) ([]bool, error) {
+	root, err := checkoutRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	idx, err := OpenReadOnly(ctx, root, s.StateDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = idx.Close() }()
+	return idx.resolveEach(ctx, refs)
+}
+
 // Readme renders the README structure block; write replaces it in place, check reports what differs.
 func (s *Service) Readme(ctx context.Context, root, readmeFile, rulesPath string, write, check bool) (
 	layers.ReadmeDiff, string, bool, error) {

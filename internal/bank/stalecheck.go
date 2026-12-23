@@ -33,20 +33,70 @@ func (s *Store) CheckStale(ctx context.Context, resolver graph.Resolver, root st
 	if err != nil {
 		return nil, err
 	}
-	reasons, err := parallel.Map(ctx, 4, all, func(c context.Context, l memo.StaleLink) (string, error) {
-		return staleReason(c, resolver, root, repo, names, docRepos, l), nil
-	})
+	inRepo := func(l memo.StaleLink) bool { return repo == "" || slices.Contains(docRepos[l.Path], repo) }
+	missing, err := missingCode(ctx, resolver, root, all, inRepo)
 	if err != nil {
 		return nil, err
 	}
 	var stale []memo.StaleLink
-	for i, l := range all {
-		if reasons[i] != "" {
-			l.Reason, l.Ref.Stale, l.Ref.Reason = reasons[i], true, reasons[i]
+	for _, l := range all {
+		reason := ""
+		switch {
+		case l.Ref.Kind == memo.LinkNote:
+			reason = noteStaleReason(names, l.Ref.Target)
+		case l.Ref.Kind.IsCode() && inRepo(l) && missing[l.Ref.String()]:
+			reason = "not in the code graph"
+		}
+		if reason != "" {
+			l.Reason, l.Ref.Stale, l.Ref.Reason = reason, true, reason
 			stale = append(stale, l)
 		}
 	}
 	return stale, nil
+}
+
+// missingCode resolves each distinct code citation once, in one batch when the resolver offers it.
+func missingCode(
+	ctx context.Context, resolver graph.Resolver, root string, links []memo.StaleLink, inRepo func(memo.StaleLink) bool,
+) (map[string]bool, error) {
+	if resolver == nil {
+		return nil, nil
+	}
+	missing := map[string]bool{}
+	var refs []memo.LinkRef
+	for _, l := range links {
+		key := l.Ref.String()
+		if _, seen := missing[key]; seen || !l.Ref.Kind.IsCode() || !inRepo(l) {
+			continue
+		}
+		missing[key] = false
+		refs = append(refs, l.Ref)
+	}
+	found, err := resolveCode(ctx, resolver, root, refs)
+	if err != nil {
+		return nil, err
+	}
+	for i, ref := range refs {
+		missing[ref.String()] = !found[i] && !fileOnDisk(root, ref)
+	}
+	return missing, nil
+}
+
+// resolveCode falls back to one lookup per reference when the resolver has no batch form or its batch fails.
+func resolveCode(ctx context.Context, resolver graph.Resolver, root string, refs []memo.LinkRef) ([]bool, error) {
+	if batch, ok := resolver.(graph.BatchResolver); ok {
+		keys := make([]string, len(refs))
+		for i, ref := range refs {
+			keys[i] = ref.String()
+		}
+		if found, err := batch.ResolveEach(ctx, root, keys); err == nil {
+			return found, nil
+		}
+	}
+	return parallel.Map(ctx, 4, refs, func(c context.Context, ref memo.LinkRef) (bool, error) {
+		_, ok := resolver.Resolve(c, root, ref.String())
+		return ok, nil
+	})
 }
 
 func (s *Store) loadAllLinks(ctx context.Context) ([]memo.StaleLink, error) {
@@ -156,25 +206,12 @@ func (s *Store) RepoStaleCount(ctx context.Context, repo string) (int, error) {
 	return n, nil
 }
 
-// staleReason returns why a link does not resolve, or "" when it does or belongs to another repo.
-func staleReason(
-	ctx context.Context, resolver graph.Resolver, root, repo string,
-	names map[string]bool, docRepos map[string][]string, l memo.StaleLink,
-) string {
-	switch {
-	case l.Ref.Kind == memo.LinkNote:
-		if !names[l.Ref.Target] && !names[strings.TrimSuffix(path.Base(l.Ref.Target), ".md")] {
-			return "no note has this name or path"
-		}
-	case l.Ref.Kind.IsCode() && resolver != nil:
-		if repo != "" && !slices.Contains(docRepos[l.Path], repo) {
-			return ""
-		}
-		if _, ok := resolver.Resolve(ctx, root, l.Ref.String()); !ok && !fileOnDisk(root, l.Ref) {
-			return "not in the code graph"
-		}
+// noteStaleReason returns why a note link does not resolve, or "" when a note has that name or path.
+func noteStaleReason(names map[string]bool, target string) string {
+	if names[target] || names[strings.TrimSuffix(path.Base(target), ".md")] {
+		return ""
 	}
-	return ""
+	return "no note has this name or path"
 }
 
 // fileOnDisk reports a file: citation whose target exists under root, for files the code graph does not index.

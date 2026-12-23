@@ -23,6 +23,34 @@ func (idx *Index) Resolve(ctx context.Context, _ string, ref string) (graph.Node
 	return rows[0].node, true
 }
 
+// resolveEach matches exact node ids in batched queries and sends only the rest through the full lookup.
+func (idx *Index) resolveEach(ctx context.Context, refs []string) ([]bool, error) {
+	known := make(map[string]bool, len(refs))
+	for chunk := range slices.Chunk(refs, idBatch) {
+		args := make([]any, len(chunk))
+		for i, ref := range chunk {
+			args[i] = ref
+		}
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		err := queryRows(ctx, idx.db, "SELECT key FROM nodes WHERE key IN ("+marks+")", args, func(rows *sql.Rows) error {
+			var key string
+			err := rows.Scan(&key)
+			known[key] = true
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	found := make([]bool, len(refs))
+	for i, ref := range refs {
+		if found[i] = known[ref]; !found[i] {
+			_, found[i] = idx.Resolve(ctx, idx.root, ref)
+		}
+	}
+	return found, ctx.Err()
+}
+
 // resolveAll returns the exact match for an id-like reference, else every symbol with that name, best first.
 func (idx *Index) resolveAll(ctx context.Context, ref string) []nodeRow {
 	ref = strings.TrimSpace(ref)

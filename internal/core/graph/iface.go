@@ -11,3 +11,8 @@ type Querier interface {
 type Resolver interface {
 	Resolve(ctx context.Context, root, ref string) (Node, bool)
 }
+
+// BatchResolver is a Resolver that answers many references for one root together; the result marks each one found.
+type BatchResolver interface {
+	ResolveEach(ctx context.Context, root string, refs []string) ([]bool, error)
+}
