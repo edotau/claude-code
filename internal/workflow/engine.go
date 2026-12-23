@@ -324,7 +324,8 @@ func (e *Engine) runPass(
 
 func workflowInputs(doc *skilldoc.Doc, vars Vars) (Vars, error) {
 	inputs := cloneVars(vars)
-	for key, spec := range doc.Front.Inputs {
+	for _, key := range slices.Sorted(maps.Keys(doc.Front.Inputs)) {
+		spec := doc.Front.Inputs[key]
 		if _, ok := inputs[key]; !ok && spec.Default != nil {
 			inputs[key] = spec.Default
 		}
@@ -776,7 +777,7 @@ func (r *execution) handler(ctx context.Context, st skilldoc.Stage, fn Handler) 
 	if st.Kind == skilldoc.StageBuiltin {
 		r.emit(StreamEvent{Kind: EventToolCall, Stage: st.Key, ToolName: st.Use})
 	}
-	output, err := fn(ctx, st, input)
+	output, err := guarded(func() (any, error) { return fn(ctx, st, input) })
 	if st.Kind == skilldoc.StageBuiltin {
 		r.emit(StreamEvent{Kind: EventToolResult, Stage: st.Key, ToolName: st.Use})
 	}

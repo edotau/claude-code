@@ -77,6 +77,13 @@ func settleDispatchContract(
 	return err
 }
 
+// reportUnsettled names a contract whose final state was not saved, since its record still reads as working.
+func reportUnsettled(cid ids.ContractID, err error) {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "dispatch contract %s not settled: %v\n", cid, err)
+	}
+}
+
 func contractFailReason(res dispatchexec.Result, runErr error) contract.FailReason {
 	if errors.Is(runErr, context.Canceled) || res.Completion.Status == status.DispatchCanceled {
 		return contract.FailCanceled

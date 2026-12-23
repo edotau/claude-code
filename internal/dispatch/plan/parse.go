@@ -270,13 +270,13 @@ func splitList(value string) []string {
 func (d *PlanDoc) taskBlock(raw string, parent, start, end int) error {
 	var node yaml.Node
 	dec := yaml.NewDecoder(strings.NewReader(raw))
-	if err := dec.Decode(&node); err != nil && err != io.EOF {
+	if err := dec.Decode(&node); err != nil && !errors.Is(err, io.EOF) {
 		return fmt.Errorf("plan line %d: %w", start, err)
 	}
 	var extra any
 	if err := dec.Decode(&extra); err == nil {
 		return fmt.Errorf("plan line %d: multiple YAML documents", start)
-	} else if err != io.EOF {
+	} else if !errors.Is(err, io.EOF) {
 		return fmt.Errorf("plan line %d: %w", start, err)
 	}
 	nodes := taskNodes(&node, parent >= 0)

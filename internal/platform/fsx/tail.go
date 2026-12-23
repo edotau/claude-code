@@ -2,6 +2,7 @@ package fsx
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"unsafe"
@@ -29,7 +30,7 @@ func Tail(path string, limit int64) string {
 		n, err = f.ReadAt(buf, start)
 		buf = buf[:n]
 	}
-	if err != nil && err != io.EOF {
+	if err != nil && !errors.Is(err, io.EOF) {
 		return ""
 	}
 	held := cap(buf)

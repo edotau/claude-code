@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -243,7 +244,7 @@ func runUnifiedCodexBridge(bin string, argv, env []string, routed string, stream
 	if waitErr == nil {
 		return verb.ExitOK
 	}
-	if exitErr, ok := waitErr.(*exec.ExitError); ok {
+	if exitErr, ok := errors.AsType[*exec.ExitError](waitErr); ok {
 		return exitErr.ExitCode()
 	}
 	return verb.ExitRuntime

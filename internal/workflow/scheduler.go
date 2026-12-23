@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -767,8 +768,8 @@ func (d *OrderDAG) Edges() []subagents.Edge {
 }
 
 func (d *OrderDAG) validateRefs() error {
-	for key, deps := range d.deps {
-		for _, dep := range deps {
+	for _, key := range slices.Sorted(maps.Keys(d.deps)) {
+		for _, dep := range d.deps[key] {
 			if _, ok := d.deps[dep]; !ok {
 				return fmt.Errorf("order %s: unknown dependency %q", key, dep)
 			}

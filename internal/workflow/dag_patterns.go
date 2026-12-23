@@ -165,11 +165,21 @@ type hedgeResult struct {
 	backup bool
 }
 
+// guarded turns a panic in fn into its error, so one task cannot end a process that serves other sessions.
+func guarded[Out any](fn func() (Out, error)) (out Out, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("panic: %v", p)
+		}
+	}()
+	return fn()
+}
+
 func runHedgedFunc(
 	ctx context.Context, delay time.Duration, primary, backup ConcurrentTaskFunc, in ConcurrentTaskInput,
 ) (any, bool, error) {
 	if delay <= 0 {
-		val, err := primary(ctx, in)
+		val, err := guarded(func() (any, error) { return primary(ctx, in) })
 		return val, false, err
 	}
 	if backup == nil {
@@ -181,7 +191,7 @@ func runHedgedFunc(
 	defer cancelB()
 	ch := make(chan hedgeResult, 2)
 	go func() {
-		v, err := primary(pCtx, in)
+		v, err := guarded(func() (any, error) { return primary(pCtx, in) })
 		ch <- hedgeResult{val: v, err: err}
 	}()
 	timer := time.NewTimer(delay)
@@ -199,7 +209,7 @@ func awaitHedgedPair(
 	ch chan hedgeResult, backup ConcurrentTaskFunc, in ConcurrentTaskInput,
 ) (any, bool, error) {
 	go func() {
-		v, err := backup(bCtx, in)
+		v, err := guarded(func() (any, error) { return backup(bCtx, in) })
 		ch <- hedgeResult{val: v, err: err, backup: true}
 	}()
 	first := <-ch

@@ -259,7 +259,7 @@ func readBrief(path string, in io.Reader) (subagents.Brief, error) {
 		return b, fmt.Errorf("--brief %s: %w", name, err)
 	}
 	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		return b, fmt.Errorf("--brief %s: want one YAML document", name)
 	}
 	if b.Role != "" && !b.Role.IsValid() {

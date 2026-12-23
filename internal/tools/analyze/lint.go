@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	goformat "go/format"
@@ -127,7 +128,7 @@ func readOpenedFile(f *os.File, size int64) ([]byte, error) {
 	}
 	buf := make([]byte, int(size)+1)
 	n, err := io.ReadFull(f, buf)
-	if err == io.EOF || err == io.ErrUnexpectedEOF {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return buf[:n], nil
 	}
 	if err != nil {

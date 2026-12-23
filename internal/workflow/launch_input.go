@@ -268,7 +268,8 @@ func (r *execution) stageInput(st skilldoc.Stage) (Vars, error) {
 		input = make(Vars, len(r.inputs)+len(st.InputFrom))
 		maps.Copy(input, r.inputs)
 	}
-	for name, ref := range st.InputFrom {
+	for _, name := range slices.Sorted(maps.Keys(st.InputFrom)) {
+		ref := st.InputFrom[name]
 		if strings.HasPrefix(ref, "file(") && strings.HasSuffix(ref, ")") {
 			path, err := expand(strings.TrimSuffix(strings.TrimPrefix(ref, "file("), ")"), r.inputs)
 			if err != nil {

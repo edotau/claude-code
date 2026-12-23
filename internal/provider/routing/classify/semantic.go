@@ -1,8 +1,10 @@
 package classify
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -214,8 +216,8 @@ func mergeUtterances(dst, src map[string][]string) {
 
 func embedUtteranceMap(table *semroute.Table, utts map[string][]string) []semroute.Route {
 	var routes []semroute.Route
-	for key, list := range utts {
-		for _, text := range list {
+	for _, key := range slices.Sorted(maps.Keys(utts)) {
+		for _, text := range utts[key] {
 			if vec := table.Embed(text); vec != nil {
 				routes = append(routes, semroute.Route{Key: key, Vec: vec})
 			}

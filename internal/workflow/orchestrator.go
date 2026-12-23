@@ -39,7 +39,13 @@ func (w funcWorkflow[S]) Dispatch(ctx context.Context, state S) (S, error) {
 	if w.fn == nil {
 		return state, fmt.Errorf("workflow %q: nil handler", w.Name())
 	}
-	return w.fn(ctx, state)
+	next := state
+	_, err := guarded(func() (struct{}, error) {
+		var err error
+		next, err = w.fn(ctx, state)
+		return struct{}{}, err
+	})
+	return next, err
 }
 
 func emitStageEvent(

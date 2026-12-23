@@ -34,7 +34,7 @@ func parseYAML(text []byte) (*yaml.Node, error) {
 		return nil, syntaxError(err)
 	}
 	var trailing yaml.Node
-	if err := dec.Decode(&trailing); err != io.EOF {
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
 		if err != nil {
 			return nil, syntaxError(err)
 		}

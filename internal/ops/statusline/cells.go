@@ -3,10 +3,12 @@ package statusline
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -275,7 +277,8 @@ func billingSegment(profile string, now time.Time) string {
 		return ""
 	}
 	state := tracker.Snapshot()
-	for login, sub := range state.Subscriptions {
+	for _, login := range slices.Sorted(maps.Keys(state.Subscriptions)) {
+		sub := state.Subscriptions[login]
 		if string(login.Profile()) != profile {
 			continue
 		}
@@ -309,7 +312,8 @@ func profileProvider(profile string) route.ProviderID {
 	if err != nil {
 		return ""
 	}
-	for _, st := range logins {
+	for _, login := range slices.Sorted(maps.Keys(logins)) {
+		st := logins[login]
 		if string(st.Profile) == profile {
 			return st.Provider
 		}
@@ -417,7 +421,8 @@ func limitsSegment(in Input) string {
 		usedPct := clampPct(int(math.Round(*w.UsedPercentage)))
 		return fmt.Sprintf("7d:%d%%", clampPct(100-usedPct))
 	}
-	for name, b := range in.Quota {
+	for _, name := range slices.Sorted(maps.Keys(in.Quota)) {
+		b := in.Quota[name]
 		low := strings.ToLower(name)
 		if b.RemainingFraction != nil && (strings.Contains(low, "weekly") || strings.Contains(low, "7d")) {
 			return fmt.Sprintf("7d:%d%%", clampPct(int(math.Round(*b.RemainingFraction*100))))

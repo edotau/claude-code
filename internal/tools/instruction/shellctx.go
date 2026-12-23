@@ -153,7 +153,7 @@ func ParseShellContext(name string, raw []byte) (ShellContextPack, error) {
 		return p, fmt.Errorf("shell-context %q: %w", name, err)
 	}
 	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		return p, fmt.Errorf("shell-context %q: want one YAML document", name)
 	}
 	p.Name = name

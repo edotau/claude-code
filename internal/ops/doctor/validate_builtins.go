@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -426,7 +427,7 @@ func runCmdSplit(ctx context.Context, dir string, stdin []byte, limit time.Durat
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	if err != nil {
-		if exit, ok := err.(*exec.ExitError); ok {
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 			return exit.ExitCode(), stdout.String(), stderr.String()
 		}
 		return 1, stdout.String(), stderr.String() + "\n" + err.Error()

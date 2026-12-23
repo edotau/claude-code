@@ -3,14 +3,12 @@ package review
 import (
 	"context"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/platform/proc"
-	"github.com/edotau/claude-code/internal/platform/textx"
+	"github.com/edotau/claude-code/internal/tools/analyze"
 	"github.com/edotau/claude-code/internal/tools/gitx"
 )
 
@@ -119,6 +117,7 @@ func NewPreflightCache() *PreflightCache {
 	return &PreflightCache{entries: map[string]*Preflight{}}
 }
 
+// PreflightCacheKey keys a preflight by base, head and working-tree content; an unreadable tree gives "", never cached.
 func PreflightCacheKey(ctx context.Context, repo, base, head string) (string, string) {
 	if head == "" {
 		head = "HEAD"
@@ -127,19 +126,11 @@ func PreflightCacheKey(ctx context.Context, repo, base, head string) (string, st
 	if err != nil || sha == "" {
 		return "", ""
 	}
-	return repo + "|" + base + "|" + sha + "|" + workingTreeHash(ctx, repo), sha
-}
-
-func workingTreeHash(ctx context.Context, repo string) string {
-	statusLines, err := gitx.StatusPorcelain(ctx, repo)
-	if err != nil {
-		return ""
+	tree, ok := analyze.SnapshotDirty(ctx, repo).Fingerprint()
+	if !ok {
+		return "", sha
 	}
-	if len(statusLines) == 0 {
-		return "clean"
-	}
-	diffText, _ := proc.Git(ctx, repo, "diff", "HEAD")
-	return textx.ShortHash([]byte(strings.Join(statusLines, "\n")+"\x00"+diffText), 16)
+	return repo + "|" + base + "|" + sha + "|" + tree, sha
 }
 
 func SelectScopeReviewers(explicit []string, author string, want int) []string {

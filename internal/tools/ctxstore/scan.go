@@ -204,7 +204,7 @@ func (s *Store) ensureFileIndexed(
 	err := s.db.QueryRowContext(ctx,
 		`SELECT sha256 FROM sources WHERE worktree = ? AND path = ?`, srcWT, relPath,
 	).Scan(&curHash)
-	if err != nil && err != sql.ErrNoRows {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, err
 	}
 	raw, err := os.ReadFile(absPath)

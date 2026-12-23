@@ -375,8 +375,8 @@ func (p *planner) validateRequestedModel() error {
 
 // notChatTask is the listing's task for the requested model when a listing says it is not a chat endpoint.
 func (p *planner) notChatTask() string {
-	for _, listing := range p.in.Inventory.Served {
-		for _, m := range listing {
+	for _, login := range slices.Sorted(maps.Keys(p.in.Inventory.Served)) {
+		for _, m := range p.in.Inventory.Served[login] {
 			if !m.Chat() && (servedMatches(route.ProviderDatabricks, m.ID, p.ask.Model) || servedMatches(route.ProviderAIGateway, m.ID, p.ask.Model)) {
 				return m.Task
 			}

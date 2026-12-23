@@ -157,7 +157,7 @@ func runConfiguredDispatch(
 	}
 	hold, err := liveHolderFor(run)
 	if err != nil {
-		_ = settleDispatchContract(cStore, cid, dispatchexec.Result{}, err)
+		reportUnsettled(cid, settleDispatchContract(cStore, cid, dispatchexec.Result{}, err))
 		return dispatchexec.Result{}, err
 	}
 	sup := dispatchexec.New(DispatchDir(), reg, nil).
@@ -172,7 +172,7 @@ func runConfiguredDispatch(
 	} else {
 		res, runErr = sup.Run(ctx, spec, hops)
 	}
-	_ = settleDispatchContract(cStore, cid, res, runErr)
+	reportUnsettled(cid, settleDispatchContract(cStore, cid, res, runErr))
 	if hold != nil {
 		if runErr != nil || res.Completion.Status != status.DispatchOK {
 			_ = hold.close()

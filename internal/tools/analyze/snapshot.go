@@ -3,9 +3,12 @@ package analyze
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"hash"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -155,6 +158,20 @@ func (stamp *fileStamp) fingerprint(path string, remaining *int64, hasher hash.H
 	closeErr := file.Close()
 	hasher.Sum(stamp.digest[:0])
 	return err == nil && closeErr == nil && count == stamp.size
+}
+
+// Fingerprint hashes HEAD and every dirty file's path, state and content; ok is false when any of it went unread.
+func (s DirtySnapshot) Fingerprint() (sum string, ok bool) {
+	if !s.complete {
+		return "", false
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00", s.head)
+	for _, path := range slices.Sorted(maps.Keys(s.before)) {
+		stamp := s.before[path]
+		fmt.Fprintf(h, "%s\x00%s\x00%v\x00%x\x00", path, stamp.index, stamp.mode, stamp.digest)
+	}
+	return hex.EncodeToString(h.Sum(nil)), true
 }
 
 func (s DirtySnapshot) Delta(after DirtySnapshot) (string, []string) {
