@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/tools/analyze"
@@ -53,7 +56,7 @@ type benchBaseFlags struct {
 }
 
 func bindBenchBaseFlags(fs *flag.FlagSet, f *benchBaseFlags) {
-	fs.StringVar(&f.lang, "lang", "auto", "language driver (auto|go|typescript|python|rust|command)")
+	fs.StringVar(&f.lang, "lang", "auto", "language driver (auto|go|typescript|python|rust|command|cli; cli times whole commands)")
 	fs.StringVar(&f.targets, "targets", "", "comma-separated packages, directories, or files")
 	fs.StringVar(&f.filter, "filter", "", "benchmark name filter/regex")
 	fs.StringVar(&f.benchCmd, "bench-cmd", "", "custom benchmark command for any language")
@@ -173,11 +176,30 @@ func writeBenchBaselineText(w io.Writer, out map[string]any) {
 	if tok, ok := out["total_tokens_op"].(float64); ok && tok > 0 {
 		fmt.Fprintf(w, "  tokens/op: %.1f\n", tok)
 	}
+	if out["lang"] == string(analyze.LangCLI) {
+		writeCLITimings(w, out)
+		return
+	}
 	for _, h := range stringSliceAny(out["hotspots"]) {
 		fmt.Fprintf(w, "  hotspot: %s\n", h)
 	}
 	for _, c := range stringSliceAny(out["profile_cards"]) {
 		fmt.Fprintf(w, "  profile: %s\n", c)
+	}
+}
+
+// writeCLITimings lists every timed command, slowest first, with its median wall time and peak memory.
+func writeCLITimings(w io.Writer, out map[string]any) {
+	var rows []analyze.BenchMetric
+	if raw, err := json.Marshal(out["metrics"]); err != nil || json.Unmarshal(raw, &rows) != nil {
+		return
+	}
+	slices.SortStableFunc(rows, func(a, b analyze.BenchMetric) int { return cmp.Compare(b.MedianNsOp, a.MedianNsOp) })
+	for _, m := range rows {
+		fmt.Fprintf(w, "  %-18s %8.1f ms  %5d MB\n", m.Name, m.MedianNsOp/1e6, m.BytesPerOp>>20)
+	}
+	if skipped := stringSliceAny(out["skipped"]); len(skipped) > 0 {
+		fmt.Fprintf(w, "  skipped (command failed): %s\n", strings.Join(skipped, ", "))
 	}
 }
 

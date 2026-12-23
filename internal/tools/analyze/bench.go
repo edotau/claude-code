@@ -44,6 +44,7 @@ const (
 	LangPython     BenchLang = "python"
 	LangRust       BenchLang = "rust"
 	LangCommand    BenchLang = "command"
+	LangCLI        BenchLang = "cli"
 )
 
 // BenchDriver adapts one language or command runner to the shared benchmark and verify engine.
@@ -88,6 +89,7 @@ type BenchRun struct {
 	Interleaved    bool
 	BaseBinDir     string
 	PromptPrefixes []string
+	Skipped        []string
 }
 
 // BenchComparison is one matched base/head benchmark pair with its deltas, p-value and class.
@@ -207,11 +209,12 @@ type BenchReport struct {
 	Profile             *ProfileDigest     `json:"profile,omitempty"`
 	AIProfile           *AIProfileSummary  `json:"ai_profile,omitempty"`
 	ProfileCards        []string           `json:"profile_cards"`
+	Skipped             []string           `json:"skipped,omitempty"`
 }
 
 var (
 	benchDriversMu sync.RWMutex
-	benchDrivers   = []BenchDriver{goBenchDriver{}, commandBenchDriver{}}
+	benchDrivers   = []BenchDriver{goBenchDriver{}, commandBenchDriver{}, cliBenchDriver{}}
 )
 
 // RegisterBenchDriver adds or replaces a language driver for RunBench and RunVerify.
@@ -373,6 +376,9 @@ func normalizeBenchOptions(opts BenchOptions) BenchOptions {
 		opts.StateDir = paths.StateDir()
 	}
 	opts.Targets = splitTargetList(opts.Targets)
+	if opts.Lang == LangCLI && len(opts.Targets) == 0 {
+		opts.Targets = []string{cliBenchTarget}
+	}
 	opts.Suite = sanitizeSuiteName(opts.Suite, opts.Targets)
 	if opts.Count <= 0 {
 		opts.Count = defaultBenchCount
@@ -430,7 +436,7 @@ func scopeBenchTargets(ctx context.Context, opts *BenchOptions, lang BenchLang, 
 func assembleBenchReport(lang BenchLang, opts BenchOptions, run BenchRun, touched map[string]bool, started time.Time) BenchReport {
 	rep := buildBenchReport(lang, opts.Suite, run.Targets, run.Head, started)
 	rep.TrackTokens = opts.tracksTokens()
-	rep.Interleaved = run.Interleaved
+	rep.Interleaved, rep.Skipped = run.Interleaved, run.Skipped
 	applyBenchComparison(&rep, run, opts, touched)
 	return rep
 }

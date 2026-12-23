@@ -43,7 +43,7 @@ func BenchmarkProgram() *skilldoc.Doc {
 
 func benchmarkInputs() map[string]skilldoc.InputSpec {
 	return map[string]skilldoc.InputSpec{
-		"lang":                  {Type: "string", Default: "auto", Enum: []string{"auto", "go", "typescript", "python", "rust", "command"}},
+		"lang":                  {Type: "string", Default: "auto", Enum: []string{"auto", "go", "typescript", "python", "rust", "command", "cli"}},
 		"targets":               {Type: "string", Default: ""},
 		"filter":                {Type: "string", Default: ""},
 		"brief":                 {Type: "string", Default: ""},

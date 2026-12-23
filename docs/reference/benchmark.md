@@ -134,6 +134,8 @@ claude-code agents review audit --benchmark ./internal/bank --filter BenchmarkRe
 claude-code agents review run --benchmark ./internal/bank --format tree
 claude-code agents review run --benchmark ./internal/bank --mode rounds --rounds 4 --early-stop=false
 claude-code agents review run --benchmark ./internal/bank --mode converge --delta-bps 100 --profile deep
+claude-code review audit --benchmark --lang cli                       # time every read-only command, slowest first
+claude-code review run --benchmark --lang cli --filter "^graph "      # optimize the graph commands
 claude-code agents review run --benchmark --lang command --bench-cmd "claude-code review run --format json" --track-tokens --eval-skills none
 ```
 
@@ -151,6 +153,21 @@ Go program directly.
 | `workflow run benchmark --var brief="<edits>"` | Edits the optimizer worker makes, and no others; empty (default) lets it pick one |
 | `--optimize=false` | Run read-only `baseline -> compare -> verify -> gate` without spawning an optimizer worker |
 | `--eval-skills touched\|all\|none\|<names>` | Scenario evaluation gate reusing Go workflow and skill `scenarios` suites |
+
+## Whole-command timings (`--lang cli`)
+
+`cliBenchDriver` (`internal/tools/analyze/clibench.go`) builds `./cmd/claude-code` and times 19 read-only commands as
+fresh processes. It finds slow commands that no Go benchmark covers. The audit takes about 15 s.
+
+- **Metrics:** `ns/op` is the wall time of one process. `B/op` is its peak resident memory, so a change that buys time
+  with memory fails the same `--max-regress-bps` guard.
+- **Comparison:** in the loop, base and head binaries alternate in ABBA order under the rules below.
+- **Failures:** a command that works on the base build and fails on the head build is an error. One that fails on both
+  is listed under `skipped`.
+- **Scope:** `--filter` is a regular expression over the names the audit prints; package targets are refused. Commands
+  that use the network or start a model are left out (`doctor`, dispatches). To add one, extend `cliBenchCases`.
+- **State:** the commands read this machine's real state, so compare builds on one machine, not numbers between
+  machines.
 
 ## Round semantics
 

@@ -19,10 +19,12 @@ type Spec struct {
 	Grace time.Duration
 }
 
+// Result is what a finished child left; MaxRSS is its peak resident memory in bytes, 0 where the OS reports none.
 type Result struct {
 	Stdout   []byte
 	Stderr   []byte
 	ExitCode int
+	MaxRSS   int64
 }
 
 // Run owns the child and its Unix process group until completion or cancellation cleanup.
@@ -49,7 +51,7 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 	err := waitCommand(ctx, cmd, grace, done)
 	result.Stdout, result.Stderr = stdout.Bytes(), stderr.Bytes()
 	if cmd.ProcessState != nil {
-		result.ExitCode = cmd.ProcessState.ExitCode()
+		result.ExitCode, result.MaxRSS = cmd.ProcessState.ExitCode(), maxRSS(cmd.ProcessState)
 	}
 	if err != nil {
 		return result, fmt.Errorf("run %q: %w", spec.Name, err)

@@ -84,7 +84,7 @@ func (BenchTool) InputSchema() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"root":                  map[string]any{"type": "string", "description": "repository root directory"},
-			"lang":                  map[string]any{"type": "string", "description": "auto|go|typescript|python|rust|command"},
+			"lang":                  map[string]any{"type": "string", "description": "auto|go|typescript|python|rust|command|cli"},
 			"targets":               map[string]any{"description": "target packages/paths (string or array)"},
 			"filter":                map[string]any{"type": "string", "description": "benchmark name filter/regex"},
 			"benchtime":             map[string]any{"type": "string", "description": "per-benchmark duration (e.g. 200ms)"},
@@ -197,7 +197,7 @@ func (VerifyTool) InputSchema() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"root":             map[string]any{"type": "string", "description": "repository root directory"},
-			"lang":             map[string]any{"type": "string", "description": "auto|go|typescript|python|rust|command"},
+			"lang":             map[string]any{"type": "string", "description": "auto|go|typescript|python|rust|command|cli"},
 			"targets":          map[string]any{"description": "target packages/paths (string or array)"},
 			"verify_cmd":       map[string]any{"type": "string", "description": "optional custom verification command"},
 			"race":             map[string]any{"type": "boolean", "description": "enable race detector when supported"},
