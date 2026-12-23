@@ -33,6 +33,12 @@ func FileExists(path string) bool {
 	return err == nil && !info.IsDir()
 }
 
+// RegularFile reports whether path resolves to a regular file, so never a pipe, socket or device.
+func RegularFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
 // DirExists reports whether path resolves to a directory.
 func DirExists(path string) bool {
 	info, err := os.Stat(path)

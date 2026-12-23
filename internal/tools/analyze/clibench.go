@@ -81,7 +81,7 @@ func (cliBenchDriver) RunBench(ctx context.Context, root string, opts BenchOptio
 		if err := os.RemoveAll(baseDir); err != nil {
 			return BenchRun{}, err
 		}
-	} else if bin := filepath.Join(baseDir, "claude-code"); fsx.FileExists(bin) {
+	} else if bin := filepath.Join(baseDir, "claude-code"); fsx.RegularFile(bin) {
 		base, run.BaseBinDir, run.Interleaved = bin, baseDir, true
 	}
 	head, err := buildCLI(ctx, root, filepath.Join(dir, "head"))

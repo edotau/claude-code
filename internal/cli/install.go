@@ -92,7 +92,7 @@ func fillInstallDefaults(a *installArgs) error {
 		a.opts.ConfigDir = paths.ConfigDir()
 	}
 	if a.opts.BinDir == "" {
-		if cfgBin := filepath.Join(a.opts.ConfigDir, "bin"); fsx.FileExists(filepath.Join(cfgBin, "claude-code")) {
+		if cfgBin := filepath.Join(a.opts.ConfigDir, "bin"); fsx.RegularFile(filepath.Join(cfgBin, "claude-code")) {
 			a.opts.BinDir = cfgBin
 		} else {
 			a.opts.BinDir = filepath.Join(home, ".local", "bin")
@@ -227,7 +227,7 @@ func installedHome() (root, binDir string, err error) {
 	if common, gitErr := paths.GitCommonDir(root); gitErr == nil && filepath.Base(common) == ".git" {
 		root = filepath.Dir(common)
 	}
-	if bin := filepath.Join(root, "bin"); fsx.FileExists(filepath.Join(bin, ".hookd")) && fsx.FileExists(filepath.Join(bin, "claude-code")) {
+	if bin := filepath.Join(root, "bin"); fsx.RegularFile(filepath.Join(bin, ".hookd")) && fsx.RegularFile(filepath.Join(bin, "claude-code")) {
 		return root, bin, nil
 	}
 	binDir, err = resolvedExecutableBinDir()
