@@ -379,7 +379,13 @@ func (s *Store) writeIndexHeld(ctx context.Context, maxRows int) (bool, error) {
 	}
 	body := fitIndexLimit(idx, maxRows, min(len(have), budget), true, budget)
 	want := boundHostIndex(body, budget, lines) + tail
-	if string(have) == want {
+	if len(want) > hostIndexBytes || strings.Count(want, "\n")+1 > HostIndexLineCap {
+		if readErr == nil && string(have) == want {
+			return false, nil
+		}
+		return false, fmt.Errorf("bank:MEMORY.md exceeds %d bytes or %d lines", hostIndexBytes, HostIndexLineCap)
+	}
+	if readErr == nil && string(have) == want {
 		return false, nil
 	}
 	if err := fsx.WriteAtomicNoSync(target, []byte(want), 0o644); err != nil {
