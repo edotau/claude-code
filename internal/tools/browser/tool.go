@@ -2,7 +2,6 @@ package browser
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/capability"
@@ -41,7 +40,7 @@ func (StatusTool) Call(ctx context.Context, _ map[string]any) (map[string]any, e
 	if items == nil {
 		items = []Info{}
 	}
-	return encodeBrowserResult(ToolNameStatus, map[string]any{"browsers": items, "count": len(items)})
+	return capability.ToolCodec(ToolNameStatus).EncodeResult(map[string]any{"browsers": items, "count": len(items)})
 }
 
 // ProbeTool adapts ProbeCDP to capability.FunctionTool.
@@ -74,7 +73,7 @@ func (ProbeTool) Call(ctx context.Context, args map[string]any) (map[string]any,
 	var in struct {
 		Port int `json:"port"`
 	}
-	if err := decodeBrowserArgs(ToolNameProbe, args, &in); err != nil {
+	if err := capability.ToolCodec(ToolNameProbe).DecodeArgs(args, &in); err != nil {
 		return nil, err
 	}
 	port := in.Port
@@ -82,7 +81,7 @@ func (ProbeTool) Call(ctx context.Context, args map[string]any) (map[string]any,
 		port = CDPPortFromEnv()
 	}
 	ver, ok := ProbeCDP(ctx, port)
-	return encodeBrowserResult(ToolNameProbe, map[string]any{"port": port, "available": ok, "version": ver})
+	return capability.ToolCodec(ToolNameProbe).EncodeResult(map[string]any{"port": port, "available": ok, "version": ver})
 }
 
 // OpenTool adapts OpenURL to capability.FunctionTool.
@@ -118,7 +117,7 @@ func (OpenTool) Call(ctx context.Context, args map[string]any) (map[string]any, 
 		URL     string `json:"url"`
 		Browser string `json:"browser"`
 	}
-	if err := decodeBrowserArgs(ToolNameOpen, args, &in); err != nil {
+	if err := capability.ToolCodec(ToolNameOpen).DecodeArgs(args, &in); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(in.URL) == "" {
@@ -130,30 +129,4 @@ func (OpenTool) Call(ctx context.Context, args map[string]any) (map[string]any, 
 		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: ToolNameOpen, Message: err.Error(), Inner: err}
 	}
 	return map[string]any{"opened": true, "url": in.URL}, nil
-}
-
-func decodeBrowserArgs(tool string, args map[string]any, dst any) error {
-	if len(args) == 0 {
-		return nil
-	}
-	raw, err := json.Marshal(args)
-	if err != nil {
-		return &capability.ToolError{Code: capability.ErrInvalidArgs, Tool: tool, Message: "encode args", Inner: err}
-	}
-	if err := json.Unmarshal(raw, dst); err != nil {
-		return &capability.ToolError{Code: capability.ErrInvalidArgs, Tool: tool, Message: "decode args", Inner: err}
-	}
-	return nil
-}
-
-func encodeBrowserResult(tool string, val any) (map[string]any, error) {
-	raw, err := json.Marshal(val)
-	if err != nil {
-		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: tool, Message: "encode result", Inner: err}
-	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: tool, Message: "decode result", Inner: err}
-	}
-	return out, nil
 }

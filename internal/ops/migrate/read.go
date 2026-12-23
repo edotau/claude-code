@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/loss"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
@@ -66,7 +67,7 @@ func readVendorMCP(env Env, reg *vendorcfg.Registry, v Vendor, opts Options) ([]
 	var rep loss.Report
 	for _, sc := range scopesFor(opts.effectiveScope()) {
 		p := env.mcpPath(v, sc, "")
-		if !fileExists(p) {
+		if !fsx.FileExists(p) {
 			continue
 		}
 		raw, err := os.ReadFile(p)
@@ -103,7 +104,7 @@ func readVendorConfig(env Env, reg *vendorcfg.Registry, v Vendor) (*vendorcfg.Co
 		return nil, loss.Report{}, nil
 	}
 	p := env.configPath(v)
-	if !fileExists(p) {
+	if !fsx.FileExists(p) {
 		return nil, loss.Report{}, nil
 	}
 	raw, err := os.ReadFile(p)
@@ -119,7 +120,7 @@ func readVendorConfig(env Env, reg *vendorcfg.Registry, v Vendor) (*vendorcfg.Co
 
 func readVendorSkills(env Env, v Vendor) []Skill {
 	dir := env.skillsDir(v, "")
-	if !dirExists(dir) {
+	if !fsx.DirExists(dir) {
 		return nil
 	}
 	entries, err := os.ReadDir(dir)
@@ -142,7 +143,7 @@ func readVendorCommands(env Env, v Vendor, scope Scope) ([]Command, error) {
 	var out []Command
 	for _, sc := range scopesFor(scope) {
 		dir := env.commandsDir(v, sc)
-		if !dirExists(dir) {
+		if !fsx.DirExists(dir) {
 			continue
 		}
 		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
@@ -201,7 +202,7 @@ func readVendorSubagents(env Env, v Vendor, scope Scope) ([]Subagent, []loss.Los
 	var items []loss.Loss
 	for _, sc := range scopesFor(scope) {
 		dir := env.agentsDir(v, sc, "")
-		if !dirExists(dir) {
+		if !fsx.DirExists(dir) {
 			continue
 		}
 		entries, err := os.ReadDir(dir)
@@ -255,7 +256,7 @@ func agentNameFor(v Vendor, base string) (string, bool) {
 func readVendorRules(env Env, v Vendor, scope Scope) []Rule {
 	var out []Rule
 	if scope == ScopeUser || scope == ScopeBoth {
-		if p := env.globalRulePath(v); fileExists(p) {
+		if p := env.globalRulePath(v); fsx.FileExists(p) {
 			if raw, err := os.ReadFile(p); err == nil && !IsMigratedMirror(raw) {
 				out = append(out, ParseRule(v, ScopeUser, string(v), raw))
 			}
@@ -263,7 +264,7 @@ func readVendorRules(env Env, v Vendor, scope Scope) []Rule {
 	}
 	for _, sc := range scopesFor(scope) {
 		dir := env.scopedRulesDir(v, sc, "")
-		if !dirExists(dir) {
+		if !fsx.DirExists(dir) {
 			continue
 		}
 		entries, err := os.ReadDir(dir)

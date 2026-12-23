@@ -63,7 +63,7 @@ func applyReducersToggle(stateDir string, enable bool, featuresCSV string, maxLi
 	cfg := statefile.ReadReducers(stateDir)
 	cfg.Enabled = enable
 	if strings.TrimSpace(featuresCSV) != "" {
-		cfg.Features = splitReducerCSV(featuresCSV)
+		cfg.Features = verb.SplitCSV(featuresCSV)
 	} else if enable && len(cfg.Features) == 0 {
 		cfg.Features = slices.Clone(statefile.AllReducerFeatures)
 	}
@@ -74,16 +74,6 @@ func applyReducersToggle(stateDir string, enable bool, featuresCSV string, maxLi
 		cfg.CompactMaxBytes = maxBytes
 	}
 	return statefile.WriteReducers(stateDir, cfg)
-}
-
-func splitReducerCSV(csv string) []string {
-	var out []string
-	for part := range strings.SplitSeq(csv, ",") {
-		if trimmed := strings.TrimSpace(part); trimmed != "" {
-			out = append(out, trimmed)
-		}
-	}
-	return out
 }
 
 func renderReducersStatus(stateDir, format string, streams verb.IO) int {

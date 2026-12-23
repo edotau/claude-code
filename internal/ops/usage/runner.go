@@ -229,35 +229,24 @@ func finalizeRunnerAcc(a *runnerAcc) RunnerRow {
 	if r.Resolved > 0 {
 		r.TokensPerResolved = r.Usage.TotalTokens() / int64(r.Resolved)
 	}
-	r.TTFTP50MS, r.TTFTP95MS = percentileMS(a.ttfts, 50), percentileMS(a.ttfts, 95)
-	r.HopTTFTP50MS, r.HopTTFTP95MS = percentileMS(a.hopTTFTs, 50), percentileMS(a.hopTTFTs, 95)
-	r.OTPSP50, r.OTPSP95 = round1(percentileFloat(a.otps, 50)), round1(percentileFloat(a.otps, 95))
-	r.DurationP50MS, r.DurationP95MS = percentileMS(a.durations, 50), percentileMS(a.durations, 95)
-	r.HopP50MS, r.HopP95MS = percentileMS(a.hopLatency, 50), percentileMS(a.hopLatency, 95)
+	r.TTFTP50MS, r.TTFTP95MS = percentile(a.ttfts, 50), percentile(a.ttfts, 95)
+	r.HopTTFTP50MS, r.HopTTFTP95MS = percentile(a.hopTTFTs, 50), percentile(a.hopTTFTs, 95)
+	r.OTPSP50, r.OTPSP95 = round1(percentile(a.otps, 50)), round1(percentile(a.otps, 95))
+	r.DurationP50MS, r.DurationP95MS = percentile(a.durations, 50), percentile(a.durations, 95)
+	r.HopP50MS, r.HopP95MS = percentile(a.hopLatency, 50), percentile(a.hopLatency, 95)
 	r.BilledUSD, r.ShadowUSD = r.BilledMicros.FormatUSD(), r.ShadowMicros.FormatUSD()
 	return r
 }
 
-func percentileFloat(vals []float64, p int) float64 {
+// percentile is the nearest-rank p-th percentile, or zero for no values.
+func percentile[T cmp.Ordered](vals []T, p int) T {
 	if len(vals) == 0 {
-		return 0
+		var zero T
+		return zero
 	}
-	sorted := slices.Clone(vals)
-	slices.Sort(sorted)
+	sorted := slices.Sorted(slices.Values(vals))
 	idx := (len(sorted)*p + 99) / 100
-	idx = max(1, min(idx, len(sorted)))
-	return sorted[idx-1]
-}
-
-func percentileMS(vals []int64, p int) int64 {
-	if len(vals) == 0 {
-		return 0
-	}
-	sorted := slices.Clone(vals)
-	slices.Sort(sorted)
-	idx := (len(sorted)*p + 99) / 100
-	idx = max(1, min(idx, len(sorted)))
-	return sorted[idx-1]
+	return sorted[max(1, min(idx, len(sorted)))-1]
 }
 
 func round1(v float64) float64 { return math.Round(v*10) / 10 }

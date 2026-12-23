@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -211,7 +212,7 @@ func oauthToken(provider registry.ProviderSpec, profile registry.ProfileSpec, se
 // sealedFrom keeps the previous refresh token when the endpoint does not rotate it.
 func (a *Acquirer) sealedFrom(reply tokenReply, previousRefresh string) SealedOAuth {
 	return SealedOAuth{
-		Refresh: firstNonEmpty(reply.RefreshToken, previousRefresh), Access: reply.AccessToken,
+		Refresh: cmp.Or(reply.RefreshToken, previousRefresh), Access: reply.AccessToken,
 		Sealed: a.now().UnixNano(), Exp: a.expiry(reply).Unix(),
 	}
 }
@@ -221,7 +222,7 @@ func oauthSecretName(profile registry.ProfileSpec) string {
 	if profile.AuthSpec.U2M != nil && !profile.AuthSpec.U2M.Disabled {
 		u2mRef = cleanSecretRef(profile.AuthSpec.U2M.SecretRef)
 	}
-	return firstNonEmpty(
+	return cmp.Or(
 		u2mRef,
 		cleanSecretRef(profile.AuthSpec.SecretRef),
 		cleanSecretRef(profile.SecretName),
@@ -329,9 +330,9 @@ func applyTypedU2M(cfg OAuthConfig, u2m *route.U2MCredentialSpec) OAuthConfig {
 }
 
 func databricksOAuthDefaults(cfg OAuthConfig, host string) OAuthConfig {
-	cfg.Host = firstNonEmpty(cfg.Host, host)
-	cfg.AuthURL = firstNonEmpty(cfg.AuthURL, host+"/oidc/v1/authorize")
-	cfg.TokenURL = firstNonEmpty(cfg.TokenURL, host+tokenPath)
+	cfg.Host = cmp.Or(cfg.Host, host)
+	cfg.AuthURL = cmp.Or(cfg.AuthURL, host+"/oidc/v1/authorize")
+	cfg.TokenURL = cmp.Or(cfg.TokenURL, host+tokenPath)
 	if len(cfg.Scopes) == 0 {
 		cfg.Scopes = []string{"all-apis", "offline_access"}
 	}
@@ -447,7 +448,7 @@ func resultFromQuery(query url.Values, state, expectedHost string) (callbackResu
 	}
 	result := callbackResult{code: query.Get("code")}
 	if result.code == "" {
-		code := firstNonEmpty(oauthErrorCode(query.Get("error")), "no code returned")
+		code := cmp.Or(oauthErrorCode(query.Get("error")), "no code returned")
 		result.err = fmt.Errorf("authorization refused: %s", code)
 	}
 	return result, true

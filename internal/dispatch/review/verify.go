@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/graph"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/codegraph"
@@ -113,7 +114,7 @@ func buildVerifyScope(ctx context.Context, opts VerifyOptions) (verifyScope, err
 	sc := verifyScope{root: root, all: opts.All, test: opts.Test, scope: "all"}
 	if opts.All {
 		sc.goPkgs = []string{"./..."}
-		sc.modsTouched = fileExists(filepath.Join(root, "mods", "tsconfig.json"))
+		sc.modsTouched = fsx.FileExists(filepath.Join(root, "mods", "tsconfig.json"))
 		sc.layersHit = true
 		return sc, nil
 	}
@@ -212,7 +213,7 @@ func planVerifyRunners(sc verifyScope) []func(context.Context) VerifyCheck {
 	if len(sc.mdFiles) > 0 {
 		runs = append(runs, func(ctx context.Context) VerifyCheck { return checkMarkdown(ctx, sc) })
 	}
-	if sc.modsTouched && fileExists(filepath.Join(sc.root, "mods", "tsconfig.json")) {
+	if sc.modsTouched && fsx.FileExists(filepath.Join(sc.root, "mods", "tsconfig.json")) {
 		runs = append(runs, func(ctx context.Context) VerifyCheck { return checkModsTSC(ctx, sc) })
 	}
 	if sc.test && len(sc.goPkgs) > 0 {
@@ -333,7 +334,7 @@ func checkCaps(ctx context.Context, sc verifyScope) VerifyCheck {
 
 func checkMarkdown(ctx context.Context, sc verifyScope) VerifyCheck {
 	bin := filepath.Join(sc.root, "bin", "mdsmith")
-	if !fileExists(bin) {
+	if !fsx.FileExists(bin) {
 		var err error
 		if bin, err = exec.LookPath("mdsmith"); err != nil {
 			return VerifyCheck{Name: "markdown", Status: "skip", Summary: "mdsmith not installed"}
@@ -397,9 +398,4 @@ func clipVerifyTail(s string) string {
 		return after
 	}
 	return cut
-}
-
-func fileExists(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && !info.IsDir()
 }

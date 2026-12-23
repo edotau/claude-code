@@ -293,12 +293,7 @@ func (s *SQLiteBackend) IngestDocument(ctx context.Context, doc Document) error 
 
 // IngestDocuments ingests multiple knowledge documents into SQLite.
 func (s *SQLiteBackend) IngestDocuments(ctx context.Context, docs []Document) error {
-	for _, doc := range docs {
-		if err := s.IngestDocument(ctx, doc); err != nil {
-			return err
-		}
-	}
-	return nil
+	return ingestAll(ctx, s, docs)
 }
 
 // SearchKnowledge searches ingested SQLite knowledge documents by token overlap and filters.
@@ -364,46 +359,12 @@ func scanSQLiteKnowledge(rows *sql.Rows, tokens []string, cfg SearchConfig) ([]K
 
 // SearchAll combines session memory recall with SQLite knowledge search.
 func (s *SQLiteBackend) SearchAll(ctx context.Context, query string, cfg SearchConfig) (HybridResult, error) {
-	started := time.Now()
-	out := HybridResult{Query: query}
-	if cfg.IncludePersonal || (!cfg.IncludePersonal && !cfg.IncludeKnowledge) {
-		res, err := s.Recall(ctx, memo.RecallRequest{Query: query, SessionID: cfg.SessionID, Limit: cfg.Limit})
-		if err != nil {
-			return out, err
-		}
-		out.Personal = res.Hits
-	}
-	if cfg.IncludeKnowledge || (!cfg.IncludePersonal && !cfg.IncludeKnowledge) {
-		hits, err := s.SearchKnowledge(ctx, query, cfg)
-		if err != nil {
-			return out, err
-		}
-		out.Knowledge = hits
-	}
-	out.TotalResults = len(out.Personal) + len(out.Knowledge)
-	out.SearchTime = time.Since(started)
-	return out, nil
+	return searchAll(ctx, s, query, cfg)
 }
 
 // BuildContext assembles a token-budgeted RAGContext from SQLite recall, knowledge, and chat history.
 func (s *SQLiteBackend) BuildContext(ctx context.Context, query string, cfg ContextConfig) (RAGContext, error) {
-	if cfg.MaxTokens <= 0 {
-		cfg.MaxTokens = s.cfg.RAGMaxContextTokens
-	}
-	hybrid, err := s.SearchAll(ctx, query, SearchConfig{
-		SessionID: cfg.SessionID, Limit: s.cfg.MaxResults, IncludePersonal: true, IncludeKnowledge: true,
-	})
-	if err != nil {
-		return RAGContext{}, err
-	}
-	var history []ChatMessage
-	if cfg.SessionID != "" && cfg.HistoryLimit > 0 {
-		history, err = s.GetHistory(ctx, cfg.SessionID, cfg.HistoryLimit)
-		if err != nil {
-			return RAGContext{}, err
-		}
-	}
-	return assembleRAGContext(query, hybrid.Personal, hybrid.Knowledge, history, cfg), nil
+	return buildContext(ctx, s, s.cfg, query, cfg)
 }
 
 // AddMessage appends a persistent chat message for sessionID in SQLite.

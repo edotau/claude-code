@@ -318,7 +318,7 @@ func buildCodexGUIConfig(srcHome string, target launch.Target, access launch.Acc
 		Provider:            launch.ProxyProvider,
 		BaseURL:             launch.AgentEndpoint(target.Route, access),
 		Model:               routedCodexModel(target.Route),
-		Effort:              codexGUIEffort(target.Route.Effort),
+		Effort:              target.Route.Effort.VendorFlag(),
 		CatalogPath:         target.CodexCatalog,
 		StreamIdleTimeoutMS: codexStreamIdleTimeoutMS,
 	})
@@ -336,7 +336,7 @@ func spliceCodexShellPolicy(want []byte, target launch.Target, parentEnv []strin
 		{[]string{"shell_environment_policy", "inherit"}, "all"},
 		{[]string{"shell_environment_policy", "filters", "OPENAI_API_KEY"}, "exclude"},
 	}
-	if gate := resolveCodexGUIScanGate(target, parentEnv); gate != "" {
+	if gate := launch.CodexScanGate(target, parentEnv); gate != "" {
 		edits = append(edits, struct {
 			path []string
 			val  any
@@ -356,28 +356,6 @@ func routedCodexModel(r route.Resolved) string {
 		return r.DisplayModel()
 	}
 	return string(r.Model)
-}
-
-func codexGUIEffort(effort route.Effort) string {
-	if effort == route.EffortMinimal {
-		return string(route.EffortLow)
-	}
-	return string(effort)
-}
-
-func resolveCodexGUIScanGate(t launch.Target, parent []string) string {
-	if t.ScanGate != "" {
-		return string(t.ScanGate)
-	}
-	for _, src := range [][]string{parent, t.HarnessEnv} {
-		if v := lookupEnvValue(src, "SCAN_GATE"); v != "" {
-			return v
-		}
-		if v := lookupEnvValue(src, "CLAUDE_CODE_SCAN_GATE"); v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 func copyOptionalFile(src, dst string) {
@@ -415,7 +393,7 @@ func runCodexDesktopSession(
 	args := append([]string(nil), plan.Argv[1:]...)
 	env := withEnvOverrides(plan.Env, "CODEX_HOME", codexHome)
 	defaultDir := defaultCodexDesktopDataDir()
-	if !hasArgPrefix(args, "--user-data-dir") && (target.Routed() || electronLocked(defaultDir)) {
+	if !launch.HasFlag(args, "--user-data-dir") && (target.Routed() || electronLocked(defaultDir)) {
 		tmpUserDir, err := prepareCodexDesktopUserDir(defaultDir)
 		if err != nil {
 			return verb.FailRuntime(streams, verbName, err)
@@ -555,25 +533,23 @@ func codexIDEExtDir(home, editor string) string {
 }
 
 func antigravityIDECLIPath() (string, error) {
-	if runtime.GOOS == "darwin" {
-		for _, p := range macAppBinCandidates("Antigravity IDE.app", "Contents/Resources/app/bin/antigravity-ide") {
-			if isExecutableFile(p) {
-				return p, nil
-			}
-		}
-	}
-	return lookVendor("antigravity-ide")
+	return macAppCLI("Antigravity IDE.app", "Contents/Resources/app/bin/antigravity-ide", "antigravity-ide")
 }
 
 func cursorIDECLIPath() (string, error) {
+	return macAppCLI("Cursor.app", "Contents/Resources/app/bin/cursor", "cursor")
+}
+
+// macAppCLI is the CLI a macOS app bundles at rel, else the vendor binary name.
+func macAppCLI(app, rel, name string) (string, error) {
 	if runtime.GOOS == "darwin" {
-		for _, p := range macAppBinCandidates("Cursor.app", "Contents/Resources/app/bin/cursor") {
+		for _, p := range macAppBinCandidates(app, rel) {
 			if isExecutableFile(p) {
 				return p, nil
 			}
 		}
 	}
-	return lookVendor("cursor")
+	return lookVendor(name)
 }
 
 func macOrLinuxDataDir(home, name string) string {
@@ -629,21 +605,21 @@ func buildCodexIDEArgs(tmpDir string, host codexIDEHost, flags, folders []string
 		if err != nil {
 			return nil, err
 		}
-		if !hasArgPrefix(flags, "--user-data-dir") && (routed || electronLocked(host.defaultDataDir)) {
+		if !launch.HasFlag(flags, "--user-data-dir") && (routed || electronLocked(host.defaultDataDir)) {
 			userDataDir, err := prepareCodexIDEUserDir(tmpDir, host.defaultDataDir)
 			if err != nil {
 				return nil, err
 			}
 			args = append(args, "--user-data-dir="+userDataDir)
 		}
-		if extDir != "" && !hasArgPrefix(flags, "--extensions-dir") {
+		if extDir != "" && !launch.HasFlag(flags, "--extensions-dir") {
 			args = append(args, "--extensions-dir="+extDir)
 		}
 	}
-	if !hasArgPrefix(flags, "--new-window") && !hasArgPrefix(flags, "-n") {
+	if !launch.HasFlag(flags, "--new-window") && !launch.HasFlag(flags, "-n") {
 		args = append(args, "--new-window")
 	}
-	if !hasArgPrefix(flags, "--wait") && !hasArgPrefix(flags, "-w") {
+	if !launch.HasFlag(flags, "--wait") && !launch.HasFlag(flags, "-w") {
 		args = append(args, "--wait")
 	}
 	return append(append(args, flags...), folders...), nil

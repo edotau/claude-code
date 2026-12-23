@@ -77,9 +77,15 @@ func RenderMermaid(v graph.View) string {
 		ids[g.Name] = fmt.Sprintf("g%d", len(ids))
 		fmt.Fprintf(&sb, "  %s[\"%s %s %s\"]\n", ids[g.Name], rankText(g.Rank), mermaidText(g.Name), builtMark)
 	}
+	writeMermaidEdges(&sb, ids, v.Edges)
+	return sb.String()
+}
+
+// writeMermaidEdges draws the edges between drawn nodes and colours the violating ones red.
+func writeMermaidEdges(sb *strings.Builder, ids map[string]string, edges []graph.GroupEdge) {
 	var red []int
 	link := 0
-	for _, e := range v.Edges {
+	for _, e := range edges {
 		from, fromOK := ids[e.From]
 		to, toOK := ids[e.To]
 		if !fromOK || !toOK {
@@ -93,7 +99,6 @@ func RenderMermaid(v graph.View) string {
 		link++
 	}
 	sb.WriteString(linkStyles(red))
-	return sb.String()
 }
 
 func mermaidEdge(from, to string, e graph.GroupEdge) string {

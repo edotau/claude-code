@@ -317,19 +317,10 @@ func copySignInItem(src, dst string, dir bool) error {
 	return os.WriteFile(dst, raw, 0o600)
 }
 
-func hasArgPrefix(args []string, prefix string) bool {
-	for _, a := range args {
-		if a == prefix || strings.HasPrefix(a, prefix+"=") {
-			return true
-		}
-	}
-	return false
-}
-
 // prepareGeminiGUIDataDir isolates user-data-dir when Electron is locked and seeds Desktop project selection to sot.
 func prepareGeminiGUIDataDir(gui string, args []string, streams verb.IO) (func(), []string, error) {
 	noop := func() {}
-	if hasArgPrefix(args, "--user-data-dir") {
+	if launch.HasFlag(args, "--user-data-dir") {
 		return noop, args, nil
 	}
 	defaultDir := defaultGeminiGUIDataDir(gui)
@@ -665,10 +656,10 @@ func runGeminiGUISession(ctx context.Context, verbName, gui string, plan launch.
 	}
 	defer cleanup()
 	if filepath.Base(plan.Bin) == "antigravity-ide" {
-		if !hasArgPrefix(args, "--wait") && !hasArgPrefix(args, "-w") {
+		if !launch.HasFlag(args, "--wait") && !launch.HasFlag(args, "-w") {
 			args = append([]string{"--wait"}, args...)
 		}
-		if !hasArgPrefix(args, "--new-window") && !hasArgPrefix(args, "-n") {
+		if !launch.HasFlag(args, "--new-window") && !launch.HasFlag(args, "-n") {
 			args = append([]string{"--new-window"}, args...)
 		}
 	}

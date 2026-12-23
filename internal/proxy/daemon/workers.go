@@ -199,25 +199,11 @@ func NewWorkerClient(baseURL string, token TokenSource) *WorkerClient {
 
 // RunStream posts req to /_workers/run and delivers each streamed JSONL line to onLine.
 func (c *WorkerClient) RunStream(ctx context.Context, req any, onLine func(line []byte) error) error {
-	raw, err := json.Marshal(req)
-	if err != nil {
-		return err
-	}
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+workerPathPrefix+"/run", bytes.NewReader(raw))
-	if err != nil {
-		return err
-	}
-	hreq.Header.Set("Content-Type", "application/json")
-	c.token.sign(hreq)
-	resp, err := c.http.Do(hreq)
+	resp, err := c.send(ctx, "/run", "", req)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode/100 != 2 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return errors.New("daemon workers: " + strings.TrimSpace(string(msg)))
-	}
 	return readNDJSON(resp.Body, onLine)
 }
 
@@ -235,50 +221,45 @@ func (c *WorkerClient) Drop(ctx context.Context, dirs []string) error {
 }
 
 func (c *WorkerClient) post(ctx context.Context, path string, req, out any) error {
-	raw, err := json.Marshal(req)
+	resp, err := c.send(ctx, path, " "+path, req)
 	if err != nil {
 		return err
 	}
+	defer func() { _ = resp.Body.Close() }()
+	return json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(out)
+}
+
+// send posts req as signed JSON and returns a 2xx reply with its body open; label names the call in a refusal.
+func (c *WorkerClient) send(ctx context.Context, path, label string, req any) (*http.Response, error) {
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+workerPathPrefix+path, bytes.NewReader(raw))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	hreq.Header.Set("Content-Type", "application/json")
 	c.token.sign(hreq)
 	resp, err := c.http.Do(hreq)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
+		defer func() { _ = resp.Body.Close() }()
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return errors.New("daemon workers " + path + ": " + strings.TrimSpace(string(msg)))
+		return nil, errors.New("daemon workers" + label + ": " + strings.TrimSpace(string(msg)))
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(out)
+	return resp, nil
 }
 
 // Steer sends a mid-turn steering prompt to dispatchID on the daemon's warm worker pool.
 func (c *WorkerClient) Steer(ctx context.Context, dispatchID, message string) error {
-	raw, err := json.Marshal(SteerRequest{DispatchID: dispatchID, Message: message})
+	resp, err := c.send(ctx, "/steer", " steer", SteerRequest{DispatchID: dispatchID, Message: message})
 	if err != nil {
 		return err
 	}
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+workerPathPrefix+"/steer", bytes.NewReader(raw))
-	if err != nil {
-		return err
-	}
-	hreq.Header.Set("Content-Type", "application/json")
-	c.token.sign(hreq)
-	resp, err := c.http.Do(hreq)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode/100 != 2 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return errors.New("daemon workers steer: " + strings.TrimSpace(string(msg)))
-	}
-	return nil
+	return resp.Body.Close()
 }
 
 func readNDJSON(r io.Reader, onLine func(line []byte) error) error {

@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -68,7 +67,7 @@ func (t *SearchTool) Call(ctx context.Context, args map[string]any) (map[string]
 		}
 	}
 	var req SearchRequest
-	if err := decodeToolArgs(ToolNameSearch, args, &req); err != nil {
+	if err := capability.ToolCodec(ToolNameSearch).DecodeArgs(args, &req); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(req.Query) == "" {
@@ -80,7 +79,7 @@ func (t *SearchTool) Call(ctx context.Context, args map[string]any) (map[string]
 	if err != nil {
 		return nil, classifyWebError(ToolNameSearch, err)
 	}
-	return encodeToolResult(ToolNameSearch, resp)
+	return capability.ToolCodec(ToolNameSearch).EncodeResult(resp)
 }
 
 // FetchTool adapts bounded HTTP page extraction to capability.FunctionTool.
@@ -123,7 +122,7 @@ func (t *FetchTool) Call(ctx context.Context, args map[string]any) (map[string]a
 		URL      string `json:"url"`
 		MaxBytes int64  `json:"max_bytes"`
 	}
-	if err := decodeToolArgs(ToolNameFetch, args, &in); err != nil {
+	if err := capability.ToolCodec(ToolNameFetch).DecodeArgs(args, &in); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(in.URL) == "" {
@@ -139,7 +138,7 @@ func (t *FetchTool) Call(ctx context.Context, args map[string]any) (map[string]a
 	if err != nil {
 		return nil, classifyWebError(ToolNameFetch, err)
 	}
-	return encodeToolResult(ToolNameFetch, page)
+	return capability.ToolCodec(ToolNameFetch).EncodeResult(page)
 }
 
 // ResearchTool adapts parallel search-then-fetch research to capability.FunctionTool.
@@ -204,7 +203,7 @@ func (t *ResearchTool) Call(ctx context.Context, args map[string]any) (map[strin
 		MaxPageBytes  int `json:"max_page_bytes"`
 		MaxTotalBytes int `json:"max_total_bytes"`
 	}
-	if err := decodeToolArgs(ToolNameResearch, args, &in); err != nil {
+	if err := capability.ToolCodec(ToolNameResearch).DecodeArgs(args, &in); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(in.Query) == "" {
@@ -219,33 +218,7 @@ func (t *ResearchTool) Call(ctx context.Context, args map[string]any) (map[strin
 	if err != nil {
 		return nil, classifyWebError(ToolNameResearch, err)
 	}
-	return encodeToolResult(ToolNameResearch, resp)
-}
-
-func decodeToolArgs(tool string, args map[string]any, dst any) error {
-	if len(args) == 0 {
-		return nil
-	}
-	raw, err := json.Marshal(args)
-	if err != nil {
-		return &capability.ToolError{Code: capability.ErrInvalidArgs, Tool: tool, Message: "encode args", Inner: err}
-	}
-	if err := json.Unmarshal(raw, dst); err != nil {
-		return &capability.ToolError{Code: capability.ErrInvalidArgs, Tool: tool, Message: "decode args", Inner: err}
-	}
-	return nil
-}
-
-func encodeToolResult(tool string, val any) (map[string]any, error) {
-	raw, err := json.Marshal(val)
-	if err != nil {
-		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: tool, Message: "encode result", Inner: err}
-	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: tool, Message: "decode result", Inner: err}
-	}
-	return out, nil
+	return capability.ToolCodec(ToolNameResearch).EncodeResult(resp)
 }
 
 func classifyWebError(tool string, err error) error {

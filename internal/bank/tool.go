@@ -2,7 +2,6 @@ package bank
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/capability"
@@ -74,7 +73,7 @@ func (t RecallTool) Call(ctx context.Context, args map[string]any) (map[string]a
 		MaxTokens    int      `json:"max_tokens"`
 		IncludeStale bool     `json:"include_stale"`
 	}
-	if err := decodeBankArgs(ToolNameRecall, args, &in); err != nil {
+	if err := capability.ToolCodec(ToolNameRecall).DecodeArgs(args, &in); err != nil {
 		return nil, err
 	}
 	req := memo.RecallRequest{
@@ -87,7 +86,7 @@ func (t RecallTool) Call(ctx context.Context, args map[string]any) (map[string]a
 		if err != nil {
 			return nil, bankToolErr(ToolNameRecall, err)
 		}
-		return encodeBankResult(ToolNameRecall, res)
+		return capability.ToolCodec(ToolNameRecall).EncodeResult(res)
 	})
 }
 
@@ -168,7 +167,7 @@ func (t StaleTool) Call(ctx context.Context, args map[string]any) (map[string]an
 	var in struct {
 		Repo string `json:"repo"`
 	}
-	if err := decodeBankArgs(ToolNameStale, args, &in); err != nil {
+	if err := capability.ToolCodec(ToolNameStale).DecodeArgs(args, &in); err != nil {
 		return nil, err
 	}
 	return callWithStore(ctx, ToolNameStale, t.resolve, func(s memo.Store) (map[string]any, error) {
@@ -233,7 +232,7 @@ func (t RememberTool) Call(ctx context.Context, args map[string]any) (map[string
 		Path      string   `json:"path"`
 		Tags      []string `json:"tags"`
 	}
-	if err := decodeBankArgs(ToolNameRemember, args, &in); err != nil {
+	if err := capability.ToolCodec(ToolNameRemember).DecodeArgs(args, &in); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(in.Body) == "" {
@@ -314,7 +313,7 @@ func (ArchiveTool) Call(ctx context.Context, args map[string]any) (map[string]an
 		CacheRemote string `json:"cache_remote"`
 		EnvFile     string `json:"env_file"`
 	}
-	if err := decodeBankArgs(ToolNameArchive, args, &in); err != nil {
+	if err := capability.ToolCodec(ToolNameArchive).DecodeArgs(args, &in); err != nil {
 		return nil, err
 	}
 	opts := ArchiveOptions{
@@ -327,19 +326,19 @@ func (ArchiveTool) Call(ctx context.Context, args map[string]any) (map[string]an
 		if err != nil {
 			return nil, bankToolErr(ToolNameArchive, err)
 		}
-		return encodeBankResult(ToolNameArchive, rep)
+		return capability.ToolCodec(ToolNameArchive).EncodeResult(rep)
 	case "list":
 		rep, err := ListArchives(ctx, opts)
 		if err != nil {
 			return nil, bankToolErr(ToolNameArchive, err)
 		}
-		return encodeBankResult(ToolNameArchive, rep)
+		return capability.ToolCodec(ToolNameArchive).EncodeResult(rep)
 	case "restore":
 		rep, err := RestoreArchive(ctx, opts, strings.TrimSpace(in.RestoreName))
 		if err != nil {
 			return nil, bankToolErr(ToolNameArchive, err)
 		}
-		return encodeBankResult(ToolNameArchive, rep)
+		return capability.ToolCodec(ToolNameArchive).EncodeResult(rep)
 	default:
 		return nil, &capability.ToolError{
 			Code: capability.ErrInvalidArgs, Tool: ToolNameArchive, Message: "action must be offload, list, or restore",
@@ -365,32 +364,6 @@ func callWithStore(
 	}
 	defer func() { _ = store.Close() }()
 	return fn(store)
-}
-
-func decodeBankArgs(tool string, args map[string]any, dst any) error {
-	if len(args) == 0 {
-		return nil
-	}
-	raw, err := json.Marshal(args)
-	if err != nil {
-		return &capability.ToolError{Code: capability.ErrInvalidArgs, Tool: tool, Message: "encode args", Inner: err}
-	}
-	if err := json.Unmarshal(raw, dst); err != nil {
-		return &capability.ToolError{Code: capability.ErrInvalidArgs, Tool: tool, Message: "decode args", Inner: err}
-	}
-	return nil
-}
-
-func encodeBankResult(tool string, val any) (map[string]any, error) {
-	raw, err := json.Marshal(val)
-	if err != nil {
-		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: tool, Message: "encode result", Inner: err}
-	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: tool, Message: "decode result", Inner: err}
-	}
-	return out, nil
 }
 
 func bankToolErr(tool string, err error) error {

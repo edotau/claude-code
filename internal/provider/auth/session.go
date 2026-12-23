@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/store/vault"
 )
 
@@ -180,10 +181,7 @@ func VerifyClientToken(token, storedHash string) bool {
 }
 
 // HashToken is the hex SHA-256 of a token: the only form of a cck_ token that is stored.
-func HashToken(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
-}
+func HashToken(token string) string { return fsx.SHA256Bytes([]byte(token)) }
 
 // Fingerprint is a 12-hex-character label for logs; it identifies a token without revealing it.
 func Fingerprint(token string) string {

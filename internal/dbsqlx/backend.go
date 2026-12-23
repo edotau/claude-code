@@ -288,3 +288,57 @@ type Backend interface {
 	ChatStore
 	io.Closer
 }
+
+func ingestAll(ctx context.Context, b Backend, docs []Document) error {
+	for _, doc := range docs {
+		if err := b.IngestDocument(ctx, doc); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// searchAll queries personal memory, the knowledge base, or both when cfg names neither.
+func searchAll(ctx context.Context, b Backend, query string, cfg SearchConfig) (HybridResult, error) {
+	started := time.Now()
+	out := HybridResult{Query: query}
+	both := !cfg.IncludePersonal && !cfg.IncludeKnowledge
+	if cfg.IncludePersonal || both {
+		res, err := b.Recall(ctx, memo.RecallRequest{Query: query, SessionID: cfg.SessionID, Limit: cfg.Limit})
+		if err != nil {
+			return out, err
+		}
+		out.Personal = res.Hits
+	}
+	if cfg.IncludeKnowledge || both {
+		hits, err := b.SearchKnowledge(ctx, query, cfg)
+		if err != nil {
+			return out, err
+		}
+		out.Knowledge = hits
+	}
+	out.TotalResults = len(out.Personal) + len(out.Knowledge)
+	out.SearchTime = time.Since(started)
+	return out, nil
+}
+
+// buildContext assembles a token-budgeted RAGContext from b's memory, knowledge and chat history.
+func buildContext(ctx context.Context, b Backend, base BackendConfig, query string, cfg ContextConfig) (RAGContext, error) {
+	if cfg.MaxTokens <= 0 {
+		cfg.MaxTokens = base.RAGMaxContextTokens
+	}
+	hybrid, err := b.SearchAll(ctx, query, SearchConfig{
+		SessionID: cfg.SessionID, Limit: base.MaxResults, IncludePersonal: true, IncludeKnowledge: true,
+	})
+	if err != nil {
+		return RAGContext{}, err
+	}
+	var history []ChatMessage
+	if cfg.SessionID != "" && cfg.HistoryLimit > 0 {
+		history, err = b.GetHistory(ctx, cfg.SessionID, cfg.HistoryLimit)
+		if err != nil {
+			return RAGContext{}, err
+		}
+	}
+	return assembleRAGContext(query, hybrid.Personal, hybrid.Knowledge, history, cfg), nil
+}

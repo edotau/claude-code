@@ -32,6 +32,11 @@ func CapTokens(body []byte, limit int, wire route.Wire, keys ...string) ([]byte,
 		doc[key] = enc
 		Note(&rep, wire, key, loss.Degraded, "lowered to the model's max_output")
 	}
+	return Refit(body, doc, rep)
+}
+
+// Refit renders doc when rep records a change; an unchanged or unrenderable body keeps its bytes.
+func Refit(body []byte, doc map[string]json.RawMessage, rep loss.Report) ([]byte, loss.Report) {
 	if rep.Empty() {
 		return body, rep
 	}

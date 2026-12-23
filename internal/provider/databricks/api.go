@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -107,43 +106,6 @@ func ValidateAPIPath(path string) error {
 func workspaceHTTPClient(timeout time.Duration) *http.Client {
 	return httpx.WithSameOriginRedirects(httpx.NewClient(httpx.Options{
 		Timeout: timeout,
-		Proxy:   defaultProxyOptions(),
+		Proxy:   httpx.EnvProxy(paths.CABundle()),
 	}))
-}
-
-func defaultProxyOptions() httpx.ProxyOptions {
-	opts := httpx.ProxyOptions{
-		CABundlePath: caBundleIfPresent(),
-		NoProxy:      firstEnv("NO_PROXY", "no_proxy"),
-	}
-	remoteProxy := strings.TrimSpace(os.Getenv("CLAUDE_CODE_REMOTE_PROXY"))
-	if strings.EqualFold(remoteProxy, "tailnet_exit") {
-		return opts
-	}
-	opts.ProxyURL = firstNonEmpty(
-		remoteProxy,
-		firstEnv("ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"),
-	)
-	return opts
-}
-
-func caBundleIfPresent() string {
-	bundle := paths.CABundle()
-	if bundle == "" {
-		return ""
-	}
-	info, err := os.Stat(bundle)
-	if err != nil || info.IsDir() {
-		return ""
-	}
-	return bundle
-}
-
-func firstEnv(keys ...string) string {
-	for _, k := range keys {
-		if val := strings.TrimSpace(os.Getenv(k)); val != "" {
-			return val
-		}
-	}
-	return ""
 }

@@ -225,3 +225,11 @@ func (m AuthMode) MatchesKind(kind string) bool {
 		return k == string(m)
 	}
 }
+
+// VendorFlag renders e for the vendor CLIs that have no minimal, which becomes low.
+func (e Effort) VendorFlag() string {
+	if e == EffortMinimal {
+		return string(EffortLow)
+	}
+	return string(e)
+}

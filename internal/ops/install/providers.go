@@ -102,26 +102,7 @@ func syncProviderShim(o Options, binDir, bin string, dryRun bool) *Step {
 	step := Step{Name: "claude-provider-shim", Path: filepath.Join(binDir, providerShimFile),
 		Reason: "claude launcher on the provider its link names"}
 	want := RenderProviderShim(bin)
-	prev, foreign, err := readShim(step.Path)
-	if err != nil && !os.IsNotExist(err) {
-		step.Status, step.Reason = Failed, err.Error()
-		return &step
-	}
-	switch {
-	case err == nil && !foreign && executableContent(step.Path, prev, want):
-		step.Status = Unchanged
-		return &step
-	case foreign:
-		step.Reason += "; the file found there moves to " + shimBackupDir(o)
-	}
-	step.Status = Replace
-	if os.IsNotExist(err) {
-		step.Status = Install
-	}
-	if dryRun {
-		return &step
-	}
-	return writeLauncherShim(o, step, want, foreign)
+	return syncShim(o, step, want, "the file found there", dryRun)
 }
 
 // syncProviderLink points claude-<provider> at claude-provider, replacing an older per-provider script of this install.

@@ -512,10 +512,10 @@ func runVSCodeOpen(
 	ctx context.Context, verbName, codeBin string, flags, targets, env []string, act *hubActivity, label string, streams verb.IO,
 ) int {
 	args := make([]string, 0, len(flags)+len(targets)+2)
-	if !hasArgPrefix(flags, "--new-window") && !hasArgPrefix(flags, "-n") {
+	if !launch.HasFlag(flags, "--new-window") && !launch.HasFlag(flags, "-n") {
 		args = append(args, "--new-window")
 	}
-	if !hasArgPrefix(flags, "--wait") && !hasArgPrefix(flags, "-w") {
+	if !launch.HasFlag(flags, "--wait") && !launch.HasFlag(flags, "-w") {
 		args = append(args, "--wait")
 	}
 	args = append(args, flags...)

@@ -5,12 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/gitx"
 )
@@ -90,7 +90,7 @@ func syncTargetLocked(ctx context.Context, repo string, ln subagents.Lane, targe
 	if err != nil || base == targetTip {
 		return RestackResult{Action: "up_to_date", BeforeOID: laneTip, AfterOID: laneTip}, err
 	}
-	if dirExists(ln.Path) {
+	if fsx.DirExists(ln.Path) {
 		if entries, err := gitx.StatusPorcelain(ctx, ln.Path); err != nil || len(entries) > 0 {
 			return RestackResult{Action: "dirty_skipped", BeforeOID: laneTip, AfterOID: laneTip}, err
 		}
@@ -102,7 +102,7 @@ func syncTargetLocked(ctx context.Context, repo string, ln subagents.Lane, targe
 	if err := gitx.CAS(ctx, repo, laneRef, nextTip, laneTip); err != nil {
 		return RestackResult{}, err
 	}
-	if dirExists(ln.Path) {
+	if fsx.DirExists(ln.Path) {
 		if _, err := proc.Git(ctx, ln.Path, "read-tree", "-m", "-u", laneTip, nextTip); err != nil {
 			return RestackResult{}, err
 		}
@@ -250,7 +250,7 @@ func findReusableLane(ctx context.Context, opts CreateOpts, target string) (suba
 	if opts.Slug.IsValid() {
 		if existing, _, ok, err := Load(ctx, opts.Repo, opts.Slug); err != nil {
 			return subagents.Lane{}, false, err
-		} else if ok && dirExists(existing.Path) {
+		} else if ok && fsx.DirExists(existing.Path) {
 			if mismatchedTarget(opts, existing, target) {
 				return existing, false, fmt.Errorf("lane %s exists with target %s, not %s (%s)", existing.Name,
 					existing.Target, target, existing.Path)
@@ -266,7 +266,7 @@ func findReusableLane(ctx context.Context, opts CreateOpts, target string) (suba
 		return subagents.Lane{}, false, err
 	}
 	for _, st := range states {
-		if st.Status != status.LaneOpen || !dirExists(st.Path) {
+		if st.Status != status.LaneOpen || !fsx.DirExists(st.Path) {
 			continue
 		}
 		if st.Target != "" && st.Target != target {
@@ -285,12 +285,4 @@ func mismatchedTarget(opts CreateOpts, existing subagents.Lane, target string) b
 		return false
 	}
 	return existing.Target != "" && existing.Target != target
-}
-
-func dirExists(path string) bool {
-	if path == "" {
-		return false
-	}
-	info, err := os.Stat(path)
-	return err == nil && info.IsDir()
 }

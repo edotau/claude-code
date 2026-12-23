@@ -11,6 +11,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/loss"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
@@ -188,7 +189,7 @@ func planTargetSkills(env Env, target Vendor, skills []Skill, opts Options) ([]F
 			items = append(items, kept)
 			continue
 		}
-		if dirExists(dstDir) && policy == ConflictPrefix {
+		if fsx.DirExists(dstDir) && policy == ConflictPrefix {
 			name = string(s.Source) + "-" + name
 			s.Name = name
 			dstDir = filepath.Join(dir, name)
@@ -196,7 +197,7 @@ func planTargetSkills(env Env, target Vendor, skills []Skill, opts Options) ([]F
 		if opts.LinkSkills && target != VendorAntigravity && s.Dir != "" {
 			ops = append(ops, FileOp{
 				Vendor: target, Kind: KindSkills, Action: OpSymlink,
-				Path: dstDir, SourceDir: s.Dir, Existed: dirExists(dstDir),
+				Path: dstDir, SourceDir: s.Dir, Existed: fsx.DirExists(dstDir),
 				Summary: "symlink skill " + name,
 			})
 			continue
@@ -204,7 +205,7 @@ func planTargetSkills(env Env, target Vendor, skills []Skill, opts Options) ([]F
 		if s.Dir != "" {
 			ops = append(ops, FileOp{
 				Vendor: target, Kind: KindSkills, Action: OpCopyDir,
-				Path: dstDir, SourceDir: s.Dir, Existed: dirExists(dstDir),
+				Path: dstDir, SourceDir: s.Dir, Existed: fsx.DirExists(dstDir),
 				Summary: "copy skill folder " + name,
 			})
 		}
@@ -213,7 +214,7 @@ func planTargetSkills(env Env, target Vendor, skills []Skill, opts Options) ([]F
 		ops = append(ops, FileOp{
 			Vendor: target, Kind: KindSkills, Action: OpWrite,
 			Path: filepath.Join(dstDir, "SKILL.md"), Content: raw, Bytes: len(raw),
-			Existed: fileExists(filepath.Join(dstDir, "SKILL.md")),
+			Existed: fsx.FileExists(filepath.Join(dstDir, "SKILL.md")),
 			Summary: "write normalized SKILL.md for " + name,
 		})
 	}
@@ -222,13 +223,13 @@ func planTargetSkills(env Env, target Vendor, skills []Skill, opts Options) ([]F
 
 // skillKept names why a skill is left alone: codex also reads the shared directory, or the skip policy holds.
 func skillKept(env Env, target Vendor, name, dstDir string, policy ConflictPolicy) (loss.Loss, bool) {
-	if target == VendorCodex && dirExists(filepath.Join(env.AgentsSkills, name)) {
+	if target == VendorCodex && fsx.DirExists(filepath.Join(env.AgentsSkills, name)) {
 		return loss.Loss{
 			Vendor: string(target), Path: "skills." + name, Kind: loss.NotWritten,
 			Detail: "codex already reads it from the shared ~/.agents/skills",
 		}, true
 	}
-	if dirExists(dstDir) && policy == ConflictSkip {
+	if fsx.DirExists(dstDir) && policy == ConflictSkip {
 		return keptExisting(target, "skills."+name), true
 	}
 	return loss.Loss{}, false
@@ -262,7 +263,7 @@ func planTargetCommands(env Env, target Vendor, cmds []Command, opts Options) ([
 		items = append(items, lost...)
 		ops = append(ops, FileOp{
 			Vendor: target, Kind: KindCommands, Action: OpWrite,
-			Path: p, Content: raw, Bytes: len(raw), Existed: fileExists(p), Summary: "command " + c.Name,
+			Path: p, Content: raw, Bytes: len(raw), Existed: fsx.FileExists(p), Summary: "command " + c.Name,
 		})
 	}
 	return ops, items, nil
@@ -289,7 +290,7 @@ func effectiveSingleScope(opts Options) Scope {
 }
 
 func resolveFileConflict(path, name string, src Vendor, policy ConflictPolicy, buildPath func(string) string) (string, string, bool) {
-	if !fileExists(path) {
+	if !fsx.FileExists(path) {
 		return path, name, false
 	}
 	switch policy {
@@ -334,7 +335,7 @@ func planTargetSubagents(env Env, target Vendor, agents []Subagent, opts Options
 			name = SafeAntigravityAgentName(a.Source, name)
 		}
 		p := agentTargetPath(target, dir, name)
-		if fileExists(p) {
+		if fsx.FileExists(p) {
 			switch policy {
 			case ConflictSkip:
 				items = append(items, keptExisting(target, "agents."+name))
@@ -353,7 +354,7 @@ func planTargetSubagents(env Env, target Vendor, agents []Subagent, opts Options
 		items = append(items, lost...)
 		ops = append(ops, FileOp{
 			Vendor: target, Kind: KindAgents, Action: OpWrite,
-			Path: p, Content: raw, Bytes: len(raw), Existed: fileExists(p),
+			Path: p, Content: raw, Bytes: len(raw), Existed: fsx.FileExists(p),
 			Summary: "subagent " + name,
 		})
 	}
@@ -434,17 +435,17 @@ func planOneRule(target Vendor, r Rule, scopedDir, globalPath string, opts Optio
 		}
 		return &FileOp{
 			Vendor: target, Kind: KindRules, Action: OpWrite,
-			Path: p, Content: raw, Bytes: len(raw), Existed: fileExists(p), Summary: "rule " + r.Name,
+			Path: p, Content: raw, Bytes: len(raw), Existed: fsx.FileExists(p), Summary: "rule " + r.Name,
 		}, lost
 	}
 	if globalPath != "" && (r.Trigger == TriggerAlwaysOn || opts.FlattenRules) {
-		if fileExists(globalPath) && opts.effectiveConflict() == ConflictSkip {
+		if fsx.FileExists(globalPath) && opts.effectiveConflict() == ConflictSkip {
 			return nil, []loss.Loss{keptExisting(target, "rules."+r.Name)}
 		}
 		raw, lost := RenderRule(target, r)
 		return &FileOp{
 			Vendor: target, Kind: KindRules, Action: OpWrite,
-			Path: globalPath, Content: raw, Bytes: len(raw), Existed: fileExists(globalPath),
+			Path: globalPath, Content: raw, Bytes: len(raw), Existed: fsx.FileExists(globalPath),
 			Summary: "global instructions from " + string(r.Source),
 		}, lost
 	}
@@ -504,7 +505,7 @@ func antigravityManifestOp(env Env, sources []Vendor, opts Options) FileOp {
 	raw = append(raw, '\n')
 	return FileOp{
 		Vendor: VendorAntigravity, Kind: KindConfig, Action: OpWrite,
-		Path: p, Content: raw, Bytes: len(raw), Existed: fileExists(p),
+		Path: p, Content: raw, Bytes: len(raw), Existed: fsx.FileExists(p),
 		Summary: "Antigravity plugin.json",
 	}
 }

@@ -247,12 +247,7 @@ func (c *Chromem) IngestDocument(ctx context.Context, doc Document) error {
 
 // IngestDocuments ingests multiple documents sequentially into the knowledge collection.
 func (c *Chromem) IngestDocuments(ctx context.Context, docs []Document) error {
-	for _, d := range docs {
-		if err := c.IngestDocument(ctx, d); err != nil {
-			return err
-		}
-	}
-	return nil
+	return ingestAll(ctx, c, docs)
 }
 
 // SearchKnowledge queries the knowledge collection and applies score, source, type, and tag filters.
@@ -330,46 +325,12 @@ func matchKnowledgeFilters(hit KnowledgeHit, rawType string, cfg SearchConfig) b
 
 // SearchAll runs hybrid search across both personal memory and the knowledge base.
 func (c *Chromem) SearchAll(ctx context.Context, query string, cfg SearchConfig) (HybridResult, error) {
-	started := time.Now()
-	out := HybridResult{Query: query}
-	if cfg.IncludePersonal || (!cfg.IncludePersonal && !cfg.IncludeKnowledge) {
-		res, err := c.Recall(ctx, memo.RecallRequest{Query: query, SessionID: cfg.SessionID, Limit: cfg.Limit})
-		if err != nil {
-			return out, err
-		}
-		out.Personal = res.Hits
-	}
-	if cfg.IncludeKnowledge || (!cfg.IncludePersonal && !cfg.IncludeKnowledge) {
-		hits, err := c.SearchKnowledge(ctx, query, cfg)
-		if err != nil {
-			return out, err
-		}
-		out.Knowledge = hits
-	}
-	out.TotalResults = len(out.Personal) + len(out.Knowledge)
-	out.SearchTime = time.Since(started)
-	return out, nil
+	return searchAll(ctx, c, query, cfg)
 }
 
 // BuildContext assembles a token-budgeted RAGContext from knowledge, personal memory, and chat history.
 func (c *Chromem) BuildContext(ctx context.Context, query string, cfg ContextConfig) (RAGContext, error) {
-	if cfg.MaxTokens <= 0 {
-		cfg.MaxTokens = c.cfg.RAGMaxContextTokens
-	}
-	hybrid, err := c.SearchAll(ctx, query, SearchConfig{
-		SessionID: cfg.SessionID, Limit: c.cfg.MaxResults, IncludePersonal: true, IncludeKnowledge: true,
-	})
-	if err != nil {
-		return RAGContext{}, err
-	}
-	var history []ChatMessage
-	if cfg.SessionID != "" && cfg.HistoryLimit > 0 {
-		history, err = c.GetHistory(ctx, cfg.SessionID, cfg.HistoryLimit)
-		if err != nil {
-			return RAGContext{}, err
-		}
-	}
-	return assembleRAGContext(query, hybrid.Personal, hybrid.Knowledge, history, cfg), nil
+	return buildContext(ctx, c, c.cfg, query, cfg)
 }
 
 // AddMessage appends a chat turn to sessionID's in-memory history.

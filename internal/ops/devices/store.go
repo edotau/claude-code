@@ -8,12 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/edotau/claude-code/internal/platform/fsx"
-	"github.com/edotau/claude-code/internal/platform/paths"
 	"io"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
 const maxRegistryBytes = 8 << 20
@@ -95,10 +96,7 @@ func Open(stateDir string) (*Store, error) {
 }
 
 // HashToken returns the SHA-256 verifier used by the registry.
-func HashToken(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
-}
+func HashToken(token string) string { return fsx.SHA256Bytes([]byte(token)) }
 
 func (s *Store) List() ([]Device, error) {
 	var result []Device

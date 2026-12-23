@@ -15,6 +15,17 @@ func Map[In, Out any](ctx context.Context, workers int, items []In, fn func(cont
 	if len(items) == 0 {
 		return out, nil
 	}
+	err := runWorkers(ctx, workerCount(workers, len(items)), len(items), func(ctx context.Context, jobs <-chan int, fail func(error)) {
+		mapWorker(ctx, jobs, items, out, fn, fail)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// runWorkers feeds count job indexes to workers goroutines; the first failure cancels the rest and is returned.
+func runWorkers(ctx context.Context, workers, count int, work func(context.Context, <-chan int, func(error))) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var firstErr error
@@ -27,20 +38,15 @@ func Map[In, Out any](ctx context.Context, workers int, items []In, fn func(cont
 	}
 	jobs := make(chan int)
 	var group sync.WaitGroup
-	for range workerCount(workers, len(items)) {
-		group.Go(func() {
-			mapWorker(ctx, jobs, items, out, fn, fail)
-		})
+	for range workers {
+		group.Go(func() { work(ctx, jobs, fail) })
 	}
-	sendJobs(ctx, jobs, len(items))
+	sendJobs(ctx, jobs, count)
 	group.Wait()
 	if firstErr != nil {
-		return nil, firstErr
+		return firstErr
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return ctx.Err()
 }
 
 func ForEach[In any](ctx context.Context, workers int, items []In, fn func(context.Context, In) error) error {

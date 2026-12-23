@@ -726,29 +726,10 @@ func MapAdaptive[In, Out any](
 	if len(items) == 0 {
 		return out, nil
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var firstErr error
-	var once sync.Once
-	fail := func(err error) {
-		once.Do(func() {
-			firstErr = err
-			cancel()
-		})
-	}
-	jobs := make(chan int)
-	var group sync.WaitGroup
-	for range workerCount(lim.Max(), len(items)) {
-		group.Go(func() {
-			mapAdaptiveWorker(ctx, lim, jobs, items, out, classify, fn, fail)
-		})
-	}
-	sendJobs(ctx, jobs, len(items))
-	group.Wait()
-	if firstErr != nil {
-		return nil, firstErr
-	}
-	if err := ctx.Err(); err != nil {
+	err := runWorkers(ctx, workerCount(lim.Max(), len(items)), len(items), func(ctx context.Context, jobs <-chan int, fail func(error)) {
+		mapAdaptiveWorker(ctx, lim, jobs, items, out, classify, fn, fail)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return out, nil

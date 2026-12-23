@@ -27,22 +27,9 @@ func defaultAuthClient(v *vault.Store) *http.Client {
 }
 
 func defaultAuthProxyOptions(v *vault.Store) httpx.ProxyOptions {
-	opts := httpx.ProxyOptions{
-		CABundlePath: defaultCABundlePath(),
-		NoProxy:      firstNonEmptyEnv("NO_PROXY", "no_proxy"),
-	}
-	remoteProxy := strings.TrimSpace(os.Getenv("CLAUDE_CODE_REMOTE_PROXY"))
-	if strings.EqualFold(remoteProxy, "tailnet_exit") {
-		return opts
-	}
-	if proxyURL := firstNonEmpty(
-		remoteProxy,
-		firstNonEmptyEnv("ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"),
-	); proxyURL != "" {
-		opts.ProxyURL = proxyURL
-		return opts
-	}
-	if v == nil {
+	opts := httpx.EnvProxy(paths.CABundle())
+	exit := strings.EqualFold(strings.TrimSpace(os.Getenv("CLAUDE_CODE_REMOTE_PROXY")), "tailnet_exit")
+	if v == nil || exit || opts.ProxyURL != "" {
 		return opts
 	}
 	if corpProxy, corpNoProxy := resolveVaultCorpProxy(v); corpProxy != "" {
@@ -50,18 +37,6 @@ func defaultAuthProxyOptions(v *vault.Store) httpx.ProxyOptions {
 		opts.NoProxy = mergeNoProxy(corpNoProxy, opts.NoProxy)
 	}
 	return opts
-}
-
-func defaultCABundlePath() string {
-	bundle := paths.CABundle()
-	if bundle == "" {
-		return ""
-	}
-	info, err := os.Stat(bundle)
-	if err != nil || info.IsDir() {
-		return ""
-	}
-	return bundle
 }
 
 func resolveVaultCorpProxy(v *vault.Store) (proxyURL, noProxy string) {
@@ -90,15 +65,6 @@ func proxyHostResolves(rawProxy string, timeout time.Duration) bool {
 	defer cancel()
 	_, err = net.DefaultResolver.LookupHost(ctx, u.Hostname())
 	return err == nil
-}
-
-func firstNonEmptyEnv(keys ...string) string {
-	for _, k := range keys {
-		if val := strings.TrimSpace(os.Getenv(k)); val != "" {
-			return val
-		}
-	}
-	return ""
 }
 
 func mergeNoProxy(primary, extra string) string {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -80,7 +81,7 @@ func (cliBenchDriver) RunBench(ctx context.Context, root string, opts BenchOptio
 		if err := os.RemoveAll(baseDir); err != nil {
 			return BenchRun{}, err
 		}
-	} else if bin := filepath.Join(baseDir, "claude-code"); fileExists(bin) {
+	} else if bin := filepath.Join(baseDir, "claude-code"); fsx.FileExists(bin) {
 		base, run.BaseBinDir, run.Interleaved = bin, baseDir, true
 	}
 	head, err := buildCLI(ctx, root, filepath.Join(dir, "head"))
@@ -138,11 +139,6 @@ func okDispatch(stateDir string) string {
 		}
 	}
 	return "none"
-}
-
-func fileExists(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular()
 }
 
 func buildCLI(ctx context.Context, root, dir string) (string, error) {

@@ -125,7 +125,7 @@ func runGatewayUltraRotate(ctx context.Context, args []string, streams verb.IO) 
 	if f.format == "json" {
 		return verb.WriteJSONExit(streams, ultraJSON(tier, picked, snap, len(cands)))
 	}
-	fmt.Fprintf(streams.Out, "%s·%s  %s  (%s, dispatch: %s)\n", picked.Provider, orDashUltra(string(picked.Profile)),
+	fmt.Fprintf(streams.Out, "%s·%s  %s  (%s, dispatch: %s)\n", picked.Provider, cmp.Or(string(picked.Profile), "-"),
 		picked.Model, picked.Bucket, strings.Join(ultraDispatchFlags(picked), " "))
 	fmt.Fprintf(streams.Out, "claude-3p: %.0f%%  gemini: %.0f%%  databricks: %d models\n",
 		snap.claudeRemaining*100, snap.remaining*100, dbxCount)
@@ -331,13 +331,6 @@ func ultraJSON(tier route.Tier, c ultraCandidate, snap agyQuotaSnapshot, n int) 
 		},
 		"candidates": n,
 	}
-}
-
-func orDashUltra(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
 }
 
 // AgyUsageQuotas projects cached `agy usage --json` buckets into CostReport quota rows; returns nil when agy is absent.

@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"go/format"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -214,7 +215,7 @@ func targets(r ruleDoc, tool string, tables map[string]*table) []string {
 	if tool != anyTool {
 		return []string{tool}
 	}
-	return sortedKeys(tables)
+	return slices.Sorted(maps.Keys(tables))
 }
 
 // add files a rule under keep or wrap, dropping its command match since the table key already resolves it.
@@ -228,13 +229,4 @@ func add(t *table, r shellwrap.Rule) {
 		r.Pipe = shellwrap.PipeNone
 	}
 	t.wrap = append(t.wrap, r)
-}
-
-func sortedKeys(tables map[string]*table) []string {
-	keys := make([]string, 0, len(tables))
-	for k := range tables {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }

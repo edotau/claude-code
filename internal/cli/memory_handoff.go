@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
@@ -174,19 +175,12 @@ func writeHandoffRows(w io.Writer, rows []handoffRow, withRepo bool) {
 			}
 			loads = append(loads, l.Session+" "+l.Agent+" alive="+alive)
 		}
-		cols := []string{r.Name, r.Status, "for=" + r.For, "continues=" + cmpDash(r.Continues), "loads=" + cmpDash(strings.Join(loads, ", "))}
+		cols := []string{r.Name, r.Status, "for=" + r.For, "continues=" + cmp.Or(r.Continues, "-"), "loads=" + cmp.Or(strings.Join(loads, ", "), "-")}
 		if withRepo {
 			cols = slices.Insert(cols, 0, r.Repo)
 		}
 		fmt.Fprintln(w, strings.Join(cols, "\t"))
 	}
-}
-
-func cmpDash(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
 }
 
 func runHandoffDone(ctx context.Context, args []string, streams verb.IO) int {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/gitx"
 )
@@ -61,7 +62,7 @@ func Start(ctx context.Context, opts CreateOpts, from subagents.LaneStart) (suba
 	}
 	if record, _, ok, err := Load(ctx, opts.Repo, opts.Slug); err != nil {
 		return subagents.Lane{}, false, err
-	} else if ok && opts.Reuse && dirExists(record.Path) {
+	} else if ok && opts.Reuse && fsx.DirExists(record.Path) {
 		opts.Target = record.Target
 		return Ensure(ctx, opts)
 	}

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -161,7 +162,7 @@ const piMinimalExtEntry = "import type { ExtensionAPI } from './pi'\n" +
 func syncPiExtension(o Options, root string, dryRun bool) []Step {
 	piDir := paths.PiDir()
 	srcDir := filepath.Join(root, "mods", "shared")
-	if !dirExists(piDir) || !dirExists(srcDir) {
+	if !fsx.DirExists(piDir) || !fsx.DirExists(srcDir) {
 		return nil
 	}
 	if _, err := os.Stat(filepath.Join(srcDir, "pi_dag.ts")); err != nil {

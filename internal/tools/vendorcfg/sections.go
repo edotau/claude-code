@@ -156,3 +156,49 @@ func dropHooks(cfg Config, detail string) []loss.Loss {
 	}
 	return items
 }
+
+// mcpOnlyCodec maps a file whose only managed key holds MCP servers; label and hooksNote word what it cannot carry.
+func mcpOnlyCodec(name string, format string, key, label, hooksNote string, shape serverShape) Codec {
+	return treeCodec{
+		name: name, format: format, managed: []string{key},
+		decode: func(tree map[string]any) (Config, []loss.Loss) {
+			return Config{MCPServers: decodeServers(obj(tree, key), shape)}, nil
+		},
+		encode: func(tree map[string]any, cur, next Config) []loss.Loss {
+			var items []loss.Loss
+			if !equalish(cur.MCPServers, next.MCPServers) {
+				items = putServers(tree, []string{key}, next.MCPServers, shape)
+			}
+			items = append(items, dropHooks(next, hooksNote)...)
+			return append(items, dropUnsupported(next,
+				note{"model", label + " carries no model key"},
+				note{"effort", label + " carries no reasoning effort"},
+				note{"provider", label + " carries no provider key"},
+				note{"base_url", label + " carries no base_url"},
+				note{"api_key_env", label + " carries no api_key_env"},
+				note{"plans_directory", label + " carries no plans directory"},
+				note{"env", label + " carries no top-level env block"},
+				note{"features", label + " carries no feature table"},
+			)...)
+		},
+	}
+}
+
+// envServerDecode reads a server entry whose values use ${env:VAR} placeholders.
+func envServerDecode(name string, m map[string]any) MCPServer {
+	url, _ := NormalizePlaceholders(str(m, "url"))
+	s := MCPServer{
+		Name:      name,
+		Transport: str(m, "type"),
+		Command:   str(m, "command"),
+		Args:      NormalizeStringSlice(stringList(m["args"])),
+		Cwd:       str(m, "cwd"),
+		URL:       url,
+		Headers:   NormalizeStringMap(stringMap(m["headers"])),
+		Env:       NormalizeStringMap(stringMap(m["env"])),
+	}
+	if s.Transport == "" {
+		s.Transport = inferTransport(s.Command, s.URL)
+	}
+	return s
+}

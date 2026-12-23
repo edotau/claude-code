@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -54,7 +55,7 @@ func runScience(_ context.Context, args []string, streams verb.IO) int {
 	}
 	if dryRun {
 		fmt.Fprintf(streams.Out, "bin: %s\nargv: %s\nconfig: %s\nenv unset: %s\n",
-			plan.bin, strings.Join(plan.argv, " "), cmpDash(plan.config), namesOrDash(plan.unset))
+			plan.bin, strings.Join(plan.argv, " "), cmp.Or(plan.config, "-"), namesOrDash(plan.unset))
 		return verb.ExitOK
 	}
 	if plan.config != "" {
@@ -176,13 +177,6 @@ func writeIfChanged(path string, data []byte) error {
 		return err
 	}
 	return os.WriteFile(path, data, 0o600)
-}
-
-func cmpDash(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
 }
 
 func printScienceUsage(w io.Writer) {

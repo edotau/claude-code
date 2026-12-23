@@ -220,22 +220,7 @@ func structureMermaid(layers []treeLayer, v graph.View) string {
 		label = mermaidText(label) + "<br/>" + mermaidText(layerBases(tl))
 		fmt.Fprintf(&sb, "  %s[\"%s\"]\n", ids[name], label)
 	}
-	var red []int
-	link := 0
-	for _, e := range v.Edges {
-		from, fromOK := ids[e.From]
-		to, toOK := ids[e.To]
-		if !fromOK || !toOK {
-			continue
-		}
-		sb.WriteString(mermaidEdge(from, to, e))
-		sb.WriteString("\n")
-		if e.Violation != "" {
-			red = append(red, link)
-		}
-		link++
-	}
-	sb.WriteString(linkStyles(red))
+	writeMermaidEdges(&sb, ids, v.Edges)
 	return sb.String()
 }
 

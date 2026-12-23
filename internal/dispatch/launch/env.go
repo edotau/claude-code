@@ -139,7 +139,7 @@ func codexOverlayFlags(t Target, parent []string) []string {
 	if hasCodexScanGateFlag(flags) {
 		return flags
 	}
-	gate := effectiveCodexScanGate(t, parent)
+	gate := CodexScanGate(t, parent)
 	if gate != "" {
 		flags = append(flags, "-c", "shell_environment_policy.set.SCAN_GATE="+strconv.Quote(gate))
 	}
@@ -155,15 +155,16 @@ func hasCodexScanGateFlag(flags []string) bool {
 	return false
 }
 
-func effectiveCodexScanGate(t Target, parent []string) string {
+// CodexScanGate is the scan gate a Codex launch runs with: the target's own, else the parent's, else the harness env's.
+func CodexScanGate(t Target, parent []string) string {
 	if t.ScanGate != "" {
 		return string(t.ScanGate)
 	}
 	for _, src := range [][]string{parent, t.HarnessEnv} {
-		if v := envLookup(src, "SCAN_GATE"); v != "" {
+		if v := strings.TrimSpace(envLookup(src, "SCAN_GATE")); v != "" {
 			return v
 		}
-		if v := envLookup(src, "CLAUDE_CODE_SCAN_GATE"); v != "" {
+		if v := strings.TrimSpace(envLookup(src, "CLAUDE_CODE_SCAN_GATE")); v != "" {
 			return v
 		}
 	}
@@ -175,9 +176,9 @@ func applyOpencodeOverlay(w wiring, t Target, parent []string, routed bool) (wir
 		raw := `{"$schema":"https://opencode.ai/config.json","permissions":` + t.OpencodePermissions + `}`
 		w.vars = append(w.vars, envVar{"OPENCODE_CONFIG_CONTENT", raw})
 	}
-	if t.OpencodeAuto || hasFlag(t.Args, "--auto") {
+	if t.OpencodeAuto || HasFlag(t.Args, "--auto") {
 		w.vars = append(w.vars, envVar{"OPENCODE_AUTO_APPROVE", "1"})
-		if t.OpencodeAuto && !t.HostServer && !hasFlag(t.Args, "--auto") {
+		if t.OpencodeAuto && !t.HostServer && !HasFlag(t.Args, "--auto") {
 			w.flags = append(w.flags, "--auto")
 		}
 	}
@@ -285,7 +286,7 @@ var agyPlatformPlaceholders = []envVar{
 // agyModelFlags names the model and, when the label allows it, the effort flags of one CLI gemini launch.
 func agyModelFlags(model string, effort route.Effort) []string {
 	flags := []string{"--model", model}
-	if e := effortFlag(effort); e != "" && agySupportsEffort(model) {
+	if e := effort.VendorFlag(); e != "" && agySupportsEffort(model) {
 		flags = append(flags, "--effort", e)
 	}
 	return flags
@@ -334,7 +335,7 @@ func codexWiring(r route.Resolved, a Access, gui bool) wiring {
 		}
 		flags := []string{codexTrustHooks, "-m", model}
 		if r.Effort != "" {
-			flags = append(flags, "-c", "model_reasoning_effort="+strconv.Quote(effortFlag(r.Effort)))
+			flags = append(flags, "-c", "model_reasoning_effort="+strconv.Quote(r.Effort.VendorFlag()))
 		}
 		return wiring{unset: slices.Clone(routeEnv[route.AgentCodex]), flags: flags}
 	}
@@ -436,7 +437,7 @@ func codexLaunch(w wiring, t Target) wiring {
 		return w
 	}
 	args := t.Args
-	if hasFlag(args, "--model") {
+	if HasFlag(args, "--model") {
 		args = append(slices.Clone(args), "-m")
 	}
 	w.flags = dropPassedFlags(w.flags, args, "-m")
@@ -477,7 +478,7 @@ func dropCodexConfigKey(flags []string, prefix string) []string {
 func dropPassedFlags(flags, args []string, names ...string) []string {
 	out := make([]string, 0, len(flags))
 	for i := 0; i < len(flags); i++ {
-		if slices.Contains(names, flags[i]) && hasFlag(args, flags[i]) {
+		if slices.Contains(names, flags[i]) && HasFlag(args, flags[i]) {
 			i++
 			continue
 		}
@@ -492,12 +493,12 @@ func claudeWiring(r route.Resolved, a Access, gui bool) wiring {
 	var w wiring
 	if gui {
 		w.vars = append(w.vars, envVar{"ANTHROPIC_MODEL", r.CLIArg()})
-		if effort := effortFlag(r.Effort); effort != "" {
+		if effort := r.Effort.VendorFlag(); effort != "" {
 			w.vars = append(w.vars, envVar{"CLAUDE_CODE_EFFORT_LEVEL", effort})
 		}
 	} else {
 		w = wiring{flags: []string{"--model", r.CLIArg()}, unset: []string{"ANTHROPIC_MODEL"}}
-		if effort := effortFlag(r.Effort); effort != "" {
+		if effort := r.Effort.VendorFlag(); effort != "" {
 			w.flags = append(w.flags, "--effort", effort)
 		}
 	}
@@ -671,13 +672,13 @@ func ownLoginFlags(agent route.AgentID, model string, effort route.Effort) []str
 			flags = append(flags, "-m", model)
 		}
 		if effort != "" {
-			flags = append(flags, "-c", "model_reasoning_effort="+strconv.Quote(effortFlag(effort)))
+			flags = append(flags, "-c", "model_reasoning_effort="+strconv.Quote(effort.VendorFlag()))
 		}
 	case route.AgentClaude:
 		if model != "" {
 			flags = append(flags, "--model", model)
 		}
-		if e := effortFlag(effort); e != "" {
+		if e := effort.VendorFlag(); e != "" {
 			flags = append(flags, "--effort", e)
 		}
 	case route.AgentGemini:
@@ -685,7 +686,7 @@ func ownLoginFlags(agent route.AgentID, model string, effort route.Effort) []str
 		if rendered != "" {
 			flags = append(flags, "--model", rendered)
 		}
-		if e := effortFlag(effort); e != "" && agySupportsEffort(rendered) {
+		if e := effort.VendorFlag(); e != "" && agySupportsEffort(rendered) {
 			flags = append(flags, "--effort", e)
 		}
 	case route.AgentCopilot:
@@ -718,7 +719,7 @@ func codexFlags(base, model string, effort route.Effort) []string {
 		"-m", model,
 	}
 	if effort != "" {
-		flags = append(flags, "-c", "model_reasoning_effort="+strconv.Quote(effortFlag(effort)))
+		flags = append(flags, "-c", "model_reasoning_effort="+strconv.Quote(effort.VendorFlag()))
 	}
 	return flags
 }
@@ -742,7 +743,7 @@ func opencodeWiring(r route.Resolved, a Access, t Target, parent []string) (wiri
 		return wiring{}, err
 	}
 	w := wiring{vars: []envVar{{"OPENCODE_CONFIG_CONTENT", cfg}, {DispatchTokenEnv, a.Token}}}
-	if !t.HostServer && !hasFlag(t.Args, "--standalone") && !hasFlag(t.Args, "--server") {
+	if !t.HostServer && !HasFlag(t.Args, "--standalone") && !HasFlag(t.Args, "--server") {
 		w.flags = append(w.flags, "--standalone")
 	}
 	return w, nil
@@ -814,13 +815,14 @@ func OpencodePoolConfig(base string, models []string) (string, error) {
 }
 
 func appendAgySettingsFlag(flags []string, settingsJSON string, passthrough []string) []string {
-	if strings.TrimSpace(settingsJSON) == "" || hasFlag(passthrough, "--settings") {
+	if strings.TrimSpace(settingsJSON) == "" || HasFlag(passthrough, "--settings") {
 		return flags
 	}
 	return append(flags, "--settings", settingsJSON)
 }
 
-func hasFlag(args []string, name string) bool {
+// HasFlag reports whether args carry the flag name, alone or as name=value.
+func HasFlag(args []string, name string) bool {
 	for _, a := range args {
 		if a == name || strings.HasPrefix(a, name+"=") {
 			return true
@@ -851,14 +853,6 @@ func agyNativeModel(model string) string {
 // agySupportsEffort reports false for built-in picker labels that reject --effort (Orchestrator or baked tiers).
 func agySupportsEffort(modelFlag string) bool {
 	return modelFlag == "" || (!strings.HasPrefix(modelFlag, "Orchestrator (") && !strings.HasSuffix(modelFlag, ")"))
-}
-
-// effortFlag renders an effort for the vendors that have no minimal, which becomes low; Copilot takes it as it is.
-func effortFlag(effort route.Effort) string {
-	if effort == route.EffortMinimal {
-		return string(route.EffortLow)
-	}
-	return string(effort)
 }
 
 func envLookup(env []string, key string) string {

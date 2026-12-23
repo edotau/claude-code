@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -62,12 +63,12 @@ func catalogSummary(prefix string, c dbCatalog) string {
 
 func dropStaleTriggersAndIndexes(live, target dbCatalog, dropAllTriggers bool) []string {
 	var out []string
-	for _, name := range sortedKeys(live.Triggers) {
+	for _, name := range slices.Sorted(maps.Keys(live.Triggers)) {
 		if want, ok := target.Triggers[name]; dropAllTriggers || !ok || want.NormSQL != live.Triggers[name].NormSQL {
 			out = append(out, "DROP TRIGGER IF EXISTS "+quoteIdent(name))
 		}
 	}
-	for _, name := range sortedKeys(live.Indexes) {
+	for _, name := range slices.Sorted(maps.Keys(live.Indexes)) {
 		if want, ok := target.Indexes[name]; !ok || want.NormSQL != live.Indexes[name].NormSQL {
 			out = append(out, "DROP INDEX IF EXISTS "+quoteIdent(name))
 		}
@@ -78,12 +79,12 @@ func dropStaleTriggersAndIndexes(live, target dbCatalog, dropAllTriggers bool) [
 func dropRemovedTables(live, target dbCatalog) ([]string, bool) {
 	var out []string
 	needsFK := false
-	for _, name := range sortedKeys(live.VirtualTables) {
+	for _, name := range slices.Sorted(maps.Keys(live.VirtualTables)) {
 		if _, ok := target.VirtualTables[name]; !ok {
 			out = append(out, "DROP TABLE "+quoteIdent(name))
 		}
 	}
-	for _, name := range sortedKeys(live.Tables) {
+	for _, name := range slices.Sorted(maps.Keys(live.Tables)) {
 		if _, ok := target.Tables[name]; !ok {
 			out = append(out, "DROP TABLE "+quoteIdent(name))
 			needsFK = true
@@ -94,7 +95,7 @@ func dropRemovedTables(live, target dbCatalog) ([]string, bool) {
 
 func diffVirtualTables(live, target dbCatalog) ([]string, []string, error) {
 	var out, ftsRebuilds []string
-	for _, name := range sortedKeys(target.VirtualTables) {
+	for _, name := range slices.Sorted(maps.Keys(target.VirtualTables)) {
 		want := target.VirtualTables[name]
 		have, ok := live.VirtualTables[name]
 		if !ok {
@@ -155,7 +156,7 @@ func rebuildVirtualTableStmts(have, want vtabInfo) ([]string, string, error) {
 func diffNormalTables(live, target dbCatalog, rebuilt map[string]bool) ([]string, bool, error) {
 	var out []string
 	needsFKOff := false
-	for _, name := range sortedKeys(target.Tables) {
+	for _, name := range slices.Sorted(maps.Keys(target.Tables)) {
 		want := target.Tables[name]
 		have, ok := live.Tables[name]
 		if !ok {
@@ -182,14 +183,14 @@ func diffNormalTables(live, target dbCatalog, rebuilt map[string]bool) ([]string
 
 func createIndexesAndTriggers(live, target dbCatalog, rebuilt map[string]bool, recreateAllTriggers bool) []string {
 	var out []string
-	for _, name := range sortedKeys(target.Indexes) {
+	for _, name := range slices.Sorted(maps.Keys(target.Indexes)) {
 		want := target.Indexes[name]
 		have, ok := live.Indexes[name]
 		if !ok || have.NormSQL != want.NormSQL || rebuilt[want.Table] {
 			out = append(out, want.RawSQL)
 		}
 	}
-	for _, name := range sortedKeys(target.Triggers) {
+	for _, name := range slices.Sorted(maps.Keys(target.Triggers)) {
 		want := target.Triggers[name]
 		have, ok := live.Triggers[name]
 		if recreateAllTriggers || !ok || have.NormSQL != want.NormSQL {
@@ -380,22 +381,22 @@ func verifyPlanInMemory(ctx context.Context, live, target dbCatalog, plan driftP
 	if _, err := mem.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
 		return err
 	}
-	for _, name := range sortedKeys(live.Tables) {
+	for _, name := range slices.Sorted(maps.Keys(live.Tables)) {
 		if _, err := mem.ExecContext(ctx, live.Tables[name].RawSQL); err != nil {
 			return fmt.Errorf("sqlite: dry-run seed table %s: %w", name, err)
 		}
 	}
-	for _, name := range sortedKeys(live.VirtualTables) {
+	for _, name := range slices.Sorted(maps.Keys(live.VirtualTables)) {
 		if _, err := mem.ExecContext(ctx, live.VirtualTables[name].RawSQL); err != nil {
 			return fmt.Errorf("sqlite: dry-run seed vtab %s: %w", name, err)
 		}
 	}
-	for _, name := range sortedKeys(live.Indexes) {
+	for _, name := range slices.Sorted(maps.Keys(live.Indexes)) {
 		if _, err := mem.ExecContext(ctx, live.Indexes[name].RawSQL); err != nil {
 			return fmt.Errorf("sqlite: dry-run seed index %s: %w", name, err)
 		}
 	}
-	for _, name := range sortedKeys(live.Triggers) {
+	for _, name := range slices.Sorted(maps.Keys(live.Triggers)) {
 		if _, err := mem.ExecContext(ctx, live.Triggers[name].RawSQL); err != nil {
 			return fmt.Errorf("sqlite: dry-run seed trigger %s: %w", name, err)
 		}
@@ -418,13 +419,4 @@ func verifyPlanInMemory(ctx context.Context, live, target dbCatalog, plan driftP
 		return fmt.Errorf("sqlite: dry-run left %d unresolved drift statement(s)", len(rem.Statements))
 	}
 	return nil
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
 }

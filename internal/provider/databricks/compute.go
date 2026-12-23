@@ -2,6 +2,7 @@ package databricks
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -230,7 +231,7 @@ func (c apiClient) waitRun(ctx context.Context, res RunResult, interval time.Dur
 	res.Output, res.Error, res.ErrorTrace = out.NotebookOutput.Result, out.Error, out.ErrorTrace
 	if res.ResultState != "SUCCESS" {
 		return res, fmt.Errorf("databricks: run %d ended %s/%s: %s", res.RunID,
-			res.LifeCycleState, res.ResultState, firstNonEmpty(res.Error, run.State.StateMessage, "no error text"))
+			res.LifeCycleState, res.ResultState, cmp.Or(res.Error, run.State.StateMessage, "no error text"))
 	}
 	if outErr != nil {
 		return res, outErr

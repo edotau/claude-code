@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/edotau/claude-code/internal/core/loss"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
 func testEnv(t *testing.T) Env {
@@ -124,7 +125,7 @@ func TestClaudeToAntigravityPlanApplyRollback(t *testing.T) {
 	if err := Rollback(res.BackupDir); err != nil {
 		t.Fatalf("Rollback failed: %v", err)
 	}
-	if fileExists(filepath.Join(pluginDir, "plugin.json")) {
+	if fsx.FileExists(filepath.Join(pluginDir, "plugin.json")) {
 		t.Fatal("expected plugin.json removed after rollback")
 	}
 }

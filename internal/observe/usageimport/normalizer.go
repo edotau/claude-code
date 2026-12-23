@@ -103,6 +103,37 @@ func discoverRoot(ctx context.Context, root string, keep func(rel string, d fs.D
 	return found, walkErr
 }
 
+// parseDocument reads a whole JSON document as one record, or hands a malformed one to asLines.
+func parseDocument(
+	ctx context.Context, path string,
+	record func(session string, doc []byte) (rows []meter.UsageRow, handled, malformed bool),
+	asLines func() (ParseResult, error),
+) (ParseResult, error) {
+	if err := ctx.Err(); err != nil {
+		return ParseResult{}, err
+	}
+	file, info, err := openAndStat(path)
+	if err != nil {
+		return ParseResult{}, err
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, maxLineBytes))
+	if err != nil {
+		return ParseResult{}, err
+	}
+	res := ParseResult{NextOffset: info.Size(), MtimeNS: info.ModTime().UnixNano()}
+	doc := bytes.TrimSpace(data)
+	if len(doc) == 0 {
+		return res, nil
+	}
+	rows, _, malformed := record(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), doc)
+	if malformed {
+		return asLines()
+	}
+	res.Rows = rows
+	return res, nil
+}
+
 // parseJSONLFile scans lines from fromOffset (0 if out of range); replay feeds earlier lines to fn unreported.
 func parseJSONLFile(
 	ctx context.Context,

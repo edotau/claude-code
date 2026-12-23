@@ -26,3 +26,15 @@ func SHA256File(path string) (digest string, err error) {
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
+
+// FileExists reports whether path resolves to something other than a directory.
+func FileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+// DirExists reports whether path resolves to a directory.
+func DirExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}

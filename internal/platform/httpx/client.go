@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -19,26 +20,27 @@ type ProxyOptions struct {
 	InactivityTimeout time.Duration
 }
 
-// Apply overlays non-zero ProxyOptions onto opts and returns the updated copy.
-func (p ProxyOptions) Apply(opts Options) Options {
-	if p.ProxyURL != "" {
-		opts.ProxyURL = p.ProxyURL
+// EnvProxy reads the proxy variables; a tailnet exit goes direct, and caBundle counts only when it is a file.
+func EnvProxy(caBundle string) ProxyOptions {
+	opts := ProxyOptions{NoProxy: firstEnv("NO_PROXY", "no_proxy")}
+	if info, err := os.Stat(caBundle); err == nil && !info.IsDir() {
+		opts.CABundlePath = caBundle
 	}
-	if p.NoProxy != "" {
-		opts.NoProxy = p.NoProxy
-	}
-	if p.CABundlePath != "" {
-		opts.CABundlePath = p.CABundlePath
-	}
-	if p.InactivityTimeout > 0 {
-		opts.InactivityTimeout = p.InactivityTimeout
+	remote := firstEnv("CLAUDE_CODE_REMOTE_PROXY")
+	if !strings.EqualFold(remote, "tailnet_exit") {
+		opts.ProxyURL = cmp.Or(remote,
+			firstEnv("ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"))
 	}
 	return opts
 }
 
-// WithProxy returns a copy of opts overlaid with non-zero fields from p.
-func WithProxy(opts Options, p ProxyOptions) Options {
-	return p.Apply(opts)
+func firstEnv(keys ...string) string {
+	for _, key := range keys {
+		if val := strings.TrimSpace(os.Getenv(key)); val != "" {
+			return val
+		}
+	}
+	return ""
 }
 
 type Options struct {

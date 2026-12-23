@@ -31,21 +31,9 @@ func (e EndpointSpec) Merge(over EndpointSpec) EndpointSpec {
 	out.Host = cmp.Or(over.Host, out.Host)
 	out.BaseURL = cmp.Or(over.BaseURL, out.BaseURL)
 	out.HTTPVersion = cmp.Or(over.HTTPVersion, out.HTTPVersion)
-	out.WirePaths = out.mergeWirePaths(out.WirePaths, over.WirePaths)
-	out.HeadersAdd = stringMap(out.HeadersAdd).merge(over.HeadersAdd)
+	out.WirePaths = overlayMap[Wire, string](out.WirePaths).merge(over.WirePaths)
+	out.HeadersAdd = overlayMap[string, string](out.HeadersAdd).merge(over.HeadersAdd)
 	out.HeadersDrop = stringSlice(out.HeadersDrop).addUnique(over.HeadersDrop)
-	return out
-}
-
-func (EndpointSpec) mergeWirePaths(base, over map[Wire]string) map[Wire]string {
-	if len(base) == 0 && len(over) == 0 {
-		return nil
-	}
-	out := maps.Clone(base)
-	if out == nil {
-		out = make(map[Wire]string, len(over))
-	}
-	maps.Copy(out, over)
 	return out
 }
 
@@ -254,7 +242,7 @@ func (m ModelNamingSpec) Merge(over ModelNamingSpec) ModelNamingSpec {
 	out := m.Clone()
 	out.ServedTemplate = cmp.Or(over.ServedTemplate, out.ServedTemplate)
 	out.VersionSeparator = cmp.Or(over.VersionSeparator, out.VersionSeparator)
-	out.ModelWires = out.mergeWires(out.ModelWires, over.ModelWires)
+	out.ModelWires = overlayMap[string, Wire](out.ModelWires).merge(over.ModelWires)
 	return out
 }
 
@@ -390,7 +378,7 @@ func (b AgentBindingSpec) Merge(over AgentBindingSpec) AgentBindingSpec {
 		v := *over.ViaProxy
 		out.ViaProxy = &v
 	}
-	out.EnvSet = stringMap(out.EnvSet).merge(over.EnvSet)
+	out.EnvSet = overlayMap[string, string](out.EnvSet).merge(over.EnvSet)
 	out.EnvUnset = stringSlice(out.EnvUnset).addUnique(over.EnvUnset)
 	out.CLIFlags = stringSlice(out.CLIFlags).addUnique(over.CLIFlags)
 	out.Abilities = stringSlice(out.Abilities).addUnique(over.Abilities)
@@ -440,32 +428,6 @@ func (ModelNamingSpec) rewriteSep(prefix, id string, from, to byte) string {
 	return string(buf)
 }
 
-func (ModelNamingSpec) mergeWires(base, over map[string]Wire) map[string]Wire {
-	if len(base) == 0 && len(over) == 0 {
-		return nil
-	}
-	out := maps.Clone(base)
-	if out == nil {
-		out = make(map[string]Wire, len(over))
-	}
-	maps.Copy(out, over)
-	return out
-}
-
-type stringMap map[string]string
-
-func (base stringMap) merge(over map[string]string) map[string]string {
-	if len(base) == 0 && len(over) == 0 {
-		return nil
-	}
-	out := maps.Clone(map[string]string(base))
-	if out == nil {
-		out = make(map[string]string, len(over))
-	}
-	maps.Copy(out, over)
-	return out
-}
-
 type stringSlice []string
 
 func (base stringSlice) addUnique(extra []string) []string {
@@ -475,5 +437,21 @@ func (base stringSlice) addUnique(extra []string) []string {
 			out = append(out, s)
 		}
 	}
+	return out
+}
+
+// overlayMap is a map field that Merge overlays.
+type overlayMap[K comparable, V any] map[K]V
+
+// merge overlays over onto a copy of base; two empty maps give nil.
+func (base overlayMap[K, V]) merge(over map[K]V) map[K]V {
+	if len(base) == 0 && len(over) == 0 {
+		return nil
+	}
+	out := maps.Clone(map[K]V(base))
+	if out == nil {
+		out = make(map[K]V, len(over))
+	}
+	maps.Copy(out, over)
 	return out
 }

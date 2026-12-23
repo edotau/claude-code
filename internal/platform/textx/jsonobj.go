@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"iter"
 	"strings"
 )
@@ -188,3 +189,19 @@ func callObject(raw []byte) json.RawMessage {
 }
 
 func isLetter(c byte) bool { return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+
+// DecodeStrictJSON decodes the one value in raw into dst, rejecting unknown fields and anything after the value.
+func DecodeStrictJSON(raw []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err == nil {
+		return errors.New("unexpected trailing JSON content")
+	} else if !errors.Is(err, io.EOF) {
+		return fmt.Errorf("unexpected trailing JSON content: %w", err)
+	}
+	return nil
+}

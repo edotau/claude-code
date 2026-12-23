@@ -53,7 +53,7 @@ func (CheckMarkdownTool) Call(ctx context.Context, args map[string]any) (map[str
 		Paths      []string `json:"paths"`
 		MdsmithBin string   `json:"mdsmith_bin"`
 	}
-	if err := decodeAnalyzeArgs(ToolNameCheckMarkdown, args, &in); err != nil {
+	if err := capability.ToolCodec(ToolNameCheckMarkdown).DecodeArgs(args, &in); err != nil {
 		return nil, err
 	}
 	findings, err := CheckMarkdown(ctx, in.Root, in.Paths, in.MdsmithBin)
@@ -137,7 +137,7 @@ type benchArgs struct {
 
 func (t BenchTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
 	var in benchArgs
-	if err := decodeAnalyzeArgs(ToolNameBench, args, &in); err != nil {
+	if err := capability.ToolCodec(ToolNameBench).DecodeArgs(args, &in); err != nil {
 		return nil, err
 	}
 	timeout, err := parseToolDuration(ToolNameBench, "timeout", in.Timeout)
@@ -162,7 +162,7 @@ func (t BenchTool) Call(ctx context.Context, args map[string]any) (map[string]an
 	if err != nil {
 		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: ToolNameBench, Message: err.Error(), Inner: err}
 	}
-	return encodeAnalyzeStruct(ToolNameBench, rep)
+	return capability.ToolCodec(ToolNameBench).EncodeResult(rep)
 }
 
 func parseToolDuration(tool, key, raw string) (time.Duration, error) {
@@ -222,7 +222,7 @@ func (VerifyTool) Call(ctx context.Context, args map[string]any) (map[string]any
 		AllowRegression bool          `json:"allow_regression"`
 		Timeout         string        `json:"timeout"`
 	}
-	if err := decodeAnalyzeArgs(ToolNameVerify, args, &in); err != nil {
+	if err := capability.ToolCodec(ToolNameVerify).DecodeArgs(args, &in); err != nil {
 		return nil, err
 	}
 	timeout, err := parseToolDuration(ToolNameVerify, "timeout", in.Timeout)
@@ -246,7 +246,7 @@ func (VerifyTool) Call(ctx context.Context, args map[string]any) (map[string]any
 	if err != nil {
 		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: ToolNameVerify, Message: err.Error(), Inner: err}
 	}
-	return encodeAnalyzeStruct(ToolNameVerify, rep)
+	return capability.ToolCodec(ToolNameVerify).EncodeResult(rep)
 }
 
 // ScanCommentsTool adapts ScanComments to capability.FunctionTool.
@@ -266,15 +266,7 @@ func (ScanCommentsTool) Spec() capability.ToolSpec {
 	}
 }
 
-func (ScanCommentsTool) InputSchema() map[string]any {
-	return map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"root":  map[string]any{"type": "string", "description": "repository root directory"},
-			"paths": map[string]any{"description": "target files or directories (string or array)"},
-		},
-	}
-}
+func (ScanCommentsTool) InputSchema() map[string]any { return commentScanSchema() }
 
 func (ScanCommentsTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
 	return callCommentScanTool(ctx, ToolNameScanComments, args, false)
@@ -297,7 +289,13 @@ func (CheckCommentsTool) Spec() capability.ToolSpec {
 	}
 }
 
-func (CheckCommentsTool) InputSchema() map[string]any {
+func (CheckCommentsTool) InputSchema() map[string]any { return commentScanSchema() }
+
+func (CheckCommentsTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
+	return callCommentScanTool(ctx, ToolNameCheckComments, args, true)
+}
+
+func commentScanSchema() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -307,16 +305,12 @@ func (CheckCommentsTool) InputSchema() map[string]any {
 	}
 }
 
-func (CheckCommentsTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
-	return callCommentScanTool(ctx, ToolNameCheckComments, args, true)
-}
-
 func callCommentScanTool(ctx context.Context, tool string, args map[string]any, violationsOnly bool) (map[string]any, error) {
 	var in struct {
 		Root  string        `json:"root"`
 		Paths stringOrSlice `json:"paths"`
 	}
-	if err := decodeAnalyzeArgs(tool, args, &in); err != nil {
+	if err := capability.ToolCodec(tool).DecodeArgs(args, &in); err != nil {
 		return nil, err
 	}
 	opts := CommentScanOptions{Root: in.Root, Paths: in.Paths}
@@ -332,7 +326,7 @@ func callCommentScanTool(ctx context.Context, tool string, args map[string]any, 
 	if err != nil {
 		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: tool, Message: err.Error(), Inner: err}
 	}
-	return encodeAnalyzeStruct(tool, rep)
+	return capability.ToolCodec(tool).EncodeResult(rep)
 }
 
 type stringOrSlice []string
@@ -353,35 +347,9 @@ func (s *stringOrSlice) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func decodeAnalyzeArgs(tool string, args map[string]any, dst any) error {
-	if len(args) == 0 {
-		return nil
-	}
-	raw, err := json.Marshal(args)
-	if err != nil {
-		return &capability.ToolError{Code: capability.ErrInvalidArgs, Tool: tool, Message: "encode args", Inner: err}
-	}
-	if err := json.Unmarshal(raw, dst); err != nil {
-		return &capability.ToolError{Code: capability.ErrInvalidArgs, Tool: tool, Message: "decode args", Inner: err}
-	}
-	return nil
-}
-
 func encodeAnalyzeFindings(tool string, findings []Finding) (map[string]any, error) {
 	if findings == nil {
 		findings = []Finding{}
 	}
-	return encodeAnalyzeStruct(tool, map[string]any{"count": len(findings), "findings": findings})
-}
-
-func encodeAnalyzeStruct(tool string, val any) (map[string]any, error) {
-	raw, err := json.Marshal(val)
-	if err != nil {
-		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: tool, Message: "encode output", Inner: err}
-	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, &capability.ToolError{Code: capability.ErrExecute, Tool: tool, Message: "decode output", Inner: err}
-	}
-	return out, nil
+	return capability.ToolCodec(tool).EncodeResult(map[string]any{"count": len(findings), "findings": findings})
 }

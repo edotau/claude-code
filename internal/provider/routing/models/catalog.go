@@ -3,18 +3,15 @@ package models
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"sync"
 
-	"github.com/google/jsonschema-go/jsonschema"
-
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 // ModelMeta holds static limits and endpoint quirks of one model; zero limits mean unknown, never unlimited.
@@ -79,19 +76,6 @@ type catalogDocument struct {
 	CLIAliases []CLIAlias               `json:"cli_aliases,omitempty"`
 }
 
-// SchemaJSON renders the JSON Schema for model catalog documents via google/jsonschema-go.
-func SchemaJSON() ([]byte, error) {
-	s, err := jsonschema.For[catalogDocument](nil)
-	if err != nil {
-		return nil, fmt.Errorf("model catalog: build schema: %w", err)
-	}
-	raw, err := json.MarshalIndent(s, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("model catalog: marshal schema: %w", err)
-	}
-	return append(raw, '\n'), nil
-}
-
 // LoadJSON accepts an array or a versioned {schema, models, aliases} document, rejecting unknown fields.
 func LoadJSON(raw []byte) (*Catalog, error) {
 	doc, err := decodeCatalog(raw)
@@ -124,9 +108,9 @@ func decodeCatalog(raw []byte) (catalogDocument, error) {
 	}
 	var err error
 	if raw[0] == '[' {
-		err = decodeStrictJSON(raw, &doc.Models)
+		err = textx.DecodeStrictJSON(raw, &doc.Models)
 	} else {
-		err = decodeStrictJSON(raw, &doc)
+		err = textx.DecodeStrictJSON(raw, &doc)
 	}
 	if err != nil {
 		return doc, fmt.Errorf("model catalog: %w", err)
@@ -135,19 +119,6 @@ func decodeCatalog(raw []byte) (catalogDocument, error) {
 		return doc, fmt.Errorf("model catalog: unsupported schema %d", doc.Schema)
 	}
 	return doc, nil
-}
-
-func decodeStrictJSON(raw []byte, dst any) error {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return err
-	}
-	var trailing any
-	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return errors.New("unexpected trailing JSON content")
-	}
-	return nil
 }
 
 func validateMeta(row ModelMeta) error {

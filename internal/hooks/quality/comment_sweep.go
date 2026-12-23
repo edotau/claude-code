@@ -119,7 +119,7 @@ func (h *handler) drainDocSweepStop(ctx context.Context, session string) []strin
 	if h.err != nil || h.root == "" {
 		return nil
 	}
-	rels := drainDocSweepPaths(h.docSweepDir(session))
+	rels := drainQueued(h.docSweepDir(session))
 	if len(rels) == 0 {
 		return nil
 	}
@@ -135,7 +135,8 @@ func (h *handler) drainDocSweepStop(ctx context.Context, session string) []strin
 		len(rep.Violations), len(rep.DirtyFiles))}
 }
 
-func drainDocSweepPaths(dir string) []string {
+// drainQueued claims and clears the paths queued under dir.
+func drainQueued(dir string) []string {
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) == 0 {
 		return nil

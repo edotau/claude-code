@@ -21,7 +21,7 @@ func Discover(env Env, opts Options) (Inventory, error) {
 	var inv Inventory
 	for _, v := range AllVendors() {
 		dir := env.vendorDir(v)
-		if !dirExists(dir) && (v != VendorVSCode || env.WorkspaceDir == "") {
+		if !fsx.DirExists(dir) && (v != VendorVSCode || env.WorkspaceDir == "") {
 			continue
 		}
 		b, _, err := ReadVendor(env, v, opts)

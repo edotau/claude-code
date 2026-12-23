@@ -235,12 +235,3 @@ func registryProfile(reg *registry.Registry, name string) (registry.ProviderSpec
 func normalizeHost(raw string) string {
 	return NormalizeWorkspaceHost(raw)
 }
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
-}

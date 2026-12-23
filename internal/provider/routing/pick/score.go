@@ -185,7 +185,7 @@ func servedHealth(e reach.ReachEntry, login route.LoginID, served map[route.Logi
 		if m.Ready {
 			readyCount++
 		}
-		if !servedMatches(e.Provider, m.ID, e.Model) && m.Served != e.Model {
+		if !e.Provider.Serves(m.ID, e.Model) && m.Served != e.Model {
 			continue
 		}
 		if !m.Chat() {
@@ -207,20 +207,9 @@ func servedHealth(e reach.ReachEntry, login route.LoginID, served map[route.Logi
 	return "unserved", fmt.Sprintf("model %q is not listed on %s", e.Model, login)
 }
 
-func servedMatches(provider route.ProviderID, servedID, model route.ModelID) bool {
-	if servedID == model {
-		return true
-	}
-	if !provider.IsDatabricksWorkspace() {
-		return false
-	}
-	plain := strings.TrimPrefix(strings.TrimPrefix(string(servedID), "databricks-"), "system.ai.")
-	return plain == string(model)
-}
-
 func hasReadyServed(provider route.ProviderID, listing []reach.ServedModel, model route.ModelID) bool {
 	for _, m := range listing {
-		if m.Ready && (servedMatches(provider, m.ID, model) || m.Served == model) {
+		if m.Ready && (provider.Serves(m.ID, model) || m.Served == model) {
 			return true
 		}
 	}
@@ -401,7 +390,7 @@ func (p *planner) modelFamily(provider route.ProviderID, profile route.ProfileID
 	}
 	if provider != "" && profile != "" {
 		for _, sm := range p.in.Inventory.Served[provider.Login(profile)] {
-			if servedMatches(provider, sm.ID, model) && sm.Family != "" {
+			if provider.Serves(sm.ID, model) && sm.Family != "" {
 				return sm.Family
 			}
 		}

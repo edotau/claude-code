@@ -6,16 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"slices"
 	"sync"
 
-	"github.com/google/jsonschema-go/jsonschema"
-
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/store/vault"
 )
 
@@ -140,19 +138,6 @@ func toCanonicalProfile(p ProfileSpec) canonicalProfile {
 	}
 }
 
-// SchemaJSON renders the JSON Schema for canonical provider documents via google/jsonschema-go.
-func SchemaJSON() ([]byte, error) {
-	s, err := jsonschema.For[canonicalDocument](nil)
-	if err != nil {
-		return nil, fmt.Errorf("registry: build schema: %w", err)
-	}
-	raw, err := json.MarshalIndent(s, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("registry: marshal schema: %w", err)
-	}
-	return append(raw, '\n'), nil
-}
-
 // Load merges the defaults with the overlay; empty defaults use the built-in table, empty overlay means none.
 func Load(defaultsJSON, overlayJSON []byte) (*Registry, error) {
 	defaults := builtinDefaults()
@@ -211,7 +196,7 @@ func LoadFromVault(defaultsJSON []byte, store *vault.Store) (*Registry, error) {
 
 func decode(label string, raw []byte) ([]ProviderSpec, error) {
 	var doc document
-	if err := unmarshalStrict(raw, &doc); err != nil {
+	if err := textx.DecodeStrictJSON(raw, &doc); err != nil {
 		return nil, fmt.Errorf("registry: decode %s: %w", label, err)
 	}
 	if doc.Schema != 0 && doc.Schema != SchemaVersion {
@@ -243,7 +228,7 @@ func decodeRows(raw json.RawMessage) ([]ProviderSpec, error) {
 	}
 	if raw[0] == '[' {
 		var wire []wireProvider
-		if err := unmarshalStrict(raw, &wire); err != nil {
+		if err := textx.DecodeStrictJSON(raw, &wire); err != nil {
 			return nil, err
 		}
 		return convertWireRows(wire)
@@ -252,7 +237,7 @@ func decodeRows(raw json.RawMessage) ([]ProviderSpec, error) {
 		return nil, errors.New("want a list of rows or an object keyed by provider id")
 	}
 	var keyed map[route.ProviderID]wireProvider
-	if err := unmarshalStrict(raw, &keyed); err != nil {
+	if err := textx.DecodeStrictJSON(raw, &keyed); err != nil {
 		return nil, err
 	}
 	rows := make([]ProviderSpec, 0, len(keyed))
@@ -423,7 +408,7 @@ func decodeAuthField(raw json.RawMessage, extra wireAuthSpec) (reach.AuthKind, r
 	}
 	if raw[0] == '{' {
 		var spec wireAuthSpec
-		if err := unmarshalStrict(raw, &spec); err != nil {
+		if err := textx.DecodeStrictJSON(raw, &spec); err != nil {
 			return "", route.AuthSpec{}, fmt.Errorf("auth: %w", err)
 		}
 		merged := spec.toAuthSpec().Merge(ex)
@@ -441,36 +426,20 @@ func decodeProfileAgents(
 	}
 	if raw[0] == '[' {
 		var list []route.AgentID
-		if err := unmarshalStrict(raw, &list); err != nil {
+		if err := textx.DecodeStrictJSON(raw, &list); err != nil {
 			return nil, nil, fmt.Errorf("agents: %w", err)
 		}
 		return list, extra, nil
 	}
 	if raw[0] == '{' {
 		var m map[route.AgentID]route.AgentBindingSpec
-		if err := unmarshalStrict(raw, &m); err != nil {
+		if err := textx.DecodeStrictJSON(raw, &m); err != nil {
 			return nil, nil, fmt.Errorf("agents: %w", err)
 		}
 		maps.Copy(m, extra)
 		return nil, m, nil
 	}
 	return nil, nil, errors.New("agents must be a list or agent-binding map")
-}
-
-func unmarshalStrict(raw []byte, dst any) error {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return err
-	}
-	var trailing any
-	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
-		if err == nil {
-			return errors.New("unexpected trailing JSON content")
-		}
-		return fmt.Errorf("unexpected trailing JSON content: %w", err)
-	}
-	return nil
 }
 
 // normalize stamps each profile with its key/parent and syncs uniform structs with legacy flat fields.

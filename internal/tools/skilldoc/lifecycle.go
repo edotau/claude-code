@@ -3,12 +3,12 @@ package skilldoc
 import (
 	"bytes"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
 
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
@@ -82,16 +82,11 @@ func (l *Lifecycle) Validate(path string, known func(workflow string) bool) []Fi
 func KnownWorkflow(root string, verb func(words []string) bool) func(workflow string) bool {
 	return func(workflow string) bool {
 		if name, ok := strings.CutPrefix(workflow, "agent:"); ok {
-			return filepath.Base(name) == name && name != "." && fileExists(filepath.Join(root, "agents", name+".md"))
+			return filepath.Base(name) == name && name != "." && fsx.FileExists(filepath.Join(root, "agents", name+".md"))
 		}
 		if path, ok := strings.CutPrefix(workflow, "verb:"); ok {
 			return verb != nil && verb(strings.Fields(path))
 		}
-		return textx.ValidSlug(workflow) && fileExists(filepath.Join(root, "skills", workflow, "SKILL.md"))
+		return textx.ValidSlug(workflow) && fsx.FileExists(filepath.Join(root, "skills", workflow, "SKILL.md"))
 	}
-}
-
-func fileExists(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && !info.IsDir()
 }

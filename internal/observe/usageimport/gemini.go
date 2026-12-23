@@ -1,10 +1,8 @@
 package usageimport
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"io/fs"
 	"path/filepath"
 	"slices"
@@ -61,7 +59,9 @@ func isGeminiTranscript(_ string, d fs.DirEntry) bool {
 // ParseFile parses a Gemini CLI JSONL or JSON session file.
 func (n *GeminiNormalizer) ParseFile(ctx context.Context, path string, fromOffset int64) (ParseResult, error) {
 	if strings.HasSuffix(strings.ToLower(path), ".json") {
-		return n.parseJSONOrJSONL(ctx, path, fromOffset)
+		return parseDocument(ctx, path, func(session string, doc []byte) ([]meter.UsageRow, bool, bool) {
+			return n.parseRecordBytes(path, "0", session, doc)
+		}, func() (ParseResult, error) { return n.parseGeminiJSONL(ctx, path, fromOffset) })
 	}
 	return n.parseGeminiJSONL(ctx, path, fromOffset)
 }
@@ -82,35 +82,6 @@ func brainSessionID(path, fallback string) string {
 		}
 	}
 	return fallback
-}
-
-// parseJSONOrJSONL reads a whole document, ignoring fromOffset, and falls back to JSONL when it is malformed.
-func (n *GeminiNormalizer) parseJSONOrJSONL(ctx context.Context, path string, fromOffset int64) (ParseResult, error) {
-	if err := ctx.Err(); err != nil {
-		return ParseResult{}, err
-	}
-	file, info, err := openAndStat(path)
-	if err != nil {
-		return ParseResult{}, err
-	}
-	defer func() { _ = file.Close() }()
-
-	size := info.Size()
-	mtimeNS := info.ModTime().UnixNano()
-	data, err := io.ReadAll(io.LimitReader(file, maxLineBytes))
-	if err != nil {
-		return ParseResult{}, err
-	}
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 {
-		return ParseResult{NextOffset: size, MtimeNS: mtimeNS}, nil
-	}
-	defaultSession := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	rows, _, malformed := n.parseRecordBytes(path, "0", defaultSession, trimmed)
-	if !malformed {
-		return ParseResult{Rows: rows, NextOffset: size, MtimeNS: mtimeNS}, nil
-	}
-	return n.parseGeminiJSONL(ctx, path, fromOffset)
 }
 
 type geminiRecord struct {
@@ -314,17 +285,19 @@ func hasGeminiMeta(m geminiMetadata) bool {
 }
 
 func usageFromGeminiMeta(m geminiMetadata) meter.Usage {
-	prompt := m.PromptTokenCount + m.ToolUsePromptTokenCount
-	cached := max(m.CachedContentTokenCount, 0)
-	in := prompt
-	if in >= cached && cached > 0 {
-		in -= cached
+	return geminiUsage(m.PromptTokenCount+m.ToolUsePromptTokenCount, m.CachedContentTokenCount, m.CandidatesTokenCount,
+		m.ThoughtsTokenCount)
+}
+
+// geminiUsage takes the cached part out of the prompt and counts thoughts as output.
+func geminiUsage(prompt, cached, candidates, thoughts int64) meter.Usage {
+	cached, thoughts = max(cached, 0), max(thoughts, 0)
+	if prompt >= cached {
+		prompt -= cached
 	}
-	thoughts := max(m.ThoughtsTokenCount, 0)
-	out := max(m.CandidatesTokenCount, 0) + thoughts
 	return meter.Usage{
-		InputTokens:     max(in, 0),
-		OutputTokens:    out,
+		InputTokens:     max(prompt, 0),
+		OutputTokens:    max(candidates, 0) + thoughts,
 		CacheReadTokens: cached,
 		ReasoningTokens: thoughts,
 		Requests:        1,
@@ -336,21 +309,7 @@ func hasGeminiTokens(t geminiTokens) bool {
 }
 
 func usageFromGeminiTokens(t geminiTokens) meter.Usage {
-	prompt := t.Input + t.Tool
-	cached := max(t.Cached, 0)
-	in := prompt
-	if in >= cached && cached > 0 {
-		in -= cached
-	}
-	thoughts := max(t.Thoughts, 0)
-	out := max(t.Output, 0) + thoughts
-	return meter.Usage{
-		InputTokens:     max(in, 0),
-		OutputTokens:    out,
-		CacheReadTokens: cached,
-		ReasoningTokens: thoughts,
-		Requests:        1,
-	}
+	return geminiUsage(t.Input+t.Tool, t.Cached, t.Output, t.Thoughts)
 }
 
 func hasGeminiAgy(u geminiAgyUsage) bool {

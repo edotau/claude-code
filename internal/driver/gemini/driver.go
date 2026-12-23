@@ -73,7 +73,7 @@ func Argv(spec subagents.LaunchSpec) []string {
 		modelFlag = agyModelFlag(spec)
 		argv = append(argv, "--model", modelFlag)
 	}
-	if effort := agyEffortFlag(spec.Route.Effort); effort != "" && agySupportsEffort(modelFlag) {
+	if effort := spec.Route.Effort.VendorFlag(); effort != "" && agySupportsEffort(modelFlag) {
 		argv = append(argv, "--effort", effort)
 	}
 	if spec.SessionID != "" {
@@ -108,18 +108,6 @@ func agySupportsEffort(modelFlag string) bool {
 		}
 	}
 	return true
-}
-
-// agyEffortFlag clamps minimal to low because agy accepts none|low|medium|high|xhigh|max.
-func agyEffortFlag(effort route.Effort) string {
-	switch effort {
-	case "":
-		return ""
-	case route.EffortMinimal:
-		return string(route.EffortLow)
-	default:
-		return string(effort)
-	}
 }
 
 // agyModelFlag maps catalog model IDs to direct single-model agy slugs when agy runs on its own sign-in.

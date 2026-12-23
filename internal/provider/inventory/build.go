@@ -168,7 +168,7 @@ func servedCheck(cell CellSpec, listing []reach.ServedModel, listed bool, model 
 		return false, ""
 	}
 	i := slices.IndexFunc(listing, func(m reach.ServedModel) bool {
-		return servedMatches(cell.Provider, m.ID, model) || m.Served == model
+		return cell.Provider.Serves(m.ID, model) || m.Served == model
 	})
 	if i < 0 {
 		return false, "not_listed: " + string(model) + " is not served on " + string(cell.loginOf())
@@ -181,17 +181,6 @@ func servedCheck(cell CellSpec, listing []reach.ServedModel, listed bool, model 
 		return false, ""
 	}
 	return false, "not_ready: " + string(model) + " state " + m.State
-}
-
-func servedMatches(provider route.ProviderID, servedID, model route.ModelID) bool {
-	if servedID == model {
-		return true
-	}
-	if !provider.IsDatabricksWorkspace() {
-		return false
-	}
-	plain := strings.TrimPrefix(strings.TrimPrefix(string(servedID), "databricks-"), "system.ai.")
-	return plain == string(model)
 }
 
 func cellReason(cell CellSpec, model route.ModelID, why string) reach.UnavailableReason {

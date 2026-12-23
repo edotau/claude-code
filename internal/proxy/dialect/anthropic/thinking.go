@@ -89,14 +89,7 @@ func (*Codec) FitParams(body []byte, mode route.ThinkingMode) ([]byte, loss.Repo
 		doc["tool_choice"] = json.RawMessage(`{"type":"auto"}`)
 		shared.Note(&rep, wire, "tool_choice", loss.Degraded, "model rejects forced tool use; sent as auto")
 	}
-	if rep.Empty() {
-		return body, rep
-	}
-	out, err := json.Marshal(doc)
-	if err != nil {
-		return body, loss.Report{}
-	}
-	return out, rep
+	return shared.Refit(body, doc, rep)
 }
 
 // FitSurface strips direct-only Anthropic fields (speed, thread, server code_execution) on serving/gateway surfaces.
@@ -121,14 +114,7 @@ func (*Codec) FitSurface(body []byte, surface route.Surface) ([]byte, loss.Repor
 	if rawTools, ok := doc["tools"]; ok {
 		fitSurfaceTools(doc, rawTools, &rep)
 	}
-	if rep.Empty() {
-		return body, rep
-	}
-	out, err := json.Marshal(doc)
-	if err != nil {
-		return body, loss.Report{}
-	}
-	return out, rep
+	return shared.Refit(body, doc, rep)
 }
 
 func needsSurfaceFit(body []byte) bool {

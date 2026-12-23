@@ -1,10 +1,8 @@
 package usageimport
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -61,7 +59,9 @@ func isOpencodeTranscript(_ string, d fs.DirEntry) bool {
 // ParseFile parses an OpenCode JSON or JSONL file starting at fromOffset.
 func (n *OpencodeNormalizer) ParseFile(ctx context.Context, path string, fromOffset int64) (ParseResult, error) {
 	if strings.HasSuffix(strings.ToLower(path), ".json") {
-		return n.parseJSONOrJSONL(ctx, path, fromOffset)
+		return parseDocument(ctx, path, func(session string, doc []byte) ([]meter.UsageRow, bool, bool) {
+			return n.parseRecordBytes(path, "0", session, doc)
+		}, func() (ParseResult, error) { return n.parseOpencodeJSONL(ctx, path, fromOffset) })
 	}
 	return n.parseOpencodeJSONL(ctx, path, fromOffset)
 }
@@ -71,35 +71,6 @@ func (n *OpencodeNormalizer) parseOpencodeJSONL(ctx context.Context, path string
 	return parseJSONLFile(ctx, path, fromOffset, false, func(lineOffset int64, line []byte) ([]meter.UsageRow, bool, bool) {
 		return n.parseRecordBytes(path, strconv.FormatInt(lineOffset, 10), defaultSession, line)
 	})
-}
-
-// parseJSONOrJSONL reads a whole document, ignoring fromOffset, and falls back to JSONL when it is malformed.
-func (n *OpencodeNormalizer) parseJSONOrJSONL(ctx context.Context, path string, fromOffset int64) (ParseResult, error) {
-	if err := ctx.Err(); err != nil {
-		return ParseResult{}, err
-	}
-	file, info, err := openAndStat(path)
-	if err != nil {
-		return ParseResult{}, err
-	}
-	defer func() { _ = file.Close() }()
-
-	size := info.Size()
-	mtimeNS := info.ModTime().UnixNano()
-	data, err := io.ReadAll(io.LimitReader(file, maxLineBytes))
-	if err != nil {
-		return ParseResult{}, err
-	}
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 {
-		return ParseResult{NextOffset: size, MtimeNS: mtimeNS}, nil
-	}
-	defaultSession := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	rows, _, malformed := n.parseRecordBytes(path, "0", defaultSession, trimmed)
-	if !malformed {
-		return ParseResult{Rows: rows, NextOffset: size, MtimeNS: mtimeNS}, nil
-	}
-	return n.parseOpencodeJSONL(ctx, path, fromOffset)
 }
 
 type opencodeRecord struct {

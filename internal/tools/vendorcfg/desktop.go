@@ -4,39 +4,8 @@ import "github.com/edotau/claude-code/internal/core/loss"
 
 // NewClaudeDesktop maps claude_desktop_config.json: mcpServers only, leaving desktop preferences untouched.
 func NewClaudeDesktop() Codec {
-	return treeCodec{
-		name:    "claude-desktop",
-		format:  FormatJSON,
-		managed: []string{"mcpServers"},
-		decode:  desktopDecode,
-		encode:  desktopEncode,
-	}
-}
-
-var desktopServers = serverShape{decode: desktopServerDecode, encode: desktopServerEncode}
-
-func desktopDecode(tree map[string]any) (Config, []loss.Loss) {
-	return Config{
-		MCPServers: decodeServers(obj(tree, "mcpServers"), desktopServers),
-	}, nil
-}
-
-func desktopEncode(tree map[string]any, cur, next Config) []loss.Loss {
-	var items []loss.Loss
-	if !equalish(cur.MCPServers, next.MCPServers) {
-		items = putServers(tree, []string{"mcpServers"}, next.MCPServers, desktopServers)
-	}
-	items = append(items, dropHooks(next, "claude desktop config carries no hooks")...)
-	return append(items, dropUnsupported(next,
-		note{"model", "claude desktop config carries no model key"},
-		note{"effort", "claude desktop config carries no reasoning effort"},
-		note{"provider", "claude desktop config carries no provider key"},
-		note{"base_url", "claude desktop config carries no base_url"},
-		note{"api_key_env", "claude desktop config carries no api_key_env"},
-		note{"plans_directory", "claude desktop config carries no plans directory"},
-		note{"env", "claude desktop config carries no top-level env block"},
-		note{"features", "claude desktop config carries no feature table"},
-	)...)
+	return mcpOnlyCodec("claude-desktop", FormatJSON, "mcpServers", "claude desktop config", "claude desktop config carries no hooks",
+		serverShape{decode: desktopServerDecode, encode: desktopServerEncode})
 }
 
 func desktopServerDecode(name string, m map[string]any) MCPServer {

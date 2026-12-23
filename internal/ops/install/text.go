@@ -223,7 +223,7 @@ func syncAntigravityMCP(o Options, home, bin string, dryRun bool) *Step {
 
 func syncCodexMCP(o Options, home, bin string, dryRun bool) *Step {
 	dir := paths.CodexHome()
-	if !dirExists(dir) {
+	if !fsx.DirExists(dir) {
 		return nil
 	}
 	path := filepath.Join(dir, "config.toml")
@@ -323,7 +323,7 @@ func syncLocalHarnessLinks(home, binDir string, dryRun bool) []Step {
 
 func syncOneLocalShimLink(localBin, target, name string, createMissing, dryRun bool) *Step {
 	srcInfo, err := os.Stat(target)
-	if err != nil || srcInfo.IsDir() || !dirExists(localBin) {
+	if err != nil || srcInfo.IsDir() || !fsx.DirExists(localBin) {
 		return nil
 	}
 	linkPath := filepath.Join(localBin, name)
@@ -400,7 +400,7 @@ func syncAgyHubLink(home string, dryRun bool) *Step {
 		return nil
 	}
 	localBin := filepath.Join(home, ".local", "bin")
-	if !dirExists(localBin) {
+	if !fsx.DirExists(localBin) {
 		return nil
 	}
 	linkPath := filepath.Join(localBin, "agy")

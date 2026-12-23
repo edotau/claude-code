@@ -73,28 +73,23 @@ func expectedDatabricks(configDir, stateDir string) (ExtensionResult, bool, erro
 
 // InspectExtensions checks symlink, .obsolete, and extensions.json status across every existing VS Code extensions dir.
 func InspectExtensions(home string, expected []ExtensionResult) ([]ExtensionHealth, error) {
-	if strings.TrimSpace(home) == "" {
-		return nil, errors.New("vscode: home directory is required")
-	}
-	var out []ExtensionHealth
-	for _, extDir := range existingExtensionDirs(home) {
-		rows, err := inspectDir(extDir, expected)
-		if err != nil {
-			return out, err
-		}
-		out = append(out, rows...)
-	}
-	return out, nil
+	return eachExtensionDir(home, expected, inspectDir)
 }
 
 // RepairExtensions restores symlinks, removes .obsolete flags, and updates extensions.json atomically.
 func RepairExtensions(home string, expected []ExtensionResult) ([]ExtensionHealth, error) {
+	return eachExtensionDir(home, expected, repairDir)
+}
+
+func eachExtensionDir(
+	home string, expected []ExtensionResult, visit func(string, []ExtensionResult) ([]ExtensionHealth, error),
+) ([]ExtensionHealth, error) {
 	if strings.TrimSpace(home) == "" {
 		return nil, errors.New("vscode: home directory is required")
 	}
 	var out []ExtensionHealth
 	for _, extDir := range existingExtensionDirs(home) {
-		rows, err := repairDir(extDir, expected)
+		rows, err := visit(extDir, expected)
 		if err != nil {
 			return out, err
 		}

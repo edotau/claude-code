@@ -203,11 +203,11 @@ func runIsolatedEditorProcess(
 	if extDir != "" {
 		args = append(args, "--extensions-dir="+extDir)
 	}
-	if !hasArgPrefix(flags, "--new-window") && !hasArgPrefix(flags, "-n") {
+	if !launch.HasFlag(flags, "--new-window") && !launch.HasFlag(flags, "-n") {
 		args = append(args, "--new-window")
 	}
 	base := strings.ToLower(filepath.Base(bin))
-	if (base == "code" || base == "antigravity-ide") && !hasArgPrefix(flags, "--wait") && !hasArgPrefix(flags, "-w") {
+	if (base == "code" || base == "antigravity-ide") && !launch.HasFlag(flags, "--wait") && !launch.HasFlag(flags, "-w") {
 		args = append(args, "--wait")
 	}
 	args = append(args, flags...)

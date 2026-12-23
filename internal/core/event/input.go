@@ -1,6 +1,9 @@
 package event
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // HookInput is a lenient hook JSON view: bad fields read as zero, unknown keys stay in Raw; no Source is a new session.
 type HookInput struct {
@@ -161,4 +164,13 @@ func (f hookFields) cwd() string {
 	}
 	path, _ := paths[0].(string)
 	return path
+}
+
+// WindowID names one context window: the session, or the session and agent for a subagent.
+func (in HookInput) WindowID() string {
+	sid := strings.TrimSpace(in.SessionID)
+	if agent := strings.TrimSpace(in.AgentID); sid != "" && agent != "" {
+		return sid + "-agent-" + agent
+	}
+	return sid
 }

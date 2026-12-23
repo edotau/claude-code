@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -99,7 +100,7 @@ func (e Env) userMCPPath(v Vendor, dir, pluginName string) string {
 		}
 		return filepath.Join(dir, "mcp_config.json")
 	case VendorOpencode:
-		if p := filepath.Join(dir, "opencode.jsonc"); fileExists(p) {
+		if p := filepath.Join(dir, "opencode.jsonc"); fsx.FileExists(p) {
 			return p
 		}
 		return filepath.Join(dir, "opencode.json")
@@ -245,20 +246,4 @@ func (e Env) scopedRulesDir(v Vendor, scope Scope, pluginName string) string {
 		return filepath.Join(dir, "instructions")
 	}
 	return ""
-}
-
-func dirExists(path string) bool {
-	if path == "" {
-		return false
-	}
-	info, err := os.Stat(path)
-	return err == nil && info.IsDir()
-}
-
-func fileExists(path string) bool {
-	if path == "" {
-		return false
-	}
-	info, err := os.Stat(path)
-	return err == nil && !info.IsDir()
 }

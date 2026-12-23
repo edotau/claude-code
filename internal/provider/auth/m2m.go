@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -97,7 +98,7 @@ func (a *Acquirer) m2mInputs(
 		if err != nil {
 			return m2mInputs{}, err
 		}
-		in.clientID = firstNonEmpty(id, optionString("client_id", profile.Options))
+		in.clientID = cmp.Or(id, optionString("client_id", profile.Options))
 	}
 	secretNames := []string{
 		specSecretRef,
@@ -122,12 +123,12 @@ func (a *Acquirer) m2mFromConfig(
 	if err != nil {
 		return m2mInputs{}, err
 	}
-	name := firstNonEmpty(sourceSection, optionString("cli_profile", profile.Options), string(profile.ID))
+	name := cmp.Or(sourceSection, optionString("cli_profile", profile.Options), string(profile.ID))
 	section, _ := cfg.Section(name)
-	in.host = firstNonEmpty(in.host, normalizeHost(section.Host))
+	in.host = cmp.Or(in.host, normalizeHost(section.Host))
 	if in.clientID == "" || section.ClientID == "" || section.ClientID == in.clientID {
-		in.clientID = firstNonEmpty(in.clientID, section.ClientID)
-		in.secret = firstNonEmpty(in.secret, section.ClientSecret)
+		in.clientID = cmp.Or(in.clientID, section.ClientID)
+		in.secret = cmp.Or(in.secret, section.ClientSecret)
 	}
 	return in, in.complete()
 }
@@ -221,7 +222,7 @@ func (a *Acquirer) expiry(reply tokenReply) time.Time {
 
 // workspaceHost prefers the explicit workspace host, else the profile endpoint host or base URL.
 func workspaceHost(profile registry.ProfileSpec) string {
-	return firstNonEmpty(
+	return cmp.Or(
 		normalizeHost(profile.WorkspaceHost),
 		normalizeHost(profile.Endpoint.Host),
 		normalizeHost(profile.BaseURL),
@@ -243,13 +244,4 @@ func normalizeHost(raw string) string {
 		return ""
 	}
 	return strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
 }

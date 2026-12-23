@@ -269,3 +269,14 @@ func (id RouteID) Model() ModelID {
 	_, model, _ := strings.Cut(target, "/")
 	return ModelID(model)
 }
+
+// Serves reports whether served names model on this provider; workspaces add a databricks- or system.ai. prefix.
+func (id ProviderID) Serves(served, model ModelID) bool {
+	if served == model {
+		return true
+	}
+	if !id.IsDatabricksWorkspace() {
+		return false
+	}
+	return strings.TrimPrefix(strings.TrimPrefix(string(served), "databricks-"), "system.ai.") == string(model)
+}

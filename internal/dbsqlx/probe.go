@@ -77,28 +77,12 @@ func ollamaProbeBases() []string {
 }
 
 func probeOpenAIModels(ctx context.Context, client *http.Client, base string) (string, bool) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/models", nil)
-	if err != nil {
-		return "", false
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", false
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return "", false
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
-	if err != nil {
-		return "", false
-	}
 	var body struct {
 		Data []struct {
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	if json.Unmarshal(raw, &body) != nil || len(body.Data) == 0 {
+	if !getProbe(ctx, client, base+"/models", &body) || len(body.Data) == 0 {
 		return "", false
 	}
 	ids := make([]string, len(body.Data))
@@ -109,28 +93,12 @@ func probeOpenAIModels(ctx context.Context, client *http.Client, base string) (s
 }
 
 func probeOllamaTags(ctx context.Context, client *http.Client, base string) (string, bool) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/tags", nil)
-	if err != nil {
-		return "", false
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", false
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return "", false
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
-	if err != nil {
-		return "", false
-	}
 	var body struct {
 		Models []struct {
 			Name string `json:"name"`
 		} `json:"models"`
 	}
-	if json.Unmarshal(raw, &body) != nil || len(body.Models) == 0 {
+	if !getProbe(ctx, client, base+"/api/tags", &body) || len(body.Models) == 0 {
 		return "", false
 	}
 	ids := make([]string, len(body.Models))
@@ -138,6 +106,24 @@ func probeOllamaTags(ctx context.Context, client *http.Client, base string) (str
 		ids[i] = m.Name
 	}
 	return pickEmbedModel(ids)
+}
+
+// getProbe decodes a 200 reply of at most 256 KiB into dst and reports whether it could.
+func getProbe(ctx context.Context, client *http.Client, url string, dst any) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	return err == nil && json.Unmarshal(raw, dst) == nil
 }
 
 func pickEmbedModel(ids []string) (string, bool) {

@@ -59,7 +59,7 @@ func (h *handler) recallPrompt(ctx context.Context, in event.HookInput, repo str
 	if err != nil || len(res.Hits) == 0 {
 		return allow(), err
 	}
-	win := windowID(in)
+	win := in.WindowID()
 	res.Hits = capHits(h.screenPrompt(ctx, store, in, h.unseen(win, res.Hits)), h.opts.Limit)
 	return h.offer(win, "memory-recall", res, h.opts.MaxBytes)
 }
@@ -104,7 +104,7 @@ func (h *handler) onTool(ctx context.Context, in event.HookInput) (dec event.Hoo
 	if err != nil {
 		return allow(), err
 	}
-	win := windowID(in)
+	win := in.WindowID()
 	res.Hits = capHits(h.unseen(win, linked(res.Hits)), h.opts.Limit)
 	if len(res.Hits) == 0 {
 		return allow(), nil
@@ -147,7 +147,7 @@ func (h *handler) onSubagent(ctx context.Context, in event.HookInput) (dec event
 	if len(hits) == 0 {
 		return allow(), nil
 	}
-	win := windowID(in)
+	win := in.WindowID()
 	candidates := h.unseen(win, hits)
 	res.Hits = filterPromptHits(ctx, h.opts.Jev, in.Prompt, in.CWD, candidates)
 	return h.offer(win, "memory-recall", res, subagentBytes)
@@ -341,15 +341,6 @@ func (h *handler) markSeen(session string, hits []memo.RecallHit) error {
 		b.WriteByte('\n')
 	}
 	return fsx.AppendLine(h.seenFile(session), []byte(b.String()), 0o644)
-}
-
-// windowID isolates subagent recall-seen state from the parent session while keeping host sessions keyed by SessionID.
-func windowID(in event.HookInput) string {
-	sid := strings.TrimSpace(in.SessionID)
-	if agent := strings.TrimSpace(in.AgentID); sid != "" && agent != "" {
-		return sid + "-agent-" + agent
-	}
-	return sid
 }
 
 // safeName maps a session id to a file name; ids with other characters, or overlong ones, fall back to a hash.

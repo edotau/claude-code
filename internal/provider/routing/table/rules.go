@@ -3,16 +3,13 @@ package table
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
-
-	"github.com/google/jsonschema-go/jsonschema"
 
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 // TierEntry is one ordered candidate for a tier/pool; profiles come only from the closed inventory.
@@ -123,19 +120,6 @@ type tableDocument struct {
 	Subscription meter.SubscriptionPolicy `json:"subscription,omitzero"`
 }
 
-// SchemaJSON renders the JSON Schema for routing table documents via google/jsonschema-go.
-func SchemaJSON() ([]byte, error) {
-	s, err := jsonschema.For[tableDocument](nil)
-	if err != nil {
-		return nil, fmt.Errorf("routing table: build schema: %w", err)
-	}
-	raw, err := json.MarshalIndent(s, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("routing table: marshal schema: %w", err)
-	}
-	return append(raw, '\n'), nil
-}
-
 // LoadJSON reads {schema, pool, tiers, pins, fallbacks, runner_defaults, agent_pools, cursor}, rejecting unknown keys.
 func LoadJSON(raw []byte) (*Table, error) {
 	var doc tableDocument
@@ -143,7 +127,7 @@ func LoadJSON(raw []byte) (*Table, error) {
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return nil, errors.New("routing table must be a JSON object")
 	}
-	if err := decodeStrictTable(trimmed, &doc); err != nil {
+	if err := textx.DecodeStrictJSON(trimmed, &doc); err != nil {
 		return nil, fmt.Errorf("routing table: %w", err)
 	}
 	if doc.Schema != 0 && doc.Schema != 1 {
@@ -200,19 +184,6 @@ func validateSubscription(p meter.SubscriptionPolicy) error {
 	if p.HoldAt > 0 && p.LeafBelow > 0 && p.HoldAt < p.LeafBelow {
 		return fmt.Errorf("routing table: subscription.hold_at %g is below subscription.leaf_below %g; leaves must "+
 			"leave the subscription before it is held", p.HoldAt, p.LeafBelow)
-	}
-	return nil
-}
-
-func decodeStrictTable(raw []byte, dst any) error {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return err
-	}
-	var trailing any
-	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return errors.New("unexpected trailing JSON content")
 	}
 	return nil
 }

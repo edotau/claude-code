@@ -2,6 +2,7 @@ package capability
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/edotau/claude-code/internal/core/status"
@@ -109,4 +110,35 @@ func (e *ToolError) ErrorKind() status.ErrorKind {
 	default:
 		return status.ErrFatal
 	}
+}
+
+// ToolCodec converts between the loose objects of the tool it names and typed Go values.
+type ToolCodec string
+
+// DecodeArgs maps a tool call's loose arguments onto dst, reporting a mismatch as invalid arguments.
+func (t ToolCodec) DecodeArgs(args map[string]any, dst any) error {
+	if len(args) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return &ToolError{Code: ErrInvalidArgs, Tool: string(t), Message: "encode args", Inner: err}
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		return &ToolError{Code: ErrInvalidArgs, Tool: string(t), Message: "decode args", Inner: err}
+	}
+	return nil
+}
+
+// EncodeResult maps a typed tool result onto the loose object a FunctionTool returns.
+func (t ToolCodec) EncodeResult(val any) (map[string]any, error) {
+	raw, err := json.Marshal(val)
+	if err != nil {
+		return nil, &ToolError{Code: ErrExecute, Tool: string(t), Message: "encode result", Inner: err}
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, &ToolError{Code: ErrExecute, Tool: string(t), Message: "decode result", Inner: err}
+	}
+	return out, nil
 }

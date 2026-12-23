@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -97,7 +96,8 @@ func NewCaller(opts Options) (*Caller, error) {
 	}
 	http1 := opts.HTTP
 	if opts.HTTP == nil {
-		proxyOpts := defaultProxyOptions()
+		proxyOpts := httpx.EnvProxy(paths.CABundle())
+		proxyOpts.InactivityTimeout = defaultStreamTimeout
 		opts.HTTP = httpx.NewClient(httpx.Options{
 			ResponseHeaderTimeout: defaultStreamTimeout,
 			Proxy:                 proxyOpts,
@@ -115,44 +115,6 @@ func NewCaller(opts Options) (*Caller, error) {
 		http: httpx.WithSameOriginRedirects(opts.HTTP), http1: httpx.WithSameOriginRedirects(http1), creds: opts.Creds,
 		profiles: opts.Profiles, forget: opts.Forget, forgetAuth: opts.ForgetAuth, now: opts.Now,
 	}, nil
-}
-
-func defaultProxyOptions() httpx.ProxyOptions {
-	opts := httpx.ProxyOptions{
-		CABundlePath:      defaultCABundlePath(),
-		NoProxy:           firstEnv("NO_PROXY", "no_proxy"),
-		InactivityTimeout: defaultStreamTimeout,
-	}
-	remote := strings.TrimSpace(os.Getenv("CLAUDE_CODE_REMOTE_PROXY"))
-	if strings.EqualFold(remote, "tailnet_exit") {
-		return opts
-	}
-	opts.ProxyURL = cmp.Or(
-		remote,
-		firstEnv("ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"),
-	)
-	return opts
-}
-
-func defaultCABundlePath() string {
-	bundle := paths.CABundle()
-	if bundle == "" {
-		return ""
-	}
-	info, err := os.Stat(bundle)
-	if err != nil || info.IsDir() {
-		return ""
-	}
-	return bundle
-}
-
-func firstEnv(keys ...string) string {
-	for _, key := range keys {
-		if val := strings.TrimSpace(os.Getenv(key)); val != "" {
-			return val
-		}
-	}
-	return ""
 }
 
 // Do sends req; a non-2xx reply or transport failure returns a *CallError and no Response.

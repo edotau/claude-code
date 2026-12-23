@@ -85,11 +85,6 @@ func matchAgent(filter, target string) bool {
 	return filter == "all" || filter == target
 }
 
-func dirExists(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.IsDir()
-}
-
 func syncInstructions(o Options, root, home, filter string, dryRun bool) []Step {
 	src, err := os.ReadFile(filepath.Join(root, "CLAUDE.md"))
 	if err != nil {
@@ -116,7 +111,7 @@ func syncInstructions(o Options, root, home, filter string, dryRun bool) []Step 
 	}
 	var steps []Step
 	for _, t := range targets {
-		if !matchAgent(filter, t.agent) || !dirExists(t.dir) {
+		if !matchAgent(filter, t.agent) || !fsx.DirExists(t.dir) {
 			continue
 		}
 		steps = append(steps, writeProjectedFile(o, t.agent+"-rules", t.path, t.render(), dryRun))
@@ -125,7 +120,7 @@ func syncInstructions(o Options, root, home, filter string, dryRun bool) []Step 
 }
 func syncAntigravitySkillsManifest(o Options, home string, dryRun bool) *Step {
 	cfgDir := paths.AntigravityConfigDir()
-	if !dirExists(cfgDir) {
+	if !fsx.DirExists(cfgDir) {
 		return nil
 	}
 	path := filepath.Join(cfgDir, "skills.json")
@@ -204,7 +199,7 @@ type ruleManifest struct {
 
 func syncAntigravityRules(o Options, root, home string, dryRun bool) []Step {
 	cfgDir := paths.AntigravityConfigDir()
-	if !dirExists(cfgDir) {
+	if !fsx.DirExists(cfgDir) {
 		return nil
 	}
 	rulesDir := filepath.Join(root, "rules")
@@ -296,7 +291,7 @@ func syncSubagents(o Options, root, home, filter string, dryRun bool) []Step {
 	}
 	var steps []Step
 	for _, t := range targets {
-		if !matchAgent(filter, t.agent) || !dirExists(t.homeDir) {
+		if !matchAgent(filter, t.agent) || !fsx.DirExists(t.homeDir) {
 			continue
 		}
 		for _, e := range entries {
@@ -420,7 +415,7 @@ func syncGeminiCLIMCP(o Options, home, bin string, dryRun bool) *Step {
 
 func syncQwenMCP(o Options, home, bin string, dryRun bool) *Step {
 	dir := filepath.Join(home, ".qwen")
-	if !dirExists(dir) {
+	if !fsx.DirExists(dir) {
 		return nil
 	}
 	srv := map[string]any{"command": bin, "args": []string{"agents", "codemode", "--mcp"}}
@@ -429,7 +424,7 @@ func syncQwenMCP(o Options, home, bin string, dryRun bool) *Step {
 
 func syncPiMCP(o Options, bin string, dryRun bool) *Step {
 	dir := paths.PiDir()
-	if !dirExists(dir) {
+	if !fsx.DirExists(dir) {
 		return nil
 	}
 	srv := map[string]any{
@@ -461,7 +456,7 @@ func syncClaudeMCP(o Options, home, bin string, dryRun bool) *Step {
 
 func syncCopilotMCP(o Options, bin string, dryRun bool) *Step {
 	dir := paths.CopilotHome()
-	if !dirExists(dir) {
+	if !fsx.DirExists(dir) {
 		return nil
 	}
 	path := filepath.Join(dir, "mcp-config.json")
@@ -488,7 +483,7 @@ func syncCopilotMCP(o Options, bin string, dryRun bool) *Step {
 // opencodeConfigFile is OpenCode's global config: opencode.jsonc, or an existing opencode.json; "" without the dir.
 func opencodeConfigFile() string {
 	dir := paths.OpencodeConfigDir()
-	if !dirExists(dir) {
+	if !fsx.DirExists(dir) {
 		return ""
 	}
 	path := filepath.Join(dir, "opencode.jsonc")
@@ -530,7 +525,7 @@ func syncOpencodeMCP(o Options, bin string, dryRun bool) *Step {
 
 func syncAntigravityCLISettings(o Options, home, bin string, dryRun bool) *Step {
 	dir := filepath.Join(paths.GeminiDir(), "antigravity-cli")
-	if !dirExists(dir) {
+	if !fsx.DirExists(dir) {
 		return nil
 	}
 	srcRaw, err := assets.LayeredSettings(paths.ConfigDir())
@@ -560,7 +555,7 @@ func syncAntigravityCLISettings(o Options, home, bin string, dryRun bool) *Step 
 
 func syncCodexConfig(o Options, dryRun bool) *Step {
 	dir := paths.CodexHome()
-	if !dirExists(dir) {
+	if !fsx.DirExists(dir) {
 		return nil
 	}
 	path := filepath.Join(dir, "config.toml")
@@ -598,7 +593,7 @@ func syncCodexConfig(o Options, dryRun bool) *Step {
 
 func syncCodexHarnessRules(o Options, dryRun bool) *Step {
 	codexDir := paths.CodexHome()
-	if !dirExists(codexDir) {
+	if !fsx.DirExists(codexDir) {
 		return nil
 	}
 	srcRaw, err := assets.LayeredSettings(paths.ConfigDir())
@@ -620,7 +615,7 @@ func syncCodexHarnessRules(o Options, dryRun bool) *Step {
 
 func syncCopilotSafetySettings(o Options, bin string, dryRun bool) *Step {
 	copilotDir := paths.CopilotHome()
-	if !dirExists(copilotDir) {
+	if !fsx.DirExists(copilotDir) {
 		return nil
 	}
 	srcRaw, err := assets.LayeredSettings(paths.ConfigDir())
@@ -680,7 +675,7 @@ func syncCopilotPlanes(o Options, root, home, binDir, bin string, dryRun bool) [
 func syncCopilotInstructions(o Options, root string, dryRun bool) []Step {
 	home := paths.CopilotHome()
 	entries, err := os.ReadDir(filepath.Join(root, "rules"))
-	if !dirExists(home) || err != nil {
+	if !fsx.DirExists(home) || err != nil {
 		return nil
 	}
 	var manifest ruleManifest
@@ -809,7 +804,7 @@ func syncOpencodePlanes(o Options, root, home, binDir, bin string, dryRun bool) 
 // syncOpencodeCommands writes harness slash commands under $OPENCODE_CONFIG_DIR/commands/<name>.md.
 func syncOpencodeCommands(o Options, bin string, dryRun bool) []Step {
 	cfgDir := paths.OpencodeConfigDir()
-	if !dirExists(cfgDir) {
+	if !fsx.DirExists(cfgDir) {
 		return nil
 	}
 	dstDir := filepath.Join(cfgDir, "commands")
@@ -824,7 +819,7 @@ func syncOpencodeCommands(o Options, bin string, dryRun bool) []Step {
 // syncCopilotCommands writes explicit-only harness slash-command skills under $COPILOT_HOME/skills/<name>/SKILL.md.
 func syncCopilotCommands(o Options, bin string, dryRun bool) []Step {
 	home := paths.CopilotHome()
-	if !dirExists(home) {
+	if !fsx.DirExists(home) {
 		return nil
 	}
 	dstDir := filepath.Join(home, "skills")
@@ -840,7 +835,7 @@ func syncCopilotCommands(o Options, bin string, dryRun bool) []Step {
 // syncCodexCommands writes explicit-only harness slash-command skills under $CODEX_HOME/skills/<name>/.
 func syncCodexCommands(o Options, bin string, dryRun bool) []Step {
 	home := paths.CodexHome()
-	if !dirExists(home) {
+	if !fsx.DirExists(home) {
 		return nil
 	}
 	dstDir := filepath.Join(home, "skills")
@@ -917,7 +912,7 @@ func syncOpencodeFormatter(o Options, dryRun bool) *Step {
 func syncOpencodeCLI(o Options, root string, dryRun bool) *Step {
 	dir := paths.OpencodeConfigDir()
 	claude, err := assets.LayeredSettings(paths.ConfigDir())
-	if !dirExists(dir) || err != nil {
+	if !fsx.DirExists(dir) || err != nil {
 		return nil
 	}
 	theme, _ := os.ReadFile(filepath.Join(root, "theme", "opencode.json"))

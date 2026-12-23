@@ -43,26 +43,9 @@ func (h *handler) drainSurfaceReminders(session string) []string {
 	if !h.hasRules {
 		return nil
 	}
-	dir := h.surfaceDir(session)
-	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) == 0 {
+	rels := drainQueued(h.surfaceDir(session))
+	if len(rels) == 0 {
 		return nil
-	}
-	var rels []string
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), rowExt) {
-			continue
-		}
-		p := filepath.Join(dir, e.Name())
-		data, rerr := os.ReadFile(p)
-		_ = os.Remove(p)
-		if rerr != nil {
-			continue
-		}
-		var row queued
-		if json.Unmarshal(data, &row) == nil && row.Schema == queueSchema && row.Path != "" {
-			rels = append(rels, row.Path)
-		}
 	}
 	surfaces := layers.SurfacesFor(h.rules, rels)
 	if len(surfaces) == 0 {

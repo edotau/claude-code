@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/shell"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
@@ -73,7 +74,7 @@ func inspectSetupTarget(t setupTarget, home, binDir, cc string) []Step {
 		return []Step{{Name: t.name, Status: Skipped, Reason: "not installed or configured"}}
 	}
 	out := []Step{inspectSetupFile(t.name+" native", native, true)}
-	if !filepath.IsAbs(t.dir) || !dirExists(t.dir) {
+	if !filepath.IsAbs(t.dir) || !fsx.DirExists(t.dir) {
 		out = append(out, Step{Name: t.name + " config", Path: t.dir, Status: Failed,
 			Reason: "config directory is missing, disconnected or relative; projection cannot cover it"})
 	} else {

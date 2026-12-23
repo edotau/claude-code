@@ -10,39 +10,8 @@ import (
 
 // NewAntigravity maps Antigravity's mcp_config.json (global or plugin): mcpServers with variables and headers.
 func NewAntigravity() Codec {
-	return treeCodec{
-		name:    "antigravity",
-		format:  FormatJSON,
-		managed: []string{"mcpServers"},
-		decode:  antigravityDecode,
-		encode:  antigravityEncode,
-	}
-}
-
-var antigravityServers = serverShape{decode: antigravityServerDecode, encode: antigravityServerEncode}
-
-func antigravityDecode(tree map[string]any) (Config, []loss.Loss) {
-	return Config{
-		MCPServers: decodeServers(obj(tree, "mcpServers"), antigravityServers),
-	}, nil
-}
-
-func antigravityEncode(tree map[string]any, cur, next Config) []loss.Loss {
-	var items []loss.Loss
-	if !equalish(cur.MCPServers, next.MCPServers) {
-		items = putServers(tree, []string{"mcpServers"}, next.MCPServers, antigravityServers)
-	}
-	items = append(items, dropHooks(next, "antigravity hooks live in ~/.gemini/config/hooks.json")...)
-	return append(items, dropUnsupported(next,
-		note{"model", "antigravity mcp_config.json carries no model key"},
-		note{"effort", "antigravity mcp_config.json carries no reasoning effort"},
-		note{"provider", "antigravity mcp_config.json carries no provider key"},
-		note{"base_url", "antigravity mcp_config.json carries no base_url"},
-		note{"api_key_env", "antigravity mcp_config.json carries no api_key_env"},
-		note{"plans_directory", "antigravity mcp_config.json carries no plans directory"},
-		note{"env", "antigravity mcp_config.json carries no top-level env block"},
-		note{"features", "antigravity mcp_config.json carries no feature table"},
-	)...)
+	return mcpOnlyCodec("antigravity", FormatJSON, "mcpServers", "antigravity mcp_config.json", "antigravity hooks live in ~/.gemini/config/hooks.json",
+		serverShape{decode: antigravityServerDecode, encode: antigravityServerEncode})
 }
 
 func antigravityServerDecode(name string, m map[string]any) MCPServer {

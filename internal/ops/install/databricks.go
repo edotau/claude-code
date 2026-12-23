@@ -94,35 +94,12 @@ func SyncDesktopShim(o Options, binDir, bin string, dryRun bool) *Step {
 		return nil
 	}
 	target := filepath.Join(filepath.Clean(binDir), "desktop")
-	if info, err := os.Lstat(target); err == nil && (info.IsDir() || isCompiledBinary(target)) {
-		st := Kept
-		if dryRun {
-			st = Keep
-		}
-		return &Step{Name: "desktop-shim", Path: target, Status: st, Reason: "native desktop binary kept"}
+	if kept := keptNative("desktop", target, dryRun); kept != nil {
+		return kept
 	}
 	step := Step{Name: "desktop-shim", Path: target, Reason: "desktop -> " + bin + " desktop"}
 	want := RenderDesktopShim(bin)
-	prev, foreign, err := readShim(step.Path)
-	if err != nil && !os.IsNotExist(err) {
-		step.Status, step.Reason = Failed, err.Error()
-		return &step
-	}
-	switch {
-	case err == nil && !foreign && executableContent(step.Path, prev, want):
-		step.Status = Unchanged
-		return &step
-	case foreign:
-		step.Reason += "; existing desktop moves to " + shimBackupDir(o)
-	}
-	step.Status = Replace
-	if os.IsNotExist(err) {
-		step.Status = Install
-	}
-	if dryRun {
-		return &step
-	}
-	return writeLauncherShim(o, step, want, foreign)
+	return syncShim(o, step, want, "existing desktop", dryRun)
 }
 
 // syncDatabricksShim writes <binDir>/databricks unless no vendor CLI exists or target is a compiled vendor binary.
@@ -137,12 +114,8 @@ func syncDatabricksShim(o Options, home, binDir, bin string, dryRun bool) *Step 
 		}
 	}
 	target := filepath.Join(cleanBin, "databricks")
-	if info, err := os.Lstat(target); err == nil && (info.IsDir() || isCompiledBinary(target)) {
-		st := Kept
-		if dryRun {
-			st = Keep
-		}
-		return &Step{Name: "databricks-shim", Path: target, Status: st, Reason: "native databricks binary kept"}
+	if kept := keptNative("databricks", target, dryRun); kept != nil {
+		return kept
 	}
 	native := FindNativeDatabricks(home, cleanBin)
 	if native == "" {
@@ -150,6 +123,11 @@ func syncDatabricksShim(o Options, home, binDir, bin string, dryRun bool) *Step 
 	}
 	step := Step{Name: "databricks-shim", Path: target, Reason: "native databricks -> " + native}
 	want := RenderDatabricksShim(bin, native)
+	return syncShim(o, step, want, "the databricks found there", dryRun)
+}
+
+// syncShim installs want at step.Path unless it is there already; found names the foreign file it moves aside.
+func syncShim(o Options, step Step, want []byte, found string, dryRun bool) *Step {
 	prev, foreign, err := readShim(step.Path)
 	if err != nil && !os.IsNotExist(err) {
 		step.Status, step.Reason = Failed, err.Error()
@@ -160,7 +138,7 @@ func syncDatabricksShim(o Options, home, binDir, bin string, dryRun bool) *Step 
 		step.Status = Unchanged
 		return &step
 	case foreign:
-		step.Reason += "; the databricks found there moves to " + shimBackupDir(o)
+		step.Reason += "; " + found + " moves to " + shimBackupDir(o)
 	}
 	step.Status = Replace
 	if os.IsNotExist(err) {
@@ -170,6 +148,19 @@ func syncDatabricksShim(o Options, home, binDir, bin string, dryRun bool) *Step 
 		return &step
 	}
 	return writeLauncherShim(o, step, want, foreign)
+}
+
+// keptNative reports a directory or compiled vendor binary at target, which a shim never replaces.
+func keptNative(vendor, target string, dryRun bool) *Step {
+	info, err := os.Lstat(target)
+	if err != nil || (!info.IsDir() && !isCompiledBinary(target)) {
+		return nil
+	}
+	st := Kept
+	if dryRun {
+		st = Keep
+	}
+	return &Step{Name: vendor + "-shim", Path: target, Status: st, Reason: "native " + vendor + " binary kept"}
 }
 
 func cleanOptionalDir(dir string) string {
