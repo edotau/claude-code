@@ -48,7 +48,8 @@ type dispatchRow struct {
 const dispatchNotFound = "not_found"
 
 // lookupDispatches matches the wanted IDs against one read of the records, keeping the asked order.
-func lookupDispatches(read tree.ReadResult, want []string) []dispatchRow {
+func lookupDispatches(reader *tree.Reader, want []string) []dispatchRow {
+	read := reader.ReadIDs(want)
 	byID := make(map[string]*subagents.Dispatch, len(read.Records))
 	for _, rec := range read.Records {
 		if rec.Dispatch != nil {
@@ -98,7 +99,7 @@ func waitDispatches(ctx context.Context, dir string, want []string, timeout time
 	ticker := time.NewTicker(waitPoll)
 	defer ticker.Stop()
 	for {
-		rows := lookupDispatches(reader.Read(), want)
+		rows := lookupDispatches(reader, want)
 		if !settleRunning(rows, dir, reaper) {
 			return rows
 		}
@@ -211,7 +212,7 @@ func runAgentsCancel(ctx context.Context, args []string, streams verb.IO) int {
 	if code != -1 {
 		return code
 	}
-	rows := lookupDispatches(tree.NewReader(a.dir).Read(), a.ids)
+	rows := lookupDispatches(tree.NewReader(a.dir), a.ids)
 	var signaled []string
 	for i := range rows {
 		if releaseHeld(&rows[i]) {
@@ -300,7 +301,7 @@ func runAgentsResult(_ context.Context, args []string, streams verb.IO) int {
 		verb.UsageLine(agentsResultLine)(streams.Err)
 		return verb.ExitUsage
 	}
-	row := lookupDispatches(tree.NewReader(*dir).Read(), pos)[0]
+	row := lookupDispatches(tree.NewReader(*dir), pos)[0]
 	if row.Dispatch == nil {
 		return verb.FailRuntime(streams, "agents result", fmt.Errorf("no dispatch record %q in %s", pos[0], *dir))
 	}

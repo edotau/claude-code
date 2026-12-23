@@ -343,7 +343,7 @@ func followDispatchOutput(dir string, reader *tree.Reader) tui.DetailFunc {
 		if len(lines) > 0 {
 			return strings.Join(lines, "\n")
 		}
-		row := lookupDispatches(reader.Read(), []string{id})[0]
+		row := lookupDispatches(reader, []string{id})[0]
 		if row.Dispatch == nil {
 			return ""
 		}

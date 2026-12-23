@@ -255,7 +255,7 @@ func rpcDispatchesGet(_ context.Context, raw []byte) (any, error) {
 	if err := json.Unmarshal(raw, &p); err != nil || len(p.IDs) == 0 || len(p.IDs) > 64 {
 		return nil, errors.New("params: ids must hold 1 to 64 dispatch ids")
 	}
-	rows := lookupDispatches(tree.NewReader(DispatchDir()).Read(), p.IDs)
+	rows := lookupDispatches(tree.NewReader(DispatchDir()), p.IDs)
 	for i := range rows {
 		rows[i].Dispatch = peerRecord(rows[i].Dispatch)
 	}

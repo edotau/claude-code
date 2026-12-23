@@ -79,6 +79,41 @@ func (r *Reader) Read() ReadResult {
 	return ReadResult{Records: slices.Clone(records), Cached: cached, Loaded: len(records) - cached}
 }
 
+// ReadIDs loads only the named records, so a lookup's cost does not grow with the dispatch history; it skips the cache.
+func (r *Reader) ReadIDs(ids []string) ReadResult {
+	out := ReadResult{Records: make([]Record, 0, len(ids))}
+	for _, id := range ids {
+		if id == "" || id != filepath.Base(id) {
+			continue
+		}
+		if rec, ok := readNamed(filepath.Join(r.dir, id+".json")); ok {
+			out.Records = append(out.Records, rec)
+		}
+	}
+	out.Loaded = len(out.Records)
+	return out
+}
+
+// changedReads is how often one record is read again when its writer replaces it mid-read.
+const changedReads = 5
+
+// readNamed rereads a record replaced mid-read, so a live dispatch never looks absent; ok is false without a file.
+func readNamed(path string) (rec Record, ok bool) {
+	for range changedReads {
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return Record{}, false
+		}
+		if err != nil {
+			return Record{File: path, Error: err.Error()}, true
+		}
+		if rec = loadRecord(path, info); rec.Error != errChanged.Error() {
+			break
+		}
+	}
+	return rec, true
+}
+
 // recordNames groups adjacent dispatches for decode locality on the first read.
 func (r *Reader) recordNames() ([]string, error) {
 	dir, err := os.Open(r.dir)
@@ -189,13 +224,15 @@ func loadDispatch(path string) (subagents.Dispatch, []byte, error) {
 	return dispatch, raw, nil
 }
 
+var errChanged = errors.New("dispatch changed during read; retry on next pass")
+
 func unchanged(path string, before os.FileInfo) error {
 	after, err := os.Lstat(path)
 	if err != nil {
 		return err
 	}
 	if !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
-		return errors.New("dispatch changed during read; retry on next pass")
+		return errChanged
 	}
 	return nil
 }

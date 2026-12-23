@@ -131,7 +131,7 @@ func matchTailFilter(env event.StreamEnvelope, textOnly, toolsOnly bool) bool {
 }
 
 func renderRecordTailFallback(streams verb.IO, dir string, id ids.DispatchID, asJSON bool) (int, bool) {
-	row := lookupDispatches(tree.NewReader(dir).Read(), []string{string(id)})[0]
+	row := lookupDispatches(tree.NewReader(dir), []string{string(id)})[0]
 	if row.Dispatch == nil || !row.Dispatch.Status.Terminal() {
 		return 0, false
 	}

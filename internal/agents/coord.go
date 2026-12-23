@@ -636,7 +636,7 @@ func msgDispatchTarget(target string) (string, error) {
 		return target, nil
 	}
 	dir := DispatchDir()
-	d := lookupDispatches(tree.NewReader(dir).Read(), []string{string(id)})[0].Dispatch
+	d := lookupDispatches(tree.NewReader(dir), []string{string(id)})[0].Dispatch
 	if d == nil {
 		return "", fmt.Errorf("no dispatch record %q in %s", id, dir)
 	}
