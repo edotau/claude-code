@@ -392,19 +392,18 @@ What the proxy learns from limits (rules 4-6) is recorded for the next launch. E
   through the proxy when the vault holds the sign-in token and a Databricks Claude cell is verified (`offloadReady`,
   `internal/gateway/session_route.go`); otherwise it starts on the CLI's sign-in as before. The launch sets
   `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL` and `ANTHROPIC_DEFAULT_HAIKU_MODEL` from the
-  Databricks binding's `env_set` (`offloadAliases`,
-  `internal/dispatch/launch/env.go`), so the `sonnet`, `opus` and `haiku` aliases a subagent, a background call or
-  the model picker uses name `databricks-claude-*` ids, and its credential also admits the Databricks profiles with a
-  verified Claude cell (`offloadProfiles`). Per request, `planOffload` plans a Claude model id, with or without the
-  served prefix, on the admitted workspace provider first and adds the session's own login, with the prefix cut, as
-  the last hops, after at most six workspace hops so the subscription fits inside the walker's eight tries; while the
-  subscription has no hop (held), the workspaces serve alone and the proxy logs
-  `gateway: offload has no subscription hop`. Claude Code resolves a subagent's `haiku` to the plain `claude-haiku-5-5` whatever the alias variable
-  says, which is why the plain id is offloaded too. A model Databricks does not serve (`claude-fable-5-2`, the `5-6`
-  ids) keeps the subscription alone, so a session launched on one of those keeps its main model there; a prefixed id
-  with no Databricks hop logs `gateway: offload fallback`. The plan cache keys such a session by its admitted
-  profiles. With the switch off, a credential that admits one profile, or `--direct`, requests are planned as
-  before.
+  Databricks binding's `env_set` (`offloadAliases`, `internal/dispatch/launch/env.go`), so the `sonnet`, `opus` and
+  `haiku` aliases a subagent, a background call or the model picker uses name `databricks-claude-*` ids, and its
+  credential also admits the Databricks profiles with a verified Claude cell (`offloadProfiles`). Per request,
+  `planOffload` plans a Claude model id, with or without the served prefix, on the admitted workspace provider first
+  and adds the session's own login, with the prefix cut, as the last hops, after at most six workspace hops so the
+  subscription fits inside the walker's eight tries; while the subscription has no hop (held), the workspaces serve
+  alone and the proxy logs `gateway: offload has no subscription hop`. Claude Code resolves a subagent's `haiku` to
+  the plain `claude-haiku-5-5` whatever the alias variable says, which is why the plain id is offloaded too. A model
+  Databricks does not serve (`claude-fable-5-2`, the `5-6` ids) keeps the subscription alone, so a session launched on
+  one of those keeps its main model there; a prefixed id with no Databricks hop logs `gateway: offload fallback`. The
+  plan cache keys such a session by its admitted profiles. With the switch off, a credential that admits one profile,
+  or `--direct`, requests are planned as before.
 - **Credit:** `claude-code usage credit [--set <usd> | --rm] --provider P --profile P [--expires YYYY-MM-DD]` keeps
   `meter.Credit` grants in the vault overlay `credit`; `budget.CreditLeft` is the grant minus charged spend since it
   was set. No grant, or an unreadable ledger, counts as credit left.
