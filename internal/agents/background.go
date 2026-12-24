@@ -16,12 +16,12 @@ import (
 
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/ids"
-	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 	"github.com/edotau/claude-code/internal/gateway"
+	"github.com/edotau/claude-code/internal/hooks/remember"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/proxy/daemon"
 	"github.com/edotau/claude-code/internal/tools/instruction"
@@ -141,11 +141,10 @@ func dedupePackNames(raw []string) []string {
 	return out
 }
 
-// Recall index limits: pointers per kind, note bytes the ranker may spend, and the width of a pointer's reason.
+// Recall index limits: pointers per kind and the width of a pointer's reason.
 const (
-	briefRecallMax   = 3
-	briefRecallBytes = 1500
-	briefRecallWhy   = 80
+	briefRecallMax = 3
+	briefRecallWhy = 80
 )
 
 // fillBriefRecall adds pointers to notes and guidance sections when the brief lists none; a failed lookup is a notice.
@@ -169,45 +168,54 @@ func fillBriefRecall(b *subagents.Brief, workdir string, errw io.Writer) {
 	b.Recall = append(notes, guide...)
 }
 
-// recallNoteRefs ranks bank notes for the brief's goal and owned paths; no bank database means no notes.
+// loadBriefs reads every brief in order, then fills their recall indexes together.
+func loadBriefs(pathsList []string, workdir string, streams verb.IO) ([]subagents.Brief, error) {
+	briefs := make([]subagents.Brief, 0, len(pathsList))
+	stdinUsed := false
+	for _, p := range pathsList {
+		if p == "-" {
+			if stdinUsed {
+				return nil, errors.New("--brief - may only be passed once")
+			}
+			stdinUsed = true
+		}
+		b, err := readBrief(p, streams.In)
+		if err != nil {
+			return nil, err
+		}
+		briefs = append(briefs, b)
+	}
+	notices := make([]strings.Builder, len(briefs))
+	var wg sync.WaitGroup
+	for i := range briefs {
+		wg.Go(func() { fillBriefRecall(&briefs[i], workdir, &notices[i]) })
+	}
+	wg.Wait()
+	for i, b := range briefs {
+		if _, err := io.WriteString(streams.Err, notices[i].String()); err != nil {
+			return nil, err
+		}
+		if _, err := b.Render(); err != nil {
+			return nil, fmt.Errorf("--brief %s: %w", pathsList[i], err)
+		}
+	}
+	return briefs, nil
+}
+
+// recallNoteRefs points at the notes prompt recall would offer for the brief's goal and owned paths.
 func recallNoteRefs(ctx context.Context, b subagents.Brief, workdir string) ([]subagents.RecallRef, error) {
 	memDir, dbPath := bank.DefaultPaths()
-	if _, err := os.Stat(dbPath); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	store, err := bank.OpenReadOnly(memDir, dbPath)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = store.Close() }()
-	repo := ""
-	if root, rootErr := paths.RepoRoot(workdir); rootErr == nil {
-		repo = paths.RepoName(root)
-	}
-	words := bank.Keywords(b.Goal)
-	res, err := store.Recall(ctx, memo.RecallRequest{
-		Query: strings.Join(words, " "), Repo: repo, ActivePaths: b.Owns, Limit: briefRecallMax, MaxBytes: briefRecallBytes,
-	})
-	if err != nil {
-		return nil, err
-	}
-	var refs []subagents.RecallRef
-	for _, h := range res.Hits {
-		if !h.Relevant(words) { // the floor prompt recall uses: a pointer must earn its line in the brief
-			continue
-		}
+	opts := remember.Options{MemoryDir: memDir, DBPath: dbPath, StateDir: paths.StateDir()}
+	hits, err := remember.BriefNotes(ctx, opts, b.Goal, workdir, b.Owns, briefRecallMax)
+	refs := make([]subagents.RecallRef, 0, len(hits))
+	for _, h := range hits {
 		why := []rune(strings.TrimSpace(h.Description))
-		if len(why) > briefRecallWhy {
-			why = why[:briefRecallWhy]
-		}
 		refs = append(refs, subagents.RecallRef{
-			Kind: subagents.RecallNote, Name: h.Name, Path: filepath.Join(memDir, filepath.FromSlash(h.Path)), Why: string(why),
+			Kind: subagents.RecallNote, Name: h.Name, Path: filepath.Join(memDir, filepath.FromSlash(h.Path)),
+			Why: string(why[:min(len(why), briefRecallWhy)]),
 		})
 	}
-	return refs, nil
+	return refs, err
 }
 
 // recallGuidanceRefs selects the first guidance sections for the brief; it only reads an index that is already built.

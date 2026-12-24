@@ -416,29 +416,6 @@ func applyRosterGroup(agentsDir string, fallback *subagents.RosterEntry, flagAge
 	}
 }
 
-func loadBriefs(pathsList []string, workdir string, streams verb.IO) ([]subagents.Brief, error) {
-	briefs := make([]subagents.Brief, 0, len(pathsList))
-	stdinUsed := false
-	for _, p := range pathsList {
-		if p == "-" {
-			if stdinUsed {
-				return nil, errors.New("--brief - may only be passed once")
-			}
-			stdinUsed = true
-		}
-		b, err := readBrief(p, streams.In)
-		if err != nil {
-			return nil, err
-		}
-		fillBriefRecall(&b, workdir, streams.Err)
-		if _, err := b.Render(); err != nil {
-			return nil, fmt.Errorf("--brief %s: %w", p, err)
-		}
-		briefs = append(briefs, b)
-	}
-	return briefs, nil
-}
-
 func checkBriefOwns(briefs []subagents.Brief) error {
 	leaves := make([]lane.CollectLeaf, len(briefs))
 	for i, b := range briefs {

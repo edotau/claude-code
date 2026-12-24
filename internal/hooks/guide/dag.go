@@ -376,7 +376,8 @@ func isHookLookupCall(in event.HookInput) bool {
 		for loc := hookCdPrefix.FindStringIndex(cmd); loc != nil; loc = hookCdPrefix.FindStringIndex(cmd) {
 			cmd = cmd[loc[1]:]
 		}
-		return !hookDagCmd.MatchString(cmd) && hookLookupCmd.MatchString(cmd)
+		chained := strings.ContainsAny(cmd, ";\n") || strings.Contains(cmd, "&&")
+		return !chained && !hookDagCmd.MatchString(cmd) && hookLookupCmd.MatchString(cmd)
 	}
 	return false
 }

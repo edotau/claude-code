@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/plan"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/textx"
@@ -121,7 +122,7 @@ func planNote(findings []analyze.Finding, checkErr error) string {
 // backlogShown caps the plans named at session start; the count line still covers all of them.
 const backlogShown = 5
 
-// backlog archives every completely ticked plan, then tells the session which active plans still hold open tasks.
+// backlog archives every completely ticked plan, then tells a host session which active plans hold open tasks.
 func (h *handler) backlog(allow event.HookDecision) event.HookDecision {
 	h.ensureConfig()
 	if h.err != nil {
@@ -138,6 +139,9 @@ func (h *handler) backlog(allow event.HookDecision) event.HookDecision {
 			notes = append(notes, "It is still cited at its old path by "+strings.Join(cited, ", ")+
 				"; repoint those to "+plan.ArchiveDirName+"/"+filepath.Base(entry.To)+".")
 		}
+	}
+	if os.Getenv(subagents.DispatchIDEnv) != "" {
+		return withNotes(allow, notes, "")
 	}
 	rows, err := plan.Backlog(h.plans.Plans)
 	if err != nil || len(rows) == 0 {

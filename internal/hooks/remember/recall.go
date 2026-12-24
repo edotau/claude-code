@@ -53,32 +53,51 @@ func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookD
 	return dec, err
 }
 
-// recallPrompt recalls unseen active notes ranked by the prompt's keywords and repo, plus graph neighbors.
+// recallPrompt recalls unseen active notes ranked by the prompt's keywords and repo; a brief's own index stands alone.
 func (h *handler) recallPrompt(ctx context.Context, in event.HookInput, repo string) (dec event.HookDecision, err error) {
+	win := in.WindowID()
+	if carried, err := h.briefCarried(win, in.TypedPrompt()); carried {
+		return allow(), err
+	}
 	store, err := h.openRead()
 	if err != nil || store == nil {
 		return allow(), err
 	}
 	defer closeStore(store, &err)
-	res, err := h.promptCandidates(ctx, store, in, repo)
+	res, err := h.candidates(ctx, store, in.TypedPrompt(), repo, nil)
 	if err != nil || len(res.Hits) == 0 {
 		return allow(), err
 	}
-	win := in.WindowID()
 	res.Hits = capHits(h.screenPrompt(ctx, in, h.unseen(win, res.Hits)), h.opts.Limit)
 	return h.offer(win, "memory-recall", res, h.opts.MaxBytes)
 }
 
-// promptCandidates is the prompt's keyword recall narrowed to direct matches and their relevant neighbors.
-func (h *handler) promptCandidates(
-	ctx context.Context, store *bank.Store, in event.HookInput, repo string,
+// briefCarried reports a prompt that is a brief with a recall index, and marks its notes seen so no hook repeats them.
+func (h *handler) briefCarried(session, prompt string) (bool, error) {
+	refs := subagents.BriefText(prompt).Brief().Recall
+	if len(refs) == 0 {
+		return false, nil
+	}
+	var seen []memo.RecallHit
+	for _, r := range refs {
+		rel, err := filepath.Rel(h.opts.MemoryDir, r.Path)
+		if r.Kind == subagents.RecallNote && err == nil && filepath.IsLocal(rel) {
+			seen = append(seen, memo.RecallHit{Path: filepath.ToSlash(rel)})
+		}
+	}
+	return true, h.markSeen(session, seen)
+}
+
+// candidates is the keyword and semantic recall for text, plus notes citing paths, narrowed to what the gate keeps.
+func (h *handler) candidates(
+	ctx context.Context, store *bank.Store, text, repo string, paths []string,
 ) (memo.RecallResult, error) {
-	words := bank.Keywords(in.TypedPrompt())
-	if len(words) == 0 {
+	words := bank.Keywords(text)
+	if len(words) == 0 && len(paths) == 0 {
 		return memo.RecallResult{}, nil
 	}
 	req := memo.RecallRequest{
-		Query: strings.Join(words, " "), Repo: repo, Limit: h.opts.Limit + 2,
+		Query: strings.Join(words, " "), Repo: repo, ActivePaths: paths, Limit: h.opts.Limit + 2,
 		NoSnippet: h.opts.Jev == nil || h.opts.DetachScreen != nil,
 	}
 	res, err := h.recall(ctx, store, req)
@@ -87,6 +106,20 @@ func (h *handler) promptCandidates(
 	}
 	res.Hits = selectPromptHits(res.Hits, words)
 	return res, nil
+}
+
+// BriefNotes picks the notes a brief's recall index points at: the prompt gate over its goal and its owned paths.
+func BriefNotes(ctx context.Context, opts Options, goal, cwd string, owns []string, limit int) (hits []memo.RecallHit, err error) {
+	opts.Jev, opts.DetachScreen = nil, nil
+	h := &handler{opts: withDefaults(opts)}
+	store, err := h.openRead()
+	if err != nil || store == nil {
+		return nil, err
+	}
+	defer closeStore(store, &err)
+	_, repo := repoOf(cwd)
+	res, err := h.candidates(ctx, store, goal, repo, owns)
+	return capHits(res.Hits, limit), err
 }
 
 // EvalRecall scores each case as a new session's prompt from cwd, with no Jev screen and nothing recorded.
@@ -104,7 +137,7 @@ func EvalRecall(ctx context.Context, opts Options, cases memo.RecallCases, cwd s
 	_, repo := repoOf(cwd)
 	for _, c := range cases.Cases {
 		start := time.Now()
-		res, err := h.promptCandidates(ctx, store, event.HookInput{Event: event.UserPromptSubmit, CWD: cwd, Prompt: c.Prompt}, repo)
+		res, err := h.candidates(ctx, store, c.Prompt, repo, nil)
 		if err != nil {
 			return rep, err
 		}
@@ -153,8 +186,8 @@ func (h *handler) onTool(ctx context.Context, in event.HookInput) (dec event.Hoo
 
 // onSubagent gives a starting subagent a short repo-scoped recall keyed by its prompt and agent name.
 func (h *handler) onSubagent(ctx context.Context, in event.HookInput) (dec event.HookDecision, err error) {
-	if len(subagents.BriefText(in.Prompt).Brief().Recall) > 0 {
-		return allow(), nil
+	if carried, err := h.briefCarried(in.WindowID(), in.Prompt); carried {
+		return allow(), err
 	}
 	_, repo := repoOf(in.CWD)
 	words := bank.Keywords(in.Prompt + " " + in.AgentName)

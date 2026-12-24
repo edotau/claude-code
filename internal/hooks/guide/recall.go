@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -217,8 +218,8 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	if err == nil && in.Event == event.PreToolUse {
 		res.Hits = mapped(res.Hits)
 	}
-	if err == nil && in.Event == event.SubagentStart && statefile.ReadReducers(h.stateDir).Has(statefile.ReducerSubagentDedup) {
-		res.Hits = filterCitedInPrompt(res.Hits, in.Prompt)
+	if err == nil && statefile.ReadReducers(h.stateDir).Has(statefile.ReducerSubagentDedup) {
+		res.Hits = dropBriefed(in, res.Hits)
 	}
 	if err != nil || len(res.Hits) == 0 {
 		if err == nil && len(unseenPaths) > 0 {
@@ -313,6 +314,23 @@ func filterCitedInPrompt(hits []instruction.Hit, prompt string) []instruction.Hi
 		src := string(h.Section.Source)
 		return src != "" && strings.Contains(prompt, src)
 	})
+}
+
+// dropBriefed drops what a brief already points at: by source path for a subagent, by indexed section for a prompt.
+func dropBriefed(in event.HookInput, hits []instruction.Hit) []instruction.Hit {
+	switch in.Event {
+	case event.SubagentStart:
+		return filterCitedInPrompt(hits, in.Prompt)
+	case event.UserPromptSubmit:
+		var cited []string
+		for _, r := range subagents.BriefText(in.TypedPrompt()).Brief().Recall {
+			if r.Kind == subagents.RecallGuidance {
+				cited = append(cited, r.Name)
+			}
+		}
+		return slices.DeleteFunc(hits, func(h instruction.Hit) bool { return slices.Contains(cited, string(h.Section.ID)) })
+	}
+	return hits
 }
 
 // openIndex opens the read-only index; a missing index gives nil and no error.

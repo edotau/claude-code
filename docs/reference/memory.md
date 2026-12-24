@@ -123,7 +123,9 @@ to invoke a command:
    (three quarters of the query's term weight alone, a cosine of 0.5 alone, or both in part); with no embedding table
    it needs two query words (one for a single-keyword prompt). Hits scoring under half of the best one are left out,
    and at most 2 notes that a shown hit links by name (`[[note]]`) follow, tagged `[linked]`; `archive/` is excluded and
-   a repo scope alone is no match. A subagent prompt already carrying a recall index adds nothing. Recall injects
+   a repo scope alone is no match. A prompt or subagent brief already carrying a recall index adds
+   nothing, and its notes count as shown, so later tool recall does not repeat them; `agents dispatch` fills that
+   index through the same selection (`remember.BriefNotes`). Recall injects
    pointers only: the block names the bank once (`<memory-recall dir="...">`) and each line is a bank-relative path
    with its `#L<start>-L<end>` section span (`[§ <heading>]`), description and a `[ctx_search]` marker on notes over
    4 KiB. With Open-Jev opted in, the hook applies cached `prompt_injection` verdicts from

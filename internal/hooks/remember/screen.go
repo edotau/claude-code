@@ -92,7 +92,7 @@ func ScreenDetached(ctx context.Context, opts Options, in event.HookInput) (n in
 		return 0, err
 	}
 	defer closeStore(store, &err)
-	res, err := h.promptCandidates(ctx, store, in, repoName(in.CWD))
+	res, err := h.candidates(ctx, store, in.TypedPrompt(), repoName(in.CWD), nil)
 	if err != nil || len(res.Hits) == 0 {
 		return 0, err
 	}

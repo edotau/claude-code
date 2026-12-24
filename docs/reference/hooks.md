@@ -207,7 +207,10 @@ trigger matches in full. Word-only matches are pre-filtered at score 7 or more; 
 to 160-character pointers). Previews name their source once in the header. If the omitted-section list would
 displace every hit, the hits take precedence and the omitted IDs stay eligible for later recall.
 `claude-code index replay` compares these policies on recorded prompts. A worker subagent
-gets one recall on its brief at `SubagentStart`, with section bodies; the vendor wrappers and `Explore` get none.
+gets one recall on its brief at `SubagentStart`, with section bodies; the vendor wrappers and `Explore` get none. With the
+`subagent_dedup` reducer on (`claude-code review reducers on --features subagent_dedup`), a brief's own pointers stand
+alone: a subagent gets no section whose file the brief cites, and a dispatched agent whose prompt is a brief gets no
+section its `Recall:` index names (`dropBriefed`).
 
 On `UserPromptSubmit` (including Antigravity's `PreInvocation`), `guide` expands up to four `@slice:<target>` and
 `@impact:<target>` tokens outside code spans in-process against the read-only codegraph index
@@ -216,7 +219,8 @@ parallelizable actions, `guide` also emits a short `<dag-execution>` advisory (`
 `internal/hooks/guide/dag.go`) pointing single agent work to `run_goroutines` and subagent work to `agents dispatch
 --mode goroutines`. At `PreToolUse` it adds an `in-turn` hint after every two read-only lookups in a row (`Read`,
 `Grep`, `Glob`, and Bash reads such as `rg`, `sed -n`, `cat`, `git status` or `claude-code graph`, after any leading
-`cd <dir> &&`); a goroutine call (`run_goroutines`, `ctx_batch`, `run_script`, `agents dispatch`) resets the count,
+`cd <dir> &&`; a Bash call that chains commands with `&&`, `;` or a newline is already a batch and does not
+count); a goroutine call (`run_goroutines`, `ctx_batch`, `run_script`, `agents dispatch`) resets the count,
 and the hint only advises. A lookup whose message sent other calls with it (read from the transcript by `tool_use_id`)
 brings no hint. In interactive Claude Code sessions, the always-on `mods/dag-flow` mod watches
 `run_goroutines` and `ctx_batch` to draw the goroutines in flight above the prompt and registers `/dag` and
@@ -294,7 +298,8 @@ the path (`{"schema":1,"path":...}`, written whole, so a later edit replaces it)
   deadline-cut rows stay queued for the next `Stop`; stale claims (> 60 s) are adopted.
 - At `SessionStart` it archives every plan whose tasks are all ticked (`plan.ArchiveCompleted`) and reports the
   backlog (`plan.Backlog`): open tasks and active plans as a `systemMessage`, and the five oldest plans with their
-  next open task as context, with the `plan tick` forms that close a task. It reports and never holds a session.
+  next open task as context, with the `plan tick` forms that close a task. It reports and never holds a session. A
+  dispatched session (`CLAUDE_CODE_DISPATCH_ID` set) gets the archive notes only: the backlog is the host's to act on.
 - On `PostToolUseFailure` of a Bash call whose error starts `Exit code 1` and whose last stage is `grep`, `rg` or
   `git grep`, it adds the note that exit 1 means no match.
 - Missing external formatters/linters are silent no-ops (`mdsmith` absence is reported once per session).
