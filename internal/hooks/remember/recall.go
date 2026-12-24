@@ -2,11 +2,13 @@ package remember
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/event"
@@ -85,6 +87,37 @@ func (h *handler) promptCandidates(
 	}
 	res.Hits = selectPromptHits(res.Hits, words)
 	return res, nil
+}
+
+// EvalRecall scores each case as a new session's prompt from cwd, with no Jev screen and nothing recorded.
+func EvalRecall(ctx context.Context, opts Options, cases memo.RecallCases, cwd string) (rep memo.RecallEval, err error) {
+	opts.Jev, opts.DetachScreen = nil, nil
+	h := &handler{opts: withDefaults(opts)}
+	store, err := h.openRead()
+	if err != nil {
+		return rep, err
+	}
+	if store == nil {
+		return rep, fmt.Errorf("remember: no memory database at %s", h.opts.DBPath)
+	}
+	defer closeStore(store, &err)
+	_, repo := repoOf(cwd)
+	for _, c := range cases.Cases {
+		start := time.Now()
+		res, err := h.promptCandidates(ctx, store, event.HookInput{Event: event.UserPromptSubmit, CWD: cwd, Prompt: c.Prompt}, repo)
+		if err != nil {
+			return rep, err
+		}
+		res.Hits, res.Notes = capHits(res.Hits, h.opts.Limit), nil
+		text, shown := h.render("memory-recall", res, h.opts.MaxBytes)
+		got := make([]string, len(shown))
+		for i, hit := range shown {
+			got[i] = hit.Path
+		}
+		rep.Add(c, got, len(text), time.Since(start).Microseconds())
+	}
+	rep.Close(cases.Floor)
+	return rep, nil
 }
 
 // onTool injects notes linked to a repo file the tool reads or edits, each note once per session.

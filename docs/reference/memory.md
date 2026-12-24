@@ -27,6 +27,7 @@ memory/
 ├── handoffs/                  # older session handoffs, unmigrated; new ones live under plans/<repo>/handoffs/
 ├── reports/                   # curated dated reports with native frontmatter (`type: report`)
 ├── archive/                   # rotated history, legacy worktrees, raw report dumps (skipped by Reindex)
+├── eval/recall.json           # recall eval cases and floor (`memory eval`; not a note, never indexed)
 ├── activeContext.md           # rolling session focus, open questions, next steps
 ├── progress.md                # rolling feature status
 ├── decisionLog.md             # dated decisions
@@ -286,6 +287,7 @@ claude-code memory init [--root <dir>] [--bank <dir>] [--db <path>] [--format te
 claude-code memory archive [--list | --restore <name>] [--dry-run] [--min-age D] [--bundle] [--keep-local] [--force] [--remote R] [--cache-remote R] [--env-file P] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory reindex [--bank <dir>] [--db <path>] [--write-index] [--format text|json]
 claude-code memory recall [query...] [--repo R] [--project P] [--category C] [--path P]... [--graph] [--semantic] [--root <dir>] [--limit N] [--max-bytes N] [--include-stale] [--format text|json]
+claude-code memory eval [--file F] [--root <dir>] [--exit-code] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory graph [--root <dir>] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory migrate [--apply] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory stale [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]
@@ -296,6 +298,19 @@ claude-code memory remember <text...|-> [--name N] [--type T] [--category C] [--
 claude-code memory handoff list [--repo R] [--all] [--format text|json]
 claude-code memory handoff done <name> [--repo R] [--bank <dir>] [--db <path>]
 claude-code memory handoff targets
+```
+
+`memory eval` scores prompt recall against the bank's own cases (`memory/eval/recall.json`, `memo.RecallCases`
+schema 1): each case is a prompt and the notes any of which should come first, or no notes when nothing should be
+recalled. Every case runs as a new session's prompt through the hook's own selection (`remember.EvalRecall`), with no
+Jev screen and nothing recorded. The report (`memo.RecallEval`) counts wanted notes placed first and in the top 5, the
+mean reciprocal rank, quiet cases, injected bytes and lines and the median time, then lists each miss. A count under
+the file's `floor` is reported as `regressed`; the verb exits 0 unless `--exit-code` is passed.
+
+```json
+{"schema": 1, "floor": {"first": 29, "top5": 32, "quiet": 4},
+ "cases": [{"prompt": "which tailnet node is the home gateway", "want": ["notes/sparkys-house-is-home-gateway.md"]},
+           {"prompt": "zebra quokka marmot okapi"}]}
 ```
 
 There is no `/memory` slash command of the harness's own (the host's built-in `/memory` is left free); agents run

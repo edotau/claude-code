@@ -63,4 +63,5 @@ consolidates it, so no command has to be run. Store, hook steps and flags:
 - **Verbs:** `claude-code memory recall <terms> [--category C] [--graph] [--semantic]`,
   `memory remember <text> [--type T] [--category C] [--into P] [--repo R] [--global] [--new] [--dry-run] [--about kind:target]`,
   `memory update [--reflect [--apply]] [--dream]`, `memory meditate [--apply] [--promote]`,
-  `memory stale`, `memory archive [--list|--dry-run]`; `claude-code memory -h` lists the rest.
+  `memory stale`, `memory eval [--exit-code]` (scores recall against `memory/eval/recall.json`),
+  `memory archive [--list|--dry-run]`; `claude-code memory -h` lists the rest.

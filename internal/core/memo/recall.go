@@ -2,6 +2,8 @@ package memo
 
 import (
 	"context"
+	"fmt"
+	"slices"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 )
@@ -154,4 +156,106 @@ func (h RecallHit) Relevant(words []string) bool {
 		return h.Terms >= max(1, min(2, len(words)))
 	}
 	return h.Coverage/strongCoverage+max(h.Cosine, 0)/strongCosine >= 1
+}
+
+// RecallCasesSchema versions the recall eval case file and its report.
+const RecallCasesSchema = 1
+
+// RecallCase is one eval prompt and the notes any of which should come first; with none, nothing should be recalled.
+type RecallCase struct {
+	Prompt string   `json:"prompt"`
+	Want   []string `json:"want,omitempty"`
+}
+
+// RecallFloor is the lowest counts an eval may score before it is reported as regressed; zero sets no floor.
+type RecallFloor struct {
+	First int `json:"first,omitempty"`
+	Top5  int `json:"top5,omitempty"`
+	Quiet int `json:"quiet,omitempty"`
+}
+
+// RecallCases is the eval case file a bank keeps at eval/recall.json.
+type RecallCases struct {
+	Schema int          `json:"schema"`
+	Floor  RecallFloor  `json:"floor,omitzero"`
+	Cases  []RecallCase `json:"cases"`
+}
+
+// RecallCaseResult is what one case recalled: the notes in order, the wanted note's place (0 if absent) and the cost.
+type RecallCaseResult struct {
+	Prompt string   `json:"prompt"`
+	Want   []string `json:"want,omitempty"`
+	Got    []string `json:"got,omitempty"`
+	Place  int      `json:"place,omitempty"`
+	Pass   bool     `json:"pass"`
+	Bytes  int      `json:"bytes"`
+	Micros int64    `json:"micros"`
+}
+
+// RecallEval scores an eval: First, Top5 and MRR over cases that want a note, Quiet over cases that want none.
+type RecallEval struct {
+	Schema       int                `json:"schema"`
+	Wanted       int                `json:"wanted"`
+	First        int                `json:"first"`
+	Top5         int                `json:"top5"`
+	MRR          float64            `json:"mrr"`
+	Unwanted     int                `json:"unwanted"`
+	Quiet        int                `json:"quiet"`
+	Bytes        int                `json:"bytes"`
+	Lines        int                `json:"lines"`
+	MedianMicros int64              `json:"median_micros"`
+	Floor        RecallFloor        `json:"floor,omitzero"`
+	Regressed    []string           `json:"regressed,omitempty"`
+	Results      []RecallCaseResult `json:"results"`
+}
+
+// Add scores one case from the notes recalled for it, in order, the bytes injected and the time taken.
+func (e *RecallEval) Add(c RecallCase, got []string, bytes int, micros int64) {
+	res := RecallCaseResult{Prompt: c.Prompt, Want: c.Want, Got: got, Bytes: bytes, Micros: micros}
+	e.Bytes += bytes
+	e.Lines += len(got)
+	if len(c.Want) == 0 {
+		e.Unwanted++
+		if res.Pass = len(got) == 0; res.Pass {
+			e.Quiet++
+		}
+		e.Results = append(e.Results, res)
+		return
+	}
+	e.Wanted++
+	res.Place = 1 + slices.IndexFunc(got, func(p string) bool { return slices.Contains(c.Want, p) })
+	if res.Pass = res.Place == 1; res.Pass {
+		e.First++
+	}
+	if res.Place >= 1 && res.Place <= 5 {
+		e.Top5++
+	}
+	if res.Place > 0 {
+		e.MRR += 1 / float64(res.Place)
+	}
+	e.Results = append(e.Results, res)
+}
+
+// Close averages MRR, takes the median time and lists each count that fell under floor.
+func (e *RecallEval) Close(floor RecallFloor) {
+	e.Schema, e.Floor = RecallCasesSchema, floor
+	if e.Wanted > 0 {
+		e.MRR /= float64(e.Wanted)
+	}
+	if n := len(e.Results); n > 0 {
+		times := make([]int64, n)
+		for i, r := range e.Results {
+			times[i] = r.Micros
+		}
+		slices.Sort(times)
+		e.MedianMicros = times[n/2]
+	}
+	for _, f := range []struct {
+		name      string
+		got, want int
+	}{{"first", e.First, floor.First}, {"top5", e.Top5, floor.Top5}, {"quiet", e.Quiet, floor.Quiet}} {
+		if f.got < f.want {
+			e.Regressed = append(e.Regressed, fmt.Sprintf("%s %d < %d", f.name, f.got, f.want))
+		}
+	}
 }

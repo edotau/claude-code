@@ -41,6 +41,7 @@ func memorySpec() verb.Spec {
 		Name:       "memory",
 		ValueFlags: memoryValueFlags,
 		Commands: []verb.Command{
+			{Name: "eval", Group: "AUDIT", Summary: "score prompt recall against the bank's eval cases", Run: runMemoryEval},
 			{Name: "meditate", Group: "AUDIT", Summary: "report duplicate, stale and MEMORY.md overflow candidates", Run: runMemoryMeditate},
 			{Name: "stale", Group: "AUDIT", Summary: "report stale code and note citations against the code graph", Run: runMemoryStale},
 			{Name: "graph", Group: "INDEX", Summary: "sync a repo's codegraph map into memory/codegraph/<repo>.md and reindex", Run: runMemoryGraph},
