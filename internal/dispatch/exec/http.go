@@ -59,7 +59,7 @@ func WithClient(c *http.Client) HTTPOption { return func(h *HTTP) { h.client = c
 // WithTokenEnv names the LaunchSpec.Env entry whose value is sent as the proxy session token.
 func WithTokenEnv(name string) HTTPOption { return func(h *HTTP) { h.tokenEnv = name } }
 
-// NewHTTP returns the http runner for agent, sending to the proxy at base (for example http://127.0.0.1:18765).
+// NewHTTP returns the http runner for agent; base is the proxy for a route that carries no endpoint of its own.
 func NewHTTP(agent route.AgentID, base string, opts ...HTTPOption) *HTTP {
 	h := &HTTP{agent: agent, base: strings.TrimSuffix(base, "/"), codecs: dialect.DefaultRegistry()}
 	for _, o := range opts {
@@ -95,6 +95,9 @@ func (h *HTTP) Start(ctx context.Context, spec subagents.LaunchSpec) (subagents.
 	path, ok := wirePath(spec)
 	if err != nil || !ok {
 		return nil, kindErr(status.ErrUsage, "wire %q is not served", spec.Route.Wire)
+	}
+	if spec.SessionID != "" {
+		return nil, kindErr(status.ErrUsage, "a one-shot request keeps no session to resume")
 	}
 	body, _, err := codec.EncodeRequest(request(spec))
 	if err != nil {
@@ -167,8 +170,11 @@ func request(spec subagents.LaunchSpec) msg.Request {
 	return req
 }
 
-// url tags the call with profile and dispatch so the proxy's ladder and ledger key on them.
+// url is the route's endpoint, whose token names the dispatch, else the base tagged with profile and dispatch.
 func (h *HTTP) url(spec subagents.LaunchSpec, path string) string {
+	if spec.Route.Endpoint != "" {
+		return strings.TrimSuffix(strings.TrimSuffix(spec.Route.Endpoint, "/"), "/v1") + path
+	}
 	u := h.base
 	if spec.Route.Profile != "" {
 		u += "/p/" + url.PathEscape(string(spec.Route.Profile))

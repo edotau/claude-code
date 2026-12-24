@@ -119,7 +119,7 @@ func (r *dispatchRun) startHop(
 	}
 	spec := r.spec
 	r.thought = ""
-	if r.schemaInPrompt {
+	if r.schemaInPrompt || hop.Runner == route.RunnerHTTP {
 		spec = withSchemaInPrompt(spec)
 	}
 	spec.Route, spec.Try = hop, n

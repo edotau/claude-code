@@ -547,7 +547,7 @@ func isManualProfile(ctx context.Context, prov route.ProviderID, prof route.Prof
 
 // singleFamilyOf returns the locked model family for Group 1 CLIs (claude, codex, gemini); empty means Group 2.
 func singleFamilyOf(agent route.AgentID, runner route.Runner) string {
-	if runner == route.RunnerPi {
+	if runner == route.RunnerPi || runner == route.RunnerHTTP {
 		return ""
 	}
 	switch agent {

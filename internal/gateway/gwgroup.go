@@ -215,7 +215,7 @@ func (g *gatewayGroup) cells(
 	first := len(cells)
 	for _, agent := range agentsForProvider(spec.ID) {
 		if filter.agent == "" || agent == filter.agent {
-			cells = appendAgentCellsWith(cells, spec, prof, login, agent, byWire, cat, false, asked, filter.direct)
+			cells = appendAgentCellsWith(cells, spec, prof, login, agent, byWire, cat, false, asked, filter)
 		}
 	}
 	for i := first; i < len(cells); i++ {

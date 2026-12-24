@@ -15,14 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/dispatch/tree"
-	"github.com/edotau/claude-code/internal/driver/claude"
-	"github.com/edotau/claude-code/internal/driver/codex"
-	"github.com/edotau/claude-code/internal/driver/copilot"
-	"github.com/edotau/claude-code/internal/driver/gemini"
-	"github.com/edotau/claude-code/internal/driver/opencode"
-	"github.com/edotau/claude-code/internal/driver/pi"
 	drivers "github.com/edotau/claude-code/internal/driver/registry"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/textx"
@@ -101,51 +94,6 @@ func agentsSpec() verb.Spec {
 			{Name: "--peer", Summary: "run dashboard --tree, status, wait, chatroom or dispatch on a paired remote host"},
 		},
 	}
-}
-
-// DriverRegistry aliases drivers.Registry so cli callers can pass it without duplicating driver wiring.
-type DriverRegistry = drivers.Registry
-
-// NewDriverRegistry wires all six drivers explicitly; the closer stops the opencode pool.
-func NewDriverRegistry() (*drivers.Registry, func(), error) {
-	oc := opencode.New(gateway.VendorBin("opencode"), opencode.Options{
-		Provider: gateway.OpencodeProvider,
-		Leases:   gateway.DaemonLeaseClient(context.Background()),
-	})
-	list := []subagents.Driver{
-		claude.New(gateway.VendorBin("claude")),
-		codex.New(gateway.VendorBin("codex")),
-		copilot.NewDriver(gateway.VendorBin("copilot")),
-		gemini.New(gateway.VendorBin(launch.VendorBin(route.AgentGemini))),
-		oc,
-	}
-	piBin := gateway.VendorBin(gateway.PiBinName)
-	piPool := gateway.DaemonPiPoolRun(context.Background())
-	piSteer := gateway.DaemonPiPoolSteer(context.Background())
-	piIPC, closeIPC := newPiIPCHandlers(gateway.PiHookBin())
-	closeReg := func() {
-		closeIPC()
-		_ = oc.Close()
-	}
-	piFacts := gateway.ColdPiFacts()
-	for _, agent := range []route.AgentID{
-		route.AgentClaude, route.AgentCodex, route.AgentCopilot, route.AgentGemini, route.AgentOpencode,
-	} {
-		d, err := pi.New(agent, piBin, pi.Options{KeyEnv: launch.DispatchTokenEnv, PoolRun: piPool, PoolSteer: piSteer,
-			IPC: piIPC, Facts: piFacts, SessionDir: gateway.PiSessionDir(), Instructions: gateway.PiInstructionFiles(),
-			HookBin: gateway.PiHookBin()})
-		if err != nil {
-			closeReg()
-			return nil, nil, err
-		}
-		list = append(list, d)
-	}
-	reg, err := drivers.New(list...)
-	if err != nil {
-		closeReg()
-		return nil, nil, err
-	}
-	return reg, closeReg, nil
 }
 
 type abilityCell struct {
@@ -532,6 +480,18 @@ func runAgentsDispatch(ctx context.Context, args []string, streams verb.IO) int 
 	return execDispatch(ctx, streams, reg, preview, df)
 }
 
+// answerOnly fits a dispatch to the http runner: one request, so no tools, and no session to resume.
+func (df *dispatchFlags) answerOnly() error {
+	if !strings.EqualFold(strings.TrimSpace(df.rf.Runner), string(route.RunnerHTTP)) {
+		return nil
+	}
+	if df.session != "" {
+		return fmt.Errorf("--runner http answers in one request and keeps no session to resume")
+	}
+	df.tools = false
+	return nil
+}
+
 // liveRunner picks the claude CLI for --live when the caller named no runner: it keeps a session open between turns.
 func (df dispatchFlags) liveRunner() dispatchFlags {
 	if df.live && df.rf.Runner == "" && (df.agent == "" || df.agent == string(route.AgentClaude)) {
@@ -547,6 +507,9 @@ func isMultiBriefDispatch(df dispatchFlags) bool {
 
 // applySubtreeNoted applies the sub-tree tier and says when it replaced the agent and runner the caller asked for.
 func applySubtreeNoted(ctx context.Context, df *dispatchFlags, w io.Writer) error {
+	if err := df.answerOnly(); err != nil {
+		return err
+	}
 	asked := *df
 	if err := applySubtree(ctx, df); err != nil {
 		return err

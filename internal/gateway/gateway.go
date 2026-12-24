@@ -525,6 +525,7 @@ type inventoryFilter struct {
 	profile   route.ProfileID
 	pool      route.Pool
 	model     route.ModelID
+	runner    route.Runner
 	account   string
 	auth      route.AuthMode
 	direct    bool
@@ -555,6 +556,7 @@ func inventoryFilterFor(agent string, rf ResolveFlags) inventoryFilter {
 		asked:   route.ProfileID(rf.Profile),
 		pool:    route.Pool(rf.Pool),
 		model:   route.ModelID(rf.Model),
+		runner:  route.Runner(rf.Runner),
 		account: route.Account(rf.Account).Normalize(),
 		auth:    route.AuthMode(rf.Auth),
 		direct:  rf.Direct,
@@ -676,7 +678,7 @@ func appendProviderCells(
 					continue
 				}
 				named := asked || filter.fallbacks[fallbackCell{agent: agent, login: login}]
-				cells = appendAgentCellsWith(cells, spec, prof, login, agent, byWire, cat, requireServed, named, filter.direct)
+				cells = appendAgentCellsWith(cells, spec, prof, login, agent, byWire, cat, requireServed, named, filter)
 			}
 			requireVerified(cells[first:], spec.ID, prof.ID, verified)
 		}
@@ -747,7 +749,7 @@ func appendAgentCells(
 	cells []inventory.CellSpec, spec registry.ProviderSpec, prof registry.ProfileSpec,
 	login route.LoginID, agent route.AgentID, byWire []wireGroup, cat *models.Catalog, requireServed, asked bool,
 ) []inventory.CellSpec {
-	return appendAgentCellsWith(cells, spec, prof, login, agent, byWire, cat, requireServed, asked, false)
+	return appendAgentCellsWith(cells, spec, prof, login, agent, byWire, cat, requireServed, asked, inventoryFilter{})
 }
 
 // statusOnlyCLI reports whether a CLI profile verifies sign-in by command only and yields no reusable bearer token.
@@ -759,14 +761,14 @@ func statusOnlyCLI(spec registry.ProviderSpec, prof registry.ProfileSpec) bool {
 
 func appendAgentCellsWith(
 	cells []inventory.CellSpec, spec registry.ProviderSpec, prof registry.ProfileSpec,
-	login route.LoginID, agent route.AgentID, byWire []wireGroup, cat *models.Catalog, requireServed, asked, forceDirect bool,
+	login route.LoginID, agent route.AgentID, byWire []wireGroup, cat *models.Catalog, requireServed, asked bool, filter inventoryFilter,
 ) []inventory.CellSpec {
 	cliOnly := statusOnlyCLI(spec, prof)
 	if cliOnly && agent == route.AgentOpencode {
 		return cells
 	}
-	for _, runner := range runnersFor(agent, spec.ID) {
-		if cliOnly && runner == route.RunnerPi {
+	for _, runner := range filter.runners(agent, spec.ID) {
+		if cliOnly && (runner == route.RunnerPi || runner == route.RunnerHTTP) {
 			continue
 		}
 		if prof.ManualOnly() && runner == route.RunnerServe {
@@ -785,7 +787,7 @@ func appendAgentCellsWith(
 			}
 			cells = append(cells, inventory.CellSpec{
 				Agent: agent, Provider: spec.ID, Profile: prof.ID, Login: login,
-				Wire: wg.wire, Runner: runner, Direct: directEligibleFor(spec, prof, agent, runner, wg.wire, forceDirect),
+				Wire: wg.wire, Runner: runner, Direct: directEligibleFor(spec, prof, agent, runner, wg.wire, filter.direct),
 				Models: eligible, RequireServed: requireServed,
 			})
 		}
@@ -804,6 +806,9 @@ func directEligible(
 func directEligibleFor(
 	spec registry.ProviderSpec, prof registry.ProfileSpec, agent route.AgentID, runner route.Runner, wire route.Wire, forceDirect bool,
 ) bool {
+	if runner == route.RunnerHTTP {
+		return false
+	}
 	authKind := reach.AuthKind(spec.EffectiveAuth(prof).Kind)
 	if authKind == "" {
 		authKind = prof.Auth
@@ -910,6 +915,14 @@ func agentsForProvider(p route.ProviderID) []route.AgentID {
 			route.AgentClaude, route.AgentCodex, route.AgentCopilot, route.AgentGemini, route.AgentOpencode,
 		}
 	}
+}
+
+// runners lists the runners whose cells the filter keeps; http has no tools, so it is offered only when named.
+func (f inventoryFilter) runners(agent route.AgentID, p route.ProviderID) []route.Runner {
+	if f.runner == route.RunnerHTTP {
+		return []route.Runner{route.RunnerHTTP}
+	}
+	return runnersFor(agent, p)
 }
 
 func runnersFor(agent route.AgentID, _ route.ProviderID) []route.Runner {

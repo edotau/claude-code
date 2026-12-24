@@ -459,11 +459,26 @@ func (p *planner) resolve(c candidate, tier route.Tier) route.Resolved {
 		Exposure: string(e.Exposure), ViaProxy: e.Exposure == reach.ExposureProxy,
 		Direct: e.Exposure == reach.ExposureRealCredential,
 	}
+	if r.Runner == route.RunnerHTTP && r.Effort == "" {
+		r.Effort = p.rowEffort(e.Model)
+	}
 	r.Served = route.ModelID(r.DisplayModel())
 	if meta, ok := p.in.Catalog.Lookup(p.canonical(e.Model)); ok {
 		r.ContextWindow, r.MaxOutput = meta.ContextWindow, meta.MaxOutput
 	}
 	return r
+}
+
+// rowEffort is what the first tier naming model gives it; a bare request without one runs at the model's own default.
+func (p *planner) rowEffort(model route.ModelID) route.Effort {
+	for _, tier := range []route.Tier{route.TierFast, route.TierStandard, route.TierDeep, route.TierFrontier} {
+		for _, entry := range p.in.Table.Entries(tier, p.ask.Pool) {
+			if entry.Effort != "" && p.canonical(entry.Model) == p.canonical(model) {
+				return entry.Effort
+			}
+		}
+	}
+	return ""
 }
 
 func (p *planner) explainMissing() {

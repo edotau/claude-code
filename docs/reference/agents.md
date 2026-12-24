@@ -189,6 +189,11 @@ Notes the code relies on:
 - Answer and partial output are masked whole at the end, so a secret split across streamed deltas is caught there. Each
   launch value is also masked in its JSON-escaped form, since `Raw` carries vendor JSON; a mask that breaks the JSON
   drops `Raw` and keeps the typed fields.
+- `--runner http` sends the prompt as one streaming request through the proxy, on any wire, with no vendor CLI: use it
+  for a question, a judgment or a workflow stage with an `output` schema. It has no tools (`--tools` is off) and no
+  session to resume, so it is planned only when named, never by `auto` or a fallback. Without `--effort` it takes the
+  effort the routing table gives the model; a model's own default can reason for 5-10 s before its first word. The
+  schema goes in the prompt and the answer is checked against it.
 - The `http` runner sends `max_tokens` 16000 because the Anthropic wire requires it, and drops tool and lifecycle
   events, which a tool-less one-shot cannot have. A detached run's tailer gets two poll intervals after the process
   exits to flush its last lines.
