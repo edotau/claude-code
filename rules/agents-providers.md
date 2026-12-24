@@ -57,10 +57,10 @@ runners, the dispatch record and flags: [docs/reference/agents.md](../docs/refer
   in-context `claude` worker of a first-party session to run its brief as one Databricks dispatch (`<relay>`), and
   adds an offload line to a `medium` or `high` prompt. With the pools down, or a dispatch that cannot start or fails,
   the work stays in the session.
-- Owner switch (2026-12-24): `subscription.offload` in the routing overlay starts `claude-code claude` on its own
-  sign-in through the proxy and serves every Claude model Databricks has (the `sonnet`, `opus` and `haiku` aliases
-  included) from Databricks first, the subscription last; a model Databricks lacks, such as Fable, stays on the
-  subscription (`docs/reference/providers.md`, rule 9).
+- Owner default (2026-12-24): where Databricks is set up, `claude-code claude` on its own sign-in starts through the
+  proxy and serves every Claude model Databricks has (the `sonnet`, `opus` and `haiku` aliases included) from
+  Databricks first, the subscription last; a model Databricks lacks, such as Fable, stays on the subscription.
+  `"subscription": {"offload": false}` in the routing overlay turns it off (`docs/reference/providers.md`, rule 9).
 - Owner default (2026-12-24): a single tools task that names no runner, provider or profile goes through the opencode
   middle to a pi worker, so a coordinator watches for a timeout or a worker that dies, on the pool's Databricks models.
   `--model` runs one task straight on pi. With no usable middle the task runs on pi directly, then on the route as

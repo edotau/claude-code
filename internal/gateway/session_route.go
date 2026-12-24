@@ -336,9 +336,9 @@ func failoverHop(
 	return sib.Hops[idx], local, true
 }
 
-// offloadReady reports the overlay's offload switch on, with a verified Databricks Claude cell and a stored sign-in.
+// offloadReady reports the offload switch not turned off, a verified Databricks Claude cell and a stored sign-in.
 func offloadReady(ctx context.Context, agent route.AgentID, lf launchFlags) bool {
-	if agent != route.AgentClaude || !subscriptionPolicy().Offload {
+	if agent != route.AgentClaude || !subscriptionPolicy().Offloads() {
 		return false
 	}
 	cells, err := verifiedCells(ctx, route.ProviderDatabricks, reach.GroupServing)
@@ -393,9 +393,9 @@ func offloadProfiles(ctx context.Context, to route.Resolved) []route.ProfileID {
 	return out
 }
 
-// offloadProvider names the admitted workspace provider a subscription session's Claude requests go to first.
+// offloadProvider names the admitted workspace provider an interactive session's Claude requests go to first.
 func offloadProvider(ctx context.Context, rf ResolveFlags, claims []route.ProfileID) (route.ProviderID, string) {
-	if rf.Profile == "" || len(claims) < 2 || !subscriptionPolicy().Offload {
+	if rf.Profile == "" || rf.Batch || len(claims) < 2 || !subscriptionPolicy().Offloads() {
 		return "", ""
 	}
 	reg, err := launchRegistry(ctx, rf.VaultPath)

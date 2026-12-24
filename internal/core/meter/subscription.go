@@ -85,8 +85,11 @@ type SubscriptionPolicy struct {
 	HoldAt    float64 `json:"hold_at,omitempty"`
 	LeafBelow float64 `json:"leaf_below,omitempty"`
 	Leaves    bool    `json:"leaves,omitempty"`
-	Offload   bool    `json:"offload,omitempty"`
+	Offload   *bool   `json:"offload,omitempty"`
 }
+
+// Offloads reports the model offload switch, which is on unless the overlay writes it false.
+func (p SubscriptionPolicy) Offloads() bool { return p.Offload == nil || *p.Offload }
 
 // Resolved fills zero bars with the defaults.
 func (p SubscriptionPolicy) Resolved() SubscriptionPolicy {
