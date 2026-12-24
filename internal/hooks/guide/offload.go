@@ -19,7 +19,8 @@ const relayBlock = `<relay pool="databricks">` + "\n" +
 	"This session bills a first-party plan, so run this task on the Databricks arm and hand back its result:\n" +
 	"1. claude-code agents dispatch --background --agent claude --pool databricks --timeout 30m -- - <<'BRIEF'\n" +
 	"   (your brief, unchanged, then BRIEF on its own line; a route flag the brief names replaces --pool databricks)\n" +
-	"2. claude-code agents wait --timeout 9m30s <id>, again while it still runs, then claude-code agents result <id>.\n" +
+	"2. In one Bash call (timeout 600000): claude-code agents wait --timeout 9m30s <id>; claude-code agents result <id>\n" +
+	"   Repeat that call while the result still shows the dispatch running.\n" +
 	"3. Hand back that result; the first line names the dispatch id and its served model.\n" +
 	"Fallback: when step 1 reports no route or prints no id, or the dispatch ends failed or timed out, do the task " +
 	"yourself in this session from the files as they stand, and say so in the first line.\n" +
