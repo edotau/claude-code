@@ -90,7 +90,8 @@ claude-code gateway proxy [--serve] [--addr 127.0.0.1:18765] [--status] [--stop]
   `CORP_PROXY`/`CORP_NO_PROXY` (loopback always in `NO_PROXY`); off that network, where the name can lead to a public
   web server, nothing is set (`internal/gateway/certs.go`). A running process checks again every 30 s and goes direct
   while that proxy does not work (`httpx.OptionalProxy`, owner, 2026-12-23). An explicit proxy variable in settings, the
-  vault or the shell wins and is never skipped.
+  vault or the shell wins and is never skipped, unless it names the same host and port as `CORP_PROXY`: a session
+  inherits that value from the harness, so the two cannot be told apart.
 
 | Component | Role |
 | --- | --- |
