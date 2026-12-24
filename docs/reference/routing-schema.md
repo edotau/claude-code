@@ -349,8 +349,11 @@ flowchart TD
   both paths and `--agent opencode` shows `opencode` on both. OpenCode and Copilot each support multiple model
   families. OpenCode also coordinates the RPC worker pool. The coordinator uses its own roster contract even when the
   visible label belongs to another agent. A worker's own `--runner pi` opens a new sub-tree. Multi-brief fan-out takes
-  the leaf tier's caps. `plan run` orders default to `runner: pi` and always take the middle at a root
-  (`planOrderRoute` in `internal/cli/order_run.go`), each with a 30m default deadline (`runScheduledOrder`). The
+  the leaf tier's caps. A task that names no runner, provider or
+  profile and would plan on pi takes the same tier choice (`defaultsToPi`). `plan run` orders default to `runner: pi`
+  and take the middle at a root (`planOrderRoute` in `internal/cli/order_run.go`), each with a 30m default deadline
+  (`runScheduledOrder`). When the middle cannot run (opencode not installed, or its route has no hop) a dispatch and an
+  order both fall back to pi directly, then to the route as asked, with a `notice only` line. The
   middle's prompt (`coordinatorPrompt`) names the caller's `--agent`, route flags and `--parent <middle id>`, gives
   each worker half the middle's remaining time (`workerTimeout`), restarts a timed-out worker once, then splits or
   reports it unfixed.

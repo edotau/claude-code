@@ -53,6 +53,10 @@ runners, the dispatch record and flags: [docs/reference/agents.md](../docs/refer
 - Owner default (2026-12-22): a session on its own Anthropic sign-in sends delegated coding, research and review
   through `agents dispatch --pool databricks`. The in-context `Agent` tool bills the host's plan; keep it for work that
   needs the session's own tools or context.
+- Owner default (2026-12-24): a single tools task that names no runner, provider or profile goes through the opencode
+  middle to a pi worker, so a coordinator watches for a timeout or a worker that dies, on the pool's Databricks models.
+  `--model` runs one task straight on pi. With no usable middle the task runs on pi directly, then on the route as
+  asked, with a `notice only` line; `plan run` orders follow the same chain. Never skip the middle to save tokens.
 - Owner default (2026-12-17): prefer Claude models on that pool for most delegated work; use Sonnet for standard
   coding/debugging/review and the existing fast/deep tiers for smaller or harder work. Preserve explicit model
   choices and native runner compatibility; Pi and OpenCode can carry cross-family roles.

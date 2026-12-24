@@ -39,6 +39,8 @@ Dispatch with the roster types in `agents/` rather than generic built-ins (`rule
 - `codex` — cross-family review and second-pass debug; `copilot` — mechanical edits and repairs; `gemini` — deep/web
   research; `opencode` — coding and docs (warm `serve` or `--runner pi`).
 - Fan-out leaves and Databricks dispatches pass `--pool databricks` (`--agent auto` uses beta Jev `agent_select`).
+- A single task with no route flags runs through the opencode middle to a pi worker; with no usable middle it falls
+  back to pi directly (`agents dispatch` and `plan run` orders alike).
 
 ## Hard rules
 

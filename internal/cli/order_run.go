@@ -43,12 +43,13 @@ type planRunPreview struct {
 	Preflight []preflightRow   `json:"preflight"`
 }
 
-// preflightRow is one open order's route as plan run resolves it before any order starts; Reason is set when none.
+// preflightRow is one open order's route as plan run resolves it; Note names a fallback, Reason says why none.
 type preflightRow struct {
 	Order  ids.OrderKey  `json:"order"`
 	Agent  route.AgentID `json:"agent,omitempty"`
 	Served route.ModelID `json:"served,omitempty"`
 	Login  route.LoginID `json:"login,omitempty"`
+	Note   string        `json:"note,omitempty"`
 	Reason string        `json:"reason,omitempty"`
 }
 
@@ -170,7 +171,7 @@ func executePlanRun(
 			if err != nil {
 				return subagents.Completion{Status: status.DispatchFailed, Error: err.Error()}, err
 			}
-			return runScheduledOrder(octx, reg, ln.Path, ord, t.Owner)
+			return runScheduledOrder(octx, reg, ln.Path, ord, t.Owner, streams.Err)
 		},
 	}
 	out, err := sched.Run(ctx, subagents.Run{Schema: 1, ID: runID, Plan: doc.ID, Orders: orders})
@@ -259,14 +260,17 @@ func orderLandWait(ord subagents.Order) time.Duration {
 }
 
 func runScheduledOrder(
-	ctx context.Context, reg *agents.DriverRegistry, workdir string, ord subagents.Order, owner ids.TaskRef,
+	ctx context.Context, reg *agents.DriverRegistry, workdir string, ord subagents.Order, owner ids.TaskRef, notices io.Writer,
 ) (subagents.Completion, error) {
 	ctx, cancel := context.WithTimeout(ctx, orderDeadline(ord))
 	defer cancel()
 	task := orderPrompt(ord)
-	rp, sub, err := planOrderRoute(ctx, ord, task, workdir)
+	rp, sub, note, err := planOrderRoute(ctx, ord, task, workdir)
 	if err != nil {
 		return subagents.Completion{Status: status.DispatchFailed, Error: err.Error()}, err
+	}
+	if note != "" {
+		fmt.Fprintf(notices, "plan run: order %s: %s (notice only)\n", ord.Key, note)
 	}
 	role := subagents.RoleAuthor
 	if ord.Brief != nil && ord.Brief.Role != "" {
@@ -286,11 +290,45 @@ func runScheduledOrder(
 	return res.Completion, err
 }
 
-// planOrderRoute plans an order's route the same way for every role; on runner pi it takes the sub-tree's middle tier.
-func planOrderRoute(ctx context.Context, ord subagents.Order, task, workdir string) (route.RoutePlan, agents.Subtree, error) {
+// planOrderRoute plans an order through the sub-tree's middle; with no usable middle it plans pi, then its own route.
+func planOrderRoute(
+	ctx context.Context, ord subagents.Order, task, workdir string,
+) (rp route.RoutePlan, sub agents.Subtree, note string, err error) {
 	ask := ord.Route
 	ask.Runner = cmp.Or(ask.Runner, route.RunnerPi)
-	sub, inSubtree, err := agents.ChooseSubtree(ctx, agents.SubtreeAsk{Route: ask, Tools: true, Splits: true})
+	rp, sub, err = planOrderTier(ctx, ask, agents.SubtreeAsk{Route: ask, Tools: true, Splits: true}, task, workdir)
+	why := orderRouteFault(rp, err)
+	if !agents.MiddleInstalled() {
+		why = "opencode is not installed"
+	}
+	if sub.Role != route.PoolRoleMiddle || why == "" {
+		return rp, sub, "", err
+	}
+	note = "the opencode middle cannot run (" + textx.Truncate(strings.Join(strings.Fields(why), " "), 160) + "): running on "
+	rp, sub, err = planOrderTier(ctx, ask, agents.SubtreeAsk{Route: ask, Tools: true, NoMiddle: true}, task, workdir)
+	if orderRouteFault(rp, err) == "" || ord.Route.Runner != "" {
+		return rp, sub, note + "pi directly, with no coordinator watching it", err
+	}
+	rp, sub, err = planOrderTier(ctx, ord.Route, agents.SubtreeAsk{Route: ord.Route}, task, workdir)
+	return rp, sub, note + "the order's own route", err
+}
+
+// orderRouteFault says why a planned order cannot run, or "" when its plan has a hop.
+func orderRouteFault(rp route.RoutePlan, err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	if len(rp.Hops) > 0 {
+		return ""
+	}
+	return cmp.Or(rp.Reason, skipText(rp.Skipped), "no route")
+}
+
+// planOrderTier plans ask on the tier pick chooses for it; an ask off the pi runner is planned as it stands.
+func planOrderTier(
+	ctx context.Context, ask route.Overlay, pick agents.SubtreeAsk, task, workdir string,
+) (route.RoutePlan, agents.Subtree, error) {
+	sub, inSubtree, err := agents.ChooseSubtree(ctx, pick)
 	if err != nil {
 		return route.RoutePlan{}, agents.Subtree{}, err
 	}
@@ -318,15 +356,11 @@ func preflightOrders(ctx context.Context, orders []subagents.Order, states map[i
 			continue
 		}
 		row := preflightRow{Order: ord.Key, Agent: ord.Route.Agent}
-		rp, _, err := planOrderRoute(ctx, ord, orderPrompt(ord), "")
-		hop, ok := rp.Primary()
-		switch {
-		case err != nil:
-			row.Reason = err.Error()
-		case !ok:
-			row.Reason = cmp.Or(rp.Reason, skipText(rp.Skipped), "no route")
-		default:
+		rp, _, note, err := planOrderRoute(ctx, ord, orderPrompt(ord), "")
+		if row.Reason = orderRouteFault(rp, err); row.Reason == "" {
+			hop, _ := rp.Primary()
 			row.Agent, row.Served, row.Login = hop.Route.Agent, cmp.Or(hop.Route.Served, hop.Route.Model), hop.Route.Login
+			row.Note = note
 		}
 		rows = append(rows, row)
 	}
@@ -371,6 +405,9 @@ func writePreflight(w io.Writer, rows []preflightRow) {
 	for _, r := range rows {
 		if r.Reason == "" {
 			fmt.Fprintln(w, textx.Truncate(fmt.Sprintf("    %s %s → %s on %s", r.Order, r.Agent, r.Served, r.Login), 120))
+			if r.Note != "" {
+				verb.WriteLine(w, textx.WrapIndent(r.Note, 100, 8))
+			}
 			continue
 		}
 		fmt.Fprintf(w, "    %s %s: no route\n", r.Order, r.Agent)

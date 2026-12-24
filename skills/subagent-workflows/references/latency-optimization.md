@@ -55,8 +55,10 @@ decision cut `CLM-008` `10.84s -> 5.05s` (`2.15x`).
 
 - **Tier, effort & warm runner (`route.Overlay`):** pick `--tier fast` + `--effort low` for scouts/extractions,
   `standard` (`Sonnet 5.5 · medium`) for normal code/tool loops on `--pool databricks`, and `deep`/`frontier`
-  (`Opus 5.5`) when capability gates accuracy. Prefer `--runner pi` for leaves: warm RPC workers carry a `~4.2K` system
-  prompt (vs `43K–100K` full vendor CLI schemas) and avoid cold Node/CLI process startup across turns.
+  (`Opus 5.5`) when capability gates accuracy. Leaves run on `--runner pi`: warm RPC workers carry a `~4.2K` system
+  prompt (vs `43K–100K` full vendor CLI schemas) and avoid cold Node/CLI process startup across turns. A single task
+  reaches its pi worker through the opencode middle, which watches it for a timeout or a dead worker; only `--model`
+  runs one task straight on pi.
 - **`codemode` over `code_execution`:** where Anthropic's `code_execution_20260120` 400s on Databricks, dispatch with
   `--runner pi --ability code_mode` or `agents codemode --mcp` (`cm.callBatch`) to run multi-step
   loops, filtering, and dependent lookups inside one local JS script turn on any provider.
@@ -75,7 +77,7 @@ decision cut `CLM-008` `10.84s -> 5.05s` (`2.15x`).
 claude-code agents trace <dispatch-id>                                             # inspect TTFT, OTPS, and tokens
 claude-code agents review audit --benchmark ./internal/bank --profile ai           # read-only baseline + AI profile
 claude-code agents review run --benchmark --track-tokens --mode converge           # Pareto opt/regression loop
-claude-code agents dispatch --runner pi --tier fast --effort low -- "<scout>"      # warm ~4.2K prompt leaf
+claude-code agents dispatch --pool databricks --effort low -- "<scout>"            # opencode middle, warm pi worker
 claude-code agents dispatch --runner pi --ability code_mode --pool databricks \
   --max-turns 4 --timeout 90s -- "<multi-lookup task>"                             # local codemode + Signal+Stop
 ```

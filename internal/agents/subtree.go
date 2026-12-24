@@ -141,9 +141,12 @@ func defaultsToPi(ctx context.Context, df dispatchFlags) bool {
 	return err == nil && ok && hop.Route.Runner == route.RunnerPi
 }
 
+// MiddleInstalled reports whether the opencode binary the middle runs on is installed.
+func MiddleInstalled() bool { return paths.NativeBinary(string(route.AgentOpencode)) != "" }
+
 // middleUnready says why the planned middle cannot run: opencode is not installed or its route has no hop; else "".
 func middleUnready(ctx context.Context, df dispatchFlags) string {
-	if paths.NativeBinary(string(route.AgentOpencode)) == "" {
+	if !MiddleInstalled() {
 		return "opencode is not installed"
 	}
 	plan, err := planAgentsDispatch(ctx, &df, true)

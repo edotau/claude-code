@@ -305,9 +305,9 @@ inherits omitted `runner_defaults` but keeps an explicit list, even `[]` (`shipp
 depth cap, default 6), `max_levels` (levels inside one sub-tree, default 2) and `cooldown_ms`. The shipped
 `opencode-pi` profile puts the middle on `opencode` / `databricks` / `claude-sonnet-5-5` / `serve` and the leaf on
 runner `pi`, pool `databricks`, tier `fast`. A vault `routing` overlay with no `agent_pools` inherits the shipped one
-(`gateway.ResolvePoolTopology`). Readers: the daemon's Pi and opencode pools (worker bounds), `agents dispatch
---runner pi` (the tier is chosen from the trace by `ChooseSubtree`) and `plan run` orders, and the
-dispatch depth report (`docs/reference/agents.md`). Pool and driver log lines (`internal/platform/logx`, text, level
+(`gateway.ResolvePoolTopology`). Readers: the daemon's Pi and opencode pools (worker bounds), `agents dispatch` on
+the pi runner, named or by default (the tier is chosen from the trace by `ChooseSubtree`) and `plan run` orders, and
+the dispatch depth report (`docs/reference/agents.md`). Pool and driver log lines (`internal/platform/logx`, text, level
 info and above) go to the process's stderr: for the daemon that is `state/proxy.log`.
 
 **Fan-out verification.** `internal/agents/gate.go` selects commands in the collector repository. Its

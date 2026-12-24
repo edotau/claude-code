@@ -553,6 +553,11 @@ middle's route has no hop, the task runs on pi directly, and if pi has no route 
 route as asked. A middle that ends before its first model call is run once more on pi directly under a new dispatch id
 (`leafAfterDeadMiddle`). Each fallback prints a `notice only` line on stderr that says no coordinator is watching.
 
+A `plan run` order follows the same chain (`planOrderRoute`): the middle, then pi directly, then the order's own route
+when it named no runner. `plan run --dry-run` shows the fallback under the order's preflight row (`note` in JSON), the
+run prints it as a `notice only` line when the order starts, and an order fails the preflight only when no step of the
+chain has a route.
+
 A `--runner pi`
 dispatch whose parent is a middle runs as a pi worker (level 2, `worker: true`) with `agent_type` set to the caller's
 `--agent`. A worker's own `--runner pi` opens a new sub-tree, under the absolute depth cap. The tier's route (runner
