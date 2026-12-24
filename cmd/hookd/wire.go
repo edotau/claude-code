@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/hooks/claims"
 	"github.com/edotau/claude-code/internal/hooks/engine"
@@ -44,6 +46,11 @@ func wireRunnerForEvent(stateDir, configDir, agent string, ev event.HookEvent) *
 	return engine.NewRunner(opts, handlersForEvent(stateDir, agent, ev)...)
 }
 
+// hostAgent names the session the hook process belongs to; an unnamed one is Claude Code.
+func hostAgent(agent string) route.AgentID {
+	return route.AgentID(cmp.Or(agent, string(route.AgentClaude)))
+}
+
 // telemetryPath names one JSONL file per UTC day so a single file never grows without bound.
 func telemetryPath(stateDir string, now time.Time) string {
 	return filepath.Join(stateDir, "telemetry", "telemetry-"+now.UTC().Format("20060102")+".jsonl")
@@ -74,7 +81,7 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 		return []event.HookHandler{quality.New(quality.Options{StateDir: stateDir, Agent: agent})}
 	case event.UserPromptSubmit:
 		return []event.HookHandler{
-			guide.New(guide.Options{StateDir: stateDir}),
+			guide.New(guide.Options{StateDir: stateDir, Host: hostAgent(agent)}),
 			remember.New(remember.Options{StateDir: stateDir, Agent: agent, DetachScreen: detachRemember}),
 			claims.New(claims.Options{StateDir: stateDir, Agent: agent}),
 		}
@@ -86,7 +93,7 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 		return []event.HookHandler{guide.New(guide.Options{StateDir: stateDir})}
 	case event.SubagentStart:
 		return []event.HookHandler{
-			guide.New(guide.Options{StateDir: stateDir}),
+			guide.New(guide.Options{StateDir: stateDir, Host: hostAgent(agent)}),
 			remember.New(remember.Options{StateDir: stateDir, Agent: agent}),
 			spawn.New(spawn.Options{}),
 		}

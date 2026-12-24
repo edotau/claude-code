@@ -217,7 +217,19 @@ On `UserPromptSubmit` (including Antigravity's `PreInvocation`), `guide` expands
 (`internal/hooks/guide/tokens.go`), in every agent. When an interactive prompt describes a multi-step command list or
 parallelizable actions, `guide` also emits a short `<dag-execution>` advisory (`harness/dag#barrier-free`,
 `internal/hooks/guide/dag.go`) pointing single agent work to `run_goroutines` and subagent work to `agents dispatch
---mode goroutines`. At `PreToolUse` it adds an `in-turn` hint after every two read-only lookups in a row (`Read`,
+--mode goroutines`.
+
+A first-party Claude session is offloaded to the Databricks arm from the same module (`internal/hooks/guide/offload.go`,
+owner, 2026-12-24). The session is first-party when `.hookd` runs for Claude Code with no `ANTHROPIC_BASE_URL` and no
+`CLAUDE_CODE_DISPATCH_ID` (`firstParty`), and the arm counts as available while an OpenCode server and a Pi worker are
+both up in `state/coworkers` (`pools`). Then a `medium` or `high` `<dag-execution>` block ends with one line that
+sends edits, sweeps, research and review to `agents dispatch`, and at `SubagentStart` an in-context `claude` or
+`general-purpose` worker gets a `<relay pool="databricks">` block in place of its guidance sections: dispatch the
+brief unchanged, wait, hand back the result. A brief that says `in-context` gets no block. Both are advice: with the
+pools down nothing is added, and the block's own fallback has the worker finish the task in the session when the
+dispatch reports no route, fails or times out.
+
+At `PreToolUse` it adds an `in-turn` hint after every two read-only lookups in a row (`Read`,
 `Grep`, `Glob`, and Bash reads such as `rg`, `sed -n`, `cat`, `git status` or `claude-code graph`, after any leading
 `cd <dir> &&`; a Bash call that chains commands with `&&`, `;` or a newline is already a batch and does not
 count); a goroutine call (`run_goroutines`, `ctx_batch`, `run_script`, `agents dispatch`) resets the count,

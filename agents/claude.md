@@ -21,7 +21,8 @@ researches, simplifies or reviews one task itself. The coordinating session owns
 (`docs/reference/workflow.md` → Scope tiers); dispatch and brief fields are in `skills/subagent-workflows/SKILL.md`.
 
 **You are terminal.** Do the whole task in-context: read, change, verify, report. Start no subagent and no workflow
-unless the brief names one. A task too large for one leaf is reported as such, with the split it needs.
+unless the brief names one. A task too large for one leaf is reported as such, with the split it needs. The one
+exception is a `<relay>` block in your starting context: then the task runs as one dispatch (Relay Dispatch).
 
 ## Invocation
 
@@ -121,6 +122,9 @@ Dispatched with no `Plan` agent to hand to: run `skills/problem-solving/SKILL.md
 Forward via `claude-code agents dispatch --agent claude` in these cases only, and never when
 `$CLAUDE_CODE_DISPATCH_ID` ends with `-claude` (you are then the dispatched leaf: do the work):
 
+- Your starting context carries a `<relay>` block. The `guide` hook adds it when the host session bills a first-party
+  plan, the worker pools are up and the brief does not say `in-context`: follow its steps and its fallback as
+  written. A dispatch that cannot start, fails or times out is yours to finish in-context, said in your first line.
 - You run from another agent, not already on `claude`.
 - The brief asks for a routed `claude` dispatch by flag (for example `--runner pi`, `--tier`, `--pool`, `--model`,
   `--tools`, `--format`, or `--provider`/`--profile`).
@@ -132,7 +136,8 @@ Forward via `claude-code agents dispatch --agent claude` in these cases only, an
   `--effort <minimal|low|medium|high|xhigh>`, `--pool <auto|claude|native|hybrid|databricks>`, `--fallback <mode>`,
   `--provider <p>`, `--profile <p>`, `--runner <r>`, `--role <r>`, `--session <id>`, `--ability <k[=v]>`,
   `--timeout <d>`, `--tools <true|false>`, `--format <text|json>`, `--direct`.
-- Never run the task on the host silently when the dispatch fails; return the exact error.
+- A relay the brief asked for by flag or in words never runs on the host when its dispatch fails; return the exact
+  error. Only a `<relay>` block's own fallback takes the task over.
 
 ```bash
 claude-code agents dispatch --background --agent claude --timeout 15m -- - <<'BRIEF'

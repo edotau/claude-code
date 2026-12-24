@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -56,9 +57,11 @@ type Options struct {
 	MaxBytes     int
 	Floor        float64
 	Jev          *jev.Client
+	Host         route.AgentID
 }
 
 type handler struct {
+	host         route.AgentID
 	stateDir     string
 	configDir    string
 	dbPath       string
@@ -88,6 +91,7 @@ func New(opts Options) event.HookHandler {
 		jc = openGuideJev(stateDir)
 	}
 	return &handler{
+		host:         opts.Host,
 		stateDir:     stateDir,
 		configDir:    configDir,
 		dbPath:       strings.TrimSpace(opts.DBPath),
@@ -197,6 +201,9 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	allow := event.HookDecision{Action: event.ActionAllow, Module: ModuleName}
 	if in.Event == event.InstructionsLoaded {
 		return allow, h.recordLoaded(ctx, in)
+	}
+	if relay := h.relayGuidance(in); relay != "" {
+		return withExtraGuidance(allow, relay, h.maxBytes), nil
 	}
 	preDag := h.preToolDagGuidance(in)
 	req, ok := h.buildRequest(in)

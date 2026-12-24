@@ -55,6 +55,9 @@ How the harness starts work on a vendor CLI. Design: `plans/claude-code/archive/
 - A first-party session (its environment has no `ANTHROPIC_BASE_URL`) runs every in-context subagent on Anthropic,
   whatever other providers are signed in. A session launched on a profile through the loopback proxy runs them on
   that profile.
+- In a first-party session with the worker pools up, an in-context `claude` worker is told to run its brief as one
+  dispatch on the Databricks pool and to finish it in the session only when that dispatch cannot run
+  (`docs/reference/hooks.md` → the `guide` offload); a brief that says `in-context` stays on the host.
 - A dispatch never inherits the host session's provider, so any session reaches any signed-in provider.
   `claude-code gateway resolve <agent> [--pool P]` prints the route a dispatch would take.
 - Thin wrapper frontmatter (`model: haiku`, `tools: [Bash]`) governs only the wrapper's outer forwarding turn, never the

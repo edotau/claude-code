@@ -52,7 +52,11 @@ runners, the dispatch record and flags: [docs/reference/agents.md](../docs/refer
 - Owner default (2026-12-07): fan-out leaves, and any dispatch asked for on Databricks, pass `--pool databricks`.
 - Owner default (2026-12-22): a session on its own Anthropic sign-in sends delegated coding, research and review
   through `agents dispatch --pool databricks`. The in-context `Agent` tool bills the host's plan; keep it for work that
-  needs the session's own tools or context.
+  needs the session's own tools or context, and say `in-context` in that brief.
+- Owner default (2026-12-24): that offload is automatic while the worker pools are up. The `guide` hook tells an
+  in-context `claude` worker of a first-party session to run its brief as one Databricks dispatch (`<relay>`), and
+  adds an offload line to a `medium` or `high` prompt. With the pools down, or a dispatch that cannot start or fails,
+  the work stays in the session.
 - Owner default (2026-12-24): a single tools task that names no runner, provider or profile goes through the opencode
   middle to a pi worker, so a coordinator watches for a timeout or a worker that dies, on the pool's Databricks models.
   `--model` runs one task straight on pi. With no usable middle the task runs on pi directly, then on the route as

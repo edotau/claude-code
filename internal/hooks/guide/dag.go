@@ -68,30 +68,33 @@ func (h *handler) dagGuidance(in event.HookInput, _ string, _ []instruction.Sect
 		return ""
 	}
 	body := dagBlockBody
-	if h.poolsCold() {
+	switch kept, up := h.pools(); {
+	case kept && !up:
 		body += dagColdPools
+	case kept && tier != "low" && h.firstParty():
+		body += offloadHint
 	}
 	return `<dag-execution tier="` + tier + `">` + "\n" + body + "</dag-execution>"
 }
 
-// poolsCold reports that the daemon keeps worker pools but none of its OpenCode servers or Pi workers is up yet.
-func (h *handler) poolsCold() bool {
-	files, _ := filepath.Glob(filepath.Join(h.stateDir, "coworkers", "*.json"))
+// pools reports whether the daemon keeps worker pools and whether an OpenCode server and a Pi worker are both up.
+func (h *handler) pools() (kept, up bool) {
 	if _, err := os.Stat(filepath.Join(h.stateDir, "coworkers")); err != nil {
-		return false
+		return false, false
 	}
-	up := map[route.Runner]bool{}
+	files, _ := filepath.Glob(filepath.Join(h.stateDir, "coworkers", "*.json"))
+	alive := map[route.Runner]bool{}
 	for _, file := range files {
 		var rec servers.ServerRuntime
 		raw, err := os.ReadFile(file)
 		if err == nil && json.Unmarshal(raw, &rec) == nil && rec.Status == servers.ServerUp && proc.Alive(rec.PID, rec.Start) {
-			up[route.Runner(rec.Runner)] = true
+			alive[route.Runner(rec.Runner)] = true
 		}
-		if up[route.RunnerPi] && up[route.RunnerServe] {
-			return false
+		if alive[route.RunnerPi] && alive[route.RunnerServe] {
+			return true, true
 		}
 	}
-	return true
+	return true, false
 }
 
 // ComplexityTier scores an actionable prompt as low, medium, or high, or empty for non-actionable prompts.
