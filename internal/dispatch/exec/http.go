@@ -173,7 +173,11 @@ func request(spec subagents.LaunchSpec) msg.Request {
 // url is the route's endpoint, whose token names the dispatch, else the base tagged with profile and dispatch.
 func (h *HTTP) url(spec subagents.LaunchSpec, path string) string {
 	if spec.Route.Endpoint != "" {
-		return strings.TrimSuffix(strings.TrimSuffix(spec.Route.Endpoint, "/"), "/v1") + path
+		base := strings.TrimRight(spec.Route.Endpoint, "/")
+		if !strings.HasSuffix(base, "/p/"+string(spec.Route.Profile)) {
+			base = strings.TrimSuffix(base, "/v1")
+		}
+		return base + path
 	}
 	u := h.base
 	if spec.Route.Profile != "" {

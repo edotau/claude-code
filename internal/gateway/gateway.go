@@ -917,9 +917,9 @@ func agentsForProvider(p route.ProviderID) []route.AgentID {
 	}
 }
 
-// runners lists the runners whose cells the filter keeps; http has no tools, so it is offered only when named.
+// runners lists the runners whose cells the filter keeps: http only when named, and never for launch-only qwen.
 func (f inventoryFilter) runners(agent route.AgentID, p route.ProviderID) []route.Runner {
-	if f.runner == route.RunnerHTTP {
+	if f.runner == route.RunnerHTTP && agent != route.AgentQwen {
 		return []route.Runner{route.RunnerHTTP}
 	}
 	return runnersFor(agent, p)
