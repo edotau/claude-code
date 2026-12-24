@@ -677,13 +677,13 @@ func (s *Store) loadExistingNoteVecs(ctx context.Context) [][]float32 {
 	if s.sem == nil {
 		return nil
 	}
-	rows, err := s.semanticDocRows(ctx, "")
+	snap, err := s.noteVectors(ctx)
 	if err != nil {
 		return nil
 	}
-	out := make([][]float32, 0, len(rows))
-	for _, r := range rows {
-		if v := s.sem.Embed(r.text); v != nil {
+	out := make([][]float32, 0, len(snap.paths))
+	for i := range snap.paths {
+		if v := snap.vec(i); dot(v, v) > 0 {
 			out = append(out, v)
 		}
 	}

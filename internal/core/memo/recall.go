@@ -2,8 +2,6 @@ package memo
 
 import (
 	"context"
-	"slices"
-	"strings"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 )
@@ -54,6 +52,7 @@ type RecallRequest struct {
 	MaxBytes      int              `json:"max_bytes,omitempty"`
 	MaxTokens     int              `json:"max_tokens,omitempty"`
 	IncludeStale  bool             `json:"include_stale,omitempty"`
+	NoSnippet     bool             `json:"no_snippet,omitempty"`
 	Weights       RecallWeights    `json:"weights,omitzero"`
 }
 
@@ -72,6 +71,11 @@ type RecallHit struct {
 	SemanticScore float64          `json:"semantic_score,omitempty"`
 	RecencyScore  float64          `json:"recency_score,omitempty"`
 	SessionScore  float64          `json:"session_score,omitempty"`
+	Terms         int              `json:"terms,omitempty"`
+	Coverage      float64          `json:"coverage,omitempty"`
+	Cosine        float64          `json:"cosine,omitempty"`
+	Hash          string           `json:"hash,omitempty"`
+	Neighbor      bool             `json:"neighbor,omitempty"`
 	MatchedLinks  []LinkRef        `json:"matched_links,omitempty"`
 	Section       string           `json:"section,omitempty"`
 	StartLine     int              `json:"start_line,omitempty"`
@@ -133,113 +137,21 @@ type SessionForker interface {
 	CommitSession(ctx context.Context, childID, parentID string) error
 }
 
-// Relevant keeps a hit with a code link, two query words (one if single), or an inferred category trigger term.
+// Recall gate: keywords alone need strongCoverage of the query's term weight, meaning alone needs strongCosine.
+const (
+	strongCoverage = 0.75
+	strongCosine   = 0.5
+)
+
+// Relevant keeps a hit citing the active code, or matching by words and meaning together; with no embedding, two words.
 func (h RecallHit) Relevant(words []string) bool {
 	for _, l := range h.MatchedLinks {
-		if l.Kind.IsCode() {
+		if l.Kind.IsCode() && !h.Neighbor {
 			return true
 		}
 	}
-	if len(words) == 0 {
-		return false
+	if h.Cosine == 0 {
+		return h.Terms >= max(1, min(2, len(words)))
 	}
-	need := min(2, len(words))
-	asciiHit := h.isASCII(h.Name) && h.isASCII(h.Description) && h.isASCII(h.Snippet)
-	joinedLower := ""
-	if !asciiHit {
-		joinedLower = strings.ToLower(h.Name + " " + h.Description + " " + h.Snippet)
-	}
-	var matchedBuf [8]string
-	matched := matchedBuf[:0]
-	for _, word := range words {
-		if h.matchesWord(word, asciiHit, &joinedLower) {
-			matched = append(matched, word)
-			if len(matched) >= need {
-				return true
-			}
-		}
-	}
-	if len(matched) == 0 {
-		return false
-	}
-	if h.SemanticScore > 0 {
-		return true
-	}
-	if !h.Category.InferredFor(words) {
-		return false
-	}
-	return slices.ContainsFunc(matched, h.Category.HasTriggerTerm)
-}
-
-func (h RecallHit) matchesWord(word string, asciiHit bool, joinedLower *string) bool {
-	if word == "" {
-		return true
-	}
-	if !asciiHit || strings.IndexByte(word, ' ') >= 0 || !h.isASCII(word) {
-		if *joinedLower == "" {
-			*joinedLower = strings.ToLower(h.Name + " " + h.Description + " " + h.Snippet)
-		}
-		return strings.Contains(*joinedLower, word)
-	}
-	if h.hasASCIIUpper(word) {
-		return false
-	}
-	return h.containsASCIIFold(h.Name, word) || h.containsASCIIFold(h.Description, word) || h.containsASCIIFold(h.Snippet, word)
-}
-
-func (RecallHit) hasASCIIUpper(s string) bool {
-	for i := range len(s) {
-		if s[i] >= 'A' && s[i] <= 'Z' {
-			return true
-		}
-	}
-	return false
-}
-
-func (RecallHit) isASCII(s string) bool {
-	for i := range len(s) {
-		if s[i] >= 0x80 {
-			return false
-		}
-	}
-	return true
-}
-
-func (RecallHit) containsASCIIFold(s, word string) bool {
-	wlen := len(word)
-	if wlen > len(s) {
-		return false
-	}
-	w0 := word[0]
-	if w0 >= 'A' && w0 <= 'Z' {
-		w0 += 'a' - 'A'
-	}
-	limit := len(s) - wlen
-	for i := 0; i <= limit; i++ {
-		c0 := s[i]
-		if c0 >= 'A' && c0 <= 'Z' {
-			c0 += 'a' - 'A'
-		}
-		if c0 != w0 {
-			continue
-		}
-		match := true
-		for k := 1; k < wlen; k++ {
-			sc, wc := s[i+k], word[k]
-			if sc >= 'A' && sc <= 'Z' {
-				sc += 'a' - 'A'
-			}
-			if wc >= 'A' && wc <= 'Z' {
-				wc += 'a' - 'A'
-			}
-			if sc != wc {
-				match = false
-				break
-			}
-		}
-		if match {
-			return true
-		}
-	}
-	return false
+	return h.Coverage/strongCoverage+max(h.Cosine, 0)/strongCosine >= 1
 }

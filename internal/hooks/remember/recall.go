@@ -13,14 +13,17 @@ import (
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/fsx"
-	"github.com/edotau/claude-code/internal/platform/semroute"
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 // safeID matches session ids usable as file names unchanged.
 var safeID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-const maxPromptNeighbors = 2
+// A prompt recall shows at most maxPromptNeighbors linked notes and no match under promptScoreShare of the best.
+const (
+	maxPromptNeighbors = 2
+	promptScoreShare   = 0.5
+)
 
 // onPrompt settles a handoff offered at this session's start, retires its own compaction handoff, then recalls notes.
 func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
@@ -60,7 +63,7 @@ func (h *handler) recallPrompt(ctx context.Context, in event.HookInput, repo str
 		return allow(), err
 	}
 	win := in.WindowID()
-	res.Hits = capHits(h.screenPrompt(ctx, store, in, h.unseen(win, res.Hits)), h.opts.Limit)
+	res.Hits = capHits(h.screenPrompt(ctx, in, h.unseen(win, res.Hits)), h.opts.Limit)
 	return h.offer(win, "memory-recall", res, h.opts.MaxBytes)
 }
 
@@ -72,7 +75,10 @@ func (h *handler) promptCandidates(
 	if len(words) == 0 {
 		return memo.RecallResult{}, nil
 	}
-	req := memo.RecallRequest{Query: strings.Join(words, " "), Repo: repo, Limit: h.opts.Limit + 2}
+	req := memo.RecallRequest{
+		Query: strings.Join(words, " "), Repo: repo, Limit: h.opts.Limit + 2,
+		NoSnippet: h.opts.Jev == nil || h.opts.DetachScreen != nil,
+	}
 	res, err := h.recall(ctx, store, req)
 	if err != nil {
 		return memo.RecallResult{}, err
@@ -97,7 +103,7 @@ func (h *handler) onTool(ctx context.Context, in event.HookInput) (dec event.Hoo
 	}
 	defer closeStore(store, &err)
 	req := memo.RecallRequest{
-		Repo: repo, ActivePaths: []string{rel}, Limit: h.opts.Limit * 2,
+		Repo: repo, ActivePaths: []string{rel}, Limit: h.opts.Limit * 2, NoSnippet: true,
 		Weights: memo.RecallWeights{Scope: -1, Recency: -1},
 	}
 	res, err := h.recall(ctx, store, req)
@@ -128,8 +134,7 @@ func (h *handler) onSubagent(ctx context.Context, in event.HookInput) (dec event
 	}
 	defer closeStore(store, &err)
 	req := memo.RecallRequest{
-		Query: strings.Join(words, " "), Repo: repo, Limit: subagentLimit,
-		Weights: memo.RecallWeights{Semantic: -1},
+		Query: strings.Join(words, " "), Repo: repo, Limit: subagentLimit, NoSnippet: h.opts.Jev == nil,
 	}
 	res, err := h.recall(ctx, store, req)
 	if err != nil {
@@ -138,11 +143,6 @@ func (h *handler) onSubagent(ctx context.Context, in event.HookInput) (dec event
 	hits := res.Hits
 	if len(words) > 0 {
 		hits = selectPromptHits(hits, words)
-	}
-	if len(words) > 0 && len(hits) == 0 {
-		if semRes, semErr := h.recall(ctx, store, memo.RecallRequest{Query: req.Query, Repo: repo, Limit: subagentLimit}); semErr == nil {
-			res, hits = semRes, selectPromptHits(semRes.Hits, words)
-		}
 	}
 	if len(hits) == 0 {
 		return allow(), nil
@@ -153,7 +153,7 @@ func (h *handler) onSubagent(ctx context.Context, in event.HookInput) (dec event
 	return h.offer(win, "memory-recall", res, subagentBytes)
 }
 
-// selectPromptHits keeps active direct matches, then up to maxPromptNeighbors 1-hop neighbors when one exists.
+// selectPromptHits keeps active matches near the best score, then up to maxPromptNeighbors notes they link by name.
 func selectPromptHits(hits []memo.RecallHit, words []string) []memo.RecallHit {
 	var direct, neighbors []memo.RecallHit
 	for _, hit := range hits {
@@ -161,9 +161,9 @@ func selectPromptHits(hits []memo.RecallHit, words []string) []memo.RecallHit {
 			continue
 		}
 		switch {
-		case hit.Relevant(words):
+		case hit.Relevant(words) && (len(direct) == 0 || hit.Score >= promptScoreShare*direct[0].Score):
 			direct = append(direct, hit)
-		case hit.GraphScore > 0 && len(hit.MatchedLinks) > 0:
+		case hit.Neighbor && linkedFrom(hit, direct):
 			neighbors = append(neighbors, hit)
 		}
 	}
@@ -171,6 +171,21 @@ func selectPromptHits(hits []memo.RecallHit, words []string) []memo.RecallHit {
 		return nil
 	}
 	return append(direct, capHits(neighbors, maxPromptNeighbors)...)
+}
+
+// linkedFrom reports a note link between hit and one of the shown notes, by its path or name.
+func linkedFrom(hit memo.RecallHit, shown []memo.RecallHit) bool {
+	for _, l := range hit.MatchedLinks {
+		if l.Kind != memo.LinkNote {
+			continue
+		}
+		for _, s := range shown {
+			if l.Target == s.Name || l.Target == s.Path || l.Target == strings.TrimSuffix(s.Path, ".md") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func capHits(hits []memo.RecallHit, limit int) []memo.RecallHit {
@@ -195,38 +210,12 @@ func (h *handler) offer(session, tag string, res memo.RecallResult, budget int) 
 	return dec, h.markSeen(session, shown)
 }
 
-// recall runs one read-only query, enriching with in-process semroute hits when available.
+// recall runs one read-only query, with the in-process embedding table attached when the request has text.
 func (h *handler) recall(ctx context.Context, store *bank.Store, req memo.RecallRequest) (memo.RecallResult, error) {
-	if strings.TrimSpace(req.Query) != "" && len(req.SemanticHits) == 0 && req.Weights.Effective().Semantic > 0 {
+	if strings.TrimSpace(req.Query) != "" {
 		store.SetSemroute(h.semanticTable())
-		if semHits, _ := store.SemanticRank(ctx, req.Query, req.Repo, max(req.Limit+2, 6), 0.52); len(semHits) > 0 {
-			req.SemanticHits = semHits
-		}
 	}
 	return store.Recall(ctx, req)
-}
-
-// orderSemanticCandidates brings the semantically closest hits first so Jev's 3-hit batch screens the best candidates.
-func orderSemanticCandidates(tbl *semroute.Table, prompt string, hits []memo.RecallHit) []memo.RecallHit {
-	if tbl == nil || len(hits) <= 1 || strings.TrimSpace(prompt) == "" {
-		return hits
-	}
-	q := tbl.Embed(prompt)
-	if q == nil {
-		return hits
-	}
-	byPath := make(map[string]memo.RecallHit, len(hits))
-	routes := make([]semroute.Route, 0, len(hits))
-	for _, hit := range hits {
-		byPath[hit.Path] = hit
-		routes = append(routes, semroute.Route{Key: hit.Path, Vec: tbl.Embed(hit.Name + " " + hit.Description + " " + hit.Section)})
-	}
-	ranked := semroute.Rank(q, routes)
-	out := make([]memo.RecallHit, 0, len(ranked))
-	for _, sc := range ranked {
-		out = append(out, byPath[sc.Key])
-	}
-	return out
 }
 
 // linked keeps the hits that cite the touched code or link directly from a cited note.
@@ -240,15 +229,16 @@ func linked(hits []memo.RecallHit) []memo.RecallHit {
 	return out
 }
 
-// render formats hits inside a tag, stopping before the block exceeds budget bytes, and returns the included hits.
+// render formats hits inside a tag that names the bank directory once, stopping before budget bytes; it returns them.
 func (h *handler) render(tag string, res memo.RecallResult, budget int) (string, []memo.RecallHit) {
-	open, end := "<"+tag+">\n", "Read a note at its path; more: `claude-code memory recall <terms>`\n</"+tag+">"
+	open := "<" + tag + " dir=" + strconv.Quote(h.opts.MemoryDir) + ">\n"
+	end := "Paths are under dir; more: `claude-code memory recall <terms>`\n</" + tag + ">"
 	var b strings.Builder
 	b.Grow(min(budget, 2048))
 	b.WriteString(open)
 	shown := make([]memo.RecallHit, 0, len(res.Hits))
 	for _, hit := range res.Hits {
-		line := h.hitLine(hit)
+		line := hitLine(hit)
 		if b.Len()+len(line)+len(end) > budget {
 			break
 		}
@@ -267,14 +257,12 @@ func (h *handler) render(tag string, res memo.RecallResult, budget int) (string,
 	return b.String(), shown
 }
 
-// hitLine is one concise pointer: name, path (+ matched line span), section, truncated description, and minimal tags.
-func (h *handler) hitLine(hit memo.RecallHit) string {
+// hitLine is one pointer: bank-relative path (+ matched line span), section, a name the path lacks, description, tags.
+func hitLine(hit memo.RecallHit) string {
 	var b strings.Builder
-	b.Grow(len(h.opts.MemoryDir) + len(hit.Path) + len(hit.Name) + 200)
+	b.Grow(len(hit.Path) + len(hit.Name) + 200)
 	b.WriteString("- ")
-	b.WriteString(hit.Name)
-	b.WriteString(" · ")
-	b.WriteString(filepath.Join(h.opts.MemoryDir, filepath.FromSlash(hit.Path)))
+	b.WriteString(hit.Path)
 	if hit.StartLine > 0 && hit.EndLine >= hit.StartLine {
 		b.WriteString("#L")
 		b.WriteString(strconv.Itoa(hit.StartLine))
@@ -286,6 +274,10 @@ func (h *handler) hitLine(hit memo.RecallHit) string {
 		b.WriteString(textx.Truncate(strings.Join(strings.Fields(hit.Section), " "), 40))
 		b.WriteByte(']')
 	}
+	if !strings.Contains(hit.Path, hit.Name) {
+		b.WriteString(" · ")
+		b.WriteString(hit.Name)
+	}
 	if hit.Description != "" {
 		b.WriteString(" — ")
 		b.WriteString(textx.Truncate(strings.Join(strings.Fields(hit.Description), " "), 140))
@@ -293,7 +285,7 @@ func (h *handler) hitLine(hit memo.RecallHit) string {
 	if hit.Size > 4096 {
 		b.WriteString(" [ctx_search]")
 	}
-	if hit.LexScore == 0 && hit.GraphScore > 0 {
+	if hit.Neighbor || (hit.LexScore == 0 && hit.SemanticScore == 0 && hit.GraphScore > 0) {
 		b.WriteString(" [linked]")
 	}
 	if hit.Stale {

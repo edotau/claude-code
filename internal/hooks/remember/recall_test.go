@@ -72,7 +72,7 @@ func TestRecallOnPromptToolAndSubagent(t *testing.T) {
 	writeFile(t, source, "package widget\n")
 
 	prompt := handle(t, opts, event.HookInput{Event: event.UserPromptSubmit, Prompt: "why does the widget resize fail"})
-	if !strings.Contains(prompt.AdditionalContext, "<memory-recall>") || !strings.Contains(prompt.AdditionalContext, "widget-cache") {
+	if !strings.Contains(prompt.AdditionalContext, "<memory-recall dir=") || !strings.Contains(prompt.AdditionalContext, "widget-cache") {
 		t.Fatalf("prompt recall = %q, want the widget note in a memory-recall block", prompt.AdditionalContext)
 	}
 	if miss := handle(t, opts, event.HookInput{Event: event.UserPromptSubmit, Prompt: "zebra quokka"}); miss.AdditionalContext != "" {

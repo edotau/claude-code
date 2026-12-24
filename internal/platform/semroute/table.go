@@ -22,6 +22,7 @@ const (
 // Table is a read-only embedding table; offsets are (rows+1) u32, scales rows f32 and data rows*dim i8.
 type Table struct {
 	dim, rows int
+	stamp     [2]int64
 	offsets   []byte
 	blob      []byte
 	scales    []byte
@@ -31,14 +32,26 @@ type Table struct {
 // DefaultPath is where install writes the table: <stateDir>/semroute/potion-base-8M.semt.
 func DefaultPath(stateDir string) string { return filepath.Join(stateDir, "semroute", TableFile) }
 
-// Load reads and validates one SEMT1 file.
+// Load maps (or, where it cannot, reads) and validates one SEMT1 file.
 func Load(path string) (*Table, error) {
-	raw, err := os.ReadFile(path)
+	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
-	return parse(raw)
+	raw, err := readTable(path, info.Size())
+	if err != nil {
+		return nil, err
+	}
+	t, err := parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	t.stamp = [2]int64{info.Size(), info.ModTime().UnixNano()}
+	return t, nil
 }
+
+// Stamp is the size and mtime of the file the table was loaded from; it names the table in caches of its vectors.
+func (t *Table) Stamp() [2]int64 { return t.stamp }
 
 // shared maps a path to its *sharedTable.
 var shared sync.Map

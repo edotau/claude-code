@@ -235,9 +235,6 @@ func parseRecallRequest(args []string, streams verb.IO) (recallFlags, memo.Recal
 func runSemanticSignal(ctx context.Context, store *bank.Store, query, repo string, limit int) ([]string, string) {
 	_, embedCfg, ok := dbsqlx.ProbeLocalEmbedder(ctx)
 	if !ok {
-		if hits, err := store.SemanticRank(ctx, query, repo, limit, 0.48); err == nil && len(hits) > 0 {
-			return hits, ""
-		}
 		if _, err := semroute.Shared(semroute.DefaultPath(paths.StateDir())); err == nil {
 			return nil, ""
 		}

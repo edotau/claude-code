@@ -92,10 +92,15 @@ metadata:
 `doc_scopes` and `links` drive both the repo-sectioned index (`## Global`, `## <repo>`, ordered
 `pinned` → `codegraph/<repo>.md` → `feedback/` + `principles/` → `notes/`/`techdebt/` → curated `reports/` capped at 5,
 with 1-hop `→` links and a folded host cap of 12,000 bytes and 200 lines including manual text) and
-Reciprocal Rank Fusion (`internal/bank/recall_rrf.go`,
-`graph.go`) combining lexical BM25, in-process `semroute` static embeddings (`state/semroute/potion-base-8M.semt`),
-active `file:`/`pkg:`/`sym:` code links, 1-hop graph neighbors, repo/project/category scope boosts, and
-`feedback`/`principle` priority weighting (`1.15`). When writing new feedback via `memory remember --type feedback`,
+recall fusion (`internal/bank/recall_rrf.go`, `graph.go`, `vectors.go`). A note's evidence is its BM25 score relative
+to the best match times the share of the query's IDF weight it covers, its `semroute` cosine
+(`state/semroute/potion-base-8M.semt`, memory-mapped) and active `file:`/`pkg:`/`sym:` code links. Repo, project and
+category scope, recency and `feedback`/`principle` weighting (`1.15`) scale that evidence and never stand in for it;
+1-hop graph neighbors rank below every note with evidence. One FTS pass gives each term's BM25, matched notes and IDF.
+Note vectors are kept per process and in `state/memory/recall-vectors.bin`, keyed by the database file's size and
+mtime and the note's content hash, so a prompt embeds only the query. Long or multi-topic notes are pointed at the
+`##` section holding the most query weight and their coverage is capped at that section; notes over 64 KiB count by
+meaning only. When writing new feedback via `memory remember --type feedback`,
 `bank.Store.ResolveFeedbackTarget` classifies the category and checks existing feedback notes by category, code links,
 `semroute` cosine, and domain token overlap so matching topics append a new section to the existing file instead of
 creating duplicates; direct `Write`/`Edit` to `memory/feedback/*.md` gets an advisory R40 `PostToolUse` notice naming a
@@ -111,14 +116,16 @@ to invoke a command:
    repo's rows (`bank.RepoIndex`) and `activeContext.md` cut at whole sections (skipped when a handoff autoloads),
    reports `RepoStaleCount`, and triggers a debounced background `/_graph/sync` to keep `memory/codegraph/<repo>.md`
    current. Sent rows and the host-loaded Global rows count as seen, so prompt recall does not repeat them.
-2. **UserPromptSubmit & SubagentStart:** runs read-only RRF recall (`OpenReadOnly`) with 1-hop graph neighbor
-   expansion (at most 2 active neighbors, only when at least one direct hit is relevant; `archive/` excluded),
-   deduplicated per session across prompt, tool, and subagent recall. Prompt recall uses only typed text; background
-   notifications add nothing. Prompt hits need two keywords (one for a single-keyword prompt) in their name,
-   description or snippet, a `semroute` semantic match with a shared domain word, or a code link to the task; a repo
-   scope alone is no match. A subagent prompt already carrying a recall index adds nothing. Recall injects pointers
-   only, including matched `#L<start>-L<end>` section spans (`[§ <heading>]`) and `[ctx_search]` markers on oversized
-   reports/feedback (`> 4 KiB`). With Open-Jev opted in, the hook applies cached `prompt_injection` verdicts from
+2. **UserPromptSubmit & SubagentStart:** runs read-only recall (`OpenReadOnly`), deduplicated per session across
+   prompt, tool, and subagent recall. Prompt recall uses only typed text; background notifications add nothing. A hit
+   is shown when `memo.RecallHit.Relevant` passes: it cites the active code, or `Coverage/0.75 + Cosine/0.5 >= 1`
+   (three quarters of the query's term weight alone, a cosine of 0.5 alone, or both in part); with no embedding table
+   it needs two query words (one for a single-keyword prompt). Hits scoring under half of the best one are left out,
+   and at most 2 notes that a shown hit links by name (`[[note]]`) follow, tagged `[linked]`; `archive/` is excluded and
+   a repo scope alone is no match. A subagent prompt already carrying a recall index adds nothing. Recall injects
+   pointers only: the block names the bank once (`<memory-recall dir="...">`) and each line is a bank-relative path
+   with its `#L<start>-L<end>` section span (`[§ <heading>]`), description and a `[ctx_search]` marker on notes over
+   4 KiB. With Open-Jev opted in, the hook applies cached `prompt_injection` verdicts from
    `state/memory/screen.json` (per note path and hash) and offers unscreened hits; a detached
    `.hookd UserPromptSubmit --detached` child screens them in 500-rune chunks (at most 12) for the next prompt.
    When the child cannot start, the hook screens inline as before (`relevant` and `prompt_injection`).

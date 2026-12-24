@@ -82,10 +82,11 @@ var (
 	_ memo.StaleMarker = (*Store)(nil)
 )
 
-// Store reads and writes one memory bank: note files in dir, their index in db; lockPath is empty when read-only.
+// Store is one memory bank: note files in dir, their index in db at path; lockPath is empty when read-only.
 type Store struct {
 	db       *sql.DB
 	dir      string
+	path     string
 	lockPath string
 	now      func() time.Time
 	jev      *jev.Client
@@ -124,7 +125,7 @@ func Open(ctx context.Context, memoryDir, dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("bank: reconcile %s: %w", dbPath, err)
 	}
-	return &Store{db: db, dir: memoryDir, lockPath: dbPath + ".lock", now: time.Now}, nil
+	return &Store{db: db, dir: memoryDir, path: dbPath, lockPath: dbPath + ".lock", now: time.Now}, nil
 }
 
 // OpenReadOnly opens an existing bank for recall on the prompt path; it never writes or migrates.
@@ -138,7 +139,7 @@ func OpenReadOnlyContext(ctx context.Context, memoryDir, dbPath string) (*Store,
 	if err != nil {
 		return nil, err
 	}
-	return &Store{db: db, dir: memoryDir, now: time.Now}, nil
+	return &Store{db: db, dir: memoryDir, path: dbPath, now: time.Now}, nil
 }
 
 // Close releases the database handle.

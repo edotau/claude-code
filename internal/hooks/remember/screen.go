@@ -40,20 +40,15 @@ type screenVerdict struct {
 }
 
 // screenPrompt applies Jev's prompt screening: cached verdicts plus a detached refresh, else the inline filter.
-func (h *handler) screenPrompt(
-	ctx context.Context, store *bank.Store, in event.HookInput, hits []memo.RecallHit,
-) []memo.RecallHit {
+func (h *handler) screenPrompt(ctx context.Context, in event.HookInput, hits []memo.RecallHit) []memo.RecallHit {
 	if h.opts.Jev == nil || len(hits) == 0 {
 		return hits
 	}
 	if h.opts.DetachScreen != nil {
-		kept, pending, err := h.screened(ctx, store, hits)
-		if err == nil && (!pending || h.screenResting() || h.opts.DetachScreen(in) == nil) {
+		kept, pending := h.screened(hits)
+		if !pending || h.screenResting() || h.opts.DetachScreen(in) == nil {
 			return kept
 		}
-	}
-	if len(hits) > maxFilterCandidates {
-		hits = orderSemanticCandidates(h.semanticTable(), in.TypedPrompt(), hits)
 	}
 	return filterPromptHits(ctx, h.opts.Jev, in.TypedPrompt(), in.CWD, hits)
 }
@@ -64,28 +59,21 @@ func (h *handler) screenResting() bool {
 	return err == nil && h.opts.Now().Sub(info.ModTime()).Abs() < screenCooldown
 }
 
-// screened drops hits whose current text Jev flagged and reports whether an indexed hit's text is still unscreened.
-func (h *handler) screened(
-	ctx context.Context, store *bank.Store, hits []memo.RecallHit,
-) ([]memo.RecallHit, bool, error) {
-	texts, err := noteTexts(ctx, store, hits)
-	if err != nil {
-		return hits, false, err
-	}
+// screened drops hits whose current text Jev flagged and reports whether a hit's text is still unscreened.
+func (h *handler) screened(hits []memo.RecallHit) ([]memo.RecallHit, bool) {
 	cache := h.loadScreen()
 	kept := make([]memo.RecallHit, 0, len(hits))
 	pending := false
 	for _, hit := range hits {
-		text, indexed := texts[hit.Path]
 		v, seen := cache.Notes[hit.Path]
-		fresh := seen && v.Hash == text.Hash
-		if indexed && fresh && v.Injected {
+		fresh := seen && v.Hash == hit.Hash
+		if fresh && v.Injected {
 			continue
 		}
-		pending = pending || (indexed && !fresh)
+		pending = pending || !fresh
 		kept = append(kept, hit)
 	}
-	return kept, pending, nil
+	return kept, pending
 }
 
 // ScreenDetached screens one prompt's unscreened recall candidates outside the hook and caches Jev's verdicts.

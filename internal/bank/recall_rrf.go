@@ -1,12 +1,12 @@
 package bank
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -14,19 +14,26 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/memo"
-	"github.com/edotau/claude-code/internal/platform/parallel"
-	"github.com/edotau/claude-code/internal/platform/semroute"
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
-// Reciprocal rank fusion: each ranking adds weight/(rrfK+rank). Recency only orders notes another ranking found.
+// Fusion: keyword and semantic scores scale by magnitude up to recallUnit; other signals add 1/(rrfK+rank) terms.
 const (
 	rrfK                 = 60.0
+	recallUnit           = 1 / (rrfK + 1)
 	lexLimit             = 30
 	defaultLimit         = 5
 	maxTerms             = 24
 	recencyHalfLifeHours = 30 * 24
 	embedWorkers         = 6
+	semLimit             = 8
+	semFloor             = 0.30
+	semSpan              = 0.40
+	neighborShare        = 0.25
+	priorShare           = 0.5
+	keywordShare         = 0.5
+	fullQuery            = 1.2
+	maxPassageNote       = 64 << 10
 )
 
 // candidate is one note gathered by any ranking, before fusion.
@@ -34,10 +41,19 @@ type candidate struct {
 	hit      memo.RecallHit
 	typ      memo.NoteType
 	modNS    int64
+	bm25     float64
+	semRel   float64
+	mask     uint32
 	graph    int
 	neighbor int
 	scope    int
 	seen     bool
+}
+
+type lexRow struct {
+	path string
+	bm25 float64
+	mask uint32
 }
 
 type linkRow struct {
@@ -50,26 +66,45 @@ type linkRow struct {
 type scopeRow struct {
 	doc  string
 	kind string
+	val  string
 }
 
-// Recall fuses keyword, code-link, scope and recency rankings; read-only and safe on the prompt path.
+type semHit struct {
+	path string
+	cos  float64
+}
+
+// semSignal is the closest notes to the query plus what it takes to score any other note against it.
+type semSignal struct {
+	top   []semHit
+	query []float32
+	snap  *vecSnapshot
+}
+
+// recallSignals is what the read-only queries found for one request, before fusion.
+type recallSignals struct {
+	lex    []lexRow
+	terms  termWeights
+	links  []linkRow
+	scopes []scopeRow
+	sem    semSignal
+}
+
+// Recall fuses keyword, semantic, code-link, scope and recency signals; read-only and safe on the prompt path.
 func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.RecallResult, error) {
 	res := memo.RecallResult{Request: req}
 	weights := req.Weights.Effective()
 	terms := queryTerms(req)
 	inferred := memo.FeedbackCategory("").Infer(terms, req.ActivePaths, req.Repo)
-	lexRows, linkRows, scopeRows, err := s.gatherRecallSignals(ctx, req, terms, weights)
+	sig, err := s.gatherRecallSignals(ctx, req, terms, weights)
 	if err != nil {
 		return res, err
 	}
-	cands, lex := mergeRecallSignals(lexRows, linkRows, scopeRows, len(terms) == 0)
-	if weights.Semantic > 0 {
-		for _, p := range req.SemanticHits {
-			if p != "" {
-				get(cands, p)
-			}
-		}
+	ranked := req.SemanticHits
+	if weights.Semantic <= 0 {
+		ranked = nil
 	}
+	cands, lex := mergeRecallSignals(sig, ranked, terms)
 	if weights.Graph > 0 && len(cands) > 0 {
 		if err := s.expandNeighbors(ctx, cands, lex); err != nil {
 			return res, err
@@ -83,72 +118,126 @@ func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.Recall
 	if dropped > 0 {
 		res.Notes = append(res.Notes, fmt.Sprintf("%d notes with stale code citations left out", dropped))
 	}
-	res.Hits = fuse(cands, lex, req.SemanticHits, weights, inferred)
-	if err := s.fillSnippets(ctx, terms, lex, res.Hits, req); err != nil {
-		return res, err
+	res.Hits = fuse(cands, weights, inferred)
+	if !req.NoSnippet {
+		if err := s.fillSnippets(ctx, terms, res.Hits, req); err != nil {
+			return res, err
+		}
 	}
 	applyRecallBudget(&res, req)
-	s.fillSectionSpans(res.Hits, terms, req.Query)
+	s.fillSectionSpans(res.Hits, terms, sig.terms)
 	return res, nil
 }
 
 // gatherRecallSignals runs the enabled read-only recall queries sequentially on one SQLite connection.
 func (s *Store) gatherRecallSignals(
 	ctx context.Context, req memo.RecallRequest, terms []string, w memo.RecallWeights,
-) (lexRows []string, linkRows []linkRow, scopeRows []scopeRow, err error) {
+) (sig recallSignals, err error) {
 	if w.Lex > 0 && len(terms) > 0 {
-		if lexRows, err = s.lexical(ctx, terms); err != nil {
-			return nil, nil, nil, err
+		if sig.lex, sig.terms, err = s.lexical(ctx, terms); err != nil {
+			return sig, err
 		}
 	}
-	if w.Graph > 0 {
-		if refs := codeRefs(req); len(refs) > 0 {
-			if linkRows, err = s.byLinks(ctx, refs); err != nil {
-				return nil, nil, nil, err
-			}
+	if refs := codeRefs(req); w.Graph > 0 && len(refs) > 0 {
+		if sig.links, err = s.byLinks(ctx, refs); err != nil {
+			return sig, err
 		}
 	}
 	if w.Scope > 0 {
-		if len(terms) > 0 {
-			if scopeRows, err = s.byKeywordScopes(ctx, terms, req.Category); err != nil {
-				return nil, nil, nil, err
-			}
-		} else if req.Repo != "" || req.Project != "" || req.Category.IsValid() {
-			if scopeRows, err = s.byScopes(ctx, req, nil); err != nil {
-				return nil, nil, nil, err
-			}
+		if sig.scopes, err = s.byScopes(ctx, req, terms); err != nil {
+			return sig, err
 		}
 	}
-	return lexRows, linkRows, scopeRows, nil
+	if w.Semantic > 0 && s.sem != nil && len(req.SemanticHits) == 0 && strings.TrimSpace(req.Query) != "" {
+		sig.sem, err = s.semanticHits(ctx, req.Query, req.Repo)
+	}
+	return sig, err
 }
 
-func mergeRecallSignals(
-	lex []string, linkRows []linkRow, scopeRows []scopeRow, noTerms bool,
-) (map[string]*candidate, []string) {
-	cands := make(map[string]*candidate, len(lex)+len(linkRows)+len(scopeRows))
-	for _, p := range lex {
-		get(cands, p)
+// mergeRecallSignals gathers every signal's notes into candidates and returns the keyword paths in rank order.
+func mergeRecallSignals(sig recallSignals, ranked, terms []string) (map[string]*candidate, []string) {
+	cands := make(map[string]*candidate, len(sig.lex)+len(sig.links)+len(sig.scopes)+len(sig.sem.top))
+	lex := make([]string, len(sig.lex))
+	for i, r := range sig.lex {
+		lex[i] = r.path
+		c := get(cands, r.path)
+		c.bm25, c.mask = r.bm25, r.mask
 	}
 	weight := map[string]int{"sym": 3, "file": 2, "pkg": 1}
-	for _, r := range linkRows {
+	for _, r := range sig.links {
 		c := get(cands, r.doc)
 		c.graph += weight[r.kind]
 		c.hit.MatchedLinks = append(c.hit.MatchedLinks,
 			memo.LinkRef{Kind: memo.LinkKind(r.kind), Target: r.target, SourceDoc: memo.DocID(r.doc), Line: r.line})
 	}
-	for _, r := range scopeRows {
+	mergeScopes(cands, sig.scopes, terms)
+	for _, h := range sig.sem.top {
+		get(cands, h.path).semRel = min(1, (h.cos-semFloor)/semSpan)
+	}
+	for i, p := range ranked {
+		if p == "" {
+			continue
+		}
+		if c := get(cands, p); c.semRel == 0 {
+			c.semRel = max(0.1, 1-0.15*float64(i))
+		}
+	}
+	for p, c := range cands {
+		c.hit.Cosine = sig.sem.cosine(p)
+		c.hit.Terms, c.hit.Coverage = sig.terms.share(c.mask)
+	}
+	return cands, lex
+}
+
+// mergeScopes adds scope counts; a keyword tag equal to a query term also counts as that term matched.
+func mergeScopes(cands map[string]*candidate, scopes []scopeRow, terms []string) {
+	for _, r := range scopes {
 		switch r.kind {
 		case "keyword":
-			get(cands, r.doc).scope++
+			c := get(cands, r.doc)
+			c.scope++
+			if i := slices.Index(terms, r.val); i >= 0 {
+				c.mask |= 1 << i
+			}
 		case "category":
 			get(cands, r.doc).scope += 3
 		default:
-			if _, found := cands[r.doc]; found || noTerms {
+			if _, found := cands[r.doc]; found || len(terms) == 0 {
 				get(cands, r.doc).scope += 2
 			}
 		}
 	}
-	return cands, lex
+}
+
+// termWeights is each query term's IDF and the least total weight a fully specified query carries.
+type termWeights struct {
+	idf   []float64
+	floor float64
+}
+
+// newTermWeights derives IDFs from document frequencies over total documents; an unseen term counts as half a hit.
+func newTermWeights(df []int, total int64) termWeights {
+	w := termWeights{idf: make([]float64, len(df)), floor: fullQuery * math.Log(1+float64(total)/0.5)}
+	for i, n := range df {
+		w.idf[i] = math.Log(1 + float64(total)/max(float64(n), 0.5))
+	}
+	return w
+}
+
+// share counts the terms set in mask and the share of the query's weight they carry.
+func (w termWeights) share(mask uint32) (int, float64) {
+	n, got, sum := 0, 0.0, 0.0
+	for i, v := range w.idf {
+		sum += v
+		if mask&(1<<i) != 0 {
+			n++
+			got += v
+		}
+	}
+	if sum == 0 {
+		return n, 0
+	}
+	return n, got / max(sum, w.floor)
 }
 
 // applyRecallBudget enforces Limit, MaxBytes, and MaxTokens (~4 chars/token), skipping oversize hits to keep filling.
@@ -202,33 +291,53 @@ func matchExpr(terms []string) string {
 	return strings.Join(quoted, " OR ")
 }
 
-// lexical runs the BM25 query (name x3, description x2, body x1) and returns note paths in rank order.
-func (s *Store) lexical(ctx context.Context, terms []string) ([]string, error) {
-	if len(terms) == 0 {
-		return nil, nil
+// lexical scans each term once: per note its BM25 (name x3, description x2, body x1) and matched terms, plus the IDFs.
+func (s *Store) lexical(ctx context.Context, terms []string) ([]lexRow, termWeights, error) {
+	var q strings.Builder
+	q.WriteString(`SELECT 0, count(*), 0.0, '' FROM docs WHERE kind <> 'record' UNION ALL
+		SELECT d.kind = 'note', m.mask, m.score, d.path FROM (SELECT id, sum(bit) AS mask, sum(score) AS score FROM (`)
+	args := make([]any, len(terms))
+	for i, t := range terms {
+		if i > 0 {
+			q.WriteString(` UNION ALL `)
+		}
+		fmt.Fprintf(&q, `SELECT rowid AS id, %d AS bit, rank AS score FROM docs_fts
+			WHERE docs_fts MATCH ? AND rank MATCH 'bm25(3.0, 2.0, 1.0)'`, 1<<i)
+		args[i] = `"` + t + `"`
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT d.path FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid
-		WHERE docs_fts MATCH ? AND rank MATCH 'bm25(3.0, 2.0, 1.0)' AND d.kind = 'note'
-		ORDER BY rank LIMIT ?`, matchExpr(terms), lexLimit)
+	q.WriteString(`) GROUP BY id) m JOIN docs d ON d.id = m.id`)
+	rows, err := s.db.QueryContext(ctx, q.String(), args...)
 	if err != nil {
-		return nil, fmt.Errorf("bank: keyword recall: %w", err)
+		return nil, termWeights{}, fmt.Errorf("bank: keyword recall: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	out := make([]string, 0, lexLimit)
-	var p string
+	var out []lexRow
+	df := make([]int, len(terms))
+	var note bool
+	var mask, total int64
+	var r lexRow
 	for rows.Next() {
-		if err := rows.Scan(&p); err != nil {
-			return nil, err
+		if err := rows.Scan(&note, &mask, &r.bm25, &r.path); err != nil {
+			return nil, termWeights{}, err
 		}
-		out = append(out, p)
+		if r.path == "" {
+			total = mask
+			continue
+		}
+		for i := range df {
+			df[i] += int(mask >> i & 1)
+		}
+		if note {
+			r.bm25, r.mask = -r.bm25, uint32(mask)
+			out = append(out, r)
+		}
 	}
-	return out, rows.Err()
+	slices.SortFunc(out, func(a, b lexRow) int { return cmp.Or(cmp.Compare(b.bm25, a.bm25), cmp.Compare(a.path, b.path)) })
+	return out[:min(len(out), lexLimit)], newTermWeights(df, total), rows.Err()
 }
 
 // fillSnippets adds the matched excerpt to the keyword hits the budget can keep.
-func (s *Store) fillSnippets(
-	ctx context.Context, terms, lex []string, hits []memo.RecallHit, req memo.RecallRequest,
-) error {
+func (s *Store) fillSnippets(ctx context.Context, terms []string, hits []memo.RecallHit, req memo.RecallRequest) error {
 	if req.MaxBytes == 0 && req.MaxTokens == 0 {
 		limit := req.Limit
 		if limit <= 0 {
@@ -239,7 +348,7 @@ func (s *Store) fillSnippets(
 	at := make(map[string]int, len(hits))
 	args := []any{matchExpr(terms)}
 	for i, h := range hits {
-		if slices.Contains(lex, h.Path) {
+		if h.LexScore > 0 {
 			at[h.Path] = i
 			args = append(args, h.Path)
 		}
@@ -338,32 +447,34 @@ func (s *Store) byLinks(ctx context.Context, refs []string) ([]linkRow, error) {
 // marks returns n comma-separated SQL placeholders.
 func marks(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",") }
 
-// byScopes loads scope rows for notes scoped to the active repo or project, or tagged with a query term.
+// byScopes loads scope rows: notes tagged with a query term, or with no terms the repo's and project's; plus category.
 func (s *Store) byScopes(ctx context.Context, req memo.RecallRequest, terms []string) ([]scopeRow, error) {
 	var clauses []string
 	var args []any
-	if req.Repo != "" {
-		clauses = append(clauses, "(scope_kind = 'repo' AND scope_val = ?)")
-		args = append(args, req.Repo)
+	add := func(kind string, vals ...string) {
+		clauses = append(clauses, "(scope_kind = '"+kind+"' AND scope_val IN ("+marks(len(vals))+"))")
+		for _, v := range vals {
+			args = append(args, v)
+		}
 	}
-	if req.Project != "" {
-		clauses = append(clauses, "(scope_kind = 'project' AND scope_val = ?)")
-		args = append(args, req.Project)
+	switch {
+	case len(terms) > 0:
+		add("keyword", terms...)
+	default:
+		if req.Repo != "" {
+			add("repo", req.Repo)
+		}
+		if req.Project != "" {
+			add("project", req.Project)
+		}
 	}
 	if req.Category.IsValid() {
-		clauses = append(clauses, "(scope_kind = 'category' AND scope_val = ?)")
-		args = append(args, string(req.Category))
-	}
-	if len(terms) > 0 {
-		clauses = append(clauses, "(scope_kind = 'keyword' AND scope_val IN ("+marks(len(terms))+"))")
-		for _, t := range terms {
-			args = append(args, t)
-		}
+		add("category", string(req.Category))
 	}
 	if len(clauses) == 0 {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT doc, scope_kind FROM doc_scopes WHERE `+
+	rows, err := s.db.QueryContext(ctx, `SELECT doc, scope_kind, scope_val FROM doc_scopes WHERE `+
 		strings.Join(clauses, " OR "), args...)
 	if err != nil {
 		return nil, fmt.Errorf("bank: scope recall: %w", err)
@@ -372,41 +483,7 @@ func (s *Store) byScopes(ctx context.Context, req memo.RecallRequest, terms []st
 	var out []scopeRow
 	var r scopeRow
 	for rows.Next() {
-		if err := rows.Scan(&r.doc, &r.kind); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
-// byKeywordScopes loads keyword-matched (and optional explicit category) scope rows when query terms exist.
-func (s *Store) byKeywordScopes(ctx context.Context, terms []string, category memo.FeedbackCategory) ([]scopeRow, error) {
-	if len(terms) == 0 && !category.IsValid() {
-		return nil, nil
-	}
-	var clauses []string
-	var args []any
-	if len(terms) > 0 {
-		clauses = append(clauses, "(scope_kind = 'keyword' AND scope_val IN ("+marks(len(terms))+"))")
-		for _, t := range terms {
-			args = append(args, t)
-		}
-	}
-	if category.IsValid() {
-		clauses = append(clauses, "(scope_kind = 'category' AND scope_val = ?)")
-		args = append(args, string(category))
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT doc, scope_kind FROM doc_scopes WHERE `+
-		strings.Join(clauses, " OR "), args...)
-	if err != nil {
-		return nil, fmt.Errorf("bank: keyword scope recall: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var out []scopeRow
-	var r scopeRow
-	for rows.Next() {
-		if err := rows.Scan(&r.doc, &r.kind); err != nil {
+		if err := rows.Scan(&r.doc, &r.kind, &r.val); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -427,15 +504,16 @@ func (s *Store) finish(
 		return 0, fmt.Errorf("bank: read recalled notes: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var p, name, desc, typ, cat string
+	var p, name, desc, typ, cat, hash string
 	var modNS, size int64
 	var isStale, otherRepo, matchRepo, matchProj bool
 	for rows.Next() {
-		if err := rows.Scan(&p, &name, &desc, &typ, &cat, &modNS, &size, &isStale, &otherRepo, &matchRepo, &matchProj); err != nil {
+		if err := rows.Scan(&p, &name, &desc, &typ, &cat, &hash, &modNS, &size, &isStale, &otherRepo, &matchRepo, &matchProj); err != nil {
 			return 0, err
 		}
 		have := cands[p]
-		have.hit.Name, have.hit.Description, have.typ, have.modNS, have.hit.Size, have.hit.Stale = name, desc, memo.NoteType(typ), modNS, size, isStale
+		have.hit.Name, have.hit.Description, have.hit.Hash, have.typ = name, desc, hash, memo.NoteType(typ)
+		have.modNS, have.hit.Size, have.hit.Stale = modNS, size, isStale
 		chosenCat, matchesExplicit := selectDocCategory(cat, req.Category, inferred)
 		have.hit.Category = chosenCat
 		have.seen = true
@@ -468,7 +546,7 @@ func finishQuery(req memo.RecallRequest, cands map[string]*candidate, boostScope
 		for p := range cands {
 			args = append(args, p)
 		}
-		return `SELECT d.path, d.name, d.description, d.type, ` + catExpr + `, d.mod_ns, d.size,
+		return `SELECT d.path, d.name, d.description, d.type, ` + catExpr + `, d.hash, d.mod_ns, d.size,
 			EXISTS(SELECT 1 FROM links WHERE doc = d.path AND stale = 1),
 			EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo')
 			  AND NOT EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?),
@@ -480,7 +558,7 @@ func finishQuery(req memo.RecallRequest, cands map[string]*candidate, boostScope
 	for p := range cands {
 		args = append(args, p)
 	}
-	return `SELECT d.path, d.name, d.description, d.type, ` + catExpr + `, d.mod_ns, d.size,
+	return `SELECT d.path, d.name, d.description, d.type, ` + catExpr + `, d.hash, d.mod_ns, d.size,
 		EXISTS(SELECT 1 FROM links WHERE doc = d.path AND stale = 1),
 		EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo')
 		  AND NOT EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?),
@@ -539,14 +617,14 @@ func scopeBoost(req memo.RecallRequest, matchRepo, matchProj bool) int {
 	return n
 }
 
-// fuse turns the recall rankings into one weighted RRF score per note and returns the hits best first.
-func fuse(
-	cands map[string]*candidate, lex, sem []string, w memo.RecallWeights, inferred []memo.FeedbackCategory,
-) []memo.RecallHit {
+// fuse turns the recall signals into one weighted score per note and returns the hits best first.
+func fuse(cands map[string]*candidate, w memo.RecallWeights, inferred []memo.FeedbackCategory) []memo.RecallHit {
 	now := time.Now()
 	all := make([]*candidate, 0, len(cands))
+	top := 0.0
 	for _, c := range cands {
 		all = append(all, c)
+		top = max(top, c.bm25)
 	}
 	rank := func(less func(a, b *candidate) bool, has func(*candidate) bool, set func(*candidate, float64)) {
 		sort.SliceStable(all, func(i, j int) bool { return less(all[i], all[j]) })
@@ -559,43 +637,61 @@ func fuse(
 		}
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].hit.Path < all[j].hit.Path })
-	applySeedRanks(cands, lex, sem, w)
 	rank(func(a, b *candidate) bool { return a.graph > b.graph }, func(c *candidate) bool { return c.graph > 0 },
 		func(c *candidate, v float64) { c.hit.GraphScore = w.Graph * v })
 	rank(func(a, b *candidate) bool { return a.neighbor > b.neighbor }, func(c *candidate) bool { return c.neighbor > 0 },
-		func(c *candidate, v float64) { c.hit.GraphScore += 0.5 * w.Graph * v })
+		func(c *candidate, v float64) { c.hit.GraphScore += neighborShare * w.Graph * v })
 	rank(func(a, b *candidate) bool { return a.scope > b.scope }, func(c *candidate) bool { return c.scope > 0 },
-		func(c *candidate, v float64) { c.hit.ScopeScore = w.Scope * v })
+		func(c *candidate, v float64) { c.hit.ScopeScore = priorShare * w.Scope * v })
 	rank(func(a, b *candidate) bool { return a.modNS > b.modNS }, func(*candidate) bool { return true },
-		func(c *candidate, v float64) { c.hit.RecencyScore = w.Recency * v * recencyDecay(c.modNS, now) })
+		func(c *candidate, v float64) {
+			c.hit.RecencyScore = priorShare * w.Recency * v * recencyDecay(c.modNS, now)
+		})
+	return scoreHits(all, top, w, inferred)
+}
+
+// scoreHits sums each note's evidence (keyword, semantic, cited code), then priors in proportion to that evidence.
+func scoreHits(all []*candidate, top float64, w memo.RecallWeights, inferred []memo.FeedbackCategory) []memo.RecallHit {
+	best := 0.0
+	for _, c := range all {
+		switch {
+		case c.bm25 > 0:
+			c.hit.LexScore = w.Lex * recallUnit * c.bm25 / top * c.hit.Coverage
+		case c.hit.Terms > 0:
+			c.hit.LexScore = w.Lex * recallUnit * keywordShare * c.hit.Coverage
+		}
+		c.hit.SemanticScore = w.Semantic * recallUnit * c.semRel
+		best = max(best, evidence(c))
+	}
 	hits := make([]memo.RecallHit, 0, len(all))
 	for _, c := range all {
-		sum := c.hit.LexScore + c.hit.GraphScore + c.hit.ScopeScore + c.hit.SemanticScore + c.hit.RecencyScore
+		ev, share := evidence(c), 1.0
+		if best > 0 {
+			share = ev / best
+		}
+		c.hit.Neighbor = ev == 0 && c.neighbor > 0
+		c.hit.ScopeScore *= share
+		c.hit.RecencyScore *= share
 		scale := typeScale(c.typ)
 		if w.Scope > 0 {
 			scale *= categoryScale(c.hit.Category, inferred)
 		}
-		c.hit.Score = sum * scale
-		hits = append(hits, c.hit)
+		c.hit.Score = (c.hit.LexScore + c.hit.SemanticScore + c.hit.GraphScore + c.hit.ScopeScore + c.hit.RecencyScore) * scale
+		if c.hit.Score > 0 || best == 0 {
+			hits = append(hits, c.hit)
+		}
 	}
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })
 	return hits
 }
 
-func applySeedRanks(cands map[string]*candidate, lex, sem []string, w memo.RecallWeights) {
-	for i, p := range lex {
-		if c := cands[p]; c != nil {
-			c.hit.LexScore = w.Lex / (rrfK + float64(i+1))
-		}
+// evidence is the score a note earns by matching the request itself: its words, its meaning or the code it cites.
+func evidence(c *candidate) float64 {
+	ev := c.hit.LexScore + c.hit.SemanticScore
+	if c.graph > 0 {
+		ev += c.hit.GraphScore
 	}
-	if w.Semantic <= 0 {
-		return
-	}
-	for i, p := range sem {
-		if c := cands[p]; c != nil && c.hit.SemanticScore == 0 {
-			c.hit.SemanticScore = w.Semantic / (rrfK + float64(i+1))
-		}
-	}
+	return ev
 }
 
 // categoryScale lifts feedback notes matching the query's inferred category above off-category neighbors.
@@ -624,76 +720,91 @@ func typeScale(t memo.NoteType) float64 {
 	}
 }
 
-// SemanticRank ranks active notes in repo (plus Global) by semroute cosine similarity, keeping scores >= minCosine.
-func (s *Store) SemanticRank(ctx context.Context, query, repo string, limit int, minCosine float64) ([]string, error) {
-	if s == nil || s.sem == nil || strings.TrimSpace(query) == "" {
-		return nil, nil
-	}
+// semanticHits ranks the active notes of repo (and unscoped ones) by cosine to the query, keeping the closest few.
+func (s *Store) semanticHits(ctx context.Context, query, repo string) (semSignal, error) {
 	q := s.sem.Embed(query)
 	if q == nil {
-		return nil, nil
+		return semSignal{}, nil
 	}
-	if minCosine <= 0 {
-		minCosine = 0.52
-	}
-	if limit <= 0 {
-		limit = defaultLimit
-	}
-	rows, err := s.semanticDocRows(ctx, repo)
+	snap, err := s.noteVectors(ctx)
 	if err != nil {
-		return nil, err
+		return semSignal{}, err
 	}
-	routes, err := parallel.Map(ctx, embedWorkers, rows, func(_ context.Context, r semDocRow) (semroute.Route, error) {
-		return semroute.Route{Key: r.path, Vec: s.sem.Embed(r.text)}, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	ranked := semroute.Rank(q, slices.DeleteFunc(routes, func(r semroute.Route) bool { return r.Vec == nil }))
-	out := make([]string, 0, min(limit, len(ranked)))
-	for _, sc := range ranked {
-		if sc.Score < minCosine || len(out) >= limit {
-			break
+	out := make([]semHit, 0, 2*semLimit)
+	for i, p := range snap.paths {
+		if repo != "" && len(snap.repos[i]) > 0 && !slices.Contains(snap.repos[i], repo) {
+			continue
 		}
-		out = append(out, sc.Key)
+		if cos := dot(q, snap.vec(i)); cos >= semFloor {
+			out = append(out, semHit{path: p, cos: cos})
+		}
 	}
-	return out, nil
+	slices.SortFunc(out, func(a, b semHit) int { return cmp.Or(cmp.Compare(b.cos, a.cos), cmp.Compare(a.path, b.path)) })
+	return semSignal{top: out[:min(len(out), semLimit)], query: q, snap: snap}, nil
 }
 
-type semDocRow struct{ path, text string }
-
-func (s *Store) semanticDocRows(ctx context.Context, repo string) ([]semDocRow, error) {
-	q := `SELECT d.path, d.name, d.description FROM docs d WHERE d.kind = 'note' AND d.path NOT LIKE 'archive/%'`
-	var args []any
-	if repo != "" {
-		q += ` AND (NOT EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo')
-		  OR EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?))`
-		args = append(args, repo)
+// cosine is the query's cosine to one note, or 0 when no embedding was made for either.
+func (g semSignal) cosine(path string) float64 {
+	if g.snap == nil {
+		return 0
 	}
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	i, ok := g.snap.at[path]
+	if !ok {
+		return 0
+	}
+	return dot(g.query, g.snap.vec(i))
+}
+
+// dot is the inner product of two equal-length vectors, the cosine when both are unit length.
+func dot(a, b []float32) float64 {
+	if len(a) != len(b) {
+		return 0
+	}
+	var sum float32
+	for i, v := range a {
+		sum += v * b[i]
+	}
+	return float64(sum)
+}
+
+type semDocRow struct {
+	path, hash, text string
+	repos            []string
+}
+
+// semanticDocRows lists every active note's path, content hash, embedding text and repo scopes.
+func (s *Store) semanticDocRows(ctx context.Context) ([]semDocRow, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT d.path, d.hash, d.name, d.description, COALESCE((SELECT
+		group_concat(scope_val, char(10)) FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo'), '')
+		FROM docs d WHERE d.kind = 'note' AND d.path NOT LIKE 'archive/%'`)
 	if err != nil {
 		return nil, fmt.Errorf("bank: semantic docs: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var out []semDocRow
-	var p, name, desc string
+	var name, desc, repos string
 	for rows.Next() {
-		if err := rows.Scan(&p, &name, &desc); err != nil {
+		var r semDocRow
+		if err := rows.Scan(&r.path, &r.hash, &name, &desc, &repos); err != nil {
 			return nil, err
 		}
-		out = append(out, semDocRow{path: p, text: name + " " + desc})
+		r.text = name + " " + desc
+		if repos != "" {
+			r.repos = strings.Split(repos, "\n")
+		}
+		out = append(out, r)
 	}
 	return out, rows.Err()
 }
 
-// fillSectionSpans attaches the best-matching ## section heading and line span for multi-section or large notes.
-func (s *Store) fillSectionSpans(hits []memo.RecallHit, terms []string, query string) {
-	if s.dir == "" || (len(terms) == 0 && strings.TrimSpace(query) == "") {
+// fillSectionSpans points multi-topic notes at their best ## section and caps Coverage at it; oversize notes get 0.
+func (s *Store) fillSectionSpans(hits []memo.RecallHit, terms []string, w termWeights) {
+	if s.dir == "" || len(w.idf) == 0 {
 		return
 	}
-	var qVec []float32
-	if s.sem != nil && strings.TrimSpace(query) != "" {
-		qVec = s.sem.Embed(query)
+	stems := make([]string, len(terms))
+	for i, t := range terms {
+		stems[i] = termStem(t)
 	}
 	for i := range hits {
 		h := &hits[i]
@@ -701,83 +812,107 @@ func (s *Store) fillSectionSpans(hits []memo.RecallHit, terms []string, query st
 			!strings.HasPrefix(h.Path, "reports/") && !strings.HasPrefix(h.Path, "principles/") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(s.dir, filepath.FromSlash(h.Path)))
+		if h.Size > maxPassageNote {
+			h.Terms, h.Coverage = 0, 0
+			continue
+		}
+		raw, err := os.ReadFile(s.abs(h.Path))
 		if err != nil {
 			continue
 		}
-		h.Section, h.StartLine, h.EndLine = bestMarkdownSection(string(raw), terms, qVec, s.sem)
+		var mask uint32
+		h.Section, h.StartLine, h.EndLine, mask = bestMarkdownSection(string(raw), h.Name+" "+h.Description, stems, w)
+		if n, share := w.share(mask); share < h.Coverage {
+			h.Terms, h.Coverage = n, share
+		}
 	}
 }
 
+// termStem trims a plural or verb ending so a substring test also finds the word's other forms.
+func termStem(term string) string {
+	for _, suffix := range []string{"ing", "ed", "es", "s"} {
+		if stem, ok := strings.CutSuffix(term, suffix); ok && len(stem) >= 4 {
+			return stem
+		}
+	}
+	return term
+}
+
+// stemMask sets one bit per stem that lowercase text contains.
+func stemMask(text string, stems []string) (mask uint32) {
+	for i, stem := range stems {
+		if strings.Contains(text, stem) {
+			mask |= 1 << i
+		}
+	}
+	return mask
+}
+
+// mdSection is one ## or ### section: its heading, 1-based line span, text from the heading on, and byte offset.
 type mdSection struct {
 	heading    string
 	start, end int
 	body       string
+	off        int
 }
 
-func bestMarkdownSection(raw string, terms []string, qVec []float32, sem *semroute.Table) (string, int, int) {
-	secs := splitMarkdownSections(raw)
-	if len(secs) == 0 {
-		return "", 0, 0
+// bestMarkdownSection finds the section that, with the note's head, holds the most query weight, and the terms there.
+func bestMarkdownSection(raw, head string, stems []string, w termWeights) (string, int, int, uint32) {
+	text := strings.ReplaceAll(raw, "\r\n", "\n")
+	secs := splitMarkdownSections(text)
+	low := strings.ToLower(text)
+	lower := func(off, n int) string {
+		if len(low) == len(text) {
+			return low[off : off+n]
+		}
+		return strings.ToLower(text[off : off+n])
 	}
-	bestIdx, bestScore := -1, 0.0
+	preamble := len(text)
+	if len(secs) > 0 {
+		preamble = secs[0].off
+	}
+	headMask := stemMask(strings.ToLower(head), stems)
+	best, bestMask := -1, headMask|stemMask(lower(0, preamble), stems)
+	_, bestShare := w.share(bestMask)
 	for i, sec := range secs {
-		sc := scoreSectionMatch(sec, terms, qVec, sem)
-		if sc > bestScore {
-			bestIdx, bestScore = i, sc
+		mask := headMask | stemMask(lower(sec.off, len(sec.body)), stems)
+		if _, share := w.share(mask); share > bestShare {
+			best, bestMask, bestShare = i, mask, share
 		}
 	}
-	if bestIdx < 0 {
-		return "", 0, 0
+	if best < 0 {
+		return "", 0, 0, bestMask
 	}
-	return secs[bestIdx].heading, secs[bestIdx].start, secs[bestIdx].end
+	return secs[best].heading, secs[best].start, secs[best].end, bestMask
 }
 
+// splitMarkdownSections cuts text at ## and ### headings outside code fences; bodies are substrings, not copies.
 func splitMarkdownSections(raw string) []mdSection {
-	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	text := strings.ReplaceAll(raw, "\r\n", "\n")
 	var secs []mdSection
-	var cur *mdSection
-	var buf strings.Builder
-	fenced := false
-	for i, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+	closeAt := func(off, line int) {
+		if n := len(secs); n > 0 {
+			secs[n-1].end, secs[n-1].body = line, text[secs[n-1].off:off]
+		}
+	}
+	fenced, line := false, 0
+	for off := 0; off <= len(text); line++ {
+		n := strings.IndexByte(text[off:], '\n')
+		if n < 0 {
+			n = len(text) - off
+		}
+		l := text[off : off+n]
+		if strings.HasPrefix(strings.TrimSpace(l), "```") {
 			fenced = !fenced
 		}
-		if !fenced && (strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### ")) {
-			if cur != nil {
-				cur.end, cur.body = i, buf.String()
-				secs = append(secs, *cur)
-				buf.Reset()
-			}
-			cur = &mdSection{heading: strings.TrimSpace(strings.TrimLeft(line, "# ")), start: i + 1}
+		if !fenced && (strings.HasPrefix(l, "## ") || strings.HasPrefix(l, "### ")) {
+			closeAt(off, line)
+			secs = append(secs, mdSection{heading: strings.TrimSpace(strings.TrimLeft(l, "# ")), start: line + 1, off: off})
 		}
-		if cur != nil {
-			buf.WriteString(line)
-			buf.WriteByte('\n')
-		}
+		off += n + 1
 	}
-	if cur != nil {
-		cur.end, cur.body = len(lines), buf.String()
-		secs = append(secs, *cur)
-	}
+	closeAt(len(text), line)
 	return secs
-}
-
-func scoreSectionMatch(sec mdSection, terms []string, qVec []float32, sem *semroute.Table) float64 {
-	low := strings.ToLower(sec.heading + "\n" + sec.body)
-	score := 0.0
-	for _, t := range terms {
-		if strings.Contains(low, t) {
-			score += 1.0
-		}
-	}
-	if sem != nil && len(qVec) > 0 {
-		excerpt := sec.heading + " " + textx.Truncate(sec.body, 400)
-		if cos := semroute.Cosine(qVec, sem.Embed(excerpt)); cos >= 0.45 {
-			score += cos * 2.5
-		}
-	}
-	return score
 }
 
 // recencyDecay halves a note's recency weight every recencyHalfLifeHours of age; a future mtime counts as new.

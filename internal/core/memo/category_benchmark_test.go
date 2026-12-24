@@ -16,6 +16,9 @@ var (
 			Description: "Test hygiene rulings: fix slow tests not the gate or compute, 10-15 s package budget",
 			Category:    memo.CategoryTestingVerification,
 			Snippet:     "Run per-test coverage and bench timing before changing gates.",
+			Terms:       2,
+			Coverage:    0.6,
+			Cosine:      0.4,
 		},
 		{
 			DocID:       "feedback/dispatch.md",
@@ -23,6 +26,7 @@ var (
 			Description: "Pool routing rules for subagent leaf dispatches across providers",
 			Category:    memo.CategoryAgentsDispatch,
 			Snippet:     "Always pass --pool databricks for fan-out leaves.",
+			Terms:       2,
 		},
 		{
 			DocID:       "project/unrelated.md",
