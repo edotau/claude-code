@@ -66,7 +66,7 @@ type workspaceGroup struct {
 	profiles []registry.ProfileSpec
 }
 
-// Login signs in one profile, preferring headless M2M unless User explicitly requests U2M.
+// Login signs in one profile, preferring headless M2M unless User asks for U2M, which a refused M2M does not stop.
 func Login(
 	ctx context.Context, reg *registry.Registry, acq *auth.Acquirer, opts LoginOpts,
 ) (LoginResult, error) {
@@ -232,7 +232,9 @@ func loginWorkspace(
 	}
 	if err := refreshWorkspaceM2M(ctx, reg, prov, g.profiles, acq, &m2mRes); err != nil {
 		m2mRes.M2MStatus = "err"
-		return m2mRes, err
+		if !opts.User {
+			return m2mRes, err
+		}
 	}
 	if !opts.User && m2mRes.M2MStatus == "ok" {
 		m2mRes.ExpiresAt, m2mRes.Fingerprint = m2mRes.M2MExpiresAt, m2mRes.M2MFingerprint
