@@ -63,7 +63,7 @@ func (h *handler) dagGuidance(in event.HookInput, _ string, _ []instruction.Sect
 		return ""
 	}
 	h.resetDagTurn(in)
-	tier := dagComplexityTier(in.TypedPrompt())
+	tier := ComplexityTier(in.TypedPrompt())
 	if tier == "" {
 		return ""
 	}
@@ -94,8 +94,8 @@ func (h *handler) poolsCold() bool {
 	return true
 }
 
-// dagComplexityTier scores an actionable prompt as low, medium, or high, or empty for non-actionable prompts.
-func dagComplexityTier(prompt string) string {
+// ComplexityTier scores an actionable prompt as low, medium, or high, or empty for non-actionable prompts.
+func ComplexityTier(prompt string) string {
 	s := strings.Trim(stripCodeSpans(prompt), dagWhitespace)
 	if strings.HasPrefix(s, "/") {
 		return ""

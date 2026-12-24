@@ -534,13 +534,26 @@ record with no `session_id`, or one whose takeover did not start (`<id>.takeover
 session (owner, 2026-12-13); a sweep over a non-default `--dir` starts none. The record keeps `session_id` from
 the stream's first mention, so a run killed mid-way can resume.
 
-`agents dispatch --runner pi` picks its tier of the active agent pool from the trace (`internal/agents/subtree.go`
-`ChooseSubtree`, `subtreeRole`); there is no `--pool-role` flag. At a sub-tree root (no parent, or a parent that is a
-worker or a plain dispatch) a single task that names `--model` runs straight on Pi with that model (owner,
-2026-12-17), and so does one typed `--brief` file with or without a model (owner, 2026-12-24: the caller already named
-the part, and the coordinator cost about 89K tokens and 6 s on top of it). A tools-on task given as plain text with no
-`--model`, or any single task with `--mode fan-out` to ask for a split, runs as the opencode middle (`runner: serve`),
-which roots its own sub-tree at level 1. A `--runner pi`
+`agents dispatch` picks its tier of the active agent pool from the trace (`internal/agents/subtree.go`
+`ChooseSubtree`, `subtreeRole`); there is no `--pool-role` flag. Every single tools task goes through the opencode
+middle (`runner: serve`), which roots its own sub-tree at level 1 and hands the work to pi workers (owner,
+2026-12-24): the middle is there to watch a worker for a timeout or an exit with no result, and its tokens stay on the
+pool's Databricks models. That holds for an explicit `--runner pi` and, by default, for a task that names no runner,
+provider or profile and whose own plan would start on pi (`defaultsToPi`). The exceptions run without a middle: a task
+that names `--model` runs straight on pi with that model (owner, 2026-12-17), as do `--tools=false`, `--live`, a
+resumed session, any other named runner, provider or profile, and a dispatch whose parent is a middle.
+
+Whether the middle fans out is decided before it starts, not by the coordinator (`fansOut`): `--mode fan-out`, a
+`guide.ComplexityTier` of `medium` or `high` on the task (a brief is scored on its goal), or owned paths in two or more
+folders make its first instruction a split into worker briefs; anything else is "one part", given unchanged to one
+worker (`coordinatorOne`, `coordinatorSplit`).
+
+When the middle cannot run, the dispatch still does (`fallBackFromMiddle`): if opencode is not installed or the
+middle's route has no hop, the task runs on pi directly, and if pi has no route either a defaulted task runs on the
+route as asked. A middle that ends before its first model call is run once more on pi directly under a new dispatch id
+(`leafAfterDeadMiddle`). Each fallback prints a `notice only` line on stderr that says no coordinator is watching.
+
+A `--runner pi`
 dispatch whose parent is a middle runs as a pi worker (level 2, `worker: true`) with `agent_type` set to the caller's
 `--agent`. A worker's own `--runner pi` opens a new sub-tree, under the absolute depth cap. The tier's route (runner
 `pi` on the Databricks pool at tier `fast` for a worker) fills every route flag the call leaves unset, and the

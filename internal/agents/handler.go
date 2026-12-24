@@ -88,7 +88,8 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 		Budget:       meter.BudgetSpec{Deadline: run.timeout, MaxTurns: max(0, run.maxTurns)},
 	}
 	if run.subtree.Role == route.PoolRoleMiddle && !fanOutCapped(spec.Abilities) {
-		spec.SystemPrompt = coordinatorPrompt(id, run.subtree.Worker, workerTimeout(ctx, run.timeout))
+		split := run.subtree.Split || fansOut(run.Prompt, run.Owns)
+		spec.SystemPrompt = coordinatorPrompt(id, run.subtree.Worker, workerTimeout(ctx, run.timeout), split)
 	}
 	return runConfiguredDispatch(ctx, reg, run, hops, spec)
 }

@@ -344,6 +344,7 @@ type dispatchFlags struct {
 	fanOutTimeout time.Duration
 	providerSlots string
 	subtree       Subtree
+	noMiddle      bool
 	leafTier      route.TierPoolSpec
 	slots         int
 	collector     string
@@ -505,21 +506,30 @@ func isMultiBriefDispatch(df dispatchFlags) bool {
 	return len(df.briefs) >= 2 || len(df.waves) > 0 || m == loopMode || m == goroutinesMode
 }
 
-// applySubtreeNoted applies the sub-tree tier and says when it replaced the agent and runner the caller asked for.
+// applySubtreeNoted puts a dispatch on its sub-tree tier, by default too, and falls back when the middle cannot run.
 func applySubtreeNoted(ctx context.Context, df *dispatchFlags, w io.Writer) error {
 	if err := df.answerOnly(); err != nil {
 		return err
 	}
 	asked := *df
+	defaulted := defaultsToPi(ctx, asked)
+	if defaulted {
+		df.rf.Runner = string(route.RunnerPi)
+	}
 	if err := applySubtree(ctx, df); err != nil {
 		return err
 	}
-	if df.subtree.Role != route.PoolRoleMiddle || (df.agent == asked.agent && df.rf.Runner == asked.rf.Runner) {
+	if df.subtree.Role != route.PoolRoleMiddle {
 		return nil
 	}
-	fmt.Fprintf(w, "claude-code agents dispatch: --runner pi opens a sub-tree: planned as %s on %s (the middle); "+
-		"its workers run agent %s on pi; pass --tools=false to run %s on pi directly (notice only)\n",
-		df.agent, df.rf.Runner, cmp.Or(asked.agent, "auto"), cmp.Or(asked.agent, "the agent"))
+	if why := middleUnready(ctx, *df); why != "" {
+		return fallBackFromMiddle(ctx, df, asked, defaulted, why, w)
+	}
+	if df.agent != asked.agent || df.rf.Runner != asked.rf.Runner {
+		fmt.Fprintf(w, "claude-code agents dispatch: runs through a sub-tree: planned as %s on %s (the middle, which watches "+
+			"its workers); they run agent %s on pi; pass --tools=false to run %s on pi directly (notice only)\n",
+			df.agent, df.rf.Runner, cmp.Or(asked.agent, "auto"), cmp.Or(asked.agent, "the agent"))
+	}
 	return nil
 }
 
@@ -558,6 +568,39 @@ func widenPiToOpencode(
 		return ocPlan, ocErr
 	}
 	return plan, planErr
+}
+
+// run is the dispatch these flags and their planned route describe, in workdir.
+func (df dispatchFlags) run(preview dispatchPreview, workdir string) DispatchRun {
+	return DispatchRun{
+		Plan: preview.Plan, abilities: preview.Abilities, Workdir: workdir, Prompt: df.rf.Task,
+		AgentType: df.agentType, agentsDir: df.agentsDir, Role: subagents.BriefRole(df.role), parent: ids.DispatchID(df.parent),
+		subtree:   df.subtree,
+		sessionID: df.session, dispatchID: ids.DispatchID(df.dispatchID), takeoverOf: ids.DispatchID(df.takeover),
+		timeout: df.timeout, maxTurns: df.maxTurns, Tools: df.tools, ReadOnly: df.readOnly, scanGate: df.scanGate, Owns: df.owns,
+		Live: df.live, HoldWait: df.live, retries: dispatchRetries(df.retries, preview.Plan.Request.Overlay.Fallback),
+	}
+}
+
+// leafAfterDeadMiddle replans a middle that ended without one model call as a direct pi run, under a new dispatch id.
+func leafAfterDeadMiddle(
+	ctx context.Context, reg *drivers.Registry, df dispatchFlags, done subagents.Completion, w io.Writer,
+) (dispatchFlags, dispatchPreview, bool) {
+	if df.subtree.Role != route.PoolRoleMiddle || done.Status == status.DispatchOK || done.Usage.Requests > 0 || ctx.Err() != nil {
+		return df, dispatchPreview{}, false
+	}
+	leaf := askedRoute(df)
+	leaf.subtree, leaf.noMiddle, leaf.dispatchID = Subtree{}, true, ""
+	if err := applySubtree(ctx, &leaf); err != nil {
+		return df, dispatchPreview{}, false
+	}
+	plan, err := planAgentsDispatch(ctx, &leaf, true)
+	if err != nil || len(plan.Hops) == 0 {
+		return df, dispatchPreview{}, false
+	}
+	fmt.Fprintf(w, "claude-code agents dispatch: the opencode middle ended before its first model call (%s): "+
+		"running on pi directly, with no coordinator watching it (notice only)\n", cmp.Or(done.Error, string(done.Status)))
+	return leaf, bindAbilities(ctx, reg, plan, leaf), true
 }
 
 // renderDryRun adds the rendered brief to the text preview so it can be read without starting a driver.
@@ -654,14 +697,10 @@ func execDispatch(
 		return verb.FailRuntime(streams, "agents dispatch", err)
 	}
 	finish := startDispatchStream(ctx, streams, &df, preview)
-	res, runErr := RunDispatch(ctx, reg, DispatchRun{
-		Plan: preview.Plan, abilities: preview.Abilities, Workdir: workdir, Prompt: df.rf.Task,
-		AgentType: df.agentType, agentsDir: df.agentsDir, Role: subagents.BriefRole(df.role), parent: ids.DispatchID(df.parent),
-		subtree:   df.subtree,
-		sessionID: df.session, dispatchID: ids.DispatchID(df.dispatchID), takeoverOf: ids.DispatchID(df.takeover),
-		timeout: df.timeout, maxTurns: df.maxTurns, Tools: df.tools, ReadOnly: df.readOnly, scanGate: df.scanGate, Owns: df.owns,
-		Live: df.live, HoldWait: df.live, retries: dispatchRetries(df.retries, preview.Plan.Request.Overlay.Fallback),
-	})
+	res, runErr := RunDispatch(ctx, reg, df.run(preview, workdir))
+	if leaf, leafPreview, ok := leafAfterDeadMiddle(ctx, reg, df, res.Completion, streams.Err); ok {
+		res, runErr = RunDispatch(ctx, reg, leaf.run(leafPreview, workdir))
+	}
 	if runErr != nil {
 		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", runErr)
 	}
