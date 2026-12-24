@@ -336,7 +336,7 @@ func failoverHop(
 	return sib.Hops[idx], local, true
 }
 
-// offloadReady reports the offload switch not turned off, a verified Databricks Claude cell and a stored sign-in.
+// offloadReady reports the switch not off, a verified Databricks Claude cell, and a listed sign-in with a stored token.
 func offloadReady(ctx context.Context, agent route.AgentID, lf launchFlags) bool {
 	if agent != route.AgentClaude || !subscriptionPolicy().Offloads() {
 		return false
@@ -353,6 +353,9 @@ func offloadReady(ctx context.Context, agent route.AgentID, lf launchFlags) bool
 	acquirer := auth.NewAcquirer(nil, nil).Opening(vaultOpener(lf.vaultPath))
 	for _, prof := range prov.Profiles {
 		if !ok || prov.EffectiveAuth(prof).Kind != string(reach.AuthCLI) {
+			continue
+		}
+		if _, listed := anthropicListed(prof.Login()); !listed {
 			continue
 		}
 		if tok, err := acquirer.Acquire(ctx, prov, prof); err == nil && tok.Value != "" {
