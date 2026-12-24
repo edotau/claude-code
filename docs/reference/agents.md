@@ -536,9 +536,11 @@ the stream's first mention, so a run killed mid-way can resume.
 
 `agents dispatch --runner pi` picks its tier of the active agent pool from the trace (`internal/agents/subtree.go`
 `ChooseSubtree`, `subtreeRole`); there is no `--pool-role` flag. At a sub-tree root (no parent, or a parent that is a
-worker or a plain dispatch) a single brief that names `--model` runs straight on Pi with that model (owner,
-2026-12-17). Without `--model`, or with `--mode fan-out` to ask for a split, a tools-on, single-brief `--runner pi`
-dispatch runs as the opencode middle (`runner: serve`), which roots its own sub-tree at level 1. A `--runner pi`
+worker or a plain dispatch) a single task that names `--model` runs straight on Pi with that model (owner,
+2026-12-17), and so does one typed `--brief` file with or without a model (owner, 2026-12-24: the caller already named
+the part, and the coordinator cost about 89K tokens and 6 s on top of it). A tools-on task given as plain text with no
+`--model`, or any single task with `--mode fan-out` to ask for a split, runs as the opencode middle (`runner: serve`),
+which roots its own sub-tree at level 1. A `--runner pi`
 dispatch whose parent is a middle runs as a pi worker (level 2, `worker: true`) with `agent_type` set to the caller's
 `--agent`. A worker's own `--runner pi` opens a new sub-tree, under the absolute depth cap. The tier's route (runner
 `pi` on the Databricks pool at tier `fast` for a worker) fills every route flag the call leaves unset, and the

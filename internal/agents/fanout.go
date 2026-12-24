@@ -200,7 +200,8 @@ func applySubtree(ctx context.Context, df *dispatchFlags) error {
 	}
 	sub, ok, err := ChooseSubtree(ctx, SubtreeAsk{
 		Route: ask, Parent: ids.DispatchID(strings.TrimSpace(df.parent)), Vault: rf.VaultPath, Tools: df.tools,
-		Multi: isMultiBriefDispatch(*df), Splits: strings.TrimSpace(df.mode) != "", Resume: df.session != "" || df.takeover != "",
+		Multi: isMultiBriefDispatch(*df), Briefed: len(df.briefs) == 1, Splits: strings.TrimSpace(df.mode) != "",
+		Resume: df.session != "" || df.takeover != "",
 	})
 	if err != nil || !ok {
 		return err
