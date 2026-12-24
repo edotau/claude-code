@@ -15,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 	"github.com/edotau/claude-code/internal/dispatch/tree"
 	drivers "github.com/edotau/claude-code/internal/driver/registry"
 	"github.com/edotau/claude-code/internal/gateway"
@@ -582,11 +583,13 @@ func (df dispatchFlags) run(preview dispatchPreview, workdir string) DispatchRun
 	}
 }
 
-// leafAfterDeadMiddle replans a middle that ended without one model call as a direct pi run, under a new dispatch id.
+// leafAfterDeadMiddle replans a middle that made no model call, or ended ok with no worker, as a direct pi run.
 func leafAfterDeadMiddle(
-	ctx context.Context, reg *drivers.Registry, df dispatchFlags, done subagents.Completion, w io.Writer,
+	ctx context.Context, reg *drivers.Registry, df dispatchFlags, res dispatchexec.Result, w io.Writer,
 ) (dispatchFlags, dispatchPreview, bool) {
-	if df.subtree.Role != route.PoolRoleMiddle || done.Status == status.DispatchOK || done.Usage.Requests > 0 || ctx.Err() != nil {
+	done := res.Completion
+	why := middleFault(res)
+	if df.subtree.Role != route.PoolRoleMiddle || why == "" || ctx.Err() != nil {
 		return df, dispatchPreview{}, false
 	}
 	leaf := askedRoute(df)
@@ -598,8 +601,8 @@ func leafAfterDeadMiddle(
 	if err != nil || len(plan.Hops) == 0 {
 		return df, dispatchPreview{}, false
 	}
-	fmt.Fprintf(w, "claude-code agents dispatch: the opencode middle ended before its first model call (%s): "+
-		"running on pi directly, with no coordinator watching it (notice only)\n", cmp.Or(done.Error, string(done.Status)))
+	fmt.Fprintf(w, "claude-code agents dispatch: the opencode middle %s (%s): "+
+		"running on pi directly, with no coordinator watching it (notice only)\n", why, cmp.Or(done.Error, string(done.Status)))
 	return leaf, bindAbilities(ctx, reg, plan, leaf), true
 }
 
@@ -698,7 +701,7 @@ func execDispatch(
 	}
 	finish := startDispatchStream(ctx, streams, &df, preview)
 	res, runErr := RunDispatch(ctx, reg, df.run(preview, workdir))
-	if leaf, leafPreview, ok := leafAfterDeadMiddle(ctx, reg, df, res.Completion, streams.Err); ok {
+	if leaf, leafPreview, ok := leafAfterDeadMiddle(ctx, reg, df, res, streams.Err); ok {
 		res, runErr = RunDispatch(ctx, reg, leaf.run(leafPreview, workdir))
 	}
 	if runErr != nil {

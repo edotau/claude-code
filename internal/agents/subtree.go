@@ -5,14 +5,18 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/hooks/guide"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -247,4 +251,37 @@ func workerTimeout(ctx context.Context, total time.Duration) time.Duration {
 		total = 30 * time.Minute
 	}
 	return max(total/2, time.Minute).Round(time.Second)
+}
+
+// middleFault says how a middle failed its task: no model call before it ended, or an ok end with no worker started.
+func middleFault(res dispatchexec.Result) string {
+	done := res.Completion
+	switch {
+	case done.Status != status.DispatchOK && done.Usage.Requests == 0:
+		return "ended before its first model call"
+	case done.Status == status.DispatchOK && !startedWorker(DispatchDir(), res.Record.ID):
+		return "ended without starting a worker"
+	}
+	return ""
+}
+
+// startedWorker reports a record under dir whose parent is id; ids sort by start time, so only later names are read.
+func startedWorker(dir string, id ids.DispatchID) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil || id == "" {
+		return true
+	}
+	from, _ := slices.BinarySearchFunc(entries, string(id), func(e os.DirEntry, name string) int {
+		return strings.Compare(e.Name(), name)
+	})
+	for _, e := range entries[from:] {
+		name, isRecord := strings.CutSuffix(e.Name(), ".json")
+		if !isRecord {
+			continue
+		}
+		if rec, err := readDispatchFile(dir, ids.DispatchID(name)); err == nil && rec.Trace.Parent == id {
+			return true
+		}
+	}
+	return false
 }
