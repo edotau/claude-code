@@ -10,12 +10,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // settleRepo is a throwaway checkout holding committed, staged, dirty and untracked owner files.
 type settleRepo struct {
 	*testing.T
-	root string
+	root  string
+	past  time.Time
+	older time.Time
 }
 
 func (r settleRepo) git(args ...string) string {
@@ -31,6 +34,13 @@ func (r settleRepo) git(args ...string) string {
 func (r settleRepo) write(name, body string) {
 	r.Helper()
 	if err := os.WriteFile(filepath.Join(r.root, name), []byte(body), 0o644); err != nil {
+		r.Fatal(err)
+	}
+}
+
+func (r settleRepo) chtimes(rel string, ts time.Time) {
+	r.Helper()
+	if err := os.Chtimes(filepath.Join(r.root, rel), ts, ts); err != nil {
 		r.Fatal(err)
 	}
 }
@@ -51,17 +61,23 @@ func newSettleRepo(t *testing.T) settleRepo {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := settleRepo{T: t, root: root}
+	past := time.Now().Add(-2 * time.Second).Truncate(time.Second)
+	r := settleRepo{T: t, root: root, past: past, older: past.Add(-5 * time.Second)}
 	r.git("init", "-q")
-	for _, name := range []string{"dirty.go", "gone [1].go", "peer.go", "staged.go"} {
+	r.git("config", "core.trustctime", "false")
+	for _, name := range []string{"assumed.go", "dirty.go", "gone [1].go", "peer.go", "staged.go"} {
 		r.write(name, "committed\n")
 	}
+	r.chtimes("assumed.go", r.older)
+	r.chtimes("peer.go", r.past)
 	r.git("add", "-A")
 	r.git("commit", "-qm", "init")
+	r.git("update-index", "--assume-unchanged", "assumed.go")
 	r.write("dirty.go", "owner edit\n")
 	r.write("untracked.go", "owner file\n")
 	r.write("staged.go", "owner staged\n")
 	r.git("add", "staged.go")
+	r.chtimes(filepath.Join(".git", "index"), r.past)
 	return r
 }
 
@@ -76,6 +92,8 @@ func (r settleRepo) workerEdits() string {
 	if now := r.git("status", "--porcelain"); now != before {
 		r.Fatalf("snapshot changed the checkout:\n%s\nwas\n%s", now, before)
 	}
+	r.write("assumed.go", "assm edit\n")
+	r.chtimes("assumed.go", r.older)
 	r.write("dirty.go", "owner edit\nworker edit\n")
 	r.write("untracked.go", "worker rewrote\n")
 	r.write("new.go", "worker file\n")
@@ -83,13 +101,14 @@ func (r settleRepo) workerEdits() string {
 		r.Fatal(err)
 	}
 	r.write("peer.go", "peer edit\n")
+	r.chtimes("peer.go", r.past)
 	return snap.Tree
 }
 
 func (r settleRepo) settle(tree, verdict string, want map[string]string) SettleOut {
 	r.Helper()
 	out, err := Settle(r.Context(), SettleIn{Root: r.root, StateDir: r.TempDir(), Suite: "s", Tree: tree, Verdict: verdict,
-		ChangedFiles: []string{"dirty.go", filepath.Join(r.root, "untracked.go"), "./new.go", "gone [1].go", "never-touched.go"}})
+		ChangedFiles: []string{"assumed.go", "dirty.go", filepath.Join(r.root, "untracked.go"), "./new.go", "gone [1].go", "never-touched.go"}})
 	if err != nil {
 		r.Fatal(err)
 	}
@@ -106,10 +125,10 @@ func TestSettleUndoesOnlyTheWorkersEditRegression(t *testing.T) {
 		t.Run("verdict "+verdict, func(t *testing.T) {
 			r := newSettleRepo(t)
 			out := r.settle(r.workerEdits(), verdict, map[string]string{
-				"dirty.go": "owner edit\n", "untracked.go": "owner file\n", "new.go": "<absent>",
-				"gone [1].go": "committed\n", "peer.go": "peer edit\n", "staged.go": "owner staged\n",
+				"assumed.go": "committed\n", "dirty.go": "owner edit\n", "untracked.go": "owner file\n",
+				"new.go": "<absent>", "gone [1].go": "committed\n", "peer.go": "peer edit\n", "staged.go": "owner staged\n",
 			})
-			if out.Kept || len(out.Reverted) != 4 || !slices.Equal(out.Left, []string{"peer.go"}) {
+			if out.Kept || len(out.Reverted) != 5 || !slices.Equal(out.Left, []string{"peer.go"}) {
 				t.Errorf("settled %+v", out)
 			}
 			patch, err := os.ReadFile(out.Patch)
@@ -124,8 +143,8 @@ func TestSettleUndoesOnlyTheWorkersEditRegression(t *testing.T) {
 func TestSettleKeepsAnImprovedEditRegression(t *testing.T) {
 	r := newSettleRepo(t)
 	out := r.settle(r.workerEdits(), "IMPROVED", map[string]string{
-		"dirty.go": "owner edit\nworker edit\n", "untracked.go": "worker rewrote\n", "new.go": "worker file\n",
-		"gone [1].go": "<absent>", "peer.go": "peer edit\n",
+		"assumed.go": "assm edit\n", "dirty.go": "owner edit\nworker edit\n", "untracked.go": "worker rewrote\n",
+		"new.go": "worker file\n", "gone [1].go": "<absent>", "peer.go": "peer edit\n",
 	})
 	if !out.Kept || out.Patch != "" || len(out.Reverted) != 0 {
 		t.Errorf("settled %+v", out)

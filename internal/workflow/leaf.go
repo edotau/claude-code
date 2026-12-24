@@ -203,7 +203,7 @@ func (l *leaf[In, Out]) attemptOnce(ctx context.Context, brief subagents.Brief, 
 
 // workdir leases a detached worktree at Base for a leaf that writes; a read-only leaf or one without Base gets none.
 func (l *leaf[In, Out]) workdir(ctx context.Context, brief subagents.Brief) (string, func(), error) {
-	if brief.ReadOnly || brief.Base == "" {
+	if brief.ReadOnly || brief.Base == "" || brief.Route.Runner == route.RunnerHTTP {
 		return "", nil, nil
 	}
 	dir, release, err := l.r.cfg.Lease(ctx, brief.Base)

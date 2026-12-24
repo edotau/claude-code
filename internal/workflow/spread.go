@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 )
@@ -855,7 +856,7 @@ func (p *poolRun[T]) depsPassed(idx int) bool {
 
 func (p *poolRun[T]) ownsLocked(idx int, staged []int) bool {
 	cand := &p.g.specs[idx]
-	if cand.ReadOnly {
+	if cand.ReadOnly || cand.Route.Runner == route.RunnerHTTP {
 		return false
 	}
 	return hasActiveConflict(p.states, staged, func(otherIdx int) bool {
@@ -865,7 +866,7 @@ func (p *poolRun[T]) ownsLocked(idx int, staged []int) bool {
 
 func (p *poolRun[T]) pairConflicts(otherIdx int, cand *subagents.Brief) bool {
 	other := &p.g.specs[otherIdx]
-	if other.ReadOnly {
+	if other.ReadOnly || other.Route.Runner == route.RunnerHTTP {
 		return false
 	}
 	if ownsOverlap(other.Owns, cand.Owns) {
@@ -977,7 +978,8 @@ func (p *poolRun[T]) settle(done poolDone[T]) {
 }
 
 func (p *poolRun[T]) landPatch(idx int) {
-	if p.g.specs[idx].ReadOnly || strings.TrimSpace(p.results[idx].Patch) == "" || p.g.opts.Land == nil {
+	if p.g.specs[idx].ReadOnly || p.g.specs[idx].Route.Runner == route.RunnerHTTP ||
+		strings.TrimSpace(p.results[idx].Patch) == "" || p.g.opts.Land == nil {
 		return
 	}
 	nextTip, out, err := p.g.opts.Land(p.runCtx, idx, p.parts[idx])

@@ -60,25 +60,9 @@ func snapshotTree(ctx context.Context, root string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	index := filepath.Join(dir, "index")
-	current, err := proc.Git(ctx, root, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	env, err := prepareSnapshotIndex(ctx, root, filepath.Join(dir, "index"))
 	if err != nil {
 		return "", err
-	}
-	if raw, err := os.ReadFile(current); err == nil {
-		if err := os.WriteFile(index, raw, 0o600); err != nil {
-			return "", err
-		}
-	}
-	env := append(os.Environ(), "GIT_INDEX_FILE="+index)
-	listed, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "git", Args: []string{"ls-files", "-z"}, Env: env})
-	if err != nil {
-		return "", fmt.Errorf("snapshot: git ls-files: %s", tailProcOutput(listed, err))
-	}
-	cleared, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "git", Env: env,
-		Args: []string{"update-index", "--no-assume-unchanged", "-z", "--stdin"}, Stdin: strings.NewReader(string(listed.Stdout))})
-	if err != nil {
-		return "", fmt.Errorf("snapshot: git update-index: %s", tailProcOutput(cleared, err))
 	}
 	for _, args := range [][]string{{"add", "-A"}, {"write-tree"}} {
 		res, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "git", Args: args, Env: env})
@@ -90,6 +74,54 @@ func snapshotTree(ctx context.Context, root string) (string, error) {
 		}
 	}
 	return "", errors.New("snapshot: no tree written")
+}
+
+// prepareSnapshotIndex copies the git index keeping its mtime for racy-git and refreshes assume-unchanged files.
+func prepareSnapshotIndex(ctx context.Context, root, index string) ([]string, error) {
+	current, err := proc.Git(ctx, root, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if err != nil {
+		return nil, err
+	}
+	var indexTime time.Time
+	if info, err := os.Stat(current); err == nil {
+		indexTime = info.ModTime()
+		raw, err := os.ReadFile(current)
+		if err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(index, raw, 0o600); err != nil {
+			return nil, err
+		}
+	}
+	env := append(os.Environ(), "GIT_INDEX_FILE="+index)
+	listed, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "git", Args: []string{"ls-files", "-v", "-z"}, Env: env})
+	if err != nil {
+		return nil, fmt.Errorf("snapshot: git ls-files: %s", tailProcOutput(listed, err))
+	}
+	if assumed := assumedUnchangedStdin(listed.Stdout); assumed != "" {
+		cleared, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "git", Env: env,
+			Args: []string{"update-index", "--no-assume-unchanged", "-z", "--stdin"}, Stdin: strings.NewReader(assumed)})
+		if err != nil {
+			return nil, fmt.Errorf("snapshot: git update-index: %s", tailProcOutput(cleared, err))
+		}
+		indexTime = time.Unix(1, 0)
+	}
+	if !indexTime.IsZero() {
+		_ = os.Chtimes(index, indexTime, indexTime)
+	}
+	return env, nil
+}
+
+// assumedUnchangedStdin extracts NUL-delimited paths whose git ls-files -v tag is lowercase (CE_VALID).
+func assumedUnchangedStdin(raw []byte) string {
+	var b strings.Builder
+	for entry := range strings.SplitSeq(string(raw), "\x00") {
+		if len(entry) > 2 && entry[1] == ' ' && entry[0] >= 'a' && entry[0] <= 'z' {
+			b.WriteString(entry[2:])
+			b.WriteByte(0)
+		}
+	}
+	return b.String()
 }
 
 // Settle keeps an edit the gate proved better; any other verdict, or none, saves the edit as a patch and undoes it.
@@ -179,8 +211,7 @@ func restoreFiles(ctx context.Context, root, tree string, files []string) error 
 		return err
 	}
 	if len(held) > 0 {
-		args := append([]string{"--literal-pathspecs", "restore", "--source=" + tree, "--worktree", "--"}, held...)
-		if _, err := proc.Git(ctx, root, args...); err != nil {
+		if err := checkoutTreeFiles(ctx, root, tree, held); err != nil {
 			return err
 		}
 	}
@@ -190,6 +221,25 @@ func restoreFiles(ctx context.Context, root, tree string, files []string) error 
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// checkoutTreeFiles writes held paths from tree via a private index so assume-unchanged and staged files stay intact.
+func checkoutTreeFiles(ctx context.Context, root, tree string, held []string) error {
+	dir, err := os.MkdirTemp("", "bench-restore-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	env := append(os.Environ(), "GIT_INDEX_FILE="+filepath.Join(dir, "index"))
+	if res, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "git", Args: []string{"read-tree", tree}, Env: env}); err != nil {
+		return fmt.Errorf("restore: git read-tree: %s", tailProcOutput(res, err))
+	}
+	stdin := strings.NewReader(strings.Join(held, "\x00") + "\x00")
+	res, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "git", Args: []string{"checkout-index", "-f", "-z", "--stdin"}, Env: env, Stdin: stdin})
+	if err != nil {
+		return fmt.Errorf("restore: git checkout-index: %s", tailProcOutput(res, err))
 	}
 	return nil
 }

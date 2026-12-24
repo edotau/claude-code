@@ -318,6 +318,9 @@ func loadMultiBriefGroups(df dispatchFlags, agentsDir, workdir string, streams v
 				return nil, nil, err
 			}
 			applyRosterGroup(agentsDir, roster, df.agentType, g)
+			if err := fitHTTPBriefs(df.rf.Runner, g); err != nil {
+				return nil, nil, err
+			}
 			groups[i] = g
 			flat = append(flat, g...)
 		}
@@ -328,7 +331,28 @@ func loadMultiBriefGroups(df dispatchFlags, agentsDir, workdir string, streams v
 		return nil, nil, err
 	}
 	applyRosterGroup(agentsDir, roster, df.agentType, g)
+	if err := fitHTTPBriefs(df.rf.Runner, g); err != nil {
+		return nil, nil, err
+	}
 	return [][]subagents.Brief{g}, g, nil
+}
+
+// fitHTTPBriefs propagates --runner http onto unset brief routes and rejects owned write paths http cannot edit.
+func fitHTTPBriefs(flagRunner string, briefs []subagents.Brief) error {
+	flagHTTP := strings.EqualFold(strings.TrimSpace(flagRunner), string(route.RunnerHTTP))
+	for i := range briefs {
+		if briefs[i].Route.Runner == "" && flagHTTP {
+			briefs[i].Route.Runner = route.RunnerHTTP
+		}
+		if briefs[i].Route.Runner == route.RunnerHTTP && !briefs[i].ReadOnly && len(briefs[i].Owns) > 0 {
+			return fmt.Errorf("brief %d: http runner has no tools and cannot write owned paths", i)
+		}
+	}
+	return nil
+}
+
+func briefWrites(b subagents.Brief) bool {
+	return !b.ReadOnly && b.Route.Runner != route.RunnerHTTP
 }
 
 // rosterEntry is the roster row whose defaults fill the dispatch; a pool tier stands in for it.
@@ -418,7 +442,7 @@ func loadBriefs(pathsList []string, workdir string, streams verb.IO) ([]subagent
 func checkBriefOwns(briefs []subagents.Brief) error {
 	leaves := make([]lane.CollectLeaf, len(briefs))
 	for i, b := range briefs {
-		leaves[i] = lane.CollectLeaf{Index: i, ID: b.ID, Owns: b.Owns, ReadOnly: b.ReadOnly}
+		leaves[i] = lane.CollectLeaf{Index: i, ID: b.ID, Owns: b.Owns, ReadOnly: !briefWrites(b)}
 	}
 	return lane.CheckOwns(leaves)
 }
@@ -444,7 +468,7 @@ func resolveFanOutBase(ctx context.Context, workdir string, briefs []subagents.B
 		}
 	}
 	for i := range briefs {
-		if briefs[i].Base == "" && !briefs[i].ReadOnly {
+		if briefs[i].Base == "" && briefWrites(briefs[i]) {
 			briefs[i].Base = base
 		}
 	}
@@ -458,7 +482,7 @@ func resolveFanOutBase(ctx context.Context, workdir string, briefs []subagents.B
 
 func anyWritable(briefs []subagents.Brief) bool {
 	for _, b := range briefs {
-		if !b.ReadOnly {
+		if briefWrites(b) {
 			return true
 		}
 	}
@@ -902,12 +926,14 @@ func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string)
 			return subagents.Completion{}, fmt.Errorf("no route: %s", cmp.Or(plan.Reason, errString(err)))
 		}
 		preview := bindAbilities(ctx, reg, plan, df)
+		tools := df.tools && b.Route.Runner != route.RunnerHTTP &&
+			(len(plan.Hops) == 0 || plan.Hops[0].Route.Runner != route.RunnerHTTP)
 		res, runErr := RunDispatch(ctx, reg, DispatchRun{
 			Plan: plan, abilities: preview.Abilities, Workdir: dir, Prompt: prompt,
 			AgentType: b.AgentType, agentsDir: df.agentsDir, Role: b.Role, Owns: b.Owns,
 			parent: parent, dispatchID: b.ID, taskKey: tKey,
 			subtree: Subtree{Role: route.PoolRoleLeaf, Worker: df.subtree.Worker},
-			timeout: cmp.Or(b.Budget.Deadline, df.timeout), maxTurns: cmp.Or(b.Budget.MaxTurns, df.maxTurns), Tools: df.tools,
+			timeout: cmp.Or(b.Budget.Deadline, df.timeout), maxTurns: cmp.Or(b.Budget.MaxTurns, df.maxTurns), Tools: tools,
 			ReadOnly: df.readOnly, OutputSchema: schema, retries: leafRetries(leaf, df.retries, plan.Request.Overlay.Fallback), slotHeld: true,
 		})
 		if runErr != nil && res.Completion.Status == "" {

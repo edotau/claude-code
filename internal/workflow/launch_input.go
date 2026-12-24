@@ -73,7 +73,10 @@ func (r *execution) launchSpec(ctx context.Context, st skilldoc.Stage, item *Sli
 	spec.Trace = stageTrace(spec.Trace, st.Key, item)
 	r.logRoute(ctx, st.Key, spec)
 	spec.Limits = reportLimits(st.Limits)
-	spec.Tools = spec.Tools || len(st.Uses) > 0 || len(owns) > 0 || len(r.doc.Front.Uses) > 0
+	spec.Tools, err = stageTools(st, r.doc.Front.Uses, owns, spec.Tools, spec.Route.Runner)
+	if err != nil {
+		return spec, err
+	}
 	spec.Prompt, err = r.renderStage(ctx, st, input)
 	if err != nil {
 		return spec, err
@@ -153,9 +156,22 @@ func (r *execution) outputContract(st skilldoc.Stage, spec subagents.LaunchSpec,
 	}
 	if len(compiled.raw) > 0 {
 		spec.OutputSchema = compiled.raw
-		spec.Prompt += "\nReturn a JSON object via the typed handback tool, or as the final JSON object. Schema:\n" + string(spec.OutputSchema)
+		if spec.Route.Runner != route.RunnerHTTP {
+			spec.Prompt += "\nReturn a JSON object via the typed handback tool, or as the final JSON object. Schema:\n" + string(spec.OutputSchema)
+		}
 	}
 	return spec, nil
+}
+
+// stageTools reports whether st runs with tools; the one-shot http runner has none and rejects owned write paths.
+func stageTools(st skilldoc.Stage, docUses, owns []string, baseTools bool, runner route.Runner) (bool, error) {
+	if runner == route.RunnerHTTP {
+		if !st.ReadOnly && len(owns) > 0 {
+			return false, errors.New("http runner has no tools and cannot write owned paths")
+		}
+		return false, nil
+	}
+	return baseTools || len(st.Uses) > 0 || len(owns) > 0 || len(docUses) > 0, nil
 }
 
 func (r *execution) logRoute(ctx context.Context, stageKey string, spec subagents.LaunchSpec) {
