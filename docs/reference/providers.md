@@ -397,7 +397,9 @@ What the proxy learns from limits (rules 4-6) is recorded for the next launch. E
   the model picker uses name `databricks-claude-*` ids, and its credential also admits the Databricks profiles with a
   verified Claude cell (`offloadProfiles`). Per request, `planOffload` plans a Claude model id, with or without the
   served prefix, on the admitted workspace provider first and adds the session's own login, with the prefix cut, as
-  the last hops. Claude Code resolves a subagent's `haiku` to the plain `claude-haiku-5-5` whatever the alias variable
+  the last hops, after at most six workspace hops so the subscription fits inside the walker's eight tries; while the
+  subscription has no hop (held), the workspaces serve alone and the proxy logs
+  `gateway: offload has no subscription hop`. Claude Code resolves a subagent's `haiku` to the plain `claude-haiku-5-5` whatever the alias variable
   says, which is why the plain id is offloaded too. A model Databricks does not serve (`claude-fable-5-2`, the `5-6`
   ids) keeps the subscription alone, so a session launched on one of those keeps its main model there; a prefixed id
   with no Databricks hop logs `gateway: offload fallback`. The plan cache keys such a session by its admitted

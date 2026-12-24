@@ -116,6 +116,10 @@ func populateLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlag
 	if sel.offload {
 		target.Offload = offloadRoute(ctx, agent, sel)
 	}
+	if target.Offload.Provider != "" && len(offloadProfiles(ctx, target.Offload)) == 0 {
+		fmt.Fprintln(os.Stderr, "note: no verified Databricks profile serves Claude; this session stays on its own sign-in")
+		target.Offload = route.Resolved{}
+	}
 	target.Models = launchModelList(ctx, target.Route, cellProfiles(target.Cells))
 	target.ModelNames = launchModelNames(ctx, target.Route, target.Models)
 	return applyAgentModels(ctx, target)

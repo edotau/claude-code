@@ -558,8 +558,9 @@ worker (`coordinatorOne`, `coordinatorSplit`).
 
 When the middle cannot run, the dispatch still does (`fallBackFromMiddle`): if opencode is not installed or the
 middle's route has no hop, the task runs on pi directly, and if pi has no route either a defaulted task runs on the
-route as asked. A middle that ends before its first model call, or ends `ok` with no worker record under it, is run once more on pi
-directly under a new dispatch id (`leafAfterDeadMiddle`, `middleFault`). Each fallback prints a `notice only` line on stderr that says no coordinator is watching.
+route as asked. A middle that ends before its first model call, or ends `ok` with no worker record under it, is run
+once more on pi directly under a new dispatch id (`leafAfterDeadMiddle`, `middleFault`). Each fallback prints a
+`notice only` line on stderr that says no coordinator is watching.
 
 A `plan run` order follows the same chain (`planOrderRoute`): the middle, then pi directly, then the order's own route
 when it named no runner. `plan run --dry-run` shows the fallback under the order's preflight row (`note` in JSON), the

@@ -380,7 +380,10 @@ func offloadProfiles(ctx context.Context, to route.Resolved) []route.ProfileID {
 	if to.Provider == "" {
 		return nil
 	}
-	cells, _ := verifiedCells(ctx, to.Provider, routeGroup(to))
+	cells, err := verifiedCells(ctx, to.Provider, routeGroup(to))
+	if err != nil {
+		slog.Warn("gateway: offload profiles unreadable", "error", err)
+	}
 	var out []route.ProfileID
 	for _, c := range cells {
 		if claudeCell(c) && !slices.Contains(out, c.Profile) {
@@ -434,13 +437,19 @@ func planOffload(
 		}
 		return back, backErr
 	}
-	plan.Hops[0].Role = route.HopLead
+	plan.Hops = plan.Hops[:min(len(plan.Hops), offloadTries)]
+	if backErr != nil || len(back.Hops) == 0 {
+		slog.Info("gateway: offload has no subscription hop", "model", rf.Model, "profile", rf.Profile,
+			"why", cmp.Or(errText(backErr), back.Reason, "no hop"))
+		back.Hops = nil
+	}
+	plan.Hops = append(plan.Hops, back.Hops...)
 	for i := range plan.Hops {
-		plan.Hops[i].N = i + 1
+		plan.Hops[i].Role, plan.Hops[i].N = route.HopSibling, i+1
 	}
-	for _, hop := range back.Hops {
-		hop.Role, hop.N = route.HopSibling, len(plan.Hops)+1
-		plan.Hops = append(plan.Hops, hop)
-	}
+	plan.Hops[0].Role = route.HopLead
 	return plan, nil
 }
+
+// offloadTries caps the workspace hops of an offload plan so the subscription hop fits inside the walker's tries.
+const offloadTries = 6
