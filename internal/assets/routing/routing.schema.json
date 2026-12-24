@@ -382,6 +382,9 @@
         },
         "leaves": {
           "type": "boolean"
+        },
+        "offload": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false

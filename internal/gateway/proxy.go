@@ -549,7 +549,7 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 		}
 	}
 	rf = resolveProxyProvider(ctx, rf, in.Claims.Profiles, multiProfile)
-	plan, err := planProxyRoute(ctx, agent, rf, in.Claims.Dispatch == "", gwEnv)
+	plan, err := planOffload(ctx, agent, rf, in.Claims.Profiles, in.Claims.Dispatch == "", gwEnv)
 	if failover != "" {
 		plan, err = withFailover(ctx, agent, rf, in.Claims.Profiles, failover, plan, err)
 	}

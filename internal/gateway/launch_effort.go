@@ -113,6 +113,9 @@ func populateLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlag
 	if target.Cells, err = sessionCells(ctx, target.Route, sel); err != nil {
 		return err
 	}
+	if sel.offload {
+		target.Offload = offloadRoute(ctx, agent, sel)
+	}
 	target.Models = launchModelList(ctx, target.Route, cellProfiles(target.Cells))
 	target.ModelNames = launchModelNames(ctx, target.Route, target.Models)
 	return applyAgentModels(ctx, target)

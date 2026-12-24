@@ -299,6 +299,7 @@ type launchFlags struct {
 	usePin        bool
 	nativeOnly    bool
 	ownLogin      bool
+	offload       bool
 	modelProvider route.ProviderID
 	window        bool
 	alias         models.CLIAlias
@@ -508,7 +509,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 		HoldLoginSlot(target.Route.Login)()
 	}
 	access, err := launchAccessFor(ctx, target.Route, lf.vaultPath, "", 0, cellProfiles(target.Cells),
-		sessionFailover(ctx, target.Route, lf))
+		sessionFailover(ctx, target.Route, lf), offloadProfiles(ctx, target.Offload))
 	if err != nil {
 		return verb.FailRuntime(streams, name, err)
 	}
@@ -618,6 +619,8 @@ func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (la
 		return lf, false, nil
 	}
 	lf.provider, lf.ownLogin = nativeProviderFor(agent), true
+	lf.offload = !lf.direct && offloadReady(ctx, agent, lf)
+	lf.proxy = lf.proxy || lf.offload
 	lf.directDefault = !lf.direct && !lf.proxy
 	lf.direct = !lf.proxy
 	return lf, true, nil
@@ -876,12 +879,12 @@ func firstDbxProfile(ctx context.Context, vaultPath string) (route.ProfileID, er
 
 // launchAccess mints a proxy session token or acquires a direct credential; an own-login launch needs neither.
 func launchAccess(ctx context.Context, r route.Resolved, vaultPath, dispatch string, try int) (launch.Access, error) {
-	return launchAccessFor(ctx, r, vaultPath, dispatch, try, nil, "")
+	return launchAccessFor(ctx, r, vaultPath, dispatch, try, nil, "", nil)
 }
 
 func launchAccessFor(
 	ctx context.Context, r route.Resolved, vaultPath, dispatch string, try int, profiles []route.ProfileID,
-	failover route.ProfileID,
+	failover route.ProfileID, offload []route.ProfileID,
 ) (launch.Access, error) {
 	if r.Provider == "" {
 		return launch.Access{}, nil
@@ -908,7 +911,7 @@ func launchAccessFor(
 	}
 	src := launch.Sources{
 		Registry: reg, Acquirer: auth.NewAcquirer(nil, nil).Opening(vaultOpener(vaultPath)),
-		Dispatch: dispatch, Try: try, Failover: failover,
+		Dispatch: dispatch, Try: try, Failover: failover, Offload: offload,
 	}
 	if r.ViaProxy && r.Provider.IsDatabricksWorkspace() {
 		src.Profiles = profiles

@@ -43,6 +43,7 @@ type Target struct {
 	SettingsSnapshot    string
 	GUI                 string
 	HostServer          bool
+	Offload             route.Resolved
 }
 
 // Routed reports whether the launch runs on a resolved provider route rather than the vendor's own login.
@@ -236,6 +237,7 @@ type Sources struct {
 	Dispatch  string
 	Try       int
 	Profiles  []route.ProfileID
+	Offload   []route.ProfileID
 	Failover  route.ProfileID
 	Registry  *registry.Registry
 	Minter    Minter
@@ -293,8 +295,14 @@ func mintAccess(r route.Resolved, src Sources) (Access, error) {
 	if len(profiles) == 0 {
 		profiles = []route.ProfileID{r.Profile}
 	}
+	claimed := profiles
+	for _, p := range src.Offload {
+		if !slices.Contains(claimed, p) {
+			claimed = append(slices.Clone(claimed), p)
+		}
+	}
 	token, err := src.Minter.Mint(auth.SessionClaims{
-		Profiles: profiles, Failover: src.Failover, PID: pid, Start: start, Agent: r.Agent, Dispatch: src.Dispatch,
+		Profiles: claimed, Failover: src.Failover, PID: pid, Start: start, Agent: r.Agent, Dispatch: src.Dispatch,
 		Try: src.Try,
 	})
 	if err != nil {

@@ -86,7 +86,22 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 	if w, err = applySessionOverlay(w, t, parent, true); err != nil {
 		return wiring{}, err
 	}
-	return applyBindingWiring(w, r, t.GUI != ""), nil
+	return offloadAliases(applyBindingWiring(w, r, t.GUI != ""), t.Offload), nil
+}
+
+// offloadAliases points the model alias names at the offload route's served ids, over what the launch route set.
+func offloadAliases(w wiring, to route.Resolved) wiring {
+	vars := bindingVars(to)
+	if len(vars) == 0 {
+		return w
+	}
+	named := func(name string) bool {
+		return slices.ContainsFunc(vars, func(v envVar) bool { return v.name == name })
+	}
+	w.vars = slices.DeleteFunc(slices.Clone(w.vars), func(v envVar) bool { return named(v.name) })
+	w.unset = slices.DeleteFunc(slices.Clone(w.unset), named)
+	w.vars = append(w.vars, vars...)
+	return w
 }
 
 // ownLoginClaudeModel names an own-login Claude launch's model in env: a GUI launch takes no --model flag.
@@ -540,22 +555,29 @@ func applyBindingWiring(w wiring, r route.Resolved, gui bool) wiring {
 	if b.IsZero() {
 		return w
 	}
-	servedPrefix := r.NamingInfo().Prefix()
-	if r.Provider.IsDatabricksWorkspace() && (r.Provider == route.ProviderAIGateway || r.Surface == route.SurfaceGateway) &&
-		(servedPrefix == "" || servedPrefix == "databricks-") {
-		servedPrefix = "system.ai."
-	}
-	for _, k := range slices.Sorted(maps.Keys(b.EnvSet)) {
-		val := strings.ReplaceAll(b.EnvSet[k], "{served_prefix}", servedPrefix)
-		val = strings.ReplaceAll(val, "{model}", string(r.Model))
-		val = expandWindow(expandAliases(val))
-		w.vars = append(w.vars, envVar{k, val})
-	}
+	w.vars = append(w.vars, bindingVars(r)...)
 	w.unset = append(w.unset, b.EnvUnset...)
 	if !gui {
 		w.flags = append(w.flags, b.CLIFlags...)
 	}
 	return w
+}
+
+// bindingVars expands the route binding's env_set templates: served prefix, model, catalog aliases and 1M marker.
+func bindingVars(r route.Resolved) []envVar {
+	b := r.AgentBinding()
+	servedPrefix := r.NamingInfo().Prefix()
+	if r.Provider.IsDatabricksWorkspace() && (r.Provider == route.ProviderAIGateway || r.Surface == route.SurfaceGateway) &&
+		(servedPrefix == "" || servedPrefix == "databricks-") {
+		servedPrefix = "system.ai."
+	}
+	vars := make([]envVar, 0, len(b.EnvSet))
+	for _, k := range slices.Sorted(maps.Keys(b.EnvSet)) {
+		val := strings.ReplaceAll(b.EnvSet[k], "{served_prefix}", servedPrefix)
+		val = strings.ReplaceAll(val, "{model}", string(r.Model))
+		vars = append(vars, envVar{k, expandWindow(expandAliases(val))})
+	}
+	return vars
 }
 
 // expandAliases replaces {alias:<name>} with the catalog's current id; an unknown alias is left as written.

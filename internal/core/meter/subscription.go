@@ -80,11 +80,12 @@ const (
 	DefaultSubscriptionLeafBelow = 0.80
 )
 
-// SubscriptionPolicy holds the two utilization bars and the leaf switch; zero bars take the defaults.
+// SubscriptionPolicy holds the utilization bars, the leaf switch and the model offload switch; zero bars are defaults.
 type SubscriptionPolicy struct {
 	HoldAt    float64 `json:"hold_at,omitempty"`
 	LeafBelow float64 `json:"leaf_below,omitempty"`
 	Leaves    bool    `json:"leaves,omitempty"`
+	Offload   bool    `json:"offload,omitempty"`
 }
 
 // Resolved fills zero bars with the defaults.

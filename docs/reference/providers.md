@@ -325,6 +325,7 @@ and `agent`. Dispatch walks the hops without resolving again.
 Billing is chosen at launch. Each login bills as `subscription` (`anthropic·ultra`, `openai·chatgpt`, `google·agy`,
 `github`), `api` (metered: `anthropic·api`, Databricks, AI Gateway) or free (`magnitude`, the local qwen4). A session
 that starts on a subscription never moves to a metered login mid-session; its last hop is the local Magnitude model.
+The one exception is the model offload switch (rule 9), which the owner turns on.
 What the proxy learns from limits (rules 4-6) is recorded for the next launch. Each decision logs
 `billing rule rule=N`.
 
@@ -338,6 +339,7 @@ What the proxy learns from limits (rules 4-6) is recorded for the next launch. E
 | 6 | the subscription login answers 401/403 | the local failover serves |
 | 7 | a metered Anthropic login (`billing: api`) answers 401, 403, or a 400 classified auth or quota, before the first byte | a Databricks hop serving the same model; the client reads Anthropic's message when no hop serves |
 | 8 | a dispatch that names no pool, provider or profile, with `subscription.leaves` on | subscription while utilization `< leaf_below`, else failover while credit is left, else the standing pool |
+| 9 | a Claude launch on its own sign-in with `subscription.offload` on, and a request whose model id carries the Databricks served prefix | the Databricks workspaces that serve it, then the subscription login with the same model unprefixed |
 
 - **Per-model holds:** a hold covers the called model when the answer names it or is a per-minute token limit
   (`limitModel`, `internal/proxy/ladder/walker.go`), else the whole login; the reading's `model` field in
@@ -383,8 +385,21 @@ What the proxy learns from limits (rules 4-6) is recorded for the next launch. E
   login's last `anthropic-ratelimit-unified-*` reading, the rule behind its hold and its counters under
   `subscriptions` in `state/providers/quota.json`; a reading is written only when it moves by 0.01 or its status
   changes.
-- **Bars and switch:** the routing overlay's `"subscription": {"hold_at": 0.95, "leaf_below": 0.80, "leaves": false}`
+- **Bars and switches:** the routing overlay's
+  `"subscription": {"hold_at": 0.95, "leaf_below": 0.80, "leaves": false, "offload": false}`
   (`table.Subscription()`); the proxy reads `hold_at` per answer, so a changed overlay needs no restart.
+- **Model offload (owner, 2026-12-24):** with `subscription.offload` on, `claude-code claude` on its own sign-in runs
+  through the proxy when the vault holds the sign-in token and a Databricks Claude cell is verified (`offloadReady`,
+  `internal/gateway/session_route.go`); otherwise it starts on the CLI's sign-in as before. The main model stays on
+  the subscription. The launch sets `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL` and
+  `ANTHROPIC_DEFAULT_HAIKU_MODEL` from the Databricks binding's `env_set` (`offloadAliases`,
+  `internal/dispatch/launch/env.go`), so the `sonnet`, `opus` and `haiku` aliases a subagent, a background call or
+  the model picker uses name `databricks-claude-*` ids, and its credential also admits the Databricks profiles with a
+  verified Claude cell (`offloadProfiles`). Per request, `planOffload` plans a model id that carries another admitted
+  workspace provider's served prefix on that provider first and adds the session's own login, with the prefix cut, as
+  the last hops; with no Databricks hop the subscription serves alone and the proxy logs
+  `gateway: offload fallback`. A plain `claude-*` id, a session whose credential admits one profile, and `--direct`
+  are planned as before.
 - **Credit:** `claude-code usage credit [--set <usd> | --rm] --provider P --profile P [--expires YYYY-MM-DD]` keeps
   `meter.Credit` grants in the vault overlay `credit`; `budget.CreditLeft` is the grant minus charged spend since it
   was set. No grant, or an unreadable ledger, counts as credit left.

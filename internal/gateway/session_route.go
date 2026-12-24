@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/quota"
 	"github.com/edotau/claude-code/internal/provider/routing/table"
@@ -332,4 +334,107 @@ func failoverHop(
 		return route.Hop{}, false, false
 	}
 	return sib.Hops[idx], local, true
+}
+
+// offloadReady reports the overlay's offload switch on, with a verified Databricks Claude cell and a stored sign-in.
+func offloadReady(ctx context.Context, agent route.AgentID, lf launchFlags) bool {
+	if agent != route.AgentClaude || !subscriptionPolicy().Offload {
+		return false
+	}
+	cells, err := verifiedCells(ctx, route.ProviderDatabricks, reach.GroupServing)
+	if err != nil || !slices.ContainsFunc(cells, claudeCell) {
+		return false
+	}
+	reg, err := launchRegistry(ctx, lf.vaultPath)
+	if err != nil {
+		return false
+	}
+	prov, ok := reg.Provider(nativeProviderFor(agent))
+	acquirer := auth.NewAcquirer(nil, nil).Opening(vaultOpener(lf.vaultPath))
+	for _, prof := range prov.Profiles {
+		if !ok || prov.EffectiveAuth(prof).Kind != string(reach.AuthCLI) {
+			continue
+		}
+		if tok, err := acquirer.Acquire(ctx, prov, prof); err == nil && tok.Value != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// claudeCell reports a verified cell that serves a Claude model.
+func claudeCell(c reach.Cell) bool { return strings.HasPrefix(string(c.Model), "claude-") }
+
+// offloadRoute resolves the Databricks route whose binding names a subscription launch's model aliases.
+func offloadRoute(ctx context.Context, agent route.AgentID, lf launchFlags) route.Resolved {
+	to, err := resolveLaunchRoute(ctx, agent, launchFlags{vaultPath: lf.vaultPath, provider: route.ProviderDatabricks})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "note: no Databricks route for the model aliases (%v); this session stays on its own sign-in\n", err)
+		return route.Resolved{}
+	}
+	return to
+}
+
+// offloadProfiles lists the offload provider's profiles with a verified Claude cell, for the session's credential.
+func offloadProfiles(ctx context.Context, to route.Resolved) []route.ProfileID {
+	if to.Provider == "" {
+		return nil
+	}
+	cells, _ := verifiedCells(ctx, to.Provider, routeGroup(to))
+	var out []route.ProfileID
+	for _, c := range cells {
+		if claudeCell(c) && !slices.Contains(out, c.Profile) {
+			out = append(out, c.Profile)
+		}
+	}
+	return out
+}
+
+// offloadProvider names the workspace provider a prefixed model id belongs to when the credential admits it.
+func offloadProvider(ctx context.Context, rf ResolveFlags, claims []route.ProfileID) (route.ProviderID, string) {
+	if rf.Profile == "" || len(claims) < 2 {
+		return "", ""
+	}
+	reg, err := launchRegistry(ctx, rf.VaultPath)
+	if err != nil {
+		return "", ""
+	}
+	prov, ok := reg.Provider(prefixProviderIn(reg, rf.Model))
+	if !ok || !prov.ID.IsDatabricksWorkspace() || string(prov.ID) == rf.Provider {
+		return "", ""
+	}
+	admitted := slices.ContainsFunc(claims, func(p route.ProfileID) bool {
+		owner, found := findProfileProviderIn(reg, p)
+		return found && owner == prov.ID
+	})
+	if !admitted {
+		return "", ""
+	}
+	return prov.ID, prov.ModelNaming.Prefix()
+}
+
+// planOffload plans a prefixed model on the provider it names, then on the session's own login without the prefix.
+func planOffload(
+	ctx context.Context, agent route.AgentID, rf ResolveFlags, claims []route.ProfileID, interactive bool,
+	gwEnv route.ProfileID,
+) (route.RoutePlan, error) {
+	prov, prefix := offloadProvider(ctx, rf, claims)
+	if prov == "" {
+		return planProxyRoute(ctx, agent, rf, interactive, gwEnv)
+	}
+	own := rf
+	own.Model = strings.TrimPrefix(rf.Model, prefix)
+	back, backErr := planProxyRoute(ctx, agent, own, interactive, gwEnv)
+	to := rf
+	to.Provider, to.Profile = string(prov), ""
+	plan, err := planProxyRoute(ctx, agent, to, interactive, gwEnv)
+	if err != nil || len(plan.Hops) == 0 {
+		slog.Info("gateway: offload fallback", "model", rf.Model, "to", rf.Profile, "why", cmp.Or(errText(err), plan.Reason, "no hop"))
+		return back, backErr
+	}
+	for _, hop := range back.Hops {
+		hop.Role, hop.N = route.HopSibling, len(plan.Hops)+1
+		plan.Hops = append(plan.Hops, hop)
+	}
+	return plan, nil
 }
