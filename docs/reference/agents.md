@@ -573,6 +573,9 @@ dispatch tree alone (`--status` or `--owner` imply it), and a row matching both 
 bounded worker slots ordered by critical-path depth, holding briefs whose `owns` overlap an in-flight writer and
 landing each completed writable patch incrementally so downstream briefs start from the advanced collector tip.
 
+A multi-brief dispatch prints, under its `fan-out: status=…` line, each leaf's id, status and hand-back (summary,
+`unfixed`, `needs_owns` or its error), so the caller reads the results without `agents result`.
+
 A multi-brief dispatch without `--collector` puts the combined edits in the caller's folder, uncommitted, and leaves the
 index alone (`deliverFanOut`, `internal/agents/folder.go`). When the run did not end `ok`, or a file it changed already has
 uncommitted changes there, it touches nothing and keeps the edits under `refs/lanes-kept/fan-out-<tip>`; the report's

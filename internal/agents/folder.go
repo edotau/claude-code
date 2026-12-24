@@ -88,6 +88,31 @@ func blockedDelivery(ctx context.Context, repoRoot string, res status.ResultStat
 	return "", nil
 }
 
+// writeHandbacks prints each leaf's id and what it handed back, so the caller needs no second command to read it.
+func writeHandbacks(w io.Writer, leaves []subagents.LeafOutcome) {
+	for _, l := range leaves {
+		fmt.Fprintf(w, "  [%d] %s  status=%s\n", l.Index, l.ID, l.Status)
+		var lines []string
+		if h := l.Handback; h != nil {
+			lines = strings.Split(strings.TrimSpace(h.Summary), "\n")
+			if len(h.Unfixed) > 0 {
+				lines = append(lines, "unfixed: "+strings.Join(h.Unfixed, "; "))
+			}
+			if len(h.NeedsOwns) > 0 {
+				lines = append(lines, "needs_owns: "+strings.Join(h.NeedsOwns, ", "))
+			}
+		}
+		if l.Err != nil {
+			lines = append(lines, "error: "+l.Err.Error())
+		}
+		for _, line := range lines {
+			if line = strings.TrimRight(line, " \t\r"); line != "" {
+				fmt.Fprintf(w, "      %s\n", line)
+			}
+		}
+	}
+}
+
 // writeDelivery tells a person where the edits are and, when they were kept aside, how to take them.
 func writeDelivery(w io.Writer, base string, d *fanOutDelivery) {
 	switch {

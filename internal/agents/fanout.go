@@ -1048,6 +1048,7 @@ func writeFanOutReport(streams verb.IO, format string, report fanOutReport, runE
 	if l := report.Loop; l != nil {
 		fmt.Fprintf(streams.Out, "loop: exit=%s  rounds=%d\n", l.Exit, l.Rounds)
 	}
+	writeHandbacks(streams.Out, report.Leaves)
 	if c := report.Consolidation; c != nil {
 		fmt.Fprintf(streams.Out, "consolidation: status=%s  base=%s  tip=%s\n", c.Status, shortSHA(c.Base), shortSHA(c.Tip))
 		for _, l := range c.Leaves {
