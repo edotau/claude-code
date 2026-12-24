@@ -86,9 +86,11 @@ claude-code gateway proxy [--serve] [--addr 127.0.0.1:18765] [--status] [--stop]
 ```
 
 - **Network env (owner, 2026-12-10):** launches and the proxy itself get the CA bundle from `state/certs`
-  (`paths.CABundle`) and, where the host of the vault's `CORP_PROXY` resolves, `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY`
-  from `CORP_PROXY`/`CORP_NO_PROXY` (loopback always in `NO_PROXY`); off that network nothing is set
-  (`internal/gateway/certs.go`). An explicit proxy variable in settings, the vault or the shell wins.
+  (`paths.CABundle`) and, while the vault's `CORP_PROXY` works as a proxy, `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY` from
+  `CORP_PROXY`/`CORP_NO_PROXY` (loopback always in `NO_PROXY`); off that network, where the name can lead to a public
+  web server, nothing is set (`internal/gateway/certs.go`). A running process checks again every 30 s and goes direct
+  while that proxy does not work (`httpx.OptionalProxy`, owner, 2026-12-23). An explicit proxy variable in settings, the
+  vault or the shell wins and is never skipped.
 
 | Component | Role |
 | --- | --- |

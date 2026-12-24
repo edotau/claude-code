@@ -2,13 +2,11 @@ package gateway
 
 import (
 	"context"
-	"net"
-	"net/url"
 	"os"
 	"slices"
 	"strings"
-	"time"
 
+	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/pki"
 	"github.com/edotau/claude-code/internal/tools/remote"
@@ -47,7 +45,7 @@ func mergeVaultCorpProxyEnv(ctx context.Context, env map[string]string) map[stri
 	if err != nil {
 		return env
 	}
-	for k, v := range corpProxyEnv(ctx, venv) {
+	for k, v := range corpProxyEnv(venv) {
 		if env == nil {
 			env = map[string]string{}
 		}
@@ -56,24 +54,10 @@ func mergeVaultCorpProxyEnv(ctx context.Context, env map[string]string) map[stri
 	return env
 }
 
-// corpProxyLookup bounds the DNS check that decides whether this machine is on the network the proxy serves.
-const corpProxyLookup = 1500 * time.Millisecond
-
-// corpProxyEnv maps the vault's CORP_PROXY and CORP_NO_PROXY onto the standard proxy variables when the host resolves.
-func corpProxyEnv(ctx context.Context, env map[string]string) map[string]string {
+// corpProxyEnv maps the vault's CORP_PROXY and CORP_NO_PROXY onto the standard proxy variables when that proxy works.
+func corpProxyEnv(env map[string]string) map[string]string {
 	proxy := strings.TrimSpace(env["CORP_PROXY"])
-	if proxy == "" {
-		return nil
-	}
-	u, err := url.Parse(proxy)
-	if err != nil || u.Hostname() == "" {
-		if u, err = url.Parse("http://" + proxy); err != nil || u.Hostname() == "" {
-			return nil
-		}
-	}
-	ctx, cancel := context.WithTimeout(ctx, corpProxyLookup)
-	defer cancel()
-	if _, err := net.DefaultResolver.LookupHost(ctx, u.Hostname()); err != nil {
+	if proxy == "" || !httpx.OptionalProxy(proxy) {
 		return nil
 	}
 	noProxy := verb.SplitCSV(env["CORP_NO_PROXY"])

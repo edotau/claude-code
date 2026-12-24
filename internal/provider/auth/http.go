@@ -1,10 +1,7 @@
 package auth
 
 import (
-	"context"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -14,10 +11,7 @@ import (
 	"github.com/edotau/claude-code/internal/store/vault"
 )
 
-const (
-	authHTTPTimeout        = 30 * time.Second
-	corpProxyLookupTimeout = 500 * time.Millisecond
-)
+const authHTTPTimeout = 30 * time.Second
 
 func defaultAuthClient(v *vault.Store) *http.Client {
 	return httpx.NewClient(httpx.Options{
@@ -45,26 +39,11 @@ func resolveVaultCorpProxy(v *vault.Store) (proxyURL, noProxy string) {
 		return "", ""
 	}
 	rawProxy = strings.TrimSpace(rawProxy)
-	if rawProxy == "" || !proxyHostResolves(rawProxy, corpProxyLookupTimeout) {
+	if rawProxy == "" || !httpx.OptionalProxy(rawProxy) {
 		return "", ""
 	}
 	rawNoProxy, _, _ := v.GetEnv("CORP_NO_PROXY")
 	return rawProxy, strings.TrimSpace(rawNoProxy)
-}
-
-func proxyHostResolves(rawProxy string, timeout time.Duration) bool {
-	candidate := rawProxy
-	if !strings.Contains(candidate, "://") {
-		candidate = "http://" + candidate
-	}
-	u, err := url.Parse(candidate)
-	if err != nil || u.Hostname() == "" {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	_, err = net.DefaultResolver.LookupHost(ctx, u.Hostname())
-	return err == nil
 }
 
 func mergeNoProxy(primary, extra string) string {

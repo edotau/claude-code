@@ -1,10 +1,12 @@
 package httpx
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -89,13 +91,12 @@ func configureProxy(transport *http.Transport, proxyURL, noProxy string) {
 		}
 		return
 	}
-	if len(rules) > 0 {
-		transport.Proxy = func(req *http.Request) (*url.URL, error) {
-			if req == nil || req.URL == nil || bypassProxy(req.URL, rules) {
-				return nil, nil
-			}
-			return http.ProxyFromEnvironment(req)
+	transport.Proxy = func(req *http.Request) (*url.URL, error) {
+		if req == nil || req.URL == nil || (len(rules) > 0 && bypassProxy(req.URL, rules)) {
+			return nil, nil
 		}
+		proxy, err := http.ProxyFromEnvironment(req)
+		return liveProxy(proxy), err
 	}
 	envProxy := strings.TrimSpace(cmp.Or(os.Getenv("HTTPS_PROXY"), os.Getenv("https_proxy")))
 	if envProxy == "" {
@@ -157,8 +158,91 @@ func proxySelector(proxy *url.URL, parseErr error, rules []noProxyRule) func(*ht
 			return nil, nil
 		}
 		cp := *proxy
-		return &cp, nil
+		return liveProxy(&cp), nil
 	}
+}
+
+const (
+	proxyDialTimeout  = 1500 * time.Millisecond
+	proxyReplyTimeout = 2 * time.Second
+	proxyRecheck      = 30 * time.Second
+	proxyProbeHost    = "example.com:443"
+)
+
+// optionalProxies holds a *proxyProbe per host:port of each proxy OptionalProxy was given; hasOptional is set with it.
+var (
+	optionalProxies sync.Map
+	hasOptional     atomic.Bool
+)
+
+type proxyProbe struct {
+	mu      sync.Mutex
+	checked time.Time
+	up      bool
+}
+
+// OptionalProxy reports whether raw works as a proxy now, and lets every client go direct while it does not.
+func OptionalProxy(raw string) bool {
+	u, err := parseProxyURL(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	optionalProxies.LoadOrStore(proxyAddr(u), &proxyProbe{})
+	hasOptional.Store(true)
+	return liveProxy(u) != nil
+}
+
+// liveProxy returns proxy, or nil for an optional one that does not work now; a required proxy is never skipped.
+func liveProxy(proxy *url.URL) *url.URL {
+	if proxy == nil || !hasOptional.Load() {
+		return proxy
+	}
+	addr := proxyAddr(proxy)
+	if v, ok := optionalProxies.Load(addr); ok && !v.(*proxyProbe).answers(proxy, addr) {
+		return nil
+	}
+	return proxy
+}
+
+func proxyAddr(u *url.URL) string {
+	return net.JoinHostPort(strings.ToLower(u.Hostname()), originPort(u))
+}
+
+func (p *proxyProbe) answers(proxy *url.URL, addr string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if time.Since(p.checked) >= proxyRecheck {
+		p.up = proxyWorks(proxy, addr)
+		p.checked = time.Now()
+	}
+	return p.up
+}
+
+// proxyWorks asks addr for a tunnel: off its network the name can lead to a web server that only accepts connections.
+func proxyWorks(proxy *url.URL, addr string) bool {
+	conn, err := net.DialTimeout("tcp", addr, proxyDialTimeout)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = conn.Close() }()
+	if !strings.EqualFold(proxy.Scheme, "http") {
+		return true
+	}
+	_ = conn.SetDeadline(time.Now().Add(proxyReplyTimeout))
+	if _, err := io.WriteString(conn, "CONNECT "+proxyProbeHost+" HTTP/1.1\r\nHost: "+proxyProbeHost+"\r\n\r\n"); err != nil {
+		return false
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		var slow net.Error
+		return errors.As(err, &slow) && slow.Timeout()
+	}
+	_ = resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return false
+	}
+	return true
 }
 
 func bypassProxy(u *url.URL, rules []noProxyRule) bool {

@@ -260,7 +260,7 @@ func loadHarnessEnv(ctx context.Context, vaultPath string) []string {
 				merged[k] = v
 			}
 		}
-		for k, v := range corpProxyEnv(ctx, snap.env) {
+		for k, v := range corpProxyEnv(snap.env) {
 			if _, set := merged[k]; !set {
 				merged[k] = v
 			}
