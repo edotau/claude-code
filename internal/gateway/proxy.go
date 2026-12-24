@@ -539,7 +539,7 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 		rf.Profile = string(in.Claims.Profiles[0])
 	}
 	failover, admitted := claimFailover(in.Claims.Profiles, in.Claims.Failover, multiProfile)
-	key := buildProxyPlanKey(agent, rf, in, multiProfile, gwEnv)
+	key := buildProxyPlanKey(agent, rf, in, multiProfile || len(in.Claims.Profiles) > 1, gwEnv)
 	key.failover = string(failover)
 	var snap proxyPlanSnapshot
 	if p.cache != nil {

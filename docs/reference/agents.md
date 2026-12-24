@@ -60,8 +60,9 @@ How the harness starts work on a vendor CLI. Design: `plans/claude-code/archive/
   (`docs/reference/hooks.md` → the `guide` offload); a brief that says `in-context` stays on the host.
 - With the routing overlay's `subscription.offload` on, a Claude launch on its own sign-in goes through the proxy and
   its `sonnet`, `opus` and `haiku` aliases name Databricks-served ids, so an in-context subagent on one of those
-  aliases runs on Databricks with the subscription as its last hop; the main model stays on the subscription
-  (`docs/reference/providers.md` → Subscription-first billing, rule 9).
+  aliases runs on Databricks with the subscription as its last hop; a main model Databricks does not serve
+  (`claude-fable-5-2`, the `5-6` ids) stays on the subscription (`docs/reference/providers.md` →
+  Subscription-first billing, rule 9).
 - A dispatch never inherits the host session's provider, so any session reaches any signed-in provider.
   `claude-code gateway resolve <agent> [--pool P]` prints the route a dispatch would take.
 - Thin wrapper frontmatter (`model: haiku`, `tools: [Bash]`) governs only the wrapper's outer forwarding turn, never the

@@ -339,7 +339,7 @@ What the proxy learns from limits (rules 4-6) is recorded for the next launch. E
 | 6 | the subscription login answers 401/403 | the local failover serves |
 | 7 | a metered Anthropic login (`billing: api`) answers 401, 403, or a 400 classified auth or quota, before the first byte | a Databricks hop serving the same model; the client reads Anthropic's message when no hop serves |
 | 8 | a dispatch that names no pool, provider or profile, with `subscription.leaves` on | subscription while utilization `< leaf_below`, else failover while credit is left, else the standing pool |
-| 9 | a Claude launch on its own sign-in with `subscription.offload` on, and a request whose model id carries the Databricks served prefix | the Databricks workspaces that serve it, then the subscription login with the same model unprefixed |
+| 9 | `subscription.offload` on, a session on a subscription login whose credential also admits Databricks profiles, and a request for a Claude model | the Databricks workspaces that serve that model, then the subscription login; a model Databricks does not serve stays on the subscription |
 
 - **Per-model holds:** a hold covers the called model when the answer names it or is a per-minute token limit
   (`limitModel`, `internal/proxy/ladder/walker.go`), else the whole login; the reading's `model` field in
@@ -390,16 +390,19 @@ What the proxy learns from limits (rules 4-6) is recorded for the next launch. E
   (`table.Subscription()`); the proxy reads `hold_at` per answer, so a changed overlay needs no restart.
 - **Model offload (owner, 2026-12-24):** with `subscription.offload` on, `claude-code claude` on its own sign-in runs
   through the proxy when the vault holds the sign-in token and a Databricks Claude cell is verified (`offloadReady`,
-  `internal/gateway/session_route.go`); otherwise it starts on the CLI's sign-in as before. The main model stays on
-  the subscription. The launch sets `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL` and
-  `ANTHROPIC_DEFAULT_HAIKU_MODEL` from the Databricks binding's `env_set` (`offloadAliases`,
+  `internal/gateway/session_route.go`); otherwise it starts on the CLI's sign-in as before. The launch sets
+  `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL` and `ANTHROPIC_DEFAULT_HAIKU_MODEL` from the
+  Databricks binding's `env_set` (`offloadAliases`,
   `internal/dispatch/launch/env.go`), so the `sonnet`, `opus` and `haiku` aliases a subagent, a background call or
   the model picker uses name `databricks-claude-*` ids, and its credential also admits the Databricks profiles with a
-  verified Claude cell (`offloadProfiles`). Per request, `planOffload` plans a model id that carries another admitted
-  workspace provider's served prefix on that provider first and adds the session's own login, with the prefix cut, as
-  the last hops; with no Databricks hop the subscription serves alone and the proxy logs
-  `gateway: offload fallback`. A plain `claude-*` id, a session whose credential admits one profile, and `--direct`
-  are planned as before.
+  verified Claude cell (`offloadProfiles`). Per request, `planOffload` plans a Claude model id, with or without the
+  served prefix, on the admitted workspace provider first and adds the session's own login, with the prefix cut, as
+  the last hops. Claude Code resolves a subagent's `haiku` to the plain `claude-haiku-5-5` whatever the alias variable
+  says, which is why the plain id is offloaded too. A model Databricks does not serve (`claude-fable-5-2`, the `5-6`
+  ids) keeps the subscription alone, so a session launched on one of those keeps its main model there; a prefixed id
+  with no Databricks hop logs `gateway: offload fallback`. The plan cache keys such a session by its admitted
+  profiles. With the switch off, a credential that admits one profile, or `--direct`, requests are planned as
+  before.
 - **Credit:** `claude-code usage credit [--set <usd> | --rm] --provider P --profile P [--expires YYYY-MM-DD]` keeps
   `meter.Credit` grants in the vault overlay `credit`; `budget.CreditLeft` is the grant minus charged spend since it
   was set. No grant, or an unreadable ledger, counts as credit left.

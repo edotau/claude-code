@@ -390,30 +390,29 @@ func offloadProfiles(ctx context.Context, to route.Resolved) []route.ProfileID {
 	return out
 }
 
-// offloadProvider names the workspace provider a prefixed model id belongs to when the credential admits it.
+// offloadProvider names the admitted workspace provider a subscription session's Claude requests go to first.
 func offloadProvider(ctx context.Context, rf ResolveFlags, claims []route.ProfileID) (route.ProviderID, string) {
-	if rf.Profile == "" || len(claims) < 2 {
+	if rf.Profile == "" || len(claims) < 2 || !subscriptionPolicy().Offload {
 		return "", ""
 	}
 	reg, err := launchRegistry(ctx, rf.VaultPath)
 	if err != nil {
 		return "", ""
 	}
-	prov, ok := reg.Provider(prefixProviderIn(reg, rf.Model))
-	if !ok || !prov.ID.IsDatabricksWorkspace() || string(prov.ID) == rf.Provider {
-		return "", ""
-	}
-	admitted := slices.ContainsFunc(claims, func(p route.ProfileID) bool {
+	for _, p := range claims {
 		owner, found := findProfileProviderIn(reg, p)
-		return found && owner == prov.ID
-	})
-	if !admitted {
-		return "", ""
+		if !found || string(owner) == rf.Provider || !owner.IsDatabricksWorkspace() {
+			continue
+		}
+		spec, _ := reg.Provider(owner)
+		if prefix := spec.ModelNaming.Prefix(); strings.HasPrefix(strings.TrimPrefix(rf.Model, prefix), "claude-") {
+			return owner, prefix
+		}
 	}
-	return prov.ID, prov.ModelNaming.Prefix()
+	return "", ""
 }
 
-// planOffload plans a prefixed model on the provider it names, then on the session's own login without the prefix.
+// planOffload plans a Claude model on the admitted workspace that serves it, then on the session's own login.
 func planOffload(
 	ctx context.Context, agent route.AgentID, rf ResolveFlags, claims []route.ProfileID, interactive bool,
 	gwEnv route.ProfileID,
@@ -428,9 +427,16 @@ func planOffload(
 	to := rf
 	to.Provider, to.Profile = string(prov), ""
 	plan, err := planProxyRoute(ctx, agent, to, interactive, gwEnv)
+	plan.Hops = slices.DeleteFunc(plan.Hops, func(h route.Hop) bool { return h.Route.Provider != prov })
 	if err != nil || len(plan.Hops) == 0 {
-		slog.Info("gateway: offload fallback", "model", rf.Model, "to", rf.Profile, "why", cmp.Or(errText(err), plan.Reason, "no hop"))
+		if own.Model != rf.Model {
+			slog.Info("gateway: offload fallback", "model", rf.Model, "to", rf.Profile, "why", cmp.Or(errText(err), plan.Reason, "no hop"))
+		}
 		return back, backErr
+	}
+	plan.Hops[0].Role = route.HopLead
+	for i := range plan.Hops {
+		plan.Hops[i].N = i + 1
 	}
 	for _, hop := range back.Hops {
 		hop.Role, hop.N = route.HopSibling, len(plan.Hops)+1
