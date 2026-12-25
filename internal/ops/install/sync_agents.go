@@ -40,6 +40,7 @@ func SyncAgentHarnessWith(root, binDir, backupDir, agentFilter string, dryRun bo
 		steps = append(steps, retireRedundantAntigravitySkillLinks(o, root, home, dryRun)...)
 		steps = append(steps, retireDeadSkillLinks(root, home, dryRun)...)
 		steps = append(steps, syncAntigravityRules(o, root, home, dryRun)...)
+		steps = append(steps, syncAntigravityCommands(o, bin, dryRun)...)
 	}
 	steps = append(steps, syncSubagents(o, root, home, filter, dryRun)...)
 	steps = append(steps, syncHarnessMCPs(o, home, bin, filter, dryRun)...)
@@ -85,39 +86,75 @@ func matchAgent(filter, target string) bool {
 	return filter == "all" || filter == target
 }
 
+// instructionTargets lists each agent's global instruction file; inline marks one with no other always-on rule channel.
+func instructionTargets(home string) []instructionTarget {
+	return []instructionTarget{
+		{agent: "gemini", dir: paths.AntigravityConfigDir(), file: "GEMINI.md"},
+		{agent: "codex", dir: paths.CodexHome(), file: "AGENTS.md", inline: true},
+		{agent: "opencode", dir: paths.OpencodeConfigDir(), file: "AGENTS.md"},
+		{agent: "copilot", dir: paths.CopilotHome(), file: "copilot-instructions.md"},
+		{agent: "pi", dir: paths.PiDir(), file: "AGENTS.md", inline: true},
+		{agent: "qwen", dir: filepath.Join(home, ".qwen"), file: "QWEN.md", inline: true},
+	}
+}
+
+type instructionTarget struct {
+	agent, dir, file string
+	inline           bool
+}
+
+// syncInstructions gives every agent CLAUDE.md; the core rules follow it inline or through the agent's rule channel.
 func syncInstructions(o Options, root, home, filter string, dryRun bool) []Step {
 	src, err := os.ReadFile(filepath.Join(root, "CLAUDE.md"))
 	if err != nil {
 		return []Step{{Name: "instructions", Path: filepath.Join(root, "CLAUDE.md"), Status: Failed, Reason: err.Error()}}
 	}
-	targets := []struct {
-		agent  string
-		dir    string
-		path   string
-		render func() []byte
-	}{
-		{"gemini", paths.AntigravityConfigDir(), filepath.Join(paths.AntigravityConfigDir(), "GEMINI.md"),
-			func() []byte { return []byte(geminiRulesHeader + string(src)) }},
-		{"codex", paths.CodexHome(), filepath.Join(paths.CodexHome(), "AGENTS.md"),
-			func() []byte { return vendorcfg.ProjectInstruction("codex", src) }},
-		{"opencode", paths.OpencodeConfigDir(), filepath.Join(paths.OpencodeConfigDir(), "AGENTS.md"),
-			func() []byte { return vendorcfg.ProjectInstruction("opencode", src) }},
-		{"copilot", paths.CopilotHome(), filepath.Join(paths.CopilotHome(), "copilot-instructions.md"),
-			func() []byte { return vendorcfg.ProjectInstruction("copilot", src) }},
-		{"pi", paths.PiDir(), filepath.Join(paths.PiDir(), "AGENTS.md"),
-			func() []byte { return vendorcfg.ProjectInstruction("pi", src) }},
-		{"qwen", filepath.Join(home, ".qwen"), filepath.Join(home, ".qwen", "QWEN.md"),
-			func() []byte { return vendorcfg.ProjectInstruction("qwen", src) }},
+	core, err := readCoreRules(root)
+	if err != nil {
+		return []Step{{Name: "instructions", Path: filepath.Join(root, "rules"), Status: Failed, Reason: err.Error()}}
 	}
 	var steps []Step
-	for _, t := range targets {
+	for _, t := range instructionTargets(home) {
 		if !matchAgent(filter, t.agent) || !fsx.DirExists(t.dir) {
 			continue
 		}
-		steps = append(steps, writeProjectedFile(o, t.agent+"-rules", t.path, t.render(), dryRun))
+		doc := vendorcfg.ProjectInstruction(src)
+		if t.inline {
+			doc = vendorcfg.ProjectInstruction(src, core...)
+		}
+		steps = append(steps, writeProjectedFile(o, t.agent+"-rules", filepath.Join(t.dir, t.file), doc, dryRun))
 	}
 	return steps
 }
+
+// coreRuleFiles lists the manifest's core rule files; a root without a manifest has none.
+func coreRuleFiles(root string) ([]string, error) {
+	manifest, err := os.ReadFile(filepath.Join(root, "rules", "manifest.json"))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return vendorcfg.CoreRuleFiles(manifest, root), nil
+}
+
+func readCoreRules(root string) ([][]byte, error) {
+	files, err := coreRuleFiles(root)
+	if err != nil {
+		return nil, err
+	}
+	out := make([][]byte, 0, len(files))
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, raw)
+	}
+	return out, nil
+}
+
 func syncAntigravitySkillsManifest(o Options, home string, dryRun bool) *Step {
 	cfgDir := paths.AntigravityConfigDir()
 	if !fsx.DirExists(cfgDir) {
@@ -814,6 +851,20 @@ func syncOpencodeCommands(o Options, bin string, dryRun bool) []Step {
 	}
 	old := retiredUnder(dstDir, vendorcfg.RetiredHarnessCommands, vendorcfg.IsHarnessCommand, func(n string) string { return n + ".md" })
 	return append(steps, retireHarnessFiles(o, "retire-opencode-command", "command renamed or dropped", old, dryRun)...)
+}
+
+// syncAntigravityCommands writes explicit-only harness slash-command skills under ~/.gemini/config/skills/<name>/.
+func syncAntigravityCommands(o Options, bin string, dryRun bool) []Step {
+	cfgDir := paths.AntigravityConfigDir()
+	if !fsx.DirExists(cfgDir) {
+		return nil
+	}
+	var steps []Step
+	for _, cmd := range vendorcfg.ProjectAntigravityCommandSkills(bin) {
+		path := filepath.Join(cfgDir, "skills", cmd.Name, cmd.File)
+		steps = append(steps, writeProjectedFile(o, "antigravity-command", path, cmd.Data, dryRun))
+	}
+	return steps
 }
 
 // syncCopilotCommands writes explicit-only harness slash-command skills under $COPILOT_HOME/skills/<name>/SKILL.md.

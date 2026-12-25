@@ -62,6 +62,10 @@ edit the Go source, never the file. `claude-code index templates --check` lists 
 one hand-written template. The guidance index reads `docs/templates/*.md` (`rules/manifest.json` `sources`), so a
 template is injected when a task writes or dispatches its shape.
 
+`claude-code index relays --write` renders the four forwarding wrappers `agents/{codex,copilot,gemini,opencode}.md` from
+`vendorcfg.Relays`, so every relay carries the same prompt; the same text stands in for `agents/claude.md` on the other
+hosts. Edit the Go source, never the files.
+
 `claude-code index scan --write` renders `docs/reference/scan.md` the same way, from
 `internal/assets/settings/deny.json` and the config directory's `settings.json`; `--check` lists drift and exits 0.
 

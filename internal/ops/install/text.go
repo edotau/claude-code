@@ -158,21 +158,6 @@ func installLabel(s Step, base string) string {
 	return label
 }
 
-const geminiRulesHeader = "Paths below are relative to `~/.claude`. Read deeper rules on demand from `~/.claude/rules/`\n" +
-	"(`principles.md`, `quality.md`, `tools.md`, `standing-requirements.md`, `testing-guidelines.md`).\n\n" +
-	"- **Peer messages:** unread messages arrive automatically; collaborate via MCP `chatroom_send`/`chatroom_read` or\n" +
-	"  `claude-code chatroom [@to|#room] \"<text>\" --from <agent>`.\n" +
-	"- **Code search & reading:** prefer one-shot `claude-code graph slice --grep \"<pattern>\" [path...]` or\n" +
-	"  `claude-code graph slice <file:line|sym>...` via shell (avoids lazy-MCP schema-read turns and sequential\n" +
-	"  line-window guesses), and issue independent `read_file` calls in parallel in one turn.\n" +
-	"- **Shell output (`rtk`):** prefix model-read shell commands (`git`, `gh`, `go`, `rg`, `find`, `ls`, `make`,\n" +
-	"  `curl`, `stat`, `jq`) with `rtk`; keep `claude-code`, `git grep`, and `gofmt -l` bare.\n" +
-	"- **Shell (`bash` / `sh`):** run shell commands under `bash` or POSIX `sh` (never `zsh`); when a host tool\n" +
-	"  hardcodes `zsh` (e.g. Antigravity `run_command`), wrap commands in `bash -c '...'` / `sh -c '...'` or use\n" +
-	"  MCP `run_script` / `ctx_execute` (`language: \"bash\"`).\n" +
-	"- **Goroutines, single agent (`run_goroutines`):** run 2+ independent reads, searches, codegraph slices or checks\n" +
-	"  together through `harness` MCP `run_goroutines`, with no subagent.\n\n"
-
 // SkillLinks names one link per skill directory (a directory holding SKILL.md) under root/skills.
 func SkillLinks(root string) ([]Link, error) {
 	home, err := os.UserHomeDir()

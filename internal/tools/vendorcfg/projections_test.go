@@ -7,8 +7,8 @@ import (
 
 func TestProjectInstructionAndRule(t *testing.T) {
 	in := []byte("# CLAUDE.md\n\nFollow rules.\n")
-	out := ProjectInstruction("codex", in)
-	if !strings.Contains(string(out), "# CLAUDE.md") {
+	out := ProjectInstruction(in, []byte("---\nscope: global\n---\n\n# Core\n\nCore rule.\n"))
+	if !strings.Contains(string(out), "# CLAUDE.md") || !strings.Contains(string(out), "# Core") || strings.Contains(string(out), "scope:") {
 		t.Fatalf("ProjectInstruction = %q", string(out))
 	}
 

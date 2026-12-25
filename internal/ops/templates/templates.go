@@ -15,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/hooks/remember"
 	"github.com/edotau/claude-code/internal/hooks/spawn"
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
 // File is one generated template: its name under docs/templates, the Go symbol it comes from and who uses it.
@@ -74,6 +75,16 @@ func Render() []File {
 			bank.RenderNote(memo.Note{Frontmatter: reportFront, Body: report.Render()})),
 	}
 	return append(files, readme(files))
+}
+
+// Relays renders the forwarding wrappers under agents/ from one prompt, so every vendor relay behaves the same.
+func Relays() []File {
+	relays := vendorcfg.Relays()
+	out := make([]File, 0, len(relays))
+	for _, r := range relays {
+		out = append(out, File{Name: r.Name + ".md", Source: "vendorcfg.Relays", UsedBy: "Agent hosts", Body: r.File()})
+	}
+	return out
 }
 
 // example wraps one rendered shape in the generated-file layout: one H1, who uses it, one code fence.

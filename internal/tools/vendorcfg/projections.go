@@ -30,13 +30,23 @@ var verifiedAgyTools = map[string]bool{
 	"search_web":  true,
 }
 
-// ProjectInstruction renders a vendor global instruction file from CLAUDE.md.
-func ProjectInstruction(agent string, claudeMD []byte) []byte {
-	body := stripLeadingProvenance(string(claudeMD))
-	return []byte(strings.TrimRight(body, "\r\n") + "\n")
+// vendorPreamble opens every projected instruction file: it is the one text other agents get and Claude does not.
+const vendorPreamble = "Paths below are relative to `~/.claude`. Where the text names a Claude Code tool (`Agent`, `Read`, `Edit`,\n" +
+	"`mcp__harness-mods__<tool>`), use your own equivalent, or `<tool>` on the `harness` MCP server.\n\n"
+
+// ProjectInstruction renders a vendor global instruction file from CLAUDE.md, with coreRules inlined after it.
+func ProjectInstruction(claudeMD []byte, coreRules ...[]byte) []byte {
+	var b strings.Builder
+	b.WriteString(vendorPreamble)
+	b.WriteString(strings.TrimRight(stripLeadingProvenance(string(claudeMD)), "\r\n") + "\n")
+	for _, raw := range coreRules {
+		_, body, _ := textx.SplitFrontmatter(string(raw))
+		b.WriteString("\n" + strings.Trim(body, "\r\n") + "\n")
+	}
+	return []byte(b.String())
 }
 
-// ProjectAntigravityRule renders a scoped Antigravity rule; ok=false when it exceeds the 24 KB file limit.
+// ProjectAntigravityRule renders an Antigravity rule, core ones always on; ok=false past the 24 KB file limit.
 func ProjectAntigravityRule(name string, raw []byte, paths []string, core bool) ([]byte, bool, error) {
 	_, body, _ := textx.SplitFrontmatter(string(raw))
 	body = strings.TrimLeft(body, "\r\n")
@@ -44,12 +54,15 @@ func ProjectAntigravityRule(name string, raw []byte, paths []string, core bool) 
 		return nil, false, nil
 	}
 	fm := map[string]any{}
-	if len(paths) > 0 {
+	switch {
+	case core:
+		fm["trigger"] = "always_on"
+	case len(paths) > 0:
 		fm["trigger"] = "glob"
 		fm["globs"] = strings.Join(FormatAntigravityGlobs(paths), ", ")
-	} else {
+	default:
 		fm["trigger"] = "model_decision"
-		fm["description"] = ruleDescription(name, body, core)
+		fm["description"] = ruleDescription(name, body)
 	}
 	doc, err := FormatFrontmatter(fm, body)
 	if err != nil {
@@ -87,7 +100,7 @@ func ProjectCopilotInstruction(name string, raw []byte, paths []string, core boo
 	return doc, err == nil
 }
 
-// ProjectSubagent renders a Claude agent prompt for the antigravity, gemini, codex, copilot or opencode target.
+// ProjectSubagent renders a roster agent for another host; `claude` becomes a relay there, as it runs elsewhere.
 func ProjectSubagent(target, name string, raw []byte) (string, []byte, error) {
 	fmText, body, hasFM := textx.SplitFrontmatter(string(raw))
 	meta := map[string]any{}
@@ -103,6 +116,10 @@ func ProjectSubagent(target, name string, raw []byte) (string, []byte, error) {
 		desc = FirstParagraph(body)
 	}
 	cleanBody := strings.TrimLeft(body, "\r\n")
+	if strings.EqualFold(agentName, claudeRelay.Name) {
+		desc, cleanBody = strings.Join(claudeRelay.Description, " "), claudeRelay.Body()
+		meta = map[string]any{"tools": []any{"Bash"}, "maxTurns": 100, "color": claudeRelay.Color}
+	}
 	switch strings.ToLower(strings.TrimSpace(target)) {
 	case "antigravity", "gemini":
 		return renderAgySubagent(agentName, desc, cleanBody, meta)
@@ -399,15 +416,12 @@ func ExpandGlobBraces(pattern string) []string {
 	return out
 }
 
-func ruleDescription(name, body string, core bool) string {
+func ruleDescription(name, body string) string {
 	if p := FirstParagraph(body); p != "" {
 		if len(p) > 160 {
 			p = strings.TrimSpace(p[:157]) + "..."
 		}
 		return p
-	}
-	if core {
-		return "Core harness guidance (" + name + ")"
 	}
 	return "Harness rule guidance (" + name + ")"
 }

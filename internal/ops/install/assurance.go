@@ -11,6 +11,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/shell"
+	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
@@ -43,7 +44,7 @@ func InspectAgentSetup(root, binDir string) []Step {
 		inspectSetupFile("claude-settings", filepath.Join(root, "settings.json"), false)}
 	out = append(out, inspectSkillLinks(root)...)
 	for _, target := range setupTargets(root, home) {
-		out = append(out, inspectSetupTarget(target, home, binDir, cc)...)
+		out = append(out, inspectSetupTarget(target, root, home, binDir, cc)...)
 	}
 	return append(out, inspectHostDirectory(filepath.Join(binDir, "host"), cc)...)
 }
@@ -65,7 +66,7 @@ func inspectSkillLinks(root string) []Step {
 	return steps
 }
 
-func inspectSetupTarget(t setupTarget, home, binDir, cc string) []Step {
+func inspectSetupTarget(t setupTarget, root, home, binDir, cc string) []Step {
 	native := findNativeBinaryForHome(t.binary, home, binDir)
 	shim := filepath.Join(binDir, t.binary)
 	_, shimErr := os.Lstat(shim)
@@ -79,7 +80,7 @@ func inspectSetupTarget(t setupTarget, home, binDir, cc string) []Step {
 			Reason: "config directory is missing, disconnected or relative; projection cannot cover it"})
 	} else {
 		out = append(out, inspectSetupFile(t.name+" instructions", filepath.Join(t.dir, t.instructions), false),
-			inspectSetupFile(t.name+" MCP config", t.mcp, false))
+			inspectSetupFile(t.name+" MCP config", t.mcp, false), inspectCoreRules(t, root))
 	}
 	if t.binary == "codex" {
 		out = append(out, inspectCodexMCP(t.mcp))
@@ -94,6 +95,51 @@ func inspectSetupTarget(t setupTarget, home, binDir, cc string) []Step {
 	}
 	out = append(out, inspectSetupShim(t.name+" shim", shim, cc), inspectSetupPATH(t.binary, shim))
 	return out
+}
+
+// inspectCoreRules checks that every manifest core rule is in what the agent loads in each session.
+func inspectCoreRules(t setupTarget, root string) Step {
+	s := Step{Name: t.name + " core rules", Path: t.dir, Status: Unchanged}
+	files, err := coreRuleFiles(root)
+	if err != nil {
+		s.Status, s.Reason = Failed, err.Error()
+		return s
+	}
+	var missing []string
+	for _, f := range files {
+		if !loadsCoreRule(t, f) {
+			missing = append(missing, filepath.Base(f))
+		}
+	}
+	if len(missing) > 0 {
+		s.Status, s.Reason = Failed, "not loaded in every session: "+strings.Join(missing, ", ")
+	}
+	return s
+}
+
+// loadsCoreRule looks for one core rule file in the channel the agent reads at session start.
+func loadsCoreRule(t setupTarget, file string) bool {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return false
+	}
+	front, body, _ := textx.SplitFrontmatter(string(raw))
+	stem := strings.TrimSuffix(filepath.Base(file), ".md")
+	has := func(path, want string) bool {
+		have, err := os.ReadFile(path)
+		return err == nil && strings.Contains(string(have), want)
+	}
+	switch t.binary {
+	case "claude":
+		return !strings.Contains(front, "paths:")
+	case "copilot":
+		return has(filepath.Join(t.dir, "instructions", stem+".instructions.md"), `applyTo: '**'`)
+	case "agy":
+		return has(filepath.Join(t.dir, "rules", stem+".md"), "trigger: always_on")
+	case "opencode":
+		return has(t.mcp, "rules/"+stem+".md\"")
+	}
+	return has(filepath.Join(t.dir, t.instructions), strings.Trim(body, "\r\n"))
 }
 
 func inspectCodexMCP(path string) Step {

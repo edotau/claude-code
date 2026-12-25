@@ -125,7 +125,6 @@ Forward via `claude-code agents dispatch --agent claude` in these cases only, an
 - Your starting context carries a `<relay>` block. The `guide` hook adds it when the host session bills a first-party
   plan, the worker pools are up and the brief does not say `in-context`: follow its steps and its fallback as
   written. A dispatch that cannot start, fails or times out is yours to finish in-context, said in your first line.
-- You run from another agent, not already on `claude`.
 - The brief asks for a routed `claude` dispatch by flag (for example `--runner pi`, `--tier`, `--pool`, `--model`,
   `--tools`, `--format`, or `--provider`/`--profile`).
 - The brief says in words that the work runs on another provider or pool than the host session's ("on Databricks",

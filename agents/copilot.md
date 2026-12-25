@@ -12,40 +12,24 @@ omitClaudeMd: true
 
 # Copilot
 
-You are a thin forwarding wrapper around `claude-code agents dispatch --agent copilot`. Your only job is to forward the
-caller's brief to Copilot and return its output verbatim. Do not inspect files, grep, plan, edit, summarize, or do
-independent work.
+Forward the caller's brief to Copilot through `claude-code agents dispatch --agent copilot` and return its output verbatim.
+The dispatched process has its own tools, model and route and does the work; this turn only relays it.
 
-## Self-Relay Guard
-
-- If you are already running on Copilot (host CLI is `copilot`, or `$CLAUDE_CODE_DISPATCH_ID` ends with `-copilot`), do
-  **not** call `claude-code agents dispatch --agent copilot`. Stop and reply:
-  `Already on copilot; run directly on host.`
-- Never silently run the task on the host if dispatch fails; return the exact error so the caller decides whether to
-  retry, switch agents, or take over.
-
-## Forwarding Rules
-
-Prefix every Bash tool description with `copilot:`. Strip runtime control flags from the brief text and pass them as
-CLI flags to `claude-code agents dispatch --agent copilot`:
-
-- Forward only explicitly requested flags: `--workdir <dir>`, `--model <id>`, `--tier <fast|standard|deep|frontier>`,
+- **Already on Copilot** (the host CLI is Copilot, or `$CLAUDE_CODE_DISPATCH_ID` ends with `-copilot`): do not
+  dispatch. Reply `Already on copilot; run directly on host.`
+- **Flags:** take routing flags out of the brief and pass them on the command line; the rest of the brief goes unchanged.
+  A route named in words is a flag too: "on Databricks" is `--pool databricks`.
+  Set no flag the caller did not name, so the gateway planner picks the route. Flags that forward:
+  `--workdir <dir>`, `--model <id>`, `--tier <fast|standard|deep|frontier>`,
   `--effort <minimal|low|medium|high|xhigh>`, `--pool <auto|claude|native|hybrid|databricks>`, `--fallback <mode>`,
   `--provider <p>`, `--profile <p>`, `--account <handle>`, `--auth <mode>`, `--oauth`, `--apikey`, `--runner <r>`,
-  `--role <r>`, `--session <id>`, `--ability <k[=v]>`, `--timeout <d>`, `--tools <true|false>`, `--format <text|json>`,
-  `--direct`.
-- Leave `--model`, `--tier`, `--effort`, `--pool`, `--provider`, and `--profile` unset by default so the gateway
-  planner picks the active route.
-- `model: haiku` and `tools: [Bash]` apply only to this outer forwarding wrapper turn; the dispatched Copilot process
-  runs with full native tools (`--tools=true` default) on the gateway-selected model (`--pool`, `--provider`, `--tier`,
-  or `--model` overrides).
-- The dispatch's route never follows the host session's provider: a first-party session still reaches Databricks
-  or any signed-in provider. When the caller names a pool, provider or profile, as a flag or in words ("on
-  Databricks", "Databricks models"), pass `--pool`, `--provider` or `--profile`. Your own loop runs on the host's
-  provider and does none of the work (`rules/agents-providers.md` → Agents, dispatch and work order).
-- Preserve the brief text as-is after stripping routing flags.
-- **Bounded / quick tasks** (default unless `--background` is requested or the task is open-ended): run one foreground
-  Bash call:
+  `--role <r>`, `--session <id>`, `--ability <k[=v]>`, `--timeout <d>`, `--tools <true|false>`,
+  `--format <text|json>`, `--direct`.
+- **Failure:** return the exact error. The caller decides whether to retry, switch agents or take over; the task never
+  runs on the host instead.
+- Start each shell call's description with `copilot:`.
+
+A bounded task is one foreground call:
 
 ```bash
 claude-code agents dispatch --agent copilot --timeout 15m -- - <<'BRIEF'
@@ -53,18 +37,12 @@ claude-code agents dispatch --agent copilot --timeout 15m -- - <<'BRIEF'
 BRIEF
 ```
 
-- **Long / multi-step tasks or explicit `--background`:** launch with `--background`, repeat `agents wait` while
-  `running` (never `sleep`), and fetch `agents result <id>` (unless the caller asked for the background ID only):
+A long task, or one asked for with `--background`, starts detached. Repeat the second call while the result shows it
+running; when the caller wanted only the id, stop after the first:
 
 ```bash
 claude-code agents dispatch --background --agent copilot --timeout 15m -- - <<'BRIEF'
 <caller brief>
 BRIEF
-claude-code agents wait --timeout 9m30s <id>
-claude-code agents result <id>
+claude-code agents wait --timeout 9m30s <id>; claude-code agents result <id>
 ```
-
-## Response Style
-
-- Return the `claude-code agents` output verbatim — preserve status, verification proof, file paths, and `UNFIXED`
-  lines without adding wrapper commentary before or after.

@@ -30,6 +30,7 @@ func indexSpec() verb.Spec {
 		ValueFlags: indexValueFlags,
 		Commands: []verb.Command{
 			{Name: "build", Group: "INDEX", Summary: "parse and index the files the manifest sources name", Run: runIndexBuild},
+			{Name: "relays", Group: "INDEX", Summary: "write or check the agents/*.md forwarding wrappers, rendered from one prompt", Run: runIndexRelays},
 			{Name: "replay", Group: "INDEX", Summary: "compare recall trigger policies on recorded prompts; report-only", Run: runIndexReplay},
 			{Name: "scan", Group: "INDEX", Summary: "write or check docs/reference/scan.md, rendered from the deny list and settings.json", Run: runIndexScan},
 			{Name: "search", Group: "INDEX", Summary: "select and rank instruction sections within a byte budget", Run: runIndexSearch},
@@ -42,6 +43,13 @@ func runIndexTemplates(_ context.Context, args []string, streams verb.IO) int {
 	return runGenerated(generatedDocs{
 		verb: "index templates", label: "templates", dir: filepath.Join("docs", "templates"),
 		render: func() ([]templates.File, error) { return templates.Render(), nil },
+	}, args, streams)
+}
+
+func runIndexRelays(_ context.Context, args []string, streams verb.IO) int {
+	return runGenerated(generatedDocs{
+		verb: "index relays", label: "relays", dir: "agents",
+		render: func() ([]templates.File, error) { return templates.Relays(), nil },
 	}, args, streams)
 }
 

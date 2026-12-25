@@ -33,6 +33,13 @@ How the harness starts work on a vendor CLI. Design: `plans/claude-code/archive/
   (`$COPILOT_HOME/settings.json`) settings baselines, and the `~/.claude/bin/{agy,codex,copilot,opencode}` launcher shims
   (a binary found at a shim's path is moved to `state/backups/bin/` first). Codex and Copilot paths come from
   `paths.CodexHome()` and `paths.CopilotHome()`. Check drift with `claude-code doctor agent-sync`.
+- **Same core text everywhere:** every agent loads `CLAUDE.md` and the `tier: core` rules of `rules/manifest.json` in each
+  session. Claude reads the files; OpenCode lists them in `instructions`; Copilot gets them with `applyTo: '**'` and
+  Antigravity with `trigger: always_on`; Codex, interactive Pi and Qwen have no such channel, so
+  `vendorcfg.ProjectInstruction` puts the rules after `CLAUDE.md` in their one instruction file. The only text the
+  others get and Claude does not is that function's two-line preamble. `claude-code doctor agent-setup` names each core
+  rule an agent does not load. Antigravity gets the harness slash commands as skills
+  (`~/.gemini/config/skills/<name>/SKILL.md`), as Codex and Copilot do.
 - **Launcher shims (`<verb> --launcher`):** `internal/gateway/launcher.go` `vendorLaunchers` lists, per vendor,
   the management subcommands that run the native binary unchanged; anything else launches with the overlays.
   `agy` parses the launcher's own flags and runs on its pin; `codex` and `copilot` parse none (`-p` is theirs), and
@@ -355,7 +362,8 @@ service with the settings overlay (`OPENCODE_CLI_CONFIG_CONTENT`, only the keys 
 Pi is a runner: a tools-on Pi leaf gets `rules/worker.md` by name (`--append-system-prompt <file>`,
 `gateway.PiInstructionFiles`), cold and warm, and keeps `--no-context-files`. That file is the short worker rule set
 (owner, 2026-12-17): about 1.7 KB in place of the 35 KB of `CLAUDE.md` and the core rule files, which a leaf gets only
-when `rules/worker.md` is missing. The manifest marks it `skip`, so no other agent is given it.
+when `rules/worker.md` is missing. The manifest marks it `skip`, and its `paths` frontmatter keeps a Claude session
+(which loads every unscoped file in `rules/`) from reading it, so no other agent is given it.
 Because Pi runs with `--no-mcp`, the driver extension (`internal/driver/pi/tools.go`) registers native `glob`,
 `websearch`, `graph_slice`, `ctx_search`, `run_goroutines`, `ctx_batch`, `verify_changes`, and `run_script` tools.
 Its tool calls pass through `.hookd` from the driver's extension (`docs/reference/hooks.md` → Other agents' hook

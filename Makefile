@@ -131,6 +131,7 @@ generate: compile  ## Regenerate layers.md, templates and the instruction index
 	$(RUN) graph readme --write
 	$(RUN) index build >/dev/null
 	$(RUN) index templates --write
+	$(RUN) index relays --write
 	@echo -e "$(C_OK)generated files refreshed; review git diff"
 
 # Install + format + audit; SKIP_AUDIT=1 skips the audit.

@@ -133,7 +133,7 @@ var harnessCommands = []HarnessCommand{
 		Body: "Run the requested goroutines dag flow, single agent or subagent, for `$ARGUMENTS`:\n\n" +
 			"- `patterns` (or empty): summarize the single agent `harness` MCP `run_goroutines` patterns (zero-fork `read`/`grep`/`glob`/`slice`/`select`, `race_group`+`first_k`, `over`+`select` map-reduce, `hedge_after_ms`+`one_failed_eager`, `trigger_rule: \"quorum\"`, `reads`/`owns` RW path leases, named `locks` mutexes, `dedupe_key: \"auto\"`, `pool_limits`, and `detach`/`await_id`).\n" +
 			"- `split <path>...`: run `{{BIN}} graph split <path>...` to partition disjoint multi-package lanes.\n" +
-			"- `workflow [<skill>]`: run `{{BIN}} workflow inspect` (no skill) or `{{BIN}} workflow run --dry-run <skill>`.\n" +
+			"- `workflow [<skill>]`: run `{{BIN}} workflow inspect` (no skill) or `{{BIN}} workflow inspect <skill>`; `{{BIN}} workflow run <skill>` executes it.\n" +
 			"- `plan <file>`: run `{{BIN}} plan run --dry-run <file>`.\n\n" +
 			"Prefer single agent `harness` MCP `run_goroutines` whenever 2+ independent reads, searches, slices, or checks overlap.",
 	},
@@ -168,9 +168,18 @@ func ProjectOpencodeCommands(bin string) []ProjectedCommand {
 
 // ProjectCopilotCommandSkills renders explicit-only Copilot slash commands for $COPILOT_HOME/skills/<name>/SKILL.md.
 func ProjectCopilotCommandSkills(bin string) []ProjectedCommand {
+	return projectCommandSkills(bin, func(cmd HarnessCommand) string { return cmp.Or(cmd.CopilotName, cmd.Name) })
+}
+
+// ProjectAntigravityCommandSkills renders the same explicit-only commands for ~/.gemini/config/skills/<name>/SKILL.md.
+func ProjectAntigravityCommandSkills(bin string) []ProjectedCommand {
+	return projectCommandSkills(bin, func(cmd HarnessCommand) string { return cmd.Name })
+}
+
+func projectCommandSkills(bin string, nameOf func(HarnessCommand) string) []ProjectedCommand {
 	out := make([]ProjectedCommand, 0, len(harnessCommands))
 	for _, cmd := range harnessCommands {
-		name := cmp.Or(cmd.CopilotName, cmd.Name)
+		name := nameOf(cmd)
 		fm := map[string]any{
 			"name":                     name,
 			"description":              cmd.Description,
