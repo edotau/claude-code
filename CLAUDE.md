@@ -8,8 +8,8 @@ layout live in [docs/reference/layers.md](docs/reference/layers.md) and
 ## What this repo is
 
 Ground-up rebuild of `claude-code`: three Go binaries (`cmd/claude-code`, `cmd/hookd` <= 27 MiB, `cmd/rtkwrap`
-< 5 ms) across 14 strict downward layers (`0 platform` .. `13 cmd`), plus the prompts (`agents/`, `rules/`, `skills/`,
-`commands/`), TypeScript extensions (`mods/`), container assets (`container/`), and shared `memory/` bank.
+< 5 ms) across 14 strict downward layers (`0 platform` .. `13 cmd`), plus the prompts (`agents/`, `rules/`, `skills/`),
+TypeScript extensions (`mods/`), container assets (`container/`), and shared `memory/` bank.
 
 ## Vocabulary
 
@@ -41,7 +41,7 @@ Dispatch with the roster types in `agents/` rather than generic built-ins (`rule
 
 ## Hard rules
 
-1. **Greenfield code only:** never copy or port Go code from `/Users/edotau/.claude`; treat it as reference only.
+1. **Greenfield code only:** never copy or port Go code from the harness this one replaced; treat it as reference only.
 2. **Strict downward layers:** follow [internal/assets/layers.toml](internal/assets/layers.toml) (`0 platform` ..
    `13 cmd`), no duplicate directory or file names, no stdlib-colliding package names, clean one-word file names (or
    `a_b.go` only when needed — never redundant package prefixes like `hooks/hooks_setup.go`), explicit constructor
@@ -69,6 +69,7 @@ returns. The first name is a tool on the `harness` MCP server; the command is th
 | Need | Call |
 | --- | --- |
 | 2+ independent reads, searches, checks or disjoint-file steps | `run_goroutines` (`ctx_batch` for shell commands) |
+| Search code, docs, GitHub or the web | the `Explore` agent (`explore` in other CLIs); where no subagent can start, `graph_slice`, `web_search` and `web_fetch` |
 | A function with its callers | `graph_slice` · `claude-code graph slice` |
 | Prove a change is ready | `verify_changes` · `claude-code review verify` |
 | Worktree lane: create, gate, land, sweep | `worktree_lane` · `claude-code worktree` |
@@ -86,10 +87,11 @@ returns. The first name is a tool on the `harness` MCP server; the command is th
   branch is in the main folder to review and ship, or report the switch command it prints.
 - Edit in disjoint worktrees when running parallel lanes; root-shared files (`go.mod`, `go.sum`, `internal/assets/layers.toml`,
   `README.md`, `Makefile`, `CLAUDE.md`, `internal/cli/root.go`) are owned by the root coordinator.
-- Unless told otherwise, after verifying a change, automatically commit it (or land the lane) and run `make install`
-  when no active or in-flight processes are using it (`claude-code gateway proxy --status` shows `inflight=0 leases=0`
-  and `claude-code agents dashboard --tree --status running` reports no running dispatches; if busy, commit/land first
-  and hold `make install` until idle). Do not push unless asked.
+- **Commits follow the project:** in the `claude-code` harness repository, commit a verified change (or land the lane)
+  without asking, then run `make install` when nothing is in flight (`claude-code gateway proxy --status` shows
+  `inflight=0 leases=0` and `claude-code agents dashboard --tree --status running` reports no running dispatches; if
+  busy, commit first and hold the install). In any other repository, check its own instructions first (`CLAUDE.md`,
+  `AGENTS.md`, `CONTRIBUTING.md`); when they do not say, ask before committing. Do not push unless asked.
 - Every plan file in `plans/<repo name>/` uses `YYYY-MM-DD-<slug>.md` (drafts go under `plans/<repo name>/drafts/`).
 - For Jev / System One integrations, keep control flow and deterministic checks in Go, send lean structured JSON
   (`what`/`not_for`/`examples` criteria) in one prefix-cached batch, and threshold calibrated probabilities rather than

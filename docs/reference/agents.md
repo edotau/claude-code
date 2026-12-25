@@ -335,7 +335,7 @@ command takes neither) and names `--provider`, `--profile` and `/models`.
 | `CLAUDE.md` | `AGENTS.md` |
 | `rules/*.md` with `tier: core` in `rules/manifest.json` | `opencode.jsonc` `instructions`: `~/` paths to the live files, no copies; stale worktree rule paths are retired while the owner's other entries stay |
 | Harness slash commands | `commands/<name>.md` (`verify`, `caps`, `fleet`, `lane`, `dbx`, `ultra-rotate`, `route-usage`, `chat`, `dispatch`) |
-| `agents/*.md` | `agents/<name>.md` with `name`, `steps` (`maxTurns`), `permissions` (from `tools`), `color`; `Plan` and `Explore` are skipped and an earlier generated copy is retired, because OpenCode ships its own |
+| `agents/*.md` | `agents/<name>.md` with `name`, `steps` (`maxTurns`), `permissions` (from `tools`), `color`; `Plan` is skipped, because OpenCode ships its own; `explore.md` replaces OpenCode's, so search behaves the same in every CLI |
 | `harness` MCP command | `mcp.servers.harness`; a bare `mcp.harness` from an earlier sync is removed |
 | Default multi-language formatter | `opencode.jsonc` `formatter`: `{}` when unset (enables OpenCode's built-in formatters while keeping any existing `true`, `false`, or custom entries untouched) |
 | `settings.json` UI keys, `theme/opencode.json` | `cli.json` `terminal.title`, `animations`, `scroll.speed`, `attention.notifications`, `theme`, each only when `cli.json` does not set it |

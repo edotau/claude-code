@@ -15,7 +15,9 @@ import (
 	"github.com/edotau/claude-code/internal/dispatch/review"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	toolmcp "github.com/edotau/claude-code/internal/tools/mcp"
 	"github.com/edotau/claude-code/internal/tools/remote"
+	"github.com/edotau/claude-code/internal/tools/web"
 )
 
 type mcpVerifyArgs struct {
@@ -57,6 +59,13 @@ func registerOpsMCPTools(s *mcp.Server) {
 	registerVerifyTool(s)
 	registerFleetSyncTool(s)
 	registerWorktreeLaneTool(s)
+	registerWebTools(s)
+}
+
+// registerWebTools gives every agent CLI the harness's own search, fetch and research, whatever its model route offers.
+func registerWebTools(s *mcp.Server) {
+	searcher := &gateway.LazyWebSearcher{}
+	toolmcp.AddFunctionTools(s, web.NewSearchTool(searcher), web.NewFetchTool(nil), web.NewResearchTool(searcher, nil))
 }
 
 func registerVerifyTool(s *mcp.Server) {

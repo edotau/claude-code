@@ -21,11 +21,6 @@ import (
 )
 
 // Search API key names in environment and vault (ordered fallback: Tavily then Brave).
-const (
-	tavilyKeyName = "TAVILY_API_KEY"
-	braveKeyName  = "BRAVE_API_KEY"
-)
-
 // NewNetworkVerb returns the top-level "network" verb for web search, page fetch and browsers.
 func NewNetworkVerb() verb.Verb {
 	return verb.Verb{
@@ -54,7 +49,7 @@ func networkSpec() verb.Spec {
 			{Name: "research", Group: "SEARCH", Args: "<query>", Summary: "search, then fetch the top pages in parallel", Run: runNetworkResearch},
 			{Name: "websearch", Group: "SEARCH", Args: "<query>", Summary: "search the web; with no query, serve search, fetch and research over MCP", Run: runNetworkSearch},
 		},
-		Notes: []string{"Reads " + tavilyKeyName + " and " + braveKeyName + " from the environment, then the vault."},
+		Notes: []string{"Reads " + gateway.TavilyKeyName + " and " + gateway.BraveKeyName + " from the environment, then the vault."},
 	}
 }
 
@@ -71,54 +66,6 @@ func failWebError(streams verb.IO, cmd string, err error) int {
 		return verb.ExitRuntime
 	}
 	return verb.FailRuntime(streams, cmd, err)
-}
-
-// buildWebSearcher reads Tavily and Brave keys (env first, then one vault open) and builds an ordered Chain.
-func buildWebSearcher(ctx context.Context, provider string) (web.Searcher, error) {
-	mode := strings.ToLower(strings.TrimSpace(provider))
-	if mode == "" {
-		mode = "auto"
-	}
-	if mode != "auto" && mode != "tavily" && mode != "brave" {
-		return nil, fmt.Errorf("unsupported --provider %q (want auto|tavily|brave)", provider)
-	}
-	tavilyKey, braveKey := lookupSearchKeys(ctx)
-	var list []web.Searcher
-	if (mode == "auto" || mode == "tavily") && tavilyKey != "" {
-		list = append(list, web.NewClient(tavilyKey))
-	}
-	if (mode == "auto" || mode == "brave") && braveKey != "" {
-		list = append(list, web.NewBraveClient(braveKey))
-	}
-	if len(list) == 0 {
-		return nil, fmt.Errorf("no search API key configured for provider=%s (set %s or %s via 'claude-code vault set')",
-			mode, tavilyKeyName, braveKeyName)
-	}
-	return web.NewChain(list...), nil
-}
-
-func lookupSearchKeys(ctx context.Context) (tavily, brave string) {
-	tavily = strings.TrimSpace(os.Getenv(tavilyKeyName))
-	brave = strings.TrimSpace(os.Getenv(braveKeyName))
-	if tavily != "" && brave != "" {
-		return tavily, brave
-	}
-	store, err := gateway.OpenVaultStore(ctx, "")
-	if err != nil {
-		return tavily, brave
-	}
-	defer func() { _ = store.Close() }()
-	if tavily == "" {
-		if v, err := store.GetSecret(ctx, tavilyKeyName); err == nil {
-			tavily = strings.TrimSpace(v)
-		}
-	}
-	if brave == "" {
-		if v, err := store.GetSecret(ctx, braveKeyName); err == nil {
-			brave = strings.TrimSpace(v)
-		}
-	}
-	return tavily, brave
 }
 
 func runNetworkSearch(ctx context.Context, args []string, streams verb.IO) int {
@@ -145,7 +92,7 @@ func runNetworkSearch(ctx context.Context, args []string, streams verb.IO) int {
 		fmt.Fprintln(streams.Err, "claude-code network websearch: need a <query> and --max above 0")
 		return verb.ExitUsage
 	}
-	searcher, err := buildWebSearcher(ctx, *provider)
+	searcher, err := gateway.NewWebSearcher(ctx, *provider)
 	if err != nil {
 		return verb.FailRuntime(streams, "network websearch", err)
 	}
@@ -178,7 +125,7 @@ func pipedInput(in io.Reader) bool {
 // serveWebTools serves web search, fetch and research over stdio until the client closes it.
 func serveWebTools(ctx context.Context, provider string, streams verb.IO) int {
 	fmt.Fprintln(streams.Err, "claude-code network websearch: serving MCP on stdin; give a <query> to search once")
-	searcher, err := buildWebSearcher(ctx, provider)
+	searcher, err := gateway.NewWebSearcher(ctx, provider)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code network websearch: %v\n", err)
 	}
@@ -213,7 +160,7 @@ func runNetworkResearch(ctx context.Context, args []string, streams verb.IO) int
 		fmt.Fprintln(streams.Err, "claude-code network research: need a <query> and --max above 0")
 		return verb.ExitUsage
 	}
-	searcher, err := buildWebSearcher(ctx, *provider)
+	searcher, err := gateway.NewWebSearcher(ctx, *provider)
 	if err != nil {
 		return verb.FailRuntime(streams, "network research", err)
 	}

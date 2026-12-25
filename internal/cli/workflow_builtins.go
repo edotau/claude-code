@@ -253,7 +253,7 @@ func (p *webSearcherPool) Get(ctx context.Context, provider string) (web.Searche
 	if ok {
 		return c, nil
 	}
-	created, err := buildWebSearcher(ctx, key)
+	created, err := gateway.NewWebSearcher(ctx, key)
 	if err != nil {
 		return nil, err
 	}

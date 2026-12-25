@@ -76,8 +76,9 @@ runners, the dispatch record and flags: [docs/reference/agents.md](../docs/refer
 - **Agent tool labels:** the host already prints the agent type, so start `description` with the full served model id
   and a few words (`databricks-claude-sonnet-5-5: proxy cooldowns` or `claude-opus-5-5: route table`), never the agent
   name again or the whole task.
-- An edit or review request authorizes no commit. A change you did not make is the owner's or a peer's: never
-  revert or overwrite it. Stage named files only; no AI-attribution footer.
+- Whether a finished edit is committed is the project's rule, so check it (`CLAUDE.md` → Working guidelines). A change
+  you did not make is the owner's or a peer's: never revert or overwrite it. Stage named files only; no AI-attribution
+  footer.
 - Skills & CLI refs: `skills/subagent-workflows/SKILL.md` (fan-out, briefs, hand-backs; lanes in
   `skills/subagent-workflows/references/worktrees.md`), `skills/simplify/SKILL.md` (tighten a diff),
   `docs/reference/review.md` (`review run|audit`, `--benchmark`), and `claude-code clean --doc-sweep`

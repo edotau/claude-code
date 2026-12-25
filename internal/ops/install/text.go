@@ -2,10 +2,12 @@ package install
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -183,6 +185,21 @@ func SkillLinks(root string) ([]Link, error) {
 // SyncAgentHarness reconciles instructions, skills.json, Antigravity rules, subagents, MCP, and shims.
 func SyncAgentHarness(root, binDir, backupDir string, dryRun bool) []Step {
 	return SyncAgentHarnessWith(root, binDir, backupDir, "all", dryRun)
+}
+
+// ownWebServer reports a web_search entry that runs this harness: the harness server carries the same tools now.
+func ownWebServer(doc []byte, bin string) bool {
+	var cfg struct {
+		MCPServers map[string]struct {
+			Command string   `json:"command"`
+			Args    []string `json:"args"`
+		} `json:"mcpServers"`
+	}
+	if json.Unmarshal(doc, &cfg) != nil {
+		return false
+	}
+	srv := cfg.MCPServers["web_search"]
+	return srv.Command == bin && slices.Equal(srv.Args, []string{"network", "websearch"})
 }
 
 func syncAntigravityMCP(o Options, home, bin string, dryRun bool) *Step {

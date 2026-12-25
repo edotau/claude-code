@@ -78,7 +78,7 @@ It checks the repository out into the config directory (a file the repository al
 - **Cloud session keys (measured 2026-12-13 with Tavily):** the vault stays on the owner's machine. A key goes in the
   environment's Network secrets (host, header name, prefix, value): a loopback proxy (`HTTPS_PROXY`) terminates TLS
   for that host and sets the header, with none sent and over a placeholder alike, and the VM never holds the value.
-  The harness asks for a key before it sends (`internal/cli/network.go` `buildWebSearcher`), so the environment's
+  The harness asks for a key before it sends (`internal/gateway/search.go` `NewWebSearcher`), so the environment's
   variables carry the key's name with a placeholder (`TAVILY_API_KEY=proxy-injected`; that panel is readable by
   anyone who uses the environment, so never a real key). `network websearch --provider tavily` then exits 0 with
   results; with the name unset it stops at "no search API key configured". A host outside the environment's allowed

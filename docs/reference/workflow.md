@@ -127,8 +127,8 @@ A session outside a plan task has no owner.
 Classify -> review -> intel -> research + plan -> refine -> dispatch -> lane gate -> land -> doc-sweep -> clean/push.
 The source of this line is `skills/lifecycle.yaml` (each phase's workflow and the artifact kinds it consumes and
 produces); `claude-code workflow inspect` prints it as a table with its findings (`--lifecycle <file>` checks a copy).
-Skip phases outside the request; an edit-only or review-only request authorizes no commit. Fix post-land issues in new
-commits rather than reverting peer work.
+Skip phases outside the request; a finished edit is committed only where the project's rule says so (`CLAUDE.md` →
+Working guidelines). Fix post-land issues in new commits rather than reverting peer work.
 
 ### Scope tiers and `claude-code graph split`
 
@@ -244,8 +244,8 @@ Parallel tasks and isolated edits run in linked git worktrees under `~/worktrees
 
 ## LAST-MILE
 
-Stop at the requested boundary: an edit or review request does not authorize a commit or land unless asked. Before
-committing an authorized change:
+Check the project's commit rule first (`CLAUDE.md` → Working guidelines): the harness repository commits verified work
+without asking; another one follows its own instructions, and the user is asked when they do not say. Before committing:
 
 1. Run `rtk git status` and `rtk git diff` to separate your owned edits from any peer or owner changes.
 2. Verify `go build ./... && go vet ./...` and inspect staged diffs to ensure no secrets or unintended files are

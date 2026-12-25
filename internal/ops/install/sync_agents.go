@@ -346,13 +346,13 @@ func syncSubagents(o Options, root, home, filter string, dryRun bool) []Step {
 	return steps
 }
 
-// projectAgentFile writes one agents/<file> in agent's own format; a self-relay or an OpenCode built-in id is not.
+// projectAgentFile writes one agents/<file> in agent's own format; a self-relay or an id OpenCode keeps is not.
 func projectAgentFile(o Options, root, agent, agentDir, file string, dryRun bool) []Step {
 	stem := strings.TrimSuffix(file, ".md")
 	if strings.EqualFold(stem, agent) {
 		return nil
 	}
-	if agent == "opencode" && vendorcfg.OpencodeBuiltinAgent(stem) {
+	if agent == "opencode" && vendorcfg.OpencodeKeepsAgent(stem) {
 		return nil
 	}
 	raw, err := os.ReadFile(filepath.Join(root, "agents", file))
@@ -485,6 +485,9 @@ func syncClaudeMCP(o Options, home, bin string, dryRun bool) *Step {
 	}
 	srv := map[string]any{"type": "stdio", "command": bin, "args": []string{"agents", "codemode", "--mcp"}}
 	want, err := vendorcfg.SpliceJSON(have, []string{"mcpServers", "harness"}, srv)
+	if err == nil && ownWebServer(have, bin) {
+		want, err = vendorcfg.SpliceJSON(want, []string{"mcpServers", "web_search"}, vendorcfg.Remove{})
+	}
 	if err != nil {
 		return &Step{Name: "claude-mcp", Path: path, Status: Failed, Reason: err.Error()}
 	}

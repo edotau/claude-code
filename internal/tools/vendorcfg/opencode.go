@@ -513,12 +513,12 @@ func MapClaudeToOpencodeCLI(claudeSettingsJSON, themeJSON []byte) map[string]any
 	return out
 }
 
-// opencodeBuiltinAgents are the agent ids OpenCode ships; a harness file with one of these ids would shadow it.
-var opencodeBuiltinAgents = []string{"build", "plan", "explore", "general", "compaction", "summary", "title"}
+// opencodeKeptAgents are OpenCode's own agents the harness leaves alone; `explore` is not one, its file replaces it.
+var opencodeKeptAgents = []string{"build", "plan", "general", "compaction", "summary", "title"}
 
-// OpencodeBuiltinAgent reports whether name, compared without case, is an agent id OpenCode ships itself.
-func OpencodeBuiltinAgent(name string) bool {
-	return slices.Contains(opencodeBuiltinAgents, strings.ToLower(strings.TrimSpace(name)))
+// OpencodeKeepsAgent reports whether name, compared without case, is an OpenCode agent the harness does not replace.
+func OpencodeKeepsAgent(name string) bool {
+	return slices.Contains(opencodeKeptAgents, strings.ToLower(strings.TrimSpace(name)))
 }
 
 // OpencodeCLIUnset returns the keys, or members one level down, of mapped that cliJSON leaves unset; theme is one unit.
