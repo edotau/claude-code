@@ -37,9 +37,7 @@ func wireRunnerForEvent(stateDir, configDir, agent string, ev event.HookEvent) *
 	if ev == "" || ev == event.PreToolUse {
 		opts.Scanner = scan.New(scan.Options{ConfigDir: configDir, Agent: agent})
 	}
-	if agent == "" || agent == "claude" {
-		opts.Holder = hold.New(stateDir)
-	}
+	opts.Holder = hold.New(stateDir)
 	if ev == "" {
 		return engine.NewRunner(opts, defaultHandlers(stateDir)...)
 	}

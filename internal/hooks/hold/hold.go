@@ -1,4 +1,4 @@
-// Package hold keeps a Claude session working at Stop while its open-items ledger has an open item (owner, 2026-12-16).
+// Package hold keeps any agent's session working at Stop while its open-items ledger has an open item.
 package hold
 
 import (
@@ -30,7 +30,8 @@ func New(stateDir string) *Holder {
 // Dir is where the ledgers live under stateDir.
 func Dir(stateDir string) string { return filepath.Join(stateDir, "open-items") }
 
-// Hold adds the reply's UNFIXED items, then holds while any item is open; errors let the stop through.
+// Hold brings the ledger up to date with the reply's UNFIXED line, then holds while any item is open.
+// A stop marked LetStop and an error go through.
 func (h *Holder) Hold(_ context.Context, in event.HookInput) event.StopHold {
 	if in.Event != event.Stop || in.SessionID == "" {
 		return event.StopHold{}
@@ -40,11 +41,11 @@ func (h *Holder) Hold(_ context.Context, in event.HookInput) event.StopHold {
 		return event.StopHold{Notice: "open items: " + err.Error()}
 	}
 	before := l.Digest()
-	for _, text := range openitems.Reply(in.LastAssistantMessage).Unfixed() {
-		l, _, _ = l.Add(text, "unfixed", h.now())
+	if list, ok := openitems.Reply(finalReply(in)).Unfixed(); ok {
+		l = l.Answer(list, h.now())
 	}
 	open := l.Open()
-	if len(open) == 0 {
+	if len(open) == 0 || in.LetStop {
 		return h.settle(l, before, event.StopHold{})
 	}
 	digest := l.Digest()
@@ -74,10 +75,12 @@ func (h *Holder) settle(l openitems.Ledger, before string, out event.StopHold) e
 	return out
 }
 
+// reason asks for the work first; an item closes by the reply's text alone, so a sandboxed agent can close one too.
 func reason(open []openitems.Item) string {
-	return fmt.Sprintf("%d open item(s) in this session: %s. Finish each, then run `claude-code items done <id>`; "+
-		"if it needs the owner run `claude-code items wait <id> --reason <why>`, or `claude-code items block <id> "+
-		"--reason <why>` when it cannot proceed.", len(open), list(open))
+	return fmt.Sprintf("%d open item(s) in this session: %s. Finish each one now. "+
+		"Then give your whole final reply again, ending with one line that lists what is still open: "+
+		"`UNFIXED: none`, or `UNFIXED: <item>; <item>`. Copy an item's text and add `(waiting: <why>)` when only the user "+
+		"can move it, or `(blocked: <why>)` when it cannot proceed; those two do not hold the session.", len(open), list(open))
 }
 
 func list(items []openitems.Item) string {

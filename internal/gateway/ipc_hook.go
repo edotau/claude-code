@@ -111,9 +111,7 @@ func (e *ipcHookEnv) runnerFor(agent string, ev event.HookEvent, ownerPID int) *
 	if ev == "" || ev == event.PreToolUse {
 		opts.Scanner = scan.New(scan.Options{ConfigDir: e.configDir, Agent: agent})
 	}
-	if agent == "" || agent == "claude" {
-		opts.Holder = hold.New(e.stateDir)
-	}
+	opts.Holder = hold.New(e.stateDir)
 	return engine.NewRunner(opts, e.handlersFor(agent, ev, ownerPID)...)
 }
 

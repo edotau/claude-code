@@ -57,6 +57,7 @@ Entries the scan gate enforces or proposes from this file are indexed by id in
 30. **Solve the problem before restricting it:** when an agent's action carries a risk (two writers, a cut-off edit, a
     false claim), write the code that handles it, such as a check on the result, a lane or a commit and re-review.
     Taking the ability away is not a solution (owner, 2026-12-15; with 5 and 6).
-31. **A task is complete only when its open items are:** a Claude session's Stop holds while its open-items ledger
-    has an `open` item; `waiting` (needs the owner) and `blocked` items do not hold, and three unchanged holds let the
-    stop through (owner, 2026-12-16; `docs/reference/hooks.md` → Stop hold; `claude-code items`).
+31. **A task is complete only when its open items are:** in every agent CLI, finish what is open before ending the turn,
+    and end the reply with `UNFIXED: none` or `UNFIXED: <item>; <item>`. Stop holds while an item is `open`; one marked
+    `(waiting: <why>)` for the user or `(blocked: <why>)` does not hold, and three unchanged holds let the stop through
+    (owner, 2026-12-16 and 2026-12-25; `docs/reference/hooks.md` → Stop hold).

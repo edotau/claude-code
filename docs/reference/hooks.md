@@ -77,19 +77,31 @@ Each module has one section below (`## <name> module`).
 
 ## Stop hold (open items)
 
-A task is complete only when its open items are (owner, 2026-12-16; `rules/standing-requirements.md` 31). This is the
-one hold outside the `scan` gate, and like the gate it is set by the engine, not by a module: `engine.Options.Holder`
-(`internal/hooks/hold`) is asked on every Claude `Stop` and renders `{"decision":"block","reason":…}`. Other agents'
-replies are unchanged.
+A task is complete only when its open items are (owner, 2026-12-16; every agent since 2026-12-25;
+`rules/standing-requirements.md` 31). This is the one hold outside the `scan` gate, and like the gate it is set by the
+engine, not by a module: `engine.Options.Holder` (`internal/hooks/hold`) is asked on every agent's `Stop`.
 
 - **Ledger:** `state/open-items/<session>.json` (`internal/core/openitems`, `statefile.ReadOpenItems`), one per
-  session. An item is `open`, `done`, `waiting` (needs the owner) or `blocked`; only `open` holds.
-- **Automatic capture:** a final reply whose last line is `UNFIXED: a; b` adds `a` and `b` as open items;
-  `UNFIXED: none` adds nothing.
-- **Closing items:** `claude-code items list|add <text>|done <id>…|wait <id>… --reason <why>|block <id>… --reason
-  <why>` (`--session` defaults to `CLAUDE_CODE_SESSION_ID`).
-- **Loop guard:** three holds in a row with an unchanged ledger let the stop through with a notice; a read error or
-  holder panic lets it through too, as a notice.
+  session. An item is `open`, `done`, `waiting` (needs the user) or `blocked`; only `open` holds.
+- **Automatic capture:** the final reply's last line, `UNFIXED: a; b (waiting: <why>); c (blocked: <why>)`, is that
+  reply's whole list. New names are added, a named item takes the state given, and an earlier reply's item the line no
+  longer names is done; `UNFIXED: none` closes them all. A reply with no such line changes nothing. An agent's own to-do
+  list is not read.
+- **By hand:** `claude-code items list|add <text>|done <id>…|wait <id>… --reason <why>|block <id>… --reason <why>`.
+  `--session` defaults to the one session id the environment names (`CLAUDE_CODE_SESSION_ID`, `CODEX_SESSION_ID`,
+  `OPENCODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`).
+- **Let through:** three holds in a row with an unchanged ledger, a read error or a holder panic (each with a notice), and
+  a stop that background work will follow (Claude `background_tasks`, `fullyIdle: false`) or that was cut off
+  (Antigravity `terminationReason` other than `NO_TOOL_CALL`).
+
+| Agent | How the hold is answered | Where the final reply is read |
+| --- | --- | --- |
+| claude, codex | `{"decision":"block","reason":…}` | `last_assistant_message` |
+| copilot | `{"decision":"block","reason":…}` | the last `assistant.message` in `transcript_path` |
+| gemini | `{"decision":"continue","reason":…}` | the last `PLANNER_RESPONSE` in `transcriptPath` |
+| opencode | the plugin sends the reason as the next prompt, as no hook can extend a turn; a dispatched session is not held | `ctx.session.context` |
+
+A Pi worker has no Stop event: its open items go back to the caller in its hand-back.
 
 ## Invocation and registration
 

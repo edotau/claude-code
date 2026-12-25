@@ -41,19 +41,36 @@ func itemsSpec() verb.Spec {
 	}
 }
 
-// itemsFlags parses the shared flags; the session defaults to the calling Claude session's id.
+// itemsFlags parses the shared flags; the session defaults to the calling agent's session id.
 func itemsFlags(name string, args []string, streams verb.IO) (pos []string, session, reason, format string, code int) {
 	fs := flag.NewFlagSet("items "+name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.StringVar(&session, "session", os.Getenv("CLAUDE_CODE_SESSION_ID"), "session id")
+	fs.StringVar(&session, "session", hostSessionID(), "session id")
 	fs.StringVar(&reason, "reason", "", "why the item waits or is blocked")
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 	pos, code = verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, ""))
 	if code == -1 && session == "" {
-		fmt.Fprintln(streams.Err, "claude-code items: no session (set --session or run inside a Claude session)")
+		fmt.Fprintln(streams.Err, "claude-code items: no single session id in the environment; set --session")
 		code = verb.ExitUsage
 	}
 	return pos, session, reason, format, code
+}
+
+// sessionEnvs are the variables each agent gives its shell commands with the session's id.
+var sessionEnvs = []string{"CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "OPENCODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"}
+
+// hostSessionID is the one session id the environment names; "" when agents are nested and several are set.
+func hostSessionID() string {
+	found := ""
+	for _, name := range sessionEnvs {
+		if id := os.Getenv(name); id != "" {
+			if found != "" {
+				return ""
+			}
+			found = id
+		}
+	}
+	return found
 }
 
 func runItemsList(_ context.Context, args []string, streams verb.IO) int {

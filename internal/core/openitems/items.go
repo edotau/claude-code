@@ -98,22 +98,75 @@ func (l Ledger) Set(id string, s State, reason string) (Ledger, bool) {
 	return next, true
 }
 
+// SourceReply marks an item that came from a final reply's UNFIXED line.
+const SourceReply = "unfixed"
+
+// Entry is one item of an UNFIXED line, with the state the reply gave it.
+type Entry struct {
+	Text   string
+	State  State
+	Reason string
+}
+
+// Answer returns a copy updated from a reply's UNFIXED line; an earlier reply's item it no longer names is done.
+func (l Ledger) Answer(list []Entry, at time.Time) Ledger {
+	next := l
+	next.Items = slices.Clone(l.Items)
+	seen := make([]bool, len(list))
+	for i, it := range next.Items {
+		if it.State == StateDone {
+			continue
+		}
+		j := slices.IndexFunc(list, func(e Entry) bool { return strings.EqualFold(e.Text, it.Text) })
+		switch {
+		case j >= 0:
+			seen[j] = true
+			next.Items[i].State, next.Items[i].Reason = list[j].State, list[j].Reason
+		case it.Source == SourceReply:
+			next.Items[i].State = StateDone
+		}
+	}
+	for j, e := range list {
+		if !seen[j] {
+			next.Items = append(next.Items, Item{ID: fmt.Sprintf("i%d", len(next.Items)+1), Text: e.Text,
+				State: e.State, Reason: e.Reason, Source: SourceReply, At: at})
+		}
+	}
+	return next
+}
+
 // Reply is an agent's final message.
 type Reply string
 
-// Unfixed reads the reply's closing `UNFIXED: a; b` line into its items; `UNFIXED: none` or no such line is nil.
-func (r Reply) Unfixed() []string {
+// Unfixed reads the reply's closing `UNFIXED: a; b (waiting: why); c (blocked: why)` line; false when it has none.
+func (r Reply) Unfixed() ([]Entry, bool) {
 	lines := strings.Split(strings.TrimSpace(string(r)), "\n")
-	last := strings.TrimSpace(lines[len(lines)-1])
+	last := strings.Trim(strings.TrimSpace(lines[len(lines)-1]), "*`")
 	rest, ok := strings.CutPrefix(last, "UNFIXED:")
-	if !ok || strings.EqualFold(strings.TrimSpace(rest), "none") {
-		return nil
+	if !ok {
+		return nil, false
 	}
-	var out []string
+	rest = strings.Trim(rest, "* ")
+	if strings.EqualFold(strings.TrimSuffix(rest, "."), "none") {
+		return nil, true
+	}
+	var out []Entry
 	for part := range strings.SplitSeq(rest, ";") {
-		if p := strings.TrimSpace(part); p != "" {
-			out = append(out, p)
+		if e := Reply(strings.TrimSpace(part)).entry(); e.Text != "" {
+			out = append(out, e)
 		}
 	}
-	return out
+	return out, true
+}
+
+// entry reads r as one item, taking a closing `(waiting: why)` or `(blocked: why)` off it; anything else is open.
+func (r Reply) entry() Entry {
+	text := string(r)
+	for _, s := range []State{StateWaiting, StateBlocked} {
+		head, tail, ok := strings.Cut(text, " ("+string(s)+":")
+		if why, closed := strings.CutSuffix(tail, ")"); ok && closed && strings.TrimSpace(why) != "" {
+			return Entry{Text: strings.TrimSpace(head), State: s, Reason: strings.TrimSpace(why)}
+		}
+	}
+	return Entry{Text: text, State: StateOpen}
 }

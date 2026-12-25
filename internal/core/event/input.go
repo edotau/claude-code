@@ -2,6 +2,7 @@ package event
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -23,6 +24,7 @@ type HookInput struct {
 	AgentTranscriptPath  string         `json:"agent_transcript_path,omitempty"`
 	LastAssistantMessage string         `json:"last_assistant_message,omitempty"`
 	StopHookActive       bool           `json:"stop_hook_active,omitempty"`
+	LetStop              bool           `json:"let_stop,omitempty"`
 	Trigger              string         `json:"trigger,omitempty"`
 	Source               StartSource    `json:"source,omitempty"`
 	FilePath             string         `json:"file_path,omitempty"`
@@ -64,7 +66,8 @@ func (in *HookInput) UnmarshalJSON(data []byte) error {
 		AgentID:              fields.text("agent_id", "agentId"),
 		AgentTranscriptPath:  fields.text("agent_transcript_path", "agentTranscriptPath"),
 		LastAssistantMessage: fields.text("last_assistant_message", "lastAssistantMessage"),
-		StopHookActive:       fields.flag("stop_hook_active", "stopHookActive"),
+		StopHookActive:       fields.flag("stop_hook_active", "stopHookActive", "continuationActive"),
+		LetStop:              fields.letStop(),
 		Trigger:              fields.text("trigger"),
 		Source:               StartSource(fields.text("source")),
 		FilePath:             fields.text("file_path"),
@@ -108,6 +111,21 @@ func (f hookFields) flag(keys ...string) bool {
 		}
 	}
 	return false
+}
+
+// letStop reports a stop no hold may extend: background work will wake the session, or the turn was cut off.
+func (f hookFields) letStop() bool {
+	if idle, ok := f["fullyIdle"].(bool); ok && !idle {
+		return true
+	}
+	if why := f.text("terminationReason"); why != "" && why != "NO_TOOL_CALL" {
+		return true
+	}
+	tasks, _ := f["background_tasks"].([]any)
+	return slices.ContainsFunc(tasks, func(t any) bool {
+		task, _ := t.(map[string]any)
+		return task["status"] == "running"
+	})
 }
 
 // intPtr returns the first integer-valued alias, or nil when absent or non-integral.

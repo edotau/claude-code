@@ -96,12 +96,17 @@ func renderCodex(res Result) ([]byte, error) {
 			specific.DecisionReason = "denied by settings.json"
 		}
 	}
-	return encodeLine(doc, res.Event)
+	return encodeLine(withHold(doc, res), res.Event)
 }
 
 // renderGemini matches Antigravity's hook dialect: silent PreToolUse allow, {} PostToolUse, injectSteps on start.
 func renderGemini(res Result) ([]byte, error) {
 	switch res.Event {
+	case event.Stop:
+		if res.Hold.Hold {
+			return encodeLine(reply{Decision: "continue", Reason: res.Hold.Reason}, res.Event)
+		}
+		return nil, nil
 	case event.PreToolUse:
 		if d := decisionFor("gemini", res); d == "deny" || d == "ask" {
 			if d == "ask" && res.Permission.ForceAsk {
@@ -130,6 +135,9 @@ func renderGemini(res Result) ([]byte, error) {
 // renderCopilot is Copilot's flat document: a decision and its reason, and the context text.
 func renderCopilot(res Result) ([]byte, error) {
 	doc := map[string]any{}
+	if res.Event == event.Stop && res.Hold.Hold {
+		doc["decision"], doc["reason"] = "block", res.Hold.Reason
+	}
 	if decision := decisionFor("copilot", res); decision != "" {
 		doc["permissionDecision"] = decision
 		if res.Permission.Reason != "" {
@@ -169,7 +177,7 @@ func encodeLine(doc any, ev event.HookEvent) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// withHold adds Claude's Stop hold: decision block with the reason, and the hold's notice for the owner.
+// withHold adds the Stop hold as Claude, Codex and OpenCode take it: decision block, its reason, and a notice.
 func withHold(doc reply, res Result) reply {
 	if res.Event != event.Stop {
 		return doc
