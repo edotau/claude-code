@@ -108,7 +108,12 @@ When `claude-code databricks login` or background token acquisition fails, check
    `/oidc/v1/authorize` and `/oidc/v1/token`. If `u2m.group_id` is configured, `assume_group` is appended and the
    callback `iss` parameter is verified against `<workspace host>`. If `u2m.login_hint` is configured (the account's
    sign-in name, on the provider's `auth.u2m` for every workspace or on one profile's), `login_hint` is appended so a
-   browser signed in to several accounts pre-selects that one and shows no account picker.
+   browser signed in to several accounts pre-selects that one and shows no account picker. If the provider's
+   `u2m.browser_profile` names a profile directory, the sign-in opens in that Microsoft Edge profile where the browser
+   machine is WSL with Edge installed (`browser.OpenURLProfile` locally, `remote.OpenURLForwardProfile` over ssh), so
+   it keeps one account's session apart from the everyday profile; with no Edge, or on a Windows OpenSSH or macOS
+   browser machine, the default browser opens as before. A name outside letters, digits, spaces, `_` and `-` is
+   refused and the URL is printed instead.
 2. **Callback port fallback (`8020..8040`):** when `--port` (or `RedirectPort`) is unset, the local PKCE listener binds
    the first free TCP port in `8020..8040` and passes that exact port to the local browser opener or Tailscale
    `OpenURLForward` (`-R <port>:127.0.0.1:<port>`). Pre-channel constant-time CSRF `state` verification ignores stray

@@ -47,7 +47,7 @@ func TestLoginOpenerUsesTailscaleSelfAndNickname(t *testing.T) {
 	run := func(flag string, paste bool) {
 		var errBuf bytes.Buffer
 		opts := &provdbx.LoginOpts{}
-		cleanup := configureDbxLoginOpener(ctx, opts, paste, flag, "", verb.IO{Out: io.Discard, Err: &errBuf})
+		cleanup := configureDbxLoginOpener(ctx, opts, paste, flag, "", "", verb.IO{Out: io.Discard, Err: &errBuf})
 		defer cleanup()
 		if err := opts.OpenURL("https://dev.example/oidc/v1/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A8023"); err != nil {
 			t.Fatalf("OpenURL: %v", err)
@@ -97,7 +97,7 @@ func TestLoginOpenerExtractsDynamicBoundPortAndClosesPrevious(t *testing.T) {
 	setLoginSeams(t, remote.LoginMode{Lookup: lookup, OpenForward: openFwd, Egress: noEgress})
 	var errBuf bytes.Buffer
 	opts := &provdbx.LoginOpts{}
-	closeFn := configureDbxLoginOpener(ctx, opts, false, "wks", "", verb.IO{Out: io.Discard, Err: &errBuf})
+	closeFn := configureDbxLoginOpener(ctx, opts, false, "wks", "", "", verb.IO{Out: io.Discard, Err: &errBuf})
 	if err := opts.OpenURL("https://dev.example/oidc/v1/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A8023&state=1"); err != nil {
 		t.Fatalf("openFn(dev): %v", err)
 	}

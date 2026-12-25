@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,11 +24,21 @@ const forwardStartupWait = 150 * time.Millisecond
 func (c *Client) OpenURLForward(
 	ctx context.Context, m Machine, port int, authURL string, stderr io.Writer,
 ) (io.Closer, error) {
+	return c.OpenURLForwardProfile(ctx, m, port, authURL, "", stderr)
+}
+
+// OpenURLForwardProfile is OpenURLForward that opens authURL in Edge's named profile where m has Edge under WSL.
+func (c *Client) OpenURLForwardProfile(
+	ctx context.Context, m Machine, port int, authURL, profile string, stderr io.Writer,
+) (io.Closer, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if err := validateForwardArgs(m, port, authURL); err != nil {
 		return nil, err
+	}
+	if profile != "" && !browserProfileName.MatchString(profile) {
+		return nil, fmt.Errorf("open url forward: browser profile %q: use letters, digits, spaces, _ and - only", profile)
 	}
 	subCtx, cancel := context.WithCancel(ctx)
 	pr, pw := io.Pipe()
@@ -38,7 +49,7 @@ func (c *Client) OpenURLForward(
 	}
 	spec := strconv.Itoa(port) + ":127.0.0.1:" + strconv.Itoa(port)
 	args := append(append(c.batchArgs(), "-o", "ExitOnForwardFailure=yes", "-R", spec), c.destination(ctx, m)...)
-	args = append(args, openURLRemoteCommand(m, authURL))
+	args = append(args, openURLRemoteCommand(m, authURL, profile))
 	ch, err := c.spawn(subCtx, args, Streams{Stdin: pr, Stderr: errOut})
 	if err != nil {
 		_ = pw.Close()
@@ -79,8 +90,16 @@ func validateOpenURL(raw string) error {
 	return nil
 }
 
+// browserProfileName is a browser profile directory name that needs no quoting beyond single quotes.
+var browserProfileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$`)
+
+// wslEdgeOpen opens the URL in Edge's named profile when Edge is installed, and reports failure for the fallback.
+const wslEdgeOpen = `{ for e in '/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' ` +
+	`'/mnt/c/Program Files/Microsoft/Edge/Application/msedge.exe'; do ` +
+	`if [ -x "$e" ]; then ("$e" --profile-directory='%s' '%s' </dev/null >/dev/null 2>&1 &); exit 0; fi; done; exit 1; }`
+
 // openURLRemoteCommand builds an OS-native browser launch command that waits on stdin EOF without claude-code.
-func openURLRemoteCommand(m Machine, authURL string) string {
+func openURLRemoteCommand(m Machine, authURL, profile string) string {
 	if m.IsWindows() {
 		escaped := strings.ReplaceAll(authURL, "'", "''")
 		psCmd := fmt.Sprintf("Start-Process -FilePath '%s'; [Console]::In.ReadLine() | Out-Null", escaped)
@@ -94,13 +113,17 @@ func openURLRemoteCommand(m Machine, authURL string) string {
 		wslRundll := `/mnt/c/Windows/System32/rundll32.exe`
 		wslPS := `/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe`
 		psArg := fmt.Sprintf("Start-Process '%s'", authURL)
+		inProfile := "false"
+		if profile != "" {
+			inProfile = "(" + fmt.Sprintf(wslEdgeOpen, profile, authURL) + ")"
+		}
 		script = fmt.Sprintf(
 			`if [ -x %s ]; then `+
-				`(%s url.dll,FileProtocolHandler '%s' >/dev/null 2>&1 || `+
+				`(%s || %s url.dll,FileProtocolHandler '%s' >/dev/null 2>&1 || `+
 				`%s -NoProfile -NonInteractive -Command "%s" >/dev/null 2>&1 || `+
 				`powershell.exe -NoProfile -NonInteractive -Command "%s" >/dev/null 2>&1); `+
 				`else xdg-open '%s' >/dev/null 2>&1; fi; IFS= read -r _ || true`,
-			wslCmd, wslRundll, authURL, wslPS, psArg, psArg, authURL,
+			wslCmd, inProfile, wslRundll, authURL, wslPS, psArg, psArg, authURL,
 		)
 	}
 	return shell.Join([]string{"sh", "-c", orphanGuard, "sh", "sh", "-c", script})

@@ -71,13 +71,14 @@ func (m M2MCredentialSpec) IsZero() bool {
 
 // U2MCredentialSpec holds workspace interactive OAuth PKCE metadata and sealed token vault reference.
 type U2MCredentialSpec struct {
-	ClientID     string   `json:"client_id,omitempty"`
-	SecretRef    string   `json:"secret_ref,omitempty"`
-	GroupID      string   `json:"group_id,omitempty"`
-	LoginHint    string   `json:"login_hint,omitempty"`
-	RedirectPort int      `json:"redirect_port,omitempty"`
-	Scopes       []string `json:"scopes,omitempty"`
-	Disabled     bool     `json:"disabled,omitempty"`
+	ClientID       string   `json:"client_id,omitempty"`
+	SecretRef      string   `json:"secret_ref,omitempty"`
+	GroupID        string   `json:"group_id,omitempty"`
+	LoginHint      string   `json:"login_hint,omitempty"`
+	BrowserProfile string   `json:"browser_profile,omitempty"`
+	RedirectPort   int      `json:"redirect_port,omitempty"`
+	Scopes         []string `json:"scopes,omitempty"`
+	Disabled       bool     `json:"disabled,omitempty"`
 }
 
 // Clone returns a copy that shares no slice with the receiver.
@@ -93,6 +94,7 @@ func (u U2MCredentialSpec) Merge(over U2MCredentialSpec) U2MCredentialSpec {
 	out.SecretRef = cmp.Or(over.SecretRef, out.SecretRef)
 	out.GroupID = cmp.Or(over.GroupID, out.GroupID)
 	out.LoginHint = cmp.Or(over.LoginHint, out.LoginHint)
+	out.BrowserProfile = cmp.Or(over.BrowserProfile, out.BrowserProfile)
 	if over.RedirectPort != 0 {
 		out.RedirectPort = over.RedirectPort
 	}
@@ -105,7 +107,7 @@ func (u U2MCredentialSpec) Merge(over U2MCredentialSpec) U2MCredentialSpec {
 
 // IsZero reports whether every field of u is empty.
 func (u U2MCredentialSpec) IsZero() bool {
-	return u.ClientID == "" && u.SecretRef == "" && u.GroupID == "" && u.LoginHint == "" &&
+	return u.ClientID == "" && u.SecretRef == "" && u.GroupID == "" && u.LoginHint == "" && u.BrowserProfile == "" &&
 		u.RedirectPort == 0 && len(u.Scopes) == 0 && !u.Disabled
 }
 

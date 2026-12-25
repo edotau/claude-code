@@ -120,7 +120,7 @@ Each document has its own `schema` version and vault overlay. The links below po
 | `endpoint` or `gateway_endpoint` | `host`, `base_url`, `wire_paths`, `http_version`, `headers_add`, `headers_drop` |
 | `auth` | `kind`, `header`, `prefix`, `secret_ref`, `client_id_ref`, `client_secret_ref`, `auth_command`, `account_command`, `m2m`, `u2m`, `pat` |
 | `auth.m2m` | `client_id`, `client_secret_ref`, `source_section`, `disabled` |
-| `auth.u2m` | `client_id`, `secret_ref`, `group_id`, `login_hint`, `redirect_port`, `scopes`, `disabled` |
+| `auth.u2m` | `client_id`, `secret_ref`, `group_id`, `login_hint`, `browser_profile`, `redirect_port`, `scopes`, `disabled` |
 | `auth.pat` | `secret_ref`, `disabled` |
 | `model_naming` | `served_template`, `version_separator`, `model_wires` |
 | Binding in `agents` | `agent`, `label`, `group`, `pools`, `runners` (`default`, `allowed`), `via_proxy`, `env_set`, `env_unset`, `cli_flags`, `abilities` |

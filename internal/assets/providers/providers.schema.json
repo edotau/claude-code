@@ -180,6 +180,9 @@
                   "login_hint": {
                     "type": "string"
                   },
+                  "browser_profile": {
+                    "type": "string"
+                  },
                   "redirect_port": {
                     "type": "integer"
                   },
@@ -480,6 +483,9 @@
                           "type": "string"
                         },
                         "login_hint": {
+                          "type": "string"
+                        },
+                        "browser_profile": {
                           "type": "string"
                         },
                         "redirect_port": {

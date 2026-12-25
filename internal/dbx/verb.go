@@ -266,12 +266,12 @@ func runDbxLogin(ctx context.Context, args []string, streams verb.IO) int {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	closeOpener := configureDbxLoginOpener(ctx, &opts, *paste, *remote, *vaultPath, streams)
-	defer closeOpener()
 	reg, acq, err := loadRegistryAndAcquirer(ctx, *vaultPath, true)
 	if err != nil {
 		return verb.FailRuntime(streams, "databricks login", err)
 	}
+	closeOpener := configureDbxLoginOpener(ctx, &opts, *paste, *remote, *vaultPath, signInBrowserProfile(reg), streams)
+	defer closeOpener()
 	clearProgress := attachDbxLoginProgress(&opts, *format, streams.Err)
 	started := time.Now()
 	results, err := provdbx.LoginAll(ctx, reg, acq, opts)

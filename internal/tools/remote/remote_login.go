@@ -27,6 +27,7 @@ type LoginMode struct {
 	NoBrowser   bool
 	Paste       bool
 	Port        int
+	Profile     string
 	Stderr      io.Writer
 	Lookup      func(ctx context.Context, c *Client, host string) (Machine, error)
 	Hostname    func() (string, error)
@@ -83,7 +84,10 @@ func (mode LoginMode) withDefaults() LoginMode {
 		mode.Hostname = os.Hostname
 	}
 	if mode.OpenForward == nil {
-		mode.OpenForward = mode.Client.OpenURLForward
+		client, profile := mode.Client, mode.Profile
+		mode.OpenForward = func(ctx context.Context, m Machine, port int, authURL string, stderr io.Writer) (io.Closer, error) {
+			return client.OpenURLForwardProfile(ctx, m, port, authURL, profile, stderr)
+		}
 	}
 	if mode.Egress == nil {
 		mode.Egress = mode.Client.Egress
