@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
@@ -40,6 +41,7 @@ func remoteSpec() verb.Spec {
 		Commands: []verb.Command{
 			{Name: "devices", Group: "DEVICES", Summary: "serve status to paired devices; pair, approve and list them", Run: agents.RunRemoteDevices},
 			{Name: "attach", Group: "RUN", Args: "<host> <session>", Summary: "attach this terminal to a remote tmux session", Run: runRemoteAttach},
+			{Name: "desktop", Group: "RUN", Args: "[-- <cmd...>]", Summary: "over ssh on macOS: a shell or command with the desktop's unlocked keychain", Run: runRemoteDesktop},
 			{Name: "harness", Group: "RUN", Args: "<host> -- <args>", Summary: "run the far side's claude-code with args", Run: runRemoteHarness},
 			{Name: "run", Group: "RUN", Args: "<host> -- <cmd...>", Summary: "run a command on a machine", Run: runRemoteRun},
 			{Name: "sync", Group: "RUN", Args: "[<host>...]", Summary: "inspect or fast-forward, install and check harness hosts across the tailnet", Run: runRemoteSync},
@@ -207,6 +209,46 @@ func runRemoteAttach(ctx context.Context, args []string, streams verb.IO) int {
 		return verb.WriteJSONExit(streams, argv)
 	}
 	return verb.FailRuntime(streams, "remote attach", syscall.Exec(gateway.VendorBin(argv[0]), argv, os.Environ()))
+}
+
+// runRemoteDesktop runs a command, or a login shell, in this Mac's desktop session.
+func runRemoteDesktop(ctx context.Context, args []string, streams verb.IO) int {
+	const name = "remote desktop"
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	attach := fs.String("attach", "", "reattach to a session a dropped connection left running")
+	relay := fs.String("relay", "", "internal: serve one command from this socket")
+	relayTTY := fs.Bool("tty", false, "internal: with --relay, the command uses this terminal")
+	pos, code := verb.ParseFlags(fs, args, streams, remoteSpec().Usage("desktop"))
+	if code != -1 {
+		return code
+	}
+	if *relay != "" {
+		if err := remote.ServeDesktopRelay(ctx, *relay, *relayTTY); err != nil {
+			return verb.FailRuntime(streams, name, err)
+		}
+		return verb.ExitOK
+	}
+	if *attach != "" {
+		argv, err := remote.AttachDesktop(*attach)
+		if err != nil {
+			return verb.FailRuntime(streams, name, err)
+		}
+		return verb.FailRuntime(streams, name, syscall.Exec(argv[0], argv, os.Environ()))
+	}
+	tty := textx.IsTerminal(os.Stdin.Fd()) && textx.IsTerminal(os.Stdout.Fd())
+	if len(pos) == 0 {
+		if !tty {
+			fmt.Fprintln(streams.Err, "claude-code remote desktop: a shell needs a terminal (ssh -t); or pass -- <cmd...>")
+			return verb.ExitUsage
+		}
+		pos = []string{cmp.Or(os.Getenv("SHELL"), "/bin/sh"), "-l"}
+	}
+	code, err := gateway.RunDesktopCommand(ctx, pos, tty, streams)
+	if err != nil {
+		return verb.FailRuntime(streams, name, err)
+	}
+	return code
 }
 
 func runRemoteEgress(ctx context.Context, args []string, streams verb.IO) int {

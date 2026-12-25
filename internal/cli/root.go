@@ -124,6 +124,9 @@ func (a *App) Run(ctx context.Context, args []string, streams verb.IO) int {
 		a.printUsage(streams.Err)
 		return verb.ExitUsage
 	}
+	if code, ok := gateway.WorkInDesktop(ctx, args, streams); ok {
+		return code
+	}
 	return v.Run(ctx, args[1:], streams)
 }
 

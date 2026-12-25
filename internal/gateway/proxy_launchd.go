@@ -23,11 +23,16 @@ const systemdInvocationEnv = "INVOCATION_ID"
 
 func proxyAgentTarget() string { return fmt.Sprintf("gui/%d/%s", os.Getuid(), proxyAgentLabel) }
 
-// Autostart writes and loads the proxy login service; it prints nothing when the service is already current.
+// Autostart writes and loads the proxy login service, and on macOS the desktop session; current ones print nothing.
 func (proxyController) Autostart(ctx context.Context) (string, error) {
 	switch runtime.GOOS {
 	case "darwin":
-		return autostartProxyDarwin(ctx)
+		proxyNote, err := autostartProxyDarwin(ctx)
+		if err != nil {
+			return proxyNote, err
+		}
+		desktopNote, err := autostartDesktop(ctx)
+		return joinNotes(proxyNote, desktopNote), err
 	case "linux":
 		return autostartProxySystemd(ctx)
 	default:

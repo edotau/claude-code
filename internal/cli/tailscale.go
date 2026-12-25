@@ -5,8 +5,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"slices"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/gateway"
+	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/platform/shell"
 	"github.com/edotau/claude-code/internal/tools/remote"
 	"github.com/edotau/claude-code/internal/verb"
@@ -38,7 +42,7 @@ func runTailscale(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("tailscale", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var a tailscaleArgs
-	fs.BoolVar(&a.connect, "connect", false, "join the tailnet (tailscale up)")
+	fs.BoolVar(&a.connect, "connect", false, "join the tailnet (tailscale up); signed out, a one-time key from the vault's TAILSCALE_API_KEY replaces the browser")
 	fs.BoolVar(&a.advertiseExit, "advertise-exit", false, "with --connect, also offer this box as an exit node")
 	fs.BoolVar(&a.dryRun, "dry-run", false, "print the tailscale command and run nothing")
 	fs.StringVar(&a.exitNode, "exit-node", "", "on|off: advertise this box as an exit node, or stop")
@@ -132,7 +136,15 @@ func tailscaleAction(ctx context.Context, c *remote.Client, a tailscaleArgs, set
 	if err != nil {
 		return tailscaleUsageErr(streams, err.Error())
 	}
-	argv, err := c.Command(args)
+	token := ""
+	if set["connect"] {
+		token = connectToken(ctx, c)
+	}
+	shown := args
+	if token != "" {
+		shown = append(slices.Clone(args), remote.AuthKeyStdin)
+	}
+	argv, err := c.Command(shown)
 	if err != nil {
 		return verb.FailRuntime(streams, "tailscale", err)
 	}
@@ -140,8 +152,39 @@ func tailscaleAction(ctx context.Context, c *remote.Client, a tailscaleArgs, set
 	if a.dryRun {
 		return verb.ExitOK
 	}
-	if err := c.Apply(ctx, args, remote.Streams{Stdout: streams.Out, Stderr: streams.Err}); err != nil {
+	out := remote.Streams{Stdout: streams.Out, Stderr: streams.Err}
+	if token != "" {
+		err := c.ConnectWithToken(ctx, httpx.NewClient(httpx.Options{}), token, args, out)
+		if err == nil {
+			return verb.ExitOK
+		}
+		fmt.Fprintf(streams.Err, "claude-code tailscale: %v; signing in with the browser instead\n", err)
+	}
+	if err := c.Apply(ctx, args, out); err != nil {
 		return verb.FailRuntime(streams, "tailscale", err)
 	}
 	return verb.ExitOK
+}
+
+// tailscaleTokenName is the vault entry (or environment variable) that may create auth keys.
+const tailscaleTokenName = "TAILSCALE_API_KEY"
+
+// connectToken returns the API token when this node is signed out; "" keeps the browser sign-in.
+func connectToken(ctx context.Context, c *remote.Client) string {
+	if out, err := c.NeedsSignIn(ctx); err != nil || !out {
+		return ""
+	}
+	if token := strings.TrimSpace(os.Getenv(tailscaleTokenName)); token != "" {
+		return token
+	}
+	store, err := gateway.OpenVaultReadOnly(ctx, "")
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = store.Close() }()
+	token, err := store.GetSecret(ctx, tailscaleTokenName)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(token)
 }

@@ -61,6 +61,9 @@ func NewLaunchVerbs() []verb.Verb {
 }
 
 func runLaunchVerb(ctx context.Context, s launchSpec, args []string, streams verb.IO) int {
+	if code, ok := launchInDesktop(ctx, s.verb, args, streams); ok {
+		return code
+	}
 	if s.verb == "claude" && len(args) > 0 && args[0] == "--launcher" {
 		return runClaudeLauncher(ctx, args[1:], streams)
 	}

@@ -229,6 +229,9 @@ Mac report makes no assertion about a remote or WSL session.
   over ssh restarts it there. An idle proxy is stopped before the agent loads; a busy one keeps running and the
   agent loads on the next install. `--restart --if-changed` leaves a proxy alone while it has calls in flight,
   leases or dispatches (`busy: ...; not replaced now`); `--restart` replaces it at once.
+- **macOS over ssh:** where tmux is installed the same step loads `com.claude-code.desktop`, a tmux server in the login
+  session. Launches and dispatches from an ssh login run in it, so Codex, Copilot, `gh` and `git push` find their
+  sign-ins (`skills/tailscale/SKILL.md` → Working on a Mac over ssh). A change to it never ends a live session.
 
 ```bash
 claude-code gateway proxy --status

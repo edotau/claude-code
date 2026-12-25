@@ -28,6 +28,8 @@ Package `internal/tools/remote` makes Tailscale the engine for remote access. It
 | Run on a machine | `claude-code remote run <host> -- <cmd...>` | Runs an argv there, streams stdio back |
 | Run the far harness | `claude-code remote harness <host> -- <args>` | The same verb on the far side |
 | Attach to a session | `claude-code remote attach <host> <session>` | Attaches to a remote tmux session |
+| Use this Mac's sign-ins over ssh | `claude-code remote desktop [-- <cmd...>]` | A shell or command with the desktop's unlocked keychain |
+| Join without a browser | `claude-code tailscale --connect` | Signed out, joins with a one-time key |
 | Leave through a machine | `claude-code remote egress <host>` | SOCKS5 tunnel out for one process |
 
 `claude-code remote machines` lists this node and its peers; `claude-code remote probe [<host>...]` checks ssh on
@@ -48,6 +50,27 @@ them. Each command calls the function of the same name in the package (`Client.R
   `Runtime` is a `servers.ServerRuntime` of kind `egress`. `Tunnel.Close` ends the ssh process group. When the machine
   is already this node's active exit node, no tunnel opens and the path is `tailnet_exit`.
 - `Probe` runs `true` on a machine and reports whether ssh answered, with ssh's last stderr line as the reason.
+
+### Working on a Mac over ssh
+
+macOS keeps the login keychain locked in an ssh login, so Codex and Copilot on their own login, `gh` and `git push`
+cannot sign in there. The LaunchAgent `com.claude-code.desktop` keeps a tmux server in the desktop login session
+(socket `state/desktop/tmux.sock`, directory mode 0700), where the keychain is open.
+
+- A full-screen harness launch from an ssh terminal runs in that session by itself. A dropped connection leaves it
+  running: `remote desktop --attach <session>`. One-shot prompts, subcommands and piped launches relay only for `codex`
+  and `copilot`, and print as they do locally.
+- Commands that start agents (`agents dispatch`, `agents review`, `plan run`, `review run`, `workflow run`) run there
+  too and end with the ssh connection, as before.
+- `remote desktop -- <cmd...>` does the same for any command and keeps its stdin, stdout, stderr and exit code apart.
+- Anyone who can ssh in as this user can use its keychain sign-ins. After a reboot, log in to the desktop once.
+- With no tmux or no desktop login, a launch says so and runs in the ssh login as before.
+
+### Joining the tailnet
+
+`tailscale --connect` on a signed-out machine creates a single-use, pre-approved auth key that lasts five minutes with
+the vault's `TAILSCALE_API_KEY` and gives it to `tailscale up` on stdin. With no token, or one that expired, it signs in
+with the browser. API tokens expire after at most 90 days; renew the vault entry before then.
 
 ### How machines are found
 
