@@ -43,10 +43,10 @@ loopback proxy daemon (`127.0.0.1:18765`, `claude-code gateway proxy --status`).
 - **Three profiles, zero `gw-*` mirrors, zero `state/databricks/` files:** human flags and the `providers` vault
   overlay hold `dev`, `qa`, and `prod` with plain `workspace_host` (`https://<workspace>.cloud.databricks.com`) and
   plain `m2m.client_id`. Plain metadata keeps `pick.Plan` zero-I/O and keeps non-secrets out of `hooks/mask`.
-- **Principal × surface matrix:** each workspace expands internally into up to two runtime principal cells (`(ws, m2m)`
-  priority 0 for headless service-principal lead; `(ws, oauth)` priority 1 for user ACLs and its own gateway spend-limit
-  capacity) across two surfaces: `serving` (`databricks-<id>` via `/p/<profile>`) and `gateway` (`system.ai.<id>` via
-  `/p/<profile>/g`).
+- **Principal × surface matrix:** each workspace expands internally into up to two runtime principal cells (`(ws,
+  m2m)` priority 0 for headless service-principal lead; `(ws, oauth)` priority 1 for user ACLs and its own gateway
+  spend-limit capacity; the two swap on WSL or with the routing overlay's `"principal": "oauth"`) across two surfaces:
+  `serving` (`databricks-<id>` via `/p/<profile>`) and `gateway` (`system.ai.<id>` via `/p/<profile>/g`).
 - **Vault-sealed secrets & hold isolation:** actual secrets (`@secret:DATABRICKS_<WS>_M2M`,
   `@secret:DATABRICKS_<WS>_PAT`, `@secret:DATABRICKS_<WS>_OAUTH`) live only in `state/vault-v1.db` (`claude-code vault
   ls secrets`, `vault ls overlay`). `auth.Cache` keys tokens by `(LoginID, AuthKind)`; `quota.Tracker` isolates holds

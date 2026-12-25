@@ -96,8 +96,10 @@ cooldowns, pools and the planner's steps: [docs/reference/providers.md](../docs/
   ai-gateway` and `--pool ai-gateway` select `provider=databricks` + `surface=gateway`, and legacy `gw-*` rows in
   `reach.db` normalize automatically.
 - **Workspace rotation & labels:** Databricks workspaces try their service principal (`m2m`) before their paired user
-  sign-in (`oauth`) on the same workspace profile (`token/<login>:<auth>` in the vault cache); multi-profile sessions
-  share one proxy credential (`SessionClaims.Profiles`) and print `(<n> profiles)`.
+  sign-in (`oauth`) on the same workspace profile (`token/<login>:<auth>` in the vault cache); on WSL, where the
+  user's own browser can renew the sign-in, the user sign-in leads and the service principal follows (owner,
+  2026-12-24; the routing overlay's `principal` overrides either way). Multi-profile sessions share one proxy
+  credential (`SessionClaims.Profiles`) and print `(<n> profiles)`.
 - **Nothing is substituted:** an explicit model that is not served gives an empty plan with the nearest served ids.
 - **Selectors replace the pin:** `--pool` or `--tier` drops the agent's pin;
   `--fallback none|pin|pool|agents|all` controls hops.

@@ -17,6 +17,7 @@ const SchemaVersion = 1
 
 // ProviderSpec is one endpoint platform row; profiles inherit its Endpoint, Auth, and Billing when theirs are empty.
 type ProviderSpec struct {
+	Lead            reach.AuthKind                           `json:"-"`
 	ID              route.ProviderID                         `json:"id"`
 	Name            string                                   `json:"name,omitempty"`
 	Pools           []route.Pool                             `json:"pools,omitempty"`
@@ -317,6 +318,17 @@ type Registry struct {
 	issues    []string
 }
 
+// SetLead records the auth kind a provider's workspace principals lead with; it is runtime state, never stored.
+func (r *Registry) SetLead(id route.ProviderID, kind reach.AuthKind) {
+	if r == nil {
+		return
+	}
+	if spec, ok := r.providers[id]; ok {
+		spec.Lead = kind
+		r.providers[id] = spec
+	}
+}
+
 // Provider returns one provider row.
 func (r *Registry) Provider(id route.ProviderID) (ProviderSpec, bool) {
 	spec, ok := r.providers[id]
@@ -433,6 +445,9 @@ func (p ProfileSpec) Principals(prov ProviderSpec) []ProfileSpec {
 	}
 	if (eff.M2M != nil || eff.U2M != nil) && (eff.U2M == nil || !eff.U2M.Disabled) {
 		out = append(out, p.oauthPrincipal(prov, eff))
+	}
+	if prov.Lead == reach.AuthOAuth && len(out) == 2 {
+		out[0], out[1] = out[1], out[0]
 	}
 	if eff.PAT != nil && !eff.PAT.Disabled && eff.PAT.SecretRef != "" {
 		out = append(out, p.patPrincipal(prov, eff))

@@ -371,6 +371,10 @@
       "type": "integer",
       "minimum": 0
     },
+    "principal": {
+      "type": "string",
+      "enum": ["m2m", "oauth"]
+    },
     "subscription": {
       "type": "object",
       "properties": {

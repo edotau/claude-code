@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/edotau/claude-code/internal/core/meter"
+	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
@@ -38,6 +39,15 @@ type Table struct {
 	cursor     uint64
 
 	subscription meter.SubscriptionPolicy
+	principal    reach.AuthKind
+}
+
+// Principal is the auth kind a workspace's principals lead with (m2m or oauth); "" leaves it to the machine default.
+func (t *Table) Principal() reach.AuthKind {
+	if t == nil {
+		return ""
+	}
+	return t.principal
 }
 
 // Subscription returns the subscription-first billing policy; zero bars mean the defaults.
@@ -118,6 +128,7 @@ type tableDocument struct {
 	Cursor     uint64                  `json:"cursor,omitempty"`
 
 	Subscription meter.SubscriptionPolicy `json:"subscription,omitzero"`
+	Principal    reach.AuthKind           `json:"principal,omitempty"`
 }
 
 // LoadJSON reads {schema, pool, tiers, pins, fallbacks, runner_defaults, agent_pools, cursor}, rejecting unknown keys.
@@ -148,7 +159,7 @@ func LoadJSON(raw []byte) (*Table, error) {
 	t := &Table{
 		pool: doc.Pool, fallback: doc.Fallback, classifier: slices.Clone(doc.Classifier),
 		tiers: doc.Tiers, cursor: doc.Cursor, fallbacks: doc.Fallbacks, runners: doc.Runners, pools: doc.Pools.Clone(),
-		subscription: doc.Subscription,
+		subscription: doc.Subscription, principal: doc.Principal,
 	}
 	return t.WithPins(doc.Pins)
 }
@@ -165,6 +176,9 @@ func validateTableDoc(doc tableDocument) error {
 	}
 	if err := validateSubscription(doc.Subscription); err != nil {
 		return err
+	}
+	if doc.Principal != "" && doc.Principal != reach.AuthM2M && doc.Principal != reach.AuthOAuth {
+		return fmt.Errorf("routing table: principal %q is not m2m or oauth", doc.Principal)
 	}
 	return validateRunnerDefaults(doc.Runners)
 }

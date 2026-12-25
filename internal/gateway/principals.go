@@ -3,15 +3,18 @@ package gateway
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/host"
 	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
+	"github.com/edotau/claude-code/internal/store/vault"
 )
 
 // Acquire satisfies upstream.Credentials; minted tokens persist in the vault cache between calls.
@@ -253,4 +256,33 @@ func resolveProviderModelAlias(reg *registry.Registry, cat *models.Catalog, rf R
 		}
 	}
 	return rf.Model
+}
+
+// leadPrincipal is the asked lead auth kind, else the user sign-in on WSL, whose own browser can renew it.
+func leadPrincipal(asked reach.AuthKind) reach.AuthKind {
+	if asked != "" {
+		return asked
+	}
+	if host.IsWSL() {
+		return reach.AuthOAuth
+	}
+	return reach.AuthM2M
+}
+
+// routingPrincipal reads only the routing overlay's principal key; "" when the overlay or the key is absent.
+func routingPrincipal(store *vault.Store) reach.AuthKind {
+	if store == nil {
+		return ""
+	}
+	raw, ok, err := store.GetOverlay("routing")
+	if err != nil || !ok {
+		return ""
+	}
+	var doc struct {
+		Principal reach.AuthKind `json:"principal"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return ""
+	}
+	return doc.Principal
 }

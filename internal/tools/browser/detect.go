@@ -6,7 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
+
+	"github.com/edotau/claude-code/internal/platform/host"
 )
 
 // Info describes a detected browser installation and its local CDP status.
@@ -60,14 +61,7 @@ func detectPlatform() string {
 }
 
 // isWSL checks /proc/version to determine whether the Linux kernel runs inside Windows Subsystem for Linux.
-func isWSL() bool {
-	data, err := os.ReadFile("/proc/version")
-	if err != nil {
-		return false
-	}
-	lower := strings.ToLower(string(data))
-	return strings.Contains(lower, "microsoft") || strings.Contains(lower, "wsl")
-}
+func isWSL() bool { return host.IsWSL() }
 
 func platformCandidates(plat string) []browserCandidate {
 	switch plat {

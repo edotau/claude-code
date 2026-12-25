@@ -22,10 +22,15 @@ How a model request becomes an ordered list of routes. Credentials, exposure lab
 - **Audience:** `ProfileSpec.Takes` checks the profile's `agents` map and each binding's `runners.allowed` for
   requests that do not name the profile. Empty allowed lists do not narrow the runner.
 - **Databricks workspaces:** profiles are configured or imported, not a fixed set of three. `ProfileSpec.Principals`
-  expands configured credentials in M2M, OAuth, PAT order. `claude-code databricks import [--apply]` groups
-  `~/.databrickscfg` sections by normalized host. The canonical profile stores `endpoint.host` and `auth.m2m.client_id`;
-  `auth.m2m.client_secret_ref`, `auth.u2m.secret_ref` and `auth.pat.secret_ref` name secrets.
-  `--pool ai-gateway` selects the gateway surface of workspace profiles (`/p/<profile>/g` on the proxy).
+  expands configured credentials in M2M, OAuth, PAT order, or OAuth first where the user sign-in leads. The lead is
+  the routing overlay's `"principal": "m2m"|"oauth"`, else by machine: the user sign-in on WSL, whose own browser can
+  renew it, and the service principal everywhere else (`leadPrincipal`, `internal/gateway/principals.go`). It orders
+  the planner's hops (`pick.Input.Principal`) and every walk of a profile's principals, including the token
+  `claude-code databricks api|env` and the `bin/databricks` shim use (`Registry.SetLead`). `claude-code databricks
+  import [--apply]` groups `~/.databrickscfg` sections by normalized host. The canonical profile stores
+  `endpoint.host` and `auth.m2m.client_id`; `auth.m2m.client_secret_ref`, `auth.u2m.secret_ref` and
+  `auth.pat.secret_ref` name secrets. `--pool ai-gateway` selects the gateway surface of workspace profiles
+  (`/p/<profile>/g` on the proxy).
 - **Anthropic profiles:** `ultra` uses `auth.kind: cli`, subscription billing and a Claude CLI binding. `api` is a
   manual profile for the Messages API key (`ANTHROPIC_API_KEY`) with an OpenCode CLI/Pi binding.
   Through the proxy the `ultra` hop

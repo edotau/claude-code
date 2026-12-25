@@ -107,7 +107,7 @@ Each document has its own `schema` version and vault overlay. The links below po
 | --- | --- | --- |
 | [providers](../../internal/assets/providers/providers.schema.json) | `providers` keyed by provider ID | `registry.Load` |
 | [models](../../internal/assets/models/models.schema.json) | `models` array, optional `aliases` map and `cli_aliases` array | `models.LoadJSON` |
-| [routing](../../internal/assets/routing/routing.schema.json) | `pool`, `classifier`, `fallback`, `tiers`, `pins`, `fallbacks`, `runner_defaults`, `agent_pools`, `cursor`, `subscription` | `table.LoadJSON` |
+| [routing](../../internal/assets/routing/routing.schema.json) | `pool`, `classifier`, `fallback`, `tiers`, `pins`, `fallbacks`, `runner_defaults`, `agent_pools`, `cursor`, `subscription`, `principal` | `table.LoadJSON` |
 
 [registry/load.go](../../internal/provider/registry/load.go) defines the canonical provider document.
 `registry.MarshalOverlay` writes this form, not the compatibility fields of the in-memory specs.

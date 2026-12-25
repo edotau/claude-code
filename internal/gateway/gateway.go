@@ -302,6 +302,7 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 		Training:       training,
 		Evidence:       routingEvidence(ctx, agent, rf, now),
 		Now:            now,
+		Principal:      leadPrincipal(tbl.Principal()),
 	}, nil
 }
 
@@ -369,10 +370,13 @@ func spelled(listed []reach.ServedModel) bool {
 
 func LoadProviderRegistry(store *vault.Store) (*registry.Registry, error) {
 	reg, err := registry.LoadFromVault(assets.ProviderDefaults(), store)
-	if err == nil {
-		return reg, nil
+	if err != nil {
+		reg, err = registry.LoadFromVault(nil, store)
 	}
-	return registry.LoadFromVault(nil, store)
+	if err == nil {
+		reg.SetLead(route.ProviderDatabricks, leadPrincipal(routingPrincipal(store)))
+	}
+	return reg, err
 }
 
 func LoadModelCatalog(store *vault.Store) (*models.Catalog, error) {

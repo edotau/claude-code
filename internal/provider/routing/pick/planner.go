@@ -35,6 +35,7 @@ type Input struct {
 	Training       string
 	Evidence       *Evidence
 	Now            time.Time
+	Principal      reach.AuthKind
 }
 
 type planner struct {
@@ -818,7 +819,7 @@ func (p *planner) pickTied(tied []candidate, following bool) int {
 	best := p.slots.PickLeastLoaded(logins)
 	if heads > 0 && heads <= len(logins) {
 		h := p.slots.PickLeastLoaded(logins[:heads])
-		sp := p.loginHasAuth(h, tied, reach.AuthM2M)
+		sp := p.loginHasAuth(h, tied, p.lead())
 		if following || sp && p.slots.InFlight(h) <= p.slots.InFlight(best) {
 			best = h
 		}
@@ -848,20 +849,29 @@ func (p *planner) bestCandidateIndex(tied []candidate, best route.LoginID) int {
 		if c.entry.Provider.Login(c.entry.Profile) != best {
 			continue
 		}
-		if r := authOrder(p.entryAuth(c.entry)); r < bestRank {
+		if r := authOrder(p.entryAuth(c.entry), p.lead()); r < bestRank {
 			bestIdx, bestRank = i, r
 		}
 	}
 	return bestIdx
 }
 
-func authOrder(kind reach.AuthKind) int {
+// lead is the auth kind a workspace's principals lead with: the user sign-in when asked for, else the service principal.
+func (p *planner) lead() reach.AuthKind {
+	if p.in.Principal == reach.AuthOAuth {
+		return reach.AuthOAuth
+	}
+	return reach.AuthM2M
+}
+
+// authOrder ranks a principal's auth kind: the lead kind first, static keys next, the other sign-in kinds last.
+func authOrder(kind, lead reach.AuthKind) int {
 	switch kind {
-	case reach.AuthM2M:
+	case lead:
 		return 0
 	case reach.AuthPAT, reach.AuthKey:
 		return 1
-	case reach.AuthOAuth, reach.AuthCLI:
+	case reach.AuthM2M, reach.AuthOAuth, reach.AuthCLI:
 		return 2
 	default:
 		return 3
@@ -887,10 +897,11 @@ func (p *planner) orderDatabricksLogins(logins []route.LoginID, tied []candidate
 	if len(dbxProfiles) < 2 {
 		return logins, 0
 	}
-	hasM2M := hasM2MProfile(dbxProfiles, auth)
+	lead := p.lead()
+	hasLead := hasAuthProfile(dbxProfiles, auth, lead)
 	primary := map[route.LoginID]bool{}
-	for _, prof := range primaryPerHost(dbxProfiles, hosts, auth) {
-		if !hasM2M || auth[prof] == reach.AuthM2M {
+	for _, prof := range primaryPerHost(dbxProfiles, hosts, auth, lead) {
+		if !hasLead || auth[prof] == lead {
 			primary[prov.Login(prof)] = true
 		}
 	}
@@ -918,9 +929,9 @@ func (p *planner) orderDatabricksLogins(logins []route.LoginID, tied []candidate
 	return append(out, other...), len(head)
 }
 
-func hasM2MProfile(profiles []route.ProfileID, auth map[route.ProfileID]reach.AuthKind) bool {
+func hasAuthProfile(profiles []route.ProfileID, auth map[route.ProfileID]reach.AuthKind, want reach.AuthKind) bool {
 	for _, prof := range profiles {
-		if auth[prof] == reach.AuthM2M {
+		if auth[prof] == want {
 			return true
 		}
 	}
@@ -947,7 +958,7 @@ func (p *planner) databricksProfiles(
 				hosts[e.Profile] = st.HostURL
 			}
 		}
-		if ea := p.entryAuth(e); ea != "" && (auth[e.Profile] == "" || authOrder(ea) < authOrder(auth[e.Profile])) {
+		if ea := p.entryAuth(e); ea != "" && (auth[e.Profile] == "" || authOrder(ea, p.lead()) < authOrder(auth[e.Profile], p.lead())) {
 			auth[e.Profile] = ea
 		}
 	}
@@ -1014,13 +1025,13 @@ func PreferredProfile(
 	if slot < 0 {
 		return ""
 	}
-	distinct := primaryPerHost(profiles, hosts, auth)
+	distinct := primaryPerHost(profiles, hosts, auth, reach.AuthM2M)
 	return distinct[slot%len(distinct)]
 }
 
-// primaryPerHost picks one profile per distinct normalized host URL: m2m first, then shortest name, then lexical.
+// primaryPerHost picks one profile per distinct normalized host URL: the lead kind, then shortest name, then lexical.
 func primaryPerHost(
-	profiles []route.ProfileID, hosts map[route.ProfileID]string, auth map[route.ProfileID]reach.AuthKind,
+	profiles []route.ProfileID, hosts map[route.ProfileID]string, auth map[route.ProfileID]reach.AuthKind, lead reach.AuthKind,
 ) []route.ProfileID {
 	byHost := make(map[string]route.ProfileID, len(profiles))
 	for _, p := range profiles {
@@ -1029,7 +1040,7 @@ func primaryPerHost(
 			key = "profile:" + string(p)
 		}
 		cur, exists := byHost[key]
-		if !exists || betterPrimary(p, cur, auth) {
+		if !exists || betterPrimary(p, cur, auth, lead) {
 			byHost[key] = p
 		}
 	}
@@ -1041,8 +1052,8 @@ func primaryPerHost(
 	return out
 }
 
-func betterPrimary(a, b route.ProfileID, auth map[route.ProfileID]reach.AuthKind) bool {
-	am, bm := auth[a] == reach.AuthM2M, auth[b] == reach.AuthM2M
+func betterPrimary(a, b route.ProfileID, auth map[route.ProfileID]reach.AuthKind, lead reach.AuthKind) bool {
+	am, bm := auth[a] == lead, auth[b] == lead
 	if am != bm {
 		return am
 	}
