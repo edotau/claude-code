@@ -315,10 +315,7 @@ func sentInBatch(in event.HookInput) bool {
 		}
 	}
 	delete(pending, in.ToolUseID)
-	if sender == "" {
-		return len(pending) > 0
-	}
-	return calls[sender] > 1
+	return len(pending) > 0 || (sender != "" && calls[sender] > 1)
 }
 
 func withDagTurnLock(path string, fn func() error) error {

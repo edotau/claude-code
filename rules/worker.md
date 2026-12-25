@@ -1,5 +1,5 @@
 ---
-scope: worker
+scope: global
 paths:
   - "rules/worker.md"
 ---
