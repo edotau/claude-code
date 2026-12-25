@@ -97,9 +97,9 @@ engine, not by a module: `engine.Options.Holder` (`internal/hooks/hold`) is aske
 | Agent | How the hold is answered | Where the final reply is read |
 | --- | --- | --- |
 | claude, codex | `{"decision":"block","reason":…}` | `last_assistant_message` |
-| copilot | `{"decision":"block","reason":…}` | the last `assistant.message` in `transcript_path` |
+| copilot | `{"decision":"block","reason":…}` | the last `assistant.message` in `transcript_path`, awaited up to 1 s |
 | gemini | `{"decision":"continue","reason":…}` | the last `PLANNER_RESPONSE` in `transcriptPath` |
-| opencode | the plugin sends the reason as the next prompt, as no hook can extend a turn; a dispatched session is not held | `ctx.session.context` |
+| opencode | the plugin sends the reason as the next prompt, as no hook can extend a turn; a dispatched session is not held, and one-shot `opencode run` exits first | `ctx.session.context` |
 
 A Pi worker has no Stop event: its open items go back to the caller in its hand-back.
 

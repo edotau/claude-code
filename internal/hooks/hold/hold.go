@@ -32,7 +32,7 @@ func Dir(stateDir string) string { return filepath.Join(stateDir, "open-items") 
 
 // Hold brings the ledger up to date with the reply's UNFIXED line, then holds while any item is open.
 // A stop marked LetStop and an error go through.
-func (h *Holder) Hold(_ context.Context, in event.HookInput) event.StopHold {
+func (h *Holder) Hold(ctx context.Context, in event.HookInput) event.StopHold {
 	if in.Event != event.Stop || in.SessionID == "" {
 		return event.StopHold{}
 	}
@@ -41,7 +41,7 @@ func (h *Holder) Hold(_ context.Context, in event.HookInput) event.StopHold {
 		return event.StopHold{Notice: "open items: " + err.Error()}
 	}
 	before := l.Digest()
-	if list, ok := openitems.Reply(finalReply(in)).Unfixed(); ok {
+	if list, ok := openitems.Reply(finalReply(ctx, in)).Unfixed(); ok {
 		l = l.Answer(list, h.now())
 	}
 	open := l.Open()
