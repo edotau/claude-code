@@ -59,11 +59,11 @@ func (l Ledger) Open() []Item {
 	return out
 }
 
-// Digest fingerprints every item's id and state, so a hold can tell whether anything changed since the last one.
+// Digest fingerprints each item's id, state and reason so reply updates are saved even when only the reason changes.
 func (l Ledger) Digest() string {
 	h := sha256.New()
 	for _, it := range l.Items {
-		fmt.Fprintf(h, "%s=%s\n", it.ID, it.State)
+		fmt.Fprintf(h, "%s=%s:%q\n", it.ID, it.State, it.Reason)
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
@@ -127,7 +127,9 @@ func (l Ledger) Answer(list []Entry, at time.Time) Ledger {
 		}
 	}
 	for j, e := range list {
-		if !seen[j] {
+		if !seen[j] && !slices.ContainsFunc(next.Items, func(it Item) bool {
+			return it.State != StateDone && strings.EqualFold(it.Text, e.Text)
+		}) {
 			next.Items = append(next.Items, Item{ID: fmt.Sprintf("i%d", len(next.Items)+1), Text: e.Text,
 				State: e.State, Reason: e.Reason, Source: SourceReply, At: at})
 		}

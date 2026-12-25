@@ -240,14 +240,16 @@ export default {
       const reply = Array.isArray(messages) ? messages.findLast((m) => m?.type === "assistant") : undefined
       return (reply?.content ?? []).filter((p) => p?.type === "text").map((p) => p.text).join("\n")
     }
+    const prompts = new Map()
     const stop = async (sessionID) => {
+      const turn = prompts.get(sessionID)
       const reply = await run("Stop", {
         ...base(sessionID),
         last_assistant_message: await lastReply(sessionID),
         stop_hook_active: held.has(sessionID),
         fullyIdle: ![...running.values()].includes(sessionID),
       }, 15_000)
-      if (reply?.decision !== "block" || !reply.reason) return
+      if (reply?.decision !== "block" || !reply.reason || prompts.get(sessionID) !== turn) return
       held.set(sessionID, reply.reason)
       await ctx.session.prompt({ sessionID, text: reply.reason })
     }
@@ -255,6 +257,7 @@ export default {
     const registrations = [
       await ctx.session.hook("prompt", async (event) => {
         const key = event.sessionID ?? ""
+        prompts.set(key, (prompts.get(key) ?? 0) + 1)
         if (held.has(key) && held.get(key) === event.prompt?.text) return
         held.delete(key)
         toolContext.delete(key)
@@ -360,7 +363,8 @@ export default {
     const controller = new AbortController()
     void (async () => {
       try {
-        const types = ["session.created", "session.execution.succeeded", "session.execution.failed"]
+        const ended = "session.execution."
+        const types = ["session.created", `${ended}succeeded`, `${ended}failed`, `${ended}interrupted`]
         for await (const event of ctx.event.subscribe({ types, signal: controller.signal })) {
           const id = event.data?.sessionID
           if (event.type === "session.created") {
@@ -376,7 +380,7 @@ export default {
           const child = children.get(id)
           const extraEnv = dispatchEnvFor(id)
           if (child) detach("SubagentStop", { ...base(child.parent), ...child.agent }, extraEnv)
-          else if (extraEnv || event.type === "session.execution.failed") detach("Stop", base(id), extraEnv)
+          else if (extraEnv || event.type !== `${ended}succeeded`) detach("Stop", base(id), extraEnv)
           else stop(id).catch(() => {})
           toolContext.delete(id)
           sessionDispatches.delete(id)
