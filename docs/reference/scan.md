@@ -53,7 +53,7 @@ asks block there while `SCAN_GATE=auto` relaxes non-explicit asks under `approva
 | `Edit(~/.claude/state/vault.db)` | The call the row names | `settings.json` | owner | yes |
 | `Edit(~/.ssh/**)` | The call the row names | `settings.json` | owner | yes |
 | `Read(~/.ssh/id_*)` | The call the row names | `settings.json` | owner | yes |
-| `restriction-guard` | An edit that adds a deny or ask row to settings.json or the seed template, and any edit to the gate's own code | compiled check | owner, 2026-12-08 | yes |
+| `restriction-guard` | An edit that adds a deny or ask to settings.json, the seed template or this list; removing one, allowing more and code edits are not asked about | compiled check | owner, 2026-12-08 and 2026-12-25 | yes |
 | `new-tests` | A write that creates a test file or adds a test function: denied while the code is uncommitted, asked once it is committed | compiled check | rules/standing-requirements.md 3; rules/testing-guidelines.md → New tests wait for the owner | yes |
 
 ## Allow list

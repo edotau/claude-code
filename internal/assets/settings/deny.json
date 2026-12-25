@@ -33,8 +33,8 @@
     },
     {
       "id": "restriction-guard",
-      "why": "An edit that adds a deny or ask row to settings.json or the seed template, and any edit to the gate's own code",
-      "from": "owner, 2026-12-08",
+      "why": "An edit that adds a deny or ask to settings.json, the seed template or this list; removing one, allowing more and code edits are not asked about",
+      "from": "owner, 2026-12-08 and 2026-12-25",
       "verdict": "ask",
       "check": "restriction-guard"
     },

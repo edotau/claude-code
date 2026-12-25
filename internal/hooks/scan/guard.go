@@ -16,27 +16,17 @@ import (
 // seedTemplate is the settings file a new machine starts from; a row added there reaches every later install.
 const seedTemplate = "**/internal/assets/settings/template.json"
 
-// gateCode is where a verdict is made, wired or rendered; any edit there can add a restriction.
-var gateCode = []string{
-	"**/internal/hooks/scan/**",
-	"**/internal/hooks/engine/**",
-	"**/internal/core/event/permission.go",
-	"**/cmd/hookd/wire.go",
-	"**/internal/assets/opencode/harness.js",
-	"**/internal/assets/settings/deny.json",
-}
+// compiledList is the deny list built into .hookd.
+const compiledList = "**/internal/assets/settings/deny.json"
 
-// guardCheck asks when a write edits the gate's code or adds a deny or ask row to a policy file: the owner decides.
+// guardCheck asks when a write adds a deny or ask to a policy file; removing one, allowing more and code edits pass.
 func (s *source) guardCheck(in event.HookInput, c call) (event.PermissionVerdict, string) {
 	if c.kind != kindWrite {
 		return "", ""
 	}
 	settings := filepath.Join(s.configDir, "settings.json")
 	for _, p := range c.paths {
-		if slices.ContainsFunc(gateCode, func(glob string) bool { return layers.MatchGlob(glob, p) }) {
-			return event.VerdictAsk, "an edit to the gate's own code (" + filepath.Base(p) + ") needs the owner"
-		}
-		if !samePath(p, settings) && !layers.MatchGlob(seedTemplate, p) {
+		if !samePath(p, settings) && !layers.MatchGlob(seedTemplate, p) && !layers.MatchGlob(compiledList, p) {
 			continue
 		}
 		switch row := addedRestriction(p, in); row {
@@ -71,7 +61,39 @@ func resolvePolicyPath(p string) string {
 // unreadable stands for a write whose result cannot be worked out, so what it adds is unknown.
 const unreadable = "?"
 
-// addedRestriction names the first deny or ask row the write adds to the policy file at path; "" when it adds none.
+// policyDoc is a policy file of either shape: settings.json's permissions, or the compiled list's entries.
+type policyDoc struct {
+	settingsDoc
+	Entries []Entry `json:"deny"`
+}
+
+// restriction is one row or built-in check that denies or asks.
+type restriction struct {
+	verdict event.PermissionVerdict
+	rule    string
+}
+
+// restrictions lists every deny and ask in the file, in file order with denies first for settings.json.
+func (d policyDoc) restrictions() []restriction {
+	var out []restriction
+	for _, row := range d.Permissions.Deny {
+		out = append(out, restriction{event.VerdictDeny, row})
+	}
+	for _, row := range d.Permissions.Ask {
+		out = append(out, restriction{event.VerdictAsk, row})
+	}
+	for _, e := range d.Entries {
+		for _, row := range e.Rows {
+			out = append(out, restriction{event.PermissionVerdict(e.Verdict), row})
+		}
+		if e.Check != "" {
+			out = append(out, restriction{event.PermissionVerdict(e.Verdict), "check " + e.Check})
+		}
+	}
+	return out
+}
+
+// addedRestriction names the first deny or ask the write adds to the policy file at path; "" when it adds none.
 func addedRestriction(path string, in event.HookInput) string {
 	raw, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -85,22 +107,19 @@ func addedRestriction(path string, in event.HookInput) string {
 	if !ok {
 		return unreadable
 	}
-	var before, after settingsDoc
+	var before, after policyDoc
 	if len(raw) > 0 && json.Unmarshal(raw, &before) != nil {
 		return unreadable
 	}
 	if json.Unmarshal([]byte(next), &after) != nil {
 		return unreadable
 	}
-	for _, row := range after.Permissions.Deny {
-		if !slices.Contains(before.Permissions.Deny, row) {
-			return "permissions.deny: " + row
-		}
-	}
-	held := append(slices.Clone(before.Permissions.Deny), before.Permissions.Ask...)
-	for _, row := range after.Permissions.Ask {
-		if !slices.Contains(held, row) {
-			return "permissions.ask: " + row
+	held := before.restrictions()
+	for _, r := range after.restrictions() {
+		if !slices.ContainsFunc(held, func(h restriction) bool {
+			return h.rule == r.rule && (h.verdict == r.verdict || h.verdict == event.VerdictDeny)
+		}) {
+			return string(r.verdict) + ": " + r.rule
 		}
 	}
 	return ""

@@ -24,6 +24,9 @@ func envLookup(vals map[string]string) func(string) string {
 	return func(k string) string { return vals[k] }
 }
 
+// addsDeny is a settings.json that carries one deny row the fixtures do not have, which the guard asks about.
+const addsDeny = `{"permissions":{"deny":["Bash(sudo:*)","Bash(new:*)"]}}`
+
 func setupTurboFixture(t *testing.T) (dir, turboCfg string, gateEdit, sudoCall event.HookInput) {
 	t.Helper()
 	dir = t.TempDir()
@@ -35,8 +38,8 @@ func setupTurboFixture(t *testing.T) (dir, turboCfg string, gateEdit, sudoCall e
 		}
 	}`)
 	gateEdit = event.HookInput{
-		Event: event.PreToolUse, ToolName: "edit_file",
-		ToolInput: map[string]any{"Path": filepath.Join(dir, "internal", "hooks", "scan", "source.go")},
+		Event: event.PreToolUse, ToolName: "write_file",
+		ToolInput: map[string]any{"Path": filepath.Join(dir, "settings.json"), "Content": addsDeny},
 	}
 	sudoCall = event.HookInput{
 		Event: event.PreToolUse, ToolName: "run_command",
@@ -177,7 +180,7 @@ func TestCopilotPolicyAndRules(t *testing.T) {
 
 	gateEdit := event.HookInput{
 		Event: event.PreToolUse, ToolName: "create",
-		ToolInput: map[string]any{"Path": filepath.Join(dir, "internal", "hooks", "scan", "source.go")},
+		ToolInput: map[string]any{"Path": filepath.Join(dir, "settings.json"), "file_text": addsDeny},
 	}
 	if got, err := s.Scan(context.Background(), gateEdit); err != nil || got.Verdict != event.VerdictAllow {
 		t.Fatalf("copilot allow-all guard edit = %+v, err=%v", got, err)
@@ -232,7 +235,7 @@ func TestOpencodePolicyAndRules(t *testing.T) {
 	})
 	gateEdit := event.HookInput{
 		Event: event.PreToolUse, ToolName: "edit",
-		ToolInput: map[string]any{"filePath": filepath.Join(dir, "internal", "hooks", "scan", "source.go")},
+		ToolInput: map[string]any{"filePath": filepath.Join(dir, "settings.json"), "content": addsDeny},
 	}
 	if got, err := s.Scan(context.Background(), gateEdit); err != nil || got.Verdict != event.VerdictAllow {
 		t.Fatalf("opencode --auto guard edit = %+v, err=%v", got, err)
