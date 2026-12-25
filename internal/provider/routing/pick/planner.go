@@ -856,7 +856,7 @@ func (p *planner) bestCandidateIndex(tied []candidate, best route.LoginID) int {
 	return bestIdx
 }
 
-// lead is the auth kind a workspace's principals lead with: the user sign-in when asked for, else the service principal.
+// lead is the auth kind a workspace's principals lead with: the asked user sign-in, else the service principal.
 func (p *planner) lead() reach.AuthKind {
 	if p.in.Principal == reach.AuthOAuth {
 		return reach.AuthOAuth
