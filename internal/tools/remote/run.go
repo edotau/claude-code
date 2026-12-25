@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
@@ -143,15 +144,19 @@ func (c *Client) runSSH(ctx context.Context, m Machine, args []string, s Streams
 		return res, err
 	}
 	var waitErr error
+	checked := false
 	select {
 	case waitErr = <-ch.done:
+	case link := <-ch.check:
+		checked = true
+		waitErr = errors.Join(&CheckError{Machine: cmp.Or(m.Name, m.DNSName), URL: link}, ch.end(c.opts.Grace))
 	case <-ctx.Done():
 		waitErr = errors.Join(ctx.Err(), ch.end(c.opts.Grace))
 	}
 	res.Elapsed = time.Since(start)
 	if ch.cmd.ProcessState != nil {
 		res.ExitCode = ch.cmd.ProcessState.ExitCode()
-		res.SSHFailed = res.ExitCode == sshFailure && ctx.Err() == nil
+		res.SSHFailed = checked || res.ExitCode == sshFailure && ctx.Err() == nil
 	}
 	if _, exited := errors.AsType[*exec.ExitError](waitErr); exited && ctx.Err() == nil {
 		return res, nil
@@ -159,22 +164,24 @@ func (c *Client) runSSH(ctx context.Context, m Machine, args []string, s Streams
 	return res, waitErr
 }
 
-// child is one ssh process leading its own process group.
+// child is one ssh process leading its own process group; check yields Tailscale SSH's approval link if it asks.
 type child struct {
-	cmd  *exec.Cmd
-	done chan error
+	cmd   *exec.Cmd
+	done  chan error
+	check <-chan string
 }
 
 // spawn detaches from ctx's cancel so end() signals the whole group, and bounds pipe copying by Grace after ssh exits.
 func (c *Client) spawn(ctx context.Context, args []string, s Streams) (*child, error) {
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.opts.SSH, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = s.Stdin, s.Stdout, s.Stderr
+	watch := &checkWatch{out: s.Stderr, found: make(chan string, 1)}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = s.Stdin, s.Stdout, watch
 	cmd.WaitDelay = c.opts.Grace
 	setGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start %s: %w", c.opts.SSH, err)
 	}
-	ch := &child{cmd: cmd, done: make(chan error, 1)}
+	ch := &child{cmd: cmd, done: make(chan error, 1), check: watch.found}
 	go func() { ch.done <- cmd.Wait() }()
 	return ch, nil
 }

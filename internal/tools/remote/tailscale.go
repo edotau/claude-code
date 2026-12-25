@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"os/exec"
+	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
@@ -217,4 +220,47 @@ func TailscaleRouteArgv(peer string, machines []Machine) ([]string, error) {
 		return nil, fmt.Errorf("%q is this machine; pick a peer", peer)
 	}
 	return RouteArgs(m.DNSName), nil
+}
+
+// checkMarker is the line Tailscale SSH prints when its policy wants the person to approve the session first.
+const checkMarker = "Tailscale SSH requires an additional check"
+
+var checkLink = regexp.MustCompile(`(?m)^#? ?To authenticate, visit: (https?://\S+)`)
+
+// CheckError says Tailscale SSH on a machine waits for the person's approval at URL before it lets a session in.
+type CheckError struct {
+	Machine string
+	URL     string
+}
+
+func (e *CheckError) Error() string {
+	return fmt.Sprintf("Tailscale SSH to %s needs your approval first: open %s, then run this again", e.Machine, e.URL)
+}
+
+// checkWatch passes ssh's stderr through and hands over Tailscale SSH's approval link the first time it appears.
+type checkWatch struct {
+	out   io.Writer
+	found chan string
+	mu    sync.Mutex
+	tail  string
+	sent  bool
+}
+
+func (w *checkWatch) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	if !w.sent {
+		w.tail += string(p)
+		if len(w.tail) > 2048 {
+			w.tail = w.tail[len(w.tail)-2048:]
+		}
+		if m := checkLink.FindStringSubmatch(w.tail); m != nil && strings.Contains(w.tail, checkMarker) {
+			w.sent = true
+			w.found <- m[1]
+		}
+	}
+	w.mu.Unlock()
+	if w.out == nil {
+		return len(p), nil
+	}
+	return w.out.Write(p)
 }

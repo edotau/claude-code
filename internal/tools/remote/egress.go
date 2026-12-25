@@ -2,6 +2,7 @@ package remote
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -65,7 +66,7 @@ func (c *Client) Egress(ctx context.Context, m Machine) (*Tunnel, error) {
 		return nil, err
 	}
 	started := time.Now()
-	if err := c.waitListening(ctx, addr, ch, &stderr); err != nil {
+	if err := c.waitListening(ctx, cmp.Or(m.Name, m.DNSName), addr, ch, &stderr); err != nil {
 		return nil, errors.Join(err, ch.end(c.opts.Grace))
 	}
 	token, err := proc.StartTime(ch.cmd.Process.Pid)
@@ -92,7 +93,7 @@ func (c *Client) Egress(ctx context.Context, m Machine) (*Tunnel, error) {
 }
 
 // waitListening returns once addr accepts, or with ssh's reason when it exits first (exit requeued for end()).
-func (c *Client) waitListening(ctx context.Context, addr string, ch *child, stderr *bytes.Buffer) error {
+func (c *Client) waitListening(ctx context.Context, machine, addr string, ch *child, stderr *bytes.Buffer) error {
 	limit := 2 * c.opts.ConnectTimeout
 	deadline := time.NewTimer(limit)
 	defer deadline.Stop()
@@ -104,6 +105,8 @@ func (c *Client) waitListening(ctx context.Context, addr string, ch *child, stde
 		case err := <-ch.done:
 			ch.done <- err
 			return fmt.Errorf("egress ssh exited: %s", lastLine(stderr.String(), fmt.Sprint(err)))
+		case link := <-ch.check:
+			return &CheckError{Machine: machine, URL: link}
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-deadline.C:

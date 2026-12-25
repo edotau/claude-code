@@ -2,6 +2,7 @@ package remote
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -61,7 +62,20 @@ func (c *Client) OpenURLForwardProfile(
 		cancel()
 		return nil, errors.Join(err, ch.end(c.opts.Grace))
 	}
+	go noteCheck(subCtx, ch, cmp.Or(m.Name, m.DNSName), stderr)
 	return newURLForward(subCtx, cancel, m.DNSName, port, pw, ch, errBuf, c.opts.Grace), nil
+}
+
+// noteCheck tells the person when Tailscale SSH holds the forward for approval; ssh goes on by itself once approved.
+func noteCheck(ctx context.Context, ch *child, machine string, stderr io.Writer) {
+	select {
+	case link := <-ch.check:
+		if stderr != nil {
+			fmt.Fprintf(stderr, "Tailscale SSH to %s needs your approval before the browser can open: %s\n"+
+				"Approve it there and this sign-in continues by itself.\n", machine, link)
+		}
+	case <-ctx.Done():
+	}
 }
 
 func validateForwardArgs(m Machine, port int, authURL string) error {

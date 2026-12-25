@@ -36,6 +36,10 @@ them. Each command calls the function of the same name in the package (`Client.R
 
 - `Run` quotes each word for the far shell and ends with `Result{ExitCode, SSHFailed}`. A non-zero remote exit is a
   result, not an error; `SSHFailed` (ssh status 255) means the command may never have run.
+- When Tailscale SSH's policy asks for approval ("requires an additional check"), ssh would wait on the printed link
+  forever. Every ssh the package starts watches for that prompt (`checkWatch`): `Run`, `Harness` and `Egress` stop at
+  once with a `CheckError` that names the machine and the link, and the sign-in opener (`OpenURLForward`) prints the
+  link and goes on by itself once the person approves it.
 - `Run` uses `BatchMode=yes` and a connect timeout (default 5s), so a password or unknown host key fails with ssh's
   reason and never prompts. It also ends the far command within a second of the ssh session closing.
 - `Harness` runs the far side's `claude-code` with args: a remote verb is the same verb over there.
