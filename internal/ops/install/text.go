@@ -199,7 +199,11 @@ func ownWebServer(doc []byte, bin string) bool {
 		return false
 	}
 	srv := cfg.MCPServers["web_search"]
-	return srv.Command == bin && slices.Equal(srv.Args, []string{"network", "websearch"})
+	return isOwnWebServer(srv.Command, srv.Args, bin)
+}
+
+func isOwnWebServer(command string, args []string, bin string) bool {
+	return command == bin && slices.Equal(args, []string{"network", "websearch"})
 }
 
 func syncAntigravityMCP(o Options, home, bin string, dryRun bool) *Step {

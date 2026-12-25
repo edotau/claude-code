@@ -1170,6 +1170,13 @@ func retireFile(o Options, name, path, reason string, dryRun bool) *Step {
 // syncCodexMCPs ensures [mcp_servers.harness] is present and current in ~/.codex/config.toml.
 func syncCodexMCPBlock(have []byte, bin string) ([]byte, error) {
 	args := []string{"agents", "codemode", "--mcp"}
+	if cfg, _, err := vendorcfg.NewCodex().Decode(have); err == nil && slices.ContainsFunc(cfg.MCPServers, func(s vendorcfg.MCPServer) bool {
+		return s.Name == "web_search" && isOwnWebServer(s.Command, s.Args, bin)
+	}) {
+		if have, err = vendorcfg.SpliceTOML(have, []string{"mcp_servers", "web_search"}, vendorcfg.Remove{}); err != nil {
+			return nil, err
+		}
+	}
 	if bytes.Contains(have, []byte("[mcp_servers.harness]")) {
 		out, err := vendorcfg.SpliceTOML(have, []string{"mcp_servers", "harness", "command"}, bin)
 		if err != nil {
