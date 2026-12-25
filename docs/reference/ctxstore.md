@@ -120,7 +120,7 @@ whole. `remember` lists a session's five most recent sources under `## Spilled (
 handoff; a first or latest prompt cut at 400 runes is stored whole (scrubbed) as
 `spill:handoff-<id8>-<first|latest>-<ms>` within 120 ms and the cut line ends in `(full: ctx_search:<path>)`.
 
-The shell rule table (`shellwrap.Decide`, [rules/tools.md → Shell output](../../rules/tools.md#shell-output-rtk))
+The shell rule table (`shellwrap.Decide`, [rtk.md](rtk.md))
 decides how much may be cut (`cutModeFor`):
 
 | Command | Cut |

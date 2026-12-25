@@ -1,3 +1,9 @@
+---
+scope: worker
+paths:
+  - "rules/worker.md"
+---
+
 # Worker Rules
 
 Rules for a dispatched worker: one scoped task, handed back to the session that sent it. A Pi worker gets this file

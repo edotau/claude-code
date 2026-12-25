@@ -62,14 +62,27 @@
     "rules/tools.md": {
       "tier": "core",
       "scope": "global",
-      "priority": 95,
+      "priority": 95
+    },
+    "docs/reference/rtk.md": {
+      "tier": "path",
+      "scope": "harness",
+      "priority": 90,
       "paths": [
         "internal/tools/shellwrap/**",
-        "internal/tools/ctxstore/**",
-        "internal/cli/ctx.go",
         "internal/platform/shell/**",
         "internal/assets/shell/**",
+        "internal/hooks/rewrite/**",
         "cmd/rtkwrap/**"
+      ]
+    },
+    "docs/reference/ctxstore.md": {
+      "tier": "recall",
+      "scope": "global",
+      "priority": 80,
+      "paths": [
+        "internal/tools/ctxstore/**",
+        "internal/cli/ctx.go"
       ]
     },
     "rules/memory-graph.md": {

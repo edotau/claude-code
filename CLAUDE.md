@@ -1,7 +1,6 @@
 # CLAUDE.md
 
-Short index of the rebuilt `claude-code` harness (`github.com/edotau/claude-code`). It starts with the standard library
-and grows from there as each feature lands with its own edit-passed prompts. Architecture and the approved 14-layer
+Short index of the `claude-code` harness (`github.com/edotau/claude-code`). Architecture and the approved 14-layer
 layout live in [docs/reference/layers.md](docs/reference/layers.md) and
 [internal/assets/layers.toml](internal/assets/layers.toml); design records live in
 [plans/claude-code/README.md](plans/claude-code/README.md).
@@ -11,8 +10,6 @@ layout live in [docs/reference/layers.md](docs/reference/layers.md) and
 Ground-up rebuild of `claude-code`: three Go binaries (`cmd/claude-code`, `cmd/hookd` <= 27 MiB, `cmd/rtkwrap`
 < 5 ms) across 14 strict downward layers (`0 platform` .. `13 cmd`), plus the prompts (`agents/`, `rules/`, `skills/`,
 `commands/`), TypeScript extensions (`mods/`), container assets (`container/`), and shared `memory/` bank.
-
-Current status: Features 0–11 built and live-verified across all 14 layers and all 3 binaries (`claude-code`, `.hookd`, `.rtkwrap`).
 
 ## Vocabulary
 
@@ -64,20 +61,25 @@ Dispatch with the roster types in `agents/` rather than generic built-ins (`rule
 7. **Build verification:** while building a feature, verify with `go build ./...`, `go vet ./...`,
    `claude-code graph check` (report-only), and live checks on real input.
 
+## Go does it: call the tool
+
+These run the same Go code in every agent CLI. Use one instead of composing the steps by hand, and act on what it
+returns. The first name is a tool on the `harness` MCP server; the command is the same thing from a shell.
+
+| Need | Call |
+| --- | --- |
+| 2+ independent reads, searches, checks or disjoint-file steps | `run_goroutines` (`ctx_batch` for shell commands) |
+| A function with its callers | `graph_slice` · `claude-code graph slice` |
+| Prove a change is ready | `verify_changes` · `claude-code review verify` |
+| Worktree lane: create, gate, land, sweep | `worktree_lane` · `claude-code worktree` |
+| Multi-step work with typed stages | `claude-code workflow inspect <name>`, then `workflow run <name>`: `problem-solving`, `benchmark`, `codegraph`, `doc-sweep`, `validate` |
+| Disjoint parts for a multi-package edit | `claude-code graph split`, then one lane or `agents dispatch` per part |
+| Write, check and tick a plan | `claude-code plan new`, `plan check`, `plan tick` |
+| Review and fix a diff | `claude-code review run` |
+
 ## Working guidelines
 
 - Lead with the result; no filler, praise, or hyperbole. State exact file paths, commands, and observations.
-- **Goroutines (`mods/dag-flow` + `hooks/guide`):** run 2+ independent reads, searches, codegraph slices,
-  checks or disjoint-file steps as goroutines, even on `LOW`/`MEDIUM` prompts. The dag flow is single agent or subagent
-  by use case. Single agent is the default: `run_goroutines` (`mcp__harness-mods__run_goroutines` in Claude Code,
-  `harness` MCP `run_goroutines` in other agents), `ctx_batch`, or `run_script` with `read_only: true`. Subagent is for
-  multi-package edits and sweeps: `claude-code graph split` + disjoint worktree lanes, `claude-code workflow run`, or
-  `claude-code agents dispatch --mode goroutines`. `/dag [status | patterns]` shows them; no call is
-  refused. Use `verify_changes`, `fleet_sync`, and `worktree_lane` (`/verify-changes`, `/fleet`, `/lane`, `/ultra-rotate`,
-  `@slice:<sym>`, `@impact:<target>`) for deterministic readiness, rollout, and lane actions.
-- Keep functions <= 50 lines, files <= 1200 lines, imports <= 25, nesting <= 4. A comment is one line <= 120 chars
-  directly above a declaration (or the package doc), in the language's doc form; nothing inside blocks, trailing or
-  multi-line (scan `stray-comment`). Other context goes in `memory/` or `docs/`.
 - **A real branch before any worktree:** ask the user whether new work starts fresh from main or from the head of the
   current branch, then `claude-code worktree create <name> --from main|current`; never choose for them, and never use
   `git worktree add -b` or `EnterWorktree` by name (scan `git-branch`). Finish with `worktree land <name>`, so the real
