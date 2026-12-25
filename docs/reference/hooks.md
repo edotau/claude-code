@@ -65,7 +65,7 @@ Run order is registration order in `cmd/hookd/wire.go`; a module runs only for t
 
 | # | Module | Events | Effect |
 | --- | --- | --- | --- |
-| 1 | `rewrite` | PreToolUse | Rewrites Bash commands through `tools/shellwrap` (`rules/tools.md`) and `zsh -c` -> `bash -c`; raises `timeout`; advises single-file `Read` and fan-out `--pool databricks`; prefixes `Agent` `description` with served model id |
+| 1 | `rewrite` | PreToolUse | Rewrites Bash commands through `tools/shellwrap` ([rtk.md](rtk.md)) and `zsh -c` -> `bash -c`; raises `timeout`; advises single-file `Read` and fan-out `--pool databricks`; prefixes `Agent` `description` with served model id |
 | 2 | `guide` | UserPromptSubmit, PreToolUse, InstructionsLoaded, SubagentStart | Adds matched sections; records host-loaded files and core set at window start |
 | 3 | `remember` | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, Stop, PreCompact, SessionEnd | Memory; handoffs |
 | 4 | `spawn` | SubagentStart, SubagentStop, Stop, SessionEnd | Adds dispatch context; reports hand-back format; lists live background shells at Stop, stops them at SessionEnd |
@@ -176,7 +176,7 @@ Every `remember` handler is built with the session's `CLAUDE_CODE_HOOK_AGENT`, s
 
 ## `rewrite` module (`internal/hooks/rewrite`)
 
-On PreToolUse it rewrites Bash commands through `tools/shellwrap` (`rules/tools.md`) and replaces simple leading
+On PreToolUse it rewrites Bash commands through `tools/shellwrap` ([rtk.md](rtk.md)) and replaces simple leading
 `zsh -c` wrappers with `bash -c` (outside `CODEMODE` and `permission_mode: auto`). It also emits once-per-window
 advisories for `zsh` invocations, standalone unpiped `cat`/`head`/`tail` reads of a single file (pointing to `Read`),
 and fan-out `claude-code agents dispatch` calls missing `--pool databricks`.
@@ -187,7 +187,7 @@ It also sets the Bash `timeout` for a foreground `claude-code agents dispatch|wa
 rewrite is likewise given as context once per window, because an input change voids auto mode's review of the call.
 In Claude Code the `codemode` mod can apply the same rewrite at `tool.call`, through `.hookd --compact-command` (a Bash
 `PreToolUse` payload on stdin; prints the `rtk` form, or nothing). That change also comes after the review, so it is off
-unless `CLAUDE_CODE_RTK_REWRITE=on` (`rules/tools.md`).
+unless `CLAUDE_CODE_RTK_REWRITE=on` ([rtk.md](rtk.md)).
 
 For `Agent` tool calls, it prefixes `description` with the resolved full served model id
 (`<served-model-id>: <short task>`, e.g. `databricks-claude-sonnet-5-5: proxy cooldowns`), reading the session's
@@ -201,11 +201,13 @@ Under `permission_mode: auto` it advises once per window via `additionalContext`
 
 `guide` offers a section at most once per context window (the session, or one subagent in it) and never one the host
 loaded itself (`InstructionsLoaded`, resolving linked-worktree paths and recording the manifest `core` set at
-`session_start` and `compact` without duplicating host-loaded rules at `SessionStart`). Every prompt keeps path and
-trigger matches in full. Word-only matches are pre-filtered at score 7 or more; when `guide` is opted into Jev
-(`claude-code gateway jev`), multi-hit lexical rows pass two-stage progressive disclosure (400 ms budget, failing open
-to 160-character pointers). Previews name their source once in the header. If the omitted-section list would
-displace every hit, the hits take precedence and the omitted IDs stay eligible for later recall.
+`session_start` and `compact` without duplicating host-loaded rules at `SessionStart`). Codex, Copilot, Antigravity
+and OpenCode send no such event but load every core rule too (`docs/reference/agents.md`), so `guide` records the core
+set at their prompts. Every prompt keeps path and trigger matches in full. Word-only matches are pre-filtered at score
+7 or more; when `guide` is opted into Jev (`claude-code gateway jev`), multi-hit lexical rows pass two-stage
+progressive disclosure (400 ms budget, failing open to 160-character pointers). Previews name their source once in the
+header. If the omitted-section list would displace every hit, the hits take precedence and the omitted IDs stay
+eligible for later recall.
 `claude-code index replay` compares these policies on recorded prompts. A worker subagent
 gets one recall on its brief at `SubagentStart`, with section bodies; the vendor wrappers and `Explore` get none. With the
 `subagent_dedup` reducer on (`claude-code review reducers on --features subagent_dedup`), a brief's own pointers stand
@@ -235,10 +237,10 @@ At `PreToolUse` it adds an `in-turn` hint after every two read-only lookups in a
 `Grep`, `Glob`, and Bash reads such as `rg`, `sed -n`, `cat`, `git status` or `claude-code graph`, after any leading
 `cd <dir> &&`; a Bash call that chains commands with `&&`, `;` or a newline is already a batch and does not
 count); a goroutine call (`run_goroutines`, `ctx_batch`, `run_script`, `agents dispatch`) resets the count,
-and the hint only advises. A lookup whose message sent other calls with it (read from the transcript by `tool_use_id`)
-brings no hint. In interactive Claude Code sessions, the always-on `mods/dag-flow` mod watches
-`run_goroutines` and `ctx_batch` to draw the goroutines in flight above the prompt and registers `/dag` and
-`/ultra-rotate`.
+and the hint only advises. A lookup sent beside others brings no
+hint: the transcript shows its message sent several calls, or, when this call is not written there yet, an earlier call
+still has no result. In interactive Claude Code sessions, the always-on `mods/dag-flow` mod watches `run_goroutines` and
+`ctx_batch` to draw the goroutines in flight above the prompt and registers `/dag` and `/ultra-rotate`.
 
 ## `remember` module (`internal/hooks/remember`)
 

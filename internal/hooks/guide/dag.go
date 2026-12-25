@@ -271,40 +271,54 @@ func (h *handler) preToolDagGuidance(in event.HookInput) string {
 // batchTail is how much of the transcript's end is searched for the message that sent a call.
 const batchTail = 256 << 10
 
-// sentInBatch reports that the message holding this call sent others with it, so the agent already works in parallel.
+// transcriptRow is the part of a transcript line that tells which message sent a tool call and which calls returned.
+type transcriptRow struct {
+	Message struct {
+		ID      string          `json:"id"`
+		Content json.RawMessage `json:"content"`
+	} `json:"message"`
+}
+
+type transcriptBlock struct {
+	Type      string `json:"type"`
+	ID        string `json:"id"`
+	ToolUseID string `json:"tool_use_id"`
+}
+
+// sentInBatch reports a call sent beside others: its message holds several, or an earlier call has no result yet.
 func sentInBatch(in event.HookInput) bool {
 	path := cmp.Or(in.AgentTranscriptPath, in.TranscriptPath)
 	if path == "" || in.ToolUseID == "" {
 		return false
 	}
-	calls, sender := map[string]int{}, ""
+	calls, pending, sender := map[string]int{}, map[string]bool{}, ""
 	for line := range strings.SplitSeq(fsx.Tail(path, batchTail), "\n") {
-		if !strings.Contains(line, `"tool_use"`) {
+		if !strings.Contains(line, `"tool_use`) && !strings.Contains(line, `"tool_result"`) {
 			continue
 		}
-		var row struct {
-			Message struct {
-				ID      string `json:"id"`
-				Content []struct {
-					Type string `json:"type"`
-					ID   string `json:"id"`
-				} `json:"content"`
-			} `json:"message"`
-		}
-		if json.Unmarshal([]byte(line), &row) != nil {
+		var row transcriptRow
+		var blocks []transcriptBlock
+		if json.Unmarshal([]byte(line), &row) != nil || json.Unmarshal(row.Message.Content, &blocks) != nil {
 			continue
 		}
-		for _, block := range row.Message.Content {
-			if block.Type != "tool_use" {
-				continue
-			}
-			calls[row.Message.ID]++
-			if block.ID == in.ToolUseID {
-				sender = row.Message.ID
+		for _, block := range blocks {
+			switch block.Type {
+			case "tool_use":
+				calls[row.Message.ID]++
+				pending[block.ID] = true
+				if block.ID == in.ToolUseID {
+					sender = row.Message.ID
+				}
+			case "tool_result":
+				delete(pending, block.ToolUseID)
 			}
 		}
 	}
-	return sender != "" && calls[sender] > 1
+	delete(pending, in.ToolUseID)
+	if sender == "" {
+		return len(pending) > 0
+	}
+	return calls[sender] > 1
 }
 
 func withDagTurnLock(path string, fn func() error) error {

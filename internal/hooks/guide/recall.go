@@ -32,6 +32,11 @@ const ModuleName = "guide"
 // forwarders run one relaying turn (the vendor wrappers) or only scout (Explore): a recall on their brief is wasted.
 var forwarders = map[string]bool{"codex": true, "copilot": true, "gemini": true, "opencode": true, "Explore": true}
 
+// loadsCore marks hosts that load every core rule but send no InstructionsLoaded event to say so, as Claude does.
+var loadsCore = map[route.AgentID]bool{
+	route.AgentCodex: true, route.AgentCopilot: true, route.AgentGemini: true, route.AgentOpencode: true,
+}
+
 // promptFloor leaves weak word matches out of every prompt recall when no Jev client judges the hits.
 const promptFloor = 7
 
@@ -221,6 +226,7 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	}
 	defer func() { _ = idx.Close() }()
 
+	req.Exclude = append(req.Exclude, h.hostCore(ctx, idx, in, window)...)
 	res, err := idx.Select(ctx, req)
 	if err == nil && in.Event == event.PreToolUse {
 		res.Hits = mapped(res.Hits)
@@ -242,6 +248,19 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 		}
 	}
 	return withExtraGuidance(h.renderDecision(in, window, unseenPaths, res, promoted), extra, h.maxBytes), nil
+}
+
+// hostCore records the core tier as loaded in the window and returns it; the window's later tool calls skip it too.
+func (h *handler) hostCore(ctx context.Context, idx *instruction.Index, in event.HookInput, window string) []instruction.SectionID {
+	if !loadsCore[h.host] {
+		return nil
+	}
+	ids, err := idx.CoreIDs(ctx, in.CWD)
+	if err != nil {
+		return nil
+	}
+	_ = instruction.RecordLoaded(h.stateDir, window, ids)
+	return ids
 }
 
 func joinGuideBlocks(parts ...string) string {
