@@ -106,7 +106,9 @@ When `claude-code databricks login` or background token acquisition fails, check
    `https://<workspace host>/oidc/.well-known/oauth-authorization-server`. HTTP `404` returns `ErrOAuthNotSupported`
    (U2M OAuth is disabled on that workspace; use `m2m` or `pat`). Transient network/`5xx` errors fall back to
    `/oidc/v1/authorize` and `/oidc/v1/token`. If `u2m.group_id` is configured, `assume_group` is appended and the
-   callback `iss` parameter is verified against `<workspace host>`.
+   callback `iss` parameter is verified against `<workspace host>`. If `u2m.login_hint` is configured (the account's
+   sign-in name, on the provider's `auth.u2m` for every workspace or on one profile's), `login_hint` is appended so a
+   browser signed in to several accounts pre-selects that one and shows no account picker.
 2. **Callback port fallback (`8020..8040`):** when `--port` (or `RedirectPort`) is unset, the local PKCE listener binds
    the first free TCP port in `8020..8040` and passes that exact port to the local browser opener or Tailscale
    `OpenURLForward` (`-R <port>:127.0.0.1:<port>`). Pre-channel constant-time CSRF `state` verification ignores stray

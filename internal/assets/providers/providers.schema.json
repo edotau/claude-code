@@ -177,6 +177,9 @@
                   "group_id": {
                     "type": "string"
                   },
+                  "login_hint": {
+                    "type": "string"
+                  },
                   "redirect_port": {
                     "type": "integer"
                   },
@@ -474,6 +477,9 @@
                           "type": "string"
                         },
                         "group_id": {
+                          "type": "string"
+                        },
+                        "login_hint": {
                           "type": "string"
                         },
                         "redirect_port": {

@@ -418,6 +418,7 @@ func buildU2MCredential(
 	if existing.AuthSpec.U2M != nil {
 		u2m.ClientID = cmp.Or(strings.TrimSpace(existing.AuthSpec.U2M.ClientID), u2m.ClientID)
 		u2m.GroupID = existing.AuthSpec.U2M.GroupID
+		u2m.LoginHint = existing.AuthSpec.U2M.LoginHint
 		u2m.RedirectPort = existing.AuthSpec.U2M.RedirectPort
 		u2m.Scopes = slices.Clone(existing.AuthSpec.U2M.Scopes)
 		u2m.Disabled = existing.AuthSpec.U2M.Disabled

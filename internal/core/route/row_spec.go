@@ -74,6 +74,7 @@ type U2MCredentialSpec struct {
 	ClientID     string   `json:"client_id,omitempty"`
 	SecretRef    string   `json:"secret_ref,omitempty"`
 	GroupID      string   `json:"group_id,omitempty"`
+	LoginHint    string   `json:"login_hint,omitempty"`
 	RedirectPort int      `json:"redirect_port,omitempty"`
 	Scopes       []string `json:"scopes,omitempty"`
 	Disabled     bool     `json:"disabled,omitempty"`
@@ -91,6 +92,7 @@ func (u U2MCredentialSpec) Merge(over U2MCredentialSpec) U2MCredentialSpec {
 	out.ClientID = cmp.Or(over.ClientID, out.ClientID)
 	out.SecretRef = cmp.Or(over.SecretRef, out.SecretRef)
 	out.GroupID = cmp.Or(over.GroupID, out.GroupID)
+	out.LoginHint = cmp.Or(over.LoginHint, out.LoginHint)
 	if over.RedirectPort != 0 {
 		out.RedirectPort = over.RedirectPort
 	}
@@ -103,7 +105,7 @@ func (u U2MCredentialSpec) Merge(over U2MCredentialSpec) U2MCredentialSpec {
 
 // IsZero reports whether every field of u is empty.
 func (u U2MCredentialSpec) IsZero() bool {
-	return u.ClientID == "" && u.SecretRef == "" && u.GroupID == "" &&
+	return u.ClientID == "" && u.SecretRef == "" && u.GroupID == "" && u.LoginHint == "" &&
 		u.RedirectPort == 0 && len(u.Scopes) == 0 && !u.Disabled
 }
 

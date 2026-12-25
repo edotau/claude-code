@@ -62,6 +62,7 @@ type OAuthConfig struct {
 	ClientID     string
 	Scopes       []string
 	GroupID      string
+	LoginHint    string
 	Host         string
 	RedirectPort int
 	ExplicitPort bool
@@ -326,6 +327,9 @@ func applyTypedU2M(cfg OAuthConfig, u2m *route.U2MCredentialSpec) OAuthConfig {
 	if gid := strings.TrimSpace(u2m.GroupID); gid != "" {
 		cfg.GroupID = gid
 	}
+	if hint := strings.TrimSpace(u2m.LoginHint); hint != "" {
+		cfg.LoginHint = hint
+	}
 	return cfg
 }
 
@@ -396,6 +400,9 @@ func buildAuthorizeURL(cfg OAuthConfig, redirect, state string, pkce PKCE) strin
 	}
 	if cfg.GroupID != "" {
 		query.Set("assume_group", cfg.GroupID)
+	}
+	if cfg.LoginHint != "" {
+		query.Set("login_hint", cfg.LoginHint)
 	}
 	return cfg.AuthURL + "?" + query.Encode()
 }
