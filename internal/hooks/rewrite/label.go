@@ -23,6 +23,8 @@ import (
 const (
 	agentClipMax    = 32
 	jevRosterBudget = 350 * time.Millisecond
+	jevRosterRest   = 5 * time.Minute
+	jevRosterMark   = "jev-roster.rest"
 )
 
 type routingSnapshot struct {
@@ -132,7 +134,7 @@ func jevRosterAdvisory(ctx context.Context, stateDir, subagent, prompt string) s
 		return ""
 	}
 	ep, active, _ := proc.JevGuard(stateDir, "agent-routing")
-	if !active {
+	if !active || rosterResting(stateDir) {
 		return ""
 	}
 	v, err := classify.ClassifyAgent(ctx, ep, jevRosterBudget, classify.AgentRequest{
@@ -140,7 +142,11 @@ func jevRosterAdvisory(ctx context.Context, stateDir, subagent, prompt string) s
 		Table:     classify.OpenSemanticTable(stateDir),
 		AgentsDir: filepath.Join(paths.ConfigDir(), "agents"),
 	})
-	if err != nil || !v.Advisory || strings.EqualFold(v.AgentType, "claude") {
+	if err != nil {
+		_ = os.WriteFile(filepath.Join(stateDir, jevRosterMark), []byte("\n"), 0o600)
+		return ""
+	}
+	if !v.Advisory || strings.EqualFold(v.AgentType, "claude") {
 		return ""
 	}
 	return fmt.Sprintf("roster advisory (jev beta): task matches agents/%s.md (p=%.2f); consider subagent_type %q",
@@ -489,4 +495,10 @@ func hasPrefixAny(prefix string, vals ...string) bool {
 		}
 	}
 	return false
+}
+
+// rosterResting reports a roster question that failed or ran out of time less than jevRosterRest ago.
+func rosterResting(stateDir string) bool {
+	info, err := os.Stat(filepath.Join(stateDir, jevRosterMark))
+	return err == nil && time.Since(info.ModTime()).Abs() < jevRosterRest
 }

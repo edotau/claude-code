@@ -209,6 +209,9 @@ Under `permission_mode: auto` it advises once per window via `additionalContext`
 `dispatch-spawn` mod then shows the served id as a row under the subagent, from `.hookd --served-model` (an Agent
 `PreToolUse` payload on stdin; prints the id the description lacks, or nothing).
 
+With the `agent-routing` Jev opt-in, a `claude` or `general-purpose` call also asks Jev for a roster hint, for at most
+350 ms. A question that fails or runs out of time rests the check for five minutes (`state/jev-roster.rest`).
+
 ## `guide` module (`internal/hooks/guide`)
 
 `guide` offers a section at most once per context window (the session, or one subagent in it) and never one the host
