@@ -422,6 +422,7 @@ func typecheckMods(ctx context.Context, dir string) error {
 	defer cancel()
 	cmd := exec.CommandContext(tctx, tsc, "--noEmit", "-p", dir)
 	cmd.Dir = dir
+	cmd.Env = host.ToolEnv(home)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return errors.New("tsc --noEmit -p mods: " + strings.TrimSpace(string(out)))

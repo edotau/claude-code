@@ -310,7 +310,7 @@ flowchart TB
   L_dispatch -->|4| L_provider
   L_dispatch -->|6| L_store
   L_dispatch -->|209| L_core
-  L_dispatch -->|106| L_platform
+  L_dispatch -->|107| L_platform
   L_workflow -->|15| L_tools
   L_workflow -->|2| L_observe
   L_workflow -->|2| L_store

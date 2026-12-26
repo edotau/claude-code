@@ -14,6 +14,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/host"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/codegraph"
@@ -375,7 +376,8 @@ func runCmdCheck(ctx context.Context, name, dir, bin string, args ...string) Ver
 
 func execInDir(ctx context.Context, dir, bin string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Dir = dir
+	home, _ := os.UserHomeDir()
+	cmd.Dir, cmd.Env = dir, host.ToolEnv(home)
 	raw, err := cmd.CombinedOutput()
 	return string(raw), err
 }

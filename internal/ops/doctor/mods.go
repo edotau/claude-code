@@ -124,7 +124,7 @@ func modsTool(ctx context.Context, dir, name string, args []string, after string
 	if bin == "" {
 		return finding(StatusSkip, name+" not installed; check not run", "", host.FixHint(name))
 	}
-	res, err := proc.Run(ctx, proc.Spec{Dir: dir, Name: bin, Args: args})
+	res, err := proc.Run(ctx, proc.Spec{Dir: dir, Name: bin, Args: args, Env: host.ToolEnv(UserHome())})
 	text := string(res.Stdout) + string(res.Stderr)
 	label := name
 	if len(args) > 0 {

@@ -70,6 +70,15 @@ func ServicePath(home string) string {
 	return strings.Join(StandardBinDirs(home), string(os.PathListSeparator))
 }
 
+// ToolEnv is this process's environment with StandardBinDirs after PATH, so a script tool finds its interpreter.
+func ToolEnv(home string) []string {
+	path := ServicePath(home)
+	if cur := os.Getenv("PATH"); cur != "" {
+		path = cur + string(os.PathListSeparator) + path
+	}
+	return append(os.Environ(), "PATH="+path)
+}
+
 // ResolveTool finds an executable on PATH or in standard OS/user bin directories.
 func ResolveTool(name string) (path string, onPath bool) {
 	home, _ := os.UserHomeDir()
