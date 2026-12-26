@@ -443,7 +443,27 @@ func copilotModelID(model string) string {
 func copilotLaunch(w wiring, t Target, parent []string) wiring {
 	w.vars = append(w.vars, envVar{"COPILOT_HOME", cmp.Or(envLookup(parent, "COPILOT_HOME"), paths.CopilotHome())})
 	w.flags = dropPassedFlags(w.flags, t.Args, "--model", "--reasoning-effort")
+	if copilotPicksModel(w, t.Args) {
+		w.flags = dropPassedFlags(w.flags, []string{"--reasoning-effort"}, "--reasoning-effort")
+	}
 	return w
+}
+
+// copilotPicksModel reports a launch on Copilot's "auto" model, its default, which refuses --reasoning-effort.
+func copilotPicksModel(w wiring, args []string) bool {
+	if slices.ContainsFunc(w.vars, func(v envVar) bool { return v.name == "COPILOT_MODEL" }) {
+		return false
+	}
+	model := "auto"
+	all := slices.Concat(w.flags, args)
+	for i, arg := range all {
+		if v, ok := strings.CutPrefix(arg, "--model="); ok {
+			model = v
+		} else if arg == "--model" && i+1 < len(all) {
+			model = all[i+1]
+		}
+	}
+	return model == "auto"
 }
 
 // codexLaunch drops the wiring's -m when the caller names a model and opens codex's tool-shell env to the harness env.
