@@ -76,6 +76,10 @@ func runVendorLauncher(ctx context.Context, name string, v vendorLauncher, args 
 	if v.agent == route.AgentCodex && len(args) >= 2 && args[0] == "--unified-host" && args[1] == "--" {
 		return runUnifiedCodexHost(ctx, native, args[2:], streams)
 	}
+	if v.agent == route.AgentGemini && strings.TrimSpace(os.Getenv(hostProviderEnv)) == unifiedHostProvider {
+		_ = os.Unsetenv(hostProviderEnv)
+		return runUnifiedAgyHost(ctx, native, args, streams)
+	}
 	args = hostProviderArgs(v, args)
 	if lf, rest, ok, err := takeHostRoute(args); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code %s: %v\n", name, err)

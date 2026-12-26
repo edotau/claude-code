@@ -132,6 +132,13 @@ default instances keep running on each vendor's own login and model list. The `d
 while the Databricks provider has an enabled profile. OpenCode 2.4.4's `serve` registered no provider from inline or
 file config, so the OpenCode entry point needs 2.5.1 or later.
 
+To keep Google and Databricks models in one Antigravity tab, set `CLAUDE_CODE_HOST_PROVIDER=unified` on the built-in
+instance and keep its **Google account** sign-in. The launcher (`internal/gateway/agy_unified.go`) then runs two
+`agy acp` processes behind one connection, because a gateway makes a whole `agy` process ignore the Google sign-in.
+Databricks models join the list as `databricks-gemini-*`. Picking a model from the other side closes the conversation
+there and resumes it from the store both processes share, so its history carries over; `--process-per-session` keeps a
+resumed one from reading an older copy in memory. Without a working Databricks route only the Google models are listed.
+
 For Qwen Code on the local models, install it once (`npm install -g @qwen-code/qwen-code`) and rerun
 `claude-code agents sync`. In T3, open Settings > Providers > Qwen Code, turn the instance on, set **Executable
 override** to `~/.claude/bin/host/magnitude/qwen` and leave **Authentication method** empty. T3 keeps its own

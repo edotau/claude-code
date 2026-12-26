@@ -23,7 +23,7 @@ func miseShims() string {
 	return filepath.Join(home, ".local", "share", "mise", "shims")
 }
 
-// NativeBinary finds the vendor's own name on PATH, then in mise, skipping <config dir>/bin, skipDirs and harness shims.
+// NativeBinary finds the vendor's name on PATH, then in mise, skipping <config dir>/bin, skipDirs and harness shims.
 func NativeBinary(name string, skipDirs ...string) string {
 	binDir := filepath.Join(ConfigDir(), "bin")
 	skip := map[string]bool{binDir: true}

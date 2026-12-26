@@ -276,7 +276,7 @@ flowchart TB
   L_main -->|1| L_cli
   L_cli -->|27| L_ops
   L_cli -->|15| L_hooks
-  L_cli -->|92| L_dispatch
+  L_cli -->|93| L_dispatch
   L_cli -->|14| L_workflow
   L_cli -->|28| L_driver
   L_cli -->|90| L_tools
@@ -284,7 +284,7 @@ flowchart TB
   L_cli -->|116| L_provider
   L_cli -->|5| L_observe
   L_cli -->|31| L_store
-  L_cli -->|225| L_core
+  L_cli -->|226| L_core
   L_cli -->|220| L_platform
   L_ops -->|3| L_hooks
   L_ops -->|5| L_dispatch
