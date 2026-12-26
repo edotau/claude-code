@@ -14,7 +14,16 @@ const ShimExec = `exec "$cc" `
 // shimMaxBytes is larger than any shim install writes; vendor binaries at the same paths run to hundreds of MB.
 const shimMaxBytes = 4096
 
-// NativeBinary finds name on PATH as its vendor installed it, skipping <config dir>/bin, skipDirs and harness shims.
+// miseShims is where mise puts its tools; a shell without mise's activation, such as ssh, has it nowhere on PATH.
+func miseShims() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".local", "share", "mise", "shims")
+}
+
+// NativeBinary finds the vendor's own name on PATH, then in mise, skipping <config dir>/bin, skipDirs and harness shims.
 func NativeBinary(name string, skipDirs ...string) string {
 	binDir := filepath.Join(ConfigDir(), "bin")
 	skip := map[string]bool{binDir: true}
@@ -24,7 +33,7 @@ func NativeBinary(name string, skipDirs ...string) string {
 		}
 	}
 	shims := []string{filepath.Join(binDir, name)}
-	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+	for _, dir := range append(filepath.SplitList(os.Getenv("PATH")), miseShims()) {
 		if !filepath.IsAbs(dir) || skip[filepath.Clean(dir)] {
 			continue
 		}
