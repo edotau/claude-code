@@ -114,6 +114,12 @@ func checkDecisionStability(ctx context.Context, client *jev.Client, reg *jev.Re
 	if err != nil {
 		return finding(StatusWarn, "System One baseline probe failed", err.Error(), "")
 	}
+	first := time.Since(start)
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < first*5/4 {
+		return finding(StatusSkip,
+			fmt.Sprintf("System One answered in %dms; option order not checked: too slow for a second probe in the time limit",
+				first.Milliseconds()), "", "")
+	}
 	resp2, err := client.Ask(ctx, jev.Request{State: state, Questions: permQs})
 	if err != nil {
 		return finding(StatusWarn, "System One permuted probe failed", err.Error(), "")
