@@ -40,6 +40,12 @@ var opencodePlugin []byte
 //go:embed science/science.toml
 var scienceConfig []byte
 
+//go:embed t3/defaults.json
+var t3Defaults []byte
+
+//go:embed t3/antigravity-monokai.json
+var t3Theme []byte
+
 // files holds the same documents as a tree for callers that walk by path.
 //
 //go:embed providers models routing prices decisions
@@ -56,6 +62,12 @@ func RoutingDefaults() []byte { return clone(routingDefaults) }
 
 // PriceDefaults returns a copy of the built-in effective-dated price rows (prices/defaults.json).
 func PriceDefaults() []byte { return clone(priceDefaults) }
+
+// T3Defaults returns a copy of the T3 Code providers, theme name and appearance (t3/defaults.json).
+func T3Defaults() []byte { return clone(t3Defaults) }
+
+// T3Theme returns a copy of the T3 Code theme file the defaults name (t3/antigravity-monokai.json).
+func T3Theme() []byte { return clone(t3Theme) }
 
 // DecisionDefaults returns a copy of the built-in System One decision contracts (decisions/defaults.json).
 func DecisionDefaults() []byte { return clone(decisionDefaults) }

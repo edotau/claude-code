@@ -1,0 +1,141 @@
+{
+  "schema": 1,
+  "theme": "antigravity-monokai",
+  "appearance": {
+    "fontFamilyCode": "Menlo, \"Google Sans Code\", ui-monospace, SFMono-Regular, Monaco, Consolas, monospace",
+    "fontFamilyTerminal": "Menlo",
+    "fontSizeInterface": 14,
+    "fontSizeTerminal": 13,
+    "appearanceContrast": 200,
+    "glassOpacity": 100,
+    "boringSidebarEnabled": true,
+    "environmentIdentificationMode": "none",
+    "wordWrap": false
+  },
+  "providers": [
+    {
+      "id": "claudeAgent",
+      "instance": {
+        "driver": "claudeAgent",
+        "usageAccess": "allowed",
+        "config": {
+          "customModels": [
+            {
+              "slug": "databricks-claude-sonnet-5-5",
+              "name": "databricks-claude-sonnet-5-5"
+            },
+            {
+              "slug": "databricks-claude-sonnet-5",
+              "name": "databricks-claude-sonnet-5"
+            },
+            {
+              "slug": "databricks-claude-sonnet-4-6",
+              "name": "databricks-claude-sonnet-4-6"
+            },
+            {
+              "slug": "databricks-claude-opus-5-5",
+              "name": "databricks-claude-opus-5-5"
+            },
+            {
+              "slug": "databricks-claude-opus-5",
+              "name": "databricks-claude-opus-5"
+            },
+            {
+              "slug": "databricks-claude-opus-4-8",
+              "name": "databricks-claude-opus-4-8"
+            },
+            {
+              "slug": "databricks-claude-opus-4-7",
+              "name": "databricks-claude-opus-4-7"
+            },
+            {
+              "slug": "databricks-claude-haiku-5-5",
+              "name": "databricks-claude-haiku-5-5"
+            },
+            {
+              "slug": "databricks-claude-haiku-4-5",
+              "name": "databricks-claude-haiku-4-5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "codex",
+      "entry": "codex-unified",
+      "path_key": "binaryPath",
+      "instance": {
+        "driver": "codex",
+        "enabled": true,
+        "usageAccess": "allowed"
+      }
+    },
+    {
+      "id": "opencode",
+      "entry": "databricks/opencode",
+      "path_key": "binaryPath",
+      "instance": {
+        "driver": "opencode",
+        "displayName": "OpenCode",
+        "enabled": true,
+        "usageAccess": "allowed"
+      }
+    },
+    {
+      "id": "antigravity",
+      "entry": "databricks/agy",
+      "path_key": "",
+      "instance": {
+        "driver": "antigravity",
+        "environment": [
+          {
+            "name": "CLAUDE_CODE_HOST_PROVIDER",
+            "value": "unified",
+            "sensitive": false
+          }
+        ],
+        "enabled": true,
+        "usageAccess": "allowed"
+      }
+    },
+    {
+      "id": "pi",
+      "instance": {
+        "driver": "pi",
+        "displayName": "Pi",
+        "enabled": true,
+        "usageAccess": "allowed"
+      }
+    },
+    {
+      "id": "acpRegistry_github_copilot",
+      "entry": "copilot-*",
+      "path_key": "commandPath",
+      "instance": {
+        "driver": "acpRegistry",
+        "displayName": "GitHub Copilot",
+        "enabled": true,
+        "config": {
+          "agentId": "github-copilot-cli",
+          "distribution": "auto",
+          "registryIconUrl": "https://cdn.agentclientprotocol.com/registry/v1/latest/github-copilot-cli.svg"
+        }
+      }
+    },
+    {
+      "id": "acpRegistry_qwen_code",
+      "entry": "magnitude/qwen",
+      "path_key": "commandPath",
+      "instance": {
+        "driver": "acpRegistry",
+        "displayName": "Qwen Code · Local",
+        "enabled": true,
+        "config": {
+          "agentId": "qwen-code",
+          "distribution": "auto",
+          "registryIconUrl": "https://cdn.agentclientprotocol.com/registry/v1/latest/qwen-code.svg"
+        }
+      }
+    }
+  ]
+}

@@ -68,7 +68,8 @@ env: <resolved home and config directories>
    keeping the instance's login, model, arguments and routing choices. The planner assumes no provider-settings API.
 4. Reconnect MCP or start a fresh session. Verify `initialize`, `tools/list` and one read-only harness tool.
 
-Never edit T3's `settings.json` to apply this plan. Repeated registration should leave an already matching entry
+`claude-code configure t3 --apply` does steps 2 and 3 through T3's server ([setup](setup.md)). Never edit T3's
+`settings.json` to apply this plan. Repeated registration should leave an already matching entry
 alone. The planner does not inspect T3's private settings or certify the selection of a particular instance.
 
 Native launchers preserve each protocol: Codex `app-server`, OpenCode `serve`, Claude CLI flags and Pi runner RPC.

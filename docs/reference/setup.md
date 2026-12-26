@@ -38,6 +38,34 @@ make bootstrap
 For fast day-to-day rebuilds without re-running editor/daemon setup, use `make install` or `make build`. Both build
 committed `HEAD`; commit first, or use `make compile` to build uncommitted edits into `bin/`.
 
+## A new machine, set up like one you have
+
+One command takes a machine with nothing but `git`, `make`, `curl` (and Homebrew on macOS) to the setup of another one:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/edotau/claude-code/main/bootstrap.sh | bash -s -- --apps --from <machine>
+```
+
+`<machine>` is an ssh name this machine reaches with a key (`ssh-copy-id <machine>` once). A re-run converges, so the
+same command repairs a setup. Each part also works alone:
+
+| Part | What it does |
+| --- | --- |
+| core (always) | checkout, Go toolchain, `PATH`, `make install`, `doctor` |
+| `--apps` | `make deps`, then the missing agent CLIs (`claude`, `codex`, `copilot`, `agy`, `opencode`) and T3 Code; Homebrew on macOS, the vendors' installers or npm on Linux |
+| `--from` secrets | the vault entries whose names match `CLAUDE_CODE_BOOTSTRAP_SECRETS` (default: Databricks service principals, `ANTHROPIC_API_KEY`, `TAVILY_API_KEY`) and are not here yet; Tailscale is not needed |
+| `--from` providers | the Databricks and GitHub provider rows and `pool=databricks fallback=pool`, only where this machine has none |
+| `--from` GitHub | `gh` sign-in for the account each GitHub profile names; the active `gh` account stays as it was |
+| T3 Code | `claude-code configure t3 --apply` |
+
+Secrets go from vault to vault, or keychain to keychain, over ssh; none is in the repository or printed. The run ends with
+a list of what only you can do: each agent's own sign-in, your Databricks user sign-in (its refresh token is not copied,
+because two machines rotating one token sign each other out), and anything that failed to install.
+
+`claude-code configure t3` prints what T3 Code has against `internal/assets/t3/defaults.json`; `--apply` writes it through
+T3's own server with a five-minute token that it revokes. Settings the file does not name are kept, and a provider whose
+launcher is missing is skipped. T3 must be open for providers, tools and theme, and closed for fonts and layout.
+
 ## Other Claude Code Surfaces
 
 A session the launcher does not start (desktop app, ssh, cloud) gets everything from `settings.json`: install writes

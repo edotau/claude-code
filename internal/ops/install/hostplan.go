@@ -21,7 +21,7 @@ func HostAdapters() []HostAdapter {
 		{ID: "t3", Name: "T3 Code", RegistrationAPI: "t3_mcp_server_update", ProviderPaths: true,
 			Registration: "Use the supported MCP API with name=mcp.name and server={command,args,env,enabled:true}. " +
 				"Select the intended environment/project scope. Inspect the existing harness entry first; retain foreign " +
-				"settings and secret references. Do not edit T3 settings.json."},
+				"settings and secret references. claude-code configure t3 --apply does this. Do not edit T3 settings.json."},
 		{ID: "mcp", Name: "Generic MCP host",
 			Registration: "Map the canonical stdio MCP spec through the host's documented API or settings UI. " +
 				"Discover its schema and scope first; merge only the harness entry and retain foreign settings and secrets."},

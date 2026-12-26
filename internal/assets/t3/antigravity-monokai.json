@@ -1,0 +1,387 @@
+{
+  "version": 1,
+  "name": "Antigravity Monokai",
+  "appearance": "dark",
+  "canvas": "#300a24",
+  "accent": "#75715e",
+  "colors": {
+    "accent": "#75715e",
+    "accentForeground": "#f8f8f2",
+    "accentSurface": "#442039",
+    "accentSurfaceForeground": "#f8f8f2",
+    "border": "#4a283f",
+    "canvas": "#300a24",
+    "chrome": "#300a24",
+    "codeBackground": "#24071b",
+    "codeForeground": "#f8f8f2",
+    "error": "#de5555",
+    "errorForeground": "#f28b82",
+    "errorSurface": "#4a1525",
+    "focus": "#99947c",
+    "iconMuted": "#a899a3",
+    "input": "#523047",
+    "messageAction": "#75715e",
+    "messageActionForeground": "#f8f8f2",
+    "messageActionHover": "#88846f",
+    "messageForeground": "#f8f8f2",
+    "messageSurface": "#3f1c34",
+    "muted": "#38142d",
+    "mutedForeground": "#b5a6af",
+    "placeholder": "#8e7b87",
+    "searchMatchActiveBackground": "#e6db74",
+    "searchMatchActiveForeground": "#1e1f1c",
+    "searchMatchBackground": "#75715e",
+    "searchMatchForeground": "#f8f8f2",
+    "secondary": "#48233c",
+    "secondaryForeground": "#e6dfe3",
+    "secondaryLabel": "#a899a3",
+    "sidebar": "#300a24",
+    "sidebarBorder": "#6e6e6e",
+    "sidebarControlSurface": "#38142d",
+    "sidebarForeground": "#f8f8f2",
+    "sidebarMutedForeground": "#b5a6af",
+    "sidebarRowActive": "#4a223b",
+    "sidebarRowHover": "#3d1a32",
+    "sidebarRowSelected": "#4d2c43",
+    "surface": "#3a172f",
+    "surfaceOverlay": "#300a24",
+    "surfaceRaised": "#3f1c34",
+    "terminalBackground": "#300a24",
+    "terminalCursor": "#c0c0c0",
+    "terminalForeground": "#c0c0c0",
+    "terminalScrollbar": "#5f5961",
+    "terminalScrollbarHover": "#808080",
+    "terminalSelection": "#5f5961",
+    "text": "#f2f0f2",
+    "textMuted": "#b5a6af",
+    "toolbar": "#300a24",
+    "toolbarBorder": "#6e6e6e",
+    "toolbarControl": "#38142d",
+    "toolbarControlForeground": "#f2f0f2",
+    "toolbarControlHover": "#48233c",
+    "update": "#6a9fcb",
+    "updateForeground": "#6a9fcb",
+    "updateSurface": "#252c44",
+    "warning": "#f3c949",
+    "warningForeground": "#f3c949",
+    "warningSurface": "#4a3c1f"
+  },
+  "css": ":root, .dark {\n  --surface-grain: none !important;\n  --sidebar-width: 256px !important;\n  --chat-content-max-width: 48rem;\n  --font-sans: \"Google Sans Flex\", \"Google Sans\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif;\n  --font-mono: Menlo, \"Google Sans Code\", ui-monospace, \"SF Mono\", SFMono-Regular, Monaco, Consolas, \"Liberation Mono\", monospace;\n  --info-foreground: #6a9fcb;\n  --diff-addition: #7aae66;\n  --diff-addition-foreground: #a6e22e;\n  --diff-deletion: #de5555;\n  --diff-deletion-foreground: #f92672;\n  --diffs-addition-color-override: #a6e22e;\n  --diffs-deletion-color-override: #f92672;\n  --app-scrollbar-thumb: rgba(255, 255, 255, 0.18);\n  --app-scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);\n}\n\n/* Flat #300a24 workbench surfaces with #6e6e6e structural pane borders */\nbody,\n[data-workspace-area=\"conversation\"],\n[data-settings-page-scroll],\n[data-slot=\"sidebar\"],\n[data-slot=\"sidebar-inner\"],\n[data-chat-header],\n[data-thread-terminal-drawer] {\n  background-color: #300a24 !important;\n  background-image: none !important;\n}\n\n[data-slot=\"sidebar\"] {\n  border-right: 1px solid #6e6e6e !important;\n}\n\n[data-chat-header] {\n  border-bottom: 1px solid #6e6e6e !important;\n}\n\n[data-thread-terminal-drawer] {\n  border-top: 1px solid #6e6e6e !important;\n}\n\n[data-slot=\"dialog-popup\"],\n[data-slot=\"popover-popup\"],\n[data-slot=\"menu-popup\"],\n[data-slot=\"tooltip-popup\"] {\n  background-color: #300a24 !important;\n  color: #f2f0f2 !important;\n  border: 1px solid #6e6e6e !important;\n  border-radius: 6px !important;\n}\n\n[data-slot=\"input\"],\n[data-slot=\"select-trigger\"] {\n  background-color: #300a24 !important;\n  border: 1px solid #6e6e6e !important;\n  border-radius: 6px !important;\n  color: #f2f0f2 !important;\n}\n\n/* Antigravity Jetski chat conversation styling */\n[data-thread-item] {\n  border-radius: 6px !important;\n}\n\n[data-user-message-bubble] {\n  background-color: #3f1c34 !important;\n  color: #f2f0f2 !important;\n  border: 1px solid rgba(255, 255, 255, 0.1) !important;\n  border-radius: 10px !important;\n}\n\n[data-slot=\"composer-host\"] {\n  background-color: #38142d !important;\n  border: 1px solid #6e6e6e !important;\n  border-radius: 8px !important;\n  box-shadow: none !important;\n}\n\n[data-slot=\"composer-host\"]:focus-within {\n  border-color: #99947c !important;\n  box-shadow: 0 0 0 1px rgba(153, 148, 124, 0.45) !important;\n}\n\n[data-thread-details-card] {\n  background-color: #38142d !important;\n  border: 1px solid rgba(255, 255, 255, 0.1) !important;\n}\n\n/* Clean Antigravity prose typography (no neon headings/bullets or heavy inline wireframe boxes) */\n.chat-markdown {\n  color: #e8e6e8;\n  line-height: 1.6;\n}\n\n.chat-markdown h1,\n.chat-markdown h2,\n.chat-markdown h3,\n.chat-markdown h4,\n.chat-markdown strong {\n  color: #ffffff;\n}\n\n.chat-markdown ul > li::marker,\n.chat-markdown ol > li::marker {\n  color: #9e8f98;\n}\n\n.chat-markdown hr {\n  border-color: rgba(255, 255, 255, 0.1) !important;\n}\n\n.chat-markdown blockquote {\n  border-inline-start-color: rgba(255, 255, 255, 0.22) !important;\n  color: #cfc8cc !important;\n}\n\n.chat-markdown a:not(.chat-markdown-file-link) {\n  color: #6a9fcb !important;\n}\n\n.chat-markdown :not(pre) > code {\n  background-color: rgba(255, 255, 255, 0.08) !important;\n  border: 1px solid transparent !important;\n  border-radius: 4px !important;\n  color: #d7ba7d !important;\n  padding: 0.12em 0.38em !important;\n}\n\n/* Monokai code blocks inside chat */\n.chat-markdown-codeblock {\n  background-color: #24071b !important;\n  border: 1px solid rgba(255, 255, 255, 0.12) !important;\n  border-radius: 8px !important;\n  color: #f8f8f2 !important;\n}\n\n.chat-markdown-codeblock-header {\n  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;\n  padding-bottom: 0.375rem !important;\n}\n\n.chat-markdown-codeblock pre,\n.chat-markdown-codeblock :is(.shiki, .diffs) {\n  background-color: transparent !important;\n  color: #f8f8f2 !important;\n}\n\n/* Monokai syntax palette remap for Shiki pierre-dark tokens */\n.chat-markdown-codeblock span[style*=\"color:#737373\" i],\n.chat-markdown-codeblock span[style*=\"color: #737373\" i] {\n  color: #88846f !important;\n  font-style: italic;\n}\n\n.chat-markdown-codeblock span[style*=\"color:#5ecc71\" i],\n.chat-markdown-codeblock span[style*=\"color: #5ecc71\" i] {\n  color: #e6db74 !important;\n}\n\n.chat-markdown-codeblock span[style*=\"color:#ff678d\" i],\n.chat-markdown-codeblock span[style*=\"color: #ff678d\" i],\n.chat-markdown-codeblock span[style*=\"color:#08c0ef\" i],\n.chat-markdown-codeblock span[style*=\"color: #08c0ef\" i],\n.chat-markdown-codeblock span[style*=\"color:#ff855e\" i],\n.chat-markdown-codeblock span[style*=\"color: #ff855e\" i] {\n  color: #f92672 !important;\n}\n\n.chat-markdown-codeblock span[style*=\"color:#9d6afb\" i],\n.chat-markdown-codeblock span[style*=\"color: #9d6afb\" i],\n.chat-markdown-codeblock span[style*=\"color:#60d199\" i],\n.chat-markdown-codeblock span[style*=\"color: #60d199\" i] {\n  color: #a6e22e !important;\n}\n\n.chat-markdown-codeblock span[style*=\"color:#d568ea\" i],\n.chat-markdown-codeblock span[style*=\"color: #d568ea\" i] {\n  color: #66d9ef !important;\n  font-style: italic;\n}\n\n.chat-markdown-codeblock span[style*=\"color:#69b1ff\" i],\n.chat-markdown-codeblock span[style*=\"color: #69b1ff\" i] {\n  color: #66d9ef !important;\n}\n\n.chat-markdown-codeblock span[style*=\"color:#68cdf2\" i],\n.chat-markdown-codeblock span[style*=\"color: #68cdf2\" i],\n.chat-markdown-codeblock span[style*=\"color:#ffd452\" i],\n.chat-markdown-codeblock span[style*=\"color: #ffd452\" i],\n.chat-markdown-codeblock span[style*=\"color:#64d1db\" i],\n.chat-markdown-codeblock span[style*=\"color: #64d1db\" i],\n.chat-markdown-codeblock span[style*=\"color:#61d5c0\" i],\n.chat-markdown-codeblock span[style*=\"color: #61d5c0\" i] {\n  color: #ae81ff !important;\n}\n\n.chat-markdown-codeblock span[style*=\"color:#a3a3a3\" i],\n.chat-markdown-codeblock span[style*=\"color: #a3a3a3\" i] {\n  color: #fd971f !important;\n  font-style: italic;\n}\n\n.chat-markdown-codeblock span[style*=\"color:#ffab16\" i],\n.chat-markdown-codeblock span[style*=\"color: #ffab16\" i] {\n  color: #fd971f !important;\n}\n\n.chat-markdown-codeblock span[style*=\"color:#ffa359\" i],\n.chat-markdown-codeblock span[style*=\"color: #ffa359\" i],\n.chat-markdown-codeblock span[style*=\"color:#636363\" i],\n.chat-markdown-codeblock span[style*=\"color: #636363\" i],\n.chat-markdown-codeblock span[style*=\"color:#fafafa\" i],\n.chat-markdown-codeblock span[style*=\"color: #fafafa\" i] {\n  color: #f8f8f2 !important;\n}\n\n::-webkit-scrollbar {\n  width: 8px;\n  height: 8px;\n}\n\n::-webkit-scrollbar-thumb {\n  background-color: rgba(255, 255, 255, 0.18);\n  border-radius: 4px;\n}\n\n::-webkit-scrollbar-thumb:hover {\n  background-color: rgba(255, 255, 255, 0.32);\n}",
+  "syntax": {
+    "dark": {
+      "foreground": {
+        "color": "#f8f8f2"
+      },
+      "comment": {
+        "color": "#88846f",
+        "font_style": "italic"
+      },
+      "comment.doc": {
+        "color": "#88846f",
+        "font_style": "italic"
+      },
+      "string": {
+        "color": "#e6db74"
+      },
+      "string.template": {
+        "color": "#e6db74"
+      },
+      "template_string": {
+        "color": "#e6db74"
+      },
+      "string.escape": {
+        "color": "#ae81ff"
+      },
+      "string.regex": {
+        "color": "#ae81ff"
+      },
+      "string.special": {
+        "color": "#ae81ff"
+      },
+      "string.special.symbol": {
+        "color": "#ae81ff"
+      },
+      "number": {
+        "color": "#ae81ff"
+      },
+      "boolean": {
+        "color": "#ae81ff"
+      },
+      "constant": {
+        "color": "#ae81ff"
+      },
+      "constant.css": {
+        "color": "#ae81ff"
+      },
+      "constant.color": {
+        "color": "#ae81ff"
+      },
+      "color": {
+        "color": "#ae81ff"
+      },
+      "unit": {
+        "color": "#f92672"
+      },
+      "number.unit": {
+        "color": "#ae81ff"
+      },
+      "value": {
+        "color": "#ae81ff"
+      },
+      "variant": {
+        "color": "#a6e22e"
+      },
+      "keyword": {
+        "color": "#f92672"
+      },
+      "keyword.declaration": {
+        "color": "#66d9ef",
+        "font_style": "italic"
+      },
+      "keyword.import": {
+        "color": "#f92672"
+      },
+      "keyword.directive": {
+        "color": "#f92672"
+      },
+      "keyword.control.at-rule": {
+        "color": "#f92672"
+      },
+      "keyword.important": {
+        "color": "#f92672"
+      },
+      "at_keyword": {
+        "color": "#f92672"
+      },
+      "preproc": {
+        "color": "#f92672"
+      },
+      "operator": {
+        "color": "#f92672"
+      },
+      "keyword.operator": {
+        "color": "#f92672"
+      },
+      "punctuation.special": {
+        "color": "#f92672"
+      },
+      "function": {
+        "color": "#a6e22e"
+      },
+      "function.method": {
+        "color": "#a6e22e"
+      },
+      "function.method.call": {
+        "color": "#a6e22e"
+      },
+      "method_definition": {
+        "color": "#a6e22e"
+      },
+      "function.call": {
+        "color": "#a6e22e"
+      },
+      "function.special.definition": {
+        "color": "#a6e22e"
+      },
+      "function.builtin": {
+        "color": "#66d9ef"
+      },
+      "type": {
+        "color": "#66d9ef",
+        "font_style": "italic"
+      },
+      "type.builtin": {
+        "color": "#66d9ef",
+        "font_style": "italic"
+      },
+      "type.class": {
+        "color": "#a6e22e"
+      },
+      "constructor": {
+        "color": "#a6e22e"
+      },
+      "enum": {
+        "color": "#a6e22e"
+      },
+      "class": {
+        "color": "#a6e22e"
+      },
+      "class_name": {
+        "color": "#a6e22e"
+      },
+      "selector.class": {
+        "color": "#a6e22e"
+      },
+      "selector.id": {
+        "color": "#a6e22e"
+      },
+      "id_name": {
+        "color": "#a6e22e"
+      },
+      "namespace": {
+        "color": "#a6e22e"
+      },
+      "variable": {
+        "color": "#f8f8f2"
+      },
+      "variable.member": {
+        "color": "#f8f8f2"
+      },
+      "variable.parameter": {
+        "color": "#fd971f",
+        "font_style": "italic"
+      },
+      "variable.special": {
+        "color": "#fd971f"
+      },
+      "variable.builtin": {
+        "color": "#fd971f"
+      },
+      "variable.language": {
+        "color": "#fd971f"
+      },
+      "this": {
+        "color": "#fd971f"
+      },
+      "self": {
+        "color": "#fd971f"
+      },
+      "property": {
+        "color": "#f8f8f2"
+      },
+      "property.object": {
+        "color": "#f8f8f2"
+      },
+      "property_identifier": {
+        "color": "#f8f8f2"
+      },
+      "shorthand_property_identifier": {
+        "color": "#f8f8f2"
+      },
+      "shorthand_property_identifier_pattern": {
+        "color": "#f8f8f2"
+      },
+      "property.css": {
+        "color": "#66d9ef"
+      },
+      "property.definition": {
+        "color": "#66d9ef"
+      },
+      "property_name": {
+        "color": "#f92672"
+      },
+      "punctuation": {
+        "color": "#f8f8f2"
+      },
+      "punctuation.bracket": {
+        "color": "#f8f8f2"
+      },
+      "punctuation.delimiter": {
+        "color": "#f8f8f2"
+      },
+      "punctuation.list_marker": {
+        "color": "#a6e22e"
+      },
+      "tag": {
+        "color": "#f92672"
+      },
+      "tag.jsx": {
+        "color": "#f92672"
+      },
+      "tag.css": {
+        "color": "#f92672"
+      },
+      "tag_name": {
+        "color": "#f92672"
+      },
+      "tag.component": {
+        "color": "#a6e22e"
+      },
+      "selector": {
+        "color": "#f92672"
+      },
+      "attribute": {
+        "color": "#a6e22e"
+      },
+      "attribute.builtin": {
+        "color": "#a6e22e"
+      },
+      "decorator": {
+        "color": "#66d9ef"
+      },
+      "embedded": {
+        "color": "#f8f8f2"
+      },
+      "title": {
+        "color": "#a6e22e",
+        "font_weight": 700
+      },
+      "markup.heading": {
+        "color": "#a6e22e",
+        "font_weight": 700
+      },
+      "emphasis": {
+        "color": "#66d9ef",
+        "font_style": "italic"
+      },
+      "markup.italic": {
+        "color": "#66d9ef",
+        "font_style": "italic"
+      },
+      "emphasis.strong": {
+        "color": "#66d9ef",
+        "font_weight": 700
+      },
+      "markup.bold": {
+        "color": "#66d9ef",
+        "font_weight": 700
+      },
+      "link_uri": {
+        "color": "#e6db74"
+      },
+      "markup.link.url": {
+        "color": "#e6db74"
+      },
+      "link_text": {
+        "color": "#ae81ff"
+      },
+      "markup.link.text": {
+        "color": "#ae81ff"
+      },
+      "text.literal": {
+        "color": "#fd971f"
+      },
+      "markup.raw": {
+        "color": "#fd971f"
+      },
+      "markup.raw.inline": {
+        "color": "#fd971f"
+      },
+      "markup.raw.block": {
+        "color": "#fd971f"
+      },
+      "markup.quote": {
+        "color": "#75715e",
+        "font_style": "italic"
+      },
+      "markup.list": {
+        "color": "#a6e22e"
+      },
+      "markup.list.numbered": {
+        "color": "#a6e22e"
+      },
+      "markup.list.unnumbered": {
+        "color": "#a6e22e"
+      },
+      "diff.plus": {
+        "color": "#a6e22e"
+      },
+      "diff.minus": {
+        "color": "#f92672"
+      },
+      "diff.delta": {
+        "color": "#e6db74"
+      }
+    }
+  }
+}

@@ -75,7 +75,7 @@ claude-code memory graph [--root <dir>]   # sync per-repo map into memory/codegr
 Generated from [internal/assets/layers.toml](../../internal/assets/layers.toml) and the working tree; regenerate with
 `make docs WHAT=structure FIX=1`, never by hand.
 
-<!-- graph:structure:begin rules=c96fc249f9a5 tree=cd650b38b569 -->
+<!-- graph:structure:begin rules=c96fc249f9a5 tree=c06638366d09 -->
 
 ```text
 layers.toml (lowest rank first; [x] = holds code)
@@ -175,6 +175,7 @@ layers.toml (lowest rank first; [x] = holds code)
 │   │   ├── [x] internal/tools/shellwrap/rulegen/
 │   │   ├── [x] internal/tools/shellwrap/shim/
 │   │   ├── [x] internal/tools/vendorcfg/desktop/
+│   │   ├── [x] internal/tools/vendorcfg/t3/
 │   │   └── [x] internal/tools/vendorcfg/vscode/
 │   ├── [x] internal/bank/**
 │   │   └── [x] internal/bank/  the code behind top-level memory/: notes, index, recall, jobs
@@ -274,12 +275,12 @@ flowchart TB
   L_main_slim -->|5| L_core
   L_main_slim -->|5| L_platform
   L_main -->|1| L_cli
-  L_cli -->|27| L_ops
+  L_cli -->|28| L_ops
   L_cli -->|15| L_hooks
   L_cli -->|93| L_dispatch
   L_cli -->|14| L_workflow
   L_cli -->|28| L_driver
-  L_cli -->|90| L_tools
+  L_cli -->|91| L_tools
   L_cli -->|22| L_proxy
   L_cli -->|116| L_provider
   L_cli -->|5| L_observe
@@ -323,7 +324,7 @@ flowchart TB
   L_tools -->|6| L_provider
   L_tools -->|20| L_store
   L_tools -->|139| L_core
-  L_tools -->|160| L_platform
+  L_tools -->|165| L_platform
   L_proxy -->|7| L_provider
   L_proxy -->|93| L_core
   L_proxy -->|17| L_platform

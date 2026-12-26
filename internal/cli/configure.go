@@ -52,6 +52,7 @@ func configureSpec() verb.Spec {
 		Commands: []verb.Command{
 			{Name: "login", Group: "AUTH", Args: "[<agent>]", Summary: "each agent's own sign-in; <agent> starts its login, --check sends one prompt", Run: runConfigureLogin},
 			{Name: "desktop", Group: "EDITORS", Summary: "list Claude Desktop MCP servers, or set its gateway profile", Run: runConfigureDesktop},
+			{Name: "t3", Group: "EDITORS", Summary: "plan or apply T3 Code's providers, tools, theme and fonts", Run: runConfigureT3},
 			{Name: "theme", Group: "EDITORS", Summary: "plan, apply or revert theme files", Run: runConfigureTheme},
 			{Name: "vscode", Group: "EDITORS", Summary: "locate VS Code settings; plan or write the picker", Run: runConfigureVSCode},
 			{Name: "agents", Group: "ROUTING", Args: "[<agent> k=v...]", Summary: "show or set per-agent routing and model pins", Run: runConfigureAgents},
