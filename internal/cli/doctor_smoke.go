@@ -249,7 +249,7 @@ func (s smokeRun) fanOut(ctx context.Context) error {
 	return s.foldedTree(ctx, dir, programs, rep.Consolidation, runErr)
 }
 
-// foldedTree runs every program on the commit the fan-out folded its edits into.
+// foldedTree runs every program on the folded commit; the checkout drops the same edits left uncommitted in the folder.
 func (s smokeRun) foldedTree(
 	ctx context.Context, dir string, programs []doctor.SmokeProgram, fold subagents.Consolidation, errs error,
 ) error {
@@ -261,7 +261,7 @@ func (s smokeRun) foldedTree(
 	if fold.Tip == "" {
 		return errors.Join(errs, errors.New("the fan-out folded no tree"))
 	}
-	if _, err := proc.Git(ctx, dir, "checkout", "-q", fold.Tip); err != nil {
+	if _, err := proc.Git(ctx, dir, "checkout", "-q", "--force", fold.Tip); err != nil {
 		return errors.Join(errs, err)
 	}
 	for i, p := range programs {
