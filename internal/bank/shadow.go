@@ -63,9 +63,15 @@ func ShadowRepos(ctx context.Context, cfg ArchiveConfig, vaultPath, stateDir str
 	return rep, nil
 }
 
+// shadowName names a bundle by machine and path, since two machines keep a repo at one path and must not share a file.
+func shadowName(host, repo string) string {
+	repo = filepath.Clean(repo)
+	sum := sha256.Sum256([]byte(repo))
+	return strings.ToLower(host) + "-" + filepath.Base(repo) + "-" + hex.EncodeToString(sum[:4]) + ".bundle"
+}
+
 func shadowOne(ctx context.Context, cfg ArchiveConfig, env []string, stateDir, repo string, res *ShadowResult) error {
-	sum := sha256.Sum256([]byte(filepath.Clean(repo)))
-	name := filepath.Base(filepath.Clean(repo)) + "-" + hex.EncodeToString(sum[:4]) + ".bundle"
+	name := shadowName(shortHost(), repo)
 	path := filepath.Join(stateDir, "shadows", name)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("bank: shadow dir: %w", err)

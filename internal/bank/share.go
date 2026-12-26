@@ -50,8 +50,7 @@ func SettleRepo(ctx context.Context, dir string) (bool, error) {
 	if _, err := bankGit(ctx, dir, "diff", "--cached", "--quiet"); err == nil {
 		return false, nil
 	}
-	host, _ := os.Hostname()
-	if _, err := bankGit(ctx, dir, "commit", "-q", "-m", "settle: "+strings.Split(host, ".")[0]); err != nil {
+	if _, err := bankGit(ctx, dir, "commit", "-q", "-m", "settle: "+shortHost()); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -59,6 +58,12 @@ func SettleRepo(ctx context.Context, dir string) (bool, error) {
 
 // shareRef holds origin's main as this job fetched it; only ShareBank writes it, so another fetch cannot race it.
 const shareRef = "refs/claude-code/share"
+
+// shortHost is this machine's name without its domain.
+func shortHost() string {
+	host, _ := os.Hostname()
+	return strings.Split(host, ".")[0]
+}
 
 func shareRound(ctx context.Context, bankDir string) (ShareReport, error) {
 	var rep ShareReport
