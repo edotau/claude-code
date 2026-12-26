@@ -37,6 +37,9 @@ var validAgyColorSchemes = map[string]bool{
 	"colorblind-friendly dark":  true,
 }
 
+// agyHarnessGrant lets agy call the harness MCP server unprompted, as Codex's entry does; print mode cannot prompt.
+const agyHarnessGrant = "mcp(harness/*)"
+
 var staleAgyPermissions = map[string]bool{
 	"mcp(harness/msg_send)": true,
 	"mcp(harness/msg_read)": true,
@@ -82,9 +85,10 @@ func MapClaudeToAgySettings(claudeSettingsJSON []byte, home, binPath string) (ma
 	}
 	perms := mapAgyPermissions(obj(src, "permissions"), home)
 	if len(perms) > 0 {
-		out["permissions"] = perms
 		out["allowNonWorkspaceAccess"] = true
 	}
+	appendAgyGrants(perms, "allow", []string{agyHarnessGrant})
+	out["permissions"] = perms
 	if sl := mapAgyStatusLine(obj(src, "statusLine"), home, binPath); sl != nil {
 		out["statusLine"] = sl
 	}
