@@ -89,7 +89,8 @@ It checks the repository out into the config directory (a file the repository al
 | Desktop app, local session | `settings.json` | `env.CLAUDE_CODE_PLUGIN_DIRS` in `settings.json` | none beyond `make install` |
 | Desktop app, ssh session | the remote host's `settings.json` | the same key there | `bootstrap.sh` on the remote host |
 | Cloud session (claude.ai/code) | `settings.json` the setup script seeds | the same key, or the variable set on the cloud environment | `bootstrap.sh` as the environment's setup script |
-| Other agent CLIs (codex, copilot, agy, opencode) | each agent's own hook file | none: only Claude Code loads `mods/` | written by `make install` where the agent's config directory exists |
+| Other agent CLIs (codex, copilot, agy, opencode) | each agent's own hook file | none: only Claude Code loads `mods/`; the same tools come from the `harness` MCP server and the slash commands from `vendorcfg.harnessCommands` | written by `make install` where the agent's config directory exists |
+| Interactive Pi | the harness extension, over the daemon's socket | the Pi halves of `mods/` (`mods/shared/pi_standalone.ts`), plus the slash commands as prompt templates | `make install` or `claude-code agents sync --agent pi` |
 
 - **Existing `settings.json`:** install adds the keys and `env` entries it lacks and keeps every value set there.
 - **A settings value wins over the process environment** (measured on Claude Code 2.1.346 with

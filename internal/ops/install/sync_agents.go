@@ -65,7 +65,7 @@ func SyncAgentHarnessWith(root, binDir, backupDir, agentFilter string, dryRun bo
 		steps = append(steps, syncOpencodePlanes(o, root, home, binDir, bin, dryRun)...)
 	}
 	if matchAgent(filter, "pi") {
-		steps = append(steps, syncPiExtension(o, root, dryRun)...)
+		steps = append(steps, syncPiPlanes(o, root, bin, dryRun)...)
 	}
 	steps = append(steps, retireCoworkerFiles(o, home, dryRun)...)
 	if filter == "all" {

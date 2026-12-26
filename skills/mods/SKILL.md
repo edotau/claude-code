@@ -130,7 +130,9 @@ Only Claude Code loads `hooks/hooks.json`; other CLIs use the adapters below, in
 | --- | --- |
 | Dispatched from Claude | Host-side hooks: `Bash` `tool.call`, wrapper `agent.spawn`/`AgentRow`, CLI JSON (`dispatch-spawn`). |
 | External CLI's own session | `claude-code agents sync` writes hook files (`codex`, `copilot`, `gemini`/`agy`) or JS plugin (`opencode`) calling `.hookd`; put shared logic in Go hooks (`docs/reference/hooks.md` → Authoring a module). |
-| Any agent on `pi` runner | In-process Pi JS extensions, including `handback` and `autocompact` (`pi -e mods/autocompact/index.ts`, `mods/shared/pi.ts`). |
+| Any agent on `pi` runner | In-process Pi JS extension staged by `internal/driver/pi` (`mods/shared/pi_turn.ts`, including `handback`). |
+| Interactive `pi` | `agents sync --agent pi` copies `mods/shared/pi_standalone.ts` and its imports (tools, hooks, `autocompact`), plus the slash commands as prompts. |
+| Slash command for every CLI | One entry in `harnessCommands` (`internal/tools/vendorcfg/commands.go`); sync projects it to codex, copilot, agy, opencode and Pi. |
 | Routed requests | Loopback proxy (`rules/agents-providers.md`). |
 
 ## Sources

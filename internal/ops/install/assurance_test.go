@@ -28,8 +28,12 @@ func setupFixture(t *testing.T) (string, string, string, string) {
 			t.Fatalf("skill link: %+v", step)
 		}
 	}
-	for _, name := range []string{"pi.ts", "pi_dag.ts"} {
-		mustWrite(t, filepath.Join(root, "mods", "shared", name), "export {}\n")
+	for _, unit := range piExtUnits {
+		path := filepath.Join(root, "mods", filepath.FromSlash(unit))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mustWrite(t, path, "export {}\n")
 	}
 	for _, name := range []string{"claude", "codex", "copilot", "agy", "opencode", "pi", "qwen", "databricks"} {
 		setupExecutable(t, filepath.Join(vendor, name), "#!/bin/sh\nexit 0\n")

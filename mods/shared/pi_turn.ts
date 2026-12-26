@@ -218,18 +218,18 @@ const applySetup = (rt: Runtime, cfg: TurnConfig, ctx: ExtensionContext): void =
   sizeModel(ctx.model, cfg)
 }
 
-const reasonOf = (reply: Readonly<Record<string, unknown>>): string => {
+export const reasonOf = (reply: Readonly<Record<string, unknown>>): string => {
   const text = recordOf(reply['hookSpecificOutput'])['permissionDecisionReason']
   return typeof text === 'string' && text !== '' ? text : 'denied by settings.json'
 }
 
-const hookContext = (reply: Readonly<Record<string, unknown>>): string =>
+export const hookContext = (reply: Readonly<Record<string, unknown>>): string =>
   [reply['systemMessage'], recordOf(reply['hookSpecificOutput'])['additionalContext']]
     .filter((text): text is string => typeof text === 'string' && text.trim() !== '' && !text.startsWith('rewrite: wrapped '))
     .map(text => text.trim())
     .join('\n\n')
 
-const textOfResult = (event: PiToolResultEvent): string =>
+export const textOfResult = (event: PiToolResultEvent): string =>
   (event.content ?? [])
     .filter(part => part.type === 'text' && typeof part.text === 'string')
     .map(part => part.text ?? '')

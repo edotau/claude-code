@@ -378,7 +378,16 @@ and wire into `paths.PiDir()/models.json`, from the closed inventory's verified 
 loopback proxy. Each provider's `apiKey` is `$CLAUDE_CODE_DISPATCH_TOKEN`, and that value marks the entries the
 launcher owns: a later launch replaces only those, and a provider of the owner's with the same name wins. The launcher
 then execs Pi with a proxy token bound to that PID. Interactive Pi keeps the owner's own sessions, extensions and
-skills; the harness tools and `.hookd` hooks reach dispatched Pi leaves only.
+skills.
+
+`claude-code agents sync --agent pi` gives interactive Pi the harness in two parts under `paths.PiDir()`:
+
+- `extensions/claude-code-harness/` mirrors `mods/`: `shared/*.ts`, `autocompact/index.ts` and an `index.ts` that loads
+  `mods/shared/pi_standalone.ts`. It registers the harness tools, sends tool calls to the daemon's hooks over
+  `<StateDir>/ipc.sock` (fail-open when the daemon is down), and adds `/dag`, `/milestone` and `/autocompact`. Edit the
+  sources in `mods/` and sync again; nothing in the copy is written by hand.
+- `prompts/<name>.md` holds the harness slash commands (`vendorcfg.ProjectPiCommands`). `/dag` is left out because the
+  extension owns that name; it shows the goroutines patterns only.
 
 Declared gaps: path-scoped rules reach OpenCode through the hook plugin only; OpenCode has no status line setting.
 
@@ -445,14 +454,15 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
   provider labels, and single-flight debounced `claude-code statusline --format json` probes on file/shell mutations.
 
 - **Auto-compaction (`mods/autocompact`):** dual-runtime mod supporting both Claude Code (`Host` via
-  `mods/hooks/register.tsx`) and standalone Pi (`pi -e mods/autocompact/index.ts` via the local zero-dependency
+  `mods/hooks/register.tsx`) and interactive Pi (loaded by `mods/shared/pi_standalone.ts` via the local zero-dependency
   `ExtensionAPI`, `ExtensionContext`, and `@earendil-works/pi-ai` `streamSimple`/`completeSimple` contracts in
   `mods/shared/pi.ts`). Size-based compaction is the host's own (Claude Code: `autoCompactWindow` x
   `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`, owner 2026-12-14); the mod only runs `/milestone`, a consolidating compaction
   after the next completed turn, and `/autocompact` shows that status.
 - **Loading:** every Claude launch sets `CLAUDE_CODE_PLUGIN_DIRS` to `<config dir>/mods`: the `anthropic`, `claude`
   and `databricks` verbs and the `bin/claude` shim (`claude-code claude --launcher`), print runs included. A value
-  the caller set is kept. A headless session (`-p`, a dispatched leaf) loads the plugin and starts no mod. A session
+  the caller set is kept. A headless session (`-p`, a dispatched leaf) loads the plugin and starts only the tool mods
+  (`ALWAYS_ON_MODS`: `codemode`, `dag-flow`). A session
   started by the native binary alone has no mods: `claude-code doctor mods` warns on the session row, and
   SessionStart shows `mods not loaded: …` once.
 - **Lifecycle:** a mod that throws at start is reported once as a toast `harness-mods: <mod>: <error>` and the rest

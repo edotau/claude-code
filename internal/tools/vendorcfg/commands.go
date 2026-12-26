@@ -154,10 +154,23 @@ func commandBody(cmd HarnessCommand, bin string) string {
 
 // ProjectOpencodeCommands renders OpenCode global slash commands for ~/.config/opencode/commands/<name>.md.
 func ProjectOpencodeCommands(bin string) []ProjectedCommand {
-	out := make([]ProjectedCommand, 0, len(harnessCommands))
-	for _, cmd := range harnessCommands {
-		fm := map[string]any{"description": cmd.Description}
-		doc, err := FormatFrontmatter(fm, commandBody(cmd, bin))
+	return projectCommandFiles(bin, harnessCommands, func(cmd HarnessCommand) map[string]any {
+		return map[string]any{"description": cmd.Description}
+	})
+}
+
+// ProjectPiCommands renders Pi prompt templates for ~/.pi/agent/prompts/<name>.md; /dag is the Pi extension's own.
+func ProjectPiCommands(bin string) []ProjectedCommand {
+	cmds := slices.DeleteFunc(slices.Clone(harnessCommands), func(cmd HarnessCommand) bool { return cmd.Name == "dag" })
+	return projectCommandFiles(bin, cmds, func(cmd HarnessCommand) map[string]any {
+		return map[string]any{"description": cmd.Description, "argument-hint": cmd.ArgumentHint}
+	})
+}
+
+func projectCommandFiles(bin string, cmds []HarnessCommand, frontmatter func(HarnessCommand) map[string]any) []ProjectedCommand {
+	out := make([]ProjectedCommand, 0, len(cmds))
+	for _, cmd := range cmds {
+		doc, err := FormatFrontmatter(frontmatter(cmd), commandBody(cmd, bin))
 		if err != nil {
 			continue
 		}

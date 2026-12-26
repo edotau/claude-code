@@ -191,9 +191,8 @@ func missingLSPCommands(ctx context.Context, o Options, id string) []string {
 }
 
 var (
-	modsListRE   = regexp.MustCompile(`(?s)\bconst MODS\b[^=]*=\s*\[(.*?)\n\]`)
-	modsEntryRE  = regexp.MustCompile(`(?m)^\s*\[\s*['"]([^'"]+)['"]\s*,`)
-	piSharedUnit = []string{"pi.ts", "pi_dag.ts", "pi_ipc.ts", "pi_net.ts", "pi_tools.ts", "pi_turn.ts", "host.ts"}
+	modsListRE  = regexp.MustCompile(`(?s)\bconst MODS\b[^=]*=\s*\[(.*?)\n\]`)
+	modsEntryRE = regexp.MustCompile(`(?m)^\s*\[\s*['"]([^'"]+)['"]\s*,`)
 )
 
 const modsToolLimit = time.Minute
@@ -302,9 +301,9 @@ func verifyModsTree(dir string) error {
 	if err := verifyModsWired(dir); err != nil {
 		return err
 	}
-	for _, unit := range piSharedUnit {
-		if fileMissing(filepath.Join(dir, "shared", unit)) {
-			return errors.New("mods Pi shared unit missing: shared/" + unit)
+	for _, unit := range piExtUnits {
+		if fileMissing(filepath.Join(dir, filepath.FromSlash(unit))) {
+			return errors.New("mods Pi unit missing: " + unit)
 		}
 	}
 	return nil
