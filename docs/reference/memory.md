@@ -267,7 +267,8 @@ checks the remote size with `rclone lsjson`. `<name>` is the repo folder's name 
 
 The bank is a git checkout. When it has an `origin` remote, the proxy daemon's debounced background job (the one
 `hooks/remember` triggers at SessionStart, after edits and at Stop) also commits the bank's changes
-(`settle: <host>`), runs `git pull --rebase origin main` and pushes. Runs are at least `ShareMinGap` (2 minutes) apart,
+(`settle: <host>`), fetches origin's `main` into its own `refs/claude-code/share` (an editor's fetch at the same moment
+cannot race it), rebases onto that and pushes. Runs are at least `ShareMinGap` (2 minutes) apart,
 failed ones included (`state/memory/share.stamp`), under `state/memory/share.lock`; a failed rebase is aborted and
 retried on a later run. Errors are logged by the daemon and never reach a hook.
 

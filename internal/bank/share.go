@@ -57,6 +57,9 @@ func SettleRepo(ctx context.Context, dir string) (bool, error) {
 	return true, nil
 }
 
+// shareRef holds origin's main as this job fetched it; only ShareBank writes it, so another fetch cannot race it.
+const shareRef = "refs/claude-code/share"
+
 func shareRound(ctx context.Context, bankDir string) (ShareReport, error) {
 	var rep ShareReport
 	committed, err := SettleRepo(ctx, bankDir)
@@ -68,12 +71,15 @@ func shareRound(ctx context.Context, bankDir string) (ShareReport, error) {
 		rep.Skipped = "no origin remote"
 		return rep, nil
 	}
-	if _, err := bankGit(ctx, bankDir, "pull", "-q", "--rebase", "origin", "main"); err != nil {
+	if _, err := bankGit(ctx, bankDir, "fetch", "-q", "--no-write-fetch-head", "--refmap=", "origin", "+refs/heads/main:"+shareRef); err != nil {
+		return rep, err
+	}
+	if _, err := bankGit(ctx, bankDir, "rebase", "-q", shareRef); err != nil {
 		_, _ = bankGit(ctx, bankDir, "rebase", "--abort")
 		return rep, err
 	}
 	rep.Pulled = true
-	ahead, err := bankGit(ctx, bankDir, "rev-list", "--count", "origin/main..HEAD")
+	ahead, err := bankGit(ctx, bankDir, "rev-list", "--count", shareRef+"..HEAD")
 	if err != nil || strings.TrimSpace(ahead) == "0" {
 		return rep, err
 	}
