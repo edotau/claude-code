@@ -255,9 +255,9 @@ backed by the `cli:rclone` default capability.
 
 With off-disk archiving enabled, the same remotes also hold one-way shadows of the two local repos, `memory/` and
 `plans/`: `bank.ShadowRepos` runs `git bundle create <state dir>/shadows/<name>.bundle --all`, `git bundle verify`,
-then `rclone copyto` to `shadows/<name>.bundle` under `MEMORY_ARCHIVE_CACHE_REMOTE` and `MEMORY_ARCHIVE_REMOTE`, and
-checks the remote size with `rclone lsjson`. `<name>` is `<host>-<folder>-<path hash>`,
-so two machines with a repo at the same path keep separate bundles.
+then `rclone copyto` to `shadows/<name>.bundle` under `MEMORY_ARCHIVE_REMOTE`, then `MEMORY_ARCHIVE_CACHE_REMOTE`
+(every bundle reaches the first before any goes to the second), and checks the remote size with `rclone lsjson`.
+`<name>` is `<host>-<folder>-<path hash>`, so two machines with a repo at the same path keep separate bundles.
 
 - Runs are at least `ShadowMinGap` (6 hours) apart (`state/memory/shadow.stamp`) under `state/memory/shadow.lock`;
   with archiving off, the round reports `off-disk archive not enabled` and does nothing.

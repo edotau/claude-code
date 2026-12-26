@@ -55,11 +55,12 @@ func ShadowRepos(ctx context.Context, cfg ArchiveConfig, vaultPath, stateDir str
 	var rep ShadowReport
 	for _, repo := range repos {
 		res := ShadowResult{Repo: repo}
-		if err := shadowOne(ctx, cfg, env, stateDir, repo, &res); err != nil {
+		if err := bundleShadow(ctx, stateDir, &res); err != nil {
 			res.Error = err.Error()
 		}
 		rep.Repos = append(rep.Repos, res)
 	}
+	uploadShadows(ctx, cfg, env, rep.Repos)
 	return rep, nil
 }
 
@@ -70,16 +71,16 @@ func shadowName(host, repo string) string {
 	return strings.ToLower(host) + "-" + filepath.Base(repo) + "-" + hex.EncodeToString(sum[:4]) + ".bundle"
 }
 
-func shadowOne(ctx context.Context, cfg ArchiveConfig, env []string, stateDir, repo string, res *ShadowResult) error {
-	name := shadowName(shortHost(), repo)
-	path := filepath.Join(stateDir, "shadows", name)
+// bundleShadow writes and verifies one repo's bundle under stateDir and records its path and size in res.
+func bundleShadow(ctx context.Context, stateDir string, res *ShadowResult) error {
+	path := filepath.Join(stateDir, "shadows", shadowName(shortHost(), res.Repo))
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("bank: shadow dir: %w", err)
 	}
-	if _, err := bankGit(ctx, repo, "bundle", "create", path, "--all"); err != nil {
+	if _, err := bankGit(ctx, res.Repo, "bundle", "create", path, "--all"); err != nil {
 		return err
 	}
-	if _, err := bankGit(ctx, repo, "bundle", "verify", path); err != nil {
+	if _, err := bankGit(ctx, res.Repo, "bundle", "verify", path); err != nil {
 		return err
 	}
 	info, err := os.Stat(path)
@@ -87,17 +88,31 @@ func shadowOne(ctx context.Context, cfg ArchiveConfig, env []string, stateDir, r
 		return fmt.Errorf("bank: stat shadow bundle: %w", err)
 	}
 	res.Bundle, res.Bytes = path, info.Size()
-	for _, remote := range []string{cfg.CacheRemote, cfg.Remote} {
+	return nil
+}
+
+// uploadShadows sends every bundle to the archive remote before any goes to the LAN cache, which is slow off the LAN.
+func uploadShadows(ctx context.Context, cfg ArchiveConfig, env []string, results []ShadowResult) {
+	for _, remote := range []string{cfg.Remote, cfg.CacheRemote} {
 		if strings.TrimSpace(remote) == "" {
 			continue
 		}
-		dst := joinRemote(remote, "shadows/"+name)
-		if _, err := runRclone(ctx, cfg, env, "rclone", "copyto", path, dst); err != nil {
-			return err
-		}
-		if err := verifyRemoteFile(ctx, cfg, env, "rclone", dst, info.Size()); err != nil {
-			return err
+		for i := range results {
+			res := &results[i]
+			if res.Bundle == "" {
+				continue
+			}
+			if err := uploadShadow(ctx, cfg, env, remote, *res); err != nil {
+				res.Error = strings.TrimPrefix(res.Error+"; "+err.Error(), "; ")
+			}
 		}
 	}
-	return nil
+}
+
+func uploadShadow(ctx context.Context, cfg ArchiveConfig, env []string, remote string, res ShadowResult) error {
+	dst := joinRemote(remote, "shadows/"+filepath.Base(res.Bundle))
+	if _, err := runRclone(ctx, cfg, env, "rclone", "copyto", res.Bundle, dst); err != nil {
+		return err
+	}
+	return verifyRemoteFile(ctx, cfg, env, "rclone", dst, res.Bytes)
 }
