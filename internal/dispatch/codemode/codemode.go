@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -93,6 +94,62 @@ func effectiveCwd(raw string) string {
 	}
 	cwd, _ := os.Getwd()
 	return cwd
+}
+
+func isFilesystemRoot(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	clean := filepath.Clean(dir)
+	return filepath.Dir(clean) == clean
+}
+
+func mcpCallCwd(ctx context.Context, req *mcp.CallToolRequest, explicit string) string {
+	if s := strings.TrimSpace(explicit); s != "" {
+		return filepath.Clean(s)
+	}
+	cwd, _ := os.Getwd()
+	if cwd != "" && !isFilesystemRoot(cwd) {
+		return cwd
+	}
+	if root := mcpClientRoot(ctx, req); root != "" {
+		return root
+	}
+	return cwd
+}
+
+func mcpClientRoot(ctx context.Context, req *mcp.CallToolRequest) string {
+	if req == nil || req.Session == nil {
+		return ""
+	}
+	init := req.Session.InitializeParams()
+	//nolint:staticcheck
+	if init == nil || init.Capabilities == nil || init.Capabilities.RootsV2 == nil {
+		return ""
+	}
+	rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	//nolint:staticcheck
+	res, err := req.Session.ListRoots(rctx, &mcp.ListRootsParams{})
+	if err != nil || res == nil {
+		return ""
+	}
+	for _, r := range res.Roots {
+		if p := fileURIToPath(r.URI); p != "" {
+			if info, err := os.Stat(p); err == nil && info.IsDir() {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
+func fileURIToPath(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "file" || u.Path == "" {
+		return ""
+	}
+	return filepath.Clean(u.Path)
 }
 
 func execScriptRaw(ctx context.Context, req ScriptRequest, extraEnv []string, polish bool) (ScriptResult, error) {
@@ -300,13 +357,13 @@ func registerRunTool(s *mcp.Server, hub *Hub) {
 			"`import codemode` (`call`/`call_batch`/`store`/`load`), `require(process.env.CODEMODE_JS)` (`call`/`callBatch`), " +
 			"or `claude-code agents codemode --call <server>.<tool> '<json>'` / `--store` / `--load`.",
 	}
-	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpRunScriptArgs) (*mcp.CallToolResult, ScriptResult, error) {
+	mcp.AddTool(s, tool, func(ctx context.Context, req *mcp.CallToolRequest, in mcpRunScriptArgs) (*mcp.CallToolResult, ScriptResult, error) {
 		extraEnv, err := hub.bridgeEnv()
 		if err != nil {
 			return nil, ScriptResult{}, err
 		}
 		res, err := execScriptWithEnv(ctx, ScriptRequest{
-			Schema: ScriptSchema, Language: in.Language, Script: in.Script, Cwd: in.Cwd, ReadOnly: in.ReadOnly, TimeoutMS: in.TimeoutMS,
+			Schema: ScriptSchema, Language: in.Language, Script: in.Script, Cwd: mcpCallCwd(ctx, req, in.Cwd), ReadOnly: in.ReadOnly, TimeoutMS: in.TimeoutMS,
 		}, extraEnv)
 		if err != nil {
 			return nil, ScriptResult{}, err

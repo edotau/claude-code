@@ -166,6 +166,9 @@ func collectGrepMatches(ctx context.Context, cwd string, roots []string, pat str
 	for _, rawRoot := range roots {
 		keepRel := !filepath.IsAbs(rawRoot)
 		root := resolveInCwd(cwd, rawRoot)
+		if isFilesystemRoot(root) {
+			return nil, fmt.Errorf("grep: refusing to walk filesystem root %q; pass cwd or an explicit path", root)
+		}
 		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, werr error) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -223,6 +226,9 @@ func execGoroutineGlob(ctx context.Context, cwd string, sp GoroutineGlobSpec) (a
 	rawRoot := cmp.Or(strings.TrimSpace(sp.Path), ".")
 	keepRel := !filepath.IsAbs(rawRoot)
 	root := resolveInCwd(cwd, rawRoot)
+	if isFilesystemRoot(root) {
+		return nil, fmt.Errorf("glob: refusing to walk filesystem root %q; pass cwd or an explicit path", root)
+	}
 	limit := sp.Limit
 	if limit <= 0 {
 		limit = defaultGlobLimit

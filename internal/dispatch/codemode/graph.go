@@ -288,7 +288,10 @@ func registerGraphTools(s *mcp.Server) {
 		Description: "Extract complete enclosing Go/Python/TS/Markdown declaration bodies plus direct caller spans in one call.",
 		Annotations: ReadOnlyToolAnn("Slice Declarations and Callers"),
 	}
-	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpGraphSliceArgs) (*mcp.CallToolResult, graph.Result, error) {
+	mcp.AddTool(s, tool, func(ctx context.Context, req *mcp.CallToolRequest, in mcpGraphSliceArgs) (*mcp.CallToolResult, graph.Result, error) {
+		if strings.TrimSpace(in.Root) == "" {
+			in.Root = mcpCallCwd(ctx, req, "")
+		}
 		res, err := execSlice(ctx, in)
 		if err != nil {
 			return nil, graph.Result{}, err

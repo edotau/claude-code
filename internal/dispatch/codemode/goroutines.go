@@ -726,8 +726,9 @@ func registerGoroutinesTool(s *mcp.Server, hub *Hub) {
 			"dedupe_key, pool_limits, and detach/await_id for slow checks.",
 	}
 	mcp.AddTool(s, tool, func(
-		ctx context.Context, _ *mcp.CallToolRequest, in GoroutinesRequest,
+		ctx context.Context, req *mcp.CallToolRequest, in GoroutinesRequest,
 	) (*mcp.CallToolResult, GoroutinesResult, error) {
+		in.Cwd = mcpCallCwd(ctx, req, in.Cwd)
 		res, err := hub.PreviewGoroutines(ctx, in)
 		if err != nil {
 			return nil, GoroutinesResult{}, err
