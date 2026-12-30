@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,10 +41,23 @@ type dirEntriesCell struct {
 	err     error
 }
 
+type parsedFileKey struct {
+	root   string
+	rel    string
+	module string
+}
+
+type parsedFileEntry struct {
+	src []byte
+	g   goFile
+	err error
+}
+
 type GoExtractor struct {
-	mu       sync.Mutex
-	dirs     map[string]*dirEntriesCell
-	pkgCands map[pkgCandKey]*pkgCandEntry
+	mu          sync.Mutex
+	dirs        map[string]*dirEntriesCell
+	pkgCands    map[pkgCandKey]*pkgCandEntry
+	parsedFiles map[parsedFileKey]parsedFileEntry
 }
 
 func NewGoExtractor() *GoExtractor            { return &GoExtractor{} }
@@ -68,7 +82,7 @@ func (e *GoExtractor) Extract(ctx context.Context, root, rel, module string, src
 	if err := ctx.Err(); err != nil {
 		return FileFacts{}, err
 	}
-	g, err := parseGo(rel, module, src)
+	g, err := e.parseForExtract(root, rel, module, src)
 	if g.ast == nil {
 		return g.facts, err
 	}
@@ -83,6 +97,44 @@ func (e *GoExtractor) Extract(ctx context.Context, root, rel, module string, src
 	}
 	g.facts.Edges = coalescedEdges(g.facts.Edges)
 	return g.facts, err
+}
+
+func (e *GoExtractor) parseForExtract(root, rel, module string, src []byte) (goFile, error) {
+	if root != "" {
+		if g, err, ok := e.takeParsed(root, rel, module, src); ok {
+			if g.ast != nil {
+				g.facts.Quality = AnalyzeGoQuality(rel, g.set, g.ast, g.facts.File.Lines, g.facts.File.IsTest)
+			}
+			return g, err
+		}
+	}
+	return parseGo(rel, module, src)
+}
+
+func (e *GoExtractor) takeParsed(root, rel, module string, src []byte) (goFile, error, bool) {
+	key := parsedFileKey{root: root, rel: rel, module: module}
+	e.mu.Lock()
+	entry, ok := e.parsedFiles[key]
+	if ok {
+		delete(e.parsedFiles, key)
+	}
+	e.mu.Unlock()
+	if !ok || !bytes.Equal(entry.src, src) {
+		return goFile{}, nil, false
+	}
+	return entry.g, entry.err, true
+}
+
+func (e *GoExtractor) storeParsed(root, rel, module string, src []byte, g goFile, err error) {
+	key := parsedFileKey{root: root, rel: rel, module: module}
+	e.mu.Lock()
+	if e.parsedFiles == nil {
+		e.parsedFiles = make(map[parsedFileKey]parsedFileEntry, 32)
+	}
+	if _, exists := e.parsedFiles[key]; !exists {
+		e.parsedFiles[key] = parsedFileEntry{src: src, g: g, err: err}
+	}
+	e.mu.Unlock()
 }
 
 func parseGo(rel, module string, src []byte) (goFile, error) {
@@ -355,14 +407,18 @@ func (e *GoExtractor) populatePkgCandidates(cell *pkgCandEntry, key pkgCandKey) 
 		cell.err = err
 		return
 	}
-	var nodes []graph.Node
-	included := make(map[string]bool, len(entries))
+	targets := make([]string, 0, len(entries))
 	for _, other := range entries {
-		if !scanGoPath(other, key.isTest) {
-			continue
+		if scanGoPath(other, key.isTest) {
+			targets = append(targets, other)
 		}
-		if syms, ok := siblingSymbolsChecked(key.root, other, key.module, key.pkgName); ok {
-			included[other] = true
+	}
+	results := e.loadSiblingSymbols(key, targets)
+	var nodes []graph.Node
+	included := make(map[string]bool, len(targets))
+	for i, syms := range results {
+		if syms != nil {
+			included[targets[i]] = true
 			nodes = append(nodes, syms...)
 		}
 	}
@@ -370,16 +426,49 @@ func (e *GoExtractor) populatePkgCandidates(cell *pkgCandEntry, key pkgCandKey) 
 	cell.index = candidateIndex(nodes)
 }
 
-func siblingSymbolsChecked(root, rel, module, pkgName string) ([]graph.Node, bool) {
+func (e *GoExtractor) loadSiblingSymbols(key pkgCandKey, targets []string) [][]graph.Node {
+	results := make([][]graph.Node, len(targets))
+	if len(targets) < 16 {
+		for i, other := range targets {
+			if syms, ok := e.siblingSymbolsChecked(key.root, other, key.module, key.pkgName); ok {
+				results[i] = syms
+			}
+		}
+		return results
+	}
+	workers := min(runtime.GOMAXPROCS(0), len(targets))
+	chunk := (len(targets) + workers - 1) / workers
+	var wg sync.WaitGroup
+	for w := range workers {
+		lo := w * chunk
+		hi := min(lo+chunk, len(targets))
+		if lo >= hi {
+			continue
+		}
+		wg.Go(func() {
+			for i := lo; i < hi; i++ {
+				if syms, ok := e.siblingSymbolsChecked(key.root, targets[i], key.module, key.pkgName); ok {
+					results[i] = syms
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return results
+}
+
+func (e *GoExtractor) siblingSymbolsChecked(root, rel, module, pkgName string) ([]graph.Node, bool) {
 	src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil || !MatchBuildContext(rel, src) {
 		return nil, false
 	}
-	g, _ := parseGo(rel, module, src)
+	g, parseErr := parseGoDecls(rel, module, src)
 	if g.ast == nil || g.ast.Name.Name != pkgName {
 		return nil, false
 	}
-	return g.facts.Symbols, true
+	syms := append([]graph.Node(nil), g.facts.Symbols...)
+	e.storeParsed(root, rel, module, src, g, parseErr)
+	return syms, true
 }
 
 func candidateIndex(nodes []graph.Node) map[string][]graph.Node {
