@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"sync"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -145,52 +146,94 @@ func IsHarnessCommand(name string) bool {
 }
 
 func commandBinary(bin string) string {
+	if len(bin) > 0 && bin[0] > ' ' && bin[len(bin)-1] > ' ' {
+		return bin
+	}
 	return cmp.Or(strings.TrimSpace(bin), "claude-code")
 }
 
-func commandBody(cmd HarnessCommand, bin string) string {
-	return strings.ReplaceAll(cmd.Body, "{{BIN}}", commandBinary(bin))
+type commandTemplate struct {
+	name string
+	file string
+	p0   string
+	p1   string
+	rest []string
 }
 
-// ProjectOpencodeCommands renders OpenCode global slash commands for ~/.config/opencode/commands/<name>.md.
-func ProjectOpencodeCommands(bin string) []ProjectedCommand {
-	return projectCommandFiles(bin, harnessCommands, func(cmd HarnessCommand) map[string]any {
-		return map[string]any{"description": cmd.Description}
-	})
+type commandTemplateSet struct {
+	tpls      []commandTemplate
+	baseBytes int
+	binSlots  int
 }
 
-// ProjectPiCommands renders Pi prompt templates for ~/.pi/agent/prompts/<name>.md; /dag is the Pi extension's own.
-func ProjectPiCommands(bin string) []ProjectedCommand {
-	cmds := slices.DeleteFunc(slices.Clone(harnessCommands), func(cmd HarnessCommand) bool { return cmd.Name == "dag" })
-	return projectCommandFiles(bin, cmds, func(cmd HarnessCommand) map[string]any {
-		return map[string]any{"description": cmd.Description, "argument-hint": cmd.ArgumentHint}
-	})
+type codexCommandTemplate struct {
+	skill     commandTemplate
+	agentYAML []byte
 }
 
-func projectCommandFiles(bin string, cmds []HarnessCommand, frontmatter func(HarnessCommand) map[string]any) []ProjectedCommand {
-	out := make([]ProjectedCommand, 0, len(cmds))
-	for _, cmd := range cmds {
-		doc, err := FormatFrontmatter(frontmatter(cmd), commandBody(cmd, bin))
-		if err != nil {
-			continue
-		}
-		out = append(out, ProjectedCommand{Name: cmd.Name, File: cmd.Name + ".md", Data: doc})
+type codexTemplateSet struct {
+	tpls      []codexCommandTemplate
+	baseBytes int
+	binSlots  int
+}
+
+func compileCommandTemplate(name, file string, fm map[string]any, body string) (commandTemplate, int, int, bool) {
+	rawFM, err := yaml.Marshal(fm)
+	if err != nil {
+		return commandTemplate{}, 0, 0, false
+	}
+	parts := strings.Split(strings.TrimRight(body, "\r\n"), "{{BIN}}")
+	parts[0] = "---\n" + string(rawFM) + "---\n\n" + parts[0]
+	parts[len(parts)-1] += "\n"
+	size := 0
+	for _, p := range parts {
+		size += len(p)
+	}
+	t := commandTemplate{name: name, file: file, p0: parts[0]}
+	if len(parts) > 1 {
+		t.p1 = parts[1]
+	}
+	if len(parts) > 2 {
+		t.rest = parts[2:]
+	}
+	return t, size, len(parts) - 1, true
+}
+
+func buildTemplateSet(tpls []commandTemplate, baseBytes, binSlots int) commandTemplateSet {
+	return commandTemplateSet{tpls: tpls, baseBytes: baseBytes, binSlots: binSlots}
+}
+
+func writeTemplate(slab []byte, pos int, t *commandTemplate, bin string) int {
+	pos += copy(slab[pos:], t.p0)
+	if t.p1 == "" && len(t.rest) == 0 {
+		return pos
+	}
+	pos += copy(slab[pos:], bin)
+	pos += copy(slab[pos:], t.p1)
+	for _, p := range t.rest {
+		pos += copy(slab[pos:], bin)
+		pos += copy(slab[pos:], p)
+	}
+	return pos
+}
+
+func renderCommandSet(set commandTemplateSet, bin string) []ProjectedCommand {
+	b := commandBinary(bin)
+	slab := make([]byte, set.baseBytes+set.binSlots*len(b))
+	out := make([]ProjectedCommand, len(set.tpls))
+	pos := 0
+	for i := range set.tpls {
+		t := &set.tpls[i]
+		start := pos
+		pos = writeTemplate(slab, pos, t, b)
+		out[i] = ProjectedCommand{Name: t.name, File: t.file, Data: slab[start:pos:pos]}
 	}
 	return out
 }
 
-// ProjectCopilotCommandSkills renders explicit-only Copilot slash commands for $COPILOT_HOME/skills/<name>/SKILL.md.
-func ProjectCopilotCommandSkills(bin string) []ProjectedCommand {
-	return projectCommandSkills(bin, func(cmd HarnessCommand) string { return cmp.Or(cmd.CopilotName, cmd.Name) })
-}
-
-// ProjectAntigravityCommandSkills renders the same explicit-only commands for ~/.gemini/config/skills/<name>/SKILL.md.
-func ProjectAntigravityCommandSkills(bin string) []ProjectedCommand {
-	return projectCommandSkills(bin, func(cmd HarnessCommand) string { return cmd.Name })
-}
-
-func projectCommandSkills(bin string, nameOf func(HarnessCommand) string) []ProjectedCommand {
-	out := make([]ProjectedCommand, 0, len(harnessCommands))
+func compileSkillTemplates(nameOf func(HarnessCommand) string) commandTemplateSet {
+	tpls := make([]commandTemplate, 0, len(harnessCommands))
+	baseBytes, binSlots := 0, 0
 	for _, cmd := range harnessCommands {
 		name := nameOf(cmd)
 		fm := map[string]any{
@@ -199,29 +242,109 @@ func projectCommandSkills(bin string, nameOf func(HarnessCommand) string) []Proj
 			"argument-hint":            cmd.ArgumentHint,
 			"disable-model-invocation": true,
 		}
-		doc, err := FormatFrontmatter(fm, commandBody(cmd, bin))
-		if err != nil {
-			continue
+		if t, size, slots, ok := compileCommandTemplate(name, "SKILL.md", fm, cmd.Body); ok {
+			tpls = append(tpls, t)
+			baseBytes += size
+			binSlots += slots
 		}
-		out = append(out, ProjectedCommand{Name: name, File: "SKILL.md", Data: doc})
 	}
-	return out
+	return buildTemplateSet(tpls, baseBytes, binSlots)
 }
 
-// ProjectCodexCommandSkills renders explicit-only Codex slash-command skills for $CODEX_HOME/skills/<name>/.
-func ProjectCodexCommandSkills(bin string) []CodexProjectedSkill {
-	out := make([]CodexProjectedSkill, 0, len(harnessCommands))
+var opencodeCommandTemplates = sync.OnceValue(func() commandTemplateSet {
+	tpls := make([]commandTemplate, 0, len(harnessCommands))
+	baseBytes, binSlots := 0, 0
+	for _, cmd := range harnessCommands {
+		fm := map[string]any{"description": cmd.Description}
+		if t, size, slots, ok := compileCommandTemplate(cmd.Name, cmd.Name+".md", fm, cmd.Body); ok {
+			tpls = append(tpls, t)
+			baseBytes += size
+			binSlots += slots
+		}
+	}
+	return buildTemplateSet(tpls, baseBytes, binSlots)
+})
+
+var piCommandTemplates = sync.OnceValue(func() commandTemplateSet {
+	tpls := make([]commandTemplate, 0, len(harnessCommands))
+	baseBytes, binSlots := 0, 0
+	for _, cmd := range harnessCommands {
+		if cmd.Name == "dag" {
+			continue
+		}
+		fm := map[string]any{"description": cmd.Description, "argument-hint": cmd.ArgumentHint}
+		if t, size, slots, ok := compileCommandTemplate(cmd.Name, cmd.Name+".md", fm, cmd.Body); ok {
+			tpls = append(tpls, t)
+			baseBytes += size
+			binSlots += slots
+		}
+	}
+	return buildTemplateSet(tpls, baseBytes, binSlots)
+})
+
+var copilotCommandTemplates = sync.OnceValue(func() commandTemplateSet {
+	return compileSkillTemplates(func(cmd HarnessCommand) string { return cmp.Or(cmd.CopilotName, cmd.Name) })
+})
+
+var antigravityCommandTemplates = sync.OnceValue(func() commandTemplateSet {
+	return compileSkillTemplates(func(cmd HarnessCommand) string { return cmd.Name })
+})
+
+var codexCommandTemplates = sync.OnceValue(func() codexTemplateSet {
+	tpls := make([]codexCommandTemplate, 0, len(harnessCommands))
+	baseBytes, binSlots := 0, 0
 	for _, cmd := range harnessCommands {
 		fm := map[string]any{"name": cmd.Name, "description": cmd.Description}
-		skillMD, err := FormatFrontmatter(fm, commandBody(cmd, bin))
-		if err != nil {
+		skill, size, slots, ok := compileCommandTemplate(cmd.Name, "SKILL.md", fm, cmd.Body)
+		if !ok {
 			continue
 		}
 		agentYAML, err := renderCodexSkillYAML(cmd)
 		if err != nil {
 			continue
 		}
-		out = append(out, CodexProjectedSkill{Name: cmd.Name, SkillMD: skillMD, AgentYAML: agentYAML})
+		tpls = append(tpls, codexCommandTemplate{skill: skill, agentYAML: agentYAML})
+		baseBytes += size + len(agentYAML)
+		binSlots += slots
+	}
+	return codexTemplateSet{tpls: tpls, baseBytes: baseBytes, binSlots: binSlots}
+})
+
+// ProjectOpencodeCommands renders OpenCode global slash commands for ~/.config/opencode/commands/<name>.md.
+func ProjectOpencodeCommands(bin string) []ProjectedCommand {
+	return renderCommandSet(opencodeCommandTemplates(), bin)
+}
+
+// ProjectPiCommands renders Pi prompt templates for ~/.pi/agent/prompts/<name>.md; /dag is the Pi extension's own.
+func ProjectPiCommands(bin string) []ProjectedCommand {
+	return renderCommandSet(piCommandTemplates(), bin)
+}
+
+// ProjectCopilotCommandSkills renders explicit-only Copilot slash commands for $COPILOT_HOME/skills/<name>/SKILL.md.
+func ProjectCopilotCommandSkills(bin string) []ProjectedCommand {
+	return renderCommandSet(copilotCommandTemplates(), bin)
+}
+
+// ProjectAntigravityCommandSkills renders the same explicit-only commands for ~/.gemini/config/skills/<name>/SKILL.md.
+func ProjectAntigravityCommandSkills(bin string) []ProjectedCommand {
+	return renderCommandSet(antigravityCommandTemplates(), bin)
+}
+
+// ProjectCodexCommandSkills renders explicit-only Codex slash-command skills for $CODEX_HOME/skills/<name>/.
+func ProjectCodexCommandSkills(bin string) []CodexProjectedSkill {
+	set := codexCommandTemplates()
+	b := commandBinary(bin)
+	slab := make([]byte, set.baseBytes+set.binSlots*len(b))
+	out := make([]CodexProjectedSkill, len(set.tpls))
+	pos := 0
+	for i := range set.tpls {
+		t := &set.tpls[i]
+		start := pos
+		pos = writeTemplate(slab, pos, &t.skill, b)
+		skillMD := slab[start:pos:pos]
+		aStart := pos
+		pos += copy(slab[pos:], t.agentYAML)
+		out[i] = CodexProjectedSkill{Name: t.skill.name, SkillMD: skillMD, AgentYAML: slab[aStart:pos:pos]}
 	}
 	return out
 }

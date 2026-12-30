@@ -441,26 +441,88 @@ func copilotModelID(model string) string {
 
 // copilotLaunch pins COPILOT_HOME, the launching env's own first, and drops wiring flags the caller passes itself.
 func copilotLaunch(w wiring, t Target, parent []string) wiring {
-	w.vars = append(w.vars, envVar{"COPILOT_HOME", cmp.Or(envLookup(parent, "COPILOT_HOME"), paths.CopilotHome())})
-	w.flags = dropPassedFlags(w.flags, t.Args, "--model", "--reasoning-effort")
-	if copilotPicksModel(w, t.Args) {
-		w.flags = dropPassedFlags(w.flags, []string{"--reasoning-effort"}, "--reasoning-effort")
+	home := envLookup(parent, "COPILOT_HOME")
+	if home == "" {
+		home = paths.CopilotHome()
+	}
+	w.vars = append(w.vars, envVar{"COPILOT_HOME", home})
+	argModel, dropModel, dropEffort := scanCopilotArgs(t.Args)
+	if !dropEffort && copilotPicksAuto(w, argModel, dropModel) {
+		dropEffort = true
+	}
+	if dropModel || dropEffort {
+		w.flags = dropCopilotFlags(w.flags, dropModel, dropEffort)
 	}
 	return w
 }
 
-// copilotPicksModel reports a launch on Copilot's "auto" model, its default, which refuses --reasoning-effort.
-func copilotPicksModel(w wiring, args []string) bool {
-	model := "auto"
-	for _, v := range w.vars {
-		if v.name == "COPILOT_MODEL" {
-			model = v.value
+func scanCopilotArgs(args []string) (model string, hasModel, hasEffort bool) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if a == "--model" {
+			hasModel = true
+			if i+1 < len(args) {
+				model = args[i+1]
+				i++
+			}
+		} else if v, ok := strings.CutPrefix(a, "--model="); ok {
+			hasModel = true
+			model = v
+		} else if a == "--reasoning-effort" || strings.HasPrefix(a, "--reasoning-effort=") {
+			hasEffort = true
 		}
 	}
-	model = lastModelFlag(w.flags, model)
-	model = lastModelFlag(args, model)
+	return model, hasModel, hasEffort
+}
+
+func copilotPicksAuto(w wiring, argModel string, hasArgModel bool) bool {
+	model := argModel
+	if !hasArgModel {
+		model = "auto"
+		for _, v := range w.vars {
+			if v.name == "COPILOT_MODEL" {
+				model = v.value
+			}
+		}
+		model = lastModelFlag(w.flags, model)
+	}
 	model = strings.TrimSpace(model)
 	return model == "" || strings.EqualFold(model, "auto")
+}
+
+func dropCopilotFlags(flags []string, dropModel, dropEffort bool) []string {
+	match := func(f string) bool {
+		return (dropModel && f == "--model") || (dropEffort && f == "--reasoning-effort")
+	}
+	for len(flags) >= 2 && match(flags[0]) {
+		flags = flags[2:]
+	}
+	for len(flags) >= 2 && match(flags[len(flags)-2]) {
+		flags = flags[: len(flags)-2 : len(flags)-2]
+	}
+	first := -1
+	for i := 0; i < len(flags); i++ {
+		if match(flags[i]) {
+			first = i
+			break
+		}
+	}
+	if first < 0 {
+		return flags
+	}
+	out := make([]string, first, len(flags))
+	copy(out, flags[:first])
+	for i := first + 2; i < len(flags); i++ {
+		if match(flags[i]) {
+			i++
+			continue
+		}
+		out = append(out, flags[i])
+	}
+	return out
 }
 
 func lastModelFlag(args []string, cur string) string {
@@ -524,8 +586,22 @@ func dropCodexConfigKey(flags []string, prefix string) []string {
 
 // dropPassedFlags removes each "name value" pair from flags when args already carries that flag.
 func dropPassedFlags(flags, args []string, names ...string) []string {
-	out := make([]string, 0, len(flags))
+	if len(flags) == 0 || len(args) == 0 {
+		return flags
+	}
+	first := -1
 	for i := 0; i < len(flags); i++ {
+		if slices.Contains(names, flags[i]) && HasFlag(args, flags[i]) {
+			first = i
+			break
+		}
+	}
+	if first < 0 {
+		return flags
+	}
+	out := make([]string, first, len(flags))
+	copy(out, flags[:first])
+	for i := first + 2; i < len(flags); i++ {
 		if slices.Contains(names, flags[i]) && HasFlag(args, flags[i]) {
 			i++
 			continue
@@ -914,11 +990,11 @@ func agySupportsEffort(modelFlag string) bool {
 }
 
 func envLookup(env []string, key string) string {
-	prefix := key + "="
 	val := ""
+	n := len(key)
 	for _, kv := range env {
-		if after, ok := strings.CutPrefix(kv, prefix); ok {
-			val = after
+		if len(kv) > n && kv[n] == '=' && kv[:n] == key {
+			val = kv[n+1:]
 		}
 	}
 	return val

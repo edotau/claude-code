@@ -1117,15 +1117,15 @@ func findNativeBinaryForHome(name, home, skipDir string) string {
 
 // writeProjectedFile writes a synced target; a differing file is backed up first, as sync owns every target path.
 func writeProjectedFile(o Options, name, path string, want []byte, dryRun bool) Step {
-	prev, err := os.ReadFile(path)
-	created := os.IsNotExist(err)
-	if err != nil && !created {
+	matched, exists, prevLen, err := fileMatchesBytes(path, want)
+	if err != nil {
 		return Step{Name: name, Path: path, Status: Failed, Reason: err.Error()}
 	}
-	if !created && bytes.Equal(prev, want) {
+	if matched {
 		return Step{Name: name, Path: path, Status: Unchanged}
 	}
-	reason := fmt.Sprintf("%d -> %d bytes", len(prev), len(want))
+	created := !exists
+	reason := fmt.Sprintf("%d -> %d bytes", prevLen, len(want))
 	if dryRun {
 		st := Replace
 		if created {

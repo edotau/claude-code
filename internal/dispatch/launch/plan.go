@@ -127,20 +127,20 @@ var ownLogin = map[route.AgentID]string{
 func Label(t Target) string {
 	who := string(t.Agent)
 	if t.GUI != "" {
-		who = fmt.Sprintf("%s (%s)", t.Agent, t.GUI)
+		who = who + " (" + t.GUI + ")"
 	}
 	if !t.Routed() {
 		model := t.Model
 		if model == "" {
 			model = "default"
 		}
-		return fmt.Sprintf("%s → %s·own-login/%s", who, ownLogin[t.Agent], model)
+		return who + " → " + ownLogin[t.Agent] + "·own-login/" + model
 	}
 	r := t.Route
 	if len(t.Cells) > 1 {
 		return fmt.Sprintf("%s → %s/%s (%d profiles)", who, r.Provider, r.DisplayModel(), len(t.Cells))
 	}
-	return fmt.Sprintf("%s → %s·%s/%s", who, r.Provider, r.Profile, r.DisplayModel())
+	return who + " → " + string(r.Provider) + "·" + string(r.Profile) + "/" + r.DisplayModel()
 }
 
 // Build returns the exec plan; parent is the launching process's environment.
@@ -172,21 +172,27 @@ func Build(t Target, a Access, parent []string) (Plan, error) {
 		w.vars = append(w.vars, envVar{"CLAUDE_CODE_CODEX_MODEL_CATALOG", t.CodexCatalog})
 	}
 	w.vars = dedupEnvVars(prependHarnessEnv(t.HarnessEnv, parent, w.vars, w.unset))
-	set := make([]string, 0, len(w.vars))
-	for _, v := range w.vars {
-		set = append(set, v.name)
+	set := make([]string, len(w.vars))
+	for i, v := range w.vars {
+		set[i] = v.name
 	}
-	env := proc.ScrubEnv(parent, proc.EnvRules{DropNames: append(slices.Clone(set), w.unset...)})
+	drop := make([]string, len(set)+len(w.unset))
+	copy(drop, set)
+	copy(drop[len(set):], w.unset)
+	env := proc.ScrubEnv(parent, proc.EnvRules{DropNames: drop})
 	for _, v := range w.vars {
 		env = append(env, v.name+"="+v.value)
 	}
-	argv := append([]string{t.Bin}, w.flags...)
+	argv := make([]string, 0, 1+len(w.flags)+len(t.Args))
+	argv = append(argv, t.Bin)
+	argv = append(argv, w.flags...)
 	argv = append(argv, t.Args...)
 	slices.Sort(set)
-	if model := envLookup(env, "ANTHROPIC_MODEL"); !t.Routed() && t.Agent == route.AgentClaude && t.Model == "" {
-		t.Model = model
+	if !t.Routed() && t.Agent == route.AgentClaude && t.Model == "" {
+		t.Model = envLookup(env, "ANTHROPIC_MODEL")
 	}
-	return Plan{Label: Label(t), Bin: t.Bin, Argv: argv, Env: env, Set: set, Unset: slices.DeleteFunc(slices.Clone(w.unset), func(name string) bool { return slices.Contains(set, name) })}, nil
+	unset := slices.DeleteFunc(w.unset, func(name string) bool { return slices.Contains(set, name) })
+	return Plan{Label: Label(t), Bin: t.Bin, Argv: argv, Env: env, Set: set, Unset: unset}, nil
 }
 
 // dedupEnvVars collapses duplicate names last-write-wins so child env never carries two values for one key.

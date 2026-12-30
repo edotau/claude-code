@@ -1,7 +1,9 @@
 package vendorcfg
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -71,15 +73,93 @@ func ExtractHarnessEnv(claudeSettingsJSON []byte) map[string]string {
 	return out
 }
 
+type claudeAgyPerms struct {
+	DefaultMode string   `json:"defaultMode"`
+	Allow       []string `json:"allow"`
+	Deny        []string `json:"deny"`
+	Ask         []string `json:"ask"`
+}
+
+type claudeAgyStatusLine struct {
+	Command string  `json:"command"`
+	Padding float64 `json:"padding"`
+}
+
+type claudeAgyEnv struct {
+	DisableTerminalTitle json.RawMessage `json:"CLAUDE_CODE_DISABLE_TERMINAL_TITLE"`
+}
+
+type claudeAgySource struct {
+	Env                     claudeAgyEnv        `json:"env"`
+	Permissions             claudeAgyPerms      `json:"permissions"`
+	StatusLine              claudeAgyStatusLine `json:"statusLine"`
+	TUI                     string              `json:"tui"`
+	Theme                   string              `json:"theme"`
+	SpinnerTipsEnabled      *bool               `json:"spinnerTipsEnabled"`
+	FeedbackSurveyRate      *float64            `json:"feedbackSurveyRate"`
+	InputNeededNotifEnabled bool                `json:"inputNeededNotifEnabled"`
+	AgentPushNotifEnabled   bool                `json:"agentPushNotifEnabled"`
+}
+
 // MapClaudeToAgySettings translates Claude Code settings.json into an Antigravity CLI settings object.
 func MapClaudeToAgySettings(claudeSettingsJSON []byte, home, binPath string) (map[string]any, error) {
-	var src map[string]any
-	if len(claudeSettingsJSON) > 0 {
-		if err := json.Unmarshal(claudeSettingsJSON, &src); err != nil {
-			return nil, err
-		}
+	if len(claudeSettingsJSON) == 0 {
+		return mapClaudeToAgyTyped(claudeAgySource{}, home, binPath), nil
 	}
-	out := map[string]any{}
+	var src claudeAgySource
+	if err := json.Unmarshal(claudeSettingsJSON, &src); err != nil {
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) {
+			return mapClaudeToAgyDynamic(claudeSettingsJSON, home, binPath)
+		}
+		return nil, err
+	}
+	return mapClaudeToAgyTyped(src, home, binPath), nil
+}
+
+func mapClaudeToAgyTyped(src claudeAgySource, home, binPath string) map[string]any {
+	out := make(map[string]any, 10)
+	if mode := mapAgyAgentMode(src.Permissions.DefaultMode); mode != "" && mode != "auto" {
+		out["agentMode"] = mode
+	}
+	allow := translateAgyRules(src.Permissions.Allow, home, false)
+	deny := translateAgyRules(src.Permissions.Deny, home, true)
+	ask := translateAgyRules(src.Permissions.Ask, home, true)
+	perms := buildAgyPermsMap(allow, deny, ask)
+	if len(perms) > 0 {
+		out["allowNonWorkspaceAccess"] = true
+	}
+	if !slices.Contains(deny, agyHarnessGrant) && !slices.Contains(ask, agyHarnessGrant) && !slices.Contains(allow, agyHarnessGrant) {
+		perms["allow"] = append(allow, agyHarnessGrant)
+	}
+	out["permissions"] = perms
+	if sl := buildAgyStatusLine(src.StatusLine.Command, src.StatusLine.Padding, home, binPath); sl != nil {
+		out["statusLine"] = sl
+	}
+	mapAgyUIOptionsTyped(src, out)
+	return out
+}
+
+func buildAgyPermsMap(allow, deny, ask []string) map[string]any {
+	perms := make(map[string]any, 3)
+	if len(allow) > 0 {
+		perms["allow"] = allow
+	}
+	if len(deny) > 0 {
+		perms["deny"] = deny
+	}
+	if len(ask) > 0 {
+		perms["ask"] = ask
+	}
+	return perms
+}
+
+func mapClaudeToAgyDynamic(claudeSettingsJSON []byte, home, binPath string) (map[string]any, error) {
+	var src map[string]any
+	if err := json.Unmarshal(claudeSettingsJSON, &src); err != nil {
+		return nil, err
+	}
+	out := make(map[string]any, 10)
 	if mode := mapAgyAgentMode(str(obj(src, "permissions"), "defaultMode")); mode != "" && mode != "auto" {
 		out["agentMode"] = mode
 	}
@@ -188,11 +268,18 @@ func appendAgyGrants(perms map[string]any, bucket string, grants []string) {
 
 func agyRuleInBuckets(perms map[string]any, rule string, buckets ...string) bool {
 	for _, bucket := range buckets {
-		if slices.Contains(stringList(perms[bucket]), rule) {
+		if slices.Contains(stringSliceView(perms[bucket]), rule) {
 			return true
 		}
 	}
 	return false
+}
+
+func stringSliceView(v any) []string {
+	if items, ok := v.([]string); ok {
+		return items
+	}
+	return stringList(v)
 }
 
 var validAgyGrantPrefixes = []string{
@@ -232,24 +319,35 @@ func CompactAgyOverlay(mapped map[string]any) {
 
 // MergeAgySettings merges mapped Claude settings into an existing Antigravity settings.json, preserving user keys.
 func MergeAgySettings(existingJSON []byte, mapped map[string]any) ([]byte, error) {
-	doc := map[string]any{}
-	if len(strings.TrimSpace(string(existingJSON))) > 0 {
-		if err := json.Unmarshal(existingJSON, &doc); err != nil {
+	rawDoc := make(map[string]json.RawMessage, 12)
+	if len(bytes.TrimSpace(existingJSON)) > 0 {
+		if err := json.Unmarshal(existingJSON, &rawDoc); err != nil {
 			return nil, err
 		}
 	}
+	doc := make(map[string]any, len(rawDoc)+8)
+	for k, v := range rawDoc {
+		doc[k] = v
+	}
 	doc["$schema"] = AgySettingsSchemaURL
 	if mp, ok := mapped["permissions"].(map[string]any); ok {
-		doc["permissions"] = mergeAgyPermissions(obj(doc, "permissions"), mp)
+		var exist agyPermissionsConfig
+		if raw, ok := rawDoc["permissions"]; ok {
+			_ = json.Unmarshal(raw, &exist)
+		}
+		doc["permissions"] = mergeAgyPermissionsTyped(exist, mp)
 	}
 	if msl, ok := mapped["statusLine"].(agyScriptConfig); ok {
-		cur := obj(doc, "statusLine")
-		cmd := strings.TrimSpace(str(cur, "command"))
+		var cur agyScriptConfig
+		if raw, ok := rawDoc["statusLine"]; ok {
+			_ = json.Unmarshal(raw, &cur)
+		}
+		cmd := strings.TrimSpace(cur.Command)
 		if cmd == "" || strings.Contains(cmd, "claude-code statusline") {
 			doc["statusLine"] = msl
 		}
 	}
-	applyAgyMergeFields(doc, mapped)
+	applyAgyMergeFieldsRaw(doc, rawDoc, mapped)
 	raw, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return nil, err
@@ -257,7 +355,7 @@ func MergeAgySettings(existingJSON []byte, mapped map[string]any) ([]byte, error
 	return append(raw, '\n'), nil
 }
 
-func applyAgyMergeFields(doc, mapped map[string]any) {
+func applyAgyMergeFieldsRaw(doc map[string]any, rawDoc map[string]json.RawMessage, mapped map[string]any) {
 	if tp, ok := mapped["toolPermission"].(string); ok {
 		if tp == "" || tp == "request-review" {
 			delete(doc, "toolPermission")
@@ -268,7 +366,7 @@ func applyAgyMergeFields(doc, mapped map[string]any) {
 	if mode, ok := mapped["agentMode"].(string); ok {
 		if mode == "auto" {
 			delete(doc, "agentMode")
-		} else if mode == "" || strings.TrimSpace(str(doc, "agentMode")) == "" {
+		} else if mode == "" || strings.TrimSpace(rawJSONString(rawDoc["agentMode"])) == "" {
 			doc["agentMode"] = mode
 		}
 	}
@@ -288,15 +386,80 @@ func applyAgyMergeFields(doc, mapped map[string]any) {
 		if !ok {
 			continue
 		}
-		if _, exists := doc[key]; !exists {
+		if _, exists := rawDoc[key]; !exists {
 			if key == "colorScheme" && val == "terminal" {
 				continue
 			}
 			doc[key] = val
 		} else if key == "title" {
-			doc[key] = agyScriptFromMap(obj(doc, "title"))
+			var cur agyScriptConfig
+			_ = json.Unmarshal(rawDoc["title"], &cur)
+			doc[key] = cur
 		}
 	}
+}
+
+func rawJSONString(raw json.RawMessage) string {
+	var s string
+	if len(raw) == 0 || json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return s
+}
+
+func mergeAgyPermissionsTyped(existing agyPermissionsConfig, mapped map[string]any) agyPermissionsConfig {
+	return agyPermissionsConfig{
+		Allow: mergeAgyBucketSlices(existing.Allow, stringSliceView(mapped["allow"])),
+		Deny:  mergeAgyBucketSlices(existing.Deny, stringSliceView(mapped["deny"])),
+		Ask:   mergeAgyBucketSlices(existing.Ask, stringSliceView(mapped["ask"])),
+	}
+}
+
+func mergeAgyBucketSlices(exist, add []string) []string {
+	if len(exist) == 0 && len(add) == 0 {
+		return nil
+	}
+	merged := make([]string, 0, len(exist)+len(add))
+	for _, item := range exist {
+		if staleAgyPermissions[item] || strings.HasSuffix(item, "/state/vault.db)") {
+			continue
+		}
+		if !slices.Contains(merged, item) {
+			merged = append(merged, item)
+		}
+	}
+	for _, item := range add {
+		if !slices.Contains(merged, item) {
+			merged = append(merged, item)
+		}
+	}
+	return merged
+}
+
+func mapAgyUIOptionsTyped(src claudeAgySource, out map[string]any) {
+	if src.TUI == "fullscreen" {
+		out["altScreenMode"] = "always"
+	}
+	if scheme := mapAgyColorScheme(src.Theme); scheme != "" {
+		out["colorScheme"] = scheme
+	}
+	if src.SpinnerTipsEnabled != nil && !*src.SpinnerTipsEnabled {
+		out["showTips"] = false
+	}
+	if src.FeedbackSurveyRate != nil && *src.FeedbackSurveyRate == 0 {
+		out["showFeedbackSurvey"] = false
+	}
+	if src.InputNeededNotifEnabled || src.AgentPushNotifEnabled {
+		out["notifications"] = true
+	}
+	if isRawEnvOne(src.Env.DisableTerminalTitle) {
+		out["title"] = agyScriptConfig{Enabled: false}
+	}
+}
+
+func isRawEnvOne(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return bytes.Equal(trimmed, []byte(`"1"`)) || bytes.Equal(trimmed, []byte("1"))
 }
 
 func mapAgyUIOptions(src, out map[string]any) {
@@ -318,18 +481,6 @@ func mapAgyUIOptions(src, out map[string]any) {
 	if stringMap(src["env"])["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"] == "1" {
 		out["title"] = agyScriptConfig{Enabled: false}
 	}
-}
-
-func agyScriptFromMap(m map[string]any) agyScriptConfig {
-	cfg := agyScriptConfig{
-		Type:    str(m, "type"),
-		Command: str(m, "command"),
-		Enabled: boolTrue(m["enabled"]),
-	}
-	if p, ok := m["padding"].(float64); ok && int(p) > 0 {
-		cfg.Padding = int(p)
-	}
-	return cfg
 }
 
 func boolTrue(v any) bool {
@@ -362,76 +513,74 @@ func mapAgyColorScheme(theme string) string {
 }
 
 func mapAgyStatusLine(sl map[string]any, home, binPath string) any {
-	cmd := strings.TrimSpace(str(sl, "command"))
+	var pad float64
+	if p, ok := sl["padding"].(float64); ok {
+		pad = p
+	}
+	return buildAgyStatusLine(str(sl, "command"), pad, home, binPath)
+}
+
+func buildAgyStatusLine(rawCmd string, pad float64, home, binPath string) any {
+	cmd := strings.TrimSpace(rawCmd)
 	if cmd == "" && binPath != "" {
 		cmd = binPath + " statusline"
 	}
 	if cmd == "" {
 		return nil
 	}
-	if home != "" {
+	if home != "" && strings.ContainsRune(cmd, '$') {
 		cmd = strings.ReplaceAll(cmd, "$HOME", home)
 		cmd = strings.ReplaceAll(cmd, "${HOME}", home)
 	}
 	out := agyScriptConfig{Type: "command", Command: cmd, Enabled: true}
-	if p, ok := sl["padding"].(float64); ok && int(p) > 0 {
-		out.Padding = int(p)
+	if int(pad) > 0 {
+		out.Padding = int(pad)
 	}
 	return out
 }
 
 func mapAgyPermissions(src map[string]any, home string) map[string]any {
-	allow := translateAgyRules(stringList(src["allow"]), home, false)
-	deny := translateAgyRules(stringList(src["deny"]), home, true)
-	ask := translateAgyRules(stringList(src["ask"]), home, true)
-	out := map[string]any{}
-	if len(allow) > 0 {
-		out["allow"] = allow
-	}
-	if len(deny) > 0 {
-		out["deny"] = deny
-	}
-	if len(ask) > 0 {
-		out["ask"] = ask
-	}
-	return out
+	allow := translateAgyRules(stringSliceView(src["allow"]), home, false)
+	deny := translateAgyRules(stringSliceView(src["deny"]), home, true)
+	ask := translateAgyRules(stringSliceView(src["ask"]), home, true)
+	return buildAgyPermsMap(allow, deny, ask)
 }
 
 func translateAgyRules(rules []string, home string, widen bool) []string {
-	var out []string
+	if len(rules) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(rules))
 	for _, r := range rules {
-		for _, mapped := range translateAgyRule(r, home, widen) {
-			if mapped != "" && !slices.Contains(out, mapped) {
-				out = append(out, mapped)
-			}
+		if mapped, ok := translateAgyRule(r, home, widen); ok && !slices.Contains(out, mapped) {
+			out = append(out, mapped)
 		}
 	}
 	return out
 }
 
-func translateAgyRule(rule, home string, widen bool) []string {
+func translateAgyRule(rule, home string, widen bool) (string, bool) {
 	r := strings.TrimSpace(rule)
 	switch r {
 	case "Edit", "Write":
-		return []string{"write_file(*)"}
+		return "write_file(*)", true
 	case "Read":
-		return []string{"read_file(*)"}
+		return "read_file(*)", true
 	case "WebFetch":
-		return []string{"read_url(*)"}
+		return "read_url(*)", true
 	}
 	if strings.HasPrefix(r, "mcp(") && strings.HasSuffix(r, ")") {
-		return []string{r}
+		return r, true
 	}
 	if after, ok := strings.CutPrefix(r, "mcp__"); ok {
-		parts := strings.SplitN(after, "__", 2)
-		if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
-			return []string{"mcp(" + parts[0] + "/" + parts[1] + ")"}
+		if srv, tool, ok := strings.Cut(after, "__"); ok && srv != "" && tool != "" {
+			return "mcp(" + srv + "/" + tool + ")", true
 		}
-		return nil
+		return "", false
 	}
 	open := strings.IndexByte(r, '(')
 	if open <= 0 || !strings.HasSuffix(r, ")") {
-		return nil
+		return "", false
 	}
 	tool := r[:open]
 	arg := strings.TrimSpace(r[open+1 : len(r)-1])
@@ -439,20 +588,20 @@ func translateAgyRule(rule, home string, widen bool) []string {
 	case "Bash":
 		cmd := cleanBashRuleTarget(arg)
 		if cmd == "" {
-			return nil
+			return "", false
 		}
-		return []string{"command(" + cmd + ")"}
+		return "command(" + cmd + ")", true
 	case "Edit", "Write":
-		return expandAgyPathRules("write_file", arg, home, widen)
+		return expandAgyPathRule("write_file", arg, home, widen)
 	case "Read":
-		return expandAgyPathRules("read_file", arg, home, widen)
+		return expandAgyPathRule("read_file", arg, home, widen)
 	case "WebFetch":
 		if arg == "" {
-			return nil
+			return "", false
 		}
-		return []string{"read_url(" + arg + ")"}
+		return "read_url(" + arg + ")", true
 	default:
-		return nil
+		return "", false
 	}
 }
 
@@ -474,48 +623,27 @@ func agyGlobPrefix(p, home string) string {
 	return dir
 }
 
-func expandAgyPathRules(action, arg, home string, widen bool) []string {
+func expandAgyPathRule(action, arg, home string, widen bool) (string, bool) {
 	p := strings.TrimSpace(arg)
 	if p == "" {
-		return nil
+		return "", false
 	}
 	if strings.HasPrefix(p, "~/") && home != "" {
 		p = filepath.Join(home, p[2:])
 	}
 	p = strings.TrimSuffix(p, "/**")
-	if strings.Contains(p, "*") {
+	if strings.IndexByte(p, '*') >= 0 {
 		if !widen || p == "*" {
-			return nil
+			return "", false
 		}
 		if p = agyGlobPrefix(p, home); p == "" {
-			return nil
+			return "", false
 		}
 	}
 	if before, ok := strings.CutSuffix(p, "/state/vault.db"); ok {
 		p = before + "/state/vault-v1.db"
 	}
-	return []string{action + "(" + p + ")"}
-}
-
-func mergeAgyPermissions(existing, mapped map[string]any) agyPermissionsConfig {
-	mergeBucket := func(bucket string) []string {
-		var merged []string
-		for _, item := range stringList(existing[bucket]) {
-			if staleAgyPermissions[item] || strings.HasSuffix(item, "/state/vault.db)") {
-				continue
-			}
-			if !slices.Contains(merged, item) {
-				merged = append(merged, item)
-			}
-		}
-		for _, item := range stringList(mapped[bucket]) {
-			if !slices.Contains(merged, item) {
-				merged = append(merged, item)
-			}
-		}
-		return merged
-	}
-	return agyPermissionsConfig{Allow: mergeBucket("allow"), Deny: mergeBucket("deny"), Ask: mergeBucket("ask")}
+	return action + "(" + p + ")", true
 }
 
 // agyPreviewNames maps dotted Databricks Gemini names to the -preview ids Antigravity recognizes for tools/thinking.
