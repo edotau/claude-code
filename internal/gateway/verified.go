@@ -161,27 +161,37 @@ func verifiedForRegistry(reg *registry.Registry, base map[reach.CellID]bool) map
 	if !ok {
 		return base
 	}
-	aliases := map[string]route.ProfileID{}
-	for _, prof := range reg.DatabricksProfiles() {
+	type aliasRule struct {
+		prefix string
+		dst    string
+	}
+	var rules []aliasRule
+	dbxPre := string(route.ProviderDatabricks) + "·"
+	for _, prof := range spec.Profiles {
+		if prof.Disabled {
+			continue
+		}
 		eff := spec.EffectiveAuth(prof)
 		if eff.M2M != nil && eff.M2M.SourceSection != "" && eff.M2M.SourceSection != string(prof.ID) {
-			aliases[eff.M2M.SourceSection] = prof.ID
+			rules = append(rules, aliasRule{prefix: dbxPre + eff.M2M.SourceSection + "/", dst: dbxPre + string(prof.ID) + "/"})
 		}
 		if cliProf, ok := prof.Options["cli_profile"].(string); ok && cliProf != "" && cliProf != string(prof.ID) {
-			aliases[cliProf] = prof.ID
+			rules = append(rules, aliasRule{prefix: dbxPre + cliProf + "/", dst: dbxPre + string(prof.ID) + "/"})
 		}
 	}
-	if len(aliases) == 0 {
+	if len(rules) == 0 {
 		return base
 	}
 	out := make(map[reach.CellID]bool, len(base))
 	for id, v := range base {
 		out[id] = v
 		s := string(id)
-		for srcSec, dstProf := range aliases {
-			prefix := string(route.ProviderDatabricks) + "·" + srcSec + "/"
-			if rest, found := strings.CutPrefix(s, prefix); found {
-				out[reach.CellID(string(route.ProviderDatabricks)+"·"+string(dstProf)+"/"+rest)] = v
+		if !strings.HasPrefix(s, dbxPre) {
+			continue
+		}
+		for _, rule := range rules {
+			if rest, found := strings.CutPrefix(s, rule.prefix); found {
+				out[reach.CellID(rule.dst+rest)] = v
 			}
 		}
 	}

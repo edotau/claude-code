@@ -116,8 +116,9 @@ func (p *planner) recentPressure(e reach.ReachEntry) bool {
 	if p.quota.RecentlyHeld(login, auth, surface, e.Model, p.in.Now) {
 		return true
 	}
-	for _, model := range dbxPrefixedModels(e.Provider, surface, e.Model) {
-		if p.quota.RecentlyHeld(login, auth, surface, model, p.in.Now) {
+	alts, n := dbxPrefixedModelsArray(e.Provider, surface, e.Model)
+	for i := range n {
+		if p.quota.RecentlyHeld(login, auth, surface, alts[i], p.in.Now) {
 			return true
 		}
 	}

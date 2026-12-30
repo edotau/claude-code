@@ -2,6 +2,8 @@ package codemode
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -139,7 +141,7 @@ func persistableSlice(res graph.Result, data []byte) bool {
 
 // sliceFingerprint covers direct files and the checkout's graph generation; discovery queries have open dependencies.
 func sliceFingerprint(stateDir string, q graph.Query) string {
-	key, _, _ := sliceKey(stateDir, q)
+	key, _ := sliceKeyOnly(stateDir, q)
 	return key
 }
 
@@ -158,43 +160,55 @@ func graphDB(stateDir, root string) (string, error) {
 	return db, err
 }
 
-// sliceKey is the fingerprint, the files it reads and their stat stamps, taken before reading them.
-func sliceKey(stateDir string, q graph.Query) (key string, inputs []string, stamps string) {
-	if !q.NoCallers || q.Grep != "" || len(q.Targets) > sliceCacheMaxStampFile || !codegraph.IsFileSliceTargets(q.Root, q.Targets) {
-		return "", nil, ""
+var sliceReadBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 32*1024)
+		return &b
+	},
+}
+
+// sliceKeyOnly computes the cache key without stating inputs a second time; db is returned for miss-path stamp checks.
+func sliceKeyOnly(stateDir string, q graph.Query) (key, db string) {
+	if !q.NoCallers || q.Grep != "" || len(q.Targets) == 0 || len(q.Targets) > sliceCacheMaxStampFile || stateDir == "" {
+		return "", ""
 	}
 	db, err := graphDB(stateDir, q.Root)
-	if err != nil || stateDir == "" {
-		return "", nil, ""
+	if err != nil {
+		return "", ""
 	}
-	inputs = sliceInputs(db, q)
-	stamps = fileStamps(inputs)
-	b := appendSliceCacheKey([]byte("slice-v1:"+paths.BuildStamp+"\x00"), stateDir, q)
-	for _, path := range []string{db, db + "-wal"} {
+	var stack [512]byte
+	b := appendSliceCacheKey(append(stack[:0], "slice-v1:"+paths.BuildStamp+"\x00"...), stateDir, q)
+	for _, path := range [2]string{db, db + "-wal"} {
 		info, err := os.Stat(path)
 		if errors.Is(err, os.ErrNotExist) {
 			b = append(b, 0)
 		} else if err != nil {
-			return "", nil, ""
+			return "", ""
 		} else {
-			b = fmt.Appendf(b, "|%s:%d:%d", path, info.ModTime().UnixNano(), info.Size())
+			b = append(b, '|')
+			b = append(b, path...)
+			b = append(b, ':')
+			b = strconv.AppendInt(b, info.ModTime().UnixNano(), 10)
+			b = append(b, ':')
+			b = strconv.AppendInt(b, info.Size(), 10)
 		}
 	}
-	for _, rel := range []string{"layers.toml", "internal/assets/layers.toml"} {
-		data, err := readSliceBytes(filepath.Join(q.Root, rel), 2<<20)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return "", nil, ""
+	for _, rel := range [2]string{"layers.toml", "internal/assets/layers.toml"} {
+		sum, err := hashSliceFile(filepath.Join(q.Root, rel), 2<<20, true)
+		if err != nil {
+			return "", ""
 		}
-		b = append(b, fsx.SHA256Bytes(data)...)
+		b = append(b, sum[:]...)
 	}
 	for _, target := range q.Targets {
-		hash := sliceTargetHash(q.Root, target)
-		if hash == "" {
-			return "", nil, ""
+		sum, ok := sliceTargetDigest(q.Root, target)
+		if !ok {
+			return "", ""
 		}
-		b = append(b, hash...)
+		b = append(b, sum[:]...)
 	}
-	return fsx.SHA256Bytes(b), inputs, stamps
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), db
 }
 
 // sliceInputs are the files a slice fingerprint reads: the graph database, its WAL, layer rules and the targets.
@@ -227,31 +241,74 @@ func fileStamps(files []string) string {
 	return string(b)
 }
 
-func sliceTargetHash(root, target string) string {
+func sliceTargetDigest(root, target string) ([sha256.Size]byte, bool) {
 	file, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(target), "file:"), "#")
+	if file == "" {
+		return [sha256.Size]byte{}, false
+	}
 	if base, _, ok := strings.Cut(file, ":"); ok {
 		if _, err := os.Stat(filepath.Join(root, file)); !errors.Is(err, os.ErrNotExist) {
-			return ""
+			return [sha256.Size]byte{}, false
 		}
 		file = base
 	}
 	if !filepath.IsLocal(file) {
-		return ""
+		return [sha256.Size]byte{}, false
 	}
 	path := filepath.Join(root, file)
 	canonical, err := fsx.Canonical(path)
 	if err != nil || canonical != path {
-		return ""
+		return [sha256.Size]byte{}, false
 	}
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 2<<20 {
-		return ""
+	sum, err := hashSliceFile(path, 2<<20, false)
+	return sum, err == nil
+}
+
+func hashSliceFile(path string, limit int64, allowMissing bool) ([sha256.Size]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		if allowMissing && errors.Is(err, os.ErrNotExist) {
+			return sha256.Sum256(nil), nil
+		}
+		return [sha256.Size]byte{}, err
 	}
-	data, err := readSliceBytes(path, 2<<20)
-	if err != nil || len(data) > 2<<20 {
-		return ""
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return [sha256.Size]byte{}, err
 	}
-	return fsx.SHA256Bytes(data)
+	if !info.Mode().IsRegular() || info.Size() > limit {
+		return [sha256.Size]byte{}, fmt.Errorf("slice cache input invalid: %s", path)
+	}
+	bp := sliceReadBufPool.Get().(*[]byte)
+	buf := *bp
+	size := int(info.Size())
+	if cap(buf) < size+1 {
+		buf = make([]byte, size+1)
+	} else {
+		buf = buf[:size+1]
+	}
+	n, rerr := io.ReadFull(f, buf)
+	if rerr != nil && !errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF) {
+		if cap(buf) <= 256*1024 {
+			*bp = buf
+			sliceReadBufPool.Put(bp)
+		}
+		return [sha256.Size]byte{}, rerr
+	}
+	if int64(n) > limit {
+		if cap(buf) <= 256*1024 {
+			*bp = buf
+			sliceReadBufPool.Put(bp)
+		}
+		return [sha256.Size]byte{}, fmt.Errorf("slice cache input exceeds %d bytes", limit)
+	}
+	sum := sha256.Sum256(buf[:n])
+	if cap(buf) <= 256*1024 {
+		*bp = buf
+		sliceReadBufPool.Put(bp)
+	}
+	return sum, nil
 }
 
 func readSliceBytes(path string, limit int64) ([]byte, error) {
@@ -326,7 +383,7 @@ func execSlice(ctx context.Context, in mcpGraphSliceArgs) (graph.Result, error) 
 		Limit:        in.Limit,
 		ReadOnlySync: true,
 	}
-	key, inputs, stamps := sliceKey(stateDir, q)
+	key, db := sliceKeyOnly(stateDir, q)
 	if ctx.Err() != nil {
 		return graph.Result{}, ctx.Err()
 	}
@@ -338,6 +395,8 @@ func execSlice(ctx context.Context, in mcpGraphSliceArgs) (graph.Result, error) 
 	if cached, ok := defaultSliceCache.get(key, path, now); ok {
 		return cached, nil
 	}
+	inputs := sliceInputs(db, q)
+	stamps := fileStamps(inputs)
 	res, err := codegraph.NewService(stateDir).Query(ctx, q)
 	if err != nil {
 		return res, err

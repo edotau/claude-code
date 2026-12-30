@@ -14,11 +14,37 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 )
 
-type GoExtractor struct{}
+type pkgCandKey struct {
+	root    string
+	dir     string
+	module  string
+	pkgName string
+	isTest  bool
+}
+
+type pkgCandEntry struct {
+	once  sync.Once
+	index map[string][]graph.Node
+	files map[string]bool
+	err   error
+}
+
+type dirEntriesCell struct {
+	once    sync.Once
+	entries []string
+	err     error
+}
+
+type GoExtractor struct {
+	mu       sync.Mutex
+	dirs     map[string]*dirEntriesCell
+	pkgCands map[pkgCandKey]*pkgCandEntry
+}
 
 func NewGoExtractor() *GoExtractor            { return &GoExtractor{} }
 func (*GoExtractor) Lang() graph.Lang         { return graph.LangGo }
@@ -38,7 +64,7 @@ type goFile struct {
 	names fileNames
 }
 
-func (*GoExtractor) Extract(ctx context.Context, root, rel, module string, src []byte) (FileFacts, error) {
+func (e *GoExtractor) Extract(ctx context.Context, root, rel, module string, src []byte) (FileFacts, error) {
 	if err := ctx.Err(); err != nil {
 		return FileFacts{}, err
 	}
@@ -48,7 +74,7 @@ func (*GoExtractor) Extract(ctx context.Context, root, rel, module string, src [
 	}
 	g.names = resolveNames(g.ast)
 	aliases := goImports(&g.facts, g.set, g.ast, module, root)
-	candidates, candidateErr := packageCandidates(ctx, root, rel, module, g)
+	candidates, candidateErr := e.packageCandidates(ctx, root, rel, module, g)
 	if candidateErr != nil {
 		return g.facts, candidateErr
 	}
@@ -250,41 +276,110 @@ func importAlias(root, imp, module string) string {
 	return base
 }
 
-func packageCandidates(ctx context.Context, root, rel, module string, current goFile) (map[string][]graph.Node, error) {
-	nodes := append([]graph.Node(nil), current.facts.Symbols...)
+func (e *GoExtractor) dirGoFiles(root, dir string) ([]string, error) {
+	key := root + "\x00" + dir
+	e.mu.Lock()
+	if e.dirs == nil {
+		e.dirs = make(map[string]*dirEntriesCell)
+	}
+	cell := e.dirs[key]
+	if cell == nil {
+		cell = &dirEntriesCell{}
+		e.dirs[key] = cell
+	}
+	e.mu.Unlock()
+	cell.once.Do(func() {
+		entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(dir)))
+		if os.IsNotExist(err) {
+			return
+		}
+		if err != nil {
+			cell.err = fmt.Errorf("list Go siblings: %w", err)
+			return
+		}
+		files := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".go") {
+				files = append(files, path.Join(dir, entry.Name()))
+			}
+		}
+		cell.entries = files
+	})
+	return cell.entries, cell.err
+}
+
+func (e *GoExtractor) packageCandidates(ctx context.Context, root, rel, module string, current goFile) (map[string][]graph.Node, error) {
 	if root == "" {
-		return candidateIndex(nodes), nil
+		return candidateIndex(append([]graph.Node(nil), current.facts.Symbols...)), nil
 	}
-	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(path.Dir(rel))))
-	if os.IsNotExist(err) {
-		return candidateIndex(nodes), nil
+	key := pkgCandKey{
+		root: root, dir: path.Dir(rel), module: module,
+		pkgName: current.ast.Name.Name, isTest: current.facts.File.IsTest,
 	}
-	if err != nil {
-		return nil, fmt.Errorf("list Go siblings: %w", err)
+	cell := e.pkgCandCell(key)
+	cell.once.Do(func() { e.populatePkgCandidates(cell, key) })
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		other := path.Join(path.Dir(rel), entry.Name())
-		if entry.IsDir() || other == rel || !scanGoPath(other, current.facts.File.IsTest) {
-			continue
-		}
-		nodes = append(nodes, siblingSymbols(root, other, module, current.ast.Name.Name)...)
+	if cell.err != nil {
+		return nil, cell.err
+	}
+	if cell.files[rel] {
+		return cell.index, nil
+	}
+	nodes := make([]graph.Node, 0, len(current.facts.Symbols)+len(cell.index))
+	nodes = append(nodes, current.facts.Symbols...)
+	for _, group := range cell.index {
+		nodes = append(nodes, group...)
 	}
 	return candidateIndex(nodes), nil
 }
 
-func siblingSymbols(root, rel, module, pkgName string) []graph.Node {
+func (e *GoExtractor) pkgCandCell(key pkgCandKey) *pkgCandEntry {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.pkgCands == nil {
+		e.pkgCands = make(map[pkgCandKey]*pkgCandEntry)
+	}
+	cell := e.pkgCands[key]
+	if cell == nil {
+		cell = &pkgCandEntry{}
+		e.pkgCands[key] = cell
+	}
+	return cell
+}
+
+func (e *GoExtractor) populatePkgCandidates(cell *pkgCandEntry, key pkgCandKey) {
+	entries, err := e.dirGoFiles(key.root, key.dir)
+	if err != nil {
+		cell.err = err
+		return
+	}
+	var nodes []graph.Node
+	included := make(map[string]bool, len(entries))
+	for _, other := range entries {
+		if !scanGoPath(other, key.isTest) {
+			continue
+		}
+		if syms, ok := siblingSymbolsChecked(key.root, other, key.module, key.pkgName); ok {
+			included[other] = true
+			nodes = append(nodes, syms...)
+		}
+	}
+	cell.files = included
+	cell.index = candidateIndex(nodes)
+}
+
+func siblingSymbolsChecked(root, rel, module, pkgName string) ([]graph.Node, bool) {
 	src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil || !MatchBuildContext(rel, src) {
-		return nil
+		return nil, false
 	}
 	g, _ := parseGo(rel, module, src)
 	if g.ast == nil || g.ast.Name.Name != pkgName {
-		return nil
+		return nil, false
 	}
-	return g.facts.Symbols
+	return g.facts.Symbols, true
 }
 
 func candidateIndex(nodes []graph.Node) map[string][]graph.Node {

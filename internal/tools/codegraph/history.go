@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,30 +25,68 @@ const (
 )
 
 // syncHistory is step 7; a repository without commits or without git records an empty head and no error.
-func (idx *Index) syncHistory(ctx context.Context, opts SyncOptions, report *SyncReport, checkout func() (string, bool)) {
+func (idx *Index) syncHistory(
+	ctx context.Context, opts SyncOptions, report *SyncReport,
+	checkout func() (string, bool), meta map[string]string,
+) bool {
 	head, dirty := checkout()
 	values := map[string]string{metaHead: head, metaDirty: strconv.Itoa(boolInt(dirty))}
-	stored, err := readMeta(ctx, idx.db)
-	if err == nil {
+	stored := meta
+	var err error
+	if stored == nil {
+		stored, err = readMeta(ctx, idx.db)
+	}
+	wrote := false
+	if err == nil && metaDiffers(stored, values) {
 		err = writeChangedMeta(ctx, idx.db, stored, values)
+		wrote = err == nil
 	}
 	if err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("history: %v", err))
-		return
+		return true
 	}
 	if opts.NoHistory || opts.ReadOnlySync || head == "" {
-		return
+		return wrote
 	}
 	if stored[metaCochangeHead] == head {
-		return
+		return wrote
 	}
 	if err := idx.rebuildCochange(ctx, head); err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("co-change skipped: %v", err))
+		return wrote
+	}
+	return true
+}
+
+func metaDiffers(stored, values map[string]string) bool {
+	for k, v := range values {
+		if stored[k] != v {
+			return true
+		}
+	}
+	return false
+}
+
+// hasGitAncestor reports whether root or any parent directory contains a .git entry.
+func hasGitAncestor(root string) bool {
+	dir := filepath.Clean(root)
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
 	}
 }
 
 // readCheckout starts reading HEAD and the dirty state beside the sync; the returned func waits for both.
 func readCheckout(ctx context.Context, root string) func() (head string, dirty bool) {
+	if !hasGitAncestor(root) {
+		return func() (string, bool) { return "", false }
+	}
 	var group sync.WaitGroup
 	var head string
 	var dirty bool

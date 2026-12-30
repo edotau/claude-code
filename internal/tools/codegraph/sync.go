@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/graph"
@@ -71,6 +73,87 @@ type fileScan struct {
 	err                error
 }
 
+type dbFileStamp struct {
+	dbModNS  int64
+	dbSize   int64
+	walModNS int64
+	walSize  int64
+}
+
+type indexSyncCache struct {
+	hasFile  bool
+	fileSt   dbFileStamp
+	meta     map[string]string
+	stamps   map[string]stamp
+	snapshot graph.Snapshot
+	syncedAt time.Time
+}
+
+func statIndexDB(dbPath string) (dbFileStamp, bool) {
+	if dbPath == "" {
+		return dbFileStamp{}, false
+	}
+	info, err := os.Stat(dbPath)
+	if err != nil {
+		return dbFileStamp{}, false
+	}
+	st := dbFileStamp{dbModNS: info.ModTime().UnixNano(), dbSize: info.Size()}
+	if wInfo, err := os.Stat(dbPath + "-wal"); err == nil {
+		st.walModNS, st.walSize = wInfo.ModTime().UnixNano(), wInfo.Size()
+	}
+	return st, true
+}
+
+func (idx *Index) loadSyncCache() *indexSyncCache {
+	idx.syncMu.Lock()
+	c := idx.syncCache
+	idx.syncMu.Unlock()
+	if c == nil {
+		return nil
+	}
+	if idx.dbPath == "" {
+		return c
+	}
+	st, ok := statIndexDB(idx.dbPath)
+	if !ok || !c.hasFile || c.fileSt != st {
+		return nil
+	}
+	return c
+}
+
+func (idx *Index) storeSyncCache(meta map[string]string, stamps map[string]stamp, snap graph.Snapshot, syncedAt time.Time) {
+	c := &indexSyncCache{
+		meta:     maps.Clone(meta),
+		stamps:   maps.Clone(stamps),
+		snapshot: cloneSnapshot(snap),
+		syncedAt: syncedAt,
+	}
+	if idx.dbPath != "" {
+		if st, ok := statIndexDB(idx.dbPath); ok {
+			c.hasFile, c.fileSt = true, st
+		} else {
+			return
+		}
+	}
+	idx.syncMu.Lock()
+	idx.syncCache = c
+	idx.syncMu.Unlock()
+}
+
+func (idx *Index) clearSyncCache() {
+	idx.syncMu.Lock()
+	idx.syncCache = nil
+	idx.syncMu.Unlock()
+}
+
+func cloneSnapshot(s graph.Snapshot) graph.Snapshot {
+	s.Langs = maps.Clone(s.Langs)
+	if s.Langs == nil {
+		s.Langs = make(map[graph.Lang]int)
+	}
+	return s
+}
+
 // Sync brings the index up to date with the working tree (section 5, steps 1-8).
 func (idx *Index) Sync(ctx context.Context, opts SyncOptions) (SyncReport, error) {
 	var report SyncReport
@@ -79,16 +162,26 @@ func (idx *Index) Sync(ctx context.Context, opts SyncOptions) (SyncReport, error
 	}
 	checkout := readCheckout(ctx, idx.root)
 	defer checkout()
+	cached := idx.loadSyncCache()
 	var writer syncLock
 	defer writer.release()
-	if err := idx.syncSyntax(ctx, opts, &writer, &report); err != nil {
+	syntaxChanged, plan, err := idx.syncSyntax(ctx, opts, &writer, &report, cached)
+	if err != nil {
+		idx.clearSyncCache()
 		return report, err
 	}
 	if err := idx.typedPass(ctx, opts, &writer, &report); err != nil {
+		idx.clearSyncCache()
 		return report, err
 	}
-	idx.syncHistory(ctx, opts, &report, checkout)
-	if err := idx.finishSync(ctx, &report); err != nil {
+	var metaForHistory map[string]string
+	if !syntaxChanged && report.RetypedPackages == 0 {
+		metaForHistory = plan.meta
+	}
+	historyChanged := idx.syncHistory(ctx, opts, &report, checkout, metaForHistory)
+	unchanged := !syntaxChanged && report.RetypedPackages == 0 && !historyChanged
+	if err := idx.finishSync(ctx, &report, cached, unchanged, plan); err != nil {
+		idx.clearSyncCache()
 		return report, err
 	}
 	if idx.repoDir != "" {
@@ -124,46 +217,60 @@ func (l *syncLock) release() {
 }
 
 // syncSyntax is steps 1-3; changes are planned again under the lock, as another process may have stored them already.
-func (idx *Index) syncSyntax(ctx context.Context, opts SyncOptions, writer *syncLock, report *SyncReport) error {
+func (idx *Index) syncSyntax(
+	ctx context.Context, opts SyncOptions, writer *syncLock, report *SyncReport, cached *indexSyncCache,
+) (bool, syncPlan, error) {
 	for {
-		plan, err := idx.planSync(ctx, opts)
+		plan, err := idx.planSync(ctx, opts, cached)
 		if err != nil {
-			return err
+			return false, plan, err
 		}
-		scans, err := idx.scanFiles(ctx, plan)
+		scans, matched, err := idx.scanFiles(ctx, plan)
 		if err != nil {
-			return err
+			return false, plan, err
 		}
 		idx.module = plan.module
-		if !plan.full && len(scans) == 0 && !plan.vanished() {
-			if err := writeChangedMeta(ctx, idx.db, plan.meta, syncMeta(idx.root, plan)); err != nil {
-				return fmt.Errorf("codegraph sync: %w", err)
+		if !plan.full && len(scans) == 0 && matched == len(plan.stamps) && !plan.vanished() {
+			vals := syncMeta(idx.root, plan)
+			wrote := false
+			if metaDiffers(plan.meta, vals) {
+				if err := writeChangedMeta(ctx, idx.db, plan.meta, vals); err != nil {
+					return false, plan, fmt.Errorf("codegraph sync: %w", err)
+				}
+				wrote = true
 			}
-			return nil
+			return wrote, plan, nil
 		}
+		cached = nil
 		took, err := writer.acquire(ctx, idx.dbPath)
 		if err != nil {
-			return err
+			return false, plan, err
 		}
 		if took {
 			continue
 		}
 		err = sqlite.WithTx(ctx, idx.db, func(tx *sql.Tx) error { return idx.applySyntax(ctx, tx, plan, scans, report) })
 		if err != nil {
-			return fmt.Errorf("codegraph sync: %w", err)
+			return false, plan, fmt.Errorf("codegraph sync: %w", err)
 		}
-		return nil
+		return true, plan, nil
 	}
 }
 
-func (idx *Index) planSync(ctx context.Context, opts SyncOptions) (syncPlan, error) {
-	plan := syncPlan{extractors: extract.DefaultExtractors(), gomodHash: extract.GoModHash(idx.root)}
-	meta, err := readMeta(ctx, idx.db)
+func (idx *Index) planSync(ctx context.Context, opts SyncOptions, cached *indexSyncCache) (syncPlan, error) {
+	mod, hash, err := extract.ReadGoMod(idx.root)
 	if err != nil {
-		return plan, err
+		return syncPlan{}, err
 	}
-	if plan.module, err = extract.ReadModule(idx.root); err != nil {
-		return plan, err
+	plan := syncPlan{extractors: extract.DefaultExtractors(), gomodHash: hash, module: mod}
+	var meta map[string]string
+	if cached != nil && cached.meta != nil {
+		meta = cached.meta
+	} else {
+		meta, err = readMeta(ctx, idx.db)
+		if err != nil {
+			return plan, err
+		}
 	}
 	plan.meta = meta
 	changed := meta[metaExtractor] != extractorVersion || meta[metaToolchain] != runtime.Version() ||
@@ -172,10 +279,15 @@ func (idx *Index) planSync(ctx context.Context, opts SyncOptions) (syncPlan, err
 	if err := idx.listFiles(ctx, &plan); err != nil {
 		return plan, err
 	}
-	plan.stamps = make(map[string]stamp)
 	if plan.full {
+		plan.stamps = make(map[string]stamp)
 		return plan, nil
 	}
+	if cached != nil && cached.stamps != nil {
+		plan.stamps = cached.stamps
+		return plan, nil
+	}
+	plan.stamps = make(map[string]stamp, len(plan.listed))
 	return plan, idx.loadStamps(ctx, plan.stamps)
 }
 
@@ -242,9 +354,46 @@ func (p *syncPlan) goExcluded(rel string, src []byte) bool {
 }
 
 // staleFiles checks inode changes as well as size and mtime, so restored mtimes cannot conceal ordinary edits.
-func (idx *Index) staleFiles(plan syncPlan) []fileScan {
+func (idx *Index) staleFiles(plan syncPlan) ([]fileScan, int) {
+	if len(plan.listed) >= 64 {
+		return idx.staleFilesParallel(plan)
+	}
+	return idx.staleFilesRange(plan, 0, len(plan.listed))
+}
+
+func (idx *Index) staleFilesParallel(plan syncPlan) ([]fileScan, int) {
+	workers := min(4, max(1, runtime.GOMAXPROCS(0)))
+	chunk := (len(plan.listed) + workers - 1) / workers
+	type part struct {
+		scans   []fileScan
+		matched int
+	}
+	parts := make([]part, workers)
+	var wg sync.WaitGroup
+	for w := range workers {
+		lo := w * chunk
+		hi := min(lo+chunk, len(plan.listed))
+		if lo >= hi {
+			continue
+		}
+		wg.Go(func() {
+			parts[w].scans, parts[w].matched = idx.staleFilesRange(plan, lo, hi)
+		})
+	}
+	wg.Wait()
 	var scans []fileScan
-	for _, rel := range plan.listed {
+	matched := 0
+	for _, p := range parts {
+		matched += p.matched
+		scans = append(scans, p.scans...)
+	}
+	return scans, matched
+}
+
+func (idx *Index) staleFilesRange(plan syncPlan, lo, hi int) ([]fileScan, int) {
+	var scans []fileScan
+	matched := 0
+	for _, rel := range plan.listed[lo:hi] {
 		info, err := os.Stat(filepath.Join(idx.root, filepath.FromSlash(rel)))
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -256,16 +405,20 @@ func (idx *Index) staleFiles(plan syncPlan) []fileScan {
 		}
 		size, mtime, ctime := info.Size(), info.ModTime().UnixNano(), fsx.ChangeTime(info)
 		if old, ok := plan.stamps[rel]; ok && ctime != 0 && old.size == size && old.mtime == mtime && old.ctime == ctime {
+			matched++
 			continue
 		}
 		scans = append(scans, fileScan{rel: rel, size: size, mtime: mtime, ctime: ctime})
 	}
-	return scans
+	return scans, matched
 }
 
 // scanFiles hashes and extracts every stale file on GOMAXPROCS workers.
-func (idx *Index) scanFiles(ctx context.Context, plan syncPlan) ([]fileScan, error) {
-	scans := idx.staleFiles(plan)
+func (idx *Index) scanFiles(ctx context.Context, plan syncPlan) ([]fileScan, int, error) {
+	scans, matched := idx.staleFiles(plan)
+	if len(scans) == 0 {
+		return nil, matched, nil
+	}
 	indices := make([]int, len(scans))
 	for i := range scans {
 		indices[i] = i
@@ -277,9 +430,9 @@ func (idx *Index) scanFiles(ctx context.Context, plan syncPlan) ([]fileScan, err
 		return scans[i].err
 	})
 	if err != nil {
-		return nil, err
+		return nil, matched, err
 	}
-	return scans, nil
+	return scans, matched, nil
 }
 
 func (idx *Index) scanOne(ctx context.Context, plan syncPlan, scan *fileScan) {
@@ -486,7 +639,16 @@ func syncMeta(root string, plan syncPlan) map[string]string {
 // syncedAtStep is how old a stored synced_at may grow before an unchanged sync writes it again.
 const syncedAtStep = time.Minute
 
-func (idx *Index) finishSync(ctx context.Context, report *SyncReport) error {
+func (idx *Index) finishSync(
+	ctx context.Context, report *SyncReport, cached *indexSyncCache, unchanged bool, plan syncPlan,
+) error {
+	now := time.Now().UTC()
+	if unchanged && cached != nil && !cached.syncedAt.IsZero() && now.Sub(cached.syncedAt).Abs() < syncedAtStep {
+		snap := cloneSnapshot(cached.snapshot)
+		snap.SyncedAt = now
+		report.Snapshot = snap
+		return nil
+	}
 	dropped, err := idx.droppedCalls(ctx)
 	if err != nil {
 		return err
@@ -495,17 +657,32 @@ func (idx *Index) finishSync(ctx context.Context, report *SyncReport) error {
 	if err != nil {
 		return err
 	}
-	now := time.Now().UTC()
 	values := map[string]string{metaDroppedCalls: strconv.Itoa(dropped)}
-	if last, err := time.Parse(time.RFC3339Nano, stored[metaSyncedAt]); err != nil || now.Sub(last).Abs() >= syncedAtStep {
+	syncedAt, perr := time.Parse(time.RFC3339Nano, stored[metaSyncedAt])
+	if perr != nil || now.Sub(syncedAt).Abs() >= syncedAtStep {
 		values[metaSyncedAt] = now.Format(time.RFC3339Nano)
+		syncedAt = now
 	}
 	if err := writeChangedMeta(ctx, idx.db, stored, values); err != nil {
 		return err
 	}
+	for k, v := range values {
+		stored[k] = v
+	}
 	report.Snapshot, err = idx.snapshot(ctx)
+	if err != nil {
+		return err
+	}
 	report.Snapshot.SyncedAt = now
-	return err
+	stamps := plan.stamps
+	if !unchanged || stamps == nil {
+		stamps = make(map[string]stamp, len(plan.listed))
+		if err := idx.loadStamps(ctx, stamps); err != nil {
+			return nil
+		}
+	}
+	idx.storeSyncCache(stored, stamps, report.Snapshot, syncedAt)
+	return nil
 }
 
 // droppedCalls counts typed drops of typed packages plus syntax drops of syntax-tier files; excluded files never count.

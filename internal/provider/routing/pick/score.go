@@ -118,31 +118,35 @@ func (p *planner) health(e reach.ReachEntry) (string, string) {
 }
 
 func (p *planner) quotaHealth(login route.LoginID, e reach.ReachEntry) (string, string) {
+	if len(p.quota.Holds) == 0 && len(p.quota.SurfaceHolds) == 0 {
+		return "", ""
+	}
 	auth, surf := p.entryAuth(e), p.entrySurface(e)
 	if available, until := p.quota.AvailableSurface(login, auth, surf, e.Model, p.in.Now); !available {
 		return "quota", "observed cooldown until " + until.Format(time.RFC3339Nano)
 	}
-	for _, alt := range dbxPrefixedModels(e.Provider, surf, e.Model) {
-		if available, until := p.quota.AvailableSurface(login, auth, surf, alt, p.in.Now); !available {
+	alts, n := dbxPrefixedModelsArray(e.Provider, surf, e.Model)
+	for i := range n {
+		if available, until := p.quota.AvailableSurface(login, auth, surf, alts[i], p.in.Now); !available {
 			return "quota", "observed cooldown until " + until.Format(time.RFC3339Nano)
 		}
 	}
 	return "", ""
 }
 
-func dbxPrefixedModels(provider route.ProviderID, surf route.Surface, model route.ModelID) []route.ModelID {
+func dbxPrefixedModelsArray(provider route.ProviderID, surf route.Surface, model route.ModelID) ([2]route.ModelID, int) {
 	if !provider.IsDatabricksWorkspace() ||
 		strings.HasPrefix(string(model), "databricks-") ||
 		strings.HasPrefix(string(model), "system.ai.") {
-		return nil
+		return [2]route.ModelID{}, 0
 	}
 	switch surf {
 	case route.SurfaceGateway:
-		return []route.ModelID{"system.ai." + model}
+		return [2]route.ModelID{"system.ai." + model}, 1
 	case route.SurfaceServing:
-		return []route.ModelID{"databricks-" + model}
+		return [2]route.ModelID{"databricks-" + model}, 1
 	default:
-		return []route.ModelID{"databricks-" + model, "system.ai." + model}
+		return [2]route.ModelID{"databricks-" + model, "system.ai." + model}, 2
 	}
 }
 
@@ -162,11 +166,15 @@ func (p *planner) inventoryHealth(e reach.ReachEntry) (string, string) {
 }
 
 func modelObservedHealth(e reach.ReachEntry, surf route.Surface, state reach.LoginState, now time.Time) (string, string) {
+	if len(state.Models) == 0 {
+		return "", ""
+	}
 	if gate, reason := observedHealth(state.Models[e.Model], now); gate != "" {
 		return gate, reason
 	}
-	for _, alt := range dbxPrefixedModels(e.Provider, surf, e.Model) {
-		if gate, reason := observedHealth(state.Models[alt], now); gate != "" {
+	alts, n := dbxPrefixedModelsArray(e.Provider, surf, e.Model)
+	for i := range n {
+		if gate, reason := observedHealth(state.Models[alts[i]], now); gate != "" {
 			return gate, reason
 		}
 	}

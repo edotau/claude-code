@@ -114,33 +114,66 @@ func expandDatabricksPrincipals(
 	if reg == nil || len(entries) == 0 {
 		return entries
 	}
+	spec, hasDBX := reg.Provider(route.ProviderDatabricks)
+	if !hasDBX {
+		return entries
+	}
 	var hasVault bool
 	var secretNames map[string]bool
 	if snap != nil {
 		hasVault, secretNames = snap.hasVault, snap.secretNames
 	}
+	type profileAuths struct {
+		kinds []reach.AuthKind
+		ok    bool
+	}
+	byProfile := make(map[route.ProfileID]profileAuths, len(spec.Profiles))
 	out := make([]reach.ReachEntry, 0, len(entries))
 	for _, e := range entries {
 		if e.Provider != route.ProviderDatabricks {
 			out = append(out, e)
 			continue
 		}
-		spec, prof, ok := reg.Profile(e.Provider, e.Profile)
-		if !ok {
+		cached, seen := byProfile[e.Profile]
+		if !seen {
+			cached.kinds, cached.ok = activeDatabricksAuthKinds(spec, e.Profile, hasVault, secretNames, filter.auth)
+			byProfile[e.Profile] = cached
+		}
+		if !cached.ok {
 			out = append(out, e)
 			continue
 		}
-		for _, p := range activeDatabricksPrincipals(spec, prof, hasVault, secretNames, filter.auth) {
-			kind := reach.AuthKind(cmp.Or(string(p.Auth), spec.EffectiveAuth(p).Kind))
-			if filter.auth != "" && !filter.auth.MatchesKind(string(kind)) {
-				continue
-			}
+		for _, kind := range cached.kinds {
 			clone := e
 			clone.Auth = kind
 			out = append(out, clone)
 		}
 	}
 	return out
+}
+
+func activeDatabricksAuthKinds(
+	spec registry.ProviderSpec, profile route.ProfileID,
+	hasVault bool, secretNames map[string]bool, askedAuth route.AuthMode,
+) ([]reach.AuthKind, bool) {
+	prof, ok := spec.Profiles[profile]
+	if !ok {
+		if len(spec.Profiles) == 0 && string(profile) == string(route.ProviderDatabricks) {
+			prof = spec.SelfProfile()
+		} else {
+			return nil, false
+		}
+	}
+	principals := activeDatabricksPrincipals(spec, prof, hasVault, secretNames, askedAuth)
+	kinds := make([]reach.AuthKind, 0, len(principals))
+	for _, p := range principals {
+		kind := reach.AuthKind(cmp.Or(string(p.Auth), spec.EffectiveAuth(p).Kind))
+		if askedAuth != "" && !askedAuth.MatchesKind(string(kind)) {
+			continue
+		}
+		kinds = append(kinds, kind)
+	}
+	return kinds, true
 }
 
 func activeDatabricksPrincipals(

@@ -33,11 +33,13 @@ END;
 `
 
 type Index struct {
-	db       *sql.DB
-	dbPath   string
-	root     string
-	realRoot string
-	manifest Manifest
+	db          *sql.DB
+	dbPath      string
+	root        string
+	realRoot    string
+	manifest    Manifest
+	lexicalMu   sync.Mutex
+	lexicalStmt *sql.Stmt
 }
 
 type dbStateStamp struct {
@@ -59,6 +61,51 @@ type cachedDBState struct {
 	pathsLoaded bool
 	pathSources []sourceGlobs
 	decodedJSON map[string][]string
+	secMu       sync.RWMutex
+	bySource    map[string][]Section
+	byID        map[SectionID]Section
+}
+
+func (c *cachedDBState) sourceSections(src string) ([]Section, bool) {
+	if c == nil {
+		return nil, false
+	}
+	c.secMu.RLock()
+	secs, ok := c.bySource[src]
+	c.secMu.RUnlock()
+	return secs, ok
+}
+
+func (c *cachedDBState) sectionByID(id SectionID) (Section, bool) {
+	if c == nil {
+		return Section{}, false
+	}
+	c.secMu.RLock()
+	sec, ok := c.byID[id]
+	c.secMu.RUnlock()
+	return sec, ok
+}
+
+func (c *cachedDBState) storeSections(sources []string, bySrc map[string][]Section, ids []SectionID, byID map[SectionID]Section) {
+	if c == nil {
+		return
+	}
+	c.secMu.Lock()
+	if c.bySource == nil {
+		c.bySource = make(map[string][]Section, len(sources))
+	}
+	if c.byID == nil {
+		c.byID = make(map[SectionID]Section, len(ids))
+	}
+	for _, src := range sources {
+		c.bySource[src] = bySrc[src]
+	}
+	for _, id := range ids {
+		if sec, ok := byID[id]; ok {
+			c.byID[id] = sec
+		}
+	}
+	c.secMu.Unlock()
 }
 
 var (
@@ -193,7 +240,17 @@ func OpenReadOnly(ctx context.Context, dbPath string, manifest Manifest) (*Index
 	return idx, nil
 }
 
-func (idx *Index) Close() error { return idx.db.Close() }
+func (idx *Index) Close() error {
+	idx.lexicalMu.Lock()
+	stmt := idx.lexicalStmt
+	idx.lexicalStmt = nil
+	idx.lexicalMu.Unlock()
+	var err error
+	if stmt != nil {
+		err = stmt.Close()
+	}
+	return errors.Join(err, idx.db.Close())
+}
 
 // Detaching maps and slices lets concurrent readers share an immutable selection policy.
 func copyManifest(m Manifest) (Manifest, error) {

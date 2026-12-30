@@ -30,6 +30,9 @@ type Index struct {
 	rulesOnce   sync.Once
 	ownRules    graph.Rules
 	hasOwnRules bool
+
+	syncMu    sync.Mutex
+	syncCache *indexSyncCache
 }
 
 var (

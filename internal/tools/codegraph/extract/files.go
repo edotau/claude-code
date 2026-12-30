@@ -21,28 +21,35 @@ import (
 )
 
 func ReadModule(root string) (string, error) {
+	mod, _, err := ReadGoMod(root)
+	return mod, err
+}
+
+// ReadGoMod reads go.mod once and returns both its module path and SHA-256 hex digest.
+func ReadGoMod(root string) (module, hash string, err error) {
 	src, err := os.ReadFile(filepath.Join(root, "go.mod"))
 	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
+		return "", "", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read module: %w", err)
+		return "", "", fmt.Errorf("read module: %w", err)
 	}
+	hash = fsx.SHA256Bytes(src)
 	for line := range strings.SplitSeq(string(src), "\n") {
 		fields := strings.Fields(strings.TrimPrefix(line, "\ufeff"))
 		if len(fields) < 2 || fields[0] != "module" {
 			continue
 		}
 		if strings.HasPrefix(fields[1], "\"") || strings.HasPrefix(fields[1], "`") {
-			value, err := strconv.Unquote(fields[1])
-			if err != nil {
-				return "", fmt.Errorf("module directive: %w", err)
+			value, uerr := strconv.Unquote(fields[1])
+			if uerr != nil {
+				return "", hash, fmt.Errorf("module directive: %w", uerr)
 			}
-			return value, nil
+			return value, hash, nil
 		}
-		return fields[1], nil
+		return fields[1], hash, nil
 	}
-	return "", nil
+	return "", hash, nil
 }
 
 func GoModHash(root string) string {

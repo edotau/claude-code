@@ -944,11 +944,25 @@ func runnersFor(agent route.AgentID, _ route.ProviderID) []route.Runner {
 
 // StampRoutePlan attaches uniform endpoint, auth, model-naming, and agent-binding specs to every hop.
 func StampRoutePlan(reg *registry.Registry, plan *route.RoutePlan) {
-	if reg == nil || plan == nil {
+	if reg == nil || plan == nil || len(plan.Hops) == 0 {
 		return
 	}
+	var cachedID route.ProviderID
+	var cachedSpec registry.ProviderSpec
+	var cachedOK bool
 	for i := range plan.Hops {
-		plan.Hops[i].Route = StampResolved(reg, plan.Hops[i].Route)
+		r := plan.Hops[i].Route
+		if r.Provider == "" || r.Profile == "" {
+			continue
+		}
+		if r.Provider != cachedID {
+			cachedID = r.Provider
+			cachedSpec, cachedOK = reg.Provider(r.Provider)
+		}
+		if !cachedOK {
+			continue
+		}
+		plan.Hops[i].Route = stampResolvedWithSpec(reg, cachedSpec, r)
 	}
 }
 
@@ -957,9 +971,21 @@ func StampResolved(reg *registry.Registry, r route.Resolved) route.Resolved {
 	if reg == nil || r.Provider == "" || r.Profile == "" {
 		return r
 	}
-	prov, prof, ok := reg.Profile(r.Provider, r.Profile)
+	prov, ok := reg.Provider(r.Provider)
 	if !ok {
 		return r
+	}
+	return stampResolvedWithSpec(reg, prov, r)
+}
+
+func stampResolvedWithSpec(reg *registry.Registry, prov registry.ProviderSpec, r route.Resolved) route.Resolved {
+	prof, ok := prov.Profiles[r.Profile]
+	if !ok {
+		if len(prov.Profiles) == 0 && string(r.Profile) == string(r.Provider) {
+			prof = prov.SelfProfile()
+		} else {
+			return r
+		}
 	}
 	effProf := principalForAuth(prov, prof, reach.AuthKind(r.PrincipalAuth()))
 	if r.Surface != route.SurfaceGateway && (!r.ViaProxy || prov.ID == route.ProviderAIGateway) {

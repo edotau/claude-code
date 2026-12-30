@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -326,11 +329,11 @@ type poolModelJSON struct {
 }
 
 type modelSliceCache struct {
-	wire  route.Wire
-	ids   []string
-	facts map[string]PoolModelFacts
-	names map[string]string
-	built []poolModelJSON
+	wire    route.Wire
+	ids     []string
+	facts   map[string]PoolModelFacts
+	names   map[string]string
+	rawJSON []byte
 }
 
 func sameModelFacts(a, b PoolModelFacts) bool {
@@ -341,11 +344,16 @@ func sameModelFacts(a, b PoolModelFacts) bool {
 		slices.Equal(a.Input, b.Input)
 }
 
-func cachedPoolModels(cache *[]modelSliceCache, sp PoolProviderSpec) []poolModelJSON {
+func cachedPoolModelsJSON(cache *[]modelSliceCache, sp PoolProviderSpec) ([]byte, error) {
+	factsPtr := reflect.ValueOf(sp.Facts).Pointer()
+	namesPtr := reflect.ValueOf(sp.Names).Pointer()
 	for _, c := range *cache {
-		if c.wire != sp.Wire || len(c.ids) != len(sp.Models) || &c.ids[0] != &sp.Models[0] || len(c.facts) != len(sp.Facts) ||
-			len(c.names) != len(sp.Names) {
+		if c.wire != sp.Wire || len(c.ids) != len(sp.Models) || &c.ids[0] != &sp.Models[0] ||
+			len(c.facts) != len(sp.Facts) || len(c.names) != len(sp.Names) {
 			continue
+		}
+		if reflect.ValueOf(c.facts).Pointer() == factsPtr && reflect.ValueOf(c.names).Pointer() == namesPtr {
+			return c.rawJSON, nil
 		}
 		match := true
 		for _, id := range sp.Models {
@@ -355,42 +363,216 @@ func cachedPoolModels(cache *[]modelSliceCache, sp PoolProviderSpec) []poolModel
 			}
 		}
 		if match {
-			return c.built
+			return c.rawJSON, nil
 		}
 	}
-	built := make([]poolModelJSON, len(sp.Models))
-	for i, id := range sp.Models {
-		built[i] = poolModel(sp.Wire, id, sp.Facts[id])
-		if name := sp.Names[id]; name != "" {
-			built[i].Name = name
-		}
+	raw, err := encodePoolModelsArray(sp.Wire, sp.Models, sp.Facts, sp.Names)
+	if err != nil {
+		return nil, err
 	}
-	*cache = append(*cache, modelSliceCache{wire: sp.Wire, ids: sp.Models, facts: sp.Facts, names: sp.Names, built: built})
-	return built
+	*cache = append(*cache, modelSliceCache{wire: sp.Wire, ids: sp.Models, facts: sp.Facts, names: sp.Names, rawJSON: raw})
+	return raw, nil
+}
+
+type poolProviderRow struct {
+	name      string
+	baseURL   string
+	api       string
+	modelsRaw []byte
 }
 
 // BuildPoolModelsJSON builds a multi-provider models.json for warm Pi RPC workers.
 func BuildPoolModelsJSON(keyEnv string, specs []PoolProviderSpec) ([]byte, error) {
-	providers := make(map[string]poolProviderJSON, len(specs))
 	keyRef := apiKeyRef(keyEnv)
 	cache := make([]modelSliceCache, 0, 8)
+	rows := make([]poolProviderRow, 0, len(specs))
+	byName := make(map[string]int, len(specs))
 	for _, sp := range specs {
 		api, ok := piAPI[sp.Wire]
 		if !ok || sp.BaseURL == "" || len(sp.Models) == 0 {
 			continue
 		}
-		providers[PoolProviderNameForSurface(sp.Wire, sp.Profile, sp.Surface)] = poolProviderJSON{
-			BaseURL: normalizeEndpoint(sp.Wire, sp.BaseURL),
-			API:     api,
-			APIKey:  keyRef,
-			Models:  cachedPoolModels(&cache, sp),
+		modelsRaw, err := cachedPoolModelsJSON(&cache, sp)
+		if err != nil {
+			return nil, err
+		}
+		name := PoolProviderNameForSurface(sp.Wire, sp.Profile, sp.Surface)
+		row := poolProviderRow{
+			name:      name,
+			baseURL:   normalizeEndpoint(sp.Wire, sp.BaseURL),
+			api:       api,
+			modelsRaw: modelsRaw,
+		}
+		if idx, exists := byName[name]; exists {
+			rows[idx] = row
+		} else {
+			byName[name] = len(rows)
+			rows = append(rows, row)
 		}
 	}
-	if len(providers) == 0 {
+	if len(rows) == 0 {
 		return nil, errors.New("pi pool: no providers with models")
 	}
-	return json.Marshal(poolDocJSON{Schema: poolModelsSchema, Providers: providers})
+	slices.SortFunc(rows, func(a, b poolProviderRow) int { return strings.Compare(a.name, b.name) })
+	return marshalPoolDocRows(rows, keyRef), nil
 }
+
+func marshalPoolDocRows(rows []poolProviderRow, keyRef string) []byte {
+	total := len(poolDocPrefix) + 2
+	for _, r := range rows {
+		total += len(r.name) + len(r.baseURL) + len(r.api) + len(keyRef) + len(r.modelsRaw) + 52
+	}
+	dst := make([]byte, 0, total)
+	dst = append(dst, poolDocPrefix...)
+	for i, r := range rows {
+		if i > 0 {
+			dst = append(dst, ',')
+		}
+		dst = appendJSONString(dst, r.name)
+		dst = append(dst, `:{"baseUrl":`...)
+		dst = appendJSONString(dst, r.baseURL)
+		dst = append(dst, `,"api":`...)
+		dst = appendJSONString(dst, r.api)
+		dst = append(dst, `,"apiKey":`...)
+		dst = appendJSONString(dst, keyRef)
+		dst = append(dst, `,"models":`...)
+		dst = append(dst, r.modelsRaw...)
+		dst = append(dst, '}')
+	}
+	return append(dst, '}', '}')
+}
+
+const poolDocPrefix = `{"$schema":"` + poolModelsSchema + `","providers":{`
+
+func encodePoolModelsArray(wire route.Wire, ids []string, facts map[string]PoolModelFacts, names map[string]string) ([]byte, error) {
+	dst := make([]byte, 0, len(ids)*400+2)
+	dst = append(dst, '[')
+	for i, id := range ids {
+		if i > 0 {
+			dst = append(dst, ',')
+		}
+		f := facts[id]
+		name := cmp.Or(names[id], f.Name, id)
+		var err error
+		if dst, err = appendPoolModelJSON(dst, wire, id, name, f); err != nil {
+			return nil, err
+		}
+	}
+	return append(dst, ']'), nil
+}
+
+func appendPoolModelJSON(dst []byte, wire route.Wire, id, name string, f PoolModelFacts) ([]byte, error) {
+	dst = append(dst, `{"id":`...)
+	dst = appendJSONString(dst, id)
+	dst = append(dst, `,"type":"chat","name":`...)
+	dst = appendJSONString(dst, name)
+	if f.Reasoning == nil || *f.Reasoning {
+		dst = append(dst, `,"reasoning":true,"input":[`...)
+	} else {
+		dst = append(dst, `,"reasoning":false,"input":[`...)
+	}
+	dst = appendJSONStrings(dst, poolInput(f.Input))
+	dst = append(dst, `],"cost":{"input":`...)
+	var err error
+	if dst, err = appendJSONFloat(dst, f.Cost.Input); err != nil {
+		return nil, err
+	}
+	dst = append(dst, `,"output":`...)
+	if dst, err = appendJSONFloat(dst, f.Cost.Output); err != nil {
+		return nil, err
+	}
+	dst = append(dst, `,"cacheRead":`...)
+	if dst, err = appendJSONFloat(dst, f.Cost.CacheRead); err != nil {
+		return nil, err
+	}
+	dst = append(dst, `,"cacheWrite":`...)
+	if dst, err = appendJSONFloat(dst, f.Cost.CacheWrite); err != nil {
+		return nil, err
+	}
+	dst = append(dst, `},"contextWindow":`...)
+	dst = strconv.AppendInt(dst, int64(cmp.Or(f.ContextWindow, defaultPiContextWindow)), 10)
+	dst = append(dst, `,"maxTokens":`...)
+	dst = strconv.AppendInt(dst, int64(cmp.Or(f.MaxTokens, defaultPiMaxTokens)), 10)
+	if compat := poolCompatJSONString(wire, f); compat != "" {
+		dst = append(dst, `,"compat":`...)
+		dst = append(dst, compat...)
+	}
+	if wire == route.WireResponses {
+		if n := slices.Index(piLevels, string(f.MinEffort)); n > 0 {
+			dst = append(dst, `,"thinkingLevelMap":`...)
+			dst = append(dst, levelJSONCache[n]...)
+		}
+	}
+	return append(dst, '}'), nil
+}
+
+func appendJSONStrings(dst []byte, items []string) []byte {
+	for i, s := range items {
+		if i > 0 {
+			dst = append(dst, ',')
+		}
+		dst = appendJSONString(dst, s)
+	}
+	return dst
+}
+
+func appendJSONString(dst []byte, s string) []byte {
+	for i := range len(s) {
+		c := s[i]
+		if c < 0x20 || c >= 0x80 || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
+			raw, _ := json.Marshal(s)
+			return append(dst, raw...)
+		}
+	}
+	dst = append(dst, '"')
+	dst = append(dst, s...)
+	return append(dst, '"')
+}
+
+func appendJSONFloat(dst []byte, f float64) ([]byte, error) {
+	if math.IsInf(f, 0) || math.IsNaN(f) {
+		return nil, fmt.Errorf("json: unsupported value: %v", f)
+	}
+	if f == 0 {
+		return append(dst, '0'), nil
+	}
+	abs := math.Abs(f)
+	fmtByte := byte('f')
+	if abs < 1e-6 || abs >= 1e21 {
+		fmtByte = 'e'
+	}
+	return strconv.AppendFloat(dst, f, fmtByte, -1, 64), nil
+}
+
+func poolCompatJSONString(wire route.Wire, f PoolModelFacts) string {
+	switch wire {
+	case route.WireAnthropic:
+		if f.Thinking.Adaptive() {
+			return `{"supportsEagerToolInputStreaming":false,"forceAdaptiveThinking":true,"supportsTemperature":false}`
+		}
+		return `{"supportsEagerToolInputStreaming":false,"forceAdaptiveThinking":false,"supportsTemperature":true}`
+	case route.WireOpenAI:
+		if f.NoStore {
+			return `{"supportsStore":false,"supportsStrictMode":false}`
+		}
+		return `{"supportsStore":true,"supportsStrictMode":true}`
+	case route.WireResponses:
+		if f.FixedEffort {
+			return `{"supportsMidConvoEffort":false}`
+		}
+		return `{"supportsMidConvoEffort":true}`
+	}
+	return ""
+}
+
+var levelJSONCache = func() [8]string {
+	var out [8]string
+	for n := 1; n <= len(piLevels); n++ {
+		raw, _ := json.Marshal(levelCache[n])
+		out[n] = string(raw)
+	}
+	return out
+}()
 
 // piLevels is Pi's thinking scale, lowest first; "off" is what the pool sets for a request without an effort.
 var piLevels = []string{"off", string(route.EffortMinimal), string(route.EffortLow), string(route.EffortMedium),

@@ -1,6 +1,9 @@
 package memo
 
-import "strings"
+import (
+	"math/bits"
+	"strings"
+)
 
 // FeedbackCategory classifies standing owner feedback notes for recall boosting and target matching.
 type FeedbackCategory string
@@ -90,7 +93,23 @@ type catScorer struct {
 	overflow map[string]struct{}
 }
 
-func (s *catScorer) addToken(c FeedbackCategory, tok string) {
+func (s *catScorer) addTokenBytes(buf []byte) {
+	packed := s.tokenScore(string(buf))
+	if packed == 0 {
+		return
+	}
+	s.recordScored(string(buf), packed)
+}
+
+func (s *catScorer) addToken(tok string) {
+	packed := s.tokenScore(tok)
+	if packed == 0 {
+		return
+	}
+	s.recordScored(tok, packed)
+}
+
+func (s *catScorer) recordScored(tok string, packed uint64) {
 	if s.overflow != nil {
 		if _, exists := s.overflow[tok]; exists {
 			return
@@ -113,30 +132,50 @@ func (s *catScorer) addToken(c FeedbackCategory, tok string) {
 			s.overflow[tok] = struct{}{}
 		}
 	}
-	cats := c.catalog()
-	for i, cat := range cats {
-		if cat.hasSlugWord(tok) {
-			s.scores[i] += 2
-		}
-		if cat.hasTerm(tok) {
-			s.scores[i]++
-		}
+	for packed != 0 {
+		idx := bits.TrailingZeros64(packed) >> 2
+		shift := uint(idx) << 2
+		s.scores[idx] += int((packed >> shift) & 0xf)
+		packed &^= uint64(0xf) << shift
 	}
 }
 
-func (s *catScorer) addPaths(c FeedbackCategory, activePaths []string, repo string) {
-	cats := c.catalog()
+func (s *catScorer) addPaths(activePaths []string, repo string) {
+	var lowerBuf [128]byte
 	for _, p := range activePaths {
-		norm := strings.ToLower(strings.TrimPrefix(p, "./"))
-		for i, cat := range cats {
-			if cat.matchesPath(norm) {
-				s.scores[i] += 2
-			}
-		}
+		norm := s.normalizeASCIIPath(strings.TrimPrefix(p, "./"), &lowerBuf)
+		s.scorePath(norm)
 	}
 	if repo != "" && repo != "claude-code" {
 		s.scores[9] += 2
 	}
+}
+
+func (*catScorer) normalizeASCIIPath(p string, buf *[128]byte) string {
+	hasUpper := false
+	for i := range len(p) {
+		c := p[i]
+		if c >= 0x80 {
+			return strings.ToLower(p)
+		}
+		if c >= 'A' && c <= 'Z' {
+			hasUpper = true
+		}
+	}
+	if !hasUpper {
+		return p
+	}
+	if len(p) <= len(buf) {
+		for i := range len(p) {
+			c := p[i]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			buf[i] = c
+		}
+		return string(buf[:len(p)])
+	}
+	return strings.ToLower(p)
 }
 
 func (s *catScorer) topIndices() (int, int) {
@@ -166,13 +205,13 @@ func (s *catScorer) topTwo(c FeedbackCategory) []FeedbackCategory {
 	return []FeedbackCategory{cats[firstIdx], cats[secondIdx]}
 }
 
-func (s *catScorer) scanText(c FeedbackCategory, text string) {
+func (s *catScorer) scanText(text string) {
 	for i := range len(text) {
 		if text[i] >= 0x80 {
 			for _, tok := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
 				return (r < 'a' || r > 'z') && (r < '0' || r > '9')
 			}) {
-				s.addToken(c, tok)
+				s.addToken(tok)
 			}
 			return
 		}
@@ -199,7 +238,7 @@ func (s *catScorer) scanText(c FeedbackCategory, text string) {
 		}
 		tok := text[start:i]
 		if !hasUpper {
-			s.addToken(c, tok)
+			s.addToken(tok)
 		} else if len(tok) <= len(lowerBuf) {
 			for k := range len(tok) {
 				ch := tok[k]
@@ -208,9 +247,9 @@ func (s *catScorer) scanText(c FeedbackCategory, text string) {
 				}
 				lowerBuf[k] = ch
 			}
-			s.addToken(c, string(lowerBuf[:len(tok)]))
+			s.addTokenBytes(lowerBuf[:len(tok)])
 		} else {
-			s.addToken(c, strings.ToLower(tok))
+			s.addToken(strings.ToLower(tok))
 		}
 	}
 }
@@ -219,9 +258,9 @@ func (s *catScorer) scanText(c FeedbackCategory, text string) {
 func (c FeedbackCategory) Infer(terms []string, activePaths []string, repo string) []FeedbackCategory {
 	var sc catScorer
 	for _, t := range terms {
-		sc.scanText(c, t)
+		sc.scanText(t)
 	}
-	sc.addPaths(c, activePaths, repo)
+	sc.addPaths(activePaths, repo)
 	return sc.topTwo(c)
 }
 
@@ -243,13 +282,13 @@ func (f Frontmatter) ClassifyFeedback(body string) FeedbackCategory {
 		return CategoryProjectSpecific
 	}
 	var sc catScorer
-	sc.scanText(zero, f.Name)
-	sc.scanText(zero, f.Description)
+	sc.scanText(f.Name)
+	sc.scanText(f.Description)
 	for _, kw := range f.Keywords {
-		sc.scanText(zero, kw)
+		sc.scanText(kw)
 	}
-	sc.scanText(zero, body)
-	sc.addPaths(zero, nil, f.Repo)
+	sc.scanText(body)
+	sc.addPaths(nil, f.Repo)
 	firstIdx, _ := sc.topIndices()
 	if firstIdx >= 0 {
 		return zero.catalog()[firstIdx]
@@ -339,36 +378,106 @@ func (c FeedbackCategory) hasWorkflowTerm(tok string) bool {
 	return false
 }
 
-func (c FeedbackCategory) matchesPath(norm string) bool {
-	for _, hint := range c.pathHints() {
-		if strings.Contains(norm, hint) {
-			return true
-		}
+func (s *catScorer) scorePath(norm string) {
+	if strings.Contains(norm, ".claude/settings") || strings.Contains(norm, "internal/hooks/scan") ||
+		strings.Contains(norm, "internal/ops/configure") || strings.Contains(norm, "internal/ops/install") ||
+		strings.Contains(norm, "internal/store/vault") {
+		s.scores[0] += 2
 	}
-	return false
+	if strings.Contains(norm, "internal/assets/layers.toml") || strings.Contains(norm, "internal/cli") ||
+		strings.Contains(norm, "internal/verb") {
+		s.scores[1] += 2
+	}
+	if strings.Contains(norm, "internal/gateway") || strings.Contains(norm, "internal/core/routing") ||
+		strings.Contains(norm, "internal/proxy") {
+		s.scores[2] += 2
+	}
+	if strings.Contains(norm, "internal/agents") || strings.Contains(norm, "internal/dispatch") ||
+		strings.Contains(norm, "internal/core/subagents") || strings.Contains(norm, "agents/") {
+		s.scores[3] += 2
+	}
+	if strings.Contains(norm, "internal/ops/worktree") || strings.Contains(norm, "skills/subagent-workflows/references/worktrees") {
+		s.scores[4] += 2
+	}
+	if strings.Contains(norm, "_test.go") || strings.Contains(norm, "internal/ops/doctor") {
+		s.scores[5] += 2
+	}
+	if strings.Contains(norm, "internal/dispatch/review") || strings.Contains(norm, "docs/reference/review.md") {
+		s.scores[6] += 2
+	}
+	if strings.Contains(norm, "plans/") || strings.Contains(norm, "memory/") || strings.Contains(norm, "internal/bank") ||
+		strings.Contains(norm, "internal/core/memo") || strings.Contains(norm, "internal/hooks/remember") {
+		s.scores[7] += 2
+	}
+	if strings.Contains(norm, "rules/standing-requirements.md") {
+		s.scores[8] += 2
+	}
 }
 
-func (c FeedbackCategory) pathHints() []string {
-	switch c {
-	case CategoryPermissionsSettings:
-		return []string{".claude/settings", "internal/hooks/scan", "internal/ops/configure", "internal/ops/install", "internal/store/vault"}
-	case CategoryCodeDesign:
-		return []string{"internal/assets/layers.toml", "internal/cli", "internal/verb"}
-	case CategoryRoutingProviders:
-		return []string{"internal/gateway", "internal/core/routing", "internal/proxy"}
-	case CategoryAgentsDispatch:
-		return []string{"internal/agents", "internal/dispatch", "internal/core/subagents", "agents/"}
-	case CategoryWorktreesGit:
-		return []string{"internal/ops/worktree", "skills/subagent-workflows/references/worktrees"}
-	case CategoryTestingVerification:
-		return []string{"_test.go", "internal/ops/doctor"}
-	case CategoryReviewRelease:
-		return []string{"internal/dispatch/review", "docs/reference/review.md"}
-	case CategoryPlansMemory:
-		return []string{"plans/", "memory/", "internal/bank", "internal/core/memo", "internal/hooks/remember"}
-	case CategoryOwnerWorkflow:
-		return []string{"rules/standing-requirements.md"}
-	default:
-		return nil
+func (s *catScorer) tokenScore(tok string) uint64 {
+	if v := s.coreTokenScore(tok); v != 0 {
+		return v
 	}
+	return s.workflowTokenScore(tok)
+}
+
+func (*catScorer) coreTokenScore(tok string) uint64 {
+	switch tok {
+	case "permissions", "settings":
+		return 3 << 0
+	case "permission", "allow", "deny", "gate", "scan", "r40", "restriction", "vault", "install", "seed", "license", "tsnet", "lightbulb":
+		return 1 << 0
+	case "code", "design":
+		return 2 << 4
+	case "layer", "layers", "package", "architecture", "refactor", "style", "schema",
+		"typed", "extend", "dedup", "simplify", "cli", "verb", "flag", "fallback", "dockerfile":
+		return 1 << 4
+	case "routing", "providers":
+		return 3 << 8
+	case "route", "overlay", "provider", "profile", "model", "models",
+		"databricks", "gemini", "codex", "copilot", "opencode", "vendor", "jev", "opus", "sonnet", "benchmark":
+		return 1 << 8
+	case "agents":
+		return 2 << 12
+	case "dispatch":
+		return 3 << 12
+	case "subagent", "subagents", "fanout", "fan", "leaf", "leaves", "brief",
+		"roster", "peer", "peers", "cooldown", "retry", "retries", "backoff", "takeover", "budget", "account", "accounts":
+		return 1 << 12
+	case "worktrees":
+		return 3 << 16
+	case "git":
+		return 2 << 16
+	case "worktree", "lane", "lanes", "stage", "staging", "land", "landing", "branch", "commit":
+		return 1 << 16
+	}
+	return 0
+}
+
+func (*catScorer) workflowTokenScore(tok string) uint64 {
+	switch tok {
+	case "testing", "verification":
+		return 3 << 20
+	case "test", "tests", "verify", "race", "bench", "coverage", "doctor", "reproduce", "slow":
+		return 1 << 20
+	case "review":
+		return 3 << 24
+	case "release":
+		return 2 << 24
+	case "reviewer", "reviewers", "push", "unfixed", "collector", "golangci", "gopls", "audit", "ship":
+		return 1 << 24
+	case "plans", "memory":
+		return 3 << 28
+	case "plan", "draft", "drafts", "bank", "recall", "remember", "meditate", "reindex", "handoff", "backlog", "mdsmith", "archive":
+		return 1 << 28
+	case "owner", "workflow":
+		return 2 << 32
+	case "approval", "approve", "recommended", "autonomy", "freeze", "priority", "restate", "records", "tty", "studio":
+		return 1 << 32
+	case "project", "specific":
+		return 2 << 36
+	case "insilico", "abrsa", "portal", "cypress", "pytest", "jenkins", "jira":
+		return 1 << 36
+	}
+	return 0
 }

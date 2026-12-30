@@ -83,18 +83,20 @@ func readBodies(ctx context.Context, db querier, hits []Hit, bodies []string) (_
 	return bodies, rows.Err()
 }
 
+const headerOverhead = len("[ § ] ()\n")
+
 func packWith(hits []Hit, budget Budget, load func(int) (string, error)) (Result, error) {
 	result := Result{Budget: budget}
 	remaining := budget.Bytes - len(blockOpen) - len(blockClose)
 	result.Hits = make([]Hit, 0, len(hits))
 	var block strings.Builder
 	for i, hit := range hits {
-		header := "[" + string(hit.Section.Source) + " § " + hit.Section.Title + "] (" + hit.Reason + ")\n"
+		headerLen := headerOverhead + len(hit.Section.Source) + len(hit.Section.Title) + len(hit.Reason)
 		sepBytes := 0
 		if len(result.Hits) > 0 {
 			sepBytes = len(separator)
 		}
-		room := remaining - sepBytes - len(header)
+		room := remaining - sepBytes - headerLen
 		if room <= 0 {
 			continue
 		}
@@ -114,14 +116,17 @@ func packWith(hits []Hit, budget Budget, load func(int) (string, error)) (Result
 		hit.Section.Body = body
 		hit.Rank = len(result.Hits) + 1
 		if len(result.Hits) == 0 {
+			if len(hits) > 4 {
+				block.Grow(min(budget.Bytes, 4096))
+			}
 			block.WriteString(blockOpen)
 		} else {
 			block.WriteString(separator)
 		}
-		block.WriteString(header)
+		writeHitHeader(&block, hit)
 		block.WriteString(body)
 		result.Hits = append(result.Hits, hit)
-		remaining -= sepBytes + len(header) + len(body)
+		remaining -= sepBytes + headerLen + len(body)
 	}
 	if len(result.Hits) > 0 {
 		block.WriteString(blockClose)
@@ -129,6 +134,16 @@ func packWith(hits []Hit, budget Budget, load func(int) (string, error)) (Result
 		result.UsedBytes = len(result.Block)
 	}
 	return result, nil
+}
+
+func writeHitHeader(b *strings.Builder, hit Hit) {
+	b.WriteByte('[')
+	b.WriteString(string(hit.Section.Source))
+	b.WriteString(" § ")
+	b.WriteString(hit.Section.Title)
+	b.WriteString("] (")
+	b.WriteString(hit.Reason)
+	b.WriteString(")\n")
 }
 
 func bytePrefix(s string, size int) string {
