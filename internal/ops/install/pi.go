@@ -30,15 +30,20 @@ func syncPiExtension(o Options, root string, dryRun bool) []Step {
 		return nil
 	}
 	dstDir := filepath.Join(piDir, "extensions", "claude-code-harness")
-	var steps []Step
-	var flat []string
-	for _, unit := range piExtUnits {
-		dst := filepath.Join(dstDir, filepath.FromSlash(unit))
-		raw, err := os.ReadFile(filepath.Join(srcDir, filepath.FromSlash(unit)))
+	payloads := make([][]byte, len(piExtUnits))
+	for i, unit := range piExtUnits {
+		rel := filepath.FromSlash(unit)
+		raw, err := os.ReadFile(filepath.Join(srcDir, rel))
 		if err != nil {
-			return append(steps, Step{Name: "pi-extension", Path: dst, Status: Failed, Reason: err.Error()})
+			return []Step{{Name: "pi-extension", Path: filepath.Join(dstDir, rel), Status: Failed, Reason: err.Error()}}
 		}
-		steps = append(steps, writeProjectedFile(o, "pi-extension", dst, raw, dryRun))
+		payloads[i] = raw
+	}
+	steps := make([]Step, 0, len(piExtUnits)+1)
+	var flat []string
+	for i, unit := range piExtUnits {
+		dst := filepath.Join(dstDir, filepath.FromSlash(unit))
+		steps = append(steps, writeProjectedFile(o, "pi-extension", dst, payloads[i], dryRun))
 		if old, ok := strings.CutPrefix(unit, "shared/"); ok {
 			flat = append(flat, filepath.Join(dstDir, old))
 		}
@@ -53,9 +58,12 @@ func syncPiCommands(o Options, bin string, dryRun bool) []Step {
 	if !fsx.DirExists(piDir) {
 		return nil
 	}
-	var steps []Step
-	for _, cmd := range vendorcfg.ProjectPiCommands(bin) {
-		steps = append(steps, writeProjectedFile(o, "pi-command", filepath.Join(piDir, "prompts", cmd.File), cmd.Data, dryRun))
+	dstDir := filepath.Join(piDir, "prompts")
+	cmds := vendorcfg.ProjectPiCommands(bin)
+	steps := make([]Step, 0, len(cmds))
+	for _, cmd := range cmds {
+		steps = append(steps, writeProjectedFile(o, "pi-command", filepath.Join(dstDir, cmd.File), cmd.Data, dryRun))
 	}
-	return steps
+	old := retiredUnder(dstDir, vendorcfg.RetiredHarnessCommands, vendorcfg.IsHarnessCommand, func(n string) string { return n + ".md" })
+	return append(steps, retireHarnessFiles(o, "retire-pi-command", "command renamed or dropped", old, dryRun)...)
 }

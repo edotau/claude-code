@@ -301,12 +301,18 @@ const onToolCall = async (
   const out = recordOf(reply['hookSpecificOutput'])
   if (out['permissionDecision'] === 'deny' || out['permissionDecision'] === 'ask') return { block: true, reason: reasonOf(reply) }
   const updated = out['updatedInput']
-  if (updated !== null && typeof updated === 'object') {
+  if (updated !== null && typeof updated === 'object' && !Array.isArray(updated) && event.input !== null && typeof event.input === 'object') {
     for (const key of Object.keys(event.input)) delete event.input[key]
     Object.assign(event.input, updated)
   }
   const note = hookContext(reply)
-  if (note !== '' && event.toolCallId !== undefined) pending.set(event.toolCallId, note)
+  if (note !== '' && event.toolCallId !== undefined) {
+    if (pending.size >= 256) {
+      const oldest = pending.keys().next().value
+      if (oldest !== undefined) pending.delete(oldest)
+    }
+    pending.set(event.toolCallId, note)
+  }
   return undefined
 }
 
@@ -315,7 +321,7 @@ const onToolResult = async (
   pending: Map<string, string>,
   event: PiToolResultEvent,
   ctx: ExtensionContext,
-): Promise<{ content: { type: 'text'; text: string }[] } | undefined> => {
+): Promise<{ content: { readonly type?: string | undefined; readonly text?: string | undefined }[] } | undefined> => {
   if (event.toolName === HANDBACK_TOOL) return undefined
   const text = textOfResult(event)
   const call = { tool_name: event.toolName, tool_use_id: event.toolCallId, tool_input: event.input }
@@ -330,7 +336,9 @@ const onToolResult = async (
   const extra = [pre, hookContext(reply)].filter(note => note !== '').join('\n\n')
   if (typeof masked !== 'string' && extra === '') return undefined
   const body = typeof masked === 'string' ? masked : text
-  return { content: [{ type: 'text', text: extra === '' ? body : body === '' ? extra : `${body}\n\n${extra}` }] }
+  const merged = extra === '' ? body : body === '' ? extra : `${body}\n\n${extra}`
+  const extras = (event.content ?? []).filter(part => part.type !== 'text')
+  return { content: [{ type: 'text', text: merged }, ...extras] }
 }
 
 /** Supervisor notes for a turn that has used tool turns and wall-clock time; empty while there is room. */
@@ -418,7 +426,10 @@ const registerCommands = (rt: Runtime): void => {
 
 const registerListeners = (rt: Runtime): void => {
   const pending = new Map<string, string>()
-  rt.pi.on('session_start', () => dropTurn(rt))
+  rt.pi.on('session_start', () => {
+    pending.clear()
+    dropTurn(rt)
+  })
   rt.pi.on('before_agent_start', event => {
     rt.state.startedAt = rt.now()
     rt.state.turnIndex = 0

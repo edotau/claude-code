@@ -10,12 +10,18 @@ import { hookContext, reasonOf, textOfResult } from './pi_turn'
 type Reply = Readonly<Record<string, unknown>>
 
 const HOOK_TIMEOUT_MS = 5_000
+const MAX_PENDING_NOTES = 256
 
 const ownerPid = (): number | undefined => (globalThis as { process?: { pid?: number } }).process?.pid
 
+const trimSlash = (value: string): string => value.replace(/\/+$/, '')
+
 const daemonSocket = (): string => {
   const env = harnessEnv()
-  return `${env['CLAUDE_CONFIG_DIR'] || `${env['HOME'] ?? ''}/.claude`}/state/ipc.sock`
+  const cfg = (env['CLAUDE_CONFIG_DIR'] ?? '').trim()
+  if (cfg !== '') return `${trimSlash(cfg)}/state/ipc.sock`
+  const home = (env['HOME'] ?? env['USERPROFILE'] ?? '').trim()
+  return home === '' ? '' : `${trimSlash(home)}/.claude/state/ipc.sock`
 }
 
 const callDaemonHook = async (
@@ -38,8 +44,31 @@ const callDaemonHook = async (
   }
 }
 
+const rememberNote = (pending: Map<string, string>, id: string, note: string): void => {
+  if (pending.size >= MAX_PENDING_NOTES) {
+    const oldest = pending.keys().next().value
+    if (oldest !== undefined) pending.delete(oldest)
+  }
+  pending.set(id, note)
+}
+
+const mergedResultContent = (
+  event: PiToolResultEvent,
+  mergedText: string,
+): { readonly type?: string | undefined; readonly text?: string | undefined }[] => {
+  const extras = (event.content ?? []).filter(part => part.type !== 'text')
+  return [{ type: 'text', text: mergedText }, ...extras]
+}
+
 const installInteractiveHooks = (pi: ExtensionAPI, client: HarnessIPCClient): void => {
   const pending = new Map<string, string>()
+  pi.on('session_start', () => {
+    pending.clear()
+  })
+  pi.on('session_shutdown', () => {
+    pending.clear()
+    client.close()
+  })
   pi.on('tool_call', async (event: PiToolCallEvent, ctx: ExtensionContext) => {
     const call = { tool_name: event.toolName, tool_use_id: event.toolCallId, tool_input: event.input }
     const reply = await callDaemonHook(client, 'PreToolUse', call, ctx)
@@ -48,12 +77,12 @@ const installInteractiveHooks = (pi: ExtensionAPI, client: HarnessIPCClient): vo
       return { block: true, reason: reasonOf(reply) }
     }
     const updated = out['updatedInput']
-    if (updated !== null && typeof updated === 'object') {
+    if (updated !== null && typeof updated === 'object' && !Array.isArray(updated) && event.input !== null && typeof event.input === 'object') {
       for (const key of Object.keys(event.input)) delete event.input[key]
       Object.assign(event.input, updated)
     }
     const note = hookContext(reply)
-    if (note !== '' && event.toolCallId !== undefined) pending.set(event.toolCallId, note)
+    if (note !== '' && event.toolCallId !== undefined) rememberNote(pending, event.toolCallId, note)
     return undefined
   })
   pi.on('tool_result', async (event: PiToolResultEvent, ctx: ExtensionContext) => {
@@ -70,7 +99,7 @@ const installInteractiveHooks = (pi: ExtensionAPI, client: HarnessIPCClient): vo
     const extra = [pre, hookContext(reply)].filter(note => note !== '').join('\n\n')
     if (typeof masked !== 'string' && extra === '') return undefined
     const body = typeof masked === 'string' ? masked : text
-    return { content: [{ type: 'text', text: [body, extra].filter(part => part !== '').join('\n\n') }] }
+    return { content: mergedResultContent(event, [body, extra].filter(part => part !== '').join('\n\n')) }
   })
 }
 

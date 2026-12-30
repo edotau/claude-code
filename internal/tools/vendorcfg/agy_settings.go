@@ -87,7 +87,9 @@ func MapClaudeToAgySettings(claudeSettingsJSON []byte, home, binPath string) (ma
 	if len(perms) > 0 {
 		out["allowNonWorkspaceAccess"] = true
 	}
-	appendAgyGrants(perms, "allow", []string{agyHarnessGrant})
+	if !agyRuleInBuckets(perms, agyHarnessGrant, "deny", "ask") {
+		appendAgyGrants(perms, "allow", []string{agyHarnessGrant})
+	}
 	out["permissions"] = perms
 	if sl := mapAgyStatusLine(obj(src, "statusLine"), home, binPath); sl != nil {
 		out["statusLine"] = sl
@@ -182,6 +184,15 @@ func appendAgyGrants(perms map[string]any, bucket string, grants []string) {
 	if len(cur) > 0 {
 		perms[bucket] = cur
 	}
+}
+
+func agyRuleInBuckets(perms map[string]any, rule string, buckets ...string) bool {
+	for _, bucket := range buckets {
+		if slices.Contains(stringList(perms[bucket]), rule) {
+			return true
+		}
+	}
+	return false
 }
 
 var validAgyGrantPrefixes = []string{

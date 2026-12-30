@@ -451,19 +451,32 @@ func copilotLaunch(w wiring, t Target, parent []string) wiring {
 
 // copilotPicksModel reports a launch on Copilot's "auto" model, its default, which refuses --reasoning-effort.
 func copilotPicksModel(w wiring, args []string) bool {
-	if slices.ContainsFunc(w.vars, func(v envVar) bool { return v.name == "COPILOT_MODEL" }) {
-		return false
-	}
 	model := "auto"
-	all := slices.Concat(w.flags, args)
-	for i, arg := range all {
-		if v, ok := strings.CutPrefix(arg, "--model="); ok {
-			model = v
-		} else if arg == "--model" && i+1 < len(all) {
-			model = all[i+1]
+	for _, v := range w.vars {
+		if v.name == "COPILOT_MODEL" {
+			model = v.value
 		}
 	}
-	return model == "auto"
+	model = lastModelFlag(w.flags, model)
+	model = lastModelFlag(args, model)
+	model = strings.TrimSpace(model)
+	return model == "" || strings.EqualFold(model, "auto")
+}
+
+func lastModelFlag(args []string, cur string) string {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
+		if v, ok := strings.CutPrefix(arg, "--model="); ok {
+			cur = v
+		} else if arg == "--model" && i+1 < len(args) {
+			cur = args[i+1]
+			i++
+		}
+	}
+	return cur
 }
 
 // codexLaunch drops the wiring's -m when the caller names a model and opens codex's tool-shell env to the harness env.
@@ -863,10 +876,13 @@ func appendAgySettingsFlag(flags []string, settingsJSON string, passthrough []st
 	return append(flags, "--settings", settingsJSON)
 }
 
-// HasFlag reports whether args carry the flag name, alone or as name=value.
+// HasFlag reports whether args carry the flag name, alone or as name=value, before any "--" separator.
 func HasFlag(args []string, name string) bool {
 	for _, a := range args {
-		if a == name || strings.HasPrefix(a, name+"=") {
+		if a == "--" {
+			return false
+		}
+		if len(a) >= len(name) && strings.HasPrefix(a, name) && (len(a) == len(name) || a[len(name)] == '=') {
 			return true
 		}
 	}
