@@ -19,15 +19,9 @@ import (
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/store/statefile"
 	"github.com/edotau/claude-code/internal/tools/codegraph/layers"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 	"github.com/edotau/claude-code/internal/workflow"
-)
-
-const (
-	EvalLedgerPattern = "evals/*/*.json"
-	EvalWriterPackage = "github.com/edotau/claude-code/internal/dispatch/eval"
 )
 
 // EvalCaseReport records one scenario's verdict, duration, assertions, and stage spans.
@@ -81,18 +75,6 @@ type EvalRunOutput struct {
 	Report EvalSuiteReport `json:"report"`
 	Diff   *EvalDiff       `json:"diff,omitempty"`
 	Saved  string          `json:"saved,omitempty"`
-}
-
-// RegisterEval registers the eval ledger glob for R42 state writer tracking.
-func RegisterEval(registry *statefile.Registry, writers *statefile.WriterManifest) error {
-	if err := registry.Register(statefile.Format{
-		Name: "workflow-eval", Owner: EvalWriterPackage, Kind: statefile.KindRecord,
-		Glob: EvalLedgerPattern, Version: 1,
-	}); err != nil {
-		return err
-	}
-	writers.Register(EvalWriterPackage, EvalLedgerPattern)
-	return nil
 }
 
 // RunEval executes a skill's scenarios.yaml cases matching mode ("replay", "live", or "all").
@@ -281,11 +263,6 @@ func toJSONValue(v any) (any, string) {
 		return v, string(raw)
 	}
 	return out, string(raw)
-}
-
-// SaveEvalReport persists a timestamped eval run and refreshes latest.json atomically.
-func SaveEvalReport(stateDir string, rep EvalSuiteReport) (string, error) {
-	return SaveEvalArchive(stateDir, rep, true)
 }
 
 // SaveEvalArchive persists a timestamped eval run and refreshes latest.json only when updateLatest is true.

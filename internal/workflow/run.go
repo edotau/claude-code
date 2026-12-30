@@ -201,11 +201,6 @@ func PrintReport(w io.Writer, rep RunReport) {
 	}
 }
 
-// LoadDoc resolves a skill directory, file path, or core Go workflow program by name.
-func LoadDoc(target string) (*skilldoc.Doc, error) {
-	return LoadDocWith(target)
-}
-
 // LoadDocWith resolves a filesystem skill target first, then falls back to extra and core Go workflow programs.
 func LoadDocWith(target string, extra ...*skilldoc.Doc) (*skilldoc.Doc, error) {
 	trimmed := strings.TrimSpace(target)

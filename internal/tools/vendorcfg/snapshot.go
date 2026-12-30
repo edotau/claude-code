@@ -25,11 +25,6 @@ func ClaudeSnapshot(over []byte, dryRun bool) (string, error) {
 	return ClaudeSnapshotWith(over, ClaudeSnapshotOptions{DisableRemoteControl: true}, dryRun)
 }
 
-// ClaudeSnapshotModels is ClaudeSnapshotWith with the model picker limited to available; none is unlimited.
-func ClaudeSnapshotModels(over []byte, available []string, dryRun bool) (string, error) {
-	return ClaudeSnapshotWith(over, ClaudeSnapshotOptions{AvailableModels: available}, dryRun)
-}
-
 // ClaudeSnapshotWith writes one Claude process's settings once to state/settings/<sha12>.json; dryRun only names it.
 func ClaudeSnapshotWith(over []byte, opts ClaudeSnapshotOptions, dryRun bool) (string, error) {
 	var doc map[string]any

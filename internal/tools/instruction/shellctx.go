@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -91,21 +90,6 @@ var builtinShellContexts = map[string]ShellContextPack{
 		Template: "{{if .go_version}}go: {{.go_version}}\n{{end}}{{if .module}}module: {{.module}}\n{{end}}" +
 			"{{if .branch}}branch: {{.branch}}{{end}}",
 	},
-}
-
-// ListShellContexts returns sorted pack names available from built-ins and dir/*.yaml.
-func ListShellContexts(dir string) []string {
-	names := slices.Collect(maps.Keys(builtinShellContexts))
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		ext := filepath.Ext(e.Name())
-		name := strings.TrimSuffix(e.Name(), ext)
-		if !e.IsDir() && (ext == ".yaml" || ext == ".yml") && safePackName.MatchString(name) {
-			names = append(names, name)
-		}
-	}
-	slices.Sort(names)
-	return slices.Compact(names)
 }
 
 // LoadShellContext reads <dir>/<name>.yaml (or .yml), falling back to built-in packs; rejects unknown YAML fields.

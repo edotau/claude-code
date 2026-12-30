@@ -47,11 +47,6 @@ func ServedInProfile(
 	return mapped
 }
 
-// ModelWire reads model_wires (id prefix -> wire); the longest matching prefix wins, false when none does.
-func ModelWire(provider ProviderSpec, model route.ModelID) (route.Wire, bool) {
-	return ModelWireFor(provider, ProfileSpec{}, model)
-}
-
 // ModelWireFor reads profile-merged model_wires (id prefix -> wire); the longest matching prefix wins.
 func ModelWireFor(provider ProviderSpec, prof ProfileSpec, model route.ModelID) (route.Wire, bool) {
 	table := provider.EffectiveModelNamingFor(prof).ModelWires

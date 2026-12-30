@@ -40,12 +40,6 @@ func (c *Client) Run(ctx context.Context, m Machine, argv []string, s Streams) (
 	return c.run(ctx, m, nil, argv, s)
 }
 
-// RunForward is Run with a reverse forward of m's 127.0.0.1:port to this machine's, ending with the command.
-func (c *Client) RunForward(ctx context.Context, m Machine, port int, argv []string, s Streams) (Result, error) {
-	spec := strconv.Itoa(port) + ":127.0.0.1:" + strconv.Itoa(port)
-	return c.run(ctx, m, []string{"-o", "ExitOnForwardFailure=yes", "-R", spec}, argv, s)
-}
-
 func (c *Client) run(ctx context.Context, m Machine, extra, argv []string, s Streams) (Result, error) {
 	if len(argv) == 0 {
 		return Result{Machine: m.DNSName, ExitCode: -1}, errors.New("remote run: empty argv")

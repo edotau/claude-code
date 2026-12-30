@@ -134,14 +134,6 @@ func freeLoopbackAddr(ctx context.Context) (addr, port string, err error) {
 	return net.JoinHostPort("127.0.0.1", port), port, nil
 }
 
-// ProxyThrough points this process and its children at tunnel and records active remote env vars.
-func ProxyThrough(tunnel *Tunnel) error {
-	if tunnel == nil {
-		return nil
-	}
-	return ProxyThroughMachine(Machine{DNSName: tunnel.Runtime.EgressHost}, tunnel)
-}
-
 // ProxyThroughMachine exports ALL/HTTP(S)_PROXY as socks5h (far-side DNS) and CLAUDE_CODE_REMOTE_* for children.
 func ProxyThroughMachine(m Machine, tunnel *Tunnel) error {
 	if tunnel == nil {

@@ -133,14 +133,6 @@ func WriteReview(ctx context.Context, repoRoot, patchID string, verdictJSON []by
 	return WriteJSON(ctx, repoRoot, ReviewRef(patchID), verdictJSON, oldSHA)
 }
 
-// ReadReview decodes the verdict stored for patchID into dst; it is advisory and never gates landing.
-func ReadReview(ctx context.Context, repoRoot, patchID string, dst any) (string, bool, error) {
-	if !isHex(patchID) {
-		return "", false, fmt.Errorf("read review: patch-id %q is not hex", patchID)
-	}
-	return ReadJSON(ctx, repoRoot, ReviewRef(patchID), dst)
-}
-
 func isHex(s string) bool {
 	if len(s) < 7 {
 		return false
@@ -190,28 +182,6 @@ func validReceipt(receipt subagents.LandReceipt) error {
 		return errors.New("invalid terminal lane receipt")
 	}
 	return nil
-}
-
-// WriteLanded records a typed terminal receipt with an explicit expected previous OID.
-func WriteLanded(ctx context.Context, repo string, receipt subagents.LandReceipt, oldSHA string) (string, error) {
-	return writeTerminal(ctx, repo, receipt, status.LandLanded, oldSHA)
-}
-
-// WriteEjected records a typed ejection without requiring review evidence.
-func WriteEjected(ctx context.Context, repo string, receipt subagents.LandReceipt, oldSHA string) (string, error) {
-	return writeTerminal(ctx, repo, receipt, status.LandEjected, oldSHA)
-}
-
-func writeTerminal(ctx context.Context, repo string, receipt subagents.LandReceipt,
-	result status.LandStatus, oldSHA string) (string, error) {
-	if err := validReceipt(receipt); err != nil {
-		return "", err
-	}
-	if receipt.Result != result {
-		return "", fmt.Errorf("expected %s receipt for %s", result, receipt.Lane)
-	}
-	ref := LanesPrefix + string(receipt.Lane) + "/" + string(result)
-	return WriteJSON(ctx, repo, ref, receipt, oldSHA)
 }
 
 // Register declares the receipt format and its state-relative writer paths without global registration.

@@ -34,11 +34,6 @@ func DecisionsWithState(endpoint, stateDir string) Check {
 	})
 }
 
-// CheckDecisions validates the embedded System One contracts and probes a loopback Open-Jev endpoint if running.
-func CheckDecisions(ctx context.Context, endpoint string) []Finding {
-	return CheckDecisionsInState(ctx, endpoint, "")
-}
-
 // CheckDecisionsInState validates embedded contracts and skips loopback probing when an active training hold exists.
 func CheckDecisionsInState(ctx context.Context, endpoint, stateDir string) []Finding {
 	reg, err := jev.LoadRegistry(assets.DecisionDefaults())

@@ -1,13 +1,5 @@
 // Persistent NDJSON client for the harness IPC socket (CLAUDE_CODE_PI_IPC_SOCK); the transport is injected.
 
-/** One request frame: a JSON line carrying a numeric correlation id, an operation, and its arguments. */
-export type PiIPCRequest = {
-  readonly schema: 1
-  readonly id: number
-  readonly op: string
-  readonly args?: unknown
-}
-
 /** One reply frame: echoes the request id and carries either a result or an error text. */
 export type PiIPCReply = {
   readonly schema?: number | undefined

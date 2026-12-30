@@ -108,17 +108,6 @@ func (c DBXConfig) Names() []string {
 	return names
 }
 
-// ClientsOnHost lists the profile sections on host that name a client id, in file order: its service principals.
-func (c DBXConfig) ClientsOnHost(host string) []DBXSection {
-	var out []DBXSection
-	for _, name := range c.Names() {
-		if section, ok := c.Section(name); ok && section.ClientID != "" && normalizeHost(section.Host) == host {
-			out = append(out, section)
-		}
-	}
-	return out
-}
-
 // Section returns one profile section with DEFAULT keys filled in where it has none.
 func (c DBXConfig) Section(name string) (DBXSection, bool) {
 	keys, ok := c.sections[name]

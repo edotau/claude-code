@@ -301,10 +301,6 @@ export type PiVirtualModelSpec = {
   readonly compaction?: PiModelRef | undefined
 }
 
-export type PiCompactRoute = {
-  readonly model?: PiModelRef | undefined
-}
-
 export interface ExtensionAPI {
   on<K extends keyof PiEventMap>(
     event: K,

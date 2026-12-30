@@ -12,20 +12,15 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
-	"github.com/edotau/claude-code/internal/store/statefile"
 )
 
-// Bench ledger glob and writer package; the default convergence band is +/-1.50% and the regression alert +3.00%.
+// Default convergence band is +/-1.50% and the regression alert +3.00%.
 const (
-	BenchLedgerPattern = "benchmarks/*/*.json"
-	BenchWriterPackage = "github.com/edotau/claude-code/internal/tools/analyze"
-
 	defaultDeltaBPS      = 150
 	defaultMaxRegressBPS = 300
 	maxBenchCount        = 10
@@ -213,38 +208,7 @@ type BenchReport struct {
 	Skipped             []string           `json:"skipped,omitempty"`
 }
 
-var (
-	benchDriversMu sync.RWMutex
-	benchDrivers   = []BenchDriver{goBenchDriver{}, commandBenchDriver{}, cliBenchDriver{}}
-)
-
-// RegisterBenchDriver adds or replaces a language driver for RunBench and RunVerify.
-func RegisterBenchDriver(d BenchDriver) {
-	if d == nil {
-		return
-	}
-	benchDriversMu.Lock()
-	defer benchDriversMu.Unlock()
-	for i, existing := range benchDrivers {
-		if existing.Lang() == d.Lang() {
-			benchDrivers[i] = d
-			return
-		}
-	}
-	benchDrivers = append(benchDrivers, d)
-}
-
-// RegisterBench registers the benchmark ledger glob for R42 state writer tracking.
-func RegisterBench(registry *statefile.Registry, writers *statefile.WriterManifest) error {
-	if err := registry.Register(statefile.Format{
-		Name: "benchmark-suite", Owner: BenchWriterPackage, Kind: statefile.KindRecord,
-		Glob: BenchLedgerPattern, Version: 1,
-	}); err != nil {
-		return err
-	}
-	writers.Register(BenchWriterPackage, BenchLedgerPattern)
-	return nil
-}
+var benchDrivers = []BenchDriver{goBenchDriver{}, commandBenchDriver{}, cliBenchDriver{}}
 
 // DetectBenchLang infers the target language from command overrides, target paths, or repo markers.
 func DetectBenchLang(root string, targets []string, cmdOverride string) BenchLang {
@@ -309,8 +273,6 @@ func ResolveBenchDriver(lang BenchLang, root string, targets []string, cmdOverri
 	} else if chosen == "" || chosen == LangAuto {
 		chosen = DetectBenchLang(root, targets, cmdOverride)
 	}
-	benchDriversMu.RLock()
-	defer benchDriversMu.RUnlock()
 	for _, d := range benchDrivers {
 		if d.Lang() == chosen {
 			return d, chosen, nil

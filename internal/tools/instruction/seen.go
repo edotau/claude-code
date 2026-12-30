@@ -135,9 +135,6 @@ func LoadSeenAndPaths(stateDir, window string) ([]SectionID, []string) {
 	return append(file.Sections, file.Loaded...), file.Paths
 }
 
-// SeenPaths returns repo-relative paths already settled by PreToolUse in this window.
-func SeenPaths(stateDir, window string) []string { return readSeen(stateDir, window).Paths }
-
 // LoadedIn returns only the sections of files the host loaded: a subagent of the session was given those files too.
 func LoadedIn(stateDir, window string) []SectionID { return readSeen(stateDir, window).Loaded }
 

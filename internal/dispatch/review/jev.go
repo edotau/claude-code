@@ -56,13 +56,6 @@ func OpenOptInJev(stateDir string) *jev.Client {
 	})
 }
 
-// TriageAndVerify runs semantic deduplication and advisory factual verification via Jev when client is non-nil.
-func TriageAndVerify(
-	ctx context.Context, client *jev.Client, findings []subagents.Finding, bar status.Severity, maxFindings int,
-) []subagents.Finding {
-	return TriageAndVerifyInRepo(ctx, client, "", "", findings, bar, maxFindings)
-}
-
 // TriageAndVerifyInRepo deduplicates and verifies findings against CiteText or committed --head blobs via Jev.
 func TriageAndVerifyInRepo(
 	ctx context.Context, client *jev.Client, repo, head string, findings []subagents.Finding,

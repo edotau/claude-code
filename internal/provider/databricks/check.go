@@ -116,16 +116,6 @@ func newChecker(acq *auth.Acquirer, servedCache *inventory.ServedCache, opts Che
 	}
 }
 
-// CheckAll checks every configured Databricks workspace profile with CheckOptions{}.
-func CheckAll(
-	ctx context.Context,
-	reg *registry.Registry,
-	acq *auth.Acquirer,
-	servedCache *inventory.ServedCache,
-) ([]ProfileCheck, error) {
-	return CheckAllWith(ctx, reg, acq, servedCache, CheckOptions{})
-}
-
 // CheckAllWith checks every workspace profile concurrently and caches ready serving and gateway listings.
 func CheckAllWith(
 	ctx context.Context,

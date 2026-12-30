@@ -182,11 +182,6 @@ func SkillLinks(root string) ([]Link, error) {
 	return links, nil
 }
 
-// SyncAgentHarness reconciles instructions, skills.json, Antigravity rules, subagents, MCP, and shims.
-func SyncAgentHarness(root, binDir, backupDir string, dryRun bool) []Step {
-	return SyncAgentHarnessWith(root, binDir, backupDir, "all", dryRun)
-}
-
 // ownWebServer reports a web_search entry that runs this harness: the harness server carries the same tools now.
 func ownWebServer(doc []byte, bin string) bool {
 	var cfg struct {

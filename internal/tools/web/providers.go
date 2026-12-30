@@ -6,14 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/platform/parallel"
@@ -207,65 +203,6 @@ func (c *Chain) Search(ctx context.Context, req SearchRequest) (SearchResponse, 
 		errs = append(errs, fmt.Errorf("%s: %w", p.Name(), err))
 	}
 	return SearchResponse{}, errors.Join(errs...)
-}
-
-type cacheEntry struct {
-	resp    SearchResponse
-	expires time.Time
-}
-
-// CachedSearcher wraps any Searcher with an in-memory TTL cache for repeated queries.
-type CachedSearcher struct {
-	base    Searcher
-	ttl     time.Duration
-	mu      sync.Mutex
-	entries map[string]cacheEntry
-}
-
-// NewCachedSearcher caches identical SearchRequests for ttl; non-positive ttl disables caching.
-func NewCachedSearcher(base Searcher, ttl time.Duration) *CachedSearcher {
-	return &CachedSearcher{base: base, ttl: ttl, entries: map[string]cacheEntry{}}
-}
-
-// Name forwards the wrapped provider name.
-func (c *CachedSearcher) Name() string {
-	if c == nil || c.base == nil {
-		return ""
-	}
-	return c.base.Name()
-}
-
-// Search returns a cached response when fresh, otherwise queries base and stores the result.
-func (c *CachedSearcher) Search(ctx context.Context, req SearchRequest) (SearchResponse, error) {
-	if c == nil || c.base == nil {
-		return SearchResponse{}, errors.New("cached searcher has no base provider")
-	}
-	raw, err := json.Marshal(req)
-	if err != nil || c.ttl <= 0 {
-		return c.base.Search(ctx, req)
-	}
-	key := string(raw)
-	c.mu.Lock()
-	hit, ok := c.entries[key]
-	c.mu.Unlock()
-	if ok && time.Now().Before(hit.expires) {
-		return cloneSearchResponse(hit.resp), nil
-	}
-	resp, err := c.base.Search(ctx, req)
-	if err != nil {
-		return resp, err
-	}
-	now := time.Now()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	maps.DeleteFunc(c.entries, func(_ string, e cacheEntry) bool { return !now.Before(e.expires) })
-	c.entries[key] = cacheEntry{resp: cloneSearchResponse(resp), expires: now.Add(c.ttl)}
-	return resp, nil
-}
-
-func cloneSearchResponse(r SearchResponse) SearchResponse {
-	r.Results = slices.Clone(r.Results)
-	return r
 }
 
 // ResearchRequest configures a single-call search followed by parallel top-K page extraction.

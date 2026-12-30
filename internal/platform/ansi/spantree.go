@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"slices"
 	"strings"
 )
 
@@ -18,28 +17,6 @@ type SpanNode struct {
 	DurationMS float64
 	Detail     string
 	Children   []*SpanNode
-}
-
-// BuildSpanTree links flat spans into root trees by ParentID while preserving input order.
-func BuildSpanTree(flat []SpanNode) []*SpanNode {
-	nodes := slices.Clone(flat)
-	byID := make(map[string]*SpanNode, len(nodes))
-	for i := range nodes {
-		nodes[i].Children = nil
-		if nodes[i].ID != "" {
-			byID[nodes[i].ID] = &nodes[i]
-		}
-	}
-	var roots []*SpanNode
-	for i := range nodes {
-		n := &nodes[i]
-		if p := byID[n.ParentID]; p != nil && n.ParentID != n.ID {
-			p.Children = append(p.Children, n)
-		} else {
-			roots = append(roots, n)
-		}
-	}
-	return roots
 }
 
 // RenderSpanTree writes a clean box-drawing span tree with status badges, timings, and details.

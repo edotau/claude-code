@@ -222,11 +222,6 @@ func SpliceTOML(doc []byte, path []string, value any) ([]byte, error) {
 	return spliceOne(FormatTOML, doc, path, value)
 }
 
-// SpliceYAML sets or, with Remove{}, deletes the key at path in a YAML document in place.
-func SpliceYAML(doc []byte, path []string, value any) ([]byte, error) {
-	return spliceOne(FormatYAML, doc, path, value)
-}
-
 // spliceOne edits one path; it refuses rather than re-marshal, so the caller never loses comments silently.
 func spliceOne(format string, doc []byte, path []string, value any) ([]byte, error) {
 	if len(path) == 0 {

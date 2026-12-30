@@ -188,11 +188,6 @@ var starterBankFiles = []struct{ name, body string }{
 	{"sessionHistory.md", "# Session History\n"},
 }
 
-// InitLayout idempotently ensures the native memory directory tree (including local archive/) and starter files exist.
-func InitLayout(dir string) (InitResult, error) {
-	return InitLayoutWithArchive(dir, false)
-}
-
 // InitLayoutWithArchive ensures the native memory tree exists, pruning an empty archive/ when off-disk archiving is on.
 func InitLayoutWithArchive(dir string, offDiskArchive bool) (InitResult, error) {
 	var res InitResult

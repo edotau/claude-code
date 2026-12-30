@@ -32,23 +32,6 @@ type oidcMetadata struct {
 	TokenEndpoint         string `json:"token_endpoint"`
 }
 
-// RedirectPortFromAuthURL extracts the loopback port from authURL's redirect_uri parameter, or 0 if absent.
-func RedirectPortFromAuthURL(authURL string) int {
-	parsed, err := url.Parse(strings.TrimSpace(authURL))
-	if err != nil {
-		return 0
-	}
-	redirect, err := url.Parse(strings.TrimSpace(parsed.Query().Get("redirect_uri")))
-	if err != nil {
-		return 0
-	}
-	port, err := strconv.ParseUint(redirect.Port(), 10, 16)
-	if err != nil {
-		return 0
-	}
-	return int(port)
-}
-
 func hasCustomOAuthEndpoints(provider registry.ProviderSpec, profile registry.ProfileSpec) bool {
 	return optionString("auth_url", profile.Options, provider.Options) != "" ||
 		optionString("token_url", profile.Options, provider.Options) != ""

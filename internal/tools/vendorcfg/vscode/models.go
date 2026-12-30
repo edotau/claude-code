@@ -154,13 +154,6 @@ func isVSCodeModelVerified(profile route.ProfileID, surf route.Surface, modelID 
 	return verified[VSCodeVerifiedKey(profile, plain)]
 }
 
-// BuildVSCodeProfileModels lists one profile's picker rows; a model st holds as deprecated at now is left out.
-func BuildVSCodeProfileModels(
-	served []reach.ServedModel, cat *models.Catalog, st reach.LoginState, now time.Time,
-) []vscodeModelRecord {
-	return buildVSCodeModelsForSurface(route.SurfaceServing, served, cat, st, now)
-}
-
 func buildVSCodeModelsForSurface(
 	surface route.Surface, served []reach.ServedModel, cat *models.Catalog, st reach.LoginState, now time.Time,
 ) []vscodeModelRecord {

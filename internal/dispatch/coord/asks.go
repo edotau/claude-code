@@ -70,11 +70,6 @@ func (s *Store) ResolveAsk(id ids.AskID, resolution string) error {
 	})
 }
 
-// AnswerAsk is an alias for ResolveAsk.
-func (s *Store) AnswerAsk(id ids.AskID, answer string) error {
-	return s.ResolveAsk(id, answer)
-}
-
 // Open returns all currently open asks in chronological order.
 func (s *Store) Open() ([]subagents.Ask, error) {
 	return s.ListAsks(true)

@@ -6,7 +6,6 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -20,16 +19,14 @@ import (
 	"github.com/edotau/claude-code/internal/store/vault"
 )
 
-// SessionPrefix marks a per-run proxy token and ClientPrefix an editor token; SessionTTL is nominal.
+// SessionPrefix marks a per-run proxy token; SessionTTL is nominal.
 const (
 	SessionPrefix    = "cct_"
-	ClientPrefix     = "cck_"
 	RouterSecretName = "CLAUDE_CODE_ROUTER_SECRET"
 	SessionTTL       = 365 * 24 * time.Hour
 
 	sessionKeyLabel = "claude-code session token v1"
 	routerSecretLen = 32
-	clientTokenLen  = 32
 	tokenIDLen      = 8
 )
 
@@ -162,25 +159,7 @@ func NewTokenID() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
-// NewClientToken returns a random cck_ token and the SHA-256 hash to store; the token is shown once, never stored.
-func NewClientToken() (token, hash string, err error) {
-	random, err := randomText(clientTokenLen)
-	if err != nil {
-		return "", "", fmt.Errorf("auth: generate client token: %w", err)
-	}
-	token = ClientPrefix + random
-	return token, HashToken(token), nil
-}
-
-// VerifyClientToken compares a presented cck_ token with its stored hash in constant time.
-func VerifyClientToken(token, storedHash string) bool {
-	if !strings.HasPrefix(token, ClientPrefix) {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(HashToken(token)), []byte(storedHash)) == 1
-}
-
-// HashToken is the hex SHA-256 of a token: the only form of a cck_ token that is stored.
+// HashToken is the hex SHA-256 of a token.
 func HashToken(token string) string { return fsx.SHA256Bytes([]byte(token)) }
 
 // Fingerprint is a 12-hex-character label for logs; it identifies a token without revealing it.

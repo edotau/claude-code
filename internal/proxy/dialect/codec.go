@@ -61,19 +61,6 @@ type SurfaceFitter interface {
 	FitSurface(body []byte, surface route.Surface) ([]byte, loss.Report)
 }
 
-// TranslateRequest does not parse or copy same-wire bytes, including unknown or malformed JSON.
-func TranslateRequest(src, dst Codec, raw []byte) ([]byte, loss.Report, error) {
-	if src.Wire() == dst.Wire() {
-		return raw, loss.Report{}, nil
-	}
-	req, rep, err := src.DecodeRequest(raw)
-	if err != nil {
-		return nil, rep, err
-	}
-	out, enc, err := dst.EncodeRequest(req)
-	return out, rep.With(enc.Items...), err
-}
-
 // TranslateResponse preserves same-wire responses byte-for-byte, before any decoding.
 func TranslateResponse(src, dst Codec, raw []byte, tools ...msg.ToolDef) ([]byte, loss.Report, error) {
 	if src.Wire() == dst.Wire() {

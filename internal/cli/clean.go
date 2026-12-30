@@ -34,11 +34,6 @@ var cleanKeep = []string{".db", ".db-wal", ".db-shm", ".jsonl", ".lock"}
 // cleanCacheDirs are state folders whose files are rebuilt on use: caches and what each session was already offered.
 var cleanCacheDirs = []string{"cache/", "hook-sessions/", "memory/recall-seen/", "memory/handoff-seen/"}
 
-// NewCleanVerb returns the top-level "clean" verb that sweeps stale temporary state or runs --doc-sweep.
-func NewCleanVerb() verb.Verb {
-	return NewCleanVerbWithGraph(nil)
-}
-
 // NewCleanVerbWithGraph returns "clean" bound to gb so --doc-sweep reuses the caller's codegraph backend.
 func NewCleanVerbWithGraph(gb GraphBackend) verb.Verb {
 	return verb.Verb{

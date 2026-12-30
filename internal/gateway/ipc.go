@@ -29,9 +29,6 @@ import (
 
 var errIPCNoVerdict = errors.New("jev: no classify verdict")
 
-// IPCSockPath is the proxy daemon's unified Unix socket for in-process hooks, harness tools, and Jev classification.
-func IPCSockPath() string { return filepath.Join(paths.StateDir(), "ipc.sock") }
-
 // StartDaemonIPC builds the shared IPC handlers and serves them on <stateDir>/ipc.sock alongside the warm pools.
 func StartDaemonIPC(stateDir, configDir, hookBin, jevEndpoint string) (pi.IPCHandlers, *pi.IPCMux, func()) {
 	handlers, closeHandlers := NewIPCHandlers(stateDir, configDir, hookBin, jevEndpoint)

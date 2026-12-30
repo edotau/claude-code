@@ -172,9 +172,6 @@ export const describe = (t: Tracked): string => {
   return `${label(t.agent, t.model, t.lastText || t.task)} [${t.id || t.key} ${t.status}${out}]`
 }
 
-const capRows = (lines: readonly string[]): readonly string[] =>
-  lines.length > MAX_ROWS ? [...lines.slice(0, MAX_ROWS), `… ${lines.length - MAX_ROWS} more`] : lines
-
 export const eventOf = (line: string): DispatchEvent | null => {
   if (line.trim() === '') return null
   const doc = parseDocument(line, EVENT_SCHEMAS)
@@ -266,21 +263,6 @@ export const readRows = async (host: Host, session: string): Promise<Result<read
   )
   return doc.ok ? { ok: true, value: rowsOf(doc.value) } : doc
 }
-
-export const bandLines = (
-  rows: readonly TreeRow[],
-  session: string,
-  mine: ReadonlySet<string>,
-  now: number,
-  fresh: readonly string[] = [],
-  shown: ReadonlySet<string> = new Set(),
-): readonly string[] => {
-  const live = rows
-    .filter(r => r.status === 'running' && !shown.has(r.id) && (mine.has(r.id) || (session !== '' && r.owner === session)))
-    .sort((a, b) => b.startedAt - a.startedAt)
-  return capRows([...fresh, ...live.map(r => `● ${rowText(r, now)}`)])
-}
-
 
 const claimDistance = (claim: Claim, row: TreeRow): number | null => {
   if (claim.agent !== '') {

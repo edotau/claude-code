@@ -14,11 +14,6 @@ import (
 	"github.com/edotau/claude-code/internal/platform/ansi"
 )
 
-// FormatReportTable renders a CostReport as a clean text table via platform/ansi.
-func FormatReportTable(report CostReport) string {
-	return FormatReportTableWithTheme(report, ansi.DefaultTheme(), 80)
-}
-
 // FormatReportTableWithTheme renders a CostReport table using theme and maxWidth.
 func FormatReportTableWithTheme(report CostReport, theme ansi.Theme, maxWidth int) string {
 	if maxWidth <= 0 {
@@ -138,16 +133,6 @@ func FormatReportJSON(report CostReport) ([]byte, error) {
 		return nil, fmt.Errorf("usage: marshal cost report: %w", err)
 	}
 	return append(data, '\n'), nil
-}
-
-// RenderTable renders the CostReport as a text table via platform/ansi.
-func (r CostReport) RenderTable() string {
-	return FormatReportTable(r)
-}
-
-// RenderJSON encodes the CostReport as JSON (schema: 1).
-func (r CostReport) RenderJSON() ([]byte, error) {
-	return FormatReportJSON(r)
 }
 
 // FormatSyncTable renders a SyncSummary as a compact text table via platform/ansi.

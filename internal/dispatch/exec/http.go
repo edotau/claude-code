@@ -53,9 +53,6 @@ type HTTP struct {
 // HTTPOption adjusts an HTTP runner at construction.
 type HTTPOption func(*HTTP)
 
-// WithClient replaces the default loopback-only client.
-func WithClient(c *http.Client) HTTPOption { return func(h *HTTP) { h.client = c } }
-
 // WithTokenEnv names the LaunchSpec.Env entry whose value is sent as the proxy session token.
 func WithTokenEnv(name string) HTTPOption { return func(h *HTTP) { h.tokenEnv = name } }
 

@@ -225,20 +225,6 @@ func (c FeedbackCategory) Infer(terms []string, activePaths []string, repo strin
 	return sc.topTwo(c)
 }
 
-// InferredFor reports whether c ranks in the top two categories for terms without allocating a result slice.
-func (c FeedbackCategory) InferredFor(terms []string) bool {
-	if !c.IsValid() {
-		return false
-	}
-	var sc catScorer
-	for _, t := range terms {
-		sc.scanText(c, t)
-	}
-	firstIdx, secondIdx := sc.topIndices()
-	cats := c.catalog()
-	return (firstIdx >= 0 && cats[firstIdx] == c) || (secondIdx >= 0 && cats[secondIdx] == c)
-}
-
 // ClassifyFeedback picks a FeedbackCategory from frontmatter, legacy group:* keywords, or note text.
 func (f Frontmatter) ClassifyFeedback(body string) FeedbackCategory {
 	if f.Category.IsValid() {
